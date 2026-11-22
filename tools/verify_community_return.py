@@ -49,6 +49,7 @@ def main():
         title = '双角色回环返图'
         visit(source)
         wait("!document.querySelector('#lightbox').hidden && Boolean(document.querySelector('#communityReturnAction'))", 'source lightbox')
+        assert cdp.eval("!document.querySelector('#communityReturns').closest('.lightbox-column')"), 'Artist profiles hide their prompt columns'
         click('#communityReturnAction')
         wait("document.querySelector('#submitMask')?.classList.contains('show')", 'source return composer')
         assert '灵感来自' in cdp.eval("document.querySelector('#subContext').innerText")

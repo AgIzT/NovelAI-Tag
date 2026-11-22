@@ -257,6 +257,7 @@ export function initCommunityHub(options) {
   document.addEventListener('community:owner-changed', () => { void actions.refresh(); void loadActivity(); });
   document.addEventListener('lightbox:rendered', event => { void updateReturns(event.detail); });
   document.addEventListener('community:clear-detail', clearReturns);
+  $('communityReturnShortcut')?.addEventListener('click', composeReturn);
   document.addEventListener('community:card-source', async event => {
     const { node, refEntry, item } = event.detail;
     const meta = findCodexMeta(refEntry.codexId);
@@ -289,12 +290,22 @@ function clearReturns() {
   returnsRequest?.abort();
   const section = $('communityReturns');
   if (section) { section.replaceChildren(); section.hidden = true; }
+  if ($('communityReturnShortcut')) $('communityReturnShortcut').hidden = true;
+}
+
+function composeReturn(event) {
+  if (!lightboxContext) return;
+  const { entry, prompts, codexId } = lightboxContext;
+  if (!visibleEntry(entry) || entry.communityId) return;
+  compose({ trigger: event.currentTarget, prompt: prompts.tags, negative: prompts.negative,
+    characterPrompts: prompts.characterPrompts, refEntry: { codexId, entryId: entry.id, title: entry.title } });
 }
 
 async function updateReturns(context, force = false) {
   const section = $('communityReturns');
   if (!section || !visibleEntry(context.entry)) { clearReturns(); return; }
   const { entry, codexId } = context;
+  if ($('communityReturnShortcut')) $('communityReturnShortcut').hidden = Boolean(entry.communityId || !findCodexMeta(codexId));
   lightboxContext = context;
   const key = JSON.stringify([codexId, entry.id, state.allowNsfw, state.allowR18g]);
   if (!force && key === loadedReturnKey) return;
@@ -323,11 +334,7 @@ async function updateReturns(context, force = false) {
   }
   if (!codexId || !findCodexMeta(codexId)) { clearReturns(); return; }
   section.innerHTML = '<header><strong>社区返图</strong><button id="communityReturnAction" type="button" class="hub-chip">用此词返图</button></header><div class="hub-return-strip"></div>';
-  section.querySelector('button').onclick = event => {
-    const { prompts, entry: source } = lightboxContext;
-    compose({ trigger: event.currentTarget, prompt: prompts.tags, negative: prompts.negative, characterPrompts: prompts.characterPrompts,
-      refEntry: { codexId, entryId: source.id, title: source.title } });
-  };
+  section.querySelector('button').onclick = composeReturn;
   try {
     const search = new URLSearchParams({ view: 'returns', codexId, entryId: entry.id });
     const response = await fetch('/api/community?' + search, { cache: 'no-store', signal: controller.signal });
