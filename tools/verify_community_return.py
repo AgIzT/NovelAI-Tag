@@ -66,6 +66,7 @@ def main():
         assert item_id
         def moderate(key):
             visit('/review.html')
+            wait("!document.querySelector('#login').hidden || !document.querySelector('#app').hidden", 'admin modules ready')
             if cdp.eval("!document.querySelector('#login').hidden"):
                 fill('#tokenInput', 'community-demo'); click('#loginBtn')
             wait("!document.querySelector('#app').hidden", 'admin authenticated')

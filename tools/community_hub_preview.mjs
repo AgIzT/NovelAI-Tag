@@ -1,6 +1,9 @@
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { readFile, realpath } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, crc32 } from 'node:zlib';
@@ -31,7 +34,84 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('请输入 
 const csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; frame-src 'none'; form-action 'self'; object-src 'none'; base-uri 'self'";
 const types = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css', '.svg':'image/svg+xml',
   '.ico':'image/x-icon', '.woff2':'font/woff2', '.png':'image/png', '.webp':'image/webp', '.jpg':'image/jpeg', '.webmanifest':'application/manifest+json' };
-const days = 86400000;
+const atlasImageTypes = new Map([
+  ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.png', 'image/png'], ['.webp', 'image/webp'],
+  ['.gif', 'image/gif'], ['.avif', 'image/avif'],
+]);
+
+// 预览只挂载发布数据、缩图和原图三个目录。逻辑路径与真实路径都必须留在挂载点内。
+async function atlasFile(root, parts) {
+  if (!root || !parts.length || parts.some(part => !part || part.startsWith('.') || /[\\/:\x00-\x1f]/.test(part))) return null;
+  const file = await realpath(resolve(root, ...parts)).catch(() => null);
+  if (!file || !file.startsWith(root + sep)) return null;
+  const physicalParts = file.slice(root.length + 1).split(sep);
+  if (physicalParts.some(part => part.startsWith('.')) || extname(file).toLowerCase() !== extname(parts.at(-1)).toLowerCase()) return null;
+  const info = await stat(file).catch(() => null);
+  return info?.isFile() ? { file, size: info.size } : null;
+}
+
+async function localAtlas() {
+  if (!process.argv.includes('--atlas')) return null;
+  const workspace = resolve(site, '..');
+  for (const candidate of new Set([workspace, resolve(workspace, '..', 'NovelAI-Tag')])) {
+    const root = await realpath(candidate).catch(() => null);
+    if (!root) continue;
+    const mounts = {};
+    for (const [name, dir] of Object.entries({ data:'site/data', images:'site/images', originals:'originals' })) {
+      const expected = resolve(root, dir);
+      const actual = await realpath(expected).catch(() => null);
+      mounts[name] = actual === expected ? actual : null;
+    }
+    const index = await atlasFile(mounts.data, ['codexes.json']);
+    if (!index) continue;
+    let catalog;
+    try { catalog = JSON.parse(await readFile(index.file, 'utf8')); }
+    catch { continue; }
+    if (!Array.isArray(catalog) || !catalog.length || catalog.some(book => typeof book?.id !== 'string')) continue;
+    return { root, ...mounts, catalog: catalog.map(book => {
+      // 外部书在本地已留正式回退副本，直接用回退的文件名与资产路径。
+      if (!book.dataUrl || book.fallbackDataUrl !== 'data/' + book.id + '.json') return book;
+      return { ...book, dataUrl:'', assetBaseUrl:'', assetPathMode:'codex', sourceDataUrl:'',
+        fallbackDataUrl:'', version:book.fallbackVersion || book.version };
+    }) };
+  }
+  console.warn('未发现本地法典书目，使用两词条演示。');
+  return null;
+}
+
+const atlas = await localAtlas();
+
+async function atlasResponse(pathname, method) {
+  const [, mount, ...encoded] = pathname.split('/');
+  if (!['data', 'images', 'originals'].includes(mount)) return null;
+  let parts;
+  try { parts = encoded.map(decodeURIComponent); } catch { return new Response('missing', { status:404 }); }
+  const suffix = extname(parts.at(-1) || '').toLowerCase();
+  const type = mount === 'data' ? (suffix === '.json' && 'application/json; charset=utf-8') : atlasImageTypes.get(suffix);
+  const found = type && await atlasFile(atlas[mount], parts);
+  if (!found) return new Response('missing', { status:404 });
+  if (mount === 'data' && parts.length === 1 && parts[0] === 'codexes.json') return Response.json(atlas.catalog);
+  if (mount === 'data' && parts.length === 1 && parts[0] === 'media.json') {
+    const config = JSON.parse(await readFile(found.file, 'utf8'));
+    return Response.json({ ...config, baseUrl:'', localFallback:true });
+  }
+  const body = method === 'HEAD' ? null : Readable.toWeb(createReadStream(found.file));
+  return new Response(body, { headers:{ 'content-type':type, 'content-length':String(found.size) } });
+}
+
+async function seedReference() {
+  if (!atlas) return { codexId:'hub_demo', entryId:'hub-demo-artist' };
+  const artistIndex = await atlasFile(atlas.data, ['artist_index.json']);
+  if (!artistIndex) return null;
+  let index;
+  try { index = JSON.parse(await readFile(artistIndex.file, 'utf8')); }
+  catch { return null; }
+  const version = index?.versions?.n5;
+  const entryId = version?.samples?.dairi?.[0];
+  if (!entryId || !atlas.catalog.some(book => book.id === version.book)) return null;
+  return { codexId:version.book, entryId };
+}
+const firstReference = await seedReference();
 const bookMeta = { id:'hub_demo', title:'演示法典', author:'共创广场', type:'codex', nsfw:false, entryCount:2, imagedCount:1, hasOriginal:true };
 const fixedTitles = [
   '星街彗星 · 海天冷光体积光画风串', '高松灯 · 撞色兜帽衫柔和厚涂', '初音未来 · 精致衣料与分层结构串',
@@ -70,7 +150,9 @@ const env = { STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE:'/r2', ADMIN_T
   COMMUNITY_DB:new SqliteD1(await readMigrations('0001_community_likes.sql','0002_engagement_tombstones.sql','0004_submission_guards.sql')),
   ASSETS:{fetch: request=>staticResponse(new URL(request.url).pathname)} };
 const localPhotos = await Promise.all(photos.map(async (name, index) => {
-  try { return {bytes:await readFile(resolve(site,'images','nai5_community_pack',name)), type:'image/jpeg', ext:'jpg', width:index < 2 ? 733 : 753, height:1100}; }
+  try {
+    const location = atlas ? (await atlasFile(atlas.images, ['nai5_community_pack', name]))?.file : resolve(site,'images','nai5_community_pack',name);
+    return {bytes:await readFile(location), type:'image/jpeg', ext:'jpg', width:index < 2 ? 733 : 753, height:1100}; }
   catch { return {bytes:png, type:'image/png', ext:'png', width:160, height:220}; }
 }));
 const now = Date.now();
@@ -83,7 +165,7 @@ for (const [i,title] of fixedTitles.entries()) {
   const record = {id,title,prompt:'artist:dairi, rain, cityscape',negative:'lowres',category:[classes[i]],
     tags:i<4?['雨夜光影']:[],submitter:i%2?'阿青':'雨点',featured:i<2,model:i%2?'NAI v4.5':'NAI v5',
     nsfw:false,createdAt:publishedAt,firstPublishedAt:publishedAt,publishedAt,
-    refEntry:i===0?{codexId:'hub_demo',entryId:'hub-demo-artist'}:null,images:[{key,width:img.width,height:img.height}]};
+    refEntry:i===0?firstReference:null,images:[{key,width:img.width,height:img.height}]};
   if (i===5) { record.nsfw=true; record.rating='nsfw'; }
   await writeCanonical(env.STRINGS_BUCKET,'community',id,null,{status:'approved',record});
 }
@@ -99,7 +181,11 @@ const data = {
     versions:{n5:{book:'hub_demo',paths:[['场景']],samples:{dairi:['hub-demo-artist','demo.jpg','',0]}}}},
   'tag_zh/core.json':{schema:1,m:{rain:'雨',cityscape:'城市风景',street:'街道',fog:'雾',lowres:'低清'},d:{},a:{},shards:[]},
 };
-async function staticResponse(path) {
+async function staticResponse(path, method = 'GET') {
+  if (atlas) {
+    const local = await atlasResponse(path, method);
+    if (local) return local;
+  }
   if (path === '/demo/return.png' || path === '/originals/hub_demo/return.png') return new Response(png,{headers:{'content-type':'image/png'}});
   if (path === '/images/hub_demo/demo.jpg') return new Response(localPhotos[0].bytes,{headers:{'content-type':localPhotos[0].type}});
   if (path.startsWith('/data/')) return Response.json(data[path.slice(6)] ?? {});
@@ -137,7 +223,7 @@ async function dispatch(context) {
   if (/^\/share(?:\/|$)/.test(pathname) && ['HEAD','GET'].includes(method)) return share(context);
   const handler = routes.get(pathname)?.['onRequest'+method[0]+method.slice(1).toLowerCase()];
   if(handler) return handler(context);
-  if (method==='GET' || method==='HEAD') return staticResponse(pathname);
+  if (method==='GET' || method==='HEAD') return staticResponse(pathname, method);
   return new Response('missing',{status:404});
 }
 const server=createServer(async (req,res)=>{
@@ -159,7 +245,8 @@ const server=createServer(async (req,res)=>{
     const headers=Object.fromEntries(response.headers);
     Object.assign(headers,{'cache-control':'no-store','content-security-policy':csp,'x-dns-prefetch-control':'off'});
     res.writeHead(response.status,headers);
-    res.end(req.method==='HEAD'?undefined:Buffer.from(await response.arrayBuffer()));
+    if (req.method === 'HEAD' || !response.body) res.end();
+    else await pipeline(Readable.fromWeb(response.body), res);
   } catch(error) {
     console.error(error.message); if(!res.headersSent) res.writeHead(500);res.end('local preview error');
   }
@@ -167,6 +254,7 @@ const server=createServer(async (req,res)=>{
 server.on('error',error=>{console.error('本地预览启动失败：'+error.message);process.exitCode=1;});
 server.listen(port,host,()=>{
   const base='http://'+host+':'+server.address().port;
+  console.log(atlas ? '静态法典只读目录 ' + atlas.root : '演示书目：两条合成词条');
   console.log('主站 '+base+'/    共创 '+base+'/?c=community\n审核 '+base+'/review.html    演示口令 '+adminToken+'\n两角色测试原图 '+base+'/demo/return.png\n关闭窗口即清空本次试投与审核数据。');
   if (process.argv.includes('--open') && process.platform === 'win32') {
     const browser = spawn('explorer.exe', [base + '/?c=community'], { detached: true, windowsHide: true, stdio: 'ignore' });
