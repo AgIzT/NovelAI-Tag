@@ -108,6 +108,12 @@ assert.equal(summary.weekCount,3);
 assert.deepEqual(summary.samples.map(s=>s.id),['0']);
 assert.deepEqual(returnEntries([{...fixtures[0],images:[{file:'data:text/plain,unsafe'}],refEntry:{codexId:'x',entryId:'y'}}],'x','y')[0].images[0].file,'');
 const fetchBefore = globalThis.fetch;
+const legacy = crypto.randomUUID();
+await env.STRINGS_BUCKET.put('community/hidden/' + legacy + '.json', JSON.stringify({
+  id: legacy, title: '历史隐藏稿', prompt: 'rain', images: [], publishedAt: 0,
+}));
+assert.equal((await settings('publish', { id: legacy, status: 'hidden' })).status, 200);
+assert.equal((await browse('')).entries.find(entry => entry.id === legacy).firstPublishedAt, 0);
 let sends = 0;
 try {
   globalThis.fetch = async () => { sends++; return Response.json({ ok: true }); };

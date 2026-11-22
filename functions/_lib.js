@@ -407,7 +407,9 @@ export async function moveCommunityRecord(env, found, nextStatus, updates = {}) 
   rec.status = status;
   rec.updatedAt = now;
   if (status === 'approved') {
-    rec.firstPublishedAt = Number(found.record.firstPublishedAt || found.record.publishedAt || now);
+    // 旧稿的 publishedAt 可能已被恢复上架重写。只有确知本次为首次批准才记新增。
+    const firstApproval = !found.record.publishedAt && (fromStatus === 'pending' || fromStatus === 'rejected');
+    rec.firstPublishedAt = Number(found.record.firstPublishedAt ?? (firstApproval ? now : 0));
     rec.publishedAt = now;
     rec.hiddenAt = 0;
     rec.deletedAt = 0;
@@ -446,7 +448,7 @@ export function toEntry(env, rec) {
     ...(rec.featured === true ? { featured: true, featuredAt: Number(rec.featuredAt || rec.firstPublishedAt || rec.publishedAt || rec.createdAt || 0) } : {}),
     ...(rec.characterPrompts ? { characterPrompts: characterSlots(rec.characterPrompts) } : {}),
     ...(rec.perImagePrompts === true ? { perImagePrompts: true } : {}),
-    firstPublishedAt: Number(rec.firstPublishedAt || rec.publishedAt || 0),
+    firstPublishedAt: Number(rec.firstPublishedAt || 0),
     createdAt: rec.createdAt || 0,
     coverIndex: Number(rec.coverIndex || 0),
     images: (rec.images || []).map(im => {
