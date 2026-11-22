@@ -150,6 +150,8 @@ let submitForm = globalThis.${testKey}.form;`);
     if (withFiles) {
       source = source.replace('let files = [];', `let files = [globalThis.${testKey}.fileItem];`);
     }
+    // These fixtures exercise races with a panel that has been reopened. Rendering is covered in Chrome.
+    source = source.replace('function paint() {', 'function paint() { return;');
     source += '\nexport { submitCommunity };\n';
     return `
 const closeMask = mask => { mask.open = false; };
@@ -163,6 +165,11 @@ const SUBMIT_CATEGORIES = ['随手分享'];
 const SUBMIT_DISABLED = false;
 const SUBMIT_DISABLED_MESSAGE = '';
 const readImageParams = (...args) => globalThis.${testKey}.readImageParams(...args);
+const safeStorageSet = () => true;
+const saveOwnerRecord = () => true;
+const titleFor = item => item.title;
+const homepage = value => value;
+const submissionBody = () => new FormData();
 const $ = selector => globalThis.${testKey}.elements.get(selector) || null;
 const $$ = () => [];
 const escHtml = value => String(value ?? '');
@@ -186,6 +193,7 @@ ${source}`;
     ['#subComment', { value: '' }], ['#subCategory', { value: '随手分享' }],
     ['#subTags', { value: '' }], ['#subName', { value: '' }], ['#subNsfw', { checked: false }],
     ['#subGo', submit], ['#subErr', { textContent: '' }], ['#subPromptSrc', { className: '', textContent: '' }],
+    ['#subConsent', {checked:true}], ['#subAuthorUrl', {value:''}], ['#subAllowCodex', {checked:false}],
     ['#subMore', { open: false }], ['#subPreviews', { set innerHTML(_value) {}, appendChild() {} }],
   ]);
   const fileItem = {
@@ -194,6 +202,7 @@ ${source}`;
     width: 10,
     height: 10,
     params: null,
+    title:'old title', prompt:'old prompt', negative:'', characterPrompts:[], submitted:false,
   };
   globalThis.__communitySubmitUploadRace = {
     mask, form, elements, fileItem, toasts: [], readImageParams: async () => null,
@@ -216,7 +225,7 @@ ${source}`;
     prompt.value = 'new prompt';
     title.value = 'new title';
     submitModule.openSubmitDialog();
-    resolveFetch({ ok: true, status: 200, json: async () => ({ ok: true }) });
+    resolveFetch({ ok: true, status: 200, json: async () => ({ ok: true, id: 'old-post' }) });
     await pending;
     assert.equal(resets, 0, '旧请求成功回调不得 reset 新会话');
     assert.equal(mask.open, true, '旧请求成功回调不得关闭新会话');

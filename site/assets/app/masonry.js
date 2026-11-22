@@ -3,6 +3,7 @@ import { createImageQueue } from './image-queue.js';
 import { densityConfig } from './state.js';
 import { $, clamp, prefersReducedMotion, updateScrollProgress } from './utils.js';
 import { toast } from './feedback.js';
+import { createCommunityLikeButton } from './community-actions.js';
 import { currentHighlightTerms, currentPromptHighlightTerms, hiddenSearchMatch, renderHighlightedText } from './search.js';
 import { hasEntryImage, entryImages, thumbUrl, localAssetUrl, cacheBustUrl } from './media.js';
 import { copyText, combinedPrompt, combinedPromptLabel, entryPromptText } from './copy.js';
@@ -856,6 +857,29 @@ export function makeCard(placement) {
   renderHighlightedText(node.querySelector('.card-tags'), entryPromptText(e), currentPromptHighlightTerms());
   // 单画师各层（原型）的底行写 post 与辨识度；其它视图里单画师卡的路径改成和侧栏一致的画风路径
   node.querySelector('.card-path').textContent = styleCardLine(e) || stylePathText(e) || e.path.join(' › ');
+  if (e.communityId) {
+    node.classList.add('hub-card');
+    const path = node.querySelector('.card-path');
+    path.textContent = [e.path.at(-1), e.model].filter(Boolean).join(' · ');
+    if (e.author) {
+      const author = document.createElement('button');
+      author.type = 'button';
+      author.className = 'hub-byline';
+      author.dataset.hubFilter = 'author';
+      author.dataset.value = e.author;
+      author.textContent = e.author;
+      author.title = '查看此署名的作品';
+      path.append(' ', author);
+    }
+    const badges = node.querySelector('.card-badges');
+    for (const label of [e.featured && '精选', e.images?.some(im => im.params?.verified) && '原图参数', e.refEntry && '法典返图'].filter(Boolean)) {
+      const badge = document.createElement('span');
+      badge.className = 'hub-image-label'; badge.textContent = label; badges.append(badge);
+      if (label === '法典返图') document.dispatchEvent(new CustomEvent('community:card-source', { detail: { node: badge, refEntry: e.refEntry, item: e } }));
+    }
+    const like = createCommunityLikeButton(e, 'hub-card-like');
+    if (like) node.querySelector('.card-img-wrap').append(like);
+  }
   const hiddenMatch = hiddenSearchMatch(e, highlightTerms);
   const hiddenMatchChip = node.querySelector('.search-match-chip');
   if (hiddenMatchChip && hiddenMatch) {
@@ -942,7 +966,7 @@ export function makeCard(placement) {
       const imageError = Boolean(node.querySelector('.card-img-wrap')?.classList.contains('is-error'));
       masonryActions.reportEntry(currentEntry(), {
         source: 'card',
-        imageIndex: 0,
+        imageIndex: currentEntry().communityId ? currentEntry().coverIndex || 0 : 0,
         imageError,
         defaultType: imageError ? 'image_error' : 'card_content',
         trigger: reportBtn,
@@ -961,7 +985,7 @@ export function makeCard(placement) {
     cancelPendingCardCopy(node);
     const cur = currentEntry();
     const img = hasImage ? node.querySelector('.card-img') : null;
-    masonryActions.openLightbox(cur, 0, img, { allowEmpty: true });
+    masonryActions.openLightbox(cur, cur.communityId ? cur.coverIndex || 0 : 0, img, { allowEmpty: true });
   };
   const detailBtn = node.querySelector('.card-detail-btn');
   if (detailBtn) {
@@ -979,6 +1003,7 @@ export function makeCard(placement) {
   };
   node.onclick = ev => {
     const cur = currentEntry();
+    if (ev?.target?.closest?.('[data-hub-filter], .hub-card-like')) return;
     if (cardClickOpensDetail(cur)) {
       cancelPendingCardCopy();
       openDetail();
@@ -1527,7 +1552,8 @@ export function setupImage(node, placement) {
   wrap.querySelector('.zoom-btn').onclick = ev => {
     ev.stopPropagation();
     cancelPendingCardCopy(node);
-    masonryActions.openLightbox(node._entry || e, 0, wrap.querySelector('.card-img'));
+    const entry = node._entry || e;
+    masonryActions.openLightbox(entry, entry.communityId ? entry.coverIndex || 0 : 0, wrap.querySelector('.card-img'));
   };
 }
 

@@ -6,6 +6,7 @@ import {
 } from './state.js';
 import { fetchCommunityAsset, mutateCommunity } from './api.js';
 import { readImageParams } from '../community/png-metadata.js';
+import { reviewSignals } from './review-signals.js';
 
 export function renderCommunityDetail(item) {
   if (!item) {
@@ -29,12 +30,17 @@ export function renderCommunityDetail(item) {
       </div>
     </div>
     ${renderImageGallery(images, coverIndex, item.title || '未命名投稿', item.id)}
+    <div class="review-signals">${reviewSignals(item).map(signal => `<span class="badge ${signal.tone}">${escHtml(signal.text)}</span>`).join('')}</div>
+    ${images.some(image => image.rawTag || image.characterPrompts?.length) ? `<details class="review-image-prompts"><summary>逐图提示词</summary>${images.map((image, i) =>
+      `<p><b>图 ${i+1} · ${escHtml(image.model || '模型未识别')}</b></p><pre>${escHtml([image.rawTag, image.negative && '负面 · ' + image.negative,
+      ...(image.characterPrompts || []).map(char => [char.label, char.prompt, char.negative && '负面 · ' + char.negative].filter(Boolean).join('\n'))].filter(Boolean).join('\n'))}</pre>`).join('')}</details>` : ''}
     <form class="editor-form" id="editorForm">
       <div class="field-row">
         ${field('标题', 'editTitle', 'input', item.title || '', '不填自动生成')}
         ${field('投稿人', 'editSubmitter', 'input', item.submitter || '', '匿名')}
       </div>
       ${field('正向提示词', 'editPrompt', 'textarea-mono', item.prompt || '')}
+      ${field('创作者主页', 'editAuthorUrl', 'input', item.authorUrl || '', 'https://')}
       ${field('负面提示词', 'editNegative', 'textarea-mono', item.negative || '')}
       <div class="field-row">
         <label class="field"><span class="field-label">分类</span>${categorySelect(item.category)}</label>
@@ -43,7 +49,13 @@ export function renderCommunityDetail(item) {
       ${field('说明', 'editComment', 'textarea', item.comment || '')}
       ${field('管理备注', 'editAdminNote', 'textarea', item.adminNote || '')}
       <label class="check-line"><input type="checkbox" id="editNsfw"${item.nsfw ? ' checked' : ''}>标记为 NSFW</label>
+      <label class="check-line"><input type="checkbox" id="editFeatured"${item.featured ? ' checked' : ''}>社区精选</label>
+      <label class="check-line"><input type="checkbox" id="editNominate"${item.nominate ? ' checked' : ''}${item.codexConsentVersion === 1 && item.codexConsentAt > 0 ? '' : ' disabled'}>待入典 · ${item.codexConsentVersion === 1 && item.codexConsentAt > 0 ? '已获署名收录授权' : '暂无静态收录授权'}</label>
     </form>
+    ${status === 'pending' ? `<details id="reviewRejectBox" class="review-reject"><summary>给投稿人的退回原因</summary>
+      <label class="field">简短原因<select id="reviewRejectReason"><option value="">请选择</option><option>请补全提示词后重投</option><option>请补充作品来源或授权说明</option><option>图片与所填提示词不符</option><option>重复投稿</option></select></label>
+      <label class="field">自定义说明（可选）<input id="reviewRejectNote" maxlength="200"></label>
+      <button type="button" class="danger-btn" data-action="reject">确认退回</button></details>` : ''}
     <div class="detail-actions" data-detail-actions>
       <div class="editor-state" data-editor-state role="status" aria-live="polite">
         <span class="editor-state-dot" aria-hidden="true"></span>
@@ -65,6 +77,9 @@ export function collectCommunityEdits() {
     tags: valueOf('editTags'),
     comment: valueOf('editComment'),
     adminNote: valueOf('editAdminNote'),
+    authorUrl: valueOf('editAuthorUrl'),
+    featured: !!document.getElementById('editFeatured')?.checked,
+    nominate: !!document.getElementById('editNominate')?.checked,
     nsfw: !!document.getElementById('editNsfw')?.checked,
     coverIndex: cover ? Number(cover.value || 0) : 0,
   };
@@ -179,7 +194,7 @@ function categorySelect(category) {
 function communityActions(status) {
   const save = '<button class="soft-btn" type="button" data-action="update">保存修改</button>';
   if (status === 'pending') {
-    return `<button class="primary-btn action-primary" type="button" data-action="approve">通过并下一条</button>${save}<button class="danger-btn" type="button" data-action="reject">拒绝留档</button><button class="danger-btn danger-quiet" type="button" data-action="delete">删除</button>`;
+    return `<button class="primary-btn action-primary" type="button" data-action="approve">通过并下一条 · A</button><button class="soft-btn" type="button" data-quick-review="nsfw">切换 NSFW · N</button><button class="soft-btn" type="button" data-quick-review="feature">精选并通过 · F</button><button class="danger-btn" type="button" data-quick-review="reject">退回 · R</button>${save}<button class="danger-btn danger-quiet" type="button" data-action="delete">删除</button>`;
   }
   if (status === 'approved') {
     return `${save}<button class="soft-btn" type="button" data-action="unpublish">下架</button><button class="danger-btn" type="button" data-action="delete">删除</button>`;

@@ -6,6 +6,7 @@ import { fetchDataJson, fetchDataJsonBatch, fetchDataJsonResult, getDataSource, 
 import { normalizeCategoryOrder, sortCategoryTree } from './category-order.js';
 import { stripNaiDefaultTags } from './nai-default-tags.js';
 import { codexMatches } from './initial-codex.js';
+import { COMMUNITY_CODEX_ID, communitySource, withCommunityCodex } from './community-codex.js';
 
 const EMPTY_ABOUT = { links: [], tips: [], credits: [] };
 const codexLoads = new WeakMap(); // 共享 Promise → 请求与消费者；取消一个视图不打断其它视图
@@ -22,7 +23,7 @@ export async function loadBootstrapData() {
     { path: 'about.json', fallbackValue: EMPTY_ABOUT },
   ]);
   return {
-    codexes: Array.isArray(indexResult.data) ? indexResult.data : [],
+    codexes: withCommunityCodex(indexResult.data, { localEdition: globalThis.document?.body?.classList.contains('local-edition') }),
     media: mediaResult.data || {},
     about: aboutResult.data || EMPTY_ABOUT,
   };
@@ -50,8 +51,13 @@ function waitForCodex(promise, key, signal) {
   });
 }
 
-export async function fetchCodex(meta, { signal } = {}) {
+export async function fetchCodex(meta, { signal, force = false } = {}) {
   signal?.throwIfAborted();
+  if (meta.id === COMMUNITY_CODEX_ID) {
+    const snapshot = await communitySource.load({ signal, force });
+    signal?.throwIfAborted();
+    return normalizeCodex(snapshot, meta);
+  }
   const key = meta.id || meta.dataUrl;
   if (state.codexCache.has(key)) return waitForCodex(state.codexCache.get(key), key, signal);
   const request = { controller: new AbortController(), consumers: 0, settled: false };
@@ -123,7 +129,7 @@ export async function fetchCodex(meta, { signal } = {}) {
 
 export async function fetchCodexOpening(meta, { signal } = {}) {
   signal?.throwIfAborted();
-  if (!meta?.id || meta.dataUrl) return null;
+  if (!meta?.id || meta.id === COMMUNITY_CODEX_ID || meta.dataUrl) return null;
   const openingPath = `opening/${meta.id}.json`;
   try {
     const exists = await hasReleaseFile(openingPath, { signal });
@@ -339,7 +345,7 @@ export function normalizeCodex(data, meta = {}) {
 
 export function normalizeEntry(entry, codex, index, noteTemplates = null) {
   const images = normalizeImageList(entry);
-  const primary = images[0];
+  const primary = images[entry.communityId ? entry.coverIndex || 0 : 0];
   return {
     ...entry,
     id: String(entry.id || `${codex.id}-${index + 1}`),
@@ -383,7 +389,7 @@ export function normalizeImageList(entry) {
     if (!image) return;
     const item = typeof image === 'string' ? { path: image } : { ...image };
     const path = item.path || item.image || item.url || item.src;
-    if (!path || seen.has(path)) return;
+    if (!path || (!entry.communityId && seen.has(path))) return;
     seen.add(path);
     const hasOriginal = item._hasOriginal === undefined
       ? Boolean(item.original)
@@ -411,12 +417,13 @@ export function normalizeImageList(entry) {
     }, true);
   }
   if (entry.image && out.length) {
-    const primaryIndex = out.findIndex(image => image.path === entry.image);
-    if (primaryIndex > 0) out.unshift(out.splice(primaryIndex, 1)[0]);
-    if (entry.original && out[0]?.path === entry.image) {
-      out[0].original = entry.original;
+    const primaryIndex = entry.communityId ? entry.coverIndex || 0 : out.findIndex(image => image.path === entry.image);
+    if (!entry.communityId && primaryIndex > 0) out.unshift(out.splice(primaryIndex, 1)[0]);
+    const primary = out[entry.communityId ? primaryIndex : 0];
+    if (entry.original && primary?.path === entry.image) {
+      primary.original = entry.original;
       // 来源文件可留作资产备份，但显式禁用的原图能力不能被顶层路径恢复。
-      out[0]._hasOriginal = !(entry.images || []).some(item =>
+      primary._hasOriginal = !(entry.images || []).some(item =>
         item?._hasOriginal === false
         && (item.path || item.image || item.url || item.src) === entry.image);
     }

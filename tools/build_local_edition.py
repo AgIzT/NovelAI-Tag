@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import zipfile
+from html.parser import HTMLParser
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -37,7 +38,6 @@ PRODUCT_NAME = "法典图鉴本地版"
 LOCAL_CSS = """
 /* 独立本地版：隐藏需要线上后端或公开站点上下文的入口。 */
 body.local-edition #globalReportBtn,
-body.local-edition #communityBrowseLink,
 body.local-edition .more-item[href*="github.com/AgIzT/NovelAI-Tag"],
 body.local-edition #announcementsBtn,
 body.local-edition #announcementsFeedbackLink,
@@ -77,9 +77,9 @@ LOCAL_ANNOUNCEMENTS = []
 LOCAL_HTML_REPLACEMENTS = {
     "备份包含收藏、收藏夹、归类和备注。生成取件码、导出 JSON 文件或复制迁移文本，可在另一台设备恢复。":
         "备份包含本地法典收藏、收藏夹、归类和备注。导出 JSON 文件或复制迁移文本，可在另一台设备恢复。",
-    "一份文件会同时包含两处收藏。": "备份文件只包含本地法典收藏。",
-    "这会同时替换法典图鉴与共创广场收藏。": "这会替换当前设备的本地法典收藏。",
-    "用备份同时替换两处收藏，执行前会再次确认。":
+    "包含全部法典收藏、收藏夹、归类与备注。": "包含本地法典收藏、收藏夹、归类与备注。",
+    "这会替换当前收藏、收藏夹、归类和备注。": "这会替换当前设备的本地法典收藏、收藏夹、归类和备注。",
+    "用备份替换当前收藏，执行前会再次确认。":
         "用备份替换本地法典收藏，执行前会再次确认。",
 }
 
@@ -90,6 +90,7 @@ LOCAL_HTML_BLOCKS_TO_REMOVE = (
     ('<section class="favorites-backup-section favorites-move-section"', "</section>"),
     ('<section class="favorites-backup-section favorites-pickup-section"', "</section>"),
     ('<link rel="manifest"', ">"),
+    ('<link rel="stylesheet" href="assets/community-actions.css"', ">"),
 )
 
 
@@ -97,10 +98,80 @@ LOCAL_ASSET_IGNORE = shutil.ignore_patterns(
     "admin",
     "admin.js",
     "admin.css",
-    "community",
-    "community.js",
-    "community.css",
+    "community*",
 )
+
+
+# 组合根保持同一套 import；发行包只提供离线接口，不携带投稿、喜欢或在线内容源。
+LOCAL_COMMUNITY_MODULES = {
+    "community-codex.js": """export const COMMUNITY_CODEX_ID = 'community';
+export const COMMUNITY_META = Object.freeze({ id: COMMUNITY_CODEX_ID });
+export const COMMUNITY_REFRESH_MS = 30_000;
+export function withCommunityCodex(codexes) {
+  return (Array.isArray(codexes) ? codexes : []).filter(book => book.id !== COMMUNITY_CODEX_ID);
+}
+export const communitySource = Object.freeze({
+  peek: () => null,
+  async load() { throw new Error('本地版不提供在线共创内容'); },
+});
+""",
+    "community-actions.js": """export function initCommunityActions() {}
+export function createCommunityLikeButton() { return null; }
+export async function ensureDialogs() { throw new Error('本地版不提供投稿'); }
+""",
+    "community-refresh.js": """export function replaceCommunityEntries(view) { return view; }
+""",
+    "community-hub.js": """export function initCommunityHub() {}
+export function filterCommunityEntries(entries) { return entries; }
+""",
+}
+
+def _remove_online_elements(html: str) -> str:
+    """只移除显式标注的线上节点，保留其它页面源码和缩进。"""
+    class OnlineElements(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.ranges = []
+            self.start = None
+            self.tag = ""
+            self.depth = 0
+            self.lines = [0]
+            for line in html.splitlines(keepends=True):
+                self.lines.append(self.lines[-1] + len(line))
+
+        def source_offset(self):
+            line, column = self.getpos()
+            return self.lines[line - 1] + column
+
+        def handle_starttag(self, tag, attrs):
+            if self.start is not None:
+                if tag == self.tag:
+                    self.depth += 1
+                return
+            if "data-community-online" not in dict(attrs):
+                return
+            start = self.source_offset()
+            if tag in {"link", "img", "input", "meta", "br", "hr", "source"}:
+                self.ranges.append((start, start + len(self.get_starttag_text())))
+                return
+            self.start, self.tag, self.depth = start, tag, 1
+
+        def handle_endtag(self, tag):
+            if self.start is None or tag != self.tag:
+                return
+            self.depth -= 1
+            if self.depth == 0:
+                self.ranges.append((self.start, html.index(">", self.source_offset()) + 1))
+                self.start = None
+
+    reader = OnlineElements()
+    reader.feed(html)
+    reader.close()
+    if reader.start is not None:
+        raise ValueError("线上共创节点缺少结束标签")
+    for start, end in reversed(reader.ranges):
+        html = html[:start] + html[end:]
+    return html
 
 
 def _safe_remove_tree(path: Path):
@@ -120,15 +191,15 @@ def _write_json(path: Path, value):
     )
 
 
-def _remove_html_block(text: str, start_marker: str, end_marker: str):
-    """Remove a known, non-nested template block and fail loudly on template drift."""
+def _remove_html_block(text: str, start_marker: str, end_marker: str, *, keep_end=False):
+    """Remove a known block or bounded region; fail loudly on template drift."""
     start = text.find(start_marker)
     if start < 0:
         raise RuntimeError(f"本地版待移除 HTML 块不存在：{start_marker}")
     end = text.find(end_marker, start)
     if end < 0:
         raise RuntimeError(f"本地版 HTML 块缺少结束标记：{start_marker}")
-    return text[:start] + text[end + len(end_marker):]
+    return text[:start] + text[end if keep_end else end + len(end_marker):]
 
 
 def _font(size, bold=False):
@@ -287,6 +358,12 @@ def create_local_site(product: Path):
         ignore=LOCAL_ASSET_IGNORE,
     )
     # index.html 用 /favicon.ico 给不认 SVG 图标的浏览器兜底，它放在站点根目录，不在 assets 里
+    for name, content in LOCAL_COMMUNITY_MODULES.items():
+        (site / "assets/app" / name).write_text(content, encoding="utf-8")
+    # 主站对投稿的入口保持相同的模块签名，本地版只留空实现。
+    composer = site / "assets/community/compose-entry.js"
+    composer.parent.mkdir(exist_ok=True)
+    composer.write_text("export function initCommunityComposer() {}\n", encoding="utf-8")
     shutil.copy2(ROOT / "site" / "favicon.ico", site / "favicon.ico")
     html = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
     html = html.replace(
@@ -310,8 +387,15 @@ def create_local_site(product: Path):
         html = html.replace(source, target)
     for start_marker, end_marker in LOCAL_HTML_BLOCKS_TO_REMOVE:
         html = _remove_html_block(html, start_marker, end_marker)
+    # 工具栏含嵌套 div，用紧随其后的固定主站节点作为边界，保留后者。
+    html = _remove_html_block(
+        html, '<div id="communityCodexActions"', '<div id="chipRail"', keep_end=True,
+    )
     filtered = []
+    html = _remove_online_elements(html)
     for line in html.splitlines():
+        if '<link ' in line and ('assets/community/' in line or 'assets/community-hub.css' in line):
+            continue
         if any(host in line for host in (
             "assets.quicktagcloud.com",
             "fonts.googleapis.com",

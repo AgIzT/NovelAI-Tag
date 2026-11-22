@@ -361,7 +361,8 @@ export function shareUrlForEntry(entry) {
   if (!meta?.id) return '';
   const entryId = canonicalShareEntryId(entry);
   if (!entryId) return '';
-  return new URL(atlasUrlForRoute({ codex: meta.id, entry: entryId }), location.href).href;
+  const imageIndex = state.lightbox.entry?.id === entry.id ? state.lightbox.index : 0;
+  return new URL(atlasUrlForRoute({ codex: meta.id, entry: entryId, imageIndex }), location.href).href;
 }
 
 // 手机缩略图居中 contain 时，元素外框含留白；FLIP 的两端必须取真实图片矩形。
@@ -640,6 +641,8 @@ function cancelLightboxPreloads({ keepOriginal = false } = {}) {
 }
 
 function clearLightboxContent() {
+  document.dispatchEvent(new CustomEvent('community:clear-detail'));
+  $('[data-community-like-host]')?.replaceChildren();
   $('#lightbox').classList.remove('no-image-reader');
   lbNegativeFollowUpSeq = 0;
   setLightboxDetailsExpanded(false);
@@ -1631,8 +1634,9 @@ export function lightboxImagePositive(entry, images, index) {
   const tags = String(entry?.tags || '');
   const list = Array.isArray(images) ? images : [];
   const own = String(list[index]?.rawTag || '');
-  if (!(index > 0) || !own.trim()) return { text: tags, perImage: false };
-  const cover = String(list[0]?.rawTag || '').trim() ? list[0].rawTag : tags;
+  const coverIndex = entry?.communityId ? entry.coverIndex || 0 : 0;
+  if (index === coverIndex || !own.trim()) return { text: tags, perImage: false };
+  const cover = String(list[coverIndex]?.rawTag || '').trim() ? list[coverIndex].rawTag : tags;
   if (compactPromptText(own) === compactPromptText(cover)) return { text: tags, perImage: false };
   return { text: own, perImage: true };
 }
@@ -1643,7 +1647,8 @@ export function lightboxImagePositive(entry, images, index) {
 export function lightboxImagePrompts(entry, images, index) {
   const list = Array.isArray(images) ? images : [];
   const positive = lightboxImagePositive(entry, list, index);
-  const item = index > 0 ? list[index] : null;
+  const coverIndex = entry?.communityId ? entry.coverIndex || 0 : 0;
+  const item = index !== coverIndex ? list[index] : null;
   const ownNegative = typeof item?.negative === 'string';
   const ownCharacters = Array.isArray(item?.characterPrompts);
   const coverOnly = positive.perImage && entry?.perImagePrompts !== true;
@@ -1706,7 +1711,8 @@ export function renderLightbox() {
   const origSrc = hasOriginal ? imageItemUrl('original', e, item) : '';
   const origAbs = resolvedUrl(origSrc);
   const readableOriginal = hasOriginal && !document.body.classList.contains('local-edition');
-  const exampleModel = String(findCodexMeta(lightboxEntrySourceId(e))?.exampleModel || '').trim();
+  const exampleModel = String((e.communityId && (item?.model || e.model))
+    || findCodexMeta(lightboxEntrySourceId(e))?.exampleModel || '').trim();
   img.onload = null;
   img.onerror = emptyImage ? null : () => {
     if (seq !== lbSeq) return;
@@ -2021,7 +2027,9 @@ export function renderLightbox() {
     if (act) act.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   preloadLightboxNeighbors(nav);
-  document.dispatchEvent(new CustomEvent('lightbox:rendered', { detail: { entry: e, index: lb.index } }));
+  document.dispatchEvent(new CustomEvent('lightbox:rendered', { detail: {
+    entry: e, index: lb.index, codexId: lightboxEntrySourceId(e), prompts,
+  } }));
 }
 
 

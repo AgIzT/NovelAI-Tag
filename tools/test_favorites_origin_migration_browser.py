@@ -283,12 +283,14 @@ def run() -> None:
                 "alpha:alpha-1",
                 "alpha:alpha-existing",
                 "beta:beta-new-domain",
+                "community:community-existing",
+                "community:community-old",
             ],
             f"atlas merge mismatch: {first['storage']['atlas']!r}",
         )
         check(
             sorted(first["storage"]["community"])
-            == ["community-existing", "community-old"],
+            == ["community-existing"],
             f"community merge mismatch: {first['storage']['community']!r}",
         )
         check(first["storage"]["marker"]["added"] == 2, "first migration should add 2")
@@ -328,10 +330,11 @@ def run() -> None:
         set_storage(cdp, None, json.dumps(["community-new"]))
         click(cdp, "#permanentStart")
         partial = wait_for_migration(cdp, 1)
-        check(partial["storage"]["atlas"] == [], "damaged atlas key must be skipped")
+        check(sorted(partial["storage"]["atlas"]) == ["community:community-new", "community:community-salvage"],
+              "damaged legacy atlas key must be skipped, valid community keys must enter the library")
         check(
-            sorted(partial["storage"]["community"]) == ["community-new", "community-salvage"],
-            "valid community key was not salvaged",
+            partial["storage"]["community"] == ["community-new"],
+            "the previous community key should stay untouched",
         )
         check(partial["storage"]["marker"]["added"] == 1, "partial recovery add count")
 
@@ -549,7 +552,8 @@ def run_library_move() -> None:
         first = wait_for_move(cdp, 1)
         check(first["error"] == "", f"harness error: {first['error']}")
         keys = sorted(item["key"] for item in first["library"]["items"])
-        check(keys == ["alpha:alpha-1", "alpha:alpha-existing", "beta:beta-old"], f"library merge mismatch: {keys!r}")
+        check(keys == ["alpha:alpha-1", "alpha:alpha-existing", "beta:beta-old",
+                       "community:community-existing", "community:community-old"], f"library merge mismatch: {keys!r}")
         mine = [folder for folder in first["library"]["folders"] if folder["name"] == "我的画风"]
         check(len(mine) == 1, "custom folder must come along")
         check(
@@ -558,7 +562,7 @@ def run_library_move() -> None:
         )
         note = next(item["note"] for item in first["library"]["items"] if item["key"] == "alpha:alpha-1")
         check(note == "旧网址备注", f"note lost: {note!r}")
-        check(sorted(first["community"]) == ["community-existing", "community-old"], "community merge mismatch")
+        check(first["community"] == ["community-existing"], "legacy community bytes should stay untouched")
         check(first["marker"]["status"] == "migrated" and first["marker"]["added"] == 3, f"marker: {first['marker']!r}")
         check(first["legacyMarker"] is None, "pages.dev marker must stay untouched")
         check(first["done"].startswith("已找回旧收藏：新增 3 条"), f"done message: {first['done']!r}")

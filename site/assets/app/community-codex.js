@@ -1,0 +1,135 @@
+import { COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, CATEGORY_ALIASES, STRINGS_R2_BASE } from '../community/constants.js';
+
+export const COMMUNITY_CODEX_ID = 'community';
+export const COMMUNITY_REFRESH_MS = 30_000;
+export const COMMUNITY_META = Object.freeze({
+  id: COMMUNITY_CODEX_ID, type: 'pack', title: '共创广场', selectorTitle: '共创广场',
+  author: '社区共创', version: '', hasOriginal: true, nsfw: false,
+  entryCount: 0, imagedCount: 0, dataSource: 'community',
+});
+
+// 这是在线书，不生成 community.json，也不把审核状态冻结进 R2 data release。
+export function withCommunityCodex(codexes, { localEdition = false } = {}) {
+  const books = Array.isArray(codexes) ? codexes : [];
+  if (localEdition) return books.filter(book => book.id !== COMMUNITY_CODEX_ID);
+  const existing = books.find(book => book.id === COMMUNITY_CODEX_ID);
+  const meta = { ...existing, ...COMMUNITY_META };
+  return existing ? books.map(book => book === existing ? meta : book) : [...books, meta];
+}
+
+function categoryFor(value) {
+  const raw = String((Array.isArray(value) ? value[0] : value) || '').split('/')[0].trim();
+  return COMMUNITY_CATEGORIES.includes(raw) ? raw
+    : CATEGORY_ALIASES.get(raw.toLowerCase().replace(/\s+/g, '')) || DEFAULT_COMMUNITY_CATEGORY;
+}
+
+export function communityMediaUrl(file, baseURI = globalThis.document?.baseURI || 'http://localhost/') {
+  const raw = String(file || '').trim();
+  if (!raw) return '';
+  // API 的新投稿提供完整 URL，早期人工条目仍是 images/strings 下的文件名。
+  if (/^(https?:)?\/\//i.test(raw) || raw.startsWith('/')) {
+    try {
+      const url = new URL(raw, baseURI);
+      return /^https?:$/.test(url.protocol) ? url.href : '';
+    } catch { return ''; }
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.split('/').includes('..')) return '';
+  const base = new URL(baseURI);
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname) || base.protocol === 'file:';
+  const path = `images/strings/${raw.split('/').map(encodeURIComponent).join('/')}`;
+  return new URL(path, local ? base : `${STRINGS_R2_BASE}/`).href;
+}
+
+export function adaptCommunityCodex(raw, { baseURI } = {}) {
+  const features = { likes: raw?.features?.likes === true };
+  const ids = new Set();
+  const entries = (Array.isArray(raw?.entries) ? raw.entries : []).flatMap(source => {
+    const id = String(source?.id || '').trim();
+    if (!id || ids.has(id) || (source.status && source.status !== 'approved')) return [];
+    ids.add(id);
+    const images = [];
+    let coverIndex = 0;
+    (Array.isArray(source.images) ? source.images : []).forEach((value, index) => {
+      const item = typeof value === 'string' ? { file: value } : value;
+      const path = communityMediaUrl(item?.file, baseURI);
+      if (!path) return;
+      const original = communityMediaUrl(item?.original, baseURI);
+      if (index === Number(source.coverIndex)) coverIndex = images.length;
+      images.push({ path, original: original || path, _hasOriginal: Boolean(original),
+        width: item.width, height: item.height, model: item.model || '', params: item.params || null,
+        ...(typeof item.rawTag === 'string' ? { rawTag: item.rawTag } : {}),
+        ...(typeof item.negative === 'string' ? { negative: item.negative } : {}),
+        ...(Array.isArray(item.characterPrompts) ? { characterPrompts: item.characterPrompts } : {}),
+      });
+    });
+    const cover = images[coverIndex];
+    const rating = String(source.rating || source.level || '').toLowerCase();
+    const nsfw = Boolean(source.nsfw) || source.images?.some(item => item?.label === 'nsfw');
+    return [{
+      id, communityId: id, title: String(source.title || '随手分享'),
+      path: [categoryFor(source.category)], tags: String(source.prompt || ''),
+      negative: String(source.negative || ''), note: String(source.comment || ''),
+      author: String(source.submitter || ''), authorUrl: String(source.authorUrl || ''),
+      characterPrompts: Array.isArray(source.characterPrompts) ? source.characterPrompts : [],
+      perImagePrompts: source.perImagePrompts === true, model: String(source.model || cover?.model || ''),
+      featured: source.featured === true, featuredAt: Number(source.featuredAt) || 0, refEntry: source.refEntry || null,
+      firstPublishedAt: Number(source.firstPublishedAt) || 0,
+      rating: rating === 'r18g' ? 'r18g' : (nsfw || ['r18', 'nsfw', 'restricted'].includes(rating) ? 'nsfw' : 'safe'),
+      nsfw: Boolean(nsfw), communityTags: Array.isArray(source.tags) ? source.tags.map(String) : [],
+      createdAt: source.createdAt || 0, images, coverIndex,
+      image: cover?.path || '', original: cover?._hasOriginal ? cover.original : '',
+      imageWidth: cover?.width, imageHeight: cover?.height,
+      communityFeatures: features, likeCount: Math.max(0, Math.floor(Number(source.likeCount) || 0)), liked: Boolean(source.liked),
+    }];
+  });
+  return {
+    ...COMMUNITY_META, entries, entryCount: entries.length,
+    imagedCount: entries.filter(entry => entry.images.length).length,
+    dataStatus: '实时投稿', communityRevision: String(raw?.revision || ''),
+    communityStamp: JSON.stringify([entries, features.likes, raw?.topic || null]),
+    communityFeatures: features, topic: raw?.topic || null,
+  };
+}
+
+export function createCommunitySource({ fetcher = (...args) => fetch(...args), now = Date.now } = {}) {
+  let cached = null;
+  let loadedAt = 0;
+  let pending = null;
+  return {
+    peek: () => cached,
+    async load({ force = false, signal } = {}) {
+      signal?.throwIfAborted();
+      if (!pending && !force && cached && now() - loadedAt < COMMUNITY_REFRESH_MS) return cached;
+      pending ??= (async () => {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 12_000);
+        try {
+          const response = await fetcher(new URL('api/community', globalThis.document?.baseURI || 'http://localhost/').href,
+            { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
+          if (!response.ok) throw new Error(`共创法典加载失败 (${response.status})`);
+          const raw = await response.json();
+          if (!Array.isArray(raw?.entries)) throw new Error('共创法典数据格式无效');
+          cached = adaptCommunityCodex(raw);
+          loadedAt = now();
+          return cached;
+        } catch (error) {
+          cached = null;
+          throw error; // 下架后不能由 strings.json、旧 release 或示例数据补回。
+        } finally {
+          clearTimeout(timeout);
+          pending = null;
+        }
+      })();
+      if (!signal) return pending;
+      // 搜索超时只取消自己的等待；同一网络请求仍可完成另一位消费者的换书。
+      const shared = pending;
+      return new Promise((resolve, reject) => {
+        const abort = () => reject(signal.reason);
+        signal.addEventListener('abort', abort, { once: true });
+        shared.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+      });
+    },
+  };
+}
+
+export const communitySource = createCommunitySource();

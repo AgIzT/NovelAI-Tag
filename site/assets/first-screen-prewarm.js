@@ -48,10 +48,12 @@ async function prewarmFirstScreen() {
   const started = await prewarmDataFiles(BOOTSTRAP_FILES);
   const index = started['codexes.json'];
   if (!index) return;
+  const requested = requestedCodexFromLocation();
+  if (requested === 'community') return; // 在线书在 bootstrap 后注册，预热静态书会浪费首屏带宽。
   const codexes = JSON.parse(new TextDecoder().decode(await index));
   const meta = pickInitialCodex({
     codexes,
-    requested: requestedCodexFromLocation(),
+    requested,
     birthdayId: isBirthday() ? BIRTHDAY_CODEX_ID : '',
     // 与 access.js 的 isCodexLocked 同一判断：成人书在未开分级时视为锁定
     isLocked: codex => Boolean(codex?.nsfw) && !allowNsfw(),

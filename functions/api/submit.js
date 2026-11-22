@@ -3,8 +3,10 @@
 import {
   json, err, LIMITS, requireStorage,
   cleanLine, cleanText, normTags, normCategory, defaultSubmissionTitle,
-  normImageParams, COMMUNITY_STATUSES,
+  normImageParams, COMMUNITY_STATUSES, imagePromptFields, communityHttpUrl, communityRef, characterSlots,
 } from '../_lib.js';
+import { digestHex, priorSubmission, submissionIdentity, validRequestKey } from '../_community-owner.js';
+import { queueCommunityNotification } from '../_community-notify.js';
 import { canonicalKey, writeCanonical, countPendingRecords } from '../_record-store.js';
 import { sniffImageKind, readPngSize, extractTextParams } from '../_params_core.js';
 import { reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
@@ -128,9 +130,19 @@ async function storeSubmission(env, { id, record, uploads, slot }) {
   await removeIntent();
 }
 
-export async function onRequestPost({ request, env }) {
+function parseValue(raw) {
+  try { return JSON.parse(String(raw || 'null')); } catch { return null; }
+}
+
+export async function onRequestPost(context) {
+  const { request, env } = context;
   const noStorage = requireStorage(env);
   if (noStorage) return noStorage;
+  const headerKey = request.headers.get('Idempotency-Key') || '';
+  if (headerKey && !validRequestKey(headerKey)) return err('投稿请求标识无效');
+  let identity = headerKey ? await submissionIdentity(headerKey) : null;
+  const success = () => json({ ok: true, id: identity.id, ownerToken: identity.token }, 201);
+  if (identity && await priorSubmission(env, identity)) return success();
   const contentLength = Number(request.headers.get('content-length') || 0);
   const multipartAllowance = 8 * 1024 * 1024;
   if (contentLength > LIMITS.totalBytes + multipartAllowance) {
@@ -145,7 +157,25 @@ export async function onRequestPost({ request, env }) {
   let form;
   try { form = await request.formData(); } catch { return err('投稿请求格式无效，重新打开投稿表单后提交'); }
 
+  if (form.get('consent') !== '1') return err('请先确认作品为本人生成或已获授权，并同意公开展示与提供原图参数');
+  const requestKey = String(form.get('requestKey') || headerKey);
+  if ((requestKey && !validRequestKey(requestKey)) || (headerKey && headerKey !== requestKey)) return err('投稿请求标识无效');
+  if (!identity) {
+    identity = await submissionIdentity(requestKey);
+    if (requestKey && await priorSubmission(env, identity)) return success();
+  }
+  const authorUrl = communityHttpUrl(form.get('authorUrl'));
+  if (form.get('authorUrl') && !authorUrl) return err('主页链接需要使用 http 或 https');
+  const refEntry = communityRef(parseValue(form.get('refEntry')));
+  if (form.get('refEntry') && !refEntry) return err('关联词条格式无效');
+
   // 文本字段
+  if (String(form.get('prompt') || '').trim().length > LIMITS.prompt || String(form.get('negative') || '').trim().length > LIMITS.negative)
+    return err('正向和负面各最多 ' + LIMITS.prompt + ' 字，请缩短后重试');
+  const topCharacters = parseValue(form.get('characterPrompts'));
+  const invalidRoles = roles => roles != null && (!Array.isArray(roles) || roles.length > 12 || roles.some(item =>
+    !item || typeof item !== 'object' || String(item.prompt || '').length > LIMITS.prompt || String(item.negative || '').length > LIMITS.negative));
+  if (invalidRoles(topCharacters)) return err('角色词过长或格式无效（最多 12 组，每项 2000 字）');
   const prompt = cleanText(form.get('prompt'), LIMITS.prompt);
   const category = normCategory(form.get('category'));
   const title = defaultSubmissionTitle({ title: form.get('title'), category, prompt });
@@ -171,6 +201,7 @@ export async function onRequestPost({ request, env }) {
     const index = Number(m[1]) - 1;
     if (index >= 0 && index < files.length && !origByIndex.has(index)) origByIndex.set(index, f);
   }
+  if (String(form.get('imagesMeta') || '').length > 600000) return err('逐图参数超长', 413);
   const metas = parseImagesMeta(form.get('imagesMeta'), files.length);
 
   let total = 0;
@@ -202,6 +233,7 @@ export async function onRequestPost({ request, env }) {
         // 服务端亲自解析文本块/EXIF；命中即为已验证参数
         const found = await extractTextParams(origBuf.buffer).catch(() => null);
         if (found) {
+          image.parsed = found;
           image.params = { source: cleanLine(found.source, 20) || 'PNG', via: found.via, verified: true };
         } else {
           // 服务端没读到 → 只接受客户端的隐写声明（text/exif 声明服务端读不到即视为无效）
@@ -210,6 +242,22 @@ export async function onRequestPost({ request, env }) {
         }
       }
     }
+    const own = metas[i];
+    if (String(own.rawTag ?? image.parsed?.prompt ?? '').length > LIMITS.prompt
+        || String(own.negative ?? image.parsed?.negative ?? '').length > LIMITS.negative
+        || invalidRoles(own.characterPrompts ?? image.parsed?.characterPrompts)) {
+      return err('第 ' + (i + 1) + ' 张逐图提示词超出长度或角色数上限，请调整后重试');
+    }
+    const declared = imagePromptFields(own);
+    Object.assign(image, declared);
+    if (image.parsed) {
+      const parsed = image.parsed;
+      Object.assign(image, imagePromptFields({
+        rawTag: declared.rawTag ?? parsed.prompt, negative: declared.negative ?? parsed.negative,
+        characterPrompts: declared.characterPrompts ?? parsed.characterPrompts ?? [], model: parsed.model || declared.model,
+      }));
+    }
+    image.contentHash = await digestHex(image.origBuf || image.buf);
     images.push(image);
   }
 
@@ -219,7 +267,7 @@ export async function onRequestPost({ request, env }) {
   if (slot && !slot.reserved) return err('待审投稿已满，过几天再投稿', 429);
 
   // 先准备完整的精确 key 清单，持久化恢复意图后才开始上传媒体。
-  const id = crypto.randomUUID();
+  const id = identity.id;
   const stored = [];
   const uploads = [];
   for (let i = 0; i < images.length; i++) {
@@ -228,7 +276,7 @@ export async function onRequestPost({ request, env }) {
     uploads.push({ key, body: im.buf, httpMetadata: {
       contentType: CONTENT_TYPES[im.ext], cacheControl: 'public, max-age=31536000, immutable',
     } });
-    const record = { key };
+    const record = { key, ...imagePromptFields(im), contentHash: im.contentHash };
     if (im.origBuf) {
       const origKey = `community/img/${id}/${i + 1}.orig.${im.origExt}`;
       uploads.push({ key: origKey, body: im.origBuf, httpMetadata: {
@@ -243,9 +291,20 @@ export async function onRequestPost({ request, env }) {
 
   const record = {
     id, title, prompt, negative, comment, tags, category, nsfw, submitter,
+    authorUrl, refEntry, ownerDigest: identity.digest, consentVersion: 1, consentAt: Date.now(),
+    ...(form.get('allowCodex') === '1' ? { codexConsentVersion: 1, codexConsentAt: Date.now() } : {}),
+    characterPrompts: characterSlots(topCharacters ?? stored[0]?.characterPrompts),
+    model: stored[0]?.model || cleanLine(form.get('model'), 80),
+    perImagePrompts: images.every(im => im.params && typeof im.rawTag === 'string' && typeof im.negative === 'string' && Array.isArray(im.characterPrompts)),
     images: stored, createdAt: Date.now(),
   };
-  await storeSubmission(env, { id, record, uploads, slot });
-
-  return json({ ok: true, id }, 201);
+  try {
+    await storeSubmission(env, { id, record, uploads, slot });
+  } catch (error) {
+    if (requestKey && await priorSubmission(env, identity)) return success();
+    if (requestKey && /already exists/.test(error.message)) return err('相同投稿正在处理，请稍后重试', 409);
+    throw error;
+  }
+  if (typeof context.waitUntil === 'function') context.waitUntil(queueCommunityNotification(env, record));
+  return success();
 }

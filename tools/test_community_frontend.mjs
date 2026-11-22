@@ -166,6 +166,7 @@ ${source}
   const promptSource = { className: '', textContent: '' };
   const elements = new Map([
     ['#subPreviews', previews],
+    ['#subMore', {open: false}],
     ['#subErr', errorBox],
     ['#subPromptSrc', promptSource],
     ['#subPrompt', { value: '' }],
@@ -207,7 +208,10 @@ ${source}
     },
   };
   let source = stripImports(submitSource);
+  // This fixture isolates serialized file processing. The browser suite covers card rendering.
+  source = source.replace('function paint() {', 'function paint() { $("#subPreviews").children = files.slice(); return;');
   source = `
+import {imageDraft} from '${new nativeURL('../site/assets/community/compose-core.js', import.meta.url).href}';
 const closeMask = () => {};
 const isMaskOpen = () => false;
 const openMask = () => {};

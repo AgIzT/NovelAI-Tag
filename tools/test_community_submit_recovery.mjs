@@ -45,6 +45,7 @@ function fixture({ d1 = true } = {}) {
 
 function request({ count = 2, originals = false } = {}) {
   const form = new FormData();
+  form.append('consent', '1');
   form.append('prompt', 'PRIVATE-PROMPT-MUST-NOT-BE-LOGGED');
   form.append('submitter', 'PRIVATE-SUBMITTER');
   for (let i = 1; i <= count; i++) {

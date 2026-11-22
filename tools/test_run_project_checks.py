@@ -336,7 +336,9 @@ class RunnerTests(unittest.TestCase):
             self.assertTrue(all(not check.private_data for check in runner.selected_checks(profile)))
         self.assertTrue(all(check.required for check in runner.CHECKS))
         self.assertEqual({check.id for check in runner.selected_checks("baseline")},
-                         {"nai_default_tags_community", "search_benchmark", "search_legacy_comparison"})
+                         {"search_benchmark", "search_legacy_comparison"})
+        self.assertTrue({"nai_default_tags_community", "community_codex", "community_refresh", "community_share",
+                         "community_favorites", "community_hub_backend", "community_nominations", "local_edition"}.issubset(runner.PROFILES["ci"]))
         self.assertIn("nai_default_tags", runner.PROFILES["ci"])
         self.assertIn("search_benchmark_public", runner.PROFILES["ci"])
         self.assertIn("audit_entrypoints", runner.PROFILES["windows"])

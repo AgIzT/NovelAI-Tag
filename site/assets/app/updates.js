@@ -20,6 +20,33 @@ let batches = [];
 let previews = {};
 let loaded = false;
 let loadingPromise = null;
+let communityActivity = null;
+let communityReadAt = 0;
+const COMMUNITY_READ_KEY = 'fadian-community-activity-seen';
+
+export function setCommunityActivity(activity) {
+  communityActivity = activity?.weekCount > 0 ? activity : null;
+  try { communityReadAt = Math.max(communityReadAt, Number(localStorage.getItem(COMMUNITY_READ_KEY)) || 0); } catch {}
+}
+
+export function markCommunityActivityRead() {
+  if (!communityActivity) return;
+  communityReadAt = Math.max(communityReadAt, communityActivity.latestAt || 0);
+  try { localStorage.setItem(COMMUNITY_READ_KEY, String(communityReadAt)); } catch {}
+}
+
+export function hasUnreadCommunityActivity() {
+  return Boolean(communityActivity && communityActivity.latestAt > communityReadAt);
+}
+
+function communityUpdateRow() {
+  if (!communityActivity) return '';
+  const { dayCount, weekCount, samples } = communityActivity;
+  const label = dayCount ? '近 24 小时新增 ' + dayCount + ' 组' : '近 7 天新增 ' + weekCount + ' 组';
+  const thumbs = (samples || []).slice(0, 3).map(item => '<img alt="" loading="lazy" src="' + esc(item.image) + '">').join('');
+  return '<button type="button" class="hub-activity" data-community-activity><span><b>共创广场</b><small>' +
+    esc(label) + '</small></span><span class="hub-activity-images">' + thumbs + '</span></button>';
+}
 
 const updatesActions = {
   openBatch: async () => {},
@@ -76,6 +103,7 @@ export function updatesDigest() {
 }
 
 export function markUpdatesRead() {
+  markCommunityActivityRead();
   const ids = readIds();
   for (const batch of batches) {
     for (const book of batch.books) ids.add(readKey(batch.id, book.codexId));
@@ -95,10 +123,10 @@ export function markBatchBookRead(batchId, codexId) {
 export function renderUpdatesList(container) {
   if (!container) return;
   if (!batches.length) {
-    container.innerHTML = '<div class="announcement-empty">暂无更新记录</div>';
+    container.innerHTML = communityUpdateRow() || '<div class="announcement-empty">暂无更新记录</div>';
     return;
   }
-  container.innerHTML = batches.map(batch => `
+  container.innerHTML = communityUpdateRow() + batches.map(batch => `
     <section class="update-day">
       <div class="update-day-head">
         <span class="update-day-date">${esc(formatBatchDate(batch.date))}</span>
@@ -132,6 +160,7 @@ export function renderUpdatesDigest(container, { limit = 3 } = {}) {
        <div class="update-pop-big is-quiet">暂无新更新</div>
        <div class="update-pop-sub">${digest.hasAny ? `最近一次 ${esc(formatBatchDate(digest.latestDate))}` : '暂无更新记录'}</div>`;
   container.innerHTML = `
+    ${communityUpdateRow()}
     <div class="update-pop-hero">${hero}</div>
     ${rows.length ? `<div class="update-pop-list">${rows.join('')}</div>` : ''}
     <div class="update-pop-foot">
@@ -177,6 +206,11 @@ function updateRow(batch, book, { showDate = false } = {}) {
    consumeLayer 交给调用方声明——从面板里点是「顶掉面板这一层」，从气泡里点没有层可顶；
    猜错会顶掉别人的浮层，所以不在这里推断。 */
 export function handleUpdateRowClick(event, { consumeLayer = false } = {}) {
+  if (event.target.closest?.('[data-community-activity]')) {
+    markCommunityActivityRead();
+    document.dispatchEvent(new CustomEvent('community:browse', { detail: { consumeLayer } }));
+    return { codexId: 'community' };
+  }
   const row = event.target.closest?.('[data-update-batch]');
   if (!row) return null;
   const batchId = String(row.dataset.updateBatch || '');

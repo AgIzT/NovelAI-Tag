@@ -1,5 +1,6 @@
 'use strict';
 
+import { communitySnapshot } from './_community-hub.js';
 import { readCanonical, writeCanonical, listRecordMetadata, readListedRecords } from './_record-store.js';
 
 // 投稿字段上限（前后端一致）
@@ -32,6 +33,42 @@ export function normImageParams(v) {
   return { source, via, verified: !!v.verified };
 }
 
+export function communityHttpUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw || raw.length > 2048) return '';
+  try {
+    const url = new URL(raw);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
+  } catch { return ''; }
+}
+
+export function communityRef(value) {
+  if (!value || typeof value !== 'object') return null;
+  const { codexId, entryId } = value;
+  if (typeof codexId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(codexId)
+    || codexId === 'community' || typeof entryId !== 'string' || !entryId.trim()
+    || entryId.length > 160 || cleanLine(entryId, 160) !== entryId) return null;
+  return { codexId, entryId, title: cleanLine(value.title, 160) };
+}
+
+export function characterSlots(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 12).flatMap((item, index) => {
+    const prompt = cleanText(item?.prompt, LIMITS.prompt);
+    const negative = cleanText(item?.negative, LIMITS.negative);
+    return prompt || negative ? [{ label: cleanLine(item.label, 40) || 'char' + (index + 1), prompt, negative }] : [];
+  });
+}
+
+export function imagePromptFields(image) {
+  const fields = {};
+  if (typeof image?.rawTag === 'string') fields.rawTag = cleanText(image.rawTag, LIMITS.prompt);
+  if (typeof image?.negative === 'string') fields.negative = cleanText(image.negative, LIMITS.negative);
+  if (Array.isArray(image?.characterPrompts)) fields.characterPrompts = characterSlots(image.characterPrompts);
+  if (image?.model) fields.model = cleanLine(image.model, 80);
+  return fields;
+}
+
 function clampDim(v) {
   const n = Math.floor(Number(v || 0));
   return Number.isFinite(n) && n > 0 && n <= 20000 ? n : 0;
@@ -49,6 +86,8 @@ export function normCommunityImage(im) {
   if (width && height) { out.width = width; out.height = height; }
   const params = normImageParams(im.params);
   if (params) out.params = params;
+  Object.assign(out, imagePromptFields(im));
+  if (/^[a-f0-9]{64}$/.test(im.contentHash || '')) out.contentHash = im.contentHash;
   if (IMAGE_LABELS.includes(im.label)) out.label = im.label; // 旧记录兼容
   return out;
 }
@@ -232,6 +271,10 @@ export function normalizeCommunityRecord(record, status = DEFAULT_COMMUNITY_STAT
   rec.negative = cleanText(rec.negative, LIMITS.negative);
   rec.comment = cleanText(rec.comment, LIMITS.comment);
   rec.submitter = cleanLine(rec.submitter, LIMITS.submitter);
+  rec.authorUrl = communityHttpUrl(rec.authorUrl);
+  rec.refEntry = communityRef(rec.refEntry);
+  rec.model = cleanLine(rec.model, 80);
+  if (Array.isArray(rec.characterPrompts)) rec.characterPrompts = characterSlots(rec.characterPrompts);
   rec.tags = normTags(rec.tags);
   rec.category = normCategory(rec.category);
   rec.nsfw = !!rec.nsfw;
@@ -254,8 +297,21 @@ export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
   const titleInput = has('title') ? e.title : rec.title;
   if (has('prompt')) rec.prompt = cleanText(e.prompt, LIMITS.prompt);
   if (has('negative')) rec.negative = cleanText(e.negative, LIMITS.negative);
+  if (rec.images[0] && (rec.perImagePrompts || 'rawTag' in rec.images[0])) {
+    if (has('prompt')) rec.images[0].rawTag = rec.prompt;
+    if (has('negative')) rec.images[0].negative = rec.negative;
+  }
   if (has('comment')) rec.comment = cleanText(e.comment, LIMITS.comment);
   if (has('submitter')) rec.submitter = cleanLine(e.submitter, LIMITS.submitter);
+  if (has('authorUrl')) {
+    rec.authorUrl = communityHttpUrl(e.authorUrl);
+    if (e.authorUrl && !rec.authorUrl) return { error: '主页链接需要使用 http 或 https' };
+  }
+  if (has('featured')) {
+    if (e.featured === true && !rec.featured) rec.featuredAt = now;
+    rec.featured = e.featured === true;
+  }
+  if (has('nominate')) rec.nominate = e.nominate === true;
   if (has('tags')) rec.tags = normTags(e.tags);
   if (has('category')) rec.category = normCategory(e.category);
   if (has('nsfw')) rec.nsfw = !!e.nsfw;
@@ -351,6 +407,7 @@ export async function moveCommunityRecord(env, found, nextStatus, updates = {}) 
   rec.status = status;
   rec.updatedAt = now;
   if (status === 'approved') {
+    rec.firstPublishedAt = Number(found.record.firstPublishedAt || found.record.publishedAt || now);
     rec.publishedAt = now;
     rec.hiddenAt = 0;
     rec.deletedAt = 0;
@@ -382,7 +439,14 @@ export function toEntry(env, rec) {
     tags: Array.isArray(rec.tags) ? rec.tags : [],
     category: normCategory(rec.category),
     nsfw: !!rec.nsfw,
+    ...(rec.rating || rec.level ? { rating: String(rec.rating || rec.level).toLowerCase() } : {}),
     submitter: rec.submitter || '',
+    authorUrl: communityHttpUrl(rec.authorUrl), model: cleanLine(rec.model, 80),
+    ...(rec.refEntry ? { refEntry: { codexId: rec.refEntry.codexId, entryId: rec.refEntry.entryId } } : {}),
+    ...(rec.featured === true ? { featured: true, featuredAt: Number(rec.featuredAt || rec.firstPublishedAt || rec.publishedAt || rec.createdAt || 0) } : {}),
+    ...(rec.characterPrompts ? { characterPrompts: characterSlots(rec.characterPrompts) } : {}),
+    ...(rec.perImagePrompts === true ? { perImagePrompts: true } : {}),
+    firstPublishedAt: Number(rec.firstPublishedAt || rec.publishedAt || 0),
     createdAt: rec.createdAt || 0,
     coverIndex: Number(rec.coverIndex || 0),
     images: (rec.images || []).map(im => {
@@ -391,6 +455,7 @@ export function toEntry(env, rec) {
       if (im.origKey) image.original = imageUrl(env, im.origKey);
       if (im.width && im.height) { image.width = im.width; image.height = im.height; }
       if (im.params) image.params = im.params;
+      Object.assign(image, imagePromptFields(im));
       if (IMAGE_LABELS.includes(im.label)) image.label = im.label;
       return image;
     }),
@@ -399,6 +464,7 @@ export function toEntry(env, rec) {
 
 export function toAdminEntry(env, rec, status = rec && rec.status) {
   const item = normalizeCommunityRecord(rec, status);
+  delete item.ownerDigest;
   return {
     ...item,
     images: (item.images || []).map((im, index) => {
@@ -411,6 +477,8 @@ export function toAdminEntry(env, rec, status = rec && rec.status) {
         width: Number(im && im.width || 0),
         height: Number(im && im.height || 0),
         params: im && im.params ? im.params : null,
+        hashChecked: Boolean(im?.contentHash),
+        ...imagePromptFields(im),
         label: String(im && im.label || ''),
         index,
       };
@@ -445,7 +513,11 @@ export async function rebuildCommunity(env) {
       // 同内容、同毫秒的重建也必须改变对象字节，防止 ETag 重复放行旧快照。
       revision: crypto.randomUUID(),
     };
-    const written = await bucket.put(aggregateKey, JSON.stringify(data), {
+    // 把安全动态摘要放在同一个 CAS 对象的开头。铃铛按字节范围读取，
+    // 下架与活动计数共享同一快照，不会由第二份过期文件重新带出缩图。
+    const snapshot = communitySnapshot(data);
+    const written = await bucket.put(aggregateKey, snapshot.body, {
+      customMetadata: snapshot.metadata,
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
       onlyIf: previous ? { etagMatches: previous.etag } : new Headers({ 'if-none-match': '*' }),
     });

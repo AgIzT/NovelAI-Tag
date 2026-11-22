@@ -73,6 +73,7 @@ const NAI_TEXTS = {
 
 function submitContext(fields, images) {
   const fd = new FormData();
+  fd.append('consent', '1');
   for (const [k, v] of Object.entries(fields)) fd.append(k, v);
   const metas = [];
   images.forEach((im, i) => {
@@ -325,6 +326,7 @@ function adminContext(method, path, body, query = '') {
   }
   const before = fullBucket.objects.size;
   const fd = new FormData();
+  fd.append('consent', '1');
   fd.append('prompt', 'queue full');
   fd.append('images', new File([new Uint8Array([1, 2, 3, 4])], '1.jpg', { type: 'image/jpeg' }));
   const res = await submitPost({

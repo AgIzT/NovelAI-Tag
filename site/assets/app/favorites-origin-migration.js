@@ -253,9 +253,7 @@ export async function createLibraryMigrationRestore({
       : key === COMMUNITY_FAVORITES_STORAGE_KEY ? communityRaw : null,
     setItem: () => {},
   }, codexes);
-  const community = readRaw(null, raws.communityRaw);
   const warnings = [];
-  let skipped = community.skippedCount;
   let library = null;
   let libraryBroken = false;
   if (raws.libraryRaw) {
@@ -266,6 +264,9 @@ export async function createLibraryMigrationRestore({
       libraryBroken = true;
     }
   }
+  // 旧域已经并库时，旧共创键只作故障恢复；重读会把已取消的收藏带回新域。
+  const community = readRaw(null, library?.communityMigrated ? null : raws.communityRaw);
+  let skipped = community.skippedCount;
   if (!library) {
     const legacy = readRaw(raws.legacyAtlasRaw, null);
     skipped += legacy.skippedCount;

@@ -285,15 +285,33 @@ export function splitWebuiParameters(text) {
   };
 }
 
-function naiV4CaptionText(data, key) {
-  const node = data && typeof data === 'object' ? data[key] : null;
-  const caption = node && typeof node === 'object' && node.caption && typeof node.caption === 'object' ? node.caption : {};
-  const parts = [];
-  if (caption.base_caption) parts.push(String(caption.base_caption));
-  for (const item of caption.char_captions || []) {
-    if (item && typeof item === 'object' && item.char_caption) parts.push(String(item.char_caption));
+function naiCharacters(positive, negative) {
+  const pos = Array.isArray(positive?.char_captions) ? positive.char_captions : [];
+  const neg = Array.isArray(negative?.char_captions) ? negative.char_captions : [];
+  const characters = [];
+  for (let index = 0; index < Math.max(pos.length, neg.length); index++) {
+    const prompt = String(pos[index]?.char_caption || '').trim();
+    const uc = String(neg[index]?.char_caption || '').trim();
+    if (prompt || uc) characters.push({ label: 'char' + (index + 1), prompt, negative: uc });
   }
-  return parts.join('\n').trim();
+  return characters;
+}
+
+function naiModel(value) {
+  const model = String(value || '');
+  if (/\b(?:nai|novelai).*?(?:v(?:ersion)?[\s._-]*|diffusion[\s._-]*)4[._-]5\b/i.test(model)) return 'NAI v4.5';
+  if (/\b(?:nai|novelai).*?(?:v(?:ersion)?[\s._-]*|diffusion[\s._-]*)5\b/i.test(model)) return 'NAI v5';
+  if (/\b(?:nai|novelai).*?(?:v(?:ersion)?[\s._-]*|diffusion[\s._-]*)4\b/i.test(model)) return 'NAI v4';
+  return '';
+}
+
+function exifFields(text) {
+  try {
+    const data = JSON.parse(text);
+    if (data?.Comment || data?.Description || data?.Software === 'NovelAI') return data;
+    if (data?.v4_prompt || data?.v4_negative_prompt) return { Software: 'NovelAI', Comment: data };
+  } catch {}
+  return { parameters: text };
 }
 
 function looksLikeComfyGraph(text) {
@@ -312,12 +330,17 @@ export function paramsFromFields(fields) {
   let prompt = '';
   let negative = '';
   let source = fields.Software || fields.Source || 'PNG';
+  let characterPrompts = [];
+  let model = naiModel(fields.Source);
 
   if (fields.Comment) {
     try {
-      const comment = JSON.parse(fields.Comment);
-      prompt = naiV4CaptionText(comment, 'v4_prompt') || String(comment.prompt || '');
-      negative = naiV4CaptionText(comment, 'v4_negative_prompt') || String(comment.uc || comment.negative_prompt || '');
+      const comment = typeof fields.Comment === 'string' ? JSON.parse(fields.Comment) : fields.Comment;
+      const pos = comment?.v4_prompt?.caption, neg = comment?.v4_negative_prompt?.caption;
+      prompt = String(pos?.base_caption ?? comment.prompt ?? '');
+      negative = String(neg?.base_caption ?? comment.uc ?? comment.negative_prompt ?? '');
+      characterPrompts = naiCharacters(pos, neg);
+      model ||= naiModel(comment.model);
       if (fields.Software === 'NovelAI' || prompt || negative) source = 'NovelAI';
     } catch {
       // 普通文本 Comment 不是错误；继续尝试 Description / parameters。
@@ -334,14 +357,15 @@ export function paramsFromFields(fields) {
     prompt = webui.prompt;
     negative = webui.negative;
     source = 'SD-WEBUI';
+    model = 'SD';
   }
 
   prompt = prompt.trim();
   negative = negative.trim();
-  if (prompt || negative) return { prompt, negative, source };
+  if (prompt || negative || characterPrompts.length) return { prompt, negative, source, model, characterPrompts };
   // ComfyUI：图里有节点图参数但没有可直接填表的 prompt 文本，只识别不填
   if (looksLikeComfyGraph(fields.prompt) || looksLikeComfyGraph(fields.workflow)) {
-    return { prompt: '', negative: '', source: 'ComfyUI' };
+    return { prompt: '', negative: '', source: 'ComfyUI', model: '', characterPrompts: [] };
   }
   return null;
 }
@@ -359,13 +383,15 @@ export async function extractTextParams(buffer) {
   if (kind === 'png') {
     const chunks = await readPngTextChunks(buffer);
     if (!chunks.length) return null;
-    const result = paramsFromFields(fieldsFromChunks(chunks));
+    const fields = fieldsFromChunks(chunks);
+    const exif = chunks.find(chunk => chunk.type === 'eXIf');
+    const result = paramsFromFields(exif ? { ...fields, ...exifFields(exif.text) } : fields);
     return result ? { ...result, via: 'text' } : null;
   }
   if (kind === 'jpg' || kind === 'webp') {
     const comment = readExifUserComment(buffer);
     if (!comment) return null;
-    const result = paramsFromFields({ parameters: comment });
+    const result = paramsFromFields(exifFields(comment));
     return result ? { ...result, via: 'exif' } : null;
   }
   return null;

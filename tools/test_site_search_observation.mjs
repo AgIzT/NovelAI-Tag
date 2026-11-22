@@ -156,6 +156,7 @@ for (const scope of ['codex', 'site', 'favorites']) {
     state, window: { scrollY: 0 }, cancelSiteSearchObservation: () => f.analytics.cancelSearch(),
     cancelOpeningUpgrade() {}, cancelCodexSwitch() {}, virtualView: () => state.siteSearchView, invalidateOrganizeRequest() {},
     parseSearchQuery, prepareSearchZh, prepareViewBaseCodex: async () => state.codex,
+    syncCommunityBrowseCodex() {}, reconcileCommunityView: codex => codex,
     normalizeCodexRoutePath: () => [], commitCodexView: (_seq, _options, render) => render(),
     showSkeleton() {}, hideSkeleton() {}, setLoading() {}, clearMasonry() {}, setOnlyFavControl() {},
     buildSiteSearchCodex: () => new Promise(resolve => pending.push(resolve)),

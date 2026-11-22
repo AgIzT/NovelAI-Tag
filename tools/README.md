@@ -136,9 +136,15 @@
 
 ## 🧪 测试
 
+- `test_community_composer.mjs` 用合成 PNG 字段、JPEG/WebP EXIF 字节和 multipart 检查角色原始序号、模型识别、逐图草稿、两种授权和手动回填。
+
+- `verify_community_codex.py` 用独立 Chrome 和本机内存投稿夹具，验证顶栏入口、精选与分类、旧链接同图、喜欢、收藏迁移、撤回后刷新和故障重试。桌面与手机视口证据在 `output/playwright/community-hub/`。
+- `verify_community_composer.py` 以独立 Chrome 与回环夹具验证 PNG 查参、套图及拆条、响应丢失后的重试、投稿人状态和快审按键。截图位于 `output/playwright/community-composer/`。
+- `verify_community_return.py` 启动一次性的 `community_hub_preview.mjs` 与独立 Chrome，通过真实 Pages handlers 验证从无图词条返图、精选、逐图角色词、改说明重审及撤回。截图位于 `output/playwright/community-return/`。两个用例均在回环试用环境中提交图片和审核，结束后关闭所启进程。
+
 测试文件也属于全量台账，按子系统分组；运行组合由被改功能的完成标准或对应 Playbook 决定。
 
-- Python · 工程自检：`test_run_project_checks.py` 验零用例、缺输入/运行时、跳过、超时、结果汇总、环境清理、路径及证据边界；使用合成临时文件。`test_project_audit_entrypoints.py` 在 Windows 用假 Python 验工程自检入口的退出码、GBK 恢复与总菜单动作委托；不运行真实发布或生产命令，不代替实体控制台键盘交互。公开 CI 仅运行 runner 的 ci/windows 两组，运行结果和已知基线缺口同时保留；main 默认尾段、公共搜索、渲染契约、统计只读权限、匹配工具与中转站缓存/存储协调回归纳入 ci，VM 模块测试由白名单显式传入所需 Node 参数；待合并社区入口、真实数据采样与旧实现比较单列 baseline，缺模块或不可比较保持 BLOCKED。CI 按 `requirements.txt` 安装项目测试依赖。
+- Python · 工程自检：`test_run_project_checks.py` 验零用例、缺输入/运行时、跳过、超时、结果汇总、环境清理、路径及证据边界；使用合成临时文件。`test_project_audit_entrypoints.py` 在 Windows 用假 Python 验工程自检入口的退出码、GBK 恢复与总菜单动作委托；不运行真实发布或生产命令，不代替实体控制台键盘交互。公开 CI 仅运行 runner 的 ci/windows 两组，运行结果和已知基线缺口同时保留；main 默认尾段、公共搜索、渲染契约、统计只读权限、匹配工具与中转站缓存/存储协调回归纳入 ci，VM 模块测试由白名单显式传入所需 Node 参数；共创适配、审核刷新、实时分享、旧收藏迁移、投稿后端、入典与离线包覆盖进入 ci。真实搜索数据采样与旧实现比较保留在 baseline，不可比较时为 BLOCKED。CI 按 `requirements.txt` 安装项目测试依赖。
 
 - Node · 匿名产品统计：`test_site_analytics.mjs`（显式关闭工厂、DNT/GPC 零发送、内存队列、限频、超时、无重试/标识/持久化）；`test_site_metrics_backend.mjs`（真实内存 SQLite migration、同源、字节上限、严格字段枚举、未迁移 disabled、原子全站限额、保留期与已认证聚合报表）；`test_site_metrics_hooks.mjs`（实际复制/分享/导出/过滤函数体的内存依赖回放，成功时序与取消/失败排除）；`test_site_search_observation.mjs`（800ms 前清空/历史提前返回、导航及结果更新取消、无效回调、新旧代次与三个作用域的有效完成）；`test_site_metrics_production.mjs`（独立只读权限/到期、不能进入管理员接口、保留期清理边界及无关表不变）。只读源码和内存夹具，不联网、不写用户存储或生产；不代替真实 Pages Functions 与浏览器验收。后端两项与 `test_site_search_observation.mjs` 在 ci 档。
 - Node · 所长生日送祝福：`test_birthday_wishes_backend.mjs`（migration 0006 只新建两张表、UTC 生日窗口边界、按年累计与跨日分行、加盐 IP 与全站每分钟限额、超额整批不计、请求体只收 `{"count":1–100}`）。冻结时钟与内存 SQLite，不联网、不碰生产。
@@ -147,7 +153,7 @@
 - Worker · `site-metrics-maintenance/worker.js` 与同目录 `wrangler.jsonc`：统计过期清理的独立 Cron Worker；部署会创建或更新具名 Worker/计划，运行会删除目标 D1 的过期统计行，绝不删除社区表；无公开 HTTP 维护接口，不随菜单程序发布自动部署。须核对目标配置并取得生产授权。
 
 - Python · 导入与数据：`test_apply_pack_names.py`、`test_backfill_pack_image_prompts.py`、`test_import_docx_codex.py`、`test_import_nai5_artist_dictionary.py`、`test_import_nai5_single_artist_webp.py`、`test_import_nai5_community_pack.py`、`test_import_mengshen_korean_pack.py`、`test_import_wof_artist_strings.py`、`test_pack_import_core.py`、`test_clean_nai_default_tags.py`、`test_preserved_display_policy.py`、`test_pack_character_prompts.py`、`test_suozhang_char_prompts.py`。
-- Node · 默认尾段：`test_nai_default_tags.mjs`；Python/JS 共用 `fixtures/nai_default_tags.json`，覆盖重复尾段、混序、NAI reset、前文原样保留与 main 实际加载；`test_nai_default_tags_community.mjs` 独立验证待合并模块的适配与加载，缺模块为 BLOCKED，不导入空壳。
+- Node · 默认尾段：`test_nai_default_tags.mjs`；Python/JS 共用 `fixtures/nai_default_tags.json`，覆盖重复尾段、混序、NAI reset、前文原样保留与 main 实际加载；`test_nai_default_tags_community.mjs` 验证在线共创适配器的主正向与逐图正向归一，以及真实 fetchCodex 接线。两个用例均在 ci 档。
 - Python · 匹配与编辑：`test_codex_update_match.py`、`test_suozhang_r18_merge_match.py`、`test_import_suozhang_models.py`、`test_import_suozhang.py`、`test_edit_server.py`、`test_nai_api_review_server.py`。
 - Node · 本地编辑器目录调序：`test_category_order.mjs`（真实节点与图片列表排序、组内原序、实际过滤链接线、收藏 / 全站搜索排序边界、空目录、旧书原序、分级及缓存失效；仅内存夹具，不写用户数据）。
 - Python · 本地版：`test_build_local_edition.py`（在临时目录核对生成站点边界，不运行 PyInstaller）。
@@ -167,6 +173,7 @@
 - Python · 发布与安全：`test_build_share_index.py`、`test_sync_r2.py`、`test_publish_data_r2.py`、`test_publish_safety.py`、`test_publish_entrypoints.py`、`test_favorites_origin_migration_browser.py`、`test_python_tool_safety.py`、`test_lint_docs.py`。
 - Node · 首屏加载：`test_module_preload.mjs`（`index.html` 的 modulepreload 与模块入口的整张静态 import 图一致，漏写或多写都失败）、`test_initial_codex.mjs`（`init()` 与首屏预热共用的选书规则）、`test_image_queue.mjs`（卡片图片调度：可见先下限并发、屏外后下、撤队与取消、缓存直通、卡住让位）、`test_opening_slices.mjs`（备注模板跨语言还原、开场包今日画师查表与 FNV-1a 对拍）。Python 侧对应 `test_codex_note_pack.py`（无损打包/幂等/还原、分享索引兼容与开场包权限视图/过期清理）。首屏预热与内联数据源配置的接线在 `test_data_source.mjs`。前三项在 `run_project_checks.py` 的 quick 与 ci。
 - Node · 数据与路由：`test_entry_aliases.mjs`（同书套图合并的收藏、深链及分享门控）、`test_data_source.mjs`、`test_data_proxy.mjs`、`test_r2_proxy.mjs`、`test_share_backend.mjs`、`test_codex_route_compat.mjs`、`test_path_code.mjs`、`test_404_page.mjs`。
+- Node · 共创广场：`test_community_codex.mjs` 核对分级、真实封面与原序逐图参数（quick / ci），`test_community_refresh_runtime.mjs` 核对审核与视图返回竞态，`test_community_codex_backend.mjs` 核对实时分享和旧链接，`test_community_hub_backend.mjs` 核对投稿、授权、撤改、话题、活动与通知（ci）。另有 `test_community_actions.mjs` 核对喜欢与本机投稿入口。
 - Node · 共创与后台：`test_admin_community_backend.mjs`、`test_admin_feedback_backend.mjs`、`test_community_backend_low_risk.mjs`、`test_community_frontend.mjs`、`test_community_frontend_low_risk.mjs`、`test_community_likes_backend.mjs`、`test_community_submit_backend.mjs`、`test_community_router_url.mjs`。`test_community_rebuild.mjs` 以真实 handler + 内存 R2 的确定性交错验证聚合条件写：已成功下架不被旧快照覆盖、首次创建、同毫秒同内容 ETag、重读重试、冲突耗尽错误传播及分页；纳入 runner 的 ci 组，不联网、不写生产，不替代真实 R2 平台验收。
 - Node · 投稿失败恢复：`test_community_submit_recovery.mjs` 用真实 handler、合成内存 R2 与 SQLite 验每个缩略图/原图写入点失败、写入已完成/晚到但响应失败、条件首建冲突、补偿失败、恢复清单失败及待审占位。纳入 ci 组；仅写内存，不扫描或清理历史对象，不联网，不替代真实 R2/D1 平台验收。
 - Node · 主站状态与交互：`test_access.mjs`（四态评级 / 显式 NSFW 与 R18G 路径 / 虚拟来源总闸）、`test_atlas_access_runtime.mjs`（撤权清场、在途换书与反馈异步回写）、`test_browser_history.mjs`、`test_history_storage.mjs`、`test_edit_client.mjs`、`test_search_data.mjs`、`test_search_directories.mjs`、`test_render_ui.mjs`、`test_modal_dismiss.mjs`、`test_modal_layers.mjs`（共享模态生命周期、顶层键盘归属、同一事件不连关下层与语义回焦）、`test_select_menu.mjs`（受控值、键盘/Tab、选项重绘回焦、外点、页面隐藏及销毁解绑）、`test_copy.mjs`、`test_beta_banner.mjs`、`test_local_ownership.mjs`、`test_resume_prompt.mjs`、`test_page_glow.mjs`（梦境动态背景与 `--page-wash` 几何防漂移、跟手收敛）、`test_card_depth.mjs`（卡片悬停立体的倾斜方向、宽高比收角、图片平移上限、按压与弹簧收敛）、`test_masonry_viewport.mjs`（视口、手机密度、同宽实测与列保留、布局输入失效、容器终态宽度锁／反向接管／收尾去重）、`test_skeleton_transition.mjs`。
@@ -178,7 +185,7 @@
 - 中转站复制与权限：`test_tag_relay_access.mjs` 保留真实模块导入，覆盖正向／负面／全部按钮的剪贴板文本、成品记录和权限守卫；使用内存 DOM、存储及剪贴板探针，不接系统剪贴板。纳入 `run_project_checks.py` 的 quick 与 ci，防止测试注入依赖掩盖生产漏导入。
 - Node · 中转站文本编辑：`test_relay_text.mjs`（文本扫描、折叠与禁用守卫、输出去重、权重范围）、`test_prompt_fragments.mjs`（选择 / 输入分隔、权重边界与原文保留）、`test_copy_fragments.mjs`（准确复制范围、成功收录与异步来源快照）、`test_tag_relay_v3.mjs`（保留的旧库迁移、片段身份、编译、历史与备份）、`test_tag_relay_v4.mjs`（三格式 × 两连接迁移逐字节比较、文本持久化、revision、GC、历史与备份）。仅使用内存夹具，不写用户方案存储；旧节点编辑器测试已随实现删除。
 - Python · 中转站文本内核：`verify_relay_editor.py`（独立 Chrome profile、回环临时端口只服务内存夹具与真实 `site/assets`，断言镜像 CSS / 几何 / 实际字符落点、原生撤销、选区和拖放；`--only` 筛选用例）。写 `output/relay-plana-editor-20260921/browser-acceptance/` 截图及结果，`--out-dir` 可指定；不接用户浏览器、不写方案库，不替代真实系统输入法或实体手机验收。
-- Node · 收藏夹 V2：`test_favorites_library_core.mjs`、`test_favorites_library_store.mjs`、`test_favorites_backup_store.mjs`、`test_favorites_backup_v2.mjs`、`test_favorites_backup_ui.mjs`、`test_favorites_view.mjs`、`test_favorites_route.mjs`；浏览器模块测试加载器为 `favorites-library-test-loader.mjs`。
+- Node · 收藏夹 V2：`test_favorites_community_migration.mjs`（旧社区收藏与 V1 / V2 备份归一、备注 / 夹关系保留、双标记防复活、保存顺序与故障补偿重试；只用内存存储）、`test_favorites_library_core.mjs`、`test_favorites_library_store.mjs`、`test_favorites_backup_store.mjs`、`test_favorites_backup_v2.mjs`、`test_favorites_backup_ui.mjs`、`test_favorites_view.mjs`、`test_favorites_route.mjs`；浏览器模块测试加载器为 `favorites-library-test-loader.mjs`。
 - Node · 收藏取件码：`test_favorites_pickup_backend.mjs`（后端路由、限流、一次性与前后端防漂移）；D1 用 `sqlite-d1-test-harness.mjs` 以 `node:sqlite` 模拟，喜欢后端测试共用。
 - Node · 投稿 / 反馈防护：`test_submission_guards.mjs`（D1 原子限额与待审名额、D1 不可用时退回、公开反馈快照与推送回写的条件写）；R2 用 `memory-r2-test-harness.mjs`（etag、Headers/对象形式的 `onlyIf` 条件写及首次创建 `*`、可选模拟延迟与读后插入钩子），反馈/共创后台测试共用。共享夹具用递增 ETag，聚合交错测试另用内容哈希 ETag 覆盖同内容版本重复；两者均不是生产存储。
 
@@ -224,3 +231,9 @@
 - 工具生成 `output/` 不等于正式数据已应用，更不等于 R2 或 Pages 已发布。
 
 > 归档脚本的配套测试跟着脚本一起进了 `tools/attic/`：`attic/test_merge_nai45_artist_books.py`、`attic/test_merge_nai45_community_packs.py`。它们不在上面的现役清单里，必须逐文件运行，不能把通配符当成台账登记。
+
+## 共创精选入典
+
+- `import_community_nominations.py` 由「单项工具/共创精选入典.bat」或总控台更多工具 19 启动。审核页将已获作者单独署名入典许可的公开作品标为待入典；双击后输入后台口令，工具通过固定站点管理 API 只读取清单与原图，在 `output/community-nominations/` 生成逐图哈希、许可来源、角色及阻塞项报告。它创建或向专用的本地共创精选册增量追加，已有条目不覆盖。核对计划后输入 y，或显式传 `--apply`，才写本地书目、图包与媒体。若权利、哈希、原图、分级或参数不齐，先回审核页处理。应用前重新核对名单，保留修改前备份。书目正式发布仍由菜单 4 单独处理。
+- `test_community_nominations.py` 用临时册和合成 PNG 验多图先后、角色、署名、授权、原图、重复执行及已失效的入典请求。 `test_community_hub_backend.mjs` 用内存 R2 验授权、幂等、作者回执、撤回、摘要、重复图、主题及通知合并，无生产请求。
+- `community_hub_preview.mjs` 通过「单项工具/共创联调预览.bat」或总控台更多工具 20 在独立回环端口运行真实页面与投稿/审核/喜欢 Functions；浏览器打开终端打印的主站或审核网址，演示口令为 `community-demo`。两角色 PNG 在 `/demo/return.png`，可直接另存、拖入或粘贴。合成书目与 R2 / SQLite 写入仅在进程内存，关闭即重置；浏览器端使用同源资源，缺少本机常规样图时回退合成图，不读取云端配置、不发手机通知。需支持 node:sqlite 的 Node 22.13+。命令行可用 `node tools/community_hub_preview.mjs --port 0` 选择空闲端口。

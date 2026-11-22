@@ -25,6 +25,7 @@ function harness() {
     isCodexLocked: () => false,
     closeLightbox: noop,
     primeResourceHints: noop,
+    COMMUNITY_CODEX_ID: 'community', syncCommunityActions: noop, syncCodexPickerCounts: noop,
     codexPickerTitle: () => '',
     updateCodexPickerState: noop,
     decodeCodexPathCode: () => [],
@@ -47,6 +48,7 @@ function harness() {
   };
   const api = new Function(...Object.keys(deps), `
     let codexLoadSeq = 1;
+    let communityDeferredDeepLink = null;
     let favoritesFolderHistoryActive = false;
     ${renderSource}
     return { renderCodexView, nextLoad: () => ++codexLoadSeq };

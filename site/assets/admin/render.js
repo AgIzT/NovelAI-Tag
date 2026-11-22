@@ -345,6 +345,10 @@ function contentRow(item) {
           <b>${escHtml(item.title || '未命名投稿')}</b>
           <span class="badge accent">${escHtml(category)}</span>
           ${item.nsfw ? '<span class="badge red">NSFW</span>' : ''}
+          ${item.featured ? '<span class="badge accent">精选</span>' : ''}
+          ${item.nominate ? '<span class="badge">待入典</span>' : ''}
+          ${item.duplicateImages?.length ? '<span class="badge red">相同图片</span>' : ''}
+          ${item.images?.some(image => image.params?.verified) ? '<span class="badge green">原图参数已验证</span>' : ''}
         </div>
         <div class="row-meta">
           <span>${escHtml(item.submitter || '匿名')}</span>

@@ -4,7 +4,7 @@ import { animateUi, cancelUiMotion } from './ui-motion.js';
 import { formatRecentTime } from './history.js';
 import { fetchDataJson } from '../data-source.js';
 import {
-  loadUpdates, updatesDigest, renderUpdatesList, markUpdatesRead, handleUpdateRowClick,
+  loadUpdates, updatesDigest, renderUpdatesList, markUpdatesRead, handleUpdateRowClick, hasUnreadCommunityActivity,
 } from './updates.js';
 
 const READ_STORAGE_KEY = 'fadian-ann-read-ids';
@@ -90,7 +90,7 @@ export function openAnnouncementsPanel(trigger = document.activeElement, { histo
 
 /* 未读优先：有更新就先开更新页，其次公告，都读完了回到公告。 */
 function defaultTab() {
-  if (updatesDigest().entries > 0) return 'updates';
+  if (updatesDigest().entries > 0 || hasUnreadCommunityActivity()) return 'updates';
   if (hasUnreadAnnouncements()) return 'announcements';
   return 'announcements';
 }
@@ -186,16 +186,17 @@ export function updateAnnouncementBadge() {
   const count = $('#updatesCount');
   const digest = updatesDigest();
   const annUnread = hasUnreadAnnouncements();
-  const unread = annUnread || digest.batches > 0;
+  const unreadBatches = digest.batches + Number(hasUnreadCommunityActivity());
+  const unread = annUnread || unreadBatches > 0;
   if (count) {
-    count.textContent = digest.batches > 0 ? String(digest.batches) : '';
-    count.hidden = digest.batches <= 0;
+    count.textContent = unreadBatches ? String(unreadBatches) : '';
+    count.hidden = !unreadBatches;
   }
-  if (dot) dot.hidden = !annUnread || digest.batches > 0;
+  if (dot) dot.hidden = !annUnread || unreadBatches > 0;
   const btn = $('#announcementsBtn');
   if (btn) btn.classList.toggle('has-unread', unread);
   const tabDots = {
-    updates: digest.entries > 0,
+    updates: digest.entries > 0 || hasUnreadCommunityActivity(),
     announcements: annUnread,
   };
   document.querySelectorAll('[data-tab-dot]').forEach(node => {

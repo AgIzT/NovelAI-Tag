@@ -13,6 +13,7 @@ import {
   collectCommunityEdits, collectFeedbackUpdate,
   resetParamsRecheckMemo, setParamsRecheckErrorHandler,
 } from './editor.js';
+import { bindTopicEditor } from './topic.js';
 
 let toastTimer;
 let searchTimer;
@@ -21,6 +22,7 @@ let loadController = null;
 
 export function initActions() {
   setParamsRecheckErrorHandler(handleError);
+  bindTopicEditor(handleError);
   syncTheme();
   bindTopbar();
   bindNavigation();
@@ -263,6 +265,8 @@ function bindDelegates() {
       closeDetail();
       return;
     }
+    const quick = event.target.closest('[data-quick-review]');
+    if (quick) { quickReview(quick.dataset.quickReview); return; }
     const action = event.target.closest('[data-action]');
     if (action) {
       runCommunityAction(action.dataset.action);
@@ -281,6 +285,7 @@ function bindDelegates() {
 
 function bindKeyboard() {
   document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.repeat || document.getElementById('communityTopicDialog')?.open) return;
     const editing = isEditingTarget(event.target);
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       if (state.view === 'feedback' && selectedFeedback()) {
@@ -309,6 +314,11 @@ function bindKeyboard() {
       return;
     }
     if (editing || state.busy || state.view === 'dashboard' || state.view === 'feedback') return;
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+      && state.status === 'pending' && selectedItem()?.status === 'pending') {
+      const quick = {a:'approve', n:'nsfw', f:'feature', r:'reject'}[event.key.toLowerCase()];
+      if (quick && !$('#reviewRejectBox')?.open) { event.preventDefault(); quickReview(quick); return; }
+    }
     if (event.shiftKey && event.key === 'Enter' && state.status === 'pending' && selectedItem()) {
       event.preventDefault();
       runCommunityAction('approve');
@@ -385,6 +395,14 @@ async function loadCurrent({ feedbackCursor = '' } = {}) {
   }
 }
 
+function quickReview(action) {
+  if (state.busy || state.loading || state.view !== 'content' || selectedItem()?.status !== 'pending') return;
+  if (action === 'nsfw') { $('#editNsfw').click(); return; }
+  if (action === 'feature') { $('#editFeatured').checked = true; runCommunityAction('approve'); return; }
+  if (action === 'reject') { const box = $('#reviewRejectBox'); box.open = true; $('#reviewRejectReason').focus(); return; }
+  if (action === 'approve') runCommunityAction('approve');
+}
+
 async function runCommunityAction(action) {
   if (state.busy || state.loading) return;
   const item = selectedItem();
@@ -397,7 +415,13 @@ async function runCommunityAction(action) {
 
   const body = { id: item.id, status: item.status };
   if (savesEdits) body.edits = edits;
-  if (['reject', 'unpublish'].includes(action)) {
+  if (action === 'reject') {
+    const reason = $('#reviewRejectNote')?.value.trim() || $('#reviewRejectReason')?.value.trim();
+    if (!reason) { quickReview('reject'); toast('请为投稿人选择或填写退回原因'); return; }
+    body.publicReason = reason;
+    body.adminNote = edits.adminNote;
+  }
+  if (action === 'unpublish') {
     const reason = requestReason(action, edits.adminNote || item.adminNote || '');
     if (reason == null) return;
     body.reason = reason;
@@ -444,6 +468,11 @@ async function runBatch(action, options = {}) {
     if (reason == null) return;
     payload.reason = reason;
     payload.adminNote = reason;
+  }
+  if (action === 'reject' && !payload.publicReason) {
+    const publicReason = prompt('给这批投稿人的退回原因（作者可见）', '');
+    if (publicReason == null || !publicReason.trim()) return;
+    payload.publicReason = publicReason.trim().slice(0, 200);
   }
   if (action === 'restore') payload.targetStatus = 'hidden';
   const limitNote = deferredCount ? `（单次最多 100 条，另有 ${deferredCount} 条会保持选中）` : '';

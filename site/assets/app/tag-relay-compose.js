@@ -257,6 +257,8 @@ function renderOutput() {
   mergedNote(refs.negativeMeta, `${negative.tokens.length} 段 · ${latest.negative.length} 字符`, negative.merged);
   refs.copyPositive.disabled = !latest.positive; refs.copyNegative.disabled = !latest.negative;
   refs.copyAll.disabled = !latest.positive && !latest.negative;
+  const submit = document.getElementById('communityRelaySubmit');
+  if (submit) submit.disabled = refs.copyAll.disabled;
   refs.copyPositiveHint.textContent = latest.positive ? `${positive.tokens.length} 个正向 tag` : '还没有正向内容';
   refs.outputSummary.textContent = `${FORMAT_LABELS[outputFormat]} · ${JOIN_LABELS[joinMode]}`;
   refs.dedupe.checked = editor.getSession().dedupe;
@@ -518,6 +520,12 @@ export function setupRelayCompose(root) {
   refs.copyPositive.onclick = event => copyOutput('positive', event.currentTarget);
   refs.copyNegative.onclick = event => copyOutput('negative', event.currentTarget);
   refs.copyAll.onclick = event => copyOutput('both', event.currentTarget);
+  q('#communityRelaySubmit')?.addEventListener('click', event => {
+    document.dispatchEvent(new CustomEvent('community:compose', { detail: {
+      trigger: event.currentTarget, prompt: compiledChannel('positive').text,
+      negative: compiledChannel('negative').text,
+    } }));
+  });
   setupMobileOutput(scope, q);
   setupPlanActions(scope, q); openPlan(getActivePlan(relayState())); subscribeRelay(syncStoredState);
   onTagZhChange(() => { warmComposeTranslations(); editor.render(); });

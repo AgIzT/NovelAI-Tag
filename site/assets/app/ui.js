@@ -424,6 +424,9 @@ export function bindUI() {
         const plan = parseSearchQuery(searchInput.value, state.searchFilterValues);
         const query = splitSearchPhrases(plan);
         if (query) await applySearchConditions({ query, filterValues: plan.filterValues }, { canonicalize: true });
+      } else if (action?.id === 'community-submit-search') {
+        const tags = parseSearchQuery(searchInput.value, state.searchFilterValues).positiveTerms;
+        document.dispatchEvent(new CustomEvent('community:compose', { detail: { trigger: document.activeElement, tags } }));
       } else if (action?.id === 'clear-filters') {
         await applySearchConditions({ filterValues: [] });
       } else if (action?.id === 'clear-all') {
@@ -1063,6 +1066,11 @@ export function bindUI() {
     openMask(mask, trigger, { historyMode: replaceLayer ? 'replace' : 'push' });
   };
   const onboardingBtn = $('#onboardingBtn');
+  $('#communityInspectorMenu')?.addEventListener('click', () => {
+    const historyMode = topHistoryLayerId() === 'more-menu' ? 'replace' : 'push';
+    closeMore({ historyMode: 'none' });
+    document.dispatchEvent(new CustomEvent('community:inspect', { detail: { trigger: moreBtn, historyMode } }));
+  });
   if (onboardingBtn) {
     onboardingBtn.onclick = () => {
       const topLayer = topHistoryLayerId();

@@ -302,8 +302,10 @@ assert.deepEqual(merged.result, {
     'alpha:alpha-1',
     'alpha:alpha-existing',
     'beta:beta-new-domain',
+    'community:community-existing',
+    'community:community-old',
   ],
-  communityIds: ['community-existing', 'community-old'],
+  communityIds: [],
 });
 assert.deepEqual(merged.plan.stats.all, {
   current: 3,
@@ -433,7 +435,7 @@ const rollbackStorage = new MemoryStorage({
   [ATLAS_FAVORITES_STORAGE_KEY]: originalAtlas,
   [COMMUNITY_FAVORITES_STORAGE_KEY]: originalCommunity,
 });
-rollbackStorage.failOnceFor = COMMUNITY_FAVORITES_STORAGE_KEY;
+rollbackStorage.failOnceFor = 'fadian-favs-v2';
 await expectCode('STORAGE_WRITE_FAILED', () => createFavoritesMigrationRestore({
   message: payload('rollback', {
     atlasKeys: ['beta:beta-old'],
@@ -539,8 +541,9 @@ assert.equal(rollbackStorage.getItem(COMMUNITY_FAVORITES_STORAGE_KEY), originalC
   assert.deepEqual(JSON.parse(storage.getItem(ATLAS_FAVORITES_STORAGE_KEY)), [
     'alpha:alpha-current',
     'alpha:alpha-old',
+    'community:community-old',
   ]);
-  assert.deepEqual(JSON.parse(storage.getItem(COMMUNITY_FAVORITES_STORAGE_KEY)), ['community-old']);
+  assert.ok(JSON.parse(storage.getItem('fadian-favs-v2')).items.some(item => item.key === 'community:community-old'));
   assert.equal(changed, 1);
   assert.equal(refreshed, 1);
   assert.equal(readFavoritesMigrationMarker(storage).status, 'migrated');
@@ -689,8 +692,9 @@ const readLibrary = storage => JSON.parse(storage.getItem(FAVORITES_LIBRARY_STOR
   });
   const moved = await libraryMigrate({ message, nonce: 'v2-merge', storage, codexes });
   assert.deepEqual(moved.warnings, []);
-  assert.deepEqual(moved.result.atlasKeys.slice().sort(), ['alpha:alpha-1', 'alpha:alpha-current', 'beta:beta-old']);
-  assert.deepEqual(moved.result.communityIds.slice().sort(), ['community-current', 'community-old']);
+  assert.deepEqual(moved.result.atlasKeys.slice().sort(), ['alpha:alpha-1', 'alpha:alpha-current', 'beta:beta-old',
+    'community:community-current', 'community:community-old']);
+  assert.deepEqual(moved.result.communityIds, []);
   assert.equal(moved.plan.stats.all.added, 3);
   const stored = readLibrary(storage);
   const mine = stored.folders.find(folder => folder.name === '我的画风');
@@ -707,6 +711,15 @@ const readLibrary = storage => JSON.parse(storage.getItem(FAVORITES_LIBRARY_STOR
 }
 
 // V2 损坏：退回 V1 镜像只带回收藏条目并说明；全都读不了则不写入。
+{
+  const unified = { ...JSON.parse(oldLibraryRaw()), communityMigrated: true };
+  const recovered = await libraryMigrate({ nonce: 'unified',
+    message: libraryPayload('unified', { libraryRaw: JSON.stringify(unified), communityRaw: '["unfavorited"]' }),
+    storage: new MemoryStorage(), codexes });
+  assert.ok(!recovered.result.atlasKeys.includes('community:unfavorited'), '并库后的旧站社区镜像不能复活取消收藏');
+}
+
+// 当前 V2 损坏时仍允许通过旧镜像找回。
 {
   const storage = new MemoryStorage();
   const fallback = await libraryMigrate({
@@ -747,8 +760,8 @@ const readLibrary = storage => JSON.parse(storage.getItem(FAVORITES_LIBRARY_STOR
     storage,
     codexes,
   });
-  assert.deepEqual(v1Only.result.atlasKeys, ['alpha:v1-a']);
-  assert.deepEqual(v1Only.result.communityIds, ['community-v1']);
+  assert.deepEqual(v1Only.result.atlasKeys, ['alpha:v1-a', 'community:community-v1']);
+  assert.deepEqual(v1Only.result.communityIds, []);
   assert.match(v1Only.warnings.join(), /1 条格式异常/);
 }
 
@@ -762,7 +775,7 @@ for (const [code, message, nonce] of [
   await expectCode(code, () => libraryMigrate({ message, nonce, storage: new MemoryStorage(), codexes }));
 }
 
-// 共创收藏写入失败时，两类收藏都回到找回前。
+// 新库写入失败时，两类收藏都回到找回前，旧共创键保留原字节。
 {
   const storage = new MemoryStorage({
     [ATLAS_FAVORITES_STORAGE_KEY]: '["alpha:alpha-before"]',
@@ -770,7 +783,7 @@ for (const [code, message, nonce] of [
   });
   await adapterFor(storage, codexes).readCurrent({ storage, codexes });
   const libraryBefore = storage.getItem(FAVORITES_LIBRARY_STORAGE_KEY);
-  storage.failOnceFor = COMMUNITY_FAVORITES_STORAGE_KEY;
+  storage.failOnceFor = FAVORITES_LIBRARY_STORAGE_KEY;
   await expectCode('STORAGE_WRITE_FAILED', () => libraryMigrate({
     message: libraryPayload('v2-rollback', { libraryRaw: oldLibraryRaw(), communityRaw: '["community-old"]' }),
     nonce: 'v2-rollback',

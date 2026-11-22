@@ -3,7 +3,12 @@ import { $, esc, safeJsonParse, updateSearchClear, prefersReducedMotion } from '
 import { setupSiteAnalytics, recordSiteEvent, beginSiteSearchObservation, cancelSiteSearchObservation } from './app/site-analytics.js';
 import { setLoading, showSkeleton, hideSkeleton, replaceSkeleton, toast } from './app/feedback.js';
 import { isCodexLocked, firstUnlockedCodex, showNsfwLockedHint, isEntryAccessBlocked, isR18gPath } from './app/access.js';
-import { loadBootstrapData, fetchCodex, fetchCodexOpening, findCodexMeta, notifyCodexDataStatus, codexUpdateFilters, entryMatchesUpdateFilter, resolveUpdateFilter } from './app/data.js';
+import { loadBootstrapData, fetchCodex, fetchCodexOpening, findCodexMeta, notifyCodexDataStatus, codexUpdateFilters, entryMatchesUpdateFilter, resolveUpdateFilter, buildTreeFromEntries, normalizeCodex } from './app/data.js';
+import { COMMUNITY_CODEX_ID, COMMUNITY_META, COMMUNITY_REFRESH_MS, communitySource } from './app/community-codex.js';
+import { initCommunityActions } from './app/community-actions.js';
+import { replaceCommunityEntries } from './app/community-refresh.js';
+import { filterCommunityEntries, initCommunityHub } from './app/community-hub.js';
+import { initCommunityComposer } from './community/compose-entry.js';
 import { sortCategoryEntries } from './app/category-order.js';
 import { parseSearchFilter, parseSearchQuery, matchSearchPlan, rankSearchResults, splitSearchPhrases } from './app/search.js';
 import { prepareSearchZh } from './app/search-zh.js';
@@ -18,13 +23,13 @@ import { setupFavoritesView, setFavoritesViewActions, syncFavoritesView, renderF
 import { buildFavoritesCodex, FAVORITES_CODEX_ID } from './app/fav-codex.js';
 import { buildSiteSearchCodex, SITE_SEARCH_CODEX_ID } from './app/site-search.js';
 import { renderList, clearMasonry, updateVirtualCards, setMasonryActions, settleCardEntry, captureMasonryAnchor, restoreMasonryAnchor } from './app/masonry.js';
-import { openLightbox, closeLightbox, switchLightboxEntry } from './app/lightbox.js';
+import { openLightbox, closeLightbox, switchLightboxEntry, renderLightbox } from './app/lightbox.js';
 import { copyEntry } from './app/copy.js';
 import { openReportDialog } from './app/report.js';
 import { captureAtlasRoute, configureAtlasHistory, hasActiveSearchRoute, initializeAtlasHistory, readUrlState, syncUrlState, openEntryDeepLink, setRouterActions } from './app/router.js';
 import { decodeCodexPathCode, normalizeCodexRoutePath } from './app/codex-route-compat.js';
 import { encodePathCode } from './app/path-code.js';
-import { setupCodexPicker, setupAbout, setupTreeSpy, updateCodexPickerState, renderTree, renderCodexHeader, renderBannerIdentity, updateRailActive, updateResultBar, updateEmptyState, setCodexUiActions, codexCoverUrl, codexCoverStyle, selectPathByPath } from './app/codex-ui.js';
+import { setupCodexPicker, setupAbout, setupTreeSpy, updateCodexPickerState, syncCodexPickerCounts, renderTree, renderCodexHeader, renderBannerIdentity, updateRailActive, updateResultBar, updateEmptyState, setCodexUiActions, codexCoverUrl, codexCoverStyle, selectPathByPath } from './app/codex-ui.js';
 import { STYLE_CODEX_ID, SINGLE_ROOT, supportsArtistStyles, loadArtistStyles, attachArtistStyles, inSingleSection, selectStyleEntries, deduplicateStyleEntries, sortStyleEntries, styleActive, pickedArtistEntries, artistDivision, setArtistDivision } from './app/artist-style.js';
 import { bindArtistStyleUi, renderArtistProfile, setStyleUiActions } from './app/artist-style-ui.js';
 import { canAnimateSwitch, beginCodexSwitch, cancelCodexSwitch } from './app/codex-switch.js';
@@ -59,6 +64,7 @@ let favoritesRefreshSeq = 0;
 let favoritesBuiltKeys = new Set();
 let favoritesPreviewEntries = [];
 let favoritesPreviewStamp = '';
+let communityDeferredDeepLink = null;
 const favoriteItemsStamp = () => libraryKeys(librarySnapshot()).join('\n');
 async function prepareFavoritesEntries() {
   const stamp = favoriteItemsStamp();
@@ -163,6 +169,9 @@ function renderCodexView(codex, seq, {
   primeResourceHints({ codexes: primeCodexes });
   enterView(codex);
   state.codex = codex;
+  communityDeferredDeepLink = null;
+  if (codex.id === COMMUNITY_CODEX_ID) syncCodexPickerCounts(codex);
+  syncCommunityActions();
   const c = state.codex;
   const selectId = selectedCodexId(c);
   const codexSelect = $('#codexSelect');
@@ -197,6 +206,7 @@ function renderCodexView(codex, seq, {
     consumeLayer: Boolean(options.consumeLayer),
     parentScrollY,
     entry: urlState?.entry || '',
+    imageIndex: urlState?.imageIndex || 0,
     saveBrowse: options.saveBrowse !== false,
   });
   if (urlState?.entry && options.autoOpenEntry !== false) {
@@ -204,7 +214,13 @@ function renderCodexView(codex, seq, {
     window.setTimeout(() => {
       // 页面到齐后的等待期间，用户可能已经换书、开另一张图或关闭详情。
       if (seq !== codexLoadSeq || state.codex !== c || readUrlState().entry !== entryId) return;
-      openEntryDeepLink(entryId);
+      const imageIndex = urlState.imageIndex || 0;
+      const opened = openEntryDeepLink(entryId, { imageIndex });
+      if (!opened && c.id === COMMUNITY_CODEX_ID) {
+        const linked = c.entries.find(entry => entry.id === entryId);
+        if (!linked) toast('这条投稿不存在或已下架', '!');
+        else if (isEntryAccessBlocked(linked)) communityDeferredDeepLink = { entry: entryId, imageIndex };
+      }
     }, 180);
   }
   setLoading('');
@@ -294,6 +310,7 @@ export async function init() {
     setupAbout();
     setupTreeSpy();
     bindUI();
+    setupCommunityIntegration();
     bindArtistStyleUi();
     watchEditModeForStyles();
     setupContentBlocking();
@@ -329,7 +346,7 @@ export async function init() {
       /* 首屏真把今日画师放在第一格才让开场的名字行定住；被屏蔽、深链进别处等情况一律让它淡出 */
       setIntroFeatured(isFeaturedEntry(state.list[0], state.codex) ? featuredArtistName(state.list[0]) : null);
       markIntroDataReady();
-      initializeAtlasHistory(captureAtlasRoute(state.pendingUrlState.entry || ''));
+      initializeAtlasHistory({ ...captureAtlasRoute(state.pendingUrlState.entry || ''), imageIndex: state.pendingUrlState.imageIndex || 0 });
       await introSettled();   // 开场落幕再弹引导；没播开场时立即 resolve
       const onboardingShown = maybeShowOnboarding();
       setupResumePrompt({ route: state.pendingUrlState, onboardingShown });
@@ -356,6 +373,136 @@ function bindFavoritesBackup() {
   if (favoritesBackupBound) return;
   favoritesBackupBound = true;
   subscribeFavoritesChanges('atlas', syncAtlasFavoritesFromStorage);
+}
+
+function syncCommunityActions() {
+  const bar = $('#communityCodexActions');
+  const active = state.codex?.id === COMMUNITY_CODEX_ID && !virtualView();
+  if (bar) bar.hidden = !active;
+  document.dispatchEvent(new CustomEvent('atlas:community-view', { detail: { active, codex: state.codex } }));
+}
+
+let communityRefreshPending = null;
+function unavailableCommunityCodex() {
+  return { ...COMMUNITY_META, entries: [], tree: [], dataStatus: '暂不可用',
+    communityStamp: 'unavailable', dataNotice: '共创内容暂时无法更新，请稍后重试。' };
+}
+
+function syncCommunityBrowseCodex(snapshot = communitySource.peek()) {
+  if (state.browseCodex?.id !== COMMUNITY_CODEX_ID) return;
+  const fresh = snapshot || unavailableCommunityCodex();
+  if (state.browseCodex.communityStamp !== fresh.communityStamp) {
+    state.browseCodex = normalizeCodex(fresh, findCodexMeta(COMMUNITY_CODEX_ID) || COMMUNITY_META);
+  }
+}
+
+function reconcileCommunityView(view) {
+  if (!['favorites', 'site-search'].includes(view?.view)) return view;
+  const communityKeys = [...state.favs].filter(key => key.startsWith(`${COMMUNITY_CODEX_ID}:`));
+  const hasSource = Boolean(view.communityStamp)
+    || view.entries.some(entry => entry._srcCodexId === COMMUNITY_CODEX_ID)
+    || (view.view === 'favorites' ? communityKeys.length > 0 : Boolean(findCodexMeta(COMMUNITY_CODEX_ID)));
+  if (!hasSource) return view;
+  const snapshot = communitySource.peek() || unavailableCommunityCodex();
+  syncCommunityBrowseCodex(snapshot);
+  if (view.communityStamp === snapshot.communityStamp) return view;
+  const fresh = normalizeCodex(snapshot, findCodexMeta(COMMUNITY_CODEX_ID) || COMMUNITY_META);
+  const updated = replaceCommunityEntries(view, fresh, { isFavorite: isFav });
+  updated.tree = buildTreeFromEntries(updated.entries);
+  updated.entryCount = updated.entries.length;
+  updated.imagedCount = updated.entries.filter(hasEntryImage).length;
+  if (view.view === 'favorites') {
+    // 只更新本次重取的社区收藏键；其它来源仍沿用它们开始构建时的快照。
+    favoritesBuiltKeys = new Set([
+      ...[...favoritesBuiltKeys].filter(key => !key.startsWith(`${COMMUNITY_CODEX_ID}:`)), ...communityKeys,
+    ]);
+  }
+  return updated;
+}
+
+async function refreshCommunityView({ force = true } = {}) {
+  if (communityRefreshPending) return communityRefreshPending;
+  const meta = findCodexMeta(COMMUNITY_CODEX_ID);
+  if (!meta) return;
+  const seq = codexLoadSeq;
+  communityRefreshPending = (async () => {
+    let fresh;
+    let failed = false;
+    try {
+      fresh = await fetchCodex(meta, { force });
+    } catch {
+      failed = true;
+      fresh = unavailableCommunityCodex();
+    }
+    // 搜索/收藏可能先取到新版；即使当前虚拟视图未变，返回书也不能停留在旧审核状态。
+    syncCommunityBrowseCodex(fresh);
+    // 只比较内容并包含喜欢状态；仅用 R2 revision 会漏掉 D1 的互动更新。
+    const changed = state.codex?.communityStamp !== fresh.communityStamp;
+    if (!changed) return fresh.entries;
+    syncCodexPickerCounts(fresh);
+    favoritesPreviewStamp = '';
+    favoritesPreviewEntries = [];
+    document.dispatchEvent(new CustomEvent('community:updated'));
+    if (seq !== codexLoadSeq || !state.codex) return fresh.entries;
+    if (state.codex.id !== COMMUNITY_CODEX_ID && !virtualView()) return fresh.entries;
+    const updated = replaceCommunityEntries(state.codex, fresh, { isFavorite: isFav });
+    updated.tree = buildTreeFromEntries(updated.entries);
+    updated.entryCount = updated.entries.length;
+    updated.imagedCount = updated.entries.filter(hasEntryImage).length;
+    state.codex = updated;
+    if (state.favoritesView) favoritesBuiltKeys = new Set(state.favs);
+    const active = state.lightbox.entry;
+    if (active?.communityId) {
+      const replacement = updated.entries.find(entry => entry.communityId === active.communityId);
+      if (!replacement || isEntryAccessBlocked(replacement) || isContentBlocked(replacement)) closeLightbox({ historyMode: 'replace', immediate: true });
+      else {
+        state.lightbox.entry = replacement;
+        state.lightbox.images = replacement.images;
+        state.lightbox.index = Math.min(state.lightbox.index, Math.max(0, replacement.images.length - 1));
+        renderLightbox();
+      }
+    }
+    renderTree();
+    if (!state.favoritesView) renderCodexHeader();
+    updateCodexPickerState();
+    syncCommunityActions();
+    applyFilter({ transition: 'none' });
+    setLoading(failed && state.codex.id === COMMUNITY_CODEX_ID ? fresh.dataNotice : '');
+    return fresh.entries;
+  })().finally(() => { communityRefreshPending = null; });
+  return communityRefreshPending;
+}
+
+function setupCommunityIntegration() {
+  if (!findCodexMeta(COMMUNITY_CODEX_ID)) return;
+  initCommunityComposer();
+  const openEntry = async (entryOrId, { imageIndex, historyMode = 'push', consumeLayer = false } = {}) => {
+    const id = typeof entryOrId === 'string' ? entryOrId : entryOrId?.id;
+    if (!id) return false;
+    if (state.codex?.id !== COMMUNITY_CODEX_ID || virtualView()) {
+      await loadCodex(COMMUNITY_CODEX_ID, { transition: 'none', historyMode, autoOpenEntry: false });
+    }
+    if (state.codex?.id !== COMMUNITY_CODEX_ID || virtualView()) return false;
+    const entry = state.codex.entries.find(item => item.id === id);
+    return Boolean(openEntryDeepLink(id, { imageIndex: imageIndex ?? entry?.coverIndex ?? 0, historyMode, consumeLayer }));
+  };
+  initCommunityHub({ loadCodex, applyFilter, openEntry, refresh: refreshCommunityView });
+  initCommunityActions({
+    getEntries: () => communitySource.peek()?.entries || [],
+    refreshEntries: () => refreshCommunityView(),
+    openEntry: (entry, options) => openEntry(entry, { ...options, historyMode: 'replace' }),
+  });
+  const refreshVisible = () => {
+    if (document.hidden || !state.codex || pendingCodexLoad) return;
+    if (state.codex.id === COMMUNITY_CODEX_ID || state.siteSearchView
+      || (state.favoritesView && [...state.favs].some(key => key.startsWith(`${COMMUNITY_CODEX_ID}:`)))) {
+      void refreshCommunityView();
+    }
+  };
+  window.setInterval(refreshVisible, COMMUNITY_REFRESH_MS);
+  window.addEventListener('focus', refreshVisible);
+  window.addEventListener('pageshow', refreshVisible);
+  document.addEventListener('visibilitychange', refreshVisible);
 }
 
 /* 本地编辑模式探测：只在本机 origin 下、且 /__edit__/ping 有响应（= edit_server 在服务本页）
@@ -479,7 +626,7 @@ function retryOpeningUpgrade() {
 }
 
 function canUseOpeningSlice(meta, options = {}) {
-  if (!meta?.id || meta.dataUrl || state.codexCache.has(meta.id)) return false;
+  if (!meta?.id || meta.id === COMMUNITY_CODEX_ID || meta.dataUrl || state.codexCache.has(meta.id)) return false;
   if (document.body?.classList?.contains('edit-mode')) return false;
   const u = options.urlState;
   if (u) {
@@ -595,6 +742,14 @@ function ensureFullCodexNow() {
 }
 
 async function fetchCodexInitialOrFull(meta, options) {
+  if (meta.id === COMMUNITY_CODEX_ID) {
+    try {
+      return await fetchCodex(meta, { force: true });
+    } catch {
+      // 第一次进入时同样渲染广场的重试按钮；审核服务恢复后能就地重新取数据。
+      return normalizeCodex(unavailableCommunityCodex(), meta);
+    }
+  }
   if (canUseOpeningSlice(meta, options)) {
     const opening = await fetchCodexOpening(meta);
     if (opening) return opening;
@@ -715,6 +870,7 @@ function refreshAccessView({ revoked = false } = {}) {
     setLoading('');
   }
   if (!state.codex) return;
+  if (state.codex.id === COMMUNITY_CODEX_ID) syncCommunityActions();
   if (state.lightbox?.entry && $('#lightbox')?.classList.contains('is-artist')) {
     renderArtistProfile(state.lightbox.entry);
   }
@@ -722,6 +878,14 @@ function refreshAccessView({ revoked = false } = {}) {
   renderTree();
   if (!state.favoritesView) renderCodexHeader();
   applyFilter({ resetScroll: true });
+  if (communityDeferredDeepLink && state.codex?.id === COMMUNITY_CODEX_ID && !virtualView()) {
+    const linked = state.codex.entries.find(entry => entry.id === communityDeferredDeepLink.entry);
+    if (linked && !isEntryAccessBlocked(linked)) {
+      const pending = communityDeferredDeepLink;
+      communityDeferredDeepLink = null;
+      openEntryDeepLink(pending.entry, { imageIndex: pending.imageIndex, historyMode: 'replace' });
+    }
+  }
   if (isCodexLocked(state.codex)) {
     const fallback = firstUnlockedCodex();
     if (fallback) void loadCodex(fallback.id, { historyMode: 'replace', transition: 'none' });
@@ -782,11 +946,13 @@ export async function openFavoritesView(options = {}) {
     const codex = await buildFavoritesCodex();
     if (seq !== codexLoadSeq || options.isCurrent?.() === false) return;
     const wasSwitching = Boolean(state.codex);
-    const render = () => renderCodexView(codex, seq, {
+    // 其它来源与过渡动画都可能等待；直到真正落地才对齐最新社区审核快照。
+    const render = () => renderCodexView(reconcileCommunityView(codex), seq, {
       options,
       parentScrollY,
       enterView: () => {
         state.browseCodex = baseCodex;
+        syncCommunityBrowseCodex();
         favoritesBuiltKeys = builtKeys;
         state.favoritesView = true;
         state.siteSearchView = false;
@@ -847,13 +1013,15 @@ export async function openSiteSearchView(options = {}) {
     const codex = await buildSiteSearchCodex();
     if (seq !== codexLoadSeq || options.isCurrent?.() === false) return;
     if (!siteSearchStillWanted(options)) return;
+    syncCommunityBrowseCodex();
     const wasSwitching = Boolean(state.codex);
-    const render = () => siteSearchStillWanted(options) && renderCodexView(codex, seq, {
+    const render = () => siteSearchStillWanted(options) && renderCodexView(reconcileCommunityView(codex), seq, {
       options,
       parentScrollY,
       primeCodexes: state.codexes,
       enterView: () => {
         state.browseCodex = baseCodex;
+        syncCommunityBrowseCodex();
         state.favoritesView = false;
         state.siteSearchView = true;
         state.searchReturnPath = normalizeCodexRoutePath(baseCodex, searchReturnPath, options.urlState?.codex || baseCodex.id);
@@ -892,12 +1060,14 @@ export function exitSiteSearchView(options = {}) {
     applyFilter(options);
     return;
   }
+  syncCommunityBrowseCodex();
   const codex = state.browseCodex || firstUnlockedCodex();
   if (!codex) return;
   state.siteSearchView = false;
   state.favoritesView = false;
   state.updateFilter = '';
   state.codex = codex;
+  syncCommunityActions();
   const c = state.codex;
   const codexSelect = $('#codexSelect');
   if (codexSelect) codexSelect.value = c.id;
@@ -1068,6 +1238,9 @@ function renderSearchExperience(plan, directoryOptions, searchZh) {
     if (state.searchFilterValues.length) actions.push({ id: 'clear-filters', label: '清除筛选条件' });
     actions.push({ id: 'clear-all', label: '清空整个搜索', primary: !retryActions.length });
     if (state.searchScope === 'codex' && !state.siteSearchView) actions.push({ id: 'scope-site', label: '切换到全站搜索' });
+    if (state.siteSearchView && !missingBooks && !zhNotice && !count && !plan.hasErrors && findCodexMeta(COMMUNITY_CODEX_ID)) {
+      actions.push({ id: 'community-submit-search', label: '用这组词投稿' });
+    }
     renderSearchStatus({
       kind: 'empty',
       message: missingBooks
@@ -1166,6 +1339,9 @@ export function applyFilter(options = {}) {
     ? (styleBrowse ? styleOrdered() : sortCategoryEntries(unblocked, state.codex?.tree, state.codex?.categoryOrder))
     : unblocked;
   state.list = state.favoritesView ? filterFavoritesEntries(ordered) : rankSearchResults(ordered, plan);
+  if (state.codex?.dataSource === 'community' && !virtualView()) {
+    state.list = filterCommunityEntries(state.list, COMMUNITY_CODEX_ID);
+  }
   // 今日画师只在那本书的「全部」视图置顶：有目录、搜索 / 筛选、更新筛选、收藏或全站搜索时保持原顺序
   if (!state.favoritesView && !state.siteSearchView && !plan.hasActiveSearch && !state.activePath.length && !updateFilter && !pickOnly) {
     state.list = pinFeatured(state.list, state.codex);
@@ -1220,7 +1396,7 @@ async function refreshFavoritesView(options = {}) {
   const c = await buildFavoritesCodex();
   if (seq !== favoritesRefreshSeq || viewSeq !== codexLoadSeq || !state.favoritesView) return;
   favoritesBuiltKeys = builtKeys;
-  state.codex = c;
+  state.codex = reconcileCommunityView(c);
   state.activePath = [];
   syncFavoritesView();
   applyFilter(options);
@@ -1542,6 +1718,7 @@ setBlockingUiActions({ refresh: () => {
   } else if (entry && $('#lightbox')?.classList.contains('is-artist')) {
     renderArtistProfile(entry);
   }
+  if (state.codex?.id === COMMUNITY_CODEX_ID) syncCommunityActions();
   applyFilter({ transition: 'blocking' });
   if ($('#historyPanel') && !$('#historyPanel').hidden) renderHistoryPanel();
 } });

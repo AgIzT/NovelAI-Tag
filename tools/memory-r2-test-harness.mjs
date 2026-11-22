@@ -18,13 +18,21 @@ export class MemoryR2 {
     if (this.latencyMs > 0) await new Promise(resolve => setTimeout(resolve, this.latencyMs));
   }
 
-  async get(key) {
+  async get(key, options = {}) {
     await this.wait();
     if (!this.objects.has(key)) return null;
     const raw = this.objects.get(key);
     const etag = this.etags.get(key);
     const httpMetadata = this.metas.get(key);
     if (this.afterGet) await this.afterGet(key);
+    if (options.onlyIf?.etagMatches && options.onlyIf.etagMatches !== etag) return { key, etag };
+    if (options.range) {
+      const bytes = typeof raw === 'string' ? new TextEncoder().encode(raw) : raw;
+      const { offset, length } = options.range;
+      const body = bytes.slice(offset, offset + length);
+      const text = new TextDecoder().decode(body);
+      return { key, etag, body, httpMetadata, json: async () => JSON.parse(text), text: async () => text };
+    }
     const text = typeof raw === 'string' ? raw : new TextDecoder().decode(raw);
     return { key, etag, body: raw, httpMetadata, json: async () => JSON.parse(text), text: async () => text };
   }

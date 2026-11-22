@@ -170,8 +170,8 @@ async function migrate(oldEntries, { newEntries = {}, label }) {
   }
 
   // 共创收藏取并集。
-  const community = new Set(JSON.parse(target.storage.getItem(COMMUNITY_KEY) || '[]'));
-  for (const id of JSON.parse(raws.communityRaw || '[]')) assert.ok(community.has(id), `${label}: 共创收藏丢失 ${id}`);
+  const expectedCommunity = oldSnapshot.items.filter(item => item.key.startsWith('community:'));
+  for (const { key } of expectedCommunity) assert.ok(storedKeys.includes(key), `${label}: 共创收藏丢失 ${key}`);
 
   // 再找回一次不新增任何东西。
   const again = await migration.createLibraryMigrationRestore({

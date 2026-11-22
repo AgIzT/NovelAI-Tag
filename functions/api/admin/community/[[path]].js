@@ -1,5 +1,6 @@
 'use strict';
 
+import { readTopic, updateTopic, duplicateHints } from '../../../_community-hub.js';
 import { cleanRecordMarkers } from '../../../_record-index.js';
 
 import {
@@ -13,7 +14,7 @@ import { getCommunityLikesStats, purgeCommunityLikes } from '../../../_engagemen
 
 const MUTATIONS = new Set([
   'update', 'approve', 'reject', 'publish', 'unpublish',
-  'delete', 'restore', 'purge', 'batch', 'moveCategory', 'updateCategory', 'params',
+  'topic', 'delete', 'restore', 'purge', 'batch', 'moveCategory', 'updateCategory', 'params',
 ]);
 
 // 管理端取社区图片原始字节（浏览器端隐写复检需要 CORS 干净的字节流，r2.dev 公开域给不了）
@@ -26,6 +27,22 @@ export async function onRequestGet(context) {
   if (noStorage) return noStorage;
 
   const route = routeName(context);
+  if (route === 'nominations') {
+    const records = await listCommunityRecords(context.env, 'approved');
+    const items = records.filter(record => record.nominate && !record.withdrawnAt
+      && record.codexConsentVersion === 1 && record.codexConsentAt > 0).map(record => {
+      const item = toAdminEntry(context.env, record, 'approved');
+      return { id: item.id, title: item.title, submitter: item.submitter, authorUrl: item.authorUrl,
+        category: item.category, rating: item.rating || item.level || '', nsfw: item.nsfw,
+        coverIndex: item.coverIndex, consentVersion: item.codexConsentVersion, consentAt: item.codexConsentAt,
+        status: 'approved', nominate: true, updatedAt: item.updatedAt, refEntry: item.refEntry,
+        images: item.images.map((im, i) => ({ index: i, origKey: im.origKey, sha256: record.images[i].contentHash || '',
+          label: im.label, rawTag: i === 0 ? item.prompt : im.rawTag, negative: i === 0 ? item.negative : im.negative,
+          characterPrompts: i === 0 ? item.characterPrompts : im.characterPrompts })) };
+    });
+    return json({ ok: true, items });
+  }
+  if (route === 'topic') return json({ ok: true, topic: await readTopic(context.env.STRINGS_BUCKET) });
   if (route === 'stats') return getStats(context.env);
   if (route === 'asset') return getAsset(context);
   if (route) return err('未知管理接口', 404);
@@ -33,7 +50,7 @@ export async function onRequestGet(context) {
   const url = new URL(context.request.url);
   const status = statusParam(url.searchParams.get('status'), DEFAULT_COMMUNITY_STATUS);
   if (!status) return err('内容状态无效');
-  const items = await listCommunityItems(context.env, status);
+  const items = await listCommunityItems(context.env, status, true);
   return json({ ok: true, status, items });
 }
 
@@ -56,8 +73,12 @@ export async function onRequestPost(context) {
   }
 }
 
-async function listCommunityItems(env, status) {
-  const records = await listCommunityRecords(env, status);
+async function listCommunityItems(env, status, withHints = false) {
+  let records = await listCommunityRecords(env, status);
+  if (withHints && records.some(rec => rec.images?.some(image => image.contentHash))) {
+    const published = status === 'pending' ? await listCommunityRecords(env, 'approved') : [];
+    records = duplicateHints(records, [...records, ...published]);
+  }
   return records
     .filter(Boolean)
     .map(r => toAdminEntry(env, r, status))
@@ -105,6 +126,7 @@ async function getStats(env) {
 }
 
 async function mutate(env, action, body, operation) {
+  if (action === 'topic') return { topic: await updateTopic(env.STRINGS_BUCKET, body) };
   if (action === 'batch') return batchMutate(env, body);
   if (action === 'moveCategory' || action === 'updateCategory') {
     const category = body.category != null ? body.category : body.edits && body.edits.category;
@@ -131,7 +153,10 @@ async function updateImageParams(env, body, operation) {
   const params = body.params == null ? null : normImageParams(body.params);
   if (body.params != null && !params) throw httpError('参数标注格式无效');
   if (params) images[index].params = params;
-  else delete images[index].params;
+  else {
+    delete images[index].params;
+    found.record.perImagePrompts = false;
+  }
   const saved = await writeCommunityRecord(env, found.status, found.record, found);
   await refreshCommunity(env, operation, found.status === 'approved');
   return { action: 'params', item: toAdminEntry(env, saved, found.status) };
@@ -166,13 +191,15 @@ async function rejectItem(env, body, operation) {
   const now = Date.now();
   const record = await moveCommunityRecord(env, found, 'rejected', {
     now,
-    fields: { adminNote: cleanLine(body.reason || body.adminNote, 200) || found.record.adminNote },
+    fields: { adminNote: cleanLine(body.reason || body.adminNote, 200) || found.record.adminNote,
+      publicReason: cleanLine(body.publicReason, 200) },
   });
   return { action: 'reject', item: toAdminEntry(env, record, 'rejected') };
 }
 
 async function publishItem(env, body, operation) {
   const found = await requireItem(env, body.id, statusSearch(body.status, ['hidden', 'deleted', 'rejected', 'pending']), operation);
+  if (found.record.withdrawnAt) throw httpError('作者已经撤回此投稿', 409);
   if (found.status === 'pending') return approveItem(env, body, operation);
   const result = body.edits ? applyCommunityEdits(found.record, body.edits) : { record: found.record };
   if (result.error) throw httpError(result.error);
@@ -216,6 +243,7 @@ async function deleteItem(env, body, operation) {
 
 async function restoreItem(env, body, operation) {
   const found = await requireItem(env, body.id, ['deleted'], operation);
+  if (found.record.withdrawnAt) throw httpError('作者已经撤回此投稿', 409);
   const target = statusParam(body.targetStatus || body.toStatus, 'hidden');
   if (!target || target === 'deleted' || target === 'pending') throw httpError('恢复目标状态无效');
   const now = Date.now();
@@ -259,7 +287,7 @@ async function batchMutate(env, body) {
   const ids = Array.isArray(body.ids) ? body.ids.map(String).filter(validId).slice(0, 100) : [];
   const action = cleanLine(body.action, 40);
   if (!ids.length) throw httpError('选择要操作的内容');
-  if (!action || action === 'batch' || !MUTATIONS.has(action)) throw httpError('批量操作无效');
+  if (!action || ['batch', 'topic'].includes(action) || !MUTATIONS.has(action)) throw httpError('批量操作无效');
   const succeeded = [];
   const failed = [];
   const operation = { deferCommunityRebuild: true, needsCommunityRebuild: false };

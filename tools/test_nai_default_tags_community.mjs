@@ -1,15 +1,8 @@
-// 社区分支专用：真实适配器和 fetchCodex 接线；缺模块时明确 BLOCKED，不代替 main 回归。
+// 真实在线书适配器与 fetchCodex 接线，共享默认尾段夹具另验。
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { adaptCommunityCodex, COMMUNITY_META } from '../site/assets/app/community-codex.js';
 
 async function main() {
-  const communityUrl = new URL('../site/assets/app/community-codex.js', import.meta.url);
-  if (!existsSync(communityUrl)) {
-    console.error('NAI default tags community: BLOCKED (community-codex.js is absent; run on feature/community-codex or after its reviewed merge)');
-    process.exitCode = 2;
-    return;
-  }
-  const { adaptCommunityCodex, COMMUNITY_META } = await import(communityUrl);
   const { fetchCodex, normalizeCodex } = await import('../site/assets/app/data.js');
   const { state } = await import('../site/assets/app/state.js');
   const suffix = 'very aesthetic, masterpiece, no text';

@@ -3,6 +3,8 @@ import { fetchCodex, buildTreeFromEntries } from './data.js';
 import { isCodexLocked } from './access.js';
 import { hasEntryImage, entryImages, assetUrl } from './media.js';
 import { getDataSource } from '../data-source.js';
+import { COMMUNITY_CODEX_ID } from './community-codex.js';
+import { replaceCommunityEntries } from './community-refresh.js';
 
 export const SITE_SEARCH_CODEX_ID = 'site-search';
 const BUILD_TIMEOUT_MS = 10000;
@@ -10,6 +12,7 @@ const BUILD_TIMEOUT_MS = 10000;
 let siteSearchMemo = null;
 let siteSearchInFlight = null;
 let siteSearchGeneration = 0;
+let liveResult = null;
 
 function currentBuildKey() {
   return {
@@ -29,6 +32,7 @@ function sameBuildKey(a, b) {
 }
 
 export function invalidateSiteSearchCodex() {
+  liveResult = null;
   siteSearchGeneration += 1;
   siteSearchMemo = null;
   siteSearchInFlight?.controller.abort();
@@ -79,7 +83,31 @@ function cloneSearchEntry(e, codex, groupName) {
   return clone;
 }
 
+// 每次进入搜索校验在线来源，静态书仍按同一个 release 与权限快照复用。
 export async function buildSiteSearchCodex() {
+  const meta = state.codexes.find(book => book.id === COMMUNITY_CODEX_ID);
+  if (!meta) return buildStaticSearch();
+  const key = currentBuildKey();
+  const [base, live] = await Promise.all([buildStaticSearch(), fetchCodex(meta).catch(() => null)]);
+  if (!sameBuildKey(key, currentBuildKey())) return buildSiteSearchCodex();
+  if (!live) {
+    liveResult = null;
+    return { ...base, _siteSearchComplete: false, _siteSearchFailedSources: base._siteSearchFailedSources + 1,
+      _staticSearchComplete: base._siteSearchComplete, _staticFailedSources: base._siteSearchFailedSources,
+      _staticSearchNotice: base.dataNotice,
+      dataNotice: [base.dataNotice, '共创广场暂不可用，重新搜索可重试'].filter(Boolean).join('；') };
+  }
+  if (liveResult?.base === base && liveResult.view.communityStamp === live.communityStamp) return liveResult.view;
+  const view = replaceCommunityEntries(base, live);
+  view.entryCount = view.entries.length;
+  view.imagedCount = base.imagedCount + live.imagedCount;
+  view.tree = buildTreeFromEntries(view.entries);
+  view.hasOriginal ||= live.hasOriginal;
+  liveResult = { base, view };
+  return view;
+}
+
+async function buildStaticSearch() {
   const key = currentBuildKey();
   if (sameBuildKey(siteSearchMemo?.key, key)) return siteSearchMemo.codex;
   if (sameBuildKey(siteSearchInFlight?.key, key)) return siteSearchInFlight.promise;
@@ -90,7 +118,7 @@ export async function buildSiteSearchCodex() {
   const timeout = setTimeout(() => controller.abort(new DOMException('全站搜索加载超时', 'TimeoutError')), BUILD_TIMEOUT_MS);
   const promise = buildSiteSearchCodexFresh(controller.signal).then(({ codex, complete }) => {
     if (generation !== siteSearchGeneration || !sameBuildKey(key, currentBuildKey())) {
-      return buildSiteSearchCodex();
+      return buildStaticSearch();
     }
     if (complete) {
       siteSearchMemo = { key, codex };
@@ -106,7 +134,7 @@ export async function buildSiteSearchCodex() {
 
 async function buildSiteSearchCodexFresh(signal) {
   const lockedMetas = state.codexes.filter(isCodexLocked);
-  const openMetas = state.codexes.filter(meta => !isCodexLocked(meta));
+  const openMetas = state.codexes.filter(meta => meta.id !== COMMUNITY_CODEX_ID && !isCodexLocked(meta));
   const sources = await Promise.all(openMetas.map(async meta => {
     try {
       return { meta, codex: await fetchCodex(meta, { signal }) };

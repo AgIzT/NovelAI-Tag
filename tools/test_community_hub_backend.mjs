@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import { MemoryR2 } from './memory-r2-test-harness.mjs';
+import { onRequestPost as submit } from '../functions/api/submit.js';
+import { onRequestPost as owner } from '../functions/api/community-owner.js';
+import { onRequestGet as community } from '../functions/api/community.js';
+import { onRequestGet as adminGet, onRequestPost as admin } from '../functions/api/admin/community/[[path]].js';
+import { queueCommunityNotification } from '../functions/_community-notify.js';
+
+const origin = 'https://hub.test';
+const env = { STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: origin, ADMIN_TOKEN: 'local-test' };
+const key = crypto.randomUUID();
+const approvedAt = Date.now();
+const sampleNow = approvedAt + 20 * 86400000;
+const jpg = new Uint8Array([255, 216, 255, 224, 0, 0, 255, 217]);
+const call = (handler, path, body, token, params) => handler({ env, params,
+  request: new Request(origin + path, { method: body ? 'POST' : 'GET',
+    headers: token ? { authorization: 'Bearer ' + token } : {}, body: body && JSON.stringify(body) }) });
+const settings = (op, body) => call(admin, '/api/admin/community/' + op, body, env.ADMIN_TOKEN, { path: [op] });
+const own = (id, token, action, extra = {}) => call(owner, '/api/community-owner', { id, action, ...extra }, token);
+const browse = async query => (await call(community, '/api/community' + query)).json();
+async function post(requestKey, consent = '1', changes = {}) {
+  const f = new FormData();
+  for (const [k, v] of Object.entries({ requestKey, consent, title: '作品', prompt: 'edited', submitter: '作者',
+    authorUrl: 'https://creator.test/', allowCodex: '1', refEntry: JSON.stringify({ codexId: 'book', entryId: 'entry', title: 'private source title' }), ...changes })) f.set(k, v);
+  for (let i = 1; i <= 2; i++) f.append('images', new File([jpg], i + '.jpg'));
+  f.set('imagesMeta', JSON.stringify([{ rawTag: 'first', negative: 'first neg', characterPrompts: [{ label: 'char2', negative: 'bad' }] },
+    { rawTag: 'second', negative: '', characterPrompts: [] }]));
+  return submit({ env, request: new Request(origin + '/api/submit', { method: 'POST', body: f, headers: { 'Idempotency-Key': requestKey } }) });
+}
+
+assert.equal((await post(crypto.randomUUID(), '0')).status, 400);
+assert.equal((await post(crypto.randomUUID(), '1', { authorUrl: 'invalid-url' })).status, 400);
+const first = await (await post(key)).json();
+assert.match(first.ownerToken, /^[a-f0-9]{64}$/);
+assert.deepEqual(await (await post(key)).json(), first);
+assert.equal((await own(first.id, '0'.repeat(64), 'status')).status, 403);
+assert.equal((await (await own(first.id, first.ownerToken, 'status')).json()).status, 'pending');
+assert.equal((await settings('topic', { title: '雨夜', tag: '#雨夜' })).status, 200);
+assert.equal((await settings('topic', { title: '旧', tag: '旧', revision: 'stale' })).status, 409);
+const pending = await (await call(adminGet, '/api/admin/community?status=pending', null, env.ADMIN_TOKEN, {})).json();
+assert.equal(pending.items[0].duplicateImages.length, 2);
+assert.ok(!('ownerDigest' in pending.items[0]));
+assert.equal((await settings('approve', { id: first.id, edits: { coverIndex: 1, nominate: true, featured: true } })).status, 200);
+const collection = await browse('');
+const item = collection.entries[0];
+assert.equal(item.featured, true);
+assert.equal(item.coverIndex, 1);
+assert.deepEqual(item.images[1].characterPrompts, []);
+assert.equal(item.images[1].negative, '');
+assert.equal(item.images[0].characterPrompts[0].label, 'char2');
+assert.equal(item.authorUrl, 'https://creator.test/');
+assert.ok(item.firstPublishedAt > 0);
+assert.equal(item.refEntry.title, undefined);
+assert.doesNotMatch(JSON.stringify(item), /ownerDigest|adminNote|nominate|consentAt|contentHash/);
+const nominees = await (await call(adminGet, '/api/admin/community/nominations', null, env.ADMIN_TOKEN, { path: ['nominations'] })).json();
+assert.equal(nominees.items[0].id, first.id);
+const requestedRanges = [];
+const actualGet = env.STRINGS_BUCKET.get.bind(env.STRINGS_BUCKET);
+env.STRINGS_BUCKET.get = (...args) => {
+  if (args[0] === 'community/community.json') requestedRanges.push(args[1]?.range);
+  return actualGet(...args);
+};
+const activity = await browse('?view=activity');
+assert.equal(activity.dayCount, 1);
+assert.equal(activity.samples[0].image, item.images[1].file);
+assert.equal(activity.topic.tag, '雨夜');
+assert.equal((await browse('?view=returns&codexId=book&entryId=entry')).entries.length, 1);
+assert.equal(requestedRanges.length, 3, '活动摘要及返图目录/单行各读取一次');
+assert.ok(requestedRanges.every(range => range?.length > 0), '首页和原词条不取全量聚合或设备喜欢');
+env.STRINGS_BUCKET.get = actualGet;
+const featureDate = item.featuredAt;
+assert.ok(featureDate >= approvedAt);
+assert.equal((await settings('update', { id:first.id, status:'approved', edits:{ featured:true, comment:'no re-feature' } })).status, 200);
+assert.equal((await browse('')).entries[0].featuredAt, featureDate);
+assert.equal((await (await own(first.id, first.ownerToken, 'edit', { comment: '修改' })).json()).status, 'pending');
+assert.equal((await browse('?view=activity')).dayCount, 0);
+assert.equal((await settings('reject', { id: first.id, reason: 'internal only', publicReason: '请补原图' })).status, 200);
+const rejected = await (await own(first.id, first.ownerToken, 'status')).json();
+assert.equal(rejected.reason, '请补原图');
+assert.doesNotMatch(JSON.stringify(rejected), /internal only/);
+assert.equal((await settings('publish', { id: first.id, status: 'rejected' })).status, 200);
+assert.equal((await browse('')).entries[0].firstPublishedAt, item.firstPublishedAt);
+assert.equal((await settings('update', { id: first.id, status:'approved', edits:{ nsfw:true } })).status, 200);
+assert.equal((await browse('?view=activity')).weekCount, 0);
+assert.equal((await (await own(first.id, first.ownerToken, 'withdraw')).json()).status, 'withdrawn');
+assert.equal((await (await own(first.id, first.ownerToken, 'withdraw')).json()).status, 'withdrawn');
+assert.equal((await settings('restore', { id: first.id, status: 'deleted', targetStatus: 'approved' })).status, 409);
+assert.deepEqual((await browse('?view=returns&codexId=book&entryId=entry')).entries, []);
+const concurrentKey = crypto.randomUUID();
+const attempts = await Promise.all([post(concurrentKey), post(concurrentKey)]);
+assert.ok(attempts.some(response => response.status === 201));
+assert.ok(attempts.every(response => [201, 409].includes(response.status)));
+const winning = await attempts.find(response => response.status === 201).json();
+assert.equal((await (await post(concurrentKey)).json()).id, winning.id);
+const noBinding = await community({ env:{}, request:new Request(origin+'/api/community?view=activity') });
+assert.equal(noBinding.status, 503);
+assert.equal((await noBinding.json()).available, false);
+const broken = new MemoryR2();
+await broken.put('community/community.json','broken');
+const brokenActivity = await community({ env:{STRINGS_BUCKET:broken}, request:new Request(origin+'/api/community?view=activity') });
+assert.equal(brokenActivity.status, 503);
+const { compactActivity, activitySummary, returnEntries } = await import('../functions/_community-hub.js');
+const fixtures = [0.3,2,3,8].map((n,i) => ({id:String(i),title:'样本'+i,firstPublishedAt:sampleNow-n*86400000,
+  images:[{file:'https://sample.invalid/'+i}]}));
+const summary = activitySummary(compactActivity(fixtures,sampleNow),sampleNow);
+assert.equal(summary.dayCount,1);
+assert.equal(summary.weekCount,3);
+assert.deepEqual(summary.samples.map(s=>s.id),['0']);
+assert.deepEqual(returnEntries([{...fixtures[0],images:[{file:'data:text/plain,unsafe'}],refEntry:{codexId:'x',entryId:'y'}}],'x','y')[0].images[0].file,'');
+const fetchBefore = globalThis.fetch;
+let sends = 0;
+try {
+  globalThis.fetch = async () => { sends++; return Response.json({ ok: true }); };
+  const relay = { ...env, FEEDBACK_RELAY_URL: 'https://local.invalid', FEEDBACK_RELAY_SECRET: 'fixture' };
+  await Promise.all([queueCommunityNotification(relay, first), queueCommunityNotification(relay, first)]);
+  await queueCommunityNotification(relay, first);
+  assert.equal(sends, 1);
+} finally { globalThis.fetch = fetchBefore; }
+console.log('community hub moderation, private ownership, activity, consent, retries and notification: PASS');

@@ -113,6 +113,7 @@ function feedbackRequest(ip, n) {
   const jpg = () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0xff, 0xd9]);
   const submitRequest = n => {
     const fd = new FormData();
+    fd.append('consent', '1');
     fd.append('prompt', `concurrent ${n}`);
     fd.append('images', new File([jpg()], '1.jpg', { type: 'image/jpeg' }));
     return new Request('https://example.test/api/submit', { method: 'POST', body: fd });
