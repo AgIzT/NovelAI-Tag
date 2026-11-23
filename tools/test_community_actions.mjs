@@ -112,6 +112,8 @@ ${actionsSource}`));
 const bindBackdropDismiss = () => {};
 const configureMask = () => {};
 const ownerRecords = () => new Map();
+const isEntryNsfw = () => false;
+const isR18gEntry = () => false;
 const trapFocus = () => {};
 const openMask = (...args) => globalThis.__communityActionsTest.opened.push(args);
 const closeMask = (...args) => globalThis.__communityActionsTest.closed.push(args);

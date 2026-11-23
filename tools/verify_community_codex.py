@@ -309,7 +309,7 @@ def main():
             screenshot(cdp, OUT, 'desktop-submit')
             assert cdp.eval("document.querySelector('#subWork').hidden && !document.querySelector('#subConsent').checked")
             click('[data-close-submit]')
-            click('#communityCodexActions [data-my-submissions-open]')
+            click('#communityHubNav [data-my-submissions-open]')
             wait_for(cdp, "document.querySelector('#mySubmissionsPanel')?.classList.contains('show')", 'my submissions')
             text = cdp.eval("document.querySelector('#mySubmissionsPanel').innerText")
             assert '已公开' in text and '尚未公开' in text
@@ -367,7 +367,7 @@ def main():
             Fixtures.entries = [entry for entry in Fixtures.entries if entry['id'] != ENTRY_ID]
             cdp.eval("document.dispatchEvent(new CustomEvent('community:owner-changed'))")
             wait_state("!state.lightbox.entry && !state.codex.entries.some(entry=>entry.id==='qa-community-001')", 'withdrawal refresh')
-            click('#communityCodexActions [data-my-submissions-open]')
+            click('#communityHubNav [data-my-submissions-open]')
             wait_for(cdp, "document.querySelector('[data-my-submission-id=\"qa-community-001\"]')?.disabled", 'withdrawn owned status')
             Fixtures.entries.append(copy.deepcopy(Fixtures.original[0]))
             cdp.eval("window.dispatchEvent(new Event('focus'))")

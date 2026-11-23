@@ -508,6 +508,19 @@ button.is-busy,button[aria-busy="true"]{pointer-events:none;cursor:progress}
 
 .ui-press{transition:var(--ui-control-transition)}
 .review-signals,.review-topic-actions{display:flex;gap:7px;flex-wrap:wrap}
+.content-row.queue-review-card{display:grid;grid-template-columns:minmax(92px,24%) minmax(0,1fr);align-items:start;gap:14px;padding:12px;border-radius:16px}
+.queue-cover{position:relative}.queue-cover .thumb{display:block;width:100%;height:auto;aspect-ratio:3/4;object-fit:cover;border-radius:10px}
+.queue-cover input{position:absolute;top:6px;left:6px;accent-color:var(--accent);width:16px;height:16px;margin:0}
+.queue-review-card .row-main{display:grid;align-content:start;gap:7px}.queue-review-card h3{margin:0;font:750 16px/1.4 var(--font-display);color:var(--text)}
+.queue-review-card .review-signals{gap:4px}.queue-review-card .review-signals:empty{display:none}
+.queue-prompt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;margin:0;padding:6px 9px;border:1px solid var(--line);border-radius:9px;background:var(--tagbg);font:12px/1.6 var(--font-prompt)}
+.queue-actions,.queue-reject{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.queue-actions button,.queue-reject button{font:700 11.5px/1.35 var(--font-ui);color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:999px;min-height:30px;padding:4px 9px;cursor:pointer}
+.queue-actions [data-queue-action=approve]{background:#087654;color:white;border-color:transparent}
+.queue-actions [data-queue-action=feature]{background:var(--accent);color:var(--on-accent);border-color:transparent}
+.queue-actions [data-queue-action=reject],.queue-reject button{color:var(--red);border-color:color-mix(in srgb,var(--red) 42%,var(--line))}
+.queue-reject[hidden]{display:none}.queue-reject label,.queue-reject input{min-width:0;max-width:100%;font-size:12px}
+@media(max-width:650px){.content-row.queue-review-card{grid-template-columns:76px minmax(0,1fr);gap:9px;padding:9px}.queue-actions button,.queue-reject button{min-height:44px}.queue-review-card .row-main{gap:5px}}
 .review-signals .badge{white-space:normal;overflow-wrap:anywhere}
 .review-image-prompts,.review-reject{margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
 .review-image-prompts summary,.review-reject summary{font-weight:700;cursor:pointer}

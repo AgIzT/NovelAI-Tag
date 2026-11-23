@@ -191,7 +191,7 @@ def _write_json(path: Path, value):
     )
 
 
-def _remove_html_block(text: str, start_marker: str, end_marker: str, *, keep_end=False):
+def _remove_html_block(text: str, start_marker: str, end_marker: str):
     """Remove a known block or bounded region; fail loudly on template drift."""
     start = text.find(start_marker)
     if start < 0:
@@ -199,7 +199,7 @@ def _remove_html_block(text: str, start_marker: str, end_marker: str, *, keep_en
     end = text.find(end_marker, start)
     if end < 0:
         raise RuntimeError(f"本地版 HTML 块缺少结束标记：{start_marker}")
-    return text[:start] + text[end if keep_end else end + len(end_marker):]
+    return text[:start] + text[end + len(end_marker):]
 
 
 def _font(size, bold=False):
@@ -387,10 +387,6 @@ def create_local_site(product: Path):
         html = html.replace(source, target)
     for start_marker, end_marker in LOCAL_HTML_BLOCKS_TO_REMOVE:
         html = _remove_html_block(html, start_marker, end_marker)
-    # 工具栏含嵌套 div，用紧随其后的固定主站节点作为边界，保留后者。
-    html = _remove_html_block(
-        html, '<div id="communityCodexActions"', '<div id="chipRail"', keep_end=True,
-    )
     filtered = []
     html = _remove_online_elements(html)
     for line in html.splitlines():

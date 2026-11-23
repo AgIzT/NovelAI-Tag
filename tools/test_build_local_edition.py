@@ -31,6 +31,8 @@ class LocalEditionBuildTests(unittest.TestCase):
             self.assertNotIn('data-open-submit', html)
             self.assertNotIn('data-my-submissions-open', html)
             self.assertIn('id="chipRail"', html)
+            self.assertIn('id="resultInfo"', html)
+            self.assertIn('id="favoritesViewBackupBtn"', html)
             self.assertNotIn('两处收藏', html)
             local_css = (site / "assets/local-edition.css").read_text(encoding="utf-8")
             self.assertNotIn('.favorites-backup-stats > :nth-child(2)', local_css)

@@ -588,7 +588,10 @@ export function refreshLightboxAccess(entry = state.lightbox?.entry, { scrub = f
     cancelLightboxPreloads({ keepOriginal: Boolean(entry) && !blocked });
     if (!entry) clearLightboxContent();
   }
-  if (!blocked) return true;
+  if (!blocked) {
+    if (scrub) document.dispatchEvent(new CustomEvent('community:detail-access'));
+    return true;
+  }
   if (state.lightbox?.entry) closeLightbox({ historyMode: 'none', immediate: true });
   return false;
 }
@@ -604,7 +607,7 @@ export function refreshLightboxNavigation(navigation = null) {
     lb.images.length > 1 ? `第 ${lb.index + 1} / ${lb.images.length} 张` : '',
     nav.index >= 0 && nav.total > 1 ? `第 ${nav.position} / ${nav.total} 条` : '',
   ].filter(Boolean).join(' · ');
-  $('#lightboxMeta').textContent = [lightboxPathText(entry), position].filter(Boolean).join('\n');
+  $('#lightboxMeta').textContent = entry.communityId ? position : [lightboxPathText(entry), position].filter(Boolean).join('\n');
   const configureNavButton = (button, target, direction) => {
     button.hidden = !target;
     if (!target) {

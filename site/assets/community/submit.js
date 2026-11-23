@@ -6,6 +6,7 @@ import { rememberOwnedRecord } from '../app/local-ownership.js';
 import { COMMUNITY_SUBMISSIONS_KEY } from './my-submissions.js';
 import { saveOwnerRecord } from './owner-records.js';
 import { homepage, imageDraft, sensitiveHint, submissionBody, titleFor } from './compose-core.js';
+import { categoryReason, characterEditor, sourceLabel } from './compose-display.js';
 import { $, $$, escHtml, safeStorageGet, safeStorageSet } from './utils.js';
 
 const AUTHOR_PREF = 'fadian-community-author-v1';
@@ -63,18 +64,36 @@ export function initSubmitDialog(options = {}) {
     if (!button || busy || frozenGroup || files.some(item => item.submitted || item.frozen)) return;
     mode = button.dataset.mode; paint();
   };
-  $('#subPreviews').onclick = event => {
+  function selectOrRemove(event) {
     const remove = event.target.closest('[data-remove]'), pick = event.target.closest('[data-pick]');
     if (remove && !busy) {
       const index = Number(remove.dataset.remove);
-      if (frozenGroup || files[index].frozen || files[index].submitted) return;
+      if (frozenGroup || files.some(image => image.frozen || image.submitted)) return;
       URL.revokeObjectURL(files[index].url); files.splice(index, 1);
       activeIndex = Math.min(activeIndex, Math.max(0, files.length - 1));
+      if (files.length === 1 && mode === 'batch') {
+        mode = 'set';
+        const {title, category, nsfw} = files[0];
+        shared = {title, category, nsfw};
+        groupKey = files[0].requestKey;
+      }
       if (!files.length) reset();
     } else if (pick) activeIndex = Number(pick.dataset.pick);
     paint();
+  }
+  $('#subPreviews').onclick = selectOrRemove;
+  $('#subBatch').onclick = event => {
+    if (event.target.closest('[data-remove]')) selectOrRemove(event);
+    const btn = event.target.closest('[data-batch-use]');
+    if (!btn || busy) return;
+    const item = files[Number(btn.closest('[data-batch-index]').dataset.batchIndex)];
+    if (!item || item.frozen || item.submitted) return;
+    const params = btn.dataset.batchUse === 'image' ? item.detected : context;
+    item.prompt = params.prompt || ''; item.negative = params.negative || '';
+    item.characterPrompts = structuredClone(params.characterPrompts || []);
+    paintBatch();
   };
-  $('#subBatch').onchange = event => {
+  $('#subBatch').oninput = event => {
     if (busy) return;
     const target = event.target;
     if (target.id === 'subBatchNsfw') {
@@ -85,24 +104,16 @@ export function initSubmitDialog(options = {}) {
     if (!row) return;
     const item = files[Number(row.dataset.batchIndex)];
     if (item.submitted || item.frozen) return;
-    if (target.dataset.batchField === 'category') item.category = target.value;
-    else if (target.dataset.batchField === 'nsfw') item.nsfw = target.checked;
-    else if (target.dataset.batchField === 'title') item.title = target.value;
-    const rowIndex = Number(row.dataset.batchIndex);
-    if (activeIndex === rowIndex) {
-      $('#subTitle').value = item.title; $('#subNsfw').checked = item.nsfw; $('#subCategory').value = item.category;
-      $$('[data-cat]', submitMask).forEach(button => {
-        const active = button.dataset.cat === item.category;
-        button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active));
-      });
-      paintPreview();
-    }
+    const field = target.dataset.batchField;
+    if (field === 'nsfw') item.nsfw = target.checked;
+    else if (['prompt','negative','title','category'].includes(field)) item[field] = target.value;
+    else if (target.dataset.charField) item.characterPrompts[Number(target.dataset.charIndex)][target.dataset.charField] = target.value;
+    const hint = row.querySelector('.compose-batch-hint');
+    hint.textContent = categoryReason(item, item.category);
     syncBatchNsfw();
   };
-  $('#subBatch').onclick = event => {
-    const btn = event.target.closest('[data-batch-edit]');
-    if (!btn) return;
-    activeIndex = Number(btn.dataset.batchEdit); paint(); $('#subMore').open = true; $('#subPrompt').focus();
+  $('#subBatch').onchange = event => {
+    if (event.target.matches('select')) $('#subBatch').oninput(event);
   };
   $('#subContext button').onclick = () => { if (!busy && !frozenGroup) { context = {}; $('#subTags').value = ''; paint(); } };
   $('#subParamChoice').onclick = event => {
@@ -120,12 +131,11 @@ export function initSubmitDialog(options = {}) {
   };
   submitForm.addEventListener('input', event => {
     const target = event.target, item = files[activeIndex];
-    if (!item || locked()) return;
+    if (!item || locked() || target.closest('#subBatch')) return;
     if (target.id === 'subTitle') fieldsForEntry().title = target.value;
     if (target.id === 'subPrompt') item.prompt = target.value;
     if (target.id === 'subNegative') item.negative = target.value;
     if (target.id === 'subNsfw') fieldsForEntry().nsfw = target.checked;
-    if (mode === 'batch' && (target.id === 'subTitle' || target.id === 'subNsfw')) paintBatch();
     paintPreview();
   });
   submitForm.addEventListener('submit', submitCommunity);
@@ -237,7 +247,20 @@ async function compressImage(file) {
   const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
   if (!blob) throw new Error('图片压缩失败，改选其他图片');
   if (blob.size > LIMITS.imageBytes) throw new Error(`图片压缩后仍超过 ${Math.round(LIMITS.imageBytes / 1024 / 1024)} MB，移除这张图或换用尺寸较小的图片`);
-  return { blob, width: sourceWidth, height: sourceHeight };
+  // The author's private receipt keeps a tiny local JPEG. It never needs a pending object's URL.
+  let receiptThumbnail = '';
+  if (canvas.toDataURL) {
+    try {
+      const tiny = document.createElement('canvas');
+      const ratio = Math.min(1, 120 / Math.max(width, height));
+      tiny.width = Math.max(1, Math.round(width * ratio));
+      tiny.height = Math.max(1, Math.round(height * ratio));
+      tiny.getContext('2d').drawImage(canvas, 0, 0, tiny.width, tiny.height);
+      const jpeg = tiny.toDataURL('image/jpeg', .66);
+      if (jpeg.length <= 24000) receiptThumbnail = jpeg;
+    } catch { /* Optional thumbnail. The management receipt takes priority. */ }
+  }
+  return { blob, width: sourceWidth, height: sourceHeight, receiptThumbnail };
 }
 
 function paintBusy() {
@@ -253,7 +276,8 @@ function paintPreview() {
   const item = files[activeIndex];
   if (!item) return;
   $('#subPreviewTitle').textContent = fieldsForEntry().title || titleFor(item);
-  $('#subPreviewCredit').textContent = [$('#subName').value.trim() || '匿名', item.model, files.length > 1 ? '图 ' + (activeIndex + 1) + ' / ' + files.length : ''].filter(Boolean).join(' · ');
+  $('#subCategoryHint').textContent = categoryReason(item, fieldsForEntry().category);
+  $('#subPreviewCredit').textContent = [fieldsForEntry().category, $('#subName').value.trim() || '匿名', item.model, files.length > 1 ? '图 ' + (activeIndex + 1) + ' / ' + files.length : ''].filter(Boolean).join(' · ');
 }
 
 function syncBatchNsfw() {
@@ -272,12 +296,23 @@ function paintBatch() {
   $('#subBatchRows').innerHTML = files.map((item, index) => {
     const disabled = (item.submitted || item.frozen || busy) ? ' disabled' : '';
     const num = index + 1;
-    return '<div class="compose-batch-row" data-batch-index="' + index + '"><img src="' + item.url + '" alt="">' +
-      '<input aria-label="图 ' + num + ' 标题" data-batch-field="title" maxlength="60" value="' + escHtml(item.title) + '"' + disabled + '>' +
-      '<select aria-label="图 ' + num + ' 分类" data-batch-field="category"' + disabled + '>' + SUBMIT_CATEGORIES.map(cat => '<option' +
-      (item.category === cat ? ' selected' : '') + '>' + escHtml(cat) + '</option>').join('') + '</select>' +
-      '<label><input type="checkbox" data-batch-field="nsfw"' + (item.nsfw ? ' checked' : '') + disabled + '>成人向</label>' +
-      '<button type="button" data-batch-edit="' + index + '">' + (item.submitted ? '已送审' : '核对词') + '</button></div>';
+    const canRemove = !busy && !files.some(image => image.submitted || image.frozen);
+    const remove = canRemove ? '<button type="button" class="sub-remove" data-remove="' + index + '" aria-label="移除第 ' + num + ' 张图">×</button>' : '';
+    const sourceChoices = item.detected && (context.prompt || context.negative || context.characterPrompts?.length)
+      ? '<div class="compose-param-choice"><button type="button" data-batch-use="source"' + disabled + '>带入来源词</button>' +
+        '<button type="button" data-batch-use="image"' + disabled + '>恢复原图词</button></div>' : '';
+    return '<section class="compose-batch-row" data-batch-index="' + index + '"><div class="compose-batch-image"><img src="' + item.url + '" alt="图 ' + num + '">' + remove + '</div>' +
+      '<div class="compose-batch-fields"><input aria-label="图 ' + num + ' 标题" data-batch-field="title" maxlength="60" value="' + escHtml(item.title) + '"' + disabled + '>' +
+      '<div class="compose-batch-meta"><select aria-label="图 ' + num + ' 分类" data-batch-field="category"' + disabled + '>' + SUBMIT_CATEGORIES.map(cat =>
+        '<option' + (item.category === cat ? ' selected' : '') + '>' + escHtml(cat) + '</option>').join('') + '</select>' +
+      '<label><input type="checkbox" data-batch-field="nsfw"' + (item.nsfw ? ' checked' : '') + disabled + '>成人向</label></div>' +
+      '<textarea class="mono" rows="2" aria-label="图 ' + num + ' 正向提示词" placeholder="填写正向提示词" data-batch-field="prompt" maxlength="2000"' + disabled + '>' + escHtml(item.prompt) + '</textarea>' +
+      '<div class="compose-batch-signals"><span class="compose-signal' + (item.detected ? '' : ' is-manual') + '">' + escHtml(sourceLabel(item.detected)) +
+      '</span> <small class="compose-batch-hint">' + escHtml(categoryReason(item, item.category)) + '</small></div>' +
+      '<details class="compose-batch-more"><summary>负面与角色词' + (item.characterPrompts.length ? ' · ' + item.characterPrompts.length + ' 组角色' : '') +
+      '</summary><textarea rows="2" aria-label="图 ' + num + ' 负面提示词" data-batch-field="negative" maxlength="2000"' + disabled + '>' + escHtml(item.negative) +
+      '</textarea>' + characterEditor(item.characterPrompts, disabled) + sourceChoices + '</details>' +
+      (item.submitted || item.error ? '<small role="status">' + escHtml(item.submitted ? '已送审' : item.error) + '</small>' : '') + '</div></section>';
   }).join('');
 }
 
@@ -292,6 +327,8 @@ function paint() {
   paintBusy();
   if (!has) { $('#subDrop').disabled = busy; return; }
   const entry = fieldsForEntry();
+  $('.compose-main', submitMask).hidden = mode === 'batch';
+  $('#subModeCount').textContent = files.length + ' 张作品';
   $('#subModes').hidden = files.length < 2;
   paintBatch();
   $$('[data-mode]', submitMask).forEach(button => {
@@ -304,12 +341,12 @@ function paint() {
     const active = button.dataset.cat === entry.category;
     button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); button.disabled = locked();
   });
-  $('#subPromptSrc').textContent = item.detected ? '已从' + (item.detected.source || '原图') + '读取' : '手动填写';
+  $('#subPromptSrc').textContent = sourceLabel(item.detected);
+  $('#subPromptSrc').classList.toggle('is-manual', !item.detected);
   $('#subPreviewImage').src = item.url; paintPreview();
   $('#subHint').textContent = sensitiveHint(item.prompt, item.characterPrompts) ? '提示词含敏感词，请核对' : '';
-  $('#subCharacters').innerHTML = item.characterPrompts.map((char, i) =>
-    '<div class="compose-char"><strong>' + escHtml(char.label || '角色 ' + (i+1)) + '</strong>' +
-    ['prompt','negative'].map(key => '<label>' + (key === 'prompt' ? '角色正向' : '角色负面') + '<textarea data-char-index="' + i + '" data-char-field="' + key + '" maxlength="2000">' + escHtml(char[key]) + '</textarea></label>').join('') + '</div>').join('');
+  $('#subCharacters').innerHTML = characterEditor(item.characterPrompts, locked() ? ' disabled' : '');
+  $('#subCharacters').hidden = !item.characterPrompts.length;
   $('#subParamChoice').hidden = !(item.detected && (context.prompt || context.negative || context.characterPrompts?.length));
   $$('#subTitle,#subPrompt,#subNegative,#subNsfw,#subCharacters textarea,[data-use]', submitMask).forEach(el => el.disabled = locked());
   const sealed = busy || Boolean(frozenGroup) || files.some(image => image.frozen);
@@ -317,7 +354,7 @@ function paint() {
   $('#subDrop').disabled = busy || sealed || files.some(image => image.submitted);
   $('#subPreviews').innerHTML = files.map((image, i) => '<div class="sub-preview' + (i === activeIndex ? ' is-current' : '') + '">' +
     '<button type="button" class="sub-select" data-pick="' + i + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已送审' : '图 ' + (i+1)) + '</span></button>' +
-    (!busy && !image.submitted && !image.frozen && !frozenGroup ? '<button class="sub-remove" type="button" aria-label="移除第 ' + (i+1) + ' 张" data-remove="' + i + '">×</button>' : '') + '</div>').join('');
+    (!busy && !files.some(f => f.submitted || f.frozen) && !frozenGroup ? '<button class="sub-remove" type="button" aria-label="移除第 ' + (i+1) + ' 张" data-remove="' + i + '">×</button>' : '') + '</div>').join('');
   const bytes = files.reduce((sum, image) => sum + image.blob.size, 0);
   let total = bytes;
   const summaries = files.map((image, i) => {
@@ -331,11 +368,20 @@ function paint() {
 
 function validate() {
   if (!files.length) return '请先添加图片';
-  if (!$('#subConsent').checked) return '请确认作品授权后提交';
+  if (!$('#subConsent').checked) { $('#subConsent').focus(); return '请确认作品授权后提交'; }
   if ($('#subAuthorUrl').value.trim() && !homepage($('#subAuthorUrl').value)) return '请填写完整的 HTTP 或 HTTPS 创作者主页';
   const invalid = files.findIndex(item => !item.submitted && (!item.prompt.trim() || item.prompt.length > LIMITS.prompt || item.negative.length > LIMITS.negative));
   if (invalid !== -1) {
-    activeIndex = invalid; paint(); $('#subMore').open = true; $('#subPrompt').focus();
+    activeIndex = invalid; paint();
+    const invalidField = files[invalid].negative.length > LIMITS.negative ? 'negative' : 'prompt';
+    if (mode === 'batch') {
+      const row = $('[data-batch-index="' + invalid + '"]', submitMask);
+      if (invalidField === 'negative') row.querySelector('details').open = true;
+      row.querySelector('[data-batch-field="' + invalidField + '"]').focus();
+    } else {
+      if (invalidField === 'negative') $('#subMore').open = true;
+      $(invalidField === 'negative' ? '#subNegative' : '#subPrompt').focus();
+    }
     return '请核对图 ' + (invalid + 1) + ' 的正负提示词，正向必填且每项最多 ' + LIMITS.prompt + ' 字';
   }
   return '';
@@ -379,7 +425,8 @@ async function submitCommunity(event) {
       for (const item of group) { item.submitted = true; item.frozen = null; item.error = ''; }
       const record = {id:result.id, title:details.title, createdAt:Date.now()};
       rememberOwnedRecord(COMMUNITY_SUBMISSIONS_KEY, record);
-      if (result.ownerToken) localOnly = !saveOwnerRecord({...record, ownerToken:result.ownerToken}) || localOnly;
+      if (result.ownerToken) localOnly = !saveOwnerRecord({...record, ownerToken:result.ownerToken,
+        thumbnail: details.nsfw || first.nsfw ? '' : first.receiptThumbnail}) || localOnly;
       onSubmitted?.(record);
       paint();
     }

@@ -1512,7 +1512,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(indexSource, /id="communityHubEntry"/);
   assert.doesNotMatch(codexUiSource, /a\.href = '\/strings\.html';/);
   assert.doesNotMatch(codexUiSource, /这里是大家的画风串/);
-  assert.match(localEditionBuilderSource, /html, '<div id="communityCodexActions"', '<div id="chipRail"', keep_end=True/);
+  assert.match(localEditionBuilderSource, /html = _remove_online_elements\(html\)/);
   assert.match(localEditionBuilderSource, /body\.local-edition #onboardingBtn,/);
   assert.match(codexUiSource, /const hiddenCount = \(!state\.siteSearchView && !state\.favoritesView\) \? accessHiddenCount\(\) : 0;/);
   assert.match(codexUiSource, /\$\{hiddenCount\}/);
@@ -1645,7 +1645,8 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   const indexSource = await readFile(new URL('../site/index.html', import.meta.url), 'utf8');
   assert.match(indexSource, /<span class="badge-char" hidden[ >]/);
   assert.match(indexSource, /<span class="badge-char-chip" hidden[ >]/);
-  assert.match(masonrySource, /charBadge\.hidden = !\(hasImage && charPrompts\.length\)/);
+  assert.match(masonrySource, /charBadge\.hidden = !\(hasImage && \(charPrompts\.length \|\| hasImageRoles\)\)/);
+  assert.match(masonrySource, /hasImageRoles = e\.communityId && e\.images\?\.some\(image => image\.characterPrompts\?\.length\)/);
   assert.match(masonrySource, /charChip\.hidden = hasImage \|\| !charPrompts\.length/);
   const stylesSource = await readFile(new URL('../site/assets/styles.css', import.meta.url), 'utf8');
   for (const selector of ['.badge-char{', '.badge-char-chip{', 'body.dark .badge-char{', 'body.dark .badge-char-chip{']) {
@@ -1675,7 +1676,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.ok(stylesSource.indexOf('.masonry.depth-hold>.card:hover{') < stylesSource.indexOf('.masonry>.card.depth-live:not(.card-retiring){'),
     '放手期间的压制规则必须排在 .depth-live 之前，同权重靠源序让活动卡赢');
   assert.match(masonrySource, /function cardOpensImage\(e\) \{\s*return hasEntryImage\(e\) && \(state\.cardZoom \|\| isPackEntry\(e\)\);/);
-  assert.match(masonrySource, /node\.onclick = ev => \{[^}]{0,120}?if \(cardClickOpensDetail\(/);
+  assert.match(masonrySource, /node\.onclick = ev => \{[^}]*?if \(cardClickOpensDetail\(/);
   assert.match(masonrySource, /node\.ondblclick = ev => \{[\s\S]{0,220}?cardCanDoubleClickOpen\(node, cur, ev\)[\s\S]{0,160}?openDetail\(\);/);
   assert.match(masonrySource, /export const CARD_DOUBLE_CLICK_MS = 220;/);
   assert.match(masonrySource, /export const CARD_DBLCLICK_HINT_KEY = 'fadian-card-dblclick-hint-v1';/);

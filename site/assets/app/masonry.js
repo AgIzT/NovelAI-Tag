@@ -372,7 +372,7 @@ function renderUpgradeList(m) {
     node.dataset.index = String(placement.index);
     if (node._imageJob) node._imageJob.placement = placement;
     const pathEl = node.querySelector('.card-path');
-    if (pathEl) pathEl.textContent = styleCardLine(e) || stylePathText(e) || e.path.join(' › ');
+    if (pathEl && !e.communityId) pathEl.textContent = styleCardLine(e) || stylePathText(e) || e.path.join(' › ');
     const featured = isFeaturedEntry(e, state.codex);
     const featuredBadge = node.querySelector('.badge-featured');
     if (featuredBadge) featuredBadge.hidden = !featured;
@@ -859,8 +859,13 @@ export function makeCard(placement) {
   node.querySelector('.card-path').textContent = styleCardLine(e) || stylePathText(e) || e.path.join(' › ');
   if (e.communityId) {
     node.classList.add('hub-card');
+    const body = node.querySelector('.card-body');
+    const wrap = node.querySelector('.card-img-wrap');
     const path = node.querySelector('.card-path');
+    const meta = document.createElement('div');
+    meta.className = 'hub-card-meta';
     path.textContent = [e.path.at(-1), e.model].filter(Boolean).join(' · ');
+    meta.append(path);
     if (e.author) {
       const author = document.createElement('button');
       author.type = 'button';
@@ -869,13 +874,26 @@ export function makeCard(placement) {
       author.dataset.value = e.author;
       author.textContent = e.author;
       author.title = '查看此署名的作品';
-      path.append(' ', author);
+      meta.append(author);
     }
+    body.prepend(meta);
+    if (hasEntryImage(e)) wrap.append(node.querySelector('.fav-btn'));
+    node.querySelector('.card-actions').prepend(node.querySelector('.hide-card-btn'));
     const badges = node.querySelector('.card-badges');
-    for (const label of [e.featured && '精选', e.images?.some(im => im.params?.verified) && '原图参数', e.refEntry && '法典返图'].filter(Boolean)) {
+    for (const label of [e.featured && '✦ 精选', e.images?.some(im => im.params?.verified) && '✦ 原图参数'].filter(Boolean)) {
       const badge = document.createElement('span');
-      badge.className = 'hub-image-label'; badge.textContent = label; badges.append(badge);
-      if (label === '法典返图') document.dispatchEvent(new CustomEvent('community:card-source', { detail: { node: badge, refEntry: e.refEntry, item: e } }));
+      badge.className = label === '✦ 精选' ? 'hub-image-label hub-pick-badge' : 'hub-image-label';
+      badge.textContent = label;
+      badges.prepend(badge);
+    }
+    if (e.refEntry) {
+      const source = document.createElement('button');
+      source.type = 'button';
+      source.className = 'hub-source-ribbon';
+      source.textContent = '↩ 法典返图';
+      source.disabled = true;
+      node.querySelector('.card-tags').after(source);
+      document.dispatchEvent(new CustomEvent('community:card-source', { detail: { node: source, refEntry: e.refEntry, item: e } }));
     }
     const like = createCommunityLikeButton(e, 'hub-card-like');
     if (like) node.querySelector('.card-img-wrap').append(like);
@@ -901,7 +919,9 @@ export function makeCard(placement) {
     : '';
   const charBadge = node.querySelector('.badge-char');
   if (charBadge) {
-    charBadge.hidden = !(hasImage && charPrompts.length);
+    const hasImageRoles = e.communityId && e.images?.some(image => image.characterPrompts?.length);
+    charBadge.hidden = !(hasImage && (charPrompts.length || hasImageRoles));
+    if (e.communityId) charBadge.textContent = '角色词';
     charBadge.title = charTitle;
   }
   const charChip = node.querySelector('.badge-char-chip');
@@ -913,7 +933,7 @@ export function makeCard(placement) {
   if (countBadge) {
     countBadge.hidden = imageCount <= 1;
     const count = countBadge.querySelector('.badge-count-n');
-    if (count) count.textContent = String(imageCount);
+    if (count) count.textContent = e.communityId ? imageCount + (e.perImagePrompts ? ' 张逐参' : ' 张套图') : String(imageCount);
   }
   const negChip = node.querySelector('.badge-neg-chip');
   if (negChip) negChip.hidden = hasImage || !hasNegative;
@@ -1003,7 +1023,7 @@ export function makeCard(placement) {
   };
   node.onclick = ev => {
     const cur = currentEntry();
-    if (ev?.target?.closest?.('[data-hub-filter], .hub-card-like')) return;
+    if (ev?.target?.closest?.('[data-hub-filter], .hub-card-like, .hub-source-ribbon')) return;
     if (cardClickOpensDetail(cur)) {
       cancelPendingCardCopy();
       openDetail();
@@ -1346,9 +1366,15 @@ function measureCardHeights(cards) {
   return prepared.map(card => {
     const naturalTagsHeight = card.tags ? Math.ceil(card.tags.scrollHeight) : 0;
     const naturalTagsBoxHeight = card.tags ? layoutHeight(card.tags) : 0;
-    const tagsHeight = (cfg.hideImageTags && hasEntryImage(card.placement.entry)) || masonryActions.leanCard(card.placement.entry) ? 0 : card.tags
-      ? clamp(naturalTagsHeight, cfg.minTagHeight, cfg.maxTagHeight)
-      : card.placement.tagsHeight;
+    const { entry } = card.placement;
+    let tagsHeight = card.placement.tagsHeight;
+    if (entry?.communityId) {
+      tagsHeight = naturalTagsBoxHeight; // 共创的两行摘要直接使用 CSS 截断后的盒高。
+    } else if ((cfg.hideImageTags && hasEntryImage(entry)) || masonryActions.leanCard(entry)) {
+      tagsHeight = 0;
+    } else if (card.tags) {
+      tagsHeight = clamp(naturalTagsHeight, cfg.minTagHeight, cfg.maxTagHeight);
+    }
     const imageHeight = card.wrap && !card.wrap.hidden && getComputedStyle(card.wrap).display !== 'none'
       ? layoutHeight(card.wrap)
       : 0;

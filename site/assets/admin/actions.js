@@ -226,6 +226,9 @@ function bindDelegates() {
   });
 
   $('#list').addEventListener('click', event => {
+    const rowButton = event.target.closest('[data-queue-action]');
+    if (rowButton) { handleQueueButton(rowButton); return; }
+    if (event.target.closest('.queue-reject')) return;
     const checkbox = event.target.closest('[data-select-id]');
     if (checkbox) {
       toggleSelection(checkbox.dataset.selectId, checkbox.checked, event.shiftKey);
@@ -403,20 +406,48 @@ function quickReview(action) {
   if (action === 'approve') runCommunityAction('approve');
 }
 
-async function runCommunityAction(action) {
+function handleQueueButton(button) {
   if (state.busy || state.loading) return;
-  const item = selectedItem();
+  const card = button.closest('[data-id]');
+  const item = state.items.find(entry => entry.id === card?.dataset.id);
+  if (!item || item.status !== 'pending') return;
+  const action = button.dataset.queueAction;
+  const box = card.querySelector('.queue-reject');
+  if (action === 'reject') {
+    box.hidden = !box.hidden;
+    button.setAttribute('aria-expanded', String(!box.hidden));
+    if (!box.hidden) box.querySelector('select').focus();
+  } else if (action === 'reject-confirm') {
+    const reason = box.querySelector('input').value.trim() || box.querySelector('select').value;
+    if (reason) void runCommunityAction('reject', {item, reason});
+    else { toast('请选择或填写退回原因'); box.querySelector('select').focus(); }
+  } else if (action === 'nsfw') {
+    const current = item.id === selectedItem()?.id ? $('#editNsfw')?.checked : item.nsfw;
+    void runCommunityAction('update', {item, edits:{nsfw:!current}});
+  } else if (action === 'approve' || action === 'feature') {
+    void runCommunityAction('approve', {item, edits:action === 'feature' ? {featured:true} : {}});
+  }
+}
+
+async function runCommunityAction(action, fromRow = null) {
+  if (state.busy || state.loading) return;
+  const selected = selectedItem();
+  const item = fromRow?.item || selected;
   if (!item || !isCommunityActionAllowed(item.status, action)) return;
 
-  const edits = collectCommunityEdits();
+  const editingThis = item.id === selected?.id;
+  // A quick action on the list must not submit or discard unrelated edits in the inspector.
+  const ratingOnly = fromRow && action === 'update' && Object.hasOwn(fromRow.edits || {}, 'nsfw');
+  const keepInspector = fromRow && state.dirty && (!editingThis || ratingOnly);
+  const edits = { ...(editingThis && !ratingOnly ? collectCommunityEdits() : {}), ...fromRow?.edits };
   const savesEdits = ['update', 'approve', 'publish'].includes(action);
-  if (state.dirty && !savesEdits && !confirmDiscardChanges('此操作不会保存表单里的其他修改，仍要继续吗？')) return;
+  if (editingThis && state.dirty && !savesEdits && !confirmDiscardChanges('此操作不会保存表单里的其他修改，仍要继续吗？')) return;
   if (['delete', 'purge'].includes(action) && !confirm(confirmText(action, item))) return;
 
   const body = { id: item.id, status: item.status };
   if (savesEdits) body.edits = edits;
   if (action === 'reject') {
-    const reason = $('#reviewRejectNote')?.value.trim() || $('#reviewRejectReason')?.value.trim();
+    const reason = fromRow?.reason || $('#reviewRejectNote')?.value.trim() || $('#reviewRejectReason')?.value.trim();
     if (!reason) { quickReview('reject'); toast('请为投稿人选择或填写退回原因'); return; }
     body.publicReason = reason;
     body.adminNote = edits.adminNote;
@@ -434,9 +465,14 @@ async function runCommunityAction(action) {
   try {
     const data = await mutateCommunity(action, body);
     applySingleSuccess(action, item, data, visibleBefore);
-    clearDirty(false);
+    if (keepInspector) {
+      if (editingThis && ratingOnly && $('#editNsfw')) $('#editNsfw').checked = edits.nsfw;
+      renderHeader(); renderNav(); renderToolbar(); renderList();
+    } else {
+      clearDirty(false);
+      renderWorkspace();
+    }
     toast(actionLabel(action));
-    renderWorkspace();
   } catch (error) {
     handleError(error);
   } finally {

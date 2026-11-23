@@ -39,13 +39,22 @@ export function hasUnreadCommunityActivity() {
   return Boolean(communityActivity && communityActivity.latestAt > communityReadAt);
 }
 
-function communityUpdateRow() {
-  if (!communityActivity) return '';
+export function communityActivityPreview() {
+  if (!communityActivity) return { label: '', images: '' };
   const { dayCount, weekCount, samples } = communityActivity;
   const label = dayCount ? '近 24 小时新增 ' + dayCount + ' 组' : '近 7 天新增 ' + weekCount + ' 组';
-  const thumbs = (samples || []).slice(0, 3).map(item => '<img alt="" loading="lazy" src="' + esc(item.image) + '">').join('');
-  return '<button type="button" class="hub-activity" data-community-activity><span><b>共创广场</b><small>' +
-    esc(label) + '</small></span><span class="hub-activity-images">' + thumbs + '</span></button>';
+  const thumbnails = (Array.isArray(samples) ? samples : []).slice(0, 3)
+    .filter(item => /^(?:https?:\/\/|\/(?!\/))/i.test(item?.image || ''))
+    .map(item => '<img alt="" loading="lazy" decoding="async" src="' + esc(item.image) + '">').join('');
+  return { label, images: thumbnails ? '<span class="hub-preview-strip">' + thumbnails + '</span>' : '' };
+}
+
+function communityUpdateRow() {
+  const { label, images } = communityActivityPreview();
+  if (!label) return '';
+  return '<button type="button" class="hub-activity" data-community-activity><span class="hub-activity-heading">' +
+    '<strong><i class="hub-live-dot" aria-hidden="true"></i>共创广场</strong><small>' + esc(label) +
+    ' <span aria-hidden="true">→</span></small></span>' + images + '</button>';
 }
 
 const updatesActions = {

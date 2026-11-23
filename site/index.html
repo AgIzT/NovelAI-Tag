@@ -74,6 +74,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 <link rel="stylesheet" href="assets/community-actions.css">
 <link rel="stylesheet" href="assets/community-hub.css" data-community-online>
 <link rel="stylesheet" href="assets/tag-relay.css">
+<link rel="stylesheet" href="assets/community-detail.css" data-community-online>
 <link rel="stylesheet" href="assets/artist-style.css">
 <link rel="stylesheet" href="assets/artist-pick.css">
 <link rel="modulepreload" href="assets/data-source.js">
@@ -247,17 +248,20 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   </button>
   <div class="brand">法典<span>图鉴</span></div>
 
-  <div class="codex-pick">
-    <button id="communityAtlasBack" type="button" class="hub-atlas-back" data-community-online hidden>法典库</button>
+  <div class="codex-pick hub-mode-rail" id="communityModeRail" role="group" aria-label="选择浏览视图">
+    <span class="hub-mode-indicator" data-community-online aria-hidden="true"></span>
     <select id="codexSelect" class="codex-native" aria-hidden="true" tabindex="-1"></select>
     <button id="codexBtn" class="codex-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="codexMenu">
       <span id="codexBtnText">加载中…</span>
+      <span id="communityAtlasBack" data-community-online hidden>法典库</span>
+      <span id="communityAtlasCompact" data-community-online aria-hidden="true">法典库</span>
+      <span id="communityAtlasNarrow" data-community-online aria-hidden="true">法典库</span>
       <svg class="codex-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </button>
+    <button id="communityHubEntry" data-community-online class="hub-entry ui-press" type="button" aria-pressed="false"><i class="hub-live-dot" aria-hidden="true" hidden></i><span>共创广场</span><b hidden></b></button>
     <div id="codexMenu" class="codex-menu" role="dialog" aria-label="选择内容类型和法典" hidden></div>
   </div>
 
-  <button id="communityHubEntry" data-community-online class="hub-entry ui-press" type="button" aria-pressed="false">共创<b hidden></b></button>
   <div class="search-wrap">
     <button id="searchScopeBtn" class="search-scope" type="button" aria-label="搜索范围：全站" title="当前搜索范围：全站。点击切到当前法典">全站</button>
     <input id="search" type="search" placeholder="搜索标题或标签，多个条件用逗号分隔" autocomplete="off" aria-describedby="searchHelp">
@@ -434,11 +438,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
     </aside>
     <div id="codexBanner" class="codex-banner"></div>
     <section id="communityHubLead" data-community-online aria-label="共创广场" hidden></section>
-    <div id="communityCodexActions" class="community-codex-actions" hidden>
-      <p>共创广场</p>
-      <div><button class="panel-action is-primary ui-press" type="button" data-open-submit>我要投稿</button>
-      <button class="panel-action ui-press" type="button" data-my-submissions-open>我的投稿</button></div>
-    </div>
     <div id="chipRail" class="chip-rail"></div>
     <div class="result-bar">
       <div class="result-bar-head">
@@ -449,6 +448,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         <div id="searchFilterChips" class="search-filter-chips" role="list" aria-label="当前搜索筛选"></div>
       </div>
       <div class="result-bar-actions">
+        <span id="communityCodexActions" data-community-online hidden><button class="hub-chip ui-press" type="button" data-open-submit>＋ 拖图 / 粘贴投稿</button></span>
         <button id="blockingResultBtn" class="bar-btn blocking-result-btn" type="button" hidden>屏蔽管理</button>
         <div id="updateFilterControls" class="update-filter-controls" hidden></div>
         <div id="artistPickControls" class="artist-pick-controls" hidden></div>
@@ -459,6 +459,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       </div>
     </div>
     <section id="searchStatus" class="search-status" hidden>
+      <h2 id="searchStatusTitle" hidden></h2>
       <p id="searchStatusLive" role="status" aria-live="polite"></p>
       <div id="searchStatusActions" class="search-status-actions"></div>
     </section>
@@ -551,12 +552,12 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         <span>复制正向提示词</span>
         <em id="relayCopyPositiveHint" class="tag-relay-copy-hint"></em>
       </button>
+      <button id="communityRelaySubmit" data-community-online class="ui-press" type="button" disabled>带这套词晒成品 <span aria-hidden="true">↗</span></button>
       <button id="relayOutputMoreToggle" class="ui-press tag-relay-secondary relay-output-more-toggle" type="button" aria-expanded="false" aria-controls="relayOutputMore">更多</button>
       <div id="relayOutputMore" class="relay-output-more" aria-label="更多输出操作">
         <div class="tag-relay-output-actions">
           <button id="relayCopyAll" class="ui-press tag-relay-secondary" type="button">复制全部提示词</button>
           <button id="relayCopyNegative" class="ui-press tag-relay-secondary" type="button">只复制负面</button>
-          <button id="communityRelaySubmit" data-community-online class="ui-press tag-relay-secondary" type="button">晒出成品</button>
           <span class="tag-relay-output-gap"></span>
           <!-- 格式与连接是「设一次就不动」的，原先和最高频的复制键一样醒目、常驻 32px。
                收进这个披露里：收起时它自己就是当前格式的标签。 -->
@@ -1307,6 +1308,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         <h2 id="lightboxTitle"></h2>
         <div id="lightboxMeta" class="lightbox-meta"></div>
         <div id="lightboxTip" class="lightbox-tip">拖入 NovelAI 获取元数据</div>
+        <div id="communityCreditLine" data-community-online class="hub-detail-meta" hidden></div>
         <a id="lightboxCredit" class="lightbox-credit" hidden></a>
       </div>
       <div class="lightbox-actions" id="lightboxActions">
@@ -1328,6 +1330,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
           <button class="ui-press" id="hideLightbox" type="button">不想看</button>
         </div>
       </div>
+      <section id="communityReturns" data-community-online class="lightbox-section hub-returns" aria-label="社区返图" hidden></section>
       <div class="lightbox-columns">
         <div id="artistProfile" class="artist-profile" hidden></div>
         <div class="lightbox-column lightbox-column-main">
@@ -1370,7 +1373,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
           </div>
         </div>
       </div>
-      <section id="communityReturns" data-community-online class="lightbox-section hub-returns" aria-label="社区返图" hidden></section>
     </aside>
   </div>
 </div>

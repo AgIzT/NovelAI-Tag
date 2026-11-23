@@ -5,6 +5,7 @@ import {
   feedbackProgressStatus, feedbackProgressInfo, feedbackProgressBadgeClass,
 } from './state.js';
 import { renderCommunityDetail, renderFeedbackDetail, verifyPendingParams } from './editor.js';
+import { reviewSignals } from './review-signals.js';
 
 export function renderAll() {
   renderHeader();
@@ -336,6 +337,23 @@ function contentRow(item) {
   const img = (item.images || [])[Number(item.coverIndex || 0)] || (item.images || [])[0];
   const category = (item.category || [])[0] || '随手分享';
   const checked = state.selectedIds.has(item.id) ? ' checked' : '';
+  if (item.status === 'pending') {
+    const id = escAttr(item.id);
+    const signals = reviewSignals(item).map(signal => `<span class="badge ${signal.tone}">${escHtml(signal.text)}</span>`).join('');
+    return `<article class="content-row queue-review-card ${state.selectedId === item.id ? 'on' : ''}" data-id="${id}" aria-selected="${state.selectedId === item.id}">
+      <div class="queue-cover">${img ? `<img class="thumb" loading="lazy" src="${escAttr(img.file)}" alt="${escAttr(item.title || '作品封面')}">` : '<div class="thumb empty">无图</div>'}
+        <input type="checkbox" data-select-id="${id}"${checked} aria-label="选择 ${escAttr(item.title)}"></div>
+      <div class="row-main"><div class="review-signals">${signals}${item.nsfw ? '<span class="badge red">NSFW</span>' : ''}</div>
+        <h3>${escHtml(item.title || '未命名投稿')}</h3>
+        <div class="row-meta"><span>${escHtml(item.submitter || '匿名')}</span><span>${escHtml(category)}</span><span>${(item.images || []).length} 张图</span></div>
+        <p class="queue-prompt">${escHtml(item.prompt || item.comment || '无提示词')}</p>
+        <div class="queue-actions"><button type="button" data-queue-action="approve">通过</button><button type="button" data-queue-action="feature">精选并通过</button>
+          <button type="button" data-queue-action="nsfw">${item.nsfw ? '改为常规级' : '标为 NSFW'}</button><button type="button" data-queue-action="reject" aria-expanded="false">退回</button>
+          <button type="button" data-pick-id="${id}">详情</button></div>
+        <div class="queue-reject" hidden><label>给投稿人的退回原因<select><option value="">请选择</option><option>请补全提示词后重投</option><option>请补充作品来源或授权说明</option><option>图片与所填提示词不符</option><option>重复投稿</option></select></label>
+          <input aria-label="自定义退回原因" maxlength="200" placeholder="或填写具体原因"><button type="button" data-queue-action="reject-confirm">确认退回</button></div>
+      </div></article>`;
+  }
   return `
     <article class="content-row ${state.selectedId === item.id ? 'on' : ''}" data-id="${escAttr(item.id)}" aria-selected="${state.selectedId === item.id}">
       <input type="checkbox" data-select-id="${escAttr(item.id)}"${checked}${state.busy ? ' disabled' : ''} aria-label="选择 ${escAttr(item.title)}">

@@ -1,10 +1,11 @@
 import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked, openMask, trapFocus } from '../app/modal.js';
 import { readImageParams } from './png-metadata.js';
-import { copyText } from './utils.js';
+import { copyText, escHtml } from './utils.js';
+import { roleName, sourceLabel } from './compose-display.js';
 
-let mask, currentFile, currentUrl, sequence = 0;
+let mask, currentFile, currentUrl, copyValue = '', sequence = 0;
 function cleanup() {
-  sequence++; currentFile = null;
+  sequence++; currentFile = null; copyValue = '';
   if (currentUrl) URL.revokeObjectURL(currentUrl);
   currentUrl = '';
 }
@@ -14,8 +15,10 @@ function ensureMask() {
   mask.setAttribute('role', 'dialog'); mask.setAttribute('aria-modal','true'); mask.setAttribute('aria-labelledby','commInspectTitle');
   mask.innerHTML = '<div class="dialog-panel community-inspector"><button type="button" class="dialog-close" aria-label="关闭">×</button><h2 id="commInspectTitle">读图查参数</h2>' +
     '<button class="sub-drop" type="button"><strong>选择、拖入或粘贴图片</strong><span>在本机读取 PNG、JPEG 或 WebP</span></button><input type="file" accept="image/png,image/jpeg,image/webp" hidden>' +
-    '<p class="inspect-status" role="status"></p><div class="compose-inspect-result" hidden><img alt=""><div><b></b><pre></pre></div></div>' +
-    '<div class="compose-inspect-actions" hidden><button type="button" data-copy>复制参数</button><button type="button" class="primary" data-submit>带这张图去投稿</button></div></div>';
+    '<p class="inspect-status" role="status"></p><div class="compose-inspect-result" hidden><img alt="所选图片"><div class="inspect-body">' +
+    '<div class="inspect-evidence"><b class="compose-signal"></b><span class="compose-signal" data-inspect-roles></span></div><pre class="inspect-positive"></pre>' +
+    '<details class="inspect-full"><summary>负面与角色词</summary><div data-inspect-full></div></details>' +
+    '<div class="compose-inspect-actions" hidden><button type="button" data-copy>复制参数</button><button type="button" class="primary" data-submit>带这张图去投稿</button></div></div></div></div>';
   document.body.appendChild(mask);
   mask.querySelector('.dialog-close').onclick = () => closeMask(mask);
   bindBackdropDismiss(mask, () => closeMask(mask));
@@ -28,7 +31,7 @@ function ensureMask() {
   const pick = mask.querySelector('input'), drop = mask.querySelector('.sub-drop');
   drop.onclick = () => pick.click();
   pick.onchange = () => { if (pick.files.length) void inspectFile(pick.files[0]); pick.value = ''; };
-  mask.querySelector('[data-copy]').onclick = () => copyText(mask.querySelector('pre').textContent, {convert:false});
+  mask.querySelector('[data-copy]').onclick = () => copyText(copyValue, {convert:false});
   mask.querySelector('[data-submit]').onclick = () => {
     if (!currentFile) return;
     const file = currentFile;
@@ -57,12 +60,24 @@ export async function inspectFile(file) {
   const meta = await readImageParams(file).catch(() => null);
   if (mark !== sequence) return;
   mask.querySelector('.compose-inspect-result img').src = currentUrl;
-  mask.querySelector('.compose-inspect-result b').textContent = [meta?.model || meta?.source || '未识别模型', file.name].filter(Boolean).join(' · ');
+  const source = mask.querySelector('.compose-inspect-result b');
+  source.textContent = sourceLabel(meta);
+  source.classList.toggle('is-manual', !meta);
+  const characters = meta?.characterPrompts || [];
+  const roles = mask.querySelector('[data-inspect-roles]');
+  roles.textContent = characters.length + ' 组角色词'; roles.hidden = !characters.length;
+  mask.querySelector('.inspect-positive').textContent = meta?.prompt || '未读到正向提示词';
+  const full = mask.querySelector('.inspect-full');
+  full.hidden = !(meta?.negative || characters.length); full.open = false;
+  mask.querySelector('[data-inspect-full]').innerHTML =
+    (meta?.negative ? '<b>负面提示词</b><pre>' + escHtml(meta.negative) + '</pre>' : '') +
+    characters.map((char,index) => '<b>' + escHtml(roleName(char,index)) + '</b><pre>' +
+      escHtml([char.prompt, char.negative && '负面 · ' + char.negative].filter(Boolean).join('\n')) + '</pre>').join('');
   const text = [
     meta?.prompt, meta?.negative && '负面\n' + meta.negative,
     ...(meta?.characterPrompts || []).map(char => [char.label, char.prompt, char.negative && '负面 · ' + char.negative].filter(Boolean).join('\n')),
   ].filter(Boolean).join('\n\n');
-  mask.querySelector('pre').textContent = text;
+  copyValue = text;
   mask.querySelector('.inspect-status').textContent = meta ? (text ? '已从本地原图读取参数' : '识别到工作流，可在投稿时手填提示词') : '没有读到生成参数，可在投稿时手填提示词。';
   mask.querySelector('[data-copy]').disabled = !text;
   mask.querySelector('.compose-inspect-result').hidden = mask.querySelector('.compose-inspect-actions').hidden = false;

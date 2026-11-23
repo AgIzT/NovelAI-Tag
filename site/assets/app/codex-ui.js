@@ -192,6 +192,7 @@ const codexUiActions = {
   openUpdateBatch: async () => {},
   isContentBlocked: () => false,
   bookPreviews: () => [],
+  communityActivityPreview: () => ({ label: '', images: '' }),
   retryOpening: () => false,
 };
 
@@ -221,7 +222,7 @@ export function setupCodexPicker() {
   document.body.classList.toggle('n5-launch-active', n5LaunchActive);
 
   /* 已打开那卷的书脊被卷体盖住、tabindex=-1，方向键要跳过它 */
-  const focusableItems = () => [...menu.querySelectorAll('.n5-launch-book, .codex-type, .vr-cap, .codex-item, .codex-door')]
+  const focusableItems = () => [...menu.querySelectorAll('.n5-launch-book, .codex-type, .vr-cap, .codex-item, .codex-door, .hub-picker-submit')]
     .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
   const focusItem = index => {
     const list = focusableItems();
@@ -287,7 +288,9 @@ export function setupCodexPicker() {
   const placeMenu = () => {
     menu.style.left = '';
     if (menu.hidden || isMobile()) return;
-    const overflow = menu.getBoundingClientRect().right - (document.documentElement.clientWidth - 14);
+    // 弹层正在从上角缩放时，变换后的可见右沿还未达到最终宽度。
+    const right = btn.parentElement.getBoundingClientRect().left + menu.offsetWidth + btn.parentElement.clientLeft;
+    const overflow = right - (document.documentElement.clientWidth - 14);
     if (overflow > 0) menu.style.left = `${-Math.ceil(overflow)}px`;
   };
   /* 入场跟着面板走：里面的东西按离起点的远近错开出场，--cascade-d 交给 CSS 当 animation-delay。
@@ -904,6 +907,17 @@ export function setupCodexPicker() {
     });
   };
 
+  const updateCommunityPreview = card => {
+    if (!card) return;
+    const { label, images } = codexUiActions.communityActivityPreview();
+    const status = card.querySelector('.hub-picker-count');
+    status.textContent = label;
+    status.hidden = !label;
+    card.querySelector('.hub-picker-previews').innerHTML = images;
+  };
+  document.addEventListener('community:activity', () => {
+    if (!menu.hidden) updateCommunityPreview(menu.querySelector('.hub-picker'));
+  });
   const renderMenu = () => {
     renderedMobile = isMobile();
     renderingMenu = true;
@@ -913,13 +927,35 @@ export function setupCodexPicker() {
     if (launchPanel) menu.prepend(launchPanel);
     const community = state.codexes.find(book => book.id === 'community');
     if (community) {
-      const door = document.createElement('button');
-      door.type = 'button';
-      door.className = 'codex-door hub-picker';
-      door.dataset.id = community.id;
-      door.innerHTML = '<strong>共创广场</strong><span>浏览作品与返图</span><b aria-hidden="true">↗</b>';
-      door.onclick = () => chooseCodex(community, door);
-      menu.prepend(door);
+      const card = document.createElement('section');
+      card.className = 'hub-picker';
+      card.innerHTML = '<header><h3>共创广场</h3><small class="hub-picker-count" hidden></small></header>' +
+        '<p>看大家的返图，拆解逐图提示词，也可以把自己的作品投进来。</p>' +
+        '<div class="hub-picker-previews"></div><div class="hub-picker-actions">' +
+        '<button class="codex-door hub-picker-enter" type="button" data-id="community">进入广场 <span aria-hidden="true">↗</span></button>' +
+        '<button class="hub-picker-submit" type="button">＋ 随手投稿</button></div>';
+      updateCommunityPreview(card);
+      card.querySelector('.hub-picker-enter').onclick = () => {
+        if (state.codex?.id === community.id && !state.favoritesView && !state.siteSearchView) {
+          close({ focusButton: true });
+          return;
+        }
+        const consumeLayer = topHistoryLayerId() === 'codex-menu';
+        close({ focusButton: true, historyMode: 'none' });
+        document.dispatchEvent(new CustomEvent('community:browse', { detail: { consumeLayer } }));
+      };
+      card.querySelector('.hub-picker-submit').onclick = () => {
+        const historyMode = topHistoryLayerId() === 'codex-menu' ? 'replace' : 'push';
+        close({ focusButton: true, historyMode: 'none' });
+        document.dispatchEvent(new CustomEvent('community:compose', { detail: { trigger: btn, historyMode } }));
+      };
+      const volumes = menu.querySelector('.codex-vols');
+      if (volumes) {
+        const spread = document.createElement('div');
+        spread.className = 'hub-picker-spread';
+        volumes.before(spread);
+        spread.append(volumes, card);
+      } else menu.prepend(card);
     }
     if (codexUiActions.decorateDoor) menu.appendChild(makeSubmitDoor());
     renderingMenu = false;
@@ -1021,10 +1057,15 @@ export function setupCodexPicker() {
   btn.onclick = ev => {
     ev.stopPropagation();
     dismissN5LaunchNotice();
+    if (menu.hidden && document.body.classList.contains('community-view') && !ev.target.closest('.codex-arrow')) {
+      document.dispatchEvent(new Event('community:return-atlas'));
+      return;
+    }
     if (menu.hidden) open({ focus: true });
     else close();
   };
   btn.onkeydown = ev => {
+    if (menu.hidden && document.body.classList.contains('community-view') && (ev.key === 'Enter' || ev.key === ' ')) return;
     if ((ev.key === 'Enter' || ev.key === ' ' || ev.key === 'ArrowDown') && menu.hidden) {
       ev.preventDefault();
       open({ focus: true });
@@ -1906,7 +1947,9 @@ export function updateResultBar() {
   } else {
     count.classList.add('result-root-count');
     const rootCount = state.codex?._opening ? (visibleEntryCount() || n) : n;
-    count.innerHTML = `<b>${rootCount}</b> <span class="result-count-unit">条</span>`;
+    count.innerHTML = state.codex?.id === 'community'
+      ? `共 <b>${rootCount}</b> <span class="result-count-unit">组共创作品</span>`
+      : `<b>${rootCount}</b> <span class="result-count-unit">条</span>`;
     setRollingNumber(count.querySelector('b'), rootCount, shownResultCount);
     shownResultCount = rootCount;
     box.appendChild(count);

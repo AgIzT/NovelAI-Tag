@@ -458,6 +458,12 @@ export function renderSearchStatus(status = null) {
   if (!region || !live || !actions) return;
   const value = typeof status === 'string' ? { message: status } : status;
   const message = clean(value?.message);
+  const title = el('searchStatusTitle');
+  if (title) {
+    title.textContent = clean(value?.title);
+    title.hidden = !title.textContent;
+    region.classList.toggle('search-community-empty', !title.hidden);
+  }
   renderedStatusActions = Array.isArray(value?.actions) ? [...value.actions] : [];
   actions.replaceChildren();
   if (!message) {

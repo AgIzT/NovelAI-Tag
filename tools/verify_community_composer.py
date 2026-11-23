@@ -119,13 +119,14 @@ def main():
         encoded = [base64.b64encode(png(n)).decode() for n in (1, 2)]
         cdp.eval("window.fixtureFiles=" + json.dumps(encoded) + ".map((s,i)=>new File([Uint8Array.from(atob(s),c=>c.charCodeAt(0))],'sample'+i+'.png',{type:'image/png'}))")
         cdp.eval("document.dispatchEvent(new CustomEvent('community:inspect',{detail:{files:fixtureFiles}}))")
-        wait_for(cdp, "document.querySelector('#communityInspector pre')?.textContent.includes('second uc')", 'local parse')
+        wait_for(cdp, "document.querySelector('#communityInspector [data-inspect-full]')?.textContent.includes('second uc')", 'local parse')
         assert cdp.eval("document.querySelector('#communityInspector b').textContent.includes('NAI v4.5')")
         assert not POSTS
         screenshot(cdp, OUT, 'local-inspector')
         click('#communityInspector [data-submit]')
         wait_for(cdp, "document.querySelectorAll('.sub-preview').length === 1", 'inspected image in composer')
         assert cdp.eval("document.querySelector('#subPrompt').value === 'landscape 1' && !document.querySelector('#subConsent').checked")
+        assert cdp.eval("document.querySelector('#subCharacters [data-char-field=prompt]').offsetWidth>0 && document.querySelector('#subPromptSrc').textContent.includes('NAI v4.5')")
         cdp.eval("(()=>{const d=new DataTransfer();d.items.add(fixtureFiles[1]);window.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));})()")
         wait_for(cdp, "document.querySelectorAll('.sub-preview').length === 2", 'pasted image')
         click('[data-pick="1"]')
@@ -133,6 +134,8 @@ def main():
         screenshot(cdp, OUT, 'set-editor')
         click('[data-mode="batch"]')
         assert cdp.eval("document.querySelectorAll('.compose-batch-row').length===2")
+        assert cdp.eval("document.querySelector('.compose-main').hidden && [...document.querySelectorAll('[data-batch-field=prompt]')].every(el=>el.offsetWidth>0)")
+        fill('[data-batch-index="1"] [data-batch-field=prompt]', 'landscape 2 edited')
         click('#subBatchNsfw')
         assert cdp.eval("[...document.querySelectorAll('[data-batch-field=nsfw]')].every(el=>el.checked)")
         click('#subBatchNsfw')
@@ -149,9 +152,10 @@ def main():
         assert len(POSTS) == 3 and len(JOB) == 2 and POSTS[1]['requestKey'] == POSTS[2]['requestKey'] != POSTS[0]['requestKey']
         assert not POSTS[0]['allowCodex'] and POSTS[0]['consent'] == '1'
         assert json.loads(POSTS[0]['imagesMeta'])[0]['characterPrompts'][1]['negative'] == 'second uc'
-        assert POSTS[1]['prompt'] == 'landscape 2' and POSTS[1]['category'] == '构图' and POSTS[0]['model'] == 'NAI v4.5'
+        assert POSTS[1]['prompt'] == 'landscape 2 edited' and POSTS[1]['category'] == '构图' and POSTS[0]['model'] == 'NAI v4.5'
         click('#subSuccess [data-my-submissions-open]')
         wait_for(cdp, "document.querySelectorAll('[data-owner-action=edit]').length===2", 'private status')
+        assert cdp.eval("[...document.querySelectorAll('.compose-owner-thumb')].every(el=>el.tagName==='IMG' && el.src.startsWith('data:image/jpeg;base64,'))")
         click('[data-owner-action=edit]')
         fill('[data-owner-comment]', '改后的说明')
         click('[data-owner-action=confirm-edit]')
@@ -175,6 +179,11 @@ def main():
         wait_for(cdp, "Boolean(document.querySelector('#editFeatured'))", 'review editor')
         assert '已验证原图参数' in cdp.eval("document.querySelector('.review-signals').innerText")
         assert '相同文件样例' in cdp.eval("document.querySelector('.review-signals').innerText")
+        fill('#editTitle','仍在编辑的详情标题')
+        click('.queue-review-card:nth-of-type(2) [data-queue-action=nsfw]')
+        wait_for(cdp, "document.querySelector('.queue-review-card:nth-of-type(2) [data-queue-action=nsfw]').textContent.includes('常规级')", 'other pending card rating')
+        assert cdp.eval("document.querySelector('#editTitle').value==='仍在编辑的详情标题'")
+        assert REVIEWS[-1]['id'] == ADMIN[1]['id'] and REVIEWS[-1]['edits'] == {'nsfw': True}
         def key(k):
             cdp.eval("document.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:" + json.dumps(k) + "}))")
         key('n')
@@ -192,7 +201,12 @@ def main():
         screenshot(cdp, OUT, 'mobile-review')
         assert cdp.eval("document.querySelector('[data-action=approve]').getBoundingClientRect().height>=44")
         assert cdp.eval("document.documentElement.scrollWidth<=innerWidth+1")
-        click('[data-action=approve]')
+        click('#detail [data-detail-close]')
+        wait_for(cdp, "!document.body.classList.contains('detail-open')", 'mobile list view')
+        click('.queue-review-card [data-queue-action=nsfw]')
+        wait_for(cdp, "document.querySelector('.queue-review-card [data-queue-action=nsfw]').textContent.includes('常规级')", 'in-card rating saved')
+        assert cdp.eval("!document.body.classList.contains('detail-open')")
+        click('.queue-review-card [data-queue-action=approve]')
         wait_for(cdp, "document.querySelectorAll('.content-row').length===0", 'mobile approve')
         check_no_errors(cdp)
         print('PASS local inspect, consent, per-image roles, batch retry, owner edit/withdraw, topic, review hotkeys, mobile controls')

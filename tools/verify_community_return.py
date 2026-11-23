@@ -92,7 +92,7 @@ def main():
             return selector
         def open_mine():
             visit('/?c=community')
-            click('#communityCodexActions [data-my-submissions-open]')
+            click('#communityHubNav [data-my-submissions-open]')
             wait("Boolean(document.querySelector('[data-owner-action=withdraw]'))",'current owner credential')
         moderate('f')
         selector = assert_return(True)

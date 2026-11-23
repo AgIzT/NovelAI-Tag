@@ -6,7 +6,14 @@ export function saveOwnerRecord(record) {
   try {
     globalThis.localStorage.setItem(PREFIX + record.id, JSON.stringify(record));
     return true;
-  } catch { return false; }
+  } catch {
+    if (!record.thumbnail) return false;
+    try {
+      const {thumbnail, ...receipt} = record;
+      globalThis.localStorage.setItem(PREFIX + record.id, JSON.stringify(receipt));
+      return true;
+    } catch { return false; }
+  }
 }
 
 export function ownerRecords() {

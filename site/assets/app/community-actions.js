@@ -29,6 +29,7 @@ export function createCommunityLikeButton(entry, className = '') {
         candidate.liked = item.liked;
         candidate.likeCount = item.likeCount;
       }
+      document.dispatchEvent(new CustomEvent('community:like-changed', { detail: item }));
     },
   });
 }
@@ -97,7 +98,7 @@ async function openAction(button, kind) {
     const replacing = isMaskOpen(document.getElementById('submitMask'));
     if (replacing) submit.closeSubmitDialog({ historyMode: 'none' });
     const trigger = replacing
-      ? document.querySelector('#communityCodexActions [data-my-submissions-open]') || button : button;
+      ? document.querySelector('#communityCodexActions:not([hidden]) [data-open-submit]') || document.getElementById('communityHubEntry') || button : button;
     submissions.openMySubmissions(trigger, { historyMode: replacing ? 'replace' : 'push' });
   } catch (error) {
     console.warn('共创法典入口加载失败', error);

@@ -1,10 +1,5 @@
 /* 共创法典的投稿与喜欢：仅包含动作表面，浏览继续使用主站。 */
 .community-drop-message{position:fixed;inset:12px;z-index:125;pointer-events:none;border:2px dashed var(--accent);border-radius:20px;background:color-mix(in srgb,var(--panel) 77%,transparent);color:var(--accent);display:grid;place-items:center;font:700 21px var(--font-display)}.community-drop-message[hidden]{display:none}
-.community-codex-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 18px;padding:14px 18px;border:1px solid var(--line);border-radius:16px;background:var(--panel)}
-.community-codex-actions[hidden]{display:none}
-.community-codex-actions p{margin:0;color:var(--muted);font-size:13px;line-height:1.7}
-.community-codex-actions>div{display:flex;flex:none;align-items:center;gap:8px}
-.community-codex-actions button[aria-busy="true"]{opacity:.65;cursor:wait}
 [data-community-like-host]:not([hidden]){display:inline-flex}
 .community-like-btn{
   height:30px;border:1px solid var(--line);border-radius:999px;padding:0 11px;
@@ -132,9 +127,6 @@ body.dark .community-action-mask .sub-source-none{background:rgba(133,79,11,.32)
 .community-action-mask .panel-action{font-family:inherit}
 .community-action-mask .my-submissions-list[aria-busy="true"]{opacity:.6;pointer-events:none}
 @media(max-width:600px){
-  .community-codex-actions{align-items:flex-start;flex-direction:column;gap:10px;padding:13px 14px}
-  .community-codex-actions>div{width:100%}
-  .community-codex-actions button{flex:1;justify-content:center;min-height:40px}
   .community-action-mask{padding:12px}
   .community-action-mask .dialog-panel{max-height:calc(100dvh - 24px);border-radius:16px}
   .community-action-mask .submit-panel,.community-action-mask .my-submissions-panel{padding:24px 18px}

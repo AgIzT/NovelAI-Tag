@@ -36,7 +36,7 @@ import { canAnimateSwitch, beginCodexSwitch, cancelCodexSwitch } from './app/cod
 import { normalizeRecentEntries, normalizeLastBrowse, restoreBrowseScroll, scheduleBrowseStateSave, suppressBrowseStateSave, setHistoryActions, renderHistoryPanel } from './app/history.js';
 import { bindUI, applyDensity, setUiActions, updateSearchScopeControl } from './app/ui.js';
 import { readPreference, writePreference } from './app/preferences-storage.js';
-import { setUpdatesActions, loadUpdates, markBatchBookRead, bookPreviews } from './app/updates.js';
+import { setUpdatesActions, loadUpdates, markBatchBookRead, bookPreviews, communityActivityPreview } from './app/updates.js';
 import { maybeShowOnboarding } from './app/onboarding.js';
 import { startIntro, beginIntroReveal, markIntroDataReady, introSettled, setIntroFeatured, setIntroBirthdayCover } from './app/intro.js';
 import { setupPageGlow } from './app/page-glow.js';
@@ -1233,20 +1233,25 @@ function renderSearchExperience(plan, directoryOptions, searchZh) {
       return;
     }
     const count = state.relatedDirectoryCount;
+    const maySubmit = state.siteSearchView && !missingBooks && !zhNotice && !count && findCodexMeta(COMMUNITY_CODEX_ID);
+    const terms = plan.positiveTerms.join('，');
     const actions = retryActions.map((action, index) => ({ ...action, primary: index === 0 }));
+    if (maySubmit) {
+      actions.push({ id: 'community-submit-search', label: terms ? `＋ 带着「${terms}」投稿` : '＋ 投稿补上作品', primary: true });
+      actions.push({ id: 'community-browse', label: '查看全部共创' });
+    }
     if (splitSearchPhrases(plan)) actions.push({ id: 'split-phrases', label: '拆词搜索' });
     if (state.searchFilterValues.length) actions.push({ id: 'clear-filters', label: '清除筛选条件' });
-    actions.push({ id: 'clear-all', label: '清空整个搜索', primary: !retryActions.length });
+    actions.push({ id: 'clear-all', label: '清空整个搜索', primary: !maySubmit && !retryActions.length });
     if (state.searchScope === 'codex' && !state.siteSearchView) actions.push({ id: 'scope-site', label: '切换到全站搜索' });
-    if (state.siteSearchView && !missingBooks && !zhNotice && !count && !plan.hasErrors && findCodexMeta(COMMUNITY_CODEX_ID)) {
-      actions.push({ id: 'community-submit-search', label: '用这组词投稿' });
-    }
     renderSearchStatus({
       kind: 'empty',
+      title: maySubmit ? (terms ? `还没有找到「${terms}」` : '没有找到符合条件的作品') : '',
       message: missingBooks
         ? `已加载的法典里没有结果，还有 ${missingBooks} 本没有加载完。`
-        : (zhNotice ? '已加载的数据中没有匹配结果。' : `0 条图片结果${count ? `，找到 ${count} 个相关目录` : ''}。`),
-      detail: [zhNotice, count ? '可打开下方相关目录，或调整搜索条件。'
+        : (maySubmit ? '如果你跑过这类好图，把作品和提示词分享给下一位来找的人。'
+          : (zhNotice ? '已加载的数据中没有匹配结果。' : `0 条图片结果${count ? `，找到 ${count} 个相关目录` : ''}。`)),
+      detail: maySubmit ? '' : [zhNotice, count ? '可打开下方相关目录，或调整搜索条件。'
         : (missingBooks || zhNotice ? '' : '调整关键词或减少筛选条件。')].filter(Boolean).join(' '),
       actions,
       pending: Boolean(searchZh?.pending),
@@ -1704,6 +1709,7 @@ setUpdatesActions({ openBatch: openUpdateBatch });
 setCodexUiActions({
   loadUpdates,
   bookPreviews,
+  communityActivityPreview,
   isContentBlocked,
   openUpdateBatch: options => {
     markBatchBookRead(options.batchId, options.codexId);

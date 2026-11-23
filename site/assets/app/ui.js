@@ -427,6 +427,8 @@ export function bindUI() {
       } else if (action?.id === 'community-submit-search') {
         const tags = parseSearchQuery(searchInput.value, state.searchFilterValues).positiveTerms;
         document.dispatchEvent(new CustomEvent('community:compose', { detail: { trigger: document.activeElement, tags } }));
+      } else if (action?.id === 'community-browse') {
+        document.dispatchEvent(new Event('community:browse'));
       } else if (action?.id === 'clear-filters') {
         await applySearchConditions({ filterValues: [] });
       } else if (action?.id === 'clear-all') {
@@ -683,6 +685,13 @@ export function bindUI() {
     forgetHistoryLayer('mobile-sidebar');
   });
   $('#menuBtn').onclick = () => {
+    const communityDisclosure = document.querySelector('.community-view .hub-nav-expand');
+    if (communityDisclosure?.offsetWidth) {
+      communityDisclosure.click();
+      communityDisclosure.scrollIntoView({ block: 'nearest' });
+      communityDisclosure.focus({ preventScroll: true });
+      return;
+    }
     // 收藏视图窄屏时这颗按钮唤起收藏夹抽屉；宽屏仍是折叠/展开左栏。
     if (uiActions.toggleFavoritesFolders($('#menuBtn'))) return;
     const opening = sidebar.classList.contains('closed');

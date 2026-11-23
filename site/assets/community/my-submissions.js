@@ -1,7 +1,8 @@
 import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked, openMask, trapFocus } from '../app/modal.js';
 import { readOwnedRecords } from '../app/local-ownership.js';
-import { ownerAction, ownerRecords } from './owner-records.js';
+import { ownerAction, ownerRecords, saveOwnerRecord } from './owner-records.js';
 import { escHtml } from './utils.js';
+import { isEntryNsfw, isR18gEntry } from '../app/access.js';
 
 export const COMMUNITY_SUBMISSIONS_KEY = 'fadian-community-submissions-v1';
 let mask = null;
@@ -62,6 +63,7 @@ async function onClick(event) {
       inFlight.add(record.id); revision++; editButton.disabled = true;
       try {
         const updated = await ownerAction(record, action === 'confirm-edit' ? 'edit' : 'withdraw', editingComment);
+        if (updated.status === 'withdrawn' && record.thumbnail) saveOwnerRecord({...record, thumbnail:''});
         statuses.set(record.id, updated); editing = null;
         document.dispatchEvent(new CustomEvent('community:owner-changed',{detail:{id:record.id,status:updated.status}}));
         showMessage(action === 'confirm-edit' ? '说明已更新' : '投稿已撤回');
@@ -98,7 +100,7 @@ function ownerButtons(row, status) {
 
 export function renderMySubmissions() {
   const list = ensureMask().querySelector('.my-submissions-list');
-  const rows = records(), entries = new Set(getEntries().map(entry => String(entry.id || '')));
+  const rows = records(), entries = new Map(getEntries().map(entry => [String(entry.id || ''),entry]));
   document.querySelectorAll('[data-my-submissions-count]').forEach(node => {
     node.textContent = rows.length ? String(rows.length) : ''; node.hidden = !rows.length;
   });
@@ -108,9 +110,16 @@ export function renderMySubmissions() {
     const status = row.ownerToken ? mine?.status : (entries.has(row.id) ? 'approved' : '');
     const text = labels[status] || (row.ownerToken ? (mine?.error || '查询中…') : '尚未公开');
     const readable = status === 'approved' && entries.has(row.id);
-    return '<div><button type="button" class="ui-press my-submission-item" data-my-submission-id="' + escHtml(row.id) + '"' + (readable ? '' : ' disabled') + '>' +
-      '<span><b>' + escHtml(mine?.title || row.title || '未命名投稿') + '</b><small>' + escHtml(formatDate(row.createdAt)) + '</small></span><em class="' +
-      (status === 'approved' ? 'is-published' : 'is-pending') + '">' + escHtml(text) + '</em></button><div class="compose-owner-actions">' +
+    const publicEntry = entries.get(row.id);
+    const safePublic = readable && !isEntryNsfw(publicEntry) && !publicEntry.nsfw && !isR18gEntry(publicEntry)
+      && !(publicEntry.path || []).some(part => /nsfw|r18/i.test(part));
+    const localThumb = row.ownerToken && row.thumbnail?.length <= 24000 && /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(row.thumbnail);
+    const thumb = (status === 'pending' || safePublic) && localThumb ? row.thumbnail :
+      (safePublic && /^https?:\/\//i.test(publicEntry.image || '') ? publicEntry.image : '');
+    return '<div class="compose-owner-record"><button type="button" class="ui-press my-submission-item" data-my-submission-id="' + escHtml(row.id) + '"' + (readable ? '' : ' disabled') + '>' +
+      (thumb ? '<img class="compose-owner-thumb" loading="lazy" src="' + escHtml(thumb) + '" alt="">' : '<i class="compose-owner-thumb placeholder" aria-hidden="true">◇</i>') +
+      '<span><b>' + escHtml(mine?.title || row.title || '未命名投稿') + '</b><small>' + escHtml(formatDate(row.createdAt)) + '</small></span><em class="state-' +
+      escHtml(status || 'unknown') + (readable ? ' is-published' : '') + '">' + escHtml(text) + '</em></button><div class="compose-owner-actions">' +
       (status === 'rejected' && mine?.reason ? '<small>退回原因 · ' + escHtml(mine.reason) + '</small>' : '') + ownerButtons(row,status) + '</div></div>';
   }).join('') + (rows.some(row => !row.ownerToken) ? '<p class="my-submissions-footnote">旧投稿没有管理凭据，只能核对是否仍在公开列表。</p>' : '');
 }
@@ -122,6 +131,7 @@ async function refreshStatus() {
       const row = queue.shift();
       try {
         const status = await ownerAction(row, 'status');
+        if (status.status === 'withdrawn' && row.thumbnail) saveOwnerRecord({...row, thumbnail:''});
         if (version === revision && !inFlight.has(row.id)) statuses.set(row.id, status);
       } catch {
         if (version === revision) statuses.set(row.id, {error:'状态暂不可用'});
