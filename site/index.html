@@ -2,6 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
+<!-- 跨页返回可能在外部样式表抵达前触发 pagereveal。 -->
+<style>@view-transition{navigation:auto}</style>
 <script id="app-base">
 /* 分享路由会改写地址栏；相对资源始终以首次入口目录为基址，保留服务端注入的 base。 */
 if (!document.querySelector('base[href]')) {
@@ -20,7 +22,15 @@ if (!document.querySelector('base[href]')) {
 <meta name="theme-color" content="#6f5cf2">
 <script>/* 跨页 View Transition 抵达打标：vt-arrived 永久关掉入场编排避免叠影；
    vt-live 只活到过渡结束，专供跨页专属的上滑动画选择器（站内同文档过渡不带它） */
-addEventListener('pagereveal',e=>{if(e.viewTransition){const h=document.documentElement;h.classList.add('vt-arrived','vt-live','vt-cross');e.viewTransition.finished.finally(()=>h.classList.remove('vt-live','vt-cross'))}},{once:true});
+addEventListener('pagereveal',e=>{
+  const transition=e.viewTransition;
+  if(!transition)return;
+  const h=document.documentElement;
+  h.classList.add('vt-arrived','vt-live','vt-cross');
+  const finish=()=>h.classList.remove('vt-live','vt-cross');
+  transition.ready.catch(()=>{}); // 对端未启用或浏览器跳过动画时仍正常导航。
+  transition.finished.then(finish,finish);
+},{once:true});
 /* vt-cross：顶栏只在跨页跳转那一刻挂过渡名字（平时挂着会让顶栏里的菜单磨砂失效，见 styles.css）。
    离开时打上；从往返缓存回来时摘掉 */
 addEventListener('pageswap',e=>{if(e.viewTransition)document.documentElement.classList.add('vt-cross')});
@@ -327,7 +337,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   </button>
 
   <div class="topbar-actions">
-    <button id="communityTopSubmit" data-community-online data-open-submit class="hub-submit ui-press" type="button" aria-label="投稿到共创广场">＋<span>投稿</span></button>
     <label class="icon-btn filter-btn" title="我的收藏">
       <input type="checkbox" id="onlyFav" aria-label="我的收藏">
       <span class="filter-icon" aria-hidden="true">
@@ -459,7 +468,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       </div>
     </div>
     <section id="searchStatus" class="search-status" hidden>
-      <h2 id="searchStatusTitle" hidden></h2>
+      <h2 id="searchStatusTitle" aria-live="polite" hidden></h2>
       <p id="searchStatusLive" role="status" aria-live="polite"></p>
       <div id="searchStatusActions" class="search-status-actions"></div>
     </section>
@@ -552,7 +561,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         <span>复制正向提示词</span>
         <em id="relayCopyPositiveHint" class="tag-relay-copy-hint"></em>
       </button>
-      <button id="communityRelaySubmit" data-community-online class="ui-press" type="button" disabled>带这套词晒成品 <span aria-hidden="true">↗</span></button>
       <button id="relayOutputMoreToggle" class="ui-press tag-relay-secondary relay-output-more-toggle" type="button" aria-expanded="false" aria-controls="relayOutputMore">更多</button>
       <div id="relayOutputMore" class="relay-output-more" aria-label="更多输出操作">
         <div class="tag-relay-output-actions">
@@ -1309,6 +1317,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         <div id="lightboxMeta" class="lightbox-meta"></div>
         <div id="lightboxTip" class="lightbox-tip">拖入 NovelAI 获取元数据</div>
         <div id="communityCreditLine" data-community-online class="hub-detail-meta" hidden></div>
+        <span id="communityDetailSource" data-community-online hidden></span>
         <a id="lightboxCredit" class="lightbox-credit" hidden></a>
       </div>
       <div class="lightbox-actions" id="lightboxActions">
@@ -1323,14 +1332,13 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         </button>
         <div class="lightbox-actions-minor" id="lightboxActionsMinor">
           <button class="ui-press" id="copyAll" type="button">复制全部</button>
-          <button class="ui-press" id="communityReturnShortcut" data-community-online type="button" hidden>用此词返图</button>
+          <button class="ui-press" id="communityReturnShortcut" data-community-online type="button" hidden>用这组词投稿</button>
           <button class="ui-press" id="copyRawTag" type="button" title="复制当前这张图的原始提示词">复制原始提示词</button>
           <button class="ui-press" id="organizeLightbox" type="button" hidden>整理到收藏夹</button>
           <button class="ui-press" id="reportLightbox" type="button">反馈此图</button>
           <button class="ui-press" id="hideLightbox" type="button">不想看</button>
         </div>
       </div>
-      <section id="communityReturns" data-community-online class="lightbox-section hub-returns" aria-label="社区返图" hidden></section>
       <div class="lightbox-columns">
         <div id="artistProfile" class="artist-profile" hidden></div>
         <div class="lightbox-column lightbox-column-main">
@@ -1353,6 +1361,13 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
             <div id="artistStrip" class="artist-strip"></div>
             <div id="artistStripMissing" class="artist-strip-missing" hidden></div>
           </div>
+          <section id="communityReturns" data-community-online class="lightbox-section ap-section" aria-label="社区返图" hidden>
+            <div class="section-head">
+              <div class="section-label" hidden>社区返图 <span class="artist-strip-count"></span></div>
+              <button type="button" id="communityReturnAction" class="ap-link ui-press">用这位画师返图</button>
+            </div>
+            <div class="artist-strip" hidden></div>
+          </section>
         </div>
         <div class="lightbox-column lightbox-column-side">
           <div id="characterPromptsBlock" class="lightbox-section" hidden>

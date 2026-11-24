@@ -35,7 +35,6 @@ export function initSubmitDialog(options = {}) {
   onSubmitted = options.onSubmitted || onSubmitted;
   if (!submitForm || submitForm.dataset.composerBound) return;
   submitForm.dataset.composerBound = '1';
-  if (options.bindTriggers !== false) $$('[data-open-submit]').forEach(button => button.addEventListener('click', () => openSubmitDialog(button)));
   configureMask(submitMask, {onClose: () => { generation++; }});
   bindBackdropDismiss(submitMask, () => closeSubmitDialog());
   submitMask.addEventListener('keydown', event => {
@@ -146,15 +145,15 @@ export function openSubmitDialog(trigger = document.activeElement, options = {})
   if (SUBMIT_DISABLED) { toast(SUBMIT_DISABLED_MESSAGE, '!'); return; }
   if (!submitMask) return;
   if (!isMaskOpen(submitMask)) generation++;
-  const withContext = options.refEntry || options.topic || options.tags?.length || options.prompt || options.negative || options.characterPrompts?.length;
+  const withContext = options.refEntry || options.topic || options.prompt || options.negative || options.characterPrompts?.length;
   if (withContext && !busy && !frozenGroup && !files.some(item => item.frozen || item.submitted)) {
     if (files.length && (context.refEntry?.entryId !== options.refEntry?.entryId || context.refEntry?.codexId !== options.refEntry?.codexId ||
-      context.topic !== options.topic || context.prompt !== options.prompt || JSON.stringify(context.tags || []) !== JSON.stringify(options.tags || []))) {
+      context.topic !== options.topic || context.prompt !== options.prompt)) {
       if (!window.confirm('现在有尚未送审的图片。清空这份草稿并使用新的投稿来源？')) return;
       reset();
     }
     context = { ...options }; delete context.files; delete context.trigger;
-    $('#subTags').value = [...new Set([...(options.tags || []), options.topic].filter(Boolean))].join(', ');
+    $('#subTags').value = options.topic || '';
   } else if (!withContext && !files.length && !busy && !isMaskOpen(submitMask) && Object.keys(context).length) {
     context = {}; $('#subTags').value = '';
   }
@@ -323,7 +322,7 @@ function paint() {
   const ctx = $('#subContext');
   ctx.hidden = !Object.keys(context).length;
   ctx.querySelector('span').textContent = context.refEntry ? '灵感来自《' + (context.refEntry.title || '法典词条') + '》'
-    : context.topic ? '参与话题 · ' + context.topic : context.tags?.length ? '补充搜索 · ' + context.tags.join('，') : '已带入来源提示词';
+    : context.topic ? '参与话题 · ' + context.topic : '已带入来源提示词';
   paintBusy();
   if (!has) { $('#subDrop').disabled = busy; return; }
   const entry = fieldsForEntry();

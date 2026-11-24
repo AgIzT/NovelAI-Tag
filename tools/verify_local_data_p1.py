@@ -1,8 +1,8 @@
 """Independent local-only Chrome checks for the seven reviewed P1 failures.
 
---source baseline serves immutable Git bytes from 10704e1; fixed serves this
-worktree. Identical scenarios test safety in both runs. No site data is served
-or edited. Browser profiles and evidence are isolated under --out-dir.
+--source baseline serves Git bytes from 10704e1. Fixed serves this worktree for the
+current app and a079a9e from Git for the retired gallery client. Both use the
+same browser scenarios. Only fixture HTML and program assets are served.
 """
 import argparse
 import hashlib
@@ -33,12 +33,17 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     asset_cache = {}
 
-    def asset(path):
-        if args.source == "fixed":
+    # The independent gallery UI and its original provider are no longer shipped.
+    # The same retired-client scenarios still use its actual released code.
+    legacy_revision = BASELINE if args.source == "baseline" else "a079a9e709b52358a7ff3f21d51874834743faad"
+
+    def asset(path, historical=False):
+        if args.source == "fixed" and not historical:
             return (ROOT / path).read_bytes()
-        if path not in asset_cache:
-            asset_cache[path] = subprocess.check_output(["git", "show", BASELINE + ":" + path], cwd=ROOT, stderr=subprocess.DEVNULL)
-        return asset_cache[path]
+        spec = (legacy_revision if historical else BASELINE) + ":" + path
+        if spec not in asset_cache:
+            asset_cache[spec] = subprocess.check_output(["git", "show", spec], cwd=ROOT, stderr=subprocess.DEVNULL)
+        return asset_cache[spec]
 
     index = asset("site/index.html").decode("utf-8")
     start = index.index('<aside id="tagRelayRail"')
@@ -48,14 +53,14 @@ def main():
             "<style>textarea{width:600px;height:65px}[hidden]{display:none!important}</style>"
             '<div id="toast" role="status"></div><div id="communityGrid"></div>' + aside + """
 <script type=module>
-window.fav=await import('/assets/community/favorites.js');
+window.fav=await import('/historical/assets/community/favorites.js');
 window.block=await import('/assets/app/content-blocking.js');
 window.backupUi=await import('/assets/app/favorites-backup.js');
 window.libraryCore=await import('/assets/app/favorites-library-core.js');
 window.libraryStore=await import('/assets/app/favorites-library-store.js');
 window.backupStore=await import('/assets/app/favorites-backup-store.js');
-window.communityState=await import('/assets/community/state.js');
-window.communityUi=await import('/assets/community/ui.js');
+window.communityState=await import('/historical/assets/community/state.js');
+window.communityUi=await import('/historical/assets/community/ui.js');
 window.relayModel=await import('/assets/app/tag-relay-v4.js');
 window.relayStore=await import('/assets/app/tag-relay-store.js');
 window.compose=await import('/assets/app/tag-relay-compose.js');
@@ -69,9 +74,9 @@ window.ready=true;
             path = urllib.parse.urlparse(self.path).path
             if path == "/harness":
                 data, typ = html, "text/html; charset=utf-8"
-            elif path.startswith("/assets/") and ".." not in path.split("/"):
+            elif path.startswith(("/assets/", "/historical/assets/")) and ".." not in path.split("/"):
                 try:
-                    data = asset("site/" + path.lstrip("/"))
+                    data = asset("site/" + path.removeprefix("/historical").lstrip("/"), path.startswith("/historical/"))
                 except (OSError, subprocess.CalledProcessError):
                     self.send_error(404)
                     return
@@ -97,7 +102,7 @@ window.ready=true;
     chrome_port = find_free_port()
     chrome = start_chrome(browser_dir, chrome_port)
     clients = []
-    evidence = {"source": args.source, "baseline": BASELINE, "url": url, "checks": []}
+    evidence = {"source": args.source, "baseline": BASELINE, "historicalGallery": legacy_revision, "url": url, "checks": []}
 
     def fresh(cdp):
         cdp.eval("window.ready=false;window.previousDocument=true;true")
@@ -211,6 +216,10 @@ window.ready=true;
           const codexes=[{id:'book',entryAliases:{'old-one':'merged','old-two':'merged'}}];
           const notes=['first distinct note\n  原文 A  ','second distinct note\n\n原文 B\u0001'];
           const before={format:'novelai-tag-favorites-library',version:2,libraryId:'notes',presetsSeeded:1,migratedFrom:'v1',updatedAt:'2026-10-10T00:00:00.000Z',folders:[],memberships:[],items:[{key:'book:old-one',note:notes[0]},{key:'book:old-two',note:notes[1]}]};
+          localStorage.removeItem('community-favorites-v1');
+          if(libraryStore.COMMUNITY_MIGRATION_STORAGE_KEY){
+            before.communityMigrated=true;localStorage.setItem(libraryStore.COMMUNITY_MIGRATION_STORAGE_KEY,'1');
+          }
           localStorage.setItem('fadian-favs-v2',JSON.stringify(before));
           const store=libraryStore.createLibraryStore({getCodexes:()=>codexes,notify:()=>{}});await store.ensureLibrary();
           const diskAfterLoad=JSON.parse(localStorage.getItem('fadian-favs-v2'));const result=await store.commitLibrary(lib=>libraryCore.createFolder(lib,'ordinary new folder'));
@@ -307,7 +316,9 @@ window.ready=true;
         evidence["sourceSha256"] = {}
         for path in paths:
             try:
-                evidence["sourceSha256"][path] = hashlib.sha256(asset(path)).hexdigest()
+                historical = path.startswith('site/assets/community/')
+                label = (legacy_revision + ':' + path) if historical else path
+                evidence["sourceSha256"][label] = hashlib.sha256(asset(path, historical)).hexdigest()
             except (OSError, subprocess.CalledProcessError):
                 evidence["sourceSha256"][path] = None
         evidence["safe"] = "fatal" not in evidence and all(c["safe"] for c in evidence["checks"])

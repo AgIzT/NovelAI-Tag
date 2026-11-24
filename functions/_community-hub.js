@@ -1,4 +1,4 @@
-import { cleanLine, communityHttpUrl } from './_lib.js';
+import { cleanLine, communityHttpUrl, normalizeImageFile } from './_lib.js';
 
 const topicKey = 'community/settings/topic.json';
 const blankTopic = Object.freeze({ title: '', tag: '' });
@@ -30,14 +30,6 @@ function mediaUrl(path) {
   return communityHttpUrl(path);
 }
 
-function safeSample(entry) {
-  const images = entry.images || [];
-  const image = images[Number(entry.coverIndex) || 0] || images[0];
-  const path = typeof image === 'string' ? image : image?.file;
-  const url = mediaUrl(path);
-  return url ? { id: entry.id, title: entry.title, image: url } : null;
-}
-
 function safeForActivity(entry) {
   const rating = String(entry.rating || entry.level || '').trim().toLowerCase();
   return !entry.nsfw && (!rating || ['safe', 'general', 'sfw'].includes(rating))
@@ -45,57 +37,62 @@ function safeForActivity(entry) {
 }
 
 export function compactActivity(entries, now = Date.now()) {
-  const recent = entries.filter(entry => entry && (!entry.status || entry.status === 'approved') && safeForActivity(entry)
+  return entries.filter(entry => entry && (!entry.status || entry.status === 'approved') && safeForActivity(entry)
       && entry.firstPublishedAt > now - 7 * 86400000 && entry.firstPublishedAt <= now)
-    .sort((a, b) => b.firstPublishedAt - a.firstPublishedAt);
-  let imageCount = 0;
-  return recent.map(entry => {
-    const sample = imageCount < 3 && safeSample(entry);
-    if (sample) { imageCount++; return [entry.firstPublishedAt, sample]; }
-    return [entry.firstPublishedAt];
-  });
+    .map(entry => [entry.firstPublishedAt]);
 }
 
 export function activitySummary(compact, now = Date.now()) {
   const day = 86400000;
-  const recent = compact.filter(([time]) => time > now - 7 * day && time <= now);
-  const today = recent.filter(([time]) => time > now - day);
-  return { dayCount: today.length,
-    weekCount: recent.length, latestAt: recent[0]?.[0] || 0,
-    samples: (today.length ? today : recent).map(([, sample]) => sample).filter(Boolean).slice(0, 3) };
+  let dayCount = 0, weekCount = 0;
+  // 旧快照可能在时间戳后存了样图；顶栏只读取首项。
+  for (const [time] of compact) {
+    if (time > now - 7 * day && time <= now) {
+      weekCount++;
+      if (time > now - day) dayCount++;
+    }
+  }
+  return { dayCount, weekCount };
+}
+
+function returnImageFile(file) {
+  const value = normalizeImageFile(file);
+  if (value.startsWith('//')) return communityHttpUrl('https:' + value);
+  // 旧稿的相对文件名仍由主站按 images/strings 解析。
+  if (value && value.length <= 2048 && !/^[a-z][a-z\d+.-]*:|^[/\\]/i.test(value)
+      && !value.includes('\\') && !value.split('/').includes('..')) return value;
+  return mediaUrl(value);
 }
 
 function returnCard(entry) {
   return {
-    id: entry.id, title: entry.title, firstPublishedAt: entry.firstPublishedAt || 0,
+    id: entry.id, title: entry.title, firstPublishedAt: entry.firstPublishedAt || 0, createdAt: entry.createdAt || 0,
     characterPrompts: entry.characterPrompts || [], nsfw: Boolean(entry.nsfw), rating: entry.rating || entry.level || '',
     coverIndex: entry.coverIndex || 0, submitter: entry.submitter || '', tags: entry.tags || [], prompt: entry.prompt || '',
     category: entry.category || [], images: (entry.images || []).map(image =>
-      typeof image === 'string' ? { file: mediaUrl(image) } : { file: mediaUrl(image?.file), label: image?.label,
+      typeof image === 'string' ? { file: returnImageFile(image) } : { file: returnImageFile(image?.file), label: image?.label,
         width: image?.width, height: image?.height, rawTag: image?.rawTag, characterPrompts: image?.characterPrompts }),
   };
 }
 
-function matchesReturn(entry, codexId, entryId) {
-  return entry && (!entry.status || entry.status === 'approved')
-    && entry.refEntry?.codexId === codexId && entry.refEntry?.entryId === entryId;
+export function returnEntries(entries, codexId, entryIds) {
+  const sources = new Set((Array.isArray(entryIds) ? entryIds : [entryIds]).filter(Boolean));
+  if (!codexId || !sources.size) return [];
+  return entries.filter(entry => entry?.refEntry && (!entry.status || entry.status === 'approved')
+    && entry.refEntry.codexId === codexId && sources.has(entry.refEntry.entryId)).map(returnCard);
 }
 
-export function returnEntries(entries, codexId, entryId) {
-  if (!codexId || !entryId) return [];
-  return entries.filter(entry => matchesReturn(entry, codexId, entryId)).map(returnCard);
-}
-
-// 返图目录只存偏移和长度。铃铛和词条灯箱按相同 ETag 读取各自的 JSON 字节范围。
+// 返图目录只存偏移和长度。一次查询涉及的例图均从同一版快照读取。
 export const ACTIVITY_PREFIX = '{"activity":';
 export const INDEX_PREFIX = ',"returnIndex":';
 export const ROWS_PREFIX = ',"returnGroups":[';
+export const RETURN_INDEX_VERSION = '2';
 
 export function communitySnapshot(data) {
   const groups = new Map();
   for (const entry of data.entries) {
-    const ref = entry.refEntry;
-    if (!ref?.codexId || !ref.entryId) continue;
+    const ref = entry?.refEntry;
+    if (!ref?.codexId || !ref.entryId || (entry.status && entry.status !== 'approved')) continue;
     const key = JSON.stringify([ref.codexId, ref.entryId]);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(returnCard(entry));
@@ -115,7 +112,8 @@ export function communitySnapshot(data) {
   const index = JSON.stringify(offsetIndex);
   return {
     body: ACTIVITY_PREFIX + activity + INDEX_PREFIX + index + ROWS_PREFIX + rows.join(',') + '],' + JSON.stringify(data).slice(1),
-    metadata: { activityBytes: String(encoder.encode(activity).byteLength), returnIndexBytes: String(encoder.encode(index).byteLength) },
+    metadata: { activityBytes: String(encoder.encode(activity).byteLength), returnIndexBytes: String(encoder.encode(index).byteLength),
+      returnIndexVersion: RETURN_INDEX_VERSION },
   };
 }
 

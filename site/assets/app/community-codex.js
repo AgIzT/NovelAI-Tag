@@ -1,4 +1,4 @@
-import { COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, CATEGORY_ALIASES, STRINGS_R2_BASE } from '../community/constants.js';
+import { COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, CATEGORY_ALIASES, STRINGS_R2_BASE, communityEntryId } from '../community/constants.js';
 
 export const COMMUNITY_CODEX_ID = 'community';
 export const COMMUNITY_REFRESH_MS = 30_000;
@@ -44,7 +44,7 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
   const features = { likes: raw?.features?.likes === true };
   const ids = new Set();
   const entries = (Array.isArray(raw?.entries) ? raw.entries : []).flatMap(source => {
-    const id = String(source?.id || '').trim();
+    const id = communityEntryId(source?.id);
     if (!id || ids.has(id) || (source.status && source.status !== 'approved')) return [];
     ids.add(id);
     const images = [];

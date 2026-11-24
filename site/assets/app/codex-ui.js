@@ -38,10 +38,6 @@ const TYPE_ICONS = {
 /* 锁图标：牌背、R18 小标与更新面板共用 */
 export const LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>';
 
-/* 投稿门图标：加号（贡献语义）+ 外链箭头（离站前往社区） */
-const DOOR_PLUS_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-const DOOR_OUT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M18 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4.5"/></svg>';
-
 /* 选择器类型分类法。法典 / 画风 / 构图 / 图包均可由 codexes.json 按 type 接入。
    某类型在 codexes.json 里没有对应 type 的真法典时，显示其 placeholders（点击只提示「即将上线」，进不去）。
    将来给某本加 type:"string"/"composition"/"pack" 即自动变为可加载、该类占位被忽略。
@@ -192,7 +188,6 @@ const codexUiActions = {
   openUpdateBatch: async () => {},
   isContentBlocked: () => false,
   bookPreviews: () => [],
-  communityActivityPreview: () => ({ label: '', images: '' }),
   retryOpening: () => false,
 };
 
@@ -222,7 +217,7 @@ export function setupCodexPicker() {
   document.body.classList.toggle('n5-launch-active', n5LaunchActive);
 
   /* 已打开那卷的书脊被卷体盖住、tabindex=-1，方向键要跳过它 */
-  const focusableItems = () => [...menu.querySelectorAll('.n5-launch-book, .codex-type, .vr-cap, .codex-item, .codex-door, .hub-picker-submit')]
+  const focusableItems = () => [...menu.querySelectorAll('.n5-launch-book, .codex-type, .vr-cap, .codex-item, .codex-door')]
     .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
   const focusItem = index => {
     const list = focusableItems();
@@ -592,7 +587,6 @@ export function setupCodexPicker() {
     const n5Featured = n5LaunchActive && isN5LaunchCodex(c);
     const pct = codexImagedPct(c);
     const count = Number(c.entryCount || 0);
-    const livePending = c.dataSource === 'community' && !c.communityLoaded;
     const cover = codexCoverUrl(c);
     /* 版本恰好是「外部源」时不和外部源小标重复说一遍 */
     const version = c.version === '外部源' ? '' : c.version;
@@ -603,12 +597,11 @@ export function setupCodexPicker() {
     item.setAttribute('aria-disabled', locked ? 'true' : 'false');
     /* 锁定状态不写进 aria-label：解锁后只改类不重建，写了会残留成过期描述；由 aria-disabled + title 表达 */
     item.setAttribute('aria-label',
-      `${codexPickerTitle(c)}，${c.author || '未知作者'}，${livePending ? '实时投稿' : `${count} 条词条，配图率 ${pct}%`}${n5Featured ? '，V5 新上线' : ''}`);
+      `${codexPickerTitle(c)}，${c.author || '未知作者'}，${count} 条词条，配图率 ${pct}%${n5Featured ? '，V5 新上线' : ''}`);
     if (active) item.setAttribute('aria-current', 'true');
     if (locked) item.title = NSFW_LOCKED_MESSAGE;
     const ring = `<span class="ci-ring" style="--p:${pct}" title="配图率 ${pct}%" aria-hidden="true"><i></i></span>`;
-    const stat = livePending ? '<span class="ci-n"><b>实时</b><i>投稿</i></span>'
-      : `<span class="ci-n"><b>${count.toLocaleString()}</b><i>条</i></span>${ring}`;
+    const stat = `<span class="ci-n"><b>${count.toLocaleString()}</b><i>条</i></span>${ring}`;
     const main =
       `<span class="ci-main">` +
       // 书名一行排不下时省略；悬停给出书的全名
@@ -694,26 +687,6 @@ export function setupCodexPicker() {
     return panel;
   };
 
-  /* 仅供本地编辑器注入管理入口；线上共创已作为图包书出现在选书器。 */
-  const makeSubmitDoor = () => {
-    const wrap = document.createElement('div');
-    wrap.className = 'codex-door-wrap';
-    const a = document.createElement('a');
-    a.className = 'codex-door';
-    a.href = '#';
-    a.setAttribute('aria-label', '法典管理');
-    a.innerHTML =
-      `<span class="cd-ico">${DOOR_PLUS_ICON}</span>` +
-      `<span class="cd-main">` +
-      `<span class="cd-name">法典管理</span>` +
-      `<span class="cd-sub">管理本机法典</span>` +
-      `</span>` +
-      `<span class="cd-out">${DOOR_OUT_ICON}</span>`;
-    wrap.appendChild(a);
-    codexUiActions.decorateDoor?.(wrap);   // 本地编辑模式会把这扇门改成「法典管理」，生产未注入即空转
-    return wrap;
-  };
-
   const fillItems = (container, t, variant) => {
     if (t.soon) {
       (t.placeholders || []).forEach(ph => container.appendChild(makeSoonItem(t, ph, variant)));
@@ -729,12 +702,6 @@ export function setupCodexPicker() {
   };
   const typeCount = t => (t.soon ? (t.placeholders || []).length : t.real.length);
   const typeEntries = t => t.real.reduce((sum, c) => sum + Number(c.entryCount || 0), 0);
-  const typeEntriesLabel = t => {
-    const count = typeEntries(t);
-    const pendingLive = t.real.some(c => c.dataSource === 'community' && !c.communityLoaded);
-    return pendingLive && !count ? '实时投稿'
-      : `<b>${count.toLocaleString()}</b> 条词条${pendingLive ? ' + 实时投稿' : ''}`;
-  };
   /* 书脊小封面与卷头拼贴共用；data-lock-id 让 updateCodexPickerState 就地切换锁态 */
   const miniCover = (c, cls) => {
     const url = codexCoverUrl(c);
@@ -790,7 +757,7 @@ export function setupCodexPicker() {
         `<span class="vh-text"><span class="vh-no">${volumeLabel(index)}</span>` +
         `<span class="vh-name">${TYPE_ICONS[t.icon]}<b>${esc(t.name)}</b></span>` +
         `<span class="vh-sub">${esc(t.sub)}</span>` +
-        (t.soon ? '' : `<span class="vh-stats"><span><b>${t.real.length}</b> 本 · ${typeEntriesLabel(t)}</span> · <span>圆环＝配图率</span></span>`) +
+        (t.soon ? '' : `<span class="vh-stats"><span><b>${t.real.length}</b> 本 · <b>${typeEntries(t).toLocaleString()}</b> 条词条</span> · <span>圆环＝配图率</span></span>`) +
         `</span>` + recentHTML(t);
       const grid = document.createElement('div');
       grid.className = 'vol-grid';
@@ -907,17 +874,6 @@ export function setupCodexPicker() {
     });
   };
 
-  const updateCommunityPreview = card => {
-    if (!card) return;
-    const { label, images } = codexUiActions.communityActivityPreview();
-    const status = card.querySelector('.hub-picker-count');
-    status.textContent = label;
-    status.hidden = !label;
-    card.querySelector('.hub-picker-previews').innerHTML = images;
-  };
-  document.addEventListener('community:activity', () => {
-    if (!menu.hidden) updateCommunityPreview(menu.querySelector('.hub-picker'));
-  });
   const renderMenu = () => {
     renderedMobile = isMobile();
     renderingMenu = true;
@@ -925,39 +881,8 @@ export function setupCodexPicker() {
     else renderVolumes(buildTypes());
     const launchPanel = makeN5LaunchPanel();
     if (launchPanel) menu.prepend(launchPanel);
-    const community = state.codexes.find(book => book.id === 'community');
-    if (community) {
-      const card = document.createElement('section');
-      card.className = 'hub-picker';
-      card.innerHTML = '<header><h3>共创广场</h3><small class="hub-picker-count" hidden></small></header>' +
-        '<p>看大家的返图，拆解逐图提示词，也可以把自己的作品投进来。</p>' +
-        '<div class="hub-picker-previews"></div><div class="hub-picker-actions">' +
-        '<button class="codex-door hub-picker-enter" type="button" data-id="community">进入广场 <span aria-hidden="true">↗</span></button>' +
-        '<button class="hub-picker-submit" type="button">＋ 随手投稿</button></div>';
-      updateCommunityPreview(card);
-      card.querySelector('.hub-picker-enter').onclick = () => {
-        if (state.codex?.id === community.id && !state.favoritesView && !state.siteSearchView) {
-          close({ focusButton: true });
-          return;
-        }
-        const consumeLayer = topHistoryLayerId() === 'codex-menu';
-        close({ focusButton: true, historyMode: 'none' });
-        document.dispatchEvent(new CustomEvent('community:browse', { detail: { consumeLayer } }));
-      };
-      card.querySelector('.hub-picker-submit').onclick = () => {
-        const historyMode = topHistoryLayerId() === 'codex-menu' ? 'replace' : 'push';
-        close({ focusButton: true, historyMode: 'none' });
-        document.dispatchEvent(new CustomEvent('community:compose', { detail: { trigger: btn, historyMode } }));
-      };
-      const volumes = menu.querySelector('.codex-vols');
-      if (volumes) {
-        const spread = document.createElement('div');
-        spread.className = 'hub-picker-spread';
-        volumes.before(spread);
-        spread.append(volumes, card);
-      } else menu.prepend(card);
-    }
-    if (codexUiActions.decorateDoor) menu.appendChild(makeSubmitDoor());
+    const management = codexUiActions.createManagementDoor?.();
+    if (management) menu.appendChild(management);
     renderingMenu = false;
   };
   refreshPickerContent = () => {
@@ -1178,7 +1103,6 @@ export function syncCodexPickerCounts(codex = state.codex) {
   if (!meta || !codex) return false;
   if (typeof codex.entryCount === 'number') meta.entryCount = codex.entryCount;
   if (typeof codex.imagedCount === 'number') meta.imagedCount = codex.imagedCount;
-  if (meta.dataSource === 'community') meta.communityLoaded = true;
   return true;
 }
 

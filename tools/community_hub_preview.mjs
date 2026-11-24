@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
@@ -31,7 +32,14 @@ const host = '127.0.0.1';
 const portArg = process.argv.indexOf('--port');
 const port = portArg < 0 ? 8779 : Number(process.argv[portArg + 1]);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('请输入 0 到 65535 的端口');
-const csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; frame-src 'none'; form-action 'self'; object-src 'none'; base-uri 'self'";
+const siteFonts = process.argv.includes('--site-fonts');
+const csp = [
+  "default-src 'self'", "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'" + (siteFonts ? ' https://fonts.googleapis.com/css2' : ''),
+  "font-src 'self' data:" + (siteFonts ? ' https://fonts.gstatic.com/s/' : ''),
+  "img-src 'self' data: blob:", "connect-src 'self'", "frame-src 'none'",
+  "form-action 'self'", "object-src 'none'", "base-uri 'self'",
+].join('; ');
 const types = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css', '.svg':'image/svg+xml',
   '.ico':'image/x-icon', '.woff2':'font/woff2', '.png':'image/png', '.webp':'image/webp', '.jpg':'image/jpeg', '.webmanifest':'application/manifest+json' };
 const atlasImageTypes = new Map([
@@ -75,7 +83,7 @@ async function localAtlas() {
         fallbackDataUrl:'', version:book.fallbackVersion || book.version };
     }) };
   }
-  console.warn('未发现本地法典书目，使用两词条演示。');
+  console.warn('未发现本地法典书目，使用内置演示书目。');
   return null;
 }
 
@@ -99,8 +107,9 @@ async function atlasResponse(pathname, method) {
   return new Response(body, { headers:{ 'content-type':type, 'content-length':String(found.size) } });
 }
 
+const demoArtistBookId = 'artist_nai5_personal';
 async function seedReference() {
-  if (!atlas) return { codexId:'hub_demo', entryId:'hub-demo-artist' };
+  if (!atlas) return { codexId:demoArtistBookId, entryId:demoArtistBookId + '_demo_a' };
   const artistIndex = await atlasFile(atlas.data, ['artist_index.json']);
   if (!artistIndex) return null;
   let index;
@@ -112,6 +121,77 @@ async function seedReference() {
   return { codexId:version.book, entryId };
 }
 const firstReference = await seedReference();
+
+async function seedArtistReturnExamples(env, now) {
+  if (!atlas || !atlas.catalog.some(book => book.id === demoArtistBookId)) return [];
+  async function catalogData(...parts) {
+    const found = await atlasFile(atlas.data, parts);
+    if (!found) return null;
+    try { return JSON.parse(await readFile(found.file, 'utf8')); }
+    catch { console.warn('返图示例无法读取 ' + parts.join('/')); return null; }
+  }
+  const [book, opening, styles] = await Promise.all([
+    catalogData(demoArtistBookId + '.json'), catalogData('opening', demoArtistBookId + '.json'), catalogData('artist_styles.json'),
+  ]);
+  if (!book?.entries?.length) return [];
+  const byId = new Map(book.entries.map(entry => [entry.id, entry]));
+  const day = new Date(now);
+  const dayKey = [day.getFullYear(), day.getMonth() + 1, day.getDate()].join('-');
+  const featured = byId.get(opening?.openingFeaturedByDay?.[dayKey]);
+  const safeArtist = e => e?.path?.[0] === '单画师词典' && e.rating === 'safe' && !e.nsfw;
+  const candidates = [featured, ...(opening?.entries || book.entries)].filter(e => safeArtist(e) && byId.has(e.id));
+  const counts = [1, 3, 6, 2, 0];
+  const examples = [];
+  const seen = new Set();
+  for (const target of candidates) {
+    if (examples.length === counts.length) break;
+    const suffix = target.id.slice(demoArtistBookId.length + 1);
+    const artist = styles?.artists?.find(a => a.e === suffix || a.x?.includes(suffix));
+    const ids = artist ? [artist.e, ...(artist.x || [])].map(s => demoArtistBookId + '_' + s) : [target.id];
+    if (seen.has(ids[0])) continue;
+    seen.add(ids[0]);
+    const limit = counts[examples.length];
+    const name = target.styleArtistTitle || target.tags?.replace(/^artist:\s*/, '') || target.title;
+    const example = { entryId:target.id, name, count:ids.includes(firstReference?.entryId) ? 1 : 0 };
+    examples.push(example);
+    // 优先取其他来源的画师例图。每张都存为独立演示投稿，让缩略图能打开、也能跳回具体来源。
+    const specimens = ids.filter(id => id !== target.id).concat(target.id).map(id => byId.get(id)).filter(safeArtist);
+    const used = new Set();
+    for (const specimen of specimens) {
+      if (example.count >= limit) break;
+      const images = specimen.images?.length ? specimen.images : [{ path:specimen.image }];
+      for (const [i, image] of images.entries()) {
+        if (example.count >= limit) break;
+        const path = typeof image === 'string' ? image : image?.path;
+        if (!path || (image.label && image.label !== 'safe') || used.has(path)) continue;
+        const ext = extname(path).toLowerCase();
+        const file = atlasImageTypes.has(ext) && await atlasFile(atlas.images, [specimen.assetCodexId || demoArtistBookId, ...path.split('/')]);
+        if (!file) continue;
+        used.add(path);
+        const seq = examples.length * 100 + example.count + 1;
+        const id = 'c0de0001-0000-4000-8000-' + String(seq).padStart(12, '0');
+        const key = 'community/img/' + id + '/1' + ext;
+        await env.STRINGS_BUCKET.put(key, await readFile(file.file), { httpMetadata:{ contentType:atlasImageTypes.get(ext) } });
+        const source = specimen.path[1]?.replace(/[（(]无原图[）)]/g, '') || name;
+        // 摆在历史作品里，避免演示返图改变「近期新增」和今日精选。
+        const publishedAt = now - 9 * 86400000 - seq * 1000;
+        const record = { id, title:source + ' · 例图' + (images.length > 1 ? ' ' + (i + 1) : ''),
+          prompt:image.rawTag ?? specimen.tags, negative:image.negative ?? specimen.negative,
+          characterPrompts:image.characterPrompts ?? specimen.characterPrompts,
+          submitter:'本地演示', comment:'返图布局示例，配图取自 V5 法典「' + source + '」的 ' + name + ' 例图。',
+          model:'NAI v5', category:['画风'], rating:'safe', refEntry:{ codexId:demoArtistBookId, entryId:specimen.id },
+          createdAt:publishedAt, firstPublishedAt:publishedAt, publishedAt,
+          images:[{ key, width:image.width ?? (i === 0 ? specimen.imageWidth : undefined),
+            height:image.height ?? (i === 0 ? specimen.imageHeight : undefined) }],
+        };
+        await writeCanonical(env.STRINGS_BUCKET, 'community', id, null, { status:'approved', record });
+        example.count++;
+      }
+    }
+  }
+  return examples;
+}
+
 const bookMeta = { id:'hub_demo', title:'演示法典', author:'共创广场', type:'codex', nsfw:false, entryCount:2, imagedCount:1, hasOriginal:true };
 const fixedTitles = [
   '星街彗星 · 海天冷光体积光画风串', '高松灯 · 撞色兜帽衫柔和厚涂', '初音未来 · 精致衣料与分层结构串',
@@ -169,13 +249,23 @@ for (const [i,title] of fixedTitles.entries()) {
   if (i===5) { record.nsfw=true; record.rating='nsfw'; }
   await writeCanonical(env.STRINGS_BUCKET,'community',id,null,{status:'approved',record});
 }
+const returnExamples = await seedArtistReturnExamples(env, now);
 await rebuildCommunity(env);
 await updateTopic(env.STRINGS_BUCKET,{title:'雨夜光影',tag:'雨夜光影'});
 const previewMeta = {id:'hub-demo-artist',title:'雨夜光影 · dairi',tags:'artist:dairi, rain, cityscape',
   negative:'lowres',rating:'safe',path:['场景'],image:'demo.jpg',original:'return.png',imageWidth:600,imageHeight:850};
+// 独立预览也提供同一画师的两条例图来源，用真实画师资料布局展示共享返图。
+const demoArtistBook = { ...bookMeta, id:demoArtistBookId, title:'V5 画师词典（演示）', imagedCount:2 };
+const demoSpecimens = ['a', 'b'].map(source => ({ ...previewMeta, id:demoArtistBookId + '_demo_' + source,
+  title:'dairi', tags:'artist:dairi', image:'demo-' + source + '.jpg', path:['单画师词典', '来源 ' + source.toUpperCase()] }));
+const fingerprint = createHash('sha256').update(JSON.stringify(demoSpecimens.map(e => [e.id, e.path, e.image, e.rating, e.tags]))).digest('hex');
 const data = {
-  'codexes.json':[bookMeta], 'hub_demo.json':{...bookMeta,entries:[previewMeta,
+  'codexes.json':[bookMeta,demoArtistBook], 'hub_demo.json':{...bookMeta,entries:[previewMeta,
     {id:'hub-demo-empty',title:'无图词条 · 雾中街景',tags:'fog, street',rating:'safe',path:['场景']}]},
+  [demoArtistBookId + '.json']:{...demoArtistBook,entries:demoSpecimens},
+  'artist_styles.json':{schema:3,codexId:demoArtistBookId,idPrefix:demoArtistBookId+'_',sourceFingerprint:fingerprint,
+    nearRevision:fingerprint.slice(0,16),nearShard:256,parents:[{name:'画风',groups:[0]}],
+    groups:[{name:'二次元',parent:0}],artists:[{e:'demo_a',x:['demo_b'],g:0}]},
   'media.json':{imagePrefix:'images',originalPrefix:'originals',localFallback:true},'announcements.json':[],
   'updates.json':[],'about.json':{links:[],tips:[],credits:[]},'artist_index.json':{schema:1,codexModel:{hub_demo:'n5'},
     versions:{n5:{book:'hub_demo',paths:[['场景']],samples:{dairi:['hub-demo-artist','demo.jpg','',0]}}}},
@@ -186,8 +276,9 @@ async function staticResponse(path, method = 'GET') {
     const local = await atlasResponse(path, method);
     if (local) return local;
   }
-  if (path === '/demo/return.png' || path === '/originals/hub_demo/return.png') return new Response(png,{headers:{'content-type':'image/png'}});
-  if (path === '/images/hub_demo/demo.jpg') return new Response(localPhotos[0].bytes,{headers:{'content-type':localPhotos[0].type}});
+  if (path === '/demo/return.png' || path === '/originals/hub_demo/return.png' || path === '/originals/'+demoArtistBookId+'/return.png') return new Response(png,{headers:{'content-type':'image/png'}});
+  if (path === '/images/hub_demo/demo.jpg' || path === '/images/'+demoArtistBookId+'/demo-a.jpg') return new Response(localPhotos[0].bytes,{headers:{'content-type':localPhotos[0].type}});
+  if (path === '/images/'+demoArtistBookId+'/demo-b.jpg') return new Response(localPhotos[1].bytes,{headers:{'content-type':localPhotos[1].type}});
   if (path.startsWith('/data/')) return Response.json(data[path.slice(6)] ?? {});
   if (path === '/') path='/index.html';
   if (path === '/strings') path='/strings.html';
@@ -254,7 +345,11 @@ const server=createServer(async (req,res)=>{
 server.on('error',error=>{console.error('本地预览启动失败：'+error.message);process.exitCode=1;});
 server.listen(port,host,()=>{
   const base='http://'+host+':'+server.address().port;
-  console.log(atlas ? '静态法典只读目录 ' + atlas.root : '演示书目：两条合成词条');
+  console.log(atlas ? '静态法典只读目录 ' + atlas.root : '演示书目：普通词条与 V5 单画师返图');
+  for (const example of returnExamples) {
+    const route = new URLSearchParams({c:demoArtistBookId, entry:example.entryId});
+    console.log('返图示例 · ' + example.name + '（' + example.count + ' 组） ' + base + '/?' + route);
+  }
   console.log('主站 '+base+'/    共创 '+base+'/?c=community\n审核 '+base+'/review.html    演示口令 '+adminToken+'\n两角色测试原图 '+base+'/demo/return.png\n关闭窗口即清空本次试投与审核数据。');
   if (process.argv.includes('--open') && process.platform === 'win32') {
     const browser = spawn('explorer.exe', [base + '/?c=community'], { detached: true, windowsHide: true, stdio: 'ignore' });

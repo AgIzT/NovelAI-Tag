@@ -91,13 +91,12 @@ class Handler(SimpleHTTPRequestHandler):
         if path == '/api/community':
             view = parse_qs(urlparse(self.path).query).get('view', [''])[0]
             if view == 'activity':
-                return self.reply({'dayCount': 1, 'weekCount': 2, 'latestAt': 1791806400000,
-                                   'samples': [{'id': ENTRY_ID, 'title': SAFE_TITLES[0], 'image': '/qa/1-a.svg'}],
-                                   'topic': {'title': '雾中街景', 'tag': '雾中街景'}})
+                return self.reply({'available': True, 'dayCount': 1, 'weekCount': 2})
             if view == 'returns':
                 return self.reply({'entries': []})
             return self.reply({'error': 'fixture offline'}, status=503) if Fixtures.fail_api else self.reply({
-                'title': '共创法典', 'entries': Fixtures.entries, 'features': {'likes': True}, 'revision': str(len(Fixtures.requests))})
+                'title': '共创法典', 'entries': Fixtures.entries, 'features': {'likes': True},
+                'topic': {'title': '雾中街景', 'tag': '雾中街景'}, 'revision': str(len(Fixtures.requests))})
         if path.startswith('/api/') or path.startswith('/__edit__/'):
             return self.reply({'error': 'fixture only'}, status=404)
         if path.startswith('/qa/'):

@@ -57,12 +57,9 @@ export async function ensureDialogs() {
     ]).then(([fragment, submit, submissions]) => {
       fragment.mountSubmitDialog();
       submit.initSubmitDialog({
-        bindTriggers: false,
         onSubmitted: () => submissions.renderMySubmissions(),
       });
       submissions.initMySubmissions({
-        bindTriggers: false,
-        maskClass: 'community-mask community-action-mask',
         getEntries: () => actions.getEntries(),
         openEntry: async (entry, options) => {
           try {
@@ -122,6 +119,6 @@ export function initCommunityActions(options = {}) {
   document.addEventListener('lightbox:rendered', event => renderLightboxLike(event.detail?.entry));
   document.addEventListener('community:updated', () => {
     // 审核/下架刷新已打开的本机投稿状态；没有打开过面板时不触发懒加载。
-    dialogsPromise?.then(({ submissions }) => submissions.renderMySubmissions()).catch(() => {});
+    dialogsPromise?.then(({ submissions }) => submissions.renderMySubmissions({ preserveEditor: true })).catch(() => {});
   });
 }

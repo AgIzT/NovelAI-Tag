@@ -5,6 +5,7 @@ const moduleUrl = source => `data:text/javascript;base64,${Buffer.from(source).t
 const stripImports = source => source.replace(/^import .*?;\r?\n/gm, '');
 const buttons = [];
 const notices = [];
+const likeEvents = [];
 let requests = 0;
 let requestBody = null;
 let finishRequest;
@@ -25,11 +26,13 @@ class Button {
 const originalDocument = globalThis.document;
 const originalStorage = globalThis.localStorage;
 const originalFetch = globalThis.fetch;
-globalThis.document = {
+globalThis.document = Object.assign(new EventTarget(), {
   createElement() { const button = new Button(); buttons.push(button); return button; },
   querySelectorAll() { return buttons; },
-  addEventListener() {},
-};
+});
+globalThis.document.addEventListener('community:like-changed', ({ detail }) => {
+  likeEvents.push([detail.id, detail.liked, detail.likeCount]);
+});
 globalThis.localStorage = { getItem: () => '1' };
 globalThis.__communityActionsTest = { notices };
 
@@ -88,6 +91,10 @@ ${actionsSource}`));
   assert.equal(button.attributes.get('aria-pressed'), 'true');
   assert.equal(button.disabled, false);
   assert.equal(notices.at(-1)?.[0], '喜欢操作未完成，稍后重试');
+  assert.deepEqual(likeEvents, [
+    ['public-a', true, 3], ['public-a', true, 7],
+    ['public-a', false, 6], ['public-a', true, 7],
+  ]);
 
   entries[0].communityFeatures = { likes: false };
   click();
@@ -123,8 +130,6 @@ ${submissionsSource}`));
   let allowOpen = false;
   const routed = [];
   submissions.initMySubmissions({
-    bindTriggers: false,
-    maskClass: 'community-mask community-action-mask',
     getEntries: () => entries,
     openEntry: (entry, options) => { routed.push({ entry, options }); return allowOpen; },
   });

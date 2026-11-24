@@ -50,7 +50,7 @@ export function initEditMode(ping, actions) {
   if (state.lightbox?.entry) {
     onLightboxRendered({ detail: { entry: state.lightbox.entry, index: state.lightbox.index } });
   }
-  setCodexUiActions({ decorateDoor });
+  setCodexUiActions({ createManagementDoor });
   bindTreeAdd();
   bindCardClick();
   ensureResultBarButton();
@@ -83,37 +83,29 @@ function buildToggle() {
   actionsBar.insertBefore(btn, anchor || actionsBar.firstChild);
 }
 
-/* 编辑模式下，把法典选择器底部那扇「社区共建 · 去投稿」的门改成「法典管理」入口。
-   不另设顶栏按钮：增删法典本来就属于法典选择器这个语境。
-   关掉编辑模式（或线上）时这个钩子不改任何东西，门还是原来的投稿门。 */
-function decorateDoor(wrap) {
-  const door = wrap.querySelector('.codex-door');
-  if (!door) return;
-  if (!enabled) {
-    // 展示模式既不能露出线上共创死链，也不应保留法典管理入口。
-    if (caps?.localEdition === true) {
-      door.remove();
-      wrap.hidden = true;
-    }
-    return;
-  }
-  const swap = document.createElement('button');
-  swap.type = 'button';
-  swap.className = 'codex-door edit-door';
-  swap.setAttribute('aria-label', '法典管理：新建 / 修改 / 删除法典');
-  swap.innerHTML =
+/* 选书器只在本地编辑模式下显示法典管理。 */
+function createManagementDoor() {
+  if (!enabled) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'codex-door-wrap';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'codex-door edit-door';
+  button.setAttribute('aria-label', '法典管理：新建 / 修改 / 删除法典');
+  button.innerHTML =
     '<span class="cd-ico"><svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></span>' +
     '<span class="cd-main">' +
     '<span class="cd-name">法典管理 · 新建 / 删除</span>' +
     '<span class="cd-sub">本地编辑模式：整理你自己的法典</span>' +
     '</span>';
-  swap.onclick = ev => {
+  button.onclick = ev => {
     ev.preventDefault();
     ev.stopPropagation();
     closeCodexPicker({ historyMode: 'none' });   // 先收起选择器（含移动端历史层），再开管理弹窗
     openCodexManager();
   };
-  door.replaceWith(swap);
+  wrap.appendChild(button);
+  return wrap;
 }
 
 function editModeStorageKey() {
@@ -1033,15 +1025,17 @@ function openCodexManager() {
 async function reloadCodexIndex() {
   try {
     const list = await fetchDataJson('codexes.json', { cache: 'no-store' });
-    state.codexes = list;
+    const community = state.codexes.find(book => book.dataSource === 'community');
+    const books = list.filter(book => book.id !== 'community');
+    state.codexes = community ? [...books, community] : books;
     invalidateSiteSearchCodex();
     const sel = document.getElementById('codexSelect');
     if (sel) {
       const keep = sel.value;
-      sel.innerHTML = list
+      sel.innerHTML = books
         .map(c => `<option value="${esc(c.id)}">${esc(c.selectorTitle || c.title || c.id)}</option>`)
         .join('');
-      if (list.some(c => c.id === keep)) sel.value = keep;
+      sel.value = books.some(c => c.id === keep) ? keep : state.codex?.id || '';
     }
     caps = await fetch('/__edit__/ping', { cache: 'no-store' }).then(r => r.json()).catch(() => caps);
   } catch { /* 忽略 */ }

@@ -2,8 +2,7 @@
  * 正式域命中下面第一个 return，线上永远不会出现它；发预览链接时有个提醒就够了。
  *
  * ⚠ 日后真要撤，**手删三处、别用 `git revert`**（revert 那个提交会冲突并把已删除的
- *   site/tag-relay.html 放回工作树）：本文件 + index.html / strings.html 各 2 行 + site/_headers 里那条 no-store。
- *   注意是「2 处 script + 1 处 _headers」，不是三处 script。
+ *   site/tag-relay.html 放回工作树）：本文件、index.html 的加载标签和 site/_headers 对应的 no-store。
  *
  * 为什么需要它：预览部署跑在 *.pages.dev 的独立 origin 上，收藏（fadian-favs）与中转站
  * （fadian-tag-relay-v1）都存在按 origin 隔离的 localStorage 里，回不到正式域；而且分支一旦

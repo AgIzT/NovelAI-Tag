@@ -4,6 +4,15 @@ import { suggestCategory } from './compose-core.js';
 const channels = {text:'PNG 文本块', exif:'EXIF', stealth:'隐写'};
 const evidence = {画风:'画师串', 构图:'镜头词', 服装:'服装词', 动作:'动作词', 场景:'环境词', 人物:'人物或角色词'};
 
+export function loadDialogStyles() {
+  if (document.getElementById('communityDialogStyles')) return;
+  const css = document.createElement('link');
+  css.id = 'communityDialogStyles';
+  css.rel = 'stylesheet';
+  css.href = new URL('../community-composer.css', import.meta.url).href;
+  document.head.appendChild(css);
+}
+
 export function sourceLabel(meta) {
   if (!meta) return '未读到参数 · 手动填写';
   const source = meta.model || meta.source || '原图';

@@ -15,7 +15,6 @@ if not defined PY (
 
 echo Opening http://localhost:18768  (close this window to stop)
 echo.
-echo   Gallery : http://localhost:18768/strings.html
 echo   Editor  : http://localhost:18768/__editor__
 echo.
 start "" http://localhost:18768/__editor__

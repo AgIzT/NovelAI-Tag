@@ -32,7 +32,6 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_BASE_URL = "http://localhost:8766/"
 
 # 关掉最近浏览打开的灯箱后：当前列表记录与卡片是否在视口内（卡片只有序号，按标题找）。
 RECENT_CARD_VISIBLE_JS = """
@@ -97,12 +96,14 @@ def find_free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def start_preview(base_url: str) -> subprocess.Popen | None:
+def start_preview(base_url: str, *, community: bool = False) -> subprocess.Popen | None:
     if url_ok(base_url):
         return None
     parsed = urllib.parse.urlparse(base_url)
     port = parsed.port or 8766
     cmd = [sys.executable, str(ROOT / "tools" / "preview_server.py"), "--port", str(port)]
+    if community:
+        cmd = ["node", str(ROOT / "tools" / "community_hub_preview.mjs"), "--atlas", "--port", str(port)]
     proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if wait_url(base_url, timeout=12):
         return proc
@@ -149,8 +150,8 @@ def http_json(url: str, timeout: float = 5.0):
         return json.loads(resp.read().decode("utf-8"))
 
 
-def first_imaged_entry_id(codex_id: str) -> str:
-    data_path = ROOT / "site" / "data" / f"{codex_id}.json"
+def first_imaged_entry_id(codex_id: str, data_dir: Path) -> str:
+    data_path = data_dir / f"{codex_id}.json"
     data = json.loads(data_path.read_text(encoding="utf-8"))
     for entry in data.get("entries", []):
         images = entry.get("images") or []
@@ -161,19 +162,18 @@ def first_imaged_entry_id(codex_id: str) -> str:
     raise RuntimeError(f"No imaged entry was found in {data_path}")
 
 
-def load_codex_list() -> list[dict]:
+def load_codex_list(data_dir: Path) -> list[dict]:
     """书目现况。分类下有几本会随收录变化，别在用例里写死。"""
-    index_path = ROOT / "site" / "data" / "codexes.json"
+    index_path = data_dir / "codexes.json"
     return json.loads(index_path.read_text(encoding="utf-8"))
 
 
-def update_filter_config(codex_id: str) -> list[dict]:
-    index_path = ROOT / "site" / "data" / "codexes.json"
-    index = json.loads(index_path.read_text(encoding="utf-8"))
+def update_filter_config(codex_id: str, data_dir: Path) -> list[dict]:
+    index = load_codex_list(data_dir)
     meta = next((item for item in index if item.get("id") == codex_id), None)
     if not meta:
         raise RuntimeError(f"No codex metadata is configured for {codex_id}")
-    data_path = ROOT / "site" / "data" / f"{codex_id}.json"
+    data_path = data_dir / f"{codex_id}.json"
     data = json.loads(data_path.read_text(encoding="utf-8"))
     filters = meta.get("updateFilters") if isinstance(meta.get("updateFilters"), list) else []
     if not filters and str(meta.get("newFilterLabel") or "").strip():
@@ -575,20 +575,24 @@ def install_error_capture(cdp: CDP) -> None:
     cdp.command("Page.addScriptToEvaluateOnNewDocument", {"source": source})
 
 
-def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "") -> list[dict]:
+def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: Path | None = None) -> list[dict]:
     base = base_url.rstrip("/") + "/"
+    if data_dir is None:
+        data_dir = ROOT / "site" / "data"
+        if not (data_dir / "codexes.json").is_file():
+            data_dir = ROOT.parent / "NovelAI-Tag" / "site" / "data"
     results: list[dict] = []
     cdp.command("Page.enable")
     cdp.command("Runtime.enable")
     cdp.command("Log.enable")
     install_error_capture(cdp)
-    entry_id = first_imaged_entry_id("suozhang")
-    no_original_entry_id = first_imaged_entry_id("composition_style")
-    update_filters = update_filter_config("suozhang")
+    entry_id = first_imaged_entry_id("suozhang", data_dir)
+    no_original_entry_id = first_imaged_entry_id("composition_style", data_dir)
+    update_filters = update_filter_config("suozhang", data_dir)
     # 分类下有几本是会变的（2026-09 新增《更衣人偶》），按书目现况取，别写死。
     composition_ids = [
         str(item.get("id"))
-        for item in load_codex_list()
+        for item in load_codex_list(data_dir)
         if str(item.get("type") or "") == "composition"
     ]
     # 挑最新的、且没有条目同时带 isNew 的历史批次：后面要用它断言
@@ -602,12 +606,12 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "") -> list[di
         raise RuntimeError("Expected one historical and one latest update filter for the Suozhang regression")
     # 2026-08-31 两本社区图包并成 nai45_community_pack；这三个用例只取杂图那一片，
     # 深链仍按旧 id 进（下面几处 ?codex=community_ai_misc），顺带钉住别名路由没断。
-    pack_data = json.loads((ROOT / "site" / "data" / "nai45_community_pack.json").read_text(encoding="utf-8"))
+    pack_data = json.loads((data_dir / "nai45_community_pack.json").read_text(encoding="utf-8"))
     pack_entries = [
         entry for entry in (pack_data.get("entries") or [])
         if str(entry.get("id") or "").startswith("community_ai_misc-")
     ]
-    artist_data = json.loads((ROOT / "site" / "data" / "artist_nai45_personal.json").read_text(encoding="utf-8"))
+    artist_data = json.loads((data_dir / "artist_nai45_personal.json").read_text(encoding="utf-8"))
     legacy_artist_entry = next(
         entry for entry in (artist_data.get("entries") or [])
         if entry.get("assetCodexId") == "artist_nai45_strings"
@@ -1569,7 +1573,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "") -> list[di
         }
 
     def new_update_filter():
-        r18_update_filters = update_filter_config("suozhang_r18")
+        r18_update_filters = update_filter_config("suozhang_r18", data_dir)
         # 最新一期可能这本零新增（例如 10.27 色色上 0 条）：那时验证空批次不出 NEW 胶囊，而不是挑别的批次硬测。
         r18_latest_update = next((item for item in r18_update_filters if item["latest"]), None)
         clear_errors(cdp)
@@ -1747,6 +1751,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "") -> list[di
         status = """({
   hidden: document.querySelector('#searchStatus').hidden,
   kind: document.querySelector('#searchStatus').dataset.kind || '',
+  title: document.querySelector('#searchStatusTitle').textContent,
   text: document.querySelector('#searchStatusLive').textContent,
   actions: [...document.querySelectorAll('#searchStatusActions button')].map(node => ({label: node.textContent, primary: node.dataset.primary === 'true'})),
   cards: document.querySelectorAll('.card').length,
@@ -1770,16 +1775,17 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "") -> list[di
             # 恢复网络后点重新加载：不增加历史，提示消失，回到普通零结果说法
             cdp.command("Network.setBlockedURLs", {"urls": []})
             cdp.eval("document.querySelector('#searchStatusActions button').click(); true")
-            wait_for(cdp, "document.querySelector('#searchStatusLive')?.textContent.includes('0 条图片结果')", "complete zero notice", timeout=20)
+            wait_for(cdp, "document.querySelector('#searchStatusTitle')?.innerText === '法典与共创里暂时没有「zzzqqqxxnothing」' && !document.querySelector('#searchStatus').hidden", "complete site-wide zero notice", timeout=20)
             recovered = cdp.eval(status)
-            if any(item["label"] == "重新加载" for item in recovered["actions"]) or recovered["historyLength"] != zero["historyLength"]:
+            if (recovered["text"] or [item["label"] for item in recovered["actions"]] != ["清空整个搜索"]
+                    or recovered["historyLength"] != zero["historyLength"]):
                 raise CheckFailed(f"Reload should recover in place: {recovered}")
             cdp.eval(type_query % json.dumps("hair"))
             wait_for(cdp, "document.querySelector('#searchStatus').hidden && document.querySelectorAll('.card').length > 0", "complete results without notice", timeout=20)
         finally:
             cdp.command("Network.setBlockedURLs", {"urls": []})
         check_no_errors(cdp)
-        return {"partial": partial["text"], "zero": zero["text"], "recovered": recovered["text"]}
+        return {"partial": partial["text"], "zero": zero["text"], "recovered": recovered["title"]}
 
     def browse_result_bar():
         clear_errors(cdp)
@@ -1951,8 +1957,9 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "") -> list[di
         finally:
             cdp.eval(f"localStorage.removeItem({json.dumps(storage_key)}); true")
 
-        # 零结果只在有目录时才提目录
-        navigate(cdp, base + "?codex=suozhang")
+        # 本书零结果只在有目录时才提目录；全站的独立标题由 site_search_incomplete_notice 检查。
+        navigate(cdp, base + "?codex=suozhang&scope=codex")
+        wait_for(cdp, "document.querySelector('#searchScopeBtn')?.dataset.scope === 'codex'", "single book search scope")
         wait_for(cdp, ready, "book before zero result")
         cdp.eval("""(() => {
   const input = document.querySelector('#search');
@@ -2496,14 +2503,14 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "") -> list[di
 
     def tag_zh_lightbox():
         """中文对照：默认打开、原文不改、开关同步、点 tag 出说明；缺必需夹具记 BLOCKED。"""
-        core_path = ROOT / "site" / "data" / "tag_zh" / "core.json"
+        core_path = data_dir / "tag_zh" / "core.json"
         if not core_path.exists():
             return {"status": "BLOCKED", "reason": "site/data/tag_zh/core.json 不存在（未运行 build_tag_zh.py）"}
         import build_tag_zh as btz
 
         core = json.loads(core_path.read_text(encoding="utf-8"))
         known = set(core.get("m", {})) | set(core.get("d", {})) | set(core.get("a", {}))
-        book = json.loads((ROOT / "site" / "data" / "suozhang.json").read_text(encoding="utf-8"))
+        book = json.loads((data_dir / "suozhang.json").read_text(encoding="utf-8"))
         target = next(
             item for item in book.get("entries", [])
             if (item.get("image") or item.get("images")) and item.get("tags")
@@ -2560,7 +2567,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "") -> list[di
 
     def lightbox_prompt_fold():
         """长提示词折起：限高带「展开全部」，展开 / 收起、选择 tag 时整框显示；短提示词不折。"""
-        book_path = ROOT / "site" / "data" / "nai5_community_pack.json"
+        book_path = data_dir / "nai5_community_pack.json"
         if not book_path.exists():
             return {"status": "BLOCKED", "reason": "site/data/nai5_community_pack.json 不存在"}
         book = json.loads(book_path.read_text(encoding="utf-8"))
@@ -2643,7 +2650,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "") -> list[di
 
     def lightbox_shift_selection():
         """Shift 连选双端包含、正反向补选、清空与退出重置、分框隔离及重画后保留起点。"""
-        book_path = ROOT / "site" / "data" / "nai5_community_pack.json"
+        book_path = data_dir / "nai5_community_pack.json"
         if not book_path.exists():
             return {"status": "BLOCKED", "reason": "社区图包夹具不存在"}
         entries = json.loads(book_path.read_text(encoding="utf-8")).get("entries", [])
@@ -3481,7 +3488,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "") -> list[di
             raise CheckFailed(f"Historical favorite owners did not render all three cards: {data!r}")
         # 迁移归属由稳定 id 钉住；书名来自现行索引，避免正常更名把回归夹具变陈旧。
         # 收藏分组与前端 fav-codex.js 同口径：有「选择器短标题」就用短标题。
-        codex_titles = {item["id"]: item.get("selectorTitle") or item["title"] for item in load_codex_list()}
+        codex_titles = {item["id"]: item.get("selectorTitle") or item["title"] for item in load_codex_list(data_dir)}
         if len(data["cards"]) != len(expected_keys) or {card["key"] for card in data["cards"]} != expected_keys:
             raise CheckFailed(f"Migrated favorite cards did not retain their canonical identities: {data['cards']!r}")
         for card in data["cards"]:
@@ -4688,263 +4695,34 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "") -> list[di
 
     def community_history():
         clear_errors(cdp)
+        navigate(cdp, base + "?c=suozhang")
+        wait_for(cdp, "history.state?.route?.codex === 'suozhang'", "atlas before legacy link")
         navigate(cdp, base + "strings.html")
-        cdp.eval("""
-(() => {
-  localStorage.setItem('community-only-favorites', 'false');
-  localStorage.setItem('strings-nsfw', 'false');
-  localStorage.removeItem('fadian-adult-confirmed-v1');
-  localStorage.removeItem('fadian-nsfw-ok');
-  localStorage.removeItem('fadian-r18g-ok');
-})()
-""")
-        reload(cdp, ignore_cache=True)
-        try:
-            wait_for(cdp, "history.state?.page === 'community' && document.querySelectorAll('.community-card').length >= 1", "managed community history", timeout=12)
-        except CheckFailed as exc:
-            boot = cdp.eval("({ready:document.readyState,state:history.state,cards:document.querySelectorAll('.community-card').length,errors:window.__qaErrors||[],text:document.querySelector('#resultInfo')?.textContent||''})")
-            raise CheckFailed(f"{exc}; boot={boot}") from exc
-        initial = cdp.eval("({length:history.length,id:history.state.id,url:location.href,path:location.pathname})")
-
-        # The first NSFW enable is an adult-confirmation history layer. Accepting
-        # it consumes that layer into a new list baseline and must never unlock
-        # the main atlas's independent display preference.
-        cdp.eval("document.querySelector('#nsfwBtn')?.click()")
-        wait_for(
-            cdp,
-            "document.querySelector('#communityNsfwConfirm')?.classList.contains('show')",
-            "community first adult confirmation",
-        )
-        confirm_layer = cdp.eval(
-            "({length:history.length,id:history.state.id,url:location.href,layers:history.state.layers||[]})"
-        )
-        if confirm_layer["length"] != initial["length"] + 1:
-            raise CheckFailed(f"Community adult confirmation did not add exactly one history layer: {confirm_layer}")
-        if confirm_layer["url"] != initial["url"]:
-            raise CheckFailed("Community adult confirmation changed the address bar")
-        cdp.eval("document.querySelector('#communityNsfwConfirm [data-community-nsfw-accept]')?.click()")
-        wait_for(
-            cdp,
-            """document.querySelector('#communityNsfwConfirm')?.hidden === true
-               && !document.querySelector('#communityNsfwConfirm')?.classList.contains('show')
-               && document.querySelector('#nsfwBtn')?.getAttribute('aria-pressed') === 'true'
-               && localStorage.getItem('strings-nsfw') === 'true'
-               && localStorage.getItem('fadian-adult-confirmed-v1') === '1'""",
-            "community adult confirmation accepted",
-        )
-        initial = cdp.eval("""({
-          length: history.length,
-          id: history.state.id,
-          url: location.href,
-          path: location.pathname,
-          adultConfirmed: localStorage.getItem('fadian-adult-confirmed-v1'),
-          mainNsfw: localStorage.getItem('fadian-nsfw-ok'),
-          nsfwPressed: document.querySelector('#nsfwBtn')?.getAttribute('aria-pressed'),
-        })""")
-        if initial["length"] != confirm_layer["length"]:
-            raise CheckFailed("Accepting community adult confirmation added another history record")
-        if initial["url"] != confirm_layer["url"]:
-            raise CheckFailed("Accepting community adult confirmation changed the address bar")
-        if initial["adultConfirmed"] != "1" or initial["nsfwPressed"] != "true":
-            raise CheckFailed(f"Community adult confirmation did not enable NSFW cleanly: {initial}")
-        if initial["mainNsfw"] is not None:
-            raise CheckFailed("Community adult confirmation wrote the main atlas fadian-nsfw-ok key")
-
-        initial_scroll = cdp.eval("Math.min(250, Math.max(0, document.documentElement.scrollHeight - innerHeight - 20))") or 0
-        cdp.eval(f"scrollTo(0,{int(initial_scroll)})")
-        settle(cdp, 200)
-
-        cdp.eval("""
-(() => {
-  const category = document.querySelector('.community-card .card-meta span')?.textContent?.trim();
-  const chip = [...document.querySelectorAll('#categoryRail .category-chip')].find(node => node.textContent.trim() === category);
-  if (!chip) throw new Error(`No category chip for ${category}`);
-  chip.click();
-})()
-""")
-        wait_for(cdp, "history.state?.route?.category && document.querySelectorAll('.community-card').length >= 1", "community category route")
-        category_state = cdp.eval("({length:history.length,id:history.state.id,parentId:history.state.parentId})")
-        category_length = category_state["length"]
-        if category_state["id"] == initial["id"] or category_state["parentId"] != initial["id"]:
-            raise CheckFailed(f"Community category did not create a child history record: {category_state}")
-
-        cdp.eval("""
-(() => {
-  const input = document.querySelector('#search');
-  input.value = 'sample';
-  input.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:'sample'}));
-})()
-""")
-        wait_for(cdp, "history.state?.route?.q === 'sample' && history.state?.sessionId", "community first search")
-        search_state = cdp.eval("({length:history.length,id:history.state.id,parentId:history.state.parentId})")
-        search_length = search_state["length"]
-        cdp.eval("""
-(() => {
-  const input = document.querySelector('#search');
-  input.value = 'sample composition';
-  input.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:' composition'}));
-})()
-""")
-        wait_for(cdp, "history.state?.route?.q === 'sample composition'", "community continuous search")
-        if cdp.eval("history.length") != search_length:
-            raise CheckFailed("Continuous community search increased history depth")
-
-        # Once adult confirmation exists, disabling/re-enabling NSFW and toggling
-        # favorites are pure persistent filters: they replace the current record.
-        cdp.eval("document.querySelector('#nsfwBtn')?.click(); document.querySelector('#nsfwBtn')?.click(); document.querySelector('#favFilterBtn')?.click(); document.querySelector('#favFilterBtn')?.click()")
-        settle(cdp, 180)
-        if cdp.eval("history.length") != search_length:
-            raise CheckFailed("Community filters increased history depth")
-        if cdp.eval("location.href") != initial["url"]:
-            raise CheckFailed("Community route/filter state changed the address bar")
-        filter_state = cdp.eval("""({
-          nsfwPressed: document.querySelector('#nsfwBtn')?.getAttribute('aria-pressed'),
-          favoritePressed: document.querySelector('#favFilterBtn')?.getAttribute('aria-pressed'),
-          confirmVisible: document.querySelector('#communityNsfwConfirm')?.classList.contains('show') || false,
-          adultConfirmed: localStorage.getItem('fadian-adult-confirmed-v1'),
-          mainNsfw: localStorage.getItem('fadian-nsfw-ok'),
-        })""")
-        if (
-            filter_state["nsfwPressed"] != "true"
-            or filter_state["favoritePressed"] != "false"
-            or filter_state["confirmVisible"]
-            or filter_state["adultConfirmed"] != "1"
-            or filter_state["mainNsfw"] is not None
-        ):
-            raise CheckFailed(f"Community persistent filters did not return to their confirmed baseline: {filter_state}")
-
-        # The strings.html list context lives only in history.state; reload must
-        # restore category/search from the persisted managed record.
+        hub = "location.pathname === '/' && history.state?.page === 'atlas' && history.state?.route?.codex === 'community'"
+        wait_for(cdp, hub + " && document.querySelector('.hub-card .card-img')?.offsetWidth > 0", "old URL enters main gallery")
+        parent = cdp.eval("history.state.id")
+        cdp.eval("document.querySelector('.hub-card .card-img').click()")
+        wait_for(cdp, "!document.querySelector('#lightbox').hidden && Boolean(history.state?.route?.entry)", "gallery detail")
+        entry = cdp.eval("history.state.route.entry")
+        wait_for(cdp, "history.state.parentId === " + js_string(parent), "detail pushed above gallery")
         reload(cdp)
-        wait_for(cdp, "history.state?.page === 'community' && document.querySelector('#search')?.value === 'sample composition'", "community reload restores context", timeout=12)
-        if cdp.eval("history.state?.route?.q") != "sample composition":
-            raise CheckFailed("Community reload lost the search query")
-        if not cdp.eval("history.state?.route?.category"):
-            raise CheckFailed("Community reload lost the active category")
-        if cdp.eval("history.length") != search_length:
-            raise CheckFailed("Community reload changed history depth")
-
-        cdp.eval("document.querySelector('.community-card')?.click()")
-        wait_for(cdp, "history.state?.transition === 'detail' && document.querySelector('#detailMask')?.classList.contains('show')", "community detail route")
-        detail_state = cdp.eval("({length:history.length,id:history.state.id,parentId:history.state.parentId})")
-        detail_length = detail_state["length"]
-        if detail_state["id"] == search_state["id"] or detail_state["parentId"] != search_state["id"]:
-            raise CheckFailed(f"Community detail did not create a child history record: {detail_state}")
-        thumbs = cdp.eval("document.querySelectorAll('[data-image-index]').length") or 0
-        if thumbs > 1:
-            cdp.eval("document.querySelectorAll('[data-image-index]')[1].click()")
-            settle(cdp, 100)
-            if cdp.eval("history.length") != detail_length:
-                raise CheckFailed("Community image paging increased history depth")
+        wait_for(cdp, "!document.querySelector('#lightbox').hidden && history.state?.route?.entry === " + js_string(entry), "gallery detail restored after reload")
         cdp.eval("history.back()")
-        wait_for(cdp, "!document.querySelector('#detailMask')?.classList.contains('show') && history.state?.route?.q === 'sample composition'", "community detail back")
+        back_on_hub = hub + " && history.state.id === " + js_string(parent)
+        wait_for(cdp, back_on_hub + " && document.querySelector('#lightbox').hidden", "back from gallery detail")
 
-        # Shareable community details keep ?entry= in the address bar. Reload
-        # must reopen the same gated detail without adding a physical record;
-        # the next Back then returns to the exact list parent.
-        reload_detail_parent = cdp.eval("history.state.id")
-        cdp.eval("document.querySelector('.community-card')?.click()")
-        wait_for(cdp, "history.state?.transition === 'detail' && document.querySelector('#detailMask')?.classList.contains('show')", "community detail before reload")
-        reload_detail = cdp.eval(
-            "({length:history.length,id:history.state.id,parentId:history.state.parentId,entry:history.state.route.entry})"
-        )
-        reload(cdp)
-        wait_for(
-            cdp,
-            "document.querySelector('#detailMask')?.classList.contains('show')"
-            + " && history.state?.id === " + js_string(reload_detail["id"])
-            + " && history.state?.route?.entry === " + js_string(reload_detail["entry"]),
-            "community reload restores shareable detail",
-            timeout=12,
-        )
-        if cdp.eval("history.length") != reload_detail["length"]:
-            raise CheckFailed("Reloading the shareable community detail changed physical history depth")
-        cdp.eval("history.back()")
-        wait_for(
-            cdp,
-            "!document.querySelector('#detailMask')?.classList.contains('show')"
-            + " && history.state?.id === " + js_string(reload_detail_parent)
-            + " && !history.state?.route?.entry"
-            + " && history.state?.route?.q === 'sample composition'",
-            "community reloaded detail back",
-        )
-
-        # Form DOM survives same-document back/forward.
-        cdp.eval("document.querySelector('#submitOpenBtn')?.click()")
-        wait_for(cdp, "document.querySelector('#submitMask')?.classList.contains('show')", "community submit layer")
-        cdp.eval("document.querySelector('#subTitle').value='history draft'")
-        submit_length = cdp.eval("history.length")
-        cdp.eval("history.back()")
-        wait_for(cdp, "!document.querySelector('#submitMask')?.classList.contains('show')", "community submit back")
-        cdp.eval("history.forward()")
-        wait_for(cdp, "document.querySelector('#submitMask')?.classList.contains('show') && document.querySelector('#subTitle')?.value === 'history draft'", "community submit forward preserves form")
-        cdp.eval("history.back()")
-        wait_for(cdp, "!document.querySelector('#submitMask')?.classList.contains('show')", "community submit closes again")
-
-        cdp.eval("document.querySelector('[data-favorites-backup-open]')?.click()")
-        wait_for(cdp, "document.querySelector('#favoritesBackupPanel')?.classList.contains('show')", "community backup layer")
-        migration_entry = cdp.eval("""({
-          title: document.querySelector('#favoritesMigrationTitle')?.textContent || '',
-          button: document.querySelector('.favorites-migration-section [data-favorites-migration-start]')?.textContent.trim() || '',
-          fallback: document.querySelector('[data-favorites-migration-fallback]')?.href || '',
-          hidden: document.querySelector('.favorites-migration-section')?.hidden === true,
-          sections: [...document.querySelectorAll('#favoritesBackupPanel .favorites-backup-section:not([hidden])')].map(section => section.getAttribute('aria-labelledby')),
-        })""")
-        if migration_entry["title"] != "从旧 pages.dev 找回" or migration_entry["button"] != "找回旧收藏" or not migration_entry["hidden"]:
-            raise CheckFailed("Community backup dialog should keep the pages.dev migration entry in DOM but hidden")
-        if migration_entry["sections"] != ["favoritesPickupTitle", "favoritesCurrentTitle", "favoritesImportTitle"]:
-            raise CheckFailed(f"Community backup sections are out of order: {migration_entry['sections']!r}")
-        fallback_url = urllib.parse.urlparse(migration_entry["fallback"])
-        fallback_query = urllib.parse.parse_qs(fallback_url.query)
-        if (
-            fallback_url.netloc != "novelai-tag.pages.dev"
-            or fallback_url.path != "/_favorites-migration-202607.html"
-            or fallback_query.get("bridge") != ["20260721"]
-        ):
-            raise CheckFailed("Community migration fallback does not target the rescue page")
-        if cdp.eval("location.href") != initial["url"]:
-            raise CheckFailed("Community modal state changed the address bar")
-        cdp.eval("history.back()")
-        wait_for(cdp, "!document.querySelector('#favoritesBackupPanel')?.classList.contains('show')", "community backup back")
-
-        # Drain only managed parents; the following back must be the one that leaves strings.html.
-        drained = 0
-        baseline_scroll_checked = initial_scroll <= 80
-        while cdp.eval("Boolean(history.state?.parentId)"):
-            current_id = cdp.eval("history.state.id")
+        for trigger, mask in [('#communityCodexActions [data-open-submit]', 'submitMask'),
+                              ('#communityHubNav [data-my-submissions-open]', 'mySubmissionsPanel')]:
+            cdp.eval("document.querySelector(" + js_string(trigger) + ").click()")
+            wait_for(cdp, f"document.getElementById('{mask}')?.classList.contains('show') && history.state.layers.at(-1)?.id === '{mask}'",
+                     f"{mask} opened as history layer")
             cdp.eval("history.back()")
-            wait_for(cdp, "history.state?.id !== " + js_string(current_id), "drain community history")
-            if cdp.eval("location.pathname") != initial["path"]:
-                raise CheckFailed(f"Community page exited before managed records were exhausted: drained={drained} initial={initial} now={cdp.eval('({length:history.length,path:location.pathname,state:history.state})')}")
-            if cdp.eval("history.state?.id") == initial["id"]:
-                if initial_scroll > 80:
-                    wait_for(
-                        cdp,
-                        f"Math.abs(scrollY - {int(initial_scroll)}) < 70",
-                        "community scroll restoration",
-                        timeout=8,
-                    )
-                baseline_scroll_checked = True
-            drained += 1
-            if drained > 12:
-                raise CheckFailed("Community managed history did not terminate")
-        if not baseline_scroll_checked:
-            raise CheckFailed("Community history never restored the accepted adult-confirmation baseline")
+            wait_for(cdp, back_on_hub + f" && !document.getElementById('{mask}').classList.contains('show')", f"back closes {mask}")
+
+        cdp.eval("history.back()")
+        wait_for(cdp, "history.state?.route?.codex === 'suozhang' && !document.body.classList.contains('community-view')", "legacy redirect left no extra history stop")
         check_no_errors(cdp)
-        cdp.eval("setTimeout(() => history.back(), 0); true")
-        wait_for(cdp, "location.pathname !== '/strings.html'", "leave community after managed history", timeout=10)
-        return {
-            "initialLength": initial["length"],
-            "categoryLength": category_length,
-            "searchLength": search_length,
-            "detailLength": detail_length,
-            "submitLength": submit_length,
-            "drainedRecords": drained,
-            "urlStayed": initial["url"],
-            "adultConfirmationLength": confirm_layer["length"],
-            "adultConfirmationKey": initial["adultConfirmed"],
-            "mainNsfwKey": initial["mainNsfw"],
-        }
+        return {"legacy": "strings.html", "page": "atlas", "reloadedEntry": entry, "backTo": "suozhang"}
 
     checks = [
         ("desktop home renders", desktop_load),
@@ -5044,7 +4822,8 @@ def main() -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Run headless UI regression checks for site/index.html")
-    parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="Preview base URL, default http://localhost:8766/")
+    parser.add_argument("--base-url", help="Use an existing preview with the community API; default starts an isolated loopback preview")
+    parser.add_argument("--data-dir", type=Path, help="Read-only atlas JSON directory used by the preview")
     parser.add_argument("--out-dir", default="", help="Output directory. Defaults to output/ui-regression/<timestamp>")
     parser.add_argument("--keep-browser", action="store_true", help="Keep Chrome running after checks")
     parser.add_argument("--only", default="", help="Run checks whose names contain this text; separate several with |")
@@ -5052,18 +4831,20 @@ def main() -> int:
 
     out_dir = Path(args.out_dir).resolve() if args.out_dir else ROOT / "output" / "ui-regression" / now_stamp()
     out_dir.mkdir(parents=True, exist_ok=True)
-    base_url = args.base_url.rstrip("/") + "/"
+    base_url = args.base_url.rstrip("/") + "/" if args.base_url else f"http://127.0.0.1:{find_free_port()}/"
     preview_proc = None
     chrome_proc = None
     cdp = None
     try:
-        preview_proc = start_preview(base_url)
+        if args.base_url and not url_ok(base_url):
+            raise CheckFailed(f"指定的预览服务未启动：{base_url}")
+        preview_proc = start_preview(base_url, community=True)
         port = find_free_port()
         chrome_proc = start_chrome(out_dir, port)
         ws_url = page_ws_url(port, chrome_proc=chrome_proc)
         cdp = CDP(ws_url)
         disable_motion(cdp)
-        results = run_suite(base_url, out_dir, cdp, only=args.only)
+        results = run_suite(base_url, out_dir, cdp, only=args.only, data_dir=args.data_dir)
         write_report(out_dir, base_url, results)
         log("")
         log(f"Report: {out_dir / 'report.md'}")

@@ -6,7 +6,7 @@ const asDataModule = source => `data:text/javascript;base64,${Buffer.from(source
 const stripImports = source => source.replace(/^import[\s\S]*?;\r?\n/gm, '');
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 
-// localStorage 属性本身抛 SecurityError 时，状态模块、收藏读写和交互仍可用。
+// localStorage 属性本身抛 SecurityError 时，作者偏好和本机投稿回执仍可用。
 {
   const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', {
@@ -18,127 +18,14 @@ const nextTurn = () => new Promise(resolve => setImmediate(resolve));
     assert.equal(utils.safeStorageGet('missing'), null);
     assert.equal(utils.safeStorageSet('key', 'value'), false);
 
-    const { state } = await import(new URL('../site/assets/community/state.js?blocked-storage', import.meta.url));
-    assert.equal(state.showNSFW, false);
-    assert.equal(state.onlyFavorites, false);
-
-    const favorites = await import(new URL('../site/assets/community/favorites.js?blocked-storage', import.meta.url));
-    const entry = { id: 'blocked-storage-entry' };
-    assert.equal((await favorites.toggleFavorite(entry)).ok, false);
-    assert.equal(favorites.isFavorite(entry), false, '写入失败不能显示成已收藏');
-    assert.equal((await favorites.toggleFavorite(entry)).reason, 'storage');
-
-    const uiSource = await readFile(new URL('../site/assets/community/ui.js', import.meta.url), 'utf8');
-    const favoritesSource = await readFile(new URL('../site/assets/community/favorites.js', import.meta.url), 'utf8');
-    assert.doesNotMatch(uiSource, /localStorage\s*\./, 'community UI 不得绕过安全存储包装');
-    assert.doesNotMatch(favoritesSource, /localStorage\s*\./, '收藏写入不得绕过安全存储包装');
+    const { ownerRecords, saveOwnerRecord } = await import('../site/assets/community/owner-records.js?blocked-storage');
+    const receipt = { id: 'owned-test', ownerToken: 'fixture', title: '未持久化的回执' };
+    assert.equal(saveOwnerRecord(receipt), false);
+    assert.deepEqual(ownerRecords().get(receipt.id), receipt, '存储受限时仍可在同一会话管理投稿');
   } finally {
     if (storageDescriptor) Object.defineProperty(globalThis, 'localStorage', storageDescriptor);
     else delete globalThis.localStorage;
   }
-}
-
-// execCommand 回退明确报告 false，且无论成败都清理临时 textarea。
-{
-  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-  const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  const area = {
-    value: '',
-    style: {},
-    setAttribute() {},
-    select() {},
-    removeCalls: 0,
-    remove() { this.removeCalls += 1; },
-  };
-  Object.defineProperty(globalThis, 'navigator', {
-    configurable: true,
-    value: { clipboard: null },
-  });
-  Object.defineProperty(globalThis, 'document', {
-    configurable: true,
-    value: {
-      createElement: () => area,
-      body: { appendChild() {} },
-      execCommand: () => false,
-    },
-  });
-  try {
-    const { copyText } = await import(new URL('../site/assets/community/utils.js?copy-fallback', import.meta.url));
-    await assert.rejects(copyText('prompt'), /复制失败/);
-    assert.equal(area.removeCalls, 1);
-  } finally {
-    if (navigatorDescriptor) Object.defineProperty(globalThis, 'navigator', navigatorDescriptor);
-    else delete globalThis.navigator;
-    if (documentDescriptor) Object.defineProperty(globalThis, 'document', documentDescriptor);
-    else delete globalThis.document;
-  }
-}
-
-// 详情复制失败必须 toast，成功文案保持原语义。
-{
-  const button = {
-    dataset: { copy: 'prompt' },
-    addEventListener(_type, listener) { this.listener = listener; },
-  };
-  const body = {
-    innerHTML: '',
-    querySelector() { return null; },
-    querySelectorAll(selector) { return selector === '[data-copy]' ? [button] : []; },
-  };
-  const messages = [];
-  let copyFails = true;
-  globalThis.__communityDetailLowRiskTest = {
-    body,
-    entry: {
-      id: 'detail-entry',
-      title: '测试投稿',
-      prompt: '1girl',
-      negative: '',
-      category: ['人物'],
-      images: [],
-      tags: [],
-    },
-    copyText: async () => {
-      if (copyFails) throw new Error('denied');
-    },
-    toast: (message, icon) => messages.push({ message, icon }),
-  };
-  let source = stripImports(await readFile(new URL('../site/assets/community/detail.js', import.meta.url), 'utf8'));
-  source = source
-    .replace(/let detailMask;\r?\nlet detailBody;\r?\nlet activeEntry = null;/, `
-let detailMask = {};
-let detailBody = globalThis.__communityDetailLowRiskTest.body;
-let activeEntry = globalThis.__communityDetailLowRiskTest.entry;`)
-    .concat('\nexport { renderDetail };\n');
-  source = `
-const closeMask = () => {};
-const isMaskOpen = () => false;
-const openMask = () => {};
-const trapFocus = () => {};
-const toast = globalThis.__communityDetailLowRiskTest.toast;
-const goBackFrom = () => false;
-const createLikeButton = () => null;
-const syncCommunityHistory = () => {};
-const communityUrlForRoute = route => '/strings.html?entry=' + encodeURIComponent(route.entry || '');
-const state = { activeEntryId: '', activeImageIndex: 0 };
-const $ = () => null;
-const copyText = (...args) => globalThis.__communityDetailLowRiskTest.copyText(...args);
-const escAttr = value => String(value ?? '');
-const escHtml = value => String(value ?? '');
-const imageUrl = value => value;
-${source}`;
-  const detail = await import(asDataModule(source));
-  detail.renderDetail();
-  await button.listener();
-  assert.deepEqual(messages.at(-1), {
-    message: '复制失败，长按或手动选中文本复制',
-    icon: '!',
-  });
-  copyFails = false;
-  detail.renderDetail();
-  await button.listener();
-  assert.equal(messages.at(-1).message, '已复制正向提示词');
-  delete globalThis.__communityDetailLowRiskTest;
 }
 
 function submitModuleSource(testKey, { withFiles = false } = {}) {

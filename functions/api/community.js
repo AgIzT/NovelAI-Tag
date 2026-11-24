@@ -4,8 +4,9 @@ import {
   json, emptyCollection, normalizeImageFile,
   normCategory, communityCategoriesFromEntries,
 } from '../_lib.js';
-import { ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, activitySummary, compactActivity, readTopic, returnEntries } from '../_community-hub.js';
+import { ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries } from '../_community-hub.js';
 import { readCommunityLikeSnapshot } from '../_engagements.js';
+import { communityEntryId } from '../../site/assets/community/constants.js';
 
 function normalizeCommunityData(data) {
   const empty = emptyCollection();
@@ -37,11 +38,10 @@ async function withLikes(env, request, data) {
   return {
     ...normalized,
     features: { ...(normalized.features || {}), likes: snapshot.available },
-    entries: normalized.entries.map(entry => ({
-      ...entry,
-      likeCount: snapshot.counts.get(String(entry && entry.id || '')) || 0,
-      liked: snapshot.liked.has(String(entry && entry.id || '')),
-    })),
+    entries: normalized.entries.map(entry => {
+      const id = communityEntryId(entry?.id);
+      return { ...entry, likeCount: snapshot.counts.get(id) || 0, liked: snapshot.liked.has(id) };
+    }),
   };
 }
 
@@ -54,17 +54,17 @@ export async function onRequestGet(context = {}) {
   const bucket = env.STRINGS_BUCKET;
   const key = 'community/community.json';
   if (view === 'activity') {
-    if (!bucket) return json({ available: false, ...activitySummary([]), topic: null }, 503);
+    if (!bucket) return json({ available: false, ...activitySummary([]) }, 503);
     try {
       return await readActivity(bucket, key);
     } catch {
-      return json({ available: false, ...activitySummary([]), topic: null }, 503);
+      return json({ available: false, ...activitySummary([]) }, 503);
     }
   }
   if (view === 'returns') {
     if (!bucket) return json({ available: false, entries: [] }, 503);
     try {
-      return await readReturns(bucket, key, query.get('codexId'), query.get('entryId'));
+      return await readReturns(bucket, key, query.get('codexId'), [...new Set(query.getAll('entryId').filter(Boolean))]);
     } catch {
       return json({ available: false, entries: [] }, 503);
     }
@@ -79,16 +79,15 @@ export async function onRequestGet(context = {}) {
 }
 
 async function readActivity(bucket, key) {
-  const topic = await readTopic(bucket);
   const head = bucket && await bucket.head(key);
   const length = Number(head?.customMetadata?.activityBytes || 0);
   if (length && head.etag) {
     const compact = await readPart(bucket, key, head.etag, ACTIVITY_PREFIX.length, length);
-    if (Array.isArray(compact)) return json({ available: true, ...activitySummary(compact), topic });
+    if (Array.isArray(compact)) return json({ available: true, ...activitySummary(compact) });
   }
   const snapshot = head && await (await bucket.get(key))?.json();
   if (head && !Array.isArray(snapshot?.entries)) throw new Error('invalid collection');
-  return json({ available: true, ...activitySummary(compactActivity(snapshot?.entries || [])), topic });
+  return json({ available: true, ...activitySummary(compactActivity(snapshot?.entries || [])) });
 }
 
 async function readPart(bucket, key, etag, offset, length) {
@@ -96,8 +95,8 @@ async function readPart(bucket, key, etag, offset, length) {
   return part?.body ? part.json() : null;
 }
 
-async function readReturns(bucket, key, codexId, entryId) {
-  if (!codexId || !entryId) return json({ available: true, entries: [] });
+async function readReturns(bucket, key, codexId, entryIds) {
+  if (!codexId || !entryIds.length) return json({ available: true, entries: [] });
   const head = await bucket.head(key);
   if (!head) return json({ available: true, entries: [] });
   const activityBytes = Number(head.customMetadata?.activityBytes);
@@ -106,14 +105,19 @@ async function readReturns(bucket, key, codexId, entryId) {
     const indexStart = ACTIVITY_PREFIX.length + activityBytes + INDEX_PREFIX.length;
     const index = await readPart(bucket, key, head.etag, indexStart, indexBytes);
     if (index) {
-      const position = index[JSON.stringify([codexId, entryId])];
-      if (!position) return json({ available: true, entries: [] });
-      const rowStart = indexStart + indexBytes + ROWS_PREFIX.length + position[0];
-      const entries = await readPart(bucket, key, head.etag, rowStart, position[1]);
-      if (Array.isArray(entries)) return json({ available: true, entries });
+      const positions = entryIds.map(id => index[JSON.stringify([codexId, id])]).filter(Boolean);
+      // 仅对有返图的来源读取内容。命中很多组或读取途中快照换版时，统一从完整快照筛一次。
+      if (!positions.length) return json({ available: true, entries: [] });
+      // 第一版行内没有保留历史文件名或创建时间；用同一对象内的完整 entries 恢复。
+      if (positions.length <= 8 && head.customMetadata?.returnIndexVersion === RETURN_INDEX_VERSION) {
+        const rowsStart = indexStart + indexBytes + ROWS_PREFIX.length;
+        const groups = await Promise.all(positions.map(([offset, length]) =>
+          readPart(bucket, key, head.etag, rowsStart + offset, length)));
+        if (groups.every(Array.isArray)) return json({ available: true, entries: groups.flat() });
+      }
     }
   }
   const snapshot = await (await bucket.get(key))?.json();
   if (!Array.isArray(snapshot?.entries)) throw new Error('invalid collection');
-  return json({ available: true, entries: returnEntries(snapshot.entries, codexId, entryId) });
+  return json({ available: true, entries: returnEntries(snapshot.entries, codexId, entryIds) });
 }

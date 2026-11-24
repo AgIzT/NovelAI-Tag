@@ -156,13 +156,17 @@ function tile({ key, src, caption, badge = '', pressed = false, peek = false, on
   </button>`;
 }
 
-function stripHtml(key, items) {
-  const folded = !expanded[key] && items.length > STRIP_COLLAPSED;
+export function artistStripContents(items, open, toggleAttr) {
+  const folded = !open && items.length > STRIP_COLLAPSED;
   const shown = folded ? items.slice(0, STRIP_COLLAPSED - 1) : items;
   const more = items.length > STRIP_COLLAPSED
-    ? `<button type="button" class="artist-tile artist-tile-more ui-press" data-ap-more="${key}"${folded ? ` aria-label="展开全部 ${items.length} 项"` : ''}>${folded ? `+${items.length - shown.length}` : '收起'}</button>`
+    ? `<button type="button" class="artist-tile artist-tile-more ui-press" ${toggleAttr} aria-expanded="${!folded}"${folded ? ` aria-label="展开全部 ${items.length} 项"` : ''}>${folded ? `+${items.length - shown.length}` : '收起'}</button>`
     : '';
-  return `<div class="artist-strip">${shown.join('')}${more}</div>`;
+  return shown.join('') + more;
+}
+
+function stripHtml(key, items) {
+  return `<div class="artist-strip">${artistStripContents(items, expanded[key], `data-ap-more="${key}"`)}</div>`;
 }
 
 function inStyleBook() {
@@ -324,6 +328,7 @@ export function renderArtistProfile(entry) {
     }
     profileArtist = -1;
     expanded.prompts = false;
+    styleUiActions.onProfileRendered?.(entry);
     return false;
   };
   if (!box || !lb) return off();
@@ -367,6 +372,7 @@ export function renderArtistProfile(entry) {
     </div>`;
   box.hidden = false;
   syncPromptPanel();
+  styleUiActions.onProfileRendered?.(entry);
   const paintNearPart = indexes => {
     const near = box.querySelector('[data-ap-near]');
     if (near) paintNear(near, indexes);

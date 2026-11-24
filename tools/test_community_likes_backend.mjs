@@ -7,7 +7,7 @@ import { onRequestPut as likePut, onRequestDelete as likeDelete } from '../funct
 import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
 import { readCanonical } from '../functions/_record-store.js';
 import { readCommunityRecord } from '../functions/_lib.js';
-import { purgeCommunityLikes } from '../functions/_engagements.js';
+import { createLikeActor, getCommunityLikesStats, purgeCommunityLikes, setCommunityLike } from '../functions/_engagements.js';
 
 const MIGRATION = await readMigrations('0001_community_likes.sql', '0002_engagement_tombstones.sql');
 const HTTPS_ORIGIN = 'https://likes.example.test';
@@ -104,6 +104,19 @@ async function body(response, expectedStatus = 200) {
 
 function cookiePair(response) {
   return String(response.headers.get('set-cookie') || '').split(';')[0];
+}
+
+// 旧聚合里投稿 ID 可以是数字。已有互动仍按同一个 D1 文本键归到该作品。
+{
+  const { bucket, env } = makeFixture();
+  const records = [record(0), record(123)];
+  await bucket.put('community/community.json', JSON.stringify({ entries: records }));
+  const { actorId, cookie } = await createLikeActor(env, communityContext(env).request);
+  await setCommunityLike(env, '0', actorId, true);
+  const data = await body(await communityGet(communityContext(env, cookie.split(';')[0])));
+  assert.deepEqual(data.entries.map(({ id, liked, likeCount }) => [id, liked, likeCount]), [[0, true, 1], [123, false, 0]]);
+  const stats = await getCommunityLikesStats(env, records);
+  assert.deepEqual(stats.top.map(({ id, title }) => [id, title]), [['0', '投稿 0']]);
 }
 
 const fixture = makeFixture();

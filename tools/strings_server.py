@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 画师串编辑器本地服务（端口 18768）：
-  GET  /                → 画师串画廊（strings.html）
+  GET  /                → 主站静态文件
   GET  /__editor__      → 编辑器页面
   GET  /__strings__     → 编辑器 API
   POST /__strings__?action=save   → 保存 strings.json
@@ -416,6 +416,5 @@ class Server(socketserver.ThreadingTCPServer):
 
 if __name__ == "__main__":
     with Server(("127.0.0.1", PORT), Handler) as s:
-        print(f"NAI Prompt  -> http://localhost:{PORT}/strings.html")
         print(f"编辑器       -> http://localhost:{PORT}/__editor__")
         s.serve_forever()

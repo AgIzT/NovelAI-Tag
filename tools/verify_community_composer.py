@@ -1,4 +1,5 @@
 """Loopback-only browser regression for the community composer and review UI."""
+import argparse
 import base64
 import json
 import struct
@@ -11,9 +12,9 @@ from urllib.parse import urlparse, parse_qs
 from email.parser import BytesParser
 from email import policy
 
-from verify_community_codex import Handler, fixture_entry
+from verify_community_codex import Fixtures, Handler, fixture_entry
 from verify_ui import (CDP, ROOT, find_free_port, start_chrome, page_ws_url, navigate,
-                       install_error_capture, disable_motion, wait_for, check_no_errors, screenshot)
+                       install_error_capture, disable_motion, wait_for, check_no_errors, screenshot, settle)
 
 OUT = ROOT / 'output' / 'playwright' / 'community-composer'
 TOPIC = {'title': '', 'tag': '', 'revision': ''}
@@ -92,24 +93,26 @@ class Server(Handler):
         return self.reply({'ok': False}, status=405)
 
 
-def main():
-    OUT.mkdir(parents=True, exist_ok=True)
+def main(out=OUT):
+    out.mkdir(parents=True, exist_ok=True)
     server = ThreadingHTTPServer(('127.0.0.1', 0), Server)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f'http://127.0.0.1:{server.server_port}'
     port = find_free_port()
-    chrome = start_chrome(OUT / f'run-{port}', port)
+    chrome = start_chrome(out / f'run-{port}', port)
     cdp = None
     try:
         cdp = CDP(page_ws_url(port, chrome))
         cdp.command('Runtime.enable')
+        cdp.command('Network.enable')
         disable_motion(cdp)
         install_error_capture(cdp)
         cdp.command('Page.addScriptToEvaluateOnNewDocument', {'source': """
             localStorage.setItem('fadian-motion','off');localStorage.setItem('fadian-onboarding-v1-done','1');
             sessionStorage.setItem('strings-admin-token','local-fixture');"""})
-        navigate(cdp, base + '/?c=community')
-        wait_for(cdp, "document.querySelectorAll('.card').length", 'community init')
+        navigate(cdp, base + '/?c=sample')
+        wait_for(cdp, "document.querySelectorAll('.card').length", 'atlas init')
+        wait_for(cdp, "document.querySelector('#communityHubEntry b')?.textContent==='+1'", 'scheduled activity request finished')
         view = lambda w,h: cdp.command('Emulation.setDeviceMetricsOverride', {'width': w, 'height': h, 'deviceScaleFactor': 1, 'mobile': w < 600})
         view(1280, 900)
         def click(sel):
@@ -117,21 +120,90 @@ def main():
         def fill(sel, value):
             cdp.eval(f"(()=>{{const el=document.querySelector({json.dumps(sel)});el.value={json.dumps(value)};el.dispatchEvent(new Event('input',{{bubbles:true}}));}})()")
         encoded = [base64.b64encode(png(n)).decode() for n in (1, 2)]
-        cdp.eval("window.fixtureFiles=" + json.dumps(encoded) + ".map((s,i)=>new File([Uint8Array.from(atob(s),c=>c.charCodeAt(0))],'sample'+i+'.png',{type:'image/png'}))")
-        cdp.eval("document.dispatchEvent(new CustomEvent('community:inspect',{detail:{files:fixtureFiles}}))")
+        def seed_files():
+            cdp.eval("window.fixtureFiles=" + json.dumps(encoded) + ".map((s,i)=>new File([Uint8Array.from(atob(s),c=>c.charCodeAt(0))],'sample'+i+'.png',{type:'image/png'}))")
+        def image_event(selector, kind, index=0):
+            return cdp.eval("""((selector,kind,index)=>{
+                const data=new DataTransfer();data.items.add(fixtureFiles[index]);
+                const options={bubbles:true,cancelable:true,clipboardData:data,dataTransfer:data};
+                const event=kind==='paste'?new ClipboardEvent(kind,options):new DragEvent(kind,options);
+                document.querySelector(selector).dispatchEvent(event);
+                return event.defaultPrevented;
+            })(""" + ','.join(map(json.dumps, [selector, kind, index])) + ')')
+        def check_unclaimed(selector, *, editor_handles_paste=False):
+            for kind in ('dragenter', 'dragover', 'drop'):
+                assert not image_event(selector, kind), (selector, kind)
+                hint = cdp.eval("document.querySelector('.community-drop-message:not([hidden])')?.textContent")
+                assert not hint, (selector, kind, hint)
+            assert image_event(selector, 'paste') == editor_handles_paste, (selector, 'paste')
+            assert not cdp.eval("Boolean(document.querySelector('#submitMask, #communityInspector'))"), selector
+
+        atlas_requests = {}
+        def check_atlas_surface(selector, name):
+            settle(cdp)
+            start = len(cdp.events)
+            check_unclaimed(selector)
+            settle(cdp)
+            traffic = [(e['params']['request']['url'].removeprefix(base), [
+                       frame['functionName'] for frame in e['params'].get('initiator', {}).get('stack', {}).get('callFrames', [])])
+                       for e in cdp.events[start:]
+                       if e['method'] == 'Network.requestWillBeSent'
+                       and e['params'].get('type') in ('Fetch', 'XHR', 'Script')]
+            assert not traffic and not POSTS, (name, traffic, POSTS)
+            assert not cdp.eval("Boolean(document.querySelector('#submitMask, #communityInspector, .community-drop-message'))"), name
+            atlas_requests[name] = traffic
+
+        seed_files()
+        check_atlas_surface('body', 'atlas')
+        check_unclaimed('#search')
+        click('#tagRelayBtn')
+        wait_for(cdp, "document.querySelector('#relayEditorSurface-positive textarea')?.offsetWidth>0", 'relay open')
+        check_unclaimed('#tagRelayRail')
+        check_unclaimed('#relayEditorSurface-positive textarea', editor_handles_paste=True)
+        click('#tagRelayRailClose')
+        wait_for(cdp, "document.querySelector('#tagRelayRail').classList.contains('closed')", 'relay closed')
+        fill('#search', 'landscape')
+        wait_for(cdp, "history.state?.route?.siteSearch && history.state.route.q==='landscape' && document.querySelectorAll('.card').length>0", 'site search with matches')
+        check_atlas_surface('#masonry', 'site-search-results')
+        fill('#search', 'unlistedrainfall')
+        wait_for(cdp, "history.state?.route?.siteSearch && document.querySelector('#searchStatus')?.dataset.kind==='empty' && !document.querySelector('.card')", 'empty site search')
+        check_atlas_surface('#searchStatus', 'site-search-empty')
+        assert cdp.eval("document.querySelector('#search').value==='unlistedrainfall'")
+        navigate(cdp, base + '/?c=sample')
+        wait_for(cdp, "document.querySelectorAll('.card').length", 'back to atlas')
+        seed_files()
+        click('#settingsBtn')
+        wait_for(cdp, "Boolean(document.querySelector('#settings.show'))", 'open settings')
+        check_unclaimed('#settings')
+        assert cdp.eval("Boolean(document.querySelector('#settings.show'))")
+        click('#settingsClose')
+        wait_for(cdp, "!document.querySelector('#settings.show')", 'close settings')
+        click('#moreBtn')
+        wait_for(cdp, "document.querySelector('#communityInspectorMenu')?.offsetWidth>0", 'inspector in More menu')
+        click('#communityInspectorMenu')
+        wait_for(cdp, "document.querySelector('#communityInspector.show .sub-drop')?.offsetWidth>0", 'open inspector')
+        assert image_event('#communityInspector .sub-drop', 'drop')
         wait_for(cdp, "document.querySelector('#communityInspector [data-inspect-full]')?.textContent.includes('second uc')", 'local parse')
         assert cdp.eval("document.querySelector('#communityInspector b').textContent.includes('NAI v4.5')")
+        cdp.eval("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.qaClipboard=text}}})")
+        click('#communityInspector [data-copy]')
+        wait_for(cdp, "window.qaClipboard?.startsWith('landscape 1') && window.qaClipboard.includes('second uc')", 'copy original image parameters')
+        cdp.eval("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('fixture denied')}}});document.execCommand=()=>false")
+        click('#communityInspector [data-copy]')
+        wait_for(cdp, "document.querySelector('#clipboardFallback.show textarea')?.value===window.qaClipboard", 'manual fallback for the same image parameters')
+        click('#clipboardFallback [data-clipboard-close]')
+        wait_for(cdp, "!document.querySelector('#clipboardFallback.show')", 'return to inspector')
         assert not POSTS
-        screenshot(cdp, OUT, 'local-inspector')
+        screenshot(cdp, out, 'local-inspector')
         click('#communityInspector [data-submit]')
         wait_for(cdp, "document.querySelectorAll('.sub-preview').length === 1", 'inspected image in composer')
         assert cdp.eval("document.querySelector('#subPrompt').value === 'landscape 1' && !document.querySelector('#subConsent').checked")
         assert cdp.eval("document.querySelector('#subCharacters [data-char-field=prompt]').offsetWidth>0 && document.querySelector('#subPromptSrc').textContent.includes('NAI v4.5')")
-        cdp.eval("(()=>{const d=new DataTransfer();d.items.add(fixtureFiles[1]);window.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));})()")
+        assert image_event('#submitMask', 'paste', 1)
         wait_for(cdp, "document.querySelectorAll('.sub-preview').length === 2", 'pasted image')
         click('[data-pick="1"]')
         assert cdp.eval("document.querySelector('#subPrompt').value === 'landscape 2' && document.querySelector('#subNegative').value === 'noise 2'")
-        screenshot(cdp, OUT, 'set-editor')
+        screenshot(cdp, out, 'set-editor')
         click('[data-mode="batch"]')
         assert cdp.eval("document.querySelectorAll('.compose-batch-row').length===2")
         assert cdp.eval("document.querySelector('.compose-main').hidden && [...document.querySelectorAll('[data-batch-field=prompt]')].every(el=>el.offsetWidth>0)")
@@ -156,8 +228,38 @@ def main():
         click('#subSuccess [data-my-submissions-open]')
         wait_for(cdp, "document.querySelectorAll('[data-owner-action=edit]').length===2", 'private status')
         assert cdp.eval("[...document.querySelectorAll('.compose-owner-thumb')].every(el=>el.tagName==='IMG' && el.src.startsWith('data:image/jpeg;base64,'))")
+        click('[data-my-submissions-close]')
+        navigate(cdp, base + '/?c=community')
+        wait_for(cdp, "document.querySelector('#communityHubNav [data-my-submissions-open]')?.offsetWidth>0", 'my submissions in gallery')
+        seed_files()
+        wait_for(cdp, "document.querySelector('[data-hub-join]')?.offsetWidth>0", 'gallery topic')
+        click('[data-hub-join]')
+        wait_for(cdp, "document.querySelector('#submitMask.show #subTags')?.value==='雾中街景'", 'topic fills the tag')
+        assert cdp.eval("document.querySelector('#subContext span').textContent==='参与话题 · 雾中街景'")
+        click('[data-close-submit]')
+        wait_for(cdp, "!document.querySelector('#submitMask.show')", 'close topic draft')
+        image_event('body', 'dragenter')
+        assert cdp.eval("document.querySelector('.community-drop-message:not([hidden])')?.textContent.includes('投稿')")
+        assert image_event('body', 'dragover') and image_event('body', 'drop')
+        wait_for(cdp, "document.querySelector('#submitMask.show .sub-preview')?.offsetWidth>0", 'gallery drop opens a draft')
+        assert cdp.eval("document.querySelector('#subPrompt').value==='landscape 1' && !document.querySelector('#communityInspector.show')")
+        assert not cdp.eval("Boolean(document.querySelector('.community-drop-message:not([hidden])'))")
+        click('[data-close-submit]')
+        wait_for(cdp, "!document.querySelector('#submitMask.show')", 'close dropped draft')
+        assert image_event('body', 'paste', 1)
+        wait_for(cdp, "document.querySelectorAll('#submitMask.show .sub-preview').length===2", 'gallery paste adds to the existing draft')
+        click('[data-pick="1"]')
+        assert cdp.eval("document.querySelector('#subPrompt').value==='landscape 2'")
+        click('[data-close-submit]')
+        wait_for(cdp, "!document.querySelector('#submitMask.show')", 'close pasted draft')
+        click('#communityHubNav [data-my-submissions-open]')
+        wait_for(cdp, "document.querySelectorAll('[data-owner-action=edit]').length===2", 'reopen private status')
         click('[data-owner-action=edit]')
         fill('[data-owner-comment]', '改后的说明')
+        Fixtures.entries.append(fixture_entry(11, '编辑期间获准的新作品'))
+        cdp.eval("window.dispatchEvent(new Event('focus'))")
+        wait_for(cdp, "(async()=>{const {state}=await import('/assets/app/state.js');return state.codex?.entries.some(e=>e.id==='qa-community-011')})()", 'public refresh while typing')
+        assert cdp.eval("document.activeElement===document.querySelector('[data-owner-comment]') && document.activeElement.value==='改后的说明'"), 'public refresh must preserve the focused comment draft'
         click('[data-owner-action=confirm-edit]')
         wait_for(cdp, "document.querySelector('[data-owner-message]').textContent.includes('已更新')", 'private edit')
         click('[data-owner-action=withdraw]')
@@ -198,7 +300,7 @@ def main():
         wait_for(cdp, "document.querySelectorAll('.content-row').length===1", 'reason submitted')
         assert REVIEWS[-1]['publicReason'] == '请补全提示词后重投'
         view(390, 844)
-        screenshot(cdp, OUT, 'mobile-review')
+        screenshot(cdp, out, 'mobile-review')
         assert cdp.eval("document.querySelector('[data-action=approve]').getBoundingClientRect().height>=44")
         assert cdp.eval("document.documentElement.scrollWidth<=innerWidth+1")
         click('#detail [data-detail-close]')
@@ -209,7 +311,12 @@ def main():
         click('.queue-review-card [data-queue-action=approve]')
         wait_for(cdp, "document.querySelectorAll('.content-row').length===0", 'mobile approve')
         check_no_errors(cdp)
-        print('PASS local inspect, consent, per-image roles, batch retry, owner edit/withdraw, topic, review hotkeys, mobile controls')
+        (out / 'composer-report.json').write_text(json.dumps({
+            'status': 'PASS', 'atlasUnclaimedRequests': atlas_requests, 'inspectionSubmitRequests': 0,
+            'unclaimed': ['search input', 'relay panel and textarea', 'settings dialog'],
+            'galleryDrafts': ['drop', 'paste'], 'submittedFixtureWorks': len(JOB)
+        }, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        print('PASS atlas and site search leave image gestures alone, explicit local inspection, gallery drop and paste, consent, per-image roles, batch retry, owner edit/withdraw, topic, review hotkeys, mobile controls')
         return 0
     finally:
         if cdp: cdp.close()
@@ -221,4 +328,6 @@ def main():
 
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out-dir', type=Path, default=OUT)
+    raise SystemExit(main(parser.parse_args().out_dir.resolve()))

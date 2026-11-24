@@ -1,6 +1,7 @@
 'use strict';
 
 import { communitySnapshot } from './_community-hub.js';
+import { communityEntryId } from '../site/assets/community/constants.js';
 import { readCanonical, writeCanonical, listRecordMetadata, readListedRecords } from './_record-store.js';
 
 // 投稿字段上限（前后端一致）
@@ -264,7 +265,7 @@ export function defaultSubmissionTitle({ title, category, prompt } = {}) {
 
 export function normalizeCommunityRecord(record, status = DEFAULT_COMMUNITY_STATUS, now = Date.now()) {
   const rec = record && typeof record === 'object' ? { ...record } : {};
-  rec.id = String(rec.id || '');
+  rec.id = communityEntryId(rec.id);
   rec.status = normCommunityStatus(status, normCommunityStatus(rec.status));
   rec.title = defaultSubmissionTitle({ title: rec.title, category: rec.category, prompt: rec.prompt });
   rec.prompt = cleanText(rec.prompt, LIMITS.prompt);
@@ -430,7 +431,7 @@ export async function moveCommunityRecord(env, found, nextStatus, updates = {}) 
   return rec;
 }
 
-/* ---- 投稿记录 -> 前端 entry（图片转绝对 URL，结构对齐 strings.js） ---- */
+/* ---- 投稿记录 -> 前端 entry（图片转绝对 URL，供实时共创法典适配器读取） ---- */
 export function toEntry(env, rec) {
   return {
     id: rec.id,
@@ -515,8 +516,7 @@ export async function rebuildCommunity(env) {
       // 同内容、同毫秒的重建也必须改变对象字节，防止 ETag 重复放行旧快照。
       revision: crypto.randomUUID(),
     };
-    // 把安全动态摘要放在同一个 CAS 对象的开头。铃铛按字节范围读取，
-    // 下架与活动计数共享同一快照，不会由第二份过期文件重新带出缩图。
+    // 顶栏的近期过审计数和画师返图目录按范围读取，与公开作品共享同一版快照。
     const snapshot = communitySnapshot(data);
     const written = await bucket.put(aggregateKey, snapshot.body, {
       customMetadata: snapshot.metadata,

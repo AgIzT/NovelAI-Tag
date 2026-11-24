@@ -209,7 +209,7 @@ class ResultStatusTests(unittest.TestCase):
                     mock.patch.object(ui, "first_imaged_entry_id", return_value="synthetic"), \
                     mock.patch.object(ui, "update_filter_config", return_value=[{"latest": True}, {"latest": False, "newOverlap": False}]), \
                     mock.patch.object(ui, "load_codex_list", return_value=[]):
-                return ui.run_suite("http://127.0.0.1/", root, cdp, only=only)
+                return ui.run_suite("http://127.0.0.1/", root, cdp, only=only, data_dir=data)
 
     def test_actual_tag_case_blocks_when_core_is_absent(self):
         cdp = mock.Mock()

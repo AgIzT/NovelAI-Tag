@@ -1,7 +1,9 @@
 import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked, openMask, trapFocus } from '../app/modal.js';
 import { readImageParams } from './png-metadata.js';
-import { copyText, escHtml } from './utils.js';
-import { roleName, sourceLabel } from './compose-display.js';
+import { writeClipboardText } from '../app/clipboard.js';
+import { showClipboardFallback } from '../app/clipboard-fallback.js';
+import { escHtml } from './utils.js';
+import { loadDialogStyles, roleName, sourceLabel } from './compose-display.js';
 
 let mask, currentFile, currentUrl, copyValue = '', sequence = 0;
 function cleanup() {
@@ -11,6 +13,7 @@ function cleanup() {
 }
 function ensureMask() {
   if (mask) return mask;
+  loadDialogStyles();
   mask = document.createElement('div'); mask.id = 'communityInspector'; mask.className = 'community-action-mask'; mask.hidden = true;
   mask.setAttribute('role', 'dialog'); mask.setAttribute('aria-modal','true'); mask.setAttribute('aria-labelledby','commInspectTitle');
   mask.innerHTML = '<div class="dialog-panel community-inspector"><button type="button" class="dialog-close" aria-label="关闭">×</button><h2 id="commInspectTitle">读图查参数</h2>' +
@@ -31,7 +34,14 @@ function ensureMask() {
   const pick = mask.querySelector('input'), drop = mask.querySelector('.sub-drop');
   drop.onclick = () => pick.click();
   pick.onchange = () => { if (pick.files.length) void inspectFile(pick.files[0]); pick.value = ''; };
-  mask.querySelector('[data-copy]').onclick = () => copyText(copyValue, {convert:false});
+  const copy = mask.querySelector('[data-copy]');
+  copy.onclick = async () => {
+    const mark = sequence, text = copyValue;
+    const result = await writeClipboardText(text, {canWrite: () => mark === sequence});
+    if (mark !== sequence) return;
+    if (!result.ok) showClipboardFallback(text, {trigger:copy});
+    mask.querySelector('.inspect-status').textContent = result.ok ? '已复制原图参数' : '请选中参数并手动复制';
+  };
   mask.querySelector('[data-submit]').onclick = () => {
     if (!currentFile) return;
     const file = currentFile;
@@ -41,12 +51,11 @@ function ensureMask() {
   return mask;
 }
 
-export function openInspectorDialog(trigger, file, options = {}) {
+export function openInspectorDialog(trigger, options = {}) {
   ensureMask(); cleanup();
   mask.querySelector('.compose-inspect-result').hidden = mask.querySelector('.compose-inspect-actions').hidden = true;
   mask.querySelector('.inspect-status').textContent = '';
   openMask(mask, trigger, options);
-  if (file) void inspectFile(file);
 }
 
 export async function inspectFile(file) {

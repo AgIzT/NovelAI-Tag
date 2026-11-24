@@ -5,6 +5,7 @@ import { replaceCommunityEntries } from '../site/assets/app/community-refresh.js
 import { normalizeCodex } from '../site/assets/app/data.js';
 import { isEntryAccessBlocked } from '../site/assets/app/access.js';
 import { state } from '../site/assets/app/state.js';
+import { STRINGS_R2_BASE } from '../site/assets/community/constants.js';
 import { searchableText, parseSearchQuery, matchSearchPlan } from '../site/assets/app/search.js';
 import { atlasUrlForRoute, readUrlState, openEntryDeepLink, setRouterActions } from '../site/assets/app/router.js';
 
@@ -36,6 +37,18 @@ assert.equal(entry.images[0]._hasOriginal, true);
 assert.equal(entry.images[1]._hasOriginal, false);
 assert.equal(entry.images[1].rawTag, '');
 assert.equal(entry.images[1].path, 'https://example.com/r2/community/two.jpg');
+// 早期人工维护的媒体可只写文件名，或把相对原图名放在 original 字段。
+const archived = { entries: [{ id: 'archived', images: ['作者/初稿 1.jpg',
+  { file: '/r2/community/approved.jpg', original: '作者/原图.png' }], coverIndex: 1 }] };
+for (const [baseURI, mediaRoot] of [
+  ['http://127.0.0.1:8080/', 'http://127.0.0.1:8080'],
+  ['https://example.com/', STRINGS_R2_BASE],
+]) {
+  const [item] = adaptCommunityCodex(archived, {baseURI}).entries;
+  assert.equal(item.images[0].path, new URL('images/strings/作者/初稿 1.jpg', mediaRoot).href);
+  assert.equal(item.original, new URL('images/strings/作者/原图.png', mediaRoot).href);
+  assert.equal(item.image, new URL('/r2/community/approved.jpg', baseURI).href);
+}
 assert.equal(entry.communityFeatures.likes, true);
 const secondAsCover = normalizeCodex(adaptCommunityCodex({ entries: [{
   ...post, coverIndex: 1, prompt: 'red cover', negative: 'cover negative', perImagePrompts: true,

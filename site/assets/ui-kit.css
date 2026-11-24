@@ -1,4 +1,4 @@
-/* 跨页共用的界面基件。index.html / strings.html 都在 tokens.css 之后加载本文件，
+/* 跨页共用的界面基件。index.html / review.html 都在 tokens.css 之后加载本文件，
    各自的功能样式表只在这之上写差异，不重复几何。
    新增控件先来这里找同源件；这里没有再谈新增，别在功能样式表里另起一套尺寸。 */
 

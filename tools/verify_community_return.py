@@ -1,26 +1,196 @@
 """Runs one actual local Pages-handler return/review lifecycle in isolated Chromium."""
+import argparse
 import base64
 import json
 import subprocess
 import sys
 import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, urlsplit
 from urllib.error import URLError
 from urllib.request import urlopen
 
 from verify_community_composer import png
-from verify_ui import (CDP, ROOT, find_free_port, start_chrome, page_ws_url, navigate,
+from verify_ui import (CDP, ROOT, find_free_port, find_chrome, page_ws_url, navigate,
                        install_error_capture, disable_motion, wait_for, check_no_errors, screenshot)
 
 OUT = ROOT / 'output' / 'playwright' / 'community-return'
+ARTISTS = 'artist_nai5_personal'
+
+
+def return_queries(cdp, start):
+    queries = []
+    for event in cdp.events[start:]:
+        if event.get('method') != 'Network.requestWillBeSent':
+            continue
+        url = urlsplit(event['params']['request']['url'])
+        query = parse_qs(url.query)
+        if url.path == '/api/community' and query.get('view') == ['returns']:
+            queries.append(query['entryId'])
+    return queries
+
+
+def verify_atlas(cdp, base, out):
+    def read(path):
+        with urlopen(base + path, timeout=20) as response:
+            return json.load(response)
+
+    def entry_route(entry_id):
+        return '/?c=' + ARTISTS + '&entry=' + entry_id
+
+    def open_artist(entry_id):
+        navigate(cdp, base + entry_route(entry_id))
+        wait_for(cdp, "document.querySelector('#artistProfile #communityReturnAction')?.offsetWidth > 0",
+                 'V5 artist profile', timeout=40)
+
+    def visible_tiles():
+        return cdp.eval("[...document.querySelectorAll('#communityReturns [data-hub-open]')].map(b=>b.dataset.hubOpen)")
+
+    book = read('/data/' + ARTISTS + '.json')
+    styles = read('/data/artist_styles.json')
+    by_id = {row['id']:row for row in book['entries']}
+    publications = read('/api/community')['entries']
+    sources = {}
+    for row in publications:
+        ref = row.get('refEntry') or {}
+        if ref.get('codexId') == ARTISTS and not row.get('nsfw'):
+            sources.setdefault(ref['entryId'], []).append(row['id'])
+    populated = empty = None
+    for artist in styles['artists']:
+        ids = [ARTISTS + '_' + part for part in [artist['e'], *artist.get('x', [])]]
+        safe = [key for key in ids if by_id[key].get('rating') == 'safe']
+        multi = next((key for key in safe if len(by_id[key].get('images', [])) > 1), None)
+        if not multi or len(safe) < 2:
+            continue
+        published = {item for key in safe for item in sources.get(key, [])}
+        if populated is None and len(published) >= 2:
+            populated = (multi, next(key for key in safe if key != multi), published)
+        if empty is None and not any(key in sources for key in ids):
+            empty = multi
+        if populated and empty:
+            break
+    assert populated and empty, 'Local preview needs real multi-image artist groups with populated and empty results'
+    current, sibling, published = populated
+    combo = next(key for key, row in by_id.items() if row['path'][0] == '画风组词典' and row.get('rating') == 'safe')
+    start = len(cdp.events)
+    navigate(cdp, base + entry_route(combo))
+    wait_for(cdp, "document.querySelector('#lightbox.is-open #lightboxTitle')?.textContent", 'V5 combination', timeout=40)
+    assert not cdp.eval("Boolean(document.querySelector('#communityReturnAction')?.offsetWidth || document.querySelector('#communityReturnShortcut')?.offsetWidth)")
+    assert not return_queries(cdp, start)
+    start = len(cdp.events)
+    open_artist(current)
+    wait_for(cdp, f"document.querySelectorAll('#communityReturns [data-hub-open]').length==={len(published)}", 'aggregated return tiles')
+    assert set(visible_tiles()) == published
+    assert cdp.eval("document.querySelector('#communityReturns').previousElementSibling.querySelector('[data-ap-key^=\"specimen:\"]') !== null && document.querySelector('#communityReturns').nextElementSibling.hasAttribute('data-ap-near')")
+    cdp.eval("document.querySelector('#communityReturns').scrollIntoView({block:'center'})")
+    screenshot(cdp, out, 'atlas-group')
+    before_switch = len(cdp.events)
+    cdp.eval("window.addEventListener('community:compose', e=>{window.sentRef=e.detail.refEntry;window.sentPrompt=e.detail.prompt},{capture:true,once:true})")
+    cdp.eval("document.querySelector('#lightboxThumbs button:nth-of-type(2)').click()")
+    wait_for(cdp, "document.querySelector('#lightboxThumbs button:nth-of-type(2)').classList.contains('active')", 'second atlas image')
+    cdp.eval("document.querySelector('#communityReturnAction').click()")
+    wait_for(cdp, "document.querySelector('#submitMask.show') && window.sentRef", 'second-image return composer')
+    assert cdp.eval("window.sentRef.entryId") == current
+    assert cdp.eval("window.sentPrompt === document.querySelector('#lightboxTags').textContent")
+    cdp.eval("document.querySelector('#submitMask [data-close-submit]').click()")
+    wait_for(cdp, "!document.querySelector('#submitMask.show')", 'composer closed')
+    specimen = '[data-ap-key="specimen:' + sibling + '"]'
+    cdp.eval("document.querySelector(" + json.dumps(specimen) + ").click()")
+    wait_for(cdp, "location.pathname.endsWith(" + json.dumps('/' + sibling) + ")", 'same-artist alternate specimen')
+    assert set(visible_tiles()) == published
+    assert not return_queries(cdp, before_switch), 'switching within a loaded artist should reuse its request'
+    queries = return_queries(cdp, start)
+    assert queries and {current, sibling} <= set(queries[-1])
+    # Suspend one real response after its HTTP body was received. Changing content access
+    # must synchronously remove the tile and the former response must not resurrect it.
+    blocked = sorted(published)[0]
+    cdp.eval("""(()=>{
+      const request=window.fetch;
+      window.fetch=async function(...args){
+        const response=await request.apply(this,args);
+        if(!String(args[0]).includes('view=returns')) return response;
+        window.fetch=request;
+        const parse=response.json.bind(response);
+        response.json=async()=>{
+          const body=await parse();
+          await new Promise(resolve=>{window.releaseReturn=resolve});
+          return body;
+        };
+        return response;
+      };
+      document.dispatchEvent(new CustomEvent('community:updated'));
+    })()""")
+    wait_for(cdp, "typeof window.releaseReturn==='function'", 'delayed return response')
+    key = cdp.eval("""(async()=>{
+      const api=await import('/assets/app/content-blocking.js');
+      const result=await api.hideContentEntry({id:""" + json.dumps(blocked) + """, _srcCodexId:'community'});
+      return result.key;
+    })()""")
+    assert key and blocked not in visible_tiles()
+    cdp.eval("window.releaseReturn()")
+    wait_for(cdp, f"document.querySelectorAll('#communityReturns [data-hub-open]').length==={len(published) - 1}", 'filtered returns')
+    assert blocked not in visible_tiles()
+    cdp.eval("(async()=>{const m=await import('/assets/app/content-blocking.js');await m.restoreContentEntry(" + json.dumps(key) + ")})()")
+    wait_for(cdp, f"document.querySelectorAll('#communityReturns [data-hub-open]').length==={len(published)}", 'restored return tile')
+    open_artist(empty)
+    wait_for(cdp, "performance.getEntriesByType('resource').some(r=>r.name.includes('view=returns'))", 'empty result completed')
+    assert not visible_tiles()
+    assert cdp.eval("document.querySelector('#communityReturns .section-label').hidden && document.querySelector('#communityReturns .artist-strip').hidden")
+    cdp.eval("document.querySelector('#communityReturns').scrollIntoView({block:'center'})")
+    screenshot(cdp, out, 'atlas-empty')
+    # An older client may already have published a return under a former atlas book/entry ID.
+    ordinary = read('/data/qianteng.json')
+    original = next(row for row in ordinary['entries'] if row['id'].startswith('qianteng-') and not row.get('nsfw') and not row.get('rating'))
+    alias = next(meta for meta in read('/data/codexes.json') if meta['id'] == 'qianteng')['aliases'][0]
+    legacy_ref = dict(codexId=alias, entryId=alias + original['id'][len('qianteng'):])
+    legacy_post = cdp.eval("""(async () => {
+      const form=new FormData();
+      form.set('requestKey',crypto.randomUUID());
+      form.set('consent','1'); form.set('title','历史来源验收'); form.set('prompt','rain, cityscape');
+      form.set('refEntry',JSON.stringify(""" + json.dumps(legacy_ref) + """));
+      const img=await (await fetch('/demo/return.png')).blob();
+      form.set('images',img,'legacy.png');
+      const submitted=await fetch('/api/submit',{method:'POST',body:form});
+      const result=await submitted.json();
+      if(!submitted.ok) throw Error(result.error || 'local submit failed');
+      const approval=await fetch('/api/admin/community/approve',{
+        method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer community-demo'},
+        body:JSON.stringify({id:result.id})});
+      if(!approval.ok) throw Error('local approval failed');
+      return result.id;
+    })()""")
+    start = len(cdp.events)
+    navigate(cdp, base + '/?c=community&entry=' + legacy_post)
+    wait_for(cdp, "document.querySelector('#communityDetailSource a')?.textContent.includes(" + json.dumps(original['title']) + ")",
+             'former ordinary book and entry IDs resolved', timeout=20)
+    cdp.eval("document.querySelector('#communityDetailSource a').click()")
+    wait_for(cdp, "document.querySelector('#lightbox.is-open #lightboxTitle')?.textContent===" + json.dumps(original['title']), 'original ordinary entry')
+    assert not cdp.eval("Boolean(document.querySelector('#communityReturnAction')?.offsetWidth || document.querySelector('#communityReturnShortcut')?.offsetWidth)")
+    assert not return_queries(cdp, start)
+    check_no_errors(cdp)
+    report = dict(bookEntries=len(by_id), group=by_id[current]['tags'], initial=current, sibling=sibling,
+                  imageCount=len(by_id[current]['images']), requests=queries, returnCount=len(published),
+                  emptyArtist=by_id[empty]['tags'], combination=combo, blockedDuringRefresh=blocked,
+                  legacySource=legacy_ref, resolvedSource=original['id'])
+    (out / 'atlas.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf8')
+    print('PASS local V5 atlas: combination, grouped returns, per-image composer, sibling switch and empty group')
 
 
 def main():
+    global OUT
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out-dir', type=Path, default=OUT)
+    parser.add_argument('--atlas', action='store_true', help='check the real locally mounted V5 codex')
+    args = parser.parse_args()
+    OUT = args.out_dir.resolve()
     OUT.mkdir(parents=True, exist_ok=True)
     port = find_free_port()
     base = f'http://127.0.0.1:{port}'
-    server = subprocess.Popen(['node', str(ROOT / 'tools' / 'community_hub_preview.mjs'), '--port', str(port)],
+    server = subprocess.Popen(['node', str(ROOT / 'tools' / 'community_hub_preview.mjs'), '--port', str(port), *(['--atlas'] if args.atlas else [])],
                               cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     chrome = cdp = None
+    profile = TemporaryDirectory()
     try:
         for _ in range(75):
             if server.poll() is not None:
@@ -31,12 +201,22 @@ def main():
             except (OSError, URLError): time.sleep(.2)
         else: raise RuntimeError('Preview did not start')
         chrome_port = find_free_port()
-        chrome = start_chrome(OUT / f'run-{chrome_port}', chrome_port)
+        chrome = subprocess.Popen([
+            find_chrome(), '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+            '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-default-apps',
+            '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=127.0.0.1',
+            '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--window-size=1280,720',
+            f'--remote-debugging-port={chrome_port}', f'--user-data-dir={profile.name}', 'about:blank',
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         cdp = CDP(page_ws_url(chrome_port, chrome)); cdp.command('Runtime.enable')
+        cdp.command('Network.enable')
         disable_motion(cdp); install_error_capture(cdp)
         cdp.command('Page.addScriptToEvaluateOnNewDocument', {'source': """
             localStorage.setItem('fadian-motion','off');localStorage.setItem('fadian-onboarding-v1-done','1');
             localStorage.setItem('fadian-dark-mode','light');"""})
+        if args.atlas:
+            verify_atlas(cdp, base, OUT)
+            return
         def click(selector):
             q = json.dumps(selector)
             wait_for(cdp, f'Boolean(document.querySelector({q}))', selector)
@@ -45,11 +225,18 @@ def main():
             cdp.eval(f"(()=>{{const el=document.querySelector({json.dumps(selector)});el.value={json.dumps(value)};el.dispatchEvent(new Event('input',{{bubbles:true}}));}})()")
         def wait(expr, name): return wait_for(cdp, expr, name)
         def visit(path): navigate(cdp, base + path)
-        source = '/?c=hub_demo&entry=hub-demo-empty'
+        book = 'artist_nai5_personal'
+        source_id = book + '_demo_b'
+        sibling_id = book + '_demo_a'
+        source = '/?c=' + book + '&entry=' + source_id
         title = '双角色回环返图'
+        visit('/?c=hub_demo&entry=hub-demo-empty')
+        wait("document.querySelector('#lightbox.is-open #lightboxTitle')?.textContent.includes('雾中街景')", 'ordinary detail')
+        assert cdp.eval("document.querySelector('#communityReturns').hidden && document.querySelector('#communityReturnShortcut').hidden")
+        assert not return_queries(cdp, 0)
         visit(source)
-        wait("!document.querySelector('#lightbox').hidden && Boolean(document.querySelector('#communityReturnAction'))", 'source lightbox')
-        assert cdp.eval("!document.querySelector('#communityReturns').closest('.lightbox-column')"), 'Artist profiles hide their prompt columns'
+        wait("document.querySelector('#artistProfile #communityReturnAction')?.offsetWidth > 0", 'single artist return action')
+        assert cdp.eval("document.querySelector('#communityReturns').previousElementSibling.querySelector('.artist-strip') !== null && document.querySelector('#communityReturns').nextElementSibling.hasAttribute('data-ap-near')")
         click('#communityReturnAction')
         wait("document.querySelector('#submitMask')?.classList.contains('show')", 'source return composer')
         assert '灵感来自' in cdp.eval("document.querySelector('#subContext').innerText")
@@ -80,13 +267,14 @@ def main():
             wait('!document.querySelector(' + json.dumps(row) + ')','approval removes pending row')
             check_no_errors(cdp)
         def assert_return(visible):
-            visit(source)
-            wait("Boolean(document.querySelector('#communityReturnAction'))",'source reopened')
+            visit('/?c=' + book + '&entry=' + sibling_id)
+            wait("document.querySelector('#artistProfile #communityReturnAction')?.offsetWidth > 0",'other specimen reopened')
             selector = '#communityReturns [data-hub-open="' + item_id + '"]'
             if visible:
                 wait('Boolean(document.querySelector(' + json.dumps(selector) + '))','published return in source')
             else:
-                payload = cdp.eval("(async()=>await (await fetch('/api/community?view=returns&codexId=hub_demo&entryId=hub-demo-empty')).json())()")
+                url = '/api/community?view=returns&codexId=' + book + '&entryId=' + source_id + '&entryId=' + sibling_id
+                payload = cdp.eval("(async()=>await (await fetch(" + json.dumps(url) + ")).json())()")
                 assert not any(row.get('id') == item_id for row in payload['entries'])
                 assert not cdp.eval('Boolean(document.querySelector(' + json.dumps(selector) + '))')
             return selector
@@ -95,6 +283,23 @@ def main():
             click('#communityHubNav [data-my-submissions-open]')
             wait("Boolean(document.querySelector('[data-owner-action=withdraw]'))",'current owner credential')
         moderate('f')
+        posts = cdp.eval("(async()=>await (await fetch('/api/community')).json())()")
+        published = next(entry for entry in posts['entries'] if entry['id'] == item_id)
+        assert published['refEntry']['entryId'] == source_id
+        def grade(restricted):
+            status = cdp.eval("""(async()=> (await fetch('/api/admin/community/update',{
+              method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer community-demo'},
+              body:JSON.stringify({id:""" + json.dumps(item_id) + """,status:'approved',edits:{nsfw:""" +
+                json.dumps(restricted) + """}})})).status)()""")
+            assert status == 200
+        grade(True)
+        cdp.eval("localStorage.setItem('fadian-nsfw-ok','1')")
+        selector = assert_return(True)
+        cdp.eval("""localStorage.setItem('fadian-nsfw-ok','0');
+            window.dispatchEvent(new StorageEvent('storage',{key:'fadian-nsfw-ok',oldValue:'1',newValue:'0',storageArea:localStorage}))""")
+        wait("!document.querySelector(" + json.dumps(selector) + ")", 'restricted return removed on access revocation')
+        assert cdp.eval("document.querySelector('#artistProfile #communityReturnAction')?.offsetWidth > 0")
+        grade(False)
         selector = assert_return(True)
         screenshot(cdp, OUT, 'source-return')
         click(selector)
@@ -120,9 +325,16 @@ def main():
         check_no_errors(cdp)
         print('PASS real handlers: source return → two original PNGs → pending receipt → feature/publish → source return strip → second-image prompts → author edit → re-review → withdrawal')
     finally:
-        if cdp: cdp.close()
-        if chrome: chrome.terminate(); chrome.wait(timeout=10)
+        if cdp:
+            try: cdp.command('Browser.close', timeout=2)
+            except (RuntimeError, OSError): pass  # Chrome may close the socket before its reply.
+            cdp.close()
+        if chrome:
+            try: chrome.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                chrome.terminate(); chrome.wait(timeout=10)
         server.terminate(); server.wait(timeout=10)
+        profile.cleanup()
 
 
 if __name__ == '__main__':

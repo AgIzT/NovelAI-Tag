@@ -113,17 +113,22 @@ try {
   if (error.code !== 'ENOENT') throw error; // 首次在修复前运行，生产模块尚不存在。
 }
 const zh = await load('app/tag-zh.js', { ...deps, ...preferences });
-const sd = await load('app/sd-mode.js', { ...deps, ...preferences });
 Object.assign(states.state, { density: 'standard', searchScope: 'site', sdMode: false, cardZoom: false, allowNsfw: false, allowR18g: false });
 let revoked = 0;
 const layers = new Map();
-const ui = await load('app/ui.js', { ...deps, ...preferences, ...zh, ...sd,
+const ui = await load('app/ui.js', { ...deps, ...preferences, ...zh,
   isNsfwPathSegment: value => value === 'R18', isR18gName: value => value === 'R18G',
   closeMask: mask => { mask.hidden = true; },
   registerHistoryLayer: (name, layer) => layers.set(name, layer),
 });
 ui.setUiActions({ refreshAccessView: ({ revoked: on }) => { if (on) revoked += 1; } });
+disk.set('fadian-sdmode', '1');
 ui.bindUI();
+assert.equal(states.state.sdMode, true, '主站和共创共用的 SD 模式应恢复上次选择');
+assert.equal($('#sdModeToggle').checked, true);
+$('#sdModeToggle').checked = false;
+$('#sdModeToggle').onchange({ target: $('#sdModeToggle') });
+assert.equal(disk.get('fadian-sdmode'), '0');
 assert.equal(states.state.density, 'standard');
 $('#nsfwConfirm').hidden = false;
 const snapshot = () => ({

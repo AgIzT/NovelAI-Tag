@@ -266,20 +266,20 @@ function decodeLegacyPathParam(value) {
     .filter(Boolean);
 }
 
-export function openEntryDeepLink(entryId, { imageIndex = 0, historyMode = 'none', consumeLayer = false } = {}) {
-  if (!state.codex || !entryId) return false;
+export function resolveDeepLinkEntry(codex, entryId) {
+  if (!codex || !entryId) return null;
   const rawId = String(entryId);
-  const aliases = Array.isArray(state.codex.aliases)
-    ? state.codex.aliases.map(alias => String(alias || '').trim()).filter(Boolean)
+  const aliases = Array.isArray(codex.aliases)
+    ? codex.aliases.map(alias => String(alias || '').trim()).filter(Boolean)
     : [];
   const uniqueMatches = ids => {
     const matches = [];
     for (const id of ids) {
       // 真实 ID 优先；被合并的旧 ID 才按书内精确映射转到现存套图。
-      let entry = state.codex.entries.find(candidate => candidate.id === id);
+      let entry = codex.entries.find(candidate => candidate.id === id);
       if (!entry) {
-        const targetId = resolveAtlasEntryId(id, state.codex.entryAliases);
-        if (targetId !== id) entry = state.codex.entries.find(candidate => candidate.id === targetId);
+        const targetId = resolveAtlasEntryId(id, codex.entryAliases);
+        if (targetId !== id) entry = codex.entries.find(candidate => candidate.id === targetId);
       }
       if (entry && !matches.some(item => item.id === entry.id)) matches.push(entry);
     }
@@ -288,22 +288,27 @@ export function openEntryDeepLink(entryId, { imageIndex = 0, historyMode = 'none
   let matches = uniqueMatches([rawId]);
   if (!matches.length) {
     const forwardIds = aliases
-      .filter(alias => rawId.startsWith(`${alias}-`) && alias !== state.codex.id)
-      .map(alias => `${state.codex.id}${rawId.slice(alias.length)}`);
+      .filter(alias => rawId.startsWith(`${alias}-`) && alias !== codex.id)
+      .map(alias => `${codex.id}${rawId.slice(alias.length)}`);
     matches = uniqueMatches(forwardIds);
   }
-  if (!matches.length && rawId.startsWith(`${state.codex.id}-`)) {
+  if (!matches.length && rawId.startsWith(`${codex.id}-`)) {
     // 兼容短链修复前生成的 canonical 前缀 ID；来源信息丢失时多候选必须拒绝。
     const reverseIds = aliases
-      .filter(alias => alias !== state.codex.id)
-      .map(alias => `${alias}${rawId.slice(state.codex.id.length)}`);
+      .filter(alias => alias !== codex.id)
+      .map(alias => `${alias}${rawId.slice(codex.id.length)}`);
     matches = uniqueMatches(reverseIds);
   }
-  if (matches.length !== 1) {
+  return matches.length === 1 ? matches[0] : null;
+}
+
+export function openEntryDeepLink(entryId, { imageIndex = 0, historyMode = 'none', consumeLayer = false } = {}) {
+  if (!state.codex || !entryId) return false;
+  const entry = resolveDeepLinkEntry(state.codex, entryId);
+  if (!entry) {
     syncUrlState({ historyMode: 'replace', entry: '' });
     return false;
   }
-  const [entry] = matches;
   if (isR18gBlocked(entry)) {
     showR18gLockedHint();
     syncUrlState({ entry: '' });

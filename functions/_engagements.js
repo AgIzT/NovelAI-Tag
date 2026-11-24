@@ -1,5 +1,7 @@
 'use strict';
 
+import { communityEntryId } from '../site/assets/community/constants.js';
+
 export const COMMUNITY_LIKE_SCOPE = 'community';
 export const COMMUNITY_LIKE_KIND = 'like';
 export const COMMUNITY_LIKE_COOKIE = 'nat_like_actor';
@@ -239,7 +241,7 @@ export async function readCommunityLikeSnapshot(env, entries, request) {
   const counts = new Map();
   const liked = new Set();
   if (!communityLikesAvailable(env)) return { available: false, counts, liked };
-  const ids = new Set((entries || []).map(entry => String(entry && entry.id || '')).filter(Boolean));
+  const ids = new Set((entries || []).map(entry => communityEntryId(entry?.id)).filter(Boolean));
   if (!ids.size) return { available: true, counts, liked };
 
   try {
@@ -266,7 +268,7 @@ export async function readCommunityLikeSnapshot(env, entries, request) {
     const results = await env.COMMUNITY_DB.batch(statements);
     for (let index = 0; index < results.length; index += 1) {
       for (const row of rows(results[index])) {
-        const id = String(row.item_id || '');
+        const id = communityEntryId(row.item_id);
         if (!ids.has(id)) continue;
         if (statementTypes[index] === 'actor') liked.add(id);
         else counts.set(id, Math.max(0, Math.floor(Number(row.like_count) || 0)));
@@ -322,10 +324,10 @@ export async function getCommunityLikesStats(env, items, now = Date.now()) {
       const removes = Math.max(0, Math.floor(Number(row.removes) || 0));
       return { date, adds, removes, net: adds - removes };
     });
-    const itemMap = new Map((items || []).map(item => [String(item && item.id || ''), item]));
+    const itemMap = new Map((items || []).map(item => [communityEntryId(item?.id), item]));
     const top = rows(results[3]).map(row => {
-      const id = String(row.item_id || '');
-      const item = itemMap.get(id);
+      const id = communityEntryId(row.item_id);
+      const item = id && itemMap.get(id);
       if (!item) return null;
       return {
         id,

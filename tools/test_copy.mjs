@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
 
 import { writeClipboardText } from '../site/assets/app/clipboard.js';
 import { formatCopyText, naiToSd } from '../site/assets/app/nai-sd.js';
-import { readSdMode, writeSdMode } from '../site/assets/app/sd-mode.js';
 
 // NAI v3 括号与 v4 数字权重混排时，数字权重的回退分支不得吞掉外层收尾括号。
 assert.equal(naiToSd('{x, 1.3::a}'), '(x, (a:1.3):1.05)');
@@ -208,52 +207,6 @@ function execDocument(result) {
   assert.equal(result.ok, false);
   assert.equal(result.text, '{weighted}');
   assert.equal(result.failures.length, 2);
-}
-
-// SD 开关的存储键和值由两页共用，并安全处理禁用的 storage。
-{
-  const values = new Map();
-  const storage = {
-    getItem: key => values.get(key) ?? null,
-    setItem: (key, value) => values.set(key, value),
-  };
-  assert.equal(readSdMode(storage), false);
-  assert.equal(writeSdMode(true, storage), true);
-  assert.equal(readSdMode(storage), true);
-  assert.equal(writeSdMode(false, storage), true);
-  assert.equal(readSdMode(storage), false);
-  const blocked = {
-    getItem() { throw new DOMException('blocked', 'SecurityError'); },
-    setItem() { throw new DOMException('blocked', 'SecurityError'); },
-  };
-  assert.equal(readSdMode(blocked), false);
-  assert.equal(writeSdMode(true, blocked), false);
-}
-
-// 共创广场读取主站同一 SD 开关，复制结果必须与共享转换器完全一致。
-{
-  const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: { getItem: () => '1', setItem() {} },
-  });
-  try {
-    const community = await import('../site/assets/community/utils.js?copy-sd-consistency');
-    let copiedText = '';
-    const source = '{{masterpiece}}, [noise], 1.2::portrait::';
-    const result = await community.copyText(source, {
-      manualFallback: false,
-      clipboardOptions: {
-        navigatorApi: { clipboard: { writeText: async text => { copiedText = text; } } },
-        documentApi: null,
-      },
-    });
-    assert.equal(result.converted, true);
-    assert.equal(copiedText, naiToSd(source));
-  } finally {
-    if (storageDescriptor) Object.defineProperty(globalThis, 'localStorage', storageDescriptor);
-    else delete globalThis.localStorage;
-  }
 }
 
 // 种子芯片必须在后台标签页 / 连点重入后仍从清晰基础态开始，且不能留下 forwards 动画终态。
@@ -487,12 +440,11 @@ function execDocument(result) {
 
 // 主站与共创广场保留正向→负面接力，但复制成功后不再附加 NovelAI 外链动作。
 {
-  const [copySource, lightboxSource, masonrySource, moduleMapSource, communityDetailSource] = await Promise.all([
+  const [copySource, lightboxSource, masonrySource, moduleMapSource] = await Promise.all([
     readFile(new URL('../site/assets/app/copy.js', import.meta.url), 'utf8'),
     readFile(new URL('../site/assets/app/lightbox.js', import.meta.url), 'utf8'),
     readFile(new URL('../site/assets/app/masonry.js', import.meta.url), 'utf8'),
     readFile(new URL('../site/assets/app/MODULE_MAP.md', import.meta.url), 'utf8'),
-    readFile(new URL('../site/assets/community/detail.js', import.meta.url), 'utf8'),
   ]);
   assert.match(copySource, /label: '再复制负面'/);
   assert.match(copySource, /const message = `\$\{negative \? '已复制正向' : '已复制'\}\$\{charNote\}：\$\{e\.title\}`/);
@@ -512,8 +464,7 @@ function execDocument(result) {
   assert.match(lightboxSource, /#copyRawTag[\s\S]*copyText\(item\.rawTag[\s\S]*accessEntry: e/);
   assert.match(masonrySource, /copyText\(\w+\.negative[\s\S]*sampleLabel: '已复制负面'/);
   assert.match(moduleMapSource, /`copy-fx\.js`/);
-  assert.match(communityDetailSource, /type !== 'negative'[\s\S]*label: '再复制负面'/);
-  for (const source of [copySource, lightboxSource, masonrySource, moduleMapSource, communityDetailSource]) {
+  for (const source of [copySource, lightboxSource, masonrySource, moduleMapSource]) {
     assert.doesNotMatch(source, /offerNovelAi|novelAiToastAction|novelai-link/);
   }
   await assert.rejects(

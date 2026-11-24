@@ -1510,6 +1510,21 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(indexSource, /id="onboardingBtn"/);
   assert.match(uiSource, /onboardingBtn\.onclick = \(\) => \{[\s\S]*openOnboarding\(\{/);
   assert.match(indexSource, /id="communityHubEntry"/);
+  const [updatesSource, relayComposeSource, hubSource, hubStyle] = await Promise.all([
+    '../site/assets/app/updates.js', '../site/assets/app/tag-relay-compose.js',
+    '../site/assets/app/community-hub.js', '../site/assets/community-hub.css',
+  ].map(path => readFile(new URL(path, import.meta.url), 'utf8')));
+  assert.match(indexSource, /id="communityModeRail"[\s\S]*?id="communityHubEntry"[^>]*>[\s\S]*?共创广场<\/span><b hidden><\/b>/);
+  assert.match(hubSource, /dayCount/);
+  assert.match(appSource, /法典与共创里暂时没有「\$\{query\}」/);
+  assert.doesNotMatch(appSource + uiSource + hubSource, /community[-:]browse|查看全部共创/);
+  assert.doesNotMatch(announcementsSource + updatesSource, /hasUnreadCommunityActivity|communityUpdateRow|data-community-activity|\/api\/community/);
+  assert.doesNotMatch(codexUiSource, /hub-picker|实时投稿|makeSubmitDoor|data-open-submit/);
+  assert.match(codexUiSource, /createManagementDoor\?\.\(\)/);
+  assert.match(editSource, /function createManagementDoor\(\) \{\s*if \(!enabled\) return null/);
+  assert.doesNotMatch(indexSource + hubStyle, /communityTopSubmit|communityRelaySubmit|hub-activity|hub-picker|hub-submit\b/);
+  assert.doesNotMatch(relayComposeSource, /community:compose|communityRelaySubmit|晒出?成品/);
+  assert.doesNotMatch(appSource + uiSource, /community-submit-search/);
   assert.doesNotMatch(codexUiSource, /a\.href = '\/strings\.html';/);
   assert.doesNotMatch(codexUiSource, /这里是大家的画风串/);
   assert.match(localEditionBuilderSource, /html = _remove_online_elements\(html\)/);

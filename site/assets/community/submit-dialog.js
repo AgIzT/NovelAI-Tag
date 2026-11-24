@@ -1,9 +1,8 @@
+import { loadDialogStyles } from './compose-display.js';
+
 export function mountSubmitDialog() {
   if (document.getElementById('submitMask')) return;
-  const css = document.createElement('link');
-  css.rel = 'stylesheet';
-  css.href = new URL('../community-composer.css', import.meta.url).href;
-  document.head.appendChild(css);
+  loadDialogStyles();
   const template = document.createElement('template');
   template.innerHTML = `
     <div id="submitMask" class="community-mask community-action-mask" role="dialog" aria-modal="true" aria-labelledby="submitTitle" hidden>

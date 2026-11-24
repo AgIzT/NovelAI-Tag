@@ -115,11 +115,14 @@ try {
             assert.ok(store.librarySnapshot().items.some(item => item.key === 'alpha:uuid-saved'));
             assert.ok(JSON.parse(disk.getItem(core.FAVORITES_LIBRARY_STORAGE_KEY)).items.some(item => item.key === 'alpha:uuid-saved'));
           } else if (consumer === 'community') {
-            const { createCommunityFavoritesStore } = await import('../site/assets/community/favorites.js');
-            const store = createCommunityFavoritesStore({ getStorage: () => disk, getLocks: () => manager, eventTarget: target });
-            assert.equal((await store.toggleFavorite({ id: 'uuid-saved' })).ok, true);
-            assert.equal(store.isFavorite({ id: 'uuid-saved' }), true);
-            assert.ok(JSON.parse(disk.getItem('community-favorites-v1')).includes('uuid-saved'));
+            const { createLibraryStore, COMMUNITY_MIGRATION_STORAGE_KEY } = await import('../site/assets/app/favorites-library-store.js');
+            const raw = '[ "uuid-saved" ]';
+            disk.setItem('community-favorites-v1', raw);
+            const store = createLibraryStore({ getStorage: () => disk, getLocks: () => manager, eventTarget: target, notify() {} });
+            assert.equal((await store.ensureLibrary()).ok, true);
+            assert.ok(store.librarySnapshot().items.some(item => item.key === 'community:uuid-saved'));
+            assert.equal(disk.getItem(COMMUNITY_MIGRATION_STORAGE_KEY), '1');
+            assert.equal(disk.getItem('community-favorites-v1'), raw);
           } else {
             const store = await import(`../site/assets/app/content-blocking.js?uuid-fallback=${++serial}`);
             store.loadContentBlocking();

@@ -1,5 +1,11 @@
 export const COMMUNITY_CATEGORIES = Object.freeze(['随手分享', '画风', '人物', '服装', '动作', '构图', '场景']);
 export const DEFAULT_COMMUNITY_CATEGORY = '随手分享';
+// 历史投稿既有数字也有字符串 ID；公开列表、收藏与互动都按同一文本键读取。
+export function communityEntryId(value) {
+  if (typeof value === 'string') return value.trim();
+  return Number.isFinite(value) ? String(value) : '';
+}
+
 export const SUBMIT_CATEGORIES = Object.freeze([
   DEFAULT_COMMUNITY_CATEGORY,
   ...COMMUNITY_CATEGORIES.filter(category => category !== DEFAULT_COMMUNITY_CATEGORY),

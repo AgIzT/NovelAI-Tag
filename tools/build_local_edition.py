@@ -51,8 +51,7 @@ body.local-edition .report-card-btn,
 body.local-edition [data-favorites-migration-banner],
 body.local-edition .favorites-migration-section,
 body.local-edition .favorites-move-section,
-body.local-edition .favorites-pickup-section,
-body.local-edition [data-favorites-community-stat] { display: none !important; }
+body.local-edition .favorites-pickup-section { display: none !important; }
 body.local-edition .favorites-backup-stats { grid-template-columns: minmax(0, 1fr); }
 """.lstrip()
 

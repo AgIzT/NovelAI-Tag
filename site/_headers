@@ -19,7 +19,7 @@
 /assets/tokens.css
   Cache-Control: no-cache
 
-/assets/community.css
+/assets/community-*.css
   Cache-Control: no-cache
 
 /assets/tag-relay.css
@@ -29,9 +29,6 @@
   Cache-Control: no-store
 
 /assets/favorites-backup.css
-  Cache-Control: no-cache
-
-/assets/community.js
   Cache-Control: no-cache
 
 /assets/community/*.js

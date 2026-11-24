@@ -8,7 +8,6 @@ export const COMMUNITY_SUBMISSIONS_KEY = 'fadian-community-submissions-v1';
 let mask = null;
 let getEntries = () => [];
 let openEntry = null;
-let maskClass = 'community-mask';
 let openingEntry = false;
 let revision = 0;
 let editing = null;
@@ -28,7 +27,7 @@ function formatDate(value) {
 
 function ensureMask() {
   if (mask?.isConnected) return mask;
-  mask = document.createElement('div'); mask.id = 'mySubmissionsPanel'; mask.className = maskClass;
+  mask = document.createElement('div'); mask.id = 'mySubmissionsPanel'; mask.className = 'community-mask community-action-mask';
   mask.hidden = true; mask.setAttribute('role','dialog'); mask.setAttribute('aria-modal','true'); mask.setAttribute('aria-labelledby','mySubmissionsTitle');
   mask.innerHTML = '<div class="dialog-panel my-submissions-panel"><button class="ui-press dialog-close" type="button" data-my-submissions-close aria-label="关闭">×</button>' +
     '<h2 id="mySubmissionsTitle">我的投稿</h2><p class="my-submissions-note">凭据保存在当前浏览器，清理浏览器数据后将无法管理这些作品。</p>' +
@@ -98,8 +97,10 @@ function ownerButtons(row, status) {
   return (['pending','approved'].includes(status) ? btn('edit','修改说明') : '') + btn('withdraw','撤回');
 }
 
-export function renderMySubmissions() {
+export function renderMySubmissions({ preserveEditor = false } = {}) {
   const list = ensureMask().querySelector('.my-submissions-list');
+  const draft = preserveEditor && editing?.action === 'edit' ? list.querySelector('[data-owner-comment]') : null;
+  const refocusDraft = draft && document.activeElement === draft;
   const rows = records(), entries = new Map(getEntries().map(entry => [String(entry.id || ''),entry]));
   document.querySelectorAll('[data-my-submissions-count]').forEach(node => {
     node.textContent = rows.length ? String(rows.length) : ''; node.hidden = !rows.length;
@@ -122,6 +123,13 @@ export function renderMySubmissions() {
       escHtml(status || 'unknown') + (readable ? ' is-published' : '') + '">' + escHtml(text) + '</em></button><div class="compose-owner-actions">' +
       (status === 'rejected' && mine?.reason ? '<small>退回原因 · ' + escHtml(mine.reason) + '</small>' : '') + ownerButtons(row,status) + '</div></div>';
   }).join('') + (rows.some(row => !row.ownerToken) ? '<p class="my-submissions-footnote">旧投稿没有管理凭据，只能核对是否仍在公开列表。</p>' : '');
+  if (draft) {
+    const replacement = list.querySelector('[data-owner-comment]');
+    if (replacement) {
+      replacement.replaceWith(draft);
+      if (refocusDraft) draft.focus({ preventScroll: true });
+    }
+  }
 }
 
 async function refreshStatus() {
@@ -151,11 +159,5 @@ export function openMySubmissions(trigger = document.activeElement, options = {}
 export function initMySubmissions(options = {}) {
   getEntries = typeof options.getEntries === 'function' ? options.getEntries : getEntries;
   openEntry = typeof options.openEntry === 'function' ? options.openEntry : openEntry;
-  maskClass = options.maskClass || maskClass;
-  if (mask) mask.className = maskClass;
-  if (options.bindTriggers !== false) document.querySelectorAll('[data-my-submissions-open]').forEach(button => {
-    if (button.dataset.boundMySubmissions === '1') return;
-    button.dataset.boundMySubmissions = '1'; button.addEventListener('click',() => openMySubmissions(button));
-  });
   renderMySubmissions();
 }

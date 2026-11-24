@@ -23,12 +23,12 @@ findstr /b /c:"RATE_LIMIT_SALT=" ".dev.vars" >nul || >>".dev.vars" echo RATE_LIM
 
 echo ============================================================
 echo  Local test for community submission and likes (Pages Functions + R2 + D1)
-echo  Site : http://localhost:8788/strings.html
+echo  Site : http://localhost:8788/?c=community
 echo  Admin: http://localhost:8788/review.html   token: devtoken
 echo  First run downloads wrangler, please wait...
 echo  (close this window to stop)
 echo ============================================================
-start "" http://localhost:8788/strings.html
+start "" http://localhost:8788/?c=community
 echo.
 echo Applying local D1 migrations...
 call npx --yes wrangler@4 d1 migrations apply COMMUNITY_DB --local --config wrangler.likes.jsonc --persist-to .wrangler/state

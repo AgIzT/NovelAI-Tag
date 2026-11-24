@@ -23,7 +23,7 @@ export const FONTS = [
   { id: 'classic', name: '典籍' },
   { id: 'terminal', name: '终端' },
 ];
-/* 深浅色三档。⚠ 解析后的布尔值仍要写回 fadian-dark：404 / strings / review 三张页面各自
+/* 深浅色三档。⚠ 解析后的布尔值仍要写回 fadian-dark：404 和审核页各自
    早应用时只认那个旧键（test_404_page.mjs 有断言），换键就会让它们跟主站脱色。 */
 export const DARK_MODE_STORAGE_KEY = 'fadian-dark-mode';
 export const LEGACY_DARK_STORAGE_KEY = 'fadian-dark';

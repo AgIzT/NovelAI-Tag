@@ -466,7 +466,8 @@ export function renderSearchStatus(status = null) {
   }
   renderedStatusActions = Array.isArray(value?.actions) ? [...value.actions] : [];
   actions.replaceChildren();
-  if (!message) {
+  live.hidden = !message;
+  if (!message && !title?.textContent) {
     live.textContent = '';
     region.hidden = true;
     region.removeAttribute('data-kind');

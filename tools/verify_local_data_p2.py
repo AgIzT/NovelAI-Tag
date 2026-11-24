@@ -80,8 +80,7 @@ window.uiModule=await import('/assets/app/ui.js');
 window.backupUi=await import('/assets/app/favorites-backup.js');
 window.libraryCore=await import('/assets/app/favorites-library-core.js');
 window.libraryStore=await import('/assets/app/favorites-library-store.js');
-window.fav=await import('/assets/community/favorites.js');
-window.codexes=[{id:'book'}];
+window.codexes=[{id:'book'},{id:'community'}];
 stateModule.state.codexes=codexes;
 uiModule.applyDensity(localStorage.getItem('fadian-density')||'standard',{render:false});
 uiModule.bindUI();
@@ -180,9 +179,11 @@ window.ready=true;
                 mutate = "{lib.items.find(item=>item.key==='book:keep').note='late original note 原文';return true}"
             if kind == "new-folder":
                 mutate = "libraryCore.createFolder(lib,'late personal folder')"
-            if kind == "community":
-                second.eval("(async()=>{fav.reloadFavorites();return await fav.toggleFavorite({id:'community-concurrent'})})()")
+            if kind == "community" and args.source == "baseline":
+                second.eval("(async()=>{const fav=await import('/assets/community/favorites.js');fav.reloadFavorites();return await fav.toggleFavorite({id:'community-concurrent'})})()")
             else:
+                if kind == "community":
+                    mutate = "libraryCore.addLibraryItem(lib,'community:community-concurrent')"
                 second.eval("(async()=>{await libraryStore.ensureLibrary({codexes});return await libraryStore.commitLibrary(lib=>" + mutate + ",{codexes,silent:true})})()")
             time.sleep(.15)
             modified = backup_snapshot(second)
@@ -192,7 +193,8 @@ window.ready=true;
         refused = backup_snapshot(first)
         safe = refused["raw"] == modified["raw"] and refused["communityRaw"] == modified["communityRaw"] and refused["visible"] and bool(refused["error"])
         if kind in ("new-atlas", "lock-queue"):
-            safe = safe and "2 条" in refused["message"]
+            expected_losses = 2 if args.source == "baseline" else 3
+            safe = safe and f"{expected_losses} 条" in refused["message"]
         record("1.8-" + kind + "-reject-old-confirm", {"shown": shown, "modified": modified, "refused": refused}, safe)
         if safe:
             click(first, "#favoritesReplaceConfirmBtn")
@@ -200,8 +202,13 @@ window.ready=true;
             time.sleep(.2)
             saved = backup_snapshot(first)
             saved_library = json.loads(saved["raw"])
-            record("1.8-" + kind + "-second-confirm", saved,
-                   not saved["visible"] and not saved["error"] and [i["key"] for i in saved_library["items"]] == ["book:keep"] and json.loads(saved["communityRaw"]) == ["community-keep"])
+            expected_keys = ["book:keep"] if args.source == "baseline" else ["book:keep", "community:community-keep"]
+            if args.source == "baseline":
+                old_raw = json.loads(saved["communityRaw"]) == ["community-keep"]
+            else:
+                old_raw = saved["communityRaw"] == shown["communityRaw"]
+            record("1.8-" + kind + "-second-confirm", saved, not saved["visible"] and not saved["error"]
+                   and sorted(i["key"] for i in saved_library["items"]) == expected_keys and old_raw)
 
     try:
         first = CDP(page_ws_url(chrome_port))

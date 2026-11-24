@@ -42,6 +42,7 @@ assert.equal(pending.items[0].duplicateImages.length, 2);
 assert.ok(!('ownerDigest' in pending.items[0]));
 assert.equal((await settings('approve', { id: first.id, edits: { coverIndex: 1, nominate: true, featured: true } })).status, 200);
 const collection = await browse('');
+assert.equal(collection.topic.tag, '雨夜');
 const item = collection.entries[0];
 assert.equal(item.featured, true);
 assert.equal(item.coverIndex, 1);
@@ -55,15 +56,17 @@ assert.doesNotMatch(JSON.stringify(item), /ownerDigest|adminNote|nominate|consen
 const nominees = await (await call(adminGet, '/api/admin/community/nominations', null, env.ADMIN_TOKEN, { path: ['nominations'] })).json();
 assert.equal(nominees.items[0].id, first.id);
 const requestedRanges = [];
+const reads = [];
 const actualGet = env.STRINGS_BUCKET.get.bind(env.STRINGS_BUCKET);
 env.STRINGS_BUCKET.get = (...args) => {
+  reads.push(args[0]);
   if (args[0] === 'community/community.json') requestedRanges.push(args[1]?.range);
   return actualGet(...args);
 };
 const activity = await browse('?view=activity');
 assert.equal(activity.dayCount, 1);
-assert.equal(activity.samples[0].image, item.images[1].file);
-assert.equal(activity.topic.tag, '雨夜');
+assert.deepEqual(reads, ['community/community.json'], '顶栏计数只读快照，不为法典页另取广场话题');
+assert.deepEqual(Object.keys(activity).sort(), ['available', 'dayCount', 'weekCount']);
 assert.equal((await browse('?view=returns&codexId=book&entryId=entry')).entries.length, 1);
 assert.equal(requestedRanges.length, 3, '活动摘要及返图目录/单行各读取一次');
 assert.ok(requestedRanges.every(range => range?.length > 0), '首页和原词条不取全量聚合或设备喜欢');
@@ -102,11 +105,50 @@ assert.equal(brokenActivity.status, 503);
 const { compactActivity, activitySummary, returnEntries } = await import('../functions/_community-hub.js');
 const fixtures = [0.3,2,3,8].map((n,i) => ({id:String(i),title:'样本'+i,firstPublishedAt:sampleNow-n*86400000,
   images:[{file:'https://sample.invalid/'+i}]}));
-const summary = activitySummary(compactActivity(fixtures,sampleNow),sampleNow);
-assert.equal(summary.dayCount,1);
-assert.equal(summary.weekCount,3);
-assert.deepEqual(summary.samples.map(s=>s.id),['0']);
+const timestamps = compactActivity(fixtures,sampleNow);
+assert.deepEqual(timestamps, fixtures.slice(0,3).map(entry => [entry.firstPublishedAt]));
+assert.deepEqual(activitySummary(timestamps,sampleNow), { dayCount:1, weekCount:3 });
+const previousSnapshot = timestamps.map(([time]) => [time, { title:'旧样图', image:'https://sample.invalid/old' }]);
+assert.deepEqual(activitySummary(previousSnapshot,sampleNow), { dayCount:1, weekCount:3 });
 assert.deepEqual(returnEntries([{...fixtures[0],images:[{file:'data:text/plain,unsafe'}],refEntry:{codexId:'x',entryId:'y'}}],'x','y')[0].images[0].file,'');
+// Legacy filenames and modern snapshot ranges must have the same visibility and source grouping.
+const { communitySnapshot } = await import('../functions/_community-hub.js');
+const oldFilename = '往期封面 1.jpg';
+const sourcePosts = ['a','b','b'].map((entryId, i) => ({ ...fixtures[i],
+  refEntry:{codexId:'book',entryId}, images:[{file:oldFilename}], status:i === 2 ? 'pending' : 'approved' }));
+const snapshotKey = 'community/community.json';
+const isolatedBucket = new MemoryR2();
+const putSnapshot = async entries => {
+  const snapshot = communitySnapshot({ entries });
+  await isolatedBucket.put(snapshotKey, snapshot.body, { customMetadata:snapshot.metadata });
+};
+const groupRead = async () => (await community({ env:{STRINGS_BUCKET:isolatedBucket},
+  request:new Request(origin+'/api/community?view=returns&codexId=book&entryId=a&entryId=b&entryId=b') })).json();
+const expectedGroup = JSON.parse(JSON.stringify(returnEntries(sourcePosts, 'book', ['a','b'])));
+assert.equal(expectedGroup[0].images[0].file, oldFilename);
+const urls = ['javascript:void(0)', 'blob:https://media.invalid/example', '../other.jpg', '/unrelated/image.png',
+  'https://name@media.invalid/x.jpg', '//media.invalid/example.jpg', '/r2/community/img/example/1.jpg'];
+assert.deepEqual(returnEntries([{...sourcePosts[0],images:urls}], 'book', 'a')[0].images.map(image => image.file),
+  ['', '', '', '', '', 'https://media.invalid/example.jpg', '/r2/community/img/example/1.jpg']);
+await isolatedBucket.put(snapshotKey, JSON.stringify({ entries:sourcePosts }));
+assert.deepEqual((await groupRead()).entries, expectedGroup, 'legacy snapshot without a return index');
+const earlier = communitySnapshot({ entries:sourcePosts });
+delete earlier.metadata.returnIndexVersion;
+await isolatedBucket.put(snapshotKey, earlier.body, { customMetadata:earlier.metadata });
+const oldReads = [];
+const getSnapshot = isolatedBucket.get.bind(isolatedBucket);
+isolatedBucket.get = (key, options) => { oldReads.push(options?.range || null); return getSnapshot(key, options); };
+assert.deepEqual((await groupRead()).entries, expectedGroup);
+assert.ok(oldReads.includes(null), 'older compact rows are rebuilt from the same snapshot');
+isolatedBucket.get = getSnapshot;
+await putSnapshot(sourcePosts);
+assert.deepEqual((await groupRead()).entries, expectedGroup);
+// Replace the snapshot after the index read. Both ranges must fall back to the current object.
+isolatedBucket.afterGet = async () => {
+  isolatedBucket.afterGet = null;
+  await putSnapshot([sourcePosts[1]]);
+};
+assert.deepEqual((await groupRead()).entries, [expectedGroup[1]]);
 const fetchBefore = globalThis.fetch;
 const legacy = crypto.randomUUID();
 await env.STRINGS_BUCKET.put('community/hidden/' + legacy + '.json', JSON.stringify({

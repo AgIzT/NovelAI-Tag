@@ -147,6 +147,11 @@ function validateCommunityId(value, index = -1) {
   );
 }
 
+// 早期网页将投稿数字 ID 与字符串混存于 community-favorites-v1。只在读取旧存储时兼容。
+function legacyCommunityScalar(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
+}
+
 export function createCodexLookup(codexes = []) {
   if (!Array.isArray(codexes)) fail('INVALID_CODEX_INDEX', '法典索引必须是数组');
   const byAnyId = new Map();
@@ -311,7 +316,7 @@ export function readLegacyCommunityFavorites(storage) {
     fail('CORRUPT', '旧共创收藏无法读取，先导出原始数据再恢复。');
   }
   if (!Array.isArray(values)) fail('CORRUPT', '旧共创收藏无法读取，先导出原始数据再恢复。');
-  try { return communityFavoriteKeys(values); } catch (cause) {
+  try { return communityFavoriteKeys(values.map(legacyCommunityScalar)); } catch (cause) {
     throw new FavoritesBackupError('CORRUPT', '旧共创收藏无法读取，先导出原始数据再恢复。', { cause });
   }
 }
@@ -396,7 +401,7 @@ export function readStoredFavorites(storage, codexes = []) {
     'INVALID_ATLAS_ITEM',
   );
   const storedCommunity = normalizeStoredItems(
-    safeStoredArray(communityRaw),
+    safeStoredArray(communityRaw).map(legacyCommunityScalar),
     validateCommunityId,
     'INVALID_COMMUNITY_ITEM',
   );

@@ -1,9 +1,9 @@
-import { topInteractionLayer } from '../app/modal.js';
+import { isMaskOpen, topInteractionLayer } from '../app/modal.js';
 import { toast } from '../app/feedback.js';
 
 let initialized = false;
 let overlay = null;
-let dragDepth = 0;
+const imageType = /^image\/(png|jpe?g|webp)$/i;
 
 async function dialogs() {
   const {ensureDialogs} = await import('../app/community-actions.js');
@@ -21,9 +21,8 @@ async function openComposer(options) {
 }
 
 async function openInspector(options) {
-  await dialogs();
   const {openInspectorDialog} = await import('./inspector.js');
-  openInspectorDialog(options.trigger || document.activeElement, options.files?.[0], {historyMode:options.historyMode});
+  openInspectorDialog(options.trigger || document.activeElement, {historyMode:options.historyMode});
 }
 
 function clipboardImages(data) {
@@ -33,16 +32,18 @@ function clipboardImages(data) {
       if (item.kind === 'file') { const file = item.getAsFile(); if (file) files.push(file); }
     }
   }
-  return files.filter(file => /^image\/(png|jpe?g|webp)$/i.test(file.type) || /\.(png|jpe?g|webp)$/i.test(file.name || ''));
+  return files.filter(file => imageType.test(file.type) || /\.(png|jpe?g|webp)$/i.test(file.name || ''));
 }
 
 function ownerOf(event) {
   if (event.defaultPrevented || document.body.classList.contains('edit-mode')) return '';
+  const inGallery = document.body.classList.contains('community-view');
+  if (!inGallery && !isMaskOpen(document.getElementById('communityInspector')) && !isMaskOpen(document.getElementById('submitMask'))) return '';
   const top = topInteractionLayer(event);
   if (top?.id === 'communityInspector') return 'inspect';
   if (top?.id === 'submitMask') return 'compose';
   if (top || event.target?.closest?.('#tagRelayRail,[contenteditable="true"],input,textarea,select')) return '';
-  return 'new';
+  return inGallery ? 'open-composer' : '';
 }
 
 async function accept(files, owner) {
@@ -52,12 +53,39 @@ async function accept(files, owner) {
   } else if (owner === 'compose') {
     const {submit} = await dialogs();
     await submit.addFiles(files);
-  } else await openComposer({files});
+  } else if (owner === 'open-composer') await openComposer({files});
 }
 
 function clearOverlay() {
-  dragDepth = 0;
   if (overlay) overlay.hidden = true;
+}
+
+function handleDrag(event) {
+  const data = event.dataTransfer;
+  if (!Array.from(data?.types || []).includes('Files')) return;
+  const owner = ownerOf(event);
+  if (!owner) {
+    clearOverlay();
+    return;
+  }
+  // 拖动中浏览器有时只公布 Files 或空 MIME，松手后再按实际文件名核对。
+  const items = Array.from(data.items || []).filter(item => item.kind === 'file');
+  if (items.length && !items.some(item => !item.type || item.type === 'application/octet-stream' || imageType.test(item.type))) {
+    clearOverlay();
+    return;
+  }
+  if (event.type === 'dragover') event.preventDefault();
+  if (owner !== 'open-composer') {
+    clearOverlay();
+    return;
+  }
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.className = 'community-drop-message';
+    overlay.textContent = '松开图片，投稿到共创广场';
+    document.body.appendChild(overlay);
+  }
+  overlay.hidden = false;
 }
 
 export function initCommunityComposer() {
@@ -65,9 +93,6 @@ export function initCommunityComposer() {
   initialized = true;
   document.addEventListener('community:compose', e => { void openComposer(e.detail || {}).catch(report); });
   document.addEventListener('community:inspect', e => { void openInspector(e.detail || {}).catch(report); });
-  document.addEventListener('community:mine', e => {
-    void dialogs().then(({submissions}) => submissions.openMySubmissions(e.detail?.trigger || document.activeElement, {historyMode:e.detail?.historyMode})).catch(report);
-  });
   window.addEventListener('paste', event => {
     if (event.target?.closest?.('input,textarea,[contenteditable="true"]') && event.clipboardData?.getData('text/plain')) return;
     const files = clipboardImages(event.clipboardData);
@@ -76,26 +101,19 @@ export function initCommunityComposer() {
     if (!owner) return;
     event.preventDefault(); void accept(files, owner).catch(report);
   });
-  window.addEventListener('dragenter', event => {
-    if (!Array.from(event.dataTransfer?.types || []).includes('Files') || ownerOf(event) !== 'new') return;
-    dragDepth++;
-    if (!overlay) {
-      overlay = document.createElement('div'); overlay.className = 'community-drop-message';
-      overlay.textContent = '松开图片，投稿到共创广场'; document.body.appendChild(overlay);
-    }
-    overlay.hidden = false;
+  window.addEventListener('dragenter', handleDrag);
+  window.addEventListener('dragover', handleDrag);
+  window.addEventListener('dragleave', event => {
+    if (!event.relatedTarget) clearOverlay();
   });
-  window.addEventListener('dragover', event => {
-    if (Array.from(event.dataTransfer?.types || []).includes('Files') && ownerOf(event)) event.preventDefault();
-  });
-  window.addEventListener('dragleave', () => { if (--dragDepth <= 0) clearOverlay(); });
   window.addEventListener('dragend', clearOverlay);
   window.addEventListener('blur', clearOverlay);
   window.addEventListener('drop', event => {
     clearOverlay();
-    if (event.defaultPrevented) return;
-    const files = clipboardImages(event.dataTransfer), owner = files.length && ownerOf(event);
+    const owner = ownerOf(event);
     if (!owner) return;
+    const files = clipboardImages(event.dataTransfer);
+    if (!files.length) return;
     event.preventDefault(); void accept(files, owner).catch(report);
   });
 }

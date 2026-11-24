@@ -81,51 +81,18 @@ body .masonry .hub-card .card-foot {
 .is-community-detail .lightbox-head { display:flex; flex-direction:column; align-items:flex-start; gap:5px }
 .is-community-detail #communityCreditLine { order:-1; margin-bottom:2px }
 .is-community-detail #lightboxTitle { font-family:var(--font-display) }
-#lightboxInfo #communityReturns { margin:10px 0 13px }
-#lightboxInfo .hub-returns:not([hidden]):has(header) {
-  padding:10px 12px; border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));
-  border-radius:14px; background:linear-gradient(125deg,var(--accent-soft),var(--card) 75%);
-}
-.hub-returns header { min-width:0;gap:8px }
-.hub-returns #communityReturnAction {
-  background:var(--accent); border-color:transparent; color:var(--on-accent); padding:4px 11px;
-}
-.hub-returns .hub-return-strip { display:flex;flex-wrap:nowrap;gap:8px;scrollbar-width:thin }
-.hub-returns .hub-return-strip button {
-  flex:0 0 clamp(82px,29%,136px); margin-top:8px; background:var(--card); border:1px solid var(--line);
-  border-radius:10px; text-align:left;
-}
-.hub-returns .hub-return-strip img { display:block; width:100%; height:auto; aspect-ratio:3/4; object-fit:cover }
-.hub-returns .hub-return-strip span { padding:5px 6px; font-weight:650; font-size:11px }
+#communityReturns [hidden] { display:none }
+#communityReturns .section-head:has(.section-label[hidden]) { margin-bottom:0;justify-content:flex-start }
 #lightbox.is-community-detail #communityReturnShortcut {
   color:var(--accent); border-color:var(--accent); background:var(--accent-soft);
 }
-@media (min-width:761px) {
-  #lightbox:not(.is-community-detail) #communityReturnShortcut { display:none }
-}
-#tagRelayRail .tag-relay-output:has(>#communityRelaySubmit) {
-  display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:8px;
-}
-#tagRelayRail .tag-relay-output:has(>#communityRelaySubmit) :is(.tag-relay-output-actions,.tag-relay-output-boxes,.tag-relay-history) { grid-column:1/-1 }
-#communityRelaySubmit {
-  display:flex; align-items:center; justify-content:center; gap:6px; min-height:42px; padding:7px 11px;
-  font:750 13px/1.35 var(--font-ui); color:var(--accent); border:1px solid var(--accent);
-  border-radius:12px; background:var(--accent-soft); cursor:pointer;
-}
-#communityRelaySubmit:hover:enabled { background:var(--accent); color:var(--on-accent) }
-#communityRelaySubmit:disabled { opacity:.46; cursor:default }
-#tagRelayRail .tag-relay-output:has(>#communityRelaySubmit) .tag-relay-copy-hint { display:none }
 @media(max-width:600px) {
-  #tagRelayRail .tag-relay-output:has(>#communityRelaySubmit) { grid-template-columns:minmax(0,1fr) auto auto; gap:5px }
-  #communityRelaySubmit { min-height:44px; padding:6px 9px; font-size:12px }
-  #tagRelayRail .relay-output-more-toggle { padding-inline:8px }
   body .masonry .hub-card .card-body { padding:8px 9px 10px;gap:4px }
   body .masonry .hub-card .card-title {font-size:13px}
   .hub-card .card-img-wrap>.fav-btn { width:32px;height:32px; top:5px;right:5px }
   .hub-card .card-badges { top:5px;left:5px;gap:3px;max-width:calc(100% - 44px) }
   .hub-card .card-badges :is(.hub-image-label,.badge-char,.badge-count) {padding:2px 5px}
-  .hub-returns .hub-return-strip button { flex-basis:clamp(82px,29%,110px) }
 }
 @media (prefers-reduced-motion:reduce) {
-  .hub-detail-author,.hub-card .hub-source-ribbon,.hub-return-strip button,#communityRelaySubmit { transition:none }
+  .hub-detail-author,.hub-card .hub-source-ribbon { transition:none }
 }
