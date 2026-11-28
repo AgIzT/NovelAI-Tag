@@ -2060,14 +2060,15 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
 }
 
 {
+  // 今日画师只从花枝鱼来源轮换，其它来源（含 wwuumm）不进名单
   const { FEATURED_CODEX_ID, pinFeatured, todayFeatured } = await import('../site/assets/app/featured.js');
   const portrait = { rating: 'safe', image: 'sample.jpg', tags: 'artist:example', imageWidth: 600, imageHeight: 900 };
-  const eligible = { ...portrait, path: ['单画师词典', 'MayRain', '购物'] };
-  for (const chapter of ['wwuumm', 'wwuumm(无原图)', 'WWUUMM （无原图）']) {
-    const excluded = { ...portrait, path: ['单画师词典', chapter, '购物'] };
+  const eligible = { ...portrait, id: 'artist_nai5_personal_huazhiyu_0001', path: ['单画师词典', '花枝鱼', 'NAI5单画师测试图'] };
+  for (const chapter of ['wwuumm', 'wwuumm(无原图)', 'MayRain', 'AgIzT', '雨燕(无原图)', 'nax.moe(无原图)']) {
+    const excluded = { ...portrait, id: `artist_nai5_personal_x_0001_${chapter}`, path: ['单画师词典', chapter, '购物'] };
     assert.equal(todayFeatured({ id: FEATURED_CODEX_ID, entries: [excluded] }), null, chapter);
     const entries = [excluded, eligible];
-    assert.deepEqual(pinFeatured(entries, { id: FEATURED_CODEX_ID, entries }), [eligible, excluded]);
+    assert.deepEqual(pinFeatured(entries, { id: FEATURED_CODEX_ID, entries }), [eligible, excluded], chapter);
   }
 }
 

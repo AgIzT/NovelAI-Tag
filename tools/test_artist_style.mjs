@@ -266,11 +266,11 @@ state.artistPickOnly = false;
 state.artistPicked = new Map();
 
 // 今日画师抽到的原来源可能不是本次一人一卡选中的来源，仍只置顶这个人已选的卡。
-const featuredBook = { ...codex, entries: entries.map((entry, index) => index === 1
+const featuredBook = { ...codex, entries: entries.map((entry, index) => index === 7
   ? { ...entry, rating: 'safe', image: 'featured.jpg', imageWidth: 100, imageHeight: 200 }
   : { ...entry }) };
 const rawFeatured = todayFeatured(featuredBook);
-assert.equal(rawFeatured.id, entries[1].id, '夹具只给原 MayRain 来源一个合格候选');
+assert.equal(rawFeatured.id, entries[7].id, '夹具只给花枝鱼（无原图）来源一个合格候选');
 const chosenFeatured = featuredBook.entries[0];
 const otherArtist = featuredBook.entries[2];
 const featureInput = [otherArtist, chosenFeatured, featuredBook.entries[6]];
