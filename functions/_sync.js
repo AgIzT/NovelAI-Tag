@@ -291,7 +291,8 @@ export function planPush(ops, loaded, state) {
       let row = items.get(op.key);
       if (row && !row.deleted) {
         if (op.addedAt && (!row.addedAt || op.addedAt < row.addedAt)) { row.addedAt = op.addedAt; touch(row, seq); }
-        result = { status: 'applied' };
+        // 云端已有这条：带回云端的备注，设备据此合并，不覆盖别的设备写的备注。
+        result = { status: 'applied', noteRev: row.noteRev, note: row.note };
       } else if (liveItems >= SYNC_LIMITS.maxItems) {
         result = { status: 'limit' };
       } else {
@@ -305,7 +306,7 @@ export function planPush(ops, loaded, state) {
         row.noteRev += 1;
         touch(row, seq);
         liveItems += 1;
-        result = { status: 'applied' };
+        result = { status: 'applied', noteRev: row.noteRev };
       }
     } else if (op.type === 'item.del') {
       const row = items.get(op.key);
@@ -321,18 +322,18 @@ export function planPush(ops, loaded, state) {
     } else if (op.type === 'note.set') {
       const row = items.get(op.key);
       if (row && !row.deleted) {
-        if (op.text === row.note) result = { status: 'applied' };
+        if (op.text === row.note) result = { status: 'applied', noteRev: row.noteRev };
         else if (op.baseRev === row.noteRev) {
           row.note = op.text;
           row.noteRev += 1;
           touch(row, seq);
-          result = { status: 'applied' };
+          result = { status: 'applied', noteRev: row.noteRev };
         } else {
           const merged = mergeNotes(row.note, op.text);
           if (merged.length > SYNC_LIMITS.maxNote) result = { status: 'limit' };
           else {
             if (merged !== row.note) { row.note = merged; row.noteRev += 1; touch(row, seq); }
-            result = { status: 'merged' };
+            result = { status: 'merged', noteRev: row.noteRev, note: row.note };
           }
         }
       }
