@@ -2,7 +2,7 @@
 
 import { json } from '../../_lib.js';
 import {
-  ACCOUNT_RATE_RULES, accountsReady, clearSessionCookie, consumeAccountRate, consumeCode, crossOrigin,
+  ACCOUNT_RATE_RULES, accountsReady, badCode, clearSessionCookie, consumeAccountRate, consumeCode, crossOrigin,
   deleteUserRows, deleteUserSnapshots, emailHash, fail, isSameOriginWrite, normalizeCode, normalizeEmail,
   rateLimited, readJsonBody, readSession, requestIp, serverError, sessionHeaders, signedOut, unavailable,
   userEmailHash,
@@ -33,9 +33,8 @@ export async function onRequestPost(context) {
     if (hash !== await userEmailHash(env, session.userId)) {
       return fail(400, 'WRONG_EMAIL', '填写这个账号登录用的邮箱', headers);
     }
-    if (!await consumeCode(env, { hash, purpose: 'delete', code, userId: session.userId, now })) {
-      return fail(400, 'BAD_CODE', '验证码不对或已过期，重新获取验证码', headers);
-    }
+    const checked = await consumeCode(env, { hash, purpose: 'delete', code, userId: session.userId, now });
+    if (!checked.ok) return badCode(checked, headers);
     // 先删库里的账号：即使 R2 历史没删完，账号也已不可登录，历史 8 天后由生命周期规则清掉。
     await deleteUserRows(env, session.userId, hash);
     let snapshotsRemoved = 0;

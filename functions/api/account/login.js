@@ -2,7 +2,7 @@
 
 import { json } from '../../_lib.js';
 import {
-  ACCOUNT_RATE_RULES, accountsReady, consumeAccountRate, consumeCode, createSession, crossOrigin, emailHash,
+  ACCOUNT_RATE_RULES, accountsReady, badCode, consumeAccountRate, consumeCode, createSession, crossOrigin, emailHash,
   ensureUser, fail, isSameOriginWrite, normalizeCode, normalizeEmail, rateLimited, readJsonBody, requestIp,
   serverError, sessionCookie, unavailable,
 } from '../../_account.js';
@@ -25,9 +25,8 @@ export async function onRequestPost(context) {
     const rate = await consumeAccountRate(env, [{ rule: ACCOUNT_RATE_RULES.verifyIp, identifier: requestIp(request) }], now);
     if (!rate.allowed) return rateLimited(rate.retryAfter);
     const hash = await emailHash(env, email);
-    if (!await consumeCode(env, { hash, purpose: 'login', code, now })) {
-      return fail(400, 'BAD_CODE', '验证码不对或已过期，重新获取验证码');
-    }
+    const checked = await consumeCode(env, { hash, purpose: 'login', code, now });
+    if (!checked.ok) return badCode(checked);
     const account = await ensureUser(env, hash, email, now);
     const token = await createSession(env, account.id, now);
     return json({ ok: true, created: account.created, user: account.user }, 200, { 'set-cookie': sessionCookie(token) });

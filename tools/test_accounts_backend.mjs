@@ -196,7 +196,10 @@ async function signIn(env, email, options = {}) {
   const code = lastCode(env);
   const wrong = code === '000000' ? '111111' : '000000';
   for (let index = 0; index < 5; index += 1) {
-    assert.equal((await call(loginPost, env, '/api/account/login', { body: { email, code: wrong } })).body.code, 'BAD_CODE');
+    const miss = await call(loginPost, env, '/api/account/login', { body: { email, code: wrong } });
+    assert.equal(miss.body.code, 'BAD_CODE');
+    assert.equal(miss.body.attemptsLeft, 4 - index, '告诉用户还能试几次');
+    assert.match(miss.body.error, index < 4 ? /还可以试 \d 次/ : /已失效/);
   }
   assert.equal((await call(loginPost, env, '/api/account/login', { body: { email, code } })).body.code, 'BAD_CODE', '错满 5 次后正确的码也作废');
 

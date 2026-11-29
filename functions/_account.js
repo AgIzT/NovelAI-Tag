@@ -199,7 +199,7 @@ export async function discardCode(env, hash, purpose) {
 }
 
 // 用一次即删：一条 DELETE … RETURNING 同时完成校验和作废。输错计数，错满 5 次作废。
-// 已登录操作（更换邮箱、注销）的码只认发起它的账号。
+// 已登录操作（更换邮箱、注销）的码只认发起它的账号。返回 { ok }，输错时带 attemptsLeft（0 表示已作废或没有码）。
 export async function consumeCode(env, { hash, purpose, code, userId = null, now = Date.now() }) {
   const db = env.USER_DB;
   const digest = await codeHash(env, hash, purpose, code);
@@ -210,14 +210,23 @@ export async function consumeCode(env, { hash, purpose, code, userId = null, now
     WHERE email_hash = ? AND purpose = ? AND code_hash = ? AND expires_at > ? AND attempts < ? AND ${owner}
     RETURNING email_hash
   `).bind(hash, purpose, digest, now, CODE_MAX_ATTEMPTS, ...ownerValues).all());
-  if (used.length) return true;
-  await db.batch([
+  if (used.length) return { ok: true };
+  const results = await db.batch([
     db.prepare('UPDATE login_codes SET attempts = attempts + 1 WHERE email_hash = ? AND purpose = ? AND expires_at > ?')
       .bind(hash, purpose, now),
     db.prepare('DELETE FROM login_codes WHERE email_hash = ? AND purpose = ? AND (attempts >= ? OR expires_at <= ?)')
       .bind(hash, purpose, CODE_MAX_ATTEMPTS, now),
+    db.prepare('SELECT attempts FROM login_codes WHERE email_hash = ? AND purpose = ?').bind(hash, purpose),
   ]);
-  return false;
+  const left = rows(results[2])[0];
+  return { ok: false, attemptsLeft: left ? Math.max(0, CODE_MAX_ATTEMPTS - Number(left.attempts)) : 0 };
+}
+
+// 输错验证码的统一回复：还能试几次，或已作废要重新获取。
+export function badCode(result, headers = {}) {
+  const left = Number(result && result.attemptsLeft) || 0;
+  const error = left > 0 ? `验证码不对，还可以试 ${left} 次` : '验证码已失效，重新获取验证码';
+  return json({ ok: false, code: 'BAD_CODE', error, attemptsLeft: left }, 400, { 'cache-control': 'no-store', ...headers });
 }
 
 /* ---- 限流 ---- */

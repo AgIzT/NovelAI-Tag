@@ -214,9 +214,14 @@ async function writeSnapshot(env, userId, state, now) {
   // 云端还是空的就不必留历史。
   if (!live.items.length && !live.folders.length) return;
   const doc = snapshotDocument(live, { day, seq: state.seq, presetsSeeded: state.presetsSeeded, now });
-  await bucket.put(snapshotKey(userId, day), await gzip(JSON.stringify(doc)), {
+  const body = await gzip(JSON.stringify(doc));
+  // 列表要显示的数字都放进元数据，列历史时不必逐份下载。
+  await bucket.put(snapshotKey(userId, day), body, {
     httpMetadata: { contentType: 'application/gzip' },
-    customMetadata: { seq: String(state.seq), items: String(live.items.length) },
+    customMetadata: {
+      seq: String(state.seq), items: String(live.items.length), folders: String(live.folders.length),
+      bytes: String(body.byteLength), createdAt: String(now),
+    },
   });
 }
 
@@ -233,7 +238,11 @@ export async function listSnapshots(env, userId, now = Date.now()) {
   const page = await bucket.list({ prefix: `users/${userId}/`, include: ['customMetadata'] });
   return (page.objects || []).map(object => {
     const day = String(object.key).split('/').pop().replace(/\.json\.gz$/, '');
-    return { day, items: Number(object.customMetadata && object.customMetadata.items) || 0 };
+    const meta = object.customMetadata || {};
+    return {
+      day, items: Number(meta.items) || 0, folders: Number(meta.folders) || 0,
+      bytes: Number(meta.bytes) || Number(object.size) || 0, createdAt: Number(meta.createdAt) || 0,
+    };
   }).filter(entry => DAY_RE.test(entry.day) && allowed.has(entry.day)).sort((a, b) => (a.day < b.day ? 1 : -1));
 }
 

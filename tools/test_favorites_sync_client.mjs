@@ -113,12 +113,14 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   await pc.sync.start({ userId: pc.userId });
   assert.equal(pc.sync.status().state, 'unlinked', '没合并过的设备不上传');
   assert.equal(pc.requests, 0);
-  assert.deepEqual(await pc.sync.previewLink({ userId: pc.userId }), { local: 2, cloud: 0, merged: 2, localFolders: 6, cloudFolders: 0 });
+  assert.deepEqual(await pc.sync.previewLink({ userId: pc.userId }), { local: 2, cloud: 0, merged: 2, overlap: 0, localOnly: 2, localFolders: 6, cloudFolders: 0, mergedFolders: 6 });
+  assert.equal(pc.sync.isLinked(pc.userId), false);
   await pc.sync.link({ userId: pc.userId, mode: 'merge' });
   assert.equal(pc.sync.status().state, 'idle');
   assert.equal(pc.sync.status().pending, 0);
 
-  assert.deepEqual(await phone.sync.previewLink({ userId: phone.userId }), { local: 2, cloud: 2, merged: 3, localFolders: 6, cloudFolders: 6 });
+  assert.deepEqual(await phone.sync.previewLink({ userId: phone.userId }), { local: 2, cloud: 2, merged: 3, overlap: 1, localOnly: 1, localFolders: 6, cloudFolders: 6, mergedFolders: 6 });
+  assert.equal(pc.sync.isLinked(pc.userId), true);
   await phone.sync.link({ userId: phone.userId, mode: 'merge' });
   await pc.sync.syncNow();
   for (const dev of [pc, phone]) {
@@ -266,6 +268,7 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
 {
   await pc.sync.start({ userId: pc.userId });
   await add(pc, 'alpha:20');
+  assert.equal(pc.sync.status().pending, 1, '改动一落盘就显示待同步条数');
   await new Promise(resolve => setTimeout(resolve, 50));
   await pc.sync.syncNow();
   assert.ok((await readLiveLibrary(env.USER_DB, account.userId)).items.some(item => item.key === 'alpha:20'));
@@ -322,8 +325,13 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   const a = await device(bulkEnv, bulkAccount);
   const b = await device(bulkEnv, { ...bulkAccount, cookie: (await signInAs(bulkEnv, 'bulk@example.com')).cookie });
   await a.edit(draft => { for (let i = 0; i < 2000; i += 1) core.addLibraryItem(draft, `alpha:bulk-${i}`, { codexes }); });
+  const progress = [];
+  const stopProgress = a.sync.subscribe(status => { if (status.progress) progress.push(status.progress); });
   await a.sync.link({ userId: bulkAccount.userId, mode: 'merge' });
+  stopProgress();
   assert.equal(a.sync.status().pending, 0);
+  assert.equal(a.sync.status().progress, null);
+  assert.ok(progress.length >= 2 && progress.at(-1).done === progress.at(-1).total, '分批上传报告进度');
   assert.ok(a.requests >= Math.ceil(2000 / PUSH_CHUNK));
   await b.sync.link({ userId: bulkAccount.userId, mode: 'merge' });
   assert.equal(b.snapshot().items.length, 2000);

@@ -423,7 +423,7 @@ export function createFavoritesSync({
   let started = false;
   const rejected = { items: new Set(), folders: new Set() };
   const listeners = new Set();
-  const state = { state: 'idle', userId: '', pending: 0, lastSyncedAt: 0, error: null, rejected: 0 };
+  const state = { state: 'idle', userId: '', pending: 0, lastSyncedAt: 0, error: null, rejected: 0, progress: null };
 
   const libraryStore = () => (storePromise ||= import('./favorites-library-store.js'));
   function setState(patch) {
@@ -431,7 +431,7 @@ export function createFavoritesSync({
     const snapshot = status();
     for (const listener of listeners) { try { listener(snapshot); } catch (error) { console.warn('[favorites-sync] 订阅者出错', error); } }
   }
-  function status() { return { ...state, error: state.error ? { ...state.error } : null }; }
+  function status() { return { ...state, error: state.error ? { ...state.error } : null, progress: state.progress ? { ...state.progress } : null }; }
   function subscribe(listener) {
     if (typeof listener !== 'function') return () => {};
     listeners.add(listener);
@@ -519,18 +519,21 @@ export function createFavoritesSync({
       const ops = diffLibrary(await snapshotLibrary(), mirror, rejected);
       setState({ pending: ops.length });
       if (!ops.length) break;
+      // 分批上传时报告进度：首次合并几千条时界面画进度条。
       for (let start = 0; start < ops.length; start += PUSH_CHUNK) {
         const chunk = ops.slice(start, start + PUSH_CHUNK);
+        setState({ progress: { done: start, total: ops.length } });
         const result = await api(URLS.push, { generation: mirror.generation, ops: chunk });
         if (result.conflict) break;
         const removals = absorbResults(mirror, chunk, result.results || [], rejected);
         writeMirror(getStorage(), mirror);
         await removeLocal(removals);
+        setState({ progress: { done: Math.min(ops.length, start + chunk.length), total: ops.length } });
       }
       mirror = await pullInto(mirror);
     }
     const pending = diffLibrary(await snapshotLibrary(), mirror, rejected).length;
-    setState({ state: 'idle', pending, lastSyncedAt: Date.now(), error: rejected.items.size || rejected.folders.size ? { code: 'LIMIT', message: MESSAGES.LIMIT } : null });
+    setState({ state: 'idle', pending, progress: null, lastSyncedAt: Date.now(), error: rejected.items.size || rejected.folders.size ? { code: 'LIMIT', message: MESSAGES.LIMIT } : null });
   }
 
   async function exclusive(task) {
@@ -551,7 +554,7 @@ export function createFavoritesSync({
   function fail(error) {
     const code = error instanceof FavoritesSyncError ? error.code : 'SERVER';
     if (!(error instanceof FavoritesSyncError)) console.warn('[favorites-sync] 同步出错', error);
-    setState({ state: code === 'SIGNED_OUT' ? 'signed-out' : 'error', error: { code, message: error?.message || MESSAGES.SERVER } });
+    setState({ state: code === 'SIGNED_OUT' ? 'signed-out' : 'error', progress: null, error: { code, message: error?.message || MESSAGES.SERVER } });
     if (code === 'SIGNED_OUT') stop();
   }
 
@@ -582,7 +585,15 @@ export function createFavoritesSync({
     started = true;
     setState({ userId: id, error: null });
     const { subscribeLibrary } = await libraryStore();
-    unsubscribe = subscribeLibrary((library, meta) => { if (meta?.source === 'local') schedule(); });
+    unsubscribe = subscribeLibrary((library, meta) => {
+      if (meta?.source !== 'local') return;
+      // 改动一落盘就更新待同步条数，界面在 3 秒合批期间也能显示「N 项待同步」。
+      const mirror = readMirror(getStorage());
+      if (mirror && mirror.userId === userId && state.state !== 'syncing') {
+        setState({ pending: diffLibrary(library, mirror, rejected).length });
+      }
+      schedule();
+    });
     eventTarget?.addEventListener?.('visibilitychange', onVisibility);
     globalThis.addEventListener?.('online', onOnline);
     return syncNow();
@@ -617,9 +628,11 @@ export function createFavoritesSync({
     const local = await snapshotLibrary();
     const { cloud } = await fetchCloud(id);
     const keys = new Set([...local.items.map(item => item.key), ...cloud.items.map(item => item.key)]);
+    const names = new Set([...local.folders.map(folder => folder.name), ...cloud.folders.map(folder => folder.name)]);
     return {
       local: local.items.length, cloud: cloud.items.length, merged: keys.size,
-      localFolders: local.folders.length, cloudFolders: cloud.folders.length,
+      overlap: local.items.length + cloud.items.length - keys.size, localOnly: keys.size - cloud.items.length,
+      localFolders: local.folders.length, cloudFolders: cloud.folders.length, mergedFolders: names.size,
     };
   }
 
@@ -659,6 +672,12 @@ export function createFavoritesSync({
     return { ok: true, pending };
   }
 
+  // 这台设备是否已和该账号合并过（有它的镜像）。
+  function isLinked(id = userId) {
+    const mirror = readMirror(getStorage());
+    return Boolean(mirror && id && mirror.userId === id);
+  }
+
   async function listSnapshots() {
     return (await api(URLS.snapshots, null, 'GET')).snapshots || [];
   }
@@ -669,7 +688,7 @@ export function createFavoritesSync({
     return (await api(`${URLS.snapshots}/${day}`, null, 'GET')).library;
   }
 
-  return { start, stop, syncNow, status, subscribe, previewLink, link, unlink, listSnapshots, readSnapshot };
+  return { start, stop, syncNow, status, subscribe, previewLink, link, unlink, isLinked, listSnapshots, readSnapshot };
 }
 
 let defaultSync = null;

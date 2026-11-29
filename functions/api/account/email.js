@@ -2,7 +2,7 @@
 
 import { json } from '../../_lib.js';
 import {
-  ACCOUNT_RATE_RULES, accountsReady, consumeAccountRate, consumeCode, crossOrigin, emailHash, fail,
+  ACCOUNT_RATE_RULES, accountsReady, badCode, consumeAccountRate, consumeCode, crossOrigin, emailHash, fail,
   isSameOriginWrite, maskEmail, normalizeCode, normalizeEmail, rateLimited, readJsonBody, readSession, requestIp,
   serverError, sessionHeaders, signedOut, unavailable,
 } from '../../_account.js';
@@ -28,9 +28,8 @@ export async function onRequestPost(context) {
     const rate = await consumeAccountRate(env, [{ rule: ACCOUNT_RATE_RULES.verifyIp, identifier: requestIp(request) }], now);
     if (!rate.allowed) return rateLimited(rate.retryAfter);
     const hash = await emailHash(env, email);
-    if (!await consumeCode(env, { hash, purpose: 'change-email', code, userId: session.userId, now })) {
-      return fail(400, 'BAD_CODE', '验证码不对或已过期，重新获取验证码', headers);
-    }
+    const checked = await consumeCode(env, { hash, purpose: 'change-email', code, userId: session.userId, now });
+    if (!checked.ok) return badCode(checked, headers);
     const masked = maskEmail(email);
     let changed;
     try {
