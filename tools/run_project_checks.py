@@ -68,6 +68,15 @@ R2_RELEASE_INPUTS = (
     "tools/r2_cas_experiment/store.py", "tools/r2_cas_experiment/publisher.py", "tools/r2_cas_experiment/protocol.py",
 )
 R2_READER_INPUTS = ("site/assets/data-release.js", "functions/_atlas_data.js")
+ACCOUNT_INPUTS = (
+    "tools/account-test-harness.mjs", "tools/sqlite-d1-test-harness.mjs", "tools/memory-r2-test-harness.mjs",
+    "migrations-users/0001_accounts.sql", "migrations-users/0002_favorites_sync.sql",
+    "functions/_account.js", "functions/_sync.js", "functions/_sync_http.js", "functions/_engagements.js", "functions/_lib.js",
+    "functions/api/account/code.js", "functions/api/account/login.js", "functions/api/account/me.js",
+    "functions/api/account/logout.js", "functions/api/account/email.js", "functions/api/account/delete.js",
+    "functions/api/sync/push.js", "functions/api/sync/pull.js", "functions/api/sync/snapshots/index.js",
+    "functions/api/sync/snapshots/[day].js", "workers/account-mailer/worker.js",
+)
 MODERATION_INPUTS = (
     "tools/memory-r2-test-harness.mjs", "tools/sqlite-d1-test-harness.mjs",
     "functions/_record-store.js", "functions/_record-index.js", "functions/_lib.js", "functions/_feedback.js", "functions/_feedback-list.js",
@@ -261,6 +270,22 @@ CHECKS = (
            "migrations/0006_birthday_wishes.sql", "migrations/0007_birthday_messages.sql"),
           r"^PASS birthday messages backend: additive migration, pre-moderation, blocked links and contacts, dedupe, per-IP and global limits, scoped moderator, admin hide and wall switch$",
           sqlite=True, read="Listed source and migration SQL; frozen clock and SQLite :memory: only"),
+    Check("accounts_backend", "node", ("tools/test_accounts_backend.mjs",),
+          ("tools/test_accounts_backend.mjs",) + ACCOUNT_INPUTS,
+          r"^PASS accounts backend: email code login, hashed storage, cookie attributes, single-use and attempt limits, rate limits and daily cap, allowlist, sessions, email change, account deletion$",
+          sqlite=True, read="Listed source and migrations-users SQL; frozen clock, fake mailer, in-memory R2 and SQLite :memory: only"),
+    Check("favorites_sync_backend", "node", ("tools/test_favorites_sync_backend.mjs",),
+          ("tools/test_favorites_sync_backend.mjs",) + ACCOUNT_INPUTS,
+          r"^PASS favorites sync backend: op validation, idempotent replay, note merge, folder rename, delete-wins cascade, item limit, paging, optimistic lock, resync, daily cloud history, tombstone purge, account isolation$",
+          sqlite=True, read="Listed source and migrations-users SQL; frozen clock, in-memory R2 and SQLite :memory: only"),
+    Check("favorites_sync_client", "node", ("tools/test_favorites_sync_client.mjs",),
+          ("tools/test_favorites_sync_client.mjs", "tools/favorites-library-test-loader.mjs",
+           "site/assets/app/favorites-sync.js", "site/assets/app/account-client.js",
+           "site/assets/app/favorites-library-core.js", "site/assets/app/favorites-library-store.js",
+           "site/assets/app/favorites-backup-core.js", "site/assets/app/storage-coordinator.js") + ACCOUNT_INPUTS,
+          r"^PASS favorites sync client: input parity, first merge, offline add/remove union, delete wins, note merge, folder rename and same-name merge, interrupted upload, account switch, cloud replace, unlink guard, auto trigger, signed-out stop, cloud history, bulk batches$",
+          sqlite=True, timeout=180,
+          read="Real browser modules and Pages handlers wired through an in-process fetch; in-memory storage, R2 and SQLite only"),
     Check("community_rebuild", "node", ("tools/test_community_rebuild.mjs",),
           ("tools/test_community_rebuild.mjs", "tools/memory-r2-test-harness.mjs", "functions/_lib.js",
            "functions/api/community.js", "functions/api/admin/community/[[path]].js", "functions/_record-store.js", "functions/_record-index.js"),
@@ -461,7 +486,8 @@ PROFILES = {
            "data_proxy", "share_backend", "site_metrics_backend", "site_search_observation", "site_metrics_production", "birthday_wishes_backend", "birthday_messages_backend",
            "community_rebuild", "community_submit_recovery",
            "frontend_loading_recovery", "feedback_list_budget", "feedback_list_client", "ui_result_states",
-           "publish_safety", "search_benchmark_public", "nai_default_tags"),
+           "publish_safety", "search_benchmark_public", "nai_default_tags",
+           "accounts_backend", "favorites_sync_backend", "favorites_sync_client"),
     "windows": ("publish_entrypoints", "audit_entrypoints"),
     "baseline": ("nai_default_tags_community", "search_benchmark", "search_legacy_comparison"),
 }
