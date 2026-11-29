@@ -154,7 +154,8 @@ export async function fetchCodexOpening(meta, { signal } = {}) {
     const codex = normalizeCodex(data, sourceMeta);
     codex._opening = true;
     codex.openingAccessView = data.openingAccessView && typeof data.openingAccessView === 'object' ? data.openingAccessView : null;
-    codex.openingFeaturedByDay = data.openingFeaturedByDay && typeof data.openingFeaturedByDay === 'object' ? data.openingFeaturedByDay : null;
+    // 只认花枝鱼轮换规则的日期表；旧数据的 openingFeaturedByDay 是随机抽签结果，读了会先显示旧人选再跳。
+    codex.openingFeaturedSchedule = data.openingFeaturedSchedule && typeof data.openingFeaturedSchedule === 'object' ? data.openingFeaturedSchedule : null;
     if (data.openingFeaturedEntries && typeof data.openingFeaturedEntries === 'object') {
       const noteTemplates = Array.isArray(data.noteTemplates) ? data.noteTemplates : null;
       const normalizedFeatured = {};
@@ -168,7 +169,7 @@ export async function fetchCodexOpening(meta, { signal } = {}) {
       // 既能零跳动置顶，也不会把其余 90 天的候选画师混进首屏列表。
       const now = new Date();
       const dayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
-      const todayId = codex.openingFeaturedByDay?.[dayKey];
+      const todayId = codex.openingFeaturedSchedule?.[dayKey];
       if (todayId && normalizedFeatured[todayId] && !codex.entries.some(e => e.id === todayId)) {
         codex.entries.unshift(normalizedFeatured[todayId]);
       }

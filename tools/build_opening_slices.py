@@ -45,10 +45,13 @@ UNSORTED = "未归类"
 SPECIMEN_SOURCE_ORDER = ("花枝鱼", "AgIzT", "九七", "雨燕", "nax.moe", "MayRain", "wwuumm")
 FEATURED_DAYS_BACK = 2
 FEATURED_DAYS_AHEAD = 90
+# 今日画师轮换：只用这个来源，按编号一天一位，起点那天是第一位；与 site/assets/app/featured.js 同一套规则。
+FEATURED_SOURCE = "花枝鱼"
+FEATURED_START = dt.date(2026, 11, 28)
+ENTRY_NUMBER_RE = re.compile(r"_(\d+)$")
 
 NSFW_RATINGS = {"restricted", "r18", "r18g", "nsfw"}
 NO_ORIG_SUFFIX_RE = re.compile(r"\s*[（(]无原图[)）]\s*$")
-WWUUMM_RE = re.compile(r"^wwuumm(?:$|\s*[（(])", re.I)
 
 HEADER_KEYS = (
     "id",
@@ -180,12 +183,15 @@ def _build_tree_from_entries(entries: list[dict[str, Any]]) -> list[dict[str, An
     return to_list(root)
 
 
-def _specimen_source_rank(entry: dict[str, Any]) -> int:
+def _specimen_source(entry: dict[str, Any]) -> str:
     path = entry.get("path") or []
     source = str(path[1] if len(path) >= 2 and path[0] == SINGLE_ROOT else "")
-    cleaned = NO_ORIG_SUFFIX_RE.sub("", source.strip()).strip()
+    return NO_ORIG_SUFFIX_RE.sub("", source.strip()).strip()
+
+
+def _specimen_source_rank(entry: dict[str, Any]) -> int:
     try:
-        return SPECIMEN_SOURCE_ORDER.index(cleaned)
+        return SPECIMEN_SOURCE_ORDER.index(_specimen_source(entry))
     except ValueError:
         return len(SPECIMEN_SOURCE_ORDER)
 
@@ -474,12 +480,8 @@ def _build_access_view_for_tier(
     return result
 
 
-def _fnv1a_32(text: str) -> int:
-    h = 2166136261
-    for ch in text:
-        h ^= ord(ch)
-        h = (h * 16777619) & 0xFFFFFFFF
-    return h
+def _featured_tags(entry: dict[str, Any]) -> str:
+    return strip_nai_default_suffix(str(entry.get("tags") or entry.get("rawTags") or ""))
 
 
 def _is_featured_candidate(entry: dict[str, Any]) -> bool:
@@ -487,18 +489,41 @@ def _is_featured_candidate(entry: dict[str, Any]) -> bool:
         return False
     if not entry.get("image"):
         return False
-    tags = strip_nai_default_suffix(str(entry.get("tags") or entry.get("rawTags") or ""))
-    if not tags.startswith("artist:"):
+    if not _featured_tags(entry).startswith("artist:"):
         return False
-    path = entry.get("path") or []
-    if not path or not str(path[0]).startswith("单画师"):
-        return False
-    if len(path) >= 2 and WWUUMM_RE.match(str(path[1]).strip()):
+    if _specimen_source(entry) != FEATURED_SOURCE:
         return False
     try:
         return float(entry.get("imageHeight") or 0) > float(entry.get("imageWidth") or 0)
     except (TypeError, ValueError):
         return False
+
+
+def _entry_number(entry: dict[str, Any]) -> int:
+    match = ENTRY_NUMBER_RE.search(str(entry.get("id") or ""))
+    return int(match.group(1)) if match else 2**53 - 1  # 同 JS Number.MAX_SAFE_INTEGER
+
+
+def featured_order(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """轮换名单：合格词条按编号排，同一画师（首个 tag）只留编号最小的那张。"""
+    pool = sorted(
+        (e for e in entries if _is_featured_candidate(e)),
+        key=lambda e: (_entry_number(e), str(e.get("id") or "")),
+    )
+    seen: set[str] = set()
+    order: list[dict[str, Any]] = []
+    for entry in pool:
+        key = _featured_tags(entry).split(",")[0].strip().lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        order.append(entry)
+    return order
+
+
+def featured_day_index(day: dt.date) -> int:
+    """本地日期距起点的天数，起点当天为 0。"""
+    return (day - FEATURED_START).days
 
 
 def _decorate_opening_entry(
@@ -571,7 +596,7 @@ def build_opening_slice(
         payload["openingStyleTree"] = style_ctx["styleTree"]
 
     if codex.get("id") == FEATURED_CODEX_ID:
-        pool = [e for e in entries if _is_featured_candidate(e)]
+        pool = featured_order(entries)
         if pool:
             anchor = base_date or dt.date.today()
             # Map each artist index -> winning safe deduplicated card so pinned card matches full codex 1-to-1.
@@ -586,7 +611,7 @@ def build_opening_slice(
             for offset in range(-FEATURED_DAYS_BACK, FEATURED_DAYS_AHEAD):
                 day_dt = anchor + dt.timedelta(days=offset)
                 day_key = f"{day_dt.year}-{day_dt.month}-{day_dt.day}"
-                raw_pick = pool[_fnv1a_32(day_key) % len(pool)]
+                raw_pick = pool[featured_day_index(day_dt) % len(pool)]  # Python 取模恒为非负
                 chosen = raw_pick
                 if style_ctx:
                     a_idx = style_ctx["byEntry"].get(raw_pick["id"])
@@ -596,7 +621,8 @@ def build_opening_slice(
                 featured_by_day[day_key] = cid
                 if cid not in slice_ids and cid not in featured_entries:
                     featured_entries[cid] = _decorate_opening_entry(chosen, style_ctx, templates)
-            payload["openingFeaturedByDay"] = featured_by_day
+            # 新键名：旧程序找不到这张表就等整本数据，不会把轮换人选和旧的随机抽签混着显示。
+            payload["openingFeaturedSchedule"] = featured_by_day
             if featured_entries:
                 payload["openingFeaturedEntries"] = featured_entries
 

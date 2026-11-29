@@ -20,7 +20,7 @@ class TranslationRequestTests(unittest.TestCase):
         return urllib.error.HTTPError('https://relay.invalid/v1/chat/completions',status,'error',{},
             io.BytesIO(json.dumps({'error':{'message':message}}).encode('utf-8')))
 
-    def test_google_official_endpoint_and_argon_reasoning(self):
+    def test_google_official_endpoint_and_hydrogen_reasoning(self):
         cfg={**translate.google_config(self.cfg),'api_key':'google-test-key'}
         payload=json.dumps({'choices':[{'message':{'content':'{"1":"猫"}'}}]}).encode('utf-8')
         with mock.patch.object(translate.urllib.request,'urlopen',return_value=io.BytesIO(payload)) as request:
@@ -29,7 +29,7 @@ class TranslationRequestTests(unittest.TestCase):
         self.assertEqual(sent.full_url,'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions')
         self.assertEqual(sent.get_header('Authorization'),'Bearer google-test-key')
         body=json.loads(sent.data)
-        self.assertEqual(body['model'],'gemini-4-argon')
+        self.assertEqual(body['model'],'gemini-4-hydrogen')
         self.assertEqual(body['reasoning_effort'],'high')
         self.assertEqual(body['response_format'],{'type':'json_object'})
         self.assertEqual(result,{'cat':'猫'})

@@ -150,6 +150,9 @@ export const state = {
   list: [],           // 当前过滤后的词条
   rendered: 0,        // 当前虚拟渲染数量
   placements: [],     // 虚拟瀑布流布局
+  placementOrder: [], // 放置顺序（横图卡跨两列时与列表顺序最多错几位）
+  layoutGap: 0,
+  layoutSpans: false, // 本次布局有跨列卡时，高度校准改按放置顺序重放
   nodes: new Map(),   // index -> DOM node
   colN: 0,
   itemWidth: 0,

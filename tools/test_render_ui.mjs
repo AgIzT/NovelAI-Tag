@@ -777,8 +777,13 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     { edge: 473, info: 480, right: 971, tight: false, columns: 1 }, '无图词条只有正向时单列最宽 480');
   assert.deepEqual(lightboxSoloLayout({ width: 680, rich: true }),
     { edge: 100, info: 480, right: 598, tight: false, columns: 1 }, '两侧让出翻页键后不够 540 就单列');
-  assert.equal(lightboxImageAspect({ imageWidth: 753, imageHeight: 1100 }, [{ width: 1100, height: 753 }, {}]), 1100 / 753, '套图按最宽的那张排版');
-  assert.equal(lightboxImageAspect({}, [{}]), 0);
+  const mixed = { image: 'a.jpg', imageWidth: 753, imageHeight: 1100 };
+  assert.equal(lightboxImageAspect(mixed, { path: 'a.jpg' }), portrait, '套图按当前这张排版：封面用词条宽高');
+  assert.equal(lightboxImageAspect(mixed, { path: 'a-02.jpg', width: 1216, height: 832 }), 1216 / 832, '逐图宽高优先');
+  assert.equal(lightboxImageAspect(mixed, { path: 'a-02.jpg' }, 1100 / 753), 1100 / 753, '非封面图用加载时记下的比例');
+  assert.equal(lightboxImageAspect(mixed, { path: 'a-02.jpg' }), 0, '非封面图比例未知时不拿封面竖图冒充');
+  assert.equal(lightboxImageAspect(mixed, undefined), portrait, '单图词条没有逐图项时用词条宽高');
+  assert.equal(lightboxImageAspect({}, {}), 0);
 }
 
 // 长提示词折起：限高 + 底部渐隐、框里不滚动；手机抽屉折得更矮，让「展开全部」露在吸底动作行上方。
@@ -2076,14 +2081,15 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
 }
 
 {
+  // 今日画师只从花枝鱼来源轮换，其它来源（含 wwuumm）不进名单
   const { FEATURED_CODEX_ID, pinFeatured, todayFeatured } = await import('../site/assets/app/featured.js');
   const portrait = { rating: 'safe', image: 'sample.jpg', tags: 'artist:example', imageWidth: 600, imageHeight: 900 };
-  const eligible = { ...portrait, path: ['单画师词典', 'MayRain', '购物'] };
-  for (const chapter of ['wwuumm', 'wwuumm(无原图)', 'WWUUMM （无原图）']) {
-    const excluded = { ...portrait, path: ['单画师词典', chapter, '购物'] };
+  const eligible = { ...portrait, id: 'artist_nai5_personal_huazhiyu_0001', path: ['单画师词典', '花枝鱼', 'NAI5单画师测试图'] };
+  for (const chapter of ['wwuumm', 'wwuumm(无原图)', 'MayRain', 'AgIzT', '雨燕(无原图)', 'nax.moe(无原图)']) {
+    const excluded = { ...portrait, id: `artist_nai5_personal_x_0001_${chapter}`, path: ['单画师词典', chapter, '购物'] };
     assert.equal(todayFeatured({ id: FEATURED_CODEX_ID, entries: [excluded] }), null, chapter);
     const entries = [excluded, eligible];
-    assert.deepEqual(pinFeatured(entries, { id: FEATURED_CODEX_ID, entries }), [eligible, excluded]);
+    assert.deepEqual(pinFeatured(entries, { id: FEATURED_CODEX_ID, entries }), [eligible, excluded], chapter);
   }
 }
 

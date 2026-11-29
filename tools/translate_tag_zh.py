@@ -15,7 +15,7 @@ api_key_credential 指向 Windows 凭据管理器；旧渠道仍兼容 api_key�
 
 用法：
     python tools/translate_tag_zh.py --dry-run     只统计要翻多少、跳过多少
-    python tools/translate_tag_zh.py --set-api-key 弹窗设置 Google 官方密钥和 Argon 模型
+    python tools/translate_tag_zh.py --set-api-key 弹窗设置 Google 官方密钥和 4H 模型
     python tools/translate_tag_zh.py --limit 300   先跑一小批看质量
     python tools/translate_tag_zh.py               跑完全部待翻译
 跑完再跑 python tools/build_tag_zh.py 重新生成 site/data/tag_zh/ 分片。
@@ -49,7 +49,8 @@ EMPTY_PATH = btz.SRC_DIR / "无译名.csv"
 BLOCKED_PATH = btz.SRC_DIR / "拦截记录.csv"
 SOURCE_LABEL = ""
 GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
-GOOGLE_MODEL = "gemini-4-argon"
+GOOGLE_MODEL = "gemini-4-hydrogen"
+GOOGLE_MODEL_NAME = "Gemini 4H（Hydrogen）"
 GOOGLE_CREDENTIAL = "NovelAI-Tag/tag-zh-gemini-official"
 
 
@@ -234,7 +235,7 @@ def set_api_key() -> int:
     window.attributes("-topmost", True)
     try:
         key = simpledialog.askstring(
-            "中文对照 · Google Gemini 4 Argon",
+            f"中文对照 · Google {GOOGLE_MODEL_NAME}",
             "粘贴 Google AI Studio 的 API 密钥：\n\n"
             "密钥保存到 Windows 凭据管理器。\n保存后即可关闭窗口，再从菜单运行付费补译。",
             show="*", parent=window,
@@ -253,7 +254,7 @@ def set_api_key() -> int:
         except Exception as error:
             messagebox.showerror("保存失败", str(error).replace(key, "[redacted]"), parent=window)
             return 1
-        messagebox.showinfo("已保存", "密钥已保存。\n中文对照付费补译已使用 Google 官方 Gemini 4 Argon。", parent=window)
+        messagebox.showinfo("已保存", f"密钥已保存。\n中文对照付费补译已使用 Google 官方 {GOOGLE_MODEL_NAME}。", parent=window)
         return 0
     finally:
         window.destroy()
@@ -522,7 +523,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="AI 补译 tag 中文对照的长尾")
     parser.add_argument("--limit", type=int, default=0, help="只翻出现条数最多的前 N 个（0 = 全部）")
     parser.add_argument("--dry-run", action="store_true", help="只统计，不调接口")
-    parser.add_argument("--set-api-key", action="store_true", help="弹窗设置 Google 官方 Gemini 4 Argon 密钥")
+    parser.add_argument("--set-api-key", action="store_true", help=f"弹窗设置 Google 官方 {GOOGLE_MODEL_NAME} 密钥")
     parser.add_argument("--batch-size", type=int, default=0, help="每次请求几个 tag（默认读配置）")
     parser.add_argument("--concurrency", type=int, default=0, help="并发请求数（默认读配置）")
     parser.add_argument("--retry-empty", action="store_true",

@@ -418,10 +418,13 @@ export function parentOf(group) {
   return group ? styles.parents[group.parent] : null;
 }
 
-/* 比较时忽略来源名末尾的无原图标记，展示仍保留原来源文字。 */
+/* 单画师词条的来源名，去掉末尾的无原图标记；比较用，展示用 specimenSource 保留原来源文字。 */
+export function specimenSourceKey(entry) {
+  return sourceOf(entry).trim().replace(/\s*[（(]无原图[)）]\s*$/, '').trim();
+}
+
 export function specimenSourceRank(entry) {
-  const source = sourceOf(entry).trim().replace(/\s*[（(]无原图[)）]\s*$/, '').trim();
-  const index = SPECIMEN_SOURCE_ORDER.indexOf(source);
+  const index = SPECIMEN_SOURCE_ORDER.indexOf(specimenSourceKey(entry));
   return index < 0 ? SPECIMEN_SOURCE_ORDER.length : index;
 }
 

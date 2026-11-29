@@ -1,13 +1,20 @@
-/* 今日画师：默认进站那本书（v5 画师词典）每天抽一位画师，放在「全部」视图的第一格并挂小签。
-   - 按**本地日期**抽，同一天所有人同一位；候选为有竖图的常规级单画师（排除 wwuumm 章节），
+/* 今日画师：默认进站那本书（v5 画师词典）每天一位画师，放在「全部」视图的第一格并挂小签。
+   - 只从花枝鱼来源里选，按词条编号顺序一天一位：FEATURED_START 那天是第一位，走完从头再来。
+     按**本地日期**算，同一天所有人同一位；候选为有竖图的常规级，同一画师只算一次。
      与个人的分级开关、屏蔽清单无关——被某人屏蔽了就对他不置顶，不会换成别人。
    - 只挪显示列表，不改 entries：目录树按 entries 顺序现算，挪数据会把那位画师所在的整组顶到目录最前。
+   - 规则和 tools/build_opening_slices.py 的开场排期是同一套，改一边必须同改另一边（测试对拍）。
    决策见本地私有文档 docs/decisions/今日画师.md。 */
 
 import { BIRTHDAY_PREVIEW_PARAM, isBirthday } from './birthday.js';
-import { artistOf, artistNameOf, styleActive, styleBookEntry } from './artist-style.js';
+import { artistOf, artistNameOf, specimenSourceKey, styleActive, styleBookEntry } from './artist-style.js';
 
 export const FEATURED_CODEX_ID = 'artist_nai5_personal';
+export const FEATURED_SOURCE = '花枝鱼';
+/** 轮换起点：这一天（本地日期）是名单第一位。月份从 1 起。 */
+export const FEATURED_START = Object.freeze([2026, 11, 28]);
+const START_UTC = Date.UTC(FEATURED_START[0], FEATURED_START[1] - 1, FEATURED_START[2]);
+const DAY_MS = 86400000;
 
 let memo = { entries: null, day: '', entry: null };
 
@@ -15,36 +22,58 @@ function localDay(date = new Date()) {
   return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
 }
 
+/** 本地日期距起点的天数（起点当天为 0，之前为负）；按日历日相减，不受夏令时影响。 */
+export function featuredDayIndex(date = new Date()) {
+  return Math.round((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - START_UTC) / DAY_MS);
+}
+
 function isCandidate(entry) {
   return entry?.rating === 'safe'
     && Boolean(entry.image)
     && /^artist:/.test(String(entry.tags || ''))
-    && String(entry.path?.[0] || '').startsWith('单画师')
-    && !/^wwuumm(?:$|\s*[（(])/i.test(String(entry.path?.[1] || '').trim())
+    && specimenSourceKey(entry) === FEATURED_SOURCE
     && Number(entry.imageHeight) > Number(entry.imageWidth);
+}
+
+function entryNumber(entry) {
+  const match = /_(\d+)$/.exec(String(entry.id || ''));
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+}
+
+/** 轮换名单：合格词条按编号排，同一画师（首个 tag）只留编号最小的那张。 */
+export function featuredOrder(entries) {
+  const seen = new Set();
+  return entries.filter(isCandidate)
+    .sort((a, b) => entryNumber(a) - entryNumber(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .filter(entry => {
+      const key = String(entry.tags || '').split(',')[0].trim().toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 }
 
 /** 当天的今日画师词条；不是那本书或池子为空时返回 null。按 entries 引用与日期记忆化。 */
 export function todayFeatured(codex) {
   if (codex?.id !== FEATURED_CODEX_ID || !Array.isArray(codex.entries)) return null;
-  const day = localDay();
+  const now = new Date();
+  const day = localDay(now);
   if (memo.entries === codex.entries && memo.day === day) return memo.entry;
   let entry = null;
   if (codex._opening) {
-    // 开场轻量包只含前 ~50 条，不能在 50 条上取模（否则会抽错人，完整数据到达后首卡会跳）。
-    // 直接查构建期预算的日期表；超出日期表范围时宁可等完整数据补齐再置顶。
-    const id = codex.openingFeaturedByDay?.[day];
+    // 开场轻量包只含前 ~50 条，不能在 50 条上排（否则会选错人，完整数据到达后首卡会跳）。
+    // 直接查构建期预算的日期表；超出日期表范围或是旧规则的数据时，宁可等完整数据补齐再置顶。
+    const id = codex.openingFeaturedSchedule?.[day];
     if (id) {
       entry = codex.entries.find(item => item.id === id) || codex.openingFeaturedEntries?.[id] || null;
     }
     memo = { entries: codex.entries, day, entry };
     return entry;
   }
-  const pool = codex.entries.filter(isCandidate);
-  if (pool.length) {
-    let hash = 2166136261;
-    for (const ch of day) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
-    entry = pool[(hash >>> 0) % pool.length];
+  const order = featuredOrder(codex.entries);
+  if (order.length) {
+    const index = featuredDayIndex(now);
+    entry = order[((index % order.length) + order.length) % order.length];
   }
   memo = { entries: codex.entries, day, entry };
   return entry;

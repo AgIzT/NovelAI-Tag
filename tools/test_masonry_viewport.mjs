@@ -58,6 +58,9 @@ const {
   scheduleRelayout,
   setMasonryActions,
   syncCardDblclickHint,
+  bestSpanColumn,
+  cardSpan,
+  SPAN_MAX_DEFER,
 } = await import('../site/assets/app/masonry.js');
 const { state, densityConfig, DEFAULT_DENSITY } = await import('../site/assets/app/state.js');
 
@@ -675,6 +678,113 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     state.favSelecting = saved.favSelecting;
     state.lightbox = saved.lightbox;
   }
+}
+
+// 横图卡跨两列：三列以上才跨；卡片不重叠、不越界；补平最多挪 SPAN_MAX_DEFER 位；同宽重排不挪；高度校准重放与从头排一致。
+{
+  const originalQuery = document.querySelector;
+  const saved = { density: state.density, innerWidth: window.innerWidth, list: state.list };
+  const masonry = { clientWidth: 1200, style: {} };
+  document.querySelector = selector => ['#masonry', '#main'].includes(selector) ? masonry : null;
+  window.innerWidth = 1440;
+  state.density = 'standard';
+  state.nodes.clear();
+  const portrait = i => ({ id: `p-${i}`, title: '竖图', image: `p-${i}.webp`, imageWidth: 753, imageHeight: 1100, tags: 'tag, '.repeat(i % 7 * 6) });
+  const landscape = i => ({ id: `l-${i}`, title: '横图', image: `l-${i}.webp`, imageWidth: 1216, imageHeight: 832, tags: 'tag' });
+
+  assert.equal(cardSpan(landscape(0), 3), 2);
+  assert.equal(cardSpan(landscape(0), 2), 2, '两列时横图占满整行');
+  assert.equal(cardSpan(landscape(0), 1), 1, '一列不跨');
+  assert.equal(cardSpan(portrait(0), 5), 1);
+  assert.equal(cardSpan({ id: 'square', image: 's.webp', imageWidth: 1024, imageHeight: 1024 }, 5), 1, '方图不跨');
+  assert.equal(cardSpan({ id: 'text', title: '无图', tags: 'tag' }, 5), 1);
+  const ultraWide = { id: 'uw', image: 'uw.webp', imageWidth: 2100, imageHeight: 1000 };
+  assert.equal(estimateImageHeight(ultraWide, 246), Math.round(246 * 0.55), '单列卡仍按 0.55 下限裁掉超宽图左右');
+  assert.equal(estimateImageHeight(ultraWide, 504, 2), Math.round(504 / 2.1), '跨两列的卡完整显示 2.1:1 超宽图');
+  assert.equal(estimateImageHeight({ ...ultraWide, imageWidth: 4000 }, 504, 2), Math.round(504 * 0.36), '跨列卡高度下限 0.36');
+  assert.deepEqual(bestSpanColumn([300, 100, 120, 400], 2), { col: 1, top: 120, gap: 20 }, '挑顶部低、高差小的相邻两列');
+  assert.deepEqual(bestSpanColumn([100, 300, 100], 1), { col: 0, top: 100, gap: 0 });
+
+  const pattern = 'pplpppllplpppppllllpplppplplpp';
+  state.list = Array.from({ length: 300 }, (_, i) => (pattern[i % pattern.length] === 'l' ? landscape(i) : portrait(i)));
+  const overlap = (a, b) => a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
+  const checkGeometry = label => {
+    const P = state.placements;
+    assert.equal(P.length, state.list.length, `${label}：每条都有位置`);
+    for (let i = 0; i < P.length; i++) {
+      assert.ok(P[i].left >= 0 && P[i].left + P[i].width <= masonry.clientWidth, `${label}：第 ${i} 张不越界`);
+      for (let j = i + 1; j < Math.min(P.length, i + 40); j++) assert.ok(!overlap(P[i], P[j]), `${label}：第 ${i}、${j} 张不重叠`);
+    }
+  };
+
+  computeLayout();
+  assert.ok(state.colN >= 3, '夹具至少三列');
+  assert.ok(state.layoutSpans);
+  checkGeometry('首排');
+  let spanned = 0;
+  for (const p of state.placements) {
+    assert.ok(p.span <= cardSpan(p.entry, state.colN), '只有横图会跨列；补不平时可退回单列');
+    assert.equal(p.width, p.span === 2 ? state.itemWidth * 2 + densityConfig().gap : state.itemWidth);
+    if (p.span === 2) spanned++;
+  }
+  const landscapes = state.list.filter(e => cardSpan(e, state.colN) === 2).length;
+  assert.ok(spanned >= landscapes * 0.8, `大部分横图跨两列（${spanned}/${landscapes}）`);
+  const maxShift = Math.max(...state.placementOrder.map((index, seq) => Math.abs(seq - index)));
+  assert.ok(maxShift <= SPAN_MAX_DEFER, `视觉顺序最多错 ${SPAN_MAX_DEFER} 位（实测 ${maxShift}）`);
+  // 跨列卡底下的空洞不超过 0.45 个卡宽（加列间距）。
+  {
+    const bottoms = Array.from({ length: state.colN }, () => 0);
+    let worst = 0;
+    for (const index of state.placementOrder) {
+      const p = state.placements[index];
+      for (let c = p.col; c < p.col + p.span; c++) {
+        worst = Math.max(worst, p.top - bottoms[c]);
+        bottoms[c] = p.top + p.height + densityConfig().gap;
+      }
+    }
+    assert.ok(worst <= state.itemWidth * 0.45 + 1, `空洞不超过 0.45 个卡宽（实测 ${worst}）`);
+  }
+
+  // 同宽重排：沿用原列和放置顺序，几何不变。
+  const geometry = () => state.placements.map(p => [p.col, p.span, p.top, p.width, p.height]);
+  const before = geometry();
+  computeLayout({ previous: new Map(state.placements.map(p => [p.entry, p])), preserveColumns: true });
+  assert.deepEqual(geometry(), before, '有跨列卡时同宽重排也不挪位置');
+
+  // 高度校准：跨列卡上方的卡变高后，重放结果必须与按同样列和顺序从头排一致，且仍不重叠。
+  applyCardHeightChanges([
+    { placement: state.placements[1], nextHeight: state.placements[1].height + 53 },
+    { placement: state.placements[4], nextHeight: state.placements[4].height - 21 },
+  ]);
+  checkGeometry('校准后');
+  const afterReplay = geometry();
+  computeLayout({ previous: new Map(state.placements.map(p => [p.entry, p])), preserveColumns: true });
+  assert.deepEqual(geometry(), afterReplay, '重放与从头排一致');
+
+  // 收窄到两列：横图卡占满整行，仍不重叠、不越界。
+  masonry.clientWidth = 600;
+  computeLayout();
+  assert.equal(state.colN, 2);
+  assert.ok(state.layoutSpans);
+  assert.ok(state.placements.every(p => p.span === 1 || (p.col === 0 && p.width === state.itemWidth * 2 + densityConfig().gap)));
+  checkGeometry('两列');
+
+  // 一列：不跨，回到逐列累计。
+  masonry.clientWidth = 400;
+  computeLayout();
+  assert.equal(state.colN, 1);
+  assert.equal(state.layoutSpans, false);
+  assert.ok(state.placements.every(p => p.span === 1 && p.width === state.itemWidth));
+  checkGeometry('一列');
+
+  document.querySelector = originalQuery;
+  if (saved.innerWidth === undefined) delete window.innerWidth;
+  else window.innerWidth = saved.innerWidth;
+  state.density = saved.density;
+  state.list = saved.list;
+  state.placements = [];
+  state.placementOrder = [];
+  state.layoutSpans = false;
 }
 
 console.log('masonry viewport and mobile density regressions: PASS');

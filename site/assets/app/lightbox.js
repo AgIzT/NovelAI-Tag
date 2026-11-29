@@ -292,15 +292,34 @@ export function lightboxSoloLayout({ width, rich = false }) {
   return { edge, info, right: edge + info + LB_GAP, tight: false, columns };
 }
 
-/* 一条词条只用一个比例排版：取各图里最宽的那张，翻套图时栏宽不变，窄一点的图在图片区里居中。 */
-export function lightboxImageAspect(entry, images = []) {
-  let aspect = 0;
-  const consider = (w, h) => {
-    if (Number(w) > 0 && Number(h) > 0) aspect = Math.max(aspect, Number(w) / Number(h));
-  };
-  for (const item of images) consider(item?.width, item?.height);
-  consider(entry?.imageWidth, entry?.imageHeight);
-  return aspect;
+/* 每张图按自己的比例排版：套图翻到横图时图片区放宽、信息栏让位，翻回竖图再收回（位置过渡在 styles.css）。
+   比例依次取逐图 width/height、封面用词条的 imageWidth/imageHeight、这张图加载过时记下的比例；
+   都没有返回 0，调用方先沿用主图上一张的比例，主图加载完成后 layoutLightboxFrame 再排一次。
+   （2026-10-13 起曾按各图最宽的那张定框，但 images[] 没有逐图宽高，实际一直按封面竖图，横图被压成一条。） */
+export function lightboxImageAspect(entry, item, knownAspect = 0) {
+  const ratio = (w, h) => (Number(w) > 0 && Number(h) > 0 ? Number(w) / Number(h) : 0);
+  const own = ratio(item?.width, item?.height);
+  if (own) return own;
+  if (!item || (entry?.image && item.path === entry.image)) {
+    const cover = ratio(entry?.imageWidth, entry?.imageHeight);
+    if (cover) return cover;
+  }
+  return Number(knownAspect) > 0 ? Number(knownAspect) : 0;
+}
+
+/* 缩略条和主图加载后按图片地址记下比例，翻到还没加载完的那张时也能直接排对；只留最近一批。 */
+const LB_ASPECT_CACHE_MAX = 400;
+const lbAspectCache = new Map();
+
+function lightboxAspectKey(entry, item) {
+  return item ? (imageItemUrl('image', entry, item) || imageItemUrl('original', entry, item) || '') : '';
+}
+
+function rememberLightboxAspect(key, image) {
+  if (!key || !(image?.naturalWidth > 0) || !(image.naturalHeight > 0)) return;
+  lbAspectCache.delete(key);
+  lbAspectCache.set(key, image.naturalWidth / image.naturalHeight);
+  if (lbAspectCache.size > LB_ASPECT_CACHE_MAX) lbAspectCache.delete(lbAspectCache.keys().next().value);
 }
 
 export function layoutLightboxFrame() {
@@ -309,7 +328,8 @@ export function layoutLightboxFrame() {
   const item = lb?.images?.[lb.index];
   const img = $('#lightboxImg');
   const aspect = lb?.entry
-    ? (lightboxImageAspect(lb.entry, lb.images) || (img?.naturalHeight ? img.naturalWidth / img.naturalHeight : 0))
+    ? (lightboxImageAspect(lb.entry, item, lbAspectCache.get(lightboxAspectKey(lb.entry, item)))
+      || (img?.naturalHeight ? img.naturalWidth / img.naturalHeight : 0))
     : 0;
   if (!lbEl || lbEl.hidden) return;
   syncLightboxReaderLayout(lbEl);
@@ -1731,8 +1751,11 @@ export function renderLightbox() {
     if (hasOriginal) applyOriginalPresentation(seq, 'failed', readableOriginal, exampleModel);
     notifyImageLoadError(e);
   };
+  const aspectKey = emptyImage ? '' : lightboxAspectKey(e, item);
   img.onload = emptyImage ? null : () => {
-    if (seq !== lbSeq || !hasOriginal) return;
+    if (seq !== lbSeq) return;
+    rememberLightboxAspect(aspectKey, img);
+    if (!hasOriginal) return;
     if (resolvedUrl(img.currentSrc || img.src) === origAbs) {
       applyOriginalPresentation(seq, 'ready', readableOriginal, exampleModel);
     }
@@ -2017,7 +2040,9 @@ export function renderLightbox() {
         const ti = document.createElement('img');
         ti.alt = '';
         ti.loading = 'lazy';
-        ti.src = imageItemUrl('image', e, image) || imageItemUrl('original', e, image);
+        const aspectKey = lightboxAspectKey(e, image);
+        ti.addEventListener('load', () => rememberLightboxAspect(aspectKey, ti), { once: true });
+        ti.src = aspectKey;
         btn.appendChild(ti);
         btn.onclick = ev => {
           ev.stopPropagation();
