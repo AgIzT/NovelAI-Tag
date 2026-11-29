@@ -1,0 +1,69 @@
+/* 账号界面的纯逻辑：同步状态 → 胶囊文字、圆点样式、浮层副标题；时间与大小的显示。
+   不碰 DOM，测试见 tools/test_account_ui_state.mjs。 */
+
+export function lastSyncedLabel(ts, now = Date.now()) {
+  if (!ts) return '刚刚';
+  const diff = Math.max(0, now - ts);
+  if (diff < 60_000) return '刚刚';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  const date = new Date(ts);
+  const today = new Date(now);
+  const hhmm = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  if (date.toDateString() === today.toDateString()) return `今天 ${hhmm}`;
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+}
+
+// 六种状态加「未合并」：guest / unlinked / syncing / pending / error / expired / synced
+export function viewState({ user, expired, status: current }) {
+  if (expired || current.state === 'signed-out') return 'expired';
+  if (!user) return 'guest';
+  if (current.state === 'unlinked') return 'unlinked';
+  if (current.state === 'syncing') return 'syncing';
+  if (current.state === 'error') return current.error?.code === 'NETWORK' ? 'pending' : 'error';
+  if (current.pending > 0) return 'pending';
+  return 'synced';
+}
+
+export function syncStatusMeta(state, current, { online = true, now = Date.now() } = {}) {
+  const label = lastSyncedLabel(current.lastSyncedAt, now);
+  switch (state) {
+    case 'synced':
+      return { led: '', title: '已同步', sub: `上次同步：${label}`, pillClass: 'is-synced', pillText: `已同步 · ${label}` };
+    case 'syncing':
+      return { led: 'is-syncing', title: '正在同步…', sub: '上传最新收藏改动', pillClass: 'is-syncing', pillText: '同步中…', loader: true };
+    case 'pending': {
+      const offline = !online || current.error?.code === 'NETWORK';
+      const n = current.pending;
+      return {
+        led: 'is-pending', title: n ? `${n} 项待同步` : '等待联网',
+        sub: offline ? '本地已保存，等待联网上传' : '本地已保存，几秒后上传',
+        pillClass: 'is-pending', pillText: n ? `${n} 项待同步` : '等待联网',
+      };
+    }
+    case 'error':
+      return { led: 'is-error', title: '同步未完成', sub: current.error?.message || '同步服务暂时出错', pillClass: 'is-error', pillText: '同步未完成 · 重试' };
+    case 'expired':
+      return { led: 'is-expired', title: '登录已过期', sub: '本机改动已暂存，重新登录后继续同步', pillClass: 'is-expired', pillText: '登录已过期 · 重新登录' };
+    case 'unlinked':
+      return { led: 'is-pending', title: '未合并', sub: '选择本机与云端收藏的同步方式', pillClass: 'is-pending', pillText: '未合并 · 选择同步方式' };
+    default:
+      return { led: '', title: '未登录', sub: '收藏仅保存在当前浏览器', pillClass: 'is-guest', pillText: '仅存本机 · 登录同步' };
+  }
+}
+
+export function sizeLabel(bytes) {
+  if (!bytes) return '';
+  return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// 云端历史按北京时间分天（同 functions/_sync.js 的 beijingDay）；时刻按本机时区显示。
+export function snapshotLabel(snapshot, now = Date.now()) {
+  const [, month, date] = String(snapshot.day).split('-').map(Number);
+  const today = new Date(now + 8 * 3_600_000).toISOString().slice(0, 10);
+  const yesterday = new Date(now + 8 * 3_600_000 - 86_400_000).toISOString().slice(0, 10);
+  const at = snapshot.createdAt ? new Date(snapshot.createdAt) : null;
+  const hhmm = at ? `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}` : '';
+  if (snapshot.day === today) return hhmm ? `今天 · ${hhmm}` : '今天';
+  if (snapshot.day === yesterday) return hhmm ? `昨天 · ${hhmm}` : '昨天';
+  return `${month} 月 ${date} 日`;
+}

@@ -299,6 +299,7 @@ export async function init() {
     setupContentBlocking();
     setupFavoritesView();
     bindFavoritesBackup();
+    loadAccountUi();
     state.pendingUrlState = readUrlState();
     const wantsFavorites = state.pendingUrlState.favorites || state.pendingUrlState.codex === FAVORITES_CODEX_ID;
     const wantsSiteSearch = !wantsFavorites && state.pendingUrlState.scope === 'site' && hasActiveSearchRoute(state.pendingUrlState);
@@ -349,6 +350,15 @@ export async function init() {
     hideSkeleton(initSkeletonToken);
     setLoading('加载失败，刷新页面重试');
   }
+}
+
+/* 账号与收藏云同步的界面：不进首屏，初始化后动态加载；本地版没有后端，不加载。
+   账号功能没开（接口 503）时它自己隐藏全部入口。 */
+function loadAccountUi() {
+  if (document.body.classList.contains('local-edition')) return;
+  import('./app/account-ui.js')
+    .then(module => module.setupAccountUi({ getCodexes: () => state.codexes }))
+    .catch(error => console.warn('[account] 账号界面没能加载', error));
 }
 
 function bindFavoritesBackup() {

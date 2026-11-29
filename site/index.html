@@ -74,6 +74,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 <link rel="stylesheet" href="assets/tag-relay.css">
 <link rel="stylesheet" href="assets/artist-style.css">
 <link rel="stylesheet" href="assets/artist-pick.css">
+<link rel="stylesheet" href="assets/account.css">
 <link rel="modulepreload" href="assets/data-source.js">
 <link rel="modulepreload" href="assets/data-release.js">
 <link rel="modulepreload" href="assets/app/state.js">
@@ -147,6 +148,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 <link rel="modulepreload" fetchpriority="low" href="assets/app/favorites-origin-migration.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/favorites-pickup.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/favorites-view.js">
+<link rel="modulepreload" fetchpriority="low" href="assets/app/account-slots.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/featured.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/image-queue.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/initial-codex.js">
@@ -440,6 +442,8 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
           <span class="favorites-view-backup-icon" aria-hidden="true">⇄</span>
           <span>备份与恢复</span>
         </button>
+        <!-- 账号界面（account-ui.js）登录后才显示；跟着「备份与恢复」一起只在全部收藏里出现。 -->
+        <button class="bar-btn favorites-cloud-history-btn" type="button" data-account-slot="history-btn" hidden>云端历史</button>
       </div>
     </div>
     <section id="searchStatus" class="search-status" hidden>
@@ -669,6 +673,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <button id="settingsClose" class="settings-close" type="button" aria-label="关闭">×</button>
     </header>
     <div class="settings-drawer-body">
+      <div data-account-slot="settings-summary" hidden></div>
       <section class="settings-section" aria-labelledby="settingsSecAppearance">
         <h3 id="settingsSecAppearance" class="settings-section-title">外观与主题</h3>
         <div class="settings-group">
@@ -792,6 +797,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
           </div>
         </div>
       </section>
+      <p class="inline-hint account-settings-note" data-account-slot="settings-note" hidden>外观、字体、屏蔽管理与成人分级开关仅保存在当前浏览器，不随账号同步。</p>
     </div>
   </div>
 </div>
@@ -946,6 +952,8 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
     </header>
 
     <div class="favorites-backup-body">
+      <!-- 账号云端同步：账号功能开着时由 account-ui.js 填内容。 -->
+      <div class="favorites-cloud-section" data-account-slot="backup-cloud" hidden></div>
       <!-- 换到新网址后的找回入口：只有 favorites-origin-migration.js 认出当前是新网址时才去掉 hidden。 -->
       <section class="favorites-backup-section favorites-move-section" aria-labelledby="favoritesMoveTitle" data-favorites-migration-offer hidden>
         <div class="favorites-backup-section-heading">

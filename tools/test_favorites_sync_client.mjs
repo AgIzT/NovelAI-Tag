@@ -278,8 +278,13 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   await pc.sync.syncNow();
   assert.equal(pc.sync.status().state, 'signed-out');
   assert.ok(states.includes('signed-out'));
-  stopWatching();
   pc.cookie = account.cookie;
+  states.length = 0;
+  await pc.sync.start({ userId: pc.userId });
+  assert.ok(!states.includes('signed-out'), '重新开始后不再广播旧的登录失效');
+  assert.equal(pc.sync.status().state, 'idle');
+  stopWatching();
+  pc.sync.stop();
 }
 
 // 云端历史：前一天的状态能取回，形状可直接交给收藏库恢复。

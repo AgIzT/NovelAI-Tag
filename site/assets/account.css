@@ -1,0 +1,359 @@
+/* 账号与收藏云同步的界面。样式照搬 output/account-frontend-proto-20261130/proto.html；
+   按钮、输入框、分段页签、等待点阵用 ui-kit.css 的现成件（.panel-action / .bar-btn / .seg-tabs / .panel-input / .ui-loader）。
+   与站内重名的类加了 acct- 前缀（.acct-modal-* / .acct-field-label），其余类名与原型一致。 */
+
+body{
+  --ok:#0f9d6b; --ok-soft:rgba(15,157,107,.13);
+  --warn:#c47a0a; --warn-soft:rgba(217,119,6,.14);
+}
+body.dark{
+  --ok:#3dd598; --ok-soft:rgba(61,213,152,.16);
+  --warn:#fbbf24; --warn-soft:rgba(251,191,36,.16);
+}
+body.local-edition .account-anchor-wrap,
+body.local-edition .more-group-account,
+body.local-edition [data-account-ui]{display:none !important}
+
+/* ---------- 顶栏锚点（>900px） ---------- */
+.account-anchor-wrap{position:relative;flex:none}
+.account-login-pill{
+  height:34px; border:1px solid var(--line); border-radius:999px; padding:0 12px;
+  background:var(--card); color:var(--text);
+  display:inline-flex; align-items:center; gap:6px;
+  font:700 12.5px/1 var(--font-ui); white-space:nowrap;
+  transition:border-color var(--dur-fast),background var(--dur-fast),color var(--dur-fast),scale var(--dur-medium) var(--ease-spring);
+}
+.account-login-pill:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.account-login-pill svg{width:15px;height:15px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+body.dark .account-login-pill{background:rgba(255,255,255,.06);border-color:var(--line)}
+
+.account-icon-btn{
+  position:relative; width:36px; height:36px; border:1px solid transparent; border-radius:11px;
+  background:var(--tagbg); color:var(--text); padding:0;
+  display:grid; place-items:center;
+  transition:border-color var(--dur-fast),background var(--dur-fast),color var(--dur-fast),scale var(--dur-medium) var(--ease-spring);
+}
+.account-icon-btn:hover,.account-icon-btn[aria-expanded="true"]{
+  border-color:var(--accent); background:var(--accent-soft); color:var(--accent);
+}
+.account-icon-btn svg{width:18px;height:18px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.sync-dot{
+  position:absolute; right:4px; bottom:4px; width:8px; height:8px; border-radius:50%;
+  border:2px solid var(--panel); background:var(--ok);
+  transition:background var(--dur-fast);
+}
+.sync-dot.is-syncing{background:var(--accent);animation:syncPulse 1.2s ease-in-out infinite}
+.sync-dot.is-pending{background:var(--warn)}
+.sync-dot.is-error,.sync-dot.is-expired{background:#dc2626}
+@keyframes syncPulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.3);opacity:.55}}
+
+/* 更多按钮上的异常小圆点：账号入口收进「更多」（≤900px）且异常 / 登录过期时才出现 */
+.more-alert-dot{
+  position:absolute; top:5px; right:5px; width:7px; height:7px; border-radius:50%;
+  background:#dc2626; box-shadow:0 0 0 2px var(--panel); pointer-events:none; display:none;
+}
+
+/* ---------- 账号磨砂轻浮层 ---------- */
+.account-popover{
+  position:absolute; right:0; top:calc(100% + 9px); z-index:60; width:286px;
+  border:1px solid var(--mat-frost-line); border-radius:18px; overflow:hidden;
+  background:var(--mat-frost-bg); -webkit-backdrop-filter:var(--mat-frost-filter); backdrop-filter:var(--mat-frost-filter);
+  box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
+  transform-origin:top right;
+}
+.ap-head{
+  padding:14px 15px 12px;
+  background:linear-gradient(135deg,color-mix(in srgb,var(--accent-soft) 78%,transparent),transparent);
+  border-bottom:1px solid var(--mat-frost-line);
+}
+.ap-identity{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ap-email{font:800 14px/1.3 var(--font-prompt);color:var(--text);letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-tag{
+  flex:none;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;
+  background:var(--card);border:1px solid var(--line);color:var(--muted);
+}
+.ap-sync-row{
+  margin-top:9px; display:flex; align-items:center; justify-content:space-between; gap:8px;
+  padding:7px 9px; border-radius:11px; background:color-mix(in srgb,var(--card) 82%,transparent);
+  border:1px solid var(--line);
+}
+.ap-sync-info{display:flex;align-items:center;gap:7px;min-width:0}
+.ap-sync-led{width:7px;height:7px;border-radius:50%;flex:none;background:var(--ok);display:inline-block}
+.ap-sync-led.is-syncing{background:var(--accent);animation:syncPulse 1.2s ease-in-out infinite}
+.ap-sync-led.is-pending{background:var(--warn)}
+.ap-sync-led.is-error,.ap-sync-led.is-expired{background:#dc2626}
+.ap-sync-copy{min-width:0}
+.ap-sync-copy b{display:block;font-size:12px;line-height:1.25;color:var(--text)}
+.ap-sync-copy small{display:block;font-size:11px;color:var(--muted);line-height:1.3;margin-top:1px}
+.ap-sync-btn{
+  flex:none; border:1px solid var(--line); background:var(--card); color:var(--text);
+  border-radius:999px; padding:4px 9px; font:700 11px/1.2 var(--font-ui);
+}
+.ap-sync-btn:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.ap-list{padding:6px;display:flex;flex-direction:column;gap:2px}
+.ap-item{
+  width:100%; border:0; background:transparent; color:var(--text); border-radius:10px;
+  padding:8px 10px; display:flex; align-items:center; gap:9px; text-align:left;
+  font:700 13px/1.3 var(--font-ui);
+}
+.ap-item:hover{background:var(--tagbg)}
+.ap-item svg{width:17px;height:17px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none;color:var(--muted)}
+.ap-item:hover svg{color:var(--accent)}
+.ap-item em{
+  margin-left:auto; font-style:normal; font-size:11px; font-weight:700; color:var(--muted);
+  padding:1px 7px; border-radius:999px; background:var(--tagbg);
+}
+.ap-foot{border-top:1px solid var(--mat-frost-line); padding:6px}
+.ap-item.is-muted{color:var(--muted);font-weight:600;font-size:12.5px}
+.ap-item.is-muted:hover{color:var(--danger-text);background:color-mix(in srgb,var(--danger) 10%,transparent)}
+
+/* ---------- 更多菜单顶部账号卡（≤900px） ---------- */
+.more-group-account{display:none}
+.more-account-card{
+  padding:10px; border-radius:12px;
+  background:color-mix(in srgb,var(--card) 82%,transparent); border:1px solid var(--line);
+}
+.more-account-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.more-account-card b{font-size:13px;font-family:var(--font-prompt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.more-account-card b.is-plain{font-family:var(--font-ui)}
+.more-account-card-state{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:var(--muted);flex:none}
+.more-account-card small{display:block;font-size:11px;color:var(--muted);margin-top:3px}
+.more-account-card-actions{display:flex;gap:6px;margin-top:8px}
+.more-account-card-actions button{flex:1}
+
+@media (max-width:900px){
+  .account-anchor-wrap{display:none !important}
+  .more-group-account:not([hidden]){display:block}
+  .more-btn.has-account-alert .more-alert-dot{display:block}
+}
+
+/* ---------- 收藏页头云同步胶囊 ---------- */
+.sync-pill{
+  display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:4px 11px;
+  border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--text);
+  font:700 12px/1.25 var(--font-ui); white-space:nowrap;
+}
+.sync-pill:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.sync-pill.is-guest{
+  border-color:color-mix(in srgb,var(--accent) 32%,var(--line));
+  background:var(--accent-soft); color:var(--accent);
+}
+.sync-pill.is-synced{color:var(--muted)}
+.sync-pill.is-synced .sp-dot{background:var(--ok)}
+.sync-pill.is-pending{
+  border-color:color-mix(in srgb,var(--warn) 38%,var(--line));
+  background:var(--warn-soft); color:var(--warn);
+}
+.sync-pill.is-pending .sp-dot{background:var(--warn)}
+.sync-pill.is-syncing{
+  border-color:color-mix(in srgb,var(--accent) 36%,var(--line));
+  background:var(--accent-soft); color:var(--accent);
+}
+.sync-pill.is-error,.sync-pill.is-expired{
+  border-color:color-mix(in srgb,#dc2626 42%,var(--line));
+  background:rgba(220,38,38,.1); color:#dc2626;
+}
+body.dark .sync-pill.is-error,body.dark .sync-pill.is-expired{color:#fca5a5}
+.sync-pill.is-error .sp-dot,.sync-pill.is-expired .sp-dot{background:#dc2626}
+.sync-pill .ui-loader{--loader-size:11px}
+.sp-dot{width:7px;height:7px;border-radius:50%;flex:none}
+
+/* 收藏空状态的「登录同步云端」：原型里是主按钮 */
+.empty-actions button.is-account-primary{
+  border-color:transparent;background:var(--accent);color:var(--on-accent);box-shadow:0 8px 22px var(--accent-glow);
+}
+.empty-actions button.is-account-primary:hover{border-color:transparent;background:var(--accent);color:var(--on-accent)}
+
+/* ---------- 遮罩与实体弹窗（压在遮罩上用 --panel 实体） ---------- */
+/* 比收藏备份弹窗（140）低一层：从合并预览点「先导出本机 JSON」时，备份弹窗叠在上面 */
+.acct-modal-mask{
+  position:fixed; inset:0; z-index:135;
+  display:grid; place-items:center; padding:18px;
+  opacity:0; pointer-events:none;
+  transition:opacity var(--dur-short) ease,display var(--dur-short) allow-discrete;
+  background:var(--mat-scrim); -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+}
+.acct-modal-mask.show{opacity:1;pointer-events:auto}
+.acct-modal-mask.is-stacked{z-index:136}
+.acct-modal-panel{
+  position:relative; width:min(520px,100%); max-height:min(88dvh,640px);
+  display:flex; flex-direction:column; overflow:hidden;
+  border:1px solid var(--popover-line); border-radius:22px;
+  background:var(--panel); color:var(--text); box-shadow:var(--popover-shadow);
+  translate:0 12px; scale:.985;
+  transition:translate var(--dur-short) var(--ease-out),scale var(--dur-short) var(--ease-out);
+}
+.acct-modal-mask.show .acct-modal-panel{translate:0 0;scale:1}
+.acct-modal-panel.is-narrow{width:min(428px,100%)}
+.acct-modal-panel.is-wide{width:min(620px,100%)}
+.acct-modal-head{
+  flex:none; display:flex; align-items:flex-start; justify-content:space-between; gap:12px;
+  padding:20px 22px 14px; border-bottom:1px solid var(--line);
+}
+.acct-modal-head h2{margin:0;font-size:18px;font-weight:800;line-height:1.3}
+.acct-modal-head p{margin:4px 0 0;font-size:12px;color:var(--muted);line-height:1.5}
+.acct-modal-head p b{font-family:var(--font-prompt);color:var(--text)}
+.acct-modal-close{
+  flex:none; width:34px; height:34px; border:0; border-radius:10px;
+  background:transparent; color:var(--muted); font-size:22px; line-height:1;
+  display:grid; place-items:center;
+}
+.acct-modal-close:hover{background:var(--tagbg);color:var(--text)}
+.acct-modal-body{
+  flex:1; min-height:0; overflow-y:auto; padding:16px 22px 18px;
+  scrollbar-width:thin; scrollbar-color:var(--line) transparent;
+}
+.acct-modal-foot{
+  flex:none; display:flex; align-items:center; justify-content:flex-end; gap:8px;
+  padding:12px 22px; border-top:1px solid var(--line); background:var(--panel);
+}
+@media (max-width:600px){
+  .acct-modal-mask{align-items:end;padding:0}
+  .acct-modal-panel,.acct-modal-panel.is-narrow,.acct-modal-panel.is-wide{
+    width:100%; max-height:88dvh; border-radius:22px 22px 0 0; border-bottom:0;
+  }
+  .acct-modal-head{padding:16px 16px 12px}
+  .acct-modal-body{padding:14px 16px 16px}
+  .acct-modal-foot{padding:10px 16px 14px}
+}
+
+/* ---------- 账号专属业务组件 ---------- */
+.acct-field-label{display:block;font-size:12px;font-weight:800;color:var(--muted);margin-bottom:6px}
+.inline-error{margin:8px 0 0;font-size:12px;font-weight:700;color:var(--danger-text);line-height:1.5}
+.inline-hint{margin:8px 0 0;font-size:11.5px;color:var(--muted);line-height:1.55}
+.text-link{
+  border:0; background:transparent; padding:0; color:var(--accent); font:700 12px/1.4 var(--font-ui);
+  text-decoration:underline; text-underline-offset:3px;
+}
+.text-link:disabled{color:var(--muted);text-decoration:none;cursor:default}
+.acct-full{width:100%}
+.acct-actions-top{margin-top:16px}
+.acct-actions-mid{margin-top:14px}
+.acct-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px}
+.acct-row .inline-hint{margin:0}
+.acct-inline{display:flex;gap:8px}
+.acct-inline .panel-action,.acct-wrap .panel-action{white-space:nowrap;flex:none}
+.acct-wrap{display:flex;gap:8px;flex-wrap:wrap;margin-top:11px}
+
+/* 6 位验证码分离输入格 */
+.otp-grid{
+  display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; margin:10px 0 6px;
+}
+.otp-cell{
+  width:100%; aspect-ratio:1 / 1.12; border:1.5px solid var(--line); border-radius:12px;
+  background:var(--card); color:var(--text); text-align:center; padding:0; min-width:0;
+  font:800 22px/1 var(--font-prompt); outline:none;
+  transition:border-color var(--dur-fast),box-shadow var(--dur-fast),background var(--dur-fast);
+}
+.otp-cell:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.otp-cell.is-filled{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--accent-soft);color:var(--accent)}
+.otp-grid.is-compact{gap:6px;max-width:312px}
+.otp-grid.is-compact .otp-cell{font-size:18px;border-radius:10px}
+
+/* 信息分组卡 */
+.sec-card{
+  padding:14px; border:1px solid var(--line); border-radius:15px; background:var(--card);
+}
+.sec-card + .sec-card{margin-top:11px}
+.sec-card.is-accent{
+  border-color:color-mix(in srgb,var(--accent) 32%,var(--line));
+  background:linear-gradient(135deg,color-mix(in srgb,var(--accent-soft) 65%,var(--card)),var(--card));
+}
+.sec-card.is-danger{
+  border-color:color-mix(in srgb,var(--danger) 35%,var(--line));
+  background:color-mix(in srgb,var(--danger) 5%,var(--card));
+}
+.sec-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.sec-head h3{margin:0;font-size:14px;font-weight:800;line-height:1.35}
+.sec-head h3.has-led{display:flex;align-items:center;gap:7px}
+.sec-head p{margin:3px 0 0;font-size:12px;color:var(--muted);line-height:1.5}
+.sec-head-actions{display:flex;gap:6px;flex-wrap:wrap;flex:none}
+.sec-card.is-danger .sec-head h3{color:var(--danger-text)}
+.sec-divider{margin-top:11px;padding-top:11px;border-top:1px dashed var(--line)}
+
+/* 合并预览三格统计 */
+.merge-stats{
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:0 0 12px;
+}
+.merge-stat{
+  padding:10px 11px; border-radius:12px; border:1px solid var(--line); background:var(--tagbg);
+}
+.merge-stat.is-result{
+  border-color:color-mix(in srgb,var(--accent) 40%,var(--line));
+  background:var(--accent-soft);
+}
+.merge-stat dt{font-size:11px;font-weight:700;color:var(--muted)}
+.merge-stat dd{margin:4px 0 0;font-size:18px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--text)}
+.merge-stat.is-result dd{color:var(--accent)}
+.merge-stat small{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+
+.radio-cards{display:grid;gap:8px;margin-top:10px}
+.radio-card{
+  display:flex; align-items:flex-start; gap:10px; padding:11px 12px;
+  border:1px solid var(--line); border-radius:13px; background:var(--tagbg); cursor:pointer;
+}
+.radio-card:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.radio-card input{margin:3px 0 0;width:16px;height:16px;accent-color:var(--accent);flex:none}
+.radio-card b{display:block;font-size:13px;color:var(--text)}
+.radio-card small{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;line-height:1.5}
+
+/* 同步范围对照 */
+.scope-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.scope-box{
+  padding:10px 11px; border-radius:11px; background:var(--tagbg); border:1px solid var(--line);
+  font-size:12px; line-height:1.55;
+}
+.scope-box strong{display:block;font-size:11.5px;margin-bottom:4px}
+.scope-box.is-on strong{color:var(--ok)}
+.scope-box.is-off strong{color:var(--muted)}
+
+/* 云端历史快照行 */
+.snap-list{display:grid;gap:7px;margin-top:10px}
+.snap-row{
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  padding:10px 12px; border-radius:12px; border:1px solid var(--line); background:var(--tagbg);
+}
+.snap-meta b{display:block;font-size:13px;font-variant-numeric:tabular-nums}
+.snap-meta b span{font-weight:600;color:var(--muted);font-size:11.5px}
+.snap-meta small{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
+.snap-empty{margin:10px 0 0;font-size:12px;color:var(--muted)}
+
+/* 内联警示确认条 */
+.guard-box{
+  margin-top:10px; padding:12px; border-radius:13px;
+  border:1px solid color-mix(in srgb,var(--warn) 45%,var(--line));
+  background:var(--warn-soft); font-size:12px; line-height:1.55;
+}
+.guard-box b{display:block;color:var(--text);margin-bottom:4px}
+.guard-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+
+/* 进度条 */
+.progress-head{display:flex;justify-content:space-between;font-size:12px;margin-top:12px;font-weight:700}
+.progress-track{height:7px;border-radius:999px;background:var(--tagbg);overflow:hidden;margin-top:10px}
+.progress-fill{height:100%;border-radius:inherit;background:var(--accent);transition:width var(--dur-short) var(--ease-out)}
+
+/* 隐私清单 */
+.privacy-list{margin:6px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted);line-height:1.65}
+.privacy-list li+li{margin-top:3px}
+
+/* 注销确认勾选 */
+.acct-check{display:flex;align-items:flex-start;gap:8px;margin-top:11px;font-size:12.5px;cursor:pointer}
+.acct-check input{margin-top:3px;accent-color:#dc2626}
+
+/* 结果栏的「云端历史」跟着「备份与恢复」一起出现（备份按钮只在全部收藏里显示） */
+.favorites-view-backup-btn[hidden] ~ .favorites-cloud-history-btn{display:none !important}
+.favorites-cloud-history-btn{gap:6px}
+@media(max-width:390px){.favorites-cloud-history-btn{width:100%}}
+
+/* 收藏备份弹窗顶部的云同步节、设置抽屉的账号摘要与说明 */
+.favorites-cloud-section{margin-bottom:12px}
+.account-settings-summary{margin-bottom:12px}
+.account-settings-summary .sec-head h3{font-size:13.5px}
+.account-settings-note{margin:12px 0 0}
+
+@media (max-width:600px){
+  .merge-stats,.scope-grid{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){
+  .sync-dot.is-syncing,.ap-sync-led.is-syncing{animation:none}
+}

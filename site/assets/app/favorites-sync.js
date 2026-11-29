@@ -583,7 +583,8 @@ export function createFavoritesSync({
     stop();
     userId = id;
     started = true;
-    setState({ userId: id, error: null });
+    // 重新登录后再开：先清掉上一次的「登录失效」，否则界面会按旧状态继续显示已过期。
+    setState({ userId: id, error: null, ...(state.state === 'signed-out' ? { state: 'idle' } : {}) });
     const { subscribeLibrary } = await libraryStore();
     unsubscribe = subscribeLibrary((library, meta) => {
       if (meta?.source !== 'local') return;
@@ -672,6 +673,13 @@ export function createFavoritesSync({
     return { ok: true, pending };
   }
 
+  // 此刻还有多少条改动没上传（退出登录前的守卫用）；没合并过的设备返回 0。
+  async function pendingCount() {
+    const mirror = readMirror(getStorage());
+    if (!mirror || !userId || mirror.userId !== userId) return 0;
+    return diffLibrary(await snapshotLibrary(), mirror, rejected).length;
+  }
+
   // 这台设备是否已和该账号合并过（有它的镜像）。
   function isLinked(id = userId) {
     const mirror = readMirror(getStorage());
@@ -688,7 +696,7 @@ export function createFavoritesSync({
     return (await api(`${URLS.snapshots}/${day}`, null, 'GET')).library;
   }
 
-  return { start, stop, syncNow, status, subscribe, previewLink, link, unlink, isLinked, listSnapshots, readSnapshot };
+  return { start, stop, syncNow, status, subscribe, previewLink, link, unlink, isLinked, pendingCount, listSnapshots, readSnapshot };
 }
 
 let defaultSync = null;
