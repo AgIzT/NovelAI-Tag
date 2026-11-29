@@ -693,7 +693,8 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   const landscape = i => ({ id: `l-${i}`, title: '横图', image: `l-${i}.webp`, imageWidth: 1216, imageHeight: 832, tags: 'tag' });
 
   assert.equal(cardSpan(landscape(0), 3), 2);
-  assert.equal(cardSpan(landscape(0), 2), 1, '两列不跨');
+  assert.equal(cardSpan(landscape(0), 2), 2, '两列时横图占满整行');
+  assert.equal(cardSpan(landscape(0), 1), 1, '一列不跨');
   assert.equal(cardSpan(portrait(0), 5), 1);
   assert.equal(cardSpan({ id: 'square', image: 's.webp', imageWidth: 1024, imageHeight: 1024 }, 5), 1, '方图不跨');
   assert.equal(cardSpan({ id: 'text', title: '无图', tags: 'tag' }, 5), 1);
@@ -760,13 +761,21 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   computeLayout({ previous: new Map(state.placements.map(p => [p.entry, p])), preserveColumns: true });
   assert.deepEqual(geometry(), afterReplay, '重放与从头排一致');
 
-  // 收窄到两列：不再跨列，回到逐列累计。
+  // 收窄到两列：横图卡占满整行，仍不重叠、不越界。
   masonry.clientWidth = 600;
   computeLayout();
   assert.equal(state.colN, 2);
+  assert.ok(state.layoutSpans);
+  assert.ok(state.placements.every(p => p.span === 1 || (p.col === 0 && p.width === state.itemWidth * 2 + densityConfig().gap)));
+  checkGeometry('两列');
+
+  // 一列：不跨，回到逐列累计。
+  masonry.clientWidth = 400;
+  computeLayout();
+  assert.equal(state.colN, 1);
   assert.equal(state.layoutSpans, false);
   assert.ok(state.placements.every(p => p.span === 1 && p.width === state.itemWidth));
-  checkGeometry('两列');
+  checkGeometry('一列');
 
   document.querySelector = originalQuery;
   if (saved.innerWidth === undefined) delete window.innerWidth;

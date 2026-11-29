@@ -557,9 +557,9 @@ function layoutMetrics() {
   return { m, cfg, n, itemWidth, width };
 }
 
-/* 横图卡跨两列：三列以上时，封面宽高比 ≥ 1.2 的卡占相邻两列，横图不再挤成竖图一半高的一条。
-   两列（手机标准档）跨列就是整行，上下空洞太大，不跨。 */
-export const CARD_SPAN_MIN_COLUMNS = 3;
+/* 横图卡跨两列：两列以上时，封面宽高比 ≥ 1.2 的卡占相邻两列，横图不再挤成竖图一半高的一条。
+   两列（手机标准档）时跨列就是占满整行。 */
+export const CARD_SPAN_MIN_COLUMNS = 2;
 export const CARD_SPAN_MIN_ASPECT = 1.2;
 /* 相邻两列高差在 0.25 个卡宽以内才直接放横图卡；不平就让后面的卡先放（最多等 3 张）补平。
    等满 3 张仍不平：高差不超过 0.45 个卡宽照样跨两列，再大就退回单列，免得底下留一大块空洞。
