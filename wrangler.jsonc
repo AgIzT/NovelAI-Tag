@@ -8,12 +8,32 @@
       "vars": {
         "ATLAS_DATA_HOSTS": "*",
         "SITE_METRICS_ENABLED": "false",
-        "ATLAS_DATA_PREFIX": "data"
+        "ATLAS_DATA_PREFIX": "data",
+        "ACCOUNTS_ENABLED": "true",
+        "ACCOUNT_EMAIL_FROM": "noreply@naitag.com",
+        "ACCOUNT_EMAIL_MODE": "allowlist"
       },
       "r2_buckets": [
         {
           "binding": "ATLAS_DATA_BUCKET",
           "bucket_name": "novelai-tag-assets"
+        },
+        {
+          "binding": "USER_SNAPSHOTS",
+          "bucket_name": "novelai-tag-user-snapshots-preview"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "USER_DB",
+          "database_name": "novelai-tag-users-preview",
+          "database_id": "ff7e8fcb-bbc3-4cd5-8e4d-c62af0095307"
+        }
+      ],
+      "services": [
+        {
+          "binding": "ACCOUNT_MAILER",
+          "service": "novelai-tag-account-mailer"
         }
       ]
     },
@@ -26,7 +46,9 @@
         "FAVORITES_PICKUP_ENABLED": "true",
         "ATLAS_DATA_HOSTS": "novelai.quicktagcloud.com",
         "ATLAS_DATA_PREFIX": "data",
-        "ATLAS_DATA_POINTER": "v2/current.json"
+        "ATLAS_DATA_POINTER": "v2/current.json",
+        "ACCOUNTS_ENABLED": "false",
+        "ACCOUNT_EMAIL_FROM": "noreply@naitag.com"
       },
       "r2_buckets": [
         {
@@ -36,6 +58,10 @@
         {
           "binding": "ATLAS_DATA_BUCKET",
           "bucket_name": "novelai-tag-assets"
+        },
+        {
+          "binding": "USER_SNAPSHOTS",
+          "bucket_name": "novelai-tag-user-snapshots"
         }
       ],
       "d1_databases": [
@@ -43,6 +69,17 @@
           "binding": "COMMUNITY_DB",
           "database_name": "novelai-tag-community",
           "database_id": "7388e38b-b28d-47f4-85d2-21ce3a3b9131"
+        },
+        {
+          "binding": "USER_DB",
+          "database_name": "novelai-tag-users",
+          "database_id": "4ea45026-b0cf-40b0-be6c-3c4277e4095c"
+        }
+      ],
+      "services": [
+        {
+          "binding": "ACCOUNT_MAILER",
+          "service": "novelai-tag-account-mailer"
         }
       ]
     }
