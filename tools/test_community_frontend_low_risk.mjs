@@ -237,6 +237,7 @@ ${source}`;
   };
   let editorSource = stripImports(await readFile(new URL('../site/assets/admin/editor.js', import.meta.url), 'utf8'));
   editorSource = `
+import { isCatalogItem } from ${JSON.stringify(new URL('../site/assets/admin/state.js', import.meta.url).href)};
 const fetchCommunityAsset = (...args) => globalThis.__adminEditor401Test.fetchCommunityAsset(...args);
 const mutateCommunity = (...args) => globalThis.__adminEditor401Test.mutateCommunity(...args);
 const readImageParams = (...args) => globalThis.__adminEditor401Test.readImageParams(...args);
@@ -250,6 +251,9 @@ ${editorSource}`;
       images: [{ index: 0, params: { source: 'NovelAI', via: 'stealth', verified: false }, origKey: `community/img/${id}/0.png` }],
     });
 
+    editor.verifyPendingParams({ ...item('historic'), catalogSource: 'production-public' });
+    await nextTurn();
+    assert.equal(assetCalls, 0, '仅用于预览精选的公开作品不得触发后台复检与回写');
     const assetItem = item('asset401');
     editor.verifyPendingParams(assetItem);
     await nextTurn();

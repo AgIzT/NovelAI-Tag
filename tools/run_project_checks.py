@@ -433,7 +433,7 @@ CHECKS = (
     Check("community_preview_catalog", "node", ("tools/test_community_preview_catalog.mjs",),
           ("tools/test_community_preview_catalog.mjs", "functions/_community-preview.js", "functions/api/community.js",
            "functions/api/community-likes/[id].js", "functions/_share.js", "site/assets/app/community-codex.js") + MODERATION_INPUTS,
-          r"^community preview public catalog and isolated votes: PASS$"),
+          r"^community preview public catalog, isolated votes and featured moderation: PASS$"),
     Check("community_legacy_route", "node", ("tools/test_community_router_url.mjs",),
           ("tools/test_community_router_url.mjs", "site/assets/community/legacy-route.js", "site/assets/app/router.js"),
           r"^community router URL tests passed$"),

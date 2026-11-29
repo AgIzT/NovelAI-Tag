@@ -1,6 +1,6 @@
 import {
   $, $$, state, STATUS_LABELS, FEEDBACK_LABELS, currentItems, selectedItem, selectedFeedback,
-  isBatchActionAllowed, feedbackDirectory, feedbackProgressStatus, feedbackProgressInfo,
+  isBatchActionAllowed, feedbackDirectory, feedbackProgressStatus, feedbackProgressInfo, isCatalogItem, batchItems,
 } from './state.js';
 import {
   token, setToken, clearToken, getCommunity, getStats, mutateCommunity,
@@ -100,6 +100,21 @@ function bindTopbar() {
 }
 
 function bindNavigation() {
+  $('#app').addEventListener('click', event => {
+    if (!event.target.closest('[data-open-published]') || state.busy || !confirmDiscardChanges()) return;
+    clearDirty(false);
+    state.view = 'content';
+    state.status = 'approved';
+    state.selectedId = '';
+    state.category = '';
+    state.nsfw = '';
+    clearTimeout(searchTimer);
+    state.query = '';
+    $('#globalSearch').value = '';
+    resetSelection();
+    resetBatchFailures();
+    loadCurrent();
+  });
   $$('.nav-item').forEach(btn => {
     btn.addEventListener('click', () => {
       const view = btn.dataset.view || 'dashboard';
@@ -152,15 +167,7 @@ function bindDelegates() {
       return;
     }
     if (event.target.id === 'selectAllVisible') {
-      if (state.busy) return;
-      const ids = currentItems().map(item => item.id);
-      for (const id of ids) {
-        if (event.target.checked) state.selectedIds.add(id);
-        else state.selectedIds.delete(id);
-      }
-      state.lastSelectedId = '';
-      renderToolbar();
-      syncSelectionControls();
+      setVisibleSelection(event.target.checked);
     }
   });
 
@@ -296,7 +303,7 @@ function bindKeyboard() {
         runFeedbackAction('save');
       } else if (state.view !== 'dashboard' && selectedItem()) {
         event.preventDefault();
-        runCommunityAction('update');
+        runCommunityAction(isCatalogItem(selectedItem()) ? 'preview-feature' : 'update');
       }
       return;
     }
@@ -362,6 +369,8 @@ async function loadCurrent({ feedbackCursor = '' } = {}) {
       const data = await getStats({ signal: controller.signal });
       if (seq !== loadSeq) return;
       state.stats = data;
+      state.previewCatalog = data.previewCatalog === true;
+      state.catalogNotice = data.dataNotice || '';
       state.items = [];
       state.feedbackItems = [];
       state.selectedId = '';
@@ -379,6 +388,8 @@ async function loadCurrent({ feedbackCursor = '' } = {}) {
     } else {
       const data = await getCommunity(status, { signal: controller.signal });
       if (seq !== loadSeq) return;
+      state.previewCatalog = data.previewCatalog === true;
+      state.catalogNotice = data.dataNotice || '';
       state.items = data.items || [];
       if (!state.items.some(item => item.id === state.selectedId)) {
         state.selectedId = shouldAutoOpenDetail() ? state.items[0]?.id || '' : '';
@@ -433,6 +444,24 @@ async function runCommunityAction(action, fromRow = null) {
   if (state.busy || state.loading) return;
   const selected = selectedItem();
   const item = fromRow?.item || selected;
+  if (state.view !== 'content' || item?.status !== state.status) return;
+  if (isCatalogItem(item)) {
+    if (action !== 'preview-feature' || item.status !== 'approved') return;
+    const featured = $('#editFeatured').checked;
+    setBusy(true);
+    try {
+      const data = await mutateCommunity('preview-feature', { id: item.id, featured });
+      replaceItem(data.item);
+      clearDirty(false);
+      renderWorkspace();
+      toast('已保存预览精选');
+    } catch (error) {
+      handleError(error);
+    } finally {
+      setBusy(false);
+    }
+    return;
+  }
   if (!item || !isCommunityActionAllowed(item.status, action)) return;
 
   const editingThis = item.id === selected?.id;
@@ -482,7 +511,8 @@ async function runCommunityAction(action, fromRow = null) {
 
 async function runBatch(action, options = {}) {
   if (state.busy || state.loading || !isBatchActionAllowed(state.status, action)) return;
-  const requestedIds = (options.ids || Array.from(state.selectedIds)).filter(Boolean);
+  const allowedIds = new Set(batchItems(state.items).map(item => item.id));
+  const requestedIds = (options.ids || Array.from(state.selectedIds)).filter(id => allowedIds.has(id));
   const ids = requestedIds.slice(0, 100);
   const deferredCount = Math.max(0, requestedIds.length - ids.length);
   if (!ids.length) {
@@ -651,9 +681,9 @@ async function copyFeedback(id) {
 
 function toggleSelection(id, checked, useRange) {
   if (!id || state.busy) return;
-  const items = currentItems();
-  const ids = items.map(item => item.id);
+  const ids = batchItems().map(item => item.id);
   const index = ids.indexOf(id);
+  if (index < 0) return;
   const anchor = ids.indexOf(state.lastSelectedId);
   if (useRange && index >= 0 && anchor >= 0) {
     const start = Math.min(index, anchor);
@@ -702,7 +732,7 @@ function closeDetail() {
 
 function setVisibleSelection(checked) {
   if (state.busy) return;
-  for (const item of currentItems()) {
+  for (const item of batchItems()) {
     if (checked) state.selectedIds.add(item.id);
     else state.selectedIds.delete(item.id);
   }
@@ -916,7 +946,7 @@ function renderWorkspace() {
 }
 
 function pruneSelection() {
-  const ids = new Set(state.items.map(item => item.id));
+  const ids = new Set(batchItems(state.items).map(item => item.id));
   for (const id of Array.from(state.selectedIds)) {
     if (!ids.has(id)) state.selectedIds.delete(id);
   }
@@ -938,7 +968,7 @@ function setBusy(busy) {
   document.querySelectorAll('[data-action], [data-batch-action], [data-feedback-action], [data-retry-failed], [data-content-status], [data-feedback-status]').forEach(control => {
     control.disabled = busy;
   });
-  document.querySelectorAll('#statusFilter, #categoryFilter, #nsfwFilter, #batchCategory, #feedbackProgressSelect, #feedbackReply, [data-select-id]').forEach(control => {
+  document.querySelectorAll('#statusFilter, #categoryFilter, #nsfwFilter, #batchCategory, #feedbackProgressSelect, #feedbackReply, #editFeatured, [data-select-id]').forEach(control => {
     control.disabled = busy;
   });
   const publicVisible = $('#feedbackPublicVisible');
@@ -946,7 +976,7 @@ function setBusy(busy) {
     publicVisible.disabled = busy;
   }
   const selectAll = $('#selectAllVisible');
-  if (selectAll) selectAll.disabled = busy || currentItems().length === 0;
+  if (selectAll) selectAll.disabled = busy || !batchItems().length;
   if (state.view === 'feedback') renderToolbar();
 }
 

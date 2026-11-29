@@ -149,6 +149,9 @@ html.motion-off :is(.icon-action,.ghost-btn,.primary-btn,.danger-btn,.soft-btn):
 .stat-card::after{content:"";position:absolute;right:-18px;bottom:-22px;width:62px;height:62px;border-radius:50%;background:var(--accent-soft);opacity:.62}
 .stat-card span{display:block;position:relative;z-index:1;color:var(--muted);font-size:11px;font-weight:800}
 .stat-card b{display:block;position:relative;z-index:1;margin-top:8px;font-size:25px;line-height:1;color:var(--text)}
+.published-shortcut{text-align:left;cursor:pointer}
+.published-shortcut span:last-child{margin-top:5px;color:var(--accent)}
+.published-shortcut:hover{border-color:var(--accent)}
 .dash-split{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(240px,.8fr);gap:10px}
 .dash-box{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:14px}
 .dash-box h2{margin:0 0 11px;font-size:14px}
@@ -230,6 +233,7 @@ html.motion-off :is(.icon-action,.ghost-btn,.primary-btn,.danger-btn,.soft-btn):
 .content-row.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-glow)}
 .content-row.is-busy,.content-row[aria-busy="true"]{opacity:.64;pointer-events:none}
 .content-row>input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--accent)}
+.content-row>.thumb:first-child{grid-column:2}
 .thumb{display:block;width:68px;height:68px;border:1px solid var(--line);border-radius:11px;background:var(--tagbg);object-fit:contain}
 .thumb.empty{display:grid;place-items:center;color:var(--muted);font-size:10px;font-weight:900}
 .row-main{min-width:0}

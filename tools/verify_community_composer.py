@@ -29,6 +29,8 @@ ADMIN[0]['negative'] = ''
 ADMIN[0]['images'][0].update(rawTag='first image detail', negative='first image negative')
 ADMIN[0]['images'].append({'file': '/qa/2-b.svg', 'rawTag': 'second image detail', 'negative': ''})
 ADMIN[0]['duplicateImages'] = [{'index': 0, 'ids': ['相同文件样例']}]
+HISTORICAL = dict(fixture_entry(1, '历史公开作品'), id='0', status='approved',
+                  catalogSource='production-public', featured=False, featuredAt=0)
 
 
 def png(number):
@@ -49,10 +51,15 @@ class Server(Handler):
         if path == '/api/admin/community/topic':
             return self.reply({'ok': True, 'topic': TOPIC})
         if path == '/api/admin/community/stats':
-            return self.reply({'counts': {'pending': len(ADMIN)}, 'categories': {}, 'images': 3, 'total': 3})
+            rows = [*ADMIN, HISTORICAL]
+            counts = {s: sum(row['status'] == s for row in rows) for s in ('pending', 'approved', 'rejected')}
+            return self.reply({'previewCatalog': True, 'counts': counts, 'categories': {}, 'images': 3, 'total': len(rows)})
         if path == '/api/admin/community':
             status = parse_qs(urlparse(self.path).query).get('status', ['pending'])[0]
-            return self.reply({'ok': True, 'items': [row for row in ADMIN if row['status'] == status]})
+            rows = [row for row in ADMIN if row['status'] == status]
+            if status == 'approved':
+                rows.insert(1, HISTORICAL)
+            return self.reply({'ok': True, 'previewCatalog': True, 'items': rows})
         return super().do_GET()
 
     def do_POST(self):
@@ -83,6 +90,20 @@ class Server(Handler):
             return self.reply(dict(ok=True, id=data['id'], **status))
         if path.startswith('/api/admin/community/'):
             action = path.rsplit('/', 1)[-1]
+            if action == 'preview-feature':
+                assert set(data) == {'id', 'featured'} and data['id'] == HISTORICAL['id']
+                assert type(data['featured']) is bool
+                HISTORICAL['featured'] = data['featured']
+                REVIEWS.append(dict(data, action=action))
+                return self.reply({'ok': True, 'item': HISTORICAL})
+            if action == 'batch':
+                assert data['action'] == 'moveCategory' and data['status'] == 'approved'
+                rows = [row for row in ADMIN if row['status'] == 'approved']
+                assert set(data['ids']) == {row['id'] for row in rows}
+                for row in rows:
+                    row['category'] = [data['category']]
+                REVIEWS.append(data)
+                return self.reply({'ok': True, 'succeeded': [{'id': row['id'], 'item': row} for row in rows]})
             if action == 'topic':
                 if data['revision'] != TOPIC['revision']:
                     return self.reply({'error': '话题刚被修改'}, status=409)
@@ -319,11 +340,45 @@ def main(out=OUT):
         assert cdp.eval("!document.body.classList.contains('detail-open')")
         click('.queue-review-card [data-queue-action=approve]')
         wait_for(cdp, "document.querySelectorAll('.content-row').length===0", 'mobile approve')
+        click('#empty [data-open-published]')
+        wait_for(cdp, """Boolean(document.querySelector('[data-pick-id="0"]'))""", 'historical work reachable from empty pending queue')
+        click('[data-pick-id="0"]')
+        assert cdp.eval("document.querySelector('#detail [data-action]').dataset.action==='preview-feature' && document.querySelectorAll('#detail [data-action]').length===1")
+        assert cdp.eval("!document.querySelector('#editTitle, #editNominate, #editNsfw, input[name=coverIndex]')")
+        click('input[name=galleryIndex][value="0"]')
+        assert cdp.eval("document.querySelector('#detail').dataset.dirty==='false'")
+        click('#editFeatured')
+        click('[data-action=preview-feature]')
+        history_row = """document.querySelector('[data-id="0"]')"""
+        wait_for(cdp, f"{history_row}.textContent.includes('预览精选')", 'preview feature badge after save')
+        assert HISTORICAL['featured'] and REVIEWS[-1] == {'action': 'preview-feature', 'id': '0', 'featured': True}
+        click('#reloadBtn')
+        wait_for(cdp, f"{history_row}?.textContent.includes('预览精选') && document.querySelector('#editFeatured')?.checked", 'saved preview selection after refresh')
+        click('#editFeatured')
+        click('[data-action=preview-feature]')
+        wait_for(cdp, f"!{history_row}.textContent.includes('预览精选')", 'clear the preview feature badge')
+        assert not HISTORICAL['featured'] and REVIEWS[-1] == {'action': 'preview-feature', 'id': '0', 'featured': False}
+        key(' ')
+        assert cdp.eval("!document.querySelector('[data-batch-action]')")
+        click('#detail [data-detail-close]')
+        click('#selectAllVisible')
+        assert cdp.eval("document.querySelectorAll('[data-select-id]:checked').length === 2")
+        assert '已选 2 条' in cdp.eval("document.querySelector('#toolbar').innerText")
+        assert not cdp.eval(f"{history_row}.querySelector('[data-select-id]') !== null")
+        cdp.eval("document.querySelector('#batchCategory').value='人物'")
+        click('[data-batch-action=moveCategory]')
+        wait_for(cdp, "!document.querySelector('[data-batch-action]')", 'bulk edit includes only local approved submissions')
+        assert REVIEWS[-1]['action'] == 'moveCategory' and '0' not in REVIEWS[-1]['ids']
+        click('[data-view=dashboard]')
+        wait_for(cdp, "Boolean(document.querySelector('#dashboardPanel [data-open-published]'))", 'dashboard feature shortcut')
+        click('#dashboardPanel [data-open-published]')
+        wait_for(cdp, f"{history_row} && !{history_row}.textContent.includes('预览精选')", 'dashboard opens the saved catalog')
         check_no_errors(cdp)
         (out / 'composer-report.json').write_text(json.dumps({
             'status': 'PASS', 'atlasUnclaimedRequests': atlas_requests, 'inspectionSubmitRequests': 0,
             'unclaimed': ['search input', 'relay panel and textarea', 'settings dialog'],
-            'galleryDrafts': ['drop', 'paste'], 'submittedFixtureWorks': len(JOB)
+            'galleryDrafts': ['drop', 'paste'], 'submittedFixtureWorks': len(JOB),
+            'previewFeatured': ['dashboard', 'empty pending', 'feature', 'refresh', 'clear', 'excluded from batch']
         }, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         print('PASS atlas and site search leave image gestures alone, explicit local inspection, gallery drop and paste, consent, per-image roles, batch retry, owner edit/withdraw, topic, review hotkeys, mobile controls')
         return 0

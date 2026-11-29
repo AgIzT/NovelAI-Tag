@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { onRequestGet as browse } from '../functions/api/community.js';
+import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
 import { onRequestPut as like, onRequestDelete as unlike } from '../functions/api/community-likes/[id].js';
 import { renderShareResponse } from '../functions/_share.js';
 import { readProductionCatalog } from '../functions/_community-preview.js';
@@ -12,6 +13,7 @@ const production = 'https://novelai.quicktagcloud.com';
 const now = Date.now();
 const bucket = new MemoryR2();
 const env = {
+  ADMIN_TOKEN: 'private-test-admin',
   COMMUNITY_PREVIEW_CATALOG: 'production-public', STRINGS_BUCKET: bucket, STRINGS_PUBLIC_BASE: '/r2',
   COMMUNITY_DB: new SqliteD1(await readMigrations('0001_community_likes.sql', '0002_engagement_tombstones.sql')),
   COMMUNITY_LIKES_ENABLED: 'true', ENGAGEMENT_COOKIE_SECRET: 'local-preview-secret-long-enough-for-test', RATE_LIMIT_SALT: 'test',
@@ -44,6 +46,17 @@ const list = async (query = '', settings = env, cookie) =>
   (await browse(context('/api/community' + query, 'GET', cookie, settings))).json();
 const vote = (method, id, cookie) => (method === 'PUT' ? like : unlike)(context('/api/community-likes/' + id, method, cookie));
 const share = async id => (await renderShareResponse(context('/share/community/' + id))).text();
+function admin(route = '', { status = '', body, settings = env, token = env.ADMIN_TOKEN } = {}) {
+  const path = '/api/admin/community/' + route + (status ? '?status=' + status : '');
+  const init = { headers: { authorization: 'Bearer ' + token } };
+  if (body !== undefined) Object.assign(init, { method: 'POST', body: JSON.stringify(body) });
+  return (body === undefined ? adminGet : adminPost)({
+    env: settings, params: { path: [route] }, request: new Request(origin + path, init),
+  });
+}
+const mark = (id, featured, options) => admin('preview-feature', { body: { id, featured }, ...options });
+const approved = async () => (await admin('', { status: 'approved' })).json();
+const settingsKey = 'community/settings/preview-featured.json';
 
 try {
   const full = await list('?token=private-query');
@@ -72,11 +85,76 @@ try {
   assert.equal((await (await vote('DELETE', old.id, actor)).json()).likeCount, 0);
   assert.equal((await vote('PUT', removed.id)).status, 404);
 
+  // 管理列表复用已发布队列。旧图可只有文件名，旧 ID 可为数字 0，缺少时间戳不补成现在。
+  const legacy = { ...old, id: 0, category: 'scene', images: ['archive.jpg'], createdAt: 0 };
+  const inherited = { ...old, id: '55555555', featured: true, featuredAt: now - 15 * 86400000 };
+  upstream = () => Response.json({ entries: [old, legacy, inherited, { ...published, title: '重号' }, removed, withdrawn] });
+  const beforePending = gets.length;
+  assert.equal((await (await admin('', { status: 'pending' })).json()).previewCatalog, true);
+  assert.equal((await mark(old.id, true, { token: 'wrong' })).status, 401);
+  assert.equal((await mark(old.id, 'true')).status, 400);
+  assert.equal(gets.length, beforePending);
+  const rows = await approved();
+  assert.equal(rows.previewCatalog, true);
+  assert.deepEqual(new Set(rows.items.map(e => e.id)), new Set([old.id, published.id, inherited.id, '0']));
+  assert.equal(rows.items.find(e => e.id === published.id).title, published.title);
+  const zero = rows.items.find(e => e.id === '0');
+  assert.deepEqual(zero.category, ['场景']);
+  assert.equal(zero.createdAt, 0);
+  assert.equal(zero.status, 'approved');
+  assert.match(zero.images[0].file, /^https:\/\/.+\/images\/strings\/archive.jpg$/);
+  assert.equal(zero.catalogSource, 'production-public');
+  const stats = await (await admin('stats')).json();
+  assert.equal(stats.counts.approved, rows.items.length);
+  assert.equal(stats.total, rows.items.length);
+  assert.equal(stats.previewCatalog, true);
+  const initialRevision = (await list()).revision;
+  const localKeys = [...bucket.objects.keys()].sort();
+  assert.equal((await mark(published.id, true)).status, 409);
+  assert.equal((await mark(removed.id, true)).status, 404);
+  assert.equal((await admin('update', { body: { id: old.id, edits: { title: 'changed' } } })).status, 404);
+  assert.equal((await admin('delete', { body: { id: old.id } })).status, 404);
+  assert.equal((await admin('batch', { body: { ids: [old.id], action: 'preview-feature', featured: true } })).status, 400);
+  assert.deepEqual([...bucket.objects.keys()].sort(), localKeys);
+
+  const first = await (await mark(old.id, true)).json();
+  assert.ok(first.ok && first.item.featured && first.item.featuredAt >= now);
+  const firstRevision = await bucket.head(settingsKey);
+  assert.equal((await (await mark(old.id, true)).json()).item.featuredAt, first.item.featuredAt);
+  assert.equal((await bucket.head(settingsKey)).etag, firstRevision.etag);
+  const selected = await list();
+  assert.notEqual(selected.revision, initialRevision);
+  assert.equal(adaptCommunityCodex(selected).entries.find(e => e.id === old.id).featuredAt, first.item.featuredAt);
+  assert.equal((await approved()).items.find(e => e.id === old.id).featured, true);
+
+  // 强制两位维护者拿到同一版，随后分别选旧数字稿、取消正式精选。
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let readers = 0;
+  bucket.afterGet = async key => {
+    if (key !== settingsKey) return;
+    if (++readers === 2) { bucket.afterGet = null; release(); }
+    await gate;
+  };
+  const concurrent = await Promise.all([mark(0, true), mark(inherited.id, false)]);
+  assert.deepEqual(concurrent.map(res => res.status), [200, 200]);
+  const afterRace = (await list()).entries;
+  assert.equal(afterRace.find(e => e.id === 0).featured, true);
+  assert.equal(afterRace.find(e => e.id === inherited.id).featured, false);
+  assert.equal(afterRace.find(e => e.id === old.id).featuredAt, first.item.featuredAt);
+  assert.deepEqual(Object.keys(JSON.parse(bucket.objects.get(settingsKey))).sort(), ['0', old.id, inherited.id].sort());
+  assert.deepEqual([...bucket.objects.keys()].filter(key => key !== settingsKey).sort(), localKeys);
+  assert.equal((await (await mark(inherited.id, true)).json()).item.featuredAt, inherited.featuredAt);
+  assert.equal((await (await mark(0, false)).json()).item.featured, false);
+  assert.deepEqual(JSON.parse(bucket.objects.get(settingsKey)), { [old.id]: first.item.featuredAt });
+
   // 下架后不保留曾经获取的作品。公开源消失也不能吞掉新批准的测试稿。
   upstream = () => Response.json({ entries: [], revision: 'upstream-v2' });
   assert.notEqual((await list()).revision, full.revision);
   assert.deepEqual((await list()).entries.map(e => e.id), [published.id]);
   assert.equal((await vote('PUT', old.id)).status, 404);
+  assert.equal((await mark(old.id, false)).status, 404);
+  assert.deepEqual((await approved()).items.map(e => e.id), [published.id]);
   assert.ok(!(await share(old.id)).includes(old.title));
   let canceled = false;
   upstream = () => new Response(new ReadableStream({
@@ -91,6 +169,10 @@ try {
     const partial = await list();
     assert.deepEqual(partial.entries.map(e => e.id), [published.id]);
     assert.match(adaptCommunityCodex(partial).dataNotice, /正式站公开作品/);
+    const localOnly = await approved();
+    assert.deepEqual(localOnly.items.map(e => e.id), [published.id]);
+    assert.match(localOnly.dataNotice, /正式站公开作品/);
+    assert.match((await (await admin('stats')).json()).dataNotice, /正式站公开作品/);
     assert.equal((await vote('PUT', published.id)).status, 200);
   }
   const noBucket = { ...env, STRINGS_BUCKET: undefined };
@@ -103,6 +185,10 @@ try {
   assert.ok(!(await share(old.id)).includes(old.title), '门控稿不得进入分享元数据');
   const start = gets.length;
   const plain = { ...env, COMMUNITY_PREVIEW_CATALOG: undefined };
+  assert.equal((await mark(old.id, true, { settings: plain })).status, 404);
+  const regular = await (await admin('', { status: 'approved', settings: plain })).json();
+  assert.deepEqual(regular.items.map(e => e.id), [published.id]);
+  assert.equal(regular.previewCatalog, undefined);
   assert.deepEqual((await list('', plain)).entries.map(e => e.id), [published.id]);
   assert.equal((await like(context('/api/community-likes/' + old.id, 'PUT', actor, plain))).status, 404);
   assert.equal(gets.length, start, '普通环境只访问自身绑定');
@@ -117,4 +203,4 @@ try {
 } finally {
   globalThis.fetch = originalFetch;
 }
-console.log('community preview public catalog and isolated votes: PASS');
+console.log('community preview public catalog, isolated votes and featured moderation: PASS');

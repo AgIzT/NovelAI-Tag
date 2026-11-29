@@ -47,6 +47,8 @@ export const state = {
   feedbackItems: [],
   feedbackPage: { offset: 0, total: 0, nextCursor: '', previousCursor: '' },
   stats: null,
+  previewCatalog: false,
+  catalogNotice: '',
   selectedId: '',
   selectedFeedbackId: '',
   selectedIds: new Set(),
@@ -97,6 +99,14 @@ export function currentItems() {
     ].join(' ').toLowerCase();
     return haystack.includes(q);
   });
+}
+
+export function isCatalogItem(item) {
+  return item?.catalogSource === 'production-public';
+}
+
+export function batchItems(items = currentItems()) {
+  return items.filter(item => !isCatalogItem(item));
 }
 
 export function selectedItem() {

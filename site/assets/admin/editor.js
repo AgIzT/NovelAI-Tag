@@ -2,7 +2,7 @@ import {
   COMMUNITY_CATEGORIES, STATUS_LABELS, FEEDBACK_LABELS,
   FEEDBACK_PROGRESS, FEEDBACK_PROGRESS_STATUSES,
   feedbackDirectory, feedbackProgressStatus, feedbackProgressInfo,
-  feedbackProgressBadgeClass, escHtml, escAttr, formatDate,
+  feedbackProgressBadgeClass, escHtml, escAttr, formatDate, isCatalogItem,
 } from './state.js';
 import { fetchCommunityAsset, mutateCommunity } from './api.js';
 import { readImageParams } from '../community/png-metadata.js';
@@ -16,13 +16,14 @@ export function renderCommunityDetail(item) {
   const images = Array.isArray(item.images) ? item.images.filter(image => image && image.file) : [];
   const rawCoverIndex = Number(item.coverIndex || 0);
   const coverIndex = images.length ? Math.max(0, Math.min(Number.isFinite(rawCoverIndex) ? rawCoverIndex : 0, images.length - 1)) : 0;
+  const catalog = isCatalogItem(item);
   const tags = Array.isArray(item.tags) ? item.tags.join(', ') : String(item.tags || '');
   const hasImagePrompts = images.some(image => 'rawTag' in image || 'negative' in image || 'characterPrompts' in image);
   const promptScope = images.length < 2 ? '' : hasImagePrompts ? '（第 1 张，未单独填写的图共用）' : '（整组共用）';
-  return `
+  const heading = `
     <div class="detail-head">
       <div class="detail-heading">
-        <p class="detail-kicker">内容检查器</p>
+        <p class="detail-kicker">${catalog ? '正式站公开作品' : '内容检查器'}</p>
         <h2>${escHtml(item.title || '未命名投稿')}</h2>
         <p>${escHtml(STATUS_LABELS[status] || status)} · ${escHtml(formatDate(item.updatedAt || item.createdAt))}</p>
       </div>
@@ -31,7 +32,19 @@ export function renderCommunityDetail(item) {
         ${detailCloseButton()}
       </div>
     </div>
-    ${renderImageGallery(images, coverIndex, item.title || '未命名投稿', item.id)}
+    ${renderImageGallery(images, coverIndex, item.title || '未命名投稿', item.id, catalog)}`;
+  if (catalog) {
+    return `${heading}
+      <form class="editor-form" id="editorForm">
+        <label class="check-line"><input type="checkbox" id="editFeatured"${item.featured ? ' checked' : ''}>社区精选（仅预览）</label>
+        <small class="field-help">保存后，此作品的精选状态仅在预览广场生效。</small>
+      </form>
+      <div class="detail-actions" data-detail-actions>
+        <div class="editor-state" role="status"><span class="editor-state-dot" aria-hidden="true"></span>有未保存的修改</div>
+        <div class="detail-action-buttons"><button type="button" class="primary-btn action-primary" data-action="preview-feature">保存预览精选</button></div>
+      </div>`;
+  }
+  return `${heading}
     <div class="review-signals">${reviewSignals(item).map(signal => `<span class="badge ${signal.tone}">${escHtml(signal.text)}</span>`).join('')}</div>
     ${hasImagePrompts ? `<details class="review-image-prompts"><summary>逐图提示词</summary>${images.map((image, i) =>
       `<p><b>图 ${i+1} · ${escHtml(image.model || '模型未识别')}</b></p><pre>${escHtml([image.rawTag, image.negative && '负面 · ' + image.negative,
@@ -242,7 +255,7 @@ function paramsBadgeText(params) {
   return `✦ 参数待复检 · ${source}（隐写声明）`;
 }
 
-function renderImageGallery(images, coverIndex, title, itemId = '') {
+function renderImageGallery(images, coverIndex, title, itemId = '', viewOnly = false) {
   if (!images.length) {
     return `<section class="detail-media is-empty" aria-label="投稿图片"><div class="detail-stage-empty"><span>暂无图片</span></div></section>`;
   }
@@ -260,15 +273,15 @@ function renderImageGallery(images, coverIndex, title, itemId = '') {
         <span class="stage-param-badge" data-params-badge="${Number(cover.index ?? coverIndex)}"${cover.params ? '' : ' hidden'}>${escHtml(paramsBadgeText(cover.params))}</span>
       </div>
       ${images.length > 1 ? `
-        <div class="image-strip" role="radiogroup" aria-label="选择封面">
+        <div class="image-strip" role="radiogroup" aria-label="${viewOnly ? '浏览图片' : '选择封面'}">
           ${images.map((image, index) => `
             <label class="image-choice${index === coverIndex ? ' is-cover' : ''}" data-cover-choice data-image-src="${escAttr(image.file)}" data-image-full="${escAttr(image.original || image.file)}" data-image-index="${index}" data-params-text="${escAttr(paramsBadgeText(image.params))}" data-has-original="${image.original ? '1' : ''}">
-              <input type="radio" name="coverIndex" value="${index}"${index === coverIndex ? ' checked' : ''} aria-label="设第 ${index + 1} 张为封面">
+              <input type="radio" name="${viewOnly ? 'galleryIndex' : 'coverIndex'}" value="${index}"${index === coverIndex ? ' checked' : ''} aria-label="${viewOnly ? `查看第 ${index + 1} 张` : `设第 ${index + 1} 张为封面`}">
               <span class="image-choice-frame"><img src="${escAttr(image.file)}" loading="lazy" alt=""><i class="param-mini" data-params-mini="${index}" title="${escAttr(paramsBadgeText(image.params))}"${image.params ? '' : ' hidden'}>✦</i></span>
-              <span class="image-choice-caption"><span>第 ${index + 1} 张</span><b>封面</b></span>
+              <span class="image-choice-caption"><span>第 ${index + 1} 张</span><b>${viewOnly ? '当前' : '封面'}</b></span>
             </label>
           `).join('')}
-        </div>` : '<input type="radio" name="coverIndex" value="0" checked hidden>'}
+        </div>` : viewOnly ? '' : '<input type="radio" name="coverIndex" value="0" checked hidden>'}
     </section>`;
 }
 
@@ -288,7 +301,7 @@ if (typeof document !== 'undefined') {
       if (hint) hint.textContent = feedbackProgressHint(progressSelect.value);
       return;
     }
-    const input = event.target instanceof Element ? event.target.closest('input[name="coverIndex"]') : null;
+    const input = event.target instanceof Element ? event.target.closest('input[name="coverIndex"], input[name="galleryIndex"]') : null;
     if (!input) return;
     const panel = input.closest('.detail-panel') || document;
     const choice = input.closest('[data-cover-choice]');
@@ -332,7 +345,7 @@ export function resetParamsRecheckMemo() {
 }
 
 export function verifyPendingParams(item) {
-  if (!item || !Array.isArray(item.images)) return;
+  if (isCatalogItem(item) || !Array.isArray(item?.images)) return;
   for (const image of item.images) {
     const index = Number(image && image.index || 0);
     if (!image || !image.params || image.params.verified || !image.origKey) continue;

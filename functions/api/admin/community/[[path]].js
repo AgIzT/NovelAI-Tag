@@ -1,6 +1,7 @@
 'use strict';
 
 import { readTopic, updateTopic, duplicateHints } from '../../../_community-hub.js';
+import { mergePreviewEntries, previewAdminEntry, readFeaturedProductionCatalog, updatePreviewFeature, usesProductionCatalog } from '../../../_community-preview.js';
 import { cleanRecordMarkers } from '../../../_record-index.js';
 
 import {
@@ -51,8 +52,7 @@ export async function onRequestGet(context) {
   const url = new URL(context.request.url);
   const status = statusParam(url.searchParams.get('status'), DEFAULT_COMMUNITY_STATUS);
   if (!status) return err('内容状态无效');
-  const items = await listCommunityItems(context.env, status, true);
-  return json({ ok: true, status, items });
+  return json({ ok: true, ...await communityList(context.env, status, true) });
 }
 
 export async function onRequestPost(context) {
@@ -64,14 +64,29 @@ export async function onRequestPost(context) {
   let body;
   try { body = await context.request.json(); } catch { return err('请求格式错误'); }
   const route = routeName(context) || cleanLine(body && body.action, 40);
-  if (!MUTATIONS.has(route)) return err('未知管理操作', 404);
-
   try {
+    if (route === 'preview-feature' && usesProductionCatalog(context.env)) {
+      return json({ ok: true, action: route, item: await updatePreviewFeature(context.env, body) });
+    }
+    if (!MUTATIONS.has(route)) return err('未知管理操作', 404);
     const data = await mutate(context.env, route, body || {});
     return json({ ok: true, ...data });
   } catch (e) {
     return err(e.message || '操作失败', e.status || 503);
   }
+}
+
+async function communityList(env, status, withHints = false) {
+  const local = listCommunityItems(env, status, withHints);
+  if (!usesProductionCatalog(env)) return { status, items: await local };
+  if (status !== 'approved') return { status, items: await local, previewCatalog: true };
+
+  const [items, catalog] = await Promise.all([local, readFeaturedProductionCatalog(env).catch(() => null)]);
+  if (!catalog) return { status, items, previewCatalog: true, dataNotice: '正式站公开作品暂时无法加载，当前仅显示预览投稿。' };
+  const localIds = new Set(items.map(item => item.id));
+  const historical = mergePreviewEntries([], catalog.entries).map(previewAdminEntry).filter(item => !localIds.has(item.id));
+  return { status, items: [...items, ...historical].sort((a, b) => sortTime(status, a) - sortTime(status, b)),
+    previewCatalog: true, ...(catalog.dataNotice && { dataNotice: catalog.dataNotice }) };
 }
 
 async function listCommunityItems(env, status, withHints = false) {
@@ -107,10 +122,7 @@ async function getStats(env) {
   let images = 0;
   let total = 0;
   const allItems = [];
-  const groups = await Promise.all(COMMUNITY_STATUSES.map(async status => ({
-    status,
-    items: await listCommunityItems(env, status),
-  })));
+  const groups = await Promise.all(COMMUNITY_STATUSES.map(status => communityList(env, status)));
   for (const { status, items } of groups) {
     allItems.push(...items);
     counts[status] = items.length;
@@ -123,7 +135,9 @@ async function getStats(env) {
     }
   }
   const likes = await getCommunityLikesStats(env, allItems);
-  return json({ ok: true, counts, categories, nsfw, images, total, likes, generatedAt: Date.now() });
+  const dataNotice = groups.find(group => group.dataNotice)?.dataNotice;
+  return json({ ok: true, counts, categories, nsfw, images, total, likes, generatedAt: Date.now(),
+    ...(usesProductionCatalog(env) && { previewCatalog: true }), ...(dataNotice && { dataNotice }) });
 }
 
 async function mutate(env, action, body, operation) {

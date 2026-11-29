@@ -2,7 +2,7 @@ import {
   $, state, COMMUNITY_CATEGORIES, COMMUNITY_STATUSES, STATUS_LABELS, FEEDBACK_LABELS,
   BATCH_ACTIONS_BY_STATUS, escHtml, escAttr, formatDate, currentItems, selectedItem,
   selectedFeedback, currentFeedbackItems, selectionCounts, pluralCount, feedbackDirectory,
-  feedbackProgressStatus, feedbackProgressInfo, feedbackProgressBadgeClass,
+  feedbackProgressStatus, feedbackProgressInfo, feedbackProgressBadgeClass, isCatalogItem, batchItems,
 } from './state.js';
 import { renderCommunityDetail, renderFeedbackDetail, verifyPendingParams } from './editor.js';
 import { reviewSignals } from './review-signals.js';
@@ -58,10 +58,11 @@ export function renderDashboard() {
     <div class="stat-grid">
       ${statCard('全部内容', stats.total)}
       ${statCard('待审', counts.pending)}
-      ${statCard('已发布', counts.approved)}
+      ${state.previewCatalog ? `<button type="button" class="stat-card published-shortcut" data-open-published><span>已发布</span><b>${pluralCount(counts.approved)}</b><span>管理预览精选 →</span></button>` : statCard('已发布', counts.approved)}
       ${statCard('已下架', counts.hidden)}
       ${statCard('图片数', stats.images)}
     </div>
+    ${state.catalogNotice ? `<p class="toolbar-note" role="status">${escHtml(state.catalogNotice)}</p>` : ''}
     <div class="dash-split">
       <section class="dash-box">
         <h2>分类分布</h2>
@@ -263,8 +264,9 @@ export function renderToolbar() {
     ? `<div class="segmented" role="tablist" aria-label="内容状态">${COMMUNITY_STATUSES.map(status => `<button type="button" role="tab" data-content-status="${status}" aria-selected="${state.status === status}" class="${state.status === status ? 'on' : ''}">${STATUS_LABELS[status]}</button>`).join('')}</div>`
     : `<span class="toolbar-note">待审队列</span>`;
   const items = currentItems();
-  const selected = selectionCounts(items);
-  const allVisibleSelected = items.length > 0 && selected.visible === items.length;
+  const selectable = batchItems(items);
+  const selected = selectionCounts(selectable);
+  const allVisibleSelected = selectable.length > 0 && selected.visible === selectable.length;
   const someVisibleSelected = selected.visible > 0 && !allVisibleSelected;
   const selectionText = selected.total
     ? `已选 ${selected.total} 条（当前可见 ${selected.visible}${selected.hidden ? `，隐藏 ${selected.hidden}` : ''}）`
@@ -280,14 +282,15 @@ export function renderToolbar() {
       <option value="sfw"${state.nsfw === 'sfw' ? ' selected' : ''}>只看 SFW</option>
       <option value="nsfw"${state.nsfw === 'nsfw' ? ' selected' : ''}>只看 NSFW</option>
     </select>
-    <label class="check-line">
-      <input id="selectAllVisible" type="checkbox"${allVisibleSelected ? ' checked' : ''}${!items.length || state.busy ? ' disabled' : ''}>
-      全选当前 ${items.length} 条
+    ${selectable.length || !items.length || selected.total ? `<label class="check-line">
+      <input id="selectAllVisible" type="checkbox"${allVisibleSelected ? ' checked' : ''}${!selectable.length || state.busy ? ' disabled' : ''}>
+      全选当前 ${selectable.length} 条${selectable.length < items.length ? '预览投稿' : ''}
     </label>
-    <span class="toolbar-note">${selectionText}</span>
+    <span class="toolbar-note">${selectionText}</span>` : ''}
     ${selected.total ? '<button class="ghost-btn" type="button" data-clear-selection>清空选择</button>' : ''}
     <span class="spacer"></span>
-    ${selected.total ? renderBatchControls(state.status) : '<span class="toolbar-note">勾选后显示批量操作</span>'}
+    ${selected.total ? renderBatchControls(state.status) : selectable.length ? '<span class="toolbar-note">勾选后显示批量操作</span>' : ''}
+    ${state.catalogNotice ? `<span class="toolbar-note" role="status">${escHtml(state.catalogNotice)}</span>` : ''}
     ${renderBatchFailures()}`;
   const selectAll = $('#selectAllVisible', toolbar);
   if (selectAll) {
@@ -299,6 +302,7 @@ export function renderToolbar() {
 export function renderList() {
   const list = $('#list');
   const empty = $('#empty');
+  empty.textContent = '暂无内容';
   if (state.view === 'dashboard') {
     list.innerHTML = '';
     empty.hidden = true;
@@ -313,6 +317,9 @@ export function renderList() {
   const items = currentItems();
   list.innerHTML = items.map(contentRow).join('');
   empty.hidden = items.length > 0;
+  if (!items.length && !state.items.length && state.status === 'pending' && state.previewCatalog) {
+    empty.innerHTML = '暂无待审投稿 <button type="button" class="soft-btn" data-open-published>查看已发布作品 · 管理预览精选</button>';
+  }
 }
 
 export function renderDetail() {
@@ -334,6 +341,7 @@ export function renderDetail() {
 }
 
 function contentRow(item) {
+  const catalog = isCatalogItem(item);
   const img = (item.images || [])[Number(item.coverIndex || 0)] || (item.images || [])[0];
   const category = (item.category || [])[0] || '随手分享';
   const checked = state.selectedIds.has(item.id) ? ' checked' : '';
@@ -356,14 +364,14 @@ function contentRow(item) {
   }
   return `
     <article class="content-row ${state.selectedId === item.id ? 'on' : ''}" data-id="${escAttr(item.id)}" aria-selected="${state.selectedId === item.id}">
-      <input type="checkbox" data-select-id="${escAttr(item.id)}"${checked}${state.busy ? ' disabled' : ''} aria-label="选择 ${escAttr(item.title)}">
+      ${catalog ? '' : `<input type="checkbox" data-select-id="${escAttr(item.id)}"${checked}${state.busy ? ' disabled' : ''} aria-label="选择 ${escAttr(item.title)}">`}
       ${img ? `<img class="thumb" src="${escAttr(img.file)}" loading="lazy" alt="">` : '<div class="thumb empty">无图</div>'}
       <div class="row-main">
         <div class="row-title">
           <b>${escHtml(item.title || '未命名投稿')}</b>
           <span class="badge accent">${escHtml(category)}</span>
           ${item.nsfw ? '<span class="badge red">NSFW</span>' : ''}
-          ${item.featured ? '<span class="badge accent">精选</span>' : ''}
+          ${item.featured ? `<span class="badge accent">${catalog ? '预览精选' : '精选'}</span>` : ''}
           ${item.nominate ? '<span class="badge">待入典</span>' : ''}
           ${item.duplicateImages?.length ? '<span class="badge red">相同图片</span>' : ''}
           ${item.images?.some(image => image.params?.verified) ? '<span class="badge green">原图参数已验证</span>' : ''}
@@ -372,7 +380,7 @@ function contentRow(item) {
           <span>${escHtml(item.submitter || '匿名')}</span>
           <span>${(item.images || []).length} 张图</span>
           <span>${escHtml(formatDate(item.createdAt, false))}</span>
-          <span>${escHtml(STATUS_LABELS[item.status] || item.status)}</span>
+          <span>${catalog ? '正式站公开作品' : escHtml(STATUS_LABELS[item.status] || item.status)}</span>
         </div>
         <div class="row-prompt">${escHtml(item.prompt || item.comment || '无 prompt')}</div>
       </div>

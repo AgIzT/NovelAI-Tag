@@ -7,7 +7,7 @@ import {
 import { ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries } from '../_community-hub.js';
 import { readCommunityLikeSnapshot } from '../_engagements.js';
 import { communityEntryId } from '../../site/assets/community/constants.js';
-import { mergePreviewEntries, readProductionCatalog, usesProductionCatalog } from '../_community-preview.js';
+import { mergePreviewEntries, readFeaturedProductionCatalog, readProductionCatalog, usesProductionCatalog } from '../_community-preview.js';
 
 function normalizeCommunityData(data) {
   const empty = emptyCollection();
@@ -91,7 +91,8 @@ async function readPreview(env, request, query, bucket, key) {
     if (!Array.isArray(data?.entries)) throw new Error('invalid preview collection');
     return { entries: data.entries, revision: obj.etag || data.revision || data.generatedAt || '' };
   };
-  const [test, production] = await Promise.allSettled([localSnapshot(), readProductionCatalog()]);
+  const catalog = view === 'activity' || view === 'returns' ? readProductionCatalog() : readFeaturedProductionCatalog(env);
+  const [test, production] = await Promise.allSettled([localSnapshot(), catalog]);
   const entries = mergePreviewEntries(test.value?.entries || [], production.value?.entries || []);
   const bothFailed = test.status === 'rejected' && production.status === 'rejected';
   const available = !bothFailed;
@@ -100,8 +101,8 @@ async function readPreview(env, request, query, bucket, key) {
     return json({ available, entries: returnEntries(entries, query.get('codexId'), query.getAll('entryId')) }, bothFailed ? 503 : 200);
   }
   if (bothFailed) return json({ error: '共创广场暂时无法加载' }, 503);
-  const dataNotice = production.status === 'rejected' ? '正式站公开作品暂时无法加载，当前仅显示预览作品。'
-    : test.status === 'rejected' ? '预览作品暂时无法加载，当前仅显示正式站公开作品。' : '';
+  const dataNotice = (production.status === 'rejected' ? '正式站公开作品暂时无法加载，当前仅显示预览作品。'
+    : test.status === 'rejected' ? '预览作品暂时无法加载，当前仅显示正式站公开作品。' : '') + (production.value?.dataNotice || '');
   return json({
     ...await withLikes(test.status === 'fulfilled' ? env : {}, request, { entries }),
     topic: await readTopic(bucket).catch(() => null),
