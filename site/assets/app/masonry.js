@@ -481,6 +481,8 @@ export function clearMasonry() {
   for (const node of state.nodes.values()) cleanupCard(node);
   state.nodes.clear();
   state.placements = [];
+  state.placementOrder = [];
+  state.layoutSpans = false;
   state.rendered = 0;
   const m = $('#masonry');
   if (m) {
@@ -555,42 +557,139 @@ function layoutMetrics() {
   return { m, cfg, n, itemWidth, width };
 }
 
+/* 横图卡跨两列：三列以上时，封面宽高比 ≥ 1.2 的卡占相邻两列，横图不再挤成竖图一半高的一条。
+   两列（手机标准档）跨列就是整行，上下空洞太大，不跨。 */
+export const CARD_SPAN_MIN_COLUMNS = 3;
+export const CARD_SPAN_MIN_ASPECT = 1.2;
+/* 相邻两列高差在 0.25 个卡宽以内才直接放横图卡；不平就让后面的卡先放（最多等 3 张）补平。
+   等满 3 张仍不平：高差不超过 0.45 个卡宽照样跨两列，再大就退回单列，免得底下留一大块空洞。
+   视觉顺序最多错 3 位，灯箱翻页和「第 N 条」按 state.list 走，不受影响。
+   （v4.5 社区图包 1600 宽实测：1192 张横图卡退回单列 55 张，最大空洞 110px。） */
+const SPAN_LEVEL_TOLERANCE = 0.25;
+const SPAN_FALLBACK_GAP = 0.45;
+export const SPAN_MAX_DEFER = 3;
+
+export function cardSpan(e, columns) {
+  if (columns < CARD_SPAN_MIN_COLUMNS || !hasEntryImage(e)) return 1;
+  const iw = Number(e.imageWidth || e.width || e.thumbWidth);
+  const ih = Number(e.imageHeight || e.height || e.thumbHeight);
+  return iw > 0 && ih > 0 && iw / ih >= CARD_SPAN_MIN_ASPECT ? 2 : 1;
+}
+
+export function spanWidth(span, itemWidth, gap) {
+  return span * itemWidth + (span - 1) * gap;
+}
+
+/* 挑 span 列宽的落点：顶部越低越好，同时罚高差（底下空洞），分数 = 顶部 + 高差，并列取左。 */
+export function bestSpanColumn(colHeights, span) {
+  if (span <= 1) {
+    const col = shortestIndex(colHeights);
+    return { col, top: colHeights[col], gap: 0 };
+  }
+  let best = null;
+  for (let c = 0; c + span <= colHeights.length; c++) {
+    let top = 0;
+    let low = Infinity;
+    for (let k = c; k < c + span; k++) {
+      top = Math.max(top, colHeights[k]);
+      low = Math.min(low, colHeights[k]);
+    }
+    const gap = top - low;
+    if (!best || top + gap < best.top + best.gap) best = { col: c, top, gap };
+  }
+  return best;
+}
+
 export function computeLayout({ previous, preserveColumns = false } = {}) {
   const { m, cfg, n, itemWidth, width } = layoutMetrics();
   const retainColumns = preserveColumns && state.colN === n && state.itemWidth === itemWidth;
   const colHeights = Array.from({ length: n }, () => 0);
-  const placements = [];
+  const placements = new Array(state.list.length);
+  const order = [];
+  let hasSpans = false;
+  let mayReorder = false;
 
-  for (let i = 0; i < state.list.length; i++) {
-    const entry = state.list[i];
-    const measured = previous?.get(entry);
-    const col = retainColumns && measured ? measured.col : shortestIndex(colHeights);
-    const badgeHeight = masonryActions.favoriteBadgeHeight(entry);
-    const body = estimateBodyMetrics(entry, itemWidth);
-    // 估高缓存身份同时覆盖宽度、密度、复制模式、徽章与内容失效，不能只按同宽复用。
-    const retained = measured?.width === itemWidth && measured.bodyMetrics === body ? measured : null;
-    const imageHeight = retained?.imageHeight ?? estimateImageHeight(entry, itemWidth);
-    const height = retained?.height ?? Math.ceil(imageHeight + body.height);
-    const left = col * (itemWidth + cfg.gap);
-    const top = colHeights[col];
-
-    placements.push({
-      index: i,
+  // 估高缓存身份同时覆盖宽度、密度、复制模式、徽章与内容失效，不能只按同宽复用。
+  const sizeFor = (entry, index, span, measured) => {
+    const cardWidth = spanWidth(span, itemWidth, cfg.gap);
+    const body = estimateBodyMetrics(entry, cardWidth);
+    const retained = measured?.width === cardWidth && measured.bodyMetrics === body ? measured : null;
+    const imageHeight = retained?.imageHeight ?? estimateImageHeight(entry, cardWidth, span);
+    return {
+      index,
       entry,
-      col,
-      left,
-      top,
-      width: itemWidth,
-      height,
+      measured,
+      span,
+      width: cardWidth,
+      height: retained?.height ?? Math.ceil(imageHeight + body.height),
       imageHeight,
       tagsHeight: retained?.tagsHeight ?? body.tagsHeight,
-      badgeHeight,
+      badgeHeight: masonryActions.favoriteBadgeHeight(entry),
       bodyMetrics: body,
-    });
-    colHeights[col] += height + cfg.gap;
+    };
+  };
+
+  const sized = state.list.map((entry, i) => {
+    const measured = previous?.get(entry);
+    const wanted = Math.min(cardSpan(entry, n), n);
+    // 同宽重排沿用上次的跨列数（含退回单列的横图），换了宽度再按规则重算。
+    const span = retainColumns && measured && (measured.span || 1) <= wanted ? (measured.span || 1) : wanted;
+    if (wanted > 1 || (measured?.seq ?? i) !== i) mayReorder = true;
+    return sizeFor(entry, i, span, measured);
+  });
+
+  const place = (item, col) => {
+    let top = 0;
+    for (let k = col; k < col + item.span; k++) top = Math.max(top, colHeights[k]);
+    const { measured, ...rest } = item;
+    placements[item.index] = { ...rest, col, left: col * (itemWidth + cfg.gap), top, seq: order.length };
+    order.push(item.index);
+    if (item.span > 1) hasSpans = true;
+    for (let k = col; k < col + item.span; k++) colHeights[k] = top + item.height + cfg.gap;
+  };
+
+  if (retainColumns) {
+    // 同宽重排沿用原列与原放置顺序，只换高度；原列放不下这张卡才重新挑。
+    // 没有横图卡时放置顺序就是列表顺序，免排序（全站搜索可达数万条）。
+    const rank = item => (item.measured && Number.isFinite(item.measured.seq) ? item.measured.seq : item.index);
+    const ordered = mayReorder ? [...sized].sort((a, b) => rank(a) - rank(b) || a.index - b.index) : sized;
+    for (const item of ordered) {
+      const kept = item.measured && (item.measured.span || 1) === item.span && item.measured.col + item.span <= n;
+      place(item, kept ? item.measured.col : bestSpanColumn(colHeights, item.span).col);
+    }
+  } else {
+    const tolerance = itemWidth * SPAN_LEVEL_TOLERANCE;
+    const fallbackGap = itemWidth * SPAN_FALLBACK_GAP;
+    const pending = [];
+    let step = 0;
+    const flush = (force = false) => {
+      while (pending.length) {
+        const head = pending[0];
+        const spot = bestSpanColumn(colHeights, head.item.span);
+        const expired = force || step - head.item.index >= SPAN_MAX_DEFER;
+        if (spot.gap > tolerance && !expired) return;
+        pending.shift();
+        if (spot.gap > fallbackGap) {
+          const narrow = sizeFor(head.item.entry, head.item.index, 1, head.item.measured);
+          place(narrow, shortestIndex(colHeights));
+        } else {
+          place(head.item, spot.col);
+        }
+      }
+    };
+    for (const item of sized) {
+      step = item.index;
+      if (item.span > 1) pending.push({ item });
+      else place(item, shortestIndex(colHeights));
+      flush();
+    }
+    flush(true);
   }
 
   state.placements = placements;
+  state.placementOrder = order;
+  state.layoutGap = cfg.gap;
+  state.layoutSpans = hasSpans;
   state.colN = n;
   state.itemWidth = itemWidth;
   lastLayoutWidth = width;
@@ -607,13 +706,18 @@ export function shortestIndex(values) {
   return best;
 }
 
-export function estimateImageHeight(e, width) {
+/* 单列卡把宽于 1.82:1 的图裁掉左右（高度下限 0.55 个卡宽）；跨两列的卡够宽，
+   下限放到 0.36，超宽横图完整显示。 */
+const SPAN_IMAGE_MIN_RATIO = 0.36;
+
+export function estimateImageHeight(e, width, span = 1) {
   if (!hasEntryImage(e)) return 0;
   const iw = Number(e.imageWidth || e.width || e.thumbWidth);
   const ih = Number(e.imageHeight || e.height || e.thumbHeight);
   const ratio = iw > 0 && ih > 0 ? ih / iw : DEFAULT_IMAGE_RATIO;
   const cfg = densityConfig();
-  return Math.round(Math.min(width * clamp(ratio, 0.55, cfg.imageMaxRatio || 1.9), cfg.imageMaxHeight || Infinity));
+  const minRatio = span > 1 ? SPAN_IMAGE_MIN_RATIO : 0.55;
+  return Math.round(Math.min(width * clamp(ratio, minRatio, cfg.imageMaxRatio || 1.9), cfg.imageMaxHeight || Infinity));
 }
 
 /* 估高是 computeLayout 的热点：每次搜索/筛选都要对**全部命中条目**跑一遍，而 textUnits 是逐字符正则。
@@ -1378,6 +1482,7 @@ export function applyCardHeightChanges(changes) {
     if (placement && Number.isFinite(nextHeight)) nextHeights.set(placement, nextHeight);
   }
   if (!nextHeights.size) return false;
+  if (state.layoutSpans) return replayPlacementTops(nextHeights);
 
   const columnDeltas = [];
   let changed = false;
@@ -1402,6 +1507,37 @@ export function applyCardHeightChanges(changes) {
     }
 
     const node = positionChanged ? state.nodes.get(placement.index) : null;
+    if (node) updateCardPosition(node, placement);
+  }
+  if (changed) syncMasonryHeight();
+  return changed;
+}
+
+/* 有跨列卡时，一列变高会经跨列卡带动相邻列，逐列累计不再成立：按放置顺序重放各列底部，
+   卡片顶部 = 所跨各列底部的最大值。与逐列累计同为 O(n)，只给位置或高度变了的节点写样式。 */
+function replayPlacementTops(nextHeights) {
+  const placements = state.placements;
+  const order = state.placementOrder?.length === placements.length ? state.placementOrder : placements.map((_, i) => i);
+  const gap = state.layoutGap ?? densityConfig().gap;
+  const bottoms = Array.from({ length: Math.max(1, state.colN) }, () => 0);
+  let changed = false;
+  for (const index of order) {
+    const placement = placements[index];
+    if (!placement) continue;
+    let resized = false;
+    const nextHeight = nextHeights.get(placement);
+    if (nextHeight !== undefined && nextHeight !== placement.height) {
+      placement.height = nextHeight;
+      resized = true;
+      changed = true;
+    }
+    const end = placement.col + (placement.span || 1);
+    let top = 0;
+    for (let c = placement.col; c < end; c++) top = Math.max(top, bottoms[c]);
+    const moved = top !== placement.top;
+    if (moved) placement.top = top;
+    for (let c = placement.col; c < end; c++) bottoms[c] = top + placement.height + gap;
+    const node = moved || resized ? state.nodes.get(placement.index) : null;
     if (node) updateCardPosition(node, placement);
   }
   if (changed) syncMasonryHeight();
@@ -1621,7 +1757,11 @@ export function startRelayoutAnimation() {
 export function relayoutVisible({ animate = false } = {}) {
   if (!state.codex) return;
   finishBlockingMotion();
-  const { m, itemWidth } = layoutMetrics();
+  const { m, cfg, n, itemWidth } = layoutMetrics();
+  // 列数和卡宽不变时沿用这张卡上次的跨列数（含退回单列的横图），否则按新列数重算。
+  const sameGrid = n === state.colN && itemWidth === state.itemWidth;
+  const spanOf = placement => (sameGrid ? (placement.span || 1) : Math.min(cardSpan(placement.entry, n), n));
+  const cardWidthOf = placement => spanWidth(spanOf(placement), itemWidth, cfg.gap);
   const previous = new Map(state.placements.map(p => [p.entry, p]));
   // 先读当前视觉几何；连续 resize 打断上一轮时，要从半途接着移动。
   const cards = [...state.nodes].map(([index, node]) => {
@@ -1640,14 +1780,16 @@ export function relayoutVisible({ animate = false } = {}) {
   m.classList.add('is-measuring');
   try {
     for (const card of cards) {
-      card.node.style.width = `${itemWidth}px`;
-      if (card.wrap) card.wrap.style.height = `${estimateImageHeight(card.placement.entry, itemWidth)}px`;
+      const cardWidth = cardWidthOf(card.placement);
+      card.node.style.width = `${cardWidth}px`;
+      if (card.wrap) card.wrap.style.height = `${estimateImageHeight(card.placement.entry, cardWidth, spanOf(card.placement))}px`;
     }
     for (const measurement of measureCardHeights(cards)) {
       const { placement, measuredHeight, tagsHeight, imageHeight } = measurement;
+      const cardWidth = cardWidthOf(placement);
       previous.set(placement.entry, {
-        ...placement, width: itemWidth, height: measuredHeight, tagsHeight, imageHeight,
-        bodyMetrics: estimateBodyMetrics(placement.entry, itemWidth),
+        ...placement, width: cardWidth, height: measuredHeight, tagsHeight, imageHeight,
+        bodyMetrics: estimateBodyMetrics(placement.entry, cardWidth),
       });
     }
   } finally {
