@@ -233,6 +233,10 @@
 
 > 归档脚本的配套测试跟着脚本一起进了 `tools/attic/`：`attic/test_merge_nai45_artist_books.py`、`attic/test_merge_nai45_community_packs.py`。它们不在上面的现役清单里，必须逐文件运行，不能把通配符当成台账登记。
 
+## 共创程序回滚
+
+从仓库根运行 `python tools/rollback/community/prepare.py output/community-rollback/bridge --verify`，目标须为新目录。工具从固定的 Git 提交导出旧页面及兼容后端，在本机以内存桶演练新旧版交替读写。开放新版投稿前先部署并保留兼容版本，后续程序回滚使用该部署。适用基线和验证步骤见[共创程序回滚](rollback/community/README.md)。
+
 ## 共创精选入典
 
 - `import_community_nominations.py` 由「单项工具/共创精选入典.bat」或总控台更多工具 19 启动。审核页将已获作者单独署名入典许可的公开作品标为待入典；双击后输入后台口令，工具通过固定站点管理 API 只读取清单与原图，在 `output/community-nominations/` 生成逐图哈希、许可来源、角色及阻塞项报告。它创建或向专用的本地共创精选册增量追加，已有条目不覆盖。核对计划后输入 y，或显式传 `--apply`，才写本地书目、图包与媒体。若权利、哈希、原图、分级或参数不齐，先回审核页处理。应用前重新核对名单，保留修改前备份。书目正式发布仍由菜单 4 单独处理。

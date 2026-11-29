@@ -680,15 +680,6 @@ export function bindUI() {
     forgetHistoryLayer('mobile-sidebar');
   });
   $('#menuBtn').onclick = () => {
-    if (document.body.classList.contains('community-view')) {
-      const disclosure = document.querySelector('#communityHubNav .hub-nav-expand');
-      if (disclosure?.offsetWidth) {
-        disclosure.click();
-        disclosure.scrollIntoView({ block: 'nearest' });
-        disclosure.focus({ preventScroll: true });
-        return;
-      }
-    }
     // 收藏视图窄屏时这颗按钮唤起收藏夹抽屉；宽屏仍是折叠/展开左栏。
     if (uiActions.toggleFavoritesFolders($('#menuBtn'))) return;
     const opening = sidebar.classList.contains('closed');

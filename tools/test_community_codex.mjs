@@ -4,6 +4,7 @@ import { adaptCommunityCodex, COMMUNITY_META, COMMUNITY_REFRESH_MS, createCommun
 import { replaceCommunityEntries } from '../site/assets/app/community-refresh.js';
 import { normalizeCodex } from '../site/assets/app/data.js';
 import { isEntryAccessBlocked } from '../site/assets/app/access.js';
+import { positiveBlockingFields } from '../site/assets/app/content-blocking-core.js';
 import { state } from '../site/assets/app/state.js';
 import { STRINGS_R2_BASE } from '../site/assets/community/constants.js';
 import { searchableText, parseSearchQuery, matchSearchPlan } from '../site/assets/app/search.js';
@@ -14,6 +15,7 @@ globalThis.document = { baseURI: 'https://example.com/', addEventListener() {}, 
 globalThis.location = new URL('https://example.com/');
 globalThis.window = { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) };
 const { lightboxImagePrompts } = await import('../site/assets/app/lightbox.js');
+const { combinedPrompt, entryPromptText } = await import('../site/assets/app/copy.js');
 const post = { id: 'post-1', title: '雨后街景', prompt: 'rain, street', negative: 'lowres', comment: '说明原文', submitter: '投稿者甲', tags: ['雨夜'], category: ['场景'], images: [
   { file: '/r2/community/one.jpg', original: '/r2/community/one.png', width: 800, height: 1200 },
   { file: '/r2/community/two.jpg', width: 1200, height: 800 },
@@ -35,7 +37,7 @@ assert.equal(entry.author, post.submitter);
 assert.equal(entry.images.length, 2);
 assert.equal(entry.images[0]._hasOriginal, true);
 assert.equal(entry.images[1]._hasOriginal, false);
-assert.equal(entry.images[1].rawTag, '');
+assert.equal(entry.images[1].rawTag, undefined, '旧稿缺省与逐图显式空正向保持可区分');
 assert.equal(entry.images[1].path, 'https://example.com/r2/community/two.jpg');
 // 早期人工维护的媒体可只写文件名，或把相对原图名放在 original 字段。
 const archived = { entries: [{ id: 'archived', images: ['作者/初稿 1.jpg',
@@ -67,6 +69,28 @@ const coverImage = lightboxImagePrompts(secondAsCover, secondAsCover.images, 1);
 assert.equal(coverImage.tags, 'red cover');
 assert.equal(coverImage.negative, 'cover negative');
 assert.equal(coverImage.characterPrompts[0].prompt, 'red character');
+const reviewed = normalizeCodex(adaptCommunityCodex({ entries: [{
+  ...post, coverIndex: 1, prompt: 'first reviewed', negative: 'first negative', characterPrompts: [{ prompt: 'first role' }],
+  images: [
+    post.images[0],
+    { ...post.images[1], rawTag: 'second positive', negative: 'second negative', characterPrompts: [{ prompt: 'second role' }] },
+    { file: '/r2/blank.jpg', rawTag: '', negative: '', characterPrompts: [] },
+    { file: '/r2/partial.jpg', negative: '' },
+  ],
+}] }), COMMUNITY_META).entries[0];
+const imageView = index => lightboxImagePrompts(reviewed, reviewed.images, index);
+assert.deepEqual([0, 1, 2, 3].map(i => [imageView(i).tags, imageView(i).negative, imageView(i).characterPrompts.map(role => role.prompt)]), [
+  ['first reviewed', 'first negative', ['first role']], ['second positive', 'second negative', ['second role']],
+  ['', '', []], ['first reviewed', '', ['first role']],
+]);
+assert.equal(entryPromptText(reviewed), 'second positive\n\nchar1:\nsecond role', '卡片一键复制取新封面');
+assert.equal(combinedPrompt(reviewed), combinedPrompt(imageView(1)), '卡片与灯箱复制全部一致');
+assert.equal(combinedPrompt(imageView(0)), 'first reviewed\n\nchar1:\nfirst role\n\nNegative:\nfirst negative');
+assert.ok(positiveBlockingFields(reviewed).includes('first reviewed'), '屏蔽仍能覆盖旧稿非封面的共用正向');
+assert.ok(positiveBlockingFields(reviewed).includes('first role'));
+const blankCover = normalizeCodex({ entries: [{ ...reviewed, coverIndex: 2 }] }, COMMUNITY_META).entries[0];
+assert.equal(combinedPrompt(blankCover), '', '显式清空的图设为封面后，卡片不能复制其它图的词');
+assert.equal(combinedPrompt(lightboxImagePrompts(blankCover, blankCover.images, 0)), combinedPrompt(imageView(0)));
 const repeatedPath = normalizeCodex(adaptCommunityCodex({ entries: [{
   ...post, coverIndex: 1, images: [{ ...post.images[0], rawTag: 'old image' }, post.images[0]],
 }] }), COMMUNITY_META).entries[0];

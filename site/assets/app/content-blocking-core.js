@@ -45,10 +45,12 @@ export function compileBlockedWords(words) {
 export function positiveBlockingFields(entry) {
   const characters = items => (Array.isArray(items) ? items : []).map(item => item?.prompt || item?.positive || '');
   const images = Array.isArray(entry?.images) ? entry.images : [];
+  const defaults = entry?.communityPromptDefaults;
   // images[].rawTag 的数据契约是逐图正向 prompt；负面、备注和目录均不参与。
   return [entry?.title, entry?.tags, ...characters(entry?.characterPrompts),
     ...images.flatMap(item => typeof item === 'object'
-      ? [item.prompt, item.positive, item.tags, item.rawTag || item.rawTags, ...characters(item.characterPrompts)] : [])]
+      ? [item.prompt, item.positive, item.tags, defaults ? (item.rawTag ?? defaults.tags) : (item.rawTag || item.rawTags),
+        ...characters(item.characterPrompts ?? defaults?.characterPrompts)] : [])]
     .filter(value => typeof value === 'string' && value.trim()).map(normalizeBlockedWord);
 }
 

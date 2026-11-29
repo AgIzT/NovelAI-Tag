@@ -27,7 +27,7 @@ SAFE_TITLES = ['青岚·晨光', '折纸之城', '暮色群山', '海边来信',
 
 
 def fixture_entry(index, title, *, adult=False):
-    return {
+    entry = {
         'id': ADULT_ID if adult else f'qa-community-{index:03d}',
         'title': title, 'prompt': 'misty landscape, soft lighting, pastel colors',
         'negative': 'lowres, blurry',
@@ -41,6 +41,13 @@ def fixture_entry(index, title, *, adult=False):
                   + ([{'file': '/qa/1-b.svg', 'original': '/qa/1-b-original.svg', 'width': 920, 'height': 720}] if index == 1 else []),
         'likeCount': 3 + index, 'liked': False,
     }
+    if index == 1:
+        for i, image in enumerate(entry['images'], 1):
+            image.update(rawTag=f'scene {i}', negative=f'negative {i}',
+                         characterPrompts=[{'label': 'char1', 'prompt': f'role {i}', 'negative': f'role negative {i}'}])
+        first = entry['images'][0]
+        entry.update(prompt=first['rawTag'], negative=first['negative'], characterPrompts=first['characterPrompts'])
+    return entry
 
 
 class Fixtures:
@@ -228,6 +235,10 @@ def main():
             assert not cdp.eval("document.querySelector('#communityCodexActions').hidden")
             assert not cdp.eval("Boolean(document.querySelector('a[href=\"strings.html\"]'))")
             wait_for(cdp, "document.querySelector('#communityHubLead .hub-spotlight')?.innerText.includes('青岚·晨光')", 'featured public work')
+            assert cdp.eval("document.querySelector('.hub-spot-image b').textContent === '精选'")
+            assert cdp.eval("document.querySelector('.hub-spot-copy strong').textContent === 'TODAY · COMMUNITY PICK · 今日共创精选'")
+            assert cdp.eval("!document.querySelector('.hub-card :is(.zoom-btn,.copy-all,.copy-negative,.report-card-btn,.hide-card-btn)')")
+            assert cdp.eval("Boolean(document.querySelector('.hub-card .card-foot .hub-card-like'))")
             screenshot(cdp, OUT, 'desktop-main')
             click('#communityHubNav [data-hub-filter="category"][data-value="构图"]')
             wait_state("state.list.length === 2 && state.list.every(entry=>entry.path[0] === '构图')", 'flat community category filter')
@@ -241,6 +252,37 @@ def main():
             return {'visibleSafeEntries': len(list_ids()), 'url': cdp.eval('location.href')}
 
         check('desktop selector and shared masonry', selector_check)
+
+        def cover_copy_check():
+            visit()
+            cdp.eval("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.qaCopy=text}}})")
+
+            def copied(selector, expected):
+                cdp.eval("window.qaCopy=null")
+                click(selector)
+                wait_for(cdp, 'window.qaCopy === ' + json.dumps(expected), selector + ' copies current image')
+
+            copied('[data-hub-copy]', 'scene 2\n\nchar1:\nrole 2')
+            click('[data-hub-open="qa-community-001"]')
+            viewport(390, 844)
+            for number in [2, 1]:
+                if number == 1:
+                    click('#lightboxThumbs button:first-child')
+                wait_state(f'state.lightbox.index === {number - 1}', 'reviewed cover or selected thumbnail')
+                assert cdp.eval("document.querySelector('#lightboxTags').textContent") == f'scene {number}'
+                assert cdp.eval("document.querySelector('#lightboxNegative').textContent") == f'negative {number}'
+                copied('#copyPositive', f'scene {number}')
+                copied('#copyNegative', f'negative {number}')
+                copied('.character-prompt button[aria-label="复制 char1"]', f'role {number}')
+                copied('.character-prompt-negative button[aria-label="复制 char1 负面"]', f'role negative {number}')
+                click('#lightboxMore')
+                assert cdp.eval("document.querySelector('#copyAll').getBoundingClientRect().width > 0")
+                copied('#copyAll', f'scene {number}\n\nchar1:\nrole {number}\n\nNegative:\nnegative {number}\n\nchar1 Negative:\nrole negative {number}')
+            click('#lightboxClose')
+            viewport(1440, 1000)
+            return {'coverImage': 2, 'thumbnailImage': 1, 'clipboardWritesChecked': 11}
+
+        check('approved second cover and per-image clipboard', cover_copy_check)
 
         def search_check():
             visit()
@@ -432,6 +474,36 @@ def main():
             return {'viewport': [390, 844], 'horizontalOverflow': False}
 
         check('mobile selector masonry detail and submission layouts', mobile_check)
+
+        def shared_layout_check():
+            def bounds():
+                return cdp.eval("""Object.fromEntries(['.topbar','#communityHubEntry','.search-wrap',
+                  '#sidebar','#main'].map(selector => {
+                    const {x,y,width,height} = document.querySelector(selector).getBoundingClientRect();
+                    return [selector, (selector === '#main' ? [x,y,width] : [x,y,width,height]).map(Math.round)];
+                  }))""")
+
+            for width in (1920, 720, 390):
+                viewport(width, 844)
+                cdp.eval("localStorage.removeItem('fadian-sidebar')")
+                visit('?c=sample')
+                wait_for(cdp, "document.querySelector('#communityHubEntry b')?.textContent === '+1'", 'activity ready')
+                initial = bounds()
+                click('#menuBtn')
+                toggled = bounds()
+                assert toggled['#sidebar'] != initial['#sidebar'], (width, initial, toggled)
+                click('#menuBtn')
+                click('#communityHubEntry')
+                wait_state("state.codex.id === 'community'", 'entered gallery')
+                assert bounds() == initial, (width, initial, bounds())
+                click('[data-hub-drawer]' if width <= 600 else '#menuBtn')
+                assert bounds() == toggled, (width, toggled, bounds())
+                click('#menuBtn')
+                click('#codexBtn')
+                wait_state("state.codex.id === 'sample'", 'returned to atlas')
+                assert bounds() == initial, (width, initial, bounds())
+
+        check('atlas and gallery share open and closed sidebar geometry', shared_layout_check)
 
         # Main-page network errors are expected only for the deliberately unimplemented editor probe.
         (OUT / 'fixture-requests.json').write_text(json.dumps(Fixtures.requests, indent=2), encoding='utf-8')

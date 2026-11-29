@@ -117,7 +117,7 @@ const eligible = card => card.isConnected
 /* 这一下点击会开大图还是复制：手机一律开详情；电脑上无图卡、开了「点击卡片放大」或图包卡开大图（卡上提示「点击查看」）。
    开大图时按下不倾斜，免得先歪过去、点击那一刻又被 flattenCardDepth 摆正。 */
 const opensView = card => innerWidth <= 600
-  || card.classList.contains('no-img')
+  || card.matches('.no-img, .hub-card')
   || Boolean(card.querySelector('.copy-hint')?.classList.contains('is-view'));
 
 /* 卡片没被倾斜过的矩形：瀑布流容器位置 + 卡片自己的 --card-x / --card-y 与内联尺寸，不触发排版。

@@ -7,7 +7,7 @@ import {
   json, err, requireAdmin, requireStorage, validId, cleanLine, normImageParams,
   COMMUNITY_STATUSES, DEFAULT_COMMUNITY_STATUS,
   listCommunityRecords, toAdminEntry, findCommunityRecord, writeCommunityRecord,
-  moveCommunityRecord, applyCommunityEdits, rebuildCommunity, deleteImages,
+  moveCommunityRecord, applyCommunityEdits, hasPublicHistory, rebuildCommunityAfterWrite, recoverLegacyPublicHistory, deleteImages,
 } from '../../../_lib.js';
 import { readCanonical, writeCanonical, deleteLegacyRecords } from '../../../_record-store.js';
 import { getCommunityLikesStats, purgeCommunityLikes } from '../../../_engagements.js';
@@ -37,8 +37,9 @@ export async function onRequestGet(context) {
         coverIndex: item.coverIndex, consentVersion: item.codexConsentVersion, consentAt: item.codexConsentAt,
         status: 'approved', nominate: true, updatedAt: item.updatedAt, refEntry: item.refEntry,
         images: item.images.map((im, i) => ({ index: i, origKey: im.origKey, sha256: record.images[i].contentHash || '',
-          label: im.label, rawTag: i === 0 ? item.prompt : im.rawTag, negative: i === 0 ? item.negative : im.negative,
-          characterPrompts: i === 0 ? item.characterPrompts : im.characterPrompts })) };
+          label: im.label, rawTag: im.rawTag ?? (i === 0 ? item.prompt : undefined),
+          negative: im.negative ?? (i === 0 ? item.negative : undefined),
+          characterPrompts: im.characterPrompts ?? (i === 0 ? item.characterPrompts : undefined) })) };
     });
     return json({ ok: true, items });
   }
@@ -158,7 +159,7 @@ async function updateImageParams(env, body, operation) {
     found.record.perImagePrompts = false;
   }
   const saved = await writeCommunityRecord(env, found.status, found.record, found);
-  await refreshCommunity(env, operation, found.status === 'approved');
+  await refreshCommunity(env, operation, found.status === 'approved' || hasPublicHistory(saved));
   return { action: 'params', item: toAdminEntry(env, saved, found.status) };
 }
 
@@ -168,7 +169,7 @@ async function updateItem(env, body, operation) {
   if (result.error) throw httpError(result.error);
   result.record.status = found.status;
   const saved = await writeCommunityRecord(env, found.status, result.record, found);
-  await refreshCommunity(env, operation, found.status === 'approved');
+  await refreshCommunity(env, operation, found.status === 'approved' || hasPublicHistory(saved));
   return { action: 'update', item: toAdminEntry(env, saved, found.status) };
 }
 
@@ -193,7 +194,9 @@ async function rejectItem(env, body, operation) {
     now,
     fields: { adminNote: cleanLine(body.reason || body.adminNote, 200) || found.record.adminNote,
       publicReason: cleanLine(body.publicReason, 200) },
+    rebuild: false,
   });
+  await refreshCommunity(env, operation, hasPublicHistory(record));
   return { action: 'reject', item: toAdminEntry(env, record, 'rejected') };
 }
 
@@ -237,7 +240,7 @@ async function deleteItem(env, body, operation) {
     fields: { deletedAt: now, previousStatus: found.status },
     rebuild: false,
   });
-  await refreshCommunity(env, operation, found.status === 'approved');
+  await refreshCommunity(env, operation, hasPublicHistory(record));
   return { action: 'delete', item: toAdminEntry(env, record, 'deleted') };
 }
 
@@ -252,7 +255,7 @@ async function restoreItem(env, body, operation) {
     fields: { deletedAt: 0, hiddenAt: target === 'hidden' ? now : 0 },
     rebuild: false,
   });
-  await refreshCommunity(env, operation, target === 'approved');
+  await refreshCommunity(env, operation, target === 'approved' || hasPublicHistory(record));
   return { action: 'restore', status: target, item: toAdminEntry(env, record, target) };
 }
 
@@ -299,7 +302,7 @@ async function batchMutate(env, body) {
       failed.push({ id, error: e.message || '操作失败', status: e.status || 503 });
     }
   }
-  if (operation.needsCommunityRebuild) await rebuildCommunity(env);
+  if (operation.needsCommunityRebuild) await rebuildCommunityAfterWrite(env);
   const errors = failed.map(({ id, error }) => ({ id, error }));
   return {
     action: 'batch',
@@ -317,7 +320,7 @@ async function refreshCommunity(env, operation, needed) {
     operation.needsCommunityRebuild = true;
     return;
   }
-  await rebuildCommunity(env);
+  await rebuildCommunityAfterWrite(env);
 }
 
 async function requireItem(env, id, statuses = COMMUNITY_STATUSES, operation) {
@@ -325,15 +328,17 @@ async function requireItem(env, id, statuses = COMMUNITY_STATUSES, operation) {
   if (!validId(itemId)) throw httpError('无效的内容 id');
   const found = await findCommunityRecord(env, itemId, statuses);
   if (!found) {
-    if (await readCanonical(env.STRINGS_BUCKET, 'community', itemId)) {
+    const current = await readCanonical(env.STRINGS_BUCKET, 'community', itemId);
+    if (current) {
       // 上次源状态可能已提交而公开投影失败。只修投影，不重放旧编辑；
       // 批量请求沿用整批 defer，全部项目处理完后再统一重建并确认结果。
+      await recoverLegacyPublicHistory(env, current);
       await refreshCommunity(env, operation, true);
       throw httpError('内容状态已变化，公开列表已同步；请刷新后重试', 409);
     }
     throw httpError('这条投稿不存在或状态已变化，点「刷新」重新加载', 404);
   }
-  return found;
+  return recoverLegacyPublicHistory(env, found);
 }
 
 function statusSearch(status, fallback = COMMUNITY_STATUSES) {

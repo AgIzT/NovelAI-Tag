@@ -53,8 +53,19 @@ assert.equal(item.authorUrl, 'https://creator.test/');
 assert.ok(item.firstPublishedAt > 0);
 assert.equal(item.refEntry.title, undefined);
 assert.doesNotMatch(JSON.stringify(item), /ownerDigest|adminNote|nominate|consentAt|contentHash/);
-const nominees = await (await call(adminGet, '/api/admin/community/nominations', null, env.ADMIN_TOKEN, { path: ['nominations'] })).json();
+const nominations = async () => (await call(adminGet, '/api/admin/community/nominations', null, env.ADMIN_TOKEN, { path: ['nominations'] })).json();
+const nominees = await nominations();
 assert.equal(nominees.items[0].id, first.id);
+const promptValues = row => row.images.map(im => [im.rawTag, im.negative, im.characterPrompts]);
+assert.deepEqual(promptValues(nominees.items[0]), promptValues(item), '换封面后入典清单仍按原上传序逐图取词');
+assert.equal((await settings('update', { id: first.id, status: 'approved', edits: {
+  editFirstImagePrompts: true, prompt: 'reviewed first', negative: '',
+} })).status, 200);
+const afterEdit = (await browse('')).entries[0];
+assert.deepEqual(promptValues(afterEdit), [
+  ['reviewed first', '', item.images[0].characterPrompts], ['second', '', []],
+]);
+assert.deepEqual(promptValues((await nominations()).items[0]), promptValues(afterEdit));
 const requestedRanges = [];
 const reads = [];
 const actualGet = env.STRINGS_BUCKET.get.bind(env.STRINGS_BUCKET);
@@ -156,6 +167,38 @@ await env.STRINGS_BUCKET.put('community/hidden/' + legacy + '.json', JSON.string
 }));
 assert.equal((await settings('publish', { id: legacy, status: 'hidden' })).status, 200);
 assert.equal((await browse('')).entries.find(entry => entry.id === legacy).firstPublishedAt, 0);
+const sparse = crypto.randomUUID();
+await env.STRINGS_BUCKET.put('community/pending/' + sparse + '.json', JSON.stringify({
+  id: sparse, prompt: 'legacy shared', negative: 'legacy negative', characterPrompts: [{ prompt: 'shared role' }],
+  codexConsentVersion: 1, codexConsentAt: 1, images: [{ file: 'first.jpg', negative: 'own negative' }, { file: 'second.jpg' }],
+}));
+assert.equal((await settings('approve', { id: sparse, edits: { coverIndex: 1, prompt: 'edited shared', negative: '', nominate: true } })).status, 200);
+const sparseItem = (await browse('')).entries.find(row => row.id === sparse);
+assert.equal(sparseItem.prompt, 'edited shared');
+assert.equal(sparseItem.images[0].negative, '');
+const sparseNominee = (await nominations()).items.find(row => row.id === sparse);
+assert.deepEqual(promptValues(sparseNominee), [['edited shared', '', sparseItem.characterPrompts], [undefined, undefined, undefined]],
+  '历史首图可回退审核词，未记参数的后续图不能伪装成可校验的原图');
+const crossover = crypto.randomUUID();
+const legacyForm = { title: 'two images', submitter: '', prompt: 'shared', negative: 'shared negative', category: '场景',
+  tags: '', comment: 'updated note', adminNote: '', nsfw: false, coverIndex: 1 };
+await env.STRINGS_BUCKET.put('community/pending/' + crossover + '.json', JSON.stringify({
+  id: crossover, title: legacyForm.title, prompt: legacyForm.prompt, negative: legacyForm.negative,
+  images: [{ file: 'first.jpg', rawTag: 'first only', negative: '' }, { file: 'second.jpg', rawTag: 'second', negative: 'second negative' }],
+}));
+// 9b4b7c0 的审核表单仅换封面和说明也会回送这两个未改过的顶层字段。
+assert.equal((await settings('approve', { id: crossover, edits: legacyForm })).status, 200);
+const current = async () => (await browse('')).entries.find(row => row.id === crossover);
+const change = edits => settings('update', { id: crossover, status: 'approved', edits });
+const preserved = [['first only', '', undefined], ['second', 'second negative', undefined]];
+assert.deepEqual(promptValues(await current()), preserved);
+assert.equal((await change({ ...legacyForm, prompt: '  shared\n', negative: 'shared negative\r\n' })).status, 200);
+assert.deepEqual(promptValues(await current()), preserved, '旧端提交的等价空白不能擦掉首图');
+assert.equal((await change({ ...legacyForm, negative: 'legacy correction' })).status, 200);
+assert.deepEqual(promptValues(await current()), [['first only', 'legacy correction', undefined], preserved[1]]);
+assert.equal((await change({ editFirstImagePrompts: true, prompt: 'shared' })).status, 200);
+assert.deepEqual(promptValues(await current()), [['shared', 'legacy correction', undefined], preserved[1]],
+  '新版可明确将首图改成现有顶层值');
 let sends = 0;
 try {
   globalThis.fetch = async () => { sends++; return Response.json({ ok: true }); };

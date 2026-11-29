@@ -25,6 +25,9 @@ ADMIN = [dict(fixture_entry(n, f'快审样本 {n}'), status='pending', codexCons
          for n in (2, 3, 4)]
 REVIEWS = []
 ADMIN[0]['images'][0]['params'] = {'source': 'NovelAI', 'verified': True, 'via': 'text'}
+ADMIN[0]['negative'] = ''
+ADMIN[0]['images'][0].update(rawTag='first image detail', negative='first image negative')
+ADMIN[0]['images'].append({'file': '/qa/2-b.svg', 'rawTag': 'second image detail', 'negative': ''})
 ADMIN[0]['duplicateImages'] = [{'index': 0, 'ids': ['相同文件样例']}]
 
 
@@ -281,6 +284,10 @@ def main(out=OUT):
         wait_for(cdp, "Boolean(document.querySelector('#editFeatured'))", 'review editor')
         assert '已验证原图参数' in cdp.eval("document.querySelector('.review-signals').innerText")
         assert '相同文件样例' in cdp.eval("document.querySelector('.review-signals').innerText")
+        assert cdp.eval("document.querySelector('#editPrompt').value") == 'first image detail'
+        click('input[name="coverIndex"][value="1"]')
+        assert cdp.eval("document.querySelector('#editNegative').value") == 'first image negative'
+        fill('#editNegative', '')
         fill('#editTitle','仍在编辑的详情标题')
         click('.queue-review-card:nth-of-type(2) [data-queue-action=nsfw]')
         wait_for(cdp, "document.querySelector('.queue-review-card:nth-of-type(2) [data-queue-action=nsfw]').textContent.includes('常规级')", 'other pending card rating')
@@ -293,6 +300,8 @@ def main(out=OUT):
         key('f')
         wait_for(cdp, "document.querySelectorAll('.content-row').length===2", 'feature and approve')
         assert REVIEWS[-1]['edits']['featured'] and REVIEWS[-1]['edits']['nsfw']
+        edits = REVIEWS[-1]['edits']
+        assert edits['editFirstImagePrompts'] and edits['coverIndex'] == 1 and edits['negative'] == '' and 'prompt' not in edits
         key('r')
         wait_for(cdp, "document.querySelector('#reviewRejectBox').open", 'reject reason')
         fill('#reviewRejectReason', '请补全提示词后重投')

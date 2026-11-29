@@ -40,7 +40,7 @@ export function mountSubmitDialog() {
               </div>
               <div class="sub-field"><label for="subTitle">作品标题</label><input type="text" id="subTitle" maxlength="60" placeholder="留空时自动命名"></div>
               <details id="subMore" class="sub-more"><summary>负面提示词</summary>
-                <div class="sub-more-body"><textarea aria-label="负面提示词" id="subNegative" class="mono" maxlength="2000"></textarea></div>
+                <div class="sub-more-body"><textarea aria-label="负面提示词" id="subNegative" class="compose-negative" rows="3" maxlength="2000" placeholder="填写需要排除的内容（可选）"></textarea></div>
               </details>
               <label class="compose-check"><input type="checkbox" id="subNsfw">含成人向内容 <small id="subHint"></small></label>
             </div>

@@ -6,7 +6,7 @@ import { fetchDataJson, fetchDataJsonBatch, fetchDataJsonResult, getDataSource, 
 import { normalizeCategoryOrder, sortCategoryTree } from './category-order.js';
 import { stripNaiDefaultTags } from './nai-default-tags.js';
 import { codexMatches } from './initial-codex.js';
-import { COMMUNITY_CODEX_ID, communitySource, withCommunityCodex } from './community-codex.js';
+import { COMMUNITY_CODEX_ID, communityImagePrompts, communitySource, withCommunityCodex } from './community-codex.js';
 
 const EMPTY_ABOUT = { links: [], tips: [], credits: [] };
 const codexLoads = new WeakMap(); // 共享 Promise → 请求与消费者；取消一个视图不打断其它视图
@@ -346,7 +346,7 @@ export function normalizeCodex(data, meta = {}) {
 export function normalizeEntry(entry, codex, index, noteTemplates = null) {
   const images = normalizeImageList(entry);
   const primary = images[entry.communityId ? entry.coverIndex || 0 : 0];
-  return {
+  const normalized = {
     ...entry,
     id: String(entry.id || `${codex.id}-${index + 1}`),
     title: String(entry.title || ''),
@@ -362,6 +362,12 @@ export function normalizeEntry(entry, codex, index, noteTemplates = null) {
     original: entry.original || primary?.original || primary?.path || '',
     images,
   };
+  if (entry.communityId) {
+    const { tags, negative, characterPrompts } = normalized;
+    normalized.communityPromptDefaults = entry.communityPromptDefaults || { tags, negative, characterPrompts };
+    Object.assign(normalized, communityImagePrompts(normalized.communityPromptDefaults, primary));
+  }
+  return normalized;
 }
 
 export function normalizeCharacterPrompts(value) {
@@ -399,8 +405,9 @@ export function normalizeImageList(entry) {
       path,
       original: item.original || path,
       _hasOriginal: hasOriginal,
-      rawTag: stripNaiDefaultTags(item.rawTag || item.rawTags || ''),
     };
+    const rawTag = entry.communityId ? (item.rawTag ?? item.rawTags) : (item.rawTag || item.rawTags || '');
+    if (rawTag != null) normalized.rawTag = stripNaiDefaultTags(rawTag);
     /* 套图逐图负面 / 角色词只存与顶层不同的，缺省即与顶层相同；所以只在数据里真有时才保留字段。 */
     if (item.negative != null) normalized.negative = String(item.negative);
     if (Array.isArray(item.characterPrompts)) normalized.characterPrompts = normalizeCharacterPrompts(item.characterPrompts);

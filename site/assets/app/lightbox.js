@@ -16,6 +16,7 @@ import { flattenCardDepth } from './card-depth.js';
 import { recordRecentEntry } from './history.js';
 import { atlasUrlForRoute, syncUrlState } from './router.js';
 import { findCodexMeta } from './data.js';
+import { communityImagePrompts } from './community-codex.js';
 import { entryImages, hasEntryImage, imageItemUrl } from './media.js';
 import {
   entryImageCanUseOriginal,
@@ -1630,16 +1631,20 @@ function applyOriginalPresentation(seq, status, readable, exampleModel) {
 
 const compactPromptText = text => String(text || '').replace(/\s+/g, ' ').trim();
 
-/* 套图每张图的正向存在 images[].rawTag，顶层 tags / negative / characterPrompts 取封面
+/* 静态套图每张图的正向存在 images[].rawTag，顶层 tags / negative / characterPrompts 取封面
    （见社区图包导入约定）。非封面图的 rawTag 与封面不同，才换成这张图自己的正向；
    只差换行空白的仍显示顶层 tags，封面永远显示顶层 tags（编辑器改的是它）。 */
 export function lightboxImagePositive(entry, images, index) {
   const tags = String(entry?.tags || '');
   const list = Array.isArray(images) ? images : [];
+  if (entry?.communityId) {
+    const image = list[index];
+    const { tags: text } = communityImagePrompts(entry.communityPromptDefaults || entry, image);
+    return { text, perImage: typeof image?.rawTag === 'string' };
+  }
   const own = String(list[index]?.rawTag || '');
-  const coverIndex = entry?.communityId ? entry.coverIndex || 0 : 0;
-  if (index === coverIndex || !own.trim()) return { text: tags, perImage: false };
-  const cover = String(list[coverIndex]?.rawTag || '').trim() ? list[coverIndex].rawTag : tags;
+  if (index === 0 || !own.trim()) return { text: tags, perImage: false };
+  const cover = String(list[0]?.rawTag || '').trim() ? list[0].rawTag : tags;
   if (compactPromptText(own) === compactPromptText(cover)) return { text: tags, perImage: false };
   return { text: own, perImage: true };
 }
@@ -1650,15 +1655,15 @@ export function lightboxImagePositive(entry, images, index) {
 export function lightboxImagePrompts(entry, images, index) {
   const list = Array.isArray(images) ? images : [];
   const positive = lightboxImagePositive(entry, list, index);
-  const coverIndex = entry?.communityId ? entry.coverIndex || 0 : 0;
-  const item = index !== coverIndex ? list[index] : null;
+  const item = entry?.communityId || index !== 0 ? list[index] : null;
+  const defaults = entry?.communityPromptDefaults || entry;
   const ownNegative = typeof item?.negative === 'string';
   const ownCharacters = Array.isArray(item?.characterPrompts);
-  const coverOnly = positive.perImage && entry?.perImagePrompts !== true;
+  const coverOnly = !entry?.communityId && positive.perImage && entry?.perImagePrompts !== true;
   return {
     tags: positive.text,
-    negative: ownNegative ? item.negative : String(entry?.negative || ''),
-    characterPrompts: ownCharacters ? item.characterPrompts : (entry?.characterPrompts || []),
+    negative: ownNegative ? item.negative : String(defaults?.negative || ''),
+    characterPrompts: ownCharacters ? item.characterPrompts : (defaults?.characterPrompts || []),
     ownTags: positive.perImage,
     ownNegative,
     ownCharacters,
@@ -1801,11 +1806,12 @@ export function renderLightbox() {
 
   const prompts = lightboxImagePrompts(e, lb.images, lb.index);
   const { tags: positive, negative, characterPrompts } = prompts;
-  const perImage = prompts.ownTags || prompts.ownNegative || prompts.ownCharacters;
-  const imageLabel = `第 ${lb.index + 1} 张`;
+  const differsFromCard = e.communityId && (positive !== e.tags || negative !== e.negative || characterPrompts !== e.characterPrompts);
+  const perImage = lb.images.length > 1 && (prompts.ownTags || prompts.ownNegative || prompts.ownCharacters || differsFromCard);
+  const imageLabel = lb.images.length > 1 ? `第 ${lb.index + 1} 张` : '';
   // 只有这张图自己的那一段才带「第 N 张」：中转站标题、复制提示都按段区分
   const labelFor = own => (own ? imageLabel : '');
-  const noteFor = own => (own ? `（${imageLabel}）` : '');
+  const noteFor = own => (own && imageLabel ? `（${imageLabel}）` : '');
   const hasPositive = Boolean(positive.trim());
   stopPromptSelection($('#lightboxTags'));
   stopPromptSelection($('#lightboxNegative'));

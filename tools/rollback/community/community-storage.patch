@@ -1,0 +1,292 @@
+diff --git a/functions/_lib.js b/functions/_lib.js
+index 3ccfd95ced513ab9e28fe8b93d7f4a58835edef5..ffb50f2a5399c43c1c1960560d57c00ce96f30c1 100644
+--- a/functions/_lib.js
++++ b/functions/_lib.js
+@@ -1,5 +1,6 @@
+ 'use strict';
+
++import { recordIndexPrefix } from './_record-index.js';
+ import { readCanonical, writeCanonical, listRecordMetadata, readListedRecords } from './_record-store.js';
+
+ // 投稿字段上限（前后端一致）
+@@ -32,6 +33,33 @@
+   return { source, via, verified: !!v.verified };
+ }
+
++function communityHttpUrl(value) {
++  const raw = String(value || '').trim();
++  if (!raw || raw.length > 2048) return '';
++  try {
++    const url = new URL(raw);
++    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
++  } catch { return ''; }
++}
++
++function characterSlots(value) {
++  if (!Array.isArray(value)) return [];
++  return value.slice(0, 12).flatMap((item, index) => {
++    const prompt = cleanText(item?.prompt, LIMITS.prompt);
++    const negative = cleanText(item?.negative, LIMITS.negative);
++    return prompt || negative ? [{ label: cleanLine(item.label, 40) || 'char' + (index + 1), prompt, negative }] : [];
++  });
++}
++
++function imagePromptFields(image) {
++  const fields = {};
++  if (typeof image?.rawTag === 'string') fields.rawTag = cleanText(image.rawTag, LIMITS.prompt);
++  if (typeof image?.negative === 'string') fields.negative = cleanText(image.negative, LIMITS.negative);
++  if (Array.isArray(image?.characterPrompts)) fields.characterPrompts = characterSlots(image.characterPrompts);
++  if (image?.model) fields.model = cleanLine(image.model, 80);
++  return fields;
++}
++
+ function clampDim(v) {
+   const n = Math.floor(Number(v || 0));
+   return Number.isFinite(n) && n > 0 && n <= 20000 ? n : 0;
+@@ -39,17 +67,18 @@
+
+ export function normCommunityImage(im) {
+   if (!im || typeof im !== 'object') return null;
+-  const out = {};
+-  if (im.key) out.key = String(im.key);
+-  if (im.file) out.file = String(im.file);
++  // 已存逐图扩展原样随权威记录回写；公开输出另走 toEntry 白名单。
++  const { key, file, origKey, width, height, params, label, ...out } = im;
++  if (key) out.key = String(key);
++  if (file) out.file = String(file);
+   if (!out.key && !out.file) return null;
+-  if (im.origKey) out.origKey = String(im.origKey);
+-  const width = clampDim(im.width);
+-  const height = clampDim(im.height);
+-  if (width && height) { out.width = width; out.height = height; }
+-  const params = normImageParams(im.params);
+-  if (params) out.params = params;
+-  if (IMAGE_LABELS.includes(im.label)) out.label = im.label; // 旧记录兼容
++  if (origKey) out.origKey = String(origKey);
++  const w = clampDim(width);
++  const h = clampDim(height);
++  if (w && h) { out.width = w; out.height = h; }
++  const annotation = normImageParams(params);
++  if (annotation) out.params = annotation;
++  if (IMAGE_LABELS.includes(label)) out.label = label; // 旧记录兼容
+   return out;
+ }
+
+@@ -252,8 +281,19 @@
+   const e = edits && typeof edits === 'object' ? edits : {};
+   const has = name => Object.prototype.hasOwnProperty.call(e, name);
+   const titleInput = has('title') ? e.title : rec.title;
+-  if (has('prompt')) rec.prompt = cleanText(e.prompt, LIMITS.prompt);
+-  if (has('negative')) rec.negative = cleanText(e.negative, LIMITS.negative);
++  // 老审核页会原样回传两个顶层值。新版只提交实际编辑过的首图字段。
++  const first = rec.images[0];
++  const editFirst = e.editFirstImagePrompts === true;
++  if (has('prompt')) {
++    const next = cleanText(e.prompt, LIMITS.prompt);
++    if (first && (editFirst || next !== rec.prompt) && (rec.perImagePrompts || 'rawTag' in first)) first.rawTag = next;
++    rec.prompt = next;
++  }
++  if (has('negative')) {
++    const next = cleanText(e.negative, LIMITS.negative);
++    if (first && (editFirst || next !== rec.negative) && (rec.perImagePrompts || 'rawTag' in first || 'negative' in first)) first.negative = next;
++    rec.negative = next;
++  }
+   if (has('comment')) rec.comment = cleanText(e.comment, LIMITS.comment);
+   if (has('submitter')) rec.submitter = cleanLine(e.submitter, LIMITS.submitter);
+   if (has('tags')) rec.tags = normTags(e.tags);
+@@ -311,7 +351,9 @@
+ }
+
+ export async function readCommunityRecord(env, status, id) {
+-  return (await findCommunityRecord(env, id, [status]))?.record || null;
++  const found = await findCommunityRecord(env, id, [status]);
++  if (status === 'approved' && found?.record.withdrawnAt) return null;
++  return found?.record ?? null;
+ }
+
+ export async function findCommunityRecord(env, id, statuses = COMMUNITY_STATUSES) {
+@@ -338,9 +380,39 @@
+
+ export async function writeCommunityRecord(env, status, record, found) {
+   if (!found) throw new Error('Missing expected community record version');
++  if (found.record.withdrawnAt && status !== 'deleted') {
++    throw Object.assign(new Error('作者已经撤回此投稿'), { status: 409 });
++  }
+   const rec = normalizeCommunityRecord(record, status);
+   await writeCanonical(env.STRINGS_BUCKET, 'community', rec.id, found, { status: rec.status, record: rec });
+   return rec;
++}
++
++// 旧稿可凭发布时间识别。无时间戳的旧公开稿在第一次离开公开态时补记。
++export function hasPublicHistory(record) {
++  return Boolean(record.wasPublished || record.publishedAt || record.firstPublishedAt);
++}
++
++// 未修补的作者入口可能将无日期的旧公开稿写成待审。只在迁移这类旧作者稿时查实证。
++export async function recoverLegacyPublicHistory(env, found) {
++  if (!found?.canonical || found.deleted || ![1, 2].includes(found.version) || found.status === 'approved'
++    || !found.record.ownerDigest || hasPublicHistory(found.record)) return found;
++  const { id } = found;
++  const bucket = env.STRINGS_BUCKET;
++  const approvedPrefix = recordIndexPrefix('community', 'approved');
++  let wasPublished = found.record.previousStatus === 'approved'
++    || found.indexCleanupKeys?.some(key => key.startsWith(approvedPrefix) && key.endsWith(`/${id}.json`))
++    || Boolean(await bucket.head(communityRecordKey('approved', id)));
++  if (!wasPublished) {
++    const snapshot = await bucket.get('community/community.json');
++    if (!snapshot) return found;
++    const data = await snapshot.json();
++    if (!Array.isArray(data?.entries)) throw Object.assign(new Error('无法确认旧稿公开记录，请刷新后重试'), { status: 503 });
++    wasPublished = data.entries.some(entry => entry?.id === id);
++  }
++  if (!wasPublished) return found;
++  // 同说明重试或后台旧操作可能只重建快照；先按原版本保存证据，以免重建抹掉唯一线索。
++  return writeCanonical(bucket, 'community', id, found, { status: found.status, record: { ...found.record, wasPublished: true } });
+ }
+
+ export async function moveCommunityRecord(env, found, nextStatus, updates = {}) {
+@@ -349,8 +421,11 @@
+   const fromStatus = found.status;
+   const rec = normalizeCommunityRecord({ ...found.record, ...(updates.fields || {}) }, status, now);
+   rec.status = status;
++  if (fromStatus === 'approved' && status !== 'approved') rec.wasPublished = true;
+   rec.updatedAt = now;
+   if (status === 'approved') {
++    const firstApproval = !hasPublicHistory(found.record) && (fromStatus === 'pending' || fromStatus === 'rejected');
++    rec.firstPublishedAt = Number(found.record.firstPublishedAt ?? (firstApproval ? now : 0));
+     rec.publishedAt = now;
+     rec.hiddenAt = 0;
+     rec.deletedAt = 0;
+@@ -382,7 +457,14 @@
+     tags: Array.isArray(rec.tags) ? rec.tags : [],
+     category: normCategory(rec.category),
+     nsfw: !!rec.nsfw,
++    ...(rec.rating || rec.level ? { rating: String(rec.rating || rec.level).toLowerCase() } : {}),
+     submitter: rec.submitter || '',
++    authorUrl: communityHttpUrl(rec.authorUrl), model: cleanLine(rec.model, 80),
++    ...(rec.refEntry ? { refEntry: { codexId: rec.refEntry.codexId, entryId: rec.refEntry.entryId } } : {}),
++    ...(rec.featured === true ? { featured: true, featuredAt: Number(rec.featuredAt || rec.firstPublishedAt || rec.publishedAt || rec.createdAt || 0) } : {}),
++    ...(rec.characterPrompts ? { characterPrompts: characterSlots(rec.characterPrompts) } : {}),
++    ...(rec.perImagePrompts === true ? { perImagePrompts: true } : {}),
++    firstPublishedAt: Number(rec.firstPublishedAt || 0),
+     createdAt: rec.createdAt || 0,
+     coverIndex: Number(rec.coverIndex || 0),
+     images: (rec.images || []).map(im => {
+@@ -391,6 +473,7 @@
+       if (im.origKey) image.original = imageUrl(env, im.origKey);
+       if (im.width && im.height) { image.width = im.width; image.height = im.height; }
+       if (im.params) image.params = im.params;
++      Object.assign(image, imagePromptFields(im));
+       if (IMAGE_LABELS.includes(im.label)) image.label = im.label;
+       return image;
+     }),
+@@ -399,6 +482,8 @@
+
+ export function toAdminEntry(env, rec, status = rec && rec.status) {
+   const item = normalizeCommunityRecord(rec, status);
++  delete item.ownerDigest;
++  delete item.wasPublished;
+   return {
+     ...item,
+     images: (item.images || []).map((im, index) => {
+@@ -434,7 +519,7 @@
+     if (records.length >= 900) console.warn(JSON.stringify({ ...log, risk: 'internal_subrequest_limit' }));
+     else console.log(JSON.stringify(log));
+     records.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+-    const entries = records.map(r => toEntry(env, r));
++    const entries = records.filter(r => !r.withdrawnAt).map(r => toEntry(env, r));
+     const categories = communityCategoriesFromEntries(entries);
+     const data = {
+       ...emptyCollection(),
+diff --git a/functions/_record-store.js b/functions/_record-store.js
+index 9d57bb8872039f52e374a35397d89401688722b8..e47f38df5615f6bd6e1c8c15ccde2e415eb445c9 100644
+--- a/functions/_record-store.js
++++ b/functions/_record-store.js
+@@ -12,7 +12,8 @@
+
+ export function decodeCanonical(value, id, kind) {
+   const statuses = kind === 'community' ? ['pending', 'approved', 'hidden', 'rejected', 'deleted'] : ['pending', 'resolved', 'ignored'];
+-  if (!value || ![1, 2].includes(value.version) || value.id !== id
++  const versions = kind === 'community' ? [1, 2, 3] : [1, 2];
++  if (!value || !versions.includes(value.version) || value.id !== id
+     || !Number.isSafeInteger(value.revision) || value.revision < 1
+     || typeof value.operationId !== 'string' || !value.operationId
+     || !statuses.includes(value.status) || typeof value.deleted !== 'boolean'
+@@ -45,7 +46,8 @@
+     throw Object.assign(error.status ? error : storageError('记录目录暂不可读取'), { canonicalNotAttempted: true });
+   }
+   const payload = {
+-    version: 2, id, revision: (found?.canonical ? found.revision : 0) + 1,
++    version: kind === 'community' && (found?.version === 3 || (record?.ownerDigest && record.wasPublished)) ? 3 : 2,
++    id, revision: (found?.canonical ? found.revision : 0) + 1,
+     operationId: crypto.randomUUID(), status, deleted,
+     ...(deleted ? {} : { record }),
+     ...(previous.length ? { indexCleanupKeys: previous } : {}),
+diff --git a/functions/api/admin/community/[[path]].js b/functions/api/admin/community/[[path]].js
+index cee551286c731e02b84e73c2e073b76214935740..e360184c3a2f4f15e6aeb39db07f3668cd74740b 100644
+--- a/functions/api/admin/community/[[path]].js
++++ b/functions/api/admin/community/[[path]].js
+@@ -6,7 +6,7 @@
+   json, err, requireAdmin, requireStorage, validId, cleanLine, normImageParams,
+   COMMUNITY_STATUSES, DEFAULT_COMMUNITY_STATUS,
+   listCommunityRecords, toAdminEntry, findCommunityRecord, writeCommunityRecord,
+-  moveCommunityRecord, applyCommunityEdits, rebuildCommunity, deleteImages,
++  moveCommunityRecord, applyCommunityEdits, hasPublicHistory, recoverLegacyPublicHistory, rebuildCommunity, deleteImages,
+ } from '../../../_lib.js';
+ import { readCanonical, writeCanonical, deleteLegacyRecords } from '../../../_record-store.js';
+ import { getCommunityLikesStats, purgeCommunityLikes } from '../../../_engagements.js';
+@@ -295,9 +295,11 @@
+ async function requireItem(env, id, statuses = COMMUNITY_STATUSES, operation) {
+   const itemId = String(id || '');
+   if (!validId(itemId)) throw httpError('无效的内容 id');
+-  const found = await findCommunityRecord(env, itemId, statuses);
++  let found = await findCommunityRecord(env, itemId, statuses);
+   if (!found) {
+-    if (await readCanonical(env.STRINGS_BUCKET, 'community', itemId)) {
++    const current = await readCanonical(env.STRINGS_BUCKET, 'community', itemId);
++    if (current) {
++      await recoverLegacyPublicHistory(env, current);
+       // 上次源状态可能已提交而公开投影失败。只修投影，不重放旧编辑；
+       // 批量请求沿用整批 defer，全部项目处理完后再统一重建并确认结果。
+       await refreshCommunity(env, operation, true);
+@@ -305,6 +307,11 @@
+     }
+     throw httpError('这条投稿不存在或状态已变化，点「刷新」重新加载', 404);
+   }
++  // 新版已把撤回/改稿写入权威记录，公开列表可能仍待同步。批量操作汇总到最后重建。
++  found = await recoverLegacyPublicHistory(env, found);
++  if (found.record.withdrawnAt || (found.status !== 'approved' && hasPublicHistory(found.record))) {
++    await refreshCommunity(env, operation, true);
++  }
+   return found;
+ }
+
+diff --git a/functions/api/community.js b/functions/api/community.js
+index 543a2c7571aa1c72ff0c30400d3aba08dc8ebf1b..666ce0cebf6495979c8dd18d9a4ad11ff542b37a 100644
+--- a/functions/api/community.js
++++ b/functions/api/community.js
+@@ -8,7 +8,7 @@
+
+ function normalizeCommunityData(data) {
+   const empty = emptyCollection();
+-  const base = data && typeof data === 'object' ? data : empty;
++  const { activity, returnIndex, returnGroups, ...base } = data && typeof data === 'object' ? data : empty;
+   const entries = Array.isArray(base.entries) ? base.entries.map(entry => {
+     if (!entry || typeof entry !== 'object') return entry;
+     const images = Array.isArray(entry.images) ? entry.images.map(image => {
+diff --git a/functions/api/submit.js b/functions/api/submit.js
+index c8738a4a9d649a5314fa73988d6dcd92828d39a9..d52543738e4c1725635e22f2f8efc5f21dfcedf2 100644
+--- a/functions/api/submit.js
++++ b/functions/api/submit.js
+@@ -144,6 +144,11 @@
+
+   let form;
+   try { form = await request.formData(); } catch { return err('投稿请求格式无效，重新打开投稿表单后提交'); }
++
++  // 缓存中的新版页面仍会发逐图参数和作者回执键；旧投稿入口无法保存这份协议。
++  if (request.headers.has('Idempotency-Key') || form.has('requestKey') || form.has('consent')) {
++    return err('新版投稿暂时不可用，请保留草稿，稍后重试', 503);
++  }
+
+   // 文本字段
+   const prompt = cleanText(form.get('prompt'), LIMITS.prompt);

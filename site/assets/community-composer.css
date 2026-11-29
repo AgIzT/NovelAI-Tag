@@ -93,11 +93,30 @@ body.dark .compose-signal, body.dark .compose-field-head small:not(:empty) { col
 .compose-batch-image { position: relative; align-self: start; }
 .compose-batch-image img { width: 76px; height: 96px; border-radius: 9px; object-fit: cover; display: block; }
 .compose-batch-fields { display: grid; gap: 5px; }
-.compose-batch-fields > input, .compose-batch-fields > textarea, .compose-batch-meta select, .compose-batch-more > textarea {
+.compose-batch-fields > input, .compose-batch-fields > textarea, .compose-batch-meta select {
   width: 100%; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px; padding: 5px 8px; font: inherit;
 }
 .compose-batch-fields { font-size: 12px; }
-.compose-batch-fields textarea.mono, .compose-batch-more > textarea { resize: vertical; font: 12px/1.5 var(--font-prompt); }
+.compose-batch-fields textarea.mono { resize: vertical; font: 12px/1.5 var(--font-prompt); }
+.compose-panel :is(.compose-negative, [data-batch-field="negative"], [data-char-field="negative"]) {
+  display:block; box-sizing:border-box; width:100%; min-height:4.8em; margin:0; padding:9px 11px;
+  border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--text);
+  font:13px/1.6 var(--font-prompt); resize:vertical; scrollbar-width:thin; scrollbar-color:var(--muted) transparent;
+}
+.compose-panel :is(.compose-negative, [data-batch-field="negative"], [data-char-field="negative"]):focus {
+  outline:2px solid var(--accent); outline-offset:-1px;
+}
+.compose-panel :is(.compose-batch-more,.compose-char details) > summary { padding:5px 0 }
+.community-action-mask .compose-panel :is(.sub-more,.compose-batch-more,.compose-char details) > summary {
+  display:flex; align-items:center; justify-content:space-between; gap:8px; list-style:none;
+}
+.compose-panel summary::-webkit-details-marker { display:none }
+.community-action-mask .compose-panel :is(.sub-more,.compose-batch-more,.compose-char details) > summary::after {
+  content:""; flex:none; width:7px; height:7px; margin:0 3px;
+  border:solid var(--accent); border-width:0 1.5px 1.5px 0; transform:rotate(45deg);
+}
+.community-action-mask .compose-panel :is(.sub-more,.compose-batch-more,.compose-char details)[open] > summary::after { transform:rotate(225deg) }
+.compose-panel details > summary:focus-visible { outline:2px solid var(--accent);outline-offset:-2px }
 .compose-batch-meta, .compose-batch-signals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .compose-batch-meta select { width: auto; }
 .compose-batch-signals small { color: var(--muted); }
@@ -146,6 +165,7 @@ body.dark .compose-owner-record .my-submission-item .state-approved { background
   .compose-card > div { padding: 5px 7px; }
   .compose-rail .sub-previews { flex: 1; }
   .compose-fields textarea:focus, .compose-batch-fields textarea:focus, .compose-panel input:focus { font-size: 16px; }
+  .compose-panel :is(.compose-negative, [data-batch-field="negative"], [data-char-field="negative"]) { font-size:16px }
   .compose-modes { margin: 8px 0; }
   .community-action-mask .compose-byline { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; }
   .compose-panel .sub-actions { bottom: -12px; margin: 10px -12px -12px; padding: 7px 12px; }

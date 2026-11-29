@@ -861,6 +861,7 @@ export function makeCard(placement) {
     node.classList.add('hub-card');
     const body = node.querySelector('.card-body');
     const wrap = node.querySelector('.card-img-wrap');
+    const foot = node.querySelector('.card-foot');
     const path = node.querySelector('.card-path');
     const meta = document.createElement('div');
     meta.className = 'hub-card-meta';
@@ -878,11 +879,13 @@ export function makeCard(placement) {
     }
     body.prepend(meta);
     if (hasEntryImage(e)) wrap.append(node.querySelector('.fav-btn'));
-    node.querySelector('.card-actions').prepend(node.querySelector('.hide-card-btn'));
+    node.querySelector('.card-actions').remove();
+    node.querySelector('.hide-card-btn').remove();
+    wrap.querySelector('.zoom-btn').remove();
     const badges = node.querySelector('.card-badges');
-    for (const label of [e.featured && '✦ 精选', e.images?.some(im => im.params?.verified) && '✦ 原图参数'].filter(Boolean)) {
+    for (const label of [e.featured && '精选', e.images?.some(im => im.params?.verified) && '原图参数'].filter(Boolean)) {
       const badge = document.createElement('span');
-      badge.className = label === '✦ 精选' ? 'hub-image-label hub-pick-badge' : 'hub-image-label';
+      badge.className = label === '精选' ? 'hub-image-label hub-pick-badge' : 'hub-image-label';
       badge.textContent = label;
       badges.prepend(badge);
     }
@@ -892,11 +895,11 @@ export function makeCard(placement) {
       source.className = 'hub-source-ribbon';
       source.textContent = '↩ 法典返图';
       source.disabled = true;
-      node.querySelector('.card-tags').after(source);
+      foot.append(source);
       document.dispatchEvent(new CustomEvent('community:card-source', { detail: { node: source, refEntry: e.refEntry, item: e } }));
     }
     const like = createCommunityLikeButton(e, 'hub-card-like');
-    if (like) node.querySelector('.card-img-wrap').append(like);
+    if (like) foot.append(like);
   }
   const hiddenMatch = hiddenSearchMatch(e, highlightTerms);
   const hiddenMatchChip = node.querySelector('.search-match-chip');
@@ -1575,7 +1578,8 @@ export function setupImage(node, placement) {
       cardImageQueue.request(job, { immediate: true });
     };
   }
-  wrap.querySelector('.zoom-btn').onclick = ev => {
+  const zoom = wrap.querySelector('.zoom-btn');
+  if (zoom) zoom.onclick = ev => {
     ev.stopPropagation();
     cancelPendingCardCopy(node);
     const entry = node._entry || e;

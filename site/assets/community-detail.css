@@ -25,8 +25,10 @@ body .masonry .hub-card .card-tags:not([hidden]) {
   border-radius:0; color:var(--muted); font:11.5px/1.45 var(--font-prompt); mask-image:none;
 }
 body .masonry .hub-card .card-foot {
-  position:static; margin:0; padding:0; min-height:0; height:0;
+  position:static; flex-wrap:wrap; gap:2px 6px; margin:0; padding:0; min-height:0;
 }
+.masonry .hub-card .card-foot:not(:has(> :not([hidden]))) { display:none }
+.masonry .hub-card .card-detail-btn { display:block }
 .hub-card .card-badges {
   flex-direction:row; flex-wrap:wrap; align-items:flex-start; justify-content:flex-start;
   gap:4px; max-width:calc(100% - 54px);
@@ -40,12 +42,19 @@ body .masonry .hub-card .card-foot {
 .hub-card .card-badges .badge-count svg { display:none }
 .hub-card .card-img-wrap>.fav-btn {
   position:absolute; z-index:8; inset:8px 8px auto auto; margin:0; padding:0; border:0;
-  display:grid; place-items:center; width:30px; height:30px; border-radius:50%;
+  display:flex; align-items:center; justify-content:center; width:30px; height:30px; border-radius:50%;
   color:white; background:var(--mat-onimage-bg); box-shadow:var(--mat-onimage-shadow);
 }
 .hub-card .card-img-wrap>.fav-btn.on { background:var(--accent); color:var(--on-accent) }
-.hub-card .card-img-wrap>.zoom-btn { top:auto; bottom:8px; left:8px; right:auto }
-.hub-card .card-img-wrap>.hub-card-like { border:0; border-radius:99px; padding:3px 8px }
+.hub-card .hub-card-like {
+  margin-inline-start:auto; padding:0 4px; height:28px; min-width:32px; gap:4px;
+  border:0; border-radius:8px; background:transparent; color:var(--muted);
+}
+.hub-card .hub-card-like[aria-pressed="true"] { color:var(--accent) }
+.hub-card .hub-card-like:focus-visible { outline:2px solid var(--accent);outline-offset:1px }
+@media (hover:hover) {
+  .hub-card .hub-card-like:hover { background:var(--tagbg); color:var(--accent) }
+}
 .hub-card .hub-source-ribbon,.hub-detail-source {
   display:inline-flex; align-items:center; align-self:flex-start; min-width:0; max-width:100%;
   padding:3px 8px; border:0; border-radius:8px; color:var(--accent); background:var(--accent-soft);
@@ -53,17 +62,10 @@ body .masonry .hub-card .card-foot {
   overflow:hidden; white-space:nowrap; text-overflow:ellipsis; cursor:pointer;
 }
 .hub-source-ribbon:disabled { opacity:.65;cursor:default }
+.hub-card .hub-source-ribbon { display:block;align-self:center }
+.hub-card .hub-source-ribbon:has(+ .hub-card-like) { flex:1 1 0;max-width:max-content }
 .hub-source-ribbon:focus-visible,.hub-detail-source:focus-visible,
 .hub-detail-author:focus-visible { outline:2px solid var(--accent);outline-offset:2px }
-.hub-card .card-actions {
-  position:absolute; z-index:8; left:8px; right:auto; top:42px; translate:none; padding:2px;
-  width:max-content; max-width:calc(100% - 16px); border-radius:9px; background:var(--card);
-}
-.hub-card .card-actions .copy-hint { display:none }
-.hub-card .card-actions .hide-card-btn { margin-left:0 }
-@media (hover:none) {
-  .masonry .hub-card .card-actions { display:none }
-}
 .hub-detail-meta { display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap; color:var(--muted); font:650 12px/1.5 var(--font-ui) }
 .hub-detail-meta[hidden] { display:none }
 .hub-detail-meta a { text-decoration:none; color:var(--accent) }
@@ -90,6 +92,7 @@ body .masonry .hub-card .card-foot {
   body .masonry .hub-card .card-body { padding:8px 9px 10px;gap:4px }
   body .masonry .hub-card .card-title {font-size:13px}
   .hub-card .card-img-wrap>.fav-btn { width:32px;height:32px; top:5px;right:5px }
+  .hub-card .hub-card-like { min-width:36px;height:32px }
   .hub-card .card-badges { top:5px;left:5px;gap:3px;max-width:calc(100% - 44px) }
   .hub-card .card-badges :is(.hub-image-label,.badge-char,.badge-count) {padding:2px 5px}
 }

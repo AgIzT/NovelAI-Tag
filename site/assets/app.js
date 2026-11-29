@@ -830,6 +830,8 @@ async function switchCodexAnimated(meta, seq, options, parentScrollY) {
     isCurrent,
     snapshotIdentity: snapshotCodexIdentity,
     arrive: ({ awaitingCover }) => {
+      // 广场切换只在内容就绪时换栏和滚动；提前换书名会短暂挤动顶栏。
+      if (meta.id === COMMUNITY_CODEX_ID || state.codex?.id === COMMUNITY_CODEX_ID) return;
       // 回顶这一下属于过渡，别被记成旧书的浏览位置
       suppressBrowseStateSave(1500);
       renderBannerIdentity(meta, { awaitingCover });

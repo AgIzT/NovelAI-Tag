@@ -40,6 +40,15 @@ export function communityMediaUrl(file, baseURI = globalThis.document?.baseURI |
   return new URL(path, local ? base : `${STRINGS_R2_BASE}/`).href;
 }
 
+// 投稿顶层是首图及历史稿的缺省值。审核换封面不会改变图片序号或这份缺省值。
+export function communityImagePrompts(defaults, image) {
+  return {
+    tags: image?.rawTag ?? defaults.tags,
+    negative: image?.negative ?? defaults.negative,
+    characterPrompts: image?.characterPrompts ?? defaults.characterPrompts,
+  };
+}
+
 export function adaptCommunityCodex(raw, { baseURI } = {}) {
   const features = { likes: raw?.features?.likes === true };
   const ids = new Set();

@@ -3,6 +3,7 @@
 import { communitySnapshot } from './_community-hub.js';
 import { communityEntryId } from '../site/assets/community/constants.js';
 import { readCanonical, writeCanonical, listRecordMetadata, readListedRecords } from './_record-store.js';
+import { recordIndexPrefix } from './_record-index.js';
 
 // 投稿字段上限（前后端一致）
 export const LIMITS = {
@@ -296,11 +297,18 @@ export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
   const e = edits && typeof edits === 'object' ? edits : {};
   const has = name => Object.prototype.hasOwnProperty.call(e, name);
   const titleInput = has('title') ? e.title : rec.title;
-  if (has('prompt')) rec.prompt = cleanText(e.prompt, LIMITS.prompt);
-  if (has('negative')) rec.negative = cleanText(e.negative, LIMITS.negative);
-  if (rec.images[0] && (rec.perImagePrompts || 'rawTag' in rec.images[0])) {
-    if (has('prompt')) rec.images[0].rawTag = rec.prompt;
-    if (has('negative')) rec.images[0].negative = rec.negative;
+  // 老审核页会原样回传两个顶层值。新版只提交实际编辑过的首图字段。
+  const first = rec.images[0];
+  const editFirst = e.editFirstImagePrompts === true;
+  if (has('prompt')) {
+    const next = cleanText(e.prompt, LIMITS.prompt);
+    if (first && (editFirst || next !== rec.prompt) && (rec.perImagePrompts || 'rawTag' in first)) first.rawTag = next;
+    rec.prompt = next;
+  }
+  if (has('negative')) {
+    const next = cleanText(e.negative, LIMITS.negative);
+    if (first && (editFirst || next !== rec.negative) && (rec.perImagePrompts || 'rawTag' in first || 'negative' in first)) first.negative = next;
+    rec.negative = next;
   }
   if (has('comment')) rec.comment = cleanText(e.comment, LIMITS.comment);
   if (has('submitter')) rec.submitter = cleanLine(e.submitter, LIMITS.submitter);
@@ -368,7 +376,9 @@ export function communityRecordKey(status, id) {
 }
 
 export async function readCommunityRecord(env, status, id) {
-  return (await findCommunityRecord(env, id, [status]))?.record || null;
+  const found = await findCommunityRecord(env, id, [status]);
+  if (status === 'approved' && found?.record.withdrawnAt) return null;
+  return found?.record ?? null;
 }
 
 export async function findCommunityRecord(env, id, statuses = COMMUNITY_STATUSES) {
@@ -400,16 +410,53 @@ export async function writeCommunityRecord(env, status, record, found) {
   return rec;
 }
 
+// 旧稿可凭发布时间识别。无时间戳的旧公开稿在第一次离开公开态时补记。
+export function hasPublicHistory(record) {
+  return Boolean(record.wasPublished || record.publishedAt || record.firstPublishedAt);
+}
+
+// 未修补的作者入口可能将无日期的旧公开稿写成待审。只在迁移这类旧作者稿时查实证。
+export async function recoverLegacyPublicHistory(env, found) {
+  if (!found?.canonical || found.deleted || ![1, 2].includes(found.version) || found.status === 'approved'
+    || !found.record.ownerDigest || hasPublicHistory(found.record)) return found;
+  const { id } = found;
+  const bucket = env.STRINGS_BUCKET;
+  const approvedPrefix = recordIndexPrefix('community', 'approved');
+  let wasPublished = found.record.previousStatus === 'approved'
+    || found.indexCleanupKeys?.some(key => key.startsWith(approvedPrefix) && key.endsWith(`/${id}.json`))
+    || Boolean(await bucket.head(communityRecordKey('approved', id)));
+  if (!wasPublished) {
+    const snapshot = await bucket.get('community/community.json');
+    if (!snapshot) return found;
+    const data = await snapshot.json();
+    if (!Array.isArray(data?.entries)) throw Object.assign(new Error('无法确认旧稿公开记录，请刷新后重试'), { status: 503 });
+    wasPublished = data.entries.some(entry => entry?.id === id);
+  }
+  if (!wasPublished) return found;
+  // 同说明重试或后台旧操作可能只重建快照；先按原版本保存证据，以免重建抹掉唯一线索。
+  return writeCanonical(bucket, 'community', id, found, { status: found.status, record: { ...found.record, wasPublished: true } });
+}
+
+export async function rebuildCommunityAfterWrite(env) {
+  try {
+    await rebuildCommunity(env);
+  } catch (cause) {
+    throw Object.assign(new Error('稿件状态已保存，公开列表同步未确认，请刷新后重试', { cause }), { status: 503, publicSyncFailed: true });
+  }
+}
+
 export async function moveCommunityRecord(env, found, nextStatus, updates = {}) {
   const now = updates.now || Date.now();
   const status = normCommunityStatus(nextStatus);
   const fromStatus = found.status;
   const rec = normalizeCommunityRecord({ ...found.record, ...(updates.fields || {}) }, status, now);
+  if (fromStatus === 'approved' && status !== 'approved') rec.wasPublished = true;
   rec.status = status;
   rec.updatedAt = now;
   if (status === 'approved') {
+    if (rec.withdrawnAt) throw Object.assign(new Error('作者已经撤回此投稿'), { status: 409 });
     // 旧稿的 publishedAt 可能已被恢复上架重写。只有确知本次为首次批准才记新增。
-    const firstApproval = !found.record.publishedAt && (fromStatus === 'pending' || fromStatus === 'rejected');
+    const firstApproval = !hasPublicHistory(found.record) && (fromStatus === 'pending' || fromStatus === 'rejected');
     rec.firstPublishedAt = Number(found.record.firstPublishedAt ?? (firstApproval ? now : 0));
     rec.publishedAt = now;
     rec.hiddenAt = 0;
@@ -468,6 +515,7 @@ export function toEntry(env, rec) {
 export function toAdminEntry(env, rec, status = rec && rec.status) {
   const item = normalizeCommunityRecord(rec, status);
   delete item.ownerDigest;
+  delete item.wasPublished;
   return {
     ...item,
     images: (item.images || []).map((im, index) => {
@@ -500,7 +548,8 @@ export async function rebuildCommunity(env) {
   for (let attempt = 1; attempt <= 3; attempt++) {
     // 必须先读发布版本，再扫描记录；否则旧记录可能配上刚下架后的新 ETag。
     const previous = await bucket.head(aggregateKey);
-    const records = await listCommunityRecords(env, 'approved');
+    // 兼容旧审核器遗留的状态冲突：作者已撤回的作品不得进入任何公开列表或返图。
+    const records = (await listCommunityRecords(env, 'approved')).filter(record => !record.withdrawnAt);
     const log = { event: 'community_rebuild', attempt, approvedCount: records.length, readBatches: Math.ceil(records.length / 20) };
     if (records.length >= 900) console.warn(JSON.stringify({ ...log, risk: 'internal_subrequest_limit' }));
     else console.log(JSON.stringify(log));

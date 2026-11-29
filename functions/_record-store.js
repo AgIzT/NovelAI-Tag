@@ -12,7 +12,8 @@ export function storageError(message, status = 503) {
 
 export function decodeCanonical(value, id, kind) {
   const statuses = kind === 'community' ? ['pending', 'approved', 'hidden', 'rejected', 'deleted'] : ['pending', 'resolved', 'ignored'];
-  if (!value || ![1, 2].includes(value.version) || value.id !== id
+  const versions = kind === 'community' ? [1, 2, 3] : [1, 2];
+  if (!value || !versions.includes(value.version) || value.id !== id
     || !Number.isSafeInteger(value.revision) || value.revision < 1
     || typeof value.operationId !== 'string' || !value.operationId
     || !statuses.includes(value.status) || typeof value.deleted !== 'boolean'
@@ -45,7 +46,8 @@ export async function writeCanonical(bucket, kind, id, found, { status, record =
     throw Object.assign(error.status ? error : storageError('记录目录暂不可读取'), { canonicalNotAttempted: true });
   }
   const payload = {
-    version: 2, id, revision: (found?.canonical ? found.revision : 0) + 1,
+    // 共创 v3 阻止不认识作者撤回和逐图字段的旧写入者改稿；目录索引仍使用同一套 v2 元数据。
+    version: kind === 'community' ? 3 : 2, id, revision: (found?.canonical ? found.revision : 0) + 1,
     operationId: crypto.randomUUID(), status, deleted,
     ...(deleted ? {} : { record }),
     ...(previous.length ? { indexCleanupKeys: previous } : {}),

@@ -264,6 +264,7 @@ CHECKS = (
           sqlite=True, read="Listed source and migration SQL; frozen clock and SQLite :memory: only"),
     Check("community_rebuild", "node", ("tools/test_community_rebuild.mjs",),
           ("tools/test_community_rebuild.mjs", "tools/memory-r2-test-harness.mjs", "functions/_lib.js",
+           "functions/_community-owner.js", "functions/api/community-owner.js",
            "functions/api/community.js", "functions/api/admin/community/[[path]].js", "functions/_record-store.js", "functions/_record-index.js"),
           r"^community aggregate concurrency: PASS \([1-9][0-9]* cases\)$",
           read="Listed source; synthetic in-memory R2 with controlled interleavings and content-hash ETags"),

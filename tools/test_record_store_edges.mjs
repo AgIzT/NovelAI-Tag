@@ -42,6 +42,26 @@ const request = () => new Request('https://synthetic.invalid/api/admin/community
   method: 'POST', headers: { authorization: 'Bearer test', 'content-type': 'application/json' }, body: JSON.stringify({ id }),
 });
 
+await test('community writes upgrade older records to v3 while feedback stays on v2', async () => {
+  for (const version of [1, 2]) {
+    const bucket = new Bucket();
+    const old = { version, id, status: 'approved', deleted: false, operationId: 'fixture', revision: 1,
+      record: rec() };
+    await bucket.seed(canonicalKey('community', id), old, { schema: 'moderation-v' + version, status: 'approved',
+      deleted: 'false', revision: '1', operationId: old.operationId });
+    const found = await readCanonical(bucket, 'community', id);
+    assert.equal(found.version, version);
+    await writeCanonical(bucket, 'community', id, found, { status: 'hidden', record: found.record });
+    assert.equal((await readCanonical(bucket, 'community', id)).version, 3);
+  }
+  const bucket = new Bucket();
+  await writeCanonical(bucket, 'feedback', id, null, { status: 'pending', record: { id } });
+  const feedback = await readCanonical(bucket, 'feedback', id);
+  assert.equal(feedback.version, 2);
+  await bucket.seed(canonicalKey('feedback', id), { ...feedback, version: 3 });
+  await assert.rejects(readCanonical(bucket, 'feedback', id), error => error.status === 503);
+});
+
 await test('one malformed legacy JSON cannot suppress valid records or block unpublish retry', async () => {
   const bucket = new Bucket();
   await bucket.seed(`community/approved/${id}.json`, rec());

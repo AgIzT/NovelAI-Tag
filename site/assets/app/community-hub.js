@@ -37,7 +37,7 @@ const labels = { category: '分类', model: '模型', artist: '画师', author: 
 
 function names(entry) {
   if (!artistNames.has(entry)) {
-    const prompts = new Set([entry.tags, ...(entry.images || []).map(item => item.rawTag)]);
+    const prompts = new Set([entry.tags, ...(entry.images || []).map(item => item.rawTag ?? entry.communityPromptDefaults?.tags)]);
     artistNames.set(entry, new Set([...prompts].flatMap(text => promptArtists(text).map(artist => artist.name))));
   }
   return artistNames.get(entry);
@@ -119,6 +119,7 @@ function renderHub() {
   const list = state.codex.entries.filter(visibleEntry);
   const categoryCounts = counts(list, entry => entry.path.slice(0, 1));
   const topic = state.codex.topic;
+  if (filters.topic && filters.topic !== topic?.tag) filters.topic = '';
   const categories = ['', ...COMMUNITY_CATEGORIES].map(name =>
     '<button type="button" class="hub-chip hub-category" data-hub-filter="category" data-value="' + esc(name) +
     '" aria-pressed="' + (filters.category === name) + '"><span>' + esc(name || '全部') +
@@ -127,17 +128,14 @@ function renderHub() {
   if (!likes && filters.sort === 'likes') filters.sort = 'latest';
   const sortChips = sorts.filter(([id]) => id !== 'likes' || likes).map(([id, label]) => filterButton('sort', id, label)).join('');
   const refined = Object.keys(labels).some(key => Boolean(filters[key])) || filters.params;
-  const expanded = $('communityHubNav')?.classList.contains('expanded') || false;
   const paramsFilter = button('仅看含原图参数', 'data-hub-filter="params" title="仅显示含已验证原图参数的作品，可与其他筛选组合"', filters.params);
   draw($('communityHubNav'), '<header class="hub-nav-head"><h2>共创广场</h2><small>' +
-    (state.codex.dataNotice ? '暂不可用' : '实时源') + '</small>' +
-    '<button type="button" class="hub-chip hub-nav-expand" data-hub-expand aria-controls="hubMoreFacets" aria-expanded="' + expanded + '">' +
-    (expanded ? '收起筛选' : '更多筛选') + '</button></header>' +
+    (state.codex.dataNotice ? '暂不可用' : '实时源') + '</small></header>' +
     group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
-    '<div id="hubMoreFacets">' + group('参数与模型', paramsFilter + popular(list, 'model', models) +
+    group('参数与模型', paramsFilter + popular(list, 'model', models) +
       (topic?.tag ? filterButton('topic', topic.tag, '#' + topic.tag) : '')) +
     group('常见画师', popular(list, 'artist', names)) + group('活跃创作者', popular(list, 'author', e => [e.author])) +
-    '<footer class="hub-nav-foot"><button type="button" class="hub-mine" data-my-submissions-open>我的投稿与审核进度 <span aria-hidden="true">↗</span></button></footer></div>');
+    '<footer class="hub-nav-foot"><button type="button" class="hub-mine" data-my-submissions-open>我的投稿与审核进度 <span aria-hidden="true">↗</span></button></footer>');
   const picks = list.filter(e => e.featured && e.image).sort((a,b) => a.id.localeCompare(b.id));
   const featured = picks.length ? picks[Math.floor(Date.now() / 86400000) % picks.length] : null;
   const activeFilters = Object.keys(labels).filter(key => filters[key] && key !== 'author').map(key => esc(filters[key]));
@@ -165,8 +163,8 @@ function renderHub() {
     const features = [featured.model, featured.images?.[featured.coverIndex || 0]?.params?.verified && '原图含生成参数',
       featured.perImagePrompts && featured.images?.length > 1 && featured.images.length + ' 张套图逐图留参'].filter(Boolean);
     html += '<article class="hub-spotlight"><button type="button" class="hub-spot-image" data-hub-open="' + esc(featured.id) + '">' +
-      (cover ? '<img src="' + esc(cover) + '" alt="' + esc(featured.title) + '">' : '') + '<b>✦ 今日共创精选</b></button><div class="hub-spot-copy">' +
-      '<small><strong lang="en">TODAY · COMMUNITY PICK</strong>' + features.map(s => '<span>' + esc(s) + '</span>').join('') + '</small><h2>' + esc(featured.title) + '</h2>' +
+      (cover ? '<img src="' + esc(cover) + '" alt="' + esc(featured.title) + '">' : '') + '<b>精选</b></button><div class="hub-spot-copy">' +
+      '<small><strong><span lang="en">TODAY · COMMUNITY PICK</span> · 今日共创精选</strong>' + features.map(s => '<span>' + esc(s) + '</span>').join('') + '</small><h2>' + esc(featured.title) + '</h2>' +
       (coverPrompts.tags ? '<p><span>' + esc(coverPrompts.tags) + '</span></p>' : '') + '<footer><div class="hub-spot-author">' +
       (featured.author ? '<button type="button" class="hub-author-chip" data-hub-filter="author" data-value="' + esc(featured.author) +
         '"><b aria-hidden="true">' + esc([...featured.author][0]) + '</b><span>' + esc(featured.author) + '</span></button>' : '<span>匿名投稿</span>') +
@@ -247,12 +245,6 @@ async function hubClick(event) {
     }
     return;
   }
-  if (el.hasAttribute('data-hub-expand')) {
-    const expanded = $('communityHubNav').classList.toggle('expanded');
-    el.setAttribute('aria-expanded', String(expanded));
-    el.textContent = expanded ? '收起筛选' : '更多筛选';
-    return;
-  }
   if (el.hasAttribute('data-hub-filter')) {
     const key = el.dataset.hubFilter;
     if (!Object.hasOwn(filters, key)) return;
@@ -315,8 +307,12 @@ export function initCommunityHub(options) {
     if (!active) return;
     const target = returnBook();
     if (!target.meta) return;
-    await actions.loadCodex(target.meta.id, { urlState: target.route, historyMode: 'push' });
-    if (state.codex?.id === target.meta.id) window.scrollTo({ top: target.scroll, behavior: 'instant' });
+    await actions.loadCodex(target.meta.id, {
+      urlState: target.route, historyMode: 'push',
+      onViewRendered: () => {
+        if (state.codex?.id === target.meta.id) window.scrollTo({ top: target.scroll, behavior: 'instant' });
+      },
+    });
   });
   document.addEventListener('atlas:community-view', e => showView(e.detail.active));
   document.addEventListener('click', event => { void hubClick(event).catch(() => toast('暂时无法打开共创内容', '!')); });

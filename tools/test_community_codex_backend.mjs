@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { onRequestGet as communityGet } from '../functions/api/community.js';
 import { onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
 import { renderShareResponse } from '../functions/_share.js';
-import { findCommunityRecord, writeCommunityRecord, rebuildCommunity } from '../functions/_lib.js';
+import { findCommunityRecord, readCommunityRecord, writeCommunityRecord, rebuildCommunity } from '../functions/_lib.js';
 import { communityLegacyTarget } from '../site/assets/community/legacy-route.js';
 import { adaptCommunityCodex } from '../site/assets/app/community-codex.js';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
@@ -135,6 +135,18 @@ await saveApproved({
   ...record, nsfw: false, rating: 'safe', images: record.images.map(({ label, ...image }) => image),
 });
 assert.match((await share()).html, /审核后标题 · 共创广场/, '明确安全的投稿仍可出完整卡');
+
+// 旧审核器可能留下 approved + withdrawnAt 的冲突记录。公开读链一律尊重作者撤回。
+const publicRecord = (await findCommunityRecord(env, id, ['approved'])).record;
+await saveApproved({ ...publicRecord, withdrawnAt: 123, refEntry: { codexId: 'sample', entryId: 'source' } });
+await rebuildCommunity(env);
+assert.deepEqual((await readPublic()).entries, [], '重建不得让作者已撤回的旧记录重现');
+assert.equal(await readCommunityRecord(env, 'approved', id), null, '互动入口不得读到撤回稿');
+const returns = await communityGet({ env, request: new Request(origin + '/api/community?view=returns&codexId=sample&entryId=source') });
+assert.deepEqual((await returns.json()).entries, []);
+const withdrawnShare = await share();
+assert.ok(!withdrawnShare.html.includes(publicRecord.title));
+assert.ok(!withdrawnShare.html.includes('community/img/'));
 
 // 降级外壳的手动入口也要携带相同投稿和相同图片。
 const savedWarn = console.warn;

@@ -12,7 +12,6 @@ import { MemoryR2 } from './memory-r2-test-harness.mjs';
 import { SqliteD1, readMigrations } from './sqlite-d1-test-harness.mjs';
 import { rebuildCommunity } from '../functions/_lib.js';
 import { writeCanonical } from '../functions/_record-store.js';
-import { updateTopic } from '../functions/_community-hub.js';
 import { onRequestGet as community } from '../functions/api/community.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
@@ -251,7 +250,6 @@ for (const [i,title] of fixedTitles.entries()) {
 }
 const returnExamples = await seedArtistReturnExamples(env, now);
 await rebuildCommunity(env);
-await updateTopic(env.STRINGS_BUCKET,{title:'雨夜光影',tag:'雨夜光影'});
 const previewMeta = {id:'hub-demo-artist',title:'雨夜光影 · dairi',tags:'artist:dairi, rain, cityscape',
   negative:'lowres',rating:'safe',path:['场景'],image:'demo.jpg',original:'return.png',imageWidth:600,imageHeight:850};
 // 独立预览也提供同一画师的两条例图来源，用真实画师资料布局展示共享返图。

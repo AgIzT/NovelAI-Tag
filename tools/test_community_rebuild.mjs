@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { requireRecordIndex } from '../functions/_record-index.js';
 import { createHash } from 'node:crypto';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
-import { rebuildCommunity, moveCommunityRecord, emptyCollection, findCommunityRecord } from '../functions/_lib.js';
+import { rebuildCommunity, moveCommunityRecord, writeCommunityRecord, emptyCollection, findCommunityRecord } from '../functions/_lib.js';
 import { onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
 import { onRequestGet as communityGet } from '../functions/api/community.js';
+import { onRequestPost as ownerPost } from '../functions/api/community-owner.js';
+import { digestHex } from '../functions/_community-owner.js';
 
 const KEY = 'community/community.json';
 const ID = 'a0000001';
@@ -63,10 +65,75 @@ function admin(env, action, body) {
   });
 }
 
-async function publicIds(env) {
-  const response = await communityGet({ env, request: new Request('https://example.test/api/community') });
+async function publicIds(env, query = '') {
+  const response = await communityGet({ env, request: new Request('https://example.test/api/community' + query) });
   assert.equal(response.status, 200);
   return (await response.json()).entries.map(entry => entry.id).sort();
+}
+
+const ownerToken = 'a'.repeat(64);
+const returnsQuery = '?view=returns&codexId=book&entryId=entry';
+
+function ownerRequest(env, action, fields = {}) {
+  return ownerPost({ env, request: new Request('https://example.test/api/community-owner', {
+    method: 'POST', headers: { authorization: 'Bearer ' + ownerToken }, body: JSON.stringify({ id: ID, action, ...fields }),
+  }) });
+}
+
+const ownerEdit = (env, comment = 'revised') => ownerRequest(env, 'edit', { comment });
+
+async function ownerFixture(status = 'approved', fields = {}) {
+  const { bucket, env } = fixture();
+  const data = { ...record(ID, status), ownerDigest: await digestHex(ownerToken), comment: 'original',
+    refEntry: { codexId: 'book', entryId: 'entry' }, ...fields };
+  await bucket.put(`community/${status}/${ID}.json`, JSON.stringify(data));
+  await rebuildCommunity(env);
+  return { bucket, env };
+}
+
+async function undatedCanonical({ version = 2, listed = true, legacyFile = true, owned = true } = {}) {
+  const source = listed ? 'approved' : 'pending';
+  const { bucket, env } = await ownerFixture(source, owned ? {} : { ownerDigest: '' });
+  const before = await findCommunityRecord(env, ID);
+  await writeCommunityRecord(env, 'pending', { ...before.record, comment: 'revised' }, before);
+  const key = `community/records/${ID}.json`;
+  const object = await bucket.get(key);
+  const canonical = await object.json();
+  await bucket.put(key, JSON.stringify({ ...canonical, version }), { customMetadata: object.customMetadata });
+  if (!legacyFile) await bucket.delete(`community/${source}/${ID}.json`);
+  return { bucket, env };
+}
+
+async function assertListed(env, ids) {
+  for (const query of ['', returnsQuery]) assert.deepEqual(await publicIds(env, query), ids, query || 'public collection');
+}
+
+function failAggregateWrites(bucket, remaining) {
+  bucket.beforeAggregatePut = () => { if (remaining-- > 0) throw new Error('injected public write failure'); };
+}
+
+async function moderatedReReview(action, { failures = 1, retryAsOwner = false, fields = {}, batch = false } = {}) {
+  const { bucket, env } = await ownerFixture('approved', fields);
+  await assertListed(env, [ID]);
+  failAggregateWrites(bucket, failures);
+  assert.equal((await ownerEdit(env)).status, 503, 'authoritative re-review committed before snapshot failure');
+  const attempts = bucket.aggregateAttempts;
+  assert.equal((await (await ownerRequest(env, 'status')).json()).status, 'pending');
+  assert.equal(bucket.aggregateAttempts, attempts, 'receipt polling must not rebuild the public collection');
+  await assertListed(env, [ID]);
+  const moderate = () => batch ? admin(env, 'batch', { ids: [ID], status: 'pending', action })
+    : admin(env, action, { id: ID, status: 'pending' });
+  const result = await moderate();
+  assert.equal(result.status, failures === 1 ? 200 : 503, 'moderation cannot confirm a failed projection');
+  if (failures > 1) {
+    await assertListed(env, [ID]);
+    const retry = retryAsOwner ? await ownerEdit(env, 'late author edit') : await moderate();
+    assert.equal(retry.status, 409, 'repair after the state changed must not replay edits');
+  }
+  const found = await findCommunityRecord(env, ID);
+  assert.equal(found.status, action === 'reject' ? 'rejected' : 'deleted');
+  assert.equal(found.record.comment, 'revised');
+  await assertListed(env, []);
 }
 
 function pauseOnce(bucket, phase) {
@@ -127,6 +194,160 @@ function installConflicts(bucket, count = Infinity) {
 }
 
 const cases = [
+  ['rejected re-review removes both public views after a failed author rebuild', () =>
+    moderatedReReview('reject', { fields: { publishedAt: 123 } })],
+  ['deleting a re-review of a legacy publication without timestamps removes both public views', () =>
+    moderatedReReview('delete')],
+  ['repeating admin rejection after two failed rebuilds repairs both public views', () =>
+    moderatedReReview('reject', { failures: 2, fields: { publishedAt: 123 } })],
+  ['late owner edit after two failed rebuilds repairs the projection without changing a deleted item', () =>
+    moderatedReReview('delete', { failures: 2, retryAsOwner: true, fields: { publishedAt: 123 } })],
+  ['batch rejection repairs re-review projections', () =>
+    moderatedReReview('reject', { batch: true, fields: { publishedAt: 123 } })],
+  ['an owner can retry the same edit after a failed rebuild, including an undated publication', async () => {
+    const { bucket, env } = await ownerFixture();
+    failAggregateWrites(bucket, 1);
+    assert.equal((await ownerEdit(env)).status, 503);
+    assert.equal((await ownerEdit(env)).status, 200);
+    assert.equal((await findCommunityRecord(env, ID)).status, 'pending');
+    assert.equal((await ownerEdit(env)).status, 200);
+    assert.equal((await admin(env, 'reject', { id: ID })).status, 200);
+    await assertListed(env, []);
+  }],
+  ['a pre-fix pending record without a history flag can be repaired from its publication date', async () => {
+    const { env } = await ownerFixture('approved', { publishedAt: 123 });
+    const before = await findCommunityRecord(env, ID);
+    const saved = await writeCommunityRecord(env, 'pending', { ...before.record, comment: 'pre-fix re-review' }, before);
+    assert.equal(saved.wasPublished, undefined);
+    await assertListed(env, [ID]);
+    assert.equal((await admin(env, 'delete', { id: ID, status: 'pending' })).status, 200);
+    await assertListed(env, []);
+  }],
+  ['a late snapshot cannot republish an item rejected after a failed author re-review', async () => {
+    const { bucket, env } = await ownerFixture();
+    const gate = pauseOnce(bucket, 'put');
+    const older = rebuildCommunity(env);
+    try {
+      await bounded(gate.arrived);
+      failAggregateWrites(bucket, 1);
+      assert.equal((await ownerEdit(env)).status, 503);
+      assert.equal((await admin(env, 'reject', { id: ID })).status, 200);
+      await assertListed(env, []);
+    } finally { gate.release(); }
+    await bounded(older);
+    const latest = await findCommunityRecord(env, ID);
+    assert.equal(latest.status, 'rejected');
+    assert.equal(latest.record.comment, 'revised');
+    await assertListed(env, []);
+  }],
+  ['mixed batch reports snapshot failure and repairs all rejected items with one rebuild on retry', async () => {
+    const { bucket, env } = await ownerFixture();
+    await seed(bucket, NEW_ID, 'pending');
+    failAggregateWrites(bucket, 2);
+    assert.equal((await ownerEdit(env)).status, 503);
+    const beforeBatch = bucket.aggregateAttempts;
+    const batch = () => admin(env, 'batch', { action: 'reject', ids: [ID, NEW_ID], status: 'pending' });
+    const failed = await batch();
+    assert.equal(failed.status, 503);
+    assert.match((await failed.json()).error, /稿件状态已保存/);
+    assert.equal(bucket.aggregateAttempts, beforeBatch + 1);
+    await assertListed(env, [ID]);
+    const response = await batch();
+    assert.equal(response.status, 200);
+    const repaired = await response.json();
+    assert.equal(repaired.changed, 0);
+    assert.deepEqual(repaired.failed.map(item => item.status), [409, 409]);
+    assert.equal(bucket.aggregateAttempts, beforeBatch + 2);
+    assert.equal((await findCommunityRecord(env, NEW_ID)).status, 'rejected');
+    await assertListed(env, []);
+  }],
+  ['an old v2 author re-review with no publication date is removed on rejection and survives a failed rebuild', async () => {
+    const { bucket, env } = await undatedCanonical();
+    await assertListed(env, [ID]);
+    failAggregateWrites(bucket, 1);
+    assert.equal((await admin(env, 'reject', { id: ID })).status, 503);
+    const migrated = await findCommunityRecord(env, ID);
+    assert.equal(migrated.version, 3);
+    assert.equal(migrated.record.wasPublished, true);
+    assert.equal(migrated.status, 'rejected');
+    assert.equal((await ownerEdit(env)).status, 409);
+    await assertListed(env, []);
+    assert.equal((await admin(env, 'publish', { id: ID, status: 'rejected' })).status, 200);
+    assert.equal((await findCommunityRecord(env, ID)).record.firstPublishedAt, 0);
+  }],
+  ['owner and stale admin retries preserve snapshot-only evidence before removing it', async () => {
+    for (const version of [1, 2]) {
+      const { env } = await undatedCanonical({ version, legacyFile: false });
+      const response = version === 1 ? await ownerEdit(env)
+        : await admin(env, 'update', { id: ID, status: 'approved', edits: { comment: 'stale' } });
+      assert.equal(response.status, version === 1 ? 200 : 409);
+      await assertListed(env, []);
+      const saved = await findCommunityRecord(env, ID);
+      assert.equal(saved.version, 3);
+      assert.equal(saved.record.wasPublished, true);
+      assert.equal(saved.record.comment, 'revised');
+      assert.equal((await admin(env, 'approve', { id: ID })).status, 200);
+      assert.equal((await findCommunityRecord(env, ID)).record.firstPublishedAt, 0);
+    }
+  }],
+  ['ordinary v2 and v3 records keep their real first approval and perform zero private rebuilds', async () => {
+    for (const [version, owned] of [[2, false], [2, true], [3, true]]) {
+      const { bucket, env } = await undatedCanonical({ version, listed: false, legacyFile: false, owned });
+      const before = bucket.aggregateAttempts;
+      let snapshotReads = 0;
+      const get = bucket.get.bind(bucket);
+      bucket.get = (key, ...args) => { if (key === KEY) snapshotReads++; return get(key, ...args); };
+      assert.equal((await admin(env, 'update', { id: ID, status: 'pending', edits: { comment: 'ordinary edit' } })).status, 200);
+      assert.equal(bucket.aggregateAttempts, before);
+      assert.equal(snapshotReads, version === 2 && owned ? 1 : 0);
+      assert.equal((await findCommunityRecord(env, ID)).record.wasPublished, undefined);
+      assert.equal((await admin(env, 'approve', { id: ID })).status, 200);
+      assert.ok((await findCommunityRecord(env, ID)).record.firstPublishedAt > 0);
+    }
+  }],
+  ['a malformed snapshot cannot erase the history of an undated private v2 record', async () => {
+    const { bucket, env } = await undatedCanonical({ legacyFile: false });
+    await bucket.put(KEY, '{"unrecognized":true}');
+    assert.equal((await admin(env, 'reject', { id: ID })).status, 503);
+    const kept = await findCommunityRecord(env, ID);
+    assert.equal(kept.status, 'pending');
+    assert.equal(kept.version, 2);
+  }],
+  ['a delayed v2 history migration cannot replay a rejection over a newer approval', async () => {
+    const { env, bucket } = await undatedCanonical({ legacyFile: false });
+    const put = bucket.put.bind(bucket);
+    let entered, release;
+    const arrived = new Promise(resolve => { entered = resolve; });
+    const wait = new Promise(resolve => { release = resolve; });
+    bucket.put = async (key, value, options) => {
+      if (key === `community/records/${ID}.json` && JSON.parse(value).record.wasPublished === true) {
+        bucket.put = put;
+        entered();
+        await wait;
+      }
+      return put(key, value, options);
+    };
+    const delayed = admin(env, 'reject', { id: ID });
+    try {
+      await bounded(arrived);
+      assert.equal((await admin(env, 'approve', { id: ID, edits: { comment: 'current approval' } })).status, 200);
+    } finally { release(); }
+    assert.equal((await bounded(delayed)).status, 409);
+    const latest = await findCommunityRecord(env, ID);
+    assert.equal(latest.status, 'approved');
+    assert.equal(latest.record.comment, 'current approval');
+    assert.equal(latest.record.firstPublishedAt, 0);
+    await assertListed(env, [ID]);
+  }],
+  ['ordinary edits, rejection and deletion of a never-published item perform zero public rebuilds', async () => {
+    const { bucket, env } = await ownerFixture('pending');
+    const before = bucket.aggregateAttempts;
+    assert.equal((await ownerEdit(env)).status, 200);
+    assert.equal((await admin(env, 'reject', { id: ID })).status, 200);
+    assert.equal((await ownerEdit(env)).status, 409);
+    assert.equal((await admin(env, 'delete', { id: ID, status: 'rejected' })).status, 200);
+    assert.equal(bucket.aggregateAttempts, before);
+  }],
   ['one commit never exposes an intermediate ETag', async () => {
     const bucket = new AggregateR2();
     const [written, observed] = await Promise.all([

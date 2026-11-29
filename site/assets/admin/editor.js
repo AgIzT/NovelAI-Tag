@@ -17,6 +17,8 @@ export function renderCommunityDetail(item) {
   const rawCoverIndex = Number(item.coverIndex || 0);
   const coverIndex = images.length ? Math.max(0, Math.min(Number.isFinite(rawCoverIndex) ? rawCoverIndex : 0, images.length - 1)) : 0;
   const tags = Array.isArray(item.tags) ? item.tags.join(', ') : String(item.tags || '');
+  const hasImagePrompts = images.some(image => 'rawTag' in image || 'negative' in image || 'characterPrompts' in image);
+  const promptScope = images.length < 2 ? '' : hasImagePrompts ? '（第 1 张，未单独填写的图共用）' : '（整组共用）';
   return `
     <div class="detail-head">
       <div class="detail-heading">
@@ -31,7 +33,7 @@ export function renderCommunityDetail(item) {
     </div>
     ${renderImageGallery(images, coverIndex, item.title || '未命名投稿', item.id)}
     <div class="review-signals">${reviewSignals(item).map(signal => `<span class="badge ${signal.tone}">${escHtml(signal.text)}</span>`).join('')}</div>
-    ${images.some(image => image.rawTag || image.characterPrompts?.length) ? `<details class="review-image-prompts"><summary>逐图提示词</summary>${images.map((image, i) =>
+    ${hasImagePrompts ? `<details class="review-image-prompts"><summary>逐图提示词</summary>${images.map((image, i) =>
       `<p><b>图 ${i+1} · ${escHtml(image.model || '模型未识别')}</b></p><pre>${escHtml([image.rawTag, image.negative && '负面 · ' + image.negative,
       ...(image.characterPrompts || []).map(char => [char.label, char.prompt, char.negative && '负面 · ' + char.negative].filter(Boolean).join('\n'))].filter(Boolean).join('\n'))}</pre>`).join('')}</details>` : ''}
     <form class="editor-form" id="editorForm">
@@ -39,9 +41,9 @@ export function renderCommunityDetail(item) {
         ${field('标题', 'editTitle', 'input', item.title || '', '不填自动生成')}
         ${field('投稿人', 'editSubmitter', 'input', item.submitter || '', '匿名')}
       </div>
-      ${field('正向提示词', 'editPrompt', 'textarea-mono', item.prompt || '')}
+      ${field('正向提示词' + promptScope, 'editPrompt', 'textarea-mono', images[0]?.rawTag ?? item.prompt ?? '')}
       ${field('创作者主页', 'editAuthorUrl', 'input', item.authorUrl || '', 'https://')}
-      ${field('负面提示词', 'editNegative', 'textarea-mono', item.negative || '')}
+      ${field('负面提示词' + promptScope, 'editNegative', 'textarea-mono', images[0]?.negative ?? item.negative ?? '')}
       <div class="field-row">
         <label class="field"><span class="field-label">分类</span>${categorySelect(item.category)}</label>
         ${field('标签（逗号分隔）', 'editTags', 'input', tags)}
@@ -68,11 +70,14 @@ export function renderCommunityDetail(item) {
 
 export function collectCommunityEdits() {
   const cover = document.querySelector('input[name="coverIndex"]:checked');
+  const prompt = document.getElementById('editPrompt');
+  const negative = document.getElementById('editNegative');
   return {
     title: valueOf('editTitle'),
     submitter: valueOf('editSubmitter'),
-    prompt: valueOf('editPrompt'),
-    negative: valueOf('editNegative'),
+    editFirstImagePrompts: true,
+    ...(prompt && prompt.value !== prompt.defaultValue ? { prompt: prompt.value } : {}),
+    ...(negative && negative.value !== negative.defaultValue ? { negative: negative.value } : {}),
     category: valueOf('editCategory'),
     tags: valueOf('editTags'),
     comment: valueOf('editComment'),
