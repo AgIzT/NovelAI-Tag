@@ -82,6 +82,7 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
       characterPrompts: Array.isArray(source.characterPrompts) ? source.characterPrompts : [],
       perImagePrompts: source.perImagePrompts === true, model: String(source.model || cover?.model || ''),
       featured: source.featured === true, featuredAt: Number(source.featuredAt) || 0, refEntry: source.refEntry || null,
+      ...(source.catalogSource === 'production-public' && { catalogSource: source.catalogSource }),
       firstPublishedAt: Number(source.firstPublishedAt) || 0,
       rating: rating === 'r18g' ? 'r18g' : (nsfw || ['r18', 'nsfw', 'restricted'].includes(rating) ? 'nsfw' : 'safe'),
       nsfw: Boolean(nsfw), communityTags: Array.isArray(source.tags) ? source.tags.map(String) : [],
@@ -95,7 +96,8 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
     ...COMMUNITY_META, entries, entryCount: entries.length,
     imagedCount: entries.filter(entry => entry.images.length).length,
     dataStatus: '实时投稿', communityRevision: String(raw?.revision || ''),
-    communityStamp: JSON.stringify([entries, features.likes, raw?.topic || null]),
+    dataNotice: String(raw?.dataNotice || ''),
+    communityStamp: JSON.stringify([entries, features.likes, raw?.topic || null, raw?.dataNotice || '']),
     communityFeatures: features, topic: raw?.topic || null,
   };
 }

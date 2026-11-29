@@ -2,6 +2,7 @@
 
 import { createAtlasDataReader } from './_atlas_data.js';
 import { readCommunityRecord, toEntry } from './_lib.js';
+import { findProductionEntry } from './_community-preview.js';
 
 const APP_SHELL_PATH = '/index.html';
 /* 这条路由返回的是 App 外壳本体：浏览器侧必须每次回源校验（跟静态 / 一致），
@@ -376,19 +377,19 @@ async function resolveCommunityShareCard(context, path) {
   const fallback = { ...genericCard(origin, target.href), live: true };
   if (!path.entryId || !context.env?.STRINGS_BUCKET) return fallback;
 
-  let record;
+  let entry;
   try {
-    record = await readCommunityRecord(context.env, 'approved', path.entryId);
+    const record = await readCommunityRecord(context.env, 'approved', path.entryId);
+    entry = record?.id === path.entryId ? toEntry(context.env, record) : await findProductionEntry(context.env, path.entryId);
   } catch (error) {
     console.warn('community share read failed', error);
     return fallback;
   }
-  if (!record || record.id !== path.entryId) return fallback;
+  if (!entry) return fallback;
   // 投稿标题不保证是匿名编号；门控稿件连标题都不出，避免分享卡绕过主站分级。
-  const rating = String(record.rating || record.level || '').toLowerCase();
-  if (record.nsfw || ['restricted', 'r18', 'nsfw', 'r18g'].includes(rating)
-      || record.images?.some(image => image.label === 'nsfw')) return fallback;
-  const entry = toEntry(context.env, record);
+  const rating = String(entry.rating || entry.level || '').toLowerCase();
+  if (entry.nsfw || ['restricted', 'r18', 'nsfw', 'r18g'].includes(rating)
+      || entry.images?.some(image => image?.label === 'nsfw')) return fallback;
   const selectedImage = entry.images[Math.min(imageNumber - 1, Math.max(0, entry.images.length - 1))];
   const canonical = new URL(canonicalShareUrl(origin, 'community', entry.id));
   if (imageNumber > 1) canonical.searchParams.set('image', String(imageNumber));

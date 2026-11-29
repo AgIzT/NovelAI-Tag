@@ -1,6 +1,7 @@
 'use strict';
 
 import { err, json, readCommunityRecord, validId } from '../../_lib.js';
+import { findProductionEntry } from '../../_community-preview.js';
 import {
   communityLikesAvailable, consumeCommunityLikeRateLimit, createLikeActor,
   errorMessage, isSameOriginWrite, readCommunityLikeCount, readLikeActor,
@@ -44,7 +45,7 @@ async function handleLikeWrite(context, targetLiked) {
     }
 
     const approved = await readCommunityRecord(env, 'approved', id);
-    if (!approved) return err('该投稿不存在或当前不可互动', 404);
+    if (!approved && !await findProductionEntry(env, id)) return err('该投稿不存在或当前不可互动', 404);
 
     if (!actorId) {
       const likeCount = await readCommunityLikeCount(env, id);

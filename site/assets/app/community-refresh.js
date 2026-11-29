@@ -8,7 +8,7 @@ export function replaceCommunityEntries(view, community, { isFavorite = () => tr
     _srcCodexId: COMMUNITY_CODEX_ID, _srcCodexTitle: community.title, _srcType: 'pack',
     _srcPath: entry.path, _srcAuthor: community.author,
   })).filter(entry => view.view !== 'favorites' || isFavorite(entry));
-  const unavailable = community.communityStamp === 'unavailable';
+  const notice = community.communityStamp === 'unavailable' ? '共创广场暂不可用，重新搜索可重试' : community.dataNotice || '';
   const staticComplete = view._staticSearchComplete ?? view._siteSearchComplete ?? true;
   const staticFailures = view._staticFailedSources ?? view._siteSearchFailedSources ?? 0;
   const staticNotice = view._staticSearchNotice ?? view.dataNotice ?? '';
@@ -16,9 +16,9 @@ export function replaceCommunityEntries(view, community, { isFavorite = () => tr
     ...view,
     ...(view.view === 'site-search' && {
       _staticSearchComplete: staticComplete, _staticFailedSources: staticFailures, _staticSearchNotice: staticNotice,
-      _siteSearchComplete: staticComplete && !unavailable,
-      _siteSearchFailedSources: staticFailures + Number(unavailable),
-      dataNotice: [staticNotice, unavailable ? '共创广场暂不可用，重新搜索可重试' : ''].filter(Boolean).join('；'),
+      _siteSearchComplete: staticComplete && !notice,
+      _siteSearchFailedSources: staticFailures + Number(Boolean(notice)),
+      dataNotice: [staticNotice, notice].filter(Boolean).join('；'),
     }),
     communityStamp: community.communityStamp,
     entries: [...view.entries.filter(entry => entry._srcCodexId !== COMMUNITY_CODEX_ID), ...entries],

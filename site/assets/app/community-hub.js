@@ -130,7 +130,7 @@ function renderHub() {
   const refined = Object.keys(labels).some(key => Boolean(filters[key])) || filters.params;
   const paramsFilter = button('仅看含原图参数', 'data-hub-filter="params" title="仅显示含已验证原图参数的作品，可与其他筛选组合"', filters.params);
   draw($('communityHubNav'), '<header class="hub-nav-head"><h2>共创广场</h2><small>' +
-    (state.codex.dataNotice ? '暂不可用' : '实时源') + '</small></header>' +
+    (state.codex.communityStamp === 'unavailable' ? '暂不可用' : state.codex.dataNotice ? '部分可用' : '实时源') + '</small></header>' +
     group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
     group('参数与模型', paramsFilter + popular(list, 'model', models) +
       (topic?.tag ? filterButton('topic', topic.tag, '#' + topic.tag) : '')) +
@@ -417,9 +417,12 @@ function paintCommunityCredit(entry, index) {
       esc([...name][0]) + '</b>' + esc(name) + '</button>' : '<span>匿名投稿</span>';
   const meta = [entry.path?.at(-1), image?.model || entry.model];
   const published = Number(entry.firstPublishedAt);
-  if (published > 0 && Number.isFinite(new Date(published).getTime())) {
-    meta.push(new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' }).format(published) + ' 公开');
+  const fromProduction = entry.catalogSource === 'production-public';
+  const date = published || (fromProduction && Number(entry.createdAt));
+  if (date > 0 && Number.isFinite(new Date(date).getTime())) {
+    meta.push(new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' }).format(date) + (published ? ' 公开' : ' 投稿'));
   }
+  if (fromProduction) meta.push('正式站公开作品');
   box.innerHTML = byline + (home ? '<a href="' + esc(home) + '" target="_blank" rel="noopener">主页 ↗</a>' : '') +
     '<span>' + esc(meta.filter(Boolean).join(' · ')) + '</span>' +
     (image?.params?.verified ? '<em>✦ 原图参数已验证</em>' : '');

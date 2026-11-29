@@ -8,12 +8,26 @@
       "vars": {
         "ATLAS_DATA_HOSTS": "*",
         "SITE_METRICS_ENABLED": "false",
-        "ATLAS_DATA_PREFIX": "data"
+        "ATLAS_DATA_PREFIX": "data",
+        "COMMUNITY_PREVIEW_CATALOG": "production-public",
+        "STRINGS_PUBLIC_BASE": "/r2",
+        "COMMUNITY_LIKES_ENABLED": "true"
       },
       "r2_buckets": [
         {
           "binding": "ATLAS_DATA_BUCKET",
           "bucket_name": "novelai-tag-assets"
+        },
+        {
+          "binding": "STRINGS_BUCKET",
+          "bucket_name": "novelai-tag-community-hub-preview"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "COMMUNITY_DB",
+          "database_name": "novelai-tag-community-hub-preview",
+          "database_id": "d5169aa8-9dc6-4f56-b27c-c44ce203e594"
         }
       ]
     },

@@ -7,6 +7,7 @@ import {
 import { ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries } from '../_community-hub.js';
 import { readCommunityLikeSnapshot } from '../_engagements.js';
 import { communityEntryId } from '../../site/assets/community/constants.js';
+import { mergePreviewEntries, readProductionCatalog, usesProductionCatalog } from '../_community-preview.js';
 
 function normalizeCommunityData(data) {
   const empty = emptyCollection();
@@ -53,6 +54,7 @@ export async function onRequestGet(context = {}) {
   const view = query?.get('view');
   const bucket = env.STRINGS_BUCKET;
   const key = 'community/community.json';
+  if (usesProductionCatalog(env)) return readPreview(env, request, query, bucket, key);
   if (view === 'activity') {
     if (!bucket) return json({ available: false, ...activitySummary([]) }, 503);
     try {
@@ -75,6 +77,36 @@ export async function onRequestGet(context = {}) {
     ...await withLikes(env, request, data),
     topic: await readTopic(bucket),
     revision: String(obj?.etag || data?.generatedAt || ''),
+  });
+}
+
+// 预览合并只发生在响应中。正式站每次下架、预览审核后重建的变化都从各自最新快照读取。
+async function readPreview(env, request, query, bucket, key) {
+  const view = query?.get('view');
+  const localSnapshot = async () => {
+    if (!bucket) throw new Error('missing preview bucket');
+    const obj = await bucket.get(key);
+    if (!obj) return { entries: [], revision: '' };
+    const data = await obj.json();
+    if (!Array.isArray(data?.entries)) throw new Error('invalid preview collection');
+    return { entries: data.entries, revision: obj.etag || data.revision || data.generatedAt || '' };
+  };
+  const [test, production] = await Promise.allSettled([localSnapshot(), readProductionCatalog()]);
+  const entries = mergePreviewEntries(test.value?.entries || [], production.value?.entries || []);
+  const bothFailed = test.status === 'rejected' && production.status === 'rejected';
+  const available = !bothFailed;
+  if (view === 'activity') return json({ available, ...activitySummary(compactActivity(entries)) }, bothFailed ? 503 : 200);
+  if (view === 'returns') {
+    return json({ available, entries: returnEntries(entries, query.get('codexId'), query.getAll('entryId')) }, bothFailed ? 503 : 200);
+  }
+  if (bothFailed) return json({ error: '共创广场暂时无法加载' }, 503);
+  const dataNotice = production.status === 'rejected' ? '正式站公开作品暂时无法加载，当前仅显示预览作品。'
+    : test.status === 'rejected' ? '预览作品暂时无法加载，当前仅显示正式站公开作品。' : '';
+  return json({
+    ...await withLikes(test.status === 'fulfilled' ? env : {}, request, { entries }),
+    topic: await readTopic(bucket).catch(() => null),
+    revision: JSON.stringify([test.value?.revision ?? null, production.value?.revision ?? null]),
+    ...(dataNotice && { dataNotice }),
   });
 }
 
