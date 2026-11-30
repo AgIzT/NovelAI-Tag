@@ -16,7 +16,7 @@
         "ACCOUNT_EMAIL_FROM": "noreply@naitag.com",
         "ACCOUNT_EMAIL_MODE": "allowlist",
         "ACCOUNT_HUMAN_CHECK": "false",
-        "TURNSTILE_SITE_KEY": "0x4AAAAAADiQT5yadFUv3LhF"
+        "TURNSTILE_SITE_KEY": "0x4AAAAAAGZpy2h09kbyLIQh"
       },
       "r2_buckets": [
         {
@@ -64,7 +64,7 @@
         "ACCOUNTS_ENABLED": "false",
         "ACCOUNT_EMAIL_FROM": "noreply@naitag.com",
         "ACCOUNT_HUMAN_CHECK": "false",
-        "TURNSTILE_SITE_KEY": "0x4AAAAAADiQT5yadFUv3LhF"
+        "TURNSTILE_SITE_KEY": "0x4AAAAAAGZpy2h09kbyLIQh"
       },
       "r2_buckets": [
         {
