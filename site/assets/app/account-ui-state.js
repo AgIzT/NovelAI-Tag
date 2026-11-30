@@ -36,18 +36,18 @@ export function syncStatusMeta(state, current, { online = true, now = Date.now()
       const n = current.pending;
       return {
         led: 'is-pending', title: n ? `${n} 项待同步` : '等待联网',
-        sub: offline ? '本地已保存，等待联网上传' : '本地已保存，几秒后上传',
+        sub: offline ? '本地已保存，等待上传' : '本地已保存，几秒后上传',
         pillClass: 'is-pending', pillText: n ? `${n} 项待同步` : '等待联网',
       };
     }
     case 'error':
       return { led: 'is-error', title: '同步未完成', sub: current.error?.message || '同步服务暂时出错', pillClass: 'is-error', pillText: '同步未完成 · 重试' };
     case 'expired':
-      return { led: 'is-expired', title: '登录已过期', sub: '本机改动已暂存，重新登录后继续同步', pillClass: 'is-expired', pillText: '登录已过期 · 重新登录' };
+      return { led: 'is-expired', title: '登录已过期', sub: '本机改动已暂存', pillClass: 'is-expired', pillText: '登录已过期' };
     case 'unlinked':
-      return { led: 'is-pending', title: '未合并', sub: '选择本机与云端收藏的同步方式', pillClass: 'is-pending', pillText: '未合并 · 选择同步方式' };
+      return { led: 'is-pending', title: '未合并', sub: '选择本机与云端收藏的同步方式', pillClass: 'is-pending', pillText: '未合并 · 待选择同步方式' };
     default:
-      return { led: '', title: '未登录', sub: '收藏仅保存在当前浏览器', pillClass: 'is-guest', pillText: '仅存本机 · 登录同步' };
+      return { led: '', title: '未登录', sub: '收藏仅保存在当前浏览器', pillClass: 'is-guest', pillText: '本地模式 · 未同步' };
   }
 }
 

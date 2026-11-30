@@ -245,13 +245,13 @@ function openSubmissionLogin() {
 function renderLoginEmail(prefill = '', historyMode) {
   showDialog({
     name: 'login', size: 'narrow', labelledBy: 'accountLoginTitle', historyMode,
-    html: head('accountLoginTitle', '登录账号', '跨设备同步收藏与收藏夹，管理共创投稿。') + `
+    html: head('accountLoginTitle', '登录账号', '跨设备同步收藏与管理共创投稿。') + `
       <div class="acct-modal-body">
         <form data-login-form novalidate>
           <label class="acct-field-label" for="accountEmailInput">邮箱地址</label>
           <input id="accountEmailInput" class="panel-input" type="email" autocomplete="email" inputmode="email" placeholder="name@example.com" value="${esc(prefill)}">
           <p class="inline-error" role="alert" data-error hidden></p>
-          <p class="inline-hint">首次验证会自动建号，不设密码。站方不保存明文邮箱，界面仅显示打码地址。<button class="text-link" type="button" data-privacy>隐私说明</button></p>
+          <p class="inline-hint">首次登录会自动注册。<button class="text-link" type="button" data-privacy>隐私说明</button></p>
           <div class="acct-actions-top">
             <button class="panel-action is-primary acct-full" type="submit" data-send><span data-label>发送 6 位验证码</span></button>
           </div>
@@ -268,7 +268,7 @@ function renderLoginEmail(prefill = '', historyMode) {
         event.preventDefault();
         const email = normalizeEmail(input.value);
         if (!email) {
-          showError(error, '邮箱格式不对，检查后重填');
+          showError(error, '邮箱格式看起来不对，请检查后重填哦');
           shakeInvalid(input);
           input.focus();
           return;
@@ -296,7 +296,7 @@ function renderLoginEmail(prefill = '', historyMode) {
 function renderLoginCode(email, resendAfter = 60) {
   showDialog({
     name: 'login', size: 'narrow', labelledBy: 'accountCodeTitle',
-    html: head('accountCodeTitle', '输入 6 位验证码', `已发往 <b>${esc(email)}</b> · <button class="text-link" type="button" data-change>换个邮箱</button>`) + `
+    html: head('accountCodeTitle', '请输入验证码', `已发往 <b>${esc(email)}</b> · <button class="text-link" type="button" data-change>换个邮箱</button>`) + `
       <div class="acct-modal-body">
         ${otpHtml()}
         <p class="inline-error" role="alert" data-error hidden></p>
@@ -346,7 +346,7 @@ function renderLoginCode(email, resendAfter = 60) {
         resend.disabled = true;
         try {
           const sent = await requestCode(email, 'login');
-          toast('已发送新验证码，旧码已作废');
+          toast('已发送新验证码');
           showError(error, '');
           otp.clear();
           stop();
@@ -425,16 +425,16 @@ function openMerge(preview, historyMode) {
         <div class="radio-cards" role="radiogroup" aria-label="同步方式">
           <label class="radio-card">
             <input type="radio" name="accountMergeMode" value="merge" checked>
-            <div><b>合并两端收藏（推荐）</b><small>保留本机与云端全部条目，同名收藏夹自动合并，同一词条的备注冲突时双份保留。</small></div>
+            <div><b>合并两端收藏（推荐）</b><small>保留本机与云端全部条目，同名收藏夹自动合并。</small></div>
           </label>
           <label class="radio-card">
             <input type="radio" name="accountMergeMode" value="cloud">
-            <div><b>用云端覆盖本机</b><small>放弃当前浏览器里未同步的 ${preview.localOnly} 条收藏，适合在他人或公用电脑登录。</small></div>
+            <div><b>用云端覆盖本机</b><small>放弃当前浏览器里未同步的 ${preview.localOnly} 条收藏。</small></div>
           </label>
         </div>
         <div class="guard-box" data-replace-warn hidden>
           <b>确认放弃本机独有的 ${preview.localOnly} 条收藏？</b>
-          <span>覆盖后本机未上传的条目会被云端列表替换。建议先导出本机 JSON 留底。</span>
+          <span>覆盖后本机未上传的条目会被云端列表替换。建议先导出本机 JSON 备份。</span>
         </div>
         <div data-progress hidden>
           <div class="progress-head"><span>正在分批同步收藏…</span><span data-pct>0%</span></div>
@@ -510,7 +510,7 @@ export function openAccount(tab = 'overview', historyMode) {
   if (!ui.user) { openLogin({ historyMode }); return; }
   const index = Math.max(0, TABS.indexOf(tab));
   const created = ui.user.createdAt ? new Date(ui.user.createdAt) : null;
-  const createdLabel = created ? ` · 建号于 ${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}` : '';
+  const createdLabel = created ? ` · 注册于 ${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}` : '';
   const labels = ['概览与同步', '云端历史', '安全与注销'];
   showDialog({
     name: 'account:' + TABS[index], size: 'wide', labelledBy: 'accountModalTitle', historyMode,
@@ -554,22 +554,22 @@ function overviewHtml() {
       ${state === 'error' ? `
         <div class="guard-box">
           <b>同步中断说明</b>
-          <span>未上传的操作仍保存在当前浏览器。可以重试同步，或先导出本地 JSON 备份。</span>
+          <span>还没上传的收藏改动仍在当前浏览器里。可以重试同步，或先导出 JSON 备份。</span>
           <div class="guard-actions"><button class="panel-action is-sm" type="button" data-backup>导出 JSON</button></div>
         </div>` : ''}
     </section>
     <section class="sec-card">
-      <div class="sec-head"><div><h3>同步范围</h3><p>跨设备自动保持一致的内容与各设备独立保存的内容。</p></div></div>
+      <div class="sec-head"><div><h3>同步范围</h3></div></div>
       <div class="scope-grid">
-        <div class="scope-box is-on"><strong>跨设备同步</strong>法典与共创收藏、收藏夹、归属关系、词条备注、账号下共创投稿。</div>
-        <div class="scope-box is-off"><strong>仅保存在本机</strong>外观与皮肤、屏蔽词、Tag 中转站、浏览记录、成人向分级解锁状态。</div>
+        <div class="scope-box is-on"><strong>账号云同步</strong>法典与共创收藏、账号下共创投稿。</div>
+        <div class="scope-box is-off"><strong>仅本机</strong>设置、屏蔽词与浏览记录。</div>
       </div>
     </section>
     <section class="sec-card">
       <div class="sec-head">
-        <div><h3>离线备份与隐私</h3><p>登录期间仍可随时导出 JSON 或生成临时取件码。</p></div>
+        <div><h3>离线备份与隐私</h3></div>
         <div class="sec-head-actions">
-          <button class="panel-action is-sm" type="button" data-backup>备份与取件码</button>
+          <button class="panel-action is-sm" type="button" data-backup>JSON 备份</button>
           <button class="panel-action is-sm" type="button" data-privacy>隐私说明</button>
         </div>
       </div>
@@ -598,7 +598,7 @@ function mountOverview(body) {
 function mountHistory(body) {
   body.innerHTML = `
     <section class="sec-card">
-      <div class="sec-head"><div><h3>近 7 天云端快照</h3><p>当天首次改动前自动留存一份，超过 7 天自动清理。恢复前会先展示变更预览。</p></div></div>
+      <div class="sec-head"><div><h3>近 7 天云端快照</h3></div></div>
       <div class="snap-list" data-list><p class="snap-empty"><span class="ui-loader" aria-hidden="true"></span>正在读取云端历史…</p></div>
     </section>`;
   const list = body.querySelector('[data-list]');
@@ -606,7 +606,7 @@ function mountHistory(body) {
   sync.listSnapshots().then(snapshots => {
     if (!alive || !list.isConnected) return;
     if (!snapshots.length) {
-      list.innerHTML = '<p class="snap-empty">还没有云端历史。每天第一次同步前会自动留存一份。</p>';
+      list.innerHTML = '<p class="snap-empty">还没有云端历史。</p>';
       return;
     }
     list.innerHTML = snapshots.map((snapshot, index) => `
@@ -637,11 +637,11 @@ function openSnapshot(snapshot) {
         <div class="radio-cards" role="radiogroup" aria-label="恢复方式">
           <label class="radio-card">
             <input type="radio" name="accountSnapMode" value="merge" checked>
-            <div><b>合并到当前收藏</b><small>保留现有收藏，只补回这份快照里有、现在缺少的条目与夹子。</small></div>
+            <div><b>合并到当前收藏</b><small>保留现有收藏，只补回这份快照里有、现在缺少的条目。</small></div>
           </label>
           <label class="radio-card">
             <input type="radio" name="accountSnapMode" value="replace">
-            <div><b>恢复为当天状态（覆盖）</b><small>以 ${esc(snapshot.day)} 的快照替换当前收藏，并同步到其它设备。</small></div>
+            <div><b>恢复为当天状态（覆盖）</b><small>以 ${esc(snapshot.day)} 的快照替换当前收藏，并同步到云端。</small></div>
           </label>
         </div>
         <p class="inline-error" role="alert" data-error hidden></p>
@@ -681,7 +681,7 @@ function mountSecurity(body) {
   body.innerHTML = `
     <section class="sec-card">
       <div class="sec-head">
-        <div><h3>更换绑定邮箱</h3><p>当前为 ${esc(emailMasked())}。更换后原邮箱不再有效，收藏与投稿关联保持不变。</p></div>
+        <div><h3>更换绑定邮箱</h3><p>当前为 ${esc(emailMasked())}。</p></div>
         <button class="panel-action is-sm" type="button" data-toggle-email>更换邮箱</button>
       </div>
       <div class="sec-divider" data-email-box hidden>
@@ -704,10 +704,10 @@ function mountSecurity(body) {
 
     <section class="sec-card">
       <div class="sec-head">
-        <div><h3>退出登录</h3><p>退出当前设备后，本机收藏保留为本地收藏，不再同步。「退出所有设备」会立即使全部已登录终端失效。</p></div>
+        <div><h3>退出登录</h3><p>退出当前设备后，本机收藏不再同步。<br>「退出所有设备」会立即使全部已登录终端下线。</p></div>
       </div>
       <div class="acct-wrap">
-        <button class="panel-action is-sm" type="button" data-logout>退出当前设备</button>
+        <button class="panel-action is-sm" type="button" data-logout>退出本设备</button>
         <button class="panel-action is-sm" type="button" data-logout-all>退出所有设备</button>
       </div>
       <div data-guard-slot></div>
@@ -715,18 +715,18 @@ function mountSecurity(body) {
 
     <section class="sec-card is-danger">
       <div class="sec-head">
-        <div><h3>注销账号</h3><p>永久删除云端账号、全部会话、云端收藏与 7 天历史，操作不可撤销。当前浏览器里已有的本地收藏不受影响。</p></div>
+        <div><h3>注销账号</h3><p>永久删除云端账号、云端收藏与历史，操作不可撤销。浏览器本地收藏不受影响。</p></div>
       </div>
-      <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时撤回账号下的全部共创投稿<span data-withdraw-count></span></span></label>
+      <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时下架全部共创投稿<span data-withdraw-count></span></span></label>
       <p class="inline-hint">不勾选时，已公开投稿继续留在共创广场，仅解除与账号的关联。<button class="text-link" type="button" data-retry-count hidden>重新查询篇数</button></p>
       <div class="acct-wrap">
-        <input id="accountDeleteEmail" class="panel-input" type="email" autocomplete="email" placeholder="填写这个账号登录用的邮箱" style="flex:1;min-width:150px">
+        <input id="accountDeleteEmail" class="panel-input" type="email" autocomplete="email" placeholder="填写本账号邮箱" style="flex:1;min-width:150px">
         <button class="panel-action is-sm" type="button" data-send-delete><span data-label>发送验证码</span></button>
       </div>
       <div data-delete-code hidden>
         ${otpHtml(true)}
         <div class="acct-row">
-          <span class="inline-hint">验证码已发往这个账号的邮箱，10 分钟内有效。</span>
+          <span class="inline-hint">验证码已发往邮箱，10 分钟内有效。</span>
           <button class="text-link" type="button" data-delete-resend disabled>60 秒后重发</button>
         </div>
         <div class="acct-actions-mid"><button class="panel-action is-danger is-sm" type="button" data-confirm-delete disabled><span data-label>永久注销账号</span></button></div>
@@ -796,7 +796,7 @@ function mountSecurity(body) {
     guardSlot.innerHTML = `
       <div class="guard-box">
         <b>确认退出全部设备？</b>
-        <span>其它手机和电脑上的登录态会立即失效，需要重新用邮箱验证码登录。</span>
+        <span>其它手机和电脑上的登录态会立即失效，需重新登录。</span>
         <div class="guard-actions">
           <button class="panel-action is-danger is-sm" type="button" data-confirm-all><span data-label>确认全部退出</span></button>
           <button class="panel-action is-sm" type="button" data-cancel>取消</button>
@@ -841,7 +841,7 @@ function mountSecurity(body) {
   });
   const sendDeleteCode = async () => {
     const email = normalizeEmail(deleteEmail.value);
-    if (!email) { showError(deleteError, '填写这个账号登录用的邮箱'); shakeInvalid(deleteEmail); return; }
+    if (!email) { showError(deleteError, '填写本账号邮箱'); shakeInvalid(deleteEmail); return; }
     showError(deleteError, '');
     busy(sendDelete, true);
     try {
@@ -872,7 +872,7 @@ function mountSecurity(body) {
       ui.expired = false;
       closeDialog();
       renderAll();
-      toast(withdrawSubmissions ? '已注销账号并撤回账号下全部投稿' : '已注销账号，已公开投稿保留在广场');
+      toast(withdrawSubmissions ? '已注销账号并撤回账号全部投稿' : '已注销账号，已公开投稿保留在广场');
     } catch (failure) {
       withdraw.disabled = false;
       busy(confirmDelete, false);
@@ -891,7 +891,7 @@ function guardHtml(pending) {
   return `
     <div class="guard-box">
       <b>还有 ${pending} 项收藏改动未同步到云端</b>
-      <span>直接退出时，这 ${pending} 项仍会留在当前浏览器，但不会上传到账号。</span>
+      <span>直接退出时，这 ${pending} 项仍会留在本地。</span>
       <div class="guard-actions">
         <button class="panel-action is-primary is-sm" type="button" data-sync-out><span data-label>先同步再退出</span></button>
         <button class="panel-action is-sm" type="button" data-just-out>直接退出</button>
@@ -914,7 +914,7 @@ function bindGuard(root) {
     busy(syncOut, false);
     showError(error, sync.status().error?.message || `还有 ${left} 项没同步上去，过一会儿重试`);
   });
-  root.querySelector('[data-just-out]').addEventListener('click', () => performLogout('已退出登录，未同步改动保留在本机'));
+  root.querySelector('[data-just-out]').addEventListener('click', () => performLogout('已退出登录，未同步改动保留在本地'));
 }
 
 async function requestLogout({ slot } = {}) {
@@ -956,30 +956,30 @@ function openPrivacy({ back } = {}) {
   const leave = () => (back ? back() : closeDialog());
   showDialog({
     name: 'privacy', labelledBy: 'accountPrivacyTitle', onEscape: leave,
-    html: '<header class="acct-modal-head"><div><h2 id="accountPrivacyTitle">账号与隐私说明</h2><p>关于邮箱验证与云端收藏数据的存储范围。</p></div>'
+    html: '<header class="acct-modal-head"><div><h2 id="accountPrivacyTitle">账号与隐私说明</h2><p>关于邮箱验证与云端数据的存储范围。</p></div>'
       + '<button class="acct-modal-close ui-press" type="button" aria-label="关闭" data-leave>×</button></header>' + `
       <div class="acct-modal-body">
         <section class="sec-card">
-          <div class="sec-head"><h3>云端存了什么</h3></div>
+          <div class="sec-head"><h3>云端存储内容</h3></div>
           <ul class="privacy-list">
-            <li>邮箱的不可逆加密摘要与打码显示（如 <code>ab***@qq.com</code>）。</li>
-            <li>收藏条目键、收藏夹、归属关系、备注，以及最近 7 天每日一份压缩快照。</li>
-            <li>你在共创广场提交或手动认领的投稿关联关系，以及登录会话摘要。</li>
+            <li>邮箱的加密摘要与打码显示（如 <code>ab***@qq.com</code>）。</li>
+            <li>收藏条目键、收藏夹、归属关系、备注，以及近 7 天压缩快照。</li>
+            <li>共创广场提交或手动认领的投稿关联关系，以及登录会话摘要。</li>
           </ul>
         </section>
         <section class="sec-card">
-          <div class="sec-head"><h3>不存什么</h3></div>
+          <div class="sec-head"><h3>不存储内容</h3></div>
           <ul class="privacy-list">
-            <li>不存明文邮箱、密码和原始 IP 地址。</li>
-            <li>不同步浏览记录、搜索记录、屏蔽词、Tag 中转站与成人分级解锁状态。</li>
+            <li>明文邮箱、密码。</li>
+            <li>浏览记录、搜索记录、屏蔽词、Tag 中转站与设置。</li>
           </ul>
         </section>
         <section class="sec-card">
           <div class="sec-head"><h3>边界说明</h3></div>
           <ul class="privacy-list">
-            <li>验证码由 Cloudflare 发信服务投递，发信服务日志会短暂记录收件地址。</li>
-            <li>云端收藏未做端到端加密；如需完全离线保管，可不登录并改用本地 JSON 导出。</li>
-            <li>因为不存明文邮箱，原邮箱丢失时站方无法核实身份，不提供人工找回。</li>
+            <li>发信服务日志会短暂记录收件地址。</li>
+            <li>云端收藏未做端到端加密；如需完全离线保管，请勿登录同步并改用本地 JSON 导出。</li>
+            <li>由于不存明文邮箱，原邮箱丢失时站方无法核实身份，不提供人工找回。</li>
           </ul>
         </section>
       </div>
@@ -1085,7 +1085,7 @@ function renderPopover() {
     </div>
     <div class="ap-list">
       <button class="ap-item ui-press" type="button" data-pop="account">${ICONS.user}<span>我的账号</span></button>
-      <button class="ap-item ui-press" type="button" data-pop="history">${ICONS.history}<span>云端历史</span><em>近 7 天</em></button>
+      <button class="ap-item ui-press" type="button" data-pop="history">${ICONS.history}<span>云端历史</span></button>
       <button class="ap-item ui-press" type="button" data-pop="submissions" data-my-submissions-open>${ICONS.submissions}<span>我的投稿</span><em data-claim-badge${pendingClaims ? '' : ' hidden'}>${pendingClaims} 篇待认领</em></button>
     </div>
     <div class="ap-foot">
@@ -1141,7 +1141,7 @@ function renderMoreGroup() {
     moreGroup.innerHTML = `
       <div class="more-account-card">
         <div class="more-account-card-top"><b class="is-plain">账号与云同步</b></div>
-        <small>登录后同步收藏与收藏夹，跨设备管理投稿。</small>
+        <small>登录后同步收藏与管理投稿。</small>
         <div class="more-account-card-actions"><button class="panel-action is-primary is-sm" type="button" data-more="login">登录</button></div>
       </div>`;
     return;
@@ -1202,8 +1202,8 @@ function renderSlot(el) {
     bindOnce(el, () => openLogin());
   } else if (name === 'empty-note') {
     el.textContent = !show ? el.dataset.accountFallback || ''
-      : ui.user ? '当前已开启云端同步，收藏后会在其它设备保持一致。'
-        : '未登录时收藏保存在当前浏览器；登录账号可跨设备同步，也可用取件码或备份文件恢复。';
+      : ui.user ? '当前已开启云端同步，收藏后各设备保持一致。'
+        : '未登录时收藏保存在当前浏览器；登录账号可跨设备同步。';
   } else if (name === 'backup-cloud') {
     el.hidden = !show;
     if (!show) return;
@@ -1213,7 +1213,7 @@ function renderSlot(el) {
         <div class="sec-head">
           <div>
             <h3>账号云端同步</h3>
-            <p>${ui.user ? `${esc(emailMasked())} · ${esc(meta.title)}（${esc(meta.sub)}）` : '登录账号后，手机和电脑自动保持收藏一致，并保留近 7 天云端历史。'}</p>
+            <p>${ui.user ? `${esc(emailMasked())} · ${esc(meta.title)}（${esc(meta.sub)}）` : '登录账号后，各设备自动保持收藏一致。'}</p>
           </div>
           ${ui.user
             ? '<button class="panel-action is-sm" type="button" data-backup-history>查看云端历史</button>'

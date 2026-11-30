@@ -32,7 +32,7 @@ export async function onRequestPost(context) {
     }
     const hash = await emailHash(env, email);
     if (purpose === 'delete' && hash !== await userEmailHash(env, session.userId)) {
-      return fail(400, 'WRONG_EMAIL', '填写这个账号登录用的邮箱', sessionHeaders(session));
+      return fail(400, 'WRONG_EMAIL', '填写登录邮箱', sessionHeaders(session));
     }
     if (purpose === 'change-email' && hash === await userEmailHash(env, session.userId)) {
       return fail(400, 'SAME_EMAIL', '新邮箱和现在的邮箱相同', sessionHeaders(session));

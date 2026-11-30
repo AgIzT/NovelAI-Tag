@@ -156,7 +156,7 @@ function paintAccountControls() {
   const {available, user} = submissionAccountState();
   const note = mask.querySelector('.my-submissions-note');
   note.textContent = user ? '当前账号 ' + user.emailMasked + '。'
-    : '凭据保存在当前浏览器，清理浏览器数据后将无法管理仅存在本机的投稿。';
+    : '凭据保存在当前浏览器，清理浏览器数据后将无法管理投稿。';
   const card = mask.querySelector('[data-claim-card]');
   const button = (action, label, disabled = false) => '<button type="button" class="panel-action" data-claim-action="' + action + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
   let content = '';
@@ -166,7 +166,7 @@ function paintAccountControls() {
     else if (!cloudRows) content = '<span>正在读取账号投稿…</span>';
     else {
       const pending = pendingClaimRecords(cloudRows).length;
-      if (pending) content = '<span><b>本机有 ' + pending + ' 篇投稿待认领</b><small>确认这些投稿属于你后，加入当前账号。</small></span>'
+      if (pending) content = '<span><b>本机有 ' + pending + ' 篇投稿待认领</b><small>确认投稿归属后，加入当前账号。</small></span>'
         + button('claim',claimBusy ? '正在加入…' : '加入账号',claimBusy);
     }
   }
@@ -218,7 +218,7 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
       (safePublic && /^https?:\/\//i.test(publicEntry.image || '') ? publicEntry.image : ''));
     return '<div class="compose-owner-record"><button type="button" class="ui-press my-submission-item" data-my-submission-id="' + escHtml(row.id) + '"' + (readable ? '' : ' disabled') + '>' +
       (thumb ? '<img class="compose-owner-thumb" loading="lazy" src="' + escHtml(thumb) + '" alt="">' : '<i class="compose-owner-thumb placeholder" aria-hidden="true">◇</i>') +
-      '<span><b>' + escHtml(mine?.title || row.title || '未命名投稿') + '</b><small>' + escHtml(formatDate(row.createdAt)) + ' · ' + (row.accountOwned ? '账号同步' : '仅本机凭据') + '</small></span><em class="state-' +
+      '<span><b>' + escHtml(mine?.title || row.title || '未命名投稿') + '</b><small>' + escHtml(formatDate(row.createdAt)) + ' · ' + (row.accountOwned ? '已同步' : '仅本机凭据') + '</small></span><em class="state-' +
       escHtml(status || 'unknown') + (readable ? ' is-published' : '') + '">' + escHtml(text) + '</em></button><div class="compose-owner-actions">' +
       (status === 'rejected' && mine?.reason ? '<small>退回原因 · ' + escHtml(mine.reason) + '</small>' : '') + ownerButtons(row,status) + '</div></div>';
   }).join('');
@@ -227,7 +227,7 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
     return '<button type="button" data-my-submission-id="' + escHtml(row.id) + '"' + (readable ? '' : ' disabled') + '>' +
       escHtml(row.title || '未命名投稿') + ' · ' + (readable ? '已公开' : '尚未公开') + '</button>';
   }).join('');
-  const footnote = oldLinks ? '<aside class="my-submissions-footnote"><p>更早的投稿没有管理凭据，可在公开列表核对。</p>' + oldLinks + '</aside>' : '';
+  const footnote = oldLinks ? '<aside class="my-submissions-footnote"><p>更早的投稿没有管理凭据，请核对。</p>' + oldLinks + '</aside>' : '';
   const waitingForAccount = submissionAccountState().user && !cloudRows && !cloudError;
   const empty = waitingForAccount ? '' : '<div class="my-submissions-empty">' + (filter ? '没有符合此状态的投稿。' : '暂无投稿记录。') + '</div>';
   list.innerHTML = (cards + footnote) || empty;

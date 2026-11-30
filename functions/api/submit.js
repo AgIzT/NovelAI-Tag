@@ -172,8 +172,8 @@ export async function onRequestPost(context) {
   // 待审区容量保险丝，防恶意灌水撑爆存储。放在读表单、解析原图之前：队列已满时不再花力气处理上传内容
   let pendCount;
   try { pendCount = await countPendingRecords(env.STRINGS_BUCKET, 'community', LIMITS.pendingMax); }
-  catch (error) { return err(error.message || '待审目录暂不可用，请稍后重试', error.status || 503); }
-  if (pendCount >= LIMITS.pendingMax) return err('待审投稿已满，过几天再投稿', 429);
+  catch (error) { return err(error.message || '投稿服务暂时不可用，稍后重试', error.status || 503); }
+  if (pendCount >= LIMITS.pendingMax) return err('抱歉，待审投稿已满，请等待一段时间后再看', 429);
 
   let form;
   try { form = await request.formData(); } catch { return err('投稿请求格式无效，重新打开投稿表单后提交'); }
@@ -181,7 +181,7 @@ export async function onRequestPost(context) {
     return fail(409, 'ACCOUNT_CHANGED', '登录账号已变更，确认投稿账号后重试');
   }
 
-  if (form.get('consent') !== '1') return err('请先确认作品为本人生成或已获授权，并同意公开展示与提供原图参数');
+  if (form.get('consent') !== '1') return err('请确认作品为本人生成或已获授权同意公开展示');
   const requestKey = String(form.get('requestKey') || headerKey);
   if ((requestKey && !validRequestKey(requestKey)) || (headerKey && headerKey !== requestKey)) return err('投稿请求标识无效');
   if (!identity) {
@@ -288,7 +288,7 @@ export async function onRequestPost(context) {
   // 并发保险：前面的 R2 计数只负责尽早拒绝；真正的上限在写入前用 D1 原子占位守住。
   // 放在所有校验和解析之后，无效上传不会白占名额；D1 不可用时 slot 为 null，退回只看 R2 计数。
   const slot = await reservePendingSlot(env, { queue: 'community', pendingCount: pendCount, max: LIMITS.pendingMax });
-  if (slot && !slot.reserved) return err('待审投稿已满，过几天再投稿', 429);
+  if (slot && !slot.reserved) return err('抱歉，待审投稿已满，请等待一段时间后再看', 429);
 
   // 先准备完整的精确 key 清单，持久化恢复意图后才开始上传媒体。
   const id = identity.id;

@@ -85,7 +85,7 @@ function showFirstLikeInfo() {
   } catch {
     // 提示标记不是点赞状态，存储失败不影响互动。
   }
-  toast('喜欢会匿名计入作品的喜欢数；星标收藏保存在本机。', '');
+  toast('喜欢会计入作品的喜欢数。', '');
 }
 
 export async function toggleCommunityLike(entry, options = {}) {

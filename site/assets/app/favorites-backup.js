@@ -397,7 +397,7 @@ export function setupFavoritesBackup(options = {}) {
             : `覆盖将删除当前设备中未出现在备份里的 ${plan.stats.atlas.removed} 条本地法典收藏。建议先导出当前备份。`)
         : (willClearVisible
             ? '备份为空，覆盖后会清空全部收藏。建议先导出当前备份。'
-            : `覆盖将删除当前设备中未出现在备份里的 ${plan.stats.atlas.removed} 条收藏。建议先导出当前备份。`);
+            : `覆盖将删除当前设备中未出现在备份里的 ${plan.stats.atlas.removed} 条收藏。`);
       replaceMessage.textContent = recoveryRaw !== undefined
         ? '当前收藏数据无法读取。确认覆盖后，将用选中的备份替换当前收藏、收藏夹、归类和备注。'
         : replaceMessage.textContent + ' 收藏夹、归类和备注将按备份恢复。';

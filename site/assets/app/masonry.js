@@ -978,7 +978,7 @@ export function makeCard(placement) {
       author.dataset.hubFilter = 'author';
       author.dataset.value = e.author;
       author.textContent = e.author;
-      author.title = '查看此署名的作品';
+      author.title = '查看同作者其他作品';
       meta.append(author);
     }
     body.prepend(meta);

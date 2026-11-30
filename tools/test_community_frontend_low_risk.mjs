@@ -119,7 +119,7 @@ ${source}`;
     assert.equal(mask.open, true, '旧请求成功回调不得关闭新会话');
     assert.equal(prompt.value, 'new prompt');
     assert.equal(title.value, 'new title');
-    assert.equal(globalThis.__communitySubmitUploadRace.toasts.at(-1)?.[0], '投稿已提交，审核通过后会公开');
+    assert.equal(globalThis.__communitySubmitUploadRace.toasts.at(-1)?.[0], '已提交投稿');
   } finally {
     if (fetchDescriptor) Object.defineProperty(globalThis, 'fetch', fetchDescriptor);
     else delete globalThis.fetch;

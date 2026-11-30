@@ -44,7 +44,7 @@ export async function onRequestPost(context) {
     }
     const hash = await emailHash(env, email);
     if (hash !== await userEmailHash(env, session.userId)) {
-      return fail(400, 'WRONG_EMAIL', '填写这个账号登录用的邮箱', headers);
+      return fail(400, 'WRONG_EMAIL', '填写登录邮箱', headers);
     }
     const payload = data => `${session.tokenHash}:${hash}:${data}`;
     let expires = now + CODE_TTL_MS, cursor = '', checkedCount = 0;

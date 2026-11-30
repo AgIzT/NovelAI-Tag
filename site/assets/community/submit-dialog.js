@@ -42,7 +42,7 @@ export function mountSubmitDialog() {
               <details id="subMore" class="sub-more"><summary>负面提示词</summary>
                 <div class="sub-more-body"><textarea aria-label="负面提示词" id="subNegative" class="compose-negative" rows="3" maxlength="2000" placeholder="填写需要排除的内容（可选）"></textarea></div>
               </details>
-              <label class="compose-check"><input type="checkbox" id="subNsfw">含成人向内容 <small id="subHint"></small></label>
+              <label class="compose-check"><input type="checkbox" id="subNsfw">含 NSFW 内容 <small id="subHint"></small></label>
             </div>
           </div>
           <div class="compose-byline sub-row">
@@ -50,7 +50,7 @@ export function mountSubmitDialog() {
             <div class="sub-field"><label for="subAuthorUrl">创作者主页（可选）</label><input type="url" id="subAuthorUrl" maxlength="512" placeholder="https://"></div>
           </div>
           <div id="subBatch" class="compose-batch" hidden>
-            <label class="compose-check"><input id="subBatchNsfw" type="checkbox">所有投稿均标为成人向</label>
+            <label class="compose-check"><input id="subBatchNsfw" type="checkbox">所有投稿均标为 NSFW</label>
             <div id="subBatchRows"></div>
           </div>
           <p id="subProgress" class="compose-progress" aria-live="polite"></p>
@@ -64,8 +64,8 @@ export function mountSubmitDialog() {
           </div>
         </div>
         <div id="subAccount" class="compose-account-strip" hidden><span></span><button type="button" class="panel-action" data-submit-login>先登录（保留已填内容）</button></div>
-        <div class="sub-actions"><span id="subErr" class="sub-err" role="status"></span><button class="ui-press" id="subGo" type="submit" hidden>提交审核</button></div>
-        <section id="subSuccess" class="submit-success" aria-live="polite" hidden><span aria-hidden="true">✓</span><h3>已送审</h3><p id="subSuccessNote">可在「我的投稿」查看审核结果。</p>
+        <div class="sub-actions"><span id="subErr" class="sub-err" role="status"></span><button class="ui-press" id="subGo" type="submit" hidden>提交投稿</button></div>
+        <section id="subSuccess" class="submit-success" aria-live="polite" hidden><span aria-hidden="true">✓</span><h3>已提交</h3><p id="subSuccessNote">可在「我的投稿」查看结果。</p>
           <div><button type="button" class="panel-action is-primary" data-my-submissions-open>查看我的投稿</button><button type="button" class="panel-action" data-bind-submission hidden>登录并绑定此投稿</button><button type="button" class="panel-action" data-submit-another>再投一条</button></div>
         </section>
       </form>

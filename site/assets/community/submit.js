@@ -155,7 +155,7 @@ export function openSubmitDialog(trigger = document.activeElement, options = {})
   if (withContext && !busy && !frozenGroup && !files.some(item => item.frozen || item.submitted)) {
     if (files.length && (context.refEntry?.entryId !== options.refEntry?.entryId || context.refEntry?.codexId !== options.refEntry?.codexId ||
       context.topic !== options.topic || context.prompt !== options.prompt)) {
-      if (!window.confirm('现在有尚未送审的图片。清空这份草稿并使用新的投稿来源？')) return;
+      if (!window.confirm('现在有尚未提交的图片。清空这份草稿并使用新的投稿来源？')) return;
       reset();
     }
     context = { ...options }; delete context.files; delete context.trigger;
@@ -308,8 +308,8 @@ function paintBusy() {
   if (!button) return;
   button.disabled = busy || parsing > 0;
   const remaining = files.filter(item => !item.submitted).length;
-  button.textContent = busy ? '正在送审…' : parsing ? '正在读取图片…'
-    : mode === 'batch' && files.length > 1 ? '提交剩余 ' + remaining + ' 条' : '提交审核';
+  button.textContent = busy ? '正在提交…' : parsing ? '正在读取图片…'
+    : mode === 'batch' && files.length > 1 ? '提交剩余 ' + remaining + ' 条' : '提交投稿';
 }
 
 function paintPreview() {
@@ -352,7 +352,7 @@ function paintBatch() {
       '<details class="compose-batch-more"><summary>负面与角色词' + (item.characterPrompts.length ? ' · ' + item.characterPrompts.length + ' 组角色' : '') +
       '</summary><textarea rows="2" aria-label="图 ' + num + ' 负面提示词" data-batch-field="negative" maxlength="2000"' + disabled + '>' + escHtml(item.negative) +
       '</textarea>' + characterEditor(item.characterPrompts, disabled) + sourceChoices + '</details>' +
-      (item.submitted || item.error ? '<small role="status">' + escHtml(item.submitted ? '已送审' : item.error) + '</small>' : '') + '</div></section>';
+      (item.submitted || item.error ? '<small role="status">' + escHtml(item.submitted ? '已提交' : item.error) + '</small>' : '') + '</div></section>';
   }).join('');
 }
 
@@ -394,14 +394,14 @@ function paint() {
   $$('#subName,#subAuthorUrl,#subComment,#subTags,#subConsent,#subAllowCodex,#subContext button', submitMask).forEach(el => el.disabled = sealed);
   $('#subDrop').disabled = busy || sealed || files.some(image => image.submitted);
   $('#subPreviews').innerHTML = files.map((image, i) => '<div class="sub-preview' + (i === activeIndex ? ' is-current' : '') + '">' +
-    '<button type="button" class="sub-select" data-pick="' + i + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已送审' : '图 ' + (i+1)) + '</span></button>' +
+    '<button type="button" class="sub-select" data-pick="' + i + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已提交' : '图 ' + (i+1)) + '</span></button>' +
     (!busy && !files.some(f => f.submitted || f.frozen) && !frozenGroup ? '<button class="sub-remove" type="button" aria-label="移除第 ' + (i+1) + ' 张" data-remove="' + i + '">×</button>' : '') + '</div>').join('');
   const bytes = files.reduce((sum, image) => sum + image.blob.size, 0);
   let total = bytes;
   const summaries = files.map((image, i) => {
     const withOriginal = image.file.size <= LIMITS.origBytes && (mode === 'batch' ? image.blob.size : total) + image.file.size <= LIMITS.totalBytes;
     if (mode === 'set' && withOriginal) total += image.file.size;
-    const note = image.submitted ? '已送审' : image.error || (!withOriginal ? '仅上传预览图（原图超出体积限制）' : '');
+    const note = image.submitted ? '已提交' : image.error || (!withOriginal ? '仅上传预览图（原图超出体积限制）' : '');
     return note ? '图 ' + (i+1) + ' · ' + note : '';
   });
   $('#subProgress').textContent = summaries.filter(Boolean).join('\n');
@@ -409,7 +409,7 @@ function paint() {
 
 function validate() {
   if (!files.length) return '请先添加图片';
-  if (!$('#subConsent').checked) { $('#subConsent').focus(); return '请确认作品授权后提交'; }
+  if (!$('#subConsent').checked) { $('#subConsent').focus(); return '请确认作品为本人生成或已获授权同意公开展示'; }
   if ($('#subAuthorUrl').value.trim() && !homepage($('#subAuthorUrl').value)) return '请填写完整的 HTTP 或 HTTPS 创作者主页';
   const invalid = files.findIndex(item => !item.submitted && (!item.prompt.trim() || item.prompt.length > LIMITS.prompt || item.negative.length > LIMITS.negative));
   if (invalid !== -1) {
@@ -460,7 +460,7 @@ async function submitCommunity(event) {
           if (response.status >= 400 && response.status < 500) {
             if (split) first.frozen = null; else frozenGroup = null;
           }
-          throw new Error(result.error || '送审失败，点提交可重试');
+          throw new Error(result.error || '提交没成功，点「提交投稿」重试');
         }
       } catch (err) {
         first.error = err.message || '网络中断，请重试'; throw err;
@@ -483,14 +483,14 @@ async function submitCommunity(event) {
       reset();
       submitForm.classList.add('is-success'); $('#subSuccess').hidden = false;
       $('#submitTitle').textContent = '投稿已提交';
-      $('#subSuccessNote').textContent = localOnly && unlinkedReceipts.length ? '已送审。本浏览器未能保存撤回凭据，本页关闭前仍可管理。'
-        : submissionAccountState().user && !unlinkedReceipts.length ? '已关联账号，可在「我的投稿」查看审核结果。' : '可在「我的投稿」查看审核结果。';
+      $('#subSuccessNote').textContent = localOnly && unlinkedReceipts.length ? '已提交。本浏览器未能保存撤回凭据，本页关闭前仍可管理。'
+        : '可在「我的投稿」查看结果。';
       $('[data-my-submissions-open]', $('#subSuccess'))?.focus();
     } else {
       for (const item of files.filter(item => item.submitted)) URL.revokeObjectURL(item.url);
       files = files.filter(item => !item.submitted); activeIndex = 0; groupKey = '';
     }
-    toast('投稿已提交，审核通过后会公开');
+    toast('已提交投稿');
   } catch (err) { if (current === generation) showError(err.message || '网络错误，点提交可重试'); }
   finally { busy = false; paint(); }
 }

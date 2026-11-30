@@ -289,7 +289,7 @@ export function renderToolbar() {
     <span class="toolbar-note">${selectionText}</span>` : ''}
     ${selected.total ? '<button class="ghost-btn" type="button" data-clear-selection>清空选择</button>' : ''}
     <span class="spacer"></span>
-    ${selected.total ? renderBatchControls(state.status) : selectable.length ? '<span class="toolbar-note">勾选后显示批量操作</span>' : ''}
+    ${selected.total ? renderBatchControls(state.status) : selectable.length ? '<span class="toolbar-note">勾选后批量操作</span>' : ''}
     ${state.catalogNotice ? `<span class="toolbar-note" role="status">${escHtml(state.catalogNotice)}</span>` : ''}
     ${renderBatchFailures()}`;
   const selectAll = $('#selectAllVisible', toolbar);

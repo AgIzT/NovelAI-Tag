@@ -16,7 +16,7 @@ import { COMMUNITY_CATEGORIES } from '../community/constants.js';
 
 const $ = id => document.getElementById(id);
 const initialFilters = () => ({ sort: 'latest', category: '', model: '', artist: '', author: '', topic: '', params: false });
-const sorts = [['latest', '最新过审'], ['likes', '最多喜欢'], ['featured', '✦ 本周精选'], ['random', '随机刷图']];
+const sorts = [['latest', '最新公开'], ['likes', '最多喜欢'], ['featured', '✦ 本周精选'], ['random', '随机刷图']];
 let filters = initialFilters();
 let actions;
 let active = false;
@@ -135,7 +135,7 @@ function renderHub() {
     group('参数与模型', paramsFilter + popular(list, 'model', models) +
       (topic?.tag ? filterButton('topic', topic.tag, '#' + topic.tag) : '')) +
     group('常见画师', popular(list, 'artist', names)) + group('活跃创作者', popular(list, 'author', e => [e.author])) +
-    '<footer class="hub-nav-foot"><button type="button" class="hub-mine" data-my-submissions-open>我的投稿与审核进度 <span aria-hidden="true">↗</span></button></footer>');
+    '<footer class="hub-nav-foot"><button type="button" class="hub-mine" data-my-submissions-open>我的投稿 <span aria-hidden="true">↗</span></button></footer>');
   const picks = list.filter(e => e.featured && e.image).sort((a,b) => a.id.localeCompare(b.id));
   const featured = picks.length ? picks[Math.floor(Date.now() / 86400000) % picks.length] : null;
   const activeFilters = Object.keys(labels).filter(key => filters[key] && key !== 'author').map(key => esc(filters[key]));

@@ -21,7 +21,7 @@ function ensureMask() {
     '<p class="inspect-status" role="status"></p><div class="compose-inspect-result" hidden><img alt="所选图片"><div class="inspect-body">' +
     '<div class="inspect-evidence"><b class="compose-signal"></b><span class="compose-signal" data-inspect-roles></span></div><pre class="inspect-positive"></pre>' +
     '<details class="inspect-full"><summary>负面与角色词</summary><div data-inspect-full></div></details>' +
-    '<div class="compose-inspect-actions" hidden><button type="button" data-copy>复制参数</button><button type="button" class="primary" data-submit>带这张图去投稿</button></div></div></div></div>';
+    '<div class="compose-inspect-actions" hidden><button type="button" data-copy>复制参数</button><button type="button" class="primary" data-submit>去投稿</button></div></div></div></div>';
   document.body.appendChild(mask);
   mask.querySelector('.dialog-close').onclick = () => closeMask(mask);
   bindBackdropDismiss(mask, () => closeMask(mask));
@@ -87,7 +87,7 @@ export async function inspectFile(file) {
     ...(meta?.characterPrompts || []).map(char => [char.label, char.prompt, char.negative && '负面 · ' + char.negative].filter(Boolean).join('\n')),
   ].filter(Boolean).join('\n\n');
   copyValue = text;
-  mask.querySelector('.inspect-status').textContent = meta ? (text ? '已从本地原图读取参数' : '识别到工作流，可在投稿时手填提示词') : '没有读到生成参数，可在投稿时手填提示词。';
+  mask.querySelector('.inspect-status').textContent = meta ? (text ? '已从本地原图读取参数' : '识别到工作流') : '没有读到生成参数。';
   mask.querySelector('[data-copy]').disabled = !text;
   mask.querySelector('.compose-inspect-result').hidden = mask.querySelector('.compose-inspect-actions').hidden = false;
 }

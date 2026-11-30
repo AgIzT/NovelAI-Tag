@@ -366,7 +366,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       </button>
       <div id="moreMenu" class="more-menu" role="menu" hidden>
         <div class="more-group" role="group" aria-label="内容与工具">
-          <button id="communityInspectorMenu" data-community-online class="more-item" type="button" role="menuitem"><span><b>拖图查参数</b><small>在本机读取原图的提示词与角色</small></span></button>
+          <button id="communityInspectorMenu" data-community-online class="more-item" type="button" role="menuitem"><span><b>拖图查参数</b><small>在本机读取原图提示词</small></span></button>
           <button id="tagRelayMenuLink" class="more-item" type="button" role="menuitem">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4z"/><path d="M8 9.5h8M8 13.5h5"/><path d="m16.5 15 1.5 1.5 2.5-3"/></svg>
             <span><b>Tag 中转站</b><small>打开组合工作台</small></span>
@@ -823,7 +823,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
           </div>
         </div>
       </section>
-      <p class="inline-hint account-settings-note" data-account-slot="settings-note" hidden>外观、字体、屏蔽管理与成人分级开关仅保存在当前浏览器，不随账号同步。</p>
+      <p class="inline-hint account-settings-note" data-account-slot="settings-note" hidden>设置仅保存在当前浏览器，不随账号同步。</p>
     </div>
   </div>
 </div>
@@ -1020,7 +1020,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         <div class="favorites-backup-section-heading">
           <div>
             <h3 id="favoritesCurrentTitle">当前收藏</h3>
-            <p>包含全部法典收藏、收藏夹、归类与备注。</p>
           </div>
           <div class="favorites-backup-heading-actions">
             <button id="favoritesExportTextBtn" class="panel-action favorites-backup-secondary" type="button">复制迁移文本</button>
@@ -1069,7 +1068,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
           </label>
           <label>
             <input type="radio" name="favoritesRestoreMode" value="replace">
-            <span><b>覆盖当前收藏</b><small>用备份替换当前收藏，执行前会再次确认。</small></span>
+            <span><b>覆盖当前收藏</b><small>用备份替换当前收藏。</small></span>
           </label>
         </fieldset>
       </section>
@@ -1100,7 +1099,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <div class="favorites-replace-card">
         <span class="favorites-replace-mark" aria-hidden="true">!</span>
         <h3 id="favoritesReplaceTitle">确认覆盖当前收藏？</h3>
-        <p id="favoritesReplaceMessage">这会替换当前收藏、收藏夹、归类和备注。</p>
+        <p id="favoritesReplaceMessage">这会替换当前收藏。</p>
         <div class="favorites-replace-actions">
           <button id="favoritesReplaceBack" class="panel-action favorites-backup-secondary" type="button">返回检查</button>
           <button id="favoritesReplaceConfirmBtn" class="panel-action is-danger favorites-backup-danger" type="button">确认覆盖</button>
