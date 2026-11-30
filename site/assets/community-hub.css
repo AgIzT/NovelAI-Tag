@@ -201,7 +201,11 @@ html:has(> body.community-view) { scrollbar-color:color-mix(in srgb,CanvasText 4
 @media(max-width:600px) {
   .hub-facet-sort .hub-chip,.hub-category.hub-chip { min-height:38px }
   .hub-mobile-controls,.hub-mobile-controls>div { display:flex;align-items:center;gap:4px }
-  .hub-mobile-controls>div { flex:1;min-width:0;overflow-x:auto;scrollbar-width:none }
+  .hub-mobile-controls>div {
+    flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;padding-right:14px;
+    -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 14px),transparent);
+    mask-image:linear-gradient(to right,#000 calc(100% - 14px),transparent);
+  }
   .hub-mobile-controls button { white-space:nowrap;flex:none;padding:5px 8px }
   .hub-mobile-controls [data-hub-drawer] { color:var(--accent) }
   #communityHubLead { gap:10px;margin-bottom:10px }
