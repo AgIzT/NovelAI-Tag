@@ -6,9 +6,10 @@ import {
   readJsonBody, readSession, serverError, signedOut, unavailable,
 } from './_account.js';
 
-// 同步接口共用的前置检查：开关、同源（写接口）、登录、每用户每分钟 60 次。
+// 同步接口共用的前置检查：开关、同源（带请求体的接口）、登录；limit 为 true 时再加每用户每分钟 60 次。
+// 只有上传限流：限流本身每次要写一行 D1，拉取、看历史这些只读请求被刷也只花读取，不值得为它们写。
 // 成功返回 { session, data }；失败返回 { response }。
-export async function syncRequest(context, { write = true, maxBytes } = {}) {
+export async function syncRequest(context, { write = true, maxBytes, limit = false } = {}) {
   const { env, request } = context;
   if (!accountsReady(env)) return { response: unavailable() };
   if (write && !isSameOriginWrite(request)) return { response: crossOrigin() };
@@ -22,8 +23,10 @@ export async function syncRequest(context, { write = true, maxBytes } = {}) {
     const now = Date.now();
     const session = await readSession(env, request, now);
     if (!session) return { response: signedOut(request) };
-    const rate = await consumeAccountRate(env, [{ rule: ACCOUNT_RATE_RULES.syncUser, identifier: session.userId }], now);
-    if (!rate.allowed) return { response: rateLimited(rate.retryAfter) };
+    if (limit) {
+      const rate = await consumeAccountRate(env, [{ rule: ACCOUNT_RATE_RULES.syncUser, identifier: session.userId }], now);
+      if (!rate.allowed) return { response: rateLimited(rate.retryAfter) };
+    }
     return { session, data, now };
   } catch (error) {
     return { response: serverError('favorites sync auth failed', error) };

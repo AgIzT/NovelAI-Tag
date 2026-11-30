@@ -14,6 +14,8 @@ const MAX_FOLDER_NAME = 20;
 const MAX_ROUNDS = 5;
 const MAX_PAGES = 1000;
 const DEBOUNCE_MS = 3000;
+// 切回页面、重新联网时，刚同步过（且没有待传改动）就不再发请求：手机上来回切 App 会很频繁。
+const RESYNC_MIN_MS = 30_000;
 const LOCK_NAME = CLOUD_MIRROR_KEY + ':sync';
 // 刚上传、还没拉回服务端 seq 的归属，按「比任何删除都新」处理。
 const PENDING_SEQ = Number.MAX_SAFE_INTEGER;
@@ -413,6 +415,7 @@ export function createFavoritesSync({
   getLocks = () => globalThis.navigator?.locks,
   eventTarget = globalThis.document,
   debounceMs = DEBOUNCE_MS,
+  resyncMinMs = RESYNC_MIN_MS,
 } = {}) {
   let storePromise = store ? Promise.resolve(store) : null;
   let userId = '';
@@ -455,9 +458,14 @@ export function createFavoritesSync({
     throw new FavoritesSyncError(typeof data?.code === 'string' ? data.code : 'SERVER', data?.error || MESSAGES.SERVER, response.status);
   }
 
+  // 引擎自己把云端变化写进收藏时也会触发收藏库通知；用它跳过，免得每次拉到变化都多同步一轮。
+  let applying = 0;
   async function commit(mutator) {
     const { commitLibrary } = await libraryStore();
-    const result = await commitLibrary(mutator, { changed: 'all', silent: true });
+    applying += 1;
+    let result;
+    try { result = await commitLibrary(mutator, { changed: 'all', silent: true }); }
+    finally { applying -= 1; }
     if (!result.ok) throw new FavoritesSyncError(result.reason === 'quota' ? 'QUOTA' : 'LIBRARY');
   }
 
@@ -574,8 +582,13 @@ export function createFavoritesSync({
     timer?.unref?.();
   }
 
-  const onVisibility = () => { if (!eventTarget || eventTarget.visibilityState !== 'hidden') schedule(0); };
-  const onOnline = () => schedule(0);
+  const recentlySynced = () => state.state === 'idle' && !state.pending && state.lastSyncedAt > 0
+    && Date.now() - state.lastSyncedAt < resyncMinMs;
+  const onVisibility = () => {
+    if (eventTarget?.visibilityState === 'hidden' || recentlySynced()) return;
+    schedule(0);
+  };
+  const onOnline = () => { if (!recentlySynced()) schedule(0); };
 
   // 登录后调用：页面打开、切回页面、联网、本机改动后 3 秒各同步一次；不定时轮询。
   async function start({ userId: id } = {}) {
@@ -587,7 +600,7 @@ export function createFavoritesSync({
     setState({ userId: id, error: null, ...(state.state === 'signed-out' ? { state: 'idle' } : {}) });
     const { subscribeLibrary } = await libraryStore();
     unsubscribe = subscribeLibrary((library, meta) => {
-      if (meta?.source !== 'local') return;
+      if (meta?.source !== 'local' || applying) return;
       // 改动一落盘就更新待同步条数，界面在 3 秒合批期间也能显示「N 项待同步」。
       const mirror = readMirror(getStorage());
       if (mirror && mirror.userId === userId && state.state !== 'syncing') {

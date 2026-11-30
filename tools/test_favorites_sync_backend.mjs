@@ -328,5 +328,39 @@ const status = response => response.body.results.map(result => result.status);
   assert.equal((await live(env, a.userId)).items.length, 1);
 }
 
+// 省读取：在用条数记在 sync_state，上传不再 COUNT；没记过（NULL）时数一次补上；拉取不写限流行；清理走部分索引。
+{
+  const env = makeAccountEnv();
+  const { cookie, userId } = await signInAs(env, 'costs@example.com');
+  const db = env.USER_DB;
+  const seen = [];
+  const prepare = db.prepare.bind(db);
+  db.prepare = sql => { seen.push(sql); return prepare(sql); };
+  const counted = () => seen.filter(sql => /COUNT\(\*\) AS n FROM fav_items/.test(sql)).length;
+  const live = () => db.rows('SELECT live_items FROM sync_state WHERE user_id = ?', userId)[0].live_items;
+
+  await push(env, cookie, [item('k:1'), item('k:2'), item('k:3')]);
+  assert.equal(counted(), 1, '第一次上传（还没记过）数一次');
+  assert.equal(live(), 3);
+  await push(env, cookie, [item('k:4'), op('item.del', { key: 'k:1' }), item('k:2')]);
+  assert.equal(counted(), 1, '记过以后不再数');
+  assert.equal(live(), 3);
+  db.rows('UPDATE sync_state SET live_items = NULL WHERE user_id = ?', userId);
+  await push(env, cookie, [item('k:5')]);
+  assert.equal(counted(), 2, 'NULL 时重新数一次');
+  assert.equal(live(), 4);
+
+  const bucketsBefore = db.rows('SELECT COALESCE(SUM(request_count), 0) AS n FROM account_rate_buckets')[0].n;
+  for (let i = 0; i < 3; i += 1) assert.equal((await pull(env, cookie, 0)).status, 200);
+  assert.equal(db.rows('SELECT COALESCE(SUM(request_count), 0) AS n FROM account_rate_buckets')[0].n, bucketsBefore, '拉取不写限流行');
+  await push(env, cookie, [item('k:6')]);
+  assert.ok(db.rows('SELECT COALESCE(SUM(request_count), 0) AS n FROM account_rate_buckets')[0].n > bucketsBefore, '上传照常限流');
+
+  const plan = sql => JSON.stringify(db.rows('EXPLAIN QUERY PLAN ' + sql, userId, 0));
+  for (const [table, index] of [['fav_items', 'fav_items_tomb_idx'], ['fav_folders', 'fav_folders_tomb_idx'], ['fav_memberships', 'fav_memberships_tomb_idx']]) {
+    assert.match(plan(`SELECT MAX(seq) FROM ${table} WHERE user_id = ? AND deleted = 1 AND updated_at < ?`), new RegExp(index), table + ' 清理走部分索引');
+  }
+}
+
 restoreClock();
-console.log('PASS favorites sync backend: op validation, idempotent replay, note merge, folder rename, delete-wins cascade, item limit, paging, optimistic lock, resync, daily cloud history, tombstone purge, account isolation');
+console.log('PASS favorites sync backend: op validation, idempotent replay, note merge, folder rename, delete-wins cascade, item limit, paging, optimistic lock, resync, daily cloud history, tombstone purge, account isolation, read-cost guards');

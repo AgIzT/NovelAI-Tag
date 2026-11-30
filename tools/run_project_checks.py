@@ -70,7 +70,7 @@ R2_RELEASE_INPUTS = (
 R2_READER_INPUTS = ("site/assets/data-release.js", "functions/_atlas_data.js")
 ACCOUNT_INPUTS = (
     "tools/account-test-harness.mjs", "tools/sqlite-d1-test-harness.mjs", "tools/memory-r2-test-harness.mjs",
-    "migrations-users/0001_accounts.sql", "migrations-users/0002_favorites_sync.sql", "migrations-users/0003_account_numbers.sql",
+    "migrations-users/0001_accounts.sql", "migrations-users/0002_favorites_sync.sql", "migrations-users/0003_account_numbers.sql", "migrations-users/0004_sync_read_costs.sql",
     "functions/_account.js", "functions/_sync.js", "functions/_sync_http.js", "functions/_engagements.js", "functions/_lib.js",
     "functions/api/account/code.js", "functions/api/account/login.js", "functions/api/account/me.js",
     "functions/api/account/logout.js", "functions/api/account/email.js", "functions/api/account/delete.js",
@@ -276,7 +276,7 @@ CHECKS = (
           sqlite=True, read="Listed source and migrations-users SQL; frozen clock, fake mailer, in-memory R2 and SQLite :memory: only"),
     Check("favorites_sync_backend", "node", ("tools/test_favorites_sync_backend.mjs",),
           ("tools/test_favorites_sync_backend.mjs",) + ACCOUNT_INPUTS,
-          r"^PASS favorites sync backend: op validation, idempotent replay, note merge, folder rename, delete-wins cascade, item limit, paging, optimistic lock, resync, daily cloud history, tombstone purge, account isolation$",
+          r"^PASS favorites sync backend: op validation, idempotent replay, note merge, folder rename, delete-wins cascade, item limit, paging, optimistic lock, resync, daily cloud history, tombstone purge, account isolation, read-cost guards$",
           sqlite=True, read="Listed source and migrations-users SQL; frozen clock, in-memory R2 and SQLite :memory: only"),
     Check("favorites_sync_client", "node", ("tools/test_favorites_sync_client.mjs",),
           ("tools/test_favorites_sync_client.mjs", "tools/favorites-library-test-loader.mjs",

@@ -126,7 +126,7 @@ export async function loadSyncState(db, userId, now = Date.now()) {
   const results = await db.batch([
     db.prepare('INSERT INTO sync_state (user_id, updated_at) VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING').bind(userId, now),
     db.prepare(`
-      SELECT seq, generation, purged_before_seq, presets_seeded, last_snapshot_day
+      SELECT seq, generation, purged_before_seq, presets_seeded, last_snapshot_day, live_items
       FROM sync_state WHERE user_id = ?
     `).bind(userId),
   ]);
@@ -134,6 +134,8 @@ export async function loadSyncState(db, userId, now = Date.now()) {
   return {
     seq: Number(row.seq), generation: Number(row.generation), purgedBeforeSeq: Number(row.purged_before_seq),
     presetsSeeded: Number(row.presets_seeded), lastSnapshotDay: String(row.last_snapshot_day || ''),
+    // NULL 表示还没数过（迁移 0004 之前的账号）：上传时数一次再记下。
+    liveItems: row.live_items == null ? null : Number(row.live_items),
   };
 }
 
@@ -400,14 +402,14 @@ export function planPush(ops, loaded, state) {
     receiptRows.push({ opId: op.opId, seq, result });
   }
   return {
-    results, receiptRows, seq: counter, presetsSeeded,
+    results, receiptRows, seq: counter, presetsSeeded, liveItems: Math.max(0, liveItems),
     dirtyItems: [...items.values()].filter(row => row.dirty),
     dirtyFolders: [...folders.values()].filter(row => row.dirty),
     dirtyMembers: [...members.values()].filter(row => row.dirty),
   };
 }
 
-async function loadForPush(db, userId, ops) {
+async function loadForPush(db, userId, ops, state) {
   const receiptsRows = await selectIn(db, 'SELECT op_id, result FROM sync_receipts WHERE user_id = ? AND op_id',
     [userId], [...new Set(ops.map(op => op.opId))]);
   const receipts = new Map(receiptsRows.map(row => [String(row.op_id), JSON.parse(row.result)]));
@@ -423,7 +425,10 @@ async function loadForPush(db, userId, ops) {
       WHERE user_id = ? AND item_key`, [userId], [...itemKeys]),
     selectIn(db, `SELECT item_key, folder_id, added_at, deleted, seq FROM fav_memberships
       WHERE user_id = ? AND item_key`, [userId], [...memberKeys]),
-    db.prepare('SELECT COUNT(*) AS n FROM fav_items WHERE user_id = ? AND deleted = 0').bind(userId).all(),
+    // 在用条数平时直接用 sync_state 里记的；只有还没记过时才数一次（会读全部收藏）。
+    state.liveItems == null
+      ? db.prepare('SELECT COUNT(*) AS n FROM fav_items WHERE user_id = ? AND deleted = 0').bind(userId).all()
+      : null,
     db.prepare(`SELECT folder_id, name, sort_order, created_at, deleted, cleared_seq, seq FROM fav_folders
       WHERE user_id = ?`).bind(userId).all(),
   ]);
@@ -432,7 +437,7 @@ async function loadForPush(db, userId, ops) {
     items: new Map(itemRows.map(row => { const item = itemFromRow(row); return [item.key, item]; })),
     members: new Map(memberRows.map(row => { const member = memberFromRow(row); return [memberId(member.key, member.folderId), member]; })),
     folders: new Map(rows(folderResult).map(row => { const folder = folderFromRow(row); return [folder.id, folder]; })),
-    liveItems: Number(rows(countResult)[0] && rows(countResult)[0].n) || 0,
+    liveItems: state.liveItems == null ? Number(rows(countResult)[0] && rows(countResult)[0].n) || 0 : state.liveItems,
   };
 }
 
@@ -441,7 +446,7 @@ export async function applyPush(env, userId, { generation, ops }, now = Date.now
   const db = env.USER_DB;
   const state = await loadSyncState(db, userId, now);
   if (generation !== state.generation) return { resync: true };
-  const loaded = await loadForPush(db, userId, ops);
+  const loaded = await loadForPush(db, userId, ops, state);
   const plan = planPush(ops, loaded, state);
   if (!plan.receiptRows.length) return { results: plan.results, seq: state.seq, generation: state.generation };
 
@@ -455,9 +460,9 @@ export async function applyPush(env, userId, { generation, ops }, now = Date.now
   const statements = [
     db.prepare(`
       UPDATE sync_state SET seq = ?, last_push_id = ?, presets_seeded = MAX(presets_seeded, ?),
-        last_snapshot_day = ?, updated_at = ?
+        last_snapshot_day = ?, live_items = ?, updated_at = ?
       WHERE user_id = ? AND seq = ?
-    `).bind(plan.seq, pushId, plan.presetsSeeded, today, now, userId, state.seq),
+    `).bind(plan.seq, pushId, plan.presetsSeeded, today, plan.liveItems, now, userId, state.seq),
   ];
   for (const row of plan.dirtyItems) {
     statements.push(db.prepare(`
@@ -503,25 +508,25 @@ export async function applyPush(env, userId, { generation, ops }, now = Date.now
   return { results: plan.results, seq: plan.seq, generation: state.generation };
 }
 
-// 每个用户每天一次：清理 180 天前的删除标记和失效归属，记下清理到的 seq；顺带清掉 30 天前的回执。
+// 每个用户每天一次：清理 180 天前的删除标记，记下清理到的 seq；顺带清掉 30 天前的回执。
+// 只走删除标记的部分索引（迁移 0004），读的是已删除的行，不扫全部收藏。
+// 归属先删：挂在已删除收藏 / 收藏夹上的归属，seq 必小于那条删除标记的 seq，所以清理点取三张表删除标记的最大 seq 即可。
 async function maintain(db, userId, now) {
   const cutoff = now - TOMBSTONE_TTL_MS;
-  const deadMember = `fav_memberships.user_id = ? AND fav_memberships.updated_at < ? AND (
-    fav_memberships.deleted = 1
-    OR EXISTS (SELECT 1 FROM fav_items i WHERE i.user_id = fav_memberships.user_id AND i.item_key = fav_memberships.item_key
-      AND (i.deleted = 1 OR i.cleared_seq >= fav_memberships.seq))
-    OR EXISTS (SELECT 1 FROM fav_folders f WHERE f.user_id = fav_memberships.user_id AND f.folder_id = fav_memberships.folder_id
-      AND (f.deleted = 1 OR f.cleared_seq >= fav_memberships.seq)))`;
+  const oldItems = 'SELECT item_key FROM fav_items WHERE user_id = ? AND deleted = 1 AND updated_at < ?';
+  const oldFolders = 'SELECT folder_id FROM fav_folders WHERE user_id = ? AND deleted = 1 AND updated_at < ?';
   try {
     await db.batch([
       db.prepare(`
         UPDATE sync_state SET purged_before_seq = MAX(purged_before_seq,
           COALESCE((SELECT MAX(seq) FROM fav_items WHERE user_id = ? AND deleted = 1 AND updated_at < ?), 0),
           COALESCE((SELECT MAX(seq) FROM fav_folders WHERE user_id = ? AND deleted = 1 AND updated_at < ?), 0),
-          COALESCE((SELECT MAX(seq) FROM fav_memberships WHERE ${deadMember}), 0))
+          COALESCE((SELECT MAX(seq) FROM fav_memberships WHERE user_id = ? AND deleted = 1 AND updated_at < ?), 0))
         WHERE user_id = ?
       `).bind(userId, cutoff, userId, cutoff, userId, cutoff, userId),
-      db.prepare(`DELETE FROM fav_memberships WHERE ${deadMember}`).bind(userId, cutoff),
+      db.prepare('DELETE FROM fav_memberships WHERE user_id = ? AND deleted = 1 AND updated_at < ?').bind(userId, cutoff),
+      db.prepare(`DELETE FROM fav_memberships WHERE user_id = ? AND item_key IN (${oldItems})`).bind(userId, userId, cutoff),
+      db.prepare(`DELETE FROM fav_memberships WHERE user_id = ? AND folder_id IN (${oldFolders})`).bind(userId, userId, cutoff),
       db.prepare('DELETE FROM fav_items WHERE user_id = ? AND deleted = 1 AND updated_at < ?').bind(userId, cutoff),
       db.prepare('DELETE FROM fav_folders WHERE user_id = ? AND deleted = 1 AND updated_at < ?').bind(userId, cutoff),
       db.prepare('DELETE FROM sync_receipts WHERE created_at < ?').bind(now - RECEIPT_TTL_MS),

@@ -8,7 +8,7 @@ import { fail, resyncResponse, serverError, syncRequest } from '../../_sync_http
 // 上传本机改动：{ generation, ops: [...] }，一次最多 200 条，按顺序执行。
 // 409 RESYNC：先整份拉取再重算改动；409 RETRY：另一台设备同时在上传，先拉取再重试。
 export async function onRequestPost(context) {
-  const checked = await syncRequest(context, { maxBytes: SYNC_LIMITS.maxBodyBytes });
+  const checked = await syncRequest(context, { maxBytes: SYNC_LIMITS.maxBodyBytes, limit: true });
   if (checked.response) return checked.response;
   const { session, data, now } = checked;
   const headers = sessionHeaders(session);

@@ -287,6 +287,37 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   pc.sync.stop();
 }
 
+// 切回页面：30 秒内刚同步过、没有待传改动就不发请求；过了 30 秒才再拉一次。
+{
+  const listeners = {};
+  const fakeDocument = { visibilityState: 'visible', addEventListener: (type, fn) => { listeners[type] = fn; }, removeEventListener: () => {} };
+  const realFetch = handlerFetch(env, ROUTES, () => phone.cookie);
+  let calls = 0;
+  const watcher = createFavoritesSync({
+    store: phone.library, getStorage: () => phone.storage, getLocks: () => null, eventTarget: fakeDocument, debounceMs: 5,
+    fetch: async (...args) => { calls += 1; return realFetch(...args); },
+  });
+  // 先在电脑上改一条，手机这次启动会拉到并写进本机收藏：这次写入不能再引发一轮同步。
+  await add(pc, 'alpha:30');
+  await pc.sync.syncNow();
+  await watcher.start({ userId: phone.userId });
+  assert.ok(phone.keys().includes('alpha:30'));
+  const rightAfter = calls;
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(calls, rightAfter, '写入拉到的云端变化不再引发一轮同步');
+  const afterStart = calls;
+  assert.ok(afterStart > 0);
+  listeners.visibilitychange();
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(calls, afterStart, '刚同步过，切回页面不发请求');
+  advance(31 * 1000);
+  listeners.visibilitychange();
+  await new Promise(resolve => setTimeout(resolve, 30));
+  await watcher.syncNow();
+  assert.ok(calls > afterStart, '过了 30 秒再拉一次');
+  watcher.stop();
+}
+
 // 云端历史：前一天的状态能取回，形状可直接交给收藏库恢复。
 {
   advance(24 * 60 * 60 * 1000);
