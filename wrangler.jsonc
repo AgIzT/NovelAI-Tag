@@ -14,7 +14,6 @@
         "COMMUNITY_LIKES_ENABLED": "true",
         "ACCOUNTS_ENABLED": "true",
         "ACCOUNT_EMAIL_FROM": "noreply@naitag.com",
-        "ACCOUNT_EMAIL_MODE": "allowlist",
         "ACCOUNT_HUMAN_CHECK": "true",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGZpy2h09kbyLIQh"
       },
@@ -29,7 +28,7 @@
         },
         {
           "binding": "USER_SNAPSHOTS",
-          "bucket_name": "novelai-tag-user-snapshots-preview"
+          "bucket_name": "novelai-tag-user-snapshots"
         }
       ],
       "d1_databases": [
@@ -40,8 +39,8 @@
         },
         {
           "binding": "USER_DB",
-          "database_name": "novelai-tag-users-preview",
-          "database_id": "ff7e8fcb-bbc3-4cd5-8e4d-c62af0095307"
+          "database_name": "novelai-tag-users",
+          "database_id": "4ea45026-b0cf-40b0-be6c-3c4277e4095c"
         }
       ],
       "services": [

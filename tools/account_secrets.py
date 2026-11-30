@@ -2,6 +2,7 @@
 """账号系统的 Pages 密钥：生成 ACCOUNT_SECRET，存进 Windows 凭据管理器，再交给 wrangler 上传。
   py -3 tools/account_secrets.py          生成或读取两份 ACCOUNT_SECRET（正式 / 预览）并上传；再填预览测试邮箱
   py -3 tools/account_secrets.py --check  只看凭据管理器里有没有，不上传
+  py -3 tools/account_secrets.py --share-production  预览环境改用正式环境那份（内测站连正式账号库时用）
 ⚠ ACCOUNT_SECRET 用来算邮箱摘要，启用后不能更换：凭据管理器里已有时只重新上传，绝不重新生成。
 密钥和邮箱都不打印、不写文件，经 stdin 交给 `wrangler pages secret put`。只用标准库。"""
 import ctypes
@@ -101,6 +102,20 @@ def main():
     if '--check' in sys.argv:
         for env, target in TARGETS.items():
             print('· %s：%s' % (env, '已保存' if read_secret(target) else '没有'))
+        return 0
+    if '--share-production' in sys.argv:
+        # 内测站跑在预览环境、连正式账号库时，邮箱摘要必须和正式站算得一样。
+        # 同时改写凭据管理器里预览那一格，免得以后不带参数重跑又把预览改回旧密钥（旧的只用于预览测试库，作废）。
+        value = read_secret(TARGETS['production'])
+        if not value:
+            print('凭据管理器里没有正式环境的 ACCOUNT_SECRET，先不带参数运行一次。')
+            return 1
+        write_secret(TARGETS['preview'], value)
+        if read_secret(TARGETS['preview']) != value:
+            raise OSError('凭据写入后读回不一致')
+        put_secret('ACCOUNT_SECRET', value, 'preview')
+        print()
+        print('完成：预览环境改用正式环境的 ACCOUNT_SECRET。预览站要重新部署一次才会读到。')
         return 0
     print('ACCOUNT_SECRET 用来算邮箱摘要，启用后不能更换。')
     for env in ('production', 'preview'):
