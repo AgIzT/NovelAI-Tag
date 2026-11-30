@@ -145,7 +145,8 @@ export async function deleteAccount(email, code, options = {}) {
   const pair = checkedPair(email, code);
   const withdrawSubmissions = options.withdrawSubmissions === true;
   let data = await send(URLS.delete, { ...options, body: { ...pair, withdrawSubmissions } });
-  while (data.continuation && withdrawSubmissions) {
+  // 账号下投稿多时服务端分批撤回或转匿名，按续办凭据接着发，直到注销完成。
+  while (data.continuation) {
     data = await send(URLS.delete, { ...options, body: { email: pair.email, withdrawSubmissions, continuation: data.continuation } });
   }
   clearAccountHint(options.storage);

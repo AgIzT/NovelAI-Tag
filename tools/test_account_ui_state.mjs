@@ -113,14 +113,15 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
         assert.equal(url, '/api/account/delete');
         assert.equal(cleared, false);
         bodies.push(JSON.parse(init.body));
-        return withdraw && bodies.length === 1
+        // 撤回和转匿名都可能分批：首批回 202 续办凭据，浏览器要接着发
+        return bodies.length === 1
           ? Response.json({ ok: true, continuation: 'next' }, { status: 202 })
           : Response.json({ ok: true, snapshotsRemoved: 0 });
       },
     });
     assert.deepEqual(bodies[0], { email: 'one@example.org', code: '123456', withdrawSubmissions: withdraw });
-    assert.equal(bodies.length, withdraw ? 2 : 1);
-    if (withdraw) assert.deepEqual(bodies[1], { email: 'one@example.org', withdrawSubmissions: true, continuation: 'next' });
+    assert.equal(bodies.length, 2);
+    assert.deepEqual(bodies[1], { email: 'one@example.org', withdrawSubmissions: withdraw, continuation: 'next' });
     assert.equal(cleared, true);
   }
 }
@@ -143,4 +144,4 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
   delete globalThis.document;
 }
 
-console.log('PASS account UI: sync states, submission login, account-bound pagination and claims, optional multi-batch withdrawal');
+console.log('PASS account UI: sync states, submission login, account-bound pagination and claims, multi-batch withdrawal or anonymizing');

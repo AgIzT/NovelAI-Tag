@@ -1,7 +1,8 @@
 import { accountsReady, isSameOriginWrite, readSession } from './_account.js';
 import { safeForActivity } from './_community-hub.js';
 import { ownerReceipt, withdrawSubmission } from './_community-owner.js';
-import { findCommunityRecord, imageUrl, normalizeImageFile, rebuildCommunityAfterWrite } from './_lib.js';
+import { findCommunityRecord, hasPublicHistory, imageUrl, normalizeImageFile, rebuildCommunityAfterWrite, recoverLegacyPublicHistory,
+  writeCommunityRecord } from './_lib.js';
 
 export async function submissionSession(env, request) {
   return accountsReady(env) && isSameOriginWrite(request) ? readSession(env, request) : null;
@@ -39,8 +40,19 @@ export function accountSubmission(env, found) {
     thumbnail: showCover ? (cover.key ? imageUrl(env, cover.key) : normalizeImageFile(cover.file)) : '' };
 }
 
+// 注销时不撤回：清掉署名和主页链接，稿件留在原状态。已撤回的稿子不再改。
+// 返回 true 表示公开列表里可能有它，需要重建。
+export async function anonymizeSubmission(env, found, now = Date.now()) {
+  if (found.record.withdrawnAt || (!found.record.submitter && !found.record.authorUrl)) return false;
+  found = await recoverLegacyPublicHistory(env, found);
+  await writeCommunityRecord(env, found.status,
+    { ...found.record, submitter: '', authorUrl: '', anonymizedAt: now, updatedAt: now }, found);
+  return found.status === 'approved' || hasPublicHistory(found.record);
+}
+
+// 注销前逐批处理账号下的投稿：mode 为 withdraw 撤回，anonymize 转匿名。
 // 公开列表同步成功后游标才前进。遇到 R2 故障时保留账号和全部关联供重试。
-export async function withdrawAccountBatch(env, userId, afterId) {
+export async function settleAccountBatch(env, userId, afterId, mode) {
   const { results } = await env.USER_DB.prepare(
     'SELECT submission_id FROM submission_owners WHERE user_id = ? AND submission_id > ? ORDER BY submission_id LIMIT 5'
   ).bind(userId, afterId).all();
@@ -49,9 +61,12 @@ export async function withdrawAccountBatch(env, userId, afterId) {
   try {
     for (const { submission_id: id } of page) {
       const found = await findCommunityRecord(env, id);
-      if (found) {
+      if (!found) continue;
+      if (mode === 'withdraw') {
         syncPublic = true;
         await withdrawSubmission(env, found);
+      } else if (await anonymizeSubmission(env, found)) {
+        syncPublic = true;
       }
     }
   } finally {

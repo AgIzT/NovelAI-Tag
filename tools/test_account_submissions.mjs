@@ -23,9 +23,10 @@ const action = (who, id, action, comment) => callHandler(owner, env, '/api/commu
   { cookie: who?.cookie, body: { id, action, comment } });
 const dbRows = id => env.USER_DB.rows('SELECT user_id, via FROM submission_owners WHERE submission_id = ?', id);
 
-async function send(who, key = crypto.randomUUID(), expectedUserId, origin = ORIGIN) {
+async function send(who, key = crypto.randomUUID(), expectedUserId, origin = ORIGIN, fields = {}) {
   const form = new FormData();
   form.set('consent', '1'); form.set('title', '账号联调'); form.set('prompt', 'landscape');
+  for (const [name, value] of Object.entries(fields)) form.set(name, value);
   form.set('requestKey', key);
   if (expectedUserId !== undefined) form.set('expectedUserId', expectedUserId);
   form.set('images', new File([new Uint8Array([255, 216, 255, 224, 0, 0, 255, 217])], '1.jpg'));
@@ -115,13 +116,35 @@ env.USER_DB.batch = batch;
 assert.equal(fallback.status, 201); assert.equal(fallback.accountLinked, false);
 assert.equal((await claim(alice, [{ id: fallback.id, ownerToken: fallback.ownerToken }])).body.results[0].status, 'linked');
 
-// 不勾选注销保留作品，也保留浏览器已有的管理凭据。
-const keep = await send(bob);
+// 不勾选注销保留作品并转为匿名（清掉署名和主页），也保留浏览器已有的管理凭据。超过一批时分批续办。
+const credit = { submitter: '鲍勃', authorUrl: 'https://example.com/bob' };
+const keep = await send(bob, undefined, undefined, ORIGIN, credit);
 await changeStatus(keep.id, 'approved');
-const deletedBob = await deleteWith(bob, { email: bobEmail, code: await deletionCode(bob, bobEmail) });
-assert.equal(deletedBob.status, 200); assert.equal(deletedBob.body.withdrawSubmissions, false);
+const bobPending = [];
+for (let i = 0; i < 5; i++) bobPending.push((await send(bob, undefined, undefined, ORIGIN, credit)).id);
+const bobWithdrawn = await send(bob, undefined, undefined, ORIGIN, credit);
+assert.equal((await action(bob, bobWithdrawn.id, 'withdraw')).body.status, 'withdrawn');
+const bobDelete = { email: bobEmail, withdrawSubmissions: false };
+let deletedBob = await deleteWith(bob, { ...bobDelete, code: await deletionCode(bob, bobEmail) });
+assert.equal(deletedBob.status, 202, '超过一批的转匿名要续办');
+assert.equal((await deleteWith(bob, { ...bobDelete, withdrawSubmissions: true, continuation: deletedBob.body.continuation })).status, 400,
+  '转匿名的续办凭据不能拿去撤回');
+let bobPages = 0;
+while (deletedBob.status === 202 && bobPages++ < 10) deletedBob = await deleteWith(bob, { ...bobDelete, continuation: deletedBob.body.continuation });
+assert.equal(deletedBob.status, 200, JSON.stringify(deletedBob.body)); assert.equal(deletedBob.body.withdrawSubmissions, false);
 assert.deepEqual(dbRows(keep.id), []);
-assert.equal((await findCommunityRecord(env, keep.id)).status, 'approved');
+const kept = await findCommunityRecord(env, keep.id);
+assert.equal(kept.status, 'approved');
+assert.equal(kept.record.submitter, ''); assert.equal(kept.record.authorUrl, ''); assert.ok(kept.record.anonymizedAt);
+for (const id of bobPending) {
+  const found = await findCommunityRecord(env, id);
+  assert.equal(found.status, 'pending'); assert.equal(found.record.submitter, ''); assert.equal(found.record.authorUrl, '');
+}
+assert.equal((await findCommunityRecord(env, bobWithdrawn.id)).record.submitter, '鲍勃', '已撤回的稿子不再改');
+const publicList = await (await env.STRINGS_BUCKET.get('community/community.json')).json();
+const publicEntry = publicList.entries.find(entry => entry.id === keep.id);
+assert.ok(publicEntry, '转匿名后作品仍在公开列表');
+assert.doesNotMatch(JSON.stringify(publicEntry), /鲍勃|example\.com\/bob/);
 const localReceipt = await owner({ env, request: new Request(ORIGIN + '/api/community-owner', {
   method: 'POST', headers: { authorization: 'Bearer ' + keep.ownerToken }, body: JSON.stringify({ id: keep.id, action: 'status' }),
 }) });
@@ -171,4 +194,4 @@ for (const id of [...allIds, late.id, oldId]) {
 assert.equal((await list(alice)).status, 401);
 assert.equal((await findCommunityRecord(env, keep.id)).status, 'approved');
 restoreClock();
-console.log('PASS account submissions: automatic links, explicit claims, scoped management, pagination and both deletion choices');
+console.log('PASS account submissions: automatic links, explicit claims, scoped management, pagination, withdrawing and anonymizing on deletion');

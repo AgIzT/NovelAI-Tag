@@ -718,7 +718,7 @@ function mountSecurity(body) {
         <div><h3>注销账号</h3><p>永久删除云端账号、云端收藏与历史，操作不可撤销。浏览器本地收藏不受影响。</p></div>
       </div>
       <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时下架全部共创投稿<span data-withdraw-count></span></span></label>
-      <p class="inline-hint">不勾选时，已公开投稿继续留在共创广场，仅解除与账号的关联。<button class="text-link" type="button" data-retry-count hidden>重新查询篇数</button></p>
+      <p class="inline-hint">不勾选时，已公开投稿将转为匿名继续留在共创广场。<button class="text-link" type="button" data-retry-count hidden>重新查询篇数</button></p>
       <div class="acct-wrap">
         <input id="accountDeleteEmail" class="panel-input" type="email" autocomplete="email" placeholder="填写本账号邮箱" style="flex:1;min-width:150px">
         <button class="panel-action is-sm" type="button" data-send-delete><span data-label>发送验证码</span></button>
@@ -872,7 +872,7 @@ function mountSecurity(body) {
       ui.expired = false;
       closeDialog();
       renderAll();
-      toast(withdrawSubmissions ? '已注销账号并撤回账号全部投稿' : '已注销账号，已公开投稿保留在广场');
+      toast(withdrawSubmissions ? '已注销账号并撤回账号全部投稿' : '已注销账号，已公开投稿已转为匿名');
     } catch (failure) {
       withdraw.disabled = false;
       busy(confirmDelete, false);
