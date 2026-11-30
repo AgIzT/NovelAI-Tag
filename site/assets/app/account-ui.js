@@ -670,7 +670,7 @@ function overviewHtml({ flashDone = false } = {}) {
     </section>
     <section class="acct-section">
       <div class="acct-section-head">
-        <div><h3>离线备份与隐私</h3><p>本地随时可导出 JSON，不依赖云端也能迁移。</p></div>
+        <div><h3>离线备份与隐私</h3></div>
         <div class="acct-section-actions">
           <button class="panel-action is-sm" type="button" data-backup>JSON 备份</button>
           <button class="panel-action is-sm" type="button" data-privacy>隐私说明</button>
@@ -711,7 +711,7 @@ function mountOverview(body) {
 function mountHistory(body) {
   body.innerHTML = `
     <section class="acct-section">
-      <div class="acct-section-head"><div><h3>近 7 天云端快照</h3><p>当天首次改动前自动留存一份，超过 7 天自动清理。</p></div></div>
+      <div class="acct-section-head"><div><h3>近 7 天云端快照</h3></div></div>
       <div class="snap-list" data-list><p class="snap-empty"><span class="ui-loader" aria-hidden="true"></span>正在读取云端历史…</p></div>
     </section>`;
   const list = body.querySelector('[data-list]');
