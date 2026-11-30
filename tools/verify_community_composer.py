@@ -383,7 +383,7 @@ def main(out=OUT):
         click('#accountDialog [data-send]')
         wait_for(cdp, "!!document.querySelector('#accountDialog .otp-cell')", 'draft login code')
         fill('#accountDialog .otp-cell', '123456')
-        wait_for(cdp, "!document.querySelector('#accountDialog.show') && document.querySelector('#submitMask.show #subAccount').textContent.includes('dr***@example.org')", 'signed-in draft')
+        wait_for(cdp, "!document.querySelector('#accountDialog.show') && !!document.querySelector('#submitMask.show') && document.querySelector('#subAccount').hidden", 'signed-in draft hides the guest strip')
         assert cdp.eval("document.querySelector('#subTitle').value==='登录前填的标题' && document.querySelector('#subComment').value==='登录前填的说明' && document.querySelector('.sub-preview img').src.startsWith('blob:')")
         click('#subConsent')
         click('#subGo')

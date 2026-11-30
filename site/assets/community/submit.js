@@ -179,13 +179,10 @@ function paintAccount() {
   const strip = $('#subAccount');
   if (!strip) return;
   const { available, user } = submissionAccountState();
-  strip.hidden = !available;
-  strip.querySelector('span').textContent = user
-    ? '投稿将关联到 ' + user.emailMasked + '，换设备也可改说明或撤回。'
-    : '当前为免登录投稿，管理凭据仅存在本机浏览器。';
-  const login = strip.querySelector('[data-submit-login]');
-  login.hidden = Boolean(user);
-  login.disabled = busy;
+  // 已登录时这一栏没有要做的事，整栏不显示（投稿照常自动关联账号）。
+  strip.hidden = !available || Boolean(user);
+  strip.querySelector('span').textContent = '当前为免登录投稿，管理凭据仅存在本机浏览器。';
+  strip.querySelector('[data-submit-login]').disabled = busy;
   const bind = $('[data-bind-submission]', submitMask);
   bind.hidden = !available || !unlinkedReceipts.length;
   bind.disabled = bindingReceipts;
