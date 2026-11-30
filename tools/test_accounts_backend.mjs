@@ -210,7 +210,7 @@ async function signIn(env, email, options = {}) {
   assert.equal((await call(loginPost, env, '/api/account/login', { body: { email, code: fresh } })).body.code, 'BAD_CODE', '过期');
 }
 
-// 限流：每个邮箱 10 分钟 3 次、每个 IP 10 分钟 10 次、全站每天上限；发信失败不留码。
+// 限流：每个邮箱 10 分钟 3 次、每个 IP 10 分钟 10 次且每天 20 次、全站每天上限、新注册另有上限；发信失败不留码。
 {
   const env = makeEnv();
   for (let index = 0; index < 3; index += 1) {
@@ -225,7 +225,32 @@ async function signIn(env, email, options = {}) {
   assert.equal(blocked.status, 429);
   assert.equal((await sendCode(ipEnv, 'u10@example.com', { ip: '198.51.100.9' })).status, 200, '换 IP 不受影响');
 
-  const capped = makeEnv({ ACCOUNT_MAIL_DAILY_CAP: '2' });
+  const dayEnv = makeEnv();
+  for (let round = 0; round < 2; round += 1) {
+    for (let index = 0; index < 10; index += 1) assert.equal((await sendCode(dayEnv, `day${round}-${index}@example.com`)).status, 200);
+    advance(10 * 60 * 1000 + 1000);
+  }
+  const dayBlocked = await sendCode(dayEnv, 'day-over@example.com');
+  assert.equal(dayBlocked.body.code, 'RATE_LIMITED', '同一 IP 一天第 21 次被拒');
+  assert.ok(Number(dayBlocked.headers.get('retry-after')) > 600, '要等到北京时间第二天');
+  assert.equal((await sendCode(dayEnv, 'day-over@example.com', { ip: '198.51.100.30' })).status, 200, '换 IP 不受影响');
+
+  // 新注册默认最多用全站每日额度的三分之二；超了不占全站额度，老用户登录照常收码，全站用完才一起停。
+  const reserve = makeEnv({ ACCOUNT_MAIL_DAILY_CAP: '3' });
+  await signIn(reserve, 'old@example.com', { ip: '198.51.100.31' });
+  assert.equal((await sendCode(reserve, 'new1@example.com', { ip: '198.51.100.32' })).status, 200);
+  const signupOver = await sendCode(reserve, 'new2@example.com', { ip: '198.51.100.33' });
+  assert.equal(signupOver.body.code, 'MAIL_QUOTA');
+  assert.equal(reserve.USER_DB.rows("SELECT COUNT(*) AS n FROM login_codes WHERE purpose = 'login'")[0].n, 1, '超额那次不留码');
+  advance(61 * 1000);
+  assert.equal((await sendCode(reserve, 'old@example.com', { ip: '198.51.100.34' })).status, 200, '老用户登录用保留的额度');
+  assert.equal(reserve.ACCOUNT_MAILER.sent.length, 3);
+  advance(61 * 1000);
+  const siteOver = await sendCode(reserve, 'old@example.com', { ip: '198.51.100.35' });
+  assert.equal(siteOver.body.code, 'MAIL_QUOTA', '全站额度用完后老用户也停');
+  assert.equal(siteOver.body.error, signupOver.body.error, '新注册超额和全站用完说同一句，不透露邮箱是否注册过');
+
+  const capped = makeEnv({ ACCOUNT_MAIL_DAILY_CAP: '2', ACCOUNT_MAIL_SIGNUP_DAILY_CAP: '2' });
   assert.equal((await sendCode(capped, 'd1@example.com')).status, 200);
   assert.equal((await sendCode(capped, 'd2@example.com')).status, 200);
   const over = await sendCode(capped, 'd3@example.com');

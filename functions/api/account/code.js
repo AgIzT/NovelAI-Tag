@@ -2,7 +2,7 @@
 
 import { json } from '../../_lib.js';
 import {
-  ACCOUNT_RATE_RULES, CODE_PURPOSES, consumeAccountRate, consumeMailQuota, crossOrigin, discardCode, emailHash,
+  ACCOUNT_RATE_RULES, CODE_PURPOSES, consumeAccountRate, consumeMailQuota, crossOrigin, discardCode, emailHash, emailRegistered,
   fail, isSameOriginWrite, mailAllowlist, mailReady, normalizeEmail, rateLimited, readJsonBody, readSession,
   requestIp, sendCodeMail, serverError, sessionHeaders, signedOut, storeCode, unavailable, userEmailHash,
 } from '../../_account.js';
@@ -43,6 +43,7 @@ export async function onRequestPost(context) {
       { rule: ACCOUNT_RATE_RULES.codeEmail, identifier: hash },
       { rule: ACCOUNT_RATE_RULES.codeEmailDay, identifier: hash },
       { rule: ACCOUNT_RATE_RULES.codeIp, identifier: ip },
+      { rule: ACCOUNT_RATE_RULES.codeIpDay, identifier: ip },
     ], now);
     if (!rate.allowed) return rateLimited(rate.retryAfter);
 
@@ -50,7 +51,9 @@ export async function onRequestPost(context) {
     if (stored.wait) {
       return fail(429, 'RESEND_WAIT', `${stored.wait} 秒后才能重新发送`, { 'retry-after': String(stored.wait), ...sessionHeaders(session) });
     }
-    const quota = await consumeMailQuota(env, now);
+    // 换邮箱、注销都要已登录，只有登录码可能是新注册。新注册额度用完时和全站用完说同一句，不透露邮箱有没有注册过。
+    const signup = purpose === 'login' && !await emailRegistered(env, hash);
+    const quota = await consumeMailQuota(env, now, { signup });
     if (!quota.allowed) {
       await discardCode(env, hash, purpose);
       return fail(503, 'MAIL_QUOTA', '今天的验证码已经发完，明天再试', { 'retry-after': String(quota.retryAfter) });

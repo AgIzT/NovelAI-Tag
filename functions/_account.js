@@ -27,6 +27,8 @@ export const ACCOUNT_RATE_RULES = Object.freeze({
   codeEmail: { action: 'code-email', windowMs: TEN_MINUTES, limit: 3 },
   codeEmailDay: { action: 'code-email-day', windowMs: DAY_MS, limit: 10, offsetMs: BEIJING_OFFSET_MS },
   codeIp: { action: 'code-ip', windowMs: TEN_MINUTES, limit: 10 },
+  // 只靠 10 分钟一档，一个 IP 一天能要 1440 封，几小时就能把全站每日额度用光。
+  codeIpDay: { action: 'code-ip-day', windowMs: DAY_MS, limit: 20, offsetMs: BEIJING_OFFSET_MS },
   verifyIp: { action: 'verify-ip', windowMs: TEN_MINUTES, limit: 30 },
   syncUser: { action: 'sync-user', windowMs: 60 * 1000, limit: 60 },
 });
@@ -263,9 +265,26 @@ export async function consumeAccountRate(env, entries, now = Date.now()) {
 }
 
 // 全站每天的发信上限，按北京时间的日期分桶。
-export async function consumeMailQuota(env, now = Date.now()) {
+// 新注册（这个邮箱还没有账号）另有每日上限，默认占全站额度的三分之二，超了不再占全站额度。
+// 这样就算有人用大量新邮箱刷注册，已注册用户的登录、换邮箱、注销每天至少还有三分之一的额度。
+export function signupDailyCap(env) {
+  const total = mailDailyCap(env);
+  const value = Number(env && env.ACCOUNT_MAIL_SIGNUP_DAILY_CAP);
+  return Number.isInteger(value) && value > 0 ? Math.min(value, total) : Math.floor(total * 2 / 3);
+}
+
+export async function consumeMailQuota(env, now = Date.now(), { signup = false } = {}) {
+  if (signup) {
+    const rule = { action: 'mail-signup-day', windowMs: DAY_MS, limit: signupDailyCap(env), offsetMs: BEIJING_OFFSET_MS };
+    const gate = await consumeAccountRate(env, [{ rule, identifier: 'site' }], now);
+    if (!gate.allowed) return gate;
+  }
   const day = { action: 'mail-site-day', windowMs: DAY_MS, limit: mailDailyCap(env), offsetMs: BEIJING_OFFSET_MS };
   return consumeAccountRate(env, [{ rule: day, identifier: 'site' }], now);
+}
+
+export async function emailRegistered(env, hash) {
+  return rows(await env.USER_DB.prepare('SELECT 1 AS hit FROM users WHERE email_hash = ? LIMIT 1').bind(hash).all()).length > 0;
 }
 
 export function requestIp(request) {
