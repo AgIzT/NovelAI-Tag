@@ -49,7 +49,7 @@ export function readAccountHint(storage) {
 }
 
 function writeHint(storage, user) {
-  try { safeStorage(storage)?.setItem(ACCOUNT_HINT_KEY, JSON.stringify({ id: user.id, emailMasked: user.emailMasked })); } catch {}
+  try { safeStorage(storage)?.setItem(ACCOUNT_HINT_KEY, JSON.stringify({ id: user.id, uid: user.uid ?? null, emailMasked: user.emailMasked })); } catch {}
 }
 
 export function clearAccountHint(storage) {

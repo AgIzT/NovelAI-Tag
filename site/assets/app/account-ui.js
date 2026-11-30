@@ -31,6 +31,7 @@ const ui = {
   user: null,
   expired: false,
   lastEmail: '',
+  lastUid: null,
   getCodexes: () => [],
   dialog: null,
 };
@@ -44,6 +45,11 @@ function libraryCounts() {
   return { items: library.items.length, folders: library.folders.length };
 }
 function emailMasked() { return ui.user?.emailMasked || ui.lastEmail || readAccountHint()?.emailMasked || ''; }
+// 账号 UID：按注册先后编号，只显示给本人。
+function uidLabel() {
+  const uid = ui.user?.uid ?? ui.lastUid ?? readAccountHint()?.uid;
+  return Number.isInteger(uid) ? `UID ${uid}` : '';
+}
 
 /* ---------- 弹窗外壳（一个遮罩，换内容；返回键、Esc、焦点交给 modal.js） ---------- */
 
@@ -336,6 +342,7 @@ function renderLoginCode(email, resendAfter = 60) {
 async function afterLogin({ user }) {
   ui.user = user;
   ui.lastEmail = user.emailMasked;
+  ui.lastUid = user.uid ?? null;
   ui.expired = false;
   setAvailable(true);
   renderAll();
@@ -477,7 +484,7 @@ export function openAccount(tab = 'overview', historyMode) {
   const labels = ['概览与同步', '云端历史', '安全与注销'];
   showDialog({
     name: 'account:' + TABS[index], size: 'wide', labelledBy: 'accountModalTitle', historyMode,
-    html: head('accountModalTitle', '我的账号', `<b>${esc(emailMasked())}</b>${createdLabel}`) + `
+    html: head('accountModalTitle', '我的账号', `<b>${esc(emailMasked())}</b>${uidLabel() ? ' · ' + uidLabel() : ''}${createdLabel}`) + `
       <div class="acct-modal-body">
         <div class="seg-tabs" role="tablist" aria-label="我的账号" style="--seg-count:3;--seg-index:${index};margin-bottom:14px">
           ${TABS.map((name, i) => `<button type="button" role="tab" aria-selected="${i === index}" data-tab="${name}">${labels[i]}</button>`).join('')}
@@ -1012,7 +1019,7 @@ function renderPopover() {
   const meta = currentMeta();
   popover.innerHTML = `
     <div class="ap-head">
-      <div class="ap-identity"><span class="ap-email">${esc(emailMasked())}</span><span class="ap-tag">邮箱账号</span></div>
+      <div class="ap-identity"><span class="ap-email">${esc(emailMasked())}</span><span class="ap-tag">${esc(uidLabel() || '邮箱账号')}</span></div>
       <div class="ap-sync-row">
         <div class="ap-sync-info">
           <i class="ap-sync-led ${meta.led}"></i>
@@ -1096,7 +1103,7 @@ function renderMoreGroup() {
         <b>${esc(emailMasked())}</b>
         <span class="more-account-card-state"><i class="ap-sync-led ${meta.led}"></i>${esc(meta.title)}</span>
       </div>
-      <small>${esc(meta.sub)}</small>
+      <small>${uidLabel() ? esc(uidLabel()) + ' · ' : ''}${esc(meta.sub)}</small>
       <div class="more-account-card-actions">
         <button class="panel-action is-sm" type="button" data-more="account">我的账号</button>
         ${second}
@@ -1168,7 +1175,7 @@ function renderSlot(el) {
         <div class="sec-head">
           <div>
             <h3>${signedIn ? esc(emailMasked()) : '登录账号'}</h3>
-            <p>${signedIn ? `${esc(meta.title)} · ${esc(meta.sub)}` : '跨设备同步收藏与收藏夹'}</p>
+            <p>${signedIn ? `${uidLabel() ? esc(uidLabel()) + ' · ' : ''}${esc(meta.title)} · ${esc(meta.sub)}` : '跨设备同步收藏与收藏夹'}</p>
           </div>
           <button class="panel-action is-sm${signedIn ? '' : ' is-primary'}" type="button" data-settings-account>${signedIn ? '管理' : '登录'}</button>
         </div>
@@ -1212,7 +1219,7 @@ function idle() {
 
 async function detect() {
   const hint = readAccountHint();
-  if (hint) ui.lastEmail = hint.emailMasked || '';
+  if (hint) { ui.lastEmail = hint.emailMasked || ''; ui.lastUid = hint.uid ?? null; }
   let cached = null;
   try { cached = sessionStorage.getItem(AVAILABLE_KEY); } catch {}
   // 没登录过的访客：这个标签页查过就不再查；没查过等页面空闲再查一次（不查库）。
@@ -1234,7 +1241,7 @@ async function detect() {
     if (failure.code === 'UNAVAILABLE') { setAvailable(false); return; }
     if (hint) {
       // 断网或服务出错：按本机标记先显示账号，同步引擎会报「等待联网」。
-      ui.user = { id: hint.id, emailMasked: hint.emailMasked, createdAt: 0 };
+      ui.user = { id: hint.id, uid: hint.uid ?? null, emailMasked: hint.emailMasked, createdAt: 0 };
       setAvailable(true);
       sync.start({ userId: hint.id }).catch(() => {});
     }

@@ -6,7 +6,7 @@ import { MemoryR2 } from './memory-r2-test-harness.mjs';
 import { onRequestPost as codePost } from '../functions/api/account/code.js';
 import { onRequestPost as loginPost } from '../functions/api/account/login.js';
 
-export const ACCOUNT_MIGRATION = await readMigrationsFrom('migrations-users', '0001_accounts.sql', '0002_favorites_sync.sql');
+export const ACCOUNT_MIGRATION = await readMigrationsFrom('migrations-users', '0001_accounts.sql', '0002_favorites_sync.sql', '0003_account_numbers.sql');
 export const ORIGIN = 'https://accounts.example.test';
 export const SECRET = 'test-account-secret-0123456789abcdef0123456789';
 

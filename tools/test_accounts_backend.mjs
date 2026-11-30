@@ -14,7 +14,7 @@ import {
 } from '../functions/_account.js';
 import { validateMessage } from '../workers/account-mailer/worker.js';
 
-const MIGRATION = await readMigrationsFrom('migrations-users', '0001_accounts.sql', '0002_favorites_sync.sql');
+const MIGRATION = await readMigrationsFrom('migrations-users', '0001_accounts.sql', '0002_favorites_sync.sql', '0003_account_numbers.sql');
 const ORIGIN = 'https://accounts.example.test';
 const SECRET = 'test-account-secret-0123456789abcdef0123456789';
 
@@ -346,5 +346,35 @@ async function signIn(env, email, options = {}) {
   assert.equal((await call(meGet, env, '/api/account/me', { method: 'GET', cookie: other.cookie })).status, 200, '别的账号不受影响');
 }
 
+// UID：从 1 起按注册先后编号；重复登录、换邮箱号码不变；注销后号码作废不复用；老账号按建号先后补号。
+{
+  const env = makeEnv();
+  const first = await signIn(env, 'uid-a@example.com');
+  assert.equal(first.login.body.user.uid, 1);
+  advance(61 * 1000);
+  const second = await signIn(env, 'uid-b@example.com', { ip: '198.51.100.21' });
+  assert.equal(second.login.body.user.uid, 2);
+  advance(61 * 1000);
+  assert.equal((await signIn(env, 'uid-a@example.com', { ip: '198.51.100.22' })).login.body.user.uid, 1, '再次登录号码不变');
+  assert.equal(env.USER_DB.rows("SELECT seq FROM sqlite_sequence WHERE name = 'account_numbers'")[0].seq, 2, '再次登录不烧号');
+  assert.equal((await call(meGet, env, '/api/account/me', { method: 'GET', cookie: second.cookie })).body.user.uid, 2);
+
+  assert.equal((await sendCode(env, 'uid-b2@example.com', { purpose: 'change-email', cookie: second.cookie, ip: '198.51.100.21' })).status, 200);
+  const changed = await call(emailPost, env, '/api/account/email', { cookie: second.cookie, body: { email: 'uid-b2@example.com', code: lastCode(env) }, ip: '198.51.100.21' });
+  assert.equal(changed.body.user.uid, 2, '换邮箱号码不变');
+
+  assert.equal((await sendCode(env, 'uid-b2@example.com', { purpose: 'delete', cookie: second.cookie, ip: '198.51.100.23' })).status, 200);
+  assert.equal((await call(deletePost, env, '/api/account/delete', { cookie: second.cookie, body: { email: 'uid-b2@example.com', code: lastCode(env) }, ip: '198.51.100.23' })).status, 200);
+  assert.equal(env.USER_DB.rows('SELECT COUNT(*) AS n FROM account_numbers WHERE uid = 2')[0].n, 0, '注销后编号行删掉');
+  advance(61 * 1000);
+  assert.equal((await signIn(env, 'uid-c@example.com', { ip: '198.51.100.24' })).login.body.user.uid, 3, '注销的号不再发给别人');
+
+  // 迁移前已有的账号按建号时间补号
+  const legacy = new SqliteD1(await readMigrationsFrom('migrations-users', '0001_accounts.sql', '0002_favorites_sync.sql'));
+  legacy.rows("INSERT INTO users (id, email_hash, email_masked, created_at) VALUES ('late', 'h2', 'b***@x.com', 200), ('early', 'h1', 'a***@x.com', 100)");
+  legacy.sqlite.exec(await readMigrationsFrom('migrations-users', '0003_account_numbers.sql'));
+  assert.deepEqual(legacy.rows('SELECT user_id, uid FROM account_numbers ORDER BY uid'), [{ user_id: 'early', uid: 1 }, { user_id: 'late', uid: 2 }]);
+}
+
 Date.now = realNow;
-console.log('PASS accounts backend: email code login, hashed storage, cookie attributes, single-use and attempt limits, rate limits and daily cap, allowlist, sessions, email change, account deletion');
+console.log('PASS accounts backend: email code login, hashed storage, cookie attributes, single-use and attempt limits, rate limits and daily cap, allowlist, sessions, email change, account deletion, sequential uid');

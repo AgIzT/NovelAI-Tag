@@ -70,7 +70,7 @@ R2_RELEASE_INPUTS = (
 R2_READER_INPUTS = ("site/assets/data-release.js", "functions/_atlas_data.js")
 ACCOUNT_INPUTS = (
     "tools/account-test-harness.mjs", "tools/sqlite-d1-test-harness.mjs", "tools/memory-r2-test-harness.mjs",
-    "migrations-users/0001_accounts.sql", "migrations-users/0002_favorites_sync.sql",
+    "migrations-users/0001_accounts.sql", "migrations-users/0002_favorites_sync.sql", "migrations-users/0003_account_numbers.sql",
     "functions/_account.js", "functions/_sync.js", "functions/_sync_http.js", "functions/_engagements.js", "functions/_lib.js",
     "functions/api/account/code.js", "functions/api/account/login.js", "functions/api/account/me.js",
     "functions/api/account/logout.js", "functions/api/account/email.js", "functions/api/account/delete.js",
@@ -272,7 +272,7 @@ CHECKS = (
           sqlite=True, read="Listed source and migration SQL; frozen clock and SQLite :memory: only"),
     Check("accounts_backend", "node", ("tools/test_accounts_backend.mjs",),
           ("tools/test_accounts_backend.mjs",) + ACCOUNT_INPUTS,
-          r"^PASS accounts backend: email code login, hashed storage, cookie attributes, single-use and attempt limits, rate limits and daily cap, allowlist, sessions, email change, account deletion$",
+          r"^PASS accounts backend: email code login, hashed storage, cookie attributes, single-use and attempt limits, rate limits and daily cap, allowlist, sessions, email change, account deletion, sequential uid$",
           sqlite=True, read="Listed source and migrations-users SQL; frozen clock, fake mailer, in-memory R2 and SQLite :memory: only"),
     Check("favorites_sync_backend", "node", ("tools/test_favorites_sync_backend.mjs",),
           ("tools/test_favorites_sync_backend.mjs",) + ACCOUNT_INPUTS,

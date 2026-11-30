@@ -361,8 +361,9 @@ export async function readSession(env, request, now = Date.now()) {
   const tokenHash = await sessionHash(env, token);
   const db = env.USER_DB;
   const row = rows(await db.prepare(`
-    SELECT s.user_id, s.renewed_at, u.email_masked, u.created_at
+    SELECT s.user_id, s.renewed_at, u.email_masked, u.created_at, n.uid
     FROM sessions s JOIN users u ON u.id = s.user_id
+    LEFT JOIN account_numbers n ON n.user_id = s.user_id
     WHERE s.token_hash = ? AND s.expires_at > ?
   `).bind(tokenHash, now).all())[0];
   if (!row) return null;
@@ -374,7 +375,7 @@ export async function readSession(env, request, now = Date.now()) {
   }
   return {
     userId: String(row.user_id), tokenHash, cookie,
-    user: { id: String(row.user_id), emailMasked: String(row.email_masked), createdAt: Number(row.created_at) },
+    user: { id: String(row.user_id), uid: row.uid == null ? null : Number(row.uid), emailMasked: String(row.email_masked), createdAt: Number(row.created_at) },
   };
 }
 
@@ -390,7 +391,7 @@ export function sessionHeaders(session) {
 
 /* ---- 账号 ---- */
 
-// 找到或新建账号。并发登录同一邮箱时靠 email_hash 唯一约束只建一个。
+// 找到或新建账号。并发登录同一邮箱时靠 email_hash 唯一约束只建一个；新账号顺带领一个 UID。
 export async function ensureUser(env, hash, email, now = Date.now()) {
   const db = env.USER_DB;
   const id = crypto.randomUUID();
@@ -399,12 +400,22 @@ export async function ensureUser(env, hash, email, now = Date.now()) {
       INSERT INTO users (id, email_hash, email_masked, created_at) VALUES (?, ?, ?, ?)
       ON CONFLICT (email_hash) DO NOTHING
     `).bind(id, hash, maskEmail(email), now),
-    db.prepare('SELECT id, email_masked, created_at FROM users WHERE email_hash = ?').bind(hash),
+    // 每个账号恰好一个号；迁移前建的账号在这里补号。
+    // 不用 INSERT OR IGNORE：撞上唯一约束时自增序列照样前进，每次登录都会烧掉一个号。
+    db.prepare(`
+      INSERT INTO account_numbers (user_id, created_at)
+      SELECT u.id, u.created_at FROM users u
+      WHERE u.email_hash = ? AND NOT EXISTS (SELECT 1 FROM account_numbers n WHERE n.user_id = u.id)
+    `).bind(hash),
+    db.prepare(`
+      SELECT u.id, u.email_masked, u.created_at, n.uid FROM users u
+      LEFT JOIN account_numbers n ON n.user_id = u.id WHERE u.email_hash = ?
+    `).bind(hash),
   ]);
-  const row = rows(results[1])[0];
+  const row = rows(results[2])[0];
   return {
     id: String(row.id), created: String(row.id) === id,
-    user: { id: String(row.id), emailMasked: String(row.email_masked), createdAt: Number(row.created_at) },
+    user: { id: String(row.id), uid: row.uid == null ? null : Number(row.uid), emailMasked: String(row.email_masked), createdAt: Number(row.created_at) },
   };
 }
 
@@ -416,7 +427,7 @@ export async function userEmailHash(env, userId) {
 // 注销：一个 batch 删掉账号、会话、云端收藏和投稿关联。云端历史在 R2，由调用方另删。
 export async function deleteUserRows(env, userId, hash) {
   const db = env.USER_DB;
-  const tables = ['fav_memberships', 'fav_folders', 'fav_items', 'sync_receipts', 'sync_state', 'submission_owners', 'sessions'];
+  const tables = ['fav_memberships', 'fav_folders', 'fav_items', 'sync_receipts', 'sync_state', 'submission_owners', 'sessions', 'account_numbers'];
   await db.batch([
     ...tables.map(table => db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId)),
     db.prepare('DELETE FROM login_codes WHERE email_hash = ? OR user_id = ?').bind(hash, userId),
