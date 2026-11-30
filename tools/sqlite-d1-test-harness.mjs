@@ -3,7 +3,12 @@ import { DatabaseSync } from 'node:sqlite';
 
 // 用 node:sqlite 模拟 D1 的 prepare / bind / all / batch；batch 与 D1 一样整批事务。
 export async function readMigrations(...names) {
-  const sources = await Promise.all(names.map(name => readFile(new URL(`../migrations/${name}`, import.meta.url), 'utf8')));
+  return readMigrationsFrom('migrations', ...names);
+}
+
+// 其它迁移目录（如账号库的 migrations-users）。
+export async function readMigrationsFrom(dir, ...names) {
+  const sources = await Promise.all(names.map(name => readFile(new URL(`../${dir}/${name}`, import.meta.url), 'utf8')));
   return sources.join('\n');
 }
 

@@ -86,6 +86,8 @@
 | `backfill_pack_character_prompts.py` | 从原图幂等回填图包的 NAI V4 角色提示词（2026-08-31 两本并册后默认只跑合并册；逐条取原图本来就走 `assetCodexId`） | 默认不改正式数据，但会覆盖写 `output/pack_character_prompts/report.json`；`--apply` 才另写正式 JSON |
 | `lint_docs.py` | **文档体检**：索引、死链、引用、台账、易漂数字/端口、预算和孤儿文档；流程见本地私有文档 `docs/经验/文档规整.md` | 读取项目；覆盖写 `output/docs-lint-report.txt` |
 | `migrate_suozhang_char_prompts.py` | 把所长两本 `tags` 中的内联角色词拆入 `characterPrompts`；是两条 Word 更新链的固定幂等收尾，详见本地私有文档 `docs/经验/Word法典增量更新.md` | 默认不改正式数据，但会覆盖写 `output/` 报告 JSON/TXT；`--apply` 才先备份并另写正式 JSON |
+| `account_secrets.py` | 账号系统的 Pages 密钥：双击 `单项工具/设置账号密钥.bat`。生成正式与预览各一份 `ACCOUNT_SECRET` 存进 Windows 凭据管理器（已有就沿用，⚠ 启用后不能更换），经 stdin 交给 `wrangler pages secret put`；再填预览测试邮箱，存为预览 Secret `ACCOUNT_EMAIL_ALLOWLIST`；`--check` 只看凭据在不在 | 写凭据管理器两项、上传 Pages Secret（正式 / 预览）；密钥与邮箱不打印、不写文件 |
+| `mail_test.py` | 发信实测：双击 `单项工具/发信实测.bat`，填几个收件邮箱，分别用 naitag.com 与 quicktagcloud.com 各发一封验证码样式的邮件，看收件箱还是垃圾箱；走 wrangler 登录发信，不需要 API 令牌 | 真实发信（计入 Cloudflare 发信额度）；收件地址不保存 |
 | `githooks/commit-msg` + `githooks/check_commit_msg.py` | Git 提交信息闸门；检查标题/正文体量、禁词和 AI 署名。完整规范见本地私有文档 `docs/经验/提交信息规范.md` | 有 Python 时违规则阻止提交；找不到 Python 会警告并跳过，不能代替人工遵守 |
 
 > 本地服务端口以各脚本的 `PORT` / `DEFAULT_PORT` 和工作区 `.claude/launch.json` 为准，不在台账复制第二份数字。配图工具与 NAI 候选审核服务默认可能占用同一端口；启动前确认没有冲突。端口被 Windows 排除时按命中的本地工具 Playbook 排查，不要把 EXIF 字段常量误认成端口。
@@ -188,6 +190,7 @@
 - Python · 中转站文本内核：`verify_relay_editor.py`（独立 Chrome profile、回环临时端口只服务内存夹具与真实 `site/assets`，断言镜像 CSS / 几何 / 实际字符落点、原生撤销、选区和拖放；`--only` 筛选用例）。写 `output/relay-plana-editor-20260921/browser-acceptance/` 截图及结果，`--out-dir` 可指定；不接用户浏览器、不写方案库，不替代真实系统输入法或实体手机验收。
 - Node · 收藏夹 V2：`test_favorites_community_migration.mjs`（旧社区收藏与 V1 / V2 备份归一、备注 / 夹关系保留、双标记防复活、保存顺序与故障补偿重试；只用内存存储）、`test_favorites_library_core.mjs`、`test_favorites_library_store.mjs`、`test_favorites_backup_store.mjs`、`test_favorites_backup_v2.mjs`、`test_favorites_backup_ui.mjs`、`test_favorites_view.mjs`、`test_favorites_route.mjs`；浏览器模块测试加载器为 `favorites-library-test-loader.mjs`。
 - Node · 收藏取件码：`test_favorites_pickup_backend.mjs`（后端路由、限流、一次性与前后端防漂移）；D1 用 `sqlite-d1-test-harness.mjs` 以 `node:sqlite` 模拟，喜欢后端测试共用。
+- Node · 账号与收藏同步：`test_accounts_backend.mjs`（验证码登录、库里只存摘要、Cookie 属性、一次性与输错上限、限流与全站发信上限、预览名单、会话、换邮箱、注销）、`test_favorites_sync_backend.mjs`（操作校验、重放、备注合并、收藏夹改名、删除优先、上限、分页、乐观锁、整份重拉、每天一份云端历史、删除标记清理、账号隔离）、`test_favorites_sync_client.mjs`（两台模拟设备经进程内 fetch 直连真实接口的全链路：首次合并、离线增删、断网续传、换账号、只用云端、退出保护、2000 条分批）。`test_account_ui_state.mjs`（账号界面的状态映射：引擎状态 → 七种界面状态、胶囊与浮层文案、时间与大小标签）。前三份共用 `account-test-harness.mjs`（真实 `migrations-users/` SQL、内存 R2、假发信绑定、冻结时钟）；不联网，不替代分支预览上的真实登录验收。账号库迁移双击 `单项工具/账号数据库迁移.bat`。
 - Node · 投稿 / 反馈防护：`test_submission_guards.mjs`（D1 原子限额与待审名额、D1 不可用时退回、公开反馈快照与推送回写的条件写）；R2 用 `memory-r2-test-harness.mjs`（etag、Headers/对象形式的 `onlyIf` 条件写及首次创建 `*`、可选模拟延迟与读后插入钩子），反馈/共创后台测试共用。共享夹具用递增 ETag，聚合交错测试另用内容哈希 ETag 覆盖同内容版本重复；两者均不是生产存储。
 
 `__pycache__/` 是 Python 缓存，忽略。

@@ -18,7 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ASSETS = ROOT / 'site' / 'assets'
 FILES = ('styles.css', 'ui-kit.css', 'tag-relay.css', 'community-actions.css',
          'community-composer.css', 'community-detail.css', 'community-hub.css', 'favorites-library.css',
-         'content-blocking.css', 'favorites-backup.css', 'artist-pick.css', 'artist-style.css')
+         'content-blocking.css', 'favorites-backup.css', 'artist-pick.css', 'artist-style.css', 'account.css')
 TOKENS = ('--dur-fast-base', '--dur-short-base', '--dur-medium-base', '--dur-long-base', '--dur-story-base',
           '--motion-scale', '--ease-out', '--ease-spring')
 

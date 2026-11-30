@@ -11,6 +11,7 @@ import { registerHistoryLayer, openHistoryLayer, closeHistoryLayer, forgetHistor
 import { librarySnapshot, commitLibrary, subscribeLibrary, undoFailureMessage } from './favorites-library-store.js';
 import { createFolder, renameFolder, deleteFolder, removeLibraryItems, setFolderMembership, FavoritesLibraryError } from './favorites-library-core.js';
 import { favoritesMigrationOffer } from './favorites-origin-migration.js';
+import { accountSlot } from './account-slots.js';
 
 const actions = {
   applyFilter: () => {},
@@ -357,6 +358,10 @@ export function renderFavoritesHeader() {
     const title = element('div', 'favorites-heading');
     title.append(element('h1'), element('span', 'favorites-count'));
     const controls = element('div', 'favorites-head-controls');
+    // 云同步状态胶囊：账号功能开着时由 account-ui.js 填内容，否则一直隐藏。
+    const syncPill = accountSlot('sync-pill', { tag: 'button', className: 'sync-pill' });
+    syncPill.type = 'button';
+    controls.append(syncPill);
     const desktop = element('div', 'favorites-desktop-controls');
     desktop.append(sortSelect(), button('', 'bar-btn favorites-selection-toggle', toggleSelection));
     controls.append(desktop);
@@ -453,10 +458,15 @@ export function renderFavoritesHeader() {
     empty.append(lead);
     empty.firstElementChild.dataset.favoritesEmpty = emptyKey;
     if (!library().items.length) {
-      empty.append(element('p', '', '收藏保存在本机浏览器，换设备用取件码或备份文件恢复。'));
+      // 账号功能开着时换成说明云同步的一句，没开时就是原文
+      empty.append(accountSlot('empty-note', { tag: 'p', fallback: '收藏保存在本机浏览器，换设备用取件码或备份文件恢复。' }));
       const next = element('div', 'empty-actions');
+      const login = accountSlot('empty-login', { tag: 'button', className: 'is-account-primary' });
+      login.type = 'button';
+      login.textContent = '登录同步云端';
       // 提示说的下一步要去法典里点星标，这里没有卡片可点
       next.append(
+        login,
         button('返回法典', '', () => byId('onlyFav')?.click()),
         button('恢复收藏', '', () => document.querySelector('[data-favorites-backup-open]')?.click()),
       );

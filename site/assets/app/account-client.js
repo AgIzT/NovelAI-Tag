@@ -1,0 +1,139 @@
+// 账号：邮箱验证码登录。规则的服务端真相在 functions/_account.js；这里只发请求、整理输入和错误。
+// 不含界面。成功返回数据；失败抛出 AccountError，code 与服务端一致（另有 NETWORK、BAD_RESPONSE），
+// message 是可直接显示的默认提示，界面可按 code 换成带按钮原名的说法。
+export const ACCOUNT_HINT_KEY = 'fadian-account-hint';
+export const CODE_PURPOSES = Object.freeze(['login', 'change-email', 'delete']);
+
+const URLS = Object.freeze({
+  code: '/api/account/code',
+  login: '/api/account/login',
+  me: '/api/account/me',
+  logout: '/api/account/logout',
+  email: '/api/account/email',
+  delete: '/api/account/delete',
+});
+const EMAIL_RE = /^[^\s@<>()",;:]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
+const CODE_RE = /^\d{6}$/;
+
+export class AccountError extends Error {
+  constructor(code, message, { status = 0, retryAfter = 0 } = {}) {
+    super(message);
+    this.name = 'AccountError';
+    this.code = code;
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
+// 与服务端 normalizeEmail / normalizeCode 逐字一致；不合法返回空串。
+export function normalizeEmail(value) {
+  const email = String(value == null ? '' : value).trim().toLowerCase();
+  return email.length <= 254 && EMAIL_RE.test(email) ? email : '';
+}
+
+export function normalizeCode(value) {
+  const code = String(value == null ? '' : value).replace(/[\s-]+/g, '');
+  return CODE_RE.test(code) ? code : '';
+}
+
+function safeStorage(storage) {
+  try { return storage || globalThis.localStorage || null; } catch { return null; }
+}
+
+// 本机标记只说明「这台设备登录过」，用来让没登录过的访客不发任何账号请求；真实状态以 /me 为准。
+export function readAccountHint(storage) {
+  try {
+    const value = JSON.parse(safeStorage(storage)?.getItem(ACCOUNT_HINT_KEY) || 'null');
+    return value && typeof value.id === 'string' ? value : null;
+  } catch { return null; }
+}
+
+function writeHint(storage, user) {
+  try { safeStorage(storage)?.setItem(ACCOUNT_HINT_KEY, JSON.stringify({ id: user.id, uid: user.uid ?? null, emailMasked: user.emailMasked })); } catch {}
+}
+
+export function clearAccountHint(storage) {
+  try { safeStorage(storage)?.removeItem(ACCOUNT_HINT_KEY); } catch {}
+}
+
+async function send(url, { method = 'POST', body, fetch: fetchImpl = globalThis.fetch, storage } = {}) {
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      method,
+      headers: method === 'POST' ? { 'content-type': 'application/json' } : {},
+      body: method === 'POST' ? JSON.stringify(body || {}) : undefined,
+      cache: 'no-store',
+      credentials: 'same-origin',
+    });
+  } catch {
+    throw new AccountError('NETWORK', '网络连接失败，检查网络后重试');
+  }
+  let data = null;
+  try { data = await response.json(); } catch {}
+  if (response.ok && data?.ok) return data;
+  if (response.status === 401) clearAccountHint(storage);
+  const code = typeof data?.code === 'string' ? data.code : (response.status === 404 ? 'UNAVAILABLE' : `HTTP_${response.status}`);
+  const message = typeof data?.error === 'string' && data.error ? data.error
+    : code === 'UNAVAILABLE' ? '账号功能暂不可用' : '账号请求失败，过一会儿重试';
+  throw new AccountError(code, message, { status: response.status, retryAfter: Number(response.headers.get('retry-after')) || 0 });
+}
+
+function user(data) {
+  if (!data?.user || typeof data.user.id !== 'string') throw new AccountError('BAD_RESPONSE', '账号请求失败，过一会儿重试');
+  return data.user;
+}
+
+// 发验证码。返回 { expiresAt, resendAfter }（resendAfter 为秒）。
+export async function requestCode(email, purpose = 'login', options = {}) {
+  const normalized = normalizeEmail(email);
+  if (!normalized) throw new AccountError('BAD_EMAIL', '邮箱格式不对');
+  if (!CODE_PURPOSES.includes(purpose)) throw new AccountError('BAD_PURPOSE', '请求内容格式无效');
+  const data = await send(URLS.code, { ...options, body: { email: normalized, purpose } });
+  return { expiresAt: Number(data.expiresAt), resendAfter: Number(data.resendAfter) || 60 };
+}
+
+function checkedPair(email, code) {
+  const normalizedEmail = normalizeEmail(email);
+  if (!normalizedEmail) throw new AccountError('BAD_EMAIL', '邮箱格式不对');
+  const normalizedCode = normalizeCode(code);
+  if (!normalizedCode) throw new AccountError('BAD_CODE', '验证码是 6 位数字');
+  return { email: normalizedEmail, code: normalizedCode };
+}
+
+// 填码登录。返回 { user, created }；created 为 true 表示这次新建了账号。
+export async function signIn(email, code, options = {}) {
+  const data = await send(URLS.login, { ...options, body: checkedPair(email, code) });
+  const account = user(data);
+  writeHint(options.storage, account);
+  return { user: account, created: data.created === true };
+}
+
+// 当前账号；没登录返回 null。账号功能没开时抛出 code 为 UNAVAILABLE 的错误，界面应隐藏入口。
+export async function currentUser(options = {}) {
+  try {
+    const account = user(await send(URLS.me, { ...options, method: 'GET' }));
+    writeHint(options.storage, account);
+    return account;
+  } catch (error) {
+    if (error.code === 'SIGNED_OUT') return null;
+    throw error;
+  }
+}
+
+export async function signOut({ all = false } = {}, options = {}) {
+  await send(URLS.logout, { ...options, body: { all: all === true } });
+  clearAccountHint(options.storage);
+}
+
+export async function changeEmail(email, code, options = {}) {
+  const account = user(await send(URLS.email, { ...options, body: checkedPair(email, code) }));
+  writeHint(options.storage, account);
+  return account;
+}
+
+export async function deleteAccount(email, code, options = {}) {
+  const data = await send(URLS.delete, { ...options, body: checkedPair(email, code) });
+  clearAccountHint(options.storage);
+  return { snapshotsRemoved: Number(data.snapshotsRemoved) || 0 };
+}

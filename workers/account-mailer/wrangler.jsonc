@@ -1,0 +1,20 @@
+{
+  // 账号验证码发件 Worker：只经 Pages 服务绑定 ACCOUNT_MAILER 调用，不开公网入口。
+  // 部署：npx wrangler@4 deploy --config workers/account-mailer/wrangler.jsonc
+  "name": "novelai-tag-account-mailer",
+  "main": "worker.js",
+  "account_id": "a7afb019f147ce05ab8970c734eed6e8",
+  "compatibility_date": "2026-11-24",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "vars": {
+    "ALLOWED_FROM": "noreply@naitag.com,noreply@quicktagcloud.com"
+  },
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_sender_addresses": ["noreply@naitag.com", "noreply@quicktagcloud.com"]
+    }
+  ]
+}

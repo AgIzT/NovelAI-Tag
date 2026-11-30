@@ -1,0 +1,20 @@
+{
+  // 仅供账号数据库的 D1 migration 与本地开发使用。
+  // Pages 生产配置的真相源是仓库根 wrangler.jsonc；此文件保持最小化，供显式 --config 调用。
+  // 不写 database_id：远程按库名查找，本地按绑定名建库，与 pages dev 的 --d1 USER_DB 对得上。
+  "name": "novelai-tag-users-local",
+  "compatibility_date": "2026-07-11",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [
+    {
+      "binding": "USER_DB",
+      "database_name": "novelai-tag-users",
+      "migrations_dir": "migrations-users"
+    },
+    {
+      "binding": "USER_DB_PREVIEW",
+      "database_name": "novelai-tag-users-preview",
+      "migrations_dir": "migrations-users"
+    }
+  ]
+}

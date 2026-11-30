@@ -138,6 +138,10 @@ export function applyDensity(value, { render = true, announce = false, persist =
   return true;
 }
 
+// 动态加载的账号界面从更多菜单里打开弹窗前，先用它收起菜单（与动态气泡的做法一致）。
+let closeMoreMenuRef = () => {};
+export function closeMoreMenu(options = { historyMode: 'none' }) { closeMoreMenuRef(options); }
+
 export function bindUI() {
   setRelayRailLayoutActions({ begin: beginMasonryResize, end: endMasonryResize });
   document.querySelectorAll('.settings-mask[id], .favorites-backup-mask[id]')
@@ -695,7 +699,8 @@ export function bindUI() {
 
   const moreBtn = $('#moreBtn');
   const moreMenu = $('#moreMenu');
-  const moreItems = () => [...moreMenu.querySelectorAll('.more-item')]
+  // 账号卡（≤900px 出现在菜单顶部）里的按钮也参与上下键切换。
+  const moreItems = () => [...moreMenu.querySelectorAll('.more-item, .more-account-card button')]
     .filter(item => item.offsetParent !== null);
   const closeMoreDirect = ({ focusButton = false } = {}) => {
     if (!moreMenu || moreMenu.hidden) return;
@@ -721,6 +726,7 @@ export function bindUI() {
     closeMoreDirect({ focusButton });
     if (mobileQuery.matches && historyMode !== 'none') forgetHistoryLayer('more-menu');
   };
+  closeMoreMenuRef = closeMore;
   if (themeMenuBtn) {
     themeMenuBtn.onclick = () => {
       toggleTheme(themeMenuBtn);
