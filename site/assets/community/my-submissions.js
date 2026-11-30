@@ -1,4 +1,5 @@
 import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked, openMask, trapFocus } from '../app/modal.js';
+import { toast } from '../app/feedback.js';
 import { readOwnedRecords } from '../app/local-ownership.js';
 import { claimOutcomeLabel, claimOwnerRecords, ownerAction, ownerRecords, pendingClaimRecords, saveOwnerRecord } from './owner-records.js';
 import { listAccountSubmissions } from '../app/account-client.js';
@@ -48,7 +49,7 @@ function ensureMask() {
   mask.innerHTML = '<div class="dialog-panel my-submissions-panel"><button class="ui-press dialog-close" type="button" data-my-submissions-close aria-label="关闭">×</button>' +
     '<h2 id="mySubmissionsTitle">我的投稿</h2><p class="my-submissions-note"></p><div data-claim-card></div><p data-claim-report role="status"></p>' +
     '<div class="compose-owner-filters" role="group" aria-label="按投稿状态筛选">' +
-    ['', 'approved', 'pending', 'rejected'].map(key => '<button type="button" data-owner-filter="' + key + '">' + (labels[key] || '全部') + '</button>').join('') + '</div>' +
+    ['', 'approved', 'pending', 'rejected', 'withdrawn'].map(key => '<button type="button" data-owner-filter="' + key + '"' + (key === 'withdrawn' ? ' hidden' : '') + '>' + (labels[key] || '全部') + '<span class="owner-filter-count" data-owner-filter-count hidden></span></button>').join('') + '</div>' +
     '<div class="my-submissions-list"></div><p data-owner-message role="status"></p></div>';
   document.body.appendChild(mask);
   mask.querySelector('[data-my-submissions-close]')?.addEventListener('click', () => closeMask(mask));
@@ -115,7 +116,9 @@ async function onClick(event) {
         if (cloudRows) cloudRows = cloudRows.map(row => row.id === record.id ? {...row, ...updated} : row);
         editing = null;
         document.dispatchEvent(new CustomEvent('community:owner-changed',{detail:{id:record.id,status:updated.status}}));
-        showMessage(action === 'confirm-edit' ? '说明已更新' : '投稿已撤回');
+        const message = action === 'confirm-edit' ? '说明已更新' : '投稿已撤回';
+        showMessage(message);
+        toast(message);
       } catch (error) { if (accountId === userId) showMessage(error.message); }
       finally { inFlight.delete(record.id); renderMySubmissions(); }
       return;
@@ -160,16 +163,16 @@ function paintAccountControls() {
   note.textContent = user ? '当前账号 ' + user.emailMasked + '。'
     : '凭据保存在当前浏览器，清理浏览器数据后将无法管理仅存在本机的投稿。';
   const card = mask.querySelector('[data-claim-card]');
-  const button = (action, label, disabled = false) => '<button type="button" class="panel-action" data-claim-action="' + action + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
+  const button = (action, label, { primary = false, disabled = false } = {}) => '<button type="button" class="panel-action is-sm' + (primary ? ' is-primary' : '') + '" data-claim-action="' + action + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
   let content = '';
   if (available) {
-    if (!user) content = '<span>登录以跨设备管理投稿</span>' + button('login','登录');
-    else if (cloudError) content = '<span>' + escHtml(cloudError) + '</span>' + button('retry','重新查询');
+    if (!user) content = '<span>登录以跨设备管理投稿</span>' + button('login', '登录', { primary: true });
+    else if (cloudError) content = '<span>' + escHtml(cloudError) + '</span>' + button('retry', '重新查询');
     else if (!cloudRows) content = '<span>正在读取账号投稿…</span>';
     else {
       const pending = pendingClaimRecords(cloudRows).length;
       if (pending) content = '<span><b>本机有 ' + pending + ' 篇投稿待认领</b><small>确认这些投稿属于你后，加入当前账号。</small></span>'
-        + button('claim',claimBusy ? '正在加入…' : '加入账号',claimBusy);
+        + button('claim', claimBusy ? '正在加入…' : '加入账号', { primary: true, disabled: claimBusy });
     }
   }
   card.innerHTML = content;
@@ -182,19 +185,18 @@ function paintAccountControls() {
 
 function ownerButtons(row, status) {
   if (!(row.ownerToken || row.accountOwned) || status === 'withdrawn') return '';
-  const btn = (action, label) => '<button type="button" data-owner-action="' + action + '" data-id="' + escHtml(row.id) + '">' + label + '</button>';
+  const btn = (action, label, cls = '') => '<button type="button"' + (cls ? ' class="' + cls + '"' : '') + ' data-owner-action="' + action + '" data-id="' + escHtml(row.id) + '">' + label + '</button>';
   if (editing?.id === row.id) {
-    if (editing.action === 'withdraw') return '<small>撤回后将从广场移除。</small>' + btn('confirm-withdraw','确认撤回') + btn('cancel','取消');
+    if (editing.action === 'withdraw') return '<small>撤回后将从广场移除。</small>' + btn('confirm-withdraw', '确认撤回', 'panel-action is-danger is-sm') + btn('cancel', '取消', 'panel-action is-sm');
     return '<label>作品说明<textarea data-owner-comment maxlength="500">' + escHtml((row.accountOwned ? row.comment : statuses.get(row.id)?.comment) || '') +
-      '</textarea></label><small>公开作品修改说明后需重新审核。</small>' + btn('confirm-edit','保存说明') + btn('cancel','取消');
+      '</textarea></label><small>公开作品修改说明后需重新审核。</small>' + btn('confirm-edit', '保存说明', 'panel-action is-primary is-sm') + btn('cancel', '取消', 'panel-action is-sm');
   }
-  if (!labels[status]) return btn('refresh','重新查询');
-  return (['pending','approved'].includes(status) ? btn('edit','修改说明') : '') + btn('withdraw','撤回');
+  if (!labels[status]) return btn('refresh', '重新查询');
+  return (['pending', 'approved'].includes(status) ? btn('edit', '修改说明') : '') + btn('withdraw', '撤回', 'is-withdraw');
 }
 
 export function renderMySubmissions({ preserveEditor = false } = {}) {
   const list = ensureMask().querySelector('.my-submissions-list');
-  paintAccountControls();
   const draft = preserveEditor && editing?.action === 'edit' ? list.querySelector('[data-owner-comment]') : null;
   const refocusDraft = draft && document.activeElement === draft;
   const rows = records(), entries = new Map(getEntries().map(entry => [String(entry.id ?? ''),entry]));
@@ -203,6 +205,23 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
   });
   const managed = rows.filter(row => row.ownerToken || row.accountOwned);
   const legacy = rows.filter(row => !row.ownerToken && !row.accountOwned);
+  const counts = { '': rows.length, approved: 0, pending: 0, rejected: 0, withdrawn: 0 };
+  for (const row of managed) {
+    const mine = row.accountOwned ? row : statuses.get(row.id);
+    if (mine?.status && Object.hasOwn(counts, mine.status)) counts[mine.status]++;
+  }
+  for (const row of legacy) {
+    if (entries.has(row.id)) counts.approved++;
+  }
+  if (filter === 'withdrawn' && counts.withdrawn === 0) filter = '';
+  paintAccountControls();
+  mask.querySelectorAll('[data-owner-filter]').forEach(button => {
+    const key = button.dataset.ownerFilter;
+    const n = counts[key] || 0;
+    if (key === 'withdrawn') button.hidden = n === 0;
+    const badge = button.querySelector('[data-owner-filter-count]');
+    if (badge) { badge.textContent = n ? String(n) : ''; badge.hidden = !n; }
+  });
   const cards = managed.map(row => {
     const mine = row.accountOwned ? row : statuses.get(row.id);
     const status = mine?.status;
@@ -218,11 +237,12 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
       && /^(?:https:\/\/|\/(?!\/))/.test(row.thumbnail || '') ? row.thumbnail : '';
     const thumb = privateThumb || ((status === 'pending' || safePublic) && !row.nsfw && safeThumb ? localThumb :
       (safePublic && /^https?:\/\//i.test(publicEntry.image || '') ? publicEntry.image : ''));
-    return '<div class="compose-owner-record"><button type="button" class="ui-press my-submission-item" data-my-submission-id="' + escHtml(row.id) + '"' + (readable ? '' : ' disabled') + '>' +
+    return '<div class="compose-owner-record' + (readable ? ' is-readable' : '') + '"><button type="button" class="ui-press my-submission-item" data-my-submission-id="' + escHtml(row.id) + '"' + (readable ? '' : ' disabled') + '>' +
       (thumb ? '<img class="compose-owner-thumb" loading="lazy" src="' + escHtml(thumb) + '" alt="">' : '<i class="compose-owner-thumb placeholder" aria-hidden="true">◇</i>') +
       '<span><b>' + escHtml(mine?.title || row.title || '未命名投稿') + '</b><small>' +
       escHtml([formatDate(row.createdAt), row.accountOwned ? '账号同步' : '仅本机凭据'].filter(Boolean).join(' · ')) + '</small></span><em class="state-' +
-      escHtml(status || 'unknown') + (readable ? ' is-published' : '') + '">' + escHtml(text) + '</em></button><div class="compose-owner-actions">' +
+      escHtml(status || 'unknown') + (readable ? ' is-published' : '') + '">' + escHtml(text) + '</em>' +
+      (readable ? '<i class="my-submission-open-hint" aria-hidden="true">查看 ↗</i>' : '') + '</button><div class="compose-owner-actions">' +
       (status === 'rejected' && mine?.reason ? '<small>退回原因 · ' + escHtml(mine.reason) + '</small>' : '') + ownerButtons(row,status) + '</div></div>';
   }).join('');
   const oldLinks = legacy.filter(row => !filter || (filter === 'approved' && entries.has(row.id))).map(row => {
@@ -232,7 +252,8 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
   }).join('');
   const footnote = oldLinks ? '<aside class="my-submissions-footnote"><p>更早的投稿没有管理凭据，可在公开列表核对。</p>' + oldLinks + '</aside>' : '';
   const waitingForAccount = submissionAccountState().user && !cloudRows && !cloudError;
-  const empty = waitingForAccount ? '' : '<div class="my-submissions-empty">' + (filter ? '没有符合此状态的投稿。' : '暂无投稿记录。') + '</div>';
+  const empty = waitingForAccount ? '' : '<div class="my-submissions-empty"><p>' + (filter ? '没有符合此状态的投稿。' : '暂无投稿记录。') + '</p>' +
+    (filter ? '' : '<button type="button" class="panel-action is-primary is-sm" data-open-submit>投稿作品</button>') + '</div>';
   list.innerHTML = (cards + footnote) || empty;
   if (draft) {
     const replacement = list.querySelector('[data-owner-comment]');

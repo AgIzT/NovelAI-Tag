@@ -538,6 +538,7 @@ button.is-busy,button[aria-busy="true"]{pointer-events:none;cursor:progress}
 .review-reject .field,.review-topic .field{margin:12px 0}
 .review-topic{width:min(430px,calc(100% - 24px));padding:22px;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);box-shadow:var(--popover-shadow)}
 .review-topic::backdrop{background:var(--overlay)}.review-topic h2{margin:0;font-family:var(--font-display)}.review-topic [role=status]{color:var(--muted);min-height:1em}
+@media(hover:none) and (pointer:coarse){.kb-hint{display:none}}
 @media(max-width:650px){.detail-action-buttons [data-action],.detail-action-buttons [data-quick-review],.review-reject [data-action],.review-topic-actions button{min-height:44px}.detail-action-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}}
 html.motion-off *,html.motion-off *::before,html.motion-off *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 @media(prefers-reduced-motion:reduce){

@@ -61,6 +61,14 @@ export function initSubmitDialog(options = {}) {
     pendingContextOptions = null;
     $('#subDraftGuard').hidden = true;
   };
+  $('#subSetCover', submitMask).onclick = () => {
+    if (busy || frozenGroup || files.some(image => image.frozen || image.submitted) || mode !== 'set' || activeIndex <= 0 || activeIndex >= files.length) return;
+    const [picked] = files.splice(activeIndex, 1);
+    files.unshift(picked);
+    activeIndex = 0;
+    paint();
+    toast('已设为套图封面');
+  };
   $('#subCardRemove', submitMask).onclick = () => {
     if (busy || frozenGroup || files.some(image => image.frozen || image.submitted) || !files.length) return;
     URL.revokeObjectURL(files[activeIndex].url);
@@ -361,7 +369,8 @@ function paintPreview() {
   if (!item) return;
   $('#subPreviewTitle').textContent = fieldsForEntry().title || titleFor(item);
   $('#subCategoryHint').textContent = categoryReason(item, fieldsForEntry().category);
-  $('#subPreviewCredit').textContent = [fieldsForEntry().category, $('#subName').value.trim() || '匿名', item.model, files.length > 1 ? '图 ' + (activeIndex + 1) + ' / ' + files.length : ''].filter(Boolean).join(' · ');
+  $('#subPreviewCredit').textContent = [fieldsForEntry().category, $('#subName').value.trim() || '匿名', item.model,
+    files.length > 1 ? (mode === 'set' && activeIndex === 0 ? '封面 · 1 / ' + files.length : '图 ' + (activeIndex + 1) + ' / ' + files.length) : ''].filter(Boolean).join(' · ');
 }
 
 function syncBatchNsfw() {
@@ -444,11 +453,14 @@ function paint() {
   $$('#subName,#subAuthorUrl,#subComment,#subTags,#subConsent,#subAllowCodex,#subContext button', submitMask).forEach(el => el.disabled = sealed);
   $('#subDrop').disabled = busy || sealed || files.some(image => image.submitted);
   const canRemove = !busy && !files.some(f => f.submitted || f.frozen) && !frozenGroup;
+  $('.compose-card', submitMask)?.classList.toggle('sub-preview', files.length === 1);
   const cardRemove = $('#subCardRemove');
   if (cardRemove) cardRemove.hidden = files.length !== 1 || !canRemove;
+  const setCover = $('#subSetCover');
+  if (setCover) setCover.hidden = !(mode === 'set' && files.length > 1 && activeIndex > 0 && canRemove);
   $('#subPreviews').hidden = files.length <= 1;
   $('#subPreviews').innerHTML = files.length > 1 ? files.map((image, i) => '<div class="sub-preview' + (i === activeIndex ? ' is-current' : '') + '">' +
-    '<button type="button" class="sub-select" data-pick="' + i + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已送审' : '图 ' + (i+1)) + '</span></button>' +
+    '<button type="button" class="sub-select" data-pick="' + i + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已送审' : mode === 'set' && i === 0 ? '封面' : '图 ' + (i+1)) + '</span></button>' +
     (canRemove ? '<button class="sub-remove" type="button" aria-label="移除第 ' + (i+1) + ' 张" data-remove="' + i + '">×</button>' : '') + '</div>').join('') : '';
   const bytes = files.reduce((sum, image) => sum + image.blob.size, 0);
   let total = bytes;

@@ -1,5 +1,5 @@
 import { toast } from './feedback.js';
-import { isMaskOpen } from './modal.js';
+import { closeMask, isMaskOpen } from './modal.js';
 import { topHistoryLayerId } from './browser-history.js';
 import { createLikeButton } from '../community/likes.js';
 
@@ -42,7 +42,9 @@ function renderLightboxLike(entry) {
   if (!host) {
     host = document.createElement('span');
     host.dataset.communityLikeHost = '';
-    toolbar.appendChild(host);
+    const fav = toolbar.querySelector('#favoriteLightbox');
+    if (fav) fav.after(host);
+    else toolbar.prepend(host);
   }
   const button = createCommunityLikeButton(entry);
   host.replaceChildren(...(button ? [button] : []));
@@ -91,7 +93,12 @@ async function openAction(button, kind) {
   try {
     const { submit, submissions } = await ensureDialogs();
     if (kind === 'submit') {
-      submit.openSubmitDialog(button);
+      const fromSubmissions = isMaskOpen(document.getElementById('mySubmissionsPanel'));
+      if (fromSubmissions) closeMask(document.getElementById('mySubmissionsPanel'), { historyMode: 'none' });
+      const submitTrigger = fromSubmissions
+        ? document.querySelector('#communityCodexActions:not([hidden]) [data-open-submit]') || document.getElementById('communityHubEntry') || button
+        : button;
+      submit.openSubmitDialog(submitTrigger, fromSubmissions ? { historyMode: 'replace' } : {});
       return;
     }
     // 每次检查公开状态时请求现行列表，避免把已下架的投稿继续标为已发布。

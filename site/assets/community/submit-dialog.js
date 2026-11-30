@@ -32,7 +32,7 @@ export function mountSubmitDialog() {
           </div>
           <div class="compose-main">
             <div class="compose-rail">
-              <div class="compose-card"><button type="button" class="compose-card-remove" id="subCardRemove" aria-label="移除当前图片" hidden>×</button><img id="subPreviewImage" alt="当前图片的作品卡预览"><div><b id="subPreviewTitle"></b><small id="subPreviewCredit"></small></div></div>
+              <div class="compose-card"><button type="button" class="compose-card-cover ui-press" id="subSetCover" hidden>设为封面</button><button type="button" class="compose-card-remove" id="subCardRemove" aria-label="移除当前图片" hidden>×</button><img id="subPreviewImage" alt="当前图片的作品卡预览"><div><b id="subPreviewTitle"></b><small id="subPreviewCredit"></small></div></div>
               <div id="subPreviews" class="sub-previews" aria-label="选择要编辑的图片"></div>
             </div>
             <div class="compose-fields">

@@ -11,7 +11,7 @@ import {
 } from './account-client.js';
 import { favoritesSync } from './favorites-sync.js';
 import { librarySnapshot } from './favorites-library-store.js';
-import { createLibraryBackup, parseLibraryBackup } from './favorites-library-core.js';
+import { createLibraryBackup, createLibraryRestorePlan, parseLibraryBackup } from './favorites-library-core.js';
 import { restoreLibraryFavorites } from './favorites-backup-store.js';
 import { refreshAccountSlots, setAccountSlotRenderer, submissionAccountState, updateSubmissionAccount } from './account-slots.js';
 import { pendingClaimRecords } from '../community/owner-records.js';
@@ -162,35 +162,50 @@ function otpHtml(compact = false) {
 
 export function bindOtp(grid, { onChange, onComplete } = {}) {
   const cells = [...grid.querySelectorAll('.otp-cell')];
+  let suppressAutoSubmit = false;
   const code = () => cells.map(cell => cell.value).join('');
+  const clearError = () => cells.forEach(cell => cell.classList.remove('is-error'));
   const update = () => {
     cells.forEach(cell => cell.classList.toggle('is-filled', Boolean(cell.value)));
     onChange?.(code());
   };
   const fill = (digits, from = 0) => {
+    clearError();
+    if (digits.length >= cells.length) suppressAutoSubmit = false;
     digits.split('').forEach((digit, offset) => { if (cells[from + offset]) cells[from + offset].value = digit; });
     update();
     cells[Math.min(cells.length - 1, from + digits.length)]?.focus();
-    if (code().length === cells.length) onComplete?.(code());
+    if (code().length === cells.length && !suppressAutoSubmit) onComplete?.(code());
   };
   cells.forEach((cell, index) => {
+    cell.addEventListener('focus', () => cell.select());
     cell.addEventListener('input', () => {
+      clearError();
       const digits = cell.value.replace(/\D/g, '');
       // 整串粘贴、输入法或系统自动填入时一次进来多位：从第一格起铺满
       if (digits.length > 1) { fill(digits.slice(0, cells.length), digits.length >= cells.length ? 0 : index); return; }
       cell.value = digits;
       update();
       if (digits && index < cells.length - 1) cells[index + 1].focus();
-      if (code().length === cells.length) onComplete?.(code());
+      if (code().length === cells.length && (!suppressAutoSubmit || index === cells.length - 1)) {
+        suppressAutoSubmit = false;
+        onComplete?.(code());
+      }
     });
     cell.addEventListener('keydown', event => {
       if (event.key === 'Backspace' && !cell.value && index > 0) {
         event.preventDefault();
+        clearError();
         cells[index - 1].value = '';
         cells[index - 1].focus();
         update();
       } else if (event.key === 'ArrowLeft' && index > 0) cells[index - 1].focus();
       else if (event.key === 'ArrowRight' && index < cells.length - 1) cells[index + 1].focus();
+      else if (event.key === 'Enter' && code().length === cells.length) {
+        event.preventDefault();
+        suppressAutoSubmit = false;
+        onComplete?.(code());
+      }
     });
     cell.addEventListener('paste', event => {
       event.preventDefault();
@@ -200,9 +215,16 @@ export function bindOtp(grid, { onChange, onComplete } = {}) {
   });
   return {
     code,
-    clear() { cells.forEach(cell => { cell.value = ''; }); update(); cells[0]?.focus(); },
+    clear() { suppressAutoSubmit = false; clearError(); cells.forEach(cell => { cell.value = ''; }); update(); cells[0]?.focus(); },
     focus() { cells[0]?.focus(); },
     shake() { shakeInvalid(grid); },
+    markError() {
+      suppressAutoSubmit = true;
+      cells.forEach(cell => cell.classList.add('is-error'));
+      shakeInvalid(grid);
+      cells[0]?.focus();
+      cells[0]?.select();
+    },
     disable(on) { cells.forEach(cell => { cell.disabled = on; }); },
   };
 }
@@ -335,8 +357,7 @@ function renderLoginCode(email, resendAfter = 60) {
           busy(verify, false, '验证并登录');
           verify.disabled = true;
           showError(error, failure.message);
-          otp.shake();
-          otp.clear();
+          otp.markError();
         }
       };
       const otp = bindOtp(panel.querySelector('[data-otp]'), {
@@ -683,12 +704,13 @@ function mountHistory(body) {
 
 function openSnapshot(snapshot) {
   showDialog({
-    name: 'snapshot', size: 'narrow', labelledBy: 'accountSnapshotTitle',
+    name: 'snapshot', labelledBy: 'accountSnapshotTitle',
     onEscape: () => openAccount('history'),
     html: `<header class="acct-modal-head"><div><h2 id="accountSnapshotTitle">恢复 ${esc(snapshot.day)} 快照</h2>`
       + `<p>${snapshot.items} 条收藏 · ${snapshot.folders} 个收藏夹 · 恢复结果会自动同步到全部设备。</p></div>`
       + '<button class="acct-modal-close ui-press" type="button" aria-label="返回" data-back>×</button></header>' + `
       <div class="acct-modal-body">
+        <div data-snap-preview><p class="snap-empty snap-loading"><span class="ui-loader" aria-hidden="true"></span>正在对比当前收藏…</p></div>
         <div class="radio-cards" role="radiogroup" aria-label="恢复方式">
           <label class="radio-card">
             <input type="radio" name="accountSnapMode" value="merge" checked>
@@ -699,25 +721,104 @@ function openSnapshot(snapshot) {
             <div><b>恢复为当天状态（覆盖）</b><small>以 ${esc(snapshot.day)} 的快照替换当前收藏，并同步到其它设备。</small></div>
           </label>
         </div>
+        <div class="guard-box" data-snap-warn hidden>
+          <b>确认用 ${esc(snapshot.day)} 快照覆盖当前收藏？</b>
+          <span data-snap-warn-copy>恢复结果会替换当前收藏夹、归属与备注，并同步到全部设备。建议先导出本机 JSON 留底。</span>
+          <div class="guard-actions"><button class="panel-action is-sm" type="button" data-snap-export>先导出 JSON</button></div>
+        </div>
         <p class="inline-error" role="alert" data-error hidden></p>
       </div>
       <footer class="acct-modal-foot">
         <button class="panel-action is-sm" type="button" data-back>返回</button>
-        <button class="panel-action is-primary is-sm" type="button" data-confirm><span data-label>确认恢复</span></button>
+        <button class="panel-action is-primary is-sm" type="button" data-confirm><span data-label>合并恢复</span></button>
       </footer>`,
     mount(panel) {
       for (const button of panel.querySelectorAll('[data-back]')) button.addEventListener('click', () => openAccount('history'));
+      const previewSlot = panel.querySelector('[data-snap-preview]');
+      const warn = panel.querySelector('[data-snap-warn]');
+      const warnCopy = panel.querySelector('[data-snap-warn-copy]');
       const confirm = panel.querySelector('[data-confirm]');
       const error = panel.querySelector('[data-error]');
+      const mode = () => panel.querySelector('input[name="accountSnapMode"]:checked').value;
+      let alive = true;
+      let cachedBackup = null;
+      let diff = null;
+
+      const renderPreview = () => {
+        if (!diff || !previewSlot.isConnected) return;
+        const replace = mode() === 'replace';
+        const resultTitle = replace ? '覆盖后' : '合并后预计';
+        const resultCount = replace ? diff.snap : diff.merged;
+        const resultSub = replace
+          ? (diff.localOnly > 0 ? `移除较新 ${diff.localOnly} 条` : diff.toRestore > 0 ? `补回 ${diff.toRestore} 条` : '条目数不变')
+          : (diff.toRestore > 0 ? `补回 ${diff.toRestore} 条` : diff.hasMergeChanges ? '仅合并夹子或备注' : '与当前一致');
+        previewSlot.innerHTML = `
+          <dl class="merge-stats">
+            <div class="merge-stat"><dt>当前浏览器</dt><dd>${diff.local} 条</dd><small>${diff.localFolders} 个收藏夹</small></div>
+            <div class="merge-stat"><dt>${esc(snapshot.day)}</dt><dd>${diff.snap} 条</dd><small>${diff.snapFolders} 个收藏夹</small></div>
+            <div class="merge-stat is-result"><dt>${resultTitle}</dt><dd>${resultCount} 条</dd><small>${resultSub}</small></div>
+          </dl>`;
+      };
+
+      const syncModeUi = () => {
+        const replace = mode() === 'replace';
+        warn.hidden = !replace;
+        if (diff && warnCopy) {
+          warnCopy.textContent = diff.localOnly > 0
+            ? `当前浏览器较新的 ${diff.localOnly} 条收藏会被替换，并同步到全部设备。建议先导出本机 JSON 留底。`
+            : '恢复结果会替换当前收藏夹、归属与备注，并同步到全部设备。建议先导出本机 JSON 留底。';
+        }
+        confirm.className = replace ? 'panel-action is-danger is-sm' : 'panel-action is-primary is-sm';
+        setLabel(confirm, replace ? '确认覆盖恢复' : '合并恢复');
+        renderPreview();
+      };
+
+      for (const radio of panel.querySelectorAll('input[name="accountSnapMode"]')) {
+        radio.addEventListener('change', syncModeUi);
+      }
+      panel.querySelector('[data-snap-export]')?.addEventListener('click', () => {
+        mask.classList.add('is-stacked');
+        openBackupPanel();
+      });
+
+      sync.readSnapshot(snapshot.day).then(library => {
+        if (!alive || !previewSlot.isConnected) return;
+        const codexes = ui.getCodexes() || [];
+        const backup = parseLibraryBackup(JSON.stringify(createLibraryBackup({ library, codexes })), codexes);
+        const currentLibrary = librarySnapshot();
+        const mergePlan = createLibraryRestorePlan({ backup, currentLibrary, mode: 'merge', codexes });
+        const localKeys = new Set(currentLibrary.items.map(item => item.key));
+        const snapItems = backup.library?.items || [];
+        const snapKeys = new Set(snapItems.map(item => item.key));
+        cachedBackup = backup;
+        diff = {
+          local: currentLibrary.items.length,
+          localFolders: currentLibrary.folders.length,
+          snap: snapKeys.size,
+          snapFolders: (backup.library?.folders || []).length,
+          merged: mergePlan.nextLibrary.items.length,
+          toRestore: [...snapKeys].filter(key => !localKeys.has(key)).length,
+          localOnly: [...localKeys].filter(key => !snapKeys.has(key)).length,
+          hasMergeChanges: mergePlan.hasChanges,
+        };
+        syncModeUi();
+      }).catch(() => {
+        if (alive && previewSlot.isConnected) {
+          previewSlot.innerHTML = '<p class="inline-hint">暂无法提前加载变更对比，确认恢复时将重新获取快照。</p>';
+        }
+      });
+
       confirm.addEventListener('click', async () => {
-        const mode = panel.querySelector('input[name="accountSnapMode"]:checked').value;
+        const chosen = mode();
         busy(confirm, true);
         showError(error, '');
         try {
-          const library = await sync.readSnapshot(snapshot.day);
           const codexes = ui.getCodexes() || [];
-          const backup = parseLibraryBackup(JSON.stringify(createLibraryBackup({ library, codexes })), codexes);
-          await restoreLibraryFavorites({ backup, mode, codexes });
+          const backup = cachedBackup || parseLibraryBackup(
+            JSON.stringify(createLibraryBackup({ library: await sync.readSnapshot(snapshot.day), codexes })),
+            codexes,
+          );
+          await restoreLibraryFavorites({ backup, mode: chosen, codexes });
           closeDialog();
           toast(`已从 ${snapshot.day} 快照恢复`);
           sync.syncNow();
@@ -727,6 +828,7 @@ function openSnapshot(snapshot) {
           showError(error, failure.message || '恢复没完成，重试一次');
         }
       });
+      return () => { alive = false; };
     },
   });
 }
@@ -737,7 +839,7 @@ function mountSecurity(body) {
     <section class="sec-card">
       <div class="sec-head">
         <div><h3>更换绑定邮箱</h3><p>当前为 ${esc(emailMasked())}。更换后原邮箱不再有效，收藏与投稿关联保持不变。</p></div>
-        <button class="panel-action is-sm" type="button" data-toggle-email>更换邮箱</button>
+        <button class="panel-action is-sm" type="button" data-toggle-email aria-expanded="false">更换邮箱</button>
       </div>
       <div class="sec-divider" data-email-box hidden>
         <label class="acct-field-label" for="accountNewEmail">新邮箱地址</label>
@@ -771,22 +873,28 @@ function mountSecurity(body) {
     <section class="sec-card is-danger">
       <div class="sec-head">
         <div><h3>注销账号</h3><p>永久删除云端账号、全部会话、云端收藏与 7 天历史，操作不可撤销。当前浏览器里已有的本地收藏不受影响。</p></div>
+        <button class="panel-action is-danger is-sm" type="button" data-toggle-delete aria-expanded="false">申请注销</button>
       </div>
-      <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时撤回账号下的全部共创投稿<span data-withdraw-count></span></span></label>
-      <p class="inline-hint">不勾选时，已公开投稿继续留在共创广场，仅解除与账号的关联。<button class="text-link" type="button" data-retry-count hidden>重新查询篇数</button></p>
-      <div class="acct-wrap">
-        <input id="accountDeleteEmail" class="panel-input" type="email" autocomplete="email" placeholder="填写这个账号登录用的邮箱" style="flex:1;min-width:150px">
-        <button class="panel-action is-sm" type="button" data-send-delete><span data-label>发送验证码</span></button>
-      </div>
-      <div data-delete-code hidden>
-        ${otpHtml(true)}
-        <div class="acct-row">
-          <span class="inline-hint">验证码已发往这个账号的邮箱，10 分钟内有效。</span>
-          <button class="text-link" type="button" data-delete-resend disabled>60 秒后重发</button>
+      <div class="sec-divider" data-delete-box hidden>
+        <div data-withdraw-wrap>
+          <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时撤回账号下的全部共创投稿<span data-withdraw-count></span></span></label>
+          <p class="inline-hint">不勾选时，已公开投稿继续留在共创广场，仅解除与账号的关联。<button class="text-link" type="button" data-retry-count hidden>重新查询篇数</button></p>
         </div>
-        <div class="acct-actions-mid"><button class="panel-action is-danger is-sm" type="button" data-confirm-delete disabled><span data-label>永久注销账号</span></button></div>
+        <label class="acct-field-label" for="accountDeleteEmail">确认当前登录邮箱</label>
+        <div class="acct-inline">
+          <input id="accountDeleteEmail" class="panel-input" type="email" autocomplete="email" placeholder="填写这个账号登录用的邮箱">
+          <button class="panel-action is-sm" type="button" data-send-delete><span data-label>发送验证码</span></button>
+        </div>
+        <div data-delete-code hidden>
+          ${otpHtml(true)}
+          <div class="acct-row">
+            <span class="inline-hint">验证码已发往这个账号的邮箱，10 分钟内有效。</span>
+            <button class="text-link" type="button" data-delete-resend disabled>60 秒后重发</button>
+          </div>
+          <div class="acct-actions-mid"><button class="panel-action is-danger is-sm" type="button" data-confirm-delete disabled><span data-label>永久注销账号</span></button></div>
+        </div>
+        <p class="inline-error" role="alert" data-delete-error hidden></p>
       </div>
-      <p class="inline-error" role="alert" data-delete-error hidden></p>
     </section>`;
 
   // 更换邮箱
@@ -802,8 +910,11 @@ function mountSecurity(body) {
     onChange: code => { confirmEmail.disabled = code.length < 6; },
     onComplete: () => confirmEmail.click(),
   });
-  body.querySelector('[data-toggle-email]').addEventListener('click', () => {
+  const toggleEmail = body.querySelector('[data-toggle-email]');
+  toggleEmail.addEventListener('click', () => {
     emailBox.hidden = !emailBox.hidden;
+    toggleEmail.setAttribute('aria-expanded', String(!emailBox.hidden));
+    toggleEmail.textContent = emailBox.hidden ? '更换邮箱' : '收起';
     if (!emailBox.hidden) newEmail.focus();
   });
   const sendChangeCode = async () => {
@@ -839,8 +950,7 @@ function mountSecurity(body) {
       busy(confirmEmail, false);
       confirmEmail.disabled = true;
       showError(emailError, failure.message);
-      emailOtp.shake();
-      emailOtp.clear();
+      emailOtp.markError();
     }
   });
 
@@ -866,6 +976,9 @@ function mountSecurity(body) {
   });
 
   // 注销
+  const toggleDelete = body.querySelector('[data-toggle-delete]');
+  const deleteBox = body.querySelector('[data-delete-box]');
+  const withdrawWrap = body.querySelector('[data-withdraw-wrap]');
   const deleteEmail = body.querySelector('#accountDeleteEmail');
   const sendDelete = body.querySelector('[data-send-delete]');
   const deleteCode = body.querySelector('[data-delete-code]');
@@ -876,20 +989,38 @@ function mountSecurity(body) {
   const count = body.querySelector('[data-withdraw-count]');
   const retryCount = body.querySelector('[data-retry-count]');
   const accountId = ui.user.id;
+  let countLoaded = false;
   const loadCount = async () => {
+    countLoaded = true;
+    withdrawWrap.hidden = false;
     retryCount.hidden = true;
     count.textContent = '（查询中…）';
     try {
       const rows = await listAccountSubmissions({ expectedUserId: accountId });
       const active = rows.filter(row => row.status !== 'withdrawn' && row.status !== 'deleted');
-      count.textContent = `（共 ${active.length} 篇）`;
+      if (active.length === 0) {
+        withdraw.checked = false;
+        withdrawWrap.hidden = true;
+      } else {
+        withdrawWrap.hidden = false;
+        count.textContent = `（共 ${active.length} 篇）`;
+      }
     } catch {
+      withdrawWrap.hidden = false;
       count.textContent = '（篇数暂不可用）';
       retryCount.hidden = false;
     }
   };
   retryCount.addEventListener('click', loadCount);
-  void loadCount();
+  toggleDelete.addEventListener('click', () => {
+    deleteBox.hidden = !deleteBox.hidden;
+    toggleDelete.setAttribute('aria-expanded', String(!deleteBox.hidden));
+    toggleDelete.textContent = deleteBox.hidden ? '申请注销' : '收起';
+    if (!deleteBox.hidden) {
+      if (!countLoaded) void loadCount();
+      deleteEmail.focus();
+    }
+  });
   let deleteTarget = '';
   const deleteOtp = bindOtp(deleteCode.querySelector('[data-otp]'), {
     onChange: code => { confirmDelete.disabled = code.length < 6; },
@@ -933,8 +1064,7 @@ function mountSecurity(body) {
       busy(confirmDelete, false);
       confirmDelete.disabled = true;
       showError(deleteError, failure.message);
-      deleteOtp.shake();
-      deleteOtp.clear();
+      deleteOtp.markError();
     }
   });
   return () => stops.forEach(stop => stop());
@@ -1120,6 +1250,7 @@ function closePopover({ focusButton = false } = {}) {
 function syncButtonHtml(state) {
   if (state === 'expired') return '<button class="ap-sync-btn ui-press" type="button" data-pop="relogin">重新登录</button>';
   if (state === 'unlinked') return '<button class="ap-sync-btn ui-press" type="button" data-pop="merge">选择</button>';
+  if (state === 'syncing') return '<button class="ap-sync-btn" type="button" data-pop="sync" disabled>同步中…</button>';
   return `<button class="ap-sync-btn ui-press" type="button" data-pop="sync">${state === 'error' ? '重试' : '立即同步'}</button>`;
 }
 

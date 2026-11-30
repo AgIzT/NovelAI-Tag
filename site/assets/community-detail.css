@@ -80,6 +80,7 @@ body .masonry .hub-card .card-foot {
 }
 .hub-detail-meta em { color:var(--accent); font-style:normal; font-size:11px }
 .is-community-detail #lightboxCredit { display:none }
+.is-community-detail:has(#communityCreditLine em) #lightboxTip { display:none }
 .is-community-detail .lightbox-head { display:flex; flex-direction:column; align-items:flex-start; gap:5px }
 .is-community-detail #communityCreditLine { order:-1; margin-bottom:2px }
 .is-community-detail #lightboxTitle { font-family:var(--font-display) }

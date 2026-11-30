@@ -1,11 +1,14 @@
 /* 共创法典的投稿与喜欢：仅包含动作表面，浏览继续使用主站。 */
 .community-drop-message{position:fixed;inset:12px;z-index:125;pointer-events:none;border:2px dashed var(--accent);border-radius:20px;background:color-mix(in srgb,var(--panel) 77%,transparent);color:var(--accent);display:grid;place-items:center;font:700 21px var(--font-display)}.community-drop-message[hidden]{display:none}
 [data-community-like-host]:not([hidden]){display:inline-flex}
+.lightbox-actions.has-negative-followup > [data-community-like-host]{flex:none}
 .community-like-btn{
   height:30px;border:1px solid var(--line);border-radius:999px;padding:0 11px;
   display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--panel);color:var(--muted);
   font-size:12px;font-weight:850;line-height:1;transition:background var(--dur-fast),color var(--dur-fast),border-color var(--dur-fast),scale var(--dur-fast),opacity var(--dur-fast);
 }
+.lightbox-actions .community-like-btn{height:auto;min-height:31px;padding:6px 11px;background:var(--tagbg);color:var(--text)}
+.lightbox-actions .community-like-btn:hover{filter:none}
 .community-like-btn:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 .community-like-btn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .community-like-btn[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
@@ -49,7 +52,8 @@
 .community-action-mask .my-submission-item em.is-published{background:var(--ok-soft);color:var(--ok)}
 .community-action-mask .my-submission-item em.is-pending{background:var(--tagbg);color:var(--muted)}
 .community-action-mask .my-submissions-count{background:var(--accent-soft);color:var(--accent)}
-.community-action-mask .my-submissions-empty{border:1px dashed var(--line);border-radius:13px;padding:24px;color:var(--muted);text-align:center;font-size:12px;line-height:1.65}
+.community-action-mask .my-submissions-empty{display:grid;justify-items:center;gap:10px;border:1px dashed var(--line);border-radius:13px;padding:24px;color:var(--muted);text-align:center;font-size:12px;line-height:1.65}
+.community-action-mask .my-submissions-empty p{margin:0}
 .community-action-mask .submit-panel.is-success>:not(.dialog-close):not(#submitTitle):not(.submit-success){display:none}
 .community-action-mask .submit-panel.is-success #submitTitle{text-align:center}
 .community-action-mask .submit-success{display:grid;justify-items:center;gap:10px;padding:20px 0 8px;text-align:center}
@@ -83,11 +87,11 @@
 .community-action-mask .sub-drop:hover,.community-action-mask .sub-drop.is-over{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 .community-action-mask .sub-drop:hover strong,.community-action-mask .sub-drop.is-over strong{color:var(--accent)}
 .community-action-mask .sub-previews{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;margin-top:10px}
-.community-action-mask .sub-preview{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
-.community-action-mask .sub-preview img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
-.community-action-mask .sub-preview button{position:absolute;top:5px;right:5px;width:24px;height:24px;border:0;border-radius:8px;background:rgba(0,0,0,.56);color:#fff}
-.community-action-mask .sub-preview button:hover{background:var(--red)}
-.community-action-mask .sub-preview span{display:block;padding:5px 7px;font-size:11px;color:var(--muted)}
+.community-action-mask .sub-previews .sub-preview{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+.community-action-mask .sub-previews .sub-preview img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
+.community-action-mask .sub-previews .sub-preview button{position:absolute;top:5px;right:5px;width:24px;height:24px;border:0;border-radius:8px;background:rgba(0,0,0,.56);color:#fff}
+.community-action-mask .sub-previews .sub-preview button:hover{background:var(--red)}
+.community-action-mask .sub-previews .sub-preview span{display:block;padding:5px 7px;font-size:11px;color:var(--muted)}
 .community-action-mask .sub-param-badge{
   position:absolute;left:5px;top:5px;width:22px;height:22px;border-radius:8px;
   display:grid;place-items:center;background:var(--accent);color:var(--on-accent);font-size:12px;font-style:normal;line-height:1;
@@ -146,10 +150,14 @@
   .community-action-mask .sub-more summary span{display:block;margin:4px 0 0}
   .community-action-mask .sub-field input[type=text],.community-action-mask .sub-field input[type=url],.community-action-mask .sub-field textarea,.community-action-mask .sub-field textarea.mono{font-size:16px}
 }
+@media(max-width:600px),(max-width:760px) and (orientation:portrait){
+  .lightbox-actions .community-like-btn{min-height:38px;padding:0 11px}
+}
 @media(pointer:coarse){
   .community-action-mask button,.community-like-btn{min-height:44px}
   .community-action-mask .dialog-close{width:38px;height:38px}
-  .community-action-mask .sub-preview button{width:44px;height:44px}
+  .community-action-mask .sub-previews .sub-preview button{width:44px;height:44px}
+  .community-action-mask .compose-card.sub-preview > .compose-card-remove{width:32px;height:32px;min-height:32px}
 }
 html.motion-off .community-action-mask,html.motion-off .community-action-mask .dialog-panel{transition:none}
 @media(prefers-reduced-motion:reduce){
