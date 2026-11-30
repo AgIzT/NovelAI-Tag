@@ -346,11 +346,11 @@ function paintBatch() {
       '<div class="compose-batch-meta"><select aria-label="图 ' + num + ' 分类" data-batch-field="category"' + disabled + '>' + SUBMIT_CATEGORIES.map(cat =>
         '<option' + (item.category === cat ? ' selected' : '') + '>' + escHtml(cat) + '</option>').join('') + '</select>' +
       '<label><input type="checkbox" data-batch-field="nsfw"' + (item.nsfw ? ' checked' : '') + disabled + '>成人向</label></div>' +
-      '<textarea class="mono" rows="2" aria-label="图 ' + num + ' 正向提示词" placeholder="填写正向提示词" data-batch-field="prompt" maxlength="2000"' + disabled + '>' + escHtml(item.prompt) + '</textarea>' +
+      '<textarea class="mono" rows="2" aria-label="图 ' + num + ' 正向提示词" placeholder="填写正向提示词" data-batch-field="prompt" maxlength="' + LIMITS.prompt + '"' + disabled + '>' + escHtml(item.prompt) + '</textarea>' +
       '<div class="compose-batch-signals"><span class="compose-signal' + (item.detected ? '' : ' is-manual') + '">' + escHtml(sourceLabel(item.detected)) +
       '</span> <small class="compose-batch-hint">' + escHtml(categoryReason(item, item.category)) + '</small></div>' +
       '<details class="compose-batch-more"><summary>负面与角色词' + (item.characterPrompts.length ? ' · ' + item.characterPrompts.length + ' 组角色' : '') +
-      '</summary><textarea rows="2" aria-label="图 ' + num + ' 负面提示词" data-batch-field="negative" maxlength="2000"' + disabled + '>' + escHtml(item.negative) +
+      '</summary><textarea rows="2" aria-label="图 ' + num + ' 负面提示词" data-batch-field="negative" maxlength="' + LIMITS.negative + '"' + disabled + '>' + escHtml(item.negative) +
       '</textarea>' + characterEditor(item.characterPrompts, disabled) + sourceChoices + '</details>' +
       (item.submitted || item.error ? '<small role="status">' + escHtml(item.submitted ? '已提交' : item.error) + '</small>' : '') + '</div></section>';
   }).join('');

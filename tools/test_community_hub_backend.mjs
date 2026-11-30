@@ -207,4 +207,13 @@ try {
   await queueCommunityNotification(relay, first);
   assert.equal(sends, 1);
 } finally { globalThis.fetch = fetchBefore; }
+// 提示词上限 8000 字：旧版在 2000 字处截断过长提示词；现在约 5000 字照原样存下，超过 8000 字拒收。
+const longPrompt = Array(1000).fill('tag').join(', ');
+const longPost = await post(crypto.randomUUID(), '1', { prompt: longPrompt });
+assert.equal(longPost.status, 201);
+const longId = (await longPost.json()).id;
+const { findCommunityRecord } = await import('../functions/_lib.js');
+assert.equal((await findCommunityRecord(env, longId)).record.prompt, longPrompt);
+assert.equal((await post(crypto.randomUUID(), '1', { prompt: 'a'.repeat(8001) })).status, 400);
+assert.equal((await post(crypto.randomUUID(), '1', { characterPrompts: JSON.stringify([{ prompt: 'b'.repeat(8001) }]) })).status, 400);
 console.log('community hub moderation, private ownership, activity, consent, retries and notification: PASS');

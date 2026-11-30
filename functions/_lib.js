@@ -8,8 +8,8 @@ import { recordIndexPrefix } from './_record-index.js';
 // 投稿字段上限（前后端一致）
 export const LIMITS = {
   title: 60,
-  prompt: 2000,
-  negative: 2000,
+  prompt: 8000,
+  negative: 8000,
   comment: 500,
   submitter: 20,
   category: 60,

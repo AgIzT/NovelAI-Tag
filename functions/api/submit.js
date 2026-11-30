@@ -199,7 +199,7 @@ export async function onRequestPost(context) {
   const topCharacters = parseValue(form.get('characterPrompts'));
   const invalidRoles = roles => roles != null && (!Array.isArray(roles) || roles.length > 12 || roles.some(item =>
     !item || typeof item !== 'object' || String(item.prompt || '').length > LIMITS.prompt || String(item.negative || '').length > LIMITS.negative));
-  if (invalidRoles(topCharacters)) return err('角色词过长或格式无效（最多 12 组，每项 2000 字）');
+  if (invalidRoles(topCharacters)) return err('角色词过长或格式无效（最多 12 组，每项 ' + LIMITS.prompt + ' 字）');
   const prompt = cleanText(form.get('prompt'), LIMITS.prompt);
   const category = normCategory(form.get('category'));
   const title = defaultSubmissionTitle({ title: form.get('title'), category, prompt });
@@ -225,7 +225,8 @@ export async function onRequestPost(context) {
     const index = Number(m[1]) - 1;
     if (index >= 0 && index < files.length && !origByIndex.has(index)) origByIndex.set(index, f);
   }
-  if (String(form.get('imagesMeta') || '').length > 600000) return err('逐图参数超长', 413);
+  // 6 张图各带满长度的正负提示词与 12 组角色词约 125 万字，留余量。
+  if (String(form.get('imagesMeta') || '').length > 1600000) return err('逐图参数超长', 413);
   const metas = parseImagesMeta(form.get('imagesMeta'), files.length);
 
   let total = 0;

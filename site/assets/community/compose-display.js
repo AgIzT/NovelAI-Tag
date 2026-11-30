@@ -1,5 +1,6 @@
 import { escHtml } from './utils.js';
 import { suggestCategory } from './compose-core.js';
+import { LIMITS } from './constants.js';
 
 const channels = {text:'PNG 文本块', exif:'EXIF', stealth:'隐写'};
 const evidence = {画风:'画师串', 构图:'镜头词', 服装:'服装词', 动作:'动作词', 场景:'环境词', 人物:'人物或角色词'};
@@ -35,7 +36,7 @@ export function characterEditor(characters, disabled = '') {
     characters.map((char, index) => {
       const label = escHtml(roleName(char, index));
       const field = (key, name, rows = 1) => '<textarea rows="' + rows + '" aria-label="' + label + ' ' + name +
-        '" data-char-index="' + index + '" data-char-field="' + key + '" maxlength="2000"' + disabled + '>' + escHtml(char[key]) + '</textarea>';
+        '" data-char-index="' + index + '" data-char-field="' + key + '" maxlength="' + LIMITS.prompt + '"' + disabled + '>' + escHtml(char[key]) + '</textarea>';
       return '<section class="compose-char"><b>' + label + '</b>' + field('prompt','正向') +
         '<details' + (char.negative && !char.prompt ? ' open' : '') + '><summary>角色负面' + (char.negative ? ' · 已填写' : '') +
         '</summary>' + field('negative','负面',2) + '</details></section>';

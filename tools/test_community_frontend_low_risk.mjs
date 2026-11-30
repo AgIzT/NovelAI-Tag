@@ -47,7 +47,7 @@ const openMask = mask => { mask.open = true; };
 const trapFocus = () => {};
 const toast = (...args) => globalThis.${testKey}.toasts.push(args);
 const DEFAULT_COMMUNITY_CATEGORY = '随手分享';
-const LIMITS = { imageCount: 6, origBytes: 1e9, totalBytes: 1e9, imageBytes: 1e9, prompt: 2000, negative: 2000 };
+const LIMITS = { imageCount: 6, origBytes: 1e9, totalBytes: 1e9, imageBytes: 1e9, prompt: 8000, negative: 8000 };
 const SUBMIT_CATEGORIES = ['随手分享'];
 const SUBMIT_DISABLED = false;
 const SUBMIT_DISABLED_MESSAGE = '';

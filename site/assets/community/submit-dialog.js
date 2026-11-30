@@ -1,4 +1,5 @@
 import { loadDialogStyles } from './compose-display.js';
+import { LIMITS } from './constants.js';
 
 export function mountSubmitDialog() {
   if (document.getElementById('submitMask')) return;
@@ -30,7 +31,7 @@ export function mountSubmitDialog() {
             <div class="compose-fields">
               <div class="sub-field">
                 <div class="compose-field-head"><label for="subPrompt">正向提示词</label><span id="subPromptSrc" class="compose-signal"></span></div>
-                <textarea id="subPrompt" class="mono" maxlength="2000" rows="3" placeholder="填写与成品图对应的正向词"></textarea>
+                <textarea id="subPrompt" class="mono" maxlength="${LIMITS.prompt}" rows="3" placeholder="填写与成品图对应的正向词"></textarea>
               </div>
               <div id="subParamChoice" class="compose-param-choice" hidden><button type="button" data-use="source">带入来源词</button><button type="button" data-use="image">恢复原图词</button></div>
               <div id="subCharacters"></div>
@@ -40,7 +41,7 @@ export function mountSubmitDialog() {
               </div>
               <div class="sub-field"><label for="subTitle">作品标题</label><input type="text" id="subTitle" maxlength="60" placeholder="留空时自动命名"></div>
               <details id="subMore" class="sub-more"><summary>负面提示词</summary>
-                <div class="sub-more-body"><textarea aria-label="负面提示词" id="subNegative" class="compose-negative" rows="3" maxlength="2000" placeholder="填写需要排除的内容（可选）"></textarea></div>
+                <div class="sub-more-body"><textarea aria-label="负面提示词" id="subNegative" class="compose-negative" rows="3" maxlength="${LIMITS.negative}" placeholder="填写需要排除的内容（可选）"></textarea></div>
               </details>
               <label class="compose-check"><input type="checkbox" id="subNsfw">含 NSFW 内容 <small id="subHint"></small></label>
             </div>
