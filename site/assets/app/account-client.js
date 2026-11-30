@@ -11,6 +11,8 @@ const URLS = Object.freeze({
   logout: '/api/account/logout',
   email: '/api/account/email',
   delete: '/api/account/delete',
+  submissions: '/api/account/submissions',
+  claim: '/api/account/submissions/claim',
 });
 const EMAIL_RE = /^[^\s@<>()",;:]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
 const CODE_RE = /^\d{6}$/;
@@ -57,6 +59,7 @@ export function clearAccountHint(storage) {
 }
 
 async function send(url, { method = 'POST', body, fetch: fetchImpl = globalThis.fetch, storage } = {}) {
+  const hintId = readAccountHint(storage)?.id;
   let response;
   try {
     response = await fetchImpl(url, {
@@ -72,7 +75,10 @@ async function send(url, { method = 'POST', body, fetch: fetchImpl = globalThis.
   let data = null;
   try { data = await response.json(); } catch {}
   if (response.ok && data?.ok) return data;
-  if (response.status === 401) clearAccountHint(storage);
+  if (response.status === 401) {
+    if (readAccountHint(storage)?.id !== hintId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+    clearAccountHint(storage);
+  }
   const code = typeof data?.code === 'string' ? data.code : (response.status === 404 ? 'UNAVAILABLE' : `HTTP_${response.status}`);
   const message = typeof data?.error === 'string' && data.error ? data.error
     : code === 'UNAVAILABLE' ? '账号功能暂不可用' : '账号请求失败，过一会儿重试';
@@ -111,8 +117,11 @@ export async function signIn(email, code, options = {}) {
 
 // 当前账号；没登录返回 null。账号功能没开时抛出 code 为 UNAVAILABLE 的错误，界面应隐藏入口。
 export async function currentUser(options = {}) {
+  const initialId = readAccountHint(options.storage)?.id;
   try {
     const account = user(await send(URLS.me, { ...options, method: 'GET' }));
+    const latestId = readAccountHint(options.storage)?.id;
+    if (latestId !== initialId && latestId !== account.id) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
     writeHint(options.storage, account);
     return account;
   } catch (error) {
@@ -133,7 +142,42 @@ export async function changeEmail(email, code, options = {}) {
 }
 
 export async function deleteAccount(email, code, options = {}) {
-  const data = await send(URLS.delete, { ...options, body: checkedPair(email, code) });
+  const pair = checkedPair(email, code);
+  const withdrawSubmissions = options.withdrawSubmissions === true;
+  let data = await send(URLS.delete, { ...options, body: { ...pair, withdrawSubmissions } });
+  while (data.continuation && withdrawSubmissions) {
+    data = await send(URLS.delete, { ...options, body: { email: pair.email, withdrawSubmissions, continuation: data.continuation } });
+  }
   clearAccountHint(options.storage);
   return { snapshotsRemoved: Number(data.snapshotsRemoved) || 0 };
+}
+
+export async function listAccountSubmissions(options = {}) {
+  const submissions = [];
+  const cursors = new Set();
+  let owner = options.expectedUserId;
+  let cursor = '';
+  do {
+    const url = URLS.submissions + (cursor ? '?cursor=' + encodeURIComponent(cursor) : '');
+    const page = await send(url, { ...options, method: 'GET' });
+    if (typeof page.userId !== 'string' || !Array.isArray(page.submissions)) {
+      throw new AccountError('BAD_RESPONSE', '投稿列表读取失败，重新打开「我的投稿」重试');
+    }
+    if (owner && page.userId !== owner) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换，重新打开「我的投稿」');
+    owner = page.userId;
+    submissions.push(...page.submissions);
+    cursor = page.nextCursor;
+    if (cursor && (typeof cursor !== 'string' || cursors.has(cursor))) {
+      throw new AccountError('BAD_RESPONSE', '投稿列表读取失败，重新打开「我的投稿」重试');
+    }
+    cursors.add(cursor);
+  } while (cursor);
+  return submissions;
+}
+
+export async function claimAccountSubmissions(items, options = {}) {
+  const { expectedUserId } = options;
+  const data = await send(URLS.claim, { ...options, body: { items, expectedUserId } });
+  if (!Array.isArray(data.results)) throw new AccountError('BAD_RESPONSE', '认领结果读取失败，重新打开「我的投稿」查看');
+  return data.results;
 }

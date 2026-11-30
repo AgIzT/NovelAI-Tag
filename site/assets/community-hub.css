@@ -176,6 +176,14 @@ html:has(> body.community-view) { scrollbar-color:color-mix(in srgb,CanvasText 4
   .hub-mode-rail #codexBtnText,.hub-mode-rail #communityAtlasBack { display:none }
   .hub-mode-rail #communityAtlasCompact { display:inline-block;min-width:0;overflow:hidden;text-overflow:ellipsis }
 }
+/* 窄桌面保留账号入口，书名使用已有短名，让法典切换按钮留得下文字。 */
+@media(min-width:901px) and (max-width:980px) {
+  .topbar:has(.account-anchor-wrap:not([hidden])) { gap:8px;padding-inline:12px }
+  .topbar:has(.account-anchor-wrap:not([hidden])) .search-wrap { min-width:208px }
+  .topbar:has(.account-anchor-wrap:not([hidden])) .hub-mode-rail #codexBtn { padding-inline:7px;min-width:72px;max-width:98px }
+  .topbar:has(.account-anchor-wrap:not([hidden])) :is(#codexBtnText,#communityAtlasBack) { display:none }
+  .topbar:has(.account-anchor-wrap:not([hidden])) #communityAtlasCompact { display:inline-block }
+}
 @media(min-width:601px) and (max-width:660px) {
   .topbar:has(.hub-mode-rail) { gap:4px;padding-inline:6px }
 }

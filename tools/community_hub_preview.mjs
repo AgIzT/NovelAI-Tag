@@ -9,6 +9,7 @@ import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, crc32 } from 'node:zlib';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
+import { makeAccountEnv } from './account-test-harness.mjs';
 import { SqliteD1, readMigrations } from './sqlite-d1-test-harness.mjs';
 import { rebuildCommunity } from '../functions/_lib.js';
 import { writeCanonical } from '../functions/_record-store.js';
@@ -22,6 +23,18 @@ import * as feedbackList from '../functions/api/feedback-public.js';
 import * as adminFeedback from '../functions/api/admin/feedback.js';
 import * as decideFeedback from '../functions/api/admin/feedback-decide.js';
 import * as deleteFeedback from '../functions/api/admin/feedback-delete.js';
+import * as accountCode from '../functions/api/account/code.js';
+import * as accountLogin from '../functions/api/account/login.js';
+import * as accountMe from '../functions/api/account/me.js';
+import * as accountLogout from '../functions/api/account/logout.js';
+import * as accountEmail from '../functions/api/account/email.js';
+import * as accountDelete from '../functions/api/account/delete.js';
+import * as accountSubmissions from '../functions/api/account/submissions.js';
+import * as claimSubmissions from '../functions/api/account/submissions/claim.js';
+import * as syncPull from '../functions/api/sync/pull.js';
+import * as syncPush from '../functions/api/sync/push.js';
+import * as snapshots from '../functions/api/sync/snapshots/index.js';
+import * as snapshotDay from '../functions/api/sync/snapshots/[day].js';
 import { onRequestGet as r2 } from '../functions/r2/[[key]].js';
 import { onRequest as share } from '../functions/share/[[path]].js';
 
@@ -199,6 +212,10 @@ const fixedTitles = [
 const classes = ['场景','构图','画风','动作','随手分享','人物'];
 const photos = [65, 2, 67, 14, 24, 47].map(i => 'nai5_community_pack_mengshen_' + String(i).padStart(4, '0') + '.jpg');
 const routes = new Map([
+  ['/api/account/code', accountCode], ['/api/account/login', accountLogin], ['/api/account/me', accountMe],
+  ['/api/account/logout', accountLogout], ['/api/account/email', accountEmail], ['/api/account/delete', accountDelete],
+  ['/api/account/submissions', accountSubmissions], ['/api/account/submissions/claim', claimSubmissions],
+  ['/api/sync/pull', syncPull], ['/api/sync/push', syncPush], ['/api/sync/snapshots', snapshots],
   ['/api/feedback', feedback], ['/api/feedback-public',feedbackList], ['/api/admin/feedback', adminFeedback],
   ['/api/admin/feedback-decide',decideFeedback], ['/api/admin/feedback-delete', deleteFeedback],
 ]);
@@ -224,10 +241,15 @@ function fixturePng() {
     chunk('IDAT',deflateSync(pixels)),chunk('IEND',[])]);
 }
 const png = fixturePng();
-const env = { STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE:'/r2', ADMIN_TOKEN:adminToken, COMMUNITY_LIKES_ENABLED:'true',
+const env = makeAccountEnv({
+  ACCOUNT_MAILER: { async fetch(_url, { body }) {
+    console.log('本机演示邮件 · ' + JSON.parse(body).subject);
+    return Response.json({ ok: true });
+  } },
+  STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE:'/r2', ADMIN_TOKEN:adminToken, COMMUNITY_LIKES_ENABLED:'true',
   RATE_LIMIT_SALT:'fixture-only', ENGAGEMENT_COOKIE_SECRET:'community-preview-only-demo-cookie-secret',
   COMMUNITY_DB:new SqliteD1(await readMigrations('0001_community_likes.sql','0002_engagement_tombstones.sql','0004_submission_guards.sql')),
-  ASSETS:{fetch: request=>staticResponse(new URL(request.url).pathname)} };
+  ASSETS:{fetch: request=>staticResponse(new URL(request.url).pathname)} });
 const localPhotos = await Promise.all(photos.map(async (name, index) => {
   try {
     const location = atlas ? (await atlasFile(atlas.images, ['nai5_community_pack', name]))?.file : resolve(site,'images','nai5_community_pack',name);
@@ -295,6 +317,10 @@ async function dispatch(context) {
   if (pathname === '/api/community' && method==='GET') return community(context);
   if (pathname === '/api/submit' && method==='POST') return submit(context);
   if (pathname === '/api/community-owner' && method==='POST') return owner(context);
+  if (/^\/api\/sync\/snapshots\/[^/]+$/.test(pathname) && method === 'GET') {
+    context.params.day = pathname.split('/').at(-1);
+    return snapshotDay.onRequestGet(context);
+  }
   if (/^\/api\/admin\/community(?:\/|$)/.test(pathname)) {
     context.params.path = pathname.split('/').slice(4);
     if (method==='GET') return moderation.onRequestGet(context);
@@ -348,7 +374,7 @@ server.listen(port,host,()=>{
     const route = new URLSearchParams({c:demoArtistBookId, entry:example.entryId});
     console.log('返图示例 · ' + example.name + '（' + example.count + ' 组） ' + base + '/?' + route);
   }
-  console.log('主站 '+base+'/    共创 '+base+'/?c=community\n审核 '+base+'/review.html    演示口令 '+adminToken+'\n两角色测试原图 '+base+'/demo/return.png\n关闭窗口即清空本次试投与审核数据。');
+  console.log('主站 '+base+'/    共创 '+base+'/?c=community\n审核 '+base+'/review.html    演示口令 '+adminToken+'\n两角色测试原图 '+base+'/demo/return.png\n登录可用 demo@example.com，验证码显示在本窗口。关闭窗口即清空本次账号、收藏与试投数据。');
   if (process.argv.includes('--open') && process.platform === 'win32') {
     const browser = spawn('explorer.exe', [base + '/?c=community'], { detached: true, windowsHide: true, stdio: 'ignore' });
     browser.on('error', () => console.warn('请在浏览器打开上方共创地址。'));

@@ -1,5 +1,6 @@
 import { toast } from './feedback.js';
 import { isMaskOpen } from './modal.js';
+import { topHistoryLayerId } from './browser-history.js';
 import { createLikeButton } from '../community/likes.js';
 
 let actions = { getEntries: () => [], openEntry: () => false, refreshEntries: null };
@@ -84,6 +85,9 @@ async function openAction(button, kind) {
   if (opening) return;
   opening = true;
   button.setAttribute('aria-busy', 'true');
+  const fromMore = button.dataset.more === 'submissions';
+  const accountTrigger = fromMore ? document.getElementById('moreBtn')
+    : button.dataset.pop === 'submissions' ? document.querySelector('[data-account-btn]') : null;
   try {
     const { submit, submissions } = await ensureDialogs();
     if (kind === 'submit') {
@@ -95,8 +99,9 @@ async function openAction(button, kind) {
     const replacing = isMaskOpen(document.getElementById('submitMask'));
     if (replacing) submit.closeSubmitDialog({ historyMode: 'none' });
     const trigger = replacing
-      ? document.querySelector('#communityCodexActions:not([hidden]) [data-open-submit]') || document.getElementById('communityHubEntry') || button : button;
-    submissions.openMySubmissions(trigger, { historyMode: replacing ? 'replace' : 'push' });
+      ? document.querySelector('#communityCodexActions:not([hidden]) [data-open-submit]') || document.getElementById('communityHubEntry') || button : accountTrigger || button;
+    const replaceMenu = fromMore && topHistoryLayerId() === 'more-menu';
+    submissions.openMySubmissions(trigger, { historyMode: replacing || replaceMenu ? 'replace' : 'push' });
   } catch (error) {
     console.warn('共创法典入口加载失败', error);
     toast('暂时无法打开，稍后重试', '!');

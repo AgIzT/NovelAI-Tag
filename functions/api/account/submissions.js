@@ -1,0 +1,33 @@
+import { accountSubmission } from '../../_account-submissions.js';
+import { accountsReady, fail, readSession, serverError, sessionHeaders, signedOut, unavailable } from '../../_account.js';
+import { findCommunityRecord, json, requireStorage, validId } from '../../_lib.js';
+
+const PAGE_SIZE = 20;
+
+export async function onRequestGet({ env, request }) {
+  if (!accountsReady(env)) return unavailable();
+  try {
+    const session = await readSession(env, request);
+    if (!session) return signedOut(request);
+    const cursor = new URL(request.url).searchParams.get('cursor');
+    const [time, id, ...rest] = cursor?.split('.') || [];
+    if (cursor !== null && (rest.length || !/^\d{1,15}$/.test(time) || !id || !validId(id))) {
+      return fail(400, 'BAD_REQUEST', '投稿列表游标无效，重新打开我的投稿');
+    }
+    const after = cursor ? 'AND (linked_at, submission_id) < (?, ?)' : '';
+    const { results } = await env.USER_DB.prepare(`
+      SELECT submission_id, linked_at FROM submission_owners WHERE user_id = ? ${after}
+      ORDER BY linked_at DESC, submission_id DESC LIMIT ?
+    `).bind(session.userId, ...(cursor ? [Number(time), id] : []), PAGE_SIZE + 1).all();
+    const storageFailure = results.length && requireStorage(env);
+    if (storageFailure) return storageFailure;
+    const page = results.slice(0, PAGE_SIZE);
+    const records = await Promise.all(page.map(row => findCommunityRecord(env, row.submission_id)));
+    const last = page.at(-1);
+    const nextCursor = results.length > PAGE_SIZE ? `${last.linked_at}.${last.submission_id}` : null;
+    return json({ ok: true, userId: session.userId, submissions: records.filter(Boolean).map(found => accountSubmission(env, found)),
+      nextCursor }, 200, sessionHeaders(session));
+  } catch (error) {
+    return serverError('account submissions list failed', error);
+  }
+}

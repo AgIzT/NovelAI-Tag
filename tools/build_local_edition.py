@@ -98,6 +98,9 @@ LOCAL_ASSET_IGNORE = shutil.ignore_patterns(
     "admin.js",
     "admin.css",
     "community*",
+    "account-ui*.js",
+    "account-client.js",
+    "favorites-sync.js",
 )
 
 
@@ -356,13 +359,14 @@ def create_local_site(product: Path):
         site / "assets",
         ignore=LOCAL_ASSET_IGNORE,
     )
-    # index.html 用 /favicon.ico 给不认 SVG 图标的浏览器兜底，它放在站点根目录，不在 assets 里
     for name, content in LOCAL_COMMUNITY_MODULES.items():
         (site / "assets/app" / name).write_text(content, encoding="utf-8")
-    # 主站对投稿的入口保持相同的模块签名，本地版只留空实现。
+    # 收藏视图沿用 account-slots.js 提供的离线提示，账号入口与投稿器只留初始化签名。
+    (site / "assets/app/account-ui.js").write_text("export function setupAccountUi() {}\n", encoding="utf-8")
     composer = site / "assets/community/compose-entry.js"
     composer.parent.mkdir(exist_ok=True)
     composer.write_text("export function initCommunityComposer() {}\n", encoding="utf-8")
+    # index.html 用 /favicon.ico 给不认 SVG 图标的浏览器兜底。
     shutil.copy2(ROOT / "site" / "favicon.ico", site / "favicon.ico")
     html = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
     html = html.replace(

@@ -118,8 +118,12 @@ body.dark .account-login-pill{background:rgba(255,255,255,.06);border-color:var(
 .more-account-card b.is-plain{font-family:var(--font-ui)}
 .more-account-card-state{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:var(--muted);flex:none}
 .more-account-card small{display:block;font-size:11px;color:var(--muted);margin-top:3px}
-.more-account-card-actions{display:flex;gap:6px;margin-top:8px}
+.more-account-card-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .more-account-card-actions button{flex:1}
+.more-account-card-actions [data-more="submissions"]{flex-basis:100%;display:flex;align-items:center;justify-content:center;gap:6px}
+.more-account-card-actions [data-claim-badge]{margin-top:0}
+.more-account-card [data-claim-badge],.ap-item [data-claim-badge]{color:var(--accent)}
+[data-claim-badge][hidden]{display:none}
 
 @media (max-width:900px){
   .account-anchor-wrap{display:none !important}
@@ -269,6 +273,9 @@ body.dark .sync-pill.is-error,body.dark .sync-pill.is-expired{color:#fca5a5}
 .sec-head p{margin:3px 0 0;font-size:12px;color:var(--muted);line-height:1.5}
 .sec-head-actions{display:flex;gap:6px;flex-wrap:wrap;flex:none}
 .sec-card.is-danger .sec-head h3{color:var(--danger-text)}
+.acct-withdraw{display:flex;align-items:baseline;gap:7px;margin-top:12px;font-size:13px;font-weight:700}
+.acct-withdraw input{accent-color:var(--accent)}
+.acct-withdraw + .inline-hint{margin:4px 0 12px 22px}
 .sec-divider{margin-top:11px;padding-top:11px;border-top:1px dashed var(--line)}
 
 /* 合并预览三格统计 */

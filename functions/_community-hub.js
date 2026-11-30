@@ -30,7 +30,7 @@ function mediaUrl(path) {
   return communityHttpUrl(path);
 }
 
-function safeForActivity(entry) {
+export function safeForActivity(entry) {
   const rating = String(entry.rating || entry.level || '').trim().toLowerCase();
   return !entry.nsfw && (!rating || ['safe', 'general', 'sfw'].includes(rating))
     && !(entry.images || []).some(im => im?.label === 'nsfw');

@@ -425,14 +425,21 @@ export async function userEmailHash(env, userId) {
 }
 
 // 注销：一个 batch 删掉账号、会话、云端收藏和投稿关联。云端历史在 R2，由调用方另删。
-export async function deleteUserRows(env, userId, hash) {
+export async function deleteUserRows(env, userId, hash, checkedSubmissions = null) {
   const db = env.USER_DB;
   const tables = ['fav_memberships', 'fav_folders', 'fav_items', 'sync_receipts', 'sync_state', 'submission_owners', 'sessions', 'account_numbers'];
-  await db.batch([
-    ...tables.map(table => db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId)),
-    db.prepare('DELETE FROM login_codes WHERE email_hash = ? OR user_id = ?').bind(hash, userId),
-    db.prepare('DELETE FROM users WHERE id = ?').bind(userId),
+  // 账号存续期间关联只增不减。在同一事务核对走过的行数，防止漏撤游标之后新加入的投稿。
+  const guard = checkedSubmissions === null ? '' : ' AND (SELECT COUNT(*) FROM submission_owners WHERE user_id = ?) = ?';
+  const guardValues = checkedSubmissions === null ? [] : [userId, checkedSubmissions];
+  const results = await db.batch([
+    db.prepare(`DELETE FROM users WHERE id = ? AND email_hash = ?${guard} RETURNING id`).bind(userId, hash, ...guardValues),
+    ...tables.map(table => db.prepare(`DELETE FROM ${table} WHERE user_id = ? AND NOT EXISTS (SELECT 1 FROM users WHERE id = ?)`)
+      .bind(userId, userId)),
+    db.prepare(`DELETE FROM login_codes WHERE NOT EXISTS (SELECT 1 FROM users WHERE id = ?)
+      AND (user_id = ? OR (email_hash = ? AND NOT EXISTS (SELECT 1 FROM users WHERE email_hash = ?)))`)
+      .bind(userId, userId, hash, hash),
   ]);
+  return rows(results[0]).length > 0;
 }
 
 export async function deleteUserSnapshots(env, userId) {

@@ -103,12 +103,14 @@ ${actionsSource}`));
   const list = { innerHTML: '' };
   const panel = new Button();
   panel.isConnected = false;
-  panel.querySelector = selector => selector === '.my-submissions-list' ? list : null;
+  panel.querySelector = selector => selector === '.my-submissions-list' ? list : new Button();
+  panel.querySelectorAll = () => [];
   const opened = [];
   const closed = [];
   globalThis.document = {
     activeElement: null,
     createElement: () => panel,
+    addEventListener() {},
     body: { appendChild: node => { node.isConnected = true; } },
     querySelectorAll: () => [],
   };
@@ -119,6 +121,7 @@ ${actionsSource}`));
 const bindBackdropDismiss = () => {};
 const configureMask = () => {};
 const ownerRecords = () => new Map();
+const submissionAccountState = () => ({ available:false, user:null });
 const isEntryNsfw = () => false;
 const isR18gEntry = () => false;
 const trapFocus = () => {};
@@ -135,6 +138,7 @@ ${submissionsSource}`));
   });
   assert.equal(panel.className, 'community-mask community-action-mask');
   assert.match(list.innerHTML, /已公开/);
+  assert.match(list.innerHTML, /更早的投稿没有管理凭据/);
   submissions.openMySubmissions(null, { historyMode: 'replace' });
   assert.deepEqual(opened.at(-1)?.[2], { historyMode: 'replace' }, '投稿成功后查看我的投稿应替换当前历史层');
   const row = new Button();

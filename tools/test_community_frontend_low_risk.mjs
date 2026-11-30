@@ -54,6 +54,7 @@ const SUBMIT_DISABLED_MESSAGE = '';
 const readImageParams = (...args) => globalThis.${testKey}.readImageParams(...args);
 const safeStorageSet = () => true;
 const saveOwnerRecord = () => true;
+const submissionAccountState = () => ({ available:false, user:null });
 const titleFor = item => item.title;
 const homepage = value => value;
 const submissionBody = () => new FormData();

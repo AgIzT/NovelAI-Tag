@@ -1,0 +1,42 @@
+import { accountsReady, crossOrigin, fail, isSameOriginWrite, readJsonBody, readSession,
+  serverError, sessionHeaders, signedOut, unavailable } from '../../../_account.js';
+import { linkSubmissions } from '../../../_account-submissions.js';
+import { matchesOwnerToken } from '../../../_community-owner.js';
+import { findCommunityRecord, json, requireStorage, validId } from '../../../_lib.js';
+
+export async function onRequestPost({ env, request }) {
+  if (!accountsReady(env)) return unavailable();
+  if (!isSameOriginWrite(request)) return crossOrigin();
+  const body = await readJsonBody(request, 12 * 1024);
+  if (body.response) return body.response;
+  const { items, expectedUserId } = body.data;
+  if (!Array.isArray(items) || !items.length || items.length > 50) return fail(400, 'BAD_REQUEST', '每次可认领 1 至 50 篇投稿');
+  try {
+    const session = await readSession(env, request);
+    if (!session) return signedOut(request);
+    if (expectedUserId !== undefined && expectedUserId !== session.userId) {
+      return fail(409, 'ACCOUNT_CHANGED', '登录账号已变更，确认账号后重新认领');
+    }
+    const unavailableStorage = requireStorage(env);
+    if (unavailableStorage) return unavailableStorage;
+    const checked = [];
+    const digests = new Map();
+    for (const item of items) {
+      const id = typeof item?.id === 'string' ? item.id : '';
+      let valid = false;
+      if (validId(id) && typeof item.ownerToken === 'string' && /^[a-f0-9]{64}$/.test(item.ownerToken)) {
+        if (!digests.has(id)) digests.set(id, (await findCommunityRecord(env, id))?.record.ownerDigest);
+        valid = await matchesOwnerToken(item.ownerToken, digests.get(id));
+      }
+      checked.push({ id, valid });
+    }
+    const ids = [...new Set(checked.filter(row => row.valid).map(row => row.id))];
+    const owners = await linkSubmissions(env, ids, session.userId, 'claim');
+    if (ids.some(id => !owners.has(id))) return signedOut(request);
+    const results = checked.map(({ id, valid }) => ({ id,
+      status: !valid ? 'invalid' : owners.get(id) === session.userId ? 'linked' : 'other_account' }));
+    return json({ ok: true, results }, 200, sessionHeaders(session));
+  } catch (error) {
+    return serverError('account submission claim failed', error);
+  }
+}

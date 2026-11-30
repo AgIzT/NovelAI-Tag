@@ -21,6 +21,10 @@ TOPIC = {'title': '', 'tag': '', 'revision': ''}
 POSTS = []
 JOB = {}
 PRIVATE = {}
+ACCOUNT = {'id': 'composer-account', 'emailMasked': 'dr***@example.org', 'uid': 1}
+account_signed_in = False
+ACCOUNT_WORKS = {'remote-only'}
+CLAIMS = []
 ADMIN = [dict(fixture_entry(n, f'快审样本 {n}'), status='pending', codexConsentVersion=1, codexConsentAt=123)
          for n in (2, 3, 4)]
 REVIEWS = []
@@ -48,6 +52,11 @@ def png(number):
 class Server(Handler):
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == '/api/account/me':
+            return self.reply({'ok': True, 'user': ACCOUNT}) if account_signed_in else self.reply({'code': 'SIGNED_OUT'}, status=401)
+        if path == '/api/account/submissions':
+            rows = [dict(id=key, createdAt=1200, thumbnail='', **PRIVATE[key]) for key in sorted(ACCOUNT_WORKS)]
+            return self.reply({'ok': True, 'userId': ACCOUNT['id'], 'submissions': rows, 'nextCursor': None})
         if path == '/api/admin/community/topic':
             return self.reply({'ok': True, 'topic': TOPIC})
         if path == '/api/admin/community/stats':
@@ -63,7 +72,7 @@ class Server(Handler):
         return super().do_GET()
 
     def do_POST(self):
-        global TOPIC
+        global TOPIC, account_signed_in
         path = urlparse(self.path).path
         body = self.rfile.read(int(self.headers.get('content-length', 0)))
         if path == '/api/submit':
@@ -78,10 +87,38 @@ class Server(Handler):
                 PRIVATE[JOB[key]] = {'status': 'pending', 'comment': fields['comment'], 'title': fields['title']}
                 if len(POSTS) == 2:
                     return self.reply({'error': '响应中断，请重试'}, status=503)
-            return self.reply({'ok': True, 'id': JOB[key], 'ownerToken': 'local-' + JOB[key]})
+            if account_signed_in:
+                assert fields['expectedUserId'] == ACCOUNT['id']
+                ACCOUNT_WORKS.add(JOB[key])
+            return self.reply({'ok': True, 'id': JOB[key], 'ownerToken': 'local-' + JOB[key], 'accountLinked': account_signed_in})
         data = json.loads(body)
+        if path == '/api/account/code':
+            return self.reply({'ok': True, 'expiresAt': 123456, 'resendAfter': 60})
+        if path == '/api/account/login':
+            assert data['code'] == '123456'
+            account_signed_in = True
+            return self.reply({'ok': True, 'user': ACCOUNT})
+        if path == '/api/sync/pull':
+            return self.reply({'ok': True, 'items': [], 'folders': [], 'memberships': [], 'generation': 1, 'cursor': 0, 'more': False})
+        if path == '/api/sync/push':
+            return self.reply({'ok': True, 'seq': 0, 'results': []})
+        if path == '/api/account/submissions/claim':
+            assert account_signed_in and data['expectedUserId'] == ACCOUNT['id']
+            results = []
+            for item in data['items']:
+                key = item['id']
+                assert item['ownerToken'] == 'local-' + key
+                status = 'other_account' if key == 'owned-1' else 'linked'
+                if status == 'linked':
+                    ACCOUNT_WORKS.add(key)
+                results.append({'id': key, 'status': status})
+            CLAIMS.append(results)
+            return self.reply({'ok': True, 'results': results})
         if path == '/api/community-owner':
-            assert self.headers.get('Authorization') == 'Bearer local-' + data['id']
+            if self.headers.get('Authorization'):
+                assert self.headers['Authorization'] == 'Bearer local-' + data['id']
+            else:
+                assert account_signed_in and data['id'] in ACCOUNT_WORKS
             status = PRIVATE[data['id']]
             if data['action'] == 'withdraw':
                 status['status'] = 'withdrawn'
@@ -118,6 +155,7 @@ class Server(Handler):
 
 
 def main(out=OUT):
+    global account_signed_in
     out.mkdir(parents=True, exist_ok=True)
     server = ThreadingHTTPServer(('127.0.0.1', 0), Server)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -133,6 +171,7 @@ def main(out=OUT):
         install_error_capture(cdp)
         cdp.command('Page.addScriptToEvaluateOnNewDocument', {'source': """
             localStorage.setItem('fadian-motion','off');localStorage.setItem('fadian-onboarding-v1-done','1');
+            sessionStorage.setItem('fadian-account-available','1');
             sessionStorage.setItem('strings-admin-token','local-fixture');"""})
         navigate(cdp, base + '/?c=sample')
         wait_for(cdp, "document.querySelectorAll('.card').length", 'atlas init')
@@ -292,6 +331,66 @@ def main(out=OUT):
         assert any(row['comment'] == '改后的说明' for row in PRIVATE.values())
         check_no_errors(cdp)
 
+        # 匿名成功后只认领本次作品；另一台设备的稿件只用会话即可管理。
+        PRIVATE['remote-only'] = {'status': 'rejected', 'comment': '', 'title': '另一台设备的作品', 'reason': '缺少说明'}
+        navigate(cdp, base + '/?c=community')
+        seed_files()
+        wait_for(cdp, "document.querySelector('[data-hub-join]')?.offsetWidth>0", 'gallery ready for account test')
+        assert image_event('body', 'drop')
+        wait_for(cdp, "document.querySelector('#subAccount [data-submit-login]')?.offsetWidth>0 && !!document.querySelector('.sub-preview')", 'guest draft')
+        fill('#subTitle', '保留标题')
+        fill('#subComment', '保留说明')
+        click('[data-submit-login]')
+        wait_for(cdp, "!!document.querySelector('#accountDialog.show #accountEmailInput')", 'login above draft')
+        click('#accountDialog [data-dialog-close]')
+        wait_for(cdp, "!document.querySelector('#accountDialog.show') && !!document.querySelector('#submitMask.show')", 'return to draft')
+        assert cdp.eval("document.querySelector('#subTitle').value==='保留标题' && document.querySelector('#subComment').value==='保留说明' && document.querySelector('#subPreviewImage').src.startsWith('blob:')")
+        click('#subConsent')
+        click('#subGo')
+        wait_for(cdp, "document.querySelector('[data-bind-submission]')?.offsetWidth>0", 'explicit success claim button')
+        click('[data-bind-submission]')
+        fill('#accountEmailInput', 'draft@example.org')
+        click('#accountDialog [data-send]')
+        wait_for(cdp, "!!document.querySelector('#accountDialog .otp-cell')", 'login code')
+        fill('#accountDialog .otp-cell', '123456')
+        wait_for(cdp, "document.querySelector('#subSuccessNote').textContent.includes('已加入账号')", 'login and bind single work')
+        assert CLAIMS == [[{'id': 'owned-3', 'status': 'linked'}]], CLAIMS
+        click('#subSuccess [data-my-submissions-open]')
+        wait_for(cdp, "document.querySelector('[data-claim-action=claim]')?.offsetWidth>0", 'local and cross-device works')
+        assert cdp.eval("document.querySelectorAll('.compose-owner-record').length===4")
+        click('[data-owner-filter=rejected]')
+        assert cdp.eval("document.querySelectorAll('.compose-owner-record').length===1 && document.querySelector('.my-submissions-list').textContent.includes('缺少说明')")
+        click('[data-owner-action=withdraw][data-id=remote-only]')
+        click('[data-owner-action=confirm-withdraw]')
+        wait_for(cdp, "document.querySelector('[data-owner-message]').textContent.includes('已撤回')", 'session-only withdrawal')
+        click('[data-owner-filter=""]')
+        click('[data-claim-action=claim]')
+        wait_for(cdp, "document.querySelector('[data-claim-report]').textContent.includes('已在另一个账号下') && !document.querySelector('[data-claim-action=claim]')", 'manual claim outcomes')
+        assert len(CLAIMS) == 2 and {r['id'] for r in CLAIMS[1]} == {'owned-1', 'owned-2'}
+        screenshot(cdp, out, 'account-submissions')
+        check_no_errors(cdp)
+
+        account_signed_in = False
+        navigate(cdp, base + '/?c=community')
+        wait_for(cdp, "document.querySelector('[data-hub-join]')?.offsetWidth>0", 'gallery after session expired')
+        seed_files()
+        assert image_event('body', 'drop')
+        wait_for(cdp, "document.querySelector('#subAccount [data-submit-login]')?.offsetWidth>0 && !!document.querySelector('.sub-preview')", 'draft after expiry')
+        fill('#subTitle', '登录前填的标题')
+        fill('#subComment', '登录前填的说明')
+        click('[data-submit-login]')
+        fill('#accountEmailInput', 'draft@example.org')
+        click('#accountDialog [data-send]')
+        wait_for(cdp, "!!document.querySelector('#accountDialog .otp-cell')", 'draft login code')
+        fill('#accountDialog .otp-cell', '123456')
+        wait_for(cdp, "!document.querySelector('#accountDialog.show') && document.querySelector('#submitMask.show #subAccount').textContent.includes('dr***@example.org')", 'signed-in draft')
+        assert cdp.eval("document.querySelector('#subTitle').value==='登录前填的标题' && document.querySelector('#subComment').value==='登录前填的说明' && document.querySelector('.sub-preview img').src.startsWith('blob:')")
+        click('#subConsent')
+        click('#subGo')
+        wait_for(cdp, "document.querySelector('#subSuccessNote').textContent.includes('已关联账号') && !document.querySelector('[data-bind-submission]').offsetWidth", 'signed-in submission automatically linked')
+        assert len(CLAIMS) == 2 and POSTS[-1]['expectedUserId'] == ACCOUNT['id']
+        check_no_errors(cdp)
+
         navigate(cdp, base + '/review.html')
         wait_for(cdp, "!document.querySelector('#app').hidden", 'review login')
         click('#communityTopicBtn')
@@ -378,9 +477,12 @@ def main(out=OUT):
             'status': 'PASS', 'atlasUnclaimedRequests': atlas_requests, 'inspectionSubmitRequests': 0,
             'unclaimed': ['search input', 'relay panel and textarea', 'settings dialog'],
             'galleryDrafts': ['drop', 'paste'], 'submittedFixtureWorks': len(JOB),
+            'accountSubmissions': ['draft login and cancel preserve files and fields', 'claim only submitted work',
+                                   'account and local receipts deduplicated', 'status filters and rejection reason',
+                                   'session-only withdrawal', 'explicit claim with conflict', 'signed-in submission'],
             'previewFeatured': ['dashboard', 'empty pending', 'feature', 'refresh', 'clear', 'excluded from batch']
         }, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-        print('PASS atlas and site search leave image gestures alone, explicit local inspection, gallery drop and paste, consent, per-image roles, batch retry, owner edit/withdraw, topic, review hotkeys, mobile controls')
+        print('PASS atlas and site search, local inspection, gallery drafts, batch retry, account login with draft, claim, filters, session withdrawal, topic, review hotkeys, mobile controls')
         return 0
     finally:
         if cdp: cdp.close()

@@ -1,44 +1,39 @@
 import { json, err, validId, requireStorage, cleanText, LIMITS, findCommunityRecord, moveCommunityRecord,
   hasPublicHistory, rebuildCommunityAfterWrite, recoverLegacyPublicHistory } from '../_lib.js';
 import { queueCommunityNotification } from '../_community-notify.js';
-import { digestHex } from '../_community-owner.js';
+import { matchesOwnerToken, ownerReceipt, withdrawSubmission } from '../_community-owner.js';
+import { submissionOwner, submissionSession } from '../_account-submissions.js';
+import { sessionHeaders } from '../_account.js';
 import { countPendingRecords } from '../_record-store.js';
 import { reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
-
-function receipt(found) {
-  const record = found.record;
-  const status = record.withdrawnAt ? 'withdrawn' : found.status;
-  return json({ ok: true, id: record.id, title: record.title, comment: record.comment, status,
-    reason: status === 'rejected' ? record.publicReason || '' : '' });
-}
 
 export async function onRequestPost(context) {
   const { request, env } = context;
   const unavailable = requireStorage(env);
   if (unavailable) return unavailable;
   const token = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('authorization') || '')?.[1];
-  if (!token) return err('缺少本次投稿的管理凭据', 403);
   let body;
   try { body = await request.json(); } catch { return err('请求格式无效'); }
-  if (!validId(String(body?.id || ''))) return err('投稿凭据无效', 403);
+  if (typeof body?.id !== 'string' || !validId(body.id)) return err('投稿凭据无效', 403);
   try {
+    const session = token ? null : await submissionSession(env, request);
+    if (!token && !session) return err('缺少本次投稿的管理凭据', 403);
     let found = await findCommunityRecord(env, body.id);
-    if (!found || await digestHex(token) !== found.record.ownerDigest) return err('投稿凭据无效', 403);
+    let account = session;
+    if (!found || !await matchesOwnerToken(token, found.record.ownerDigest)) {
+      if (token) account = await submissionSession(env, request);
+      if (!account || !found || await submissionOwner(env, body.id) !== account.userId) return err('投稿凭据无效', 403);
+    }
+    const receipt = item => json({ ok: true, ...ownerReceipt(item) }, 200, sessionHeaders(account));
     if (body.action === 'status') return receipt(found);
     if (body.action !== 'edit' && body.action !== 'withdraw') return err('未知投稿操作');
-    found = await recoverLegacyPublicHistory(env, found);
     if (body.action === 'withdraw') {
-      if (!found.record.withdrawnAt) {
-        const saved = await moveCommunityRecord(env, found, 'deleted', {
-          fields: { withdrawnAt: Date.now(), previousStatus: found.status }, rebuild: false,
-        });
-        found.status = 'deleted';
-        found.record = saved;
-      }
+      found = await withdrawSubmission(env, found);
       // 写权威记录成功、更新公开列表失败后，重复撤回只需再同步列表。
       await rebuildCommunityAfterWrite(env);
       return receipt(found);
     }
+    found = await recoverLegacyPublicHistory(env, found);
     if (found.record.withdrawnAt || !['approved', 'pending'].includes(found.status)) {
       if (hasPublicHistory(found.record)) await rebuildCommunityAfterWrite(env);
       return err('此状态不支持修改说明', 409);

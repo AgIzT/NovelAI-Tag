@@ -6,12 +6,14 @@ import {
   normImageParams, COMMUNITY_STATUSES, imagePromptFields, communityHttpUrl, communityRef, characterSlots,
 } from '../_lib.js';
 import { digestHex, priorSubmission, submissionIdentity, validRequestKey } from '../_community-owner.js';
+import { linkSubmissions, submissionOwner, submissionSession } from '../_account-submissions.js';
+import { ACCOUNT_COOKIE, cookieValue, crossOrigin, fail, isSameOriginWrite, serverError, sessionHeaders } from '../_account.js';
 import { queueCommunityNotification } from '../_community-notify.js';
 import { canonicalKey, writeCanonical, countPendingRecords } from '../_record-store.js';
 import { sniffImageKind, readPngSize, extractTextParams } from '../_params_core.js';
 import { reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
 
-// POST /api/submit — 游客投稿（multipart 表单）
+// POST /api/submit — 游客或已登录用户投稿（multipart 表单）
 // 流程：字段/图片校验 → 压缩图 + 原图写入 R2 待审区
 // 图片字段：images=压缩图(瀑布流用) / originals=原图(放大与参数保全用,文件名=对应序号)
 //          / imagesMeta=JSON [{width,height,params}]（客户端读出的尺寸与隐写参数声明）
@@ -141,7 +143,26 @@ export async function onRequestPost(context) {
   const headerKey = request.headers.get('Idempotency-Key') || '';
   if (headerKey && !validRequestKey(headerKey)) return err('投稿请求标识无效');
   let identity = headerKey ? await submissionIdentity(headerKey) : null;
-  const success = () => json({ ok: true, id: identity.id, ownerToken: identity.token }, 201);
+  if (cookieValue(request, ACCOUNT_COOKIE) && !isSameOriginWrite(request)) return crossOrigin();
+  let session;
+  try { session = await submissionSession(env, request); }
+  catch (error) { return serverError('submission session check failed', error); }
+  async function success(newSubmission = false) {
+    let accountLinked = false;
+    if (session) {
+      try {
+        // 重放只确认既有归属。访客提交后切换账号，需要用户明确点「加入账号」。
+        const owner = newSubmission
+          ? (await linkSubmissions(env, [identity.id], session.userId, 'submit')).get(identity.id)
+          : await submissionOwner(env, identity.id);
+        accountLinked = owner === session.userId;
+      } catch {
+        // 权威稿件已写成功。始终交回管理凭据，允许稍后手动认领。
+        console.warn('account submission link unavailable');
+      }
+    }
+    return json({ ok: true, id: identity.id, ownerToken: identity.token, accountLinked }, 201, sessionHeaders(session));
+  }
   if (identity && await priorSubmission(env, identity)) return success();
   const contentLength = Number(request.headers.get('content-length') || 0);
   const multipartAllowance = 8 * 1024 * 1024;
@@ -156,6 +177,9 @@ export async function onRequestPost(context) {
 
   let form;
   try { form = await request.formData(); } catch { return err('投稿请求格式无效，重新打开投稿表单后提交'); }
+  if (form.has('expectedUserId') && form.get('expectedUserId') !== (session?.userId || '')) {
+    return fail(409, 'ACCOUNT_CHANGED', '登录账号已变更，确认投稿账号后重试');
+  }
 
   if (form.get('consent') !== '1') return err('请先确认作品为本人生成或已获授权，并同意公开展示与提供原图参数');
   const requestKey = String(form.get('requestKey') || headerKey);
@@ -306,5 +330,5 @@ export async function onRequestPost(context) {
     throw error;
   }
   if (typeof context.waitUntil === 'function') context.waitUntil(queueCommunityNotification(env, record));
-  return success();
+  return success(true);
 }

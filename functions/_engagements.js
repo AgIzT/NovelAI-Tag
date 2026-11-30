@@ -134,6 +134,10 @@ export async function rateIdentifier(salt, type, value) {
   return bytesToBase64Url(bytes);
 }
 
+export function verifyIdentifier(salt, type, value, signature) {
+  return verifyText(salt, `${type}:${value}`, signature);
+}
+
 function rows(result) {
   return Array.isArray(result && result.results) ? result.results : [];
 }

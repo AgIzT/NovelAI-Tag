@@ -4,7 +4,8 @@ import { DEFAULT_COMMUNITY_CATEGORY, LIMITS, SUBMIT_CATEGORIES, SUBMIT_DISABLED,
 import { readImageParams } from './png-metadata.js';
 import { rememberOwnedRecord } from '../app/local-ownership.js';
 import { COMMUNITY_SUBMISSIONS_KEY } from './my-submissions.js';
-import { saveOwnerRecord } from './owner-records.js';
+import { claimOutcomeLabel, claimOwnerRecords, saveOwnerRecord } from './owner-records.js';
+import { loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
 import { homepage, imageDraft, sensitiveHint, submissionBody, titleFor } from './compose-core.js';
 import { categoryReason, characterEditor, sourceLabel } from './compose-display.js';
 import { $, $$, escHtml, safeStorageGet, safeStorageSet } from './utils.js';
@@ -24,6 +25,8 @@ let parsing = 0;
 let generation = 0;
 let addQueue = Promise.resolve();
 let onSubmitted = null;
+let unlinkedReceipts = [];
+let bindingReceipts = false;
 
 function readAuthor() {
   try { return JSON.parse(safeStorageGet(AUTHOR_PREF)) || {}; } catch { return {}; }
@@ -44,6 +47,9 @@ export function initSubmitDialog(options = {}) {
   });
   $('[data-close-submit]', submitMask).onclick = () => closeSubmitDialog();
   $('[data-submit-another]', submitMask).onclick = () => { showForm(); $('#subDrop').focus(); };
+  $('[data-submit-login]', submitMask).onclick = () => { void loginForSubmissions().catch(error => showError(error.message)); };
+  $('[data-bind-submission]', submitMask).onclick = bindSubmitted;
+  document.addEventListener('account:changed', paintAccount);
   $('#subDrop').onclick = () => { if (!busy) $('#subFile').click(); };
   $('#subFile').onchange = event => { addFiles(event.target.files); event.target.value = ''; };
   $('#subDrop').ondragover = event => { event.preventDefault(); event.currentTarget.classList.add('is-over'); };
@@ -169,10 +175,45 @@ export function closeSubmitDialog(options = {}) {
 }
 
 function showForm() {
+  unlinkedReceipts = [];
   submitForm.classList?.remove('is-success');
   if ($('#subSuccess')) $('#subSuccess').hidden = true;
   if ($('#submitTitle')) $('#submitTitle').textContent = '投稿到共创广场';
   if ($('#subWork')) paint();
+}
+
+function paintAccount() {
+  const strip = $('#subAccount');
+  if (!strip) return;
+  const { available, user } = submissionAccountState();
+  strip.hidden = !available;
+  strip.querySelector('span').textContent = user
+    ? '投稿将关联到 ' + user.emailMasked + '，换设备也可改说明或撤回。'
+    : '当前为免登录投稿，管理凭据仅存在本机浏览器。';
+  const login = strip.querySelector('[data-submit-login]');
+  login.hidden = Boolean(user);
+  login.disabled = busy;
+  const bind = $('[data-bind-submission]', submitMask);
+  bind.hidden = !available || !unlinkedReceipts.length;
+  bind.disabled = bindingReceipts;
+  bind.textContent = user ? '将本次投稿加入账号' : unlinkedReceipts.length > 1 ? '登录并绑定本次投稿' : '登录并绑定此投稿';
+}
+
+async function bindSubmitted() {
+  if (bindingReceipts || !unlinkedReceipts.length) return;
+  const current = generation, receipts = unlinkedReceipts.slice();
+  bindingReceipts = true; paintAccount();
+  try {
+    const user = submissionAccountState().user || await loginForSubmissions();
+    if (!user || current !== generation) return;
+    const results = await claimOwnerRecords(receipts, user.id);
+    if (current !== generation || submissionAccountState().user?.id !== user.id) return;
+    const titles = new Map(receipts.map(row => [row.id, row.title]));
+    $('#subSuccessNote').textContent = results.map(row => '《' + titles.get(row.id) + '》' + claimOutcomeLabel(row.status)).join('；') + '。';
+    unlinkedReceipts = [];
+  } catch (error) {
+    if (current === generation) $('#subSuccessNote').textContent = error.message;
+  } finally { bindingReceipts = false; paintAccount(); }
 }
 
 function showError(message = '') { const box = $('#subErr'); if (box) box.textContent = message; }
@@ -316,6 +357,7 @@ function paintBatch() {
 }
 
 function paint() {
+  paintAccount();
   const item = files[activeIndex], has = Boolean(item);
   $('#subWork').hidden = !has; $('#subGo').hidden = !has;
   submitForm.classList.toggle('has-files', has);
@@ -393,6 +435,7 @@ async function submitCommunity(event) {
   if (error) { showError(error); return; }
   const current = generation;
   const split = mode === 'batch';
+  const account = submissionAccountState();
   const jobs = split ? files.filter(item => !item.submitted).map(item => [item]) : [files.slice()];
   const common = {
     submitter: $('#subName').value.trim(), authorUrl: $('#subAuthorUrl').value.trim(), comment: $('#subComment').value.trim(),
@@ -407,6 +450,7 @@ async function submitCommunity(event) {
       const requestKey = split ? first.requestKey : groupKey;
       const details = {...common, title:entry.title || titleFor(first), category:entry.category, nsfw:entry.nsfw, requestKey};
       const body = (split ? first.frozen : frozenGroup) || submissionBody(group, details);
+      if (account.available && !body.has('expectedUserId')) body.set('expectedUserId', account.user?.id || '');
       if (split) first.frozen = body; else frozenGroup = body;
       let result;
       try {
@@ -424,18 +468,23 @@ async function submitCommunity(event) {
       for (const item of group) { item.submitted = true; item.frozen = null; item.error = ''; }
       const record = {id:result.id, title:details.title, createdAt:Date.now()};
       rememberOwnedRecord(COMMUNITY_SUBMISSIONS_KEY, record);
-      if (result.ownerToken) localOnly = !saveOwnerRecord({...record, ownerToken:result.ownerToken,
-        thumbnail: details.nsfw || first.nsfw ? '' : first.receiptThumbnail}) || localOnly;
+      if (result.ownerToken) {
+        const receipt = {...record, ownerToken:result.ownerToken, thumbnail: details.nsfw || first.nsfw ? '' : first.receiptThumbnail};
+        first.unlinkedReceipt = result.accountLinked ? null : receipt;
+        localOnly = !saveOwnerRecord(receipt) || localOnly;
+      }
       onSubmitted?.(record);
       paint();
     }
     safeStorageSet(AUTHOR_PREF, JSON.stringify({name:common.submitter, url:homepage(common.authorUrl)}));
     frozenGroup = null;
     if (current === generation) {
+      unlinkedReceipts = files.map(item => item.unlinkedReceipt).filter(Boolean);
       reset();
       submitForm.classList.add('is-success'); $('#subSuccess').hidden = false;
       $('#submitTitle').textContent = '投稿已提交';
-      $('#subSuccessNote').textContent = localOnly ? '已送审。本浏览器未能保存撤回凭据，本页关闭前仍可管理。' : '可在「我的投稿」查看审核结果。';
+      $('#subSuccessNote').textContent = localOnly && unlinkedReceipts.length ? '已送审。本浏览器未能保存撤回凭据，本页关闭前仍可管理。'
+        : submissionAccountState().user && !unlinkedReceipts.length ? '已关联账号，可在「我的投稿」查看审核结果。' : '可在「我的投稿」查看审核结果。';
       $('[data-my-submissions-open]', $('#subSuccess'))?.focus();
     } else {
       for (const item of files.filter(item => item.submitted)) URL.revokeObjectURL(item.url);

@@ -1,5 +1,14 @@
+import { claimAccountSubmissions } from '../app/account-client.js';
+import { submissionAccountState } from '../app/account-slots.js';
+
 const PREFIX = 'fadian-community-owner-v1:';
 const memory = new Map();
+let lastClaimUser = null;
+const claimOutcomes = new Map();
+
+function receiptsChanged() {
+  globalThis.document?.dispatchEvent(new Event('community:receipts-changed'));
+}
 
 export function saveOwnerRecord(record) {
   memory.set(record.id, record);
@@ -13,7 +22,7 @@ export function saveOwnerRecord(record) {
       globalThis.localStorage.setItem(PREFIX + record.id, JSON.stringify(receipt));
       return true;
     } catch { return false; }
-  }
+  } finally { receiptsChanged(); }
 }
 
 export function ownerRecords() {
@@ -31,10 +40,37 @@ export function ownerRecords() {
   return records;
 }
 
+export function pendingClaimRecords(accountRows) {
+  const linked = new Set(accountRows.map(row => row.id));
+  const userId = submissionAccountState().user?.id;
+  return [...ownerRecords().values()].filter(row => !linked.has(row.id)
+    && !(userId && lastClaimUser === userId && claimOutcomes.has(row.id)));
+}
+
+// 只处理用户刚确认的凭据。跨标签切换账号时，服务端也核对本次确认的账号。
+export async function claimOwnerRecords(records, userId, onBatch) {
+  const results = [];
+  for (let offset = 0; offset < records.length; offset += 50) {
+    if (submissionAccountState().user?.id !== userId) throw new Error('账号已切换，重新打开「我的投稿」后再加入。');
+    const items = records.slice(offset, offset + 50).map(({id, ownerToken}) => ({id, ownerToken}));
+    const batch = await claimAccountSubmissions(items, { expectedUserId: userId });
+    if (lastClaimUser !== userId) { claimOutcomes.clear(); lastClaimUser = userId; }
+    for (const result of batch) claimOutcomes.set(result.id, result.status);
+    results.push(...batch);
+    onBatch?.(batch);
+    receiptsChanged();
+  }
+  return results;
+}
+
+export function claimOutcomeLabel(status) {
+  return {linked:'已加入账号', other_account:'已在另一个账号下', invalid:'凭据失效'}[status] || '未加入账号';
+}
+
 export async function ownerAction(record, action, comment) {
   const response = await fetch('/api/community-owner', {
     method: 'POST', credentials: 'same-origin', cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + record.ownerToken },
+    headers: { 'Content-Type': 'application/json', ...(record.ownerToken ? { Authorization: 'Bearer ' + record.ownerToken } : {}) },
     body: JSON.stringify({id: record.id, action, ...(comment === undefined ? {} : {comment})}),
   });
   const result = await response.json().catch(() => ({}));

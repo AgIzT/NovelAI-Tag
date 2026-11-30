@@ -1,4 +1,4 @@
-import { findCommunityRecord } from './_lib.js';
+import { findCommunityRecord, moveCommunityRecord, recoverLegacyPublicHistory } from './_lib.js';
 
 export const validRequestKey = value => /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value || '');
 
@@ -21,4 +21,25 @@ export async function submissionIdentity(key) {
 export async function priorSubmission(env, identity) {
   const found = await findCommunityRecord(env, identity.id);
   return found?.record.ownerDigest === identity.digest;
+}
+
+export async function matchesOwnerToken(token, digest) {
+  return typeof token === 'string' && /^[a-f0-9]{64}$/.test(token)
+    && Boolean(digest) && await digestHex(token) === digest;
+}
+
+export function ownerReceipt({ record, status }) {
+  const state = record.withdrawnAt ? 'withdrawn' : status;
+  return { id: record.id, title: record.title, comment: record.comment, status: state,
+    reason: state === 'rejected' ? record.publicReason || '' : '' };
+}
+
+// 调用方在一篇或一批权威记录写完后重建公开列表；失败后可用同一凭据重试。
+export async function withdrawSubmission(env, found) {
+  if (found.record.withdrawnAt) return found;
+  found = await recoverLegacyPublicHistory(env, found);
+  const record = await moveCommunityRecord(env, found, 'deleted', {
+    fields: { withdrawnAt: Date.now(), previousStatus: found.status }, rebuild: false,
+  });
+  return { status: 'deleted', record };
 }

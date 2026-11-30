@@ -7,13 +7,14 @@ import { bindBackdropDismiss, bindOutsideDismiss, closeMask, configureMask, focu
 import { setButtonBusy, shakeInvalid } from './ui-motion.js';
 import { closeMoreMenu } from './ui.js';
 import {
-  ACCOUNT_HINT_KEY, changeEmail, currentUser, deleteAccount, normalizeEmail, readAccountHint, requestCode, signIn, signOut,
+  ACCOUNT_HINT_KEY, changeEmail, currentUser, deleteAccount, listAccountSubmissions, normalizeEmail, readAccountHint, requestCode, signIn, signOut,
 } from './account-client.js';
 import { favoritesSync } from './favorites-sync.js';
 import { librarySnapshot } from './favorites-library-store.js';
 import { createLibraryBackup, parseLibraryBackup } from './favorites-library-core.js';
 import { restoreLibraryFavorites } from './favorites-backup-store.js';
-import { refreshAccountSlots, setAccountSlotRenderer } from './account-slots.js';
+import { refreshAccountSlots, setAccountSlotRenderer, submissionAccountState, updateSubmissionAccount } from './account-slots.js';
+import { pendingClaimRecords } from '../community/owner-records.js';
 import { sizeLabel, snapshotLabel, syncStatusMeta, viewState } from './account-ui-state.js';
 
 const AVAILABLE_KEY = 'fadian-account-available';
@@ -21,6 +22,7 @@ const MOBILE = () => globalThis.matchMedia?.('(max-width:600px)').matches;
 const ICONS = Object.freeze({
   user: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>',
   history: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>',
+  submissions: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 10h8M8 14h5"/></svg>',
   logout: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
 });
 
@@ -29,6 +31,7 @@ const ui = {
   started: false,
   available: false,
   user: null,
+  verified: false,
   expired: false,
   lastEmail: '',
   lastUid: null,
@@ -37,6 +40,9 @@ const ui = {
 };
 let status = sync.status();
 let renderQueued = false;
+let submissionLogin = null;
+let pendingClaims = 0;
+let claimRevision = 0;
 
 function currentState() { return viewState({ user: ui.user, expired: ui.expired, status }); }
 function currentMeta() { return syncStatusMeta(currentState(), status, { online: globalThis.navigator?.onLine !== false }); }
@@ -62,7 +68,12 @@ function dialogMask() {
   mask.hidden = true;
   mask.innerHTML = '<div class="acct-modal-panel" role="dialog" aria-modal="true"></div>';
   document.body.append(mask);
-  configureMask(mask, { onClose: () => { ui.dialog?.cleanup?.(); ui.dialog = null; } });
+  configureMask(mask, { onClose: () => {
+    ui.dialog?.cleanup?.();
+    ui.dialog = null;
+    submissionLogin?.resolve(submissionLogin.user);
+    submissionLogin = null;
+  } });
   bindBackdropDismiss(mask, () => { if (!ui.dialog?.locked) closeDialog(); });
   mask.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
@@ -87,7 +98,7 @@ function showDialog({ name, size = '', labelledBy, html, mount, onEscape, histor
   for (const button of panel.querySelectorAll('[data-dialog-close]')) button.addEventListener('click', () => closeDialog());
   const cleanup = mount?.(panel);
   if (ui.dialog) ui.dialog.cleanup = typeof cleanup === 'function' ? cleanup : null;
-  if (!isMaskOpen(root)) {
+  if (!root.classList.contains('show')) {
     root.classList.remove('is-stacked');
     openMask(root, document.activeElement, { historyMode: historyMode || 'push' });
   } else {
@@ -222,10 +233,19 @@ export function openLogin({ email = '', historyMode } = {}) {
   renderLoginEmail(email, historyMode);
 }
 
+function openSubmissionLogin() {
+  if (submissionLogin) return submissionLogin.promise;
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  submissionLogin = { promise, resolve, user: null };
+  openLogin();
+  return promise;
+}
+
 function renderLoginEmail(prefill = '', historyMode) {
   showDialog({
     name: 'login', size: 'narrow', labelledBy: 'accountLoginTitle', historyMode,
-    html: head('accountLoginTitle', '登录账号', '跨设备同步收藏与收藏夹。') + `
+    html: head('accountLoginTitle', '登录账号', '跨设备同步收藏与收藏夹，管理共创投稿。') + `
       <div class="acct-modal-body">
         <form data-login-form novalidate>
           <label class="acct-field-label" for="accountEmailInput">邮箱地址</label>
@@ -255,10 +275,13 @@ function renderLoginEmail(prefill = '', historyMode) {
         }
         showError(error, '');
         busy(send, true, '正在发送验证码…');
+        const loginDialog = ui.dialog;
         try {
           const sent = await requestCode(email, 'login');
+          if (ui.dialog !== loginDialog) return;
           renderLoginCode(email, sent.resendAfter);
         } catch (failure) {
+          if (ui.dialog !== loginDialog) return;
           if (failure.code === 'RESEND_WAIT') { renderLoginCode(email, failure.retryAfter || 60); return; }
           if (!send.isConnected) return;
           busy(send, false, '发送 6 位验证码');
@@ -297,9 +320,10 @@ function renderLoginCode(email, resendAfter = 60) {
         showError(error, '');
         busy(verify, true, '验证中…');
         otp.disable(true);
+        const loginDialog = ui.dialog;
         try {
           const result = await signIn(email, code);
-          await afterLogin(result);
+          await afterLogin(result, ui.dialog === loginDialog);
         } catch (failure) {
           working = false;
           if (!verify.isConnected) return;
@@ -339,15 +363,21 @@ function renderLoginCode(email, resendAfter = 60) {
   });
 }
 
-async function afterLogin({ user }) {
+async function afterLogin({ user }, interactive) {
   ui.user = user;
+  ui.verified = true;
   ui.lastEmail = user.emailMasked;
   ui.lastUid = user.uid ?? null;
   ui.expired = false;
   setAvailable(true);
   renderAll();
   toast(`已登录 ${user.emailMasked}`);
-  await connectSync({ interactive: true });
+  if (submissionLogin && interactive) {
+    submissionLogin.user = user;
+    closeDialog();
+    interactive = false;
+  }
+  await connectSync({ interactive });
 }
 
 /* 接上收藏同步。已合并过就直接开同步；本机或云端有一边是空的，直接合并不打扰；两边都有才弹合并预览。 */
@@ -531,8 +561,8 @@ function overviewHtml() {
     <section class="sec-card">
       <div class="sec-head"><div><h3>同步范围</h3><p>跨设备自动保持一致的内容与各设备独立保存的内容。</p></div></div>
       <div class="scope-grid">
-        <div class="scope-box is-on"><strong>跨设备同步</strong>法典收藏、收藏夹、归属关系、词条备注。</div>
-        <div class="scope-box is-off"><strong>仅保存在本机</strong>外观与皮肤、屏蔽词、Tag 中转站、浏览记录、成人向分级解锁状态、共创广场的星标收藏。</div>
+        <div class="scope-box is-on"><strong>跨设备同步</strong>法典与共创收藏、收藏夹、归属关系、词条备注、账号下共创投稿。</div>
+        <div class="scope-box is-off"><strong>仅保存在本机</strong>外观与皮肤、屏蔽词、Tag 中转站、浏览记录、成人向分级解锁状态。</div>
       </div>
     </section>
     <section class="sec-card">
@@ -632,7 +662,7 @@ function openSnapshot(snapshot) {
           const library = await sync.readSnapshot(snapshot.day);
           const codexes = ui.getCodexes() || [];
           const backup = parseLibraryBackup(JSON.stringify(createLibraryBackup({ library, codexes })), codexes);
-          await restoreLibraryFavorites({ backup, mode, codexes, preserveCommunity: true });
+          await restoreLibraryFavorites({ backup, mode, codexes });
           closeDialog();
           toast(`已从 ${snapshot.day} 快照恢复`);
           sync.syncNow();
@@ -651,7 +681,7 @@ function mountSecurity(body) {
   body.innerHTML = `
     <section class="sec-card">
       <div class="sec-head">
-        <div><h3>更换绑定邮箱</h3><p>当前为 ${esc(emailMasked())}。更换后原邮箱不再有效，收藏保持不变。</p></div>
+        <div><h3>更换绑定邮箱</h3><p>当前为 ${esc(emailMasked())}。更换后原邮箱不再有效，收藏与投稿关联保持不变。</p></div>
         <button class="panel-action is-sm" type="button" data-toggle-email>更换邮箱</button>
       </div>
       <div class="sec-divider" data-email-box hidden>
@@ -687,6 +717,8 @@ function mountSecurity(body) {
       <div class="sec-head">
         <div><h3>注销账号</h3><p>永久删除云端账号、全部会话、云端收藏与 7 天历史，操作不可撤销。当前浏览器里已有的本地收藏不受影响。</p></div>
       </div>
+      <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时撤回账号下的全部共创投稿<span data-withdraw-count></span></span></label>
+      <p class="inline-hint">不勾选时，已公开投稿继续留在共创广场，仅解除与账号的关联。<button class="text-link" type="button" data-retry-count hidden>重新查询篇数</button></p>
       <div class="acct-wrap">
         <input id="accountDeleteEmail" class="panel-input" type="email" autocomplete="email" placeholder="填写这个账号登录用的邮箱" style="flex:1;min-width:150px">
         <button class="panel-action is-sm" type="button" data-send-delete><span data-label>发送验证码</span></button>
@@ -785,6 +817,24 @@ function mountSecurity(body) {
   const deleteError = body.querySelector('[data-delete-error]');
   const confirmDelete = body.querySelector('[data-confirm-delete]');
   const deleteResend = body.querySelector('[data-delete-resend]');
+  const withdraw = body.querySelector('[data-withdraw-submissions]');
+  const count = body.querySelector('[data-withdraw-count]');
+  const retryCount = body.querySelector('[data-retry-count]');
+  const accountId = ui.user.id;
+  const loadCount = async () => {
+    retryCount.hidden = true;
+    count.textContent = '（查询中…）';
+    try {
+      const rows = await listAccountSubmissions({ expectedUserId: accountId });
+      const active = rows.filter(row => row.status !== 'withdrawn' && row.status !== 'deleted');
+      count.textContent = `（共 ${active.length} 篇）`;
+    } catch {
+      count.textContent = '（篇数暂不可用）';
+      retryCount.hidden = false;
+    }
+  };
+  retryCount.addEventListener('click', loadCount);
+  void loadCount();
   let deleteTarget = '';
   const deleteOtp = bindOtp(deleteCode.querySelector('[data-otp]'), {
     onChange: code => { confirmDelete.disabled = code.length < 6; },
@@ -812,15 +862,19 @@ function mountSecurity(body) {
   confirmDelete.addEventListener('click', async () => {
     busy(confirmDelete, true);
     showError(deleteError, '');
+    const withdrawSubmissions = withdraw.checked;
+    withdraw.disabled = true;
     try {
-      await deleteAccount(deleteTarget, deleteOtp.code());
+      await deleteAccount(deleteTarget, deleteOtp.code(), { withdrawSubmissions });
       await sync.unlink({ force: true });
       ui.user = null;
+      ui.verified = false;
       ui.expired = false;
       closeDialog();
       renderAll();
-      toast('已注销账号');
+      toast(withdrawSubmissions ? '已注销账号并撤回账号下全部投稿' : '已注销账号，已公开投稿保留在广场');
     } catch (failure) {
+      withdraw.disabled = false;
       busy(confirmDelete, false);
       confirmDelete.disabled = true;
       showError(deleteError, failure.message);
@@ -887,6 +941,7 @@ async function performLogout(message, { all = false } = {}) {
   }
   await sync.unlink({ force: true });
   ui.user = null;
+  ui.verified = false;
   ui.expired = false;
   closePopover();
   closeDialog();
@@ -909,7 +964,7 @@ function openPrivacy({ back } = {}) {
           <ul class="privacy-list">
             <li>邮箱的不可逆加密摘要与打码显示（如 <code>ab***@qq.com</code>）。</li>
             <li>收藏条目键、收藏夹、归属关系、备注，以及最近 7 天每日一份压缩快照。</li>
-            <li>登录会话摘要。</li>
+            <li>你在共创广场提交或手动认领的投稿关联关系，以及登录会话摘要。</li>
           </ul>
         </section>
         <section class="sec-card">
@@ -1031,6 +1086,7 @@ function renderPopover() {
     <div class="ap-list">
       <button class="ap-item ui-press" type="button" data-pop="account">${ICONS.user}<span>我的账号</span></button>
       <button class="ap-item ui-press" type="button" data-pop="history">${ICONS.history}<span>云端历史</span><em>近 7 天</em></button>
+      <button class="ap-item ui-press" type="button" data-pop="submissions" data-my-submissions-open>${ICONS.submissions}<span>我的投稿</span><em data-claim-badge${pendingClaims ? '' : ' hidden'}>${pendingClaims} 篇待认领</em></button>
     </div>
     <div class="ap-foot">
       <button class="ap-item is-muted ui-press" type="button" data-pop="logout">${ICONS.logout}<span>退出登录</span></button>
@@ -1085,7 +1141,7 @@ function renderMoreGroup() {
     moreGroup.innerHTML = `
       <div class="more-account-card">
         <div class="more-account-card-top"><b class="is-plain">账号与云同步</b></div>
-        <small>登录后同步收藏与收藏夹。</small>
+        <small>登录后同步收藏与收藏夹，跨设备管理投稿。</small>
         <div class="more-account-card-actions"><button class="panel-action is-primary is-sm" type="button" data-more="login">登录</button></div>
       </div>`;
     return;
@@ -1107,6 +1163,7 @@ function renderMoreGroup() {
       <div class="more-account-card-actions">
         <button class="panel-action is-sm" type="button" data-more="account">我的账号</button>
         ${second}
+        <button class="panel-action is-sm" type="button" data-more="submissions" data-my-submissions-open>我的投稿<small data-claim-badge${pendingClaims ? '' : ' hidden'}>${pendingClaims} 篇待认领</small></button>
       </div>
     </div>`;
 }
@@ -1175,7 +1232,7 @@ function renderSlot(el) {
         <div class="sec-head">
           <div>
             <h3>${signedIn ? esc(emailMasked()) : '登录账号'}</h3>
-            <p>${signedIn ? `${uidLabel() ? esc(uidLabel()) + ' · ' : ''}${esc(meta.title)} · ${esc(meta.sub)}` : '跨设备同步收藏与收藏夹'}</p>
+            <p>${signedIn ? `${uidLabel() ? esc(uidLabel()) + ' · ' : ''}${esc(meta.title)} · ${esc(meta.sub)}` : '跨设备同步收藏与管理共创投稿'}</p>
           </div>
           <button class="panel-action is-sm${signedIn ? '' : ' is-primary'}" type="button" data-settings-account>${signedIn ? '管理' : '登录'}</button>
         </div>
@@ -1191,9 +1248,35 @@ function renderSlot(el) {
 
 function renderAll() {
   renderQueued = false;
+  const confirmed = ui.available && ui.verified && !ui.expired ? ui.user : null;
+  if (submissionAccountState().user?.id !== confirmed?.id) pendingClaims = 0;
+  updateSubmissionAccount(ui.available, confirmed, openSubmissionLogin);
+  const focused = document.activeElement;
+  const menuAction = focused?.dataset.more;
+  const popAction = focused?.dataset.pop;
   renderAnchor();
   renderMoreGroup();
+  if (menuAction) moreGroup?.querySelector(`[data-more="${CSS.escape(menuAction)}"]`)?.focus({ preventScroll: true });
+  if (popAction && !popover?.hidden) popover?.querySelector(`[data-pop="${CSS.escape(popAction)}"]`)?.focus({ preventScroll: true });
   refreshAccountSlots();
+}
+
+async function refreshClaimCount() {
+  const revision = ++claimRevision;
+  const user = submissionAccountState().user;
+  let count = 0;
+  if (user && pendingClaimRecords([]).length) {
+    try {
+      const rows = await listAccountSubmissions({ expectedUserId: user.id });
+      count = pendingClaimRecords(rows).length;
+    } catch { /* 查询失败时隐藏未确认的篇数；「我的投稿」可重新查询。 */ }
+  }
+  if (revision !== claimRevision) return;
+  pendingClaims = count;
+  for (const badge of document.querySelectorAll('[data-claim-badge]')) {
+    badge.hidden = !count;
+    badge.textContent = `${count} 篇待认领`;
+  }
 }
 
 function scheduleRender() {
@@ -1231,6 +1314,8 @@ async function detect() {
     setAvailable(true);
     if (user) {
       ui.user = user;
+      ui.verified = true;
+      ui.expired = false;
       scheduleRender();
       await connectSync({ interactive: false });
     } else if (hint) {
@@ -1238,10 +1323,12 @@ async function detect() {
       scheduleRender();
     }
   } catch (failure) {
+    if (failure.code === 'ACCOUNT_CHANGED') return;
     if (failure.code === 'UNAVAILABLE') { setAvailable(false); return; }
     if (hint) {
       // 断网或服务出错：按本机标记先显示账号，同步引擎会报「等待联网」。
       ui.user = { id: hint.id, uid: hint.uid ?? null, emailMasked: hint.emailMasked, createdAt: 0 };
+      ui.verified = false;
       setAvailable(true);
       sync.start({ userId: hint.id }).catch(() => {});
     }
@@ -1250,17 +1337,21 @@ async function detect() {
 
 function onStorage(event) {
   if (event.key !== ACCOUNT_HINT_KEY) return;
-  if (!event.newValue && ui.user) {
-    // 另一个标签页退出了：这台设备的登录 Cookie 是同一个，这里也跟着退出。
+  const hint = readAccountHint();
+  if (ui.user && ui.user.id !== hint?.id) {
     sync.stop();
     ui.user = null;
+    ui.verified = false;
     ui.expired = false;
     closePopover();
-    scheduleRender();
-  } else if (event.newValue && !ui.user) {
+    closeDialog();
+    renderAll();
+  }
+  if (hint && (!ui.verified || !ui.user || ui.user.emailMasked !== hint.emailMasked)) {
     currentUser().then(user => {
-      if (!user) return;
+      if (!user || user.id !== hint.id || readAccountHint()?.id !== user.id) return;
       ui.user = user;
+      ui.verified = true;
       ui.expired = false;
       setAvailable(true);
       connectSync({ interactive: false });
@@ -1281,7 +1372,12 @@ export async function setupAccountUi({ getCodexes } = {}) {
     scheduleRender();
   });
   window.addEventListener('storage', onStorage);
-  window.addEventListener('online', scheduleRender);
+  document.addEventListener('account:changed', refreshClaimCount);
+  document.addEventListener('community:receipts-changed', refreshClaimCount);
+  window.addEventListener('online', () => {
+    if (ui.user && !ui.verified) void detect();
+    else scheduleRender();
+  });
   window.addEventListener('offline', scheduleRender);
   // 「上次同步：N 分钟前」每分钟刷新一次
   setInterval(() => { if (ui.user) scheduleRender(); }, 60_000);

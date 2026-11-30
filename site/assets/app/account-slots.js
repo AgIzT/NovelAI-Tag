@@ -2,6 +2,23 @@
    别的模块只建一个带 data-account-slot 的空元素；account-ui.js 动态加载后负责填内容。
    账号功能没开或没加载时，槽位保持 hidden，有 fallback 文字的就显示原文字。 */
 let renderer = null;
+let submissionState = { available: false, user: null };
+let startLogin = null;
+
+export function submissionAccountState() { return submissionState; }
+
+export function loginForSubmissions() {
+  if (!submissionState.available || !startLogin) return Promise.resolve(null);
+  if (submissionState.user) return Promise.resolve(submissionState.user);
+  return startLogin();
+}
+
+export function updateSubmissionAccount(available, user, login) {
+  startLogin = login;
+  if (submissionState.available === available && submissionState.user === user) return;
+  submissionState = { available, user };
+  document.dispatchEvent(new CustomEvent('account:changed', { detail: submissionState }));
+}
 
 export function accountSlot(name, { tag = 'span', className = '', fallback = '' } = {}) {
   const el = document.createElement(tag);

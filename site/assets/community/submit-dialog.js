@@ -63,9 +63,10 @@ export function mountSubmitDialog() {
             <label class="compose-consent"><input type="checkbox" id="subAllowCodex">另同意署名收录到静态法典，包含原图及参数（可选）。</label>
           </div>
         </div>
+        <div id="subAccount" class="compose-account-strip" hidden><span></span><button type="button" class="panel-action" data-submit-login>先登录（保留已填内容）</button></div>
         <div class="sub-actions"><span id="subErr" class="sub-err" role="status"></span><button class="ui-press" id="subGo" type="submit" hidden>提交审核</button></div>
         <section id="subSuccess" class="submit-success" aria-live="polite" hidden><span aria-hidden="true">✓</span><h3>已送审</h3><p id="subSuccessNote">可在「我的投稿」查看审核结果。</p>
-          <div><button type="button" class="panel-action is-primary" data-my-submissions-open>查看我的投稿</button><button type="button" class="panel-action" data-submit-another>再投一条</button></div>
+          <div><button type="button" class="panel-action is-primary" data-my-submissions-open>查看我的投稿</button><button type="button" class="panel-action" data-bind-submission hidden>登录并绑定此投稿</button><button type="button" class="panel-action" data-submit-another>再投一条</button></div>
         </section>
       </form>
     </div>`;

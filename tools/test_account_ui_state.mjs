@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 
 import { lastSyncedLabel, sizeLabel, snapshotLabel, syncStatusMeta, viewState } from '../site/assets/app/account-ui-state.js';
+import { claimAccountSubmissions, currentUser, deleteAccount, listAccountSubmissions } from '../site/assets/app/account-client.js';
+import { loginForSubmissions, submissionAccountState, updateSubmissionAccount } from '../site/assets/app/account-slots.js';
 
 const base = { state: 'idle', pending: 0, lastSyncedAt: 0, error: null };
 const user = { id: 'u', emailMasked: 'ab***@qq.com' };
@@ -59,4 +61,86 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
   assert.equal(snapshotLabel({ day: '2026-11-01' }, utc), '11 月 1 日');
 }
 
-console.log('PASS account ui state: engine to seven view states, prototype status copy, offline wording, time and size labels');
+// 分页私有列表。换号、游标重复、网络错误时丢弃未完成的列表。
+{
+  const json = body => Response.json({ ok: true, ...body });
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push(url);
+    assert.equal(init.credentials, 'same-origin');
+    assert.equal(init.method, 'GET');
+    return json(calls.length === 1
+      ? { userId: 'u', submissions: [{ id: 'first' }], nextCursor: '2+3' }
+      : { userId: 'u', submissions: [{ id: 'next' }], nextCursor: null });
+  };
+  assert.deepEqual(await listAccountSubmissions({ fetch, expectedUserId: 'u' }), [{ id: 'first' }, { id: 'next' }]);
+  assert.deepEqual(calls, ['/api/account/submissions', '/api/account/submissions?cursor=2%2B3']);
+  await assert.rejects(listAccountSubmissions({ expectedUserId: 'u', fetch: () => json({ userId: 'other', submissions: [] }) }), { code: 'ACCOUNT_CHANGED' });
+  await assert.rejects(listAccountSubmissions({ fetch: () => json({ userId: 'u', submissions: [], nextCursor: 'same' }) }), { code: 'BAD_RESPONSE' });
+  await assert.rejects(listAccountSubmissions({ fetch: () => { throw Error(); } }), { code: 'NETWORK' });
+}
+
+// 跨标签切换账号时丢弃旧会话的响应。
+{
+  let saved = JSON.stringify({ id: 'before' });
+  const storage = { getItem: () => saved, setItem: (_, value) => { saved = value; }, removeItem: () => { saved = null; } };
+  const otherTabSignsIn = result => () => {
+    saved = JSON.stringify({ id: 'after' });
+    return result;
+  };
+  await assert.rejects(currentUser({ storage, fetch: otherTabSignsIn(Response.json({ ok: true, user: { id: 'before' } })) }), { code: 'ACCOUNT_CHANGED' });
+  assert.equal(JSON.parse(saved).id, 'after', '旧查询不可换回另一个标签页刚切走的账号');
+  saved = JSON.stringify({ id: 'before' });
+  await assert.rejects(currentUser({ storage, fetch: otherTabSignsIn(Response.json({ code: 'SIGNED_OUT' }, { status: 401 })) }), { code: 'ACCOUNT_CHANGED' });
+  assert.equal(JSON.parse(saved).id, 'after', '旧的 401 不清新账号的标记');
+}
+
+// 认领只提交显式选择的凭据，注销勾选后才继续批量撤回。
+{
+  const items = [{ id: 'p', ownerToken: 'test-token' }];
+  assert.deepEqual(await claimAccountSubmissions(items, { expectedUserId: 'u', fetch: (url, init) => {
+    assert.equal(url, '/api/account/submissions/claim');
+    assert.deepEqual(JSON.parse(init.body), { items, expectedUserId: 'u' });
+    return Response.json({ ok: true, results: [{ id: 'p', status: 'linked' }] });
+  } }), [{ id: 'p', status: 'linked' }]);
+  for (const withdraw of [false, true]) {
+    const bodies = [];
+    let cleared = false;
+    await deleteAccount('ONE@example.org', '123456', {
+      ...(withdraw ? { withdrawSubmissions: true } : {}),
+      storage: { removeItem() { cleared = true; } },
+      fetch(url, init) {
+        assert.equal(url, '/api/account/delete');
+        assert.equal(cleared, false);
+        bodies.push(JSON.parse(init.body));
+        return withdraw && bodies.length === 1
+          ? Response.json({ ok: true, continuation: 'next' }, { status: 202 })
+          : Response.json({ ok: true, snapshotsRemoved: 0 });
+      },
+    });
+    assert.deepEqual(bodies[0], { email: 'one@example.org', code: '123456', withdrawSubmissions: withdraw });
+    assert.equal(bodies.length, withdraw ? 2 : 1);
+    if (withdraw) assert.deepEqual(bodies[1], { email: 'one@example.org', withdrawSubmissions: true, continuation: 'next' });
+    assert.equal(cleared, true);
+  }
+}
+
+// 投稿中的登录有单独的返回结果，停用、取消及退出均不能继续认领。
+{
+  globalThis.document = new EventTarget();
+  const changes = [];
+  document.addEventListener('account:changed', event => changes.push(event.detail));
+  assert.equal(await loginForSubmissions(), null);
+  updateSubmissionAccount(true, null, () => Promise.resolve(null));
+  assert.equal(await loginForSubmissions(), null);
+  updateSubmissionAccount(true, user, () => { throw Error('已登录'); });
+  assert.equal(await loginForSubmissions(), user);
+  updateSubmissionAccount(true, user, null);
+  assert.equal(changes.length, 2);
+  updateSubmissionAccount(false, null, null);
+  assert.deepEqual(submissionAccountState(), { available: false, user: null });
+  assert.equal(await loginForSubmissions(), null);
+  delete globalThis.document;
+}
+
+console.log('PASS account UI: sync states, submission login, account-bound pagination and claims, optional multi-batch withdrawal');

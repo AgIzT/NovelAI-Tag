@@ -17,7 +17,7 @@ import {
 } from '../site/assets/app/favorites-sync.js';
 
 freezeClock(Date.UTC(2026, 10, 30, 4, 0, 0));
-const { library: core, store } = await loadFavoritesTestModules();
+const { library: core, store, backupStore } = await loadFavoritesTestModules();
 const codexes = [{ id: 'alpha' }, { id: 'beta' }];
 const NOTE_SEPARATOR = '\n\n---\n\n';
 
@@ -330,6 +330,42 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   const normalized = core.normalizeLibrary(restored, { codexes });
   assert.ok(normalized.items.some(item => item.key === 'alpha:1'));
   await assert.rejects(phone.sync.readSnapshot('../../x'), error => error.code === 'NOT_FOUND');
+}
+
+// 共创星标按同一套收藏身份上传、跨设备合并，并随云端历史一起恢复。
+{
+  const user = await signInAs(env, 'stars@example.com');
+  const desktop = await device(env, user);
+  const mobile = await device(env, user);
+  const first = 'community:0';
+  const second = 'community:c0de0000-0000-4000-8000-000000000002';
+  await add(desktop, first, '保留旧投稿的星标');
+  await file(desktop, first, '画风');
+  await add(mobile, second);
+  await desktop.sync.link({ userId: user.userId, mode: 'merge' });
+  assert.deepEqual((await readLiveLibrary(env.USER_DB, user.userId)).items.map(item => item.key), [first]);
+  await mobile.sync.link({ userId: user.userId, mode: 'merge' });
+  await desktop.sync.syncNow();
+  for (const dev of [desktop, mobile]) {
+    assert.deepEqual(dev.keys(), [first, second]);
+    assert.deepEqual(dev.pairs(), [first + '@画风']);
+    assert.equal(dev.note(first), '保留旧投稿的星标');
+  }
+
+  advance(24 * 60 * 60 * 1000);
+  await remove(desktop, first);
+  await add(desktop, 'community:3');
+  await desktop.sync.syncNow();
+  const [day] = await desktop.sync.listSnapshots();
+  const library = await desktop.sync.readSnapshot(day.day);
+  const backup = core.parseLibraryBackup(JSON.stringify(core.createLibraryBackup({ library, codexes })), codexes);
+  await backupStore.createFavoritesBackupStore(desktop.library).restore({ backup, mode: 'replace', codexes });
+  await desktop.sync.syncNow();
+  await mobile.sync.syncNow();
+  for (const dev of [desktop, mobile]) {
+    assert.deepEqual(dev.keys(), [first, second]);
+    assert.deepEqual(dev.pairs(), [first + '@画风']);
+  }
 }
 
 // 纯函数：应用一页变化时，归属随收藏的删除失效；重新收藏不带回旧归属；本机没同步的改动不被覆盖。

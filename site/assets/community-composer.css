@@ -150,6 +150,19 @@ body.dark .compose-owner-record .my-submission-item .state-approved { background
 .compose-owner-actions:empty { display: none; }
 .compose-owner-actions small, .compose-owner-actions label { width: 100%; color: var(--muted); }
 .compose-owner-actions label textarea { display: block; }
+.compose-account-strip, [data-claim-card] {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin: 12px 0; padding: 10px 12px; border-radius: 12px; background: var(--tagbg); color: var(--text); font-size: 13px;
+}
+.compose-account-strip[hidden], [data-claim-card][hidden] { display: none; }
+[data-claim-card] small { display: block; margin-top: 3px; color: var(--muted); }
+.compose-owner-filters { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+.compose-owner-filters button, .my-submissions-footnote button {
+  border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; padding: 5px 10px;
+}
+.compose-owner-filters button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.my-submissions-footnote button { display: block; margin-block: 4px; }
+[data-claim-report] { color: var(--muted); font-size: 12px; }
 @media (max-width: 820px) and (min-width: 601px) { .compose-main { grid-template-columns: minmax(160px,31%) minmax(0,1fr); } }
 @media (max-width: 600px) {
   .community-action-mask .compose-panel, .community-action-mask .community-inspector { padding: 0 12px 12px; }
