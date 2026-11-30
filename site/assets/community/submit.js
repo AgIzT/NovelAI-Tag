@@ -368,7 +368,6 @@ async function submitCommunity(event) {
   fd.append('category', $('#subCategory').value);
   fd.append('tags', $('#subTags').value.trim());
   fd.append('submitter', $('#subName').value.trim());
-  fd.append('nsfw', $('#subNsfw').checked ? '1' : '0');
   // images=压缩图（瀑布流）；originals=原图（放大 + 参数保全，文件名序号与压缩图配对）
   files.forEach((item, index) => {
     fd.append('images', item.blob, `${index + 1}.jpg`);

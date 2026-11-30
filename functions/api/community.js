@@ -6,10 +6,20 @@ import {
 } from '../_lib.js';
 import { readCommunityLikeSnapshot } from '../_engagements.js';
 
+// 2026-11-30 起 NSFW 作品临时下架（维护者要求）：广场列表不出，作品记录原样留在后台，审核后台照常能看、能改。
+// 恢复展示时把这里改回 false。判定与主站分级同义：nsfw 标记、受限分级、任一张图标为 nsfw。
+const HIDE_NSFW = true;
+function isNsfwEntry(entry) {
+  const rating = String(entry.rating || entry.level || '').trim().toLowerCase();
+  return Boolean(entry.nsfw) || ['restricted', 'r18', 'nsfw', 'r18g'].includes(rating)
+    || (Array.isArray(entry.images) && entry.images.some(image => image && image.label === 'nsfw'));
+}
+const publicEntry = entry => Boolean(entry) && typeof entry === 'object' && !(HIDE_NSFW && isNsfwEntry(entry));
+
 function normalizeCommunityData(data) {
   const empty = emptyCollection();
   const base = data && typeof data === 'object' ? data : empty;
-  const entries = Array.isArray(base.entries) ? base.entries.map(entry => {
+  const entries = Array.isArray(base.entries) ? base.entries.filter(publicEntry).map(entry => {
     if (!entry || typeof entry !== 'object') return entry;
     const images = Array.isArray(entry.images) ? entry.images.map(image => {
       if (typeof image === 'string') return normalizeImageFile(image);

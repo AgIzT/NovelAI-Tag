@@ -213,6 +213,24 @@ let stealthId;
   console.log('  ok  approve: 聚合透出 original/params');
 }
 
+// ---- 6b. 2026-11-30 起不收 NSFW 投稿；共创广场不展示已有的 NSFW 作品（记录仍在） ----
+{
+  const refused = await submitPost(submitContext({ prompt: 'nsfw try', nsfw: '1' }, [{ thumb: makeJpg() }]));
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json()).error, '请谅解，本站不接收 NSFW 类投稿');
+
+  const isolated = { STRINGS_BUCKET: new MemoryR2() };
+  const entry = (id, extra) => ({ id, title: id, prompt: 'p', category: '随手分享', images: [{ file: 'community/img/' + id + '/1.jpg' }], ...extra });
+  await isolated.STRINGS_BUCKET.put('community/community.json', JSON.stringify({ entries: [
+    entry('safe-1', {}), entry('flag-1', { nsfw: true }), entry('rated-1', { rating: 'R18' }), entry('level-1', { level: 'restricted' }),
+    entry('label-1', { images: [{ file: 'community/img/label-1/1.jpg', label: 'nsfw' }] }),
+  ] }));
+  const listed = await (await communityGet({ env: isolated })).json();
+  assert.deepEqual(listed.entries.map(e => e.id), ['safe-1'], 'NSFW 作品临时下架：公开列表只剩常规作品');
+  assert.equal(listed.imagedCount, 1);
+  console.log('  ok  nsfw: 拒收投稿、广场不展示');
+}
+
 // ---- 7a. 管理端 asset 代理：合法 key 出字节，越权 key 拒绝 ----
 function adminContext(method, path, body, query = '') {
   const options = { method, headers: { authorization: 'Bearer test-token' } };

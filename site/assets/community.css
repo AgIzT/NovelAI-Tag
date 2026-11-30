@@ -368,6 +368,7 @@ body.dark .theme-btn .moon{display:block}
 .sub-label-row label{margin-bottom:0}
 .sub-inline-check{display:inline-flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;font-weight:850;white-space:nowrap}
 .sub-inline-check input{width:16px;height:16px;accent-color:var(--red)}
+.sub-inline-note{color:var(--muted);font-size:12px;font-weight:700;white-space:nowrap}
 .sub-source{display:inline-flex;margin-left:8px;border-radius:7px;padding:2px 8px;font-size:11px;font-weight:800;vertical-align:middle}
 .sub-source-manual{background:var(--tagbg);color:var(--muted)}
 .sub-source-read{background:#e1f5ee;color:#0f6e56}
