@@ -3,7 +3,7 @@
    由 app.js 在初始化后动态加载；本地版（body.local-edition）不加载。 */
 import { esc } from './utils.js';
 import { toast } from './feedback.js';
-import { bindBackdropDismiss, bindOutsideDismiss, closeMask, configureMask, focusFirstIn, isMaskOpen, openMask, trapFocus } from './modal.js';
+import { bindBackdropDismiss, bindOutsideDismiss, closeMask, configureMask, isMaskOpen, openMask, trapFocus } from './modal.js';
 import { setButtonBusy, shakeInvalid } from './ui-motion.js';
 import { closeMoreMenu } from './ui.js';
 import {
@@ -15,7 +15,34 @@ import { createLibraryBackup, parseLibraryBackup } from './favorites-library-cor
 import { restoreLibraryFavorites } from './favorites-backup-store.js';
 import { refreshAccountSlots, setAccountSlotRenderer, submissionAccountState, updateSubmissionAccount } from './account-slots.js';
 import { pendingClaimRecords } from '../community/owner-records.js';
-import { sizeLabel, snapshotLabel, syncStatusMeta, viewState } from './account-ui-state.js';
+import { lastSyncedLabel, sizeLabel, snapshotLabel, syncStatusMeta, viewState } from './account-ui-state.js';
+
+function matrixTone(state) {
+  if (state === 'unlinked') return 'pending';
+  return ['synced', 'syncing', 'pending', 'error', 'expired', 'guest'].includes(state) ? state : 'synced';
+}
+
+function syncMatrixHtml(state) {
+  const tone = matrixTone(state);
+  return `<span class="sync-matrix-box is-${tone}" aria-hidden="true"><i class="sync-matrix is-${tone}"></i></span>`;
+}
+
+function microMatrixHtml(state) {
+  const tone = matrixTone(state);
+  return `<i class="sp-matrix is-${tone}" aria-hidden="true"></i>`;
+}
+
+function syncBadgeText(state) {
+  switch (state) {
+    case 'synced': return '云端一致';
+    case 'syncing': return '传输中';
+    case 'pending': return '待上传';
+    case 'unlinked': return '待合并';
+    case 'error': return '已中断';
+    case 'expired': return '已过期';
+    default: return '仅本机';
+  }
+}
 
 const AVAILABLE_KEY = 'fadian-account-available';
 const MOBILE = () => globalThis.matchMedia?.('(max-width:600px)').matches;
@@ -66,7 +93,7 @@ function dialogMask() {
   mask.id = 'accountDialog';
   mask.className = 'acct-modal-mask';
   mask.hidden = true;
-  mask.innerHTML = '<div class="acct-modal-panel" role="dialog" aria-modal="true"></div>';
+  mask.innerHTML = '<div class="acct-modal-panel" role="dialog" aria-modal="true" tabindex="-1"></div>';
   document.body.append(mask);
   configureMask(mask, { onClose: () => {
     ui.dialog?.cleanup?.();
@@ -101,8 +128,9 @@ function showDialog({ name, size = '', labelledBy, html, mount, onEscape, histor
   if (!root.classList.contains('show')) {
     root.classList.remove('is-stacked');
     openMask(root, document.activeElement, { historyMode: historyMode || 'push' });
-  } else {
-    focusFirstIn(panel);
+    if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+  } else if (!panel.contains(document.activeElement)) {
+    panel.focus({ preventScroll: true });
   }
   return panel;
 }
@@ -491,7 +519,7 @@ function openMerge(preview, historyMode) {
         </div>
         <div data-progress hidden>
           <div class="progress-head"><span>正在分批同步收藏…</span><span data-pct>0%</span></div>
-          <div class="progress-track"><div class="progress-fill" data-fill style="width:0%"></div></div>
+          <div class="progress-track" role="progressbar" aria-label="同步进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-track><div class="progress-fill" data-fill style="width:0%"></div></div>
         </div>
         <p class="inline-error" role="alert" data-error hidden></p>
       </div>
@@ -504,6 +532,7 @@ function openMerge(preview, historyMode) {
       const confirm = panel.querySelector('[data-confirm]');
       const exportButton = panel.querySelector('[data-export]');
       const progress = panel.querySelector('[data-progress]');
+      const track = panel.querySelector('[data-track]');
       const fill = panel.querySelector('[data-fill]');
       const pct = panel.querySelector('[data-pct]');
       const error = panel.querySelector('[data-error]');
@@ -530,6 +559,7 @@ function openMerge(preview, historyMode) {
           const value = Math.round(next.progress.done / next.progress.total * 100);
           fill.style.width = `${value}%`;
           pct.textContent = `${value}%`;
+          track?.setAttribute('aria-valuenow', String(value));
         });
         await sync.link({ userId, mode: chosen });
         off?.();
@@ -546,6 +576,7 @@ function openMerge(preview, historyMode) {
         }
         fill.style.width = '100%';
         pct.textContent = '100%';
+        track?.setAttribute('aria-valuenow', '100');
         closeDialog();
         toast(chosen === 'cloud' ? '已用云端收藏覆盖本机' : '已完成合并并开启云端同步');
       });
@@ -586,24 +617,43 @@ export function openAccount(tab = 'overview', historyMode) {
   });
 }
 
-function overviewHtml() {
+function overviewHtml({ flashDone = false } = {}) {
   const state = currentState();
   const meta = currentMeta();
+  const tone = matrixTone(state);
   const counts = libraryCounts();
   const action = state === 'expired'
     ? '<button class="panel-action is-primary is-sm" type="button" data-relogin>重新登录</button>'
     : state === 'unlinked'
       ? '<button class="panel-action is-primary is-sm" type="button" data-merge>选择同步方式</button>'
-      : '<button class="panel-action is-primary is-sm" type="button" data-sync><span data-label>立即同步</span></button>';
+      : `<button class="panel-action is-primary is-sm" type="button" data-sync><span data-label>${flashDone ? '✓ 已更新' : state === 'error' ? '重试同步' : '立即同步'}</span></button>`;
+  const thirdLabel = state === 'pending' && status.pending > 0 ? '待上传改动'
+    : state === 'unlinked' ? '同步状态' : '上次同步';
+  const thirdValue = state === 'pending' && status.pending > 0 ? `${status.pending}<small>项</small>`
+    : state === 'unlinked' ? '待选择'
+      : state === 'expired' ? '需重登'
+        : esc(lastSyncedLabel(status.lastSyncedAt));
+  const leadSub = state === 'synced' ? '各设备收藏与收藏夹保持一致' : meta.sub;
   return `
-    <section class="sec-card is-accent">
-      <div class="sec-head">
-        <div>
-          <h3 class="has-led"><i class="ap-sync-led ${meta.led}"></i>${esc(meta.title)}</h3>
-          <p>${esc(meta.sub)} · 共 ${counts.items} 条收藏、${counts.folders} 个收藏夹。</p>
+    <section class="acct-sync-console is-${tone}">
+      <div class="acct-sync-console-main">
+        <div class="acct-sync-console-lead">
+          ${syncMatrixHtml(state)}
+          <div class="acct-sync-console-text">
+            <div class="acct-sync-console-title">
+              <h3>${esc(meta.title)}</h3>
+              <span class="acct-sync-badge">${esc(syncBadgeText(state))}</span>
+            </div>
+            <p>${esc(leadSub)}</p>
+          </div>
         </div>
         ${action}
       </div>
+      <dl class="acct-telemetry">
+        <div class="acct-telemetry-cell"><dt>收藏条目</dt><dd>${counts.items}<small>条</small></dd></div>
+        <div class="acct-telemetry-cell"><dt>收藏夹</dt><dd>${counts.folders}<small>个</small></dd></div>
+        <div class="acct-telemetry-cell"><dt>${thirdLabel}</dt><dd>${thirdValue}</dd></div>
+      </dl>
       ${state === 'error' ? `
         <div class="guard-box">
           <b>同步中断说明</b>
@@ -611,17 +661,17 @@ function overviewHtml() {
           <div class="guard-actions"><button class="panel-action is-sm" type="button" data-backup>导出 JSON</button></div>
         </div>` : ''}
     </section>
-    <section class="sec-card">
-      <div class="sec-head"><div><h3>同步范围</h3></div></div>
+    <section class="acct-section">
+      <div class="acct-section-head"><div><h3>同步范围</h3></div></div>
       <div class="scope-grid">
         <div class="scope-box is-on"><strong>账号云同步</strong>法典与共创收藏、账号下共创投稿。</div>
         <div class="scope-box is-off"><strong>仅本机</strong>设置、屏蔽词与浏览记录。</div>
       </div>
     </section>
-    <section class="sec-card">
-      <div class="sec-head">
-        <div><h3>离线备份与隐私</h3></div>
-        <div class="sec-head-actions">
+    <section class="acct-section">
+      <div class="acct-section-head">
+        <div><h3>离线备份与隐私</h3><p>本地随时可导出 JSON，不依赖云端也能迁移。</p></div>
+        <div class="acct-section-actions">
           <button class="panel-action is-sm" type="button" data-backup>JSON 备份</button>
           <button class="panel-action is-sm" type="button" data-privacy>隐私说明</button>
         </div>
@@ -630,28 +680,38 @@ function overviewHtml() {
 }
 
 function mountOverview(body) {
-  const render = () => {
-    body.innerHTML = overviewHtml();
+  let flashTimer = null;
+  const render = (options = {}) => {
+    body.innerHTML = overviewHtml(options);
     body.querySelector('[data-relogin]')?.addEventListener('click', () => openLogin());
     body.querySelector('[data-merge]')?.addEventListener('click', () => connectSync({ interactive: true }));
     const syncButton = body.querySelector('[data-sync]');
     syncButton?.addEventListener('click', async () => {
-      busy(syncButton, true);
+      clearTimeout(flashTimer);
+      busy(syncButton, true, '同步中…');
       await sync.syncNow();
-      render();
+      if (!body.isConnected || ui.dialog?.name !== 'account:overview') return;
+      const done = currentState() === 'synced';
+      render({ flashDone: done });
+      if (done) {
+        flashTimer = setTimeout(() => {
+          if (body.isConnected && ui.dialog?.name === 'account:overview' && !body.querySelector('[aria-busy="true"]')) render();
+        }, 1200);
+      }
     });
     for (const button of body.querySelectorAll('[data-backup]')) button.addEventListener('click', () => { mask.classList.add('is-stacked'); openBackupPanel(); });
     body.querySelector('[data-privacy]')?.addEventListener('click', () => openPrivacy({ back: () => openAccount('overview') }));
   };
   render();
   // 同步状态变化时刷新这一页（不碰别的页签，免得清掉正在填的输入）。
-  return sync.subscribe(() => { if (ui.dialog?.name === 'account:overview' && body.isConnected && !body.querySelector('[aria-busy="true"]')) render(); });
+  const unsub = sync.subscribe(() => { if (ui.dialog?.name === 'account:overview' && body.isConnected && !body.querySelector('[aria-busy="true"]')) render(); });
+  return () => { clearTimeout(flashTimer); unsub(); };
 }
 
 function mountHistory(body) {
   body.innerHTML = `
-    <section class="sec-card">
-      <div class="sec-head"><div><h3>近 7 天云端快照</h3></div></div>
+    <section class="acct-section">
+      <div class="acct-section-head"><div><h3>近 7 天云端快照</h3><p>当天首次改动前自动留存一份，超过 7 天自动清理。</p></div></div>
       <div class="snap-list" data-list><p class="snap-empty"><span class="ui-loader" aria-hidden="true"></span>正在读取云端历史…</p></div>
     </section>`;
   const list = body.querySelector('[data-list]');
@@ -732,8 +792,8 @@ function openSnapshot(snapshot) {
 function mountSecurity(body) {
   const stops = [];
   body.innerHTML = `
-    <section class="sec-card">
-      <div class="sec-head">
+    <section class="acct-section">
+      <div class="acct-section-head">
         <div><h3>更换绑定邮箱</h3><p>当前为 ${esc(emailMasked())}。</p></div>
         <button class="panel-action is-sm" type="button" data-toggle-email>更换邮箱</button>
       </div>
@@ -755,9 +815,9 @@ function mountSecurity(body) {
       </div>
     </section>
 
-    <section class="sec-card">
-      <div class="sec-head">
-        <div><h3>退出登录</h3><p>退出当前设备后，本机收藏不再同步。<br>「退出所有设备」会立即使全部已登录终端下线。</p></div>
+    <section class="acct-section">
+      <div class="acct-section-head">
+        <div><h3>退出登录</h3><p>退出当前设备后，本机收藏不再同步。「退出所有设备」会立即使全部已登录终端下线。</p></div>
       </div>
       <div class="acct-wrap">
         <button class="panel-action is-sm" type="button" data-logout>退出本设备</button>
@@ -766,25 +826,27 @@ function mountSecurity(body) {
       <div data-guard-slot></div>
     </section>
 
-    <section class="sec-card is-danger">
-      <div class="sec-head">
-        <div><h3>注销账号</h3><p>永久删除云端账号、云端收藏与历史，操作不可撤销。浏览器本地收藏不受影响。</p></div>
-      </div>
-      <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时下架全部共创投稿<span data-withdraw-count></span></span></label>
-      <p class="inline-hint">不勾选时，已公开投稿将转为匿名继续留在共创广场。<button class="text-link" type="button" data-retry-count hidden>重新查询篇数</button></p>
-      <div class="acct-wrap">
-        <input id="accountDeleteEmail" class="panel-input" type="email" autocomplete="email" placeholder="填写本账号邮箱" style="flex:1;min-width:150px">
-        <button class="panel-action is-sm" type="button" data-send-delete><span data-label>发送验证码</span></button>
-      </div>
-      <div data-delete-code hidden>
-        ${otpHtml(true)}
-        <div class="acct-row">
-          <span class="inline-hint">验证码已发往邮箱，10 分钟内有效。</span>
-          <button class="text-link" type="button" data-delete-resend disabled>60 秒后重发</button>
+    <section class="acct-section">
+      <div class="sec-card is-danger">
+        <div class="sec-head">
+          <div><h3>注销账号</h3><p>永久删除云端账号、云端收藏与历史，操作不可撤销。浏览器本地收藏不受影响。</p></div>
         </div>
-        <div class="acct-actions-mid"><button class="panel-action is-danger is-sm" type="button" data-confirm-delete disabled><span data-label>永久注销账号</span></button></div>
+        <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时下架全部共创投稿<span data-withdraw-count></span></span></label>
+        <p class="inline-hint">不勾选时，已公开投稿将转为匿名继续留在共创广场。<button class="text-link" type="button" data-retry-count hidden>重新查询篇数</button></p>
+        <div class="acct-wrap">
+          <input id="accountDeleteEmail" class="panel-input" type="email" autocomplete="email" placeholder="填写本账号邮箱" style="flex:1;min-width:150px">
+          <button class="panel-action is-sm" type="button" data-send-delete><span data-label>发送验证码</span></button>
+        </div>
+        <div data-delete-code hidden>
+          ${otpHtml(true)}
+          <div class="acct-row">
+            <span class="inline-hint">验证码已发往邮箱，10 分钟内有效。</span>
+            <button class="text-link" type="button" data-delete-resend disabled>60 秒后重发</button>
+          </div>
+          <div class="acct-actions-mid"><button class="panel-action is-danger is-sm" type="button" data-confirm-delete disabled><span data-label>永久注销账号</span></button></div>
+        </div>
+        <p class="inline-error" role="alert" data-delete-error hidden></p>
       </div>
-      <p class="inline-error" role="alert" data-delete-error hidden></p>
     </section>`;
 
   // 更换邮箱
@@ -1012,23 +1074,23 @@ function openPrivacy({ back } = {}) {
     html: '<header class="acct-modal-head"><div><h2 id="accountPrivacyTitle">账号与隐私说明</h2><p>关于邮箱验证与云端数据的存储范围。</p></div>'
       + '<button class="acct-modal-close ui-press" type="button" aria-label="关闭" data-leave>×</button></header>' + `
       <div class="acct-modal-body">
-        <section class="sec-card">
-          <div class="sec-head"><h3>云端存储内容</h3></div>
+        <section class="acct-section">
+          <div class="acct-section-head"><h3>云端存储内容</h3></div>
           <ul class="privacy-list">
             <li>邮箱的加密摘要与打码显示（如 <code>ab***@qq.com</code>）。</li>
             <li>收藏条目键、收藏夹、归属关系、备注，以及近 7 天压缩快照。</li>
             <li>共创广场提交或手动认领的投稿关联关系，以及登录会话摘要。</li>
           </ul>
         </section>
-        <section class="sec-card">
-          <div class="sec-head"><h3>不存储内容</h3></div>
+        <section class="acct-section">
+          <div class="acct-section-head"><h3>不存储内容</h3></div>
           <ul class="privacy-list">
             <li>明文邮箱、密码。</li>
             <li>浏览记录、搜索记录、屏蔽词、Tag 中转站与设置。</li>
           </ul>
         </section>
-        <section class="sec-card">
-          <div class="sec-head"><h3>边界说明</h3></div>
+        <section class="acct-section">
+          <div class="acct-section-head"><h3>边界说明</h3></div>
           <ul class="privacy-list">
             <li>发信服务日志会短暂记录收件地址。</li>
             <li>云端收藏未做端到端加密；如需完全离线保管，请勿登录同步并改用本地 JSON 导出。</li>
@@ -1083,7 +1145,18 @@ function ensureAnchor() {
     const target = event.target.closest('[data-pop]');
     if (!target) return;
     const action = target.dataset.pop;
-    if (action === 'sync') { sync.syncNow(); return; }
+    if (action === 'sync') {
+      if (target.disabled) return;
+      target.disabled = true;
+      target.textContent = '同步中…';
+      sync.syncNow().then(() => {
+        if (!popover || popover.hidden) return;
+        const done = currentState() === 'synced';
+        renderPopover({ flashDone: done });
+        if (done) setTimeout(() => { if (popover && !popover.hidden) renderPopover(); }, 1200);
+      });
+      return;
+    }
     if (action === 'relogin') { closePopover(); openLogin(); return; }
     if (action === 'merge') { closePopover(); connectSync({ interactive: true }); return; }
     closePopover();
@@ -1115,25 +1188,28 @@ function closePopover({ focusButton = false } = {}) {
   if (focusButton) iconButton.focus({ preventScroll: true });
 }
 
-function syncButtonHtml(state) {
+function syncButtonHtml(state, { flashDone = false } = {}) {
   if (state === 'expired') return '<button class="ap-sync-btn ui-press" type="button" data-pop="relogin">重新登录</button>';
   if (state === 'unlinked') return '<button class="ap-sync-btn ui-press" type="button" data-pop="merge">选择</button>';
+  if (state === 'syncing') return '<button class="ap-sync-btn" type="button" data-pop="sync" disabled>同步中…</button>';
+  if (flashDone) return '<button class="ap-sync-btn is-done ui-press" type="button" data-pop="sync">✓ 已更新</button>';
   return `<button class="ap-sync-btn ui-press" type="button" data-pop="sync">${state === 'error' ? '重试' : '立即同步'}</button>`;
 }
 
-function renderPopover() {
+function renderPopover(options = {}) {
   if (!popover) return;
   const state = currentState();
   const meta = currentMeta();
+  const tone = matrixTone(state);
   popover.innerHTML = `
     <div class="ap-head">
       <div class="ap-identity"><span class="ap-email">${esc(emailMasked())}</span><span class="ap-tag">${esc(uidLabel() || '邮箱账号')}</span></div>
-      <div class="ap-sync-row">
+      <div class="ap-sync-row is-${tone}">
         <div class="ap-sync-info">
-          <i class="ap-sync-led ${meta.led}"></i>
+          ${syncMatrixHtml(state)}
           <div class="ap-sync-copy"><b>${esc(meta.title)}</b><small>${esc(meta.sub)}</small></div>
         </div>
-        ${syncButtonHtml(state)}
+        ${syncButtonHtml(state, options)}
       </div>
     </div>
     <div class="ap-list">
@@ -1195,28 +1271,32 @@ function renderMoreGroup() {
       <div class="more-account-card">
         <div class="more-account-card-top"><b class="is-plain">账号与云同步</b></div>
         <small>登录后同步收藏与管理投稿。</small>
-        <div class="more-account-card-actions"><button class="panel-action is-primary is-sm" type="button" data-more="login">登录</button></div>
+        <div class="more-account-card-actions is-single"><button class="panel-action is-primary is-sm" type="button" data-more="login">登录</button></div>
       </div>`;
     return;
   }
   const state = currentState();
   const meta = currentMeta();
-  const second = state === 'expired'
-    ? '<button class="panel-action is-primary is-sm" type="button" data-more="relogin">重新登录</button>'
+  const tone = matrixTone(state);
+  const syncAct = state === 'expired'
+    ? '<button class="more-account-sync-btn is-primary ui-press" type="button" data-more="relogin">重登</button>'
     : state === 'unlinked'
-      ? '<button class="panel-action is-primary is-sm" type="button" data-more="merge">选择同步方式</button>'
-      : '<button class="panel-action is-sm" type="button" data-more="sync">同步</button>';
+      ? '<button class="more-account-sync-btn is-primary ui-press" type="button" data-more="merge">合并</button>'
+      : `<button class="more-account-sync-btn ui-press" type="button" data-more="sync">${state === 'error' ? '重试' : '同步'}</button>`;
   moreGroup.innerHTML = `
     <div class="more-account-card">
       <div class="more-account-card-top">
         <b>${esc(emailMasked())}</b>
-        <span class="more-account-card-state"><i class="ap-sync-led ${meta.led}"></i>${esc(meta.title)}</span>
+        ${uidLabel() ? `<span class="ap-tag">${esc(uidLabel())}</span>` : ''}
       </div>
-      <small>${uidLabel() ? esc(uidLabel()) + ' · ' : ''}${esc(meta.sub)}</small>
+      <div class="more-account-sync is-${tone}">
+        <span class="more-account-card-state">${meta.loader ? '<span class="ui-loader" aria-hidden="true"></span>' : microMatrixHtml(state)}<span>${esc(meta.title)}</span></span>
+        ${syncAct}
+      </div>
+      <small>${esc(meta.sub)}</small>
       <div class="more-account-card-actions">
         <button class="panel-action is-sm" type="button" data-more="account">我的账号</button>
-        ${second}
-        <button class="panel-action is-sm" type="button" data-more="submissions" data-my-submissions-open>我的投稿<small data-claim-badge${pendingClaims ? '' : ' hidden'}>${pendingClaims} 篇待认领</small></button>
+        <button class="panel-action is-sm" type="button" data-more="submissions" data-my-submissions-open>我的投稿<span data-claim-badge${pendingClaims ? '' : ' hidden'}>${pendingClaims} 篇待认领</span></button>
       </div>
     </div>`;
 }
@@ -1245,7 +1325,7 @@ function renderSlot(el) {
     if (!show) return;
     const meta = currentMeta();
     el.className = `sync-pill ui-press ${meta.pillClass}`;
-    el.innerHTML = `${meta.loader ? '<span class="ui-loader" aria-hidden="true"></span>' : '<i class="sp-dot"></i>'}<span>${esc(meta.pillText)}</span>`;
+    el.innerHTML = `${meta.loader ? '<span class="ui-loader" aria-hidden="true"></span>' : microMatrixHtml(state)}<span>${esc(meta.pillText)}</span>`;
     el.onclick = () => pillAction(currentState())();
   } else if (name === 'history-btn') {
     el.hidden = !(show && ui.user);
@@ -1261,17 +1341,19 @@ function renderSlot(el) {
     el.hidden = !show;
     if (!show) return;
     const meta = currentMeta();
+    const tone = matrixTone(ui.user ? state : 'guest');
     el.innerHTML = `
-      <section class="sec-card is-accent">
-        <div class="sec-head">
-          <div>
+      <section class="acct-slot-bar is-${tone}">
+        <div class="acct-slot-lead">
+          ${syncMatrixHtml(ui.user ? state : 'guest')}
+          <div class="acct-slot-copy">
             <h3>账号云端同步</h3>
             <p>${ui.user ? `${esc(emailMasked())} · ${esc(meta.title)}（${esc(meta.sub)}）` : '登录账号后，各设备自动保持收藏一致。'}</p>
           </div>
-          ${ui.user
-            ? '<button class="panel-action is-sm" type="button" data-backup-history>查看云端历史</button>'
-            : '<button class="panel-action is-primary is-sm" type="button" data-backup-login>登录同步</button>'}
         </div>
+        ${ui.user
+          ? '<button class="panel-action is-sm" type="button" data-backup-history>查看云端历史</button>'
+          : '<button class="panel-action is-primary is-sm" type="button" data-backup-login>登录同步</button>'}
       </section>`;
     el.querySelector('[data-backup-history]')?.addEventListener('click', () => { closeBackupPanel(); openAccount('history'); });
     el.querySelector('[data-backup-login]')?.addEventListener('click', () => { closeBackupPanel(); openLogin(); });
@@ -1280,15 +1362,17 @@ function renderSlot(el) {
     if (!show) return;
     const meta = currentMeta();
     const signedIn = Boolean(ui.user) || ui.expired;
+    const tone = matrixTone(signedIn ? state : 'guest');
     el.innerHTML = `
-      <div class="sec-card is-accent account-settings-summary">
-        <div class="sec-head">
-          <div>
-            <h3>${signedIn ? esc(emailMasked()) : '登录账号'}</h3>
+      <div class="acct-slot-bar is-${tone} account-settings-summary">
+        <div class="acct-slot-lead">
+          ${syncMatrixHtml(signedIn ? state : 'guest')}
+          <div class="acct-slot-copy">
+            <h3${signedIn ? ' class="is-mono"' : ''}>${signedIn ? esc(emailMasked()) : '登录账号'}</h3>
             <p>${signedIn ? `${uidLabel() ? esc(uidLabel()) + ' · ' : ''}${esc(meta.title)} · ${esc(meta.sub)}` : '跨设备同步收藏与管理共创投稿'}</p>
           </div>
-          <button class="panel-action is-sm${signedIn ? '' : ' is-primary'}" type="button" data-settings-account>${signedIn ? '管理' : '登录'}</button>
         </div>
+        <button class="panel-action is-sm${signedIn ? '' : ' is-primary'}" type="button" data-settings-account>${signedIn ? '管理' : '登录'}</button>
       </div>`;
     el.querySelector('[data-settings-account]').addEventListener('click', () => {
       closeSettingsDrawer();
