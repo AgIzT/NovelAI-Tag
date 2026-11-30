@@ -60,7 +60,6 @@ export function mountSubmitDialog() {
           </div></details>
           <div class="compose-permissions">
             <label class="compose-consent"><input type="checkbox" id="subConsent">我确认为本人生成或已获原作者授权，同意在本站公开展示并提供原图及参数。</label>
-            <label class="compose-consent"><input type="checkbox" id="subAllowCodex">另同意署名收录到静态法典，包含原图及参数（可选）。</label>
           </div>
         </div>
         <div id="subAccount" class="compose-account-strip" hidden><span></span><button type="button" class="panel-action" data-submit-login>先登录（保留已填内容）</button></div>

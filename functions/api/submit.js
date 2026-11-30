@@ -316,7 +316,6 @@ export async function onRequestPost(context) {
   const record = {
     id, title, prompt, negative, comment, tags, category, nsfw, submitter,
     authorUrl, refEntry, ownerDigest: identity.digest, consentVersion: 1, consentAt: Date.now(),
-    ...(form.get('allowCodex') === '1' ? { codexConsentVersion: 1, codexConsentAt: Date.now() } : {}),
     characterPrompts: characterSlots(topCharacters ?? stored[0]?.characterPrompts),
     model: stored[0]?.model || cleanLine(form.get('model'), 80),
     perImagePrompts: images.every(im => im.params && typeof im.rawTag === 'string' && typeof im.negative === 'string' && Array.isArray(im.characterPrompts)),

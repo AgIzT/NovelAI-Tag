@@ -74,9 +74,8 @@ def plan_entry(item, source, stage, seen_hashes):
     ident = str(item.get("id") or "")
     if not re.fullmatch(r"[0-9a-fA-F-]{8,40}", ident):
         raise ValueError("投稿 ID 无效")
-    if (item.get("status") != "approved" or item.get("nominate") is not True
-            or item.get("consentVersion") != 1 or not item.get("consentAt")):
-        raise ValueError("未获明确的署名入典许可或未通过审核")
+    if item.get("status") != "approved" or item.get("nominate") is not True:
+        raise ValueError("未通过审核或未标为待入典")
     images = item.get("images") or []
     if not 1 <= len(images) <= 6:
         raise ValueError("原图数量无效")
@@ -231,7 +230,7 @@ def import_nominations(root, source, apply=False, confirm=None):
                         raise ValueError("目标文件已存在 " + name)
                     transfers[dest / name] = src / name
             fresh.append(entry)
-            report["entries"].append({"id": ident, "entryId": entry["id"], "author": entry["credit"], "at": item["consentAt"]})
+            report["entries"].append({"id": ident, "entryId": entry["id"], "author": entry["credit"], "at": item.get("createdAt") or item.get("consentAt")})
             report["media"].extend(audit)
         except (ValueError, OSError) as ex:
             report["blocked"].append({"id": ident, "reason": str(ex)})

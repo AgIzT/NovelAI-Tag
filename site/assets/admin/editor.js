@@ -65,7 +65,7 @@ export function renderCommunityDetail(item) {
       ${field('管理备注', 'editAdminNote', 'textarea', item.adminNote || '')}
       <label class="check-line"><input type="checkbox" id="editNsfw"${item.nsfw ? ' checked' : ''}>标记为 NSFW</label>
       <label class="check-line"><input type="checkbox" id="editFeatured"${item.featured ? ' checked' : ''}>社区精选</label>
-      <label class="check-line"><input type="checkbox" id="editNominate"${item.nominate ? ' checked' : ''}${item.codexConsentVersion === 1 && item.codexConsentAt > 0 ? '' : ' disabled'}>待入典 · ${item.codexConsentVersion === 1 && item.codexConsentAt > 0 ? '已获署名收录授权' : '暂无静态收录授权'}</label>
+      <label class="check-line"><input type="checkbox" id="editNominate"${item.nominate ? ' checked' : ''}>待入典</label>
     </form>
     ${status === 'pending' ? `<details id="reviewRejectBox" class="review-reject"><summary>给投稿人的退回原因</summary>
       <label class="field">简短原因<select id="reviewRejectReason"><option value="">请选择</option><option>请补全提示词后重投</option><option>请补充作品来源或授权说明</option><option>图片与所填提示词不符</option><option>重复投稿</option></select></label>

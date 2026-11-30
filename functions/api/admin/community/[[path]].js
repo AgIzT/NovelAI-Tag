@@ -30,12 +30,12 @@ export async function onRequestGet(context) {
   const route = routeName(context);
   if (route === 'nominations') {
     const records = await listCommunityRecords(context.env, 'approved');
-    const items = records.filter(record => record.nominate && !record.withdrawnAt
-      && record.codexConsentVersion === 1 && record.codexConsentAt > 0).map(record => {
+    // 投稿时已同意在本站公开展示并提供原图及参数，收录进静态法典不再另要授权（2026-11-30 维护者定）。
+    const items = records.filter(record => record.nominate && !record.withdrawnAt).map(record => {
       const item = toAdminEntry(context.env, record, 'approved');
       return { id: item.id, title: item.title, submitter: item.submitter, authorUrl: item.authorUrl,
         category: item.category, rating: item.rating || item.level || '', nsfw: item.nsfw,
-        coverIndex: item.coverIndex, consentVersion: item.codexConsentVersion, consentAt: item.codexConsentAt,
+        coverIndex: item.coverIndex, createdAt: record.createdAt,
         status: 'approved', nominate: true, updatedAt: item.updatedAt, refEntry: item.refEntry,
         images: item.images.map((im, i) => ({ index: i, origKey: im.origKey, sha256: record.images[i].contentHash || '',
           label: im.label, rawTag: im.rawTag ?? (i === 0 ? item.prompt : undefined),

@@ -40,8 +40,8 @@ for (const bytes of [jpeg,webp]) {
 const thumbs = new Blob(['thumbnail'],{type:'image/jpeg'});
 const sample = new File(['metadata sample'],'sample.webp',{type:'image/webp'});
 const item = {...imageDraft(sample,expected), file:sample, blob:thumbs, width:10,height:12};
-const body = submissionBody([item],{requestKey:item.requestKey,consent:true,allowCodex:false,refEntry:{codexId:'book',entryId:'id',title:'作品'}});
-assert.equal(body.get('consent'),'1'); assert.equal(body.get('allowCodex'),'');
+const body = submissionBody([item],{requestKey:item.requestKey,consent:true,refEntry:{codexId:'book',entryId:'id',title:'作品'}});
+assert.equal(body.get('consent'),'1'); assert.equal(body.has('allowCodex'),false);
 assert.equal(body.get('requestKey'),item.requestKey);
 assert.deepEqual(JSON.parse(body.get('imagesMeta'))[0].characterPrompts,expected.characterPrompts);
 assert.equal(body.get('originals').name,'1.webp');

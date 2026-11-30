@@ -21,7 +21,7 @@ const browse = async query => (await call(community, '/api/community' + query)).
 async function post(requestKey, consent = '1', changes = {}) {
   const f = new FormData();
   for (const [k, v] of Object.entries({ requestKey, consent, title: '作品', prompt: 'edited', submitter: '作者',
-    authorUrl: 'https://creator.test/', allowCodex: '1', refEntry: JSON.stringify({ codexId: 'book', entryId: 'entry', title: 'private source title' }), ...changes })) f.set(k, v);
+    authorUrl: 'https://creator.test/', refEntry: JSON.stringify({ codexId: 'book', entryId: 'entry', title: 'private source title' }), ...changes })) f.set(k, v);
   for (let i = 1; i <= 2; i++) f.append('images', new File([jpg], i + '.jpg'));
   f.set('imagesMeta', JSON.stringify([{ rawTag: 'first', negative: 'first neg', characterPrompts: [{ label: 'char2', negative: 'bad' }] },
     { rawTag: 'second', negative: '', characterPrompts: [] }]));

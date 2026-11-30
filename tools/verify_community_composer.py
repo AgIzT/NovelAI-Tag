@@ -285,7 +285,7 @@ def main(out=OUT):
         click('#subGo')
         wait_for(cdp, "!document.querySelector('#subSuccess').hidden", 'batch retry success')
         assert len(POSTS) == 3 and len(JOB) == 2 and POSTS[1]['requestKey'] == POSTS[2]['requestKey'] != POSTS[0]['requestKey']
-        assert not POSTS[0]['allowCodex'] and POSTS[0]['consent'] == '1'
+        assert 'allowCodex' not in POSTS[0] and POSTS[0]['consent'] == '1'
         assert json.loads(POSTS[0]['imagesMeta'])[0]['characterPrompts'][1]['negative'] == 'second uc'
         assert POSTS[1]['prompt'] == 'landscape 2 edited' and POSTS[1]['category'] == '构图' and POSTS[0]['model'] == 'NAI v4.5'
         click('#subSuccess [data-my-submissions-open]')

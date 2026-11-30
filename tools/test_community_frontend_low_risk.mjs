@@ -81,7 +81,7 @@ ${source}`;
     ['#subComment', { value: '' }], ['#subCategory', { value: '随手分享' }],
     ['#subTags', { value: '' }], ['#subName', { value: '' }], ['#subNsfw', { checked: false }],
     ['#subGo', submit], ['#subErr', { textContent: '' }], ['#subPromptSrc', { className: '', textContent: '' }],
-    ['#subConsent', {checked:true}], ['#subAuthorUrl', {value:''}], ['#subAllowCodex', {checked:false}],
+    ['#subConsent', {checked:true}], ['#subAuthorUrl', {value:''}],
     ['#subMore', { open: false }], ['#subPreviews', { set innerHTML(_value) {}, appendChild() {} }],
   ]);
   const fileItem = {

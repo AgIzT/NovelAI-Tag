@@ -43,7 +43,7 @@ class Source:
             images.append({"origKey": key, "sha256": hashlib.sha256(data.getvalue()).hexdigest(),
                            "rawTag": label, "negative": f"negative {i}", "characterPrompts": roles})
         self.items.append({"id": ident, "submitter": "投稿人", "title": "作品", "authorUrl": "https://author.invalid/",
-                           "nominate": True, "status": "approved", "consentAt": 10, "consentVersion": 1,
+                           "nominate": True, "status": "approved", "createdAt": 10,
                            "coverIndex": count - 1, "category": ["动作"], "images": images})
 
 
@@ -84,7 +84,7 @@ class TestNominations(unittest.TestCase):
         self.assertEqual(json.loads(self.index.read_bytes())[0], {"id": "other", "cover": "untouched"})
 
     def test_missing_permission_original_hash_or_changed_moderated_text(self):
-        for key, value in [("consentVersion", 0), ("status", "pending"), ("nominate", False)]:
+        for key, value in [("status", "pending"), ("nominate", False)]:
             with self.subTest(key=key):
                 self.source.items[0][key], old = value, self.source.items[0][key]
                 self.assertTrue(import_nominations(self.root, self.source, apply=True)["blocked"])

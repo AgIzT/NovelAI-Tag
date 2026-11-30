@@ -391,7 +391,7 @@ function paint() {
   $('#subParamChoice').hidden = !(item.detected && (context.prompt || context.negative || context.characterPrompts?.length));
   $$('#subTitle,#subPrompt,#subNegative,#subNsfw,#subCharacters textarea,[data-use]', submitMask).forEach(el => el.disabled = locked());
   const sealed = busy || Boolean(frozenGroup) || files.some(image => image.frozen);
-  $$('#subName,#subAuthorUrl,#subComment,#subTags,#subConsent,#subAllowCodex,#subContext button', submitMask).forEach(el => el.disabled = sealed);
+  $$('#subName,#subAuthorUrl,#subComment,#subTags,#subConsent,#subContext button', submitMask).forEach(el => el.disabled = sealed);
   $('#subDrop').disabled = busy || sealed || files.some(image => image.submitted);
   $('#subPreviews').innerHTML = files.map((image, i) => '<div class="sub-preview' + (i === activeIndex ? ' is-current' : '') + '">' +
     '<button type="button" class="sub-select" data-pick="' + i + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已提交' : '图 ' + (i+1)) + '</span></button>' +
@@ -439,7 +439,7 @@ async function submitCommunity(event) {
   const jobs = split ? files.filter(item => !item.submitted).map(item => [item]) : [files.slice()];
   const common = {
     submitter: $('#subName').value.trim(), authorUrl: $('#subAuthorUrl').value.trim(), comment: $('#subComment').value.trim(),
-    tags: $('#subTags').value.trim(), consent: $('#subConsent').checked, allowCodex:$('#subAllowCodex').checked, refEntry: context.refEntry,
+    tags: $('#subTags').value.trim(), consent: $('#subConsent').checked, refEntry: context.refEntry,
   };
   groupKey ||= crypto.randomUUID();
   busy = true; showError(); paint();
