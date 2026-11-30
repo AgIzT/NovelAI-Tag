@@ -1,8 +1,8 @@
 import { loadDialogStyles } from './compose-display.js';
 
 export function mountSubmitDialog() {
-  if (document.getElementById('submitMask')) return;
-  loadDialogStyles();
+  const ready = loadDialogStyles();
+  if (document.getElementById('submitMask')) return ready;
   const template = document.createElement('template');
   template.innerHTML = `
     <div id="submitMask" class="community-mask community-action-mask" role="dialog" aria-modal="true" aria-labelledby="submitTitle" hidden>
@@ -71,4 +71,5 @@ export function mountSubmitDialog() {
       </form>
     </div>`;
   document.body.appendChild(template.content);
+  return ready;
 }

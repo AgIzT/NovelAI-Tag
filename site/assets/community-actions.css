@@ -42,7 +42,7 @@
 .community-action-mask .my-submission-item b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
 .community-action-mask .my-submission-item small{color:var(--muted);font-size:10px}
 .community-action-mask .my-submission-item em,.community-action-mask .my-submissions-count{flex:none;border-radius:999px;padding:3px 8px;font-size:10px;font-style:normal;font-weight:850}
-.community-action-mask .my-submission-item em.is-published{background:rgba(34,197,94,.14);color:#15803d}
+.community-action-mask .my-submission-item em.is-published{background:var(--ok-soft);color:var(--ok)}
 .community-action-mask .my-submission-item em.is-pending{background:var(--tagbg);color:var(--muted)}
 .community-action-mask .my-submissions-count{background:var(--accent-soft);color:var(--accent)}
 .community-action-mask .my-submissions-empty{border:1px dashed var(--line);border-radius:13px;padding:24px;color:var(--muted);text-align:center;font-size:12px;line-height:1.65}
@@ -50,7 +50,7 @@
 .community-action-mask .submit-panel.is-success #submitTitle{text-align:center}
 .community-action-mask .submit-success{display:grid;justify-items:center;gap:10px;padding:20px 0 8px;text-align:center}
 .community-action-mask .submit-success[hidden]{display:none}
-.community-action-mask .submit-success>span{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:rgba(34,197,94,.14);color:#15803d;font-size:32px;font-weight:900}
+.community-action-mask .submit-success>span{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--ok-soft);color:var(--ok);font-size:32px;font-weight:900}
 .community-action-mask .submit-success h3{margin:4px 0 0;font-size:20px}
 .community-action-mask .submit-success p{max-width:520px;margin:0;color:var(--muted);font-size:13px;line-height:1.7}
 .community-action-mask .submit-success>div{display:flex;justify-content:center;gap:9px;flex-wrap:wrap;margin-top:10px}

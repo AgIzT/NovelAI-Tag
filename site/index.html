@@ -366,7 +366,10 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       </button>
       <div id="moreMenu" class="more-menu" role="menu" hidden>
         <div class="more-group" role="group" aria-label="内容与工具">
-          <button id="communityInspectorMenu" data-community-online class="more-item" type="button" role="menuitem"><span><b>拖图查参数</b><small>在本机读取原图的提示词与角色</small></span></button>
+          <button id="communityInspectorMenu" data-community-online class="more-item" type="button" role="menuitem">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="11.5" cy="11.5" r="3.5"/><path d="m16 16-2-2"/></svg>
+            <span><b>读图查参数</b><small>在本机读取原图的提示词与角色</small></span>
+          </button>
           <button id="tagRelayMenuLink" class="more-item" type="button" role="menuitem">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4z"/><path d="M8 9.5h8M8 13.5h5"/><path d="m16.5 15 1.5 1.5 2.5-3"/></svg>
             <span><b>Tag 中转站</b><small>打开组合工作台</small></span>
@@ -467,8 +470,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
           <span class="favorites-view-backup-icon" aria-hidden="true">⇄</span>
           <span>备份与恢复</span>
         </button>
-        <!-- 账号界面（account-ui.js）登录后才显示；跟着「备份与恢复」一起只在全部收藏里出现。 -->
-        <button class="bar-btn favorites-cloud-history-btn" type="button" data-account-slot="history-btn" hidden>云端历史</button>
       </div>
     </div>
     <section id="searchStatus" class="search-status" hidden>

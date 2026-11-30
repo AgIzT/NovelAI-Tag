@@ -4,13 +4,28 @@ import { suggestCategory } from './compose-core.js';
 const channels = {text:'PNG 文本块', exif:'EXIF', stealth:'隐写'};
 const evidence = {画风:'画师串', 构图:'镜头词', 服装:'服装词', 动作:'动作词', 场景:'环境词', 人物:'人物或角色词'};
 
+let dialogStylesPromise = null;
 export function loadDialogStyles() {
-  if (document.getElementById('communityDialogStyles')) return;
+  if (dialogStylesPromise) return dialogStylesPromise;
+  const existing = document.getElementById('communityDialogStyles');
+  if (existing) {
+    dialogStylesPromise = Promise.resolve();
+    return dialogStylesPromise;
+  }
   const css = document.createElement('link');
   css.id = 'communityDialogStyles';
   css.rel = 'stylesheet';
   css.href = new URL('../community-composer.css', import.meta.url).href;
-  document.head.appendChild(css);
+  dialogStylesPromise = new Promise(resolve => {
+    let settled = false;
+    const done = () => { if (!settled) { settled = true; clearTimeout(timer); resolve(); } };
+    const timer = setTimeout(done, 500);
+    css.addEventListener?.('load', done, { once: true });
+    css.addEventListener?.('error', done, { once: true });
+    document.head.appendChild(css);
+    if (css.sheet) done();
+  });
+  return dialogStylesPromise;
 }
 
 export function sourceLabel(meta) {

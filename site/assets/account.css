@@ -1,15 +1,7 @@
-/* 账号与收藏云同步的界面。样式照搬 output/account-frontend-proto-20261130/proto.html；
+/* 账号与收藏云同步的界面。语义状态色（--ok / --warn / --danger）来自 tokens.css；
    按钮、输入框、分段页签、等待点阵用 ui-kit.css 的现成件（.panel-action / .bar-btn / .seg-tabs / .panel-input / .ui-loader）。
    与站内重名的类加了 acct- 前缀（.acct-modal-* / .acct-field-label），其余类名与原型一致。 */
 
-body{
-  --ok:#0f9d6b; --ok-soft:rgba(15,157,107,.13);
-  --warn:#c47a0a; --warn-soft:rgba(217,119,6,.14);
-}
-body.dark{
-  --ok:#3dd598; --ok-soft:rgba(61,213,152,.16);
-  --warn:#fbbf24; --warn-soft:rgba(251,191,36,.16);
-}
 body.local-edition .account-anchor-wrap,
 body.local-edition .more-group-account,
 body.local-edition [data-account-ui]{display:none !important}
@@ -44,13 +36,13 @@ body.dark .account-login-pill{background:rgba(255,255,255,.06);border-color:var(
 }
 .sync-dot.is-syncing{background:var(--accent);animation:syncPulse 1.2s ease-in-out infinite}
 .sync-dot.is-pending{background:var(--warn)}
-.sync-dot.is-error,.sync-dot.is-expired{background:#dc2626}
+.sync-dot.is-error,.sync-dot.is-expired{background:var(--danger)}
 @keyframes syncPulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.3);opacity:.55}}
 
 /* 更多按钮上的异常小圆点：账号入口收进「更多」（≤900px）且异常 / 登录过期时才出现 */
 .more-alert-dot{
   position:absolute; top:5px; right:5px; width:7px; height:7px; border-radius:50%;
-  background:#dc2626; box-shadow:0 0 0 2px var(--panel); pointer-events:none; display:none;
+  background:var(--danger); box-shadow:0 0 0 2px var(--panel); pointer-events:none; display:none;
 }
 
 /* ---------- 账号磨砂轻浮层 ---------- */
@@ -81,7 +73,7 @@ body.dark .account-login-pill{background:rgba(255,255,255,.06);border-color:var(
 .ap-sync-led{width:7px;height:7px;border-radius:50%;flex:none;background:var(--ok);display:inline-block}
 .ap-sync-led.is-syncing{background:var(--accent);animation:syncPulse 1.2s ease-in-out infinite}
 .ap-sync-led.is-pending{background:var(--warn)}
-.ap-sync-led.is-error,.ap-sync-led.is-expired{background:#dc2626}
+.ap-sync-led.is-error,.ap-sync-led.is-expired{background:var(--danger)}
 .ap-sync-copy{min-width:0}
 .ap-sync-copy b{display:block;font-size:12px;line-height:1.25;color:var(--text)}
 .ap-sync-copy small{display:block;font-size:11px;color:var(--muted);line-height:1.3;margin-top:1px}
@@ -154,12 +146,12 @@ body.dark .account-login-pill{background:rgba(255,255,255,.06);border-color:var(
   background:var(--accent-soft); color:var(--accent);
 }
 .sync-pill.is-error,.sync-pill.is-expired{
-  border-color:color-mix(in srgb,#dc2626 42%,var(--line));
-  background:rgba(220,38,38,.1); color:#dc2626;
+  border-color:color-mix(in srgb,var(--danger) 42%,var(--line));
+  background:var(--danger-soft); color:var(--danger-text);
 }
-body.dark .sync-pill.is-error,body.dark .sync-pill.is-expired{color:#fca5a5}
-.sync-pill.is-error .sp-dot,.sync-pill.is-expired .sp-dot{background:#dc2626}
+.sync-pill.is-error .sp-dot,.sync-pill.is-expired .sp-dot{background:var(--danger)}
 .sync-pill .ui-loader{--loader-size:11px}
+.sync-pill svg{width:14px;height:14px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .sp-dot{width:7px;height:7px;border-radius:50%;flex:none}
 
 /* 收藏空状态的「登录同步云端」：原型里是主按钮 */
@@ -216,9 +208,14 @@ body.dark .sync-pill.is-error,body.dark .sync-pill.is-expired{color:#fca5a5}
   .acct-modal-panel,.acct-modal-panel.is-narrow,.acct-modal-panel.is-wide{
     width:100%; max-height:88dvh; border-radius:22px 22px 0 0; border-bottom:0;
   }
-  .acct-modal-head{padding:16px 16px 12px}
-  .acct-modal-body{padding:14px 16px 16px}
-  .acct-modal-foot{padding:10px 16px 14px}
+  .acct-modal-panel::before{
+    content:""; display:block; flex:none; width:36px; height:4px;
+    border-radius:999px; background:var(--line); margin:8px auto 0;
+  }
+  .acct-modal-head{padding:12px 16px 12px}
+  .acct-modal-body{padding:14px 16px calc(18px + env(safe-area-inset-bottom))}
+  .acct-modal-panel:has(.acct-modal-foot) .acct-modal-body{padding-bottom:16px}
+  .acct-modal-foot{padding:10px 16px calc(14px + env(safe-area-inset-bottom))}
 }
 
 /* ---------- 账号专属业务组件 ---------- */
@@ -268,10 +265,13 @@ body.dark .sync-pill.is-error,body.dark .sync-pill.is-expired{color:#fca5a5}
   background:color-mix(in srgb,var(--danger) 5%,var(--card));
 }
 .sec-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.sec-head > div{min-width:0}
+.sec-head > .panel-action{flex:none;white-space:nowrap}
 .sec-head h3{margin:0;font-size:14px;font-weight:800;line-height:1.35}
 .sec-head h3.has-led{display:flex;align-items:center;gap:7px}
 .sec-head p{margin:3px 0 0;font-size:12px;color:var(--muted);line-height:1.5}
 .sec-head-actions{display:flex;gap:6px;flex-wrap:wrap;flex:none}
+.sec-head-actions .panel-action{white-space:nowrap}
 .sec-card.is-danger .sec-head h3{color:var(--danger-text)}
 .acct-withdraw{display:flex;align-items:baseline;gap:7px;margin-top:12px;font-size:13px;font-weight:700}
 .acct-withdraw input{accent-color:var(--accent)}
@@ -345,12 +345,7 @@ body.dark .sync-pill.is-error,body.dark .sync-pill.is-expired{color:#fca5a5}
 
 /* 注销确认勾选 */
 .acct-check{display:flex;align-items:flex-start;gap:8px;margin-top:11px;font-size:12.5px;cursor:pointer}
-.acct-check input{margin-top:3px;accent-color:#dc2626}
-
-/* 结果栏的「云端历史」跟着「备份与恢复」一起出现（备份按钮只在全部收藏里显示） */
-.favorites-view-backup-btn[hidden] ~ .favorites-cloud-history-btn{display:none !important}
-.favorites-cloud-history-btn{gap:6px}
-@media(max-width:390px){.favorites-cloud-history-btn{width:100%}}
+.acct-check input{margin-top:3px;accent-color:var(--danger)}
 
 /* 收藏备份弹窗顶部的云同步节、设置抽屉的账号摘要与说明 */
 .favorites-cloud-section{margin-bottom:12px}
@@ -360,6 +355,8 @@ body.dark .sync-pill.is-error,body.dark .sync-pill.is-expired{color:#fca5a5}
 
 @media (max-width:600px){
   .merge-stats,.scope-grid{grid-template-columns:1fr}
+  .sec-head{flex-direction:column;align-items:stretch;gap:9px}
+  .sec-head > .panel-action{align-self:flex-start}
 }
 @media (prefers-reduced-motion:reduce){
   .sync-dot.is-syncing,.ap-sync-led.is-syncing{animation:none}

@@ -36,7 +36,9 @@ function records() {
 }
 
 function formatDate(value) {
-  try { return new Date(value).toLocaleDateString('zh-CN'); } catch { return ''; }
+  const ts = Number(value);
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  try { return new Date(ts).toLocaleDateString('zh-CN'); } catch { return ''; }
 }
 
 function ensureMask() {
@@ -218,7 +220,8 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
       (safePublic && /^https?:\/\//i.test(publicEntry.image || '') ? publicEntry.image : ''));
     return '<div class="compose-owner-record"><button type="button" class="ui-press my-submission-item" data-my-submission-id="' + escHtml(row.id) + '"' + (readable ? '' : ' disabled') + '>' +
       (thumb ? '<img class="compose-owner-thumb" loading="lazy" src="' + escHtml(thumb) + '" alt="">' : '<i class="compose-owner-thumb placeholder" aria-hidden="true">◇</i>') +
-      '<span><b>' + escHtml(mine?.title || row.title || '未命名投稿') + '</b><small>' + escHtml(formatDate(row.createdAt)) + ' · ' + (row.accountOwned ? '账号同步' : '仅本机凭据') + '</small></span><em class="state-' +
+      '<span><b>' + escHtml(mine?.title || row.title || '未命名投稿') + '</b><small>' +
+      escHtml([formatDate(row.createdAt), row.accountOwned ? '账号同步' : '仅本机凭据'].filter(Boolean).join(' · ')) + '</small></span><em class="state-' +
       escHtml(status || 'unknown') + (readable ? ' is-published' : '') + '">' + escHtml(text) + '</em></button><div class="compose-owner-actions">' +
       (status === 'rejected' && mine?.reason ? '<small>退回原因 · ' + escHtml(mine.reason) + '</small>' : '') + ownerButtons(row,status) + '</div></div>';
   }).join('');

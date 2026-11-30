@@ -1192,7 +1192,12 @@ function renderSlot(el) {
     if (!show) return;
     const meta = currentMeta();
     el.className = `sync-pill ui-press ${meta.pillClass}`;
-    el.innerHTML = `${meta.loader ? '<span class="ui-loader" aria-hidden="true"></span>' : '<i class="sp-dot"></i>'}<span>${esc(meta.pillText)}</span>`;
+    const lead = meta.loader
+      ? '<span class="ui-loader" aria-hidden="true"></span>'
+      : state === 'guest'
+        ? ICONS.user
+        : '<i class="sp-dot" aria-hidden="true"></i>';
+    el.innerHTML = `${lead}<span>${esc(meta.pillText)}</span>`;
     el.onclick = () => pillAction(currentState())();
   } else if (name === 'history-btn') {
     el.hidden = !(show && ui.user);

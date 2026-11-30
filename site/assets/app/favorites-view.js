@@ -609,6 +609,15 @@ function openMenu(id, trigger, fromHeader = false) {
     backup.hidden = false;
     menu.append(backup);
   }
+  if (fromHeader) {
+    const history = accountSlot('history-btn', { tag: 'button', className: 'more-item favorites-menu-item' });
+    history.type = 'button';
+    const copy = element('span');
+    copy.append(element('b', '', '云端历史'));
+    history.replaceChildren(copy);
+    history.addEventListener('click', () => closeMenu(), true);
+    menu.append(history);
+  }
   menu.hidden = false;
   const rect = trigger.getBoundingClientRect();
   menu.style.left = Math.max(8, Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8)) + 'px';

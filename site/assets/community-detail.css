@@ -38,7 +38,7 @@ body .masonry .hub-card .card-foot {
   border:0; border-radius:99px; padding:3px 6px; font:700 10px/1.2 var(--font-ui);
   white-space:nowrap; box-shadow:var(--mat-onimage-shadow);
 }
-.hub-card .card-badges .hub-pick-badge { background:var(--accent); order:-1 }
+.hub-card .card-badges .hub-pick-badge { background:var(--accent); color:var(--on-accent); order:-1 }
 .hub-card .card-badges .badge-count svg { display:none }
 .hub-card .card-img-wrap>.fav-btn {
   position:absolute; z-index:8; inset:8px 8px auto auto; margin:0; padding:0; border:0;

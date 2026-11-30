@@ -461,6 +461,12 @@ button.is-busy,button[aria-busy="true"]{pointer-events:none;cursor:progress}
   .detail-action-buttons .action-primary{flex-basis:100%;min-height:42px;order:-2}
   .detail-action-buttons>.soft-btn{flex:1 1 auto}
   .toast{bottom:calc(14px + env(safe-area-inset-bottom))}
+  body:has(.detail-panel.is-open,.detail-panel[data-open="true"]) .toast,
+  body.detail-open .toast,body.detail-drawer-open .toast{
+    top:calc(12px + env(safe-area-inset-top));bottom:auto;translate:-50% -8px;
+  }
+  body:has(.detail-panel.is-open,.detail-panel[data-open="true"]) .toast.show,
+  body.detail-open .toast.show,body.detail-drawer-open .toast.show{translate:-50% 0}
 }
 
 @media(max-width:560px){
