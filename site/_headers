@@ -86,3 +86,7 @@
   X-Frame-Options: DENY
   Cross-Origin-Opener-Policy: unsafe-none
   Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+
+# 内测站 beta.naitag.com（指向共创与账号整合分支）不进搜索引擎，免得和正式站内容重复。只匹配这个域名，正式站不受影响。
+https://beta.naitag.com/*
+  X-Robots-Tag: noindex, nofollow
