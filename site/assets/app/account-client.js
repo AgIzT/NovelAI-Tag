@@ -18,12 +18,13 @@ const EMAIL_RE = /^[^\s@<>()",;:]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
 const CODE_RE = /^\d{6}$/;
 
 export class AccountError extends Error {
-  constructor(code, message, { status = 0, retryAfter = 0 } = {}) {
+  constructor(code, message, { status = 0, retryAfter = 0, siteKey = '' } = {}) {
     super(message);
     this.name = 'AccountError';
     this.code = code;
     this.status = status;
     this.retryAfter = retryAfter;
+    this.siteKey = siteKey; // 服务端要人机验证时带回的 Turnstile 站点密钥
   }
 }
 
@@ -82,7 +83,8 @@ async function send(url, { method = 'POST', body, fetch: fetchImpl = globalThis.
   const code = typeof data?.code === 'string' ? data.code : (response.status === 404 ? 'UNAVAILABLE' : `HTTP_${response.status}`);
   const message = typeof data?.error === 'string' && data.error ? data.error
     : code === 'UNAVAILABLE' ? '账号功能暂不可用' : '账号请求失败，过一会儿重试';
-  throw new AccountError(code, message, { status: response.status, retryAfter: Number(response.headers.get('retry-after')) || 0 });
+  throw new AccountError(code, message, { status: response.status, retryAfter: Number(response.headers.get('retry-after')) || 0,
+    siteKey: typeof data?.siteKey === 'string' ? data.siteKey : '' });
 }
 
 function user(data) {
@@ -95,7 +97,9 @@ export async function requestCode(email, purpose = 'login', options = {}) {
   const normalized = normalizeEmail(email);
   if (!normalized) throw new AccountError('BAD_EMAIL', '邮箱格式不对');
   if (!CODE_PURPOSES.includes(purpose)) throw new AccountError('BAD_PURPOSE', '请求内容格式无效');
-  const data = await send(URLS.code, { ...options, body: { email: normalized, purpose } });
+  const body = { email: normalized, purpose };
+  if (typeof options.turnstileToken === 'string' && options.turnstileToken) body.turnstileToken = options.turnstileToken;
+  const data = await send(URLS.code, { ...options, body });
   return { expiresAt: Number(data.expiresAt), resendAfter: Number(data.resendAfter) || 60 };
 }
 

@@ -87,6 +87,7 @@
 | `lint_docs.py` | **文档体检**：索引、死链、引用、台账、易漂数字/端口、预算和孤儿文档；流程见本地私有文档 `docs/经验/文档规整.md` | 读取项目；覆盖写 `output/docs-lint-report.txt` |
 | `migrate_suozhang_char_prompts.py` | 把所长两本 `tags` 中的内联角色词拆入 `characterPrompts`；是两条 Word 更新链的固定幂等收尾，详见本地私有文档 `docs/经验/Word法典增量更新.md` | 默认不改正式数据，但会覆盖写 `output/` 报告 JSON/TXT；`--apply` 才先备份并另写正式 JSON |
 | `account_secrets.py` | 账号系统的 Pages 密钥：双击 `单项工具/设置账号密钥.bat`。生成正式与预览各一份 `ACCOUNT_SECRET` 存进 Windows 凭据管理器（已有就沿用，⚠ 启用后不能更换），经 stdin 交给 `wrangler pages secret put`；再填预览测试邮箱，存为预览 Secret `ACCOUNT_EMAIL_ALLOWLIST`；`--check` 只看凭据在不在 | 写凭据管理器两项、上传 Pages Secret（正式 / 预览）；密钥与邮箱不打印、不写文件 |
+| `turnstile_secret.py` | 登录前人机验证（Turnstile）的服务端密钥：双击 `单项工具/设置人机验证密钥.bat`，粘贴 Cloudflare 后台组件的 Secret Key（输入不回显），经 stdin 上传到正式与预览两个环境的 `TURNSTILE_SECRET`。站点密钥与开关 `ACCOUNT_HUMAN_CHECK` 在 `wrangler.jsonc`。 | 上传 Pages Secret（正式 / 预览）；密钥不打印、不写文件 |
 | `mail_test.py` | 发信实测：双击 `单项工具/发信实测.bat`，填几个收件邮箱，分别用 naitag.com 与 quicktagcloud.com 各发一封验证码样式的邮件，看收件箱还是垃圾箱；走 wrangler 登录发信，不需要 API 令牌 | 真实发信（计入 Cloudflare 发信额度）；收件地址不保存 |
 | `githooks/commit-msg` + `githooks/check_commit_msg.py` | Git 提交信息闸门；检查标题/正文体量、禁词和 AI 署名。完整规范见本地私有文档 `docs/经验/提交信息规范.md` | 有 Python 时违规则阻止提交；找不到 Python 会警告并跳过，不能代替人工遵守 |
 

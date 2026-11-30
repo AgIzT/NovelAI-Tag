@@ -364,3 +364,7 @@ body.dark .sync-pill.is-error,body.dark .sync-pill.is-expired{color:#fca5a5}
 @media (prefers-reduced-motion:reduce){
   .sync-dot.is-syncing,.ap-sync-led.is-syncing{animation:none}
 }
+
+/* 人机验证：多数人看不到；需要勾选时出现在登录框里 */
+.acct-human { display: flex; justify-content: center; margin: 10px 0 4px; min-height: 0; }
+.acct-human[hidden] { display: none; }

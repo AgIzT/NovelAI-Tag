@@ -283,6 +283,32 @@ export async function consumeMailQuota(env, now = Date.now(), { signup = false }
   return consumeAccountRate(env, [{ rule: day, identifier: 'site' }], now);
 }
 
+/* ---- 人机验证（Cloudflare Turnstile） ----
+   只在发登录码前要（登录码也是注册入口；换邮箱、注销本来就要先登录）。
+   ACCOUNT_HUMAN_CHECK=true 打开，需要 TURNSTILE_SITE_KEY（公开）和 TURNSTILE_SECRET（密钥）。
+   2026-06 曾因真人过不了而全站关停；这次只放在这一处，真人又过不了时把开关改回 false 即可。 */
+export const HUMAN_CHECK_ACTION = 'account-code';
+const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+
+export function humanCheck(env) {
+  if (!enabledFlag(env && env.ACCOUNT_HUMAN_CHECK)) return null;
+  const siteKey = String(env.TURNSTILE_SITE_KEY || '').trim();
+  const secret = String(env.TURNSTILE_SECRET || '').trim();
+  return { siteKey, secret, ready: Boolean(siteKey && secret) };
+}
+
+// 返回 true / false；连不上 Cloudflare 时抛错，由调用方回「暂时连不上」。
+export async function verifyHuman(check, token, ip) {
+  const form = new FormData();
+  form.append('secret', check.secret);
+  form.append('response', token);
+  if (ip && ip !== 'unknown') form.append('remoteip', ip);
+  const response = await fetch(SITEVERIFY_URL, { method: 'POST', body: form });
+  if (!response.ok) throw new Error('siteverify HTTP ' + response.status);
+  const data = await response.json();
+  return Boolean(data && data.success === true && (!data.action || data.action === HUMAN_CHECK_ACTION));
+}
+
 export async function emailRegistered(env, hash) {
   return rows(await env.USER_DB.prepare('SELECT 1 AS hit FROM users WHERE email_hash = ? LIMIT 1').bind(hash).all()).length > 0;
 }

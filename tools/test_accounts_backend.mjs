@@ -66,7 +66,9 @@ const cookieOf = setCookie => setCookie.split(';')[0];
 const lastCode = env => /验证码：(\d{6})/.exec(env.ACCOUNT_MAILER.sent.at(-1).text)[1];
 
 async function sendCode(env, email, options = {}) {
-  return call(codePost, env, '/api/account/code', { body: { email, purpose: options.purpose || 'login' }, ...options });
+  const body = { email, purpose: options.purpose || 'login' };
+  if (options.turnstileToken) body.turnstileToken = options.turnstileToken;
+  return call(codePost, env, '/api/account/code', { body, ...options });
 }
 
 async function signIn(env, email, options = {}) {
@@ -265,6 +267,47 @@ async function signIn(env, email, options = {}) {
   assert.equal((await sendCode(quota, 'e@example.com')).body.code, 'MAIL_QUOTA');
   const broken = makeEnv({ ACCOUNT_MAILER: { fetch: async () => { throw new Error('down'); } } });
   assert.equal((await sendCode(broken, 'e@example.com')).body.code, 'MAIL_FAILED');
+}
+
+// 人机验证：开关打开后登录码要先过 Turnstile；没过的请求不碰数据库；换邮箱这类已登录操作不受影响；开关开着但没配密钥时拒发。
+{
+  const fetchBefore = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, 'https://challenges.cloudflare.com/turnstile/v0/siteverify');
+    const form = init.body;
+    seen.push({ secret: form.get('secret'), token: form.get('response'), ip: form.get('remoteip') });
+    if (form.get('response') === 'unreachable') throw new Error('network down');
+    if (form.get('response') === 'other-action') return Response.json({ success: true, action: 'login' });
+    return Response.json({ success: form.get('response') === 'pass', action: 'account-code' });
+  };
+  try {
+    const env = makeEnv({ ACCOUNT_HUMAN_CHECK: 'true', TURNSTILE_SITE_KEY: 'site-key-public', TURNSTILE_SECRET: 'turnstile-secret' });
+    const missing = await sendCode(env, 'human@example.com');
+    assert.equal(missing.status, 400);
+    assert.equal(missing.body.code, 'HUMAN_CHECK_REQUIRED');
+    assert.equal(missing.body.siteKey, 'site-key-public', '告诉浏览器用哪个站点密钥');
+    assert.equal(seen.length, 0);
+    assert.equal(env.USER_DB.rows('SELECT COUNT(*) AS n FROM account_rate_buckets')[0].n, 0, '没过验证不碰数据库');
+    assert.equal((await sendCode(env, 'human@example.com', { turnstileToken: 'nope' })).body.code, 'HUMAN_CHECK_FAILED');
+    assert.equal((await sendCode(env, 'human@example.com', { turnstileToken: 'other-action' })).body.code, 'HUMAN_CHECK_FAILED', '别的用途的凭证不认');
+    assert.equal((await sendCode(env, 'human@example.com', { turnstileToken: 'unreachable' })).body.code, 'HUMAN_CHECK_UNAVAILABLE');
+    assert.equal(env.ACCOUNT_MAILER.sent.length, 0);
+    assert.equal((await sendCode(env, 'human@example.com', { turnstileToken: 'pass' })).status, 200);
+    assert.deepEqual(seen.at(-1), { secret: 'turnstile-secret', token: 'pass', ip: '203.0.113.7' });
+    env.ACCOUNT_HUMAN_CHECK = 'false';
+    advance(61 * 1000);
+    const signed = await signIn(env, 'human2@example.com', { ip: '198.51.100.40' });
+    env.ACCOUNT_HUMAN_CHECK = 'true';
+    const verifications = seen.length;
+    assert.equal((await sendCode(env, 'human3@example.com', { purpose: 'change-email', cookie: signed.cookie, ip: '198.51.100.40' })).status, 200,
+      '换邮箱要先登录，不再要人机验证');
+    assert.equal(seen.length, verifications);
+    const unconfigured = makeEnv({ ACCOUNT_HUMAN_CHECK: 'true' });
+    assert.equal((await sendCode(unconfigured, 'human@example.com', { turnstileToken: 'pass' })).body.code, 'HUMAN_CHECK_UNAVAILABLE');
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
 }
 
 // 会话：续期、过期、退出、退出所有设备、每个账号最多 20 个。

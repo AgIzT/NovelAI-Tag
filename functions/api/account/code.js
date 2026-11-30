@@ -2,9 +2,9 @@
 
 import { json } from '../../_lib.js';
 import {
-  ACCOUNT_RATE_RULES, CODE_PURPOSES, consumeAccountRate, consumeMailQuota, crossOrigin, discardCode, emailHash, emailRegistered,
+  ACCOUNT_RATE_RULES, CODE_PURPOSES, consumeAccountRate, consumeMailQuota, crossOrigin, discardCode, emailHash, emailRegistered, humanCheck,
   fail, isSameOriginWrite, mailAllowlist, mailReady, normalizeEmail, rateLimited, readJsonBody, readSession,
-  requestIp, sendCodeMail, serverError, sessionHeaders, signedOut, storeCode, unavailable, userEmailHash,
+  requestIp, sendCodeMail, serverError, verifyHuman, sessionHeaders, signedOut, storeCode, unavailable, userEmailHash,
 } from '../../_account.js';
 
 // 发验证码。login 不需要登录；change-email 发给新邮箱、delete 发给本账号邮箱，都要求已登录。
@@ -22,6 +22,23 @@ export async function onRequestPost(context) {
   if (!email) return fail(400, 'BAD_EMAIL', '邮箱格式不对');
   const allowlist = mailAllowlist(env);
   if (allowlist && !allowlist.includes(email)) return fail(403, 'NOT_ALLOWED', '预览环境只给测试邮箱发验证码');
+
+  // 人机验证排在最前：没过的请求不碰数据库、不占限流和发信额度。
+  const check = purpose === 'login' ? humanCheck(env) : null;
+  if (check) {
+    if (!check.ready) return fail(503, 'HUMAN_CHECK_UNAVAILABLE', '人机验证没配好，暂时发不了验证码');
+    const token = typeof body.data.turnstileToken === 'string' ? body.data.turnstileToken.trim() : '';
+    if (!token || token.length > 2048) {
+      return json({ ok: false, code: 'HUMAN_CHECK_REQUIRED', error: '先完成人机验证', siteKey: check.siteKey }, 400);
+    }
+    let passed;
+    try { passed = await verifyHuman(check, token, requestIp(request)); }
+    catch (error) {
+      console.error(JSON.stringify({ message: 'human check unreachable', error: String(error && error.message).slice(0, 200) }));
+      return fail(503, 'HUMAN_CHECK_UNAVAILABLE', '人机验证暂时连不上，过一会儿重试');
+    }
+    if (!passed) return json({ ok: false, code: 'HUMAN_CHECK_FAILED', error: '人机验证没通过，重新验证一次', siteKey: check.siteKey }, 400);
+  }
 
   try {
     const now = Date.now();

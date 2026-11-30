@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { lastSyncedLabel, sizeLabel, snapshotLabel, syncStatusMeta, viewState } from '../site/assets/app/account-ui-state.js';
-import { claimAccountSubmissions, currentUser, deleteAccount, listAccountSubmissions } from '../site/assets/app/account-client.js';
+import { claimAccountSubmissions, currentUser, deleteAccount, listAccountSubmissions, requestCode } from '../site/assets/app/account-client.js';
 import { loginForSubmissions, submissionAccountState, updateSubmissionAccount } from '../site/assets/app/account-slots.js';
 
 const base = { state: 'idle', pending: 0, lastSyncedAt: 0, error: null };
@@ -144,4 +144,18 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
   delete globalThis.document;
 }
 
+// 人机验证：服务端要求验证时，错误里带回站点密钥；拿到凭证后随发码请求一起发。
+{
+  const bodies = [];
+  const storage = { getItem: () => null, setItem() {}, removeItem() {} };
+  await assert.rejects(requestCode('Human@Example.org', 'login', { storage, fetch: async (url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return Response.json({ ok: false, code: 'HUMAN_CHECK_REQUIRED', error: '先完成人机验证', siteKey: 'site-key' }, { status: 400 });
+  } }), failure => failure.code === 'HUMAN_CHECK_REQUIRED' && failure.siteKey === 'site-key');
+  await requestCode('human@example.org', 'login', { storage, turnstileToken: 'token-1', fetch: async (url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return Response.json({ ok: true, expiresAt: 1, resendAfter: 60 });
+  } });
+  assert.deepEqual(bodies, [{ email: 'human@example.org', purpose: 'login' }, { email: 'human@example.org', purpose: 'login', turnstileToken: 'token-1' }]);
+}
 console.log('PASS account UI: sync states, submission login, account-bound pagination and claims, multi-batch withdrawal or anonymizing');

@@ -7,7 +7,7 @@ import { bindBackdropDismiss, bindOutsideDismiss, closeMask, configureMask, focu
 import { setButtonBusy, shakeInvalid } from './ui-motion.js';
 import { closeMoreMenu } from './ui.js';
 import {
-  ACCOUNT_HINT_KEY, changeEmail, currentUser, deleteAccount, listAccountSubmissions, normalizeEmail, readAccountHint, requestCode, signIn, signOut,
+  ACCOUNT_HINT_KEY, AccountError, changeEmail, currentUser, deleteAccount, listAccountSubmissions, normalizeEmail, readAccountHint, requestCode, signIn, signOut,
 } from './account-client.js';
 import { favoritesSync } from './favorites-sync.js';
 import { librarySnapshot } from './favorites-library-store.js';
@@ -242,6 +242,55 @@ function openSubmissionLogin() {
   return promise;
 }
 
+/* 人机验证：服务端第一次回「需要验证」时带回站点密钥，记在本标签页里，之后发登录码前先拿凭证。
+   用「需要时才显示」：多数人看不到任何东西，可疑时登录框里出现勾选。 */
+const HUMAN_KEY_STORAGE = 'fadian-human-check-key';
+let humanSiteKey = (() => { try { return sessionStorage.getItem(HUMAN_KEY_STORAGE) || ''; } catch { return ''; } })();
+let turnstileReady = null;
+
+function loadTurnstile() {
+  turnstileReady ||= new Promise((resolve, reject) => {
+    if (globalThis.turnstile) { resolve(globalThis.turnstile); return; }
+    const failed = () => { turnstileReady = null; reject(new AccountError('HUMAN_CHECK_LOAD', '人机验证没加载出来，检查网络后重试')); };
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    script.async = true;
+    script.onload = () => (globalThis.turnstile ? resolve(globalThis.turnstile) : failed());
+    script.onerror = failed;
+    document.head.append(script);
+  });
+  return turnstileReady;
+}
+
+async function humanToken(box) {
+  const turnstile = await loadTurnstile();
+  return new Promise((resolve, reject) => {
+    box.replaceChildren();
+    box.hidden = false;
+    let widget = null;
+    const done = () => { try { if (widget !== null) turnstile.remove(widget); } catch {} box.hidden = true; };
+    widget = turnstile.render(box, {
+      sitekey: humanSiteKey, action: 'account-code', appearance: 'interaction-only', language: 'zh-cn',
+      callback: token => { done(); resolve(token); },
+      'error-callback': () => { done(); reject(new AccountError('HUMAN_CHECK_FAILED', '人机验证没通过，重新验证一次')); },
+      'expired-callback': () => turnstile.reset(widget),
+    });
+  });
+}
+
+// 发登录码：已知要验证就先拿凭证；服务端说要验证（或凭证没过）时记下站点密钥，重拿一次再发。
+async function sendLoginCode(email, box) {
+  const attempt = async () => requestCode(email, 'login', humanSiteKey ? { turnstileToken: await humanToken(box) } : {});
+  try {
+    return await attempt();
+  } catch (failure) {
+    if (!['HUMAN_CHECK_REQUIRED', 'HUMAN_CHECK_FAILED'].includes(failure.code) || !failure.siteKey) throw failure;
+    humanSiteKey = failure.siteKey;
+    try { sessionStorage.setItem(HUMAN_KEY_STORAGE, humanSiteKey); } catch {}
+    return attempt();
+  }
+}
+
 function renderLoginEmail(prefill = '', historyMode) {
   showDialog({
     name: 'login', size: 'narrow', labelledBy: 'accountLoginTitle', historyMode,
@@ -252,6 +301,7 @@ function renderLoginEmail(prefill = '', historyMode) {
           <input id="accountEmailInput" class="panel-input" type="email" autocomplete="email" inputmode="email" placeholder="name@example.com" value="${esc(prefill)}">
           <p class="inline-error" role="alert" data-error hidden></p>
           <p class="inline-hint">首次登录会自动注册。<button class="text-link" type="button" data-privacy>隐私说明</button></p>
+          <div class="acct-human" data-human hidden></div>
           <div class="acct-actions-top">
             <button class="panel-action is-primary acct-full" type="submit" data-send><span data-label>发送 6 位验证码</span></button>
           </div>
@@ -262,6 +312,8 @@ function renderLoginEmail(prefill = '', historyMode) {
       const input = panel.querySelector('#accountEmailInput');
       const error = panel.querySelector('[data-error]');
       const send = panel.querySelector('[data-send]');
+      // 本标签页已知要人机验证时，趁用户填邮箱先把验证脚本加载好。
+      if (humanSiteKey) loadTurnstile().catch(() => {});
       requestAnimationFrame(() => { input.focus(); input.select(); });
       panel.querySelector('[data-privacy]').addEventListener('click', () => openPrivacy({ back: () => renderLoginEmail(input.value) }));
       form.addEventListener('submit', async event => {
@@ -277,7 +329,7 @@ function renderLoginEmail(prefill = '', historyMode) {
         busy(send, true, '正在发送验证码…');
         const loginDialog = ui.dialog;
         try {
-          const sent = await requestCode(email, 'login');
+          const sent = await sendLoginCode(email, panel.querySelector('[data-human]'));
           if (ui.dialog !== loginDialog) return;
           renderLoginCode(email, sent.resendAfter);
         } catch (failure) {
@@ -304,6 +356,7 @@ function renderLoginCode(email, resendAfter = 60) {
           <span class="inline-hint">验证码在邮件标题里，10 分钟内有效。</span>
           <button class="text-link" type="button" data-resend disabled>60 秒后重发</button>
         </div>
+        <div class="acct-human" data-human hidden></div>
         <div class="acct-actions-mid">
           <button class="panel-action is-primary acct-full" type="button" data-verify disabled><span data-label>验证并登录</span></button>
         </div>
@@ -345,7 +398,7 @@ function renderLoginCode(email, resendAfter = 60) {
       resend.addEventListener('click', async () => {
         resend.disabled = true;
         try {
-          const sent = await requestCode(email, 'login');
+          const sent = await sendLoginCode(email, panel.querySelector('[data-human]'));
           toast('已发送新验证码');
           showError(error, '');
           otp.clear();

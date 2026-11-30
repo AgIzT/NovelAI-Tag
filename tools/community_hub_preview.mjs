@@ -45,11 +45,14 @@ const portArg = process.argv.indexOf('--port');
 const port = portArg < 0 ? 8779 : Number(process.argv[portArg + 1]);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('请输入 0 到 65535 的端口');
 const siteFonts = process.argv.includes('--site-fonts');
+// --human-check：用 Cloudflare 公开的 Turnstile 测试密钥（永远通过）打开登录前的人机验证，需要能连上 Cloudflare。
+const humanCheck = process.argv.includes('--human-check')
+  ? { ACCOUNT_HUMAN_CHECK: 'true', TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET: '1x0000000000000000000000000000000AA' } : {};
 const csp = [
-  "default-src 'self'", "script-src 'self' 'unsafe-inline'",
+  "default-src 'self'", "script-src 'self' 'unsafe-inline'" + (humanCheck.ACCOUNT_HUMAN_CHECK ? ' https://challenges.cloudflare.com' : ''),
   "style-src 'self' 'unsafe-inline'" + (siteFonts ? ' https://fonts.googleapis.com/css2' : ''),
   "font-src 'self' data:" + (siteFonts ? ' https://fonts.gstatic.com/s/' : ''),
-  "img-src 'self' data: blob:", "connect-src 'self'", "frame-src 'none'",
+  "img-src 'self' data: blob:", "connect-src 'self'", "frame-src " + (humanCheck.ACCOUNT_HUMAN_CHECK ? 'https://challenges.cloudflare.com' : "'none'"),
   "form-action 'self'", "object-src 'none'", "base-uri 'self'",
 ].join('; ');
 const types = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css', '.svg':'image/svg+xml',
@@ -242,6 +245,7 @@ function fixturePng() {
 }
 const png = fixturePng();
 const env = makeAccountEnv({
+  ...humanCheck,
   ACCOUNT_MAILER: { async fetch(_url, { body }) {
     console.log('本机演示邮件 · ' + JSON.parse(body).subject);
     return Response.json({ ok: true });
