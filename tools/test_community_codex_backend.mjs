@@ -82,8 +82,8 @@ assert.equal((await share({ method: 'HEAD' })).html, '');
 await mutate('update', { status: 'approved', edits: { title: '审核后标题', nsfw: true } });
 const edited = await readPublic();
 assert.notEqual(edited.revision, approved.revision, '审核修改后内容版本必须变化');
-assert.equal(edited.entries[0].title, '审核后标题');
-assert.equal(edited.entries[0].nsfw, true);
+// 2026-11-30 起 NSFW 作品临时下架：标成 NSFW 后不再进公开列表
+assert.equal(edited.entries.length, 0, 'NSFW 作品不进公开列表');
 const gated = await share();
 assert.ok(!gated.html.includes('审核后标题'), '成人标题不可借 OG 绕过主站分级');
 assert.ok(!gated.html.includes('公开说明'));
@@ -124,9 +124,11 @@ for (const field of ['rating', 'level']) {
     assert.ok(!restrictedShare.html.includes('community/img/'), `${field}=${rating} 不得泄露配图`);
     assert.equal(restrictedShare.response.headers.get('x-robots-tag'), 'noindex, nofollow');
     await rebuildCommunity(env);
-    const published = await readPublic();
-    assert.equal(published.entries[0].rating, rating.toLowerCase(), `${field} 应通过审核聚合透传到 API`);
-    const adapted = adaptCommunityCodex(published);
+    assert.equal((await readPublic()).entries.length, 0, `${field}=${rating} 临时下架期间不进公开列表`);
+    // 下架只在公开接口过滤；聚合里仍保留分级，恢复展示后经 adapter 必须仍是受限
+    const aggregate = await (await env.STRINGS_BUCKET.get('community/community.json')).json();
+    assert.equal(aggregate.entries[0].rating, rating.toLowerCase(), `${field} 应通过审核聚合透传`);
+    const adapted = adaptCommunityCodex(aggregate);
     assert.equal(adapted.entries[0].rating, rating.toLowerCase() === 'r18g' ? 'r18g' : 'nsfw',
       `${field}=${rating} 经 rebuild → API → adapter 后必须保持受限`);
   }

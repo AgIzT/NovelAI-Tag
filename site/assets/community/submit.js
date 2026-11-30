@@ -101,21 +101,15 @@ export function initSubmitDialog(options = {}) {
   $('#subBatch').oninput = event => {
     if (busy) return;
     const target = event.target;
-    if (target.id === 'subBatchNsfw') {
-      for (const item of files) if (!item.submitted && !item.frozen) item.nsfw = target.checked;
-      paint(); return;
-    }
     const row = target.closest('[data-batch-index]');
     if (!row) return;
     const item = files[Number(row.dataset.batchIndex)];
     if (item.submitted || item.frozen) return;
     const field = target.dataset.batchField;
-    if (field === 'nsfw') item.nsfw = target.checked;
-    else if (['prompt','negative','title','category'].includes(field)) item[field] = target.value;
+    if (['prompt','negative','title','category'].includes(field)) item[field] = target.value;
     else if (target.dataset.charField) item.characterPrompts[Number(target.dataset.charIndex)][target.dataset.charField] = target.value;
     const hint = row.querySelector('.compose-batch-hint');
     hint.textContent = categoryReason(item, item.category);
-    syncBatchNsfw();
   };
   $('#subBatch').onchange = event => {
     if (event.target.matches('select')) $('#subBatch').oninput(event);
@@ -140,7 +134,6 @@ export function initSubmitDialog(options = {}) {
     if (target.id === 'subTitle') fieldsForEntry().title = target.value;
     if (target.id === 'subPrompt') item.prompt = target.value;
     if (target.id === 'subNegative') item.negative = target.value;
-    if (target.id === 'subNsfw') fieldsForEntry().nsfw = target.checked;
     paintPreview();
   });
   submitForm.addEventListener('submit', submitCommunity);
@@ -320,19 +313,10 @@ function paintPreview() {
   $('#subPreviewCredit').textContent = [fieldsForEntry().category, $('#subName').value.trim() || '匿名', item.model, files.length > 1 ? '图 ' + (activeIndex + 1) + ' / ' + files.length : ''].filter(Boolean).join(' · ');
 }
 
-function syncBatchNsfw() {
-  const adjustable = files.filter(item => !item.submitted && !item.frozen);
-  const all = $('#subBatchNsfw');
-  all.checked = adjustable.length > 0 && adjustable.every(item => item.nsfw);
-  all.indeterminate = !all.checked && adjustable.some(item => item.nsfw);
-  all.disabled = busy || !adjustable.length;
-}
-
 function paintBatch() {
   const batch = $('#subBatch');
   batch.hidden = mode !== 'batch' || files.length < 2;
   if (batch.hidden) return;
-  syncBatchNsfw();
   $('#subBatchRows').innerHTML = files.map((item, index) => {
     const disabled = (item.submitted || item.frozen || busy) ? ' disabled' : '';
     const num = index + 1;
@@ -344,8 +328,7 @@ function paintBatch() {
     return '<section class="compose-batch-row" data-batch-index="' + index + '"><div class="compose-batch-image"><img src="' + item.url + '" alt="图 ' + num + '">' + remove + '</div>' +
       '<div class="compose-batch-fields"><input aria-label="图 ' + num + ' 标题" data-batch-field="title" maxlength="60" value="' + escHtml(item.title) + '"' + disabled + '>' +
       '<div class="compose-batch-meta"><select aria-label="图 ' + num + ' 分类" data-batch-field="category"' + disabled + '>' + SUBMIT_CATEGORIES.map(cat =>
-        '<option' + (item.category === cat ? ' selected' : '') + '>' + escHtml(cat) + '</option>').join('') + '</select>' +
-      '<label><input type="checkbox" data-batch-field="nsfw"' + (item.nsfw ? ' checked' : '') + disabled + '>成人向</label></div>' +
+        '<option' + (item.category === cat ? ' selected' : '') + '>' + escHtml(cat) + '</option>').join('') + '</select></div>' +
       '<textarea class="mono" rows="2" aria-label="图 ' + num + ' 正向提示词" placeholder="填写正向提示词" data-batch-field="prompt" maxlength="' + LIMITS.prompt + '"' + disabled + '>' + escHtml(item.prompt) + '</textarea>' +
       '<div class="compose-batch-signals"><span class="compose-signal' + (item.detected ? '' : ' is-manual') + '">' + escHtml(sourceLabel(item.detected)) +
       '</span> <small class="compose-batch-hint">' + escHtml(categoryReason(item, item.category)) + '</small></div>' +
@@ -376,7 +359,7 @@ function paint() {
     button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
     button.disabled = busy || Boolean(frozenGroup) || files.some(image => image.submitted || image.frozen);
   });
-  $('#subTitle').value = entry.title; $('#subNsfw').checked = entry.nsfw; $('#subCategory').value = entry.category;
+  $('#subTitle').value = entry.title; $('#subCategory').value = entry.category;
   $('#subPrompt').value = item.prompt; $('#subNegative').value = item.negative;
   $$('[data-cat]', submitMask).forEach(button => {
     const active = button.dataset.cat === entry.category;
@@ -389,7 +372,7 @@ function paint() {
   $('#subCharacters').innerHTML = characterEditor(item.characterPrompts, locked() ? ' disabled' : '');
   $('#subCharacters').hidden = !item.characterPrompts.length;
   $('#subParamChoice').hidden = !(item.detected && (context.prompt || context.negative || context.characterPrompts?.length));
-  $$('#subTitle,#subPrompt,#subNegative,#subNsfw,#subCharacters textarea,[data-use]', submitMask).forEach(el => el.disabled = locked());
+  $$('#subTitle,#subPrompt,#subNegative,#subCharacters textarea,[data-use]', submitMask).forEach(el => el.disabled = locked());
   const sealed = busy || Boolean(frozenGroup) || files.some(image => image.frozen);
   $$('#subName,#subAuthorUrl,#subComment,#subTags,#subConsent,#subContext button', submitMask).forEach(el => el.disabled = sealed);
   $('#subDrop').disabled = busy || sealed || files.some(image => image.submitted);

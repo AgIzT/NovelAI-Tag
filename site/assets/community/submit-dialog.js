@@ -1,5 +1,5 @@
 import { loadDialogStyles } from './compose-display.js';
-import { LIMITS } from './constants.js';
+import { LIMITS, NSFW_SUBMISSIONS_CLOSED } from './constants.js';
 
 export function mountSubmitDialog() {
   if (document.getElementById('submitMask')) return;
@@ -16,6 +16,7 @@ export function mountSubmitDialog() {
           <span>可粘贴图片 · 支持 1–6 张 PNG、JPEG 或 WebP，自动读取生成参数</span>
         </button>
         <input id="subFile" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+        <p class="compose-nsfw-note">${NSFW_SUBMISSIONS_CLOSED}</p>
         <div id="subWork" hidden>
           <div class="compose-modes" id="subModes" hidden>
             <b id="subModeCount"></b>
@@ -43,7 +44,7 @@ export function mountSubmitDialog() {
               <details id="subMore" class="sub-more"><summary>负面提示词</summary>
                 <div class="sub-more-body"><textarea aria-label="负面提示词" id="subNegative" class="compose-negative" rows="3" maxlength="${LIMITS.negative}" placeholder="填写需要排除的内容（可选）"></textarea></div>
               </details>
-              <label class="compose-check"><input type="checkbox" id="subNsfw">含 NSFW 内容 <small id="subHint"></small></label>
+              <small id="subHint" class="compose-sensitive"></small>
             </div>
           </div>
           <div class="compose-byline sub-row">
@@ -51,7 +52,6 @@ export function mountSubmitDialog() {
             <div class="sub-field"><label for="subAuthorUrl">创作者主页（可选）</label><input type="url" id="subAuthorUrl" maxlength="512" placeholder="https://"></div>
           </div>
           <div id="subBatch" class="compose-batch" hidden>
-            <label class="compose-check"><input id="subBatchNsfw" type="checkbox">所有投稿均标为 NSFW</label>
             <div id="subBatchRows"></div>
           </div>
           <p id="subProgress" class="compose-progress" aria-live="polite"></p>

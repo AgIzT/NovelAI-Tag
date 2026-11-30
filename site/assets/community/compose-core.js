@@ -32,7 +32,7 @@ export function imageDraft(file, meta, context = {}) {
   return {
     prompt, negative, characterPrompts: structuredClone(characterPrompts),
     title: String(file.name || '').replace(/\.[a-z0-9]+$/i, '').slice(0, LIMITS.title),
-    category: suggestCategory(prompt, characterPrompts), nsfw: sensitiveHint(prompt, characterPrompts),
+    category: suggestCategory(prompt, characterPrompts), nsfw: false,
     model: meta?.model || '', detected: meta, requestKey: crypto.randomUUID(), submitted: false,
   };
 }

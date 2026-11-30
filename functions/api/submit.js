@@ -5,6 +5,7 @@ import {
   cleanLine, cleanText, normTags, normCategory, defaultSubmissionTitle,
   normImageParams, COMMUNITY_STATUSES, imagePromptFields, communityHttpUrl, communityRef, characterSlots,
 } from '../_lib.js';
+import { NSFW_SUBMISSIONS_CLOSED } from '../../site/assets/community/constants.js';
 import { digestHex, priorSubmission, submissionIdentity, validRequestKey } from '../_community-owner.js';
 import { linkSubmissions, submissionOwner, submissionSession } from '../_account-submissions.js';
 import { ACCOUNT_COOKIE, cookieValue, crossOrigin, fail, isSameOriginWrite, serverError, sessionHeaders } from '../_account.js';
@@ -208,6 +209,7 @@ export async function onRequestPost(context) {
   const submitter = cleanLine(form.get('submitter'), LIMITS.submitter);
   const tags = normTags(form.get('tags'));
   const nsfw = ['1', 'true', 'on'].includes(String(form.get('nsfw') || '').toLowerCase());
+  if (nsfw) return err(NSFW_SUBMISSIONS_CLOSED);
 
   if (!prompt) return err('正向提示词不能为空');
 

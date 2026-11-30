@@ -4,15 +4,20 @@ import {
   json, emptyCollection, normalizeImageFile,
   normCategory, communityCategoriesFromEntries,
 } from '../_lib.js';
-import { ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries } from '../_community-hub.js';
+import { ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries, safeForActivity } from '../_community-hub.js';
 import { readCommunityLikeSnapshot } from '../_engagements.js';
 import { communityEntryId } from '../../site/assets/community/constants.js';
 import { mergePreviewEntries, readFeaturedProductionCatalog, readProductionCatalog, usesProductionCatalog } from '../_community-preview.js';
 
+// 2026-11-30 起 NSFW 作品临时下架（维护者要求）：广场列表和法典词条下的返图都不出，作品记录原样留在后台，
+// 审核后台照常能看、能改。恢复展示时把这里改回 false。
+const HIDE_NSFW = true;
+const publicCommunityEntry = entry => Boolean(entry) && typeof entry === 'object' && (!HIDE_NSFW || safeForActivity(entry));
+
 function normalizeCommunityData(data) {
   const empty = emptyCollection();
   const { activity, returnIndex, returnGroups, ...base } = data && typeof data === 'object' ? data : empty;
-  const entries = Array.isArray(base.entries) ? base.entries.map(entry => {
+  const entries = Array.isArray(base.entries) ? base.entries.filter(publicCommunityEntry).map(entry => {
     if (!entry || typeof entry !== 'object') return entry;
     const images = Array.isArray(entry.images) ? entry.images.map(image => {
       if (typeof image === 'string') return normalizeImageFile(image);
@@ -98,7 +103,7 @@ async function readPreview(env, request, query, bucket, key) {
   const available = !bothFailed;
   if (view === 'activity') return json({ available, ...activitySummary(compactActivity(entries)) }, bothFailed ? 503 : 200);
   if (view === 'returns') {
-    return json({ available, entries: returnEntries(entries, query.get('codexId'), query.getAll('entryId')) }, bothFailed ? 503 : 200);
+    return json({ available, entries: returnEntries(entries, query.get('codexId'), query.getAll('entryId')).filter(publicCommunityEntry) }, bothFailed ? 503 : 200);
   }
   if (bothFailed) return json({ error: '共创广场暂时无法加载' }, 503);
   const dataNotice = (production.status === 'rejected' ? '正式站公开作品暂时无法加载，当前仅显示预览作品。'
@@ -146,11 +151,11 @@ async function readReturns(bucket, key, codexId, entryIds) {
         const rowsStart = indexStart + indexBytes + ROWS_PREFIX.length;
         const groups = await Promise.all(positions.map(([offset, length]) =>
           readPart(bucket, key, head.etag, rowsStart + offset, length)));
-        if (groups.every(Array.isArray)) return json({ available: true, entries: groups.flat() });
+        if (groups.every(Array.isArray)) return json({ available: true, entries: groups.flat().filter(publicCommunityEntry) });
       }
     }
   }
   const snapshot = await (await bucket.get(key))?.json();
   if (!Array.isArray(snapshot?.entries)) throw new Error('invalid collection');
-  return json({ available: true, entries: returnEntries(snapshot.entries, codexId, entryIds) });
+  return json({ available: true, entries: returnEntries(snapshot.entries, codexId, entryIds).filter(publicCommunityEntry) });
 }

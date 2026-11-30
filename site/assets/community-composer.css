@@ -78,6 +78,9 @@ body.dark .compose-signal, body.dark .compose-field-head small:not(:empty) { col
 .compose-panel .sub-more { margin: 7px 0; }
 .compose-check, .compose-consent { color: var(--text); font-size: 12px; line-height: 1.55; }
 .compose-check { display: inline-flex; align-items: center; gap: 6px; }
+.compose-nsfw-note { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; text-align: center; }
+.compose-sensitive { color: var(--danger-text); font-size: 11.5px; }
+.compose-sensitive:empty { display: none; }
 .compose-permissions { display: grid; gap: 5px; border: 1px solid var(--line); border-radius: 11px; background: var(--tagbg); padding: 9px 11px; margin-top: 10px; }
 .compose-consent input { margin-right: 7px; }
 .compose-panel input[type=checkbox] { accent-color: var(--accent); }

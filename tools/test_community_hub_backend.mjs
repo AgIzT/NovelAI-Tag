@@ -30,6 +30,9 @@ async function post(requestKey, consent = '1', changes = {}) {
 
 assert.equal((await post(crypto.randomUUID(), '0')).status, 400);
 assert.equal((await post(crypto.randomUUID(), '1', { authorUrl: 'invalid-url' })).status, 400);
+const refusedNsfw = await post(crypto.randomUUID(), '1', { nsfw: '1' });
+assert.equal(refusedNsfw.status, 400, '不收 NSFW 投稿');
+assert.equal((await refusedNsfw.json()).error, '请谅解，本站不接收 NSFW 类投稿');
 const first = await (await post(key)).json();
 assert.match(first.ownerToken, /^[a-f0-9]{64}$/);
 assert.deepEqual(await (await post(key)).json(), first);
@@ -96,6 +99,8 @@ assert.equal((await settings('publish', { id: first.id, status: 'rejected' })).s
 assert.equal((await browse('')).entries[0].firstPublishedAt, item.firstPublishedAt);
 assert.equal((await settings('update', { id: first.id, status:'approved', edits:{ nsfw:true } })).status, 200);
 assert.equal((await browse('?view=activity')).weekCount, 0);
+assert.equal((await browse('')).entries.length, 0, 'NSFW 作品临时下架：广场列表不出');
+assert.deepEqual((await browse('?view=returns&codexId=book&entryId=entry')).entries, [], 'NSFW 作品临时下架：法典词条下的返图不出');
 assert.equal((await (await own(first.id, first.ownerToken, 'withdraw')).json()).status, 'withdrawn');
 assert.equal((await (await own(first.id, first.ownerToken, 'withdraw')).json()).status, 'withdrawn');
 assert.equal((await settings('restore', { id: first.id, status: 'deleted', targetStatus: 'approved' })).status, 409);
