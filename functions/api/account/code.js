@@ -20,9 +20,6 @@ export async function onRequestPost(context) {
   if (!CODE_PURPOSES.includes(purpose)) return fail(400, 'BAD_PURPOSE', '请求内容格式无效');
   const email = normalizeEmail(body.data.email);
   if (!email) return fail(400, 'BAD_EMAIL', '邮箱格式不对');
-  const allowlist = mailAllowlist(env);
-  if (allowlist && !allowlist.includes(email)) return fail(403, 'NOT_ALLOWED', '预览环境只给测试邮箱发验证码');
-
   // 人机验证排在最前：没过的请求不碰数据库、不占限流和发信额度。
   const check = purpose === 'login' ? humanCheck(env) : null;
   if (check) {
@@ -39,6 +36,10 @@ export async function onRequestPost(context) {
     }
     if (!passed) return json({ ok: false, code: 'HUMAN_CHECK_FAILED', error: '人机验证没通过，重新验证一次', siteKey: check.siteKey }, 400);
   }
+
+  // 预览环境的测试邮箱名单放在人机验证之后：名单外的邮箱也要先过验证。
+  const allowlist = mailAllowlist(env);
+  if (allowlist && !allowlist.includes(email)) return fail(403, 'NOT_ALLOWED', '预览环境只给测试邮箱发验证码');
 
   try {
     const now = Date.now();
