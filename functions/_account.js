@@ -436,18 +436,48 @@ export function sessionHeaders(session) {
 
 /* ---- 账号 ---- */
 
+// 开放注册的 UID 号段，写成「起-止」，如内测站的 1000-1999（ACCOUNT_UID_RANGE）。
+// 设了号段：新账号的号取「号段起点」和「上一个发出的号 + 1」里大的那个，号段发完就不再建新账号，已有账号照常登录。
+// 不设：接着上一个号往后发，不封顶。写错了按号段已满处理，宁可停注册也不放开。
+export function uidRange(env) {
+  const raw = String((env && env.ACCOUNT_UID_RANGE) || '').trim();
+  if (!raw) return null;
+  const match = /^(\d{1,12})\s*-\s*(\d{1,12})$/.exec(raw);
+  const first = match ? Number(match[1]) : 0;
+  const last = match ? Number(match[2]) : 0;
+  return first >= 1 && last >= first ? { first, last } : { first: 1, last: 0 };
+}
+
+// 下一个号。sqlite_sequence 记着 AUTOINCREMENT 发过的最大号（注销删行后也不回退），所以号不会重发。
+const NEXT_UID_SQL = "MAX(?, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'account_numbers'), 0) + 1)";
+export const SIGNUP_CLOSED_MESSAGE = '注册名额已满，只能用已注册的邮箱登录';
+
+export async function signupOpen(env) {
+  const range = uidRange(env);
+  if (!range) return true;
+  const row = rows(await env.USER_DB.prepare(`SELECT ${NEXT_UID_SQL} AS next`).bind(range.first).all())[0];
+  return Number(row && row.next) <= range.last;
+}
+
 // 找到或新建账号。并发登录同一邮箱时靠 email_hash 唯一约束只建一个；新账号顺带领一个 UID。
+// 号段已满、这个邮箱又没有账号时返回 { closed: true }。建号和取号在同一个 batch（事务）里，两人抢最后一个号只有一人建成。
 export async function ensureUser(env, hash, email, now = Date.now()) {
   const db = env.USER_DB;
   const id = crypto.randomUUID();
+  const range = uidRange(env);
   const results = await db.batch([
     db.prepare(`
-      INSERT INTO users (id, email_hash, email_masked, created_at) VALUES (?, ?, ?, ?)
+      INSERT INTO users (id, email_hash, email_masked, created_at) SELECT ?, ?, ?, ?
+      WHERE ${range ? `${NEXT_UID_SQL} <= ?` : 'true'}
       ON CONFLICT (email_hash) DO NOTHING
-    `).bind(id, hash, maskEmail(email), now),
+    `).bind(id, hash, maskEmail(email), now, ...(range ? [range.first, range.last] : [])),
     // 每个账号恰好一个号；迁移前建的账号在这里补号。
     // 不用 INSERT OR IGNORE：撞上唯一约束时自增序列照样前进，每次登录都会烧掉一个号。
-    db.prepare(`
+    range ? db.prepare(`
+      INSERT INTO account_numbers (uid, user_id, created_at)
+      SELECT ${NEXT_UID_SQL}, u.id, u.created_at FROM users u
+      WHERE u.email_hash = ? AND NOT EXISTS (SELECT 1 FROM account_numbers n WHERE n.user_id = u.id)
+    `).bind(range.first, hash) : db.prepare(`
       INSERT INTO account_numbers (user_id, created_at)
       SELECT u.id, u.created_at FROM users u
       WHERE u.email_hash = ? AND NOT EXISTS (SELECT 1 FROM account_numbers n WHERE n.user_id = u.id)
@@ -458,6 +488,7 @@ export async function ensureUser(env, hash, email, now = Date.now()) {
     `).bind(hash),
   ]);
   const row = rows(results[2])[0];
+  if (!row) return { closed: true };
   return {
     id: String(row.id), created: String(row.id) === id,
     user: { id: String(row.id), uid: row.uid == null ? null : Number(row.uid), emailMasked: String(row.email_masked), createdAt: Number(row.created_at) },

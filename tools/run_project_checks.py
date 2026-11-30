@@ -274,7 +274,7 @@ CHECKS = (
           sqlite=True, read="Listed source and migration SQL; frozen clock and SQLite :memory: only"),
     Check("accounts_backend", "node", ("tools/test_accounts_backend.mjs",),
           ("tools/test_accounts_backend.mjs",) + ACCOUNT_INPUTS,
-          r"^PASS accounts backend: email code login, hashed storage, cookie attributes, single-use and attempt limits, rate limits and daily cap, allowlist, sessions, email change, account deletion, sequential uid$",
+          r"^PASS accounts backend: email code login, hashed storage, cookie attributes, single-use and attempt limits, rate limits and daily cap, allowlist, sessions, email change, account deletion, sequential uid, uid range$",
           sqlite=True, read="Listed source and migrations-users SQL; frozen clock, fake mailer, in-memory R2 and SQLite :memory: only"),
     Check("account_submissions", "node", ("tools/test_account_submissions.mjs",),
           ("tools/test_account_submissions.mjs", "functions/_account-submissions.js", "functions/_community-owner.js",

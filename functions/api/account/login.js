@@ -4,7 +4,7 @@ import { json } from '../../_lib.js';
 import {
   ACCOUNT_RATE_RULES, accountsReady, badCode, consumeAccountRate, consumeCode, createSession, crossOrigin, emailHash,
   ensureUser, fail, isSameOriginWrite, normalizeCode, normalizeEmail, rateLimited, readJsonBody, requestIp,
-  serverError, sessionCookie, unavailable,
+  serverError, sessionCookie, SIGNUP_CLOSED_MESSAGE, unavailable,
 } from '../../_account.js';
 
 // 填验证码登录；这个邮箱第一次登录时顺带建账号。
@@ -28,6 +28,8 @@ export async function onRequestPost(context) {
     const checked = await consumeCode(env, { hash, purpose: 'login', code, now });
     if (!checked.ok) return badCode(checked);
     const account = await ensureUser(env, hash, email, now);
+    // 发码时号段还有空，填码前被别人领走了最后一个号。
+    if (account.closed) return fail(403, 'SIGNUP_CLOSED', SIGNUP_CLOSED_MESSAGE);
     const token = await createSession(env, account.id, now);
     return json({ ok: true, created: account.created, user: account.user }, 200, { 'set-cookie': sessionCookie(token) });
   } catch (error) {

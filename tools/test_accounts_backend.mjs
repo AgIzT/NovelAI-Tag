@@ -9,8 +9,8 @@ import { onRequestPost as logoutPost } from '../functions/api/account/logout.js'
 import { onRequestPost as emailPost } from '../functions/api/account/email.js';
 import { onRequestPost as deletePost } from '../functions/api/account/delete.js';
 import {
-  ACCOUNT_COOKIE, CODE_TTL_MS, SESSIONS_PER_USER, SESSION_RENEW_MS, SESSION_TTL_MS, codeMail, createSession,
-  generateCode, maskEmail, normalizeEmail,
+  ACCOUNT_COOKIE, CODE_TTL_MS, SESSIONS_PER_USER, SESSION_RENEW_MS, SESSION_TTL_MS, SIGNUP_CLOSED_MESSAGE, codeMail, createSession,
+  emailHash, generateCode, maskEmail, normalizeEmail, signupOpen, uidRange,
 } from '../functions/_account.js';
 import { validateMessage } from '../workers/account-mailer/worker.js';
 
@@ -444,5 +444,68 @@ async function signIn(env, email, options = {}) {
   assert.deepEqual(legacy.rows('SELECT user_id, uid FROM account_numbers ORDER BY uid'), [{ user_id: 'early', uid: 1 }, { user_id: 'late', uid: 2 }]);
 }
 
+// UID 号段：号段前已有的账号不动；新账号从号段起点取号；发完后新邮箱不发码、不建号，已有账号照常登录；注销的号不重发。
+{
+  assert.equal(uidRange({}), null);
+  assert.deepEqual(uidRange({ ACCOUNT_UID_RANGE: ' 1000 - 1999 ' }), { first: 1000, last: 1999 });
+  for (const bad of ['1999-1000', '0-5', 'abc', '1000-', '-1999', '1000~1999']) {
+    const range = uidRange({ ACCOUNT_UID_RANGE: bad });
+    assert.ok(range.last < range.first, `写错的号段按已满处理：${bad}`);
+  }
+
+  const env = makeEnv();
+  const owner = await signIn(env, 'owner@example.com');
+  assert.equal(owner.login.body.user.uid, 1, '号段之前注册的账号');
+  env.ACCOUNT_UID_RANGE = '1000-1002';
+  advance(61 * 1000);
+  assert.equal((await signIn(env, 'owner@example.com', { ip: '198.51.100.40' })).login.body.user.uid, 1, '设号段后老账号号码不变');
+  const firstBeta = await signIn(env, 'beta-a@example.com', { ip: '198.51.100.41' });
+  assert.equal(firstBeta.login.body.user.uid, 1000);
+  assert.equal(firstBeta.login.body.created, true);
+  assert.equal((await signIn(env, 'beta-b@example.com', { ip: '198.51.100.42' })).login.body.user.uid, 1001);
+
+  // 发码时还剩一个号，填码前被别人领走：登录失败、不建账号、不发会话
+  assert.equal((await sendCode(env, 'beta-late@example.com', { ip: '198.51.100.43' })).status, 200);
+  const lateCode = lastCode(env);
+  assert.equal((await signIn(env, 'beta-c@example.com', { ip: '198.51.100.44' })).login.body.user.uid, 1002);
+  const late = await call(loginPost, env, '/api/account/login', { body: { email: 'beta-late@example.com', code: lateCode }, ip: '198.51.100.43' });
+  assert.equal(late.status, 403);
+  assert.equal(late.body.code, 'SIGNUP_CLOSED');
+  assert.equal(late.body.error, SIGNUP_CLOSED_MESSAGE);
+  assert.equal(late.setCookie, '');
+  assert.equal(env.USER_DB.rows('SELECT COUNT(*) AS n FROM users')[0].n, 4);
+
+  // 号段发完：新邮箱直接拒绝，不存码、不发信、不占发信额度
+  const mailsBefore = env.ACCOUNT_MAILER.sent.length;
+  const closed = await sendCode(env, 'beta-d@example.com', { ip: '198.51.100.45' });
+  assert.equal(closed.status, 403);
+  assert.equal(closed.body.code, 'SIGNUP_CLOSED');
+  assert.equal(env.ACCOUNT_MAILER.sent.length, mailsBefore);
+  assert.equal(env.USER_DB.rows("SELECT COUNT(*) AS n FROM login_codes WHERE email_hash = ?", await emailHash(env, 'beta-d@example.com'))[0].n, 0);
+  const signupBuckets = env.USER_DB.rows("SELECT request_count FROM account_rate_buckets WHERE action = 'mail-signup-day'");
+  advance(61 * 1000);
+  // 已有账号照常登录（包括号段内的和号段前的）
+  assert.equal((await signIn(env, 'beta-a@example.com', { ip: '198.51.100.46' })).login.body.user.uid, 1000);
+  assert.equal((await signIn(env, 'owner@example.com', { ip: '198.51.100.47' })).login.body.user.uid, 1);
+  assert.deepEqual(env.USER_DB.rows("SELECT request_count FROM account_rate_buckets WHERE action = 'mail-signup-day'"), signupBuckets,
+    '名额已满的新邮箱和已有账号登录都不占新注册额度');
+
+  // 注销号段里最大的号，号不重发，号段仍是满的
+  const lastBeta = await signIn(env, 'beta-c@example.com', { ip: '198.51.100.48' });
+  advance(61 * 1000);
+  assert.equal((await sendCode(env, 'beta-c@example.com', { purpose: 'delete', cookie: lastBeta.cookie, ip: '198.51.100.48' })).status, 200);
+  assert.equal((await call(deletePost, env, '/api/account/delete', { cookie: lastBeta.cookie, body: { email: 'beta-c@example.com', code: lastCode(env) }, ip: '198.51.100.48' })).status, 200);
+  assert.equal(await signupOpen(env), false, '注销不腾出号');
+  assert.equal((await sendCode(env, 'beta-e@example.com', { ip: '198.51.100.49' })).body.code, 'SIGNUP_CLOSED');
+
+  // 放宽号段后接着发，不回头补注销的号
+  env.ACCOUNT_UID_RANGE = '1000-1999';
+  assert.equal(await signupOpen(env), true);
+  assert.equal((await signIn(env, 'beta-e@example.com', { ip: '198.51.100.50' })).login.body.user.uid, 1003);
+  // 写错的号段不放开注册
+  env.ACCOUNT_UID_RANGE = '1999-1000';
+  assert.equal((await sendCode(env, 'beta-f@example.com', { ip: '198.51.100.51' })).body.code, 'SIGNUP_CLOSED');
+}
+
 Date.now = realNow;
-console.log('PASS accounts backend: email code login, hashed storage, cookie attributes, single-use and attempt limits, rate limits and daily cap, allowlist, sessions, email change, account deletion, sequential uid');
+console.log('PASS accounts backend: email code login, hashed storage, cookie attributes, single-use and attempt limits, rate limits and daily cap, allowlist, sessions, email change, account deletion, sequential uid, uid range');

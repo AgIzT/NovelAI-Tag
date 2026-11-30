@@ -15,6 +15,7 @@
         "ACCOUNTS_ENABLED": "true",
         "ACCOUNT_EMAIL_FROM": "noreply@naitag.com",
         "ACCOUNT_HUMAN_CHECK": "true",
+        "ACCOUNT_UID_RANGE": "1000-1999",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGZpy2h09kbyLIQh"
       },
       "r2_buckets": [

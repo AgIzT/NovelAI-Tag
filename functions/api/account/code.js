@@ -4,7 +4,8 @@ import { json } from '../../_lib.js';
 import {
   ACCOUNT_RATE_RULES, CODE_PURPOSES, consumeAccountRate, consumeMailQuota, crossOrigin, discardCode, emailHash, emailRegistered, humanCheck,
   fail, isSameOriginWrite, mailAllowlist, mailReady, normalizeEmail, rateLimited, readJsonBody, readSession,
-  requestIp, sendCodeMail, serverError, verifyHuman, sessionHeaders, signedOut, storeCode, unavailable, userEmailHash,
+  requestIp, sendCodeMail, serverError, verifyHuman, sessionHeaders, signedOut, SIGNUP_CLOSED_MESSAGE, signupOpen, storeCode,
+  unavailable, userEmailHash,
 } from '../../_account.js';
 
 // 发验证码。login 不需要登录；change-email 发给新邮箱、delete 发给本账号邮箱，都要求已登录。
@@ -65,12 +66,17 @@ export async function onRequestPost(context) {
     ], now);
     if (!rate.allowed) return rateLimited(rate.retryAfter);
 
+    // 换邮箱、注销都要已登录，只有登录码可能是新注册。
+    // 号段发完后，新邮箱在这里就被告知名额已满（不发信、不占额度）；这等于透露了这个邮箱没注册过，
+    // 但走到这一步已过人机验证和限流，内测站可以接受。
+    const signup = purpose === 'login' && !await emailRegistered(env, hash);
+    if (signup && !await signupOpen(env)) return fail(403, 'SIGNUP_CLOSED', SIGNUP_CLOSED_MESSAGE);
+
     const stored = await storeCode(env, { hash, purpose, userId: session ? session.userId : null, now });
     if (stored.wait) {
       return fail(429, 'RESEND_WAIT', `${stored.wait} 秒后才能重新发送`, { 'retry-after': String(stored.wait), ...sessionHeaders(session) });
     }
-    // 换邮箱、注销都要已登录，只有登录码可能是新注册。新注册额度用完时和全站用完说同一句，不透露邮箱有没有注册过。
-    const signup = purpose === 'login' && !await emailRegistered(env, hash);
+    // 新注册额度用完时和全站用完说同一句，不透露邮箱有没有注册过。
     const quota = await consumeMailQuota(env, now, { signup });
     if (!quota.allowed) {
       await discardCode(env, hash, purpose);
