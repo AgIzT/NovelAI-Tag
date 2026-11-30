@@ -9,7 +9,7 @@ body.local-edition [data-account-ui]{display:none !important}
 /* ---------- 顶栏锚点（>900px） ---------- */
 .account-anchor-wrap{position:relative;flex:none}
 .account-login-pill{
-  height:34px; border:1px solid var(--line); border-radius:999px; padding:0 12px;
+  height:var(--topbar-control-h,36px); border:1px solid var(--line); border-radius:999px; padding:0 12px;
   background:var(--card); color:var(--text);
   display:inline-flex; align-items:center; gap:6px;
   font:700 12.5px/1 var(--font-ui); white-space:nowrap;
@@ -20,17 +20,18 @@ body.local-edition [data-account-ui]{display:none !important}
 body.dark .account-login-pill{background:rgba(255,255,255,.06);border-color:var(--line)}
 
 .account-icon-btn{
-  position:relative; width:36px; height:36px; border:1px solid transparent; border-radius:11px;
-  background:var(--tagbg); color:var(--text); padding:0;
+  position:relative; width:var(--topbar-control-h,36px); height:var(--topbar-control-h,36px);
+  border:1px solid transparent; border-radius:10px;
+  background:transparent; color:var(--text); padding:0;
   display:grid; place-items:center;
   transition:border-color var(--dur-fast),background var(--dur-fast),color var(--dur-fast),scale var(--dur-medium) var(--ease-spring);
 }
 .account-icon-btn:hover,.account-icon-btn[aria-expanded="true"]{
-  border-color:var(--accent); background:var(--accent-soft); color:var(--accent);
+  border-color:color-mix(in srgb,var(--accent) 45%,transparent); background:var(--accent-soft); color:var(--accent);
 }
 .account-icon-btn svg{width:18px;height:18px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .sync-dot{
-  position:absolute; right:4px; bottom:4px; width:8px; height:8px; border-radius:50%;
+  position:absolute; right:5px; bottom:5px; width:8px; height:8px; border-radius:50%;
   border:2px solid var(--panel); background:var(--ok);
   transition:background var(--dur-fast);
 }
@@ -81,7 +82,8 @@ body.dark .account-login-pill{background:rgba(255,255,255,.06);border-color:var(
   flex:none; border:1px solid var(--line); background:var(--card); color:var(--text);
   border-radius:999px; padding:4px 9px; font:700 11px/1.2 var(--font-ui);
 }
-.ap-sync-btn:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.ap-sync-btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.ap-sync-btn:disabled{opacity:.55;cursor:wait}
 .ap-list{padding:6px;display:flex;flex-direction:column;gap:2px}
 .ap-item{
   width:100%; border:0; background:transparent; color:var(--text); border-radius:10px;
@@ -106,17 +108,33 @@ body.dark .account-login-pill{background:rgba(255,255,255,.06);border-color:var(
   background:color-mix(in srgb,var(--card) 82%,transparent); border:1px solid var(--line);
 }
 .more-account-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.more-account-card b{font-size:13px;font-family:var(--font-prompt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.more-account-card b.is-plain{font-family:var(--font-ui)}
-.more-account-card-state{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:var(--muted);flex:none}
-.more-account-card small{display:block;font-size:11px;color:var(--muted);margin-top:3px}
+.more-account-card b{font-size:12.5px;font-family:var(--font-prompt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.more-account-card b.is-plain{font-family:var(--font-ui);font-size:13px}
+.more-account-sync{
+  margin-top:7px; display:flex; align-items:center; justify-content:space-between; gap:6px;
+  padding:5px 8px; border-radius:9px; background:var(--tagbg); border:1px solid var(--line);
+}
+.more-account-card-state{display:inline-flex;align-items:center;gap:5px;min-width:0;font-size:11px;font-weight:700;color:var(--muted)}
+.more-account-card-state span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.more-account-card small{display:block;font-size:11px;color:var(--muted);margin-top:3px;line-height:1.4}
 .more-account-card-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.more-account-card-actions button{flex:1}
-.more-account-card-actions [data-more="submissions"]{flex-basis:100%;display:flex;align-items:center;justify-content:center;gap:6px}
-.more-account-card-actions [data-claim-badge]{margin-top:0}
+.more-account-card-actions .panel-action.is-sm{flex:1;min-height:32px;padding:4px 9px;font-size:12px;white-space:nowrap}
+.more-account-card-actions [data-more="submissions"]{display:inline-flex;align-items:center;justify-content:center;gap:5px}
+.more-account-card-actions [data-claim-badge]{margin-top:0;font-size:10.5px;font-weight:800}
+.more-account-logout{
+  width:100%; margin-top:6px; padding:5px 8px; border:0; border-radius:8px;
+  background:transparent; color:var(--muted); font:650 11.5px/1.3 var(--font-ui); text-align:center;
+}
+.more-account-logout:hover{color:var(--danger-text);background:var(--danger-soft)}
 .more-account-card [data-claim-badge],.ap-item [data-claim-badge]{color:var(--accent)}
 [data-claim-badge][hidden]{display:none}
 
+/* 901–1040px 同时挂着模式切换与账号锚点，先把深浅色与设置收进「更多」，保住搜索框宽度。 */
+@media (min-width:901px) and (max-width:1040px){
+  .topbar:has(.account-anchor-wrap:not([hidden])) :is(.theme-btn,.settings-top-btn){display:none}
+  .topbar:has(.account-anchor-wrap:not([hidden])) .topbar-compact-action{display:flex}
+  .topbar:has(.account-anchor-wrap:not([hidden])) .more-group-compact{display:block}
+}
 @media (max-width:900px){
   .account-anchor-wrap{display:none !important}
   .more-group-account:not([hidden]){display:block}
@@ -180,8 +198,12 @@ body.dark .account-login-pill{background:rgba(255,255,255,.06);border-color:var(
   transition:translate var(--dur-short) var(--ease-out),scale var(--dur-short) var(--ease-out);
 }
 .acct-modal-mask.show .acct-modal-panel{translate:0 0;scale:1}
+.acct-modal-panel:focus{outline:none}
 .acct-modal-panel.is-narrow{width:min(428px,100%)}
 .acct-modal-panel.is-wide{width:min(620px,100%)}
+@media (min-width:601px){
+  .acct-modal-panel.is-wide [data-tab-body]{min-height:336px}
+}
 .acct-modal-head{
   flex:none; display:flex; align-items:flex-start; justify-content:space-between; gap:12px;
   padding:20px 22px 14px; border-bottom:1px solid var(--line);

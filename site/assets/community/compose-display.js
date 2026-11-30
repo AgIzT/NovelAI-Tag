@@ -50,6 +50,7 @@ export function characterEditor(characters, disabled = '') {
     characters.map((char, index) => {
       const label = escHtml(roleName(char, index));
       const field = (key, name, rows = 1) => '<textarea rows="' + rows + '" aria-label="' + label + ' ' + name +
+        '" placeholder="' + (key === 'prompt' ? '角色正向提示词（仅填负面可留空）' : '角色负面提示词（可选）') +
         '" data-char-index="' + index + '" data-char-field="' + key + '" maxlength="2000"' + disabled + '>' + escHtml(char[key]) + '</textarea>';
       return '<section class="compose-char"><b>' + label + '</b>' + field('prompt','正向') +
         '<details' + (char.negative && !char.prompt ? ' open' : '') + '><summary>角色负面' + (char.negative ? ' · 已填写' : '') +

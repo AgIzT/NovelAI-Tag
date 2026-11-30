@@ -3,7 +3,7 @@
    由 app.js 在初始化后动态加载；本地版（body.local-edition）不加载。 */
 import { esc } from './utils.js';
 import { toast } from './feedback.js';
-import { bindBackdropDismiss, bindOutsideDismiss, closeMask, configureMask, focusFirstIn, isMaskOpen, openMask, trapFocus } from './modal.js';
+import { bindBackdropDismiss, bindOutsideDismiss, closeMask, configureMask, isMaskOpen, openMask, trapFocus } from './modal.js';
 import { setButtonBusy, shakeInvalid } from './ui-motion.js';
 import { closeMoreMenu } from './ui.js';
 import {
@@ -66,7 +66,7 @@ function dialogMask() {
   mask.id = 'accountDialog';
   mask.className = 'acct-modal-mask';
   mask.hidden = true;
-  mask.innerHTML = '<div class="acct-modal-panel" role="dialog" aria-modal="true"></div>';
+  mask.innerHTML = '<div class="acct-modal-panel" role="dialog" aria-modal="true" tabindex="-1"></div>';
   document.body.append(mask);
   configureMask(mask, { onClose: () => {
     ui.dialog?.cleanup?.();
@@ -101,9 +101,13 @@ function showDialog({ name, size = '', labelledBy, html, mount, onEscape, histor
   if (!root.classList.contains('show')) {
     root.classList.remove('is-stacked');
     openMask(root, document.activeElement, { historyMode: historyMode || 'push' });
-  } else {
-    focusFirstIn(panel);
   }
+  requestAnimationFrame(() => {
+    if (ui.dialog?.name !== name || !panel.isConnected) return;
+    if (!panel.contains(document.activeElement) || document.activeElement?.classList.contains('acct-modal-close')) {
+      panel.focus({ preventScroll: true });
+    }
+  });
   return panel;
 }
 
@@ -505,29 +509,76 @@ function openMerge(preview, historyMode) {
 
 const TABS = ['overview', 'history', 'security'];
 
+function mountAccountTab(panel, name) {
+  const index = Math.max(0, TABS.indexOf(name));
+  const target = TABS[index];
+  const tabs = panel.querySelector('.seg-tabs');
+  if (tabs) tabs.style.setProperty('--seg-index', String(index));
+  for (const button of panel.querySelectorAll('[data-tab]')) {
+    const selected = button.dataset.tab === target;
+    button.setAttribute('aria-selected', String(selected));
+    button.tabIndex = selected ? 0 : -1;
+  }
+  const body = panel.querySelector('[data-tab-body]');
+  body.setAttribute('aria-labelledby', `accountTab-${target}`);
+  ui.dialog?.cleanup?.();
+  if (ui.dialog) ui.dialog.name = 'account:' + target;
+  const cleanup = target === 'overview' ? mountOverview(body)
+    : target === 'history' ? mountHistory(body)
+      : mountSecurity(body);
+  if (ui.dialog) ui.dialog.cleanup = typeof cleanup === 'function' ? cleanup : null;
+}
+
 export function openAccount(tab = 'overview', historyMode) {
   closePopover();
   if (!ui.user) { openLogin({ historyMode }); return; }
   const index = Math.max(0, TABS.indexOf(tab));
+  const target = TABS[index];
+  if (mask && isMaskOpen(mask) && ui.dialog?.name?.startsWith('account:')) {
+    const panel = mask.firstElementChild;
+    const sub = panel.querySelector('.acct-modal-head p');
+    const created = ui.user.createdAt ? new Date(ui.user.createdAt) : null;
+    const createdLabel = created ? ` · 建号于 ${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}` : '';
+    if (sub) sub.innerHTML = `<b>${esc(emailMasked())}</b>${uidLabel() ? ' · ' + uidLabel() : ''}${createdLabel}`;
+    mountAccountTab(panel, target);
+    return;
+  }
   const created = ui.user.createdAt ? new Date(ui.user.createdAt) : null;
   const createdLabel = created ? ` · 建号于 ${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}` : '';
   const labels = ['概览与同步', '云端历史', '安全与注销'];
   showDialog({
-    name: 'account:' + TABS[index], size: 'wide', labelledBy: 'accountModalTitle', historyMode,
+    name: 'account:' + target, size: 'wide', labelledBy: 'accountModalTitle', historyMode,
     html: head('accountModalTitle', '我的账号', `<b>${esc(emailMasked())}</b>${uidLabel() ? ' · ' + uidLabel() : ''}${createdLabel}`) + `
       <div class="acct-modal-body">
         <div class="seg-tabs" role="tablist" aria-label="我的账号" style="--seg-count:3;--seg-index:${index};margin-bottom:14px">
-          ${TABS.map((name, i) => `<button type="button" role="tab" aria-selected="${i === index}" data-tab="${name}">${labels[i]}</button>`).join('')}
+          ${TABS.map((name, i) => `<button id="accountTab-${name}" type="button" role="tab" aria-selected="${i === index}" aria-controls="accountTabPanel" tabindex="${i === index ? 0 : -1}" data-tab="${name}">${labels[i]}</button>`).join('')}
         </div>
-        <div data-tab-body></div>
+        <div id="accountTabPanel" role="tabpanel" aria-labelledby="accountTab-${target}" data-tab-body></div>
       </div>`,
     mount(panel) {
-      for (const button of panel.querySelectorAll('[data-tab]')) {
-        button.addEventListener('click', () => { if (button.dataset.tab !== TABS[index]) openAccount(button.dataset.tab); });
+      const tabButtons = [...panel.querySelectorAll('[data-tab]')];
+      const activate = (name, focus = false) => {
+        if (ui.dialog?.name !== 'account:' + name) mountAccountTab(panel, name);
+        if (focus) panel.querySelector(`[data-tab="${name}"]`)?.focus({ preventScroll: true });
+      };
+      for (const button of tabButtons) {
+        button.addEventListener('click', () => activate(button.dataset.tab));
       }
+      panel.querySelector('.seg-tabs')?.addEventListener('keydown', event => {
+        const current = tabButtons.indexOf(document.activeElement);
+        if (current < 0) return;
+        let next = -1;
+        if (event.key === 'ArrowRight') next = (current + 1) % tabButtons.length;
+        else if (event.key === 'ArrowLeft') next = (current - 1 + tabButtons.length) % tabButtons.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = tabButtons.length - 1;
+        if (next < 0) return;
+        event.preventDefault();
+        activate(tabButtons[next].dataset.tab, true);
+      });
       const body = panel.querySelector('[data-tab-body]');
-      if (TABS[index] === 'overview') return mountOverview(body);
-      if (TABS[index] === 'history') return mountHistory(body);
+      if (target === 'overview') return mountOverview(body);
+      if (target === 'history') return mountHistory(body);
       return mountSecurity(body);
     },
   });
@@ -567,8 +618,9 @@ function overviewHtml() {
     </section>
     <section class="sec-card">
       <div class="sec-head">
-        <div><h3>离线备份与隐私</h3><p>登录期间仍可随时导出 JSON 或生成临时取件码。</p></div>
+        <div><h3>投稿、离线备份与隐私</h3><p>管理账号下的共创投稿，或随时导出 JSON 与临时取件码。</p></div>
         <div class="sec-head-actions">
+          <button class="panel-action is-sm" type="button" data-overview-submissions data-my-submissions-open>我的投稿</button>
           <button class="panel-action is-sm" type="button" data-backup>备份与取件码</button>
           <button class="panel-action is-sm" type="button" data-privacy>隐私说明</button>
         </div>
@@ -586,6 +638,9 @@ function mountOverview(body) {
       busy(syncButton, true);
       await sync.syncNow();
       render();
+    });
+    body.querySelector('[data-overview-submissions]')?.addEventListener('click', () => {
+      if (mask && isMaskOpen(mask)) closeMask(mask, { historyMode: 'none' });
     });
     for (const button of body.querySelectorAll('[data-backup]')) button.addEventListener('click', () => { mask.classList.add('is-stacked'); openBackupPanel(); });
     body.querySelector('[data-privacy]')?.addEventListener('click', () => openPrivacy({ back: () => openAccount('overview') }));
@@ -1130,6 +1185,7 @@ function ensureMoreGroup() {
     else if (action === 'account') openAccount('overview', historyMode);
     else if (action === 'merge') connectSync({ interactive: true });
     else if (action === 'sync') sync.syncNow();
+    else if (action === 'logout') requestLogout();
   });
 }
 
@@ -1148,23 +1204,28 @@ function renderMoreGroup() {
   }
   const state = currentState();
   const meta = currentMeta();
-  const second = state === 'expired'
-    ? '<button class="panel-action is-primary is-sm" type="button" data-more="relogin">重新登录</button>'
+  const syncControl = state === 'expired'
+    ? '<button class="ap-sync-btn ui-press" type="button" data-more="relogin">重新登录</button>'
     : state === 'unlinked'
-      ? '<button class="panel-action is-primary is-sm" type="button" data-more="merge">选择同步方式</button>'
-      : '<button class="panel-action is-sm" type="button" data-more="sync">同步</button>';
+      ? '<button class="ap-sync-btn ui-press" type="button" data-more="merge">选择</button>'
+      : state === 'syncing'
+        ? '<button class="ap-sync-btn" type="button" data-more="sync" disabled>同步中…</button>'
+        : `<button class="ap-sync-btn ui-press" type="button" data-more="sync">${state === 'error' ? '重试' : '同步'}</button>`;
   moreGroup.innerHTML = `
     <div class="more-account-card">
       <div class="more-account-card-top">
         <b>${esc(emailMasked())}</b>
-        <span class="more-account-card-state"><i class="ap-sync-led ${meta.led}"></i>${esc(meta.title)}</span>
+        <span class="ap-tag">${esc(uidLabel() || '邮箱账号')}</span>
       </div>
-      <small>${uidLabel() ? esc(uidLabel()) + ' · ' : ''}${esc(meta.sub)}</small>
+      <div class="more-account-sync">
+        <span class="more-account-card-state"><i class="ap-sync-led ${meta.led}"></i><span>${esc(meta.title)}</span></span>
+        ${syncControl}
+      </div>
       <div class="more-account-card-actions">
         <button class="panel-action is-sm" type="button" data-more="account">我的账号</button>
-        ${second}
         <button class="panel-action is-sm" type="button" data-more="submissions" data-my-submissions-open>我的投稿<small data-claim-badge${pendingClaims ? '' : ' hidden'}>${pendingClaims} 篇待认领</small></button>
       </div>
+      <button class="more-account-logout ui-press" type="button" data-more="logout">退出登录</button>
     </div>`;
 }
 

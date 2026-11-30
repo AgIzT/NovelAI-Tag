@@ -16,7 +16,7 @@ import { COMMUNITY_CATEGORIES } from '../community/constants.js';
 
 const $ = id => document.getElementById(id);
 const initialFilters = () => ({ sort: 'latest', category: '', model: '', artist: '', author: '', topic: '', params: false });
-const sorts = [['latest', '最新过审'], ['likes', '最多喜欢'], ['featured', '✦ 本周精选'], ['random', '随机刷图']];
+const sorts = [['latest', '最新过审'], ['likes', '最多喜欢'], ['random', '随机刷图']];
 let filters = initialFilters();
 let actions;
 let active = false;
@@ -63,6 +63,15 @@ function weeklyPick(entry) {
   return entry.featured && time >= Date.now() - 7 * 86400000;
 }
 
+function pickSpotlight(entries) {
+  const picks = entries.filter(e => e.featured && e.image).sort((a, b) => a.id.localeCompare(b.id));
+  return picks.length ? picks[Math.floor(Date.now() / 86400000) % picks.length] : null;
+}
+
+function hasRefinedFilters() {
+  return Object.keys(labels).some(key => Boolean(filters[key])) || filters.params;
+}
+
 export function filterCommunityEntries(entries, codexId) {
   if (codexId !== 'community') return entries;
   renderHub();
@@ -77,6 +86,17 @@ export function filterCommunityEntries(entries, codexId) {
   if (filters.sort === 'likes') list.sort((a,b) => b.likeCount - a.likeCount || newest(a,b));
   else if (filters.sort === 'random') list.sort((a,b) => randomOrder(a.id) - randomOrder(b.id) || newest(a,b));
   else list.sort(newest);
+  // 首屏顶部已展示「今日共创精选」大卡时，把同一作品后移，避免首屏紧邻重复两张同图，同时保持总数不变。
+  if (filters.sort === 'latest' && !hasRefinedFilters() && !state.query && !state.activePath?.length && list.length > 3) {
+    const spotlight = pickSpotlight(list);
+    if (spotlight) {
+      const idx = list.indexOf(spotlight);
+      if (idx >= 0 && idx < 3) {
+        list.splice(idx, 1);
+        list.push(spotlight);
+      }
+    }
+  }
   return list;
 }
 
@@ -120,31 +140,41 @@ function renderHub() {
   const categoryCounts = counts(list, entry => entry.path.slice(0, 1));
   const topic = state.codex.topic;
   if (filters.topic && filters.topic !== topic?.tag) filters.topic = '';
-  const categories = ['', ...COMMUNITY_CATEGORIES].map(name =>
-    '<button type="button" class="hub-chip hub-category" data-hub-filter="category" data-value="' + esc(name) +
-    '" aria-pressed="' + (filters.category === name) + '"><span>' + esc(name || '全部') +
-    '</span><em>' + (name ? categoryCounts.get(name) || 0 : list.length) + '</em></button>').join('');
+  const categories = ['', ...COMMUNITY_CATEGORIES].map(name => {
+    const n = name ? categoryCounts.get(name) || 0 : list.length;
+    return '<button type="button" class="hub-chip hub-category' + (name && !n ? ' is-empty' : '') +
+      '" data-hub-filter="category" data-value="' + esc(name) +
+      '" aria-pressed="' + (filters.category === name) + '"><span>' + esc(name || '全部') +
+      '</span><em>' + n + '</em></button>';
+  }).join('');
   const likes = state.codex.communityFeatures?.likes === true;
   if (!likes && filters.sort === 'likes') filters.sort = 'latest';
   const sortChips = sorts.filter(([id]) => id !== 'likes' || likes).map(([id, label]) => filterButton('sort', id, label)).join('');
-  const refined = Object.keys(labels).some(key => Boolean(filters[key])) || filters.params;
+  const featuredChip = filterButton('sort', 'featured', '✦ 本周精选');
+  const refined = hasRefinedFilters();
   const paramsFilter = button('仅看含原图参数', 'data-hub-filter="params" title="仅显示含已验证原图参数的作品，可与其他筛选组合"', filters.params);
-  draw($('communityHubNav'), '<header class="hub-nav-head"><h2>共创广场</h2><small>' +
-    (state.codex.communityStamp === 'unavailable' ? '暂不可用' : state.codex.dataNotice ? '部分可用' : '实时源') + '</small></header>' +
-    group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
-    group('参数与模型', paramsFilter + popular(list, 'model', models) +
+  const headRight = state.codex.communityStamp === 'unavailable'
+    ? '<small class="is-warn">暂不可用</small>'
+    : state.codex.dataNotice
+      ? '<small class="is-warn">部分可用</small>'
+      : '<button type="button" class="hub-primary hub-nav-submit ui-press" data-open-submit>＋ 投稿</button>';
+  draw($('communityHubNav'), '<header class="hub-nav-head"><h2>共创广场</h2>' + headRight + '</header>' +
+    group('排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
+    group('条件筛选', featuredChip + paramsFilter + popular(list, 'model', models) +
       (topic?.tag ? filterButton('topic', topic.tag, '#' + topic.tag) : '')) +
     group('常见画师', popular(list, 'artist', names)) + group('活跃创作者', popular(list, 'author', e => [e.author])) +
-    '<footer class="hub-nav-foot"><button type="button" class="hub-mine" data-my-submissions-open>我的投稿与审核进度 <span aria-hidden="true">↗</span></button></footer>');
-  const picks = list.filter(e => e.featured && e.image).sort((a,b) => a.id.localeCompare(b.id));
-  const featured = picks.length ? picks[Math.floor(Date.now() / 86400000) % picks.length] : null;
+    '<footer class="hub-nav-foot"><button type="button" class="hub-mine ui-press" data-my-submissions-open>我的投稿与审核进度 <span aria-hidden="true">↗</span></button></footer>');
+  const featured = pickSpotlight(list);
   const activeFilters = Object.keys(labels).filter(key => filters[key] && key !== 'author').map(key => esc(filters[key]));
+  if (filters.sort === 'featured') activeFilters.unshift('本周精选');
   if (filters.params) activeFilters.push('含已验证参数');
   const creator = filters.author ? list.filter(e => e.author === filters.author) : [];
   const urls = [...new Set(creator.map(entry => safeHttpUrl(entry.authorUrl)).filter(Boolean))];
-  let html = '<div class="hub-mobile-controls"><div>' + sortChips + '</div><button type="button" class="hub-chip" data-hub-drawer aria-controls="communityHubNav">筛选</button></div>';
+  let html = '<div class="hub-mobile-controls"><div>' + sortChips + featuredChip +
+    '</div><button type="button" class="hub-chip ui-press" data-hub-drawer aria-controls="communityHubNav">筛选</button>' +
+    '<button type="button" class="hub-primary ui-press" data-open-submit>＋ 投稿</button></div>';
   if (creator.length) {
-    const liked = likes ? ' · 累计获赞 ' + creator.reduce((sum, item) => sum + item.likeCount, 0) : '';
+    const liked = likes ? ' · 累计喜欢 ' + creator.reduce((sum, item) => sum + item.likeCount, 0) : '';
     html += '<section class="hub-creator"><b class="hub-avatar" aria-hidden="true">' + esc([...filters.author][0]) + '</b><div><h2>' + esc(filters.author) +
       '</h2><small>此署名已公开 ' + creator.length + ' 组作品' + liked + '</small></div><div class="hub-creator-tools">' +
       (urls.length === 1 ? '<a class="hub-chip" href="' + esc(urls[0]) + '" target="_blank" rel="noopener">创作者主页 ↗</a>' : '') +
@@ -154,23 +184,26 @@ function renderHub() {
     html += '<section class="hub-topic"><div class="hub-topic-copy"><strong class="hub-topic-pill">#本期征集' +
       (topic.tag === topic.title ? '' : ' · ' + esc(topic.tag)) + '</strong><b>' + esc(topic.title) + '</b><small>已有 ' +
       participating + ' 组作品参与</small></div><div class="hub-topic-tools">' + filterButton('topic', topic.tag, '只看本期作品') +
-      '<button type="button" class="hub-primary" data-hub-join>＋ 参与本期投稿</button></div></section>';
+      '<button type="button" class="hub-primary ui-press" data-hub-join>＋ 参与本期投稿</button></div></section>';
   }
   if (featured && !refined && !state.query && !state.activePath?.length && filters.sort === 'latest') {
     const cover = safeHttpUrl(featured.image);
     const coverPrompts = lightboxImagePrompts(featured, featured.images, featured.coverIndex || 0);
     const credit = safeHttpUrl(featured.authorUrl);
     const features = [featured.model, featured.images?.[featured.coverIndex || 0]?.params?.verified && '原图含生成参数',
-      featured.perImagePrompts && featured.images?.length > 1 && featured.images.length + ' 张套图逐图留参'].filter(Boolean);
+      featured.perImagePrompts && featured.images?.length > 1 && featured.images.length + ' 张套图逐图留参',
+      likes && featured.likeCount > 0 && featured.likeCount + ' 人喜欢'].filter(Boolean);
+    const note = String(featured.note || '').trim();
     html += '<article class="hub-spotlight"><button type="button" class="hub-spot-image" data-hub-open="' + esc(featured.id) + '">' +
       (cover ? '<img src="' + esc(cover) + '" alt="' + esc(featured.title) + '">' : '') + '<b>精选</b></button><div class="hub-spot-copy">' +
       '<small><strong><span lang="en">TODAY · COMMUNITY PICK</span> · 今日共创精选</strong>' + features.map(s => '<span>' + esc(s) + '</span>').join('') + '</small><h2>' + esc(featured.title) + '</h2>' +
-      (coverPrompts.tags ? '<p><span>' + esc(coverPrompts.tags) + '</span></p>' : '') + '<footer><div class="hub-spot-author">' +
-      (featured.author ? '<button type="button" class="hub-author-chip" data-hub-filter="author" data-value="' + esc(featured.author) +
+      (coverPrompts.tags ? '<p class="hub-spot-prompt"><span>' + esc(coverPrompts.tags) + '</span></p>' : '') +
+      (note ? '<p class="hub-spot-note">' + esc(note) + '</p>' : '') + '<footer><div class="hub-spot-author">' +
+      (featured.author ? '<button type="button" class="hub-author-chip ui-press" data-hub-filter="author" data-value="' + esc(featured.author) +
         '"><b aria-hidden="true">' + esc([...featured.author][0]) + '</b><span>' + esc(featured.author) + '</span></button>' : '<span>匿名投稿</span>') +
       (credit ? '<a href="' + esc(credit) + '" target="_blank" rel="noopener">主页 ↗</a>' : '') +
-      '</div><div class="hub-spot-tools">' + (coverPrompts.tags ? '<button type="button" class="hub-chip" data-hub-copy="' + esc(featured.id) + '">一键复制词</button>' : '') +
-      '<button type="button" class="hub-primary" data-hub-open="' + esc(featured.id) + '">拆解与原图</button></div></footer></div></article>';
+      '</div><div class="hub-spot-tools">' + (coverPrompts.tags ? '<button type="button" class="hub-chip ui-press" data-hub-copy="' + esc(featured.id) + '">复制提示词</button>' : '') +
+      '<button type="button" class="hub-primary ui-press" data-hub-open="' + esc(featured.id) + '">拆解与原图</button></div></footer></div></article>';
   }
   if (activeFilters.length || (filters.author && !creator.length)) html += '<div class="hub-active">' + activeFilters.join(' / ') +
     '<button type="button" class="hub-chip" data-hub-reset>清除筛选</button></div>';
@@ -254,7 +287,10 @@ async function hubClick(event) {
     if (key === 'author' && (!active || state.query || state.searchFilterValues?.length || state.activePath?.length)) await browse();
     const val = el.dataset.value || '';
     if (key === 'params') filters.params = !filters.params;
-    else if (key === 'sort') { filters.sort = val; if (val === 'random') seed = Math.random() * 0xffffffff >>> 0; }
+    else if (key === 'sort') {
+      if (val === 'featured' && filters.sort === 'featured') filters.sort = 'latest';
+      else { filters.sort = val; if (val === 'random') seed = Math.random() * 0xffffffff >>> 0; }
+    }
     else if (key === 'author' && (authorLink || filters.author !== val)) filters = { ...initialFilters(), author: val };
     else filters[key] = filters[key] === val ? '' : val;
   } else if (el.hasAttribute('data-hub-reset')) filters = initialFilters();

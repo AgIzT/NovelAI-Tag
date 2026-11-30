@@ -1,11 +1,11 @@
-/* 投稿、读参和本机回执与主站共用皮肤、焦点环和遮罩。 */
+/* 投稿、读参和本机回执与主站共用实体弹窗壳、焦点环、语义色和遮罩。 */
 .community-action-mask .compose-panel,
 .community-action-mask .community-inspector {
   width: min(860px, 100%);
   max-height: calc(100dvh - 28px);
-  padding: 0 18px 16px;
-  border-radius: 20px;
-  background: var(--card);
+  padding: 0 22px 18px;
+  border-radius: 22px;
+  background: var(--panel);
   color: var(--text);
   font-family: var(--font-ui);
   scrollbar-width: thin;
@@ -13,14 +13,17 @@
 .community-action-mask:has(.compose-panel, .community-inspector) { padding: 14px 12px; }
 .compose-panel [hidden], .community-inspector [hidden] { display: none !important; }
 .community-action-mask .compose-panel h2, .community-inspector h2 {
-  margin: 0 -18px 14px;
-  padding: 17px 60px 16px 18px;
+  margin: 0 -22px 14px;
+  padding: 18px 60px 14px 22px;
   border-bottom: 1px solid var(--line);
-  font: 750 19px/1.35 var(--font-display);
+  font: 800 18px/1.3 var(--font-ui);
 }
 .community-action-mask .compose-panel .dialog-close, .community-action-mask .community-inspector .dialog-close {
-  width: 34px; height: 34px; top: 12px; right: 16px;
-  background: var(--card); border: 1px solid var(--line); color: var(--text);
+  width: 34px; height: 34px; top: 14px; right: 16px;
+  background: transparent; border: 0; border-radius: 10px; color: var(--muted);
+}
+.community-action-mask .compose-panel .dialog-close:hover, .community-action-mask .community-inspector .dialog-close:hover {
+  background: var(--tagbg); color: var(--text);
 }
 .community-action-mask .compose-panel .sub-drop, .community-action-mask .community-inspector .sub-drop {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
@@ -34,24 +37,29 @@
 .compose-field-head b, .compose-field-head label, .compose-panel .sub-field > label { font-size: 13px; font-weight: 750; }
 .compose-signal, .compose-field-head small:not(:empty) {
   display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px;
-  color: #08734d; background: #dff4ea; font: 700 11px/1.4 var(--font-ui);
+  color: var(--ok); background: var(--ok-soft); font: 700 11px/1.4 var(--font-ui);
 }
-body.dark .compose-signal, body.dark .compose-field-head small:not(:empty) { color: #97e5bb; background: #18372d; }
 .compose-signal.is-manual { background: var(--tagbg); color: var(--muted); }
 .compose-modes {
-  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;
-  padding: 9px 11px; margin: 12px 0; border: 1px solid var(--line); border-radius: 14px;
-  background: var(--tagbg); font-size: 12px;
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding: 8px 12px; margin: 12px 0; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--tagbg); font-size: 12.5px;
 }
-.compose-segments { display: inline-flex; border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 3px; gap: 3px; }
-.compose-segments button { min-height: 28px; padding: 4px 12px; font-weight: 750; background: transparent; color: var(--muted); border: 0; border-radius: 7px; }
-.compose-segments button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+.compose-segments.seg-tabs { min-width: 192px; padding: 3px; border-radius: 11px; background: var(--card); }
+.compose-segments.seg-tabs::before { left: 3px; top: 3px; bottom: 3px; width: calc((100% - 6px - 4px) / 2); border-radius: 8px; }
+.compose-segments.seg-tabs > button { min-height: 30px; padding: 4px 12px; font-size: 12px; border-radius: 8px; }
 .compose-main { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; margin-top: 14px; }
 .compose-rail, .compose-fields, .compose-batch-fields { min-width: 0; }
 .compose-fields > * { margin: 0 0 9px; }
-.compose-card { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: 0 4px 14px color-mix(in srgb,var(--text) 7%,transparent); }
+.compose-card { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: 0 4px 14px color-mix(in srgb,var(--text) 7%,transparent); }
 .compose-card > img { width: 100%; max-height: 250px; display: block; object-fit: cover; background: var(--tagbg); }
 .compose-card > div { display: grid; gap: 4px; padding: 9px 10px; font-size: 13px; }
+.compose-card .compose-card-remove {
+  position: absolute; top: 7px; right: 7px; z-index: 2; width: 26px; height: 26px; padding: 0;
+  border: 0; border-radius: 50%; background: var(--mat-onimage-bg); color: #fff;
+  backdrop-filter: var(--mat-onimage-filter); display: grid; place-items: center; font-size: 15px; line-height: 1;
+}
+.compose-card .compose-card-remove:hover { background: var(--danger); }
 .compose-card small, .compose-progress, .compose-check small { color: var(--muted); font-size: 11.5px; }
 .compose-panel .sub-previews { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0; }
 .compose-panel .sub-preview { position: relative; width: 52px; border: 2px solid var(--line); border-radius: 9px; }
@@ -64,16 +72,24 @@ body.dark .compose-signal, body.dark .compose-field-head small:not(:empty) { col
 }
 .community-action-mask .compose-panel .sub-field { margin: 0 0 8px; }
 .community-action-mask .compose-panel .sub-field textarea { min-height: 65px; font: 12px/1.6 var(--font-prompt); }
-.compose-panel .sub-field input[type=url], .compose-owner-actions textarea {
-  width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); padding: 10px;
+.compose-owner-actions textarea {
+  width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); padding: 10px; outline: none;
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
 }
+.compose-owner-actions textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .community-action-mask .compose-panel .sub-cat-list { gap: 5px; }
 .community-action-mask .compose-panel .sub-cat { padding: 4px 10px; min-height: 28px; }
 .community-action-mask .compose-panel .sub-cat.active { background: var(--accent); color: var(--on-accent); }
-.compose-char { padding: 7px 9px; margin: 5px 0; background: var(--tagbg); border: 1px solid var(--line); border-radius: 10px; }
-.compose-char b { display: block; color: var(--accent); font-size: 11px; }
-.compose-char textarea { display: block; width: 100%; min-height: 22px; resize: vertical; border: 0; background: transparent; color: var(--text); padding: 2px 0; font: 12px/1.5 var(--font-prompt); }
-.compose-char summary, .compose-batch-more summary, .inspect-full summary { font-size: 11px; color: var(--muted); cursor: pointer; }
+.compose-char { padding: 9px 10px; margin: 6px 0; background: var(--tagbg); border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 6px; }
+.compose-char b { display: block; color: var(--accent); font-size: 11.5px; }
+.compose-char textarea {
+  display: block; box-sizing: border-box; width: 100%; min-height: 44px; resize: vertical;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--card); color: var(--text);
+  padding: 7px 10px; font: 12px/1.55 var(--font-prompt); outline: none;
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+.compose-char textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.compose-char summary, .compose-batch-more summary, .inspect-full summary { font-size: 11.5px; color: var(--muted); cursor: pointer; }
 .compose-byline { margin-top: 12px; }
 .compose-panel .sub-more { margin: 7px 0; }
 .compose-check, .compose-consent { color: var(--text); font-size: 12px; line-height: 1.55; }
@@ -85,38 +101,46 @@ body.dark .compose-signal, body.dark .compose-field-head small:not(:empty) { col
 .compose-progress { white-space: pre-line; }
 .compose-context { display: flex; justify-content: space-between; align-items: center; gap: 6px; background: var(--accent-soft); color: var(--accent); border-radius: 10px; margin-bottom: 9px; padding: 7px 10px; font-size: 12px; }
 .compose-context button { border: 0; background: transparent; color: inherit; cursor: pointer; }
-.compose-panel .sub-actions { justify-content: flex-end; position: sticky; bottom: -16px; z-index: 1; margin: 10px -18px -16px; padding: 9px 18px; background: var(--card); border-top: 1px solid var(--line); }
+.compose-guard { margin: 0 0 10px; }
+.compose-panel .sub-actions { justify-content: flex-end; position: sticky; bottom: -18px; z-index: 2; margin: 12px -22px -18px; padding: 10px 22px; background: var(--panel); border-top: 1px solid var(--line); }
+.compose-panel .sub-actions .compose-consent-hint { margin-right: auto; font-size: 11.5px; color: var(--muted); }
 .compose-panel:not(.has-files) .sub-actions { position: static; margin: 0; padding: 0; border: 0; }
 .compose-panel .sub-actions .sub-err:empty { display: none; }
 .compose-batch { margin: 10px 0; }
 .compose-batch-row { display: grid; grid-template-columns: 76px minmax(0,1fr); gap: 12px; padding: 10px; margin: 8px 0; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
 .compose-batch-image { position: relative; align-self: start; }
 .compose-batch-image img { width: 76px; height: 96px; border-radius: 9px; object-fit: cover; display: block; }
-.compose-batch-fields { display: grid; gap: 5px; }
+.compose-batch-fields { display: grid; gap: 6px; }
 .compose-batch-fields > input, .compose-batch-fields > textarea, .compose-batch-meta select {
-  width: 100%; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px; padding: 5px 8px; font: inherit;
+  width: 100%; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 9px; padding: 6px 9px; font: inherit; outline: none;
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
 }
+.compose-batch-fields > :is(input,textarea):focus, .compose-batch-meta select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .compose-batch-fields { font-size: 12px; }
-.compose-batch-fields textarea.mono { resize: vertical; font: 12px/1.5 var(--font-prompt); }
+.compose-batch-fields textarea.mono { resize: vertical; font: 12px/1.55 var(--font-prompt); }
 .compose-panel :is(.compose-negative, [data-batch-field="negative"], [data-char-field="negative"]) {
-  display:block; box-sizing:border-box; width:100%; min-height:4.8em; margin:0; padding:9px 11px;
-  border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--text);
-  font:13px/1.6 var(--font-prompt); resize:vertical; scrollbar-width:thin; scrollbar-color:var(--muted) transparent;
+  display:block; box-sizing:border-box; width:100%; min-height:4.2em; margin:0; padding:8px 10px;
+  border:1px solid var(--line); border-radius:9px; background:var(--card); color:var(--text);
+  font:12px/1.55 var(--font-prompt); resize:vertical; outline:none; scrollbar-width:thin; scrollbar-color:var(--muted) transparent;
+  transition:border-color var(--dur-fast),box-shadow var(--dur-fast);
 }
 .compose-panel :is(.compose-negative, [data-batch-field="negative"], [data-char-field="negative"]):focus {
-  outline:2px solid var(--accent); outline-offset:-1px;
+  border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft);
 }
-.compose-panel :is(.compose-batch-more,.compose-char details) > summary { padding:5px 0 }
-.community-action-mask .compose-panel :is(.sub-more,.compose-batch-more,.compose-char details) > summary {
+.compose-panel :is(.compose-batch-more,.compose-char details) > summary,
+.community-inspector .inspect-full > summary { padding:5px 0 }
+.community-action-mask :is(.compose-panel,.community-inspector) :is(.sub-more,.compose-batch-more,.compose-char details,.inspect-full) > summary {
   display:flex; align-items:center; justify-content:space-between; gap:8px; list-style:none;
 }
-.compose-panel summary::-webkit-details-marker { display:none }
-.community-action-mask .compose-panel :is(.sub-more,.compose-batch-more,.compose-char details) > summary::after {
+.compose-panel summary::-webkit-details-marker,
+.community-inspector summary::-webkit-details-marker { display:none }
+.community-action-mask :is(.compose-panel,.community-inspector) :is(.sub-more,.compose-batch-more,.compose-char details,.inspect-full) > summary::after {
   content:""; flex:none; width:7px; height:7px; margin:0 3px;
   border:solid var(--accent); border-width:0 1.5px 1.5px 0; transform:rotate(45deg);
 }
-.community-action-mask .compose-panel :is(.sub-more,.compose-batch-more,.compose-char details)[open] > summary::after { transform:rotate(225deg) }
-.compose-panel details > summary:focus-visible { outline:2px solid var(--accent);outline-offset:-2px }
+.community-action-mask :is(.compose-panel,.community-inspector) :is(.sub-more,.compose-batch-more,.compose-char details,.inspect-full)[open] > summary::after { transform:rotate(225deg) }
+.compose-panel details > summary:focus-visible,
+.community-inspector details > summary:focus-visible { outline:2px solid var(--accent);outline-offset:-2px }
 .compose-batch-meta, .compose-batch-signals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .compose-batch-meta select { width: auto; }
 .compose-batch-signals small { color: var(--muted); }
@@ -140,12 +164,9 @@ body.dark .compose-signal, body.dark .compose-field-head small:not(:empty) { col
 .compose-owner-thumb { flex: none; width: 44px; height: 56px; object-fit: cover; border-radius: 8px; }
 .compose-owner-thumb.placeholder { display: grid; place-items: center; font-style: normal; background: var(--tagbg); color: var(--muted); }
 .compose-owner-record .my-submission-item em { margin-left: auto; color: var(--muted); background: var(--tagbg); }
-.compose-owner-record .my-submission-item .state-pending { color: #835418; background: #fff1d5; }
-.compose-owner-record .my-submission-item .state-approved { background: #dff4ea; color: #08734d; }
-.compose-owner-record .my-submission-item .state-rejected { background: #fce6ec; color: #9d3756; }
-body.dark .compose-owner-record .my-submission-item .state-pending { background: #443523; color: #edcc94; }
-body.dark .compose-owner-record .my-submission-item .state-rejected { background: #482734; color: #f5b0cd; }
-body.dark .compose-owner-record .my-submission-item .state-approved { background: #18372d; color: #97e5bb; }
+.compose-owner-record .my-submission-item .state-pending { color: var(--warn); background: var(--warn-soft); }
+.compose-owner-record .my-submission-item .state-approved { background: var(--ok-soft); color: var(--ok); }
+.compose-owner-record .my-submission-item .state-rejected { background: var(--danger-soft); color: var(--danger-text); }
 .compose-owner-actions { justify-content: flex-end; margin-top: 4px; }
 .compose-owner-actions:empty { display: none; }
 .compose-owner-actions small, .compose-owner-actions label { width: 100%; color: var(--muted); }
@@ -165,9 +186,10 @@ body.dark .compose-owner-record .my-submission-item .state-approved { background
 [data-claim-report] { color: var(--muted); font-size: 12px; }
 @media (max-width: 820px) and (min-width: 601px) { .compose-main { grid-template-columns: minmax(160px,31%) minmax(0,1fr); } }
 @media (max-width: 600px) {
-  .community-action-mask .compose-panel, .community-action-mask .community-inspector { padding: 0 12px 12px; }
-  .community-action-mask .compose-panel h2, .community-inspector h2 { margin: 0 -12px 12px; padding: 15px 48px 14px 14px; font-size: 18px; }
-  .community-action-mask .compose-panel .dialog-close { width: 32px; height: 32px; top: 10px; right: 12px; }
+  .community-action-mask:has(.compose-panel, .community-inspector) { padding: 0; }
+  .community-action-mask .compose-panel, .community-action-mask .community-inspector { padding: 0 16px calc(16px + env(safe-area-inset-bottom)); max-height: 92dvh; border-radius: 22px 22px 0 0; }
+  .community-action-mask .compose-panel h2, .community-inspector h2 { margin: 0 -16px 12px; padding: 12px 48px 12px 16px; font-size: 18px; }
+  .community-action-mask .compose-panel .dialog-close, .community-action-mask .community-inspector .dialog-close { width: 32px; height: 32px; top: 18px; right: 12px; }
   .community-action-mask .compose-panel .sub-drop { min-height: 80px; }
   .community-action-mask .compose-panel.has-files .sub-drop { min-height: 44px; }
   .community-action-mask .compose-panel.has-files .sub-drop span { display: none; }
@@ -176,12 +198,15 @@ body.dark .compose-owner-record .my-submission-item .state-approved { background
   .compose-card { width: min(142px,46%); }
   .compose-card > img { max-height: 132px; }
   .compose-card > div { padding: 5px 7px; }
+  .compose-panel.is-single-file .compose-card { width: 100%; display: grid; grid-template-columns: 68px minmax(0,1fr); align-items: center; }
+  .compose-panel.is-single-file .compose-card > img { width: 68px; height: 84px; max-height: none; }
+  .compose-panel.is-single-file .compose-card > div { padding: 8px 34px 8px 10px; }
   .compose-rail .sub-previews { flex: 1; }
   .compose-fields textarea:focus, .compose-batch-fields textarea:focus, .compose-panel input:focus { font-size: 16px; }
   .compose-panel :is(.compose-negative, [data-batch-field="negative"], [data-char-field="negative"]) { font-size:16px }
   .compose-modes { margin: 8px 0; }
   .community-action-mask .compose-byline { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; }
-  .compose-panel .sub-actions { bottom: -12px; margin: 10px -12px -12px; padding: 7px 12px; }
+  .compose-panel .sub-actions { bottom: calc(-16px - env(safe-area-inset-bottom)); margin: 10px -16px calc(-16px - env(safe-area-inset-bottom)); padding: 9px 16px calc(12px + env(safe-area-inset-bottom)); }
   .compose-batch-row { gap: 8px; padding: 8px; }
   .compose-inspect-result { grid-template-columns: minmax(74px,28%) minmax(0,1fr); gap: 8px; padding: 8px; }
 }

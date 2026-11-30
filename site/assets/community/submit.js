@@ -27,6 +27,7 @@ let addQueue = Promise.resolve();
 let onSubmitted = null;
 let unlinkedReceipts = [];
 let bindingReceipts = false;
+let pendingContextOptions = null;
 
 function readAuthor() {
   try { return JSON.parse(safeStorageGet(AUTHOR_PREF)) || {}; } catch { return {}; }
@@ -46,6 +47,29 @@ export function initSubmitDialog(options = {}) {
     else trapFocus(event, submitMask);
   });
   $('[data-close-submit]', submitMask).onclick = () => closeSubmitDialog();
+  $('[data-draft-replace]', submitMask).onclick = () => {
+    const next = pendingContextOptions;
+    pendingContextOptions = null;
+    $('#subDraftGuard').hidden = true;
+    if (!next || busy) return;
+    reset();
+    applyContextOptions(next);
+    paint();
+    if (next.files?.length) void addFiles(next.files);
+  };
+  $('[data-draft-keep]', submitMask).onclick = () => {
+    pendingContextOptions = null;
+    $('#subDraftGuard').hidden = true;
+  };
+  $('#subCardRemove', submitMask).onclick = () => {
+    if (busy || frozenGroup || files.some(image => image.frozen || image.submitted) || !files.length) return;
+    URL.revokeObjectURL(files[activeIndex].url);
+    files.splice(activeIndex, 1);
+    activeIndex = Math.min(activeIndex, Math.max(0, files.length - 1));
+    if (!files.length) reset();
+    else paint();
+  };
+  $('#subConsent', submitMask).addEventListener('change', paintConsentHint);
   $('[data-submit-another]', submitMask).onclick = () => { showForm(); $('#subDrop').focus(); };
   $('[data-submit-login]', submitMask).onclick = () => { void loginForSubmissions().catch(error => showError(error.message)); };
   $('[data-bind-submission]', submitMask).onclick = bindSubmitted;
@@ -147,25 +171,41 @@ export function initSubmitDialog(options = {}) {
   reset();
 }
 
+function applyContextOptions(options) {
+  context = { ...options }; delete context.files; delete context.trigger;
+  $('#subTags').value = options.topic || '';
+}
+
+function paintConsentHint() {
+  const hint = $('#subConsentHint');
+  if (!hint) return;
+  const has = files.length > 0;
+  hint.hidden = !has || $('#subConsent').checked || Boolean($('#subErr').textContent);
+}
+
 export function openSubmitDialog(trigger = document.activeElement, options = {}) {
   if (SUBMIT_DISABLED) { toast(SUBMIT_DISABLED_MESSAGE, '!'); return; }
   if (!submitMask) return;
   if (!isMaskOpen(submitMask)) generation++;
+  pendingContextOptions = null;
+  if ($('#subDraftGuard')) $('#subDraftGuard').hidden = true;
   const withContext = options.refEntry || options.topic || options.prompt || options.negative || options.characterPrompts?.length;
+  let needsGuard = false;
   if (withContext && !busy && !frozenGroup && !files.some(item => item.frozen || item.submitted)) {
     if (files.length && (context.refEntry?.entryId !== options.refEntry?.entryId || context.refEntry?.codexId !== options.refEntry?.codexId ||
       context.topic !== options.topic || context.prompt !== options.prompt)) {
-      if (!window.confirm('现在有尚未送审的图片。清空这份草稿并使用新的投稿来源？')) return;
-      reset();
+      pendingContextOptions = options;
+      needsGuard = true;
+    } else {
+      applyContextOptions(options);
     }
-    context = { ...options }; delete context.files; delete context.trigger;
-    $('#subTags').value = options.topic || '';
   } else if (!withContext && !files.length && !busy && !isMaskOpen(submitMask) && Object.keys(context).length) {
     context = {}; $('#subTags').value = '';
   }
   showForm();
+  if (needsGuard && $('#subDraftGuard')) $('#subDraftGuard').hidden = false;
   openMask(submitMask, trigger, options.historyMode ? {historyMode: options.historyMode} : {});
-  if (options.files?.length) void addFiles(options.files);
+  if (!needsGuard && options.files?.length) void addFiles(options.files);
 }
 
 export function closeSubmitDialog(options = {}) {
@@ -216,7 +256,11 @@ async function bindSubmitted() {
   } finally { bindingReceipts = false; paintAccount(); }
 }
 
-function showError(message = '') { const box = $('#subErr'); if (box) box.textContent = message; }
+function showError(message = '') {
+  const box = $('#subErr');
+  if (box) box.textContent = message;
+  paintConsentHint();
+}
 function fieldsForEntry() { return mode === 'batch' ? files[activeIndex] : shared; }
 function locked() { const item = files[activeIndex]; return busy || Boolean(frozenGroup || item?.submitted || item?.frozen); }
 
@@ -361,19 +405,25 @@ function paint() {
   const item = files[activeIndex], has = Boolean(item);
   $('#subWork').hidden = !has; $('#subGo').hidden = !has;
   submitForm.classList.toggle('has-files', has);
+  submitForm.classList.toggle('is-single-file', files.length === 1);
   const ctx = $('#subContext');
   ctx.hidden = !Object.keys(context).length;
   ctx.querySelector('span').textContent = context.refEntry ? '灵感来自《' + (context.refEntry.title || '法典词条') + '》'
     : context.topic ? '参与话题 · ' + context.topic : '已带入来源提示词';
   paintBusy();
+  paintConsentHint();
   if (!has) { $('#subDrop').disabled = busy; return; }
   const entry = fieldsForEntry();
   $('.compose-main', submitMask).hidden = mode === 'batch';
   $('#subModeCount').textContent = files.length + ' 张作品';
   $('#subModes').hidden = files.length < 2;
+  const seg = $('.compose-segments', submitMask);
+  if (seg) seg.style.setProperty('--seg-index', mode === 'batch' ? '1' : '0');
   paintBatch();
   $$('[data-mode]', submitMask).forEach(button => {
-    button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+    const selected = button.dataset.mode === mode;
+    button.setAttribute('aria-pressed', String(selected));
+    button.setAttribute('aria-checked', String(selected));
     button.disabled = busy || Boolean(frozenGroup) || files.some(image => image.submitted || image.frozen);
   });
   $('#subTitle').value = entry.title; $('#subNsfw').checked = entry.nsfw; $('#subCategory').value = entry.category;
@@ -393,9 +443,13 @@ function paint() {
   const sealed = busy || Boolean(frozenGroup) || files.some(image => image.frozen);
   $$('#subName,#subAuthorUrl,#subComment,#subTags,#subConsent,#subAllowCodex,#subContext button', submitMask).forEach(el => el.disabled = sealed);
   $('#subDrop').disabled = busy || sealed || files.some(image => image.submitted);
-  $('#subPreviews').innerHTML = files.map((image, i) => '<div class="sub-preview' + (i === activeIndex ? ' is-current' : '') + '">' +
+  const canRemove = !busy && !files.some(f => f.submitted || f.frozen) && !frozenGroup;
+  const cardRemove = $('#subCardRemove');
+  if (cardRemove) cardRemove.hidden = files.length !== 1 || !canRemove;
+  $('#subPreviews').hidden = files.length <= 1;
+  $('#subPreviews').innerHTML = files.length > 1 ? files.map((image, i) => '<div class="sub-preview' + (i === activeIndex ? ' is-current' : '') + '">' +
     '<button type="button" class="sub-select" data-pick="' + i + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已送审' : '图 ' + (i+1)) + '</span></button>' +
-    (!busy && !files.some(f => f.submitted || f.frozen) && !frozenGroup ? '<button class="sub-remove" type="button" aria-label="移除第 ' + (i+1) + ' 张" data-remove="' + i + '">×</button>' : '') + '</div>').join('');
+    (canRemove ? '<button class="sub-remove" type="button" aria-label="移除第 ' + (i+1) + ' 张" data-remove="' + i + '">×</button>' : '') + '</div>').join('') : '';
   const bytes = files.reduce((sum, image) => sum + image.blob.size, 0);
   let total = bytes;
   const summaries = files.map((image, i) => {
@@ -409,7 +463,11 @@ function paint() {
 
 function validate() {
   if (!files.length) return '请先添加图片';
-  if (!$('#subConsent').checked) { $('#subConsent').focus(); return '请确认作品授权后提交'; }
+  if (!$('#subConsent').checked) {
+    $('#subConsent').scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    $('#subConsent').focus();
+    return '确认作品授权后提交';
+  }
   if ($('#subAuthorUrl').value.trim() && !homepage($('#subAuthorUrl').value)) return '请填写完整的 HTTP 或 HTTPS 创作者主页';
   const invalid = files.findIndex(item => !item.submitted && (!item.prompt.trim() || item.prompt.length > LIMITS.prompt || item.negative.length > LIMITS.negative));
   if (invalid !== -1) {

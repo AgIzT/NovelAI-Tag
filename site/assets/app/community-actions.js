@@ -100,8 +100,8 @@ async function openAction(button, kind) {
     if (replacing) submit.closeSubmitDialog({ historyMode: 'none' });
     const trigger = replacing
       ? document.querySelector('#communityCodexActions:not([hidden]) [data-open-submit]') || document.getElementById('communityHubEntry') || button : accountTrigger || button;
-    const replaceMenu = fromMore && topHistoryLayerId() === 'more-menu';
-    submissions.openMySubmissions(trigger, { historyMode: replacing || replaceMenu ? 'replace' : 'push' });
+    const replaceLayer = (fromMore && topHistoryLayerId() === 'more-menu') || topHistoryLayerId() === 'accountDialog';
+    submissions.openMySubmissions(trigger, { historyMode: replacing || replaceLayer ? 'replace' : 'push' });
   } catch (error) {
     console.warn('共创法典入口加载失败', error);
     toast('暂时无法打开，稍后重试', '!');
