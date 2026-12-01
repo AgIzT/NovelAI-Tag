@@ -448,7 +448,17 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       </div>
     </aside>
     <div id="codexBanner" class="codex-banner"></div>
-    <section id="communityHubLead" data-community-online aria-label="共创广场" hidden></section>
+    <section id="communityHubLead" data-community-online aria-label="共创广场" hidden>
+      <div class="hub-mobile-controls">
+        <div id="communityMobileSort"></div>
+        <button type="button" class="hub-chip ui-press" data-hub-drawer aria-controls="communityHubNav" aria-expanded="false">筛选</button>
+      </div>
+      <section class="hub-creator" hidden></section>
+      <section class="hub-topic" hidden></section>
+      <article class="hub-spotlight" hidden></article>
+      <div class="hub-active" hidden></div>
+      <p class="hub-notice" hidden></p>
+    </section>
     <div id="chipRail" class="chip-rail"></div>
     <div class="result-bar">
       <div class="result-bar-head">

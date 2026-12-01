@@ -1,4 +1,5 @@
 import { toast } from '../app/feedback.js';
+import { animateUi, setRollingNumber } from '../app/ui-motion.js';
 
 const LIKE_INFO_STORAGE_KEY = 'community-like-info-seen-v1';
 const pendingEntries = new Set();
@@ -31,9 +32,12 @@ function patchLikeButton(button, entry) {
   button.setAttribute('aria-pressed', String(liked));
   button.setAttribute('aria-label', `${liked ? '取消喜欢' : '喜欢'}，当前 ${count} 个喜欢`);
   button.setAttribute('aria-busy', String(pending));
-  button.disabled = pending;
+  // 保持键盘焦点；同稿的所有入口共用 pendingEntries 防止重复提交。
+  button.setAttribute('aria-disabled', String(pending));
   const countNode = button.querySelector('[data-like-count]');
-  if (countNode) countNode.textContent = String(count);
+  if (countNode && countNode.textContent !== String(count)) {
+    setRollingNumber(countNode, count, countNode.textContent || null);
+  }
 }
 
 export function patchLikeControls(entry) {
@@ -59,7 +63,12 @@ export function createLikeButton(entry, className = '', options = {}) {
   button.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
-    void toggleCommunityLike(options.resolveEntry?.(key, entry) || entry, options);
+    const current = options.resolveEntry?.(key, entry) || entry;
+    if (pendingEntries.has(key) || !likesEnabled(current, options)) return;
+    animateUi(button.querySelector('svg'), [
+      { scale: '1' }, { scale: current.liked ? '.85' : '1.24', offset: .45 }, { scale: '1' },
+    ], { duration: 260 });
+    void toggleCommunityLike(current, options);
   });
   button.addEventListener('keydown', event => {
     if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();

@@ -532,6 +532,22 @@ button.is-busy,button[aria-busy="true"]{pointer-events:none;cursor:progress}
 .review-reject .field,.review-topic .field{margin:12px 0}
 .review-topic{width:min(430px,calc(100% - 24px));padding:22px;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);box-shadow:var(--popover-shadow)}
 .review-topic::backdrop{background:var(--overlay)}.review-topic h2{margin:0;font-family:var(--font-display)}.review-topic [role=status]{color:var(--muted);min-height:1em}
+.queue-actions button,.queue-reject button,#communityTopicBtn{transition:var(--ui-control-transition)}
+#communityTopicBtn{appearance:none;border-inline:0;border-bottom:0;background:transparent}
+.queue-actions [aria-expanded="true"]{background:color-mix(in srgb,var(--red) 12%,var(--panel))}
+.queue-actions button[aria-busy="true"],.queue-reject button[aria-busy="true"]{opacity:1}
+@media(hover:hover){
+  .queue-actions button:not(:disabled):hover,.queue-reject button:not(:disabled):hover{box-shadow:0 0 0 2px var(--accent-glow);border-color:var(--accent)}
+}
+@keyframes review-reveal{from{opacity:0;translate:0 5px}to{opacity:1;translate:0 0}}
+@keyframes review-backdrop{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:no-preference){
+  html:not(.motion-off) :is(.queue-actions button,.queue-reject button,#communityTopicBtn):active:not(:disabled){scale:var(--ui-press-scale)}
+  html:not(.motion-off) :is(.review-topic[open],.queue-reject:not([hidden]),.review-reject[open]>.field){
+    animation:review-reveal var(--dur-short) var(--ease-out);
+  }
+  html:not(.motion-off) .review-topic[open]::backdrop{animation:review-backdrop var(--dur-short) ease}
+}
 @media(max-width:650px){.detail-action-buttons [data-action],.detail-action-buttons [data-quick-review],.review-reject [data-action],.review-topic-actions button{min-height:44px}.detail-action-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}}
 html.motion-off *,html.motion-off *::before,html.motion-off *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 @media(prefers-reduced-motion:reduce){

@@ -1,6 +1,7 @@
 import { toast } from './feedback.js';
 import { isMaskOpen } from './modal.js';
 import { topHistoryLayerId } from './browser-history.js';
+import { setButtonBusy } from './ui-motion.js';
 import { createLikeButton } from '../community/likes.js';
 
 let actions = { getEntries: () => [], openEntry: () => false, refreshEntries: null };
@@ -84,7 +85,7 @@ export async function ensureDialogs() {
 async function openAction(button, kind) {
   if (opening) return;
   opening = true;
-  button.setAttribute('aria-busy', 'true');
+  setButtonBusy(button, true);
   const fromMore = button.dataset.more === 'submissions';
   const accountTrigger = fromMore ? document.getElementById('moreBtn')
     : button.dataset.pop === 'submissions' ? document.querySelector('[data-account-btn]') : null;
@@ -107,7 +108,7 @@ async function openAction(button, kind) {
     toast('暂时无法打开，稍后重试', '!');
   } finally {
     opening = false;
-    button.removeAttribute('aria-busy');
+    setButtonBusy(button, false);
   }
 }
 

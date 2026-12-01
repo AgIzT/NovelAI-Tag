@@ -323,8 +323,10 @@ def main(out=OUT):
         cdp.eval("window.dispatchEvent(new Event('focus'))")
         wait_for(cdp, "(async()=>{const {state}=await import('/assets/app/state.js');return state.codex?.entries.some(e=>e.id==='qa-community-011')})()", 'public refresh while typing')
         assert cdp.eval("document.activeElement===document.querySelector('[data-owner-comment]') && document.activeElement.value==='改后的说明'"), 'public refresh must preserve the focused comment draft'
+        cdp.eval("document.querySelector('[data-owner-action=confirm-edit]').focus()")
         click('[data-owner-action=confirm-edit]')
         wait_for(cdp, "document.querySelector('[data-owner-message]').textContent.includes('已更新')", 'private edit')
+        assert cdp.eval("document.activeElement.matches('[data-owner-action=edit]')"), 'saving returns keyboard focus to the edited work'
         click('[data-owner-action=withdraw]')
         click('[data-owner-action=confirm-withdraw]')
         wait_for(cdp, "document.querySelector('.my-submissions-list').textContent.includes('已撤回')", 'private withdraw')
@@ -387,8 +389,9 @@ def main(out=OUT):
         assert cdp.eval("document.querySelector('#subTitle').value==='登录前填的标题' && document.querySelector('#subComment').value==='登录前填的说明' && document.querySelector('.sub-preview img').src.startsWith('blob:')")
         click('#subConsent')
         click('#subGo')
-        wait_for(cdp, "document.querySelector('#subSuccessNote').textContent.includes('已关联账号') && !document.querySelector('[data-bind-submission]').offsetWidth", 'signed-in submission automatically linked')
+        wait_for(cdp, "document.querySelector('#subSuccess')?.offsetWidth > 0 && document.querySelector('[data-bind-submission]').hidden", 'signed-in submission needs no claim')
         assert len(CLAIMS) == 2 and POSTS[-1]['expectedUserId'] == ACCOUNT['id']
+        assert JOB[POSTS[-1]['requestKey']] in ACCOUNT_WORKS
         check_no_errors(cdp)
 
         navigate(cdp, base + '/review.html')

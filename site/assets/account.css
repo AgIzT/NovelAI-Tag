@@ -192,6 +192,16 @@ body.dark .account-login-pill{background:rgba(255,255,255,.05);border-color:var(
   box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
   transform-origin:top right;
 }
+@media (prefers-reduced-motion:no-preference){
+  html:not(.motion-off) .account-popover{
+    transition:opacity var(--dur-short) ease,translate var(--dur-short) var(--ease-out),
+      scale var(--dur-short) var(--ease-out),display var(--dur-short) allow-discrete;
+  }
+  html:not(.motion-off) .account-popover[hidden]{opacity:0;translate:0 -5px;scale:.98;pointer-events:none}
+  @starting-style{
+    html:not(.motion-off) .account-popover:not([hidden]){opacity:0;translate:0 -5px;scale:.98}
+  }
+}
 .ap-head{
   padding:13px 14px 12px;
   border-bottom:1px solid var(--mat-frost-line);
@@ -553,6 +563,12 @@ body.dark .account-login-pill{background:rgba(255,255,255,.05);border-color:var(
 .acct-withdraw input{accent-color:var(--danger)}
 .acct-withdraw + .inline-hint{margin:4px 0 10px 22px}
 .sec-divider{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+@media (prefers-reduced-motion:no-preference){
+  html:not(.motion-off) .acct-modal-panel :is([data-email-box],[data-email-code],[data-delete-code],[data-replace-warn],[data-guard-slot] > .guard-box):not([hidden]){
+    animation:acctReveal var(--dur-short) var(--ease-out);
+  }
+}
+@keyframes acctReveal{from{opacity:.45;translate:0 4px}to{opacity:1;translate:0 0}}
 
 /* 6 位验证码分离输入格（等宽方格） */
 .otp-grid{
@@ -700,7 +716,8 @@ body.dark .account-login-pill{background:rgba(255,255,255,.05);border-color:var(
   .sync-dot.is-syncing,.ap-sync-led.is-syncing,.sync-matrix.is-syncing::before{animation:none}
   .acct-modal-mask,.acct-modal-panel,.acct-modal-close,.ap-sync-btn,.ap-item,.sync-pill,.radio-card,.snap-row{transition:none !important}
 }
-.motion-off :is(.sync-dot.is-syncing,.ap-sync-led.is-syncing,.sync-matrix.is-syncing::before){animation:none}
+.motion-off :is(.sync-dot.is-syncing,.ap-sync-led.is-syncing),.motion-off .sync-matrix.is-syncing::before{animation:none}
+.motion-off .acct-modal-panel .seg-tabs::before{transition:none}
 .motion-off :is(.acct-modal-mask,.acct-modal-panel,.acct-modal-close,.ap-sync-btn,.ap-item,.sync-pill,.radio-card,.snap-row){transition:none !important}
 
 /* 人机验证：多数人看不到；需要勾选时出现在登录框里 */

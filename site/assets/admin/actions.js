@@ -14,6 +14,7 @@ import {
   resetParamsRecheckMemo, setParamsRecheckErrorHandler,
 } from './editor.js';
 import { bindTopicEditor } from './topic.js';
+import { setButtonBusy } from '../app/ui-motion.js';
 
 let toastTimer;
 let searchTimer;
@@ -279,7 +280,7 @@ function bindDelegates() {
     if (quick) { quickReview(quick.dataset.quickReview); return; }
     const action = event.target.closest('[data-action]');
     if (action) {
-      runCommunityAction(action.dataset.action);
+      runCommunityAction(action.dataset.action, null, action);
       return;
     }
     const feedback = event.target.closest('[data-feedback-action]');
@@ -412,7 +413,7 @@ async function loadCurrent({ feedbackCursor = '' } = {}) {
 function quickReview(action) {
   if (state.busy || state.loading || state.view !== 'content' || selectedItem()?.status !== 'pending') return;
   if (action === 'nsfw') { $('#editNsfw').click(); return; }
-  if (action === 'feature') { $('#editFeatured').checked = true; runCommunityAction('approve'); return; }
+  if (action === 'feature') { $('#editFeatured').checked = true; runCommunityAction('approve', null, $('#detail [data-quick-review="feature"]')); return; }
   if (action === 'reject') { const box = $('#reviewRejectBox'); box.open = true; $('#reviewRejectReason').focus(); return; }
   if (action === 'approve') runCommunityAction('approve');
 }
@@ -430,17 +431,17 @@ function handleQueueButton(button) {
     if (!box.hidden) box.querySelector('select').focus();
   } else if (action === 'reject-confirm') {
     const reason = box.querySelector('input').value.trim() || box.querySelector('select').value;
-    if (reason) void runCommunityAction('reject', {item, reason});
+    if (reason) void runCommunityAction('reject', {item, reason, button});
     else { toast('请选择或填写退回原因'); box.querySelector('select').focus(); }
   } else if (action === 'nsfw') {
     const current = item.id === selectedItem()?.id ? $('#editNsfw')?.checked : item.nsfw;
-    void runCommunityAction('update', {item, edits:{nsfw:!current}});
+    void runCommunityAction('update', {item, edits:{nsfw:!current}, button});
   } else if (action === 'approve' || action === 'feature') {
-    void runCommunityAction('approve', {item, edits:action === 'feature' ? {featured:true} : {}});
+    void runCommunityAction('approve', {item, edits:action === 'feature' ? {featured:true} : {}, button});
   }
 }
 
-async function runCommunityAction(action, fromRow = null) {
+async function runCommunityAction(action, fromRow = null, trigger = fromRow?.button || $('#detail [data-action="' + action + '"]')) {
   if (state.busy || state.loading) return;
   const selected = selectedItem();
   const item = fromRow?.item || selected;
@@ -448,6 +449,7 @@ async function runCommunityAction(action, fromRow = null) {
   if (isCatalogItem(item)) {
     if (action !== 'preview-feature' || item.status !== 'approved') return;
     const featured = $('#editFeatured').checked;
+    setButtonBusy(trigger, true);
     setBusy(true);
     try {
       const data = await mutateCommunity('preview-feature', { id: item.id, featured });
@@ -459,6 +461,7 @@ async function runCommunityAction(action, fromRow = null) {
       handleError(error);
     } finally {
       setBusy(false);
+      setButtonBusy(trigger, false);
     }
     return;
   }
@@ -490,6 +493,8 @@ async function runCommunityAction(action, fromRow = null) {
   if (action === 'restore') body.targetStatus = 'hidden';
 
   const visibleBefore = currentItems();
+  const restoreFocus = trigger && trigger === document.activeElement;
+  setButtonBusy(trigger, true);
   setBusy(true);
   try {
     const data = await mutateCommunity(action, body);
@@ -506,6 +511,12 @@ async function runCommunityAction(action, fromRow = null) {
     handleError(error);
   } finally {
     setBusy(false);
+    setButtonBusy(trigger, false);
+    if (restoreFocus && document.activeElement === document.body) {
+      const row = $('#list [data-id="' + CSS.escape(item.id) + '"]') || $('#list .on') || $('#list [data-id]');
+      const next = trigger.isConnected ? trigger : (fromRow ? row?.querySelector('[data-pick-id]') : $('#detail [data-action]'));
+      (next || $('[data-content-status].on'))?.focus({preventScroll:true});
+    }
   }
 }
 
@@ -965,7 +976,7 @@ function resetBatchFailures() {
 
 function setBusy(busy) {
   state.busy = busy;
-  document.querySelectorAll('[data-action], [data-batch-action], [data-feedback-action], [data-retry-failed], [data-content-status], [data-feedback-status]').forEach(control => {
+  document.querySelectorAll('[data-action], [data-queue-action], [data-quick-review], .queue-actions [data-pick-id], [data-batch-action], [data-feedback-action], [data-retry-failed], [data-content-status], [data-feedback-status]').forEach(control => {
     control.disabled = busy;
   });
   document.querySelectorAll('#statusFilter, #categoryFilter, #nsfwFilter, #batchCategory, #feedbackProgressSelect, #feedbackReply, #editFeatured, [data-select-id]').forEach(control => {

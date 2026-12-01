@@ -79,6 +79,17 @@ body .masonry .hub-card .card-foot {
   color:var(--on-accent); background:var(--accent);
 }
 .hub-detail-meta em { color:var(--accent); font-style:normal; font-size:11px }
+.hub-detail-meta a:focus-visible { outline:2px solid var(--accent);outline-offset:2px }
+@media(hover:hover) {
+  :is(.hub-source-ribbon,.hub-detail-source,.hub-detail-author):not(:disabled):hover { box-shadow:0 0 0 2px var(--accent-glow) }
+  .hub-detail-meta a:hover { text-decoration:underline }
+}
+@keyframes hub-returns-in { from { opacity:.55;translate:0 4px } to { opacity:1;translate:0 0 } }
+@media(prefers-reduced-motion:no-preference) {
+  html:not(.motion-off) :is(.hub-source-ribbon,.hub-detail-source,.hub-detail-author) { transition:var(--ui-control-transition) }
+  html:not(.motion-off) :is(.hub-source-ribbon,.hub-detail-source,.hub-detail-author):active:not(:disabled) { scale:var(--ui-press-scale) }
+  html:not(.motion-off) #communityReturns .artist-strip:not([hidden]) { animation:hub-returns-in var(--dur-short) var(--ease-out) }
+}
 .is-community-detail #lightboxCredit { display:none }
 .is-community-detail .lightbox-head { display:flex; flex-direction:column; align-items:flex-start; gap:5px }
 .is-community-detail #communityCreditLine { order:-1; margin-bottom:2px }

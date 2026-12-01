@@ -294,10 +294,11 @@ def main():
             assert status == 200
         grade(True)
         cdp.eval("localStorage.setItem('fadian-nsfw-ok','1')")
-        selector = assert_return(True)
+        # 服务端暂时下架分级作品，即使本机已解锁，也不进入返图条。
+        selector = assert_return(False)
         cdp.eval("""localStorage.setItem('fadian-nsfw-ok','0');
             window.dispatchEvent(new StorageEvent('storage',{key:'fadian-nsfw-ok',oldValue:'1',newValue:'0',storageArea:localStorage}))""")
-        wait("!document.querySelector(" + json.dumps(selector) + ")", 'restricted return removed on access revocation')
+        wait("!document.querySelector(" + json.dumps(selector) + ")", 'restricted return stays hidden after access revocation')
         assert cdp.eval("document.querySelector('#artistProfile #communityReturnAction')?.offsetWidth > 0")
         grade(False)
         selector = assert_return(True)

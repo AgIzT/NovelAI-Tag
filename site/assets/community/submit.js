@@ -1,5 +1,6 @@
 import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked, isMaskOpen, openMask, trapFocus } from '../app/modal.js';
 import { toast } from '../app/feedback.js';
+import { animateUi, setButtonBusy, shakeInvalid } from '../app/ui-motion.js';
 import { DEFAULT_COMMUNITY_CATEGORY, LIMITS, SUBMIT_CATEGORIES, SUBMIT_DISABLED, SUBMIT_DISABLED_MESSAGE } from './constants.js';
 import { readImageParams } from './png-metadata.js';
 import { rememberOwnedRecord } from '../app/local-ownership.js';
@@ -52,13 +53,7 @@ export function initSubmitDialog(options = {}) {
   document.addEventListener('account:changed', paintAccount);
   $('#subDrop').onclick = () => { if (!busy) $('#subFile').click(); };
   $('#subFile').onchange = event => { addFiles(event.target.files); event.target.value = ''; };
-  $('#subDrop').ondragover = event => { event.preventDefault(); event.currentTarget.classList.add('is-over'); };
-  $('#subDrop').ondragleave = event => event.currentTarget.classList.remove('is-over');
-  $('#subDrop').ondrop = event => {
-    event.preventDefault(); event.stopPropagation(); event.currentTarget.classList.remove('is-over');
-    addFiles(event.dataTransfer.files);
-  };
-  $('#subCategoryList').innerHTML = SUBMIT_CATEGORIES.map(category => '<button type="button" class="sub-cat" data-cat="' + escHtml(category) + '">' + escHtml(category) + '</button>').join('');
+  $('#subCategoryList').innerHTML = SUBMIT_CATEGORIES.map(category => '<button type="button" class="sub-cat ui-press" data-cat="' + escHtml(category) + '">' + escHtml(category) + '</button>').join('');
   $('#subCategoryList').onclick = event => {
     const button = event.target.closest('[data-cat]');
     if (!button || locked()) return;
@@ -71,11 +66,13 @@ export function initSubmitDialog(options = {}) {
   };
   function selectOrRemove(event) {
     const remove = event.target.closest('[data-remove]'), pick = event.target.closest('[data-pick]');
-    if (remove && !busy) {
+    if (!remove && !pick) return;
+    let focusSelector;
+    if (remove) {
       const index = Number(remove.dataset.remove);
-      if (frozenGroup || files.some(image => image.frozen || image.submitted)) return;
+      if (busy || frozenGroup || files.some(image => image.frozen || image.submitted)) return;
       URL.revokeObjectURL(files[index].url); files.splice(index, 1);
-      activeIndex = Math.min(activeIndex, Math.max(0, files.length - 1));
+      activeIndex = Math.max(0, Math.min(activeIndex - (index < activeIndex ? 1 : 0), files.length - 1));
       if (files.length === 1 && mode === 'batch') {
         mode = 'set';
         const {title, category, nsfw} = files[0];
@@ -83,20 +80,32 @@ export function initSubmitDialog(options = {}) {
         groupKey = files[0].requestKey;
       }
       if (!files.length) reset();
-    } else if (pick) activeIndex = Number(pick.dataset.pick);
+      focusSelector = !files.length ? '#subDrop' : mode === 'batch'
+        ? '[data-batch-index="' + Math.min(index, files.length - 1) + '"] [data-batch-field="title"]'
+        : '[data-pick="' + activeIndex + '"]';
+    } else {
+      activeIndex = Number(pick.dataset.pick);
+      focusSelector = '[data-pick="' + activeIndex + '"]';
+    }
     paint();
+    $(focusSelector, submitMask)?.focus();
   }
   $('#subPreviews').onclick = selectOrRemove;
   $('#subBatch').onclick = event => {
     if (event.target.closest('[data-remove]')) selectOrRemove(event);
     const btn = event.target.closest('[data-batch-use]');
     if (!btn || busy) return;
-    const item = files[Number(btn.closest('[data-batch-index]').dataset.batchIndex)];
+    const row = btn.closest('[data-batch-index]');
+    const item = files[Number(row.dataset.batchIndex)];
     if (!item || item.frozen || item.submitted) return;
     const params = btn.dataset.batchUse === 'image' ? item.detected : context;
     item.prompt = params.prompt || ''; item.negative = params.negative || '';
     item.characterPrompts = structuredClone(params.characterPrompts || []);
-    paintBatch();
+    row.querySelector('[data-batch-field="prompt"]').value = item.prompt;
+    row.querySelector('[data-batch-field="negative"]').value = item.negative;
+    row.querySelector('[data-batch-characters]').innerHTML = characterEditor(item.characterPrompts);
+    row.querySelector('.compose-batch-more > summary').textContent = batchDetailLabel(item);
+    row.querySelector('.compose-batch-hint').textContent = categoryReason(item, item.category);
   };
   $('#subBatch').oninput = event => {
     if (busy) return;
@@ -114,7 +123,10 @@ export function initSubmitDialog(options = {}) {
   $('#subBatch').onchange = event => {
     if (event.target.matches('select')) $('#subBatch').oninput(event);
   };
-  $('#subContext button').onclick = () => { if (!busy && !frozenGroup) { context = {}; $('#subTags').value = ''; paint(); } };
+  $('#subContext button').onclick = () => {
+    if (busy || frozenGroup) return;
+    context = {}; $('#subTags').value = ''; paint(); $('#subDrop').focus();
+  };
   $('#subParamChoice').onclick = event => {
     const button = event.target.closest('[data-use]');
     if (!button || locked()) return;
@@ -130,6 +142,9 @@ export function initSubmitDialog(options = {}) {
   };
   submitForm.addEventListener('input', event => {
     const target = event.target, item = files[activeIndex];
+    if (target.hasAttribute('aria-invalid')) {
+      target.removeAttribute('aria-invalid'); target.removeAttribute('aria-errormessage'); showError();
+    }
     if (!item || locked() || target.closest('#subBatch')) return;
     if (target.id === 'subTitle') fieldsForEntry().title = target.value;
     if (target.id === 'subPrompt') item.prompt = target.value;
@@ -215,6 +230,9 @@ function reset() {
   files = []; activeIndex = 0; mode = 'set'; groupKey = ''; frozenGroup = null;
   shared = {title:'', category:DEFAULT_COMMUNITY_CATEGORY, nsfw:false}; context = {};
   submitForm.reset();
+  for (const field of $$('[aria-invalid]', submitForm)) {
+    field.removeAttribute('aria-invalid'); field.removeAttribute('aria-errormessage');
+  }
   const author = readAuthor();
   $('#subName').value = author.name || ''; $('#subAuthorUrl').value = author.url || '';
   $('#subMore').open = false;
@@ -296,10 +314,14 @@ async function compressImage(file) {
 function paintBusy() {
   const button = $('#subGo');
   if (!button) return;
+  const dropLabel = $('#subDrop strong');
+  const pickText = parsing ? '正在读取图片…' : '拖入成品图，或点此选图';
+  if (dropLabel.textContent !== pickText) dropLabel.textContent = pickText;
   button.disabled = busy || parsing > 0;
   const remaining = files.filter(item => !item.submitted).length;
-  button.textContent = busy ? '正在提交…' : parsing ? '正在读取图片…'
+  button.lastElementChild.textContent = busy ? '正在提交…' : parsing ? '正在读取图片…'
     : mode === 'batch' && files.length > 1 ? '提交剩余 ' + remaining + ' 条' : '提交投稿';
+  setButtonBusy(button, button.disabled);
 }
 
 function paintPreview() {
@@ -310,6 +332,10 @@ function paintPreview() {
   $('#subPreviewCredit').textContent = [fieldsForEntry().category, $('#subName').value.trim() || '匿名', item.model, files.length > 1 ? '图 ' + (activeIndex + 1) + ' / ' + files.length : ''].filter(Boolean).join(' · ');
 }
 
+function batchDetailLabel(item) {
+  return '负面与角色词' + (item.characterPrompts.length ? ' · ' + item.characterPrompts.length + ' 组角色' : '');
+}
+
 function paintBatch() {
   const batch = $('#subBatch');
   batch.hidden = mode !== 'batch' || files.length < 2;
@@ -318,10 +344,10 @@ function paintBatch() {
     const disabled = (item.submitted || item.frozen || busy) ? ' disabled' : '';
     const num = index + 1;
     const canRemove = !busy && !files.some(image => image.submitted || image.frozen);
-    const remove = canRemove ? '<button type="button" class="sub-remove" data-remove="' + index + '" aria-label="移除第 ' + num + ' 张图">×</button>' : '';
+    const remove = canRemove ? '<button type="button" class="sub-remove ui-press" data-remove="' + index + '" aria-label="移除第 ' + num + ' 张图">×</button>' : '';
     const sourceChoices = item.detected && (context.prompt || context.negative || context.characterPrompts?.length)
-      ? '<div class="compose-param-choice"><button type="button" data-batch-use="source"' + disabled + '>带入来源词</button>' +
-        '<button type="button" data-batch-use="image"' + disabled + '>恢复原图词</button></div>' : '';
+      ? '<div class="compose-param-choice"><button class="ui-press" type="button" data-batch-use="source"' + disabled + '>带入来源词</button>' +
+        '<button class="ui-press" type="button" data-batch-use="image"' + disabled + '>恢复原图词</button></div>' : '';
     return '<section class="compose-batch-row" data-batch-index="' + index + '"><div class="compose-batch-image"><img src="' + item.url + '" alt="图 ' + num + '">' + remove + '</div>' +
       '<div class="compose-batch-fields"><input aria-label="图 ' + num + ' 标题" data-batch-field="title" maxlength="60" value="' + escHtml(item.title) + '"' + disabled + '>' +
       '<div class="compose-batch-meta"><select aria-label="图 ' + num + ' 分类" data-batch-field="category"' + disabled + '>' + SUBMIT_CATEGORIES.map(cat =>
@@ -329,9 +355,9 @@ function paintBatch() {
       '<textarea class="mono" rows="2" aria-label="图 ' + num + ' 正向提示词" placeholder="填写正向提示词" data-batch-field="prompt" maxlength="' + LIMITS.prompt + '"' + disabled + '>' + escHtml(item.prompt) + '</textarea>' +
       '<div class="compose-batch-signals"><span class="compose-signal' + (item.detected ? '' : ' is-manual') + '">' + escHtml(sourceLabel(item.detected)) +
       '</span> <small class="compose-batch-hint">' + escHtml(categoryReason(item, item.category)) + '</small></div>' +
-      '<details class="compose-batch-more"><summary>负面与角色词' + (item.characterPrompts.length ? ' · ' + item.characterPrompts.length + ' 组角色' : '') +
+      '<details class="compose-batch-more"><summary>' + batchDetailLabel(item) +
       '</summary><textarea rows="2" aria-label="图 ' + num + ' 负面提示词" data-batch-field="negative" maxlength="' + LIMITS.negative + '"' + disabled + '>' + escHtml(item.negative) +
-      '</textarea>' + characterEditor(item.characterPrompts, disabled) + sourceChoices + '</details>' +
+      '</textarea><div data-batch-characters>' + characterEditor(item.characterPrompts, disabled) + '</div>' + sourceChoices + '</details>' +
       (item.submitted || item.error ? '<small role="status">' + escHtml(item.submitted ? '已提交' : item.error) + '</small>' : '') + '</div></section>';
   }).join('');
 }
@@ -364,7 +390,14 @@ function paint() {
   });
   $('#subPromptSrc').textContent = sourceLabel(item.detected);
   $('#subPromptSrc').classList.toggle('is-manual', !item.detected);
-  $('#subPreviewImage').src = item.url; paintPreview();
+  const preview = $('#subPreviewImage');
+  if (preview.getAttribute('src') !== item.url) {
+    if (preview.hasAttribute('src') && mode === 'set') {
+      animateUi(preview, [{opacity:.55}, {opacity:1}], {duration:160});
+    }
+    preview.src = item.url;
+  }
+  paintPreview();
   $('#subHint').textContent = sensitiveHint(item.prompt, item.characterPrompts) ? '提示词含敏感词，请核对' : '';
   $('#subCharacters').innerHTML = characterEditor(item.characterPrompts, locked() ? ' disabled' : '');
   $('#subCharacters').hidden = !item.characterPrompts.length;
@@ -374,8 +407,8 @@ function paint() {
   $$('#subName,#subAuthorUrl,#subComment,#subTags,#subConsent,#subContext button', submitMask).forEach(el => el.disabled = sealed);
   $('#subDrop').disabled = busy || sealed || files.some(image => image.submitted);
   $('#subPreviews').innerHTML = files.map((image, i) => '<div class="sub-preview' + (i === activeIndex ? ' is-current' : '') + '">' +
-    '<button type="button" class="sub-select" data-pick="' + i + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已提交' : '图 ' + (i+1)) + '</span></button>' +
-    (!busy && !files.some(f => f.submitted || f.frozen) && !frozenGroup ? '<button class="sub-remove" type="button" aria-label="移除第 ' + (i+1) + ' 张" data-remove="' + i + '">×</button>' : '') + '</div>').join('');
+    '<button type="button" class="sub-select ui-press" data-pick="' + i + '" aria-pressed="' + (i === activeIndex) + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已提交' : '图 ' + (i+1)) + '</span></button>' +
+    (!busy && !files.some(f => f.submitted || f.frozen) && !frozenGroup ? '<button class="sub-remove ui-press" type="button" aria-label="移除第 ' + (i+1) + ' 张" data-remove="' + i + '">×</button>' : '') + '</div>').join('');
   const bytes = files.reduce((sum, image) => sum + image.blob.size, 0);
   let total = bytes;
   const summaries = files.map((image, i) => {
@@ -387,10 +420,18 @@ function paint() {
   $('#subProgress').textContent = summaries.filter(Boolean).join('\n');
 }
 
+function focusInvalid(field) {
+  field.setAttribute('aria-invalid', 'true');
+  field.setAttribute('aria-errormessage', 'subErr');
+  field.focus(); shakeInvalid(field);
+}
+
 function validate() {
   if (!files.length) return '请先添加图片';
-  if (!$('#subConsent').checked) { $('#subConsent').focus(); return '请确认作品为本人生成或已获授权同意公开展示'; }
-  if ($('#subAuthorUrl').value.trim() && !homepage($('#subAuthorUrl').value)) return '请填写完整的 HTTP 或 HTTPS 创作者主页';
+  if (!$('#subConsent').checked) { focusInvalid($('#subConsent')); return '请确认作品为本人生成或已获授权同意公开展示'; }
+  if ($('#subAuthorUrl').value.trim() && !homepage($('#subAuthorUrl').value)) {
+    focusInvalid($('#subAuthorUrl')); return '请填写完整的 HTTP 或 HTTPS 创作者主页';
+  }
   const invalid = files.findIndex(item => !item.submitted && (!item.prompt.trim() || item.prompt.length > LIMITS.prompt || item.negative.length > LIMITS.negative));
   if (invalid !== -1) {
     activeIndex = invalid; paint();
@@ -398,10 +439,10 @@ function validate() {
     if (mode === 'batch') {
       const row = $('[data-batch-index="' + invalid + '"]', submitMask);
       if (invalidField === 'negative') row.querySelector('details').open = true;
-      row.querySelector('[data-batch-field="' + invalidField + '"]').focus();
+      focusInvalid(row.querySelector('[data-batch-field="' + invalidField + '"]'));
     } else {
       if (invalidField === 'negative') $('#subMore').open = true;
-      $(invalidField === 'negative' ? '#subNegative' : '#subPrompt').focus();
+      focusInvalid($(invalidField === 'negative' ? '#subNegative' : '#subPrompt'));
     }
     return '请核对图 ' + (invalid + 1) + ' 的正负提示词，正向必填且每项最多 ' + LIMITS.prompt + ' 字';
   }

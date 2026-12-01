@@ -6,11 +6,14 @@
   display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--panel);color:var(--muted);
   font-size:12px;font-weight:850;line-height:1;transition:background var(--dur-fast),color var(--dur-fast),border-color var(--dur-fast),scale var(--dur-fast),opacity var(--dur-fast);
 }
-.community-like-btn:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+@media(hover:hover){
+  .community-like-btn:not([aria-disabled="true"]):hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+}
+.community-like-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .community-like-btn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .community-like-btn[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 .community-like-btn[aria-pressed="true"] svg{fill:currentColor}
-.community-like-btn:disabled{opacity:.62;cursor:wait}
+.community-like-btn[aria-busy="true"]{opacity:.72;cursor:progress}
 .community-like-btn [data-like-count]{min-width:1ch;text-align:center;font-variant-numeric:tabular-nums}
 .community-action-mask{
   position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:24px;
@@ -126,6 +129,14 @@ body.dark .community-action-mask .sub-source-none{background:rgba(133,79,11,.32)
 .community-action-mask .sub-source{font-size:10px}
 .community-action-mask .panel-action{font-family:inherit}
 .community-action-mask .my-submissions-list[aria-busy="true"]{opacity:.6;pointer-events:none}
+.my-submissions-panel :is(button,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.my-submissions-panel .compose-owner-actions button[aria-busy="true"]{cursor:progress}
+.my-submissions-panel .compose-owner-actions [data-owner-action="confirm-withdraw"]{border-color:var(--red);color:var(--red)}
+@media(hover:hover){
+  .my-submissions-panel :is(.compose-owner-actions,.compose-owner-filters,.my-submissions-footnote) button:not(:disabled):not([aria-disabled="true"]):hover{
+    color:var(--accent);border-color:var(--accent);background:var(--accent-soft);
+  }
+}
 @media(max-width:600px){
   .community-action-mask{padding:12px}
   .community-action-mask .dialog-panel{max-height:calc(100dvh - 24px);border-radius:16px}

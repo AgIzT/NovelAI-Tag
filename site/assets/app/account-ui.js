@@ -4,7 +4,7 @@
 import { esc } from './utils.js';
 import { toast } from './feedback.js';
 import { bindBackdropDismiss, bindOutsideDismiss, closeMask, configureMask, isMaskOpen, openMask, trapFocus } from './modal.js';
-import { setButtonBusy, shakeInvalid } from './ui-motion.js';
+import { animateUi, setButtonBusy, shakeInvalid } from './ui-motion.js';
 import { closeMoreMenu } from './ui.js';
 import {
   ACCOUNT_HINT_KEY, AccountError, changeEmail, currentUser, deleteAccount, listAccountSubmissions, normalizeEmail, readAccountHint, requestCode, signIn, signOut,
@@ -129,10 +129,15 @@ function showDialog({ name, size = '', labelledBy, html, mount, onEscape, histor
     root.classList.remove('is-stacked');
     openMask(root, document.activeElement, { historyMode: historyMode || 'push' });
     if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
-  } else if (!panel.contains(document.activeElement)) {
-    panel.focus({ preventScroll: true });
+  } else {
+    revealContent(panel.querySelector('.acct-modal-body'));
+    if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
   }
   return panel;
+}
+
+function revealContent(element) {
+  animateUi(element, [{ opacity: .45, translate: '0 4px' }, { opacity: 1, translate: '0 0' }], { duration: 180 });
 }
 
 function closeDialog() {
@@ -346,6 +351,7 @@ function renderLoginEmail(prefill = '', historyMode) {
       panel.querySelector('[data-privacy]').addEventListener('click', () => openPrivacy({ back: () => renderLoginEmail(input.value) }));
       form.addEventListener('submit', async event => {
         event.preventDefault();
+        if (send.disabled) return;
         const email = normalizeEmail(input.value);
         if (!email) {
           showError(error, '邮箱格式看起来不对，请检查后重填哦');
@@ -601,18 +607,44 @@ export function openAccount(tab = 'overview', historyMode) {
     html: head('accountModalTitle', '我的账号', `<b>${esc(emailMasked())}</b>${uidLabel() ? ' · ' + uidLabel() : ''}${createdLabel}`) + `
       <div class="acct-modal-body">
         <div class="seg-tabs" role="tablist" aria-label="我的账号" style="--seg-count:3;--seg-index:${index};margin-bottom:14px">
-          ${TABS.map((name, i) => `<button type="button" role="tab" aria-selected="${i === index}" data-tab="${name}">${labels[i]}</button>`).join('')}
+          ${TABS.map((name, i) => `<button type="button" role="tab" id="account-tab-${name}" aria-controls="accountTabContent" aria-selected="${i === index}" tabindex="${i === index ? 0 : -1}" data-tab="${name}">${labels[i]}</button>`).join('')}
         </div>
-        <div data-tab-body></div>
+        <div id="accountTabContent" role="tabpanel" data-tab-body></div>
       </div>`,
     mount(panel) {
-      for (const button of panel.querySelectorAll('[data-tab]')) {
-        button.addEventListener('click', () => { if (button.dataset.tab !== TABS[index]) openAccount(button.dataset.tab); });
-      }
-      const body = panel.querySelector('[data-tab-body]');
-      if (TABS[index] === 'overview') return mountOverview(body);
-      if (TABS[index] === 'history') return mountHistory(body);
-      return mountSecurity(body);
+      const tabs = panel.querySelector('[role="tablist"]');
+      const buttons = [...tabs.querySelectorAll('[data-tab]')];
+      const content = panel.querySelector('[data-tab-body]');
+      let cleanup;
+      const select = (next, moveFocus) => {
+        const button = buttons[next];
+        if (moveFocus) button.focus({ preventScroll: true });
+        if (content.getAttribute('aria-labelledby') === button.id) return;
+        cleanup?.();
+        tabs.style.setProperty('--seg-index', String(next));
+        buttons.forEach((item, i) => {
+          item.tabIndex = i === next ? 0 : -1;
+          item.setAttribute('aria-selected', String(i === next));
+        });
+        ui.dialog.name = 'account:' + TABS[next];
+        content.setAttribute('aria-labelledby', button.id);
+        const body = document.createElement('div');
+        content.replaceChildren(body);
+        cleanup = [mountOverview, mountHistory, mountSecurity][next](body);
+        if (moveFocus) revealContent(body);
+      };
+      buttons.forEach((button, i) => {
+        button.addEventListener('click', () => select(i, true));
+        button.addEventListener('keydown', event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+          event.preventDefault();
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+            : (i + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+          select(next, true);
+        });
+      });
+      select(index, false);
+      return () => cleanup?.();
     },
   });
 }
@@ -795,9 +827,9 @@ function mountSecurity(body) {
     <section class="acct-section">
       <div class="acct-section-head">
         <div><h3>更换绑定邮箱</h3><p>当前为 ${esc(emailMasked())}。</p></div>
-        <button class="panel-action is-sm" type="button" data-toggle-email>更换邮箱</button>
+        <button class="panel-action is-sm" type="button" data-toggle-email aria-expanded="false" aria-controls="accountEmailChange">更换邮箱</button>
       </div>
-      <div class="sec-divider" data-email-box hidden>
+      <div class="sec-divider" id="accountEmailChange" data-email-box hidden>
         <label class="acct-field-label" for="accountNewEmail">新邮箱地址</label>
         <div class="acct-inline">
           <input id="accountNewEmail" class="panel-input" type="email" autocomplete="email" placeholder="new-name@example.com">
@@ -862,8 +894,9 @@ function mountSecurity(body) {
     onChange: code => { confirmEmail.disabled = code.length < 6; },
     onComplete: () => confirmEmail.click(),
   });
-  body.querySelector('[data-toggle-email]').addEventListener('click', () => {
+  body.querySelector('[data-toggle-email]').addEventListener('click', event => {
     emailBox.hidden = !emailBox.hidden;
+    event.currentTarget.setAttribute('aria-expanded', String(!emailBox.hidden));
     if (!emailBox.hidden) newEmail.focus();
   });
   const sendChangeCode = async () => {
@@ -894,7 +927,7 @@ function mountSecurity(body) {
       ui.user = { ...ui.user, ...user };
       renderAll();
       toast(`已将邮箱更换为 ${user.emailMasked}`);
-      openAccount('security');
+      if (body.isConnected && ui.dialog?.name === 'account:security') openAccount('security');
     } catch (failure) {
       busy(confirmEmail, false);
       confirmEmail.disabled = true;
@@ -1122,10 +1155,10 @@ function ensureAnchor() {
   anchor.hidden = true;
   anchor.innerHTML = `
     <button class="account-login-pill ui-press" type="button" data-login-pill>${ICONS.user}<span>登录</span></button>
-    <button class="account-icon-btn ui-press" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="账号与同步" title="账号与同步" data-account-btn hidden>
+    <button class="account-icon-btn ui-press" type="button" aria-haspopup="dialog" aria-controls="accountPopover" aria-expanded="false" aria-label="账号与同步" title="账号与同步" data-account-btn hidden>
       ${ICONS.user}<i class="sync-dot" aria-hidden="true"></i>
     </button>
-    <div class="account-popover" role="dialog" aria-label="账号概览" hidden></div>`;
+    <div id="accountPopover" class="account-popover" role="dialog" aria-label="账号概览" hidden inert></div>`;
   actions.insertBefore(anchor, moreWrap || null);
   loginPill = anchor.querySelector('[data-login-pill]');
   iconButton = anchor.querySelector('[data-account-btn]');
@@ -1133,9 +1166,12 @@ function ensureAnchor() {
   loginPill.addEventListener('click', () => openLogin());
   iconButton.addEventListener('click', event => {
     event.stopPropagation();
-    if (popover.hidden) openPopover(); else closePopover({ focusButton: true });
+    if (popover.hidden) openPopover(event.detail === 0); else closePopover({ focusButton: true });
   });
   bindOutsideDismiss([popover, iconButton], () => closePopover());
+  anchor.addEventListener('focusout', event => {
+    if (event.relatedTarget && !anchor.contains(event.relatedTarget)) closePopover();
+  });
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !popover || popover.hidden) return;
     event.preventDefault();
@@ -1157,9 +1193,9 @@ function ensureAnchor() {
       });
       return;
     }
-    if (action === 'relogin') { closePopover(); openLogin(); return; }
-    if (action === 'merge') { closePopover(); connectSync({ interactive: true }); return; }
-    closePopover();
+    closePopover({ focusButton: true });
+    if (action === 'relogin') { openLogin(); return; }
+    if (action === 'merge') { connectSync({ interactive: true }); return; }
     if (action === 'account') openAccount('overview');
     else if (action === 'history') openAccount('history');
     else if (action === 'logout') requestLogout();
@@ -1174,15 +1210,18 @@ function ensureAnchor() {
   }
 }
 
-function openPopover() {
+function openPopover(moveFocus) {
   renderPopover();
+  popover.inert = false;
   popover.hidden = false;
   iconButton.setAttribute('aria-expanded', 'true');
   closeMoreMenu();
+  if (moveFocus) popover.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
 }
 
 function closePopover({ focusButton = false } = {}) {
   if (!popover || popover.hidden) return;
+  popover.inert = true;
   popover.hidden = true;
   iconButton.setAttribute('aria-expanded', 'false');
   if (focusButton) iconButton.focus({ preventScroll: true });

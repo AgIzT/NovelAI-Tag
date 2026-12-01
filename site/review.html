@@ -9,6 +9,9 @@
 <script>
 /* 主题早应用：跟随法典图鉴；仅在新键缺失时兼容旧审核页 strings-dark。 */
 (()=>{try{
+  if(new URLSearchParams(location.search).get('motion')==='off'||localStorage.getItem('fadian-motion')==='off'){
+    document.documentElement.classList.add('motion-off');
+  }
   const storedDark=localStorage.getItem('fadian-dark');
   const legacyDark=localStorage.getItem('strings-dark');
   const mode=localStorage.getItem('fadian-dark-mode');

@@ -5,6 +5,7 @@ import { listAccountSubmissions } from '../app/account-client.js';
 import { loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
 import { escHtml } from './utils.js';
 import { isEntryNsfw, isR18gEntry } from '../app/access.js';
+import { animateUi } from '../app/ui-motion.js';
 
 export const COMMUNITY_SUBMISSIONS_KEY = 'fadian-community-submissions-v1';
 let mask = null;
@@ -46,7 +47,7 @@ function ensureMask() {
   mask.innerHTML = '<div class="dialog-panel my-submissions-panel"><button class="ui-press dialog-close" type="button" data-my-submissions-close aria-label="关闭">×</button>' +
     '<h2 id="mySubmissionsTitle">我的投稿</h2><p class="my-submissions-note"></p><div data-claim-card></div><p data-claim-report role="status"></p>' +
     '<div class="compose-owner-filters" role="group" aria-label="按投稿状态筛选">' +
-    ['', 'approved', 'pending', 'rejected'].map(key => '<button type="button" data-owner-filter="' + key + '">' + (labels[key] || '全部') + '</button>').join('') + '</div>' +
+    ['', 'approved', 'pending', 'rejected'].map(key => '<button type="button" class="ui-press" data-owner-filter="' + key + '">' + (labels[key] || '全部') + '</button>').join('') + '</div>' +
     '<div class="my-submissions-list"></div><p data-owner-message role="status"></p></div>';
   document.body.appendChild(mask);
   mask.querySelector('[data-my-submissions-close]')?.addEventListener('click', () => closeMask(mask));
@@ -81,7 +82,11 @@ function showMessage(text) {
 async function onClick(event) {
   const filterButton = event.target.closest('[data-owner-filter]');
   if (filterButton?.dataset.ownerFilter !== undefined) {
-    filter = filterButton.dataset.ownerFilter; editing = null; renderMySubmissions(); return;
+    if (filter !== filterButton.dataset.ownerFilter) {
+      filter = filterButton.dataset.ownerFilter; editing = null; renderMySubmissions();
+      animateUi(mask.querySelector('.my-submissions-list'), [{ opacity: .65 }, { opacity: 1 }]);
+    }
+    return;
   }
   const claimButton = event.target.closest('[data-claim-action]');
   if (claimButton?.dataset.claimAction) {
@@ -103,7 +108,9 @@ async function onClick(event) {
     if (action === 'confirm-edit' || action === 'confirm-withdraw') {
       const editingComment = action === 'confirm-edit' ? mask.querySelector('[data-owner-comment]')?.value : undefined;
       const userId = accountId;
-      inFlight.add(record.id); revision++; editButton.disabled = true;
+      const editor = editing;
+      inFlight.add(record.id); revision++;
+      renderMySubmissions({preserveEditor:true});
       try {
         const updated = await ownerAction(record, action === 'confirm-edit' ? 'edit' : 'withdraw', editingComment);
         const local = ownerRecords().get(record.id);
@@ -111,16 +118,18 @@ async function onClick(event) {
         if (local) statuses.set(record.id, updated);
         if (accountId !== userId) return;
         if (cloudRows) cloudRows = cloudRows.map(row => row.id === record.id ? {...row, ...updated} : row);
-        editing = null;
+        if (editing === editor) editing = null;
         document.dispatchEvent(new CustomEvent('community:owner-changed',{detail:{id:record.id,status:updated.status}}));
         showMessage(action === 'confirm-edit' ? '说明已更新' : '投稿已撤回');
       } catch (error) { if (accountId === userId) showMessage(error.message); }
-      finally { inFlight.delete(record.id); renderMySubmissions(); }
+      finally { inFlight.delete(record.id); renderMySubmissions({preserveEditor:true}); }
       return;
     }
     if (action === 'refresh') { await refreshStatus(); return; }
     editing = {id:record.id, action}; renderMySubmissions();
-    mask.querySelector('[data-owner-comment], [data-owner-action="confirm-withdraw"]')?.focus();
+    const field = mask.querySelector('[data-owner-comment], [data-owner-action="confirm-withdraw"]');
+    field?.focus();
+    animateUi(field?.closest('.compose-owner-actions'), [{ opacity: .55, translate: '0 -3px' }, { opacity: 1, translate: '0 0' }]);
     return;
   }
   const button = event.target.closest('[data-my-submission-id]');
@@ -180,7 +189,13 @@ function paintAccountControls() {
 
 function ownerButtons(row, status) {
   if (!(row.ownerToken || row.accountOwned) || status === 'withdrawn') return '';
-  const btn = (action, label) => '<button type="button" data-owner-action="' + action + '" data-id="' + escHtml(row.id) + '">' + label + '</button>';
+  const busy = inFlight.has(row.id);
+  const btn = (action, label) => {
+    const waiting = busy && action.startsWith('confirm-');
+    return '<button type="button" class="ui-press" data-owner-action="' + action + '" data-id="' + escHtml(row.id) + '"' +
+      (waiting ? ' aria-busy="true" aria-disabled="true"' : busy ? ' disabled' : '') + '>' +
+      (waiting ? '<span class="ui-loader" aria-hidden="true"></span>' : '') + label + '</button>';
+  };
   if (editing?.id === row.id) {
     if (editing.action === 'withdraw') return '<small>撤回后将从广场移除。</small>' + btn('confirm-withdraw','确认撤回') + btn('cancel','取消');
     return '<label>作品说明<textarea data-owner-comment maxlength="500">' + escHtml((row.accountOwned ? row.comment : statuses.get(row.id)?.comment) || '') +
@@ -192,6 +207,9 @@ function ownerButtons(row, status) {
 
 export function renderMySubmissions({ preserveEditor = false } = {}) {
   const list = ensureMask().querySelector('.my-submissions-list');
+  const focused = document.activeElement;
+  const ownerButton = focused?.closest('[data-owner-action], [data-my-submission-id]');
+  const claimAction = focused?.dataset.claimAction;
   paintAccountControls();
   const draft = preserveEditor && editing?.action === 'edit' ? list.querySelector('[data-owner-comment]') : null;
   const refocusDraft = draft && document.activeElement === draft;
@@ -234,9 +252,20 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
   if (draft) {
     const replacement = list.querySelector('[data-owner-comment]');
     if (replacement) {
+      draft.readOnly = inFlight.has(editing.id);
       replacement.replaceWith(draft);
       if (refocusDraft) draft.focus({ preventScroll: true });
     }
+  }
+  if (ownerButton && !ownerButton.isConnected) {
+    const id = CSS.escape(ownerButton.dataset.id || ownerButton.dataset.mySubmissionId);
+    const action = ownerButton.dataset.ownerAction;
+    const rowButton = name => list.querySelector('[data-id="' + id + '"][data-owner-action="' + name + '"]:not(:disabled)');
+    const rowAction = action && (rowButton(action) || (action.startsWith('confirm-') && rowButton(action.slice(8))));
+    const next = rowAction || list.querySelector('[data-id="' + id + '"]:not(:disabled), [data-my-submission-id="' + id + '"]:not(:disabled)');
+    (next || mask.querySelector('[data-owner-filter][aria-pressed=true]')).focus({preventScroll:true});
+  } else if (claimAction && !focused.isConnected) {
+    (mask.querySelector('[data-claim-action="' + claimAction + '"]:not(:disabled)') || mask.querySelector('[data-owner-filter][aria-pressed=true]')).focus({preventScroll:true});
   }
 }
 

@@ -670,6 +670,9 @@ export function bindUI() {
   const setSidebarOpenDirect = (open, { persist = true } = {}) => {
     if (persist && !writePreference('fadian-sidebar', open ? 'open' : 'closed')) return false;
     sidebar.classList.toggle('closed', !open);
+    if (document.body.classList.contains('community-view')) {
+      document.querySelector('[data-hub-drawer]')?.setAttribute('aria-expanded', String(open));
+    }
     return true;
   };
   registerHistoryLayer('mobile-sidebar', {

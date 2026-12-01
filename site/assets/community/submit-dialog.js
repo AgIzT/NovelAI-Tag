@@ -10,9 +10,9 @@ export function mountSubmitDialog() {
       <form id="submitForm" class="dialog-panel submit-panel compose-panel" novalidate>
         <button class="ui-press dialog-close" type="button" data-close-submit aria-label="关闭投稿弹窗">×</button>
         <h2 id="submitTitle">投稿到共创广场</h2>
-        <div class="compose-context" id="subContext" hidden><span></span><button type="button" aria-label="清除投稿来源">×</button></div>
+        <div class="compose-context" id="subContext" hidden><span></span><button class="ui-press" type="button" aria-label="清除投稿来源">×</button></div>
         <button id="subDrop" class="sub-drop ui-press" type="button">
-          <strong>拖入成品图，或点此选图</strong>
+          <strong aria-live="polite">拖入成品图，或点此选图</strong>
           <span>可粘贴图片 · 支持 1–6 张 PNG、JPEG 或 WebP，自动读取生成参数</span>
         </button>
         <input id="subFile" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
@@ -21,7 +21,7 @@ export function mountSubmitDialog() {
           <div class="compose-modes" id="subModes" hidden>
             <b id="subModeCount"></b>
             <div class="compose-segments" role="group" aria-label="多图投稿方式">
-              <button type="button" data-mode="set">合为套图</button><button type="button" data-mode="batch">逐张投稿</button>
+              <button class="ui-press" type="button" data-mode="set">合为套图</button><button class="ui-press" type="button" data-mode="batch">逐张投稿</button>
             </div>
           </div>
           <div class="compose-main">
@@ -34,7 +34,7 @@ export function mountSubmitDialog() {
                 <div class="compose-field-head"><label for="subPrompt">正向提示词</label><span id="subPromptSrc" class="compose-signal"></span></div>
                 <textarea id="subPrompt" class="mono" maxlength="${LIMITS.prompt}" rows="3" placeholder="填写与成品图对应的正向词"></textarea>
               </div>
-              <div id="subParamChoice" class="compose-param-choice" hidden><button type="button" data-use="source">带入来源词</button><button type="button" data-use="image">恢复原图词</button></div>
+              <div id="subParamChoice" class="compose-param-choice" hidden><button class="ui-press" type="button" data-use="source">带入来源词</button><button class="ui-press" type="button" data-use="image">恢复原图词</button></div>
               <div id="subCharacters"></div>
               <div class="sub-field">
                 <div class="compose-field-head"><label>内容分类</label><small id="subCategoryHint"></small></div>
@@ -64,7 +64,7 @@ export function mountSubmitDialog() {
           </div>
         </div>
         <div id="subAccount" class="compose-account-strip" hidden><span></span><button type="button" class="panel-action" data-submit-login>先登录（保留已填内容）</button></div>
-        <div class="sub-actions"><span id="subErr" class="sub-err" role="status"></span><button class="ui-press" id="subGo" type="submit" hidden>提交投稿</button></div>
+        <div class="sub-actions"><span id="subErr" class="sub-err" role="status"></span><button class="ui-press" id="subGo" type="submit" hidden><span>提交投稿</span></button></div>
         <section id="subSuccess" class="submit-success" aria-live="polite" hidden><span aria-hidden="true">✓</span><h3>已提交</h3><p id="subSuccessNote">可在「我的投稿」查看结果。</p>
           <div><button type="button" class="panel-action is-primary" data-my-submissions-open>查看我的投稿</button><button type="button" class="panel-action" data-bind-submission hidden>登录并绑定此投稿</button><button type="button" class="panel-action" data-submit-another>再投一条</button></div>
         </section>

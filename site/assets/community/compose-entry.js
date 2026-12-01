@@ -3,6 +3,7 @@ import { toast } from '../app/feedback.js';
 
 let initialized = false;
 let overlay = null;
+let dropZone = null;
 const imageType = /^image\/(png|jpe?g|webp)$/i;
 
 async function dialogs() {
@@ -58,6 +59,8 @@ async function accept(files, owner) {
 
 function clearOverlay() {
   if (overlay) overlay.hidden = true;
+  dropZone?.classList.remove('is-over');
+  dropZone = null;
 }
 
 function handleDrag(event) {
@@ -70,15 +73,20 @@ function handleDrag(event) {
   }
   // 拖动中浏览器有时只公布 Files 或空 MIME，松手后再按实际文件名核对。
   const items = Array.from(data.items || []).filter(item => item.kind === 'file');
-  if (items.length && !items.some(item => !item.type || item.type === 'application/octet-stream' || imageType.test(item.type))) {
+  const onPicker = owner === 'compose' && event.target?.closest?.('#subDrop');
+  if (!onPicker && items.length && !items.some(item => !item.type || item.type === 'application/octet-stream' || imageType.test(item.type))) {
     clearOverlay();
     return;
   }
   if (event.type === 'dragover') event.preventDefault();
   if (owner !== 'open-composer') {
-    clearOverlay();
+    const zone = document.querySelector(owner === 'inspect' ? '#communityInspector .sub-drop' : '#subDrop');
+    if (zone && !zone.disabled) {
+      if (dropZone !== zone) { clearOverlay(); dropZone = zone; zone.classList.add('is-over'); }
+    } else clearOverlay();
     return;
   }
+  if (dropZone) clearOverlay();
   if (!overlay) {
     overlay = document.createElement('div');
     overlay.className = 'community-drop-message';
@@ -112,7 +120,8 @@ export function initCommunityComposer() {
     clearOverlay();
     const owner = ownerOf(event);
     if (!owner) return;
-    const files = clipboardImages(event.dataTransfer);
+    const onPicker = owner === 'compose' && event.target?.closest?.('#subDrop');
+    const files = onPicker ? Array.from(event.dataTransfer?.files || []) : clipboardImages(event.dataTransfer);
     if (!files.length) return;
     event.preventDefault(); void accept(files, owner).catch(report);
   });

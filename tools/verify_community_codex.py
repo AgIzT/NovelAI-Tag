@@ -346,7 +346,7 @@ def main():
             visit()
             click('#communityCodexActions [data-open-submit]')
             wait_for(cdp, "document.querySelector('#submitMask')?.classList.contains('show')", 'submission form')
-            assert cdp.eval("Boolean(document.querySelector('#subNsfw')&&document.querySelector('#subName')&&document.querySelector('#subComment'))")
+            assert cdp.eval("!document.querySelector('#subNsfw') && !!document.querySelector('.compose-nsfw-note')?.offsetWidth && !!document.querySelector('#subName') && !!document.querySelector('#subComment')")
             screenshot(cdp, OUT, 'desktop-submit')
             assert cdp.eval("document.querySelector('#subWork').hidden && !document.querySelector('#subConsent').checked")
             click('[data-close-submit]')

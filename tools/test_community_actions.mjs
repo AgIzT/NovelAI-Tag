@@ -38,7 +38,12 @@ globalThis.__communityActionsTest = { notices };
 
 try {
   const likesSource = stripImports(await readFile(new URL('../site/assets/community/likes.js', import.meta.url), 'utf8'));
-  const likes = await import(moduleUrl(`const console = { warn() {} };\nconst toast = (...args) => globalThis.__communityActionsTest.notices.push(args);\n${likesSource}`));
+  const likes = await import(moduleUrl(`
+const console = { warn() {} };
+const toast = (...args) => globalThis.__communityActionsTest.notices.push(args);
+const animateUi = () => {};
+const setRollingNumber = (node, next) => { node.textContent = String(next); };
+${likesSource}`));
   globalThis.__communityActionsTest.createLikeButton = likes.createLikeButton;
   const actionsSource = stripImports(await readFile(new URL('../site/assets/app/community-actions.js', import.meta.url), 'utf8'));
   const actions = await import(moduleUrl(`
@@ -68,7 +73,8 @@ ${actionsSource}`));
   assert.equal(requestBody.url, '/api/community-likes/public-a');
   assert.equal(requestBody.init.method, 'PUT');
   assert.equal(requestBody.init.credentials, 'same-origin');
-  assert.equal(button.disabled, true);
+  assert.equal(button.attributes.get('aria-disabled'), 'true');
+  assert.equal(button.disabled, false, '等待回应时保留按钮的键盘焦点');
   assert.equal(button.count.textContent, '3');
   assert.equal(clone.liked, true);
 
@@ -79,7 +85,7 @@ ${actionsSource}`));
   assert.equal(entries[0].likeCount, 7);
   assert.equal(entries[0].liked, true);
   assert.equal(button.count.textContent, '7');
-  assert.equal(button.disabled, false);
+  assert.equal(button.attributes.get('aria-disabled'), 'false');
 
   click();
   assert.equal(requestBody.init.method, 'DELETE', '旧按钮再次点击必须按当前源条目取消喜欢');
@@ -89,7 +95,7 @@ ${actionsSource}`));
   assert.equal(entries[0].likeCount, 7, '失败必须回滚计数');
   assert.equal(clone.liked, true, '失败必须回滚词条副本');
   assert.equal(button.attributes.get('aria-pressed'), 'true');
-  assert.equal(button.disabled, false);
+  assert.equal(button.attributes.get('aria-disabled'), 'false');
   assert.equal(notices.at(-1)?.[0], '喜欢操作未完成，稍后重试');
   assert.deepEqual(likeEvents, [
     ['public-a', true, 3], ['public-a', true, 7],
