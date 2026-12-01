@@ -52,8 +52,10 @@ function ensureMask() {
   return mask;
 }
 
-export function openInspectorDialog(trigger, options = {}) {
-  ensureMask(); cleanup();
+export async function openInspectorDialog(trigger, options = {}) {
+  ensureMask();
+  await loadDialogStyles();
+  cleanup();
   mask.querySelector('.compose-inspect-result').hidden = mask.querySelector('.compose-inspect-actions').hidden = true;
   mask.querySelector('.inspect-status').textContent = '';
   openMask(mask, trigger, options);

@@ -20,6 +20,7 @@ let mode = 'set';
 let context = {};
 let shared = { title: '', category: DEFAULT_COMMUNITY_CATEGORY, nsfw: false };
 let groupKey = '';
+let pendingContextOptions = null;
 let frozenGroup = null;
 let busy = false;
 let parsing = 0;
@@ -47,6 +48,31 @@ export function initSubmitDialog(options = {}) {
     else trapFocus(event, submitMask);
   });
   $('[data-close-submit]', submitMask).onclick = () => closeSubmitDialog();
+  $('[data-draft-replace]', submitMask).onclick = () => {
+    const next = pendingContextOptions;
+    pendingContextOptions = null;
+    $('#subDraftGuard').hidden = true;
+    if (!next || busy) return;
+    reset();
+    applyContextOptions(next);
+    paint();
+    if (next.files?.length) void addFiles(next.files);
+    $('#subDrop').focus();
+  };
+  $('[data-draft-keep]', submitMask).onclick = () => {
+    pendingContextOptions = null;
+    $('#subDraftGuard').hidden = true;
+  };
+  $('#subSetCover', submitMask).onclick = () => {
+    if (busy || frozenGroup || mode !== 'set' || files.some(image => image.frozen || image.submitted)
+      || activeIndex <= 0 || activeIndex >= files.length) return;
+    // 套图的封面就是第一张：把这张挪到最前
+    const [picked] = files.splice(activeIndex, 1);
+    files.unshift(picked);
+    activeIndex = 0;
+    paint();
+    toast('已设为封面');
+  };
   $('[data-submit-another]', submitMask).onclick = () => { showForm(); $('#subDrop').focus(); };
   $('[data-submit-login]', submitMask).onclick = () => { void loginForSubmissions().catch(error => showError(error.message)); };
   $('[data-bind-submission]', submitMask).onclick = bindSubmitted;
@@ -155,25 +181,34 @@ export function initSubmitDialog(options = {}) {
   reset();
 }
 
+function applyContextOptions(options) {
+  context = { ...options }; delete context.files; delete context.trigger;
+  $('#subTags').value = options.topic || '';
+}
+
 export function openSubmitDialog(trigger = document.activeElement, options = {}) {
   if (SUBMIT_DISABLED) { toast(SUBMIT_DISABLED_MESSAGE, '!'); return; }
   if (!submitMask) return;
   if (!isMaskOpen(submitMask)) generation++;
+  pendingContextOptions = null;
+  $('#subDraftGuard').hidden = true;
   const withContext = options.refEntry || options.topic || options.prompt || options.negative || options.characterPrompts?.length;
+  let needsGuard = false;
   if (withContext && !busy && !frozenGroup && !files.some(item => item.frozen || item.submitted)) {
     if (files.length && (context.refEntry?.entryId !== options.refEntry?.entryId || context.refEntry?.codexId !== options.refEntry?.codexId ||
       context.topic !== options.topic || context.prompt !== options.prompt)) {
-      if (!window.confirm('现在有尚未提交的图片。清空这份草稿并使用新的投稿来源？')) return;
-      reset();
-    }
-    context = { ...options }; delete context.files; delete context.trigger;
-    $('#subTags').value = options.topic || '';
+      // 草稿里已有图：先照旧打开，在弹窗顶部问要不要换成新来源（原来用浏览器自带的 confirm）
+      pendingContextOptions = options;
+      needsGuard = true;
+    } else applyContextOptions(options);
   } else if (!withContext && !files.length && !busy && !isMaskOpen(submitMask) && Object.keys(context).length) {
     context = {}; $('#subTags').value = '';
   }
   showForm();
+  $('#subDraftGuard').hidden = !needsGuard;
   openMask(submitMask, trigger, options.historyMode ? {historyMode: options.historyMode} : {});
-  if (options.files?.length) void addFiles(options.files);
+  if (needsGuard) requestAnimationFrame(() => $('[data-draft-keep]', submitMask)?.focus());
+  else if (options.files?.length) void addFiles(options.files);
 }
 
 export function closeSubmitDialog(options = {}) {
@@ -329,7 +364,7 @@ function paintPreview() {
   if (!item) return;
   $('#subPreviewTitle').textContent = fieldsForEntry().title || titleFor(item);
   $('#subCategoryHint').textContent = categoryReason(item, fieldsForEntry().category);
-  $('#subPreviewCredit').textContent = [fieldsForEntry().category, $('#subName').value.trim() || '匿名', item.model, files.length > 1 ? '图 ' + (activeIndex + 1) + ' / ' + files.length : ''].filter(Boolean).join(' · ');
+  $('#subPreviewCredit').textContent = [fieldsForEntry().category, $('#subName').value.trim() || '匿名', item.model, files.length > 1 ? (mode === 'set' && activeIndex === 0 ? '封面 · 1 / ' : '图 ' + (activeIndex + 1) + ' / ') + files.length : ''].filter(Boolean).join(' · ');
 }
 
 function batchDetailLabel(item) {
@@ -406,8 +441,10 @@ function paint() {
   const sealed = busy || Boolean(frozenGroup) || files.some(image => image.frozen);
   $$('#subName,#subAuthorUrl,#subComment,#subTags,#subConsent,#subContext button', submitMask).forEach(el => el.disabled = sealed);
   $('#subDrop').disabled = busy || sealed || files.some(image => image.submitted);
+  $('#subSetCover').hidden = !(mode === 'set' && files.length > 1 && activeIndex > 0 && !busy && !frozenGroup
+    && !files.some(image => image.submitted || image.frozen));
   $('#subPreviews').innerHTML = files.map((image, i) => '<div class="sub-preview' + (i === activeIndex ? ' is-current' : '') + '">' +
-    '<button type="button" class="sub-select ui-press" data-pick="' + i + '" aria-pressed="' + (i === activeIndex) + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已提交' : '图 ' + (i+1)) + '</span></button>' +
+    '<button type="button" class="sub-select ui-press" data-pick="' + i + '" aria-pressed="' + (i === activeIndex) + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已提交' : mode === 'set' && files.length > 1 && i === 0 ? '封面' : '图 ' + (i+1)) + '</span></button>' +
     (!busy && !files.some(f => f.submitted || f.frozen) && !frozenGroup ? '<button class="sub-remove ui-press" type="button" aria-label="移除第 ' + (i+1) + ' 张" data-remove="' + i + '">×</button>' : '') + '</div>').join('');
   const bytes = files.reduce((sum, image) => sum + image.blob.size, 0);
   let total = bytes;

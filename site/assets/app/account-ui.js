@@ -11,7 +11,7 @@ import {
 } from './account-client.js';
 import { favoritesSync } from './favorites-sync.js';
 import { librarySnapshot } from './favorites-library-store.js';
-import { createLibraryBackup, parseLibraryBackup } from './favorites-library-core.js';
+import { createLibraryBackup, createLibraryRestorePlan, parseLibraryBackup } from './favorites-library-core.js';
 import { restoreLibraryFavorites } from './favorites-backup-store.js';
 import { refreshAccountSlots, setAccountSlotRenderer, submissionAccountState, updateSubmissionAccount } from './account-slots.js';
 import { pendingClaimRecords } from '../community/owner-records.js';
@@ -191,35 +191,52 @@ function otpHtml(compact = false) {
 
 export function bindOtp(grid, { onChange, onComplete } = {}) {
   const cells = [...grid.querySelectorAll('.otp-cell')];
+  // 输错后整串保留并标红。改其中一格时先不自动提交，改到最后一格、整串重新粘贴或按回车才提交。
+  let holdAutoSubmit = false;
   const code = () => cells.map(cell => cell.value).join('');
+  const clearError = () => cells.forEach(cell => cell.classList.remove('is-error'));
   const update = () => {
     cells.forEach(cell => cell.classList.toggle('is-filled', Boolean(cell.value)));
     onChange?.(code());
   };
   const fill = (digits, from = 0) => {
+    clearError();
+    if (digits.length >= cells.length) holdAutoSubmit = false;
     digits.split('').forEach((digit, offset) => { if (cells[from + offset]) cells[from + offset].value = digit; });
     update();
     cells[Math.min(cells.length - 1, from + digits.length)]?.focus();
-    if (code().length === cells.length) onComplete?.(code());
+    if (code().length === cells.length && !holdAutoSubmit) onComplete?.(code());
   };
   cells.forEach((cell, index) => {
+    // 点进已填的格子时选中这一位，直接输入就替换
+    cell.addEventListener('focus', () => cell.select());
     cell.addEventListener('input', () => {
+      clearError();
       const digits = cell.value.replace(/\D/g, '');
       // 整串粘贴、输入法或系统自动填入时一次进来多位：从第一格起铺满
       if (digits.length > 1) { fill(digits.slice(0, cells.length), digits.length >= cells.length ? 0 : index); return; }
       cell.value = digits;
       update();
       if (digits && index < cells.length - 1) cells[index + 1].focus();
-      if (code().length === cells.length) onComplete?.(code());
+      if (code().length === cells.length && (!holdAutoSubmit || index === cells.length - 1)) {
+        holdAutoSubmit = false;
+        onComplete?.(code());
+      }
     });
     cell.addEventListener('keydown', event => {
       if (event.key === 'Backspace' && !cell.value && index > 0) {
         event.preventDefault();
+        clearError();
         cells[index - 1].value = '';
         cells[index - 1].focus();
         update();
       } else if (event.key === 'ArrowLeft' && index > 0) cells[index - 1].focus();
       else if (event.key === 'ArrowRight' && index < cells.length - 1) cells[index + 1].focus();
+      else if (event.key === 'Enter' && code().length === cells.length) {
+        event.preventDefault();
+        holdAutoSubmit = false;
+        onComplete?.(code());
+      }
     });
     cell.addEventListener('paste', event => {
       event.preventDefault();
@@ -229,9 +246,17 @@ export function bindOtp(grid, { onChange, onComplete } = {}) {
   });
   return {
     code,
-    clear() { cells.forEach(cell => { cell.value = ''; }); update(); cells[0]?.focus(); },
+    clear() { holdAutoSubmit = false; clearError(); cells.forEach(cell => { cell.value = ''; }); update(); cells[0]?.focus(); },
     focus() { cells[0]?.focus(); },
     shake() { shakeInvalid(grid); },
+    // 验证码不对：保留已填的数字、整串标红，焦点回到第一格并选中
+    markError() {
+      holdAutoSubmit = true;
+      cells.forEach(cell => cell.classList.add('is-error'));
+      shakeInvalid(grid);
+      cells[0]?.focus();
+      cells[0]?.select();
+    },
     disable(on) { cells.forEach(cell => { cell.disabled = on; }); },
   };
 }
@@ -418,8 +443,7 @@ function renderLoginCode(email, resendAfter = 60) {
           busy(verify, false, '验证并登录');
           verify.disabled = true;
           showError(error, failure.message);
-          otp.shake();
-          otp.clear();
+          otp.markError();
         }
       };
       const otp = bindOtp(panel.querySelector('[data-otp]'), {
@@ -779,6 +803,7 @@ function openSnapshot(snapshot) {
       + `<p>${snapshot.items} 条收藏 · ${snapshot.folders} 个收藏夹 · 恢复结果会自动同步到全部设备。</p></div>`
       + '<button class="acct-modal-close ui-press" type="button" aria-label="返回" data-back>×</button></header>' + `
       <div class="acct-modal-body">
+        <div data-snap-preview><p class="snap-empty"><span class="ui-loader" aria-hidden="true"></span>正在对比当前收藏…</p></div>
         <div class="radio-cards" role="radiogroup" aria-label="恢复方式">
           <label class="radio-card">
             <input type="radio" name="accountSnapMode" value="merge" checked>
@@ -788,6 +813,11 @@ function openSnapshot(snapshot) {
             <input type="radio" name="accountSnapMode" value="replace">
             <div><b>恢复为当天状态（覆盖）</b><small>以 ${esc(snapshot.day)} 的快照替换当前收藏，并同步到云端。</small></div>
           </label>
+        </div>
+        <div class="guard-box" data-snap-warn hidden>
+          <b data-snap-warn-title></b>
+          <span>可以先导出 JSON 留底。</span>
+          <div class="guard-actions"><button class="panel-action is-sm" type="button" data-snap-export>导出 JSON</button></div>
         </div>
         <p class="inline-error" role="alert" data-error hidden></p>
       </div>
@@ -799,15 +829,59 @@ function openSnapshot(snapshot) {
       for (const button of panel.querySelectorAll('[data-back]')) button.addEventListener('click', () => openAccount('history'));
       const confirm = panel.querySelector('[data-confirm]');
       const error = panel.querySelector('[data-error]');
+      const preview = panel.querySelector('[data-snap-preview]');
+      const warn = panel.querySelector('[data-snap-warn]');
+      const mode = () => panel.querySelector('input[name="accountSnapMode"]:checked').value;
+      let alive = true;
+      let loaded = null;
+      let diff = null;
+      const paintPreview = () => {
+        const replace = mode() === 'replace';
+        confirm.className = 'panel-action is-sm ' + (replace ? 'is-danger' : 'is-primary');
+        setLabel(confirm, replace ? '覆盖恢复' : '确认恢复');
+        warn.hidden = !(replace && diff?.dropped > 0);
+        if (diff?.dropped) panel.querySelector('[data-snap-warn-title]').textContent = `覆盖后，当前多出的 ${diff.dropped} 条收藏会被删去`;
+        if (!diff) return;
+        const result = replace ? diff.snap : diff.merged;
+        const change = replace
+          ? [diff.dropped && `删去 ${diff.dropped} 条`, diff.restored && `补回 ${diff.restored} 条`].filter(Boolean).join(' · ') || '条目不变'
+          : diff.restored ? `补回 ${diff.restored} 条` : '条目不变';
+        preview.innerHTML = `
+          <dl class="merge-stats snap-compare">
+            <div class="merge-stat"><dt>当前</dt><dd>${diff.current} 条</dd><small>${diff.currentFolders} 个收藏夹</small></div>
+            <div class="merge-stat"><dt>${esc(snapshot.day)} 快照</dt><dd>${diff.snap} 条</dd><small>${diff.snapFolders} 个收藏夹</small></div>
+            <div class="merge-stat is-result"><dt>${replace ? '覆盖后' : '合并后'}</dt><dd>${result} 条</dd><small>${change}</small></div>
+          </dl>`;
+      };
+      for (const radio of panel.querySelectorAll('input[name="accountSnapMode"]')) radio.addEventListener('change', paintPreview);
+      panel.querySelector('[data-snap-export]').addEventListener('click', () => { mask.classList.add('is-stacked'); openBackupPanel(); });
+      const codexes = ui.getCodexes() || [];
+      sync.readSnapshot(snapshot.day).then(library => {
+        if (!alive || !preview.isConnected) return;
+        const backup = parseLibraryBackup(JSON.stringify(createLibraryBackup({ library, codexes })), codexes);
+        const current = librarySnapshot();
+        const merged = createLibraryRestorePlan({ backup, currentLibrary: current, mode: 'merge', codexes }).nextLibrary;
+        const currentKeys = new Set(current.items.map(item => item.key));
+        const snapKeys = new Set((backup.library?.items || []).map(item => item.key));
+        loaded = backup;
+        diff = {
+          current: currentKeys.size, currentFolders: current.folders.length,
+          snap: snapKeys.size, snapFolders: (backup.library?.folders || []).length,
+          merged: merged.items.length,
+          restored: [...snapKeys].filter(key => !currentKeys.has(key)).length,
+          dropped: [...currentKeys].filter(key => !snapKeys.has(key)).length,
+        };
+        paintPreview();
+      }).catch(() => { if (alive) preview.replaceChildren(); });
+      paintPreview();
       confirm.addEventListener('click', async () => {
-        const mode = panel.querySelector('input[name="accountSnapMode"]:checked').value;
+        const chosen = mode();
         busy(confirm, true);
         showError(error, '');
         try {
-          const library = await sync.readSnapshot(snapshot.day);
-          const codexes = ui.getCodexes() || [];
-          const backup = parseLibraryBackup(JSON.stringify(createLibraryBackup({ library, codexes })), codexes);
-          await restoreLibraryFavorites({ backup, mode, codexes });
+          const backup = loaded || parseLibraryBackup(
+            JSON.stringify(createLibraryBackup({ library: await sync.readSnapshot(snapshot.day), codexes })), codexes);
+          await restoreLibraryFavorites({ backup, mode: chosen, codexes });
           closeDialog();
           toast(`已从 ${snapshot.day} 快照恢复`);
           sync.syncNow();
@@ -817,6 +891,7 @@ function openSnapshot(snapshot) {
           showError(error, failure.message || '恢复没完成，重试一次');
         }
       });
+      return () => { alive = false; };
     },
   });
 }
@@ -863,8 +938,10 @@ function mountSecurity(body) {
         <div class="sec-head">
           <div><h3>注销账号</h3><p>永久删除云端账号、云端收藏与历史，操作不可撤销。浏览器本地收藏不受影响。</p></div>
         </div>
-        <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时下架全部共创投稿<span data-withdraw-count></span></span></label>
-        <p class="inline-hint">不勾选时，已公开投稿将转为匿名继续留在共创广场。<button class="text-link" type="button" data-retry-count hidden>重新查询篇数</button></p>
+        <div data-withdraw-wrap hidden>
+          <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时下架全部共创投稿<span data-withdraw-count></span></span></label>
+          <p class="inline-hint">不勾选时，已公开投稿将转为匿名继续留在共创广场。<button class="text-link" type="button" data-retry-count hidden>重新查询篇数</button></p>
+        </div>
         <div class="acct-wrap">
           <input id="accountDeleteEmail" class="panel-input" type="email" autocomplete="email" placeholder="填写本账号邮箱" style="flex:1;min-width:150px">
           <button class="panel-action is-sm" type="button" data-send-delete><span data-label>发送验证码</span></button>
@@ -932,8 +1009,7 @@ function mountSecurity(body) {
       busy(confirmEmail, false);
       confirmEmail.disabled = true;
       showError(emailError, failure.message);
-      emailOtp.shake();
-      emailOtp.clear();
+      emailOtp.markError();
     }
   });
 
@@ -968,6 +1044,7 @@ function mountSecurity(body) {
   const withdraw = body.querySelector('[data-withdraw-submissions]');
   const count = body.querySelector('[data-withdraw-count]');
   const retryCount = body.querySelector('[data-retry-count]');
+  const withdrawWrap = body.querySelector('[data-withdraw-wrap]');
   const accountId = ui.user.id;
   const loadCount = async () => {
     retryCount.hidden = true;
@@ -976,9 +1053,13 @@ function mountSecurity(body) {
       const rows = await listAccountSubmissions({ expectedUserId: accountId });
       const active = rows.filter(row => row.status !== 'withdrawn' && row.status !== 'deleted');
       count.textContent = `（共 ${active.length} 篇）`;
+      // 没有投稿就不出这个选项；查不到篇数时照常显示，免得漏撤
+      if (!active.length) withdraw.checked = false;
+      withdrawWrap.hidden = !active.length;
     } catch {
       count.textContent = '（篇数暂不可用）';
       retryCount.hidden = false;
+      withdrawWrap.hidden = false;
     }
   };
   retryCount.addEventListener('click', loadCount);
@@ -1026,8 +1107,7 @@ function mountSecurity(body) {
       busy(confirmDelete, false);
       confirmDelete.disabled = true;
       showError(deleteError, failure.message);
-      deleteOtp.shake();
-      deleteOtp.clear();
+      deleteOtp.markError();
     }
   });
   return () => stops.forEach(stop => stop());

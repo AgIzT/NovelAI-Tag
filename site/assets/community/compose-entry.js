@@ -23,7 +23,7 @@ async function openComposer(options) {
 
 async function openInspector(options) {
   const {openInspectorDialog} = await import('./inspector.js');
-  openInspectorDialog(options.trigger || document.activeElement, {historyMode:options.historyMode});
+  await openInspectorDialog(options.trigger || document.activeElement, {historyMode:options.historyMode});
 }
 
 function clipboardImages(data) {

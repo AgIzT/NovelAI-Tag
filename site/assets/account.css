@@ -3,8 +3,6 @@
    与站内重名的类加了 acct- 前缀（.acct-modal-* / .acct-field-label）。 */
 
 body{
-  --ok:#0f9d6b; --ok-soft:rgba(15,157,107,.11);
-  --warn:#c47a0a; --warn-soft:rgba(217,119,6,.12);
   --acct-danger:#dc2626; --acct-danger-soft:rgba(220,38,38,.1);
   --acct-r-shell:14px;
   --acct-r-panel:12px;
@@ -14,8 +12,6 @@ body{
   --acct-dot-dim:color-mix(in srgb,var(--text) 14%,transparent);
 }
 body.dark{
-  --ok:#3dd598; --ok-soft:rgba(61,213,152,.15);
-  --warn:#fbbf24; --warn-soft:rgba(251,191,36,.15);
   --acct-danger:#f87171; --acct-danger-soft:rgba(248,113,113,.15);
   --acct-dot-dim:color-mix(in srgb,var(--text) 18%,transparent);
 }
@@ -147,6 +143,13 @@ body.local-edition [data-account-ui]{display:none !important}
 
 /* ---------- 顶栏锚点（>900px） ---------- */
 .account-anchor-wrap{position:relative;flex:none}
+/* 901–1040px 有账号入口时顶栏太挤（搜索框只剩几个字、法典名被截断）：
+   这段宽度也把深浅色和设置收进「更多」，做法与 styles.css 的 ≤900px 一致。 */
+@media (min-width:901px) and (max-width:1040px){
+  .topbar:has(.account-anchor-wrap:not([hidden])) :is(.theme-btn,.settings-top-btn){display:none}
+  .topbar:has(.account-anchor-wrap:not([hidden])) .topbar-compact-action{display:flex}
+  .topbar:has(.account-anchor-wrap:not([hidden])) .more-group-compact{display:block}
+}
 .account-login-pill{
   height:36px; border:1px solid var(--line); border-radius:10px; padding:0 12px;
   background:var(--card); color:var(--text);
@@ -582,6 +585,9 @@ body.dark .account-login-pill{background:rgba(255,255,255,.05);border-color:var(
 }
 .otp-cell:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .otp-cell.is-filled{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--accent-soft);color:var(--accent)}
+.otp-cell.is-error{border-color:var(--danger);background:var(--danger-soft);color:var(--danger-text)}
+.otp-cell.is-error:focus{border-color:var(--danger);box-shadow:0 0 0 3px var(--danger-soft)}
+.snap-compare{margin-bottom:12px}
 .otp-grid.is-compact{gap:6px;max-width:304px}
 .otp-grid.is-compact .otp-cell{font-size:18px;border-radius:7px}
 

@@ -157,7 +157,7 @@ function renderHub() {
   lead.querySelector('[data-hub-drawer]').setAttribute('aria-expanded', String(!$('sidebar').classList.contains('closed')));
   let creatorMarkup = '', topicMarkup = '', spotlightMarkup = '';
   if (creator.length) {
-    const liked = likes ? ' · 累计获赞 ' + creator.reduce((sum, item) => sum + item.likeCount, 0) : '';
+    const liked = likes ? ' · 累计喜欢 ' + creator.reduce((sum, item) => sum + item.likeCount, 0) : '';
     creatorMarkup = '<b class="hub-avatar" aria-hidden="true">' + esc([...filters.author][0]) + '</b><div><h2>' + esc(filters.author) +
       '</h2><small>此署名已公开 ' + creator.length + ' 组作品' + liked + '</small></div><div class="hub-creator-tools">' +
       (urls.length === 1 ? '<a class="hub-chip ui-press" href="' + esc(urls[0]) + '" target="_blank" rel="noopener">创作者主页 ↗</a>' : '') +
@@ -182,7 +182,7 @@ function renderHub() {
       (featured.author ? '<button type="button" class="hub-author-chip ui-press" data-hub-filter="author" data-value="' + esc(featured.author) +
         '"><b aria-hidden="true">' + esc([...featured.author][0]) + '</b><span>' + esc(featured.author) + '</span></button>' : '<span>匿名投稿</span>') +
       (credit ? '<a href="' + esc(credit) + '" target="_blank" rel="noopener">主页 ↗</a>' : '') +
-      '</div><div class="hub-spot-tools">' + (coverPrompts.tags ? '<button type="button" class="hub-chip ui-press" data-hub-copy="' + esc(featured.id) + '">一键复制词</button>' : '') +
+      '</div><div class="hub-spot-tools">' + (coverPrompts.tags ? '<button type="button" class="hub-chip ui-press" data-hub-copy="' + esc(featured.id) + '">复制提示词</button>' : '') +
       '<button type="button" class="hub-primary ui-press" data-hub-open="' + esc(featured.id) + '">拆解与原图</button></div></footer></div>';
   }
   drawPanel(lead, '.hub-creator', creatorMarkup);

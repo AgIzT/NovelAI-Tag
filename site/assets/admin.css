@@ -461,6 +461,13 @@ button.is-busy,button[aria-busy="true"]{pointer-events:none;cursor:progress}
   .detail-action-buttons .action-primary{flex-basis:100%;min-height:42px;order:-2}
   .detail-action-buttons>.soft-btn{flex:1 1 auto}
   .toast{bottom:calc(14px + env(safe-area-inset-bottom))}
+  /* 详情抽屉打开时提示条挪到顶部，免得盖住抽屉底部的通过、退回按钮 */
+  body:has(.detail-panel.is-open,.detail-panel[data-open="true"]) .toast,
+  body.detail-open .toast,body.detail-drawer-open .toast{
+    top:calc(12px + env(safe-area-inset-top));bottom:auto;translate:-50% -8px;
+  }
+  body:has(.detail-panel.is-open,.detail-panel[data-open="true"]) .toast.show,
+  body.detail-open .toast.show,body.detail-drawer-open .toast.show{translate:-50% 0}
 }
 
 @media(max-width:560px){
@@ -554,3 +561,5 @@ html.motion-off *,html.motion-off *::before,html.motion-off *::after{animation:n
   *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
   ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}
 }
+/* 触屏没有键盘：按钮上的快捷键提示（· A 之类）不显示；读屏本来就不念（aria-hidden） */
+@media (hover:none) and (pointer:coarse){.kb-hint{display:none}}

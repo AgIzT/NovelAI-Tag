@@ -45,9 +45,8 @@
 .compose-field-head b, .compose-field-head label, .compose-panel .sub-field > label { font-size: 13px; font-weight: 750; }
 .compose-signal, .compose-field-head small:not(:empty) {
   display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px;
-  color: #08734d; background: #dff4ea; font: 700 11px/1.4 var(--font-ui);
+  color: var(--ok-text); background: var(--ok-soft); font: 700 11px/1.4 var(--font-ui);
 }
-body.dark .compose-signal, body.dark .compose-field-head small:not(:empty) { color: #97e5bb; background: #18372d; }
 .compose-signal.is-manual { background: var(--tagbg); color: var(--muted); }
 .compose-modes {
   display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;
@@ -60,9 +59,17 @@ body.dark .compose-signal, body.dark .compose-field-head small:not(:empty) { col
 .compose-main { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; margin-top: 14px; }
 .compose-rail, .compose-fields, .compose-batch-fields { min-width: 0; }
 .compose-fields > * { margin: 0 0 9px; }
-.compose-card { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: 0 4px 14px color-mix(in srgb,var(--text) 7%,transparent); }
+.compose-card { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: 0 4px 14px color-mix(in srgb,var(--text) 7%,transparent); }
 .compose-card > img { width: 100%; max-height: 250px; display: block; object-fit: cover; background: var(--tagbg); }
 .compose-card > div { display: grid; gap: 4px; padding: 9px 10px; font-size: 13px; }
+.compose-card .compose-card-cover {
+  position: absolute; top: 7px; left: 7px; z-index: 2; min-height: 26px; padding: 4px 9px;
+  border: 0; border-radius: 999px; background: var(--mat-onimage-bg); color: #fff;
+  backdrop-filter: var(--mat-onimage-filter); font: 700 11px/1.2 var(--font-ui);
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.compose-card .compose-card-cover:hover { background: var(--accent); color: var(--on-accent); }
+.compose-guard { margin: 0 0 10px; }
 .compose-card small, .compose-progress, .compose-check small { color: var(--muted); font-size: 11.5px; }
 .compose-panel .sub-previews { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0; }
 .compose-panel .sub-preview { position: relative; width: 52px; border: 2px solid var(--line); border-radius: 9px; }
@@ -172,12 +179,9 @@ body.dark .compose-signal, body.dark .compose-field-head small:not(:empty) { col
 .compose-owner-thumb { flex: none; width: 44px; height: 56px; object-fit: cover; border-radius: 8px; }
 .compose-owner-thumb.placeholder { display: grid; place-items: center; font-style: normal; background: var(--tagbg); color: var(--muted); }
 .compose-owner-record .my-submission-item em { margin-left: auto; color: var(--muted); background: var(--tagbg); }
-.compose-owner-record .my-submission-item .state-pending { color: #835418; background: #fff1d5; }
-.compose-owner-record .my-submission-item .state-approved { background: #dff4ea; color: #08734d; }
-.compose-owner-record .my-submission-item .state-rejected { background: #fce6ec; color: #9d3756; }
-body.dark .compose-owner-record .my-submission-item .state-pending { background: #443523; color: #edcc94; }
-body.dark .compose-owner-record .my-submission-item .state-rejected { background: #482734; color: #f5b0cd; }
-body.dark .compose-owner-record .my-submission-item .state-approved { background: #18372d; color: #97e5bb; }
+.compose-owner-record .my-submission-item .state-pending { color: var(--warn-text); background: var(--warn-soft); }
+.compose-owner-record .my-submission-item .state-approved { color: var(--ok-text); background: var(--ok-soft); }
+.compose-owner-record .my-submission-item .state-rejected { color: var(--danger-text); background: var(--danger-soft); }
 .compose-owner-actions { justify-content: flex-end; margin-top: 4px; }
 .compose-owner-actions:empty { display: none; }
 .compose-owner-actions small, .compose-owner-actions label { width: 100%; color: var(--muted); }

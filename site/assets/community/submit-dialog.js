@@ -2,14 +2,22 @@ import { loadDialogStyles } from './compose-display.js';
 import { LIMITS, NSFW_SUBMISSIONS_CLOSED } from './constants.js';
 
 export function mountSubmitDialog() {
-  if (document.getElementById('submitMask')) return;
-  loadDialogStyles();
+  const ready = loadDialogStyles();
+  if (document.getElementById('submitMask')) return ready;
   const template = document.createElement('template');
   template.innerHTML = `
     <div id="submitMask" class="community-mask community-action-mask" role="dialog" aria-modal="true" aria-labelledby="submitTitle" hidden>
       <form id="submitForm" class="dialog-panel submit-panel compose-panel" novalidate>
         <button class="ui-press dialog-close" type="button" data-close-submit aria-label="关闭投稿弹窗">×</button>
         <h2 id="submitTitle">投稿到共创广场</h2>
+        <div class="guard-box compose-guard" id="subDraftGuard" role="alert" hidden>
+          <b>现在有尚未提交的图片</b>
+          <span>清空这份草稿并使用新的投稿来源？</span>
+          <div class="guard-actions">
+            <button type="button" class="panel-action is-danger is-sm" data-draft-replace>清空并使用新来源</button>
+            <button type="button" class="panel-action is-sm" data-draft-keep>保留草稿</button>
+          </div>
+        </div>
         <div class="compose-context" id="subContext" hidden><span></span><button class="ui-press" type="button" aria-label="清除投稿来源">×</button></div>
         <button id="subDrop" class="sub-drop ui-press" type="button">
           <strong aria-live="polite">拖入成品图，或点此选图</strong>
@@ -26,7 +34,7 @@ export function mountSubmitDialog() {
           </div>
           <div class="compose-main">
             <div class="compose-rail">
-              <div class="compose-card"><img id="subPreviewImage" alt="当前图片的作品卡预览"><div><b id="subPreviewTitle"></b><small id="subPreviewCredit"></small></div></div>
+              <div class="compose-card"><button type="button" class="compose-card-cover ui-press" id="subSetCover" hidden>设为封面</button><img id="subPreviewImage" alt="当前图片的作品卡预览"><div><b id="subPreviewTitle"></b><small id="subPreviewCredit"></small></div></div>
               <div id="subPreviews" class="sub-previews" aria-label="选择要编辑的图片"></div>
             </div>
             <div class="compose-fields">
@@ -71,4 +79,5 @@ export function mountSubmitDialog() {
       </form>
     </div>`;
   document.body.appendChild(template.content);
+  return ready;
 }

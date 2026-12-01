@@ -21,7 +21,10 @@
   --font-mono:var(--font-prompt);
   --on-accent:#fff;
   --red:var(--new);
-  --danger:#d74b66; --danger-text:#c33f59;
+  --danger:#d74b66; --danger-text:#c33f59; --danger-soft:rgba(215,75,102,.12);
+  /* 语义色：成功 / 提醒。小字压在 *-soft 底上用 *-text，圆点、图标用本色 */
+  --ok:#0f9d6b; --ok-soft:rgba(15,157,107,.11); --ok-text:#08734d;
+  --warn:#c47a0a; --warn-soft:rgba(217,119,6,.12); --warn-text:#835418;
 }
 
 /* 统一节奏：transition / animation 的时长只用五档 --dur-*，曲线用 --ease-out / --ease-spring。
@@ -92,7 +95,9 @@ body.dark{
   --popover-shadow:0 20px 54px rgba(0,0,0,.56),0 5px 18px rgba(0,0,0,.34);
   --overlay:rgba(0,0,0,.78);
   --accent-glow:rgba(139,124,248,.22);
-  --danger-text:#ff9e97;
+  --danger-text:#ff9e97; --danger-soft:rgba(255,107,129,.16);
+  --ok:#3dd598; --ok-soft:rgba(61,213,152,.15); --ok-text:#97e5bb;
+  --warn:#fbbf24; --warn-soft:rgba(251,191,36,.15); --warn-text:#edcc94;
 }
 
 /* ============ 界面字体（换嗓子）：与配色、深浅色都正交 ============

@@ -3068,6 +3068,14 @@ body.dark .archive-contrib.is-bilibili:hover{background:rgba(251,114,153,.14)}
   background:rgba(255,255,255,.14);color:#fff;font:inherit;font-size:12px;font-weight:850;white-space:nowrap;
 }
 .toast-action:hover,.toast-action:focus-visible{background:#fff;color:var(--accent);outline:none}
+/* 手机上账号底部弹窗、投稿等弹窗打开时，提示条挪到顶部，免得盖住弹窗底部的按钮 */
+@media (max-width:600px){
+  body:has(.acct-modal-mask.show,.community-action-mask.show) .toast{
+    top:calc(14px + env(safe-area-inset-top));bottom:auto;
+    transform:translateX(-50%) translateY(-16px);
+  }
+  body:has(.acct-modal-mask.show,.community-action-mask.show) .toast.show{transform:translateX(-50%) translateY(0)}
+}
 
 /* ---------- 灯箱（沉浸浮影 + 原位展开） ---------- */
 html.lightbox-open{overflow:hidden;overscroll-behavior:none}

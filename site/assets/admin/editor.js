@@ -212,7 +212,7 @@ function categorySelect(category) {
 function communityActions(status) {
   const save = '<button class="soft-btn" type="button" data-action="update">保存修改</button>';
   if (status === 'pending') {
-    return `<button class="primary-btn action-primary" type="button" data-action="approve">通过并下一条 · A</button><button class="soft-btn" type="button" data-quick-review="nsfw">切换 NSFW · N</button><button class="soft-btn" type="button" data-quick-review="feature">精选并通过 · F</button><button class="danger-btn" type="button" data-quick-review="reject">退回 · R</button>${save}<button class="danger-btn danger-quiet" type="button" data-action="delete">删除</button>`;
+    return `<button class="primary-btn action-primary" type="button" data-action="approve">通过并下一条<span class="kb-hint" aria-hidden="true"> · A</span></button><button class="soft-btn" type="button" data-quick-review="nsfw">切换 NSFW<span class="kb-hint" aria-hidden="true"> · N</span></button><button class="soft-btn" type="button" data-quick-review="feature">精选并通过<span class="kb-hint" aria-hidden="true"> · F</span></button><button class="danger-btn" type="button" data-quick-review="reject">退回<span class="kb-hint" aria-hidden="true"> · R</span></button>${save}<button class="danger-btn danger-quiet" type="button" data-action="delete">删除</button>`;
   }
   if (status === 'approved') {
     return `${save}<button class="soft-btn" type="button" data-action="unpublish">下架</button><button class="danger-btn" type="button" data-action="delete">删除</button>`;

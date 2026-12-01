@@ -56,8 +56,8 @@ export async function ensureDialogs() {
       import('../community/submit-dialog.js'),
       import('../community/submit.js'),
       import('../community/my-submissions.js'),
-    ]).then(([fragment, submit, submissions]) => {
-      fragment.mountSubmitDialog();
+    ]).then(async ([fragment, submit, submissions]) => {
+      await fragment.mountSubmitDialog();
       submit.initSubmitDialog({
         onSubmitted: () => submissions.renderMySubmissions(),
       });
