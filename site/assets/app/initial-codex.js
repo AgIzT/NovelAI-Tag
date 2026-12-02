@@ -21,7 +21,7 @@ export function requestedCodexFromLocation(loc = globalThis.location) {
   return params.get('c') || params.get('codex') || '';
 }
 
-/* 点名的书未锁就用它；否则生日期的默认书；再否则第一本未锁的书；全锁时退回第一本。 */
+/* 点名的书、生日书、书目标记的默认书依次优先；首选都不可用时沿用书目顺序。 */
 export function pickInitialCodex({ codexes, requested = '', birthdayId = '', isLocked = () => false }) {
   const list = Array.isArray(codexes) ? codexes : [];
   const find = id => (id ? list.find(codex => codexMatches(codex, id)) : undefined);
@@ -29,5 +29,6 @@ export function pickInitialCodex({ codexes, requested = '', birthdayId = '', isL
   if (requestedMeta && !isLocked(requestedMeta)) return requestedMeta;
   const birthdayMeta = find(birthdayId);
   if (birthdayMeta && !isLocked(birthdayMeta)) return birthdayMeta;
-  return list.find(codex => !isLocked(codex)) || list[0] || null;
+  const defaultMeta = list.find(codex => codex?.isDefault === true && !isLocked(codex));
+  return defaultMeta || list.find(codex => !isLocked(codex)) || list[0] || null;
 }
