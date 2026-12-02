@@ -4,7 +4,7 @@ import { densityConfig } from './state.js';
 import { $, clamp, prefersReducedMotion, updateScrollProgress } from './utils.js';
 import { toast } from './feedback.js';
 import { currentHighlightTerms, currentPromptHighlightTerms, hiddenSearchMatch, renderHighlightedText } from './search.js';
-import { hasEntryImage, entryImages, thumbUrl, localAssetUrl, cacheBustUrl } from './media.js';
+import { hasEntryImage, entryImages, thumbUrl, cardUrl, localAssetUrl, cacheBustUrl, CARD_SPAN_MIN_ASPECT } from './media.js';
 import { copyText, combinedPrompt, combinedPromptLabel, entryPromptText } from './copy.js';
 import { isFav } from './favorites.js';
 import { updateReadingSpy } from './codex-ui.js';
@@ -560,7 +560,8 @@ function layoutMetrics() {
 /* 横图卡跨两列：两列以上时，封面宽高比 ≥ 1.2 的卡占相邻两列，横图不再挤成竖图一半高的一条。
    两列（手机标准档）时跨列就是占满整行。 */
 export const CARD_SPAN_MIN_COLUMNS = 2;
-export const CARD_SPAN_MIN_ASPECT = 1.2;
+/* 横图阈值放在 media.js，卡片小图档按同一阈值决定小图宽度 */
+export { CARD_SPAN_MIN_ASPECT };
 /* 相邻两列高差在 0.25 个卡宽以内才直接放横图卡；不平就让后面的卡先放（最多等 3 张）补平。
    等满 3 张仍不平：高差不超过 0.45 个卡宽照样跨两列，再大就退回单列，免得底下留一大块空洞。
    视觉顺序最多错 3 位，灯箱翻页和「第 N 条」按 state.list 走，不受影响。
@@ -1574,8 +1575,11 @@ export function setupImage(node, placement) {
   const wrap = node.querySelector('.card-img-wrap');
   const img = node.querySelector('.card-img');
   const retryBtn = node.querySelector('.img-retry');
-  const url = thumbUrl(e);
-  const key = imageKey(e, url);
+  /* 卡片按自己的实际像素挑档：小图够用就用小图（media.js 的 cardUrl），缺了就静默换回缩略图 */
+  const thumb = thumbUrl(e);
+  const card = cardUrl(e, placement.width);
+  const primaryUrl = () => (card && !missingCardUrls.has(card) ? card : thumb);
+  let usingCard = false;
 
   wrap.hidden = false;
   wrap.style.height = `${placement.imageHeight}px`;
@@ -1590,7 +1594,8 @@ export function setupImage(node, placement) {
     if (retryBtn) retryBtn.hidden = true;
   };
   const markLoaded = () => {
-    state.loadedImages.add(key);
+    state.loadedImages.add(imageKey(e, usingCard ? card : thumb));
+    if (usingCard) loadedCardUrls.set(imageKey(e, ''), card);
     // 真等过的图才接力：扫光和「图片加载中」随图片显影淡出。缓存命中也会走一遍 loading → loaded，
     // 只隔一两帧，占位几乎没被看见，这时再淡出一道扫光反而是滚动时的噪点
     if (wrap.classList.contains('is-loading') && performance.now() - (wrap._loadingSince || 0) > PLACEHOLDER_SEEN_MS) {
@@ -1608,9 +1613,11 @@ export function setupImage(node, placement) {
   };
   const load = (retry = false) => {
     markLoading();
+    const url = primaryUrl();
+    usingCard = url === card;
     if (retry) {
       img.dataset.fallbackTried = '';
-      state.loadedImages.delete(key);
+      state.loadedImages.delete(imageKey(e, url));
     }
     // 排队本身就是延迟加载；真正发出时不能再被浏览器的 lazy 按住
     if (img.loading !== 'eager') img.loading = 'eager';
@@ -1633,6 +1640,13 @@ export function setupImage(node, placement) {
     cardImageQueue.finish(job);
   };
   img.onerror = () => {
+    if (usingCard) {
+      // 小图还没传上去或被删了：记下来别再试，这次直接换缩略图，不算加载失败
+      usingCard = false;
+      missingCardUrls.add(card);
+      img.src = thumb;
+      return;
+    }
     const fallback = localAssetUrl('image', e);
     if (fallback && fallback !== img.src && img.dataset.fallbackTried !== '1') {
       img.dataset.fallbackTried = '1';
@@ -1650,7 +1664,7 @@ export function setupImage(node, placement) {
   applyCardImageLoadPolicy(node, placement);
 
   markLoading();
-  cardImageQueue.request(job, { immediate: state.loadedImages.has(key) });
+  cardImageQueue.request(job, { immediate: state.loadedImages.has(imageKey(e, primaryUrl())) });
 
   if (retryBtn) {
     retryBtn.onclick = ev => {
@@ -1690,6 +1704,15 @@ export function cleanupCard(node) {
   img.onerror = null;
   if (wrap) endPlaceholderHandoff(wrap);
   if (wrap?.classList.contains('is-loading')) img.removeAttribute('src');
+}
+
+/* 本页加载失败过的卡片小图，之后同一张直接用缩略图，免得每次重建卡片都再白请求一次 */
+const missingCardUrls = new Set();
+/* 已在卡片上显示过的小图，灯箱打开时拿来垫底（lightbox.js 的 renderLightbox） */
+const loadedCardUrls = new Map();
+
+export function loadedCardUrl(e) {
+  return loadedCardUrls.get(imageKey(e, '')) || '';
 }
 
 export function imageKey(e, url) {

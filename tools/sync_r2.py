@@ -4,10 +4,12 @@ Sync local image caches to Cloudflare R2 and keep JSON metadata in sync.
 
 Local caches:
   site/images/<codexId>/<entryId>.jpg
+  site/cards/<codexId>/<entryId>.webp   (card images, generated here by card_images.py)
   originals/<codexId>/<entryId>.<ext>
 
 R2 keys:
   images/<codexId>/<entryId>.jpg
+  cards/<codexId>/<entryId>.webp
   originals/<codexId>/<entryId>.<ext>
 """
 import argparse
@@ -36,8 +38,10 @@ from pathlib import Path
 from PIL import Image
 
 if __package__:
+    from . import card_images
     from .r2_http_pool import HTTPSConnectionPool, proxy_route
 else:
+    import card_images
     from r2_http_pool import HTTPSConnectionPool, proxy_route
 
 
@@ -261,15 +265,21 @@ def request_config(cfg, args):
     return out
 
 
-def media_from_config(cfg):
+def media_from_config(cfg, card_prefix=None):
+    """`cardPrefix` switches the card-image tier on in the front end. Only main() sets it,
+    after every card image of a sync is on R2; otherwise the existing value is kept."""
     existing = load_json(MEDIA_PATH, {}) or {}
-    return {
+    media = {
         "baseUrl": (cfg.get("public_base_url") or existing.get("baseUrl") or "").rstrip("/"),
         "bucket": cfg.get("bucket") or existing.get("bucket") or DEFAULT_BUCKET,
         "imagePrefix": cfg.get("image_prefix") or existing.get("imagePrefix") or DEFAULT_IMAGE_PREFIX,
         "originalPrefix": cfg.get("original_prefix") or existing.get("originalPrefix") or DEFAULT_ORIGINAL_PREFIX,
         "localFallback": existing.get("localFallback", True),
     }
+    card_prefix = card_prefix or existing.get("cardPrefix")
+    if card_prefix:
+        media["cardPrefix"] = card_prefix
+    return media
 
 
 def codex_documents():
@@ -314,6 +324,22 @@ def collect_strings_assets():
         if path.is_file():
             sha = sha256_hex(path)
             assets.append(("strings-image", "strings", path.name, path, sha))
+    return assets
+
+
+def collect_card_assets(ready, manifest_objects=None, local_meta=None, hash_stats=None):
+    """Turn card_images.ensure_cards() results into ("card", ...) upload assets."""
+    assets = []
+    manifest_objects = manifest_objects or {}
+    local_meta = {} if local_meta is None else local_meta
+    for cid, name, path in ready:
+        key = card_images.card_key(cid, name)
+        stat = stat_or_none(path)
+        if stat is None:
+            continue
+        sha = sha256_cached(path, key, manifest_objects, hash_stats, stat)
+        assets.append(("card", cid, name, path, sha))
+        remember_local(local_meta, key, stat, sha)
     return assets
 
 
@@ -371,10 +397,12 @@ def collect_cover_assets(codexes, assets, issues, image_prefix, manifest_objects
         assets.append(("image", asset_cid, cover, cover_path, sha))
 
 
-def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_meta=None, missing_keys=None):
+def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_meta=None, missing_keys=None,
+                   card_jobs=None):
     """Scan local media. `local_meta`, if given, receives key -> the manifest entry
     (size, mtime, sha256, thumbnail size) seen during this scan, so the sync step
-    need not stat or open the files again."""
+    need not stat or open the files again. `card_jobs`, if given, receives one
+    card_images job per local primary thumbnail of a book stored on our R2."""
     assets = []
     issues = []
     changed_files = []
@@ -460,6 +488,8 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
             if thumb_stat is not None:
                 assets.append(("image", asset_cid, image, thumb_path, thumb_sha))
                 remember_local(local_meta, thumb_key, thumb_stat, thumb_sha, dims)
+                if card_jobs is not None and path_mode != "relative":
+                    card_jobs.append((asset_cid, image, thumb_path, thumb_sha, dims))
             if original_stat is not None:
                 assets.append(("original", asset_cid, original_name, original_path, original_sha))
                 remember_local(local_meta, original_key, original_stat, original_sha)
@@ -996,10 +1026,18 @@ def sync_strings_assets(args, cfg, assets):
     return counts, failures
 
 
-def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None):
+def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None, card_report=None):
+    """Upload changed assets. Card images are optional: they are counted in
+    `card_report` (checked/upload/skip/fail/failures) instead of `counts`, and their
+    failures never block the data release or the manifest write."""
     client = R2Client(request_config(cfg, args))
     image_prefix = cfg["image_prefix"]
     original_prefix = cfg["original_prefix"]
+    card_prefix = card_images.PREFIX
+    prefix_for = {"image": image_prefix, "original": original_prefix, "card": card_prefix}
+    card_counts = {"checked": 0, "upload": 0, "skip": 0, "fail": 0}
+    card_failures = []
+    card_keys = set()
     cache_control = cfg.get("cache_control") or "public, max-age=31536000, immutable"
     workers = max(1, int(getattr(args, "workers", None) or cfg.get("upload_workers") or DEFAULT_UPLOAD_WORKERS))
     retries = max(0, int(getattr(args, "retries", None) if getattr(args, "retries", None) is not None else cfg.get("upload_retries", DEFAULT_UPLOAD_RETRIES)))
@@ -1010,15 +1048,17 @@ def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None):
     )
     counts = {"checked": 0, "upload": 0, "skip": 0, "fail": 0}
     failures = []
-    prefixes = sorted({image_prefix, original_prefix})
     manifest_objects = manifest_objects or {}
     local_meta = local_meta or {}
     next_manifest = {}
     lock = threading.Lock()
-    planned = [
-        (key_for(image_prefix if kind == "image" else original_prefix, cid, filename), path, sha)
-        for kind, cid, filename, path, sha in assets
-    ]
+    planned = []
+    for kind, cid, filename, path, sha in assets:
+        key = key_for(prefix_for.get(kind, original_prefix), cid, filename)
+        if kind == "card":
+            card_keys.add(key)
+        planned.append((key, path, sha))
+    prefixes = sorted({image_prefix, original_prefix} | ({card_prefix} if card_keys else set()))
 
     print("listing remote objects", flush=True)
     remote_objects = list_remote_objects(client, prefixes, [key for key, _path, _sha in planned], workers)
@@ -1027,7 +1067,8 @@ def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None):
     # Pass 1 (in-memory, fast): diff local vs remote/manifest -> decide skip vs upload.
     pending = []
     for key, path, sha in planned:
-        counts["checked"] += 1
+        tally = card_counts if key in card_keys else counts
+        tally["checked"] += 1
         # Reuse the scan's stat only when it describes the bytes that were hashed.
         meta = local_meta.get(key)
         if not meta or meta.get("sha256") != sha:
@@ -1037,18 +1078,19 @@ def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None):
                 remote_objects, manifest_objects, key, path, sha, meta["size"] if meta else None
             )
         except Exception as ex:
-            counts["fail"] += 1
-            failures.append(f"{key}: {ex}")
+            tally["fail"] += 1
+            (card_failures if key in card_keys else failures).append(f"{key}: {ex}")
             continue
         if not needs_upload:
-            counts["skip"] += 1
+            tally["skip"] += 1
             next_manifest[key] = dict(meta) if meta else manifest_entry(path, sha)
             if args.verbose:
                 print(f"skip {key}: {reason}")
             continue
-        counts["upload"] += 1
+        tally["upload"] += 1
         if args.dry_run or args.check_only:
-            print(f"would upload {key}: {reason}")
+            if args.verbose or key not in card_keys:
+                print(f"would upload {key}: {reason}")
             continue
         pending.append((key, path, sha, meta))
 
@@ -1080,8 +1122,9 @@ def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None):
                 )
                 if status not in (200, 201):
                     with lock:
-                        counts["fail"] += 1
-                        failures.append(f"upload failed {key} after {attempts} attempt(s): {status} {body[:200]!r}")
+                        (card_counts if key in card_keys else counts)["fail"] += 1
+                        (card_failures if key in card_keys else failures).append(
+                            f"upload failed {key} after {attempts} attempt(s): {status} {body[:200]!r}")
                 else:
                     with lock:
                         # put_file re-hashed the bytes it sent, so the scan's entry still holds.
@@ -1092,12 +1135,12 @@ def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None):
                         print(f"uploaded {key}")
             except Exception as ex:
                 with lock:
-                    counts["fail"] += 1
-                    failures.append(f"{key}: {describe_request_error(ex)}")
+                    (card_counts if key in card_keys else counts)["fail"] += 1
+                    (card_failures if key in card_keys else failures).append(f"{key}: {describe_request_error(ex)}")
             finally:
                 with lock:
                     done[0] += 1
-                    n, nfail = done[0], counts["fail"]
+                    n, nfail = done[0], counts["fail"] + card_counts["fail"]
                 if n % UPLOAD_PROGRESS_EVERY == 0 or n == len(pending):
                     print(f"upload progress: {n}/{len(pending)}, fail {nfail}", flush=True)
 
@@ -1114,11 +1157,13 @@ def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None):
         write_manifest(cfg, full_manifest)
         print(f"local sync manifest updated: {MANIFEST_PATH.name}", flush=True)
 
+    if card_report is not None:
+        card_report.update(card_counts, planned=len(card_keys), failures=card_failures)
     return counts, failures
 
 
-def write_media(cfg, dry_run=False):
-    media = media_from_config(cfg)
+def write_media(cfg, dry_run=False, card_prefix=None):
+    media = media_from_config(cfg, card_prefix)
     if dry_run:
         return False
     before = load_json(MEDIA_PATH, {}) or {}
@@ -1172,13 +1217,21 @@ def main():
     manifest_objects = load_manifest()
     local_meta = {}
     missing_keys = set()
+    card_jobs = []
     assets, issues, changed_files, hash_stats = collect_assets(
         apply_metadata=apply_metadata,
         cfg=cfg,
         manifest_objects=manifest_objects,
         local_meta=local_meta,
         missing_keys=missing_keys,
+        card_jobs=None if args.metadata_only else card_jobs,
     )
+
+    card_stats, card_issues = None, []
+    if not args.metadata_only:
+        card_ready, card_issues, card_stats = card_images.ensure_cards(
+            card_jobs, generate=not (args.dry_run or args.check_only))
+        assets.extend(collect_card_assets(card_ready, manifest_objects, local_meta, hash_stats))
 
     strings_assets = collect_strings_assets()
 
@@ -1199,6 +1252,12 @@ def main():
         print(f"metadata files updated: {len(changed_files)}")
     if media_changed:
         print("media config updated: site/data/media.json")
+    if card_stats is not None:
+        print("card images: " + ", ".join(f"{key} {value}" for key, value in card_stats.items()))
+        for issue in card_issues[:10]:
+            print(f"- {issue}")
+        if len(card_issues) > 10:
+            print(f"... {len(card_issues) - 10} more card issue(s)")
 
     if args.metadata_only:
         print("metadata-only mode complete.")
@@ -1217,10 +1276,26 @@ def main():
             print("required media unavailable; data publication must stop.")
             return 1
 
-    counts, failures = sync_assets(args, cfg, assets, manifest_objects=manifest_objects, local_meta=local_meta)
+    card_report = {}
+    counts, failures = sync_assets(args, cfg, assets, manifest_objects=manifest_objects, local_meta=local_meta,
+                                   card_report=card_report)
     print("remote sync")
     for key in ("checked", "upload", "skip", "fail"):
         print(f"{key}: {counts[key]}")
+    if card_report.get("planned"):
+        print("card sync")
+        for key in ("checked", "upload", "skip", "fail"):
+            print(f"{key}: {card_report[key]}")
+        for failure in card_report["failures"][:10]:
+            print(f"- {failure}")
+        if card_report["fail"]:
+            print("some card images are not on R2; those cards keep the thumbnail until the next sync.")
+    cards_complete = (
+        not args.dry_run and not args.check_only and card_stats is not None
+        and card_report.get("planned") and not card_report["fail"] and not card_stats["failed"]
+    )
+    if cards_complete and write_media(cfg, card_prefix=card_images.PREFIX):
+        print(f"media config updated: cardPrefix {card_images.PREFIX}")
 
     strings_counts, strings_failures = sync_strings_assets(args, cfg, strings_assets)
     print("strings sync")

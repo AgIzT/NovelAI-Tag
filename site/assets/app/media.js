@@ -181,6 +181,42 @@ export function thumbUrl(e, codex = state.codex) {
   return assetUrl('image', e, codex);
 }
 
+/* 卡片小图档：tools/card_images.py 从缩略图生成的 WebP，竖图 480 宽、横图 960 宽（缩略图不够宽就不放大），
+   放在 <cardPrefix>/<书>/<缩略图去扩展名>.webp。cardPrefix 只在全部小图传上 R2 后才写进 media.json，
+   没有它就一律用缩略图。宽度和横图阈值与 card_images.py 对齐，tools/test_card_images.py 守着。 */
+export const CARD_PORTRAIT_WIDTH = 480;
+export const CARD_LANDSCAPE_WIDTH = 960;
+/* 宽高比 ≥ 1.2 的横图在瀑布流里跨两列（masonry.js 的 cardSpan），小图也按两列宽做 */
+export const CARD_SPAN_MIN_ASPECT = 1.2;
+/* 小图宽度够卡片实际像素的 85% 就用小图：手机两列（约 180 宽 × 3 倍屏）落在小图里，
+   手机单列和高分屏上的宽松大卡仍用缩略图 */
+export const CARD_MIN_COVERAGE = 0.85;
+
+export function cardTierWidth(e) {
+  const width = Number(e?.imageWidth);
+  const height = Number(e?.imageHeight);
+  if (!(width > 0) || !(height > 0)) return 0;
+  return Math.min(width / height >= CARD_SPAN_MIN_ASPECT ? CARD_LANDSCAPE_WIDTH : CARD_PORTRAIT_WIDTH, width);
+}
+
+/* 卡片按 cssWidth 显示时该用的小图网址；不该用（没开小图档、外部书、本地版、小图不够大）时返回空串 */
+export function cardUrl(e, cssWidth, codex = state.codex) {
+  const prefix = String(state.media?.cardPrefix || '').replace(/^\/+|\/+$/g, '');
+  const file = e?.image;
+  if (!prefix || !file || isAbsoluteUrl(file) || codex?.assetPathMode === 'relative') return '';
+  if (globalThis.document?.body?.classList.contains('local-edition')) return '';
+  const width = cardTierWidth(e);
+  const ratio = Number(globalThis.devicePixelRatio) || 1;
+  if (!width || !(cssWidth > 0) || width < cssWidth * ratio * CARD_MIN_COVERAGE) return '';
+  const name = String(file).replace(/\.[^./]+$/, '') + '.webp';
+  const path = [prefix, e.assetCodexId || codex.id, name]
+    .map(part => encodeURIComponent(part).replace(/%2F/g, '/'))
+    .join('/');
+  if (isLocalOrigin() && state.media.localFallback !== false) return withRev(path, e);
+  const base = String(state.media.baseUrl || '').replace(/\/+$/, '');
+  return withRev(base ? `${base}/${path}` : path, e);
+}
+
 export function originalUrl(e) {
   return assetUrl('original', e);
 }
