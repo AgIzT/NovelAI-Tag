@@ -6,7 +6,7 @@ import {
 const V1_RELEASE_RE = /^r-[0-9a-f]{20}$/;
 const LOGICAL_PATH_RE = /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.json$/;
 const OBJECT_PATH_RE = /^objects\/sha256\/([0-9a-f]{2})\/([0-9a-f]{64})\.json$/;
-const IMMUTABLE = 'public, max-age=31536000, immutable';
+export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const MAX_OBJECT_BYTES = 32 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 
@@ -237,7 +237,7 @@ export async function handleAtlasDataRequest(request, env, rawParts) {
   try {
     const path = parts.join('/');
     if (path === 'current.json' || path === 'v2/current.json') return responseFor(await reader.pointer(path), request, 'no-store');
-    if (parts[0] === 'objects') return responseFor(await reader.rawObject(path), request, IMMUTABLE);
+    if (parts[0] === 'objects') return responseFor(await reader.rawObject(path), request, IMMUTABLE_CACHE_CONTROL);
     let release;
     let logical;
     let cacheControl = 'no-store';
@@ -247,7 +247,7 @@ export async function handleAtlasDataRequest(request, env, rawParts) {
       release = parts[offset + 1] || '';
       logical = parts.slice(offset + 2).join('/');
       if ((!isV2Release(release) && (!validV1Release(release) || v2)) || !logical) throw dataError('invalid release path', 400, false);
-      cacheControl = IMMUTABLE;
+      cacheControl = IMMUTABLE_CACHE_CONTROL;
     } else {
       const pointer = await reader.pointer(v2 ? 'v2/current.json' : 'current.json');
       release = pointer.release;

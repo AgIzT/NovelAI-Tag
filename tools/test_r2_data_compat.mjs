@@ -125,4 +125,94 @@ assert.equal((await range.arrayBuffer()).byteLength, 4);
 assert.equal((await worker.fetch(new Request(compatUrl, { headers: { origin: 'https://allowed.invalid' } }), { ATLAS_DATA_BUCKET: bucket })).headers.get('access-control-allow-origin'), null, 'default CORS cannot widen the public bucket allowlist');
 assert.equal((await worker.fetch(new Request(compatUrl, { method: 'OPTIONS', headers: { origin: 'https://allowed.invalid', 'access-control-request-method': 'POST' } }), env)).status, 403);
 assert.equal((await worker.fetch(new Request(compatUrl, { method: 'OPTIONS', headers: { origin: 'https://allowed.invalid', 'access-control-request-method': 'GET', 'access-control-request-headers': 'Authorization' } }), env)).status, 403);
+
+{
+  const entries = new Map();
+  const pending = [];
+  const v1Path = 'releases/r-' + 'a'.repeat(20) + '/codexes.json';
+  const cacheBucket = bucketFor({ ...objects, ['data/' + v1Path]: encode([{ id: 'v1' }]) });
+  const cacheEnv = { ...env, ATLAS_DATA_BUCKET: cacheBucket };
+  const cache = {
+    async match(key) {
+      assert.deepEqual([...key.headers], []);
+      const entry = entries.get(key.url);
+      return entry && new Response(entry.body, { headers: entry.headers });
+    },
+    async put(key, entry) {
+      assert.equal(key.method, 'GET');
+      assert.equal(entry.headers.get('vary'), null);
+      assert.equal(entry.headers.get('access-control-allow-origin'), null);
+      assert.equal(entry.headers.get('cache-control'), 'public, max-age=86400');
+      const body = await entry.arrayBuffer();
+      entries.set(key.url, { body, headers: entry.headers });
+    },
+  };
+  const originalCaches = globalThis.caches;
+  globalThis.caches = { async open() { return cache; } };
+  const cachedCall = (url, options, bindings = cacheEnv) => worker.fetch(new Request(url, options), bindings, {
+    waitUntil(work) { pending.push(work); },
+  });
+  try {
+    const root = 'https://assets.invalid/data/';
+    const objectUrl = root + 'objects/sha256/' + digest.slice(0, 2) + '/' + digest + '.json';
+    const manifestUrl = root + 'v2/releases/' + frozen.release + '/manifest.json';
+    for (const url of [objectUrl, manifestUrl, compatUrl, root + v1Path]) {
+      const initialReads = cacheBucket.calls.length;
+      const miss = await cachedCall(url + '?first=1', { headers: { origin: 'https://allowed.invalid' } });
+      assert.equal(miss.status, 200);
+      assert.equal(miss.headers.get('x-atlas-cache'), 'MISS');
+      assert.equal(miss.headers.get('access-control-allow-origin'), 'https://allowed.invalid');
+      const expected = await miss.text();
+      await Promise.all(pending.splice(0));
+      const warmReads = cacheBucket.calls.length;
+      assert.ok(warmReads > initialReads);
+      const hit = await cachedCall(url + '?second=2', { headers: { origin: 'https://denied.invalid' } });
+      assert.equal(hit.headers.get('x-atlas-cache'), 'HIT');
+      assert.equal(hit.headers.get('access-control-allow-origin'), null);
+      assert.equal(hit.headers.get('vary'), 'Origin');
+      assert.equal(hit.headers.get('cache-control'), miss.headers.get('cache-control'));
+      assert.equal(hit.headers.get('etag'), miss.headers.get('etag'));
+      assert.equal(await hit.text(), expected);
+      const head = await cachedCall(url, { method: 'HEAD', headers: { origin: 'https://allowed.invalid' } });
+      assert.equal(head.headers.get('x-atlas-cache'), 'HIT');
+      assert.equal(head.headers.get('content-length'), miss.headers.get('content-length'));
+      assert.equal(head.headers.get('access-control-allow-origin'), 'https://allowed.invalid');
+      assert.equal(head.body, null);
+      assert.equal(cacheBucket.calls.length, warmReads, 'cache hits must not read R2');
+    }
+
+    for (const path of ['v2/current.json', 'v2/codexes.json']) {
+      const pointerResponse = await cachedCall(root + path);
+      assert.equal(pointerResponse.headers.get('cache-control'), 'no-store');
+      assert.equal(pointerResponse.headers.get('x-atlas-cache'), 'BYPASS');
+      assert.equal(entries.has(root + path), false);
+    }
+    const cachedRange = await cachedCall(objectUrl, { headers: { range: 'bytes=0-3' } });
+    assert.equal(cachedRange.status, 206);
+    assert.equal(cachedRange.headers.get('x-atlas-cache'), 'BYPASS');
+    assert.equal((await cachedRange.arrayBuffer()).byteLength, 4);
+    const conditional = await cachedCall(objectUrl, { headers: { 'if-none-match': entries.get(objectUrl).headers.get('etag') } });
+    assert.equal(conditional.status, 304);
+    assert.equal(conditional.headers.get('x-atlas-cache'), 'BYPASS');
+    assert.equal((await cachedCall(objectUrl, { headers: { 'cache-control': 'no-store' } })).headers.get('x-atlas-cache'), 'BYPASS');
+
+    entries.delete(objectUrl);
+    const corruptResponse = await cachedCall(objectUrl, undefined, { ...cacheEnv, ATLAS_DATA_BUCKET: corrupt });
+    assert.equal(corruptResponse.status, 503);
+    assert.equal(entries.has(objectUrl), false, 'an R2 integrity failure must not be cached');
+    const absentUrl = root + 'objects/sha256/ff/' + 'f'.repeat(64) + '.json';
+    assert.equal((await cachedCall(absentUrl)).status, 404);
+    await Promise.all(pending.splice(0));
+    assert.equal(entries.has(absentUrl), false);
+
+    globalThis.caches = { async open() { throw new Error('edge cache unavailable'); } };
+    const fallback = await cachedCall(objectUrl);
+    assert.equal(fallback.status, 200);
+    assert.equal(fallback.headers.get('x-atlas-cache'), 'BYPASS');
+    assert.deepEqual(await fallback.json(), [{ id: 'old' }]);
+  } finally {
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  }
+}
 console.log('R2 data compatibility tests passed');
