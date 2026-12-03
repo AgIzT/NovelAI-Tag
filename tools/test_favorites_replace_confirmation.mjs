@@ -163,6 +163,31 @@ for (const ids of [['community-old', 'community-new'], ['community-replacement']
   assert.equal(ctx.storage.getItem(library.FAVORITES_LIBRARY_STORAGE_KEY), before);
 }
 
+// 云端历史等待锁时切换账号，旧窗口的恢复不能落盘。
+{
+  let release;
+  let entered;
+  const queued = new Promise(resolve => { entered = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  const locks = { held: false, async request(name, options, callback) {
+    if (this.held) { entered(); await gate; }
+    return callback();
+  } };
+  const ctx = await setup(make(['alpha:stay']), [], locks);
+  const before = ctx.storage.getItem(library.FAVORITES_LIBRARY_STORAGE_KEY);
+  let account = 'before';
+  locks.held = true;
+  const saving = ctx.adapter.restore({
+    backup: makeBackup(make(['alpha:old-snapshot'])), mode: 'replace', codexes,
+    stillCurrent: () => account === 'before',
+  });
+  await queued;
+  account = 'after';
+  release();
+  await assert.rejects(saving, { code: 'ACCOUNT_CHANGED' });
+  assert.equal(ctx.storage.getItem(library.FAVORITES_LIBRARY_STORAGE_KEY), before);
+}
+
 // 不影响损失对象的并发更新仍可用：V1覆盖保留幸存项的新备注及日期。
 {
   const ctx = await setup(make(['alpha:keep', 'alpha:old']));

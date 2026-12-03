@@ -15,7 +15,7 @@ function likesEnabled(entry, options = {}) {
 }
 
 function publishLikeState(entry, options) {
-  options.onChange?.(entry);
+  options.onChange?.(entry, pendingEntries.has(entryKey(entry)));
   patchLikeControls(entry);
 }
 

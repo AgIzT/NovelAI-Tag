@@ -27,6 +27,8 @@ const TOMBSTONE_TTL_MS = 180 * DAY_MS;
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
 const PARAM_CHUNK = 90;
 const RECEIPT_CHUNK = 15;
+const SNAPSHOT_LEASE_MS = 10 * 60 * 1000;
+const ACTIVE_ACCOUNT = 'EXISTS (SELECT 1 FROM users WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = ?)';
 const OP_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const FOLDER_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -122,21 +124,31 @@ async function selectIn(db, sql, binds, values) {
   return out;
 }
 
-export async function loadSyncState(db, userId, now = Date.now()) {
-  const results = await db.batch([
-    db.prepare('INSERT INTO sync_state (user_id, updated_at) VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING').bind(userId, now),
+function syncStateStatements(db, userId, now) {
+  return [
+    db.prepare(`INSERT INTO sync_state (user_id, updated_at) SELECT ?, ? WHERE ${ACTIVE_ACCOUNT}
+      ON CONFLICT (user_id) DO NOTHING`).bind(userId, now, userId, userId),
     db.prepare(`
       SELECT seq, generation, purged_before_seq, presets_seeded, last_snapshot_day, live_items
-      FROM sync_state WHERE user_id = ?
-    `).bind(userId),
-  ]);
-  const row = rows(results[1])[0];
+      FROM sync_state WHERE user_id = ? AND ${ACTIVE_ACCOUNT}
+    `).bind(userId, userId, userId),
+  ];
+}
+
+function syncStateFromResult(result) {
+  const row = rows(result)[0];
+  if (!row) return null;
   return {
     seq: Number(row.seq), generation: Number(row.generation), purgedBeforeSeq: Number(row.purged_before_seq),
     presetsSeeded: Number(row.presets_seeded), lastSnapshotDay: String(row.last_snapshot_day || ''),
     // NULL 表示还没数过（迁移 0004 之前的账号）：上传时数一次再记下。
     liveItems: row.live_items == null ? null : Number(row.live_items),
   };
+}
+
+export async function loadSyncState(db, userId, now = Date.now()) {
+  const [, state] = await db.batch(syncStateStatements(db, userId, now));
+  return syncStateFromResult(state);
 }
 
 const itemFromRow = row => ({
@@ -156,8 +168,8 @@ const memberId = (key, folderId) => `${key}\n${folderId}`;
 
 /* ---- 云端现状（快照与恢复用） ---- */
 
-export async function readLiveLibrary(db, userId) {
-  const [items, folders, memberships] = await db.batch([
+export async function readLiveLibrary(db, userId, expectedState = null) {
+  const [items, folders, memberships, current] = await db.batch([
     db.prepare('SELECT item_key, added_at, note FROM fav_items WHERE user_id = ? AND deleted = 0 ORDER BY seq').bind(userId),
     db.prepare(`
       SELECT folder_id, name, sort_order, created_at FROM fav_folders
@@ -171,7 +183,11 @@ export async function readLiveLibrary(db, userId) {
         AND m.seq > i.cleared_seq AND m.seq > f.cleared_seq
       ORDER BY m.seq
     `).bind(userId),
+    ...(expectedState ? [db.prepare(`SELECT 1 AS valid FROM sync_state
+      WHERE user_id = ? AND seq = ? AND generation = ? AND ${ACTIVE_ACCOUNT}`)
+      .bind(userId, expectedState.seq, expectedState.generation, userId, userId)] : []),
   ]);
+  if (expectedState && !rows(current).length) return null;
   return {
     items: rows(items).map(row => ({ key: String(row.item_key), addedAt: row.added_at || null, note: String(row.note || '') })),
     folders: rows(folders).map((row, order) => ({
@@ -210,21 +226,34 @@ export async function gunzipText(body) {
 
 async function writeSnapshot(env, userId, state, now) {
   const bucket = env.USER_SNAPSHOTS;
-  if (!bucket || typeof bucket.put !== 'function') return;
+  if (!bucket || typeof bucket.put !== 'function') return true;
   const day = beijingDay(now);
-  const live = await readLiveLibrary(env.USER_DB, userId);
+  const db = env.USER_DB;
+  const live = await readLiveLibrary(db, userId, state);
+  if (!live) return false;
   // 云端还是空的就不必留历史。
-  if (!live.items.length && !live.folders.length) return;
+  if (!live.items.length && !live.folders.length) return true;
   const doc = snapshotDocument(live, { day, seq: state.seq, presetsSeeded: state.presetsSeeded, now });
   const body = await gzip(JSON.stringify(doc));
+  const writeId = crypto.randomUUID();
+  const lease = await db.prepare(`INSERT INTO account_snapshot_writes (user_id, write_id, day, expires_at)
+    SELECT ?, ?, ?, ? FROM sync_state WHERE user_id = ? AND seq = ? AND generation = ? AND ${ACTIVE_ACCOUNT}
+    RETURNING write_id`)
+    .bind(userId, writeId, day, Date.now() + SNAPSHOT_LEASE_MS, userId, state.seq, state.generation, userId, userId).all();
+  if (!rows(lease).length) return false;
   // 列表要显示的数字都放进元数据，列历史时不必逐份下载。
+  // put 抛错时写入结果未知，保留租约供注销在到期后封住这个日期的对象。
   await bucket.put(snapshotKey(userId, day), body, {
+    onlyIf: new Headers({ 'if-none-match': '*' }),
     httpMetadata: { contentType: 'application/gzip' },
     customMetadata: {
       seq: String(state.seq), items: String(live.items.length), folders: String(live.folders.length),
       bytes: String(body.byteLength), createdAt: String(now),
     },
   });
+  await db.prepare('DELETE FROM account_snapshot_writes WHERE user_id = ? AND write_id = ?')
+    .bind(userId, writeId).run();
+  return true;
 }
 
 export function snapshotDays(now = Date.now()) {
@@ -441,28 +470,29 @@ async function loadForPush(db, userId, ops, state) {
   };
 }
 
-// 返回 { results, seq, generation }，或 { resync } / { retry }。
+// 返回 { results, seq, generation }，或 { resync } / { retry } / { inactive }。
 export async function applyPush(env, userId, { generation, ops }, now = Date.now()) {
   const db = env.USER_DB;
   const state = await loadSyncState(db, userId, now);
+  if (!state) return { inactive: true };
   if (generation !== state.generation) return { resync: true };
   const loaded = await loadForPush(db, userId, ops, state);
   const plan = planPush(ops, loaded, state);
   if (!plan.receiptRows.length) return { results: plan.results, seq: state.seq, generation: state.generation };
 
   const today = beijingDay(now);
-  const firstToday = state.lastSnapshotDay !== today;
+  const firstToday = state.lastSnapshotDay < today;
   // 当天第一次上传前，先把改动前的云端状态存一份。
-  if (firstToday) await writeSnapshot(env, userId, state, now);
+  if (firstToday && !await writeSnapshot(env, userId, state, now)) return { retry: true };
 
   const pushId = crypto.randomUUID();
   const guard = 'EXISTS (SELECT 1 FROM sync_state WHERE user_id = ? AND last_push_id = ?)';
   const statements = [
     db.prepare(`
       UPDATE sync_state SET seq = ?, last_push_id = ?, presets_seeded = MAX(presets_seeded, ?),
-        last_snapshot_day = ?, live_items = ?, updated_at = ?
-      WHERE user_id = ? AND seq = ?
-    `).bind(plan.seq, pushId, plan.presetsSeeded, today, plan.liveItems, now, userId, state.seq),
+        last_snapshot_day = MAX(last_snapshot_day, ?), live_items = ?, updated_at = ?
+      WHERE user_id = ? AND seq = ? AND generation = ? AND ${ACTIVE_ACCOUNT}
+    `).bind(plan.seq, pushId, plan.presetsSeeded, today, plan.liveItems, now, userId, state.seq, state.generation, userId, userId),
   ];
   for (const row of plan.dirtyItems) {
     statements.push(db.prepare(`
@@ -541,11 +571,9 @@ async function maintain(db, userId, now) {
 // since 为 0 表示整份拉取。游标落后于已清理的删除标记、或数据库换过代，返回 { resync }。
 export async function readChanges(env, userId, { since, generation, limit = SYNC_LIMITS.pullLimit }, now = Date.now()) {
   const db = env.USER_DB;
-  const state = await loadSyncState(db, userId, now);
-  if (since > 0 && (generation !== state.generation || since < state.purgedBeforeSeq || since > state.seq)) {
-    return { resync: true, generation: state.generation };
-  }
-  const [itemResult, folderResult, memberResult] = await db.batch([
+  // 游标和这批行取自同一 D1 事务，避免并发上传时回包先看到行、后推进游标。
+  const [, stateResult, itemResult, folderResult, memberResult] = await db.batch([
+    ...syncStateStatements(db, userId, now),
     db.prepare(`SELECT item_key, added_at, note, note_rev, deleted, cleared_seq, seq FROM fav_items
       WHERE user_id = ? AND seq > ? ORDER BY seq LIMIT ?`).bind(userId, since, limit),
     db.prepare(`SELECT folder_id, name, sort_order, created_at, deleted, cleared_seq, seq FROM fav_folders
@@ -553,6 +581,11 @@ export async function readChanges(env, userId, { since, generation, limit = SYNC
     db.prepare(`SELECT item_key, folder_id, added_at, deleted, seq FROM fav_memberships
       WHERE user_id = ? AND seq > ? ORDER BY seq LIMIT ?`).bind(userId, since, limit),
   ]);
+  const state = syncStateFromResult(stateResult);
+  if (!state) return { inactive: true };
+  if (since > 0 && (generation !== state.generation || since < state.purgedBeforeSeq || since > state.seq)) {
+    return { resync: true, generation: state.generation };
+  }
   const lists = [rows(itemResult), rows(folderResult), rows(memberResult)];
   // 某张表取满 limit 时，只能确定它最后一行之前的变化都已取到。
   let cutoff = Infinity;

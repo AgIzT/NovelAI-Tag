@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import {
-  advance, callHandler, freezeClock, makeAccountEnv, now, restoreClock, signInAs,
+  accountRequest, advance, callHandler, freezeClock, makeAccountEnv, now, restoreClock, signInAs as signInFixture,
 } from './account-test-harness.mjs';
 import { onRequestPost as pushPost } from '../functions/api/sync/push.js';
 import { onRequestPost as pullPost } from '../functions/api/sync/pull.js';
@@ -15,12 +15,26 @@ freezeClock(Date.UTC(2026, 10, 30, 4, 0, 0));
 let opCounter = 0;
 const op = (type, fields = {}) => ({ type, opId: `op-${String(opCounter += 1).padStart(6, '0')}`, ...fields });
 const item = (key, fields = {}) => op('item.put', { key, addedAt: '2026-11-01T00:00:00.000Z', ...fields });
+const accountByCookie = new Map();
 
+async function signInAs(env, email) {
+  const account = await signInFixture(env, email);
+  accountByCookie.set(account.cookie, account.userId);
+  return account;
+}
+
+async function syncHandler(handler, env, path, options = {}) {
+  const request = accountRequest(path, options);
+  const expectedUserId = options.expectedUserId ?? accountByCookie.get(options.cookie);
+  if (expectedUserId) request.headers.set('x-expected-user-id', expectedUserId);
+  const response = await handler({ env, request, params: options.params || {} });
+  return { status: response.status, body: await response.json(), headers: response.headers };
+}
 async function push(env, cookie, ops, generation = 1) {
-  return callHandler(pushPost, env, '/api/sync/push', { cookie, body: { generation, ops } });
+  return syncHandler(pushPost, env, '/api/sync/push', { cookie, body: { generation, ops } });
 }
 async function pull(env, cookie, since = 0, generation = 1) {
-  return callHandler(pullPost, env, '/api/sync/pull', { cookie, body: { since, generation } });
+  return syncHandler(pullPost, env, '/api/sync/pull', { cookie, body: { since, generation } });
 }
 const live = (env, userId) => readLiveLibrary(env.USER_DB, userId);
 const status = response => response.body.results.map(result => result.status);
@@ -60,6 +74,20 @@ const status = response => response.body.results.map(result => result.status);
   assert.equal((await push(env, cookie, Array.from({ length: SYNC_LIMITS.maxOps + 1 }, (_, i) => item('a:' + i)))).status, 400);
   assert.equal((await push(env, cookie, [item('a:1')], 2)).body.code, 'RESYNC', 'generation 对不上');
   assert.equal((await pull(env, cookie, -1)).status, 400);
+  const oldPage = await callHandler(pullPost, env, '/api/sync/pull', { cookie, body: { since: 0, generation: 1 } });
+  assert.equal(oldPage.body.code, 'CLIENT_OUTDATED');
+  const other = await signInAs(env, 'other-sync-auth@example.com');
+  advance(25 * 60 * 60 * 1000);
+  const stalePage = await syncHandler(pullPost, env, '/api/sync/pull', {
+    cookie: other.cookie, expectedUserId: accountByCookie.get(cookie), body: { since: 0, generation: 1 },
+  });
+  assert.equal(stalePage.body.code, 'ACCOUNT_CHANGED');
+  assert.equal(stalePage.headers.has('set-cookie'), false);
+  const before = env.USER_DB.rows('SELECT renewed_at FROM sessions WHERE user_id = ?', other.userId)[0].renewed_at;
+  const background = await pull(env, other.cookie, 0);
+  assert.equal(background.status, 200);
+  assert.equal(background.headers.has('set-cookie'), false);
+  assert.equal(env.USER_DB.rows('SELECT renewed_at FROM sessions WHERE user_id = ?', other.userId)[0].renewed_at, before);
 }
 
 // 基本上传、拉取与重放。
@@ -276,28 +304,28 @@ const status = response => response.body.results.map(result => result.status);
   const day2 = beijingDay(now());
   await push(env, cookie, [op('item.del', { key: 'h:1' })]);
   assert.ok(env.USER_SNAPSHOTS.objects.has(`users/${userId}/${day2}.json.gz`));
-  const list = await callHandler(listGet, env, '/api/sync/snapshots', { method: 'GET', cookie });
+  const list = await syncHandler(listGet, env, '/api/sync/snapshots', { method: 'GET', cookie });
   assert.equal(list.body.snapshots.length, 1);
   const [listed] = list.body.snapshots;
   assert.deepEqual([listed.day, listed.items, listed.folders], [day2, 2, 1]);
   assert.ok(listed.bytes > 0 && listed.createdAt === now(), '带大小和留存时刻');
-  const doc = await callHandler(dayGet, env, `/api/sync/snapshots/${day2}`, { method: 'GET', cookie, params: { day: day2 } });
+  const doc = await syncHandler(dayGet, env, `/api/sync/snapshots/${day2}`, { method: 'GET', cookie, params: { day: day2 } });
   assert.equal(doc.status, 200);
   assert.equal(doc.body.library.format, 'novelai-tag-favorites-library');
   assert.equal(doc.body.library.presetsSeeded, 1);
   assert.deepEqual(doc.body.library.items.map(i => [i.key, i.note]), [['h:1', '旧备注'], ['h:2', '']], '是删除前的状态');
   assert.deepEqual(doc.body.library.memberships, [{ itemKey: 'h:1', folderId: 'fd_h', addedAt: null }]);
-  assert.equal((await callHandler(dayGet, env, `/api/sync/snapshots/${day1}`, { method: 'GET', cookie, params: { day: day1 } })).status, 404);
-  assert.equal((await callHandler(dayGet, env, '/api/sync/snapshots/x', { method: 'GET', cookie, params: { day: '../x' } })).status, 404);
+  assert.equal((await syncHandler(dayGet, env, `/api/sync/snapshots/${day1}`, { method: 'GET', cookie, params: { day: day1 } })).status, 404);
+  assert.equal((await syncHandler(dayGet, env, '/api/sync/snapshots/x', { method: 'GET', cookie, params: { day: '../x' } })).status, 404);
 
   // 别的账号读不到。
   const other = await signInAs(env, 'history-other@example.com');
-  assert.deepEqual((await callHandler(listGet, env, '/api/sync/snapshots', { method: 'GET', cookie: other.cookie })).body.snapshots, []);
-  assert.equal((await callHandler(dayGet, env, `/api/sync/snapshots/${day2}`, { method: 'GET', cookie: other.cookie, params: { day: day2 } })).status, 404);
+  assert.deepEqual((await syncHandler(listGet, env, '/api/sync/snapshots', { method: 'GET', cookie: other.cookie })).body.snapshots, []);
+  assert.equal((await syncHandler(dayGet, env, `/api/sync/snapshots/${day2}`, { method: 'GET', cookie: other.cookie, params: { day: day2 } })).status, 404);
 
   // 8 天后不再列出（R2 生命周期规则会删掉对象）。
   advance(8 * 24 * 60 * 60 * 1000);
-  assert.ok(!(await callHandler(listGet, env, '/api/sync/snapshots', { method: 'GET', cookie })).body.snapshots.some(s => s.day === day2));
+  assert.ok(!(await syncHandler(listGet, env, '/api/sync/snapshots', { method: 'GET', cookie })).body.snapshots.some(s => s.day === day2));
 
   // 180 天后：删除标记被清理，旧游标必须整份重拉。
   const oldCursor = (await pull(env, cookie, 0)).body.cursor;
@@ -310,6 +338,38 @@ const status = response => response.body.results.map(result => result.status);
   assert.ok(env.USER_DB.rows('SELECT purged_before_seq FROM sync_state WHERE user_id = ?', userId)[0].purged_before_seq > 0);
   assert.equal((await pull(env, cookie, oldCursor - 2)).body.code, 'RESYNC');
   assert.equal((await pull(env, cookie, 0)).status, 200);
+}
+
+// 同日另一上传抢先完成后，迟来的旧上传不能用新状态覆盖当天的历史。
+{
+  const env = makeAccountEnv();
+  const { cookie } = await signInAs(env, 'history-race@example.com');
+  await push(env, cookie, [item('r:1'), item('r:2')]);
+  advance(24 * 60 * 60 * 1000);
+  const day = beijingDay(now());
+  const db = env.USER_DB;
+  const originalBatch = db.batch.bind(db);
+  const reading = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  let paused = false;
+  db.batch = async statements => {
+    if (!paused && statements[0]?.sql.includes('SELECT item_key, added_at, note FROM fav_items')) {
+      paused = true;
+      reading.resolve();
+      await resume.promise;
+    }
+    return originalBatch(statements);
+  };
+  const stale = push(env, cookie, [item('r:3')]);
+  await reading.promise;
+  try {
+    assert.equal((await push(env, cookie, [op('item.del', { key: 'r:1' })])).status, 200);
+  } finally {
+    resume.resolve();
+  }
+  assert.equal((await stale).body.code, 'RETRY');
+  const snapshot = await syncHandler(dayGet, env, '/api/sync/snapshots/' + day, { method: 'GET', cookie, params: { day } });
+  assert.deepEqual(snapshot.body.library.items.map(row => row.key), ['r:1', 'r:2']);
 }
 
 // 账号之间完全隔离：同样的 key / 夹 ID 各算各的。

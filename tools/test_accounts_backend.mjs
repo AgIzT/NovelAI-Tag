@@ -10,11 +10,12 @@ import { onRequestPost as emailPost } from '../functions/api/account/email.js';
 import { onRequestPost as deletePost } from '../functions/api/account/delete.js';
 import {
   ACCOUNT_COOKIE, CODE_TTL_MS, SESSIONS_PER_USER, SESSION_RENEW_MS, SESSION_TTL_MS, SIGNUP_CLOSED_MESSAGE, codeMail, createSession,
-  emailHash, generateCode, maskEmail, normalizeEmail, signupOpen, uidRange,
+  consumeCode, emailHash, generateCode, maskEmail, normalizeEmail, signupOpen, storeCode, uidRange,
 } from '../functions/_account.js';
 import { validateMessage } from '../workers/account-mailer/worker.js';
 
-const MIGRATION = await readMigrationsFrom('migrations-users', '0001_accounts.sql', '0002_favorites_sync.sql', '0003_account_numbers.sql', '0004_sync_read_costs.sql');
+const MIGRATION = await readMigrationsFrom('migrations-users', '0001_accounts.sql', '0002_favorites_sync.sql',
+  '0003_account_numbers.sql', '0004_sync_read_costs.sql', '0005_account_deletions.sql');
 const ORIGIN = 'https://accounts.example.test';
 const SECRET = 'test-account-secret-0123456789abcdef0123456789';
 
@@ -43,16 +44,18 @@ function makeEnv(overrides = {}) {
     ACCOUNT_EMAIL_FROM: 'noreply@naitag.com',
     USER_DB: new SqliteD1(MIGRATION),
     USER_SNAPSHOTS: new MemoryR2(),
+    STRINGS_BUCKET: new MemoryR2(),
     ACCOUNT_MAILER: fakeMailer(),
     ...overrides,
   };
 }
 
-function request(path, { method = 'POST', body, cookie, origin = ORIGIN, ip = '203.0.113.7' } = {}) {
+function request(path, { method = 'POST', body, cookie, origin = ORIGIN, ip = '203.0.113.7', renew = false } = {}) {
   const headers = { 'cf-connecting-ip': ip };
   if (method === 'POST') headers['content-type'] = 'application/json';
   if (origin) headers.origin = origin;
   if (cookie) headers.cookie = cookie;
+  if (renew) headers['x-account-renew'] = '1';
   return new Request(ORIGIN + path, { method, headers, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined });
 }
 
@@ -179,10 +182,10 @@ async function signIn(env, email, options = {}) {
   assert.equal(again.login.body.created, false);
   assert.equal(env.USER_DB.rows('SELECT COUNT(*) AS n FROM users')[0].n, 1);
 
-  // 坏 Cookie、伪造 Cookie 都是 401，并清掉 Cookie。
+  // 401 响应不能误清除另一标签页较新的登录 Cookie。
   const forged = await call(meGet, env, '/api/account/me', { method: 'GET', cookie: `${ACCOUNT_COOKIE}=${'A'.repeat(43)}` });
   assert.equal(forged.status, 401);
-  assert.match(forged.setCookie, /Max-Age=0/);
+  assert.equal(forged.setCookie, '');
 }
 
 // 验证码：60 秒内不能重发、错满 5 次作废、过期作废。
@@ -317,19 +320,30 @@ async function signIn(env, email, options = {}) {
   advance(61 * 1000);
   const second = await signIn(env, 'dave@example.com', { ip: '198.51.100.2' });
   advance(SESSION_RENEW_MS + 1);
-  const renewed = await call(meGet, env, '/api/account/me', { method: 'GET', cookie: first.cookie });
+  const renewed = await call(meGet, env, '/api/account/me', { method: 'GET', cookie: first.cookie, renew: true });
   assert.equal(renewed.status, 200);
   assert.match(renewed.setCookie, new RegExp(`^${ACCOUNT_COOKIE}=`), '超过一天顺带续期');
 
-  const out = await call(logoutPost, env, '/api/account/logout', { cookie: first.cookie });
+  const passive = await call(meGet, env, '/api/account/me', { method: 'GET', cookie: second.cookie });
+  assert.equal(passive.status, 200);
+  assert.equal(passive.setCookie, '');
+  const expectedUserId = first.login.body.user.id;
+  const stale = await call(logoutPost, env, '/api/account/logout', {
+    cookie: second.cookie, body: { all: true, expectedUserId: 'different-account-id' },
+  });
+  assert.equal(stale.body.code, 'ACCOUNT_CHANGED');
+  assert.equal(stale.setCookie, '');
+  assert.equal((await call(logoutPost, env, '/api/account/logout', { cookie: first.cookie })).body.code, 'CLIENT_OUTDATED');
+  const out = await call(logoutPost, env, '/api/account/logout', { cookie: first.cookie, body: { expectedUserId } });
   assert.equal(out.status, 200);
-  assert.match(out.setCookie, /Max-Age=0/);
+  assert.equal(out.setCookie, '', '旧账号的退出回包不改写新登录的 Cookie');
   assert.equal((await call(meGet, env, '/api/account/me', { method: 'GET', cookie: first.cookie })).status, 401);
+  assert.equal((await call(meGet, env, '/api/account/me', { method: 'GET', cookie: first.cookie, renew: true })).setCookie, '');
   assert.equal((await call(meGet, env, '/api/account/me', { method: 'GET', cookie: second.cookie })).status, 200);
 
   advance(61 * 1000);
   const third = await signIn(env, 'dave@example.com', { ip: '198.51.100.3' });
-  assert.equal((await call(logoutPost, env, '/api/account/logout', { cookie: third.cookie, body: { all: true } })).status, 200);
+  assert.equal((await call(logoutPost, env, '/api/account/logout', { cookie: third.cookie, body: { all: true, expectedUserId } })).status, 200);
   for (const session of [second, third]) {
     assert.equal((await call(meGet, env, '/api/account/me', { method: 'GET', cookie: session.cookie })).status, 401);
   }
@@ -403,7 +417,7 @@ async function signIn(env, email, options = {}) {
   const removed = await call(deletePost, env, '/api/account/delete', { cookie: erin.cookie, body: { email: 'erin@example.com', code } });
   assert.equal(removed.status, 200);
   assert.equal(removed.body.snapshotsRemoved, 1);
-  assert.match(removed.setCookie, /Max-Age=0/);
+  assert.equal(removed.setCookie, '');
   for (const table of ['users', 'sessions', 'sync_state', 'fav_items', 'fav_folders', 'fav_memberships', 'submission_owners']) {
     const column = table === 'users' ? 'id' : 'user_id';
     assert.equal(env.USER_DB.rows(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} = ?`, erinId)[0].n, 0, table);
@@ -515,6 +529,86 @@ async function signIn(env, email, options = {}) {
   env.ACCOUNT_UID_RANGE = '1000-1999';
   assert.equal(await signupOpen(env), false, '正式站发过号后内测号段不再注册');
   assert.equal((await signIn(env, 'owner@example.com', { ip: '198.51.100.55' })).login.body.user.uid, 1);
+}
+
+{
+  const env = makeEnv();
+  const email = 'concurrent-code@example.com';
+  const replies = await Promise.all([
+    sendCode(env, email, { ip: '198.51.100.70' }),
+    sendCode(env, email, { ip: '198.51.100.71' }),
+  ]);
+  assert.deepEqual(replies.map(result => result.status).sort(), [200, 429]);
+  assert.equal(env.ACCOUNT_MAILER.sent.length, 1, '并发发码只能发出一封');
+}
+
+{
+  const env = makeEnv();
+  const email = 'mail-retry@example.com';
+  let finishFirst, mailStarted;
+  const pendingMail = new Promise(resolve => { finishFirst = resolve; });
+  const seenMail = new Promise(resolve => { mailStarted = resolve; });
+  const send = env.ACCOUNT_MAILER.fetch.bind(env.ACCOUNT_MAILER);
+  let calls = 0;
+  env.ACCOUNT_MAILER.fetch = async (url, init) => {
+    if (++calls !== 1) return send(url, init);
+    mailStarted();
+    return pendingMail;
+  };
+  const early = sendCode(env, email);
+  await seenMail;
+  advance(61000);
+  assert.equal((await sendCode(env, email)).status, 200);
+  const currentCode = lastCode(env);
+  finishFirst(Response.json({ code: 'E_TEST_RETRY' }, { status: 500 }));
+  assert.equal((await early).status, 502);
+  const login = await call(loginPost, env, '/api/account/login', { body: { email, code: currentCode } });
+  assert.equal(login.status, 200, '较早的发信失败不能删掉后发的验证码');
+
+  const hash = await emailHash(env, 'intended-mailbox@example.com');
+  const owner = { hash, purpose: 'change-email', userId: login.body.user.id };
+  const issued = await storeCode(env, owner);
+  const wrongAccount = { ...owner, userId: 'other-account', code: issued.code };
+  assert.equal((await consumeCode(env, wrongAccount)).attemptsLeft, 0);
+  assert.equal(env.USER_DB.rows('SELECT attempts FROM login_codes WHERE email_hash = ?', hash)[0].attempts, 0);
+  assert.equal((await consumeCode(env, { ...owner, code: issued.code })).ok, true);
+}
+
+{
+  const env = makeEnv();
+  const email = 'snapshot-cleanup@example.com';
+  const { cookie, login } = await signIn(env, email);
+  const userId = login.body.user.id;
+  const deletePath = '/api/account/delete';
+  const issue = async () => {
+    advance(61000);
+    assert.equal((await sendCode(env, email, { cookie, purpose: 'delete' })).status, 200);
+    return { cookie, body: { email, code: lastCode(env) } };
+  };
+  const pendingDay = '2026-11-28';
+  const pendingKey = `users/${userId}/${pendingDay}.json.gz`;
+  const existingKey = `users/${userId}/2026-11-29.json.gz`;
+  await env.USER_SNAPSHOTS.put(existingKey, 'existing synthetic snapshot');
+  env.USER_DB.sqlite.prepare('INSERT INTO account_snapshot_writes VALUES (?, ?, ?, ?)')
+    .run(userId, 'pending', pendingDay, Date.now() + 5 * 60 * 1000);
+  const pending = await call(deletePost, env, deletePath, await issue());
+  assert.equal(pending.status, 503, '活动中的快照写入要先处理完');
+  assert.equal(env.USER_DB.rows('SELECT COUNT(*) AS n FROM users WHERE id = ?', userId)[0].n, 1);
+  assert.ok(await env.USER_SNAPSHOTS.head(existingKey));
+  advance(5 * 60 * 1000);
+  const removeSnapshots = env.USER_SNAPSHOTS.delete.bind(env.USER_SNAPSHOTS);
+  env.USER_SNAPSHOTS.delete = async () => { throw new Error('test snapshot delete unavailable'); };
+  assert.equal((await call(deletePost, env, deletePath, await issue())).status, 503);
+  assert.equal(env.USER_DB.rows('SELECT COUNT(*) AS n FROM users WHERE id = ?', userId)[0].n, 1);
+  env.USER_SNAPSHOTS.delete = removeSnapshots;
+  assert.equal((await call(deletePost, env, deletePath, await issue())).status, 200);
+  assert.equal(env.USER_DB.rows('SELECT COUNT(*) AS n FROM users WHERE id = ?', userId)[0].n, 0);
+  assert.equal(await env.USER_SNAPSHOTS.head(existingKey), null);
+  const fence = await env.USER_SNAPSHOTS.get(pendingKey);
+  assert.equal(await fence.text(), '', '空标记不含用户收藏');
+  assert.equal(await env.USER_SNAPSHOTS.put(pendingKey, 'late synthetic snapshot', {
+    onlyIf: new Headers({ 'if-none-match': '*' }),
+  }), null, '延迟的条件首写不能恢复已清空的快照');
 }
 
 Date.now = realNow;

@@ -2,7 +2,7 @@
 
 import { json } from '../../_lib.js';
 import {
-  ACCOUNT_RATE_RULES, accountsReady, badCode, consumeAccountRate, consumeCode, crossOrigin, emailHash, fail,
+  ACCOUNT_RATE_RULES, accountDeleting, accountDeletionMode, accountsReady, badCode, consumeAccountRate, consumeCode, crossOrigin, emailHash, fail,
   isSameOriginWrite, maskEmail, normalizeCode, normalizeEmail, rateLimited, readJsonBody, readSession, requestIp,
   serverError, sessionHeaders, signedOut, unavailable,
 } from '../../_account.js';
@@ -23,7 +23,8 @@ export async function onRequestPost(context) {
   try {
     const now = Date.now();
     const session = await readSession(env, request, now);
-    if (!session) return signedOut(request);
+    if (!session) return signedOut();
+    if (await accountDeletionMode(env, session.userId)) return accountDeleting();
     const headers = sessionHeaders(session);
     const rate = await consumeAccountRate(env, [{ rule: ACCOUNT_RATE_RULES.verifyIp, identifier: requestIp(request) }], now);
     if (!rate.allowed) return rateLimited(rate.retryAfter);
@@ -36,6 +37,7 @@ export async function onRequestPost(context) {
       changed = await env.USER_DB.prepare(`
         UPDATE users SET email_hash = ?, email_masked = ?, email_changed_at = ?
         WHERE id = ? AND NOT EXISTS (SELECT 1 FROM users WHERE email_hash = ? AND id <> ?)
+          AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = users.id)
         RETURNING id
       `).bind(hash, masked, now, session.userId, hash, session.userId).all();
     } catch (error) {
@@ -44,6 +46,7 @@ export async function onRequestPost(context) {
       else throw error;
     }
     if (!changed.results || !changed.results.length) {
+      if (await accountDeletionMode(env, session.userId)) return accountDeleting();
       return fail(409, 'EMAIL_TAKEN', '这个邮箱已在另一个账号使用', headers);
     }
     return json({ ok: true, user: { ...session.user, emailMasked: masked } }, 200, headers);

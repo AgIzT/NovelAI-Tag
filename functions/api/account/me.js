@@ -8,8 +8,10 @@ export async function onRequestGet(context) {
   const { env, request } = context;
   if (!accountsReady(env)) return unavailable();
   try {
-    const session = await readSession(env, request);
-    if (!session) return signedOut(request);
+    // 新页面在和登录共用的浏览器锁内请求续期。普通探测不写 Cookie。
+    const renew = request.headers.get('x-account-renew') === '1';
+    const session = await readSession(env, request, Date.now(), { renew });
+    if (!session) return signedOut();
     return json({ ok: true, user: session.user }, 200, sessionHeaders(session));
   } catch (error) {
     return serverError('account me failed', error);

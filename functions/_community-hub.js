@@ -123,17 +123,28 @@ export function duplicateHints(records, candidates) {
   const byHash = new Map();
   for (const record of candidates) {
     for (const [index, im] of (record.images || []).entries()) {
-      if (!im.contentHash) continue;
-      const matches = byHash.get(im.contentHash) || [];
-      matches.push({ id: record.id, index });
+      if (!im?.contentHash) continue;
+      const matches = byHash.get(im.contentHash) || new Map();
+      const match = matches.get(record.id);
+      if (match) {
+        if (match.index !== index) match.multiple = true;
+      } else if (matches.size < 7) {
+        // 最多排除本图所在的一条记录，预留第七个 ID 就能保留原先的六条提示。
+        matches.set(record.id, { index, multiple: false });
+      }
       byHash.set(im.contentHash, matches);
     }
   }
   return records.map(record => ({
     ...record,
     duplicateImages: (record.images || []).flatMap((image, index) => {
-      const others = (byHash.get(image.contentHash) || []).filter(hit => hit.id !== record.id || hit.index !== index);
-      return others.length ? [{ index, ids: [...new Set(others.map(hit => hit.id))].slice(0, 6) }] : [];
+      const ids = [];
+      for (const [id, match] of byHash.get(image?.contentHash) || []) {
+        if (id === record.id && match.index === index && !match.multiple) continue;
+        ids.push(id);
+        if (ids.length === 6) break;
+      }
+      return ids.length ? [{ index, ids }] : [];
     }),
   }));
 }

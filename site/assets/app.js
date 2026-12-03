@@ -500,6 +500,7 @@ function setupCommunityIntegration() {
   initCommunityHub({ loadCodex, applyFilter, openEntry, refresh: refreshCommunityView });
   initCommunityActions({
     getEntries: () => communitySource.peek()?.entries || [],
+    trackLikeUpdate: communitySource.trackLikeUpdate,
     refreshEntries: () => refreshCommunityView(),
     openEntry: (entry, options) => openEntry(entry, { ...options, historyMode: 'replace' }),
   });

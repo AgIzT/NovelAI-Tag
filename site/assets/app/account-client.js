@@ -16,6 +16,7 @@ const URLS = Object.freeze({
 });
 const EMAIL_RE = /^[^\s@<>()",;:]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
 const CODE_RE = /^\d{6}$/;
+const SESSION_LOCK = 'fadian-account-session';
 
 export class AccountError extends Error {
   constructor(code, message, { status = 0, retryAfter = 0, siteKey = '' } = {}) {
@@ -43,7 +44,7 @@ function safeStorage(storage) {
   try { return storage || globalThis.localStorage || null; } catch { return null; }
 }
 
-// 本机标记只说明「这台设备登录过」，用来让没登录过的访客不发任何账号请求；真实状态以 /me 为准。
+// 本机标记提供断网时的界面线索；真实状态以 /me 为准。
 export function readAccountHint(storage) {
   try {
     const value = JSON.parse(safeStorage(storage)?.getItem(ACCOUNT_HINT_KEY) || 'null');
@@ -59,13 +60,16 @@ export function clearAccountHint(storage) {
   try { safeStorage(storage)?.removeItem(ACCOUNT_HINT_KEY); } catch {}
 }
 
-async function send(url, { method = 'POST', body, fetch: fetchImpl = globalThis.fetch, storage } = {}) {
+async function send(url, { method = 'POST', body, passive = false, renew = false, fetch: fetchImpl = globalThis.fetch, storage } = {}) {
   const hintId = readAccountHint(storage)?.id;
+  const headers = method === 'POST' ? { 'content-type': 'application/json' } : {};
+  if (renew) headers['x-account-renew'] = '1';
+  if (passive) headers['x-account-passive'] = '1';
   let response;
   try {
     response = await fetchImpl(url, {
       method,
-      headers: method === 'POST' ? { 'content-type': 'application/json' } : {},
+      headers,
       body: method === 'POST' ? JSON.stringify(body || {}) : undefined,
       cache: 'no-store',
       credentials: 'same-origin',
@@ -111,32 +115,56 @@ function checkedPair(email, code) {
   return { email: normalizedEmail, code: normalizedCode };
 }
 
+// 服务端用 Set-Cookie 返回登录或续期结果。同源页面共用锁，按请求顺序应用这些结果。
+function withSessionLock(task, getLocks = () => globalThis.navigator?.locks) {
+  const locks = getLocks();
+  return locks?.request ? locks.request(SESSION_LOCK, () => task(true)) : task(false);
+}
+
 // 填码登录。返回 { user, created }；created 为 true 表示这次新建了账号。
 export async function signIn(email, code, options = {}) {
-  const data = await send(URLS.login, { ...options, body: checkedPair(email, code) });
-  const account = user(data);
-  writeHint(options.storage, account);
-  return { user: account, created: data.created === true };
+  const body = checkedPair(email, code);
+  return withSessionLock(async () => {
+    const data = await send(URLS.login, { ...options, body });
+    const account = user(data);
+    writeHint(options.storage, account);
+    return { user: account, created: data.created === true };
+  }, options.getLocks);
 }
 
 // 当前账号；没登录返回 null。账号功能没开时抛出 code 为 UNAVAILABLE 的错误，界面应隐藏入口。
 export async function currentUser(options = {}) {
   const initialId = readAccountHint(options.storage)?.id;
-  try {
-    const account = user(await send(URLS.me, { ...options, method: 'GET' }));
-    const latestId = readAccountHint(options.storage)?.id;
-    if (latestId !== initialId && latestId !== account.id) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
-    writeHint(options.storage, account);
-    return account;
-  } catch (error) {
-    if (error.code === 'SIGNED_OUT') return null;
-    throw error;
-  }
+  const read = async renew => {
+    if (renew && readAccountHint(options.storage)?.id !== initialId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+    try {
+      const account = user(await send(URLS.me, { ...options, method: 'GET', renew, passive: !renew }));
+      const latestId = readAccountHint(options.storage)?.id;
+      if (latestId !== initialId && latestId !== account.id) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+      writeHint(options.storage, account);
+      return account;
+    } catch (error) {
+      if (error.code === 'SIGNED_OUT') return null;
+      throw error;
+    }
+  };
+  return initialId && options.passive !== true ? withSessionLock(read, options.getLocks) : read(false);
 }
 
-export async function signOut({ all = false } = {}, options = {}) {
-  await send(URLS.logout, { ...options, body: { all: all === true } });
-  clearAccountHint(options.storage);
+function assertExpectedAccount(storage, expectedUserId) {
+  const hintId = readAccountHint(storage)?.id;
+  if (hintId && hintId !== expectedUserId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+}
+
+export async function signOut({ all = false, expectedUserId } = {}, options = {}) {
+  const accountId = expectedUserId ?? readAccountHint(options.storage)?.id;
+  return withSessionLock(async () => {
+    if (options.stillCurrent && !options.stillCurrent()) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+    assertExpectedAccount(options.storage, accountId);
+    await send(URLS.logout, { ...options, body: { all: all === true, expectedUserId: accountId } });
+    assertExpectedAccount(options.storage, accountId);
+    clearAccountHint(options.storage);
+  }, options.getLocks);
 }
 
 export async function changeEmail(email, code, options = {}) {
@@ -148,11 +176,15 @@ export async function changeEmail(email, code, options = {}) {
 export async function deleteAccount(email, code, options = {}) {
   const pair = checkedPair(email, code);
   const withdrawSubmissions = options.withdrawSubmissions === true;
+  const accountId = options.expectedUserId ?? readAccountHint(options.storage)?.id;
+  assertExpectedAccount(options.storage, accountId);
   let data = await send(URLS.delete, { ...options, body: { ...pair, withdrawSubmissions } });
   // 账号下投稿多时服务端分批撤回或转匿名，按续办凭据接着发，直到注销完成。
   while (data.continuation) {
+    assertExpectedAccount(options.storage, accountId);
     data = await send(URLS.delete, { ...options, body: { email: pair.email, withdrawSubmissions, continuation: data.continuation } });
   }
+  assertExpectedAccount(options.storage, accountId);
   clearAccountHint(options.storage);
   return { snapshotsRemoved: Number(data.snapshotsRemoved) || 0 };
 }

@@ -61,13 +61,16 @@ export function createFavoritesBackupStore(store = defaultStore) {
   };
 
   const restore = async ({ backup, mode = 'merge', storage, codexes = [], preserveCommunity = false,
-    expectedCorruptRaw, expectedReplaceReview } = {}) => {
+    expectedCorruptRaw, expectedReplaceReview, stillCurrent } = {}) => {
     if (expectedCorruptRaw !== undefined && mode !== 'replace') {
       throw new FavoritesBackupError('INVALID_MODE', '当前收藏数据无法读取，只能选择覆盖恢复。');
     }
     let plan;
     let current;
     const committed = await store.commitLibrary(draft => {
+      if (stillCurrent && !stillCurrent()) {
+        throw new FavoritesBackupError('ACCOUNT_CHANGED', '账号或恢复窗口已变化，重新打开云端快照。');
+      }
       current = { communityIds: [], skippedCount: 0, atlasKeys: libraryKeys(draft), library: JSON.parse(JSON.stringify(draft)) };
       // 预览后可能已有另一标签页写入；拿锁后的 draft 才是恢复计划的当前值。
       plan = createLibraryRestorePlan({ backup, currentLibrary: draft, mode, codexes, preserveCommunity });

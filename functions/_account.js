@@ -89,6 +89,14 @@ export function mailDailyCap(env) {
   return Number.isInteger(value) && value > 0 ? value : DEFAULT_MAIL_DAILY_CAP;
 }
 
+export function deleteAccountUrl(env) {
+  return enabledFlag(env.ACCOUNT_DELETE_ON_MAIN) ? 'https://novelai.quicktagcloud.com/' : '';
+}
+
+export function deleteOnMain(url) {
+  return json({ ok: false, code: 'DELETE_ON_MAIN', error: '请到正式站登录后注销账号', deleteAccountUrl: url }, 409);
+}
+
 /* ---- 响应 ---- */
 
 export function fail(status, code, error, headers = {}) {
@@ -107,9 +115,8 @@ export function rateLimited(retryAfter) {
   return fail(429, 'RATE_LIMITED', '操作太频繁，几分钟后再试', { 'retry-after': String(retryAfter) });
 }
 
-export function signedOut(request) {
-  const headers = cookieValue(request, ACCOUNT_COOKIE) ? { 'set-cookie': clearSessionCookie() } : {};
-  return fail(401, 'SIGNED_OUT', '登录已失效，重新登录', headers);
+export function signedOut() {
+  return fail(401, 'SIGNED_OUT', '登录已失效，重新登录');
 }
 
 export function serverError(label, error) {
@@ -177,27 +184,31 @@ function codeHash(env, hash, purpose, code) {
 // 写入新码，覆盖同一邮箱同一用途的旧码。距上次发码不到 60 秒返回 { wait }。
 export async function storeCode(env, { hash, purpose, userId = null, now = Date.now() }) {
   const db = env.USER_DB;
-  const previous = rows(await db.prepare(`
-    SELECT created_at FROM login_codes WHERE email_hash = ? AND purpose = ? AND expires_at > ?
-  `).bind(hash, purpose, now).all())[0];
-  const createdAt = Number(previous && previous.created_at) || 0;
-  if (createdAt && now - createdAt < CODE_RESEND_MS) {
-    return { wait: Math.max(1, Math.ceil((createdAt + CODE_RESEND_MS - now) / 1000)) };
-  }
   const code = generateCode();
   const expiresAt = now + CODE_TTL_MS;
-  await db.prepare(`
-    INSERT INTO login_codes (email_hash, purpose, code_hash, user_id, attempts, created_at, expires_at)
-    VALUES (?, ?, ?, ?, 0, ?, ?)
-    ON CONFLICT (email_hash, purpose) DO UPDATE SET
-      code_hash = excluded.code_hash, user_id = excluded.user_id, attempts = 0,
-      created_at = excluded.created_at, expires_at = excluded.expires_at
-  `).bind(hash, purpose, await codeHash(env, hash, purpose, code), userId, now, expiresAt).run();
-  return { code, expiresAt };
+  const issueId = crypto.randomUUID();
+  const digest = await codeHash(env, hash, purpose, code);
+  const [stored, previous] = await db.batch([
+    db.prepare(`
+      INSERT INTO login_codes (email_hash, purpose, code_hash, user_id, attempts, created_at, expires_at, issue_id)
+      SELECT ?, ?, ?, ?, 0, ?, ?, ?
+      WHERE ? IS NULL OR EXISTS (SELECT 1 FROM users WHERE id = ?)
+      ON CONFLICT (email_hash, purpose) DO UPDATE SET
+        code_hash = excluded.code_hash, user_id = excluded.user_id, attempts = 0,
+        created_at = excluded.created_at, expires_at = excluded.expires_at, issue_id = excluded.issue_id
+      WHERE login_codes.created_at <= ? OR login_codes.expires_at <= ?
+      RETURNING issue_id
+    `).bind(hash, purpose, digest, userId, now, expiresAt, issueId, userId, userId, now - CODE_RESEND_MS, now),
+    db.prepare('SELECT created_at FROM login_codes WHERE email_hash = ? AND purpose = ?').bind(hash, purpose),
+  ]);
+  if (rows(stored).length) return { code, expiresAt, issueId };
+  const prior = rows(previous)[0];
+  return prior ? { wait: Math.max(1, Math.ceil((prior.created_at + CODE_RESEND_MS - now) / 1000)) } : { unavailable: true };
 }
 
-export async function discardCode(env, hash, purpose) {
-  await env.USER_DB.prepare('DELETE FROM login_codes WHERE email_hash = ? AND purpose = ?').bind(hash, purpose).run();
+export async function discardCode(env, hash, purpose, issueId) {
+  await env.USER_DB.prepare('DELETE FROM login_codes WHERE email_hash = ? AND purpose = ? AND issue_id = ?')
+    .bind(hash, purpose, issueId).run();
 }
 
 // 用一次即删：一条 DELETE … RETURNING 同时完成校验和作废。输错计数，错满 5 次作废。
@@ -207,20 +218,19 @@ export async function consumeCode(env, { hash, purpose, code, userId = null, now
   const digest = await codeHash(env, hash, purpose, code);
   const owner = userId == null ? 'user_id IS NULL' : 'user_id = ?';
   const ownerValues = userId == null ? [] : [userId];
-  const used = rows(await db.prepare(`
-    DELETE FROM login_codes
-    WHERE email_hash = ? AND purpose = ? AND code_hash = ? AND expires_at > ? AND attempts < ? AND ${owner}
-    RETURNING email_hash
-  `).bind(hash, purpose, digest, now, CODE_MAX_ATTEMPTS, ...ownerValues).all());
-  if (used.length) return { ok: true };
+  const scope = `email_hash = ? AND purpose = ? AND ${owner}`;
+  const scopeValues = [hash, purpose, ...ownerValues];
   const results = await db.batch([
-    db.prepare('UPDATE login_codes SET attempts = attempts + 1 WHERE email_hash = ? AND purpose = ? AND expires_at > ?')
-      .bind(hash, purpose, now),
-    db.prepare('DELETE FROM login_codes WHERE email_hash = ? AND purpose = ? AND (attempts >= ? OR expires_at <= ?)')
-      .bind(hash, purpose, CODE_MAX_ATTEMPTS, now),
-    db.prepare('SELECT attempts FROM login_codes WHERE email_hash = ? AND purpose = ?').bind(hash, purpose),
+    db.prepare(`DELETE FROM login_codes WHERE ${scope} AND code_hash = ? AND expires_at > ? AND attempts < ? RETURNING email_hash`)
+      .bind(...scopeValues, digest, now, CODE_MAX_ATTEMPTS),
+    db.prepare(`UPDATE login_codes SET attempts = attempts + 1 WHERE ${scope} AND expires_at > ?`)
+      .bind(...scopeValues, now),
+    db.prepare(`DELETE FROM login_codes WHERE ${scope} AND (attempts >= ? OR expires_at <= ?)`)
+      .bind(...scopeValues, CODE_MAX_ATTEMPTS, now),
+    db.prepare(`SELECT attempts FROM login_codes WHERE ${scope}`).bind(...scopeValues),
   ]);
-  const left = rows(results[2])[0];
+  if (rows(results[0]).length) return { ok: true };
+  const left = rows(results[3])[0];
   return { ok: false, attemptsLeft: left ? Math.max(0, CODE_MAX_ATTEMPTS - Number(left.attempts)) : 0 };
 }
 
@@ -373,10 +383,6 @@ export function sessionCookie(token) {
   return `${ACCOUNT_COOKIE}=${token}; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}; HttpOnly; Secure; SameSite=Lax`;
 }
 
-export function clearSessionCookie() {
-  return `${ACCOUNT_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
-}
-
 function sessionHash(env, token) {
   return rateIdentifier(env.ACCOUNT_SECRET, 'session-v1', token);
 }
@@ -385,22 +391,23 @@ function sessionHash(env, token) {
 export async function createSession(env, userId, now = Date.now()) {
   const db = env.USER_DB;
   const token = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)));
-  await db.batch([
+  const [, inserted] = await db.batch([
     db.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?').bind(userId, now),
     db.prepare(`
-      INSERT INTO sessions (token_hash, user_id, created_at, renewed_at, expires_at) VALUES (?, ?, ?, ?, ?)
-    `).bind(await sessionHash(env, token), userId, now, now, now + SESSION_TTL_MS),
+      INSERT INTO sessions (token_hash, user_id, created_at, renewed_at, expires_at)
+      SELECT ?, id, ?, ?, ? FROM users WHERE id = ? RETURNING token_hash
+    `).bind(await sessionHash(env, token), now, now, now + SESSION_TTL_MS, userId),
     db.prepare(`
       DELETE FROM sessions WHERE user_id = ? AND token_hash NOT IN (
         SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC, token_hash LIMIT ?
       )
     `).bind(userId, userId, SESSIONS_PER_USER),
   ]);
-  return token;
+  return rows(inserted).length ? token : null;
 }
 
 // 有效会话返回 { userId, tokenHash, user, cookie }；cookie 非空表示本次顺带续期。
-export async function readSession(env, request, now = Date.now()) {
+export async function readSession(env, request, now = Date.now(), { renew = false } = {}) {
   const token = cookieValue(request, ACCOUNT_COOKIE);
   if (!TOKEN_RE.test(token)) return null;
   const tokenHash = await sessionHash(env, token);
@@ -413,14 +420,17 @@ export async function readSession(env, request, now = Date.now()) {
   `).bind(tokenHash, now).all())[0];
   if (!row) return null;
   let cookie = '';
-  if (now - Number(row.renewed_at) >= SESSION_RENEW_MS) {
-    await db.prepare('UPDATE sessions SET renewed_at = ?, expires_at = ? WHERE token_hash = ?')
-      .bind(now, now + SESSION_TTL_MS, tokenHash).run();
+  if (renew && now - Number(row.renewed_at) >= SESSION_RENEW_MS) {
+    const renewed = await db.prepare('UPDATE sessions SET renewed_at = ?, expires_at = ? WHERE token_hash = ? RETURNING token_hash')
+      .bind(now, now + SESSION_TTL_MS, tokenHash).first();
+    if (!renewed) return null;
     cookie = sessionCookie(token);
   }
+  const deleteUrl = deleteAccountUrl(env);
   return {
     userId: String(row.user_id), tokenHash, cookie,
-    user: { id: String(row.user_id), uid: row.uid == null ? null : Number(row.uid), emailMasked: String(row.email_masked), createdAt: Number(row.created_at) },
+    user: { id: String(row.user_id), uid: row.uid == null ? null : Number(row.uid), emailMasked: String(row.email_masked),
+      createdAt: Number(row.created_at), ...(deleteUrl && { deleteAccountUrl: deleteUrl }) },
   };
 }
 
@@ -500,15 +510,40 @@ export async function userEmailHash(env, userId) {
   return row ? String(row.email_hash) : '';
 }
 
-// 注销：一个 batch 删掉账号、会话、云端收藏和投稿关联。云端历史在 R2，由调用方另删。
-export async function deleteUserRows(env, userId, hash, checkedSubmissions = null) {
+export function accountDeletionMode(env, userId) {
+  return env.USER_DB.prepare('SELECT mode FROM account_deletions WHERE user_id = ?').bind(userId).first('mode');
+}
+
+export function accountDeleting() {
+  return fail(409, 'ACCOUNT_DELETING', '账号正在注销，请先完成注销操作');
+}
+
+export async function beginAccountDeletion(env, userId, hash, mode) {
   const db = env.USER_DB;
-  const tables = ['fav_memberships', 'fav_folders', 'fav_items', 'sync_receipts', 'sync_state', 'submission_owners', 'sessions', 'account_numbers'];
-  // 账号存续期间关联只增不减。在同一事务核对走过的行数，防止漏撤游标之后新加入的投稿。
-  const guard = checkedSubmissions === null ? '' : ' AND (SELECT COUNT(*) FROM submission_owners WHERE user_id = ?) = ?';
-  const guardValues = checkedSubmissions === null ? [] : [userId, checkedSubmissions];
+  const [, job] = await db.batch([
+    db.prepare(`
+      INSERT INTO account_deletions (user_id, mode)
+      SELECT id, ? FROM users WHERE id = ? AND email_hash = ?
+      ON CONFLICT (user_id) DO NOTHING
+    `).bind(mode, userId, hash),
+    db.prepare(`SELECT d.mode FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE u.id = ? AND u.email_hash = ?`)
+      .bind(userId, hash),
+  ]);
+  return rows(job)[0]?.mode || '';
+}
+
+// 注销：一个 batch 删掉账号、会话、云端收藏和投稿关联。云端历史在 R2，由调用方另删。
+export async function deleteUserRows(env, userId, hash, mode, checkedSubmissions) {
+  const db = env.USER_DB;
+  const tables = ['fav_memberships', 'fav_folders', 'fav_items', 'sync_receipts', 'sync_state', 'submission_owners',
+    'sessions', 'account_numbers', 'account_snapshot_writes', 'account_deletions'];
   const results = await db.batch([
-    db.prepare(`DELETE FROM users WHERE id = ? AND email_hash = ?${guard} RETURNING id`).bind(userId, hash, ...guardValues),
+    db.prepare(`
+      DELETE FROM users WHERE id = ? AND email_hash = ?
+        AND EXISTS (SELECT 1 FROM account_deletions WHERE user_id = ? AND mode = ?)
+        AND (SELECT COUNT(*) FROM submission_owners WHERE user_id = ?) = ?
+      RETURNING id
+    `).bind(userId, hash, userId, mode, userId, checkedSubmissions),
     ...tables.map(table => db.prepare(`DELETE FROM ${table} WHERE user_id = ? AND NOT EXISTS (SELECT 1 FROM users WHERE id = ?)`)
       .bind(userId, userId)),
     db.prepare(`DELETE FROM login_codes WHERE NOT EXISTS (SELECT 1 FROM users WHERE id = ?)
@@ -518,20 +553,34 @@ export async function deleteUserRows(env, userId, hash, checkedSubmissions = nul
   return rows(results[0]).length > 0;
 }
 
-export async function deleteUserSnapshots(env, userId) {
+export async function deleteUserSnapshots(env, userId, now = Date.now()) {
+  const writes = rows(await env.USER_DB.prepare('SELECT DISTINCT day, expires_at FROM account_snapshot_writes WHERE user_id = ?')
+    .bind(userId).all());
+  if (writes.some(write => write.expires_at > now)) return null;
   const bucket = env.USER_SNAPSHOTS;
-  if (!bucket || typeof bucket.list !== 'function') return 0;
+  if (!bucket || typeof bucket.list !== 'function') throw new Error('snapshot bucket unavailable');
+  const prefix = `users/${userId}/`;
+  const fenced = new Set(writes.map(write => prefix + write.day + '.json.gz'));
+  for (const key of fenced) {
+    const fencedObject = await bucket.put(key, '', { customMetadata: { accountDeletionFence: '1' } });
+    if (!fencedObject) throw new Error('snapshot deletion fence not confirmed');
+  }
   let removed = 0;
   let cursor;
+  const deletable = [];
   do {
-    const page = await bucket.list({ prefix: `users/${userId}/`, cursor });
-    const keys = (page.objects || []).map(object => object.key);
-    if (keys.length) {
-      await bucket.delete(keys);
-      removed += keys.length;
+    const page = await bucket.list({ prefix, cursor, include: ['customMetadata'] });
+    for (const object of page.objects) {
+      if (!fenced.has(object.key) && object.customMetadata?.accountDeletionFence !== '1') deletable.push(object.key);
     }
+    if (page.truncated && (!page.cursor || page.cursor === cursor)) throw new Error('snapshot deletion cursor did not advance');
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
+  for (let start = 0; start < deletable.length; start += 1000) {
+    const keys = deletable.slice(start, start + 1000);
+    await bucket.delete(keys);
+    removed += keys.length;
+  }
   return removed;
 }
 

@@ -6,7 +6,9 @@
 import { NSFW_SUBMISSIONS_CLOSED } from '../site/assets/community/constants.js';
 import {
   err, cleanLine, imagePromptFields, listCommunityRecords, normalizeCommunityRecord, COMMUNITY_CATEGORIES,
+  rebuildCommunityAfterWrite, validId,
 } from './_lib.js';
+import { canonicalKey } from './_record-store.js';
 
 export const MODERATION_MODES = ['off', 'shadow', 'enforce'];
 export const MODERATION_SETTINGS_KEY = 'community/settings/moderation.json';
@@ -23,6 +25,7 @@ export const MODERATION_REJECT_REASONS = {
 };
 
 const JSON_META = { httpMetadata: { contentType: 'application/json; charset=utf-8' } };
+const PUBLICATION_PREFIX = 'community/moderation-publication/v1/';
 
 export async function readModerationSettings(bucket) {
   try {
@@ -31,6 +34,7 @@ export async function readModerationSettings(bucket) {
     const value = await object.json();
     return {
       mode: MODERATION_MODES.includes(value?.mode) ? value.mode : 'off',
+      etag: object.etag,
       updatedAt: Number(value?.updatedAt) || 0,
       by: cleanLine(value?.by, 20),
       note: cleanLine(value?.note, 200),
@@ -41,11 +45,43 @@ export async function readModerationSettings(bucket) {
 }
 
 // by：admin 是维护者在审核页切的，runner 是服务器自检不过自动降档。
-export async function writeModerationSettings(bucket, mode, { now = Date.now(), by = 'admin', note = '' } = {}) {
+export async function writeModerationSettings(bucket, mode, { now = Date.now(), by = 'admin', note = '', expectedEtag } = {}) {
   if (!MODERATION_MODES.includes(mode)) throw Object.assign(new Error('机审开关只能是关、只给建议或自动处理'), { status: 400 });
-  const value = { mode, updatedAt: now, by: cleanLine(by, 20), note: cleanLine(note, 200) };
-  await bucket.put(MODERATION_SETTINGS_KEY, JSON.stringify(value), JSON_META);
-  return value;
+  const value = { mode, updatedAt: now, by: cleanLine(by, 20), note: cleanLine(note, 200), revision: crypto.randomUUID() };
+  const written = await bucket.put(MODERATION_SETTINGS_KEY, JSON.stringify(value), {
+    ...JSON_META, ...(expectedEtag && { onlyIf: { etagMatches: expectedEtag } }),
+  });
+  return written ? value : null;
+}
+
+// 先于稿件状态写下重建任务。结果未知时保留，下一轮取稿可以恢复公开投影。
+export async function prepareModerationPublication(bucket, id, revision, { alreadyCommitted = false } = {}) {
+  const key = `${PUBLICATION_PREFIX}${id}/${revision}.json`;
+  if (alreadyCommitted) return await bucket.head(key) ? key : '';
+  await bucket.put(key, '{}', { onlyIf: new Headers({ 'if-none-match': '*' }) });
+  return key;
+}
+
+export async function repairModerationPublications(env, committed = null) {
+  const bucket = env.STRINGS_BUCKET;
+  let keys = committed;
+  if (!keys) {
+    const page = await bucket.list({ prefix: PUBLICATION_PREFIX, limit: 400 });
+    keys = [];
+    for (let index = 0; index < page.objects.length; index += 6) {
+      const group = page.objects.slice(index, index + 6);
+      const ready = await Promise.all(group.map(async ({ key }) => {
+        const [id, file] = key.slice(PUBLICATION_PREFIX.length).split('/');
+        if (!validId(id) || !/^\d+\.json$/.test(file || '')) return null;
+        const current = await bucket.head(canonicalKey('community', id));
+        return Number(current?.customMetadata?.revision) > Number.parseInt(file, 10) ? key : null;
+      }));
+      keys.push(...ready.filter(Boolean));
+    }
+  }
+  if (!keys.length) return;
+  await rebuildCommunityAfterWrite(env);
+  await bucket.delete(keys);
 }
 
 export async function readModerationHeartbeat(bucket) {
@@ -196,6 +232,6 @@ export async function serveCommunityAsset(env, key) {
 
 export async function moderationStatus(env) {
   const bucket = env.STRINGS_BUCKET;
-  const [settings, heartbeat] = await Promise.all([readModerationSettings(bucket), readModerationHeartbeat(bucket)]);
+  const [{ etag, ...settings }, heartbeat] = await Promise.all([readModerationSettings(bucket), readModerationHeartbeat(bucket)]);
   return { ...settings, heartbeat, online: heartbeatFresh(heartbeat) };
 }

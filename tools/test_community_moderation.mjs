@@ -7,7 +7,7 @@ import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functio
 import { onRequestGet as modGet, onRequestPost as modPost } from '../functions/api/moderate/community/[[path]].js';
 import { notifyCommunitySubmission } from '../functions/_community-notify.js';
 import { findCommunityRecord } from '../functions/_lib.js';
-import { MODERATION_HEARTBEAT_KEY, MODERATION_REJECT_REASONS } from '../functions/_community-moderation.js';
+import { MODERATION_HEARTBEAT_KEY, MODERATION_REJECT_REASONS, MODERATION_SETTINGS_KEY } from '../functions/_community-moderation.js';
 
 // 共创机审：审核口令、拉稿、取图、写回结论（三档开关）、降档、通知分支、投稿限频。
 
@@ -195,6 +195,71 @@ const after = (await (await admin('moderation')).json()).moderation;
 assert.equal(after.mode, 'shadow');
 assert.equal(after.by, 'runner');
 assert.equal((await (await mod('downgrade', { method: 'POST', body: {} })).json()).changed, false, '已经不是自动处理时不动');
+
+// ---- 恢复已批准但未发布的稿件 ----
+env = makeEnv();
+await setMode('enforce');
+const publishOnRetry = await newPost();
+const publishOnPoll = await newPost();
+const candidates = (await pull()).items;
+const snapshotKey = 'community/community.json';
+const save = env.STRINGS_BUCKET.put.bind(env.STRINGS_BUCKET);
+env.STRINGS_BUCKET.put = (key, ...args) => {
+  if (key === snapshotKey) throw new Error('fixture unavailable');
+  return save(key, ...args);
+};
+const approvals = candidates.map(candidate => verdict(candidate, 'approve'));
+reply = await write(approvals);
+assert.match(reply.syncError, /公开列表同步未确认/);
+assert.equal((await findCommunityRecord(env, publishOnRetry.id)).status, 'approved');
+assert.equal((await findCommunityRecord(env, publishOnPoll.id)).status, 'approved');
+assert.equal(await env.STRINGS_BUCKET.get(snapshotKey), null);
+env.STRINGS_BUCKET.put = save;
+const publication = approvals.find(approval => approval.id === publishOnRetry.id);
+const firstRevision = (await findCommunityRecord(env, publication.id)).revision;
+reply = await write([publication]);
+assert.equal(reply.results[0].applied, 'approve');
+assert.equal((await findCommunityRecord(env, publication.id)).revision, firstRevision, '重试只补投影，不重复写稿件');
+await pull();
+assert.deepEqual((await env.STRINGS_BUCKET.list({ prefix: 'community/moderation-publication/v1/' })).objects, []);
+assert.deepEqual((await (await env.STRINGS_BUCKET.get(snapshotKey)).json()).entries.map(row => row.id).sort(),
+  [publishOnRetry.id, publishOnPoll.id].sort());
+
+// 模拟服务器没有再次发送同一结果，下一次取稿也能补发。
+const pollOnly = await newPost();
+const next = (await pull()).items.find(candidate => candidate.id === pollOnly.id);
+env.STRINGS_BUCKET.put = (key, ...args) => {
+  if (key === snapshotKey) throw new Error('fixture unavailable');
+  return save(key, ...args);
+};
+assert.ok((await write([verdict(next, 'approve')])).syncError);
+env.STRINGS_BUCKET.put = save;
+await pull();
+assert.ok((await (await env.STRINGS_BUCKET.get(snapshotKey)).json()).entries.some(row => row.id === pollOnly.id));
+
+// ---- 人工关停优先于已读取旧状态的自动降档，当批的后续结论也停止 ----
+env.STRINGS_BUCKET.afterGet = async key => {
+  if (key !== MODERATION_SETTINGS_KEY) return;
+  env.STRINGS_BUCKET.afterGet = null;
+  await setMode('off');
+};
+const notDowngraded = await (await mod('downgrade', { method: 'POST', body: {} })).json();
+assert.deepEqual(notDowngraded, { ok: true, mode: 'off', changed: false });
+await setMode('enforce');
+const inProgress = await newPost();
+const afterOff = await newPost();
+const queued = (await pull()).items;
+env.STRINGS_BUCKET.put = async (key, ...args) => {
+  const result = await save(key, ...args);
+  if (key === `community/records/${inProgress.id}.json`) await setMode('off');
+  return result;
+};
+reply = await write([inProgress, afterOff].map(item => verdict(queued.find(candidate => candidate.id === item.id), 'approve')));
+env.STRINGS_BUCKET.put = save;
+assert.equal(reply.results[0].applied, 'approve');
+assert.equal(reply.results[1].status, 409);
+assert.equal((await findCommunityRecord(env, afterOff.id)).status, 'pending');
+assert.equal((await pull()).mode, 'off');
 
 // ---- 投稿限频 ----
 // 只跑了 0004、没跑 0008：限频写不进去，照常收稿

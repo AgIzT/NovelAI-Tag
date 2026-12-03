@@ -23,7 +23,8 @@ export function createCommunityLikeButton(entry, className = '') {
   return createLikeButton(resolveEntry(communityId(entry), entry), className, {
     isEnabled: item => item?.communityFeatures?.likes === true,
     resolveEntry,
-    onChange: item => {
+    onChange: (item, pending) => {
+      actions.trackLikeUpdate?.(item, pending);
       entry.liked = item.liked;
       entry.likeCount = item.likeCount;
       for (const candidate of actions.getEntries()) {
@@ -124,7 +125,7 @@ export function initCommunityActions(options = {}) {
   });
   document.addEventListener('lightbox:rendered', event => renderLightboxLike(event.detail?.entry));
   document.addEventListener('community:updated', () => {
-    // 审核/下架刷新已打开的本机投稿状态；没有打开过面板时不触发懒加载。
-    dialogsPromise?.then(({ submissions }) => submissions.renderMySubmissions({ preserveEditor: true })).catch(() => {});
+    // 刷新已打开面板的私有回执。未打开面板时不加载模块或查询回执。
+    dialogsPromise?.then(({ submissions }) => submissions.refreshOpenMySubmissions()).catch(() => {});
   });
 }

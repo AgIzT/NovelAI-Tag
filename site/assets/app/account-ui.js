@@ -3,7 +3,7 @@
    由 app.js 在初始化后动态加载；本地版（body.local-edition）不加载。 */
 import { esc } from './utils.js';
 import { toast } from './feedback.js';
-import { bindBackdropDismiss, bindOutsideDismiss, closeMask, configureMask, isMaskOpen, openMask, trapFocus } from './modal.js';
+import { bindBackdropDismiss, bindOutsideDismiss, closeMask, configureMask, isMaskOpen, openMask, topInteractionLayer, trapFocus } from './modal.js';
 import { animateUi, setButtonBusy, shakeInvalid } from './ui-motion.js';
 import { closeMoreMenu } from './ui.js';
 import {
@@ -18,7 +18,7 @@ import { pendingClaimRecords } from '../community/owner-records.js';
 import { lastSyncedLabel, sizeLabel, snapshotLabel, syncStatusMeta, viewState } from './account-ui-state.js';
 
 function matrixTone(state) {
-  if (state === 'unlinked') return 'pending';
+  if (state === 'unlinked' || state === 'partial') return 'pending';
   return ['synced', 'syncing', 'pending', 'error', 'expired', 'guest'].includes(state) ? state : 'synced';
 }
 
@@ -37,6 +37,7 @@ function syncBadgeText(state) {
     case 'synced': return '云端一致';
     case 'syncing': return '传输中';
     case 'pending': return '待上传';
+    case 'partial': return '部分同步';
     case 'unlinked': return '待合并';
     case 'error': return '已中断';
     case 'expired': return '已过期';
@@ -45,6 +46,7 @@ function syncBadgeText(state) {
 }
 
 const AVAILABLE_KEY = 'fadian-account-available';
+const MAIN_ACCOUNT_URL = 'https://novelai.quicktagcloud.com/';
 const MOBILE = () => globalThis.matchMedia?.('(max-width:600px)').matches;
 const ICONS = Object.freeze({
   user: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>',
@@ -70,6 +72,8 @@ let renderQueued = false;
 let submissionLogin = null;
 let pendingClaims = 0;
 let claimRevision = 0;
+let connectRevision = 0;
+let accountSessionRevision = 0;
 
 function currentState() { return viewState({ user: ui.user, expired: ui.expired, status }); }
 function currentMeta() { return syncStatusMeta(currentState(), status, { online: globalThis.navigator?.onLine !== false }); }
@@ -78,6 +82,20 @@ function libraryCounts() {
   return { items: library.items.length, folders: library.folders.length };
 }
 function emailMasked() { return ui.user?.emailMasked || ui.lastEmail || readAccountHint()?.emailMasked || ''; }
+function captureAccountAction() {
+  const id = ui.user?.id;
+  const hint = readAccountHint()?.id;
+  const revision = accountSessionRevision;
+  if (!id || (hint && hint !== id)) return null;
+  return {
+    id,
+    current(allowClearedHint = false) {
+      const latest = readAccountHint()?.id;
+      return accountSessionRevision === revision && ui.user?.id === id
+        && (latest ? latest === id : allowClearedHint || !hint);
+    },
+  };
+}
 // 账号 UID：按注册先后编号，只显示给本人。
 function uidLabel() {
   const uid = ui.user?.uid ?? ui.lastUid ?? readAccountHint()?.uid;
@@ -475,6 +493,7 @@ function renderLoginCode(email, resendAfter = 60) {
 }
 
 async function afterLogin({ user }, interactive) {
+  ++accountSessionRevision;
   ui.user = user;
   ui.verified = true;
   ui.lastEmail = user.emailMasked;
@@ -495,28 +514,35 @@ async function afterLogin({ user }, interactive) {
 async function connectSync({ interactive }) {
   if (!ui.user) return;
   const userId = ui.user.id;
+  const origin = ui.dialog;
+  const originName = origin?.name;
+  const layer = topInteractionLayer();
+  const revision = ++connectRevision;
+  const sameAccount = () => revision === connectRevision && ui.user?.id === userId && !ui.expired;
+  const current = () => sameAccount()
+    && (!interactive || (ui.dialog === origin && ui.dialog?.name === originName && topInteractionLayer() === layer));
   if (sync.isLinked(userId)) {
     if (interactive) closeDialog();
     await sync.start({ userId });
     return;
   }
-  await sync.start({ userId });
-  let preview;
   try {
-    preview = await sync.previewLink({ userId });
+    await sync.start({ userId });
+    if (!current()) return;
+    const preview = await sync.previewLink({ userId });
+    if (!current()) return;
+    if (!preview.local || !preview.cloud) {
+      if (interactive) closeDialog();
+      await sync.link({ userId, mode: 'merge' });
+      if (!sameAccount() || sync.status().state === 'error') return;
+      if (preview.cloud && !preview.local) toast(`已从云端同步 ${preview.cloud} 条收藏`);
+      else if (preview.local && !preview.cloud) toast(`已将本机 ${preview.local} 条收藏同步到云端`);
+      return;
+    }
+    if (interactive) openMerge(preview);
   } catch (failure) {
-    if (interactive) { closeDialog(); toast(failure.message, '!'); }
-    return;
+    if (interactive && current()) { closeDialog(); toast(failure.message, '!'); }
   }
-  if (!preview.local || !preview.cloud) {
-    if (interactive) closeDialog();
-    await sync.link({ userId, mode: 'merge' });
-    if (sync.status().state === 'error') return;
-    if (preview.cloud && !preview.local) toast(`已从云端同步 ${preview.cloud} 条收藏`);
-    else if (preview.local && !preview.cloud) toast(`已将本机 ${preview.local} 条收藏同步到云端`);
-    return;
-  }
-  if (interactive) openMerge(preview);
 }
 
 /* ---------- 2. 首次合并预览 ---------- */
@@ -578,12 +604,14 @@ function openMerge(preview, historyMode) {
       exportButton.addEventListener('click', () => { mask.classList.add('is-stacked'); openBackupPanel(); });
       let off = null;
       confirm.addEventListener('click', async () => {
+        if (ui.user?.id !== userId) return;
+        const dialog = ui.dialog;
         const chosen = mode();
         showError(error, '');
         confirm.disabled = true;
         exportButton.disabled = true;
         progress.hidden = false;
-        ui.dialog.locked = true;
+        dialog.locked = true;
         off = sync.subscribe(next => {
           if (!next.progress?.total) return;
           const value = Math.round(next.progress.done / next.progress.total * 100);
@@ -591,17 +619,18 @@ function openMerge(preview, historyMode) {
           pct.textContent = `${value}%`;
           track?.setAttribute('aria-valuenow', String(value));
         });
-        await sync.link({ userId, mode: chosen });
-        off?.();
-        off = null;
-        if (ui.dialog) ui.dialog.locked = false;
+        let failure = null;
+        try { await sync.link({ userId, mode: chosen }); }
+        catch (error) { failure = error; }
+        finally { off?.(); off = null; dialog.locked = false; }
+        if (ui.dialog !== dialog || ui.user?.id !== userId) return;
         const after = sync.status();
-        if (after.state === 'error' || after.state === 'signed-out') {
+        if (failure || after.state === 'error' || after.state === 'signed-out') {
           if (!confirm.isConnected) return;
           progress.hidden = true;
           confirm.disabled = false;
           exportButton.disabled = false;
-          showError(error, after.error?.message || '同步没完成，重试一次');
+          showError(error, failure?.message || after.error?.message || '同步没完成，重试一次');
           return;
         }
         fill.style.width = '100%';
@@ -771,9 +800,11 @@ function mountHistory(body) {
       <div class="snap-list" data-list><p class="snap-empty"><span class="ui-loader" aria-hidden="true"></span>正在读取云端历史…</p></div>
     </section>`;
   const list = body.querySelector('[data-list]');
+  const account = captureAccountAction();
+  if (!account) return;
   let alive = true;
   sync.listSnapshots().then(snapshots => {
-    if (!alive || !list.isConnected) return;
+    if (!alive || !list.isConnected || !account.current()) return;
     if (!snapshots.length) {
       list.innerHTML = '<p class="snap-empty">还没有云端历史。</p>';
       return;
@@ -787,15 +818,16 @@ function mountHistory(body) {
         <button class="panel-action is-sm" type="button" data-restore="${index}">预览恢复</button>
       </div>`).join('');
     for (const button of list.querySelectorAll('[data-restore]')) {
-      button.addEventListener('click', () => openSnapshot(snapshots[Number(button.dataset.restore)]));
+      button.addEventListener('click', () => openSnapshot(snapshots[Number(button.dataset.restore)], account));
     }
   }).catch(failure => {
-    if (alive && list.isConnected) list.innerHTML = `<p class="inline-error">${esc(failure.message)}</p>`;
+    if (alive && list.isConnected && account.current()) list.innerHTML = `<p class="inline-error">${esc(failure.message)}</p>`;
   });
   return () => { alive = false; };
 }
 
-function openSnapshot(snapshot) {
+function openSnapshot(snapshot, account) {
+  if (!account.current()) return;
   showDialog({
     name: 'snapshot', size: 'narrow', labelledBy: 'accountSnapshotTitle',
     onEscape: () => openAccount('history'),
@@ -826,6 +858,7 @@ function openSnapshot(snapshot) {
         <button class="panel-action is-primary is-sm" type="button" data-confirm><span data-label>确认恢复</span></button>
       </footer>`,
     mount(panel) {
+      const dialog = ui.dialog;
       for (const button of panel.querySelectorAll('[data-back]')) button.addEventListener('click', () => openAccount('history'));
       const confirm = panel.querySelector('[data-confirm]');
       const error = panel.querySelector('[data-error]');
@@ -833,6 +866,7 @@ function openSnapshot(snapshot) {
       const warn = panel.querySelector('[data-snap-warn]');
       const mode = () => panel.querySelector('input[name="accountSnapMode"]:checked').value;
       let alive = true;
+      const stillCurrent = () => alive && ui.dialog === dialog && account.current();
       let loaded = null;
       let diff = null;
       const paintPreview = () => {
@@ -857,7 +891,7 @@ function openSnapshot(snapshot) {
       panel.querySelector('[data-snap-export]').addEventListener('click', () => { mask.classList.add('is-stacked'); openBackupPanel(); });
       const codexes = ui.getCodexes() || [];
       sync.readSnapshot(snapshot.day).then(library => {
-        if (!alive || !preview.isConnected) return;
+        if (!stillCurrent() || !preview.isConnected) return;
         const backup = parseLibraryBackup(JSON.stringify(createLibraryBackup({ library, codexes })), codexes);
         const current = librarySnapshot();
         const merged = createLibraryRestorePlan({ backup, currentLibrary: current, mode: 'merge', codexes }).nextLibrary;
@@ -872,21 +906,24 @@ function openSnapshot(snapshot) {
           dropped: [...currentKeys].filter(key => !snapKeys.has(key)).length,
         };
         paintPreview();
-      }).catch(() => { if (alive) preview.replaceChildren(); });
+      }).catch(() => { if (stillCurrent()) preview.replaceChildren(); });
       paintPreview();
       confirm.addEventListener('click', async () => {
+        if (!stillCurrent()) return;
         const chosen = mode();
         busy(confirm, true);
         showError(error, '');
         try {
           const backup = loaded || parseLibraryBackup(
             JSON.stringify(createLibraryBackup({ library: await sync.readSnapshot(snapshot.day), codexes })), codexes);
-          await restoreLibraryFavorites({ backup, mode: chosen, codexes });
+          if (!stillCurrent()) return;
+          await restoreLibraryFavorites({ backup, mode: chosen, codexes, stillCurrent });
+          if (!stillCurrent()) return;
           closeDialog();
           toast(`已从 ${snapshot.day} 快照恢复`);
           sync.syncNow();
         } catch (failure) {
-          if (!confirm.isConnected) return;
+          if (!stillCurrent() || !confirm.isConnected) return;
           busy(confirm, false);
           showError(error, failure.message || '恢复没完成，重试一次');
         }
@@ -898,6 +935,7 @@ function openSnapshot(snapshot) {
 
 function mountSecurity(body) {
   const stops = [];
+  const account = captureAccountAction();
   body.innerHTML = `
     <section class="acct-section">
       <div class="acct-section-head">
@@ -938,23 +976,26 @@ function mountSecurity(body) {
         <div class="sec-head">
           <div><h3>注销账号</h3><p>永久删除云端账号、云端收藏与历史，操作不可撤销。浏览器本地收藏不受影响。</p></div>
         </div>
-        <div data-withdraw-wrap hidden>
-          <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时下架全部共创投稿<span data-withdraw-count></span></span></label>
-          <p class="inline-hint">不勾选时，已公开投稿将转为匿名继续留在共创广场。<button class="text-link" type="button" data-retry-count hidden>重新查询篇数</button></p>
+        <div class="acct-wrap" data-delete-on-main hidden>
+          <a class="panel-action is-sm" href="${MAIN_ACCOUNT_URL}">前往正式站登录并注销</a>
         </div>
-        <div class="acct-wrap">
-          <input id="accountDeleteEmail" class="panel-input" type="email" autocomplete="email" placeholder="填写本账号邮箱" style="flex:1;min-width:150px">
-          <button class="panel-action is-sm" type="button" data-send-delete><span data-label>发送验证码</span></button>
-        </div>
-        <div data-delete-code hidden>
-          ${otpHtml(true)}
-          <div class="acct-row">
-            <span class="inline-hint">验证码已发往邮箱，10 分钟内有效。</span>
-            <button class="text-link" type="button" data-delete-resend disabled>60 秒后重发</button>
+        <div data-delete-controls>
+          <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时下架全部共创投稿</span></label>
+          <p class="inline-hint">不勾选时，已公开投稿将转为匿名继续留在共创广场。</p>
+          <div class="acct-wrap">
+            <input id="accountDeleteEmail" class="panel-input" type="email" autocomplete="email" placeholder="填写本账号邮箱" style="flex:1;min-width:150px">
+            <button class="panel-action is-sm" type="button" data-send-delete><span data-label>发送验证码</span></button>
           </div>
-          <div class="acct-actions-mid"><button class="panel-action is-danger is-sm" type="button" data-confirm-delete disabled><span data-label>永久注销账号</span></button></div>
+          <div data-delete-code hidden>
+            ${otpHtml(true)}
+            <div class="acct-row">
+              <span class="inline-hint">验证码已发往邮箱，10 分钟内有效。</span>
+              <button class="text-link" type="button" data-delete-resend disabled>60 秒后重发</button>
+            </div>
+            <div class="acct-actions-mid"><button class="panel-action is-danger is-sm" type="button" data-confirm-delete disabled><span data-label>永久注销账号</span></button></div>
+          </div>
+          <p class="inline-error" role="alert" data-delete-error hidden></p>
         </div>
-        <p class="inline-error" role="alert" data-delete-error hidden></p>
       </div>
     </section>`;
 
@@ -1015,8 +1056,9 @@ function mountSecurity(body) {
 
   // 退出
   const guardSlot = body.querySelector('[data-guard-slot]');
-  body.querySelector('[data-logout]').addEventListener('click', () => requestLogout({ slot: guardSlot }));
+  body.querySelector('[data-logout]').addEventListener('click', () => requestLogout({ slot: guardSlot, account }));
   body.querySelector('[data-logout-all]').addEventListener('click', () => {
+    if (!account?.current()) return;
     guardSlot.innerHTML = `
       <div class="guard-box">
         <b>确认退出全部设备？</b>
@@ -1028,13 +1070,23 @@ function mountSecurity(body) {
       </div>`;
     const confirm = guardSlot.querySelector('[data-confirm-all]');
     confirm.addEventListener('click', async () => {
+      if (!account.current()) return;
       busy(confirm, true);
-      if (!await performLogout('已退出所有设备', { all: true })) busy(confirm, false);
+      if (!await performLogout('已退出所有设备', account, { all: true })) busy(confirm, false);
     });
     guardSlot.querySelector('[data-cancel]').addEventListener('click', () => { guardSlot.innerHTML = ''; });
   });
 
   // 注销
+  const deleteOnMain = body.querySelector('[data-delete-on-main]');
+  const showMainLink = () => {
+    body.querySelector('[data-delete-controls]').hidden = true;
+    deleteOnMain.hidden = false;
+  };
+  if (ui.user.deleteAccountUrl === MAIN_ACCOUNT_URL) {
+    showMainLink();
+    return () => stops.forEach(stop => stop());
+  }
   const deleteEmail = body.querySelector('#accountDeleteEmail');
   const sendDelete = body.querySelector('[data-send-delete]');
   const deleteCode = body.querySelector('[data-delete-code]');
@@ -1042,44 +1094,32 @@ function mountSecurity(body) {
   const confirmDelete = body.querySelector('[data-confirm-delete]');
   const deleteResend = body.querySelector('[data-delete-resend]');
   const withdraw = body.querySelector('[data-withdraw-submissions]');
-  const count = body.querySelector('[data-withdraw-count]');
-  const retryCount = body.querySelector('[data-retry-count]');
-  const withdrawWrap = body.querySelector('[data-withdraw-wrap]');
-  const accountId = ui.user.id;
-  const loadCount = async () => {
-    retryCount.hidden = true;
-    count.textContent = '（查询中…）';
-    try {
-      const rows = await listAccountSubmissions({ expectedUserId: accountId });
-      const active = rows.filter(row => row.status !== 'withdrawn' && row.status !== 'deleted');
-      count.textContent = `（共 ${active.length} 篇）`;
-      // 没有投稿就不出这个选项；查不到篇数时照常显示，免得漏撤
-      if (!active.length) withdraw.checked = false;
-      withdrawWrap.hidden = !active.length;
-    } catch {
-      count.textContent = '（篇数暂不可用）';
-      retryCount.hidden = false;
-      withdrawWrap.hidden = false;
-    }
+  const switchToMain = error => {
+    if (error.code !== 'DELETE_ON_MAIN') return false;
+    showMainLink();
+    deleteOnMain.querySelector('a').focus();
+    return true;
   };
-  retryCount.addEventListener('click', loadCount);
-  void loadCount();
   let deleteTarget = '';
   const deleteOtp = bindOtp(deleteCode.querySelector('[data-otp]'), {
     onChange: code => { confirmDelete.disabled = code.length < 6; },
   });
   const sendDeleteCode = async () => {
+    if (!account?.current()) return;
     const email = normalizeEmail(deleteEmail.value);
     if (!email) { showError(deleteError, '填写本账号邮箱'); shakeInvalid(deleteEmail); return; }
     showError(deleteError, '');
     busy(sendDelete, true);
     try {
       const sent = await requestCode(email, 'delete');
+      if (!account.current() || !sendDelete.isConnected) return;
       deleteTarget = email;
       deleteCode.hidden = false;
       deleteOtp.clear();
       stops.push(countdown(deleteResend, sent.resendAfter));
     } catch (failure) {
+      if (!account.current() || !sendDelete.isConnected) return;
+      if (switchToMain(failure)) return;
       showError(deleteError, failure.message);
       shakeInvalid(deleteEmail);
     } finally {
@@ -1089,20 +1129,18 @@ function mountSecurity(body) {
   sendDelete.addEventListener('click', sendDeleteCode);
   deleteResend.addEventListener('click', sendDeleteCode);
   confirmDelete.addEventListener('click', async () => {
+    if (!account?.current()) return;
     busy(confirmDelete, true);
     showError(deleteError, '');
     const withdrawSubmissions = withdraw.checked;
     withdraw.disabled = true;
     try {
-      await deleteAccount(deleteTarget, deleteOtp.code(), { withdrawSubmissions });
-      await sync.unlink({ force: true });
-      ui.user = null;
-      ui.verified = false;
-      ui.expired = false;
-      closeDialog();
-      renderAll();
+      await deleteAccount(deleteTarget, deleteOtp.code(), { withdrawSubmissions, expectedUserId: account.id });
+      if (!await finishLocalAccountAction(account)) return;
       toast(withdrawSubmissions ? '已注销账号并撤回账号全部投稿' : '已注销账号，已公开投稿已转为匿名');
     } catch (failure) {
+      if (!account.current(true) || !confirmDelete.isConnected) return;
+      if (switchToMain(failure)) return;
       withdraw.disabled = false;
       busy(confirmDelete, false);
       confirmDelete.disabled = true;
@@ -1115,66 +1153,85 @@ function mountSecurity(body) {
 
 /* ---------- 退出登录（带未同步守卫） ---------- */
 
-function guardHtml(pending) {
+function guardHtml(pending, noteWarning) {
   return `
     <div class="guard-box">
-      <b>还有 ${pending} 项收藏改动未同步到云端</b>
-      <span>直接退出时，这 ${pending} 项仍会留在本地。</span>
+      <b>${pending ? `还有 ${pending} 项收藏改动未同步到云端` : '超长备注仅保留在本机'}</b>
+      ${pending ? `<span>直接退出时，这 ${pending} 项仍会留在本地。</span>` : ''}
+      ${noteWarning ? `<span>${esc(noteWarning)}。退出后仍可在当前浏览器查看。</span>` : ''}
       <div class="guard-actions">
-        <button class="panel-action is-primary is-sm" type="button" data-sync-out><span data-label>先同步再退出</span></button>
+        ${pending ? '<button class="panel-action is-primary is-sm" type="button" data-sync-out><span data-label>先同步再退出</span></button>' : ''}
         <button class="panel-action is-sm" type="button" data-just-out>直接退出</button>
       </div>
       <p class="inline-error" role="alert" data-guard-error hidden></p>
     </div>`;
 }
 
-function bindGuard(root) {
+function bindGuard(root, account) {
   const syncOut = root.querySelector('[data-sync-out]');
   const error = root.querySelector('[data-guard-error]');
-  syncOut.addEventListener('click', async () => {
+  syncOut?.addEventListener('click', async () => {
+    if (!account.current()) return;
     busy(syncOut, true);
     await sync.syncNow();
     const left = await sync.pendingCount();
+    if (!account.current() || !root.isConnected) return;
     if (left === 0 && sync.status().state !== 'error') {
-      await performLogout('已同步并退出登录');
+      const message = sync.status().error?.code === 'LONG_NOTE' ? '已退出登录，超长备注保留在本地' : '已同步并退出登录';
+      await performLogout(message, account);
       return;
     }
     busy(syncOut, false);
     showError(error, sync.status().error?.message || `还有 ${left} 项没同步上去，过一会儿重试`);
   });
-  root.querySelector('[data-just-out]').addEventListener('click', () => performLogout('已退出登录，未同步改动保留在本地'));
+  root.querySelector('[data-just-out]').addEventListener('click', () => performLogout('已退出登录，未同步改动保留在本地', account));
 }
 
-async function requestLogout({ slot } = {}) {
+async function requestLogout({ slot, account = captureAccountAction() } = {}) {
+  if (!account?.current()) return;
+  const dialog = ui.dialog;
   closePopover();
   const pending = await sync.pendingCount();
-  if (!pending) { await performLogout('已退出登录，本机收藏保持不变'); return; }
+  if (!account.current() || ui.dialog !== dialog || (slot && !slot.isConnected)) return;
+  const noteWarning = sync.status().error?.code === 'LONG_NOTE' ? sync.status().error.message : '';
+  if (!pending && !noteWarning) { await performLogout('已退出登录，本机收藏保持不变', account); return; }
   if (slot?.isConnected) {
-    slot.innerHTML = guardHtml(pending);
-    bindGuard(slot);
+    slot.innerHTML = guardHtml(pending, noteWarning);
+    bindGuard(slot, account);
     return;
   }
   showDialog({
     name: 'logout', size: 'narrow', labelledBy: 'accountLogoutTitle',
-    html: head('accountLogoutTitle', '退出前确认', '') + `<div class="acct-modal-body" style="padding-top:6px" data-guard>${guardHtml(pending)}</div>`,
-    mount(panel) { bindGuard(panel.querySelector('[data-guard]')); },
+    html: head('accountLogoutTitle', '退出前确认', '') + `<div class="acct-modal-body" style="padding-top:6px" data-guard>${guardHtml(pending, noteWarning)}</div>`,
+    mount(panel) { bindGuard(panel.querySelector('[data-guard]'), account); },
   });
 }
 
-async function performLogout(message, { all = false } = {}) {
+async function performLogout(message, account, { all = false } = {}) {
+  if (!account.current()) return false;
   try {
-    await signOut({ all });
+    await signOut({ all, expectedUserId: account.id }, { stillCurrent: account.current });
   } catch (failure) {
+    if (!account.current(true)) return false;
     if (failure.code !== 'SIGNED_OUT') { toast(failure.message, '!'); return false; }
   }
-  await sync.unlink({ force: true });
+  if (!await finishLocalAccountAction(account)) return false;
+  toast(message);
+  return true;
+}
+
+async function finishLocalAccountAction(account) {
+  const stillCurrent = () => account.current(true);
+  if (!stillCurrent()) return false;
+  await sync.unlink({ force: true, stillCurrent });
+  if (!stillCurrent()) return false;
+  ++accountSessionRevision;
   ui.user = null;
   ui.verified = false;
   ui.expired = false;
   closePopover();
   closeDialog();
   renderAll();
-  toast(message);
   return true;
 }
 
@@ -1559,14 +1616,17 @@ function idle() {
 async function detect() {
   const hint = readAccountHint();
   if (hint) { ui.lastEmail = hint.emailMasked || ''; ui.lastUid = hint.uid ?? null; }
+  const initialUser = ui.user;
   let cached = null;
   try { cached = sessionStorage.getItem(AVAILABLE_KEY); } catch {}
-  // 没登录过的访客：这个标签页查过就不再查；没查过等页面空闲再查一次（不查库）。
+  // 可用性只控制入口；浏览器可能保留会话 Cookie 而没有保存本机账号标记。
   if (!hint && cached === '0') { setAvailable(false); return; }
-  if (!hint && cached === '1') { setAvailable(true); return; }
-  if (!hint) await idle();
+  if (!hint && cached === '1') setAvailable(true);
+  else if (!hint) await idle();
+  if (ui.user !== initialUser) return;
   try {
     const user = await currentUser();
+    if (ui.user !== initialUser) return;
     setAvailable(true);
     if (user) {
       ui.user = user;
@@ -1579,6 +1639,7 @@ async function detect() {
       scheduleRender();
     }
   } catch (failure) {
+    if (ui.user !== initialUser) return;
     if (failure.code === 'ACCOUNT_CHANGED') return;
     if (failure.code === 'UNAVAILABLE') { setAvailable(false); return; }
     if (hint) {
@@ -1595,6 +1656,7 @@ function onStorage(event) {
   if (event.key !== ACCOUNT_HINT_KEY) return;
   const hint = readAccountHint();
   if (ui.user && ui.user.id !== hint?.id) {
+    ++accountSessionRevision;
     sync.stop();
     ui.user = null;
     ui.verified = false;
@@ -1604,7 +1666,7 @@ function onStorage(event) {
     renderAll();
   }
   if (hint && (!ui.verified || !ui.user || ui.user.emailMasked !== hint.emailMasked)) {
-    currentUser().then(user => {
+    currentUser({ passive: true }).then(user => {
       if (!user || user.id !== hint.id || readAccountHint()?.id !== user.id) return;
       ui.user = user;
       ui.verified = true;

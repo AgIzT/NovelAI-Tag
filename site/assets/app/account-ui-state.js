@@ -13,7 +13,7 @@ export function lastSyncedLabel(ts, now = Date.now()) {
   return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
 }
 
-// 六种状态加「未合并」：guest / unlinked / syncing / pending / error / expired / synced
+// 用户可见的账号与同步状态。
 export function viewState({ user, expired, status: current }) {
   if (expired || current.state === 'signed-out') return 'expired';
   if (!user) return 'guest';
@@ -21,6 +21,7 @@ export function viewState({ user, expired, status: current }) {
   if (current.state === 'syncing') return 'syncing';
   if (current.state === 'error') return current.error?.code === 'NETWORK' ? 'pending' : 'error';
   if (current.pending > 0) return 'pending';
+  if (current.error?.code === 'LONG_NOTE') return 'partial';
   return 'synced';
 }
 
@@ -42,6 +43,8 @@ export function syncStatusMeta(state, current, { online = true, now = Date.now()
     }
     case 'error':
       return { led: 'is-error', title: '同步未完成', sub: current.error?.message || '同步服务暂时出错', pillClass: 'is-error', pillText: '同步未完成 · 重试' };
+    case 'partial':
+      return { led: 'is-pending', title: '部分备注仅本机', sub: current.error.message, pillClass: 'is-pending', pillText: '部分备注仅本机' };
     case 'expired':
       return { led: 'is-expired', title: '登录已过期', sub: '本机改动已暂存', pillClass: 'is-expired', pillText: '登录已过期' };
     case 'unlinked':

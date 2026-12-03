@@ -13,6 +13,7 @@ import {
 import { readCanonical, writeCanonical, deleteLegacyRecords } from '../../../_record-store.js';
 import { getCommunityLikesStats, purgeCommunityLikes } from '../../../_engagements.js';
 import { moderationStatus, writeModerationSettings, serveCommunityAsset } from '../../../_community-moderation.js';
+import { readReviewHintIndex } from '../../../_community-review-hints.js';
 
 const MUTATIONS = new Set([
   'update', 'approve', 'reject', 'publish', 'unpublish',
@@ -94,9 +95,14 @@ async function communityList(env, status, withHints = false) {
 
 async function listCommunityItems(env, status, withHints = false) {
   let records = await listCommunityRecords(env, status);
-  if (withHints && records.some(rec => rec.images?.some(image => image.contentHash))) {
-    const published = status === 'pending' ? await listCommunityRecords(env, 'approved') : [];
-    records = duplicateHints(records, [...records, ...published]);
+  if (withHints) {
+    const hashes = new Set(records.flatMap(record => (record.images || []).map(image => image?.contentHash).filter(Boolean)));
+    if (hashes.size) {
+      const approved = status === 'pending'
+        ? (await readReviewHintIndex(env, hashes, new Set(records.map(record => record.id)))) ?? await listCommunityRecords(env, 'approved')
+        : [];
+      records = duplicateHints(records, [...records, ...approved]);
+    }
   }
   return records
     .filter(Boolean)

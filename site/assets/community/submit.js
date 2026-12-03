@@ -96,10 +96,16 @@ export function initSubmitDialog(options = {}) {
     let focusSelector;
     if (remove) {
       const index = Number(remove.dataset.remove);
-      if (busy || frozenGroup || files.some(image => image.frozen || image.submitted)) return;
-      URL.revokeObjectURL(files[index].url); files.splice(index, 1);
+      if (!canRemoveImage(files[index])) return;
+      const [removed] = files.splice(index, 1);
+      URL.revokeObjectURL(removed.url);
+      if (removed.error) showError();
       activeIndex = Math.max(0, Math.min(activeIndex - (index < activeIndex ? 1 : 0), files.length - 1));
-      if (files.length === 1 && mode === 'batch') {
+      if (files.length && files.every(image => image.submitted)) {
+        finishSubmission();
+        return;
+      }
+      if (files.length === 1 && mode === 'batch' && !files[0].frozen) {
         mode = 'set';
         const {title, category, nsfw} = files[0];
         shared = {title, category, nsfw};
@@ -259,6 +265,7 @@ async function bindSubmitted() {
 function showError(message = '') { const box = $('#subErr'); if (box) box.textContent = message; }
 function fieldsForEntry() { return mode === 'batch' ? files[activeIndex] : shared; }
 function locked() { const item = files[activeIndex]; return busy || Boolean(frozenGroup || item?.submitted || item?.frozen); }
+function canRemoveImage(item) { return Boolean(item && !busy && !frozenGroup && !item.submitted && !item.frozen); }
 
 function reset() {
   for (const item of files) URL.revokeObjectURL(item.url);
@@ -373,13 +380,12 @@ function batchDetailLabel(item) {
 
 function paintBatch() {
   const batch = $('#subBatch');
-  batch.hidden = mode !== 'batch' || files.length < 2;
+  batch.hidden = mode !== 'batch';
   if (batch.hidden) return;
   $('#subBatchRows').innerHTML = files.map((item, index) => {
     const disabled = (item.submitted || item.frozen || busy) ? ' disabled' : '';
     const num = index + 1;
-    const canRemove = !busy && !files.some(image => image.submitted || image.frozen);
-    const remove = canRemove ? '<button type="button" class="sub-remove ui-press" data-remove="' + index + '" aria-label="移除第 ' + num + ' 张图">×</button>' : '';
+    const remove = canRemoveImage(item) ? '<button type="button" class="sub-remove ui-press" data-remove="' + index + '" aria-label="移除第 ' + num + ' 张图">×</button>' : '';
     const sourceChoices = item.detected && (context.prompt || context.negative || context.characterPrompts?.length)
       ? '<div class="compose-param-choice"><button class="ui-press" type="button" data-batch-use="source"' + disabled + '>带入来源词</button>' +
         '<button class="ui-press" type="button" data-batch-use="image"' + disabled + '>恢复原图词</button></div>' : '';
@@ -445,7 +451,7 @@ function paint() {
     && !files.some(image => image.submitted || image.frozen));
   $('#subPreviews').innerHTML = files.map((image, i) => '<div class="sub-preview' + (i === activeIndex ? ' is-current' : '') + '">' +
     '<button type="button" class="sub-select ui-press" data-pick="' + i + '" aria-pressed="' + (i === activeIndex) + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已提交' : mode === 'set' && files.length > 1 && i === 0 ? '封面' : '图 ' + (i+1)) + '</span></button>' +
-    (!busy && !files.some(f => f.submitted || f.frozen) && !frozenGroup ? '<button class="sub-remove ui-press" type="button" aria-label="移除第 ' + (i+1) + ' 张" data-remove="' + i + '">×</button>' : '') + '</div>').join('');
+    (canRemoveImage(image) ? '<button class="sub-remove ui-press" type="button" aria-label="移除第 ' + (i+1) + ' 张" data-remove="' + i + '">×</button>' : '') + '</div>').join('');
   const bytes = files.reduce((sum, image) => sum + image.blob.size, 0);
   let total = bytes;
   const summaries = files.map((image, i) => {
@@ -486,6 +492,17 @@ function validate() {
   return '';
 }
 
+function finishSubmission() {
+  const localOnly = files.some(item => item.unsavedReceipt);
+  unlinkedReceipts = files.map(item => item.unlinkedReceipt).filter(Boolean);
+  reset();
+  submitForm.classList.add('is-success'); $('#subSuccess').hidden = false;
+  $('#submitTitle').textContent = '投稿已提交';
+  $('#subSuccessNote').textContent = localOnly && unlinkedReceipts.length ? '已提交。本浏览器未能保存撤回凭据，本页关闭前仍可管理。'
+    : '可在「我的投稿」查看结果。';
+  $('[data-my-submissions-open]', $('#subSuccess'))?.focus();
+}
+
 async function submitCommunity(event) {
   event.preventDefault();
   if (busy || parsing || SUBMIT_DISABLED) return;
@@ -501,13 +518,13 @@ async function submitCommunity(event) {
   };
   groupKey ||= crypto.randomUUID();
   busy = true; showError(); paint();
-  let localOnly = false;
   try {
     for (const group of jobs) {
       const first = group[0], entry = split ? first : shared;
       const requestKey = split ? first.requestKey : groupKey;
       const details = {...common, title:entry.title || titleFor(first), category:entry.category, nsfw:entry.nsfw, requestKey};
-      const body = (split ? first.frozen : frozenGroup) || submissionBody(group, details);
+      const frozenBody = split ? first.frozen : frozenGroup;
+      const body = frozenBody || submissionBody(group, details);
       if (account.available && !body.has('expectedUserId')) body.set('expectedUserId', account.user?.id || '');
       if (split) first.frozen = body; else frozenGroup = body;
       let result;
@@ -515,7 +532,10 @@ async function submitCommunity(event) {
         const response = await fetch('/api/submit', {method:'POST', headers:{'Idempotency-Key':requestKey}, body});
         result = await response.json().catch(() => ({}));
         if (!response.ok || !result.ok || !result.id) {
-          if (response.status >= 400 && response.status < 500) {
+          // 已收到但还在处理的请求，以及先前结果不明的请求，需要原样重试。
+          const rejected = typeof result.error === 'string' && response.status >= 400 && response.status < 500
+            && response.status !== 408 && (response.status !== 409 || result.code === 'ACCOUNT_CHANGED');
+          if (!frozenBody && rejected) {
             if (split) first.frozen = null; else frozenGroup = null;
           }
           throw new Error(result.error || '提交没成功，点「提交投稿」重试');
@@ -529,7 +549,7 @@ async function submitCommunity(event) {
       if (result.ownerToken) {
         const receipt = {...record, ownerToken:result.ownerToken, thumbnail: details.nsfw || first.nsfw ? '' : first.receiptThumbnail};
         first.unlinkedReceipt = result.accountLinked ? null : receipt;
-        localOnly = !saveOwnerRecord(receipt) || localOnly;
+        first.unsavedReceipt = !saveOwnerRecord(receipt);
       }
       onSubmitted?.(record);
       paint();
@@ -537,13 +557,7 @@ async function submitCommunity(event) {
     safeStorageSet(AUTHOR_PREF, JSON.stringify({name:common.submitter, url:homepage(common.authorUrl)}));
     frozenGroup = null;
     if (current === generation) {
-      unlinkedReceipts = files.map(item => item.unlinkedReceipt).filter(Boolean);
-      reset();
-      submitForm.classList.add('is-success'); $('#subSuccess').hidden = false;
-      $('#submitTitle').textContent = '投稿已提交';
-      $('#subSuccessNote').textContent = localOnly && unlinkedReceipts.length ? '已提交。本浏览器未能保存撤回凭据，本页关闭前仍可管理。'
-        : '可在「我的投稿」查看结果。';
-      $('[data-my-submissions-open]', $('#subSuccess'))?.focus();
+      finishSubmission();
     } else {
       for (const item of files.filter(item => item.submitted)) URL.revokeObjectURL(item.url);
       files = files.filter(item => !item.submitted); activeIndex = 0; groupKey = '';

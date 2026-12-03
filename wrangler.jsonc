@@ -13,6 +13,8 @@
         "STRINGS_PUBLIC_BASE": "/r2",
         "COMMUNITY_LIKES_ENABLED": "true",
         "ACCOUNTS_ENABLED": "true",
+        "ACCOUNT_DELETE_ON_MAIN": "true",
+        "ACCOUNT_SUBMISSION_CATALOG": "preview",
         "ACCOUNT_EMAIL_FROM": "noreply@naitag.com",
         "ACCOUNT_HUMAN_CHECK": "true",
         "ACCOUNT_UID_RANGE": "1000-1999",
@@ -62,6 +64,8 @@
         "ATLAS_DATA_PREFIX": "data",
         "ATLAS_DATA_POINTER": "v2/current.json",
         "ACCOUNTS_ENABLED": "true",
+        "ACCOUNT_SUBMISSION_CATALOG": "production",
+        "ACCOUNT_PEER_STRINGS_PUBLIC_BASE": "/r2",
         "ACCOUNT_EMAIL_FROM": "noreply@naitag.com",
         "ACCOUNT_HUMAN_CHECK": "true",
         "ACCOUNT_UID_RANGE": "10001-99999999",
@@ -75,6 +79,10 @@
         {
           "binding": "ATLAS_DATA_BUCKET",
           "bucket_name": "novelai-tag-assets"
+        },
+        {
+          "binding": "ACCOUNT_PEER_STRINGS_BUCKET",
+          "bucket_name": "novelai-tag-community-hub-preview"
         },
         {
           "binding": "USER_SNAPSHOTS",

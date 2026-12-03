@@ -82,6 +82,8 @@ class Server(Handler):
                       for p in mail.iter_parts() if not p.get_filename()}
             key = fields['requestKey']
             POSTS.append(fields)
+            if fields['prompt'] == 'fixture rejects this work':
+                return self.reply({'error': '这张图的参数无法保存'}, status=400)
             if key not in JOB:
                 JOB[key] = 'owned-' + str(len(JOB) + 1)
                 PRIVATE[JOB[key]] = {'status': 'pending', 'comment': fields['comment'], 'title': fields['title']}
@@ -99,9 +101,12 @@ class Server(Handler):
             account_signed_in = True
             return self.reply({'ok': True, 'user': ACCOUNT})
         if path == '/api/sync/pull':
-            return self.reply({'ok': True, 'items': [], 'folders': [], 'memberships': [], 'generation': 1, 'cursor': 0, 'more': False})
+            assert self.headers['x-expected-user-id'] == ACCOUNT['id']
+            return self.reply({'ok': True, 'userId': ACCOUNT['id'], 'items': [], 'folders': [], 'memberships': [],
+                               'generation': 1, 'cursor': 0, 'more': False})
         if path == '/api/sync/push':
-            return self.reply({'ok': True, 'seq': 0, 'results': []})
+            assert self.headers['x-expected-user-id'] == ACCOUNT['id']
+            return self.reply({'ok': True, 'userId': ACCOUNT['id'], 'seq': 0, 'results': []})
         if path == '/api/account/submissions/claim':
             assert account_signed_in and data['expectedUserId'] == ACCOUNT['id']
             results = []
@@ -182,7 +187,7 @@ def main(out=OUT):
             cdp.eval(f"document.querySelector({json.dumps(sel)}).click()")
         def fill(sel, value):
             cdp.eval(f"(()=>{{const el=document.querySelector({json.dumps(sel)});el.value={json.dumps(value)};el.dispatchEvent(new Event('input',{{bubbles:true}}));}})()")
-        encoded = [base64.b64encode(png(n)).decode() for n in (1, 2)]
+        encoded = [base64.b64encode(png(n)).decode() for n in (1, 2, 3)]
         def seed_files():
             cdp.eval("window.fixtureFiles=" + json.dumps(encoded) + ".map((s,i)=>new File([Uint8Array.from(atob(s),c=>c.charCodeAt(0))],'sample'+i+'.png',{type:'image/png'}))")
         def image_event(selector, kind, index=0):
@@ -317,6 +322,10 @@ def main(out=OUT):
         wait_for(cdp, "!document.querySelector('#submitMask.show')", 'close pasted draft')
         click('#communityHubNav [data-my-submissions-open]')
         wait_for(cdp, "document.querySelectorAll('[data-owner-action=edit]').length===2", 'reopen private status')
+        PRIVATE['owned-1']['status'] = 'approved'
+        Fixtures.entries.append(dict(fixture_entry(13, '刚公开的我的投稿'), id='owned-1'))
+        cdp.eval("window.dispatchEvent(new Event('focus'))")
+        wait_for(cdp, "document.querySelector('[data-my-submission-id=owned-1]:not(:disabled) em')?.textContent==='已公开'", 'open private receipt refreshes on approval')
         click('[data-owner-action=edit]')
         fill('[data-owner-comment]', '改后的说明')
         Fixtures.entries.append(fixture_entry(11, '编辑期间获准的新作品'))
@@ -384,6 +393,13 @@ def main(out=OUT):
         fill('#accountEmailInput', 'draft@example.org')
         click('#accountDialog [data-send]')
         wait_for(cdp, "!!document.querySelector('#accountDialog .otp-cell')", 'draft login code')
+        cdp.eval("""(() => {
+            const setItem = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (key, value) {
+                if (this === localStorage && key === 'fadian-account-hint') throw new DOMException('full', 'QuotaExceededError');
+                return setItem.call(this, key, value);
+            };
+        })()""")
         fill('#accountDialog .otp-cell', '123456')
         wait_for(cdp, "!document.querySelector('#accountDialog.show') && !!document.querySelector('#submitMask.show') && document.querySelector('#subAccount').hidden", 'signed-in draft hides the guest strip')
         assert cdp.eval("document.querySelector('#subTitle').value==='登录前填的标题' && document.querySelector('#subComment').value==='登录前填的说明' && document.querySelector('.sub-preview img').src.startsWith('blob:')")
@@ -392,7 +408,96 @@ def main(out=OUT):
         wait_for(cdp, "document.querySelector('#subSuccess')?.offsetWidth > 0 && document.querySelector('[data-bind-submission]').hidden", 'signed-in submission needs no claim')
         assert len(CLAIMS) == 2 and POSTS[-1]['expectedUserId'] == ACCOUNT['id']
         assert JOB[POSTS[-1]['requestKey']] in ACCOUNT_WORKS
+        assert cdp.eval("localStorage.getItem('fadian-account-hint')===null")
+        ACCOUNT['deleteAccountUrl'] = 'https://novelai.quicktagcloud.com/'
+        navigate(cdp, base + '/?c=community')
+        wait_for(cdp, "(async()=>{const m=await import('/assets/app/account-slots.js');return m.submissionAccountState().user?.id==='composer-account'})()", 'restores session without local hint')
+        cdp.eval("(async()=>{const {openAccount}=await import('/assets/app/account-ui.js');openAccount('security')})()")
+        wait_for(cdp, "document.querySelector('[data-delete-on-main] a')?.href==='https://novelai.quicktagcloud.com/' && document.querySelector('[data-delete-controls]').hidden", 'preview links to formal account deletion')
+        click('#accountDialog [data-dialog-close]')
+        wait_for(cdp, "!document.querySelector('#accountDialog.show')", 'close security dialogue')
+        ACCOUNT.pop('deleteAccountUrl')
+        cdp.eval("""(async () => {
+            const { favoritesSync, CLOUD_MIRROR_KEY } = await import('/assets/app/favorites-sync.js');
+            const { openAccount } = await import('/assets/app/account-ui.js');
+            const sync = favoritesSync();
+            localStorage.removeItem(CLOUD_MIRROR_KEY);
+            await sync.syncNow();
+            const previewLink = sync.previewLink;
+            sync.previewLink = () => new Promise(resolve => {
+                window.replyToMergePreview = () => {
+                    sync.previewLink = previewLink;
+                    resolve({ local: 2, cloud: 1, merged: 3, localOnly: 2 });
+                };
+            });
+            openAccount();
+        })()""")
+        wait_for(cdp, "Boolean(document.querySelector('#accountDialog.show [data-merge]'))", 'first merge action available')
+        click('#accountDialog [data-merge]')
+        wait_for(cdp, "Boolean(window.replyToMergePreview)", 'first merge preview in flight')
+        click('#accountDialog [data-dialog-close]')
+        wait_for(cdp, "!document.querySelector('#accountDialog.show')", 'leave first merge preview')
+        cdp.eval("window.replyToMergePreview()")
+        settle(cdp)
+        assert cdp.eval("!document.querySelector('#accountDialog.show')"), 'late merge preview must not reopen dismissed dialogue'
+        seed_files()
+        for index in range(3):
+            assert image_event('body', 'paste', index)
+        wait_for(cdp, "document.querySelectorAll('#submitMask.show .sub-preview').length===3", 'three-image batch')
+        click('[data-mode=batch]')
+        fill('[data-batch-index="1"] [data-batch-field=prompt]', 'fixture rejects this work')
+        click('#subConsent')
+        previous_posts = len(POSTS)
+        click('#subGo')
+        wait_for(cdp, "document.querySelector('#subErr').textContent.includes('无法保存')", 'definite refusal after first item')
+        assert len(POSTS) == previous_posts + 2
+        assert cdp.eval("!document.querySelector('#subBatch [data-remove=\"0\"]')")
+        click('#subBatch [data-remove="1"]')
+        click('#subGo')
+        wait_for(cdp, "document.querySelector('#subSuccess')?.offsetWidth>0", 'third succeeds after removing rejected item')
+        assert [post['prompt'] for post in POSTS[previous_posts:]] == ['landscape 1', 'fixture rejects this work', 'landscape 3']
         check_no_errors(cdp)
+        click('[data-close-submit]')
+        wait_for(cdp, "!document.querySelector('#submitMask.show')", 'close composer before checking logout')
+        cdp.eval("""(async () => {
+            const { openAccount } = await import('/assets/app/account-ui.js');
+            const fetch = window.fetch;
+            window.newAccount = { id: 'new-browser-account', emailMasked: 'ne***@example.org' };
+            window.fetch = (url, init) => {
+                if (url === '/api/account/logout') {
+                    window.logoutBody = JSON.parse(init.body);
+                    return new Promise(resolve => {
+                        window.finishOldLogout = () => resolve(Response.json({ ok: true }));
+                    });
+                }
+                if (url === '/api/account/me') return Promise.resolve(Response.json({ ok: true, user: newAccount }));
+                if (init?.headers?.['x-expected-user-id'] === newAccount.id) {
+                    const base = { ok: true, userId: newAccount.id };
+                    if (url === '/api/sync/pull') return Promise.resolve(Response.json({
+                        ...base, items: [], folders: [], memberships: [], generation: 1, cursor: 0, more: false,
+                    }));
+                    if (url === '/api/sync/push') return Promise.resolve(Response.json({ ...base, seq: 0, results: [] }));
+                }
+                return fetch(url, init);
+            };
+            openAccount('security');
+        })()""")
+        click('[data-logout-all]')
+        click('[data-confirm-all]')
+        wait_for(cdp, "window.logoutBody?.expectedUserId==='composer-account' && window.logoutBody.all", 'logout captured the initiating account')
+        cdp.eval("""(async () => {
+            const { CLOUD_MIRROR_KEY, emptyMirror } = await import('/assets/app/favorites-sync.js');
+            localStorage.setItem(CLOUD_MIRROR_KEY, JSON.stringify(emptyMirror(window.newAccount.id)));
+            const key = 'fadian-account-hint';
+            const value = JSON.stringify(window.newAccount);
+            localStorage.setItem(key, value);
+            window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }));
+        })()""")
+        current_account = "(async()=>{const {submissionAccountState}=await import('/assets/app/account-slots.js');return submissionAccountState().user?.id==='new-browser-account'})()"
+        wait_for(cdp, current_account, 'switch to new account while previous logout awaits')
+        cdp.eval("window.finishOldLogout()")
+        settle(cdp)
+        assert cdp.eval(current_account) and cdp.eval("JSON.parse(localStorage.getItem('fadian-account-hint')).id==='new-browser-account' && JSON.parse(localStorage.getItem('fadian-favs-cloud')).userId==='new-browser-account'")
 
         navigate(cdp, base + '/review.html')
         wait_for(cdp, "!document.querySelector('#app').hidden", 'review login')
@@ -479,10 +584,12 @@ def main(out=OUT):
         (out / 'composer-report.json').write_text(json.dumps({
             'status': 'PASS', 'atlasUnclaimedRequests': atlas_requests, 'inspectionSubmitRequests': 0,
             'unclaimed': ['search input', 'relay panel and textarea', 'settings dialog'],
-            'galleryDrafts': ['drop', 'paste'], 'submittedFixtureWorks': len(JOB),
+            'galleryDrafts': ['drop', 'paste', 'removing definitively rejected work after partial success'], 'submittedFixtureWorks': len(JOB),
             'accountSubmissions': ['draft login and cancel preserve files and fields', 'claim only submitted work',
                                    'account and local receipts deduplicated', 'status filters and rejection reason',
-                                   'session-only withdrawal', 'explicit claim with conflict', 'signed-in submission'],
+                                   'session-only withdrawal', 'explicit claim with conflict', 'signed-in submission',
+                                   'refresh active receipts', 'session recovery without local hint', 'preview formal deletion link',
+                                   'ignore dismissed merge preview', 'late logout keeps newly signed in account'],
             'previewFeatured': ['dashboard', 'empty pending', 'feature', 'refresh', 'clear', 'excluded from batch']
         }, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         print('PASS atlas and site search, local inspection, gallery drafts, batch retry, account login with draft, claim, filters, session withdrawal, topic, review hotkeys, mobile controls')

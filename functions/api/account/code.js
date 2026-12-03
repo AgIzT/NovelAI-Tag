@@ -2,7 +2,8 @@
 
 import { json } from '../../_lib.js';
 import {
-  ACCOUNT_RATE_RULES, CODE_PURPOSES, consumeAccountRate, consumeMailQuota, crossOrigin, discardCode, emailHash, emailRegistered, humanCheck,
+  ACCOUNT_RATE_RULES, CODE_PURPOSES, accountDeleting, accountDeletionMode, consumeAccountRate, consumeMailQuota, crossOrigin,
+  deleteAccountUrl, deleteOnMain, discardCode, emailHash, emailRegistered, humanCheck,
   fail, isSameOriginWrite, mailAllowlist, mailReady, normalizeEmail, rateLimited, readJsonBody, readSession,
   requestIp, sendCodeMail, serverError, verifyHuman, sessionHeaders, signedOut, SIGNUP_CLOSED_MESSAGE, signupOpen, storeCode,
   unavailable, userEmailHash,
@@ -19,6 +20,8 @@ export async function onRequestPost(context) {
 
   const purpose = String(body.data.purpose || 'login');
   if (!CODE_PURPOSES.includes(purpose)) return fail(400, 'BAD_PURPOSE', '请求内容格式无效');
+  const deleteUrl = purpose === 'delete' && deleteAccountUrl(env);
+  if (deleteUrl) return deleteOnMain(deleteUrl);
   const email = normalizeEmail(body.data.email);
   if (!email) return fail(400, 'BAD_EMAIL', '邮箱格式不对');
   // 人机验证排在最前：没过的请求不碰数据库、不占限流和发信额度。
@@ -47,7 +50,8 @@ export async function onRequestPost(context) {
     let session = null;
     if (purpose !== 'login') {
       session = await readSession(env, request, now);
-      if (!session) return signedOut(request);
+      if (!session) return signedOut();
+      if (purpose === 'change-email' && await accountDeletionMode(env, session.userId)) return accountDeleting();
     }
     const hash = await emailHash(env, email);
     if (purpose === 'delete' && hash !== await userEmailHash(env, session.userId)) {
@@ -73,19 +77,20 @@ export async function onRequestPost(context) {
     if (signup && !await signupOpen(env)) return fail(403, 'SIGNUP_CLOSED', SIGNUP_CLOSED_MESSAGE);
 
     const stored = await storeCode(env, { hash, purpose, userId: session ? session.userId : null, now });
+    if (stored.unavailable) return signedOut();
     if (stored.wait) {
       return fail(429, 'RESEND_WAIT', `${stored.wait} 秒后才能重新发送`, { 'retry-after': String(stored.wait), ...sessionHeaders(session) });
     }
     // 新注册额度用完时和全站用完说同一句，不透露邮箱有没有注册过。
     const quota = await consumeMailQuota(env, now, { signup });
     if (!quota.allowed) {
-      await discardCode(env, hash, purpose);
+      await discardCode(env, hash, purpose, stored.issueId);
       return fail(503, 'MAIL_QUOTA', '今天的验证码已经发完，明天再试', { 'retry-after': String(quota.retryAfter) });
     }
 
     const sent = await sendCodeMail(env, email, purpose, stored.code);
     if (!sent.ok) {
-      await discardCode(env, hash, purpose);
+      await discardCode(env, hash, purpose, stored.issueId);
       console.error(JSON.stringify({ message: 'account code mail failed', status: sent.status, code: sent.code }));
       if (sent.status === 429) return fail(503, 'MAIL_QUOTA', '今天的验证码已经发完，明天再试');
       if (sent.status === 400) return fail(400, 'MAIL_REJECTED', '这个邮箱收不到邮件，换一个邮箱');

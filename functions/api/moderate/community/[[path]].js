@@ -5,12 +5,13 @@
 
 import {
   json, err, requireScopedToken, requireStorage, validId, cleanLine, normImageParams,
-  findCommunityRecord, writeCommunityRecord, moveCommunityRecord, hasPublicHistory, rebuildCommunityAfterWrite,
+  findCommunityRecord, writeCommunityRecord, moveCommunityRecord, hasPublicHistory,
   defaultSubmissionTitle, DEFAULT_COMMUNITY_CATEGORY,
 } from '../../../_lib.js';
 import {
   readModerationSettings, writeModerationSettings, touchModerationHeartbeat, moderationCandidates, moderationItem,
-  moderationDigest, normalizeModeration, serveCommunityAsset, MODERATION_REJECT_REASONS,
+  moderationDigest, normalizeModeration, serveCommunityAsset, prepareModerationPublication, repairModerationPublications,
+  MODERATION_REJECT_REASONS,
 } from '../../../_community-moderation.js';
 import { queueCommunityNotification, sendModerationAlert } from '../../../_community-notify.js';
 
@@ -30,6 +31,8 @@ export async function onRequestGet(context) {
 
   const env = context.env;
   await touchModerationHeartbeat(env.STRINGS_BUCKET, context.request);
+  try { await repairModerationPublications(env); }
+  catch { console.warn(JSON.stringify({ event: 'community_moderation_projection_retry_failed' })); }
   const settings = await readModerationSettings(env.STRINGS_BUCKET);
   // 关着时不给稿件，服务器也就不会花钱调模型。
   if (settings.mode === 'off') return json({ ok: true, mode: 'off', pendingTotal: 0, items: [] });
@@ -62,33 +65,52 @@ export async function onRequestPost(context) {
   const results = Array.isArray(body?.results) ? body.results.slice(0, MAX_RESULTS) : [];
   if (!results.length) return err('没有要写回的结论');
   const settings = await readModerationSettings(env.STRINGS_BUCKET);
-  const run = { rebuild: false, hold: null };
+  const run = { publications: [], hold: null };
   const out = [];
   for (const result of results) {
     try {
-      out.push(await applyResult(env, settings.mode, result, run));
+      out.push(await applyResult(env, settings, result, run));
     } catch (e) {
       out.push({ id: cleanLine(result?.id, 40), ok: false, status: e.status || 503, error: e.message || '写回失败' });
     }
   }
   let syncError = '';
-  if (run.rebuild) {
-    try { await rebuildCommunityAfterWrite(env); } catch (e) { syncError = e.message || '公开列表同步未确认'; }
+  if (run.publications.length) {
+    try { await repairModerationPublications(env, [...new Set(run.publications)]); }
+    catch (e) { syncError = e.message || '公开列表同步未确认'; }
   }
   if (run.hold) await defer(context, queueCommunityNotification(env, run.hold, 'hold'));
   return json({ ok: true, mode: settings.mode, results: out, ...(syncError && { syncError }) });
 }
 
 // 服务器拿到的 revision 和现在的对不上，说明作者撤回、改稿或维护者已经处理过：这次结论作废。
-async function applyResult(env, mode, input, run) {
+async function applyResult(env, settings, input, run) {
   const id = String(input?.id || '');
   if (!validId(id)) throw httpError('无效的内容 id');
-  const found = await findCommunityRecord(env, id, ['pending']);
+  const { mode } = settings;
+  const bucket = env.STRINGS_BUCKET;
+  const found = await findCommunityRecord(env, id, ['pending', 'approved', 'rejected']);
+  const revision = Number(input.revision);
   if (!found || found.record.withdrawnAt) throw httpError('稿件已不在待审，结论作废', 409);
-  if (Number(input.revision) !== Number(found.revision || 0)) throw httpError('稿件已更新，结论作废', 409);
+  if (found.status !== 'pending') {
+    const saved = found.record.moderation;
+    const status = saved?.applied === 'approve' ? 'approved' : 'rejected';
+    if (!saved || found.status !== status || found.revision !== revision + 1
+      || saved.sourceRevision !== revision || saved.applied !== input.decision) {
+      throw httpError('稿件已不在待审，结论作废', 409);
+    }
+    if (saved.applied === 'approve') {
+      const publication = await prepareModerationPublication(bucket, id, revision, { alreadyCommitted: true });
+      if (publication) run.publications.push(publication);
+    }
+    return { id, ok: true, decision: saved.decision, applied: saved.applied };
+  }
+  if (revision !== Number(found.revision || 0)) throw httpError('稿件已更新，结论作废', 409);
+  if (mode === 'off') throw httpError('机审已关闭，结论未写入', 409);
 
   const digest = await moderationDigest(found.record);
   const moderation = normalizeModeration(input, { digest, mode });
+  moderation.sourceRevision = revision;
   // 维护者通过过的稿件，作者改说明回到待审时，机审不替他推翻原来的决定。
   if (moderation.decision === 'reject' && hasPublicHistory(found.record)) {
     moderation.decision = 'hold';
@@ -97,8 +119,14 @@ async function applyResult(env, mode, input, run) {
   }
   const record = { ...found.record, moderation, ...paramsRecheck(found.record, input.params) };
   const base = { id, ok: true, decision: moderation.decision };
+  // 本条进入写入阶段后可以完成，开关变动会阻止批次内随后到达写入点的稿件。
+  const checkMode = async () => {
+    const current = await readModerationSettings(bucket);
+    if (current.mode !== mode || current.etag !== settings.etag) throw httpError('机审设置已更新，结论未写入', 409);
+  };
 
   if (mode !== 'enforce' || moderation.decision === 'hold') {
+    await checkMode();
     const saved = await writeCommunityRecord(env, 'pending', record, found);
     if (mode === 'enforce') run.hold = run.hold || saved;
     return { ...base, applied: '' };
@@ -116,13 +144,16 @@ async function applyResult(env, mode, input, run) {
       moderation.categoryFrom = current;
     }
     moderation.applied = 'approve';
+    const publication = await prepareModerationPublication(bucket, id, revision);
+    await checkMode();
     await moveCommunityRecord(env, found, 'approved', { now, fields, rebuild: false });
-    run.rebuild = true;
+    run.publications.push(publication);
     return { ...base, applied: 'approve', ...(fields.category !== record.category && { category: fields.category[0] }) };
   }
 
   moderation.applied = 'reject';
-  const saved = await moveCommunityRecord(env, found, 'rejected', {
+  await checkMode();
+  await moveCommunityRecord(env, found, 'rejected', {
     now,
     fields: {
       ...record,
@@ -131,7 +162,6 @@ async function applyResult(env, mode, input, run) {
     },
     rebuild: false,
   });
-  if (hasPublicHistory(saved)) run.rebuild = true;
   return { ...base, applied: 'reject' };
 }
 
@@ -171,9 +201,13 @@ async function pendingAsset(context) {
 async function downgrade(context, body) {
   const bucket = context.env.STRINGS_BUCKET;
   const settings = await readModerationSettings(bucket);
-  if (settings.mode !== 'enforce') return json({ ok: true, mode: settings.mode, changed: false });
+  if (settings.mode !== 'enforce' || !settings.etag) return json({ ok: true, mode: settings.mode, changed: false });
   const note = cleanLine(body?.reason, 200) || '服务器每日自检没通过';
-  await writeModerationSettings(bucket, 'shadow', { by: 'runner', note });
+  const written = await writeModerationSettings(bucket, 'shadow', { by: 'runner', note, expectedEtag: settings.etag });
+  if (!written) {
+    const current = await readModerationSettings(bucket);
+    return json({ ok: true, mode: current.mode, changed: false });
+  }
   await defer(context, sendModerationAlert(context.env, `${note}。机审已从「自动处理」改成「只给建议」，新投稿照常推送。在审核页看过原因后可以再切回来。`));
   return json({ ok: true, mode: 'shadow', changed: true });
 }

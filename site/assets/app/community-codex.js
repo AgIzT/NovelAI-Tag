@@ -106,20 +106,38 @@ export function createCommunitySource({ fetcher = (...args) => fetch(...args), n
   let cached = null;
   let loadedAt = 0;
   let pending = null;
+  const pendingLikes = new Map();
+  let likesDuringLoad = null;
   return {
     peek: () => cached,
+    trackLikeUpdate(entry, isPending) {
+      const { communityId, liked, likeCount } = entry;
+      const update = { liked, likeCount };
+      if (isPending) pendingLikes.set(communityId, update);
+      else pendingLikes.delete(communityId);
+      likesDuringLoad?.set(communityId, update);
+    },
     async load({ force = false, signal } = {}) {
       signal?.throwIfAborted();
       if (!pending && !force && cached && now() - loadedAt < COMMUNITY_REFRESH_MS) return cached;
       pending ??= (async () => {
+        likesDuringLoad = new Map(pendingLikes);
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 12_000);
         try {
           const response = await fetcher(new URL('api/community', globalThis.document?.baseURI || 'http://localhost/').href,
             { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
           if (!response.ok) throw new Error(`共创法典加载失败 (${response.status})`);
-          const raw = await response.json();
+          let raw = await response.json();
           if (!Array.isArray(raw?.entries)) throw new Error('共创法典数据格式无效');
+          // 列表按读取时的喜欢状态返回，保留同一请求期间本机更新的结果。
+          if (raw.features?.likes === true && likesDuringLoad.size) {
+            const entries = raw.entries.map(entry => {
+              const update = likesDuringLoad.get(communityEntryId(entry?.id));
+              return update ? { ...entry, ...update } : entry;
+            });
+            raw = { ...raw, entries };
+          }
           cached = adaptCommunityCodex(raw);
           loadedAt = now();
           return cached;
@@ -128,6 +146,7 @@ export function createCommunitySource({ fetcher = (...args) => fetch(...args), n
           throw error; // 下架后不能由 strings.json、旧 release 或示例数据补回。
         } finally {
           clearTimeout(timeout);
+          likesDuringLoad = null;
           pending = null;
         }
       })();

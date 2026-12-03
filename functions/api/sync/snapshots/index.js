@@ -1,7 +1,6 @@
 'use strict';
 
 import { json } from '../../../_lib.js';
-import { sessionHeaders } from '../../../_account.js';
 import { listSnapshots } from '../../../_sync.js';
 import { serverError, syncRequest } from '../../../_sync_http.js';
 
@@ -11,7 +10,7 @@ export async function onRequestGet(context) {
   if (checked.response) return checked.response;
   try {
     const snapshots = await listSnapshots(context.env, checked.session.userId, checked.now);
-    return json({ ok: true, snapshots }, 200, sessionHeaders(checked.session));
+    return json({ ok: true, userId: checked.session.userId, snapshots });
   } catch (error) {
     return serverError('favorites snapshot list failed', error);
   }

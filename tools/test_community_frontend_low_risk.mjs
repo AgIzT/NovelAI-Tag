@@ -77,6 +77,7 @@ ${source}`;
   const title = { value: 'old title' };
   const submit = { disabled: false, textContent: '' };
   const elements = new Map([
+    ['#subDraftGuard', { hidden: true }],
     ['#subPrompt', prompt], ['#subTitle', title], ['#subNegative', { value: '' }],
     ['#subComment', { value: '' }], ['#subCategory', { value: '随手分享' }],
     ['#subTags', { value: '' }], ['#subName', { value: '' }], ['#subNsfw', { checked: false }],
@@ -137,6 +138,7 @@ ${source}`;
   const mask = { open: false };
   const previews = { children: [], set innerHTML(_value) { this.children = []; }, appendChild(node) { this.children.push(node); } };
   const elements = new Map([
+    ['#subDraftGuard', { hidden: true }],
     ['#subPreviews', previews], ['#subErr', { textContent: '' }],
     ['#subPromptSrc', { className: '', textContent: '' }], ['#subPrompt', { value: '' }],
     ['#subNegative', { value: '' }],

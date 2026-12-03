@@ -264,6 +264,45 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   assert.ok(shared.keys().includes('beta:10'), '退出后本机收藏原样留下');
 }
 
+// 切换账号后，已在途的响应不能再改本机收藏、镜像或同步状态。
+{
+  const first = await signInAs(env, 'switch-before-response@example.com');
+  const next = await signInAs(env, 'switch-after-response@example.com');
+  const desktop = await device(env, first);
+  const remote = await device(env, first);
+  await desktop.sync.link({ userId: first.userId });
+  await add(remote, 'alpha:old-account');
+  await remote.sync.link({ userId: first.userId });
+
+  let cookie = first.cookie;
+  const server = handlerFetch(env, ROUTES, () => cookie);
+  const received = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const shared = createFavoritesSync({
+    store: desktop.library, getStorage: () => desktop.storage, getLocks: () => null, eventTarget: null,
+    fetch: async (url, init) => {
+      const response = await server(url, init);
+      received.resolve();
+      await release.promise;
+      return response;
+    },
+  });
+  const oldStart = shared.start({ userId: first.userId });
+  await received.promise;
+  cookie = next.cookie;
+  try {
+    await shared.start({ userId: next.userId });
+  } finally {
+    release.resolve();
+  }
+  await oldStart;
+  assert.equal(shared.status().userId, next.userId);
+  assert.equal(shared.status().state, 'unlinked');
+  assert.equal(desktop.keys().includes('alpha:old-account'), false);
+  assert.equal(readMirror(desktop.storage).userId, first.userId);
+  shared.stop();
+}
+
 // 自动触发：本机改动后几毫秒内同步；登录失效时停下。
 {
   await pc.sync.start({ userId: pc.userId });
@@ -388,6 +427,54 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   applyPage(untouched, second, { generation: 1, cursor: 2, items: [{ key: 'a:1', note: '新', noteRev: 2, deleted: false, clearedSeq: 0, seq: 2 }] });
   assert.equal(untouched.items[0].note, '新');
   assert.deepEqual(diffLibrary(untouched, second), []);
+}
+
+// 新设备收到归属时，收藏和夹可能因后续编辑排在它之后。
+{
+  const user = await signInAs(env, 'folder-order@example.com');
+  const first = await device(env, user);
+  const second = await device(env, user);
+  await add(first, 'alpha:1');
+  await file(first, 'alpha:1', '画风');
+  await first.sync.link({ userId: user.userId });
+  await setNote(first, 'alpha:1', '后来加的备注');
+  await first.sync.syncNow();
+  await second.sync.link({ userId: user.userId, mode: 'cloud' });
+  assert.deepEqual(second.pairs(), ['alpha:1@画风']);
+  assert.equal((await readLiveLibrary(env.USER_DB, user.userId)).memberships.length, 1);
+
+  const library = { items: [], folders: [], memberships: [] };
+  const start = emptyMirror(user.userId);
+  applyPage(library, start, { generation: 1, cursor: 2, more: true,
+    folders: [{ id: 'f', name: 'F', order: 0, seq: 1, clearedSeq: 0 }],
+    memberships: [{ key: 'a:1', folderId: 'f', seq: 2 }] });
+  const resumed = JSON.parse(JSON.stringify(start));
+  assert.equal(library.memberships.length, 0);
+  assert.equal(Object.hasOwn(resumed.members, 'a:1\nf'), false);
+  applyPage(library, resumed, { generation: 1, cursor: 3, more: false,
+    items: [{ key: 'a:1', note: '', noteRev: 1, seq: 3, clearedSeq: 0 }] });
+  assert.equal(library.memberships.length, 1);
+  assert.deepEqual(diffLibrary(library, resumed), []);
+}
+
+// 一个超限备注留在本机，较大的合法备注按实际 JSON 字节分批。
+{
+  const user = await signInAs(env, 'note-budget@example.com');
+  const desktop = await device(env, user);
+  const oversized = '长'.repeat(20_001);
+  const valid = '短'.repeat(18_000);
+  await desktop.edit(draft => {
+    core.addLibraryItem(draft, 'alpha:oversized', { codexes, note: oversized });
+    for (let i = 0; i < 25; i++) core.addLibraryItem(draft, 'alpha:large-' + i, { codexes, note: valid });
+    core.addLibraryItem(draft, 'alpha:ordinary', { codexes });
+  });
+  await desktop.sync.link({ userId: user.userId });
+  const cloud = await readLiveLibrary(env.USER_DB, user.userId);
+  assert.equal(cloud.items.length, 27);
+  assert.equal(cloud.items.find(item => item.key === 'alpha:large-24')?.note, valid);
+  assert.equal(cloud.items.find(item => item.key === 'alpha:oversized')?.note, '');
+  assert.equal(desktop.note('alpha:oversized'), oversized);
+  assert.equal(desktop.sync.status().error?.code, 'LONG_NOTE');
 }
 
 // 大批量：首次合并 2000 条分批上传，再全部拉回另一台设备。

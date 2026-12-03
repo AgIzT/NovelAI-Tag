@@ -69,7 +69,8 @@ R2_RELEASE_INPUTS = (
 R2_READER_INPUTS = ("site/assets/data-release.js", "functions/_atlas_data.js")
 ACCOUNT_INPUTS = (
     "tools/account-test-harness.mjs", "tools/sqlite-d1-test-harness.mjs", "tools/memory-r2-test-harness.mjs",
-    "migrations-users/0001_accounts.sql", "migrations-users/0002_favorites_sync.sql", "migrations-users/0003_account_numbers.sql", "migrations-users/0004_sync_read_costs.sql",
+    "migrations-users/0001_accounts.sql", "migrations-users/0002_favorites_sync.sql", "migrations-users/0003_account_numbers.sql",
+    "migrations-users/0004_sync_read_costs.sql", "migrations-users/0005_account_deletions.sql",
     "functions/_account.js", "functions/_sync.js", "functions/_sync_http.js", "functions/_engagements.js", "functions/_lib.js",
     "functions/api/account/code.js", "functions/api/account/login.js", "functions/api/account/me.js",
     "functions/api/account/logout.js", "functions/api/account/email.js", "functions/api/account/delete.js",
@@ -79,7 +80,8 @@ ACCOUNT_INPUTS = (
 MODERATION_INPUTS = (
     "tools/memory-r2-test-harness.mjs", "tools/sqlite-d1-test-harness.mjs",
     "site/assets/community/constants.js",
-    "functions/_record-store.js", "functions/_record-index.js", "functions/_lib.js", "functions/_feedback.js", "functions/_feedback-list.js",
+    "functions/_record-store.js", "functions/_record-index.js", "functions/_lib.js", "functions/_community-review-hints.js",
+    "functions/_feedback.js", "functions/_feedback-list.js",
     "functions/_submission_guards.js", "functions/_engagements.js", "functions/_params_core.js",
     "functions/api/submit.js", "functions/api/feedback.js", "functions/api/feedback-public.js",
     "functions/api/community.js", "functions/api/community-likes/[id].js",
@@ -305,6 +307,11 @@ CHECKS = (
            "site/assets/app/account-slots.js"),
           r"^PASS account UI: sync states, submission login, account-bound pagination and claims, multi-batch withdrawal or anonymizing$",
           read="Account state and submission client with synthetic responses"),
+    Check("favorites_replace_confirmation", "node", ("tools/test_favorites_replace_confirmation.mjs",),
+          ("tools/test_favorites_replace_confirmation.mjs", "tools/favorites-library-test-loader.mjs",
+           "site/assets/app/favorites-backup-store.js", "site/assets/app/favorites-library-store.js"),
+          r"^favorites replace confirmation: all tests passed$",
+          read="Synthetic favorites backup and lock interleavings; in-memory browser storage only"),
     Check("community_rebuild", "node", ("tools/test_community_rebuild.mjs",),
           ("tools/test_community_rebuild.mjs", "tools/memory-r2-test-harness.mjs", "functions/_lib.js",
            "functions/_community-owner.js", "functions/api/community-owner.js",
@@ -559,7 +566,8 @@ PROFILES = {
            "community_hub_backend", "community_moderation", "community_preview_catalog", "community_nominations", "local_edition", "nai_default_tags_community",
            "frontend_loading_recovery", "feedback_list_budget", "feedback_list_client", "ui_result_states",
            "publish_safety", "search_benchmark_public", "nai_default_tags",
-           "accounts_backend", "account_submissions", "favorites_sync_backend", "favorites_sync_client", "account_ui_state"),
+           "accounts_backend", "account_submissions", "favorites_sync_backend", "favorites_sync_client", "account_ui_state",
+           "favorites_replace_confirmation"),
     "windows": ("publish_entrypoints", "audit_entrypoints"),
     "baseline": ("search_benchmark", "search_legacy_comparison"),
 }

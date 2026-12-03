@@ -54,10 +54,10 @@ export function renderCommunityDetail(item) {
     <form class="editor-form" id="editorForm">
       <div class="field-row">
         ${field('标题', 'editTitle', 'input', item.title || '', '不填自动生成')}
-        ${field('投稿人', 'editSubmitter', 'input', item.submitter || '', '匿名')}
+        ${field('投稿人', 'editSubmitter', 'input', item.submitter || '', '匿名', item.anonymizedAt)}
       </div>
       ${field('正向提示词' + promptScope, 'editPrompt', 'textarea-mono', images[0]?.rawTag ?? item.prompt ?? '')}
-      ${field('创作者主页', 'editAuthorUrl', 'input', item.authorUrl || '', 'https://')}
+      ${field('创作者主页', 'editAuthorUrl', 'input', item.authorUrl || '', 'https://', item.anonymizedAt)}
       ${field('负面提示词' + promptScope, 'editNegative', 'textarea-mono', images[0]?.negative ?? item.negative ?? '')}
       <div class="field-row">
         <label class="field"><span class="field-label">分类</span>${categorySelect(item.category)}</label>
@@ -84,25 +84,25 @@ export function renderCommunityDetail(item) {
 }
 
 export function collectCommunityEdits() {
+  const edits = { editFirstImagePrompts: true };
+  for (const [name, id] of Object.entries({
+    title: 'editTitle', submitter: 'editSubmitter', prompt: 'editPrompt', negative: 'editNegative',
+    tags: 'editTags', comment: 'editComment', adminNote: 'editAdminNote', authorUrl: 'editAuthorUrl',
+  })) {
+    const input = document.getElementById(id);
+    if (input && !input.disabled && input.value !== input.defaultValue) edits[name] = input.value;
+  }
+  for (const [name, id] of Object.entries({ featured: 'editFeatured', nominate: 'editNominate', nsfw: 'editNsfw' })) {
+    const input = document.getElementById(id);
+    if (input && input.checked !== input.defaultChecked) edits[name] = input.checked;
+  }
+  const category = document.getElementById('editCategory');
+  if (category && category.value !== (Array.from(category.options).find(option => option.defaultSelected) || category.options[0])?.value) {
+    edits.category = category.value;
+  }
   const cover = document.querySelector('input[name="coverIndex"]:checked');
-  const prompt = document.getElementById('editPrompt');
-  const negative = document.getElementById('editNegative');
-  return {
-    title: valueOf('editTitle'),
-    submitter: valueOf('editSubmitter'),
-    editFirstImagePrompts: true,
-    ...(prompt && prompt.value !== prompt.defaultValue ? { prompt: prompt.value } : {}),
-    ...(negative && negative.value !== negative.defaultValue ? { negative: negative.value } : {}),
-    category: valueOf('editCategory'),
-    tags: valueOf('editTags'),
-    comment: valueOf('editComment'),
-    adminNote: valueOf('editAdminNote'),
-    authorUrl: valueOf('editAuthorUrl'),
-    featured: !!document.getElementById('editFeatured')?.checked,
-    nominate: !!document.getElementById('editNominate')?.checked,
-    nsfw: !!document.getElementById('editNsfw')?.checked,
-    coverIndex: cover ? Number(cover.value || 0) : 0,
-  };
+  if (cover && !cover.defaultChecked) edits.coverIndex = Number(cover.value || 0);
+  return edits;
 }
 
 export function renderFeedbackDetail(item) {
@@ -199,11 +199,11 @@ export function collectFeedbackUpdate() {
   };
 }
 
-function field(label, id, type, value, placeholder = '') {
+function field(label, id, type, value, placeholder = '', disabled = false) {
   if (type === 'textarea' || type === 'textarea-mono') {
     return `<label class="field"><span class="field-label">${escHtml(label)}</span><textarea id="${id}" class="${type === 'textarea-mono' ? 'mono' : ''}" placeholder="${escAttr(placeholder)}">${escHtml(value)}</textarea></label>`;
   }
-  return `<label class="field"><span class="field-label">${escHtml(label)}</span><input id="${id}" type="text" value="${escAttr(value)}" placeholder="${escAttr(placeholder)}"></label>`;
+  return `<label class="field"><span class="field-label">${escHtml(label)}</span><input id="${id}" type="text" value="${escAttr(value)}" placeholder="${escAttr(placeholder)}"${disabled ? ' disabled' : ''}></label>`;
 }
 
 function categorySelect(category) {

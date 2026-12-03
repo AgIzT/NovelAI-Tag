@@ -8,7 +8,8 @@ import {
 import { NSFW_SUBMISSIONS_CLOSED } from '../../site/assets/community/constants.js';
 import { digestHex, priorSubmission, submissionIdentity, validRequestKey } from '../_community-owner.js';
 import { linkSubmissions, submissionOwner, submissionSession } from '../_account-submissions.js';
-import { ACCOUNT_COOKIE, cookieValue, crossOrigin, fail, isSameOriginWrite, serverError, sessionHeaders } from '../_account.js';
+import { ACCOUNT_COOKIE, accountDeleting, accountDeletionMode, cookieValue, crossOrigin, fail, isSameOriginWrite,
+  serverError, sessionHeaders } from '../_account.js';
 import { notifyCommunitySubmission } from '../_community-notify.js';
 import { canonicalKey, writeCanonical, countPendingRecords } from '../_record-store.js';
 import { sniffImageKind, readPngSize, extractTextParams } from '../_params_core.js';
@@ -146,8 +147,10 @@ export async function onRequestPost(context) {
   let identity = headerKey ? await submissionIdentity(headerKey) : null;
   if (cookieValue(request, ACCOUNT_COOKIE) && !isSameOriginWrite(request)) return crossOrigin();
   let session;
-  try { session = await submissionSession(env, request); }
-  catch (error) { return serverError('submission session check failed', error); }
+  try {
+    session = await submissionSession(env, request);
+    if (session && await accountDeletionMode(env, session.userId)) return accountDeleting();
+  } catch (error) { return serverError('submission session check failed', error); }
   async function success(newSubmission = false) {
     let accountLinked = false;
     if (session) {

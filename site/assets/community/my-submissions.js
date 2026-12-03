@@ -6,6 +6,7 @@ import { loginForSubmissions, submissionAccountState } from '../app/account-slot
 import { escHtml } from './utils.js';
 import { isEntryNsfw, isR18gEntry } from '../app/access.js';
 import { animateUi } from '../app/ui-motion.js';
+import { COMMUNITY_REFRESH_MS } from '../app/community-codex.js';
 
 export const COMMUNITY_SUBMISSIONS_KEY = 'fadian-community-submissions-v1';
 let mask = null;
@@ -20,6 +21,8 @@ let cloudRows = null;
 let cloudError = '';
 let claimBusy = false;
 let claimReport = [];
+let refreshTimer;
+let refreshing = 0;
 const statuses = new Map();
 const inFlight = new Set();
 const labels = {pending:'待审核', approved:'已公开', rejected:'未通过', deleted:'已移除', hidden:'已下架', withdrawn:'已撤回'};
@@ -56,8 +59,14 @@ function ensureMask() {
   mask.querySelector('[data-my-submissions-close]')?.addEventListener('click', () => closeMask(mask));
   bindBackdropDismiss(mask, () => closeMask(mask));
   configureMask(mask, {
-    onOpen: () => { if (submissionAccountState().user || ownerRecords().size) void refreshStatus(); },
-    onClose: () => { revision++; editing = null; },
+    onOpen: () => {
+      if (submissionAccountState().user || ownerRecords().size) void refreshStatus();
+      refreshTimer = setInterval(refreshOpenMySubmissions, COMMUNITY_REFRESH_MS);
+    },
+    onClose: () => {
+      clearInterval(refreshTimer);
+      revision++; editing = null;
+    },
   });
   document.addEventListener('account:changed', () => {
     const nextId = submissionAccountState().user?.id || null;
@@ -273,6 +282,12 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
 }
 
 async function refreshStatus() {
+  refreshing++;
+  try { await updateStatus(); }
+  finally { refreshing--; }
+}
+
+async function updateStatus() {
   const version = ++revision, userId = submissionAccountState().user?.id || null;
   if (userId !== accountId) { cloudRows = null; claimReport = []; }
   accountId = userId; cloudError = '';
@@ -283,7 +298,7 @@ async function refreshStatus() {
       cloudRows = loaded;
     } catch (error) {
       if (version !== revision) return;
-      cloudRows = null; cloudError = error.message;
+      cloudError = error.message;
     }
   }
   const cloudIds = new Set((cloudRows || []).map(row => row.id));
@@ -297,12 +312,20 @@ async function refreshStatus() {
         if (status.status === 'withdrawn' && row.thumbnail) saveOwnerRecord({...row, thumbnail:''});
         if (version === revision && !inFlight.has(row.id)) statuses.set(row.id, status);
       } catch {
-        if (version === revision) statuses.set(row.id, {error:'状态暂不可用'});
+        if (version === revision && !statuses.has(row.id)) statuses.set(row.id, {error:'状态暂不可用'});
       }
     }
   }
   await Promise.all([next(),next(),next()]);
   if (version === revision) renderMySubmissions({preserveEditor:true});
+}
+
+export function refreshOpenMySubmissions() {
+  if (!mask?.classList.contains('show') || document.hidden) return;
+  renderMySubmissions({preserveEditor:true});
+  if (!refreshing && !claimBusy && !inFlight.size && (submissionAccountState().user || ownerRecords().size)) {
+    void refreshStatus();
+  }
 }
 
 export function openMySubmissions(trigger = document.activeElement, options = {}) {

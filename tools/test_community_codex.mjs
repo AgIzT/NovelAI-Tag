@@ -132,6 +132,24 @@ assert.equal(source.peek(), null, '不能用旧 API、静态 strings 或示例�
 fail = false; current = raw;
 assert.equal((await source.load()).entries.length, 4);
 
+{
+  let reply;
+  const waitingSource = createCommunitySource({ fetcher: () => new Promise(resolve => { reply = resolve; }) });
+  const respond = (liked, likeCount) => reply({ ok: true, json: async () => ({
+    ...raw, entries: [{ ...post, liked, likeCount }],
+  }) });
+  waitingSource.trackLikeUpdate({ communityId: post.id, liked: true, likeCount: 3 }, true);
+  const stale = waitingSource.load();
+  waitingSource.trackLikeUpdate({ communityId: post.id, liked: true, likeCount: 7 }, false);
+  respond(false, 2);
+  const [kept] = (await stale).entries;
+  assert.equal(kept.liked, true);
+  assert.equal(kept.likeCount, 7);
+  const fresh = waitingSource.load({ force: true });
+  respond(true, 11);
+  assert.equal((await fresh).entries[0].likeCount, 11, '后续发起的列表读取更新喜欢数');
+}
+
 const other = { id: 'other', _srcCodexId: 'another' };
 const view = { id: 'favorites', view: 'favorites', entries: [other, { id: 'gone', _srcCodexId: 'community' }] };
 const replaced = replaceCommunityEntries(view, codex, { isFavorite: entry => entry.id === 'post-1' });

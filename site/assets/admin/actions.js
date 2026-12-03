@@ -517,7 +517,10 @@ async function runCommunityAction(action, fromRow = null, trigger = fromRow?.but
     const data = await mutateCommunity(action, body);
     applySingleSuccess(action, item, data, visibleBefore);
     if (keepInspector) {
-      if (editingThis && ratingOnly && $('#editNsfw')) $('#editNsfw').checked = edits.nsfw;
+      if (editingThis && ratingOnly && $('#editNsfw')) {
+        const checkbox = $('#editNsfw');
+        checkbox.checked = checkbox.defaultChecked = edits.nsfw;
+      }
       renderHeader(); renderNav(); renderToolbar(); renderList();
     } else {
       clearDirty(false);

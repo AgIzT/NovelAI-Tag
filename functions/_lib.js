@@ -4,6 +4,7 @@ import { communitySnapshot } from './_community-hub.js';
 import { communityEntryId } from '../site/assets/community/constants.js';
 import { readCanonical, writeCanonical, listRecordMetadata, readListedRecords } from './_record-store.js';
 import { recordIndexPrefix } from './_record-index.js';
+import { writeReviewHintIndex, removeReviewHintIndex } from './_community-review-hints.js';
 
 // 投稿字段上限（前后端一致）
 export const LIMITS = {
@@ -282,8 +283,8 @@ export function normalizeCommunityRecord(record, status = DEFAULT_COMMUNITY_STAT
   rec.prompt = cleanText(rec.prompt, LIMITS.prompt);
   rec.negative = cleanText(rec.negative, LIMITS.negative);
   rec.comment = cleanText(rec.comment, LIMITS.comment);
-  rec.submitter = cleanLine(rec.submitter, LIMITS.submitter);
-  rec.authorUrl = communityHttpUrl(rec.authorUrl);
+  rec.submitter = rec.anonymizedAt ? '' : cleanLine(rec.submitter, LIMITS.submitter);
+  rec.authorUrl = rec.anonymizedAt ? '' : communityHttpUrl(rec.authorUrl);
   rec.refEntry = communityRef(rec.refEntry);
   rec.model = cleanLine(rec.model, 80);
   if (Array.isArray(rec.characterPrompts)) rec.characterPrompts = characterSlots(rec.characterPrompts);
@@ -321,8 +322,8 @@ export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
     rec.negative = next;
   }
   if (has('comment')) rec.comment = cleanText(e.comment, LIMITS.comment);
-  if (has('submitter')) rec.submitter = cleanLine(e.submitter, LIMITS.submitter);
-  if (has('authorUrl')) {
+  if (!rec.anonymizedAt && has('submitter')) rec.submitter = cleanLine(e.submitter, LIMITS.submitter);
+  if (!rec.anonymizedAt && has('authorUrl')) {
     rec.authorUrl = communityHttpUrl(e.authorUrl);
     if (e.authorUrl && !rec.authorUrl) return { error: '主页链接需要使用 http 或 https' };
   }
@@ -500,8 +501,8 @@ export function toEntry(env, rec) {
     category: normCategory(rec.category),
     nsfw: !!rec.nsfw,
     ...(rec.rating || rec.level ? { rating: String(rec.rating || rec.level).toLowerCase() } : {}),
-    submitter: rec.submitter || '',
-    authorUrl: communityHttpUrl(rec.authorUrl), model: cleanLine(rec.model, 80),
+    submitter: rec.anonymizedAt ? '' : rec.submitter || '',
+    authorUrl: rec.anonymizedAt ? '' : communityHttpUrl(rec.authorUrl), model: cleanLine(rec.model, 80),
     ...(rec.refEntry ? { refEntry: { codexId: rec.refEntry.codexId, entryId: rec.refEntry.entryId } } : {}),
     ...(rec.featured === true ? { featured: true, featuredAt: Number(rec.featuredAt || rec.firstPublishedAt || rec.publishedAt || rec.createdAt || 0) } : {}),
     ...(rec.characterPrompts ? { characterPrompts: characterSlots(rec.characterPrompts) } : {}),
@@ -563,6 +564,9 @@ export async function rebuildCommunity(env) {
     const log = { event: 'community_rebuild', attempt, approvedCount: records.length, readBatches: Math.ceil(records.length / 20) };
     if (records.length >= 900) console.warn(JSON.stringify({ ...log, risk: 'internal_subrequest_limit' }));
     else console.log(JSON.stringify(log));
+    // 同内容、同毫秒的重建也必须改变对象字节，防止 ETag 重复放行旧快照。
+    const revision = crypto.randomUUID();
+    const reviewHints = await writeReviewHintIndex(env, revision, records);
     records.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     const entries = records.map(r => toEntry(env, r));
     const categories = communityCategoriesFromEntries(entries);
@@ -572,17 +576,20 @@ export async function rebuildCommunity(env) {
       entries,
       imagedCount: entries.filter(e => e.images.length).length,
       generatedAt: Date.now(),
-      // 同内容、同毫秒的重建也必须改变对象字节，防止 ETag 重复放行旧快照。
-      revision: crypto.randomUUID(),
+      revision,
     };
     // 顶栏的近期过审计数和画师返图目录按范围读取，与公开作品共享同一版快照。
     const snapshot = communitySnapshot(data);
     const written = await bucket.put(aggregateKey, snapshot.body, {
-      customMetadata: snapshot.metadata,
+      customMetadata: { ...snapshot.metadata, ...(reviewHints && { reviewHints }) },
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
       onlyIf: previous ? { etagMatches: previous.etag } : new Headers({ 'if-none-match': '*' }),
     });
-    if (written) return data;
+    if (written) {
+      await removeReviewHintIndex(bucket, previous?.customMetadata?.reviewHints);
+      return data;
+    }
+    await removeReviewHintIndex(bucket, reviewHints);
     // 条件写冲突不能复用本轮 records，也不能回退成无条件覆盖。
     console.warn(JSON.stringify({ event: 'community_rebuild_conflict', attempt }));
   }

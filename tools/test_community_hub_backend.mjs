@@ -5,6 +5,8 @@ import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import { onRequestGet as community } from '../functions/api/community.js';
 import { onRequestGet as adminGet, onRequestPost as admin } from '../functions/api/admin/community/[[path]].js';
 import { queueCommunityNotification } from '../functions/_community-notify.js';
+import { anonymizeSubmission } from '../functions/_account-submissions.js';
+import { findCommunityRecord, rebuildCommunityAfterWrite } from '../functions/_lib.js';
 
 const origin = 'https://hub.test';
 const env = { STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: origin, ADMIN_TOKEN: 'local-test' };
@@ -217,8 +219,62 @@ const longPrompt = Array(1000).fill('tag').join(', ');
 const longPost = await post(crypto.randomUUID(), '1', { prompt: longPrompt });
 assert.equal(longPost.status, 201);
 const longId = (await longPost.json()).id;
-const { findCommunityRecord } = await import('../functions/_lib.js');
 assert.equal((await findCommunityRecord(env, longId)).record.prompt, longPrompt);
 assert.equal((await post(crypto.randomUUID(), '1', { prompt: 'a'.repeat(8001) })).status, 400);
 assert.equal((await post(crypto.randomUUID(), '1', { characterPrompts: JSON.stringify([{ prompt: 'b'.repeat(8001) }]) })).status, 400);
+
+const retryCredit = { submitter: '测试署名', authorUrl: 'https://creator.test/profile' };
+const anonymous = await (await post(crypto.randomUUID(), '1', retryCredit)).json();
+assert.equal((await settings('approve', { id: anonymous.id })).status, 200);
+const publicWork = async () => (await browse('')).entries.find(row => row.id === anonymous.id);
+const save = env.STRINGS_BUCKET.put.bind(env.STRINGS_BUCKET);
+try {
+  env.STRINGS_BUCKET.put = (name, ...args) => {
+    if (name === 'community/community.json') throw new Error('fixture unavailable');
+    return save(name, ...args);
+  };
+  assert.equal(await anonymizeSubmission(env, await findCommunityRecord(env, anonymous.id)), true);
+  await assert.rejects(rebuildCommunityAfterWrite(env), { publicSyncFailed: true });
+  assert.equal((await publicWork()).submitter, retryCredit.submitter);
+} finally { env.STRINGS_BUCKET.put = save; }
+assert.equal(await anonymizeSubmission(env, await findCommunityRecord(env, anonymous.id)), true,
+  '匿名已落库而公开列表尚未重建时，重试仍要求重建');
+await rebuildCommunityAfterWrite(env);
+assert.equal((await publicWork()).submitter, '');
+assert.equal((await settings('update', { id: anonymous.id, status: 'approved', edits: { ...retryCredit, category: '人物' } })).status, 200);
+assert.deepEqual((await publicWork()).category, ['人物']);
+assert.equal((await publicWork()).submitter, '');
+assert.equal((await publicWork()).authorUrl, '');
+
+// 有摘要索引时，候选不读公开稿正文。遗留格式的批准稿也应出现在提示中。
+const bucket = env.STRINGS_BUCKET;
+const legacyHash = 'a'.repeat(64);
+const legacyMatch = crypto.randomUUID();
+await bucket.put(`community/approved/${legacyMatch}.json`, JSON.stringify({
+  id: legacyMatch, images: [{ file: 'matching.jpg', contentHash: legacyHash }],
+}));
+const pendingMatch = crypto.randomUUID();
+await bucket.put(`community/pending/${pendingMatch}.json`, JSON.stringify({
+  id: pendingMatch, images: [{ file: 'matching.jpg', contentHash: legacyHash }],
+}));
+await rebuildCommunityAfterWrite(env);
+const get = bucket.get.bind(bucket);
+let readApprovedLegacy = 0;
+bucket.get = (name, ...args) => {
+  if (name === `community/approved/${legacyMatch}.json`) readApprovedLegacy++;
+  return get(name, ...args);
+};
+const pendingRows = async () => (await (await call(adminGet, '/api/admin/community?status=pending', null, env.ADMIN_TOKEN, {})).json()).items;
+const match = rows => rows.find(row => row.id === pendingMatch).duplicateImages;
+try {
+  assert.deepEqual(match(await pendingRows()), [{ index: 0, ids: [legacyMatch] }]);
+  assert.equal(readApprovedLegacy, 0);
+  const snapshot = await bucket.head('community/community.json');
+  const hintKey = `community/review-hints/v1/${snapshot.customMetadata.reviewHints}.bin`;
+  const index = await bucket.get(hintKey);
+  assert.equal(new TextDecoder().decode(index.body).includes(legacyHash), false, '公网桶意外可读时也只有密文');
+  await bucket.delete(hintKey);
+  assert.deepEqual(match(await pendingRows()), [{ index: 0, ids: [legacyMatch] }]);
+  assert.equal(readApprovedLegacy, 1, '旧聚合或缺失索引保留原有查重提示');
+} finally { bucket.get = get; }
 console.log('community hub moderation, private ownership, activity, consent, retries and notification: PASS');

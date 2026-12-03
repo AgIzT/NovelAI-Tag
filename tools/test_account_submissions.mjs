@@ -23,7 +23,7 @@ const action = (who, id, action, comment) => callHandler(owner, env, '/api/commu
   { cookie: who?.cookie, body: { id, action, comment } });
 const dbRows = id => env.USER_DB.rows('SELECT user_id, via FROM submission_owners WHERE submission_id = ?', id);
 
-async function send(who, key = crypto.randomUUID(), expectedUserId, origin = ORIGIN, fields = {}) {
+async function send(who, key = crypto.randomUUID(), expectedUserId, origin = ORIGIN, fields = {}, target = env) {
   const form = new FormData();
   form.set('consent', '1'); form.set('title', '账号联调'); form.set('prompt', 'landscape');
   for (const [name, value] of Object.entries(fields)) form.set(name, value);
@@ -32,7 +32,7 @@ async function send(who, key = crypto.randomUUID(), expectedUserId, origin = ORI
   form.set('images', new File([new Uint8Array([255, 216, 255, 224, 0, 0, 255, 217])], '1.jpg'));
   const headers = new Headers({ origin, 'Idempotency-Key': key });
   if (who) headers.set('cookie', who.cookie);
-  const response = await submit({ env, request: new Request(ORIGIN + '/api/submit', { method: 'POST', headers, body: form }) });
+  const response = await submit({ env: target, request: new Request(ORIGIN + '/api/submit', { method: 'POST', headers, body: form }) });
   return { status: response.status, ...await response.json() };
 }
 
@@ -150,7 +150,7 @@ const localReceipt = await owner({ env, request: new Request(ORIGIN + '/api/comm
 }) });
 assert.equal((await localReceipt.json()).status, 'approved');
 
-// 模拟分页与中途失败，只有处理完全部（含执行期间新关联）的投稿才可删账号。
+// 模拟分页与中途失败。冻结的新关联不进入注销进行中的批次。
 for (let i = 0; i < 21; i++) assert.equal((await send(alice)).status, 201);
 const first = await list(alice);
 assert.equal(first.body.submissions.length, 20);
@@ -175,23 +175,61 @@ assert.equal((await deleteWith(alice, { ...remove, withdrawSubmissions: false, c
 const otherSession = { cookie: sessionCookie(await createSession(env, alice.userId)).split(';')[0] };
 assert.equal((await deleteWith(otherSession, { ...remove, continuation })).status, 400);
 const late = await send(alice);
-assert.equal(late.accountLinked, true);
-// 这个历史稿 ID 一定排在首批游标之前；最终事务应发现多了一行，再从头补撤。
+assert.equal(late.code, 'ACCOUNT_DELETING');
 const oldId = '00000000', oldToken = '7'.repeat(64);
 await env.STRINGS_BUCKET.put('community/pending/' + oldId + '.json',
   JSON.stringify({ id: oldId, title: '旧稿', ownerDigest: await digestHex(oldToken), createdAt: Date.now() }));
-assert.equal((await claim(alice, [{ id: oldId, ownerToken: oldToken }])).body.results[0].status, 'linked');
+assert.equal((await claim(alice, [{ id: oldId, ownerToken: oldToken }])).body.code, 'ACCOUNT_DELETING');
 let pages = 0;
 while (deleted.status === 202 && pages++ < 20) {
   deleted = await deleteWith(alice, { ...remove, continuation: deleted.body.continuation });
 }
 assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
 assert.equal(deleted.body.withdrawSubmissions, true);
-for (const id of [...allIds, late.id, oldId]) {
+for (const id of allIds) {
   assert.ok((await findCommunityRecord(env, id)).record.withdrawnAt);
   assert.deepEqual(dbRows(id), []);
 }
 assert.equal((await list(alice)).status, 401);
 assert.equal((await findCommunityRecord(env, keep.id)).status, 'approved');
+assert.equal((await findCommunityRecord(env, oldId)).status, 'pending');
+
+{
+  const email = 'both-catalogs@example.com';
+  const both = await signInAs(env, email);
+  const preview = { ...env, STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: '/r2',
+    ACCOUNT_DELETE_ON_MAIN: 'true', ACCOUNT_SUBMISSION_CATALOG: 'preview' };
+  const formal = { ...env, ACCOUNT_SUBMISSION_CATALOG: 'production',
+    ACCOUNT_PEER_STRINGS_PUBLIC_BASE: '/r2', ACCOUNT_PEER_STRINGS_BUCKET: preview.STRINGS_BUCKET };
+  const fields = { submitter: '两边都有的署名', authorUrl: 'https://example.com/artist' };
+  const local = await send(both, undefined, both.userId, ORIGIN, fields, formal);
+  const remote = await send(both, undefined, both.userId, ORIGIN, fields, preview);
+  assert.equal(local.accountLinked, true);
+  assert.equal(remote.accountLinked, true);
+  env.USER_DB.sqlite.prepare('UPDATE submission_owners SET catalog = NULL WHERE submission_id = ?').run(remote.id);
+  for (const [target, id] of [[formal, local.id], [preview, remote.id]]) {
+    await moveCommunityRecord(target, await findCommunityRecord(target, id), 'approved');
+  }
+  const blocked = await callHandler(codePost, preview, '/api/account/code', {
+    cookie: both.cookie, body: { email, purpose: 'delete' },
+  });
+  assert.equal(blocked.body.code, 'DELETE_ON_MAIN');
+  assert.equal(blocked.body.deleteAccountUrl, 'https://novelai.quicktagcloud.com/');
+  const request = { cookie: both.cookie, body: { email, code: await deletionCode(both, email) } };
+  assert.equal((await callHandler(deletePost, preview, '/api/account/delete', request)).body.code, 'DELETE_ON_MAIN');
+  const unavailable = { ...formal, ACCOUNT_PEER_STRINGS_BUCKET: null };
+  assert.equal((await callHandler(deletePost, unavailable, '/api/account/delete', request)).status, 503);
+  assert.equal(env.USER_DB.rows('SELECT COUNT(*) AS n FROM submission_owners WHERE user_id = ?', both.userId)[0].n, 2);
+  request.body.code = await deletionCode(both, email);
+  assert.equal((await callHandler(deletePost, formal, '/api/account/delete', request)).status, 200);
+  for (const [target, id] of [[formal, local.id], [preview, remote.id]]) {
+    const retained = await findCommunityRecord(target, id);
+    assert.equal(retained.record.submitter, '');
+    assert.equal(retained.record.authorUrl, '');
+    const aggregate = await (await target.STRINGS_BUCKET.get('community/community.json')).json();
+    assert.ok(aggregate.entries.some(item => item.id === id));
+    assert.doesNotMatch(JSON.stringify(aggregate.entries.find(item => item.id === id)), /两边都有的署名|example\.com\/artist/);
+  }
+}
 restoreClock();
 console.log('PASS account submissions: automatic links, explicit claims, scoped management, pagination, withdrawing and anonymizing on deletion');

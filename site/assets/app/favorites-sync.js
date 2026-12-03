@@ -5,11 +5,17 @@
    镜像只记服务端确认过的状态，页面中途关掉不会丢改动：下次对比还会算出来。
    收藏库读写只经 favorites-library-store 的 librarySnapshot / commitLibrary，收藏库格式不变。 */
 
+import { readAccountHint } from './account-client.js';
+
 export const CLOUD_MIRROR_KEY = 'fadian-favs-cloud';
 export const MIRROR_FORMAT = 'novelai-tag-favorites-cloud';
 export const PUSH_CHUNK = 200;
 
 const NOTE_SEPARATOR = '\n\n---\n\n';
+// 与服务端 SYNC_LIMITS 对齐，按请求 JSON 的实际 UTF-8 字节分批。
+const MAX_NOTE = 20_000;
+const MAX_PUSH_BYTES = 1024 * 1024;
+const encoder = new TextEncoder();
 const MAX_FOLDER_NAME = 20;
 const MAX_ROUNDS = 5;
 const MAX_PAGES = 1000;
@@ -25,6 +31,8 @@ const MESSAGES = Object.freeze({
   NETWORK: '收藏没同步：网络连接失败，联网后会再同步',
   QUOTA: '收藏没同步：浏览器存储已满。在「浏览记录」里清空最近浏览，或在中转站清空「成品记录」后重试',
   SIGNED_OUT: '登录已失效，重新登录后继续同步',
+  ACCOUNT_CHANGED: '登录账号已切换，请重新打开账号面板',
+  LONG_NOTE: '超长备注只保存在本机，其他收藏改动可以继续同步',
   LIMIT: '云端收藏已满，超出的收藏只存在本机',
   LIBRARY: '收藏没同步：收藏数据没能写入，刷新页面后重试',
   SERVER: '收藏没同步：同步服务暂时出错，过一会儿重试',
@@ -160,7 +168,23 @@ function pageRows(page) {
 export function applyPage(library, mirror, page) {
   const index = libraryIndex(library);
   const previousSequence = mirrorFolderSequence(mirror);
+  const deferred = mirror.deferred || {};
   let changed = false;
+
+  function applyMember(row, pair) {
+    const item = mirror.items[row.key];
+    const folder = mirror.folders[row.folderId];
+    if (!item || !folder) return false;
+    if (row.seq <= Math.max(item.clearedSeq || 0, folder.clearedSeq || 0)) return true;
+    if (!index.pairs.has(pair) && !Object.hasOwn(mirror.members, pair)
+        && index.items.has(row.key) && index.folders.has(row.folderId)) {
+      library.memberships.push({ itemKey: row.key, folderId: row.folderId, addedAt: row.addedAt || new Date().toISOString() });
+      index.pairs.add(pair);
+      changed = true;
+    }
+    mirror.members[pair] = row.seq;
+    return true;
+  }
 
   const dropCleared = (test, clearedSeq) => {
     for (const pair of Object.keys(mirror.members)) {
@@ -199,7 +223,7 @@ export function applyPage(library, mirror, page) {
           const merged = mergeNotes(row.note || '', local.note || '');
           if (merged !== local.note) { setNote(local, merged); changed = true; }
         }
-        mirror.items[row.key] = { h: noteHash(row.note), r: row.noteRev, a: row.addedAt || null };
+        mirror.items[row.key] = { h: noteHash(row.note), r: row.noteRev, a: row.addedAt || null, clearedSeq: row.clearedSeq };
         dropCleared(pair => pair.startsWith(row.key + '\n'), row.clearedSeq);
       } else {
         if (prev && local) {
@@ -246,7 +270,7 @@ export function applyPage(library, mirror, page) {
           local.name = row.name;
           changed = true;
         }
-        mirror.folders[row.id] = { n: row.name, o: row.order, c: row.createdAt || null };
+        mirror.folders[row.id] = { n: row.name, o: row.order, c: row.createdAt || null, clearedSeq: row.clearedSeq };
         dropCleared(pair => pair.endsWith('\n' + row.id), row.clearedSeq);
       } else {
         if (prev && local) {
@@ -260,20 +284,24 @@ export function applyPage(library, mirror, page) {
       }
     } else {
       const pair = pairKey(row.key, row.folderId);
-      const prev = Object.prototype.hasOwnProperty.call(mirror.members, pair);
+      const prev = Object.hasOwn(mirror.members, pair);
+      delete deferred[pair];
       if (!row.deleted) {
-        if (!index.pairs.has(pair) && !prev && index.items.has(row.key) && index.folders.has(row.folderId)) {
-          library.memberships.push({ itemKey: row.key, folderId: row.folderId, addedAt: row.addedAt || new Date().toISOString() });
-          index.pairs.add(pair);
-          changed = true;
-        }
-        mirror.members[pair] = row.seq;
+        if (!applyMember(row, pair)) deferred[pair] = row;
       } else {
         if (prev && index.pairs.has(pair) && removeLibraryPairs(library, index, m => m.itemKey === row.key && m.folderId === row.folderId)) changed = true;
         delete mirror.members[pair];
       }
     }
   }
+
+  // 拉取按对象的最后修改序号排序。先到的归属等收藏与文件夹到齐再进入镜像，
+  // 否则会把未应用的归属当成本机删掉的归属回传。分页进度与延迟归属一起保存。
+  for (const [pair, row] of Object.entries(deferred)) {
+    if (applyMember(row, pair) || !page.more) delete deferred[pair];
+  }
+  if (Object.keys(deferred).length) mirror.deferred = deferred;
+  else delete mirror.deferred;
 
   if (Number(page.presetsSeeded) > (Number(library.presetsSeeded) || 0)) {
     library.presetsSeeded = Number(page.presetsSeeded);
@@ -334,8 +362,12 @@ export function diffLibrary(library, mirror, rejected = { items: new Set(), fold
   const deletedFolders = new Set();
   for (const item of library.items) {
     const prev = mirror.items[item.key];
-    if (!prev) { if (!rejected.items.has(item.key)) ops.push({ type: 'item.put', key: item.key, addedAt: item.addedAt || null, note: item.note || '' }); }
-    else if (prev.r >= 0 && noteHash(item.note) !== prev.h) ops.push({ type: 'note.set', key: item.key, text: item.note || '', baseRev: prev.r });
+    const note = item.note || '';
+    if (!prev) {
+      if (!rejected.items.has(item.key)) ops.push({ type: 'item.put', key: item.key, addedAt: item.addedAt || null, note: note.length > MAX_NOTE ? '' : note });
+    } else if (note.length <= MAX_NOTE && prev.r >= 0 && noteHash(note) !== prev.h) {
+      ops.push({ type: 'note.set', key: item.key, text: note, baseRev: prev.r });
+    }
   }
   for (const member of library.memberships) {
     const pair = pairKey(member.itemKey, member.folderId);
@@ -354,6 +386,23 @@ export function diffLibrary(library, mirror, rejected = { items: new Set(), fold
   for (const id of deletedFolders) ops.push({ type: 'folder.del', id });
   if ((Number(library.presetsSeeded) || 0) > (Number(mirror.presetsSeeded) || 0)) ops.push({ type: 'presets.set', version: Number(library.presetsSeeded) });
   return ops.map(op => ({ opId: randomOpId(), ...op }));
+}
+
+function* pushChunks(ops, generation) {
+  const envelopeBytes = encoder.encode(JSON.stringify({ generation, ops: [] })).length;
+  let chunk = [];
+  let bytes = envelopeBytes;
+  for (const op of ops) {
+    const opBytes = encoder.encode(JSON.stringify(op)).length;
+    if (chunk.length === PUSH_CHUNK || bytes + opBytes + (chunk.length ? 1 : 0) > MAX_PUSH_BYTES) {
+      yield chunk;
+      chunk = [];
+      bytes = envelopeBytes;
+    }
+    bytes += opBytes + (chunk.length ? 1 : 0);
+    chunk.push(op);
+  }
+  if (chunk.length) yield chunk;
 }
 
 const rev = result => Number.isSafeInteger(result?.noteRev) ? result.noteRev : -1;
@@ -424,6 +473,7 @@ export function createFavoritesSync({
   let timer = null;
   let unsubscribe = null;
   let started = false;
+  let controller = new AbortController();
   const rejected = { items: new Set(), folders: new Set() };
   const listeners = new Set();
   const state = { state: 'idle', userId: '', pending: 0, lastSyncedAt: 0, error: null, rejected: 0, progress: null };
@@ -441,18 +491,37 @@ export function createFavoritesSync({
     return () => listeners.delete(listener);
   }
 
-  async function api(url, body, method = 'POST') {
+  function syncTask(id = userId) {
+    if (!id || typeof id !== 'string') throw new FavoritesSyncError('SIGNED_OUT');
+    return { id, signal: controller.signal, hadHint: readAccountHint(getStorage())?.id === id };
+  }
+
+  function checkTask(task) {
+    if (task.signal.aborted) throw new FavoritesSyncError('CANCELLED');
+    const hintedId = readAccountHint(getStorage())?.id;
+    if ((hintedId || task.hadHint) && hintedId !== task.id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
+  }
+
+  async function api(task, url, body, method = 'POST') {
+    checkTask(task);
     let response;
     try {
       response = await fetchImpl(url, {
-        method, cache: 'no-store', credentials: 'same-origin',
-        headers: method === 'POST' ? { 'content-type': 'application/json' } : {},
+        method, cache: 'no-store', credentials: 'same-origin', signal: task.signal,
+        headers: { 'x-expected-user-id': task.id, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
         body: method === 'POST' ? JSON.stringify(body) : undefined,
       });
-    } catch { throw new FavoritesSyncError('NETWORK'); }
+    } catch {
+      checkTask(task);
+      throw new FavoritesSyncError('NETWORK');
+    }
     let data = null;
     try { data = await response.json(); } catch {}
-    if (response.ok && data?.ok) return data;
+    checkTask(task);
+    if (response.ok && data?.ok) {
+      if (data.userId !== task.id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
+      return data;
+    }
     if (response.status === 409 && (data?.code === 'RESYNC' || data?.code === 'RETRY')) return { conflict: data.code };
     if (response.status === 401) throw new FavoritesSyncError('SIGNED_OUT', MESSAGES.SIGNED_OUT, 401);
     throw new FavoritesSyncError(typeof data?.code === 'string' ? data.code : 'SERVER', data?.error || MESSAGES.SERVER, response.status);
@@ -460,12 +529,19 @@ export function createFavoritesSync({
 
   // 引擎自己把云端变化写进收藏时也会触发收藏库通知；用它跳过，免得每次拉到变化都多同步一轮。
   let applying = 0;
-  async function commit(mutator) {
+  async function commit(task, mutator) {
     const { commitLibrary } = await libraryStore();
+    checkTask(task);
     applying += 1;
     let result;
-    try { result = await commitLibrary(mutator, { changed: 'all', silent: true }); }
+    try {
+      result = await commitLibrary(draft => {
+        checkTask(task);
+        mutator(draft);
+      }, { changed: 'all', silent: true });
+    }
     finally { applying -= 1; }
+    checkTask(task);
     if (!result.ok) throw new FavoritesSyncError(result.reason === 'quota' ? 'QUOTA' : 'LIBRARY');
   }
 
@@ -475,38 +551,40 @@ export function createFavoritesSync({
   }
 
   // 应用一页云端变化：先在副本上试，收藏没变化就只写镜像，免得每次同步都让页面重画。
-  async function applyRemote(mirror, page) {
+  async function applyRemote(task, mirror, page) {
     const trialMirror = JSON.parse(JSON.stringify(mirror));
     const trial = cloneLibrary(await snapshotLibrary());
     if (!applyPage(trial, trialMirror, page)) return trialMirror;
     let next = null;
-    await commit(draft => {
+    await commit(task, draft => {
       next = JSON.parse(JSON.stringify(mirror));
       applyPage(draft, next, page);
     });
     return next;
   }
 
-  async function pullInto(mirror) {
+  async function pullInto(task, mirror) {
     let current = mirror;
     for (let pages = 0; pages < MAX_PAGES; pages += 1) {
-      const page = await api(URLS.pull, { since: current.cursor, generation: current.generation });
+      const page = await api(task, URLS.pull, { since: current.cursor, generation: current.generation });
+      checkTask(task);
       if (page.conflict) {
         // 云端要求整份重拉：镜像清空重来，按「并集」合并，不删本机收藏。
         current = emptyMirror(current.userId);
         writeMirror(getStorage(), current);
         continue;
       }
-      current = await applyRemote(current, page);
+      current = await applyRemote(task, current, page);
+      checkTask(task);
       writeMirror(getStorage(), current);
       if (!page.more) return current;
     }
     throw new FavoritesSyncError('SERVER');
   }
 
-  async function removeLocal(removals) {
+  async function removeLocal(task, removals) {
     if (!removals.folders.size && !removals.pairs.size && !removals.notes.size) return;
-    await commit(draft => {
+    await commit(task, draft => {
       draft.folders = draft.folders.filter(folder => !removals.folders.has(folder.id));
       draft.memberships = draft.memberships.filter(member => !removals.folders.has(member.folderId)
         && !removals.pairs.has(pairKey(member.itemKey, member.folderId)));
@@ -518,44 +596,54 @@ export function createFavoritesSync({
     });
   }
 
-  async function cycle() {
+  async function cycle(task) {
     let mirror = readMirror(getStorage());
-    if (!userId || !mirror || mirror.userId !== userId) { setState({ state: 'unlinked', pending: 0 }); return; }
+    checkTask(task);
+    if (!mirror || mirror.userId !== task.id) { setState({ state: 'unlinked', pending: 0 }); return; }
     setState({ state: 'syncing', error: null });
-    mirror = await pullInto(mirror);
+    mirror = await pullInto(task, mirror);
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
       const ops = diffLibrary(await snapshotLibrary(), mirror, rejected);
+      checkTask(task);
       setState({ pending: ops.length });
       if (!ops.length) break;
       // 分批上传时报告进度：首次合并几千条时界面画进度条。
-      for (let start = 0; start < ops.length; start += PUSH_CHUNK) {
-        const chunk = ops.slice(start, start + PUSH_CHUNK);
-        setState({ progress: { done: start, total: ops.length } });
-        const result = await api(URLS.push, { generation: mirror.generation, ops: chunk });
+      let done = 0;
+      for (const chunk of pushChunks(ops, mirror.generation)) {
+        setState({ progress: { done, total: ops.length } });
+        const result = await api(task, URLS.push, { generation: mirror.generation, ops: chunk });
+        checkTask(task);
         if (result.conflict) break;
         const removals = absorbResults(mirror, chunk, result.results || [], rejected);
         writeMirror(getStorage(), mirror);
-        await removeLocal(removals);
-        setState({ progress: { done: Math.min(ops.length, start + chunk.length), total: ops.length } });
+        await removeLocal(task, removals);
+        checkTask(task);
+        done += chunk.length;
+        setState({ progress: { done, total: ops.length } });
       }
-      mirror = await pullInto(mirror);
+      mirror = await pullInto(task, mirror);
     }
-    const pending = diffLibrary(await snapshotLibrary(), mirror, rejected).length;
-    setState({ state: 'idle', pending, progress: null, lastSyncedAt: Date.now(), error: rejected.items.size || rejected.folders.size ? { code: 'LIMIT', message: MESSAGES.LIMIT } : null });
+    const library = await snapshotLibrary();
+    checkTask(task);
+    const pending = diffLibrary(library, mirror, rejected).length;
+    const hasLongNote = library.items.some(item => item.note?.length > MAX_NOTE && noteHash(item.note) !== mirror.items[item.key]?.h);
+    const issue = rejected.items.size || rejected.folders.size ? 'LIMIT' : hasLongNote ? 'LONG_NOTE' : '';
+    setState({ state: 'idle', pending, progress: null, lastSyncedAt: Date.now(),
+      error: issue ? { code: issue, message: MESSAGES[issue] } : null });
   }
 
   async function exclusive(task) {
     const locks = getLocks();
-    if (!locks?.request) return task();
+    if (!locks?.request) return cycle(task);
     let ran = false;
     let value;
     await locks.request(LOCK_NAME, { ifAvailable: true }, async lock => {
       if (!lock) return;
       ran = true;
-      value = await task();
+      value = await cycle(task);
     });
     // 另一个标签页正在同步：它会写同一份镜像，本页稍后再来。
-    if (!ran) schedule(debounceMs);
+    if (!ran && !task.signal.aborted) schedule(debounceMs);
     return value;
   }
 
@@ -563,16 +651,22 @@ export function createFavoritesSync({
     const code = error instanceof FavoritesSyncError ? error.code : 'SERVER';
     if (!(error instanceof FavoritesSyncError)) console.warn('[favorites-sync] 同步出错', error);
     setState({ state: code === 'SIGNED_OUT' ? 'signed-out' : 'error', progress: null, error: { code, message: error?.message || MESSAGES.SERVER } });
-    if (code === 'SIGNED_OUT') stop();
+    if (code === 'SIGNED_OUT' || code === 'ACCOUNT_CHANGED' || code === 'ACCOUNT_DELETING') stop();
   }
 
   // 立即同步一次；正在同步时排在它后面再跑一次。
   async function syncNow() {
+    if (!userId) return;
     if (running) { rerun = true; return running; }
-    running = exclusive(cycle).catch(fail).finally(() => {
+    const task = syncTask();
+    const operation = exclusive(task).catch(error => {
+      if (!task.signal.aborted) fail(error);
+    }).finally(() => {
+      if (running !== operation) return;
       running = null;
       if (rerun) { rerun = false; schedule(0); }
     });
+    running = operation;
     return running;
   }
 
@@ -594,11 +688,18 @@ export function createFavoritesSync({
   async function start({ userId: id } = {}) {
     if (typeof id !== 'string' || !id) throw new FavoritesSyncError('SIGNED_OUT');
     stop();
+    if (userId !== id) {
+      rejected.items.clear();
+      rejected.folders.clear();
+      setState({ pending: 0, progress: null, lastSyncedAt: 0 });
+    }
     userId = id;
     started = true;
+    const task = syncTask(id);
     // 重新登录后再开：先清掉上一次的「登录失效」，否则界面会按旧状态继续显示已过期。
     setState({ userId: id, error: null, ...(state.state === 'signed-out' ? { state: 'idle' } : {}) });
     const { subscribeLibrary } = await libraryStore();
+    if (task.signal.aborted) return;
     unsubscribe = subscribeLibrary((library, meta) => {
       if (meta?.source !== 'local' || applying) return;
       // 改动一落盘就更新待同步条数，界面在 3 秒合批期间也能显示「N 项待同步」。
@@ -614,6 +715,10 @@ export function createFavoritesSync({
   }
 
   function stop() {
+    controller.abort();
+    controller = new AbortController();
+    running = null;
+    rerun = false;
     started = false;
     clearTimeout(timer);
     timer = null;
@@ -624,12 +729,13 @@ export function createFavoritesSync({
   }
 
   // 拉一遍整份云端收藏，只用来算数字，不写任何东西。
-  async function fetchCloud(id) {
-    let mirror = emptyMirror(id);
+  async function fetchCloud(task) {
+    let mirror = emptyMirror(task.id);
     const cloud = { ...cloneLibrary(await snapshotLibrary()), items: [], folders: [], memberships: [] };
     delete cloud.presetsSeeded;
     for (let pages = 0; pages < MAX_PAGES; pages += 1) {
-      const page = await api(URLS.pull, { since: mirror.cursor, generation: mirror.generation });
+      const page = await api(task, URLS.pull, { since: mirror.cursor, generation: mirror.generation });
+      checkTask(task);
       if (page.conflict) throw new FavoritesSyncError('SERVER');
       applyPage(cloud, mirror, page);
       if (!page.more) return { cloud, mirror };
@@ -639,8 +745,10 @@ export function createFavoritesSync({
 
   // 第一次在这台设备上同步前给界面看的数字：本机、云端、合并后各多少条收藏。
   async function previewLink({ userId: id } = {}) {
+    if (userId && userId !== id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
+    const task = syncTask(id);
     const local = await snapshotLibrary();
-    const { cloud } = await fetchCloud(id);
+    const { cloud } = await fetchCloud(task);
     const keys = new Set([...local.items.map(item => item.key), ...cloud.items.map(item => item.key)]);
     const names = new Set([...local.folders.map(folder => folder.name), ...cloud.folders.map(folder => folder.name)]);
     return {
@@ -654,14 +762,18 @@ export function createFavoritesSync({
   async function link({ userId: id, mode = 'merge' } = {}) {
     if (typeof id !== 'string' || !id) throw new FavoritesSyncError('SIGNED_OUT');
     if (mode !== 'merge' && mode !== 'cloud') throw new FavoritesSyncError('SERVER', '同步方式无效');
+    if (userId && userId !== id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
+    const task = syncTask(id);
+    checkTask(task);
     if (mode === 'cloud') {
-      const { cloud, mirror } = await fetchCloud(id);
-      await commit(draft => {
+      const { cloud, mirror } = await fetchCloud(task);
+      await commit(task, draft => {
         draft.items = cloud.items;
         draft.folders = orderedFolders(cloud).map((folder, order) => ({ ...folder, order }));
         draft.memberships = cloud.memberships;
         if (Number(mirror.presetsSeeded) > (Number(draft.presetsSeeded) || 0)) draft.presetsSeeded = mirror.presetsSeeded;
       });
+      checkTask(task);
       writeMirror(getStorage(), mirror);
     } else {
       writeMirror(getStorage(), emptyMirror(id));
@@ -673,9 +785,11 @@ export function createFavoritesSync({
   }
 
   // 退出登录时调用。还有没上传的改动且没有 force 时不清，返回 { ok: false, pending }。
-  async function unlink({ force = false } = {}) {
+  async function unlink({ force = false, stillCurrent } = {}) {
+    const signal = controller.signal;
     const mirror = readMirror(getStorage());
-    const pending = mirror ? diffLibrary(await snapshotLibrary(), mirror, rejected).length : 0;
+    const pending = mirror?.userId === userId ? diffLibrary(await snapshotLibrary(), mirror, rejected).length : 0;
+    if (signal.aborted || (stillCurrent && !stillCurrent())) return { ok: false, pending };
     if (pending && !force) return { ok: false, pending };
     stop();
     try { getStorage()?.removeItem(CLOUD_MIRROR_KEY); } catch {}
@@ -700,13 +814,13 @@ export function createFavoritesSync({
   }
 
   async function listSnapshots() {
-    return (await api(URLS.snapshots, null, 'GET')).snapshots || [];
+    return (await api(syncTask(), URLS.snapshots, null, 'GET')).snapshots || [];
   }
 
   // 返回收藏库形状的对象，交给现有恢复预览（合并 / 覆盖）；恢复后的改动由下一次同步上传。
   async function readSnapshot(day) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day))) throw new FavoritesSyncError('NOT_FOUND', '这一天没有云端历史');
-    return (await api(`${URLS.snapshots}/${day}`, null, 'GET')).library;
+    return (await api(syncTask(), `${URLS.snapshots}/${day}`, null, 'GET')).library;
   }
 
   return { start, stop, syncNow, status, subscribe, previewLink, link, unlink, isLinked, pendingCount, listSnapshots, readSnapshot };
