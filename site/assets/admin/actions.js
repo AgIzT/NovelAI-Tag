@@ -47,6 +47,7 @@ async function enter() {
   $('#login').hidden = true;
   $('#app').hidden = false;
   $('#reloadBtn').hidden = false;
+  $('#rebuildPublicBtn').hidden = false;
   $('#logoutBtn').hidden = false;
   moderationSwitch.refresh();
   await loadCurrent();
@@ -57,6 +58,7 @@ function showLogin(message = '') {
   resetReviewMedia();
   $('#app').hidden = true;
   $('#reloadBtn').hidden = true;
+  $('#rebuildPublicBtn').hidden = true;
   $('#logoutBtn').hidden = true;
   $('#login').hidden = false;
   $('#loginErr').textContent = message;
@@ -87,6 +89,19 @@ function bindTopbar() {
     if (state.busy || !confirmDiscardChanges()) return;
     clearDirty(false);
     loadCurrent();
+  });
+  $('#rebuildPublicBtn').addEventListener('click', async event => {
+    if (state.busy) return;
+    const button = event.currentTarget;
+    setButtonBusy(button, true);
+    try {
+      await mutateCommunity('rebuild-public-index');
+      toast('公开列表已重建');
+    } catch (error) {
+      handleError(error);
+    } finally {
+      setButtonBusy(button, false);
+    }
   });
   $('#themeBtn').addEventListener('click', () => {
     const dark = !document.body.classList.contains('dark');

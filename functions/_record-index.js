@@ -8,8 +8,19 @@ const root = kind => `${kind}/record-index/v1/`;
 export const recordIndexPrefix = (kind, status) => `${root(kind)}${status}/`;
 const stateKey = kind => `${kind}/record-index-state/v1.json`;
 
-export function canonicalMetadata(object, kind) {
+function recordMetadata(object) {
   const meta = object.customMetadata;
+  if (!meta || (meta.operationid === undefined && meta.canonicaletag === undefined)) return meta;
+  // S3 导入的自定义元数据使用小写键，Workers 原生写入保留原有大小写。
+  if ((meta.operationId !== undefined && meta.operationid !== undefined && meta.operationId !== meta.operationid)
+      || (meta.canonicalEtag !== undefined && meta.canonicaletag !== undefined && meta.canonicalEtag !== meta.canonicaletag)) {
+    throw failure('记录目录元数据不一致');
+  }
+  return { ...meta, operationId: meta.operationId ?? meta.operationid, canonicalEtag: meta.canonicalEtag ?? meta.canonicaletag };
+}
+
+export function canonicalMetadata(object, kind) {
+  const meta = recordMetadata(object);
   if (!object.etag || !['moderation-v1', 'moderation-v2'].includes(meta?.schema) || !recordStatuses(kind).includes(meta.status)
     || !['true', 'false'].includes(meta.deleted)) throw failure('权威记录目录版本不可读取');
   if (meta.schema === 'moderation-v2' && (!meta.operationId || !Number.isSafeInteger(Number(meta.revision)) || Number(meta.revision) < 1)) {
@@ -95,7 +106,7 @@ export async function requireRecordIndex(bucket, kind) {
 }
 
 export function listedMarker(object, kind, status) {
-  const meta = object.customMetadata;
+  const meta = recordMetadata(object);
   const parts = object.key.slice(recordIndexPrefix(kind, status).length).split('/');
   if (!object.etag || parts.length !== 2 || meta?.schema !== 'moderation-index-v1' || meta.status !== status
     || !meta.id || parts[1] !== `${meta.id}.json`

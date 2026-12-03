@@ -42,6 +42,21 @@ const request = () => new Request('https://synthetic.invalid/api/admin/community
   method: 'POST', headers: { authorization: 'Bearer test', 'content-type': 'application/json' }, body: JSON.stringify({ id }),
 });
 
+await test('community index reads lowercase S3 metadata and rejects conflicting aliases', async () => {
+  const bucket = new Bucket();
+  await bucket.seed('community/record-index-state/v1.json', { version: 1, ready: true, cursor: '' });
+  const operationId = 'synthetic-s3-migration';
+  await bucket.seed(canonicalKey('community', id), {
+    version: 3, id, status: 'approved', deleted: false, revision: 1, operationId, record: rec(),
+  }, { schema: 'moderation-v2', status: 'approved', deleted: 'false', revision: '1', operationid: operationId });
+  const markerKey = `community/record-index/v1/approved/${operationId}/${id}.json`;
+  const metadata = { schema: 'moderation-index-v1', status: 'approved', id, operationid: operationId, revision: '1' };
+  await bucket.seed(markerKey, {}, metadata);
+  assert.deepEqual((await listCommunityRecords(env(bucket), 'approved')).map(x => x.id), [id]);
+  await bucket.seed(markerKey, {}, { ...metadata, operationId: 'conflicting-operation' });
+  await assert.rejects(listCommunityRecords(env(bucket), 'approved'), /元数据不一致/);
+});
+
 await test('community writes upgrade older records to v3 while feedback stays on v2', async () => {
   for (const version of [1, 2]) {
     const bucket = new Bucket();
