@@ -510,5 +510,94 @@ class R2NetworkStallTests(unittest.TestCase):
         self.assertEqual(sorted(listing.call_args.args[2]), sorted(local))
 
 
+class CardImageSyncTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.data = self.root / "site" / "data"
+        self.thumbs = self.root / "site" / "images"
+        self.data.mkdir(parents=True)
+        self.thumbs.mkdir(parents=True)
+        for name, value in (("DATA_DIR", self.data), ("THUMB_DIR", self.thumbs),
+                            ("ORIG_DIR", self.root / "originals"), ("MEDIA_PATH", self.data / "media.json"),
+                            ("MANIFEST_PATH", self.root / "manifest.json")):
+            patcher = patch.object(sync_r2, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def write_json(self, filename, value):
+        (self.data / filename).write_text(json.dumps(value), encoding="utf-8")
+
+    def picture(self, cid, filename):
+        path = self.thumbs / cid / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (12, 18), "navy").save(path)
+        return path
+
+    def config(self):
+        return {"account_id": "test", "access_key_id": "test", "secret_access_key": "test",
+                "bucket": "test", "image_prefix": "images", "original_prefix": "originals"}
+
+    def args(self):
+        return SimpleNamespace(dry_run=False, check_only=False, verbose=False, workers=2, retries=0,
+                               retry_base_delay=0, request_timeout=None, request_retries=None)
+
+    def test_card_jobs_cover_primary_images_of_local_books_only(self):
+        main, second = self.picture("demo", "demo-0001.jpg"), self.picture("demo", "demo-0001-02.jpg")
+        self.picture("ext", "ext-0001.jpg")
+        self.write_json("codexes.json", [{"id": "demo"}, {"id": "ext", "dataUrl": "https://example.com/data.json"}])
+        self.write_json("demo.json", {"id": "demo", "entries": [{
+            "id": "demo-0001", "image": main.name,
+            "images": [{"path": main.name}, {"path": second.name}]}]})
+        self.write_json("ext.json", {"id": "ext", "entries": [{"id": "ext-0001", "image": "ext-0001.jpg"}]})
+        jobs = []
+        with redirect_stdout(io.StringIO()):
+            sync_r2.collect_assets(card_jobs=jobs)
+        self.assertEqual([(cid, image, path, dims) for cid, image, path, _sha, dims in jobs],
+                         [("demo", main.name, main, (12, 18))])
+        self.assertEqual(jobs[0][3], sync_r2.sha256_hex(main))
+
+    def test_card_failures_are_reported_apart_and_do_not_block_the_manifest(self):
+        thumb = self.root / "demo-0001.jpg"
+        card = self.root / "demo-0001.webp"
+        thumb.write_bytes(b"thumb")
+        card.write_bytes(b"card")
+        assets = [("image", "demo", thumb.name, thumb, sync_r2.sha256_hex(thumb)),
+                  ("card", "demo", card.name, card, sync_r2.sha256_hex(card))]
+
+        def put_file(key, *_args, **_kwargs):
+            return (500, {}, b"down") if key.startswith("cards/") else (200, {}, b"")
+
+        report = {}
+        with patch.object(sync_r2, "R2Client") as client_class, \
+                patch.object(sync_r2, "list_remote_objects", return_value={}) as listing, \
+                redirect_stdout(io.StringIO()):
+            client_class.return_value.put_file.side_effect = put_file
+            counts, failures = sync_r2.sync_assets(self.args(), self.config(), assets, manifest_objects={},
+                                                   card_report=report)
+        self.assertEqual(listing.call_args.args[1], ["cards", "images", "originals"])
+        self.assertEqual((counts["upload"], counts["fail"], failures), (1, 0, []))
+        self.assertEqual((report["planned"], report["upload"], report["fail"]), (1, 1, 1))
+        self.assertIn("cards/demo/demo-0001.webp", report["failures"][0])
+        written = json.loads((self.root / "manifest.json").read_text(encoding="utf-8"))["objects"]
+        self.assertEqual(list(written), ["images/demo/demo-0001.jpg"])
+
+    def test_listing_skips_the_card_prefix_when_there_are_no_cards(self):
+        with patch.object(sync_r2, "R2Client"), \
+                patch.object(sync_r2, "list_remote_objects", return_value={}) as listing, \
+                redirect_stdout(io.StringIO()):
+            sync_r2.sync_assets(self.args(), self.config(), [], manifest_objects={}, card_report={})
+        self.assertEqual(listing.call_args.args[1], ["images", "originals"])
+
+    def test_card_prefix_is_written_only_when_asked_and_then_kept(self):
+        self.assertNotIn("cardPrefix", sync_r2.media_from_config(self.config()))
+        self.assertTrue(sync_r2.write_media(self.config(), card_prefix="cards"))
+        self.assertEqual(sync_r2.load_json(self.data / "media.json")["cardPrefix"], "cards")
+        # Later syncs without a complete card upload keep the switch as it is.
+        self.assertFalse(sync_r2.write_media(self.config()))
+        self.assertEqual(sync_r2.media_from_config(self.config())["cardPrefix"], "cards")
+
+
 if __name__ == "__main__":
     unittest.main()

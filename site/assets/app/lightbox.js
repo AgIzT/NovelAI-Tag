@@ -1,7 +1,7 @@
 import { state } from './state.js';
 import { recordSiteEvent } from './site-analytics.js';
 import { $, clamp, esc, isTouchPrimaryInput, prefersReducedMotion, safeHttpUrl } from './utils.js';
-import { notifyImageLoadError } from './masonry.js';
+import { loadedCardUrl, notifyImageLoadError } from './masonry.js';
 import { renderHighlightedText, currentHighlightTerms } from './search.js';
 import { copyText, combinedPrompt, combinedPromptLabel } from './copy.js';
 import { clearCopyButton } from './copy-fx.js';
@@ -66,6 +66,16 @@ let lbRecentTimer = 0;
 let lbNoticeTimer = 0;
 let lbOriginalState = { status: '', readable: false };
 let lbOriginalPreload = null;
+/* 卡片小图垫底时，后台预载缩略图的那个 Image；换图、关灯箱时撤掉 */
+let lbThumbPreload = null;
+
+function dropThumbPreload() {
+  if (!lbThumbPreload) return;
+  lbThumbPreload.onload = null;
+  lbThumbPreload.onerror = null;
+  lbThumbPreload.removeAttribute('src');
+  lbThumbPreload = null;
+}
 let lbNegativeFollowUpSeq = 0;
 let lbReaderHeight = 0;
 let lbReaderTarget = null;
@@ -662,6 +672,7 @@ function cancelLightboxPreloads({ keepOriginal = false } = {}) {
     lbOriginalPreload.removeAttribute('src');
     lbOriginalPreload = null;
   }
+  if (!keepOriginal) dropThumbPreload();
 }
 
 function clearLightboxContent() {
@@ -1718,6 +1729,7 @@ export function renderLightbox() {
     lbOriginalPreload.removeAttribute('src');
     lbOriginalPreload = null;
   }
+  dropThumbPreload();
   clearTimeout(lbOriginalStatusTimer);
   lbOriginalStatusTimer = 0;
   lbOriginalState = { status: '', readable: false };
@@ -1738,12 +1750,19 @@ export function renderLightbox() {
   const hasOriginal = !emptyImage && lightboxItemHasOriginal(e, item);
   const origSrc = hasOriginal ? imageItemUrl('original', e, item) : '';
   const origAbs = resolvedUrl(origSrc);
+  /* 卡片用的是小图档时，灯箱先拿已下好的小图垫底，缩略图到了再换上，原图照旧最后换 */
+  const cardSrc = !emptyImage && thumbSrc && item.path === e.image ? loadedCardUrl(e) : '';
+  const cardAbs = cardSrc ? resolvedUrl(cardSrc) : '';
   const readableOriginal = hasOriginal && !document.body.classList.contains('local-edition');
   const exampleModel = String((e.communityId && (item?.model || e.model))
     || findCodexMeta(lightboxEntrySourceId(e))?.exampleModel || '').trim();
   img.onload = null;
   img.onerror = emptyImage ? null : () => {
     if (seq !== lbSeq) return;
+    if (cardAbs && resolvedUrl(img.currentSrc || img.src) === cardAbs) {
+      img.src = thumbSrc;
+      return;
+    }
     if (hasOriginal && resolvedUrl(img.currentSrc || img.src) !== origAbs) {
       img.src = origSrc;
       return;
@@ -1760,10 +1779,25 @@ export function renderLightbox() {
       applyOriginalPresentation(seq, 'ready', readableOriginal, exampleModel);
     }
   };
-  /* 垫底加载：先上缩略图，原图加载完成后替换 */
+  /* 垫底加载：先上缩略图（卡片小图已下好就先上小图），原图加载完成后替换 */
   const showImage = () => {
     if (seq !== lbSeq) return;
-    img.src = thumbSrc || origSrc;
+    img.src = cardSrc || thumbSrc || origSrc;
+    if (cardSrc) {
+      const pre = new Image();
+      lbThumbPreload = pre;
+      pre.decoding = 'async';
+      // 只往上换：原图已经换上了，缩略图回来也不再盖住它
+      pre.onload = pre.onerror = () => {
+        if (lbThumbPreload === pre) lbThumbPreload = null;
+        pre.onload = null;
+        pre.onerror = null;
+        if (seq === lbSeq && state.lightbox.entry === e && resolvedUrl(img.currentSrc || img.src) === cardAbs) {
+          img.src = thumbSrc;
+        }
+      };
+      pre.src = thumbSrc;
+    }
     if (hasOriginal && origSrc !== thumbSrc) {
       const pre = new Image();
       lbOriginalPreload = pre;

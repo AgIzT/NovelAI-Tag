@@ -32,6 +32,18 @@ assert.equal(pickInitialCodex({ codexes, requested: 'missing', isLocked: lockedW
 assert.equal(pickInitialCodex({ codexes: [{ id: 'x', nsfw: true }], isLocked: lockedWhenClosed }).id, 'x');
 assert.equal(pickInitialCodex({ codexes: [], isLocked: lockedWhenClosed }), null);
 
+// 展示顺序与进站默认书分开，同时保留点名、生日与分级的优先级。
+const catalog = [
+  { id: 'first' },
+  { id: 'locked-default', nsfw: true, isDefault: true },
+  { id: 'artist', isDefault: true },
+  { id: 'birthday-book' },
+];
+assert.equal(pickInitialCodex({ codexes: catalog, isLocked: lockedWhenClosed }).id, 'artist');
+assert.equal(pickInitialCodex({ codexes: catalog, requested: 'first', birthdayId: 'birthday-book' }).id, 'first');
+assert.equal(pickInitialCodex({ codexes: catalog, birthdayId: 'birthday-book' }).id, 'birthday-book');
+assert.equal(pickInitialCodex({ codexes: catalog.slice(0, 2), isLocked: lockedWhenClosed }).id, 'first');
+
 // 地址里的书：/share 优先，其次 c，再次 codex；与 router.js readUrlState 同序
 assert.equal(requestedCodexFromLocation({ pathname: '/share/n5/entry%2F1', search: '?c=other' }), 'n5');
 assert.equal(requestedCodexFromLocation({ pathname: '/share/%E4%B9%A6/x', search: '' }), '书');

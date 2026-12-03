@@ -24,6 +24,7 @@ originals/
 
 # 图片缓存（实际发布到 Cloudflare R2，不进仓库）
 site/images/
+site/cards/
 image.png
 
 # 法典 JSON（本地编辑真相；版本化发布到 R2，不进仓库）
