@@ -505,6 +505,16 @@ async function signIn(env, email, options = {}) {
   // 写错的号段不放开注册
   env.ACCOUNT_UID_RANGE = '1999-1000';
   assert.equal((await sendCode(env, 'beta-f@example.com', { ip: '198.51.100.51' })).body.code, 'SIGNUP_CLOSED');
+
+  // 正式站与内测站共用账号库：正式站从 10001 起发号，内测号段随即算发完，内测账号照常登录
+  env.ACCOUNT_UID_RANGE = '10001-99999999';
+  assert.equal((await signIn(env, 'site-a@example.com', { ip: '198.51.100.52' })).login.body.user.uid, 10001);
+  assert.equal((await signIn(env, 'site-b@example.com', { ip: '198.51.100.53' })).login.body.user.uid, 10002);
+  advance(61 * 1000);
+  assert.equal((await signIn(env, 'beta-a@example.com', { ip: '198.51.100.54' })).login.body.user.uid, 1000, '内测号不变');
+  env.ACCOUNT_UID_RANGE = '1000-1999';
+  assert.equal(await signupOpen(env), false, '正式站发过号后内测号段不再注册');
+  assert.equal((await signIn(env, 'owner@example.com', { ip: '198.51.100.55' })).login.body.user.uid, 1);
 }
 
 Date.now = realNow;

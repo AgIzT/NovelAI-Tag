@@ -61,9 +61,10 @@
         "ATLAS_DATA_HOSTS": "novelai.quicktagcloud.com",
         "ATLAS_DATA_PREFIX": "data",
         "ATLAS_DATA_POINTER": "v2/current.json",
-        "ACCOUNTS_ENABLED": "false",
+        "ACCOUNTS_ENABLED": "true",
         "ACCOUNT_EMAIL_FROM": "noreply@naitag.com",
-        "ACCOUNT_HUMAN_CHECK": "false",
+        "ACCOUNT_HUMAN_CHECK": "true",
+        "ACCOUNT_UID_RANGE": "10001-99999999",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGZpy2h09kbyLIQh"
       },
       "r2_buckets": [
