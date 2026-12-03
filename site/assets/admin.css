@@ -540,7 +540,19 @@ button.is-busy,button[aria-busy="true"]{pointer-events:none;cursor:progress}
 .review-topic{width:min(430px,calc(100% - 24px));padding:22px;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);box-shadow:var(--popover-shadow)}
 .review-topic::backdrop{background:var(--overlay)}.review-topic h2{margin:0;font-family:var(--font-display)}.review-topic [role=status]{color:var(--muted);min-height:1em}
 .queue-actions button,.queue-reject button,#communityTopicBtn{transition:var(--ui-control-transition)}
-#communityTopicBtn{appearance:none;border-inline:0;border-bottom:0;background:transparent}
+#communityTopicBtn,#moderationBtn{appearance:none;border-inline:0;border-bottom:0;background:transparent}
+#moderationBtn{cursor:pointer;transition:var(--ui-control-transition)}#moderationBtn.is-warning [data-moderation-nav]{color:#b87508}
+.queue-moderation{margin:0;color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.review-moderation{margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
+.review-moderation summary{font-weight:700;cursor:pointer}.review-moderation ul,.review-moderation ol{margin:8px 0;padding-left:20px}
+.review-moderation li{margin:4px 0;font-size:12px;line-height:1.55;overflow-wrap:anywhere}.review-moderation li span{color:var(--muted)}
+.review-moderation p{margin:6px 0 0;font-size:12px}.review-moderation-meta{color:var(--muted)}
+.moderation-online{margin:8px 0 0;color:var(--muted);font-size:12px}
+.moderation-modes{display:grid;gap:8px;margin:14px 0 0;padding:0;border:0}
+.moderation-modes label{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;cursor:pointer}
+.moderation-modes label:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.moderation-modes input{margin-top:3px;accent-color:var(--accent)}.moderation-modes span{display:grid;gap:2px}
+.moderation-modes small{color:var(--muted);font-size:12px;line-height:1.5}
 .queue-actions [aria-expanded="true"]{background:color-mix(in srgb,var(--red) 12%,var(--panel))}
 .queue-actions button[aria-busy="true"],.queue-reject button[aria-busy="true"]{opacity:1}
 @media(hover:hover){

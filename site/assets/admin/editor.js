@@ -7,6 +7,7 @@ import {
 import { fetchCommunityAsset, mutateCommunity } from './api.js';
 import { readImageParams } from '../community/png-metadata.js';
 import { reviewSignals } from './review-signals.js';
+import { renderModerationDetail } from './moderation.js';
 
 export function renderCommunityDetail(item) {
   if (!item) {
@@ -46,6 +47,7 @@ export function renderCommunityDetail(item) {
   }
   return `${heading}
     <div class="review-signals">${reviewSignals(item).map(signal => `<span class="badge ${signal.tone}">${escHtml(signal.text)}</span>`).join('')}</div>
+    ${renderModerationDetail(item)}
     ${hasImagePrompts ? `<details class="review-image-prompts"><summary>逐图提示词</summary>${images.map((image, i) =>
       `<p><b>图 ${i+1} · ${escHtml(image.model || '模型未识别')}</b></p><pre>${escHtml([image.rawTag, image.negative && '负面 · ' + image.negative,
       ...(image.characterPrompts || []).map(char => [char.label, char.prompt, char.negative && '负面 · ' + char.negative].filter(Boolean).join('\n'))].filter(Boolean).join('\n'))}</pre>`).join('')}</details>` : ''}

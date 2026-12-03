@@ -4,7 +4,7 @@ import { json, err, LIMITS, cleanLine, cleanText, readJson } from '../_lib.js';
 import { hasNotificationChannel, notificationProvider, sendNotification } from '../_notification.js';
 import { canonicalKey, writeCanonical, countPendingRecords } from '../_record-store.js';
 import { findFeedbackRecord } from '../_feedback.js';
-import { consumeSubmissionRate, reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
+import { consumeSubmissionRate, hashIp, reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
 
 const TYPES = new Set(['site_bug', 'card_content', 'image_error', 'copy_error', 'suggestion']);
 const LIMIT = {
@@ -129,16 +129,6 @@ async function applySoftRateLimit(bucket, ipHash) {
     httpMetadata: { contentType: 'application/json; charset=utf-8' },
   });
   return false;
-}
-
-async function hashIp(request, env) {
-  const raw = request.headers.get('cf-connecting-ip')
-    || request.headers.get('x-forwarded-for')?.split(',')[0]
-    || 'unknown';
-  const salt = String(env.RATE_LIMIT_SALT || 'novelai-tag-feedback').slice(0, 128);
-  const bytes = new TextEncoder().encode(`${salt}:${raw}`);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('').slice(0, 32);
 }
 
 function initialNotificationState(env) {

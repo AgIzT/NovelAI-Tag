@@ -1,6 +1,6 @@
 import { json, err, validId, requireStorage, cleanText, LIMITS, findCommunityRecord, moveCommunityRecord,
   hasPublicHistory, rebuildCommunityAfterWrite, recoverLegacyPublicHistory } from '../_lib.js';
-import { queueCommunityNotification } from '../_community-notify.js';
+import { notifyCommunitySubmission } from '../_community-notify.js';
 import { matchesOwnerToken, ownerReceipt, withdrawSubmission } from '../_community-owner.js';
 import { submissionOwner, submissionSession } from '../_account-submissions.js';
 import { sessionHeaders } from '../_account.js';
@@ -60,7 +60,7 @@ export async function onRequestPost(context) {
     }
     if (hasPublicHistory(saved)) await rebuildCommunityAfterWrite(env);
     if (found.status === 'approved' && typeof context.waitUntil === 'function') {
-      context.waitUntil(queueCommunityNotification(env, saved));
+      context.waitUntil(notifyCommunitySubmission(env, saved));
     }
     return receipt({ status: 'pending', record: saved });
   } catch (error) {

@@ -1,10 +1,17 @@
 import { hasNotificationChannel, sendNotification } from './_notification.js';
+import { moderationDefersNotice } from './_community-moderation.js';
 
 const NOTICE_KEY = 'community/notifications/latest.json';
 const cooldown = 15 * 60 * 1000;
 
-export async function queueCommunityNotification(env, record) {
+const NOTICES = {
+  submission: { type: 'community_submission', title: '法典图鉴 · 有新的共创投稿', text: '共创广场有新作品等待审核。' },
+  hold: { type: 'community_moderation_hold', title: '法典图鉴 · 有投稿需要人工审核', text: '机审把一篇共创投稿转给人工，待审列表里排在最前。' },
+};
+
+export async function queueCommunityNotification(env, record, kind = 'submission') {
   if (!hasNotificationChannel(env)) return;
+  const notice = NOTICES[kind] || NOTICES.submission;
   const bucket = env.STRINGS_BUCKET;
   try {
     const now = Date.now();
@@ -18,9 +25,9 @@ export async function queueCommunityNotification(env, record) {
     let result;
     try {
       await sendNotification(env, {
-        id: record.id, type: 'community_submission', receivedAt: new Date(now).toISOString(),
-        title: '法典图鉴 · 有新的共创投稿',
-        desp: '共创广场有新作品等待审核。\n\nhttps://novelai.quicktagcloud.com/review.html',
+        id: record.id, type: notice.type, receivedAt: new Date(now).toISOString(),
+        title: notice.title,
+        desp: `${notice.text}\n\nhttps://novelai.quicktagcloud.com/review.html`,
       });
       result = { ...pending, status: 'sent' };
     } catch {
@@ -31,4 +38,26 @@ export async function queueCommunityNotification(env, record) {
   } catch {
     console.warn(JSON.stringify({ event: 'community_notification_state_unavailable', id: record.id }));
   }
+}
+
+// 机审自动降档这类少见的提醒不走 15 分钟冷却，免得被刚推过的投稿通知吞掉。
+export async function sendModerationAlert(env, text) {
+  if (!hasNotificationChannel(env)) return;
+  try {
+    await sendNotification(env, {
+      id: 'community-moderation', type: 'community_moderation_alert', receivedAt: new Date().toISOString(),
+      title: '法典图鉴 · 共创机审已改成只给建议',
+      desp: `${text}\n\nhttps://novelai.quicktagcloud.com/review.html`,
+    });
+  } catch {
+    console.warn(JSON.stringify({ event: 'community_moderation_alert_failed' }));
+  }
+}
+
+// 新投稿或改说明退回待审时调用。机审在自动处理且服务器在线时先不推，等转人工再推。
+export async function notifyCommunitySubmission(env, record) {
+  try {
+    if (await moderationDefersNotice(env)) return;
+  } catch { /* 读不到开关就照旧推 */ }
+  await queueCommunityNotification(env, record, 'submission');
 }

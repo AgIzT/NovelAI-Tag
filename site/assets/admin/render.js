@@ -6,6 +6,7 @@ import {
 } from './state.js';
 import { renderCommunityDetail, renderFeedbackDetail, verifyPendingParams } from './editor.js';
 import { reviewSignals } from './review-signals.js';
+import { moderationLabel, moderationReasonLine, moderationFilterOptions } from './moderation.js';
 
 export function renderAll() {
   renderHeader();
@@ -282,6 +283,7 @@ export function renderToolbar() {
       <option value="sfw"${state.nsfw === 'sfw' ? ' selected' : ''}>只看 SFW</option>
       <option value="nsfw"${state.nsfw === 'nsfw' ? ' selected' : ''}>只看 NSFW</option>
     </select>
+    ${renderModerationFilter()}
     ${selectable.length || !items.length || selected.total ? `<label class="check-line">
       <input id="selectAllVisible" type="checkbox"${allVisibleSelected ? ' checked' : ''}${!selectable.length || state.busy ? ' disabled' : ''}>
       全选当前 ${selectable.length} 条${selectable.length < items.length ? '预览投稿' : ''}
@@ -354,6 +356,7 @@ function contentRow(item) {
       <div class="row-main"><div class="review-signals">${signals}${item.nsfw ? '<span class="badge red">NSFW</span>' : ''}</div>
         <h3>${escHtml(item.title || '未命名投稿')}</h3>
         <div class="row-meta"><span>${escHtml(item.submitter || '匿名')}</span><span>${escHtml(category)}</span><span>${(item.images || []).length} 张图</span></div>
+        ${moderationReasonLine(item)}
         <p class="queue-prompt">${escHtml(item.prompt || item.comment || '无提示词')}</p>
         <div class="queue-actions"><button type="button" data-queue-action="approve">通过</button><button type="button" data-queue-action="feature">精选并通过</button>
           <button type="button" data-queue-action="nsfw">${item.nsfw ? '改为常规级' : '标为 NSFW'}</button><button type="button" data-queue-action="reject" aria-expanded="false">退回</button>
@@ -375,6 +378,7 @@ function contentRow(item) {
           ${item.nominate ? '<span class="badge">待入典</span>' : ''}
           ${item.duplicateImages?.length ? '<span class="badge red">相同图片</span>' : ''}
           ${item.images?.some(image => image.params?.verified) ? '<span class="badge green">原图参数已验证</span>' : ''}
+          ${moderationBadge(item)}
         </div>
         <div class="row-meta">
           <span>${escHtml(item.submitter || '匿名')}</span>
@@ -388,6 +392,20 @@ function contentRow(item) {
         <button class="mini-btn" type="button" data-pick-id="${escAttr(item.id)}">详情</button>
       </div>
     </article>`;
+}
+
+function moderationBadge(item) {
+  const label = moderationLabel(item);
+  return label ? `<span class="badge ${label.tone}">${escHtml(label.text)}</span>` : '';
+}
+
+function renderModerationFilter() {
+  const options = moderationFilterOptions(state.status);
+  if (!options.length) return '';
+  return `<select id="moderationFilter" aria-label="机审结论">
+      <option value="">全部机审结论</option>
+      ${options.map(([value, label]) => `<option value="${value}"${state.moderation === value ? ' selected' : ''}>${escHtml(label)}</option>`).join('')}
+    </select>`;
 }
 
 function feedbackRow(item) {

@@ -204,6 +204,16 @@ export async function requireAdmin(context) {
   return null;
 }
 
+// 机审等专用口令：只认 43 位 base64url（32 字节随机数），比对摘要。通过返回 null，失败返回 Response。
+export async function requireScopedToken(context, envName) {
+  const expected = String(context.env?.[envName] || '').trim();
+  if (!/^[A-Za-z0-9_-]{43}$/.test(expected)) return err('审核口令未配置', 503);
+  const match = (context.request.headers.get('authorization') || '').match(/^Bearer ([A-Za-z0-9_-]{43})$/i);
+  if (!match) return err('审核口令无效', 401);
+  const [provided, wanted] = await Promise.all([digestAdminToken(match[1]), digestAdminToken(expected)]);
+  return equalAdminTokenDigests(provided, wanted) ? null : err('审核口令无效', 401);
+}
+
 export function validId(id) {
   return /^[0-9a-fA-F-]{8,40}$/.test(id);
 }

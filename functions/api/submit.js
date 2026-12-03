@@ -9,10 +9,10 @@ import { NSFW_SUBMISSIONS_CLOSED } from '../../site/assets/community/constants.j
 import { digestHex, priorSubmission, submissionIdentity, validRequestKey } from '../_community-owner.js';
 import { linkSubmissions, submissionOwner, submissionSession } from '../_account-submissions.js';
 import { ACCOUNT_COOKIE, cookieValue, crossOrigin, fail, isSameOriginWrite, serverError, sessionHeaders } from '../_account.js';
-import { queueCommunityNotification } from '../_community-notify.js';
+import { notifyCommunitySubmission } from '../_community-notify.js';
 import { canonicalKey, writeCanonical, countPendingRecords } from '../_record-store.js';
 import { sniffImageKind, readPngSize, extractTextParams } from '../_params_core.js';
-import { reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
+import { consumeCommunitySubmitRate, submitRateMessage, reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
 
 // POST /api/submit — 游客或已登录用户投稿（multipart 表单）
 // 流程：字段/图片校验 → 压缩图 + 原图写入 R2 待审区
@@ -288,6 +288,12 @@ export async function onRequestPost(context) {
     images.push(image);
   }
 
+  // 限频放在所有校验之后：填错被退回的那次不算数，只有真要落库的投稿才计次。
+  const limited = await consumeCommunitySubmitRate(env, request, session?.userId || '');
+  if (limited) {
+    return json({ ok: false, error: submitRateMessage(limited) }, 429, { 'retry-after': String(limited.retryAfter) });
+  }
+
   // 并发保险：前面的 R2 计数只负责尽早拒绝；真正的上限在写入前用 D1 原子占位守住。
   // 放在所有校验和解析之后，无效上传不会白占名额；D1 不可用时 slot 为 null，退回只看 R2 计数。
   const slot = await reservePendingSlot(env, { queue: 'community', pendingCount: pendCount, max: LIMITS.pendingMax });
@@ -331,6 +337,6 @@ export async function onRequestPost(context) {
     if (requestKey && /already exists/.test(error.message)) return err('相同投稿正在处理，请稍后重试', 409);
     throw error;
   }
-  if (typeof context.waitUntil === 'function') context.waitUntil(queueCommunityNotification(env, record));
+  if (typeof context.waitUntil === 'function') context.waitUntil(notifyCommunitySubmission(env, record));
   return success(true);
 }

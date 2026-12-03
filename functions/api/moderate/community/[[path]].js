@@ -1,0 +1,195 @@
+'use strict';
+
+// 共创机审接口：土耳其服务器凭 COMMUNITY_MODERATOR_TOKEN 拉待审稿、取待审稿的原图、写回结论。
+// 口令只能碰待审稿；通过、退回是否真的执行由审核页开关决定，服务器自己只能把「自动处理」降成「只给建议」。
+
+import {
+  json, err, requireScopedToken, requireStorage, validId, cleanLine, normImageParams,
+  findCommunityRecord, writeCommunityRecord, moveCommunityRecord, hasPublicHistory, rebuildCommunityAfterWrite,
+  defaultSubmissionTitle, DEFAULT_COMMUNITY_CATEGORY,
+} from '../../../_lib.js';
+import {
+  readModerationSettings, writeModerationSettings, touchModerationHeartbeat, moderationCandidates, moderationItem,
+  moderationDigest, normalizeModeration, serveCommunityAsset, MODERATION_REJECT_REASONS,
+} from '../../../_community-moderation.js';
+import { queueCommunityNotification, sendModerationAlert } from '../../../_community-notify.js';
+
+const TOKEN_ENV = 'COMMUNITY_MODERATOR_TOKEN';
+const MAX_ITEMS = 10;
+const MAX_RESULTS = 20;
+
+export async function onRequestGet(context) {
+  const denied = await requireScopedToken(context, TOKEN_ENV);
+  if (denied) return denied;
+  const noStorage = requireStorage(context.env);
+  if (noStorage) return noStorage;
+
+  const route = routeName(context);
+  if (route === 'asset') return pendingAsset(context);
+  if (route) return err('未知审核接口', 404);
+
+  const env = context.env;
+  await touchModerationHeartbeat(env.STRINGS_BUCKET, context.request);
+  const settings = await readModerationSettings(env.STRINGS_BUCKET);
+  // 关着时不给稿件，服务器也就不会花钱调模型。
+  if (settings.mode === 'off') return json({ ok: true, mode: 'off', pendingTotal: 0, items: [] });
+
+  const url = new URL(context.request.url);
+  const limit = Math.max(1, Math.min(MAX_ITEMS, Math.floor(Number(url.searchParams.get('limit')) || MAX_ITEMS)));
+  const { pendingTotal, candidates } = await moderationCandidates(env, limit);
+  const items = [];
+  for (const { id } of candidates) {
+    const found = await findCommunityRecord(env, id, ['pending']);
+    if (!found || found.record.withdrawnAt) continue;
+    items.push(moderationItem(found, await moderationDigest(found.record)));
+  }
+  return json({ ok: true, mode: settings.mode, pendingTotal, items });
+}
+
+export async function onRequestPost(context) {
+  const denied = await requireScopedToken(context, TOKEN_ENV);
+  if (denied) return denied;
+  const noStorage = requireStorage(context.env);
+  if (noStorage) return noStorage;
+
+  let body;
+  try { body = await context.request.json(); } catch { return err('请求格式错误'); }
+  const route = routeName(context);
+  if (route === 'downgrade') return downgrade(context, body);
+  if (route) return err('未知审核接口', 404);
+
+  const env = context.env;
+  const results = Array.isArray(body?.results) ? body.results.slice(0, MAX_RESULTS) : [];
+  if (!results.length) return err('没有要写回的结论');
+  const settings = await readModerationSettings(env.STRINGS_BUCKET);
+  const run = { rebuild: false, hold: null };
+  const out = [];
+  for (const result of results) {
+    try {
+      out.push(await applyResult(env, settings.mode, result, run));
+    } catch (e) {
+      out.push({ id: cleanLine(result?.id, 40), ok: false, status: e.status || 503, error: e.message || '写回失败' });
+    }
+  }
+  let syncError = '';
+  if (run.rebuild) {
+    try { await rebuildCommunityAfterWrite(env); } catch (e) { syncError = e.message || '公开列表同步未确认'; }
+  }
+  if (run.hold) await defer(context, queueCommunityNotification(env, run.hold, 'hold'));
+  return json({ ok: true, mode: settings.mode, results: out, ...(syncError && { syncError }) });
+}
+
+// 服务器拿到的 revision 和现在的对不上，说明作者撤回、改稿或维护者已经处理过：这次结论作废。
+async function applyResult(env, mode, input, run) {
+  const id = String(input?.id || '');
+  if (!validId(id)) throw httpError('无效的内容 id');
+  const found = await findCommunityRecord(env, id, ['pending']);
+  if (!found || found.record.withdrawnAt) throw httpError('稿件已不在待审，结论作废', 409);
+  if (Number(input.revision) !== Number(found.revision || 0)) throw httpError('稿件已更新，结论作废', 409);
+
+  const digest = await moderationDigest(found.record);
+  const moderation = normalizeModeration(input, { digest, mode });
+  // 维护者通过过的稿件，作者改说明回到待审时，机审不替他推翻原来的决定。
+  if (moderation.decision === 'reject' && hasPublicHistory(found.record)) {
+    moderation.decision = 'hold';
+    moderation.reasons = [...moderation.reasons, '这篇曾经公开过，退回交给人工'].slice(0, 8);
+    moderation.rejectCode = '';
+  }
+  const record = { ...found.record, moderation, ...paramsRecheck(found.record, input.params) };
+  const base = { id, ok: true, decision: moderation.decision };
+
+  if (mode !== 'enforce' || moderation.decision === 'hold') {
+    const saved = await writeCommunityRecord(env, 'pending', record, found);
+    if (mode === 'enforce') run.hold = run.hold || saved;
+    return { ...base, applied: '' };
+  }
+
+  const now = moderation.checkedAt;
+  if (moderation.decision === 'approve') {
+    const fields = { ...record, reviewedAt: now, publishedAt: now, hiddenAt: 0, deletedAt: 0 };
+    const current = (record.category || [])[0] || DEFAULT_COMMUNITY_CATEGORY;
+    const suggested = moderation.suggestedCategory;
+    // 投稿人选了具体分类的照旧；留在默认分类的换成模型建议的，标题也是默认的就跟着换。
+    if (current === DEFAULT_COMMUNITY_CATEGORY && suggested && suggested !== current) {
+      fields.category = [suggested];
+      if (record.title === defaultSubmissionTitle({ category: [current] })) fields.title = defaultSubmissionTitle({ category: [suggested] });
+      moderation.categoryFrom = current;
+    }
+    moderation.applied = 'approve';
+    await moveCommunityRecord(env, found, 'approved', { now, fields, rebuild: false });
+    run.rebuild = true;
+    return { ...base, applied: 'approve', ...(fields.category !== record.category && { category: fields.category[0] }) };
+  }
+
+  moderation.applied = 'reject';
+  const saved = await moveCommunityRecord(env, found, 'rejected', {
+    now,
+    fields: {
+      ...record,
+      adminNote: record.adminNote || cleanLine(`机审退回：${moderation.reasons.join('；') || moderation.rejectCode}`, 200),
+      publicReason: MODERATION_REJECT_REASONS[moderation.rejectCode],
+    },
+    rebuild: false,
+  });
+  if (hasPublicHistory(saved)) run.rebuild = true;
+  return { ...base, applied: 'reject' };
+}
+
+// 服务器读原图隐写的结果，做法同审核页浏览器复检：读到 → 标成已验证；读不到 → 去掉标注。只改还没验证过的。
+function paramsRecheck(record, list) {
+  if (!Array.isArray(list) || !list.length) return {};
+  const images = (record.images || []).map(image => ({ ...image }));
+  let perImagePrompts = record.perImagePrompts;
+  let changed = false;
+  for (const entry of list.slice(0, images.length)) {
+    const index = Math.floor(Number(entry?.index));
+    const image = images[index];
+    if (!image?.params || image.params.verified) continue;
+    const params = entry.params == null ? null : normImageParams({ ...entry.params, verified: true });
+    if (entry.params != null && !params) continue;
+    if (params) image.params = params;
+    else {
+      delete image.params;
+      perImagePrompts = false;
+    }
+    changed = true;
+  }
+  return changed ? { images, perImagePrompts } : {};
+}
+
+// 只给服务器读待审稿自己的图，别的稿件（含已退回、已删除）的图读不到。
+async function pendingAsset(context) {
+  const key = String(new URL(context.request.url).searchParams.get('key') || '');
+  const id = key.split('/')[2] || '';
+  const found = validId(id) ? await findCommunityRecord(context.env, id, ['pending']) : null;
+  const owned = found?.record.images?.some(image => image.key === key || image.origKey === key);
+  if (!owned) return err('只能读取待审稿件的图片', 404);
+  return serveCommunityAsset(context.env, key);
+}
+
+// 服务器每天复跑固定样本，结论和基准对不上就调这里：只能从「自动处理」降到「只给建议」。
+async function downgrade(context, body) {
+  const bucket = context.env.STRINGS_BUCKET;
+  const settings = await readModerationSettings(bucket);
+  if (settings.mode !== 'enforce') return json({ ok: true, mode: settings.mode, changed: false });
+  const note = cleanLine(body?.reason, 200) || '服务器每日自检没通过';
+  await writeModerationSettings(bucket, 'shadow', { by: 'runner', note });
+  await defer(context, sendModerationAlert(context.env, `${note}。机审已从「自动处理」改成「只给建议」，新投稿照常推送。在审核页看过原因后可以再切回来。`));
+  return json({ ok: true, mode: 'shadow', changed: true });
+}
+
+// 有 waitUntil 就放到响应之后；本机测试没有，就地等完。
+async function defer(context, promise) {
+  if (typeof context.waitUntil === 'function') context.waitUntil(promise);
+  else await promise;
+}
+
+function routeName(context) {
+  const raw = context.params && context.params.path;
+  const parts = Array.isArray(raw) ? raw : (raw == null ? [] : String(raw).split('/'));
+  return parts.filter(Boolean).join('/');
+}
+
+function httpError(message, status = 400) {
+  return Object.assign(new Error(message), { status });
+}

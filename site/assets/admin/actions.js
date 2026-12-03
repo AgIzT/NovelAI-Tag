@@ -14,16 +14,19 @@ import {
   resetParamsRecheckMemo, setParamsRecheckErrorHandler,
 } from './editor.js';
 import { bindTopicEditor } from './topic.js';
+import { bindModerationSwitch } from './moderation.js';
 import { setButtonBusy } from '../app/ui-motion.js';
 
 let toastTimer;
 let searchTimer;
 let loadSeq = 0;
 let loadController = null;
+let moderationSwitch = { refresh() {} };
 
 export function initActions() {
   setParamsRecheckErrorHandler(handleError);
   bindTopicEditor(handleError);
+  moderationSwitch = bindModerationSwitch(handleError);
   syncTheme();
   bindTopbar();
   bindNavigation();
@@ -43,6 +46,7 @@ async function enter() {
   $('#app').hidden = false;
   $('#reloadBtn').hidden = false;
   $('#logoutBtn').hidden = false;
+  moderationSwitch.refresh();
   await loadCurrent();
 }
 
@@ -106,6 +110,7 @@ function bindNavigation() {
     clearDirty(false);
     state.view = 'content';
     state.status = 'approved';
+    state.moderation = '';
     state.selectedId = '';
     state.category = '';
     state.nsfw = '';
@@ -141,6 +146,7 @@ function bindDelegates() {
       }
       clearDirty(false);
       state.status = nextStatus;
+      state.moderation = '';
       resetSelection();
       state.selectedId = '';
       resetBatchFailures();
@@ -167,6 +173,16 @@ function bindDelegates() {
       renderFilteredContent();
       return;
     }
+    if (event.target.id === 'moderationFilter') {
+      if (state.busy) {
+        event.target.value = state.moderation;
+        return;
+      }
+      state.moderation = event.target.value || '';
+      state.lastSelectedId = '';
+      renderFilteredContent();
+      return;
+    }
     if (event.target.id === 'selectAllVisible') {
       setVisibleSelection(event.target.checked);
     }
@@ -179,6 +195,7 @@ function bindDelegates() {
       if (state.busy || nextStatus === state.status || !confirmDiscardChanges()) return;
       clearDirty(false);
       state.status = nextStatus;
+      state.moderation = '';
       resetSelection();
       state.selectedId = '';
       resetBatchFailures();
@@ -979,7 +996,7 @@ function setBusy(busy) {
   document.querySelectorAll('[data-action], [data-queue-action], [data-quick-review], .queue-actions [data-pick-id], [data-batch-action], [data-feedback-action], [data-retry-failed], [data-content-status], [data-feedback-status]').forEach(control => {
     control.disabled = busy;
   });
-  document.querySelectorAll('#statusFilter, #categoryFilter, #nsfwFilter, #batchCategory, #feedbackProgressSelect, #feedbackReply, #editFeatured, [data-select-id]').forEach(control => {
+  document.querySelectorAll('#statusFilter, #categoryFilter, #nsfwFilter, #moderationFilter, #batchCategory, #feedbackProgressSelect, #feedbackReply, #editFeatured, [data-select-id]').forEach(control => {
     control.disabled = busy;
   });
   const publicVisible = $('#feedbackPublicVisible');

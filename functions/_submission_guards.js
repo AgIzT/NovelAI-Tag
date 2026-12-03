@@ -8,6 +8,21 @@
 
 export const PENDING_RESERVATION_TTL_MS = 5 * 60 * 1000;
 
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+// 共创投稿限频（2026-12-03 机审计划定的初值）：每篇投稿都要调一次看图模型，刷稿就是刷钱。
+// 未登录按 IP 算，登录按账号算；小时和天两档都要过。
+export const COMMUNITY_SUBMIT_RATES = {
+  guest: [
+    { scope: 'community-ip-hour', limit: 3, windowMs: HOUR_MS },
+    { scope: 'community-ip-day', limit: 10, windowMs: DAY_MS },
+  ],
+  account: [
+    { scope: 'community-user-hour', limit: 10, windowMs: HOUR_MS },
+    { scope: 'community-user-day', limit: 30, windowMs: DAY_MS },
+  ],
+};
+
 function rows(result) {
   return Array.isArray(result && result.results) ? result.results : [];
 }
@@ -44,6 +59,39 @@ export async function consumeSubmissionRate(env, { scope, identifierHash, limit,
     warnFallback('submission_rate_d1_unavailable', error);
     return null;
   }
+}
+
+// 反馈和投稿共用的来源摘要。反馈原先就按这个算，输出保持不变，已有的限频桶照样接得上。
+export async function hashRateValue(env, value) {
+  const salt = String(env.RATE_LIMIT_SALT || 'novelai-tag-feedback').slice(0, 128);
+  const bytes = new TextEncoder().encode(`${salt}:${value}`);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('').slice(0, 32);
+}
+
+export function hashIp(request, env) {
+  const raw = request.headers.get('cf-connecting-ip')
+    || request.headers.get('x-forwarded-for')?.split(',')[0]
+    || 'unknown';
+  return hashRateValue(env, raw);
+}
+
+// 投稿限频：返回 null 表示放行（含 D1 不可用），否则返回超出的那一档和还要等多久。
+// 只有本机联调预览（tools/community_hub_preview.mjs）设 COMMUNITY_SUBMIT_RATE_LIMIT=off，方便反复试投。
+export async function consumeCommunitySubmitRate(env, request, userId, now = Date.now()) {
+  if (env.COMMUNITY_SUBMIT_RATE_LIMIT === 'off') return null;
+  const rules = userId ? COMMUNITY_SUBMIT_RATES.account : COMMUNITY_SUBMIT_RATES.guest;
+  const identifierHash = userId ? await hashRateValue(env, `user:${userId}`) : await hashIp(request, env);
+  for (const rule of rules) {
+    const rate = await consumeSubmissionRate(env, { ...rule, identifierHash, now });
+    if (rate && !rate.allowed) return { retryAfter: rate.retryAfter, daily: rule.windowMs >= DAY_MS };
+  }
+  return null;
+}
+
+export function submitRateMessage({ retryAfter, daily }) {
+  if (daily) return `今天的投稿次数已到上限，${Math.max(1, Math.ceil(retryAfter / 3600))} 小时后再试`;
+  return `投稿太频繁，${Math.max(1, Math.ceil(retryAfter / 60))} 分钟后再试`;
 }
 
 // 写入 R2 待审区之前占一个名额：R2 里已有的条数 + 未过期名额 < max 才占得到。

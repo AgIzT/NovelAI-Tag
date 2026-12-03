@@ -12,14 +12,12 @@ import {
 } from '../../../_lib.js';
 import { readCanonical, writeCanonical, deleteLegacyRecords } from '../../../_record-store.js';
 import { getCommunityLikesStats, purgeCommunityLikes } from '../../../_engagements.js';
+import { moderationStatus, writeModerationSettings, serveCommunityAsset } from '../../../_community-moderation.js';
 
 const MUTATIONS = new Set([
   'update', 'approve', 'reject', 'publish', 'unpublish',
   'topic', 'delete', 'restore', 'purge', 'batch', 'moveCategory', 'updateCategory', 'params',
 ]);
-
-// 管理端取社区图片原始字节（浏览器端隐写复检需要 CORS 干净的字节流，r2.dev 公开域给不了）
-const ASSET_KEY_RE = /^community\/img\/[0-9a-fA-F-]{8,40}\/[\w][\w.-]*$/;
 
 export async function onRequestGet(context) {
   const denied = await requireAdmin(context);
@@ -46,7 +44,8 @@ export async function onRequestGet(context) {
   }
   if (route === 'topic') return json({ ok: true, topic: await readTopic(context.env.STRINGS_BUCKET) });
   if (route === 'stats') return getStats(context.env);
-  if (route === 'asset') return getAsset(context);
+  if (route === 'asset') return serveCommunityAsset(context.env, String(new URL(context.request.url).searchParams.get('key') || ''));
+  if (route === 'moderation') return json({ ok: true, moderation: await moderationStatus(context.env) });
   if (route) return err('未知管理接口', 404);
 
   const url = new URL(context.request.url);
@@ -67,6 +66,10 @@ export async function onRequestPost(context) {
   try {
     if (route === 'preview-feature' && usesProductionCatalog(context.env)) {
       return json({ ok: true, action: route, item: await updatePreviewFeature(context.env, body) });
+    }
+    if (route === 'moderation') {
+      await writeModerationSettings(context.env.STRINGS_BUCKET, cleanLine(body?.mode, 20));
+      return json({ ok: true, action: route, moderation: await moderationStatus(context.env) });
     }
     if (!MUTATIONS.has(route)) return err('未知管理操作', 404);
     const data = await mutate(context.env, route, body || {});
@@ -99,20 +102,6 @@ async function listCommunityItems(env, status, withHints = false) {
     .filter(Boolean)
     .map(r => toAdminEntry(env, r, status))
     .sort((a, b) => sortTime(status, a) - sortTime(status, b));
-}
-
-async function getAsset(context) {
-  const url = new URL(context.request.url);
-  const key = String(url.searchParams.get('key') || '');
-  if (!ASSET_KEY_RE.test(key)) return err('图片 key 无效');
-  const obj = await context.env.STRINGS_BUCKET.get(key);
-  if (!obj) return err('图片不存在', 404);
-  return new Response(obj.body, {
-    headers: {
-      'content-type': obj.httpMetadata?.contentType || 'application/octet-stream',
-      'cache-control': 'no-store',
-    },
-  });
 }
 
 async function getStats(env) {

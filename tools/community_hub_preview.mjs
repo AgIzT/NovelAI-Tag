@@ -17,6 +17,7 @@ import { onRequestGet as community } from '../functions/api/community.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import * as moderation from '../functions/api/admin/community/[[path]].js';
+import * as machineReview from '../functions/api/moderate/community/[[path]].js';
 import * as likes from '../functions/api/community-likes/[id].js';
 import * as feedback from '../functions/api/feedback.js';
 import * as feedbackList from '../functions/api/feedback-public.js';
@@ -40,6 +41,8 @@ import { onRequest as share } from '../functions/share/[[path]].js';
 
 const site = fileURLToPath(new URL('../site/', import.meta.url));
 const adminToken = 'community-demo';
+// 本机审核程序（工具箱/共创机审 的 --local）用这个口令连预览；只在内存演示库里有效。
+const moderatorToken = 'community-moderator-local-preview-onlyxxxxx';
 const host = '127.0.0.1';
 const portArg = process.argv.indexOf('--port');
 const port = portArg < 0 ? 8779 : Number(process.argv[portArg + 1]);
@@ -250,7 +253,8 @@ const env = makeAccountEnv({
     console.log('本机演示邮件 · ' + JSON.parse(body).subject);
     return Response.json({ ok: true });
   } },
-  STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE:'/r2', ADMIN_TOKEN:adminToken, COMMUNITY_LIKES_ENABLED:'true',
+  STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE:'/r2', ADMIN_TOKEN:adminToken, COMMUNITY_MODERATOR_TOKEN:moderatorToken, COMMUNITY_LIKES_ENABLED:'true',
+  COMMUNITY_SUBMIT_RATE_LIMIT:'off',
   RATE_LIMIT_SALT:'fixture-only', ENGAGEMENT_COOKIE_SECRET:'community-preview-only-demo-cookie-secret',
   COMMUNITY_DB:new SqliteD1(await readMigrations('0001_community_likes.sql','0002_engagement_tombstones.sql','0004_submission_guards.sql')),
   ASSETS:{fetch: request=>staticResponse(new URL(request.url).pathname)} });
@@ -329,6 +333,11 @@ async function dispatch(context) {
     context.params.path = pathname.split('/').slice(4);
     if (method==='GET') return moderation.onRequestGet(context);
     if (method==='POST') return moderation.onRequestPost(context);
+  }
+  if (/^\/api\/moderate\/community(?:\/|$)/.test(pathname)) {
+    context.params.path = pathname.split('/').slice(4);
+    if (method==='GET') return machineReview.onRequestGet(context);
+    if (method==='POST') return machineReview.onRequestPost(context);
   }
   if (pathname.startsWith('/api/community-likes/')) {
     context.params.id=pathname.split('/').at(-1);

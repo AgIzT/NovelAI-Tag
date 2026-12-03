@@ -88,6 +88,7 @@
       <span class="nav-leading"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8Z"></path><path d="M8 9h8M8 13h5"></path></svg><span>反馈处理</span></span><b id="navFeedbackCount">0</b>
     </button>
     <button type="button" class="nav-community-link" id="communityTopicBtn">本期征集话题 <span aria-hidden="true">✎</span></button>
+    <button type="button" class="nav-community-link" id="moderationBtn">共创机审 <span data-moderation-nav>…</span></button>
     <a class="nav-community-link" href="/?c=community">
       <span>打开共创法典</span><span aria-hidden="true">↗</span>
     </a>
@@ -127,6 +128,20 @@
     <p role="status"></p>
     <div class="review-topic-actions"><button type="button" class="soft-btn" data-topic-refresh>重新读取</button><button type="button" class="soft-btn" data-topic-clear>关闭本期征集</button>
       <button type="button" class="soft-btn" data-topic-close>取消</button><button type="submit" class="primary-btn">保存</button></div>
+  </form>
+</dialog>
+<dialog id="moderationDialog" class="review-topic" aria-labelledby="moderationTitle">
+  <form>
+    <h2 id="moderationTitle">共创机审</h2>
+    <p class="moderation-online" data-moderation-online></p>
+    <fieldset class="moderation-modes">
+      <legend class="sr-only">机审开关</legend>
+      <label><input type="radio" name="mode" value="off"><span><b>关</b><small>投稿全部人工审核，服务器不取稿。</small></span></label>
+      <label><input type="radio" name="mode" value="shadow"><span><b>只给建议</b><small>服务器给每篇写结论，通过和退回仍由人工点。</small></span></label>
+      <label><input type="radio" name="mode" value="enforce"><span><b>自动处理</b><small>机审直接通过或退回；转人工的才推送通知。服务器离线超过 10 分钟，新投稿照常推送。</small></span></label>
+    </fieldset>
+    <p role="status"></p>
+    <div class="review-topic-actions"><button type="button" class="soft-btn" data-moderation-close>取消</button><button type="submit" class="primary-btn">保存</button></div>
   </form>
 </dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

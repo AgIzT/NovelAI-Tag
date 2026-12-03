@@ -1,8 +1,9 @@
 import { sensitiveHint } from '../community/compose-core.js';
+import { moderationSignals } from './moderation.js';
 
 export function reviewSignals(item) {
   const images = Array.isArray(item.images) ? item.images : [];
-  const badges = [];
+  const badges = moderationSignals(item);
   const verified = images.filter(image => image.params?.verified).length;
   if (verified) badges.push({text:'已验证原图参数 ' + verified + '/' + images.length, tone:'green'});
   if (images.some(image => image.params && !image.params.verified)) badges.push({text:'原图参数待复检',tone:''});

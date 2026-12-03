@@ -1,0 +1,201 @@
+'use strict';
+
+// 共创机审：审核页开关、服务器心跳、待审稿内容摘要、机审结论的清洗，以及机审 / 管理两边共用的取图。
+// 结论存进投稿记录的 moderation 字段：管理端可见，公开列表（toEntry）和作者回执（ownerReceipt）都不带。
+
+import { NSFW_SUBMISSIONS_CLOSED } from '../site/assets/community/constants.js';
+import {
+  err, cleanLine, imagePromptFields, listCommunityRecords, normalizeCommunityRecord, COMMUNITY_CATEGORIES,
+} from './_lib.js';
+
+export const MODERATION_MODES = ['off', 'shadow', 'enforce'];
+export const MODERATION_SETTINGS_KEY = 'community/settings/moderation.json';
+export const MODERATION_HEARTBEAT_KEY = 'community/settings/moderation-heartbeat.json';
+// 服务器每分钟来一次；超过这个时长没来就当离线，投稿通知恢复马上推。
+export const HEARTBEAT_FRESH_MS = 10 * 60 * 1000;
+
+const DECISIONS = ['approve', 'reject', 'hold'];
+// 自动退回时给作者看的理由只从这里取，服务器只能传代号，传不进任意文字。
+export const MODERATION_REJECT_REASONS = {
+  scale: NSFW_SUBMISSIONS_CLOSED,
+  gore: '请谅解，本站不接收重口类投稿',
+  mismatch: '提示词和图片内容对不上，核对后重新投稿',
+};
+
+const JSON_META = { httpMetadata: { contentType: 'application/json; charset=utf-8' } };
+
+export async function readModerationSettings(bucket) {
+  try {
+    const object = await bucket.get(MODERATION_SETTINGS_KEY);
+    if (!object) return { mode: 'off', updatedAt: 0, by: '', note: '' };
+    const value = await object.json();
+    return {
+      mode: MODERATION_MODES.includes(value?.mode) ? value.mode : 'off',
+      updatedAt: Number(value?.updatedAt) || 0,
+      by: cleanLine(value?.by, 20),
+      note: cleanLine(value?.note, 200),
+    };
+  } catch {
+    return { mode: 'off', updatedAt: 0, by: '', note: '' };
+  }
+}
+
+// by：admin 是维护者在审核页切的，runner 是服务器自检不过自动降档。
+export async function writeModerationSettings(bucket, mode, { now = Date.now(), by = 'admin', note = '' } = {}) {
+  if (!MODERATION_MODES.includes(mode)) throw Object.assign(new Error('机审开关只能是关、只给建议或自动处理'), { status: 400 });
+  const value = { mode, updatedAt: now, by: cleanLine(by, 20), note: cleanLine(note, 200) };
+  await bucket.put(MODERATION_SETTINGS_KEY, JSON.stringify(value), JSON_META);
+  return value;
+}
+
+export async function readModerationHeartbeat(bucket) {
+  try {
+    const object = await bucket.get(MODERATION_HEARTBEAT_KEY);
+    if (!object) return null;
+    const value = await object.json();
+    const at = Number(value?.at) || 0;
+    return at ? { at, runner: cleanLine(value.runner, 60), model: cleanLine(value.model, 80), policy: cleanLine(value.policy, 40) } : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function touchModerationHeartbeat(bucket, request, now = Date.now()) {
+  const header = name => cleanLine(request.headers.get(name), 80);
+  const value = { at: now, runner: header('x-moderation-runner'), model: header('x-moderation-model'), policy: header('x-moderation-policy') };
+  try { await bucket.put(MODERATION_HEARTBEAT_KEY, JSON.stringify(value), JSON_META); }
+  catch { console.warn(JSON.stringify({ event: 'moderation_heartbeat_unwritable' })); }
+  return value;
+}
+
+export function heartbeatFresh(heartbeat, now = Date.now()) {
+  return Boolean(heartbeat && now - heartbeat.at < HEARTBEAT_FRESH_MS);
+}
+
+// 自动处理开着、服务器 10 分钟内来过：投稿时先不推通知，转人工时再推。读不到就照旧推。
+export async function moderationDefersNotice(env, now = Date.now()) {
+  const bucket = env?.STRINGS_BUCKET;
+  if (!bucket) return false;
+  const settings = await readModerationSettings(bucket);
+  if (settings.mode !== 'enforce') return false;
+  return heartbeatFresh(await readModerationHeartbeat(bucket), now);
+}
+
+// 影响审核结论的内容摘要：作者改说明、维护者改提示词后摘要变化，稿件会重新进入机审。
+// 先按落库规则规整，列表读到的原始记录和写回时读到的记录才算得出同一个摘要。
+export async function moderationDigest(input) {
+  const record = normalizeCommunityRecord(input, input?.status);
+  const images = (record.images || []).map(image => ({
+    key: String(image?.key || ''), hash: String(image?.contentHash || ''), ...imagePromptFields(image),
+  }));
+  const payload = JSON.stringify({
+    title: record.title || '', comment: record.comment || '', prompt: record.prompt || '',
+    negative: record.negative || '', characterPrompts: record.characterPrompts || [], images,
+  });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('').slice(0, 32);
+}
+
+// 待审里还没审过、或审过之后内容变了的稿件，先投先审。
+export async function moderationCandidates(env, limit) {
+  const records = await listCommunityRecords(env, 'pending');
+  records.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
+  const candidates = [];
+  for (const record of records) {
+    if (record.withdrawnAt) continue;
+    const digest = await moderationDigest(record);
+    if (record.moderation?.digest === digest) continue;
+    candidates.push({ id: record.id, digest });
+    if (candidates.length >= limit) break;
+  }
+  return { pendingTotal: records.length, candidates };
+}
+
+// 交给服务器的稿件内容：只带审核要用的字段，不带作者凭据和账号。
+export function moderationItem(found, digest) {
+  const record = found.record;
+  return {
+    id: record.id,
+    revision: Number(found.revision || 0),
+    digest,
+    title: record.title || '',
+    comment: record.comment || '',
+    category: (record.category || [])[0] || '',
+    prompt: record.prompt || '',
+    negative: record.negative || '',
+    characterPrompts: record.characterPrompts || [],
+    perImagePrompts: record.perImagePrompts === true,
+    createdAt: Number(record.createdAt || 0),
+    images: (record.images || []).map((image, index) => ({
+      index,
+      key: String(image?.key || ''),
+      origKey: String(image?.origKey || ''),
+      contentHash: String(image?.contentHash || ''),
+      params: image?.params || null,
+      ...imagePromptFields(image),
+    })),
+    previous: record.moderation ? { digest: record.moderation.digest || '', decision: record.moderation.decision || '' } : null,
+  };
+}
+
+function clampInt(value, max) {
+  return Math.max(0, Math.min(max, Math.floor(Number(value) || 0)));
+}
+
+function normImageVerdict(image) {
+  const v = image && typeof image === 'object' ? image : {};
+  return {
+    index: clampInt(v.index, 5),
+    outcome: DECISIONS.includes(v.outcome) ? v.outcome : 'hold',
+    safety: clampInt(v.safety, 3),
+    gore: clampInt(v.gore, 3),
+    consistent: ['yes', 'partial', 'no'].includes(v.consistent) ? v.consistent : '',
+    contradictions: clampInt(v.contradictions, 999),
+    judged: clampInt(v.judged, 999),
+    signature: ['ok', 'bad', 'none'].includes(v.signature) ? v.signature : '',
+    wdExplicit: Math.round(Math.max(0, Math.min(1, Number(v.wdExplicit) || 0)) * 1000) / 1000,
+    flags: (Array.isArray(v.flags) ? v.flags : []).slice(0, 8).map(flag => cleanLine(flag, 40)).filter(Boolean),
+    reason: cleanLine(v.reason, 160),
+  };
+}
+
+// 清洗服务器送来的结论。退回必须带已知代号，否则降为转人工。
+export function normalizeModeration(input, { digest, mode, now = Date.now() }) {
+  const v = input && typeof input === 'object' ? input : {};
+  let decision = DECISIONS.includes(v.decision) ? v.decision : 'hold';
+  const rejectCode = decision === 'reject' && MODERATION_REJECT_REASONS[v.rejectCode] ? v.rejectCode : '';
+  if (decision === 'reject' && !rejectCode) decision = 'hold';
+  return {
+    decision,
+    rejectCode,
+    reasons: (Array.isArray(v.reasons) ? v.reasons : []).slice(0, 8).map(reason => cleanLine(reason, 120)).filter(Boolean),
+    images: (Array.isArray(v.images) ? v.images : []).slice(0, 6).map(normImageVerdict),
+    suggestedCategory: COMMUNITY_CATEGORIES.includes(v.suggestedCategory) ? v.suggestedCategory : '',
+    model: cleanLine(v.model, 80),
+    policy: cleanLine(v.policy, 40),
+    digest: cleanLine(digest, 64),
+    mode,
+    checkedAt: now,
+  };
+}
+
+// 管理端浏览器做隐写复检、服务器做签名核验都要原图字节；r2.dev 公开域给不了 CORS 干净的字节流。
+export const COMMUNITY_ASSET_KEY_RE = /^community\/img\/[0-9a-fA-F-]{8,40}\/[\w][\w.-]*$/;
+
+export async function serveCommunityAsset(env, key) {
+  if (!COMMUNITY_ASSET_KEY_RE.test(key)) return err('图片 key 无效');
+  const obj = await env.STRINGS_BUCKET.get(key);
+  if (!obj) return err('图片不存在', 404);
+  return new Response(obj.body, {
+    headers: {
+      'content-type': obj.httpMetadata?.contentType || 'application/octet-stream',
+      'cache-control': 'no-store',
+    },
+  });
+}
+
+export async function moderationStatus(env) {
+  const bucket = env.STRINGS_BUCKET;
+  const [settings, heartbeat] = await Promise.all([readModerationSettings(bucket), readModerationHeartbeat(bucket)]);
+  return { ...settings, heartbeat, online: heartbeatFresh(heartbeat) };
+}

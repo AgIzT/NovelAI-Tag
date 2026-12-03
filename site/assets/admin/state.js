@@ -43,6 +43,7 @@ export const state = {
   query: '',
   category: '',
   nsfw: '',
+  moderation: '',
   items: [],
   feedbackItems: [],
   feedbackPage: { offset: 0, total: 0, nextCursor: '', previousCursor: '' },
@@ -88,10 +89,11 @@ export function formatDate(value, withTime = true) {
 
 export function currentItems() {
   const q = state.query.trim().toLowerCase();
-  return state.items.filter(item => {
+  const items = state.items.filter(item => {
     if (state.category && (item.category || [])[0] !== state.category) return false;
     if (state.nsfw === 'sfw' && item.nsfw) return false;
     if (state.nsfw === 'nsfw' && !item.nsfw) return false;
+    if (!matchesModerationFilter(item, state.moderation, state.status)) return false;
     if (!q) return true;
     const haystack = [
       item.title, item.prompt, item.negative, item.comment, item.submitter,
@@ -99,6 +101,26 @@ export function currentItems() {
     ].join(' ').toLowerCase();
     return haystack.includes(q);
   });
+  // 待审里机审转人工的排在前面，其余保持先投先审。
+  if (state.status === 'pending') items.sort((a, b) => moderationRank(a) - moderationRank(b));
+  return items;
+}
+
+function moderationOf(item) {
+  return item?.moderation?.decision ? item.moderation : null;
+}
+
+function moderationRank(item) {
+  return moderationOf(item)?.decision === 'hold' ? 0 : 1;
+}
+
+// 筛选值见 moderation.js 的 moderationFilterOptions。
+export function matchesModerationFilter(item, filter, status) {
+  if (!filter) return true;
+  const m = moderationOf(item);
+  if (status === 'pending') return filter === 'none' ? !m : m?.decision === filter;
+  const auto = Boolean(m?.applied);
+  return filter === 'auto' ? auto : !auto;
 }
 
 export function isCatalogItem(item) {
