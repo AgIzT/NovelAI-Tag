@@ -102,7 +102,7 @@ class Handler(SimpleHTTPRequestHandler):
             if view == 'returns':
                 return self.reply({'entries': []})
             return self.reply({'error': 'fixture offline'}, status=503) if Fixtures.fail_api else self.reply({
-                'title': '共创法典', 'entries': Fixtures.entries, 'features': {'likes': True},
+                'title': '社区绘集', 'entries': Fixtures.entries, 'features': {'likes': True},
                 'topic': {'title': '雾中街景', 'tag': '雾中街景'}, 'revision': str(len(Fixtures.requests))})
         if path.startswith('/api/') or path.startswith('/__edit__/'):
             return self.reply({'error': 'fixture only'}, status=404)
@@ -327,7 +327,7 @@ def main():
             visit('?c=community&view=favorites')
             wait_state('state.favoritesView === true', 'favorites view')
             assert ENTRY_ID in list_ids()
-            assert '共创广场' in cdp.eval('document.body.innerText')
+            assert '社区绘集' in cdp.eval('document.body.innerText')
             screenshot(cdp, OUT, 'desktop-favorites')
             click('#favoritesViewBackupBtn')
             backup = json.dumps({'format': 'novelai-tag-favorites', 'version': 1,
@@ -487,7 +487,8 @@ def main():
                 viewport(width, 844)
                 cdp.eval("localStorage.removeItem('fadian-sidebar')")
                 visit('?c=sample')
-                wait_for(cdp, "document.querySelector('#communityHubEntry b')?.textContent === '+1'", 'activity ready')
+                wait_for(cdp, "document.querySelector('#communityHubEntry')?.textContent.trim() === '社区绘集'", 'community selector')
+                assert cdp.eval("document.querySelector('#communityHubEntry').childElementCount === 0")
                 initial = bounds()
                 click('#menuBtn')
                 toggled = bounds()

@@ -5,7 +5,7 @@ const NOTICE_KEY = 'community/notifications/latest.json';
 const cooldown = 15 * 60 * 1000;
 
 const NOTICES = {
-  submission: { type: 'community_submission', title: '法典图鉴 · 有新的共创投稿', text: '共创广场有新作品等待审核。' },
+  submission: { type: 'community_submission', title: '法典图鉴 · 有新的共创投稿', text: '社区绘集有新作品等待审核。' },
   hold: { type: 'community_moderation_hold', title: '法典图鉴 · 有投稿需要人工审核', text: '机审把一篇共创投稿转给人工，待审列表里排在最前。' },
 };
 

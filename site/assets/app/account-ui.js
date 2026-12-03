@@ -1034,7 +1034,7 @@ function mountSecurity(body) {
         </div>
         <div data-delete-controls>
           <label class="acct-withdraw"><input type="checkbox" data-withdraw-submissions><span>同时下架全部共创投稿</span></label>
-          <p class="inline-hint">不勾选时，已公开投稿将转为匿名继续留在共创广场。</p>
+          <p class="inline-hint">不勾选时，已公开投稿将转为匿名继续留在社区绘集。</p>
           <div class="acct-wrap">
             <input id="accountDeleteEmail" class="panel-input" type="email" autocomplete="email" placeholder="填写本账号邮箱" style="flex:1;min-width:150px">
             <button class="panel-action is-sm" type="button" data-send-delete><span data-label>发送验证码</span></button>
@@ -1705,7 +1705,7 @@ function openPrivacy({ back } = {}) {
           <ul class="privacy-list">
             <li>邮箱的加密摘要与打码显示（如 <code>ab***@qq.com</code>）。</li>
             <li>收藏条目键、收藏夹、归属关系、备注，以及近 7 天压缩快照。</li>
-            <li>共创广场提交或手动认领的投稿关联关系，以及登录会话摘要。</li>
+            <li>社区绘集提交或手动认领的投稿关联关系，以及登录会话摘要。</li>
           </ul>
         </section>
         <section class="acct-section">

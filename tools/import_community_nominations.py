@@ -177,8 +177,8 @@ def import_nominations(root, source, apply=False, confirm=None):
         raise ValueError("本地共创精选册与书目登记不一致，请先核对")
     book_bytes = book_path.read_bytes() if book_path.exists() else None
     book = json.loads(book_bytes) if book_bytes else {
-        "id": BOOK, "type": "pack", "title": "共创广场 · 入典精选", "version": "",
-        "author": "共创投稿者", "hasOriginal": True, "source": "共创广场 · 已获署名入典许可",
+        "id": BOOK, "type": "pack", "title": "社区绘集 · 入典精选", "version": "",
+        "author": "共创投稿者", "hasOriginal": True, "source": "社区绘集 · 已获署名入典许可",
         "links": [], "contributors": [], "entries": [],
     }
     if book.get("id") != BOOK or book.get("type") != "pack":

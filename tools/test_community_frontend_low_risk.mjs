@@ -1,4 +1,4 @@
-// 共创广场与管理端低风险回归：node tools/test_community_frontend_low_risk.mjs
+// 社区绘集与管理端低风险回归：node tools/test_community_frontend_low_risk.mjs
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 

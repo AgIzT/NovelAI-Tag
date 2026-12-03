@@ -228,7 +228,7 @@ function showForm() {
   unlinkedReceipts = [];
   submitForm.classList?.remove('is-success');
   if ($('#subSuccess')) $('#subSuccess').hidden = true;
-  if ($('#submitTitle')) $('#submitTitle').textContent = '投稿到共创广场';
+  if ($('#submitTitle')) $('#submitTitle').textContent = '投稿到社区绘集';
   if ($('#subWork')) paint();
 }
 

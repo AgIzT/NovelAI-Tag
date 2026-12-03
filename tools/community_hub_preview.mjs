@@ -210,7 +210,7 @@ async function seedArtistReturnExamples(env, now) {
   return examples;
 }
 
-const bookMeta = { id:'hub_demo', title:'演示法典', author:'共创广场', type:'codex', nsfw:false, entryCount:2, imagedCount:1, hasOriginal:true };
+const bookMeta = { id:'hub_demo', title:'演示法典', author:'社区绘集', type:'codex', nsfw:false, entryCount:2, imagedCount:1, hasOriginal:true };
 const fixedTitles = [
   '星街彗星 · 海天冷光体积光画风串', '高松灯 · 撞色兜帽衫柔和厚涂', '初音未来 · 精致衣料与分层结构串',
   'Velina · 俯视伸展广角构图', '秧秧 · 黑犬汉服国风测试', '罗西 · 灰帽衫兽耳',

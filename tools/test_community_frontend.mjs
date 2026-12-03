@@ -1,4 +1,4 @@
-// 共创广场与管理端前端中危修复回归：node tools/test_community_frontend.mjs
+// 社区绘集与管理端前端中危修复回归：node tools/test_community_frontend.mjs
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 

@@ -3,7 +3,7 @@ import { COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, CATEGORY_ALIASES, STR
 export const COMMUNITY_CODEX_ID = 'community';
 export const COMMUNITY_REFRESH_MS = 30_000;
 export const COMMUNITY_META = Object.freeze({
-  id: COMMUNITY_CODEX_ID, type: 'pack', title: '共创广场', selectorTitle: '共创广场',
+  id: COMMUNITY_CODEX_ID, type: 'pack', title: '社区绘集', selectorTitle: '社区绘集',
   author: '社区共创', version: '', hasOriginal: true, nsfw: false,
   entryCount: 0, imagedCount: 0, dataSource: 'community',
 });
@@ -127,9 +127,9 @@ export function createCommunitySource({ fetcher = (...args) => fetch(...args), n
         try {
           const response = await fetcher(new URL('api/community', globalThis.document?.baseURI || 'http://localhost/').href,
             { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
-          if (!response.ok) throw new Error(`共创法典加载失败 (${response.status})`);
+          if (!response.ok) throw new Error(`社区绘集加载失败 (${response.status})`);
           let raw = await response.json();
-          if (!Array.isArray(raw?.entries)) throw new Error('共创法典数据格式无效');
+          if (!Array.isArray(raw?.entries)) throw new Error('社区绘集数据格式无效');
           // 列表按读取时的喜欢状态返回，保留同一请求期间本机更新的结果。
           if (raw.features?.likes === true && likesDuringLoad.size) {
             const entries = raw.entries.map(entry => {

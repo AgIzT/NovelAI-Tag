@@ -95,7 +95,7 @@ export async function buildSiteSearchCodex() {
     return { ...base, _siteSearchComplete: false, _siteSearchFailedSources: base._siteSearchFailedSources + 1,
       _staticSearchComplete: base._siteSearchComplete, _staticFailedSources: base._siteSearchFailedSources,
       _staticSearchNotice: base.dataNotice,
-      dataNotice: [base.dataNotice, '共创广场暂不可用，重新搜索可重试'].filter(Boolean).join('；') };
+      dataNotice: [base.dataNotice, '社区绘集暂不可用，重新搜索可重试'].filter(Boolean).join('；') };
   }
   if (liveResult?.base === base && liveResult.view.communityStamp === live.communityStamp) return liveResult.view;
   const view = replaceCommunityEntries(base, live);

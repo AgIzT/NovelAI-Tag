@@ -45,10 +45,10 @@ button:disabled{opacity:.5;cursor:not-allowed;box-shadow:none}
 <main>
   <div class="mark" aria-hidden="true">★</div>
   <h1>找回旧域收藏</h1>
-  <p class="intro">此页面只读取保存在旧 <code>pages.dev</code> 域名下的法典图鉴与共创广场收藏。数据不会上传服务器。</p>
+  <p class="intro">此页面只读取保存在旧 <code>pages.dev</code> 域名下的法典图鉴与社区绘集收藏。数据不会上传服务器。</p>
   <div class="counts" aria-label="旧域收藏数量">
     <div class="count"><span>法典图鉴</span><strong id="atlasCount">—</strong></div>
-    <div class="count"><span>共创广场</span><strong id="communityCount">—</strong></div>
+    <div class="count"><span>社区绘集</span><strong id="communityCount">—</strong></div>
   </div>
   <p id="status" class="status" role="status" aria-live="polite">正在读取旧域收藏…</p>
   <div class="actions">
@@ -149,7 +149,7 @@ button:disabled{opacity:.5;cursor:not-allowed;box-shadow:none}
     } catch {
       return {
         items: [],
-        warning: `${key === COMMUNITY_KEY ? '共创广场收藏' : '法典图鉴收藏'}已损坏或无法读取，已跳过`,
+        warning: `${key === COMMUNITY_KEY ? '社区绘集收藏' : '法典图鉴收藏'}已损坏或无法读取，已跳过`,
       };
     }
   }
@@ -206,7 +206,7 @@ button:disabled{opacity:.5;cursor:not-allowed;box-shadow:none}
     const atlasStored = readStoredArray(ATLAS_KEY, parseAtlasKey);
     const communityStored = readStoredArray(
       COMMUNITY_KEY,
-      value => validateIdentifier(value, MAX_COMMUNITY_ID_LENGTH, '共创广场收藏标识'),
+      value => validateIdentifier(value, MAX_COMMUNITY_ID_LENGTH, '社区绘集收藏标识'),
     );
     readWarnings = [atlasStored.warning, communityStored.warning].filter(Boolean);
     if (readWarnings.length === 2) {

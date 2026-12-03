@@ -1,4 +1,4 @@
-/* 旧共创广场只保留书签/分享兼容；图片序号沿用原来的一基 image 参数。 */
+/* 旧社区绘集只保留书签/分享兼容；图片序号沿用原来的一基 image 参数。 */
 export function communityLegacyTarget(href) {
   const previous = new URL(href);
   const target = new URL(previous.pathname.replace(/\/strings(?:\.html)?\/?$/, '/'), previous);

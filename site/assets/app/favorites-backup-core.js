@@ -138,7 +138,7 @@ function validateAtlasItem(value, index = -1) {
 }
 
 function validateCommunityId(value, index = -1) {
-  const label = index >= 0 ? `共创广场收藏第 ${index + 1} 项` : '共创广场收藏';
+  const label = index >= 0 ? `社区绘集收藏第 ${index + 1} 项` : '社区绘集收藏';
   return validateIdentifier(
     value,
     FAVORITES_BACKUP_LIMITS.maxCommunityIdLength,

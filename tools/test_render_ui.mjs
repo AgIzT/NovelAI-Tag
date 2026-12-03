@@ -1519,7 +1519,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     '../site/assets/app/updates.js', '../site/assets/app/tag-relay-compose.js',
     '../site/assets/app/community-hub.js', '../site/assets/community-hub.css',
   ].map(path => readFile(new URL(path, import.meta.url), 'utf8')));
-  assert.match(indexSource, /id="communityModeRail"[\s\S]*?id="communityHubEntry"[^>]*>[\s\S]*?共创广场<\/span><b hidden><\/b>/);
+  assert.match(indexSource, /id="communityModeRail"[\s\S]*?id="communityHubEntry"[^>]*>社区绘集<\/button>/);
   assert.match(hubSource, /dayCount/);
   assert.match(appSource, /法典与共创里暂时没有「\$\{query\}」/);
   assert.doesNotMatch(appSource + uiSource + hubSource, /community[-:]browse|查看全部共创/);

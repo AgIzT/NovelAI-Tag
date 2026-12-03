@@ -9,7 +9,7 @@ export function mountSubmitDialog() {
     <div id="submitMask" class="community-mask community-action-mask" role="dialog" aria-modal="true" aria-labelledby="submitTitle" hidden>
       <form id="submitForm" class="dialog-panel submit-panel compose-panel" novalidate>
         <button class="ui-press dialog-close" type="button" data-close-submit aria-label="关闭投稿弹窗">×</button>
-        <h2 id="submitTitle">投稿到共创广场</h2>
+        <h2 id="submitTitle">投稿到社区绘集</h2>
         <div class="guard-box compose-guard" id="subDraftGuard" role="alert" hidden>
           <b>现在有尚未提交的图片</b>
           <span>清空这份草稿并使用新的投稿来源？</span>

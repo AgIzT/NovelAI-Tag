@@ -29,7 +29,7 @@ const retiredLayerIds = entry => [...new Set((Array.isArray(entry?.retiredLayerI
   .filter(id => typeof id === 'string' && id.length > 0 && id.length <= 128))].slice(0, RETIRED_LAYER_LIMIT);
 const isRetiredLayerOpening = entry => entry?.retiredLayerOpening === true && entry.transition === 'layer' && Boolean(entry.parentId);
 
-/* 刷新会重建 DOM：浮层必然消失；共创广场也有意只恢复详情下方的列表。
+/* 刷新会重建 DOM：浮层必然消失；社区绘集也有意只恢复详情下方的列表。
    若仍保留这类 transient 子记录，首次 Back 只会走到一个与当前画面相同的
    父记录。初始化完成后先把它们折叠到最近的可见父记录，避免留下幽灵 Back。 */
 function discardedTransientOnReload(previous, restoredRoute) {

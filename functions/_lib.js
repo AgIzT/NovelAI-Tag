@@ -569,7 +569,7 @@ export function toAdminEntry(env, rec, status = rec && rec.status) {
 }
 
 export function emptyCollection() {
-  return { title: '共创广场', author: '', categories: [], entries: [], imagedCount: 0 };
+  return { title: '社区绘集', author: '', categories: [], entries: [], imagedCount: 0 };
 }
 
 // 重新生成聚合发布文件 community/community.json（每次通过/下架后调用）

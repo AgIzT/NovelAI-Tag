@@ -23,9 +23,6 @@ let actions;
 let active = false;
 let previousBook;
 let seed = 0;
-let activity;
-let activityRequest;
-let activityCheckedAt = 0;
 let lightboxContext;
 let returnsRequest;
 let loadedReturnKey = '';
@@ -140,7 +137,7 @@ function renderHub() {
   const sortChips = sorts.filter(([id]) => id !== 'likes' || likes).map(([id, label]) => filterButton('sort', id, label)).join('');
   const refined = Object.keys(labels).some(key => Boolean(filters[key])) || filters.params;
   const paramsFilter = button('仅看含原图参数', 'data-hub-filter="params" title="仅显示含已验证原图参数的作品，可与其他筛选组合"');
-  draw(nav, '<header class="hub-nav-head"><h2>共创广场</h2><small>' +
+  draw(nav, '<header class="hub-nav-head"><h2>社区绘集</h2><small>' +
     (state.codex.communityStamp === 'unavailable' ? '暂不可用' : state.codex.dataNotice ? '部分可用' : '实时源') + '</small></header>' +
     group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
     group('参数与模型', paramsFilter + popular(list, 'model', models) +
@@ -302,29 +299,6 @@ async function hubClick(event) {
   }
 }
 
-async function loadActivity({ force = false } = {}) {
-  if (document.hidden || activityRequest) return;
-  // 焦点可在收起菜单、切换标签或从后台回来时恢复。有效窗口内共用顶栏的同一份计数。
-  const freshFor = activity ? 60_000 : 5_000;
-  if (!force && Date.now() - activityCheckedAt < freshFor) return;
-  activityRequest = (async () => {
-    try {
-      const response = await fetch('/api/community?view=activity', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
-      if (!response.ok) throw new Error(String(response.status));
-      activity = await response.json();
-    } catch { activity = null; }
-    activityCheckedAt = Date.now();
-    const count = $('communityHubEntry')?.querySelector('b');
-    if (count) {
-      count.textContent = '+' + Number(activity?.dayCount || 0);
-      count.hidden = !(activity?.dayCount > 0);
-    }
-    const dot = $('communityHubEntry')?.querySelector('.hub-live-dot');
-    if (dot) dot.hidden = !(activity?.weekCount > 0);
-  })().finally(() => { activityRequest = null; });
-  return activityRequest;
-}
-
 export function initCommunityHub(options) {
   if (actions) return;
   actions = options;
@@ -350,8 +324,11 @@ export function initCommunityHub(options) {
   });
   document.addEventListener('atlas:community-view', e => showView(e.detail.active));
   document.addEventListener('click', event => { void hubClick(event).catch(() => toast('暂时无法打开共创内容', '!')); });
-  document.addEventListener('community:updated', () => { renderHub(); void loadActivity({ force: true }); if (lightboxContext) void updateReturns(lightboxContext, true); });
-  document.addEventListener('community:owner-changed', () => { void actions.refresh(); void loadActivity({ force: true }); });
+  document.addEventListener('community:updated', () => {
+    renderHub();
+    if (lightboxContext) void updateReturns(lightboxContext, true);
+  });
+  document.addEventListener('community:owner-changed', () => { void actions.refresh(); });
   document.addEventListener('community:like-changed', ({ detail }) => {
     if (!active) return;
     if (filters.sort === 'likes') actions.applyFilter({ resetScroll: false });
@@ -388,15 +365,11 @@ export function initCommunityHub(options) {
   };
   document.addEventListener('community:detail-access', refreshDetailAccess);
   subscribeContentBlocking(refreshDetailAccess);
-  window.addEventListener('focus', loadActivity);
   const refresh = () => {
-    void loadActivity();
     if (!document.hidden && lightboxContext) void updateReturns(lightboxContext, true);
   };
   document.addEventListener('visibilitychange', refresh);
   window.setInterval(refresh, 60_000);
-  if (window.requestIdleCallback) window.requestIdleCallback(loadActivity, { timeout: 1500 });
-  else window.setTimeout(loadActivity, 0);
 }
 
 function sourceBook(ref) {
