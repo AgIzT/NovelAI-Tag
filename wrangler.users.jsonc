@@ -10,11 +10,6 @@
       "binding": "USER_DB",
       "database_name": "novelai-tag-users",
       "migrations_dir": "migrations-users"
-    },
-    {
-      "binding": "USER_DB_PREVIEW",
-      "database_name": "novelai-tag-users-preview",
-      "migrations_dir": "migrations-users"
     }
   ]
 }

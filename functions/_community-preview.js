@@ -95,6 +95,7 @@ function withPreviewFeature(entry, times) {
 }
 
 export async function readFeaturedProductionCatalog(env) {
+  if (!env.STRINGS_BUCKET) return readProductionCatalog();
   const [catalog, features] = await Promise.all([
     readProductionCatalog(), readPreviewFeatures(env.STRINGS_BUCKET).catch(() => null),
   ]);

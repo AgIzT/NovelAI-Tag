@@ -77,6 +77,12 @@ try {
   assert.deepEqual((await list('?view=returns&codexId=test&entryId=artist')).entries.map(e => e.id), [published.id]);
   assert.ok((await share(old.id)).includes('正式旧稿 · 共创广场'));
 
+  const readOnly = await list('', { COMMUNITY_PREVIEW_CATALOG: 'production-public' });
+  assert.deepEqual(readOnly.entries.map(e => e.title), ['重号', old.title]);
+  assert.equal(readOnly.features.likes, false);
+  assert.equal(readOnly.dataNotice, undefined);
+  assert.equal(readOnly.entries[1].images[0].file, production + old.images[0].file);
+
   const added = await vote('PUT', old.id);
   assert.equal(added.status, 200);
   assert.deepEqual(await added.json(), { ok: true, liked: true, likeCount: 1, id: old.id });

@@ -102,7 +102,7 @@ async function readPreview(env, request, query, bucket, key) {
   }
   if (bothFailed) return json({ error: '共创广场暂时无法加载' }, 503);
   const dataNotice = (production.status === 'rejected' ? '正式站公开作品暂时无法加载，当前仅显示预览作品。'
-    : test.status === 'rejected' ? '预览作品暂时无法加载，当前仅显示正式站公开作品。' : '') + (production.value?.dataNotice || '');
+    : bucket && test.status === 'rejected' ? '预览作品暂时无法加载，当前仅显示正式站公开作品。' : '') + (production.value?.dataNotice || '');
   return json({
     ...await withLikes(test.status === 'fulfilled' ? env : {}, request, { entries }),
     topic: await readTopic(bucket).catch(() => null),

@@ -9,47 +9,12 @@
         "ATLAS_DATA_HOSTS": "*",
         "SITE_METRICS_ENABLED": "false",
         "ATLAS_DATA_PREFIX": "data",
-        "COMMUNITY_PREVIEW_CATALOG": "production-public",
-        "STRINGS_PUBLIC_BASE": "/r2",
-        "COMMUNITY_LIKES_ENABLED": "true",
-        "ACCOUNTS_ENABLED": "true",
-        "ACCOUNT_DELETE_ON_MAIN": "true",
-        "ACCOUNT_SUBMISSION_CATALOG": "preview",
-        "ACCOUNT_EMAIL_FROM": "noreply@naitag.com",
-        "ACCOUNT_HUMAN_CHECK": "true",
-        "ACCOUNT_UID_RANGE": "1000-1999",
-        "TURNSTILE_SITE_KEY": "0x4AAAAAAGZpy2h09kbyLIQh"
+        "COMMUNITY_PREVIEW_CATALOG": "production-public"
       },
       "r2_buckets": [
         {
           "binding": "ATLAS_DATA_BUCKET",
           "bucket_name": "novelai-tag-assets"
-        },
-        {
-          "binding": "STRINGS_BUCKET",
-          "bucket_name": "novelai-tag-community-hub-preview"
-        },
-        {
-          "binding": "USER_SNAPSHOTS",
-          "bucket_name": "novelai-tag-user-snapshots"
-        }
-      ],
-      "d1_databases": [
-        {
-          "binding": "COMMUNITY_DB",
-          "database_name": "novelai-tag-community-hub-preview",
-          "database_id": "d5169aa8-9dc6-4f56-b27c-c44ce203e594"
-        },
-        {
-          "binding": "USER_DB",
-          "database_name": "novelai-tag-users",
-          "database_id": "4ea45026-b0cf-40b0-be6c-3c4277e4095c"
-        }
-      ],
-      "services": [
-        {
-          "binding": "ACCOUNT_MAILER",
-          "service": "novelai-tag-account-mailer"
         }
       ]
     },
@@ -65,7 +30,7 @@
         "ATLAS_DATA_POINTER": "v2/current.json",
         "ACCOUNTS_ENABLED": "true",
         "ACCOUNT_SUBMISSION_CATALOG": "production",
-        "ACCOUNT_PEER_STRINGS_PUBLIC_BASE": "/r2",
+        "ACCOUNT_PREVIEW_CATALOG_RETIRED": "true",
         "ACCOUNT_EMAIL_FROM": "noreply@naitag.com",
         "ACCOUNT_HUMAN_CHECK": "true",
         "ACCOUNT_UID_RANGE": "10001-99999999",
@@ -79,10 +44,6 @@
         {
           "binding": "ATLAS_DATA_BUCKET",
           "bucket_name": "novelai-tag-assets"
-        },
-        {
-          "binding": "ACCOUNT_PEER_STRINGS_BUCKET",
-          "bucket_name": "novelai-tag-community-hub-preview"
         },
         {
           "binding": "USER_SNAPSHOTS",
