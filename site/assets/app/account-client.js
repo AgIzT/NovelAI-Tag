@@ -7,8 +7,6 @@ import {
 // message 是可直接显示的默认提示，界面可按 code 换成带按钮原名的说法。
 export const ACCOUNT_HINT_KEY = 'fadian-account-hint';
 export const CODE_PURPOSES = Object.freeze(['login', 'change-email', 'delete']);
-// 后端上线 /api/account/profile 后改为 true，当前阶段资料按账号保存在本机、避免产生控制台 404。
-export const PROFILE_API_ENABLED = false;
 
 const URLS = Object.freeze({
   code: '/api/account/code',
@@ -62,8 +60,12 @@ export function readAccountHint(storage) {
 function writeHint(storage, user) {
   try {
     const merged = mergeUserProfile(user, storage);
+    const previous = readAccountHint(storage);
+    if (previous?.id === merged.id && previous.profileRevision > merged.profileRevision) return;
     const hint = { id: merged.id, uid: merged.uid ?? null, emailMasked: merged.emailMasked };
     if (merged.displayName) hint.displayName = merged.displayName;
+    if (Number.isSafeInteger(merged.profileRevision)) hint.profileRevision = merged.profileRevision;
+    if (merged.profileRevision > 0) hint.avatar = merged.avatar;
     safeStorage(storage)?.setItem(ACCOUNT_HINT_KEY, JSON.stringify(hint));
   } catch {}
 }
@@ -74,7 +76,8 @@ export function clearAccountHint(storage) {
 
 async function send(url, { method = 'POST', body, passive = false, renew = false, fetch: fetchImpl = globalThis.fetch, storage } = {}) {
   const hintId = readAccountHint(storage)?.id;
-  const headers = method === 'POST' ? { 'content-type': 'application/json' } : {};
+  const multipart = body instanceof FormData;
+  const headers = method === 'POST' && !multipart ? { 'content-type': 'application/json' } : {};
   if (renew) headers['x-account-renew'] = '1';
   if (passive) headers['x-account-passive'] = '1';
   let response;
@@ -82,7 +85,7 @@ async function send(url, { method = 'POST', body, passive = false, renew = false
     response = await fetchImpl(url, {
       method,
       headers,
-      body: method === 'POST' ? JSON.stringify(body || {}) : undefined,
+      body: method === 'POST' ? (multipart ? body : JSON.stringify(body || {})) : undefined,
       cache: 'no-store',
       credentials: 'same-origin',
     });
@@ -185,8 +188,23 @@ export async function changeEmail(email, code, options = {}) {
   return account;
 }
 
-// 更新自定义头像与名称。后端未接入 /api/account/profile 时保存在本机（按 userId 隔离）；
-// 后端就绪后将 PROFILE_API_ENABLED 置为 true 或传 options.remote = true 即可平滑走云端。
+function cloudProfileBody(data) {
+  if (data.avatar?.kind !== 'image') return data;
+  const match = /^data:(image\/(?:webp|jpeg));base64,(.+)$/.exec(data.avatar.src);
+  if (match) {
+    const form = new FormData();
+    form.set('profile', JSON.stringify({ ...data, avatar: { kind: 'upload' } }));
+    const bytes = Uint8Array.from(atob(match[2]), byte => byte.charCodeAt(0));
+    form.set('image', new Blob([bytes], { type: match[1] }), 'avatar');
+    return form;
+  }
+  if (/^\/api\/account\/avatar\?v=[a-f0-9-]{36}$/.test(data.avatar.src)) {
+    return { ...data, avatar: { kind: 'keep' } };
+  }
+  throw new AccountError('BAD_AVATAR', '请重新选择头像图片后再保存');
+}
+
+// 云端返回资料版本时走同步，未启用同步的环境仍保留按账号隔离的本机资料。
 export async function updateAccountProfile({ displayName = '', avatar = null } = {}, options = {}) {
   const nameCheck = validateDisplayName(displayName);
   if (!nameCheck.ok) throw new AccountError('BAD_NAME', nameCheck.error);
@@ -198,14 +216,16 @@ export async function updateAccountProfile({ displayName = '', avatar = null } =
   return withSessionLock(async () => {
     if (options.stillCurrent && !options.stillCurrent()) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
     assertExpectedAccount(options.storage, accountId);
-    const useRemote = options.remote === true || (PROFILE_API_ENABLED && options.remote !== false);
+    const revision = options.revision ?? options.user?.profileRevision;
+    const useRemote = options.remote ?? Number.isSafeInteger(revision);
     if (useRemote) {
       const data = await send(URLS.profile, {
         ...options,
-        body: { displayName: nameCheck.value, avatar: normalizedAvatar, expectedUserId: accountId },
+        body: cloudProfileBody({ displayName: nameCheck.value, avatar: normalizedAvatar, expectedUserId: accountId, revision: revision ?? 0 }),
       });
       assertExpectedAccount(options.storage, accountId);
       const account = mergeUserProfile(user(data), options.storage);
+      if (account.id !== accountId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
       clearLocalProfile(accountId, options.storage);
       writeHint(options.storage, account);
       return { user: account, savedTo: 'server' };

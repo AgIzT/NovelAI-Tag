@@ -79,6 +79,7 @@ let pendingClaims = 0;
 let claimRevision = 0;
 let connectRevision = 0;
 let accountSessionRevision = 0;
+let profileRefresh = null;
 
 function currentState() { return viewState({ user: ui.user, expired: ui.expired, status }); }
 function currentMeta() { return syncStatusMeta(currentState(), status, { online: globalThis.navigator?.onLine !== false }); }
@@ -110,8 +111,15 @@ function uidLabel() {
 function activeProfile() {
   if (ui.user) return mergeUserProfile(ui.user);
   const hint = readAccountHint();
-  if (hint) return mergeUserProfile({ id: hint.id, uid: hint.uid ?? ui.lastUid ?? null, emailMasked: hint.emailMasked || ui.lastEmail || '' });
+  if (hint) return profileFromHint(hint);
   return { id: '', uid: ui.lastUid ?? null, emailMasked: ui.lastEmail || '', displayName: '', avatar: null };
+}
+
+function profileFromHint(hint) {
+  const { id, uid, emailMasked, profileRevision } = hint;
+  const serverProfile = profileRevision > 0 ? { displayName: hint.displayName || '', avatar: hint.avatar ?? null } : {};
+  return mergeUserProfile({ id, uid: uid ?? ui.lastUid ?? null, emailMasked: emailMasked || ui.lastEmail || '',
+    profileRevision, ...serverProfile });
 }
 
 function avatarHtml(profile, { size = 'md', showDefaultIcon = true } = {}) {
@@ -1299,6 +1307,8 @@ export function openProfile({ back, historyMode } = {}) {
   const initialName = initialProfile.displayName || '';
   const initialAvatar = initialProfile.avatar || null;
   const initialTab = initialAvatar?.kind === 'image' ? 'upload' : 'preset';
+  const canImport = initialProfile.profileRevision === 0 && initialProfile.profileSource === 'local';
+  const saveLabel = canImport ? '同步此设备资料' : '保存资料';
   const leave = () => (back ? back() : closeDialog());
 
   showDialog({
@@ -1423,7 +1433,7 @@ export function openProfile({ back, historyMode } = {}) {
       </div>
       <footer class="acct-modal-foot">
         <button class="panel-action is-sm" type="button" data-leave>${back ? '返回' : '取消'}</button>
-        <button class="panel-action is-primary is-sm" type="button" data-save disabled><span data-label>保存资料</span></button>
+        <button class="panel-action is-primary is-sm" type="button" data-save disabled><span data-label>${saveLabel}</span></button>
       </footer>`,
     mount(panel) {
       const nameInput = panel.querySelector('#accountDisplayNameInput');
@@ -1469,7 +1479,7 @@ export function openProfile({ back, historyMode } = {}) {
 
       const syncSaveButton = () => {
         const check = validateDisplayName(nameInput.value);
-        saveBtn.disabled = !check.ok || !isDirty();
+        saveBtn.disabled = !check.ok || (!canImport && !isDirty());
         resetAvatarBtn.disabled = !cropImage && !draftAvatar;
       };
 
@@ -1666,7 +1676,7 @@ export function openProfile({ back, historyMode } = {}) {
           }
           const result = await updateAccountProfile(
             { displayName: nameCheck.value, avatar: nextAvatar },
-            { expectedUserId: account.id, stillCurrent: account.current, user: ui.user },
+            { expectedUserId: account.id, stillCurrent: account.current, user: ui.user, revision: initialProfile.profileRevision },
           );
           if (!account.current()) return;
           ui.user = result.user;
@@ -1675,8 +1685,9 @@ export function openProfile({ back, historyMode } = {}) {
           leave();
         } catch (failure) {
           if (!saveBtn.isConnected) return;
-          busy(saveBtn, false, '保存资料');
+          busy(saveBtn, false, saveLabel);
           showError(avError, failure.message || '资料未保存，重试一次');
+          if (failure.code === 'PROFILE_CHANGED') void refreshCloudProfile();
         }
       });
 
@@ -2134,12 +2145,30 @@ async function detect() {
     if (failure.code === 'UNAVAILABLE') { setAvailable(false); return; }
     if (hint) {
       // 断网或服务出错：按本机标记先显示账号，同步引擎会报「等待联网」。
-      ui.user = mergeUserProfile({ id: hint.id, uid: hint.uid ?? null, emailMasked: hint.emailMasked, createdAt: 0 });
+      ui.user = { ...profileFromHint(hint), createdAt: 0 };
       ui.verified = false;
       setAvailable(true);
       sync.start({ userId: hint.id }).catch(() => {});
     }
   }
+}
+
+function refreshCloudProfile() {
+  if (profileRefresh || !ui.verified || ui.expired || !Number.isSafeInteger(ui.user?.profileRevision)) return profileRefresh;
+  const account = captureAccountAction();
+  if (!account) return null;
+  profileRefresh = currentUser({ passive: true }).then(user => {
+    if (!account.current(true)) return;
+    if (!user) {
+      ui.expired = true;
+      scheduleRender();
+      return;
+    }
+    if (user.id !== account.id || !(user.profileRevision > ui.user.profileRevision)) return;
+    ui.user = user;
+    scheduleRender();
+  }).catch(() => {}).finally(() => { profileRefresh = null; });
+  return profileRefresh;
 }
 
 function onStorage(event) {
@@ -2171,7 +2200,7 @@ function onStorage(event) {
       setAvailable(true);
       connectSync({ interactive: false });
     }).catch(() => {});
-  }
+  } else if (hint?.profileRevision > ui.user?.profileRevision) void refreshCloudProfile();
 }
 
 export async function setupAccountUi({ getCodexes } = {}) {
@@ -2187,11 +2216,14 @@ export async function setupAccountUi({ getCodexes } = {}) {
     scheduleRender();
   });
   window.addEventListener('storage', onStorage);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void refreshCloudProfile();
+  });
   document.addEventListener('account:changed', refreshClaimCount);
   document.addEventListener('community:receipts-changed', refreshClaimCount);
   window.addEventListener('online', () => {
     if (ui.user && !ui.verified) void detect();
-    else scheduleRender();
+    else { scheduleRender(); void refreshCloudProfile(); }
   });
   window.addEventListener('offline', scheduleRender);
   // 「上次同步：N 分钟前」每分钟刷新一次

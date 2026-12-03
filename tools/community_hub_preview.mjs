@@ -27,6 +27,8 @@ import * as deleteFeedback from '../functions/api/admin/feedback-delete.js';
 import * as accountCode from '../functions/api/account/code.js';
 import * as accountLogin from '../functions/api/account/login.js';
 import * as accountMe from '../functions/api/account/me.js';
+import * as accountProfile from '../functions/api/account/profile.js';
+import * as accountAvatar from '../functions/api/account/avatar.js';
 import * as accountLogout from '../functions/api/account/logout.js';
 import * as accountEmail from '../functions/api/account/email.js';
 import * as accountDelete from '../functions/api/account/delete.js';
@@ -219,6 +221,7 @@ const classes = ['场景','构图','画风','动作','随手分享','人物'];
 const photos = [65, 2, 67, 14, 24, 47].map(i => 'nai5_community_pack_mengshen_' + String(i).padStart(4, '0') + '.jpg');
 const routes = new Map([
   ['/api/account/code', accountCode], ['/api/account/login', accountLogin], ['/api/account/me', accountMe],
+  ['/api/account/profile', accountProfile], ['/api/account/avatar', accountAvatar],
   ['/api/account/logout', accountLogout], ['/api/account/email', accountEmail], ['/api/account/delete', accountDelete],
   ['/api/account/submissions', accountSubmissions], ['/api/account/submissions/claim', claimSubmissions],
   ['/api/sync/pull', syncPull], ['/api/sync/push', syncPush], ['/api/sync/snapshots', snapshots],
@@ -249,6 +252,7 @@ function fixturePng() {
 const png = fixturePng();
 const env = makeAccountEnv({
   ...humanCheck,
+  USER_AVATARS: new MemoryR2(),
   ACCOUNT_MAILER: { async fetch(_url, { body }) {
     console.log('本机演示邮件 · ' + JSON.parse(body).subject);
     return Response.json({ ok: true });

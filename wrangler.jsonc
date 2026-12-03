@@ -48,6 +48,10 @@
         {
           "binding": "USER_SNAPSHOTS",
           "bucket_name": "novelai-tag-user-snapshots"
+        },
+        {
+          "binding": "USER_AVATARS",
+          "bucket_name": "novelai-tag-user-avatars"
         }
       ],
       "d1_databases": [

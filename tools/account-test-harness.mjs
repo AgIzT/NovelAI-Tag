@@ -7,7 +7,7 @@ import { onRequestPost as codePost } from '../functions/api/account/code.js';
 import { onRequestPost as loginPost } from '../functions/api/account/login.js';
 
 export const ACCOUNT_MIGRATION = await readMigrationsFrom('migrations-users', '0001_accounts.sql', '0002_favorites_sync.sql',
-  '0003_account_numbers.sql', '0004_sync_read_costs.sql', '0005_account_deletions.sql');
+  '0003_account_numbers.sql', '0004_sync_read_costs.sql', '0005_account_deletions.sql', '0006_account_profiles.sql');
 export const ORIGIN = 'https://accounts.example.test';
 export const SECRET = 'test-account-secret-0123456789abcdef0123456789';
 

@@ -6,6 +6,7 @@ import {
   isSameOriginWrite, maskEmail, normalizeCode, normalizeEmail, rateLimited, readJsonBody, readSession, requestIp,
   serverError, sessionHeaders, signedOut, unavailable,
 } from '../../_account.js';
+import { readUserProfile } from '../../_account-profile.js';
 
 // 更换邮箱：验证码发到新邮箱，填对后换绑。会话保留。
 export async function onRequestPost(context) {
@@ -49,7 +50,7 @@ export async function onRequestPost(context) {
       if (await accountDeletionMode(env, session.userId)) return accountDeleting();
       return fail(409, 'EMAIL_TAKEN', '这个邮箱已在另一个账号使用', headers);
     }
-    return json({ ok: true, user: { ...session.user, emailMasked: masked } }, 200, headers);
+    return json({ ok: true, user: await readUserProfile(env, { ...session.user, emailMasked: masked }) }, 200, headers);
   } catch (error) {
     return serverError('account email change failed', error);
   }
