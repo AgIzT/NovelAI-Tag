@@ -1,5 +1,7 @@
 'use strict';
 
+import { GUEST_HOURLY_SUBMISSION_LIMIT } from '../site/assets/community/constants.js';
+
 // 投稿 / 反馈的防刷限额与待审容量保险丝。
 // 原先两道都是「先在 R2 里数一下、再写进去」：同时到达的请求会数到同一个数、一起放行。
 // 这里把「判断 + 计数」放进同一个 D1 batch（D1 的 batch 是一个事务），并发也不会多放。
@@ -14,7 +16,7 @@ const DAY_MS = 24 * HOUR_MS;
 // 未登录按 IP 算，登录按账号算；小时和天两档都要过。
 export const COMMUNITY_SUBMIT_RATES = {
   guest: [
-    { scope: 'community-ip-hour', limit: 3, windowMs: HOUR_MS },
+    { scope: 'community-ip-hour', limit: GUEST_HOURLY_SUBMISSION_LIMIT, windowMs: HOUR_MS },
     { scope: 'community-ip-day', limit: 10, windowMs: DAY_MS },
   ],
   account: [

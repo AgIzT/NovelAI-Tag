@@ -59,6 +59,9 @@ class Server(Handler):
             return self.reply({'ok': True, 'userId': ACCOUNT['id'], 'submissions': rows, 'nextCursor': None})
         if path == '/api/admin/community/topic':
             return self.reply({'ok': True, 'topic': TOPIC})
+        if path == '/api/admin/community/moderation':
+            return self.reply({'ok': True, 'moderation': {'mode': 'enforce', 'online': True,
+                               'heartbeat': {'at': 1, 'available': False}}})
         if path == '/api/admin/community/stats':
             rows = [*ADMIN, HISTORICAL]
             counts = {s: sum(row['status'] == s for row in rows) for s in ('pending', 'approved', 'rejected')}
@@ -187,7 +190,7 @@ def main(out=OUT):
             cdp.eval(f"document.querySelector({json.dumps(sel)}).click()")
         def fill(sel, value):
             cdp.eval(f"(()=>{{const el=document.querySelector({json.dumps(sel)});el.value={json.dumps(value)};el.dispatchEvent(new Event('input',{{bubbles:true}}));}})()")
-        encoded = [base64.b64encode(png(n)).decode() for n in (1, 2, 3)]
+        encoded = [base64.b64encode(png(n)).decode() for n in (1, 2, 3, 4)]
         def seed_files():
             cdp.eval("window.fixtureFiles=" + json.dumps(encoded) + ".map((s,i)=>new File([Uint8Array.from(atob(s),c=>c.charCodeAt(0))],'sample'+i+'.png',{type:'image/png'}))")
         def image_event(selector, kind, index=0):
@@ -275,6 +278,15 @@ def main(out=OUT):
         click('[data-mode="batch"]')
         assert cdp.eval("document.querySelectorAll('.compose-batch-row').length===2")
         assert cdp.eval("document.querySelector('.compose-main').hidden && [...document.querySelectorAll('[data-batch-field=prompt]')].every(el=>el.offsetWidth>0)")
+        assert image_event('#submitMask', 'paste', 2)
+        wait_for(cdp, "document.querySelectorAll('.compose-batch-row').length===3", 'three images within guest hourly limit')
+        assert cdp.eval("document.querySelector('#subBatchLimit').hidden")
+        assert image_event('#submitMask', 'paste', 3)
+        wait_for(cdp, "document.querySelectorAll('.compose-batch-row').length===4", 'four images exceed guest hourly limit')
+        assert cdp.eval("!document.querySelector('#subBatchLimit').hidden && document.querySelector('#subBatchLimit').textContent.includes('3 篇')")
+        click('[data-batch-index="3"] [data-remove]')
+        click('[data-batch-index="2"] [data-remove]')
+        assert cdp.eval("document.querySelector('#subBatchLimit').hidden")
         fill('[data-batch-index="1"] [data-batch-field=prompt]', 'landscape 2 edited')
         # 2026-11-30 起不收 NSFW 投稿：没有 NSFW 勾选，只留提示
         assert cdp.eval("!document.querySelector('#subBatchNsfw, #subNsfw, [data-batch-field=nsfw]')")
@@ -501,6 +513,7 @@ def main(out=OUT):
 
         navigate(cdp, base + '/review.html')
         wait_for(cdp, "!document.querySelector('#app').hidden", 'review login')
+        wait_for(cdp, "document.querySelector('[data-moderation-nav]').textContent.includes('中转站暂不可用')", 'show degraded provider independently of runner heartbeat')
         click('#communityTopicBtn')
         wait_for(cdp, "!document.querySelector('#communityTopicDialog [type=submit]').disabled", 'load editable topic')
         fill('#communityTopicDialog [name=title]', '雨夜光影')
@@ -547,8 +560,27 @@ def main(out=OUT):
         assert cdp.eval("!document.body.classList.contains('detail-open')")
         click('.queue-review-card [data-queue-action=approve]')
         wait_for(cdp, "document.querySelectorAll('.content-row').length===0", 'mobile approve')
+        ADMIN[0].update(publishedAt=100, moderation={'decision': 'approve', 'applied': 'approve', 'checkedAt': 100})
+        ADMIN[2].update(publishedAt=200, moderation={'decision': 'reject', 'applied': 'reject', 'checkedAt': 100})
         click('#empty [data-open-published]')
         wait_for(cdp, """Boolean(document.querySelector('[data-pick-id="0"]'))""", 'historical work reachable from empty pending queue')
+        auto = f"document.querySelector('[data-id={json.dumps(ADMIN[0]['id'])}]')"
+        overturned = f"document.querySelector('[data-id={json.dumps(ADMIN[2]['id'])}]')"
+        assert '机审自动通过' in cdp.eval(f'{auto}.textContent')
+        assert '机审曾自动退回' in cdp.eval(f'{overturned}.textContent')
+
+        def filter_moderation(value):
+            cdp.eval(f"""(() => {{
+                const filter = document.querySelector('#moderationFilter');
+                filter.value = {json.dumps(value)};
+                filter.dispatchEvent(new Event('change', {{bubbles: true}}));
+            }})()""")
+
+        filter_moderation('auto')
+        assert cdp.eval(f'Boolean({auto}) && !{overturned}')
+        filter_moderation('manual')
+        assert cdp.eval(f'!{auto} && Boolean({overturned})')
+        filter_moderation('')
         click('[data-pick-id="0"]')
         assert cdp.eval("document.querySelector('#detail [data-action]').dataset.action==='preview-feature' && document.querySelectorAll('#detail [data-action]').length===1")
         assert cdp.eval("!document.querySelector('#editTitle, #editNominate, #editNsfw, input[name=coverIndex]')")
@@ -590,7 +622,8 @@ def main(out=OUT):
                                    'session-only withdrawal', 'explicit claim with conflict', 'signed-in submission',
                                    'refresh active receipts', 'session recovery without local hint', 'preview formal deletion link',
                                    'ignore dismissed merge preview', 'late logout keeps newly signed in account'],
-            'previewFeatured': ['dashboard', 'empty pending', 'feature', 'refresh', 'clear', 'excluded from batch']
+            'previewFeatured': ['dashboard', 'empty pending', 'feature', 'refresh', 'clear', 'excluded from batch'],
+            'moderationReview': ['provider outage with live runner', 'automatic approval filter', 'manually overturned rejection']
         }, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         print('PASS atlas and site search, local inspection, gallery drafts, batch retry, account login with draft, claim, filters, session withdrawal, topic, review hotkeys, mobile controls')
         return 0

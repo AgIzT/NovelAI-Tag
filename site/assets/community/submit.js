@@ -1,7 +1,8 @@
 import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked, isMaskOpen, openMask, trapFocus } from '../app/modal.js';
 import { toast } from '../app/feedback.js';
 import { animateUi, setButtonBusy, shakeInvalid } from '../app/ui-motion.js';
-import { DEFAULT_COMMUNITY_CATEGORY, LIMITS, SUBMIT_CATEGORIES, SUBMIT_DISABLED, SUBMIT_DISABLED_MESSAGE } from './constants.js';
+import { DEFAULT_COMMUNITY_CATEGORY, GUEST_HOURLY_SUBMISSION_LIMIT, LIMITS, SUBMIT_CATEGORIES,
+  SUBMIT_DISABLED, SUBMIT_DISABLED_MESSAGE } from './constants.js';
 import { readImageParams } from './png-metadata.js';
 import { rememberOwnedRecord } from '../app/local-ownership.js';
 import { COMMUNITY_SUBMISSIONS_KEY } from './my-submissions.js';
@@ -239,6 +240,14 @@ function paintAccount() {
   strip.hidden = !available || Boolean(user);
   strip.querySelector('span').textContent = '当前为免登录投稿，管理凭据仅存在本机浏览器。';
   strip.querySelector('[data-submit-login]').disabled = busy;
+  const limit = $('#subBatchLimit');
+  if (limit) {
+    const remaining = files.filter(image => !image.submitted).length;
+    limit.hidden = Boolean(user) || mode !== 'batch' || remaining <= GUEST_HOURLY_SUBMISSION_LIMIT;
+    const canGroup = !files.some(image => image.submitted || image.frozen);
+    const options = [canGroup && '合为套图', available && '登录后逐张投稿'].filter(Boolean);
+    limit.textContent = `游客每小时最多投 ${GUEST_HOURLY_SUBMISSION_LIMIT} 篇${options.length ? '，可' + options.join('或') : ''}。`;
+  }
   const bind = $('[data-bind-submission]', submitMask);
   bind.hidden = !available || !unlinkedReceipts.length;
   bind.disabled = bindingReceipts;

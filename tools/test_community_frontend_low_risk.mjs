@@ -6,6 +6,32 @@ const asDataModule = source => `data:text/javascript;base64,${Buffer.from(source
 const stripImports = source => source.replace(/^import[\s\S]*?;\r?\n/gm, '');
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 
+// 当前终态和历史机审结果分别统计。人工翻案或重复上架保留历史记录。
+{
+  const { matchesModerationFilter } = await import('../site/assets/admin/state.js');
+  const { moderationLabel } = await import('../site/assets/admin/moderation.js');
+  const review = (decision, status, decidedAt = 17) => ({
+    status,
+    publishedAt: status === 'approved' ? decidedAt : 0,
+    rejectedAt: status === 'rejected' ? decidedAt : 0,
+    moderation: { decision, applied: decision, checkedAt: 17 },
+  });
+  const approved = review('approve', 'approved');
+  const rejected = review('reject', 'rejected');
+  for (const item of [approved, rejected]) {
+    assert.equal(matchesModerationFilter(item, 'auto', item.status), true);
+    assert.equal(matchesModerationFilter(item, 'manual', item.status), false);
+    assert.match(moderationLabel(item).text, /^机审自动/);
+  }
+  for (const item of [review('reject', 'approved'), review('approve', 'rejected'), review('approve', 'approved', 18)]) {
+    assert.equal(matchesModerationFilter(item, 'auto', item.status), false);
+    assert.equal(matchesModerationFilter(item, 'manual', item.status), true);
+    assert.match(moderationLabel(item).text, /^机审曾自动/);
+  }
+  const legacy = { status: 'approved', moderation: { decision: 'approve', applied: 'approve' } };
+  assert.equal(matchesModerationFilter(legacy, 'auto', legacy.status), true);
+}
+
 // localStorage 属性本身抛 SecurityError 时，作者偏好和本机投稿回执仍可用。
 {
   const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

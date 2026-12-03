@@ -13,6 +13,7 @@ export const SUBMIT_CATEGORIES = Object.freeze([
 
 export const SUBMIT_DISABLED = false;
 export const SUBMIT_DISABLED_MESSAGE = '投稿功能暂未开放';
+export const GUEST_HOURLY_SUBMISSION_LIMIT = 3;
 // 2026-11-30 起不收 NSFW 投稿（维护者要求）；共创广场同时不展示已有的 NSFW 作品，见 functions/api/community.js。
 export const NSFW_SUBMISSIONS_CLOSED = '请谅解，本站不接收 NSFW 类投稿';
 

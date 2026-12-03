@@ -1,10 +1,10 @@
 'use strict';
 
-import { communitySnapshot } from './_community-hub.js';
+import { communitySnapshot, duplicateHints } from './_community-hub.js';
 import { communityEntryId } from '../site/assets/community/constants.js';
 import { readCanonical, writeCanonical, listRecordMetadata, readListedRecords } from './_record-store.js';
 import { recordIndexPrefix } from './_record-index.js';
-import { writeReviewHintIndex, removeReviewHintIndex } from './_community-review-hints.js';
+import { readReviewHintIndex, writeReviewHintIndex, removeReviewHintIndex } from './_community-review-hints.js';
 
 // 投稿字段上限（前后端一致）
 export const LIMITS = {
@@ -412,6 +412,15 @@ export async function listCommunityRecords(env, status) {
   const metadata = await listRecordMetadata(env.STRINGS_BUCKET, 'community', [status]);
   const records = await readListedRecords(env.STRINGS_BUCKET, metadata);
   return records.filter(item => item.status === status).map(item => item.record);
+}
+
+export async function communityDuplicateHints(env, records, pending = records, includeApproved = false) {
+  const hashes = new Set(records.flatMap(record => (record.images || []).map(image => image?.contentHash).filter(Boolean)));
+  if (!hashes.size) return records;
+  const approved = includeApproved
+    ? (await readReviewHintIndex(env, hashes, new Set(pending.map(record => record.id)))) ?? await listCommunityRecords(env, 'approved')
+    : [];
+  return duplicateHints(records, [...pending, ...approved]);
 }
 
 export async function writeCommunityRecord(env, status, record, found) {

@@ -23,6 +23,7 @@ function makeEnv(extra = {}) {
 }
 let env = makeEnv();
 const jpg = new Uint8Array([255, 216, 255, 224, 0, 0, 255, 217]);
+let fixtureImage = 0;
 
 function request(path, { method = 'GET', body, token, headers = {} } = {}) {
   return new Request(origin + path, { method, body: body && JSON.stringify(body),
@@ -30,31 +31,43 @@ function request(path, { method = 'GET', body, token, headers = {} } = {}) {
 }
 const params = path => ({ path: path ? path.split('/') : [] });
 const mod = (route = '', opts = {}) => (opts.method === 'POST' ? modPost : modGet)({ env, params: params(route),
-  request: request('/api/moderate/community' + (route ? '/' + route : '') + (opts.query || ''), { token: TOKEN, ...opts }) });
+  request: request('/api/moderate/community' + (route ? '/' + route : '') + (opts.query || ''), {
+    token: TOKEN, ...opts, headers: { ...(opts.legacy ? {} : { 'x-moderation-protocol': '2' }), ...opts.headers },
+  }) });
 const admin = (route, body) => (body ? adminPost : adminGet)({ env, params: params(route),
   request: request('/api/admin/community/' + route, { method: body ? 'POST' : 'GET', body, token: env.ADMIN_TOKEN }) });
 const adminList = status => adminGet({ env, params: {}, request: request('/api/admin/community?status=' + status, { token: env.ADMIN_TOKEN }) });
 const setMode = async mode => assert.equal((await admin('moderation', { mode })).status, 200);
 
-async function post(changes = {}, ip = '203.0.113.9') {
+async function post(changes = {}, ip = '203.0.113.9', { image, original = false } = {}) {
   const f = new FormData();
   for (const [k, v] of Object.entries({ requestKey: crypto.randomUUID(), consent: '1', prompt: '1girl, smile', ...changes })) f.set(k, v);
-  f.append('images', new File([jpg], '1.jpg'));
+  const bytes = image || Uint8Array.from(jpg);
+  if (!image) bytes[4] = fixtureImage++;
+  f.append('images', new File([bytes], '1.jpg'));
+  if (original) f.append('originals', new File([bytes], '1.jpg'));
   return submit({ env, request: new Request(origin + '/api/submit', { method: 'POST', body: f, headers: { 'cf-connecting-ip': ip } }) });
 }
-const newPost = async changes => (await (await post(changes)).json());
+const newPost = async (changes, options) => (await (await post(changes, undefined, options)).json());
 const ownerCall = (posted, body) => owner({ env, request: new Request(origin + '/api/community-owner', { method: 'POST',
   body: JSON.stringify({ id: posted.id, ...body }), headers: { authorization: 'Bearer ' + posted.ownerToken, 'content-type': 'application/json' } }) });
-const verdict = (item, decision, extra = {}) => ({ id: item.id, revision: item.revision, decision, reasons: ['图 1：测试'],
+const verdict = (item, decision, extra = {}) => ({ id: item.id, revision: item.revision, digest: item.digest, decision, reasons: ['图 1：测试'],
   images: [{ index: 0, outcome: decision, safety: 0, gore: 0, consistent: 'yes', judged: 5, signature: 'none', wdExplicit: 0.01 }],
   model: 'gemini-test', policy: 'v-test', ...extra });
 const pull = async () => (await (await mod('', { headers: { 'x-moderation-runner': 'test', 'x-moderation-model': 'gemini-test' } })).json());
-const write = async results => (await mod('', { method: 'POST', body: { results } })).json();
+const write = async (results, options = {}) => (await mod('', { method: 'POST', body: { results }, ...options })).json();
 
 // ---- 口令 ----
 assert.equal((await modGet({ env: makeEnv({ COMMUNITY_MODERATOR_TOKEN: '' }), params: params(''), request: request('/api/moderate/community', { token: TOKEN }) })).status, 503, '没配口令时关闭');
 assert.equal((await modGet({ env, params: params(''), request: request('/api/moderate/community', { token: 'x'.repeat(43) }) })).status, 401);
 assert.equal((await modGet({ env, params: params(''), request: request('/api/moderate/community', { token: env.ADMIN_TOKEN }) })).status, 401, '管理口令不能当审核口令用');
+const heartbeatRequest = await mod('heartbeat', { method: 'POST', headers: {
+  'x-moderation-protocol': '2', 'x-moderation-runner': 'test', 'x-moderation-model': 'gemini-test',
+} });
+assert.equal(heartbeatRequest.status, 200, '独立心跳不经过取稿');
+assert.deepEqual(await heartbeatRequest.json(), { ok: true, protocol: 2, mode: 'off' });
+assert.equal((await mod('heartbeat', { method: 'POST', token: '' })).status, 401);
+assert.equal((await mod('heartbeat', { method: 'POST', legacy: true })).status, 409);
 
 // ---- 默认关：不给稿件，但记心跳 ----
 const first = await newPost({ title: '', category: '随手分享' });
@@ -75,7 +88,8 @@ assert.equal(data.items.length, 1);
 let item = data.items[0];
 assert.equal(item.id, first.id);
 assert.equal(item.images[0].key, `community/img/${first.id}/1.jpg`);
-assert.ok(!('ownerDigest' in item) && !('submitter' in item));
+assert.equal(item.submitter, '');
+assert.ok(!('ownerDigest' in item) && !('userId' in item));
 const asset = await mod('asset', { query: '?key=' + encodeURIComponent(item.images[0].key) });
 assert.equal(asset.status, 200);
 assert.deepEqual(new Uint8Array(await asset.arrayBuffer()), jpg);
@@ -92,7 +106,7 @@ const listed = await (await adminList('pending')).json();
 assert.equal(listed.items[0].moderation.decision, 'approve', '管理端看得到机审结论');
 
 // 结论里的退回代号不认识 → 降成转人工
-reply = await write([{ ...verdict({ id: first.id, revision: found.revision }, 'reject'), rejectCode: 'whatever' }]);
+reply = await write([{ ...verdict({ ...item, revision: found.revision }, 'reject'), rejectCode: 'whatever' }]);
 assert.equal((await findCommunityRecord(env, first.id)).record.moderation.decision, 'hold');
 
 // 稿件变了，旧 revision 的结论作废
@@ -181,6 +195,13 @@ assert.equal((await mod('asset', { query: '?key=' + encodeURIComponent(item.imag
 sent.length = 0;
 await notifyCommunitySubmission(env, { id: 'x' });
 assert.equal(sent.length, 0, '自动处理且服务器在线：投稿时不推');
+assert.equal((await mod('heartbeat', { method: 'POST', headers: { 'x-moderation-available': '0' } })).status, 200);
+await pull();
+assert.equal((await (await admin('moderation')).json()).moderation.heartbeat.available, false, '取稿不覆盖独立心跳的可用状态');
+await env.STRINGS_BUCKET.delete('community/notifications/latest.json');
+await notifyCommunitySubmission(env, { id: 'provider-unavailable' });
+assert.equal(sent.length, 1, '机器在线但看图服务暂不可用时先推通知');
+sent.length = 0;
 await env.STRINGS_BUCKET.put(MODERATION_HEARTBEAT_KEY, JSON.stringify({ at: Date.now() - 11 * 60 * 1000 }));
 await env.STRINGS_BUCKET.delete('community/notifications/latest.json');
 await notifyCommunitySubmission(env, { id: 'y' });
@@ -260,6 +281,54 @@ assert.equal(reply.results[0].applied, 'approve');
 assert.equal(reply.results[1].status, 409);
 assert.equal((await findCommunityRecord(env, afterOff.id)).status, 'pending');
 assert.equal((await pull()).mode, 'off');
+
+// ---- 协议兼容、文本摘要、精确重图及隐写徽标 ----
+env = makeEnv();
+await setMode('enforce');
+const original = await newPost({ title: '甲', submitter: '画师', authorUrl: 'https://artist.example/works', tags: '人像,夜景' });
+item = (await pull()).items.find(candidate => candidate.id === original.id);
+assert.equal(item.submitter, '画师');
+assert.equal(item.authorUrl, 'https://artist.example/works');
+assert.deepEqual(item.tags, ['人像', '夜景']);
+assert.equal((await admin('update', { id: original.id, status: 'pending',
+  edits: { submitter: '新署名', authorUrl: 'https://artist.example/portfolio', tags: ['夜景'] } })).status, 200);
+const updated = (await pull()).items.find(candidate => candidate.id === original.id);
+assert.notEqual(updated.digest, item.digest);
+assert.equal((await write([verdict({ ...updated, digest: item.digest }, 'approve')])).results[0].status, 409);
+assert.equal((await admin('update', { id: original.id, status: 'pending', edits: { category: '构图' } })).status, 200);
+const recategorized = (await pull()).items.find(candidate => candidate.id === original.id);
+assert.equal(recategorized.category, '构图');
+assert.notEqual(recategorized.digest, updated.digest, '模型看到的物件分类也进入摘要');
+assert.equal((await write([verdict(recategorized, 'approve')], { legacy: true })).results[0].decision, 'hold');
+assert.equal((await findCommunityRecord(env, original.id)).status, 'pending');
+assert.ok((await pull()).items.some(candidate => candidate.id === original.id), '旧审核程序的结论不能代替新版核验');
+
+// 摘要按原件服务端计算，后到的相同图片也应在写回时转人工。
+const recurring = Uint8Array.from(jpg);
+recurring[5] = 42;
+const earlier = await newPost({ title: '原稿' }, { image: recurring });
+const earlierItem = (await pull()).items.find(candidate => candidate.id === earlier.id);
+assert.deepEqual(earlierItem.duplicateImages, []);
+const later = await newPost({ title: '重复图片' }, { image: recurring });
+const laterItem = (await pull()).items.find(candidate => candidate.id === later.id);
+assert.deepEqual(laterItem.duplicateImages, [{ index: 0 }], '机审只需要知晓哪张图重复');
+assert.equal((await write([verdict(earlierItem, 'approve')])).results[0].decision, 'hold');
+assert.equal((await findCommunityRecord(env, earlier.id)).status, 'pending');
+assert.equal((await admin('approve', { id: earlier.id })).status, 200);
+assert.deepEqual((await pull()).items.find(candidate => candidate.id === later.id).duplicateImages, [{ index: 0 }]);
+
+const stealth = { imagesMeta: JSON.stringify([{ params: { source: 'NovelAI', via: 'stealth' } }]) };
+const claimed = await newPost(stealth, { original: true });
+item = (await pull()).items.find(candidate => candidate.id === claimed.id);
+assert.equal(item.images[0].params?.via, 'stealth');
+reply = await write([verdict(item, 'approve', { params: [{ index: 0, params: null }] })]);
+assert.equal(reply.results[0].applied, 'approve');
+assert.equal((await findCommunityRecord(env, claimed.id)).record.images[0].params, undefined);
+const unavailableOriginal = await newPost(stealth, { original: true });
+item = (await pull()).items.find(candidate => candidate.id === unavailableOriginal.id);
+await write([verdict(item, 'hold', { params: [{ index: 0 }] })]);
+assert.equal((await findCommunityRecord(env, unavailableOriginal.id)).record.images[0].params?.via, 'stealth',
+  '未得到复检结果时保留尚未验证的标注');
 
 // ---- 投稿限频 ----
 // 只跑了 0004、没跑 0008：限频写不进去，照常收稿

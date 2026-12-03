@@ -1,19 +1,18 @@
 'use strict';
 
-import { readTopic, updateTopic, duplicateHints } from '../../../_community-hub.js';
+import { readTopic, updateTopic } from '../../../_community-hub.js';
 import { mergePreviewEntries, previewAdminEntry, readFeaturedProductionCatalog, updatePreviewFeature, usesProductionCatalog } from '../../../_community-preview.js';
 import { cleanRecordMarkers } from '../../../_record-index.js';
 
 import {
   json, err, requireAdmin, requireStorage, validId, cleanLine, normImageParams,
   COMMUNITY_STATUSES, DEFAULT_COMMUNITY_STATUS,
-  listCommunityRecords, toAdminEntry, findCommunityRecord, writeCommunityRecord,
+  communityDuplicateHints, listCommunityRecords, toAdminEntry, findCommunityRecord, writeCommunityRecord,
   moveCommunityRecord, applyCommunityEdits, hasPublicHistory, rebuildCommunityAfterWrite, recoverLegacyPublicHistory, deleteImages,
 } from '../../../_lib.js';
 import { readCanonical, writeCanonical, deleteLegacyRecords } from '../../../_record-store.js';
 import { getCommunityLikesStats, purgeCommunityLikes } from '../../../_engagements.js';
 import { moderationStatus, writeModerationSettings, serveCommunityAsset } from '../../../_community-moderation.js';
-import { readReviewHintIndex } from '../../../_community-review-hints.js';
 
 const MUTATIONS = new Set([
   'update', 'approve', 'reject', 'publish', 'unpublish',
@@ -95,15 +94,7 @@ async function communityList(env, status, withHints = false) {
 
 async function listCommunityItems(env, status, withHints = false) {
   let records = await listCommunityRecords(env, status);
-  if (withHints) {
-    const hashes = new Set(records.flatMap(record => (record.images || []).map(image => image?.contentHash).filter(Boolean)));
-    if (hashes.size) {
-      const approved = status === 'pending'
-        ? (await readReviewHintIndex(env, hashes, new Set(records.map(record => record.id)))) ?? await listCommunityRecords(env, 'approved')
-        : [];
-      records = duplicateHints(records, [...records, ...approved]);
-    }
-  }
+  if (withHints) records = await communityDuplicateHints(env, records, records, status === 'pending');
   return records
     .filter(Boolean)
     .map(r => toAdminEntry(env, r, status))

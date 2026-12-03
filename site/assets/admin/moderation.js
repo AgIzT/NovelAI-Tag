@@ -1,5 +1,5 @@
 import { adminApi, mutateCommunity } from './api.js';
-import { escHtml, formatDate } from './state.js';
+import { autoModerationApplied, escHtml, formatDate, moderationOf } from './state.js';
 import { setButtonBusy } from '../app/ui-motion.js';
 
 // 共创机审在审核页上的显示：列表徽标、详情里的逐图结论、按机审结论筛选、侧栏的开关。
@@ -16,18 +16,16 @@ const FLAG_LABELS = {
   artist_only: '只有画师串', refused: '模型拒答', failed: '调用失败', daily_cap: '当日额度用完', comment_contact: '说明里有链接或联系方式',
 };
 
-function moderationOf(item) {
-  const value = item?.moderation;
-  return value && typeof value === 'object' && value.decision ? value : null;
-}
-
-// 已执行的写「机审自动通过 / 退回」；只给建议时写「机审建议…」；转人工单独一档。
+// 当前的自动处理、历史自动处理和只给建议各自显示。
 export function moderationLabel(item) {
   const m = moderationOf(item);
   if (!m) return null;
   const code = REJECT_LABELS[m.rejectCode] ? ' · ' + REJECT_LABELS[m.rejectCode] : '';
-  if (m.applied === 'approve') return { text: '机审自动通过', tone: 'green' };
-  if (m.applied === 'reject') return { text: '机审自动退回' + code, tone: 'red' };
+  if (m.applied === 'approve' || m.applied === 'reject') {
+    const decision = DECISION_LABELS[m.applied];
+    if (autoModerationApplied(item)) return { text: '机审自动' + decision + code, tone: m.applied === 'approve' ? 'green' : 'red' };
+    return { text: '机审曾自动' + decision + code, tone: '' };
+  }
   if (m.decision === 'hold') return { text: '机审转人工', tone: 'amber' };
   return { text: '机审建议' + DECISION_LABELS[m.decision] + code, tone: m.decision === 'approve' ? 'green' : 'red' };
 }
@@ -37,7 +35,9 @@ export function moderationSignals(item) {
   if (!m) return [];
   const badges = [moderationLabel(item)];
   const chosen = (item.category || [])[0] || '随手分享';
-  if (m.categoryFrom) badges.push({ text: `分类由「${m.categoryFrom}」改为「${chosen}」`, tone: '' });
+  if (m.categoryFrom && m.suggestedCategory) {
+    badges.push({ text: `机审将分类由「${m.categoryFrom}」改为「${m.suggestedCategory}」`, tone: '' });
+  }
   else if (m.suggestedCategory && m.suggestedCategory !== chosen && chosen !== '随手分享') {
     badges.push({ text: `机审建议分类：${m.suggestedCategory}`, tone: '' });
   }
@@ -94,19 +94,26 @@ function imageLine(v, listed) {
 
 /* ---- 侧栏开关 ---- */
 
+function providerUnavailable(status) {
+  return status?.online && status.heartbeat?.available === false;
+}
+
 function onlineText(status) {
   const beat = status?.heartbeat;
   if (!beat?.at) return '服务器还没连上过';
   const minutes = Math.max(0, Math.round((Date.now() - beat.at) / 60000));
   const when = minutes < 1 ? '刚刚' : minutes < 60 ? `${minutes} 分钟前` : formatDate(beat.at);
   const detail = [beat.model, beat.policy].filter(Boolean).join(' · ');
-  return `服务器${status.online ? '在线' : '离线'}，上次来取稿：${when}${detail ? `（${detail}）` : ''}`;
+  const provider = providerUnavailable(status) ? '，中转站暂不可用' : '';
+  return `服务器${status.online ? '在线' : '离线'}${provider}，上次心跳：${when}${detail ? `（${detail}）` : ''}`;
 }
 
 function navText(status) {
   if (!status) return '…';
   const mode = MODERATION_MODE_LABELS[status.mode] || '关';
-  return status.mode !== 'off' && !status.online ? `${mode} · 离线` : mode;
+  if (status.mode === 'off') return mode;
+  if (!status.online) return `${mode} · 离线`;
+  return providerUnavailable(status) ? `${mode} · 中转站暂不可用` : mode;
 }
 
 export function bindModerationSwitch(onError) {
@@ -120,7 +127,7 @@ export function bindModerationSwitch(onError) {
   function show(status) {
     current = status;
     label.textContent = navText(status);
-    button.classList.toggle('is-warning', Boolean(status && status.mode !== 'off' && !status.online));
+    button.classList.toggle('is-warning', Boolean(status && status.mode !== 'off' && (!status.online || providerUnavailable(status))));
   }
   async function refresh() {
     try {

@@ -32,6 +32,7 @@ export function mountSubmitDialog() {
               <button class="ui-press" type="button" data-mode="set">合为套图</button><button class="ui-press" type="button" data-mode="batch">逐张投稿</button>
             </div>
           </div>
+          <p id="subBatchLimit" class="inline-hint" hidden></p>
           <div class="compose-main">
             <div class="compose-rail">
               <div class="compose-card"><button type="button" class="compose-card-cover ui-press" id="subSetCover" hidden>设为封面</button><img id="subPreviewImage" alt="当前图片的作品卡预览"><div><b id="subPreviewTitle"></b><small id="subPreviewCredit"></small></div></div>

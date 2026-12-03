@@ -106,12 +106,23 @@ export function currentItems() {
   return items;
 }
 
-function moderationOf(item) {
-  return item?.moderation?.decision ? item.moderation : null;
+export function moderationOf(item) {
+  const value = item?.moderation;
+  return value && typeof value === 'object' && value.decision ? value : null;
 }
 
 function moderationRank(item) {
   return moderationOf(item)?.decision === 'hold' ? 0 : 1;
+}
+
+export function autoModerationApplied(item, status = item?.status) {
+  const decision = status === 'approved' ? 'approve' : status === 'rejected' ? 'reject' : '';
+  const moderation = moderationOf(item);
+  if (!decision || moderation?.applied !== decision) return false;
+  const decidedAt = Number(status === 'approved' ? item.publishedAt : item.rejectedAt);
+  const checkedAt = Number(moderation.checkedAt);
+  // 有终态时间的稿件，人工重新发布或退回时刷新了这个时间。
+  return !(decidedAt > 0 && checkedAt > 0) || decidedAt === checkedAt;
 }
 
 // 筛选值见 moderation.js 的 moderationFilterOptions。
@@ -119,7 +130,7 @@ export function matchesModerationFilter(item, filter, status) {
   if (!filter) return true;
   const m = moderationOf(item);
   if (status === 'pending') return filter === 'none' ? !m : m?.decision === filter;
-  const auto = Boolean(m?.applied);
+  const auto = autoModerationApplied(item, status);
   return filter === 'auto' ? auto : !auto;
 }
 

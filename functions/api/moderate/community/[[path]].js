@@ -6,12 +6,12 @@
 import {
   json, err, requireScopedToken, requireStorage, validId, cleanLine, normImageParams,
   findCommunityRecord, writeCommunityRecord, moveCommunityRecord, hasPublicHistory,
-  defaultSubmissionTitle, DEFAULT_COMMUNITY_CATEGORY,
+  communityDuplicateHints, listCommunityRecords, defaultSubmissionTitle, DEFAULT_COMMUNITY_CATEGORY,
 } from '../../../_lib.js';
 import {
-  readModerationSettings, writeModerationSettings, touchModerationHeartbeat, moderationCandidates, moderationItem,
+  readModerationSettings, writeModerationSettings, touchModerationHeartbeat, moderationCandidates, moderationReviewProtocol,
   moderationDigest, normalizeModeration, serveCommunityAsset, prepareModerationPublication, repairModerationPublications,
-  MODERATION_REJECT_REASONS,
+  MODERATION_REJECT_REASONS, MODERATION_REVIEW_PROTOCOL,
 } from '../../../_community-moderation.js';
 import { queueCommunityNotification, sendModerationAlert } from '../../../_community-notify.js';
 
@@ -30,23 +30,18 @@ export async function onRequestGet(context) {
   if (route) return err('未知审核接口', 404);
 
   const env = context.env;
-  await touchModerationHeartbeat(env.STRINGS_BUCKET, context.request);
+  const protocol = moderationReviewProtocol(context.request);
+  if (protocol < MODERATION_REVIEW_PROTOCOL) await touchModerationHeartbeat(env.STRINGS_BUCKET, context.request);
   try { await repairModerationPublications(env); }
   catch { console.warn(JSON.stringify({ event: 'community_moderation_projection_retry_failed' })); }
   const settings = await readModerationSettings(env.STRINGS_BUCKET);
   // 关着时不给稿件，服务器也就不会花钱调模型。
-  if (settings.mode === 'off') return json({ ok: true, mode: 'off', pendingTotal: 0, items: [] });
+  if (settings.mode === 'off') return json({ ok: true, protocol: MODERATION_REVIEW_PROTOCOL, mode: 'off', pendingTotal: 0, items: [] });
 
   const url = new URL(context.request.url);
   const limit = Math.max(1, Math.min(MAX_ITEMS, Math.floor(Number(url.searchParams.get('limit')) || MAX_ITEMS)));
-  const { pendingTotal, candidates } = await moderationCandidates(env, limit);
-  const items = [];
-  for (const { id } of candidates) {
-    const found = await findCommunityRecord(env, id, ['pending']);
-    if (!found || found.record.withdrawnAt) continue;
-    items.push(moderationItem(found, await moderationDigest(found.record)));
-  }
-  return json({ ok: true, mode: settings.mode, pendingTotal, items });
+  const { pendingTotal, items } = await moderationCandidates(env, limit, protocol);
+  return json({ ok: true, protocol: MODERATION_REVIEW_PROTOCOL, mode: settings.mode, pendingTotal, items });
 }
 
 export async function onRequestPost(context) {
@@ -55,9 +50,17 @@ export async function onRequestPost(context) {
   const noStorage = requireStorage(context.env);
   if (noStorage) return noStorage;
 
+  const route = routeName(context);
+  const protocol = moderationReviewProtocol(context.request);
+  if (route === 'heartbeat') {
+    if (protocol !== MODERATION_REVIEW_PROTOCOL) return err('机审程序需要更新', 409);
+    const bucket = context.env.STRINGS_BUCKET;
+    if (!await touchModerationHeartbeat(bucket, context.request)) return err('心跳写入失败', 503);
+    const settings = await readModerationSettings(bucket);
+    return json({ ok: true, protocol, mode: settings.mode });
+  }
   let body;
   try { body = await context.request.json(); } catch { return err('请求格式错误'); }
-  const route = routeName(context);
   if (route === 'downgrade') return downgrade(context, body);
   if (route) return err('未知审核接口', 404);
 
@@ -65,7 +68,7 @@ export async function onRequestPost(context) {
   const results = Array.isArray(body?.results) ? body.results.slice(0, MAX_RESULTS) : [];
   if (!results.length) return err('没有要写回的结论');
   const settings = await readModerationSettings(env.STRINGS_BUCKET);
-  const run = { publications: [], hold: null };
+  const run = { protocol, publications: [], hold: null, duplicateIds: null };
   const out = [];
   for (const result of results) {
     try {
@@ -109,15 +112,25 @@ async function applyResult(env, settings, input, run) {
   if (mode === 'off') throw httpError('机审已关闭，结论未写入', 409);
 
   const digest = await moderationDigest(found.record);
+  const currentProtocol = run.protocol === MODERATION_REVIEW_PROTOCOL;
+  if (currentProtocol && input.digest !== digest) throw httpError('稿件摘要已更新，结论作废', 409);
   const moderation = normalizeModeration(input, { digest, mode });
   moderation.sourceRevision = revision;
+  moderation.protocol = run.protocol;
   // 维护者通过过的稿件，作者改说明回到待审时，机审不替他推翻原来的决定。
   if (moderation.decision === 'reject' && hasPublicHistory(found.record)) {
-    moderation.decision = 'hold';
-    moderation.reasons = [...moderation.reasons, '这篇曾经公开过，退回交给人工'].slice(0, 8);
-    moderation.rejectCode = '';
+    holdForReview(moderation, '这篇曾经公开过，退回交给人工');
   }
-  const record = { ...found.record, moderation, ...paramsRecheck(found.record, input.params) };
+  if (mode === 'enforce') {
+    if (!currentProtocol) {
+      holdForReview(moderation, '机审程序需要更新，等待人工处理');
+    } else if (moderation.decision === 'approve' && found.record.images.some(image => image.contentHash)) {
+      // 取稿后可能又有同图提交。写回时以当前队列为准，每批只算一次。
+      run.duplicateIds ||= await duplicatePendingIds(env);
+      if (run.duplicateIds.has(id)) holdForReview(moderation, '发现相同图片，等待人工核对');
+    }
+  }
+  const record = { ...found.record, moderation, ...(currentProtocol && paramsRecheck(found.record, input.params)) };
   const base = { id, ok: true, decision: moderation.decision };
   // 本条进入写入阶段后可以完成，开关变动会阻止批次内随后到达写入点的稿件。
   const checkMode = async () => {
@@ -165,6 +178,18 @@ async function applyResult(env, settings, input, run) {
   return { ...base, applied: 'reject' };
 }
 
+async function duplicatePendingIds(env) {
+  const pending = await listCommunityRecords(env, 'pending');
+  const reviewed = await communityDuplicateHints(env, pending, pending, true);
+  return new Set(reviewed.filter(record => record.duplicateImages?.length).map(record => record.id));
+}
+
+function holdForReview(moderation, reason) {
+  moderation.decision = 'hold';
+  moderation.rejectCode = '';
+  if (!moderation.reasons.includes(reason)) moderation.reasons = [reason, ...moderation.reasons].slice(0, 8);
+}
+
 // 服务器读原图隐写的结果，做法同审核页浏览器复检：读到 → 标成已验证；读不到 → 去掉标注。只改还没验证过的。
 function paramsRecheck(record, list) {
   if (!Array.isArray(list) || !list.length) return {};
@@ -174,9 +199,9 @@ function paramsRecheck(record, list) {
   for (const entry of list.slice(0, images.length)) {
     const index = Math.floor(Number(entry?.index));
     const image = images[index];
-    if (!image?.params || image.params.verified) continue;
-    const params = entry.params == null ? null : normImageParams({ ...entry.params, verified: true });
-    if (entry.params != null && !params) continue;
+    if (!image?.origKey || image.params?.via !== 'stealth' || image.params.verified || !Object.hasOwn(entry, 'params')) continue;
+    const params = entry.params === null ? null : normImageParams({ ...entry.params, verified: true });
+    if (entry.params !== null && params?.via !== 'stealth') continue;
     if (params) image.params = params;
     else {
       delete image.params;

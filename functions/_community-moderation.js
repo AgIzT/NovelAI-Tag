@@ -5,12 +5,14 @@
 
 import { NSFW_SUBMISSIONS_CLOSED } from '../site/assets/community/constants.js';
 import {
-  err, cleanLine, imagePromptFields, listCommunityRecords, normalizeCommunityRecord, COMMUNITY_CATEGORIES,
+  err, cleanLine, findCommunityRecord, imagePromptFields, listCommunityRecords, normalizeCommunityRecord, COMMUNITY_CATEGORIES,
+  communityDuplicateHints,
   rebuildCommunityAfterWrite, validId,
 } from './_lib.js';
 import { canonicalKey } from './_record-store.js';
 
 export const MODERATION_MODES = ['off', 'shadow', 'enforce'];
+export const MODERATION_REVIEW_PROTOCOL = 2;
 export const MODERATION_SETTINGS_KEY = 'community/settings/moderation.json';
 export const MODERATION_HEARTBEAT_KEY = 'community/settings/moderation-heartbeat.json';
 // 服务器每分钟来一次；超过这个时长没来就当离线，投稿通知恢复马上推。
@@ -90,18 +92,24 @@ export async function readModerationHeartbeat(bucket) {
     if (!object) return null;
     const value = await object.json();
     const at = Number(value?.at) || 0;
-    return at ? { at, runner: cleanLine(value.runner, 60), model: cleanLine(value.model, 80), policy: cleanLine(value.policy, 40) } : null;
+    return at ? { at, runner: cleanLine(value.runner, 60), model: cleanLine(value.model, 80), policy: cleanLine(value.policy, 40),
+      protocol: Number(value.protocol) || 1, available: value.available !== false } : null;
   } catch {
     return null;
   }
 }
 
+export function moderationReviewProtocol(request) {
+  return request.headers.get('x-moderation-protocol') === String(MODERATION_REVIEW_PROTOCOL) ? MODERATION_REVIEW_PROTOCOL : 1;
+}
+
 export async function touchModerationHeartbeat(bucket, request, now = Date.now()) {
   const header = name => cleanLine(request.headers.get(name), 80);
-  const value = { at: now, runner: header('x-moderation-runner'), model: header('x-moderation-model'), policy: header('x-moderation-policy') };
-  try { await bucket.put(MODERATION_HEARTBEAT_KEY, JSON.stringify(value), JSON_META); }
+  const value = { at: now, runner: header('x-moderation-runner'), model: header('x-moderation-model'), policy: header('x-moderation-policy'),
+    protocol: moderationReviewProtocol(request), available: header('x-moderation-available') !== '0' };
+  try { return Boolean(await bucket.put(MODERATION_HEARTBEAT_KEY, JSON.stringify(value), JSON_META)); }
   catch { console.warn(JSON.stringify({ event: 'moderation_heartbeat_unwritable' })); }
-  return value;
+  return false;
 }
 
 export function heartbeatFresh(heartbeat, now = Date.now()) {
@@ -114,7 +122,13 @@ export async function moderationDefersNotice(env, now = Date.now()) {
   if (!bucket) return false;
   const settings = await readModerationSettings(bucket);
   if (settings.mode !== 'enforce') return false;
-  return heartbeatFresh(await readModerationHeartbeat(bucket), now);
+  const heartbeat = await readModerationHeartbeat(bucket);
+  return heartbeatFresh(heartbeat, now) && heartbeat.protocol >= MODERATION_REVIEW_PROTOCOL && heartbeat.available;
+}
+
+function reviewText(record) {
+  return { title: record.title || '', comment: record.comment || '', submitter: record.submitter || '',
+    authorUrl: record.authorUrl || '', tags: record.tags || [] };
 }
 
 // 影响审核结论的内容摘要：作者改说明、维护者改提示词后摘要变化，稿件会重新进入机审。
@@ -125,7 +139,7 @@ export async function moderationDigest(input) {
     key: String(image?.key || ''), hash: String(image?.contentHash || ''), ...imagePromptFields(image),
   }));
   const payload = JSON.stringify({
-    title: record.title || '', comment: record.comment || '', prompt: record.prompt || '',
+    ...reviewText(record), category: (record.category || [])[0] || '', prompt: record.prompt || '',
     negative: record.negative || '', characterPrompts: record.characterPrompts || [], images,
   });
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
@@ -133,29 +147,35 @@ export async function moderationDigest(input) {
 }
 
 // 待审里还没审过、或审过之后内容变了的稿件，先投先审。
-export async function moderationCandidates(env, limit) {
+export async function moderationCandidates(env, limit, protocol) {
   const records = await listCommunityRecords(env, 'pending');
   records.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
   const candidates = [];
   for (const record of records) {
     if (record.withdrawnAt) continue;
     const digest = await moderationDigest(record);
-    if (record.moderation?.digest === digest) continue;
-    candidates.push({ id: record.id, digest });
+    if (record.moderation?.digest === digest && (Number(record.moderation.protocol) || 1) >= protocol) continue;
+    const found = await findCommunityRecord(env, record.id, ['pending']);
+    if (found && !found.record.withdrawnAt) candidates.push(found);
     if (candidates.length >= limit) break;
   }
-  return { pendingTotal: records.length, candidates };
+  const hints = protocol >= MODERATION_REVIEW_PROTOCOL
+    ? await communityDuplicateHints(env, candidates.map(candidate => candidate.record), records, true)
+    : [];
+  const items = await Promise.all(candidates.map(async (candidate, index) =>
+    moderationItem(candidate, await moderationDigest(candidate.record), hints[index]?.duplicateImages)));
+  return { pendingTotal: records.length, items };
 }
 
 // 交给服务器的稿件内容：只带审核要用的字段，不带作者凭据和账号。
-export function moderationItem(found, digest) {
+function moderationItem(found, digest, duplicateImages = []) {
   const record = found.record;
   return {
     id: record.id,
     revision: Number(found.revision || 0),
     digest,
-    title: record.title || '',
-    comment: record.comment || '',
+    ...reviewText(record),
+    duplicateImages: duplicateImages.map(({ index }) => ({ index })),
     category: (record.category || [])[0] || '',
     prompt: record.prompt || '',
     negative: record.negative || '',
@@ -199,7 +219,7 @@ function normImageVerdict(image) {
 export function normalizeModeration(input, { digest, mode, now = Date.now() }) {
   const v = input && typeof input === 'object' ? input : {};
   let decision = DECISIONS.includes(v.decision) ? v.decision : 'hold';
-  const rejectCode = decision === 'reject' && MODERATION_REJECT_REASONS[v.rejectCode] ? v.rejectCode : '';
+  const rejectCode = decision === 'reject' && Object.hasOwn(MODERATION_REJECT_REASONS, v.rejectCode) ? v.rejectCode : '';
   if (decision === 'reject' && !rejectCode) decision = 'hold';
   return {
     decision,
