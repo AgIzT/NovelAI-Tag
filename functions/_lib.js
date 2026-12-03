@@ -100,6 +100,14 @@ export const COMMUNITY_CATEGORIES = ['随手分享', '画风', '人物', '服装
 export const DEFAULT_COMMUNITY_CATEGORY = '随手分享';
 export const COMMUNITY_STATUSES = ['pending', 'approved', 'hidden', 'rejected', 'deleted'];
 export const DEFAULT_COMMUNITY_STATUS = 'pending';
+export const PROTECTED_COMMUNITY_MEDIA_PREFIX = 'community/protected-img/';
+export const PROTECTED_COMMUNITY_MEDIA_URL_PREFIX = '/r2/' + PROTECTED_COMMUNITY_MEDIA_PREFIX;
+export const COMMUNITY_ASSET_KEY_RE = /^community\/(?:img|protected-img)\/([0-9a-fA-F-]{8,40})\/[\w][\w.-]*$/;
+const PROTECTED_IMAGE_TYPES = new Map([['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['png', 'image/png'], ['webp', 'image/webp']]);
+
+export function protectedCommunityContentType(key) {
+  return PROTECTED_IMAGE_TYPES.get(key.split('.').at(-1).toLowerCase()) || '';
+}
 
 const CATEGORY_ALIASES = new Map([
   ['画风', '画风'],
@@ -148,7 +156,9 @@ export function requireStorage(env) {
 }
 
 export function imageUrl(env, key) {
-  return publicBase(env) + '/' + String(key).split('/').map(encodeURIComponent).join('/');
+  const path = String(key);
+  const base = path.startsWith(PROTECTED_COMMUNITY_MEDIA_PREFIX) ? '/r2' : publicBase(env);
+  return base + '/' + path.split('/').map(encodeURIComponent).join('/');
 }
 
 export function normalizeImageFile(file) {
@@ -378,7 +388,8 @@ export async function readJsonBatch(bucket, keys) {
 }
 
 export async function deleteImages(env, id) {
-  const keys = await listAll(env.STRINGS_BUCKET, `community/img/${id}/`);
+  const keys = (await Promise.all(['community/img/', PROTECTED_COMMUNITY_MEDIA_PREFIX]
+    .map(prefix => listAll(env.STRINGS_BUCKET, `${prefix}${id}/`)))).flat();
   if (keys.length) await env.STRINGS_BUCKET.delete(keys);
 }
 

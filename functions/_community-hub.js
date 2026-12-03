@@ -1,4 +1,4 @@
-import { cleanLine, communityHttpUrl, normalizeImageFile } from './_lib.js';
+import { cleanLine, communityHttpUrl, normalizeImageFile, PROTECTED_COMMUNITY_MEDIA_URL_PREFIX, COMMUNITY_ASSET_KEY_RE } from './_lib.js';
 
 const topicKey = 'community/settings/topic.json';
 const blankTopic = Object.freeze({ title: '', tag: '' });
@@ -27,6 +27,7 @@ export async function updateTopic(bucket, body) {
 function mediaUrl(path) {
   if (typeof path !== 'string' || !path || path.length > 2048) return '';
   if (/^\/r2\/community\/img\/[\w./-]+$/.test(path) && !path.includes('..')) return path;
+  if (path.startsWith(PROTECTED_COMMUNITY_MEDIA_URL_PREFIX) && COMMUNITY_ASSET_KEY_RE.test(path.slice('/r2/'.length))) return path;
   return communityHttpUrl(path);
 }
 
@@ -34,6 +35,12 @@ export function safeForActivity(entry) {
   const rating = String(entry.rating || entry.level || '').trim().toLowerCase();
   return !entry.nsfw && (!rating || ['safe', 'general', 'sfw'].includes(rating))
     && !(entry.images || []).some(im => im?.label === 'nsfw');
+}
+
+// 广场与受保护媒体共用当前的公开分级判定。
+const HIDE_NSFW = true;
+export function publicCommunityEntry(entry) {
+  return Boolean(entry) && typeof entry === 'object' && (!HIDE_NSFW || safeForActivity(entry));
 }
 
 export function compactActivity(entries, now = Date.now()) {

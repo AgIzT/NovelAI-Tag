@@ -8,7 +8,7 @@ import {
   json, err, requireAdmin, requireStorage, validId, cleanLine, normImageParams,
   COMMUNITY_STATUSES, DEFAULT_COMMUNITY_STATUS,
   communityDuplicateHints, listCommunityRecords, toAdminEntry, findCommunityRecord, writeCommunityRecord,
-  moveCommunityRecord, applyCommunityEdits, hasPublicHistory, rebuildCommunityAfterWrite, recoverLegacyPublicHistory, deleteImages,
+  moveCommunityRecord, applyCommunityEdits, hasPublicHistory, rebuildCommunity, rebuildCommunityAfterWrite, recoverLegacyPublicHistory, deleteImages,
 } from '../../../_lib.js';
 import { readCanonical, writeCanonical, deleteLegacyRecords } from '../../../_record-store.js';
 import { getCommunityLikesStats, purgeCommunityLikes } from '../../../_engagements.js';
@@ -70,6 +70,10 @@ export async function onRequestPost(context) {
     if (route === 'moderation') {
       await writeModerationSettings(context.env.STRINGS_BUCKET, cleanLine(body?.mode, 20));
       return json({ ok: true, action: route, moderation: await moderationStatus(context.env) });
+    }
+    if (route === 'rebuild-public-index') {
+      await rebuildCommunity(context.env);
+      return json({ ok: true, action: route });
     }
     if (!MUTATIONS.has(route)) return err('未知管理操作', 404);
     const data = await mutate(context.env, route, body || {});

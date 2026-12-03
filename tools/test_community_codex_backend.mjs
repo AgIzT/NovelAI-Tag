@@ -150,6 +150,19 @@ const withdrawnShare = await share();
 assert.ok(!withdrawnShare.html.includes(publicRecord.title));
 assert.ok(!withdrawnShare.html.includes('community/img/'));
 
+const protectedImages = publicRecord.images.map(image => ({
+  ...image, key: image.key.replace('/img/', '/protected-img/'), origKey: image.origKey.replace('/img/', '/protected-img/'),
+}));
+await saveApproved({ ...publicRecord, images: protectedImages, refEntry: { codexId: 'sample', entryId: 'source' } });
+await rebuildCommunity(env);
+const protectedUrl = '/r2/community/protected-img/' + id + '/1.webp';
+assert.equal((await readPublic()).entries[0].images[1].file, protectedUrl);
+const protectedReturns = await communityGet({ env, request: new Request(origin + '/api/community?view=returns&codexId=sample&entryId=source') });
+assert.equal((await protectedReturns.json()).entries[0].images[1].file, protectedUrl);
+assert.ok((await share()).html.includes(origin + protectedUrl), '受保护图在分享卡用正式站绝对地址');
+await mutate('unpublish');
+assert.ok(!(await share()).html.includes(protectedUrl));
+
 // 降级外壳的手动入口也要携带相同投稿和相同图片。
 const savedWarn = console.warn;
 console.warn = () => {};

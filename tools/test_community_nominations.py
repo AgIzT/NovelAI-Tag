@@ -25,7 +25,7 @@ class Source:
     def original(self, key):
         return self.media[key]
 
-    def add(self, ident, count=2):
+    def add(self, ident, count=2, directory="img"):
         images = []
         for i in range(count):
             label = f"sample {ident} image {i}"
@@ -38,7 +38,7 @@ class Source:
             }))
             data = BytesIO()
             Image.new("RGB", (40 + i, 60), "teal").save(data, format="PNG", pnginfo=info)
-            key = f"community/img/{ident}/{i+1}.orig.png"
+            key = f"community/{directory}/{ident}/{i+1}.orig.png"
             self.media[key] = data.getvalue()
             images.append({"origKey": key, "sha256": hashlib.sha256(data.getvalue()).hexdigest(),
                            "rawTag": label, "negative": f"negative {i}", "characterPrompts": roles})
@@ -76,7 +76,7 @@ class TestNominations(unittest.TestCase):
         contents = self.path.read_bytes()
         self.assertFalse(import_nominations(self.root, self.source, apply=True)["applied"])
         self.assertEqual(self.path.read_bytes(), contents)
-        self.source.add("12345678", 1)
+        self.source.add("12345678", 1, directory="protected-img")
         self.assertTrue(import_nominations(self.root, self.source, apply=True)["applied"])
         data = json.loads(self.path.read_bytes())
         self.assertEqual(data["entries"][0], first)

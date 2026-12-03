@@ -15,6 +15,7 @@ import {
 } from './editor.js';
 import { bindTopicEditor } from './topic.js';
 import { bindModerationSwitch } from './moderation.js';
+import { bindReviewMedia, clearProtectedImages, resetReviewMedia } from './media.js';
 import { setButtonBusy } from '../app/ui-motion.js';
 
 let toastTimer;
@@ -25,6 +26,7 @@ let moderationSwitch = { refresh() {} };
 
 export function initActions() {
   setParamsRecheckErrorHandler(handleError);
+  bindReviewMedia(handleError);
   bindTopicEditor(handleError);
   moderationSwitch = bindModerationSwitch(handleError);
   syncTheme();
@@ -52,6 +54,7 @@ async function enter() {
 
 function showLogin(message = '') {
   cancelActiveLoad();
+  resetReviewMedia();
   $('#app').hidden = true;
   $('#reloadBtn').hidden = true;
   $('#logoutBtn').hidden = true;
@@ -313,7 +316,8 @@ function bindDelegates() {
 
 function bindKeyboard() {
   document.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.isComposing || event.repeat || document.getElementById('communityTopicDialog')?.open) return;
+    if (event.defaultPrevented || event.isComposing || event.repeat
+      || document.querySelector('#communityTopicDialog[open], .review-image-preview[open]')) return;
     const editing = isEditingTarget(event.target);
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       if (state.view === 'feedback' && selectedFeedback()) {
@@ -371,7 +375,9 @@ async function loadCurrent({ feedbackCursor = '' } = {}) {
   const controller = new AbortController();
   loadController = controller;
   state.loading = true;
-  $('#list').innerHTML = '<div class="empty-state">加载中…</div>';
+  const list = $('#list');
+  clearProtectedImages(list);
+  list.innerHTML = '<div class="empty-state">加载中…</div>';
   $('#empty').hidden = true;
   const view = state.view;
   const status = state.status;
@@ -1047,7 +1053,11 @@ function handleError(error, replaceList = false) {
     showLogin(error.message);
     return;
   }
-  if (replaceList) $('#list').innerHTML = `<div class="empty-state">加载失败：${escapeText(error.message || '未知错误')}。点「刷新」重试</div>`;
+  if (replaceList) {
+    const list = $('#list');
+    clearProtectedImages(list);
+    list.innerHTML = `<div class="empty-state">加载失败：${escapeText(error.message || '未知错误')}。点「刷新」重试</div>`;
+  }
   toast(error.message || '操作失败');
 }
 

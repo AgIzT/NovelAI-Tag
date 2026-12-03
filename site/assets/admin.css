@@ -539,6 +539,9 @@ button.is-busy,button[aria-busy="true"]{pointer-events:none;cursor:progress}
 .review-reject .field,.review-topic .field{margin:12px 0}
 .review-topic{width:min(430px,calc(100% - 24px));padding:22px;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);box-shadow:var(--popover-shadow)}
 .review-topic::backdrop{background:var(--overlay)}.review-topic h2{margin:0;font-family:var(--font-display)}.review-topic [role=status]{color:var(--muted);min-height:1em}
+.review-image-preview{width:fit-content;min-width:min(18rem,calc(100% - 24px));max-width:calc(100% - 24px)}
+.review-image-preview form{display:flex;justify-content:flex-end;margin-bottom:8px}
+.review-image-preview img:not([hidden]){display:block;max-width:100%;max-height:calc(85dvh - 76px);object-fit:contain;margin:auto}
 .queue-actions button,.queue-reject button,#communityTopicBtn{transition:var(--ui-control-transition)}
 #communityTopicBtn,#moderationBtn{appearance:none;border-inline:0;border-bottom:0;background:transparent}
 #moderationBtn{cursor:pointer;transition:var(--ui-control-transition)}#moderationBtn.is-warning [data-moderation-nav]{color:#b87508}

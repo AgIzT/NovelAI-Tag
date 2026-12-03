@@ -6,7 +6,7 @@
 import {
   json, err, requireScopedToken, requireStorage, validId, cleanLine, normImageParams,
   findCommunityRecord, writeCommunityRecord, moveCommunityRecord, hasPublicHistory,
-  communityDuplicateHints, listCommunityRecords, defaultSubmissionTitle, DEFAULT_COMMUNITY_CATEGORY,
+  communityDuplicateHints, listCommunityRecords, defaultSubmissionTitle, DEFAULT_COMMUNITY_CATEGORY, PROTECTED_COMMUNITY_MEDIA_PREFIX,
 } from '../../../_lib.js';
 import {
   readModerationSettings, writeModerationSettings, touchModerationHeartbeat, moderationCandidates, moderationReviewProtocol,
@@ -218,7 +218,9 @@ async function pendingAsset(context) {
   const id = key.split('/')[2] || '';
   const found = validId(id) ? await findCommunityRecord(context.env, id, ['pending']) : null;
   const owned = found?.record.images?.some(image => image.key === key || image.origKey === key);
-  if (!owned) return err('只能读取待审稿件的图片', 404);
+  if (!owned || (key.startsWith(PROTECTED_COMMUNITY_MEDIA_PREFIX) && (!found.canonical || found.record.withdrawnAt))) {
+    return err('只能读取待审稿件的图片', 404);
+  }
   return serveCommunityAsset(context.env, key);
 }
 

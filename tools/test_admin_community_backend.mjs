@@ -191,4 +191,21 @@ bucket.communityWrites = 0;
 await responseJson(await adminPost(context('POST', 'unpublish', { id: '30000001' })));
 assert.equal(bucket.communityWrites, 1, 'single unpublish should rebuild immediately');
 
+{
+  bucket.communityWrites = 0;
+  const request = context('POST', 'rebuild-public-index', {});
+  const denied = await adminPost({ ...request, request: new Request(request.request.url, { method: 'POST', body: '{}' }) });
+  assert.equal(denied.status, 401);
+  assert.equal(bucket.communityWrites, 0);
+
+  const approvedItem = await findCommunityRecord(env, '50000001', ['approved']);
+  assert.ok(approvedItem);
+  assert.equal((await responseJson(await adminPost(request))).action, 'rebuild-public-index');
+  assert.equal(bucket.communityWrites, 1);
+  const snapshot = await (await bucket.get('community/community.json')).json();
+  assert.ok(snapshot.entries.some(item => item.id === '50000001'));
+  assert.ok(snapshot.entries.every(item => item.id !== '30000001'));
+  assert.equal((await findCommunityRecord(env, '50000001', ['approved'])).etag, approvedItem.etag);
+}
+
 console.log('admin community memory flow: PASS');

@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { advance, callHandler, freezeClock, makeAccountEnv, ORIGIN, restoreClock, signInAs } from './account-test-harness.mjs';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
 import { createSession, sessionCookie } from '../functions/_account.js';
-import { digestHex } from '../functions/_community-owner.js';
+import { digestHex, submissionIdentity } from '../functions/_community-owner.js';
 import { findCommunityRecord, moveCommunityRecord } from '../functions/_lib.js';
+import { writeCanonical } from '../functions/_record-store.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import { onRequestPost as codePost } from '../functions/api/account/code.js';
@@ -221,7 +222,8 @@ assert.equal((await findCommunityRecord(env, oldId)).status, 'pending');
   assert.equal((await callHandler(deletePost, unavailable, '/api/account/delete', request)).status, 503);
   assert.equal(env.USER_DB.rows('SELECT COUNT(*) AS n FROM submission_owners WHERE user_id = ?', both.userId)[0].n, 2);
   request.body.code = await deletionCode(both, email);
-  assert.equal((await callHandler(deletePost, formal, '/api/account/delete', request)).status, 200);
+  assert.equal((await callHandler(deletePost, { ...formal, ACCOUNT_PREVIEW_CATALOG_RETIRED: 'true' },
+    '/api/account/delete', request)).status, 200, '退役标记不能让仍配置齐全的跨桶核对提前失效');
   for (const [target, id] of [[formal, local.id], [preview, remote.id]]) {
     const retained = await findCommunityRecord(target, id);
     assert.equal(retained.record.submitter, '');
@@ -230,6 +232,42 @@ assert.equal((await findCommunityRecord(env, oldId)).status, 'pending');
     assert.ok(aggregate.entries.some(item => item.id === id));
     assert.doesNotMatch(JSON.stringify(aggregate.entries.find(item => item.id === id)), /两边都有的署名|example\.com\/artist/);
   }
+}
+{
+  const email = 'retired-preview@example.com';
+  const account = await signInAs(env, email);
+  const formal = { ...env, STRINGS_BUCKET: new MemoryR2(), ACCOUNT_SUBMISSION_CATALOG: 'production',
+    ACCOUNT_PREVIEW_CATALOG_RETIRED: 'true' };
+  const preview = { ...env, STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: '/r2', ACCOUNT_SUBMISSION_CATALOG: 'preview' };
+  const fields = { submitter: '迁移前署名', authorUrl: 'https://example.com/migrated' };
+  const seeds = await Promise.all([crypto.randomUUID(), crypto.randomUUID()].map(async key => ({ key, ...await submissionIdentity(key) })));
+  const [localSeed, remoteSeed] = seeds.sort((a, b) => a.id.localeCompare(b.id));
+  const local = await send(account, localSeed.key, account.userId, ORIGIN, fields, formal);
+  const remote = await send(account, remoteSeed.key, account.userId, ORIGIN, fields, preview);
+  assert.ok(local.accountLinked && remote.accountLinked);
+  const remove = async target => callHandler(deletePost, target, '/api/account/delete', {
+    cookie: account.cookie, body: { email, code: await deletionCode(account, email) },
+  });
+  assert.equal((await remove(formal)).status, 503, '仍存在内测归属时，正式站不能跳过它完成注销');
+  assert.equal((await findCommunityRecord(formal, local.id)).record.submitter, fields.submitter,
+    '当前批有未迁移的归属时，先确认全部来源再写本批');
+  assert.deepEqual(dbRows(remote.id), [{ user_id: account.userId, via: 'submit' }]);
+
+  const source = await findCommunityRecord(preview, remote.id);
+  await writeCanonical(formal.STRINGS_BUCKET, 'community', remote.id, null, { status: source.status, record: source.record });
+  env.USER_DB.sqlite.prepare("UPDATE submission_owners SET catalog = 'production' WHERE submission_id = ?").run(remote.id);
+  env.USER_DB.sqlite.prepare('UPDATE submission_owners SET catalog = NULL WHERE submission_id = ?').run(local.id);
+  const partial = { ...formal, ACCOUNT_PEER_STRINGS_PUBLIC_BASE: '/r2' };
+  assert.equal((await remove(partial)).status, 503, '只移除一项内测配置时仍拒绝跳过跨桶确认');
+  assert.equal((await remove(formal)).status, 200, '显式退役且关联迁完后可仅用正式桶完成注销');
+  for (const id of [local.id, remote.id]) {
+    const saved = await findCommunityRecord(formal, id);
+    assert.equal(saved.record.submitter, '');
+    assert.equal(saved.record.authorUrl, '');
+    assert.deepEqual(dbRows(id), []);
+  }
+  assert.equal((await findCommunityRecord(preview, remote.id)).record.submitter, fields.submitter,
+    '正式站只处理已经切换来源的正式稿件');
 }
 restoreClock();
 console.log('PASS account submissions: automatic links, explicit claims, scoped management, pagination, withdrawing and anonymizing on deletion');

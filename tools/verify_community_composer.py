@@ -28,9 +28,12 @@ CLAIMS = []
 ADMIN = [dict(fixture_entry(n, f'快审样本 {n}'), status='pending', codexConsentVersion=1, codexConsentAt=123)
          for n in (2, 3, 4)]
 REVIEWS = []
+REVIEW_ASSETS = []
+PROTECTED_PREFIX = 'community/protected-img/875ed622-a767-4659-8768-2c0909bc95db/'
 ADMIN[0]['images'][0]['params'] = {'source': 'NovelAI', 'verified': True, 'via': 'text'}
 ADMIN[0]['negative'] = ''
-ADMIN[0]['images'][0].update(rawTag='first image detail', negative='first image negative')
+ADMIN[0]['images'][0].update(rawTag='first image detail', negative='first image negative',
+                             file='/r2/' + PROTECTED_PREFIX + 'thumb.png', original='/r2/' + PROTECTED_PREFIX + 'original.png')
 ADMIN[0]['images'].append({'file': '/qa/2-b.svg', 'rawTag': 'second image detail', 'negative': ''})
 ADMIN[0]['duplicateImages'] = [{'index': 0, 'ids': ['相同文件样例']}]
 HISTORICAL = dict(fixture_entry(1, '历史公开作品'), id='0', status='approved',
@@ -62,6 +65,12 @@ class Server(Handler):
         if path == '/api/admin/community/moderation':
             return self.reply({'ok': True, 'moderation': {'mode': 'enforce', 'online': True,
                                'heartbeat': {'at': 1, 'available': False}}})
+        if path == '/api/admin/community/asset':
+            key = parse_qs(urlparse(self.path).query).get('key', [''])[0]
+            assert self.headers.get('authorization') == 'Bearer local-fixture'
+            assert key in {PROTECTED_PREFIX + 'thumb.png', PROTECTED_PREFIX + 'original.png'}
+            REVIEW_ASSETS.append(key)
+            return self.reply(png(2), content_type='image/png')
         if path == '/api/admin/community/stats':
             rows = [*ADMIN, HISTORICAL]
             counts = {s: sum(row['status'] == s for row in rows) for s in ('pending', 'approved', 'rejected')}
@@ -513,6 +522,11 @@ def main(out=OUT):
 
         navigate(cdp, base + '/review.html')
         wait_for(cdp, "!document.querySelector('#app').hidden", 'review login')
+        cdp.eval("""(() => {
+            const revoke = URL.revokeObjectURL;
+            window.revokedReviewMedia = [];
+            URL.revokeObjectURL = url => { revokedReviewMedia.push(url); revoke(url); };
+        })()""")
         wait_for(cdp, "document.querySelector('[data-moderation-nav]').textContent.includes('中转站暂不可用')", 'show degraded provider independently of runner heartbeat')
         click('#communityTopicBtn')
         wait_for(cdp, "!document.querySelector('#communityTopicDialog [type=submit]').disabled", 'load editable topic')
@@ -526,7 +540,32 @@ def main(out=OUT):
         assert '已验证原图参数' in cdp.eval("document.querySelector('.review-signals').innerText")
         assert '相同文件样例' in cdp.eval("document.querySelector('.review-signals').innerText")
         assert cdp.eval("document.querySelector('#editPrompt').value") == 'first image detail'
+        wait_for(cdp, """[...document.querySelectorAll('[data-protected-image]')].filter(image => image.naturalWidth === 32).length === 3""",
+                 'protected moderation thumbnails load in queue and editor')
+        assert set(REVIEW_ASSETS) == {PROTECTED_PREFIX + 'thumb.png'}
+        original_link = '[data-cover-preview]'
+        click(original_link)
+        wait_for(cdp, "document.querySelector('.review-image-preview img:not([hidden])')?.naturalWidth === 32",
+                 'protected original opens in the image preview')
+        assert REVIEW_ASSETS[-1] == PROTECTED_PREFIX + 'original.png'
+        original_blob = cdp.eval("document.querySelector('.review-image-preview img').src")
+        cdp.eval("document.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, key:'a'}))")
+        assert ADMIN[0]['status'] == 'pending'
+        cdp.command('Input.dispatchKeyEvent', {'type': 'keyDown', 'key': 'Escape', 'code': 'Escape', 'windowsVirtualKeyCode': 27})
+        cdp.command('Input.dispatchKeyEvent', {'type': 'keyUp', 'key': 'Escape', 'code': 'Escape', 'windowsVirtualKeyCode': 27})
+        wait_for(cdp, "!document.querySelector('.review-image-preview')", 'close protected original preview')
+        assert original_blob in cdp.eval('revokedReviewMedia')
+        assert cdp.eval("document.querySelector('#detail').dataset.open === 'true'")
+        row_blob = cdp.eval("document.querySelector('#list [data-protected-image]').src")
+        click('#reloadBtn')
+        wait_for(cdp, """[...document.querySelectorAll('[data-protected-image]')].filter(image => image.naturalWidth === 32).length === 3""",
+                 'reload protected review queue')
+        assert row_blob in cdp.eval('revokedReviewMedia')
+        cover_blob = cdp.eval("document.querySelector('[data-cover-preview-image]').src")
         click('input[name="coverIndex"][value="1"]')
+        assert cdp.eval("document.querySelector('[data-cover-preview-image]').getAttribute('src')") == '/qa/2-b.svg'
+        assert cdp.eval("document.querySelector('[data-cover-preview]').getAttribute('href')") == '/qa/2-b.svg'
+        assert cover_blob in cdp.eval('revokedReviewMedia')
         assert cdp.eval("document.querySelector('#editNegative').value") == 'first image negative'
         fill('#editNegative', '')
         fill('#editTitle','仍在编辑的详情标题')
@@ -612,6 +651,15 @@ def main(out=OUT):
         wait_for(cdp, "Boolean(document.querySelector('#dashboardPanel [data-open-published]'))", 'dashboard feature shortcut')
         click('#dashboardPanel [data-open-published]')
         wait_for(cdp, f"{history_row} && !{history_row}.textContent.includes('预览精选')", 'dashboard opens the saved catalog')
+        click(f'[data-pick-id="{ADMIN[0]["id"]}"]')
+        click('input[name="coverIndex"][value="0"]')
+        wait_for(cdp, "document.querySelector('[data-cover-preview-image]')?.naturalWidth === 32", 'preview the imported cover again')
+        cdp.eval("window.confirm = () => true")
+        active_blob = cdp.eval("document.querySelector('[data-cover-preview-image]').src")
+        click('#logoutBtn')
+        wait_for(cdp, "document.querySelector('#app').hidden", 'review logout')
+        assert active_blob in cdp.eval('revokedReviewMedia')
+        assert not cdp.eval("document.querySelector('img[data-protected-image][src]') !== null")
         check_no_errors(cdp)
         (out / 'composer-report.json').write_text(json.dumps({
             'status': 'PASS', 'atlasUnclaimedRequests': atlas_requests, 'inspectionSubmitRequests': 0,
@@ -623,7 +671,8 @@ def main(out=OUT):
                                    'refresh active receipts', 'session recovery without local hint', 'preview formal deletion link',
                                    'ignore dismissed merge preview', 'late logout keeps newly signed in account'],
             'previewFeatured': ['dashboard', 'empty pending', 'feature', 'refresh', 'clear', 'excluded from batch'],
-            'moderationReview': ['provider outage with live runner', 'automatic approval filter', 'manually overturned rejection']
+            'moderationReview': ['provider outage with live runner', 'automatic approval filter', 'manually overturned rejection',
+                                 'restricted images in queue and editor', 'lazy original preview', 'revoke on close, switch and logout']
         }, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         print('PASS atlas and site search, local inspection, gallery drafts, batch retry, account login with draft, claim, filters, session withdrawal, topic, review hotkeys, mobile controls')
         return 0

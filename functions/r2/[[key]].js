@@ -1,10 +1,55 @@
 'use strict';
 
-// GET /r2/community/... — 从绑定的桶里读图片
-// 仅当环境变量 STRINGS_PUBLIC_BASE=/r2 时会被前端用到（本地 wrangler dev 调试）；
-// 线上默认直连 R2 公开地址，不走这里。
-export async function onRequestGet({ env, params }) {
-  if (!env.STRINGS_BUCKET) return new Response('no bucket', { status: 503 });
+import { accountsReady, readSession } from '../_account.js';
+import { submissionOwner } from '../_account-submissions.js';
+import { publicCommunityEntry, safeForActivity } from '../_community-hub.js';
+import {
+  COMMUNITY_ASSET_KEY_RE, normalizeCommunityRecord, protectedCommunityContentType, PROTECTED_COMMUNITY_MEDIA_PREFIX,
+} from '../_lib.js';
+import { canonicalKey, readCanonical } from '../_record-store.js';
+
+const protectedHeaders = {
+  'cache-control': 'private, no-store',
+  'cdn-cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+};
+
+async function protectedCommunityImage(env, request, key) {
+  const unavailable = (message = 'not found', status = 404) => new Response(message, { status, headers: protectedHeaders });
+  const id = COMMUNITY_ASSET_KEY_RE.exec(key)?.[1];
+  const contentType = protectedCommunityContentType(key);
+  if (!id || !contentType) return unavailable();
+  const bucket = env.STRINGS_BUCKET;
+  try {
+    const current = await readCanonical(bucket, 'community', id);
+    if (!current || current.deleted || !['approved', 'pending'].includes(current.status)) return unavailable();
+    const record = normalizeCommunityRecord(current.record, current.status);
+    if (record.withdrawnAt) return unavailable();
+    const thumbnail = record.images.some(image => image.key === key);
+    if (current.status === 'approved') {
+      if (!publicCommunityEntry(record) || !record.images.some(image => image.key === key || image.origKey === key)) return unavailable();
+    } else {
+      if (!thumbnail || !request || !safeForActivity(record) || !accountsReady(env)) return unavailable();
+      const session = await readSession(env, request);
+      if (!session || await submissionOwner(env, id) !== session.userId) return unavailable();
+    }
+    const object = await bucket.get(key);
+    if (!object) return unavailable();
+    // 取图期间发生下架、撤回或替换时，旧版本失去授权。
+    const latest = await bucket.head(canonicalKey('community', id));
+    if (latest?.etag !== current.etag) {
+      await object.body?.cancel?.();
+      return unavailable();
+    }
+    return new Response(object.body, { headers: { ...protectedHeaders, 'content-type': contentType } });
+  } catch {
+    return unavailable('temporarily unavailable', 503);
+  }
+}
+
+// 旧图片入口保留；受保护图片只在此路由按权威记录状态提供。
+export async function onRequestGet({ env, params, request }) {
+  if (!env.STRINGS_BUCKET) return new Response('no bucket', { status: 503, headers: protectedHeaders });
   const parts = Array.isArray(params.key) ? params.key : [params.key || ''];
   let key;
   try {
@@ -12,6 +57,7 @@ export async function onRequestGet({ env, params }) {
   } catch {
     return new Response('bad key', { status: 400 });
   }
+  if (key.startsWith(PROTECTED_COMMUNITY_MEDIA_PREFIX)) return protectedCommunityImage(env, request, key);
   if (!key.startsWith('community/img/')) return new Response('forbidden', { status: 403 });
   const obj = await env.STRINGS_BUCKET.get(key);
   if (!obj) return new Response('not found', { status: 404 });

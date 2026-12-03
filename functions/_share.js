@@ -1,7 +1,7 @@
 'use strict';
 
 import { createAtlasDataReader } from './_atlas_data.js';
-import { readCommunityRecord, toEntry } from './_lib.js';
+import { readCommunityRecord, toEntry, PROTECTED_COMMUNITY_MEDIA_URL_PREFIX } from './_lib.js';
 import { findProductionEntry } from './_community-preview.js';
 
 const APP_SHELL_PATH = '/index.html';
@@ -391,13 +391,15 @@ async function resolveCommunityShareCard(context, path) {
   if (entry.nsfw || ['restricted', 'r18', 'nsfw', 'r18g'].includes(rating)
       || entry.images?.some(image => image?.label === 'nsfw')) return fallback;
   const selectedImage = entry.images[Math.min(imageNumber - 1, Math.max(0, entry.images.length - 1))];
+  const file = selectedImage?.file;
+  const selectedUrl = file?.startsWith(PROTECTED_COMMUNITY_MEDIA_URL_PREFIX) ? new URL(file, origin).href : file;
   const canonical = new URL(canonicalShareUrl(origin, 'community', entry.id));
   if (imageNumber > 1) canonical.searchParams.set('image', String(imageNumber));
   return {
     kind: 'entry',
     title: `${entry.title || '随手分享'} · 共创广场 | ${SITE_NAME}`,
     description: entry.comment || SITE_DESCRIPTION,
-    image: safeImage(selectedImage && { ...selectedImage, url: selectedImage.file, alt: entry.title }),
+    image: safeImage(selectedImage && { ...selectedImage, url: selectedUrl, alt: entry.title }),
     canonicalUrl: canonical.href,
     targetUrl: target.href,
     safe: true,

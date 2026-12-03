@@ -5,6 +5,7 @@ import {
   feedbackProgressStatus, feedbackProgressInfo, feedbackProgressBadgeClass, isCatalogItem, batchItems,
 } from './state.js';
 import { renderCommunityDetail, renderFeedbackDetail, verifyPendingParams } from './editor.js';
+import { clearProtectedImages, loadProtectedImages, reviewImageSource } from './media.js';
 import { reviewSignals } from './review-signals.js';
 import { moderationLabel, moderationReasonLine, moderationFilterOptions } from './moderation.js';
 
@@ -303,6 +304,7 @@ export function renderToolbar() {
 
 export function renderList() {
   const list = $('#list');
+  clearProtectedImages(list);
   const empty = $('#empty');
   empty.textContent = '暂无内容';
   if (state.view === 'dashboard') {
@@ -318,6 +320,7 @@ export function renderList() {
   }
   const items = currentItems();
   list.innerHTML = items.map(contentRow).join('');
+  loadProtectedImages(list);
   empty.hidden = items.length > 0;
   if (!items.length && !state.items.length && state.status === 'pending' && state.previewCatalog) {
     empty.innerHTML = '暂无待审投稿 <button type="button" class="soft-btn" data-open-published>查看已发布作品 · 管理预览精选</button>';
@@ -326,6 +329,7 @@ export function renderList() {
 
 export function renderDetail() {
   const detail = $('#detail');
+  clearProtectedImages(detail);
   const hasOpenDetail = state.view === 'feedback'
     ? !!selectedFeedback()
     : state.view !== 'dashboard' && !!selectedItem();
@@ -338,6 +342,7 @@ export function renderDetail() {
   else {
     const item = selectedItem();
     detail.innerHTML = renderCommunityDetail(item);
+    loadProtectedImages(detail);
     if (item) verifyPendingParams(item); // 隐写声明后台自动复检（异步，内部自兜错误）
   }
 }
@@ -351,7 +356,7 @@ function contentRow(item) {
     const id = escAttr(item.id);
     const signals = reviewSignals(item).map(signal => `<span class="badge ${signal.tone}">${escHtml(signal.text)}</span>`).join('');
     return `<article class="content-row queue-review-card ${state.selectedId === item.id ? 'on' : ''}" data-id="${id}" aria-selected="${state.selectedId === item.id}">
-      <div class="queue-cover">${img ? `<img class="thumb" loading="lazy" src="${escAttr(img.file)}" alt="${escAttr(item.title || '作品封面')}">` : '<div class="thumb empty">无图</div>'}
+      <div class="queue-cover">${img ? `<img class="thumb" loading="lazy" ${reviewImageSource(img.file)} alt="${escAttr(item.title || '作品封面')}">` : '<div class="thumb empty">无图</div>'}
         <input type="checkbox" data-select-id="${id}"${checked} aria-label="选择 ${escAttr(item.title)}"></div>
       <div class="row-main"><div class="review-signals">${signals}${item.nsfw ? '<span class="badge red">NSFW</span>' : ''}</div>
         <h3>${escHtml(item.title || '未命名投稿')}</h3>
@@ -368,7 +373,7 @@ function contentRow(item) {
   return `
     <article class="content-row ${state.selectedId === item.id ? 'on' : ''}" data-id="${escAttr(item.id)}" aria-selected="${state.selectedId === item.id}">
       ${catalog ? '' : `<input type="checkbox" data-select-id="${escAttr(item.id)}"${checked}${state.busy ? ' disabled' : ''} aria-label="选择 ${escAttr(item.title)}">`}
-      ${img ? `<img class="thumb" src="${escAttr(img.file)}" loading="lazy" alt="">` : '<div class="thumb empty">无图</div>'}
+      ${img ? `<img class="thumb" ${reviewImageSource(img.file)} loading="lazy" alt="">` : '<div class="thumb empty">无图</div>'}
       <div class="row-main">
         <div class="row-title">
           <b>${escHtml(item.title || '未命名投稿')}</b>

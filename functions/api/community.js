@@ -4,15 +4,10 @@ import {
   json, emptyCollection, normalizeImageFile,
   normCategory, communityCategoriesFromEntries,
 } from '../_lib.js';
-import { ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries, safeForActivity } from '../_community-hub.js';
+import { ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries, publicCommunityEntry } from '../_community-hub.js';
 import { readCommunityLikeSnapshot } from '../_engagements.js';
 import { communityEntryId } from '../../site/assets/community/constants.js';
 import { mergePreviewEntries, readFeaturedProductionCatalog, readProductionCatalog, usesProductionCatalog } from '../_community-preview.js';
-
-// 2026-11-30 起 NSFW 作品临时下架（维护者要求）：广场列表和法典词条下的返图都不出，作品记录原样留在后台，
-// 审核后台照常能看、能改。恢复展示时把这里改回 false。
-const HIDE_NSFW = true;
-const publicCommunityEntry = entry => Boolean(entry) && typeof entry === 'object' && (!HIDE_NSFW || safeForActivity(entry));
 
 function normalizeCommunityData(data) {
   const empty = emptyCollection();

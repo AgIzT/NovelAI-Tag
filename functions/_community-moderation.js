@@ -7,7 +7,7 @@ import { NSFW_SUBMISSIONS_CLOSED } from '../site/assets/community/constants.js';
 import {
   err, cleanLine, findCommunityRecord, imagePromptFields, listCommunityRecords, normalizeCommunityRecord, COMMUNITY_CATEGORIES,
   communityDuplicateHints,
-  rebuildCommunityAfterWrite, validId,
+  rebuildCommunityAfterWrite, validId, COMMUNITY_ASSET_KEY_RE, protectedCommunityContentType, PROTECTED_COMMUNITY_MEDIA_PREFIX,
 } from './_lib.js';
 import { canonicalKey } from './_record-store.js';
 
@@ -236,16 +236,17 @@ export function normalizeModeration(input, { digest, mode, now = Date.now() }) {
 }
 
 // 管理端浏览器做隐写复检、服务器做签名核验都要原图字节；r2.dev 公开域给不了 CORS 干净的字节流。
-export const COMMUNITY_ASSET_KEY_RE = /^community\/img\/[0-9a-fA-F-]{8,40}\/[\w][\w.-]*$/;
-
 export async function serveCommunityAsset(env, key) {
-  if (!COMMUNITY_ASSET_KEY_RE.test(key)) return err('图片 key 无效');
+  const protectedImage = typeof key === 'string' && key.startsWith(PROTECTED_COMMUNITY_MEDIA_PREFIX);
+  const contentType = protectedImage ? protectedCommunityContentType(key) : '';
+  if (!COMMUNITY_ASSET_KEY_RE.test(key) || (protectedImage && !contentType)) return err('图片 key 无效');
   const obj = await env.STRINGS_BUCKET.get(key);
   if (!obj) return err('图片不存在', 404);
   return new Response(obj.body, {
     headers: {
-      'content-type': obj.httpMetadata?.contentType || 'application/octet-stream',
-      'cache-control': 'no-store',
+      'content-type': contentType || obj.httpMetadata?.contentType || 'application/octet-stream',
+      'cache-control': protectedImage ? 'private, no-store' : 'no-store',
+      ...(protectedImage && { 'cdn-cache-control': 'no-store', 'x-content-type-options': 'nosniff' }),
     },
   });
 }

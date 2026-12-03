@@ -1,4 +1,5 @@
 import { accountsReady, isSameOriginWrite, readSession } from './_account.js';
+import { enabledFlag } from './_engagements.js';
 import { safeForActivity } from './_community-hub.js';
 import { ownerReceipt, withdrawSubmission } from './_community-owner.js';
 import { findCommunityRecord, hasPublicHistory, imageUrl, normalizeImageFile, rebuildCommunityAfterWrite, recoverLegacyPublicHistory,
@@ -69,16 +70,20 @@ export async function settleAccountBatch(env, userId, afterId, mode) {
   if (!env.STRINGS_BUCKET) throw new Error('community storage unavailable');
   const catalogs = new Map([[env.ACCOUNT_SUBMISSION_CATALOG || null, env]]);
   if (env.ACCOUNT_SUBMISSION_CATALOG === 'production') {
-    if (!env.ACCOUNT_PEER_STRINGS_BUCKET || !env.ACCOUNT_PEER_STRINGS_PUBLIC_BASE) throw new Error('preview community storage unavailable');
-    catalogs.set('preview', {
-      ...env, STRINGS_BUCKET: env.ACCOUNT_PEER_STRINGS_BUCKET,
-      STRINGS_PUBLIC_BASE: env.ACCOUNT_PEER_STRINGS_PUBLIC_BASE, ADMIN_TOKEN: undefined,
-    });
+    const peerBucket = env.ACCOUNT_PEER_STRINGS_BUCKET;
+    const peerPublicBase = env.ACCOUNT_PEER_STRINGS_PUBLIC_BASE;
+    if (peerBucket && peerPublicBase) {
+      catalogs.set('preview', { ...env, STRINGS_BUCKET: peerBucket, STRINGS_PUBLIC_BASE: peerPublicBase, ADMIN_TOKEN: undefined });
+    } else if (peerBucket || peerPublicBase || !enabledFlag(env.ACCOUNT_PREVIEW_CATALOG_RETIRED)) {
+      throw new Error('preview community storage unavailable');
+    }
+  }
+  if (page.some(({ catalog }) => catalog && !catalogs.has(catalog))) {
+    throw new Error('submission catalog unavailable');
   }
   const syncPublic = new Set();
   try {
     for (const { submission_id: id, catalog } of page) {
-      if (catalog && !catalogs.has(catalog)) throw new Error('submission catalog unavailable');
       const targets = catalog ? [catalogs.get(catalog)] : [...catalogs.values()];
       const matches = (await Promise.all(targets.map(async target => ({
         target, found: await findCommunityRecord(target, id),

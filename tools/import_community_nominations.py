@@ -91,7 +91,7 @@ def plan_entry(item, source, stage, seen_hashes):
     for idx in [cover, *(i for i in range(len(images)) if i != cover)]:
         image = images[idx]
         key = image.get("origKey") or ""
-        if not re.fullmatch(rf"community/img/{re.escape(ident)}/{idx+1}\.orig\.(png|jpg|jpeg|webp)", key):
+        if not re.fullmatch(rf"community/(?:img|protected-img)/{re.escape(ident)}/{idx+1}\.orig\.(png|jpg|jpeg|webp)", key):
             raise ValueError(f"第 {idx + 1} 张缺少可核对的原图")
         expected = image.get("sha256") or ""
         if not re.fullmatch(r"[a-f0-9]{64}", expected):

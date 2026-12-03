@@ -65,13 +65,16 @@ export function mutateCommunity(action, body = {}) {
   });
 }
 
-// 取社区图片原始字节（隐写复检用；r2.dev 公开域拿不到 CORS 干净的字节流）
-export async function fetchCommunityAsset(key) {
+// 取社区图片字节，用于受限图预览和隐写复检。
+export async function fetchCommunityAsset(key, signal) {
   const res = await fetch('/api/admin/community/asset?key=' + encodeURIComponent(key), {
     headers: { authorization: 'Bearer ' + token() },
+    signal,
   });
+  signal?.throwIfAborted();
   if (res.status === 401) {
     const data = await res.json().catch(() => ({}));
+    signal?.throwIfAborted();
     throw unauthorizedError(data.error);
   }
   if (!res.ok) throw new Error('HTTP ' + res.status);

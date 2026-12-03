@@ -5,6 +5,7 @@ import {
   feedbackProgressBadgeClass, escHtml, escAttr, formatDate, isCatalogItem,
 } from './state.js';
 import { fetchCommunityAsset, mutateCommunity } from './api.js';
+import { reviewImageSource, setReviewImage } from './media.js';
 import { readImageParams } from '../community/png-metadata.js';
 import { reviewSignals } from './review-signals.js';
 import { renderModerationDetail } from './moderation.js';
@@ -268,7 +269,7 @@ function renderImageGallery(images, coverIndex, title, itemId = '', viewOnly = f
     <section class="detail-media${images.length > 1 ? ' has-thumbs' : ''}" aria-label="投稿图片" data-gallery-item="${escAttr(itemId)}">
       <div class="detail-stage">
         <a class="detail-stage-link" data-cover-preview href="${escAttr(coverFull)}" target="_blank" rel="noopener" aria-label="查看原图：${escAttr(coverAlt)}">
-          <img data-cover-preview-image src="${escAttr(cover.file)}" alt="${escAttr(coverAlt)}">
+          <img data-cover-preview-image ${reviewImageSource(cover.file)} alt="${escAttr(coverAlt)}">
           <span class="stage-open-hint" data-cover-hint>${cover.original ? '查看原图 ↗' : '查看大图 ↗'}</span>
         </a>
         <span class="stage-count"><span data-cover-position>第 ${coverIndex + 1} 张</span> / ${images.length}</span>
@@ -277,9 +278,9 @@ function renderImageGallery(images, coverIndex, title, itemId = '', viewOnly = f
       ${images.length > 1 ? `
         <div class="image-strip" role="radiogroup" aria-label="${viewOnly ? '浏览图片' : '选择封面'}">
           ${images.map((image, index) => `
-            <label class="image-choice${index === coverIndex ? ' is-cover' : ''}" data-cover-choice data-image-src="${escAttr(image.file)}" data-image-full="${escAttr(image.original || image.file)}" data-image-index="${index}" data-params-text="${escAttr(paramsBadgeText(image.params))}" data-has-original="${image.original ? '1' : ''}">
+            <label class="image-choice${index === coverIndex ? ' is-cover' : ''}" data-cover-choice data-image-src="${escAttr(image.file)}" data-image-full="${escAttr(image.original || image.file)}" data-image-alt="${escAttr(`${title} · 第 ${index + 1} 张`)}" data-image-index="${index}" data-params-text="${escAttr(paramsBadgeText(image.params))}" data-has-original="${image.original ? '1' : ''}">
               <input type="radio" name="${viewOnly ? 'galleryIndex' : 'coverIndex'}" value="${index}"${index === coverIndex ? ' checked' : ''} aria-label="${viewOnly ? `查看第 ${index + 1} 张` : `设第 ${index + 1} 张为封面`}">
-              <span class="image-choice-frame"><img src="${escAttr(image.file)}" loading="lazy" alt=""><i class="param-mini" data-params-mini="${index}" title="${escAttr(paramsBadgeText(image.params))}"${image.params ? '' : ' hidden'}>✦</i></span>
+              <span class="image-choice-frame"><img ${reviewImageSource(image.file)} loading="lazy" alt=""><i class="param-mini" data-params-mini="${index}" title="${escAttr(paramsBadgeText(image.params))}"${image.params ? '' : ' hidden'}>✦</i></span>
               <span class="image-choice-caption"><span>第 ${index + 1} 张</span><b>${viewOnly ? '当前' : '封面'}</b></span>
             </label>
           `).join('')}
@@ -318,8 +319,15 @@ if (typeof document !== 'undefined') {
     const position = panel.querySelector('[data-cover-position]');
     const hint = panel.querySelector('[data-cover-hint]');
     const badge = panel.querySelector('[data-params-badge]');
-    if (full && preview) preview.href = full;
-    if (src && image) image.src = src;
+    const alt = choice?.dataset.imageAlt || '';
+    if (full && preview) {
+      preview.href = full;
+      preview.setAttribute('aria-label', `查看原图：${alt}`);
+    }
+    if (src && image) {
+      image.alt = alt;
+      setReviewImage(image, src);
+    }
     if (position) position.textContent = `第 ${index + 1} 张`;
     if (hint) hint.textContent = choice?.dataset.hasOriginal ? '查看原图 ↗' : '查看大图 ↗';
     if (badge && choice) {
