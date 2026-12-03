@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { lastSyncedLabel, sizeLabel, snapshotLabel, syncStatusMeta, viewState } from '../site/assets/app/account-ui-state.js';
 import { claimAccountSubmissions, currentUser, deleteAccount, listAccountSubmissions, requestCode, signIn, signOut, updateAccountProfile } from '../site/assets/app/account-client.js';
 import {
-  AVATAR_PRESETS, PROFILE_LIMITS, avatarEquals, avatarInitial, clampCropState, clearLocalProfile, displayIdentity, isSafeAvatarSrc, mergeUserProfile, normalizeAvatar, normalizeDisplayName, readLocalProfile, validateDisplayName, writeLocalProfile,
+  AVATAR_PRESETS, PROFILE_LIMITS, avatarEquals, avatarInitial, clampCropState, clearLocalProfile, displayIdentity, exportCroppedAvatar, isSafeAvatarSrc, mergeUserProfile, normalizeAvatar, normalizeDisplayName, readLocalProfile, validateDisplayName, writeLocalProfile,
 } from '../site/assets/app/account-profile.js';
 import { loginForSubmissions, submissionAccountState, updateSubmissionAccount } from '../site/assets/app/account-slots.js';
 
@@ -328,5 +328,72 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
     updateAccountProfile({ displayName: '越权改名' }, { storage, expectedUserId: 'u-1' }),
     { code: 'ACCOUNT_CHANGED' },
   );
+}
+
+// 界面传入的是合并过的账号（带 displayName/avatar/profileSource），本机登录标记也带 displayName；
+// 保存后必须立刻拿到新资料，另一个标签页重合并也要读到新值。服务端给过的资料仍以服务端为准。
+{
+  const map = new Map();
+  const storage = {
+    getItem: k => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: k => map.delete(k),
+  };
+  storage.setItem('fadian-account-hint', JSON.stringify({ id: 'u-9', uid: 10009, emailMasked: 'c***@qq.com' }));
+  const me = async () => Response.json({ ok: true, user: { id: 'u-9', uid: 10009, emailMasked: 'c***@qq.com', createdAt: 1 } });
+  const signedIn = await currentUser({ storage, fetch: me });
+  assert.equal(signedIn.profileSource, 'default');
+
+  const first = await updateAccountProfile(
+    { displayName: '星尘', avatar: { kind: 'preset', preset: 'aurora' } },
+    { storage, expectedUserId: 'u-9', user: signedIn },
+  );
+  assert.equal(first.user.displayName, '星尘', '保存后立刻显示新名称');
+  assert.deepEqual(first.user.avatar, { kind: 'preset', preset: 'aurora' });
+
+  const second = await updateAccountProfile({ displayName: '月光', avatar: null }, { storage, expectedUserId: 'u-9', user: first.user });
+  assert.equal(second.user.displayName, '月光', '在已合并的账号上再改一次');
+  assert.equal(second.user.avatar, null);
+
+  const viaHint = await updateAccountProfile({ displayName: '第三次' }, { storage, expectedUserId: 'u-9' });
+  assert.equal(viaHint.user.displayName, '第三次', '本机登录标记里的旧名称不能盖过刚保存的值');
+
+  writeLocalProfile('u-9', { displayName: '别的标签页改的' }, storage);
+  assert.equal(mergeUserProfile(viaHint.user, storage).displayName, '别的标签页改的', '跨标签页重合并读到新值');
+
+  const serverUser = mergeUserProfile({ id: 'u-9', emailMasked: 'c***@qq.com', displayName: '服务端名', avatar: null }, storage);
+  assert.equal(mergeUserProfile(serverUser, storage).displayName, '服务端名', '服务端资料重合并后不被本机覆盖');
+}
+
+// 名称上限与投稿署名上限一致，避免自动填进投稿表单后被服务端截断；本机旧的超长名称截短保留。
+{
+  const { LIMITS } = await import('../site/assets/community/constants.js');
+  assert.equal(PROFILE_LIMITS.maxNameLength, LIMITS.submitter);
+  const map = new Map([['fadian-account-profile-v1', JSON.stringify({ 'u-long': { displayName: '长'.repeat(24), avatar: null } })]]);
+  const storage = { getItem: k => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k) };
+  assert.equal(readLocalProfile('u-long', storage)?.displayName, '长'.repeat(PROFILE_LIMITS.maxNameLength));
+}
+
+// 导出头像时铺的中性底色不能被清掉，否则透明 PNG 回退 JPEG 时透明处发黑。
+{
+  const ops = [];
+  const ctx = {
+    set fillStyle(_v) {}, set imageSmoothingEnabled(_v) {}, set imageSmoothingQuality(_v) {},
+    fillRect: () => ops.push('fillRect'), clearRect: () => ops.push('clearRect'), drawImage: () => ops.push('drawImage'),
+  };
+  const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: { createElement: () => ({ width: 0, height: 0, getContext: () => ctx, toDataURL: mime => `data:${mime};base64,QUJD` }) },
+  });
+  try {
+    const exported = exportCroppedAvatar({}, 400, 300, { zoom: 1, offsetX: 0, offsetY: 0 });
+    assert.equal(exported.mime, 'image/webp');
+    const filled = ops.indexOf('fillRect');
+    assert.ok(filled >= 0 && !ops.slice(filled).includes('clearRect'), `底色铺上后不得再清空：${ops.join(',')}`);
+  } finally {
+    if (documentDescriptor) Object.defineProperty(globalThis, 'document', documentDescriptor);
+    else delete globalThis.document;
+  }
 }
 console.log('PASS account UI: sync states, profile avatar/name, submission login, account-bound pagination and claims, multi-batch withdrawal or anonymizing');

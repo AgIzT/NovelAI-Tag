@@ -5,7 +5,8 @@
 export const ACCOUNT_PROFILE_KEY = 'fadian-account-profile-v1';
 
 export const PROFILE_LIMITS = Object.freeze({
-  maxNameLength: 24,
+  // 名称会自动填进投稿署名，须与 community/constants.js 的 LIMITS.submitter 一致（测试有防漂移断言）。
+  maxNameLength: 20,
   maxAvatarSourceBytes: 5 * 1024 * 1024,
   avatarOutputSize: 256,
   maxAvatarDataUrlBytes: 96 * 1024,
@@ -179,7 +180,9 @@ export function readLocalProfile(userId, storage) {
   const entry = readAllLocalProfiles(storage)[userId];
   if (!entry || typeof entry !== 'object') return null;
   const nameCheck = validateDisplayName(entry.displayName || '');
-  const displayName = nameCheck.ok ? nameCheck.value : '';
+  // 上限曾是 24 字，本机已存的超长名称截短保留，不整个丢掉。
+  const displayName = nameCheck.ok ? nameCheck.value
+    : nameCheck.length > PROFILE_LIMITS.maxNameLength ? [...nameCheck.value].slice(0, PROFILE_LIMITS.maxNameLength).join('').trim() : '';
   const avatar = normalizeAvatar(entry.avatar);
   if (!displayName && !avatar) return null;
   return { displayName, avatar, updatedAt: Number(entry.updatedAt) || 0 };
@@ -215,11 +218,14 @@ export function clearLocalProfile(userId, storage) {
 }
 
 // 合并服务端账号与本机预览资料：服务端一旦返回 displayName / avatar 字段即以服务端为准。
+// 合并结果自己也带这两个字段；profileSource 为 local / default 的对象再次合并时要重新读本机，
+// 否则保存后的当前页和其它标签页只能拿到旧资料。
 export function mergeUserProfile(user, storage) {
   if (!user || typeof user !== 'object') return user;
-  const hasServerName = typeof user.displayName === 'string';
-  const hasServerAvatar = Object.prototype.hasOwnProperty.call(user, 'avatar')
-    || Object.prototype.hasOwnProperty.call(user, 'avatarUrl');
+  const mergedLocally = user.profileSource === 'local' || user.profileSource === 'default';
+  const hasServerName = !mergedLocally && typeof user.displayName === 'string';
+  const hasServerAvatar = !mergedLocally && (Object.prototype.hasOwnProperty.call(user, 'avatar')
+    || Object.prototype.hasOwnProperty.call(user, 'avatarUrl'));
   const local = readLocalProfile(user.id, storage);
 
   const rawName = hasServerName ? user.displayName : (local?.displayName || '');
@@ -278,7 +284,7 @@ export function loadAvatarImageFile(file) {
   });
 }
 
-function drawCroppedToContext(ctx, size, img, width, height, state) {
+function drawCroppedToContext(ctx, size, img, width, height, state, background = '') {
   const clamped = clampCropState(width, height, state);
   const baseScale = size / Math.min(width, height);
   const drawW = width * baseScale * clamped.zoom;
@@ -286,6 +292,10 @@ function drawCroppedToContext(ctx, size, img, width, height, state) {
   const x = (size - drawW) / 2 + clamped.offsetX * size;
   const y = (size - drawH) / 2 + clamped.offsetY * size;
   ctx.clearRect(0, 0, size, size);
+  if (background) {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, size, size);
+  }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, x, y, drawW, drawH);
@@ -313,10 +323,8 @@ export function exportCroppedAvatar(img, width, height, state) {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('浏览器不支持头像裁剪');
-  // 填充中性底色以防透明 PNG 导出 JPEG 时变黑
-  ctx.fillStyle = '#181a24';
-  ctx.fillRect(0, 0, size, size);
-  drawCroppedToContext(ctx, size, img, width, height, state);
+  // 清空画布后再铺中性底色，以防透明 PNG 导出 JPEG 时变黑
+  drawCroppedToContext(ctx, size, img, width, height, state, '#181a24');
 
   const tries = [
     ['image/webp', 0.86],

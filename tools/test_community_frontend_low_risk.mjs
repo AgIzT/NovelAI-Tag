@@ -78,9 +78,10 @@ const SUBMIT_CATEGORIES = ['随手分享'];
 const SUBMIT_DISABLED = false;
 const SUBMIT_DISABLED_MESSAGE = '';
 const readImageParams = (...args) => globalThis.${testKey}.readImageParams(...args);
+const safeStorageGet = key => globalThis.${testKey}.storage?.[key] ?? null;
 const safeStorageSet = () => true;
 const saveOwnerRecord = () => true;
-const submissionAccountState = () => ({ available:false, user:null });
+const submissionAccountState = () => globalThis.${testKey}.account || ({ available:false, user:null });
 const titleFor = item => item.title;
 const homepage = value => value;
 const submissionBody = () => new FormData();
@@ -312,6 +313,47 @@ ${editorSource}`;
     if (documentDescriptor) Object.defineProperty(globalThis, 'document', documentDescriptor);
     else delete globalThis.document;
     delete globalThis.__adminEditor401Test;
+  }
+}
+
+// 账号名称只在打开表单或表单开着时刚登录各自动填一次；用户清空署名后，重绘不得填回。
+{
+  const control = () => ({ hidden: false, disabled: false, textContent: '' });
+  const strip = { hidden: false, parts: { span: control(), '[data-submit-login]': control() }, querySelector(selector) { return this.parts[selector]; } };
+  const name = { value: '' };
+  const elements = new Map([
+    ['#subAccount', strip], ['#subName', name], ['#subAuthorUrl', { value: '' }], ['#subMore', { open: false }],
+    ['#subErr', { textContent: '' }], ['[data-bind-submission]', control()],
+  ]);
+  const key = '__communitySubmitAccountName';
+  const fixture = globalThis[key] = { mask: { open: false }, form: { reset() {} }, elements, toasts: [], storage: {}, account: { available: true, user: { id: 'u', displayName: '星尘' } } };
+  const source = (await submitModuleSource(key)) + '\nexport { paintAccount, reset };\n';
+  try {
+    const { paintAccount, reset } = await import(asDataModule(source));
+    reset();
+    assert.equal(name.value, '星尘', '打开表单时用账号名称作默认署名');
+    name.value = '';
+    paintAccount();
+    assert.equal(name.value, '', '清空署名后重绘不得填回');
+
+    fixture.account = { available: true, user: null };
+    reset();
+    assert.equal(name.value, '');
+    fixture.account = { available: true, user: { id: 'u', displayName: '星尘' } };
+    paintAccount();
+    assert.equal(name.value, '星尘', '表单开着时刚登录，补填一次');
+    name.value = '';
+    paintAccount();
+    assert.equal(name.value, '', '补填后再清空也不得填回');
+
+    fixture.storage = { 'fadian-community-author-v1': JSON.stringify({ name: '老署名' }) };
+    reset();
+    assert.equal(name.value, '老署名', '本机存过的署名优先');
+    name.value = '';
+    paintAccount();
+    assert.equal(name.value, '');
+  } finally {
+    delete globalThis[key];
   }
 }
 

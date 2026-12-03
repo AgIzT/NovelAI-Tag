@@ -30,6 +30,7 @@ let addQueue = Promise.resolve();
 let onSubmitted = null;
 let unlinkedReceipts = [];
 let bindingReceipts = false;
+let nameSettled = false;
 
 function readAuthor() {
   try { return JSON.parse(safeStorageGet(AUTHOR_PREF)) || {}; } catch { return {}; }
@@ -238,9 +239,11 @@ function paintAccount() {
   const { available, user } = submissionAccountState();
   // 已登录时这一栏没有要做的事，整栏不显示（投稿照常自动关联账号）。
   strip.hidden = !available || Boolean(user);
+  // 账号名称只在打开表单时、或表单开着时刚登录补填一次；用户清空后不再填回。
   const nameInput = $('#subName');
-  if (user?.displayName && nameInput && !nameInput.value.trim() && !readAuthor().name) {
-    nameInput.value = user.displayName;
+  if (!nameSettled && nameInput) {
+    if (nameInput.value.trim()) nameSettled = true;
+    else if (user?.displayName) { nameInput.value = user.displayName; nameSettled = true; }
   }
   strip.querySelector('span').textContent = '当前为免登录投稿，管理凭据仅存在本机浏览器。';
   strip.querySelector('[data-submit-login]').disabled = busy;
@@ -291,6 +294,7 @@ function reset() {
   const author = readAuthor();
   const accountName = submissionAccountState().user?.displayName || '';
   $('#subName').value = author.name || accountName; $('#subAuthorUrl').value = author.url || '';
+  nameSettled = Boolean(author.name || accountName);
   $('#subMore').open = false;
   showError(); paint();
 }

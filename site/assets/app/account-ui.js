@@ -7,7 +7,7 @@ import { bindBackdropDismiss, bindOutsideDismiss, closeMask, configureMask, isMa
 import { animateUi, setButtonBusy, shakeInvalid } from './ui-motion.js';
 import { closeMoreMenu } from './ui.js';
 import {
-  ACCOUNT_HINT_KEY, AccountError, PROFILE_API_ENABLED, changeEmail, currentUser, deleteAccount, listAccountSubmissions, normalizeEmail, readAccountHint, requestCode, signIn, signOut, updateAccountProfile,
+  ACCOUNT_HINT_KEY, AccountError, changeEmail, currentUser, deleteAccount, listAccountSubmissions, normalizeEmail, readAccountHint, requestCode, signIn, signOut, updateAccountProfile,
 } from './account-client.js';
 import {
   ACCOUNT_PROFILE_KEY, AVATAR_PRESETS, PROFILE_LIMITS, avatarEquals, avatarInitial, clampCropState, displayIdentity, drawAvatarCropCanvas, exportCroppedAvatar, findAvatarPreset, loadAvatarImageFile, mergeUserProfile, validateDisplayName,
@@ -1298,7 +1298,7 @@ export function openProfile({ back, historyMode } = {}) {
   const initialProfile = activeProfile();
   const initialName = initialProfile.displayName || '';
   const initialAvatar = initialProfile.avatar || null;
-  const initialTab = initialAvatar?.kind === 'preset' ? 'preset' : 'upload';
+  const initialTab = initialAvatar?.kind === 'image' ? 'upload' : 'preset';
   const leave = () => (back ? back() : closeDialog());
 
   showDialog({
@@ -1306,7 +1306,7 @@ export function openProfile({ back, historyMode } = {}) {
     html: `<header class="acct-modal-head">
         <div>
           <h2 id="accountProfileTitle">自定义头像与名称</h2>
-          <p>显示在账号栏与共创默认署名中，随时可恢复默认。</p>
+          <p>显示在账号栏与共创默认署名中。</p>
         </div>
         <button class="acct-modal-close ui-press" type="button" aria-label="关闭" data-leave>×</button>
       </header>
@@ -1359,9 +1359,20 @@ export function openProfile({ back, historyMode } = {}) {
             <div><h3>自定义头像</h3></div>
             <button class="panel-action is-sm" type="button" data-avatar-reset${initialAvatar ? '' : ' disabled'}>恢复默认</button>
           </div>
-          <div class="seg-tabs acct-avatar-tabs" role="tablist" aria-label="头像来源" style="--seg-count:2;--seg-index:${initialTab === 'preset' ? 1 : 0}">
-            <button type="button" role="tab" data-av-tab="upload" aria-selected="${initialTab === 'upload'}">上传图片</button>
+          <div class="seg-tabs acct-avatar-tabs" role="tablist" aria-label="头像来源" style="--seg-count:2;--seg-index:${initialTab === 'upload' ? 1 : 0}">
             <button type="button" role="tab" data-av-tab="preset" aria-selected="${initialTab === 'preset'}">预设色卡</button>
+            <button type="button" role="tab" data-av-tab="upload" aria-selected="${initialTab === 'upload'}">上传图片</button>
+          </div>
+
+          <div data-av-pane="preset"${initialTab === 'preset' ? '' : ' hidden'}>
+            <div class="acct-preset-grid" role="radiogroup" aria-label="预设色卡头像" data-preset-grid>
+              ${AVATAR_PRESETS.map(preset => `
+                <button class="acct-preset-card ui-press" type="button" role="radio" data-preset="${preset.id}" aria-checked="${initialAvatar?.kind === 'preset' && initialAvatar.preset === preset.id}">
+                  <span class="acct-avatar is-preset is-md" style="--av-bg:${preset.bg};--av-fg:${preset.fg}" data-preset-initial aria-hidden="true"></span>
+                  <span class="acct-preset-label">${esc(preset.label)}</span>
+                  <span class="acct-preset-check" aria-hidden="true">✓</span>
+                </button>`).join('')}
+            </div>
           </div>
 
           <div data-av-pane="upload"${initialTab === 'upload' ? '' : ' hidden'}>
@@ -1407,26 +1418,12 @@ export function openProfile({ back, historyMode } = {}) {
             </div>
           </div>
 
-          <div data-av-pane="preset"${initialTab === 'preset' ? '' : ' hidden'}>
-            <div class="acct-preset-grid" role="radiogroup" aria-label="预设色卡头像" data-preset-grid>
-              ${AVATAR_PRESETS.map(preset => `
-                <button class="acct-preset-card ui-press" type="button" role="radio" data-preset="${preset.id}" aria-checked="${initialAvatar?.kind === 'preset' && initialAvatar.preset === preset.id}">
-                  <span class="acct-avatar is-preset is-md" style="--av-bg:${preset.bg};--av-fg:${preset.fg}" data-preset-initial aria-hidden="true"></span>
-                  <span class="acct-preset-label">${esc(preset.label)}</span>
-                  <span class="acct-preset-check" aria-hidden="true">✓</span>
-                </button>`).join('')}
-            </div>
-          </div>
-
           <p class="inline-error" role="alert" data-av-error hidden></p>
         </section>
       </div>
-      <footer class="acct-modal-foot acct-profile-foot">
-        <span class="acct-foot-note">${PROFILE_API_ENABLED ? '' : '当前暂存本机浏览器'}</span>
-        <div class="acct-foot-actions">
-          <button class="panel-action is-sm" type="button" data-leave>${back ? '返回' : '取消'}</button>
-          <button class="panel-action is-primary is-sm" type="button" data-save disabled><span data-label>保存资料</span></button>
-        </div>
+      <footer class="acct-modal-foot">
+        <button class="panel-action is-sm" type="button" data-leave>${back ? '返回' : '取消'}</button>
+        <button class="panel-action is-primary is-sm" type="button" data-save disabled><span data-label>保存资料</span></button>
       </footer>`,
     mount(panel) {
       const nameInput = panel.querySelector('#accountDisplayNameInput');
@@ -1527,7 +1524,7 @@ export function openProfile({ back, historyMode } = {}) {
       };
 
       const switchAvTab = tab => {
-        const idx = tab === 'preset' ? 1 : 0;
+        const idx = avTabButtons.findIndex(button => button.dataset.avTab === tab);
         avTabs.style.setProperty('--seg-index', String(idx));
         avTabButtons.forEach(btn => btn.setAttribute('aria-selected', String(btn.dataset.avTab === tab)));
         for (const pane of panel.querySelectorAll('[data-av-pane]')) pane.hidden = pane.dataset.avPane !== tab;

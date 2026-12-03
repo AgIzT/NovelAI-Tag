@@ -212,7 +212,10 @@ export async function updateAccountProfile({ displayName = '', avatar = null } =
     }
     const stored = writeLocalProfile(accountId, { displayName: nameCheck.value, avatar: normalizedAvatar }, options.storage);
     if (!stored.ok) throw new AccountError('STORAGE_WRITE_FAILED', stored.error);
-    const baseUser = options.user || readAccountHint(options.storage) || { id: accountId };
+    // 本机登录标记和传入的账号都可能带着旧名称；去掉资料字段再合并，才能读到刚存进本机的值。
+    const {
+      displayName: _name, avatar: _avatar, avatarUrl: _avatarUrl, profileSource: _source, ...baseUser
+    } = options.user || readAccountHint(options.storage) || { id: accountId };
     const account = mergeUserProfile({ ...baseUser, id: accountId }, options.storage);
     writeHint(options.storage, account);
     return { user: account, savedTo: 'local' };
