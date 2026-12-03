@@ -7,8 +7,11 @@ import { bindBackdropDismiss, bindOutsideDismiss, closeMask, configureMask, isMa
 import { animateUi, setButtonBusy, shakeInvalid } from './ui-motion.js';
 import { closeMoreMenu } from './ui.js';
 import {
-  ACCOUNT_HINT_KEY, AccountError, changeEmail, currentUser, deleteAccount, listAccountSubmissions, normalizeEmail, readAccountHint, requestCode, signIn, signOut,
+  ACCOUNT_HINT_KEY, AccountError, PROFILE_API_ENABLED, changeEmail, currentUser, deleteAccount, listAccountSubmissions, normalizeEmail, readAccountHint, requestCode, signIn, signOut, updateAccountProfile,
 } from './account-client.js';
+import {
+  ACCOUNT_PROFILE_KEY, AVATAR_PRESETS, PROFILE_LIMITS, avatarEquals, avatarInitial, clampCropState, displayIdentity, drawAvatarCropCanvas, exportCroppedAvatar, findAvatarPreset, loadAvatarImageFile, mergeUserProfile, validateDisplayName,
+} from './account-profile.js';
 import { favoritesSync } from './favorites-sync.js';
 import { librarySnapshot } from './favorites-library-store.js';
 import { createLibraryBackup, createLibraryRestorePlan, parseLibraryBackup } from './favorites-library-core.js';
@@ -53,6 +56,8 @@ const ICONS = Object.freeze({
   history: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>',
   submissions: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 10h8M8 14h5"/></svg>',
   logout: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  upload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/></svg>',
 });
 
 const sync = favoritesSync();
@@ -100,6 +105,30 @@ function captureAccountAction() {
 function uidLabel() {
   const uid = ui.user?.uid ?? ui.lastUid ?? readAccountHint()?.uid;
   return Number.isInteger(uid) ? `UID ${uid}` : '';
+}
+
+function activeProfile() {
+  if (ui.user) return mergeUserProfile(ui.user);
+  const hint = readAccountHint();
+  if (hint) return mergeUserProfile({ id: hint.id, uid: hint.uid ?? ui.lastUid ?? null, emailMasked: hint.emailMasked || ui.lastEmail || '' });
+  return { id: '', uid: ui.lastUid ?? null, emailMasked: ui.lastEmail || '', displayName: '', avatar: null };
+}
+
+function avatarHtml(profile, { size = 'md', showDefaultIcon = true } = {}) {
+  const avatar = profile?.avatar || null;
+  const initial = avatarInitial(profile?.displayName, profile?.uid, profile?.emailMasked);
+  if (avatar?.kind === 'image' && avatar.src) {
+    return `<span class="acct-avatar is-image is-${size}" aria-hidden="true"><img src="${esc(avatar.src)}" alt=""></span>`;
+  }
+  if (avatar?.kind === 'preset') {
+    const preset = findAvatarPreset(avatar.preset) || AVATAR_PRESETS[0];
+    return `<span class="acct-avatar is-preset is-${size}" style="--av-bg:${preset.bg};--av-fg:${preset.fg}" aria-hidden="true">${esc(initial)}</span>`;
+  }
+  if (profile?.displayName) {
+    return `<span class="acct-avatar is-monogram is-${size}" aria-hidden="true">${esc(initial)}</span>`;
+  }
+  if (!showDefaultIcon) return '';
+  return `<span class="acct-avatar is-default is-${size}" aria-hidden="true">${ICONS.user}</span>`;
 }
 
 /* ---------- 弹窗外壳（一个遮罩，换内容；返回键、Esc、焦点交给 modal.js） ---------- */
@@ -652,12 +681,33 @@ export function openAccount(tab = 'overview', historyMode) {
   closePopover();
   if (!ui.user) { openLogin({ historyMode }); return; }
   const index = Math.max(0, TABS.indexOf(tab));
+  const profile = activeProfile();
+  const id = displayIdentity(profile, emailMasked());
   const created = ui.user.createdAt ? new Date(ui.user.createdAt) : null;
-  const createdLabel = created ? ` · 注册于 ${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}` : '';
+  const createdLabel = created ? `注册于 ${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}` : '';
+  const metaParts = [id.secondary || (!id.hasCustomName ? emailMasked() : ''), createdLabel].filter(Boolean);
   const labels = ['概览与同步', '云端历史', '安全与注销'];
   showDialog({
     name: 'account:' + TABS[index], size: 'wide', labelledBy: 'accountModalTitle', historyMode,
-    html: head('accountModalTitle', '我的账号', `<b>${esc(emailMasked())}</b>${uidLabel() ? ' · ' + uidLabel() : ''}${createdLabel}`) + `
+    html: `<header class="acct-modal-head is-profile">
+        <div class="acct-head-identity">
+          <button class="acct-avatar-trigger ui-press" type="button" data-edit-profile title="修改头像与名称" aria-label="修改头像与名称">
+            ${avatarHtml(profile, { size: 'lg' })}
+            <span class="acct-avatar-edit-dot" aria-hidden="true">${ICONS.edit}</span>
+          </button>
+          <div class="acct-head-copy">
+            <div class="acct-head-title-row">
+              <h2 id="accountModalTitle"${id.hasCustomName ? '' : ' class="is-mono"'}>${esc(id.primary || '我的账号')}</h2>
+              ${uidLabel() ? `<span class="ap-tag">${esc(uidLabel())}</span>` : ''}
+            </div>
+            ${metaParts.length ? `<p>${metaParts.map((part, i) => i === 0 && part.includes('@') ? `<b>${esc(part)}</b>` : esc(part)).join(' · ')}</p>` : ''}
+          </div>
+        </div>
+        <div class="acct-head-controls">
+          <button class="panel-action is-sm" type="button" data-edit-profile>编辑资料</button>
+          <button class="acct-modal-close ui-press" type="button" aria-label="关闭" data-dialog-close>×</button>
+        </div>
+      </header>` + `
       <div class="acct-modal-body">
         <div class="seg-tabs" role="tablist" aria-label="我的账号" style="--seg-count:3;--seg-index:${index};margin-bottom:14px">
           ${TABS.map((name, i) => `<button type="button" role="tab" id="account-tab-${name}" aria-controls="accountTabContent" aria-selected="${i === index}" tabindex="${i === index ? 0 : -1}" data-tab="${name}">${labels[i]}</button>`).join('')}
@@ -665,6 +715,9 @@ export function openAccount(tab = 'overview', historyMode) {
         <div id="accountTabContent" role="tabpanel" data-tab-body></div>
       </div>`,
     mount(panel) {
+      for (const button of panel.querySelectorAll('[data-edit-profile]')) {
+        button.addEventListener('click', () => openProfile({ back: () => openAccount(TABS[index]) }));
+      }
       const tabs = panel.querySelector('[role="tablist"]');
       const buttons = [...tabs.querySelectorAll('[data-tab]')];
       const content = panel.querySelector('[data-tab-body]');
@@ -1235,6 +1288,409 @@ async function finishLocalAccountAction(account) {
   return true;
 }
 
+/* ---------- 6. 自定义头像与名称 ---------- */
+
+export function openProfile({ back, historyMode } = {}) {
+  closePopover();
+  if (!ui.user) { openLogin({ historyMode }); return; }
+  const account = captureAccountAction();
+  if (!account) return;
+  const initialProfile = activeProfile();
+  const initialName = initialProfile.displayName || '';
+  const initialAvatar = initialProfile.avatar || null;
+  const initialTab = initialAvatar?.kind === 'preset' ? 'preset' : 'upload';
+  const leave = () => (back ? back() : closeDialog());
+
+  showDialog({
+    name: 'profile', size: 'wide', labelledBy: 'accountProfileTitle', historyMode, onEscape: leave,
+    html: `<header class="acct-modal-head">
+        <div>
+          <h2 id="accountProfileTitle">自定义头像与名称</h2>
+          <p>显示在账号栏与共创默认署名中，随时可恢复默认。</p>
+        </div>
+        <button class="acct-modal-close ui-press" type="button" aria-label="关闭" data-leave>×</button>
+      </header>
+      <div class="acct-modal-body">
+        <section class="acct-preview-strip" aria-label="多场景实时预览">
+          <div class="acct-preview-cell">
+            <span class="acct-preview-kicker">顶栏</span>
+            <div class="acct-preview-sample">
+              <span class="acct-preview-topbar-chip">
+                <span data-preview-avatar="sm"></span>
+                <i class="sync-dot" aria-hidden="true"></i>
+              </span>
+            </div>
+          </div>
+          <div class="acct-preview-cell">
+            <span class="acct-preview-kicker">账号卡片</span>
+            <div class="acct-preview-sample acct-preview-card">
+              <span data-preview-avatar="md"></span>
+              <span class="acct-preview-card-copy">
+                <b data-preview-name></b>
+                <small data-preview-sub></small>
+              </span>
+            </div>
+          </div>
+          <div class="acct-preview-cell">
+            <span class="acct-preview-kicker">共创署名</span>
+            <div class="acct-preview-sample">
+              <span class="acct-preview-byline">
+                <span data-preview-avatar="xs"></span>
+                <b data-preview-byline-name></b>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <section class="acct-section">
+          <div class="acct-name-head">
+            <label class="acct-field-label" for="accountDisplayNameInput">显示名称</label>
+            <span class="acct-name-count" data-name-count>0 / ${PROFILE_LIMITS.maxNameLength}</span>
+          </div>
+          <div class="acct-inline">
+            <input id="accountDisplayNameInput" class="panel-input" type="text" maxlength="${PROFILE_LIMITS.maxNameLength}" autocomplete="nickname" placeholder="留空则显示打码邮箱" value="${esc(initialName)}">
+            <button class="panel-action is-sm" type="button" data-clear-name${initialName ? '' : ' hidden'}>清空</button>
+          </div>
+          <p class="inline-error" role="alert" data-name-error hidden></p>
+        </section>
+
+        <section class="acct-section">
+          <div class="acct-section-head">
+            <div><h3>自定义头像</h3></div>
+            <button class="panel-action is-sm" type="button" data-avatar-reset${initialAvatar ? '' : ' disabled'}>恢复默认</button>
+          </div>
+          <div class="seg-tabs acct-avatar-tabs" role="tablist" aria-label="头像来源" style="--seg-count:2;--seg-index:${initialTab === 'preset' ? 1 : 0}">
+            <button type="button" role="tab" data-av-tab="upload" aria-selected="${initialTab === 'upload'}">上传图片</button>
+            <button type="button" role="tab" data-av-tab="preset" aria-selected="${initialTab === 'preset'}">预设色卡</button>
+          </div>
+
+          <div data-av-pane="upload"${initialTab === 'upload' ? '' : ' hidden'}>
+            <input class="acct-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-av-file>
+            <div class="acct-avatar-drop" data-av-drop tabindex="0" role="button" aria-label="选择或拖入头像图片"${initialAvatar?.kind === 'image' ? ' hidden' : ''}>
+              <span class="acct-avatar-drop-ico" aria-hidden="true">${ICONS.upload}</span>
+              <div class="acct-avatar-drop-copy">
+                <b>选择或拖入图片</b>
+                <small>PNG / JPG / WebP，最大 5 MB；自动裁为 256×256 并清除原图元数据。</small>
+              </div>
+            </div>
+            <div class="acct-avatar-current" data-av-current${initialAvatar?.kind === 'image' ? '' : ' hidden'}>
+              <span data-current-img></span>
+              <div class="acct-avatar-current-copy">
+                <b>当前自定义头像</b>
+                <small>点击右侧更换图片，或直接把新图拖到这里。</small>
+              </div>
+              <button class="panel-action is-sm" type="button" data-av-pick>更换图片</button>
+            </div>
+            <div class="acct-crop-box" data-av-crop hidden>
+              <div class="acct-crop-stage-wrap">
+                <div class="acct-crop-stage" data-crop-stage>
+                  <canvas class="acct-crop-canvas" data-crop-canvas aria-label="拖拽调整头像构图"></canvas>
+                  <div class="acct-crop-viewfinder" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+                </div>
+                <div class="acct-crop-controls">
+                  <div class="acct-crop-zoom-head">
+                    <span>缩放</span>
+                    <b data-zoom-label>100%</b>
+                  </div>
+                  <div class="acct-crop-zoom-row">
+                    <button class="acct-zoom-btn ui-press" type="button" data-zoom-step="-0.15" aria-label="缩小">−</button>
+                    <input class="acct-zoom-range" type="range" min="${PROFILE_LIMITS.minZoom}" max="${PROFILE_LIMITS.maxZoom}" step="0.02" value="1" aria-label="裁剪缩放" data-zoom-range>
+                    <button class="acct-zoom-btn ui-press" type="button" data-zoom-step="0.15" aria-label="放大">+</button>
+                  </div>
+                  <div class="acct-crop-actions">
+                    <button class="panel-action is-sm" type="button" data-crop-reset>复位构图</button>
+                    <button class="panel-action is-sm" type="button" data-av-pick>换一张</button>
+                  </div>
+                  <p class="inline-hint">拖拽画面调整位置，滚轮或滑块缩放。导出时自动去除原图元数据。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div data-av-pane="preset"${initialTab === 'preset' ? '' : ' hidden'}>
+            <div class="acct-preset-grid" role="radiogroup" aria-label="预设色卡头像" data-preset-grid>
+              ${AVATAR_PRESETS.map(preset => `
+                <button class="acct-preset-card ui-press" type="button" role="radio" data-preset="${preset.id}" aria-checked="${initialAvatar?.kind === 'preset' && initialAvatar.preset === preset.id}">
+                  <span class="acct-avatar is-preset is-md" style="--av-bg:${preset.bg};--av-fg:${preset.fg}" data-preset-initial aria-hidden="true"></span>
+                  <span class="acct-preset-label">${esc(preset.label)}</span>
+                  <span class="acct-preset-check" aria-hidden="true">✓</span>
+                </button>`).join('')}
+            </div>
+          </div>
+
+          <p class="inline-error" role="alert" data-av-error hidden></p>
+        </section>
+      </div>
+      <footer class="acct-modal-foot acct-profile-foot">
+        <span class="acct-foot-note">${PROFILE_API_ENABLED ? '' : '当前暂存本机浏览器'}</span>
+        <div class="acct-foot-actions">
+          <button class="panel-action is-sm" type="button" data-leave>${back ? '返回' : '取消'}</button>
+          <button class="panel-action is-primary is-sm" type="button" data-save disabled><span data-label>保存资料</span></button>
+        </div>
+      </footer>`,
+    mount(panel) {
+      const nameInput = panel.querySelector('#accountDisplayNameInput');
+      const nameCount = panel.querySelector('[data-name-count]');
+      const clearName = panel.querySelector('[data-clear-name]');
+      const nameError = panel.querySelector('[data-name-error]');
+      const resetAvatarBtn = panel.querySelector('[data-avatar-reset]');
+      const fileInput = panel.querySelector('[data-av-file]');
+      const dropZone = panel.querySelector('[data-av-drop]');
+      const currentWrap = panel.querySelector('[data-av-current]');
+      const currentImgSlot = panel.querySelector('[data-current-img]');
+      const cropBox = panel.querySelector('[data-av-crop]');
+      const cropStage = panel.querySelector('[data-crop-stage]');
+      const cropCanvas = panel.querySelector('[data-crop-canvas]');
+      const zoomRange = panel.querySelector('[data-zoom-range]');
+      const zoomLabel = panel.querySelector('[data-zoom-label]');
+      const avError = panel.querySelector('[data-av-error]');
+      const saveBtn = panel.querySelector('[data-save]');
+      const avTabs = panel.querySelector('.acct-avatar-tabs');
+      const avTabButtons = [...avTabs.querySelectorAll('[data-av-tab]')];
+      const presetButtons = [...panel.querySelectorAll('[data-preset]')];
+
+      let draftAvatar = initialAvatar;
+      let cropImage = null;
+      let cropState = { zoom: 1, offsetX: 0, offsetY: 0 };
+      let previewRaf = 0;
+
+      const draftProfile = () => {
+        const check = validateDisplayName(nameInput.value);
+        return {
+          ...initialProfile,
+          displayName: check.ok ? check.value : initialName,
+          avatar: draftAvatar,
+        };
+      };
+
+      const isDirty = () => {
+        const check = validateDisplayName(nameInput.value);
+        const nameChanged = check.ok && check.value !== initialName;
+        const avatarChanged = Boolean(cropImage) || !avatarEquals(draftAvatar, initialAvatar);
+        return nameChanged || avatarChanged;
+      };
+
+      const syncSaveButton = () => {
+        const check = validateDisplayName(nameInput.value);
+        saveBtn.disabled = !check.ok || !isDirty();
+        resetAvatarBtn.disabled = !cropImage && !draftAvatar;
+      };
+
+      const paintCropAndPreviews = () => {
+        previewRaf = 0;
+        if (cropImage) {
+          cropState = drawAvatarCropCanvas(cropCanvas, cropImage.img, cropImage.width, cropImage.height, cropState);
+          zoomRange.value = String(cropState.zoom);
+          zoomLabel.textContent = `${Math.round(cropState.zoom * 100)}%`;
+        }
+        const profile = draftProfile();
+        const id = displayIdentity(profile, emailMasked());
+        const initial = avatarInitial(profile.displayName, profile.uid, profile.emailMasked);
+        panel.querySelector('[data-preview-name]').textContent = id.primary || '未命名';
+        panel.querySelector('[data-preview-sub]').textContent = [uidLabel(), id.secondary].filter(Boolean).join(' · ') || '邮箱账号';
+        panel.querySelector('[data-preview-byline-name]').textContent = profile.displayName || '匿名投稿';
+        for (const node of panel.querySelectorAll('[data-preset-initial]')) node.textContent = initial;
+        for (const slot of panel.querySelectorAll('[data-preview-avatar]')) {
+          const size = slot.dataset.previewAvatar;
+          if (cropImage) {
+            let mini = slot.querySelector('canvas');
+            if (!mini) {
+              slot.innerHTML = `<span class="acct-avatar is-image is-${size}" aria-hidden="true"><canvas class="acct-preview-canvas"></canvas></span>`;
+              mini = slot.querySelector('canvas');
+            }
+            drawAvatarCropCanvas(mini, cropImage.img, cropImage.width, cropImage.height, cropState);
+          } else {
+            slot.innerHTML = avatarHtml(profile, { size });
+          }
+        }
+        if (currentImgSlot && draftAvatar?.kind === 'image' && !cropImage) {
+          currentImgSlot.innerHTML = avatarHtml(profile, { size: 'lg' });
+        }
+        syncSaveButton();
+      };
+
+      const schedulePaint = () => {
+        if (!previewRaf) previewRaf = requestAnimationFrame(paintCropAndPreviews);
+      };
+
+      const syncUploadArea = () => {
+        const hasCrop = Boolean(cropImage);
+        const hasSavedImg = !hasCrop && draftAvatar?.kind === 'image';
+        cropBox.hidden = !hasCrop;
+        currentWrap.hidden = !hasSavedImg;
+        dropZone.hidden = hasCrop || hasSavedImg;
+      };
+
+      const syncPresets = () => {
+        const activeId = !cropImage && draftAvatar?.kind === 'preset' ? draftAvatar.preset : '';
+        presetButtons.forEach(button => button.setAttribute('aria-checked', String(button.dataset.preset === activeId)));
+      };
+
+      const switchAvTab = tab => {
+        const idx = tab === 'preset' ? 1 : 0;
+        avTabs.style.setProperty('--seg-index', String(idx));
+        avTabButtons.forEach(btn => btn.setAttribute('aria-selected', String(btn.dataset.avTab === tab)));
+        for (const pane of panel.querySelectorAll('[data-av-pane]')) pane.hidden = pane.dataset.avPane !== tab;
+        if (tab === 'upload' && cropImage) schedulePaint();
+      };
+
+      const acceptFile = async file => {
+        if (!file) return;
+        showError(avError, '');
+        try {
+          const loaded = await loadAvatarImageFile(file);
+          if (!panel.isConnected) return;
+          cropImage = loaded;
+          cropState = { zoom: 1, offsetX: 0, offsetY: 0 };
+          switchAvTab('upload');
+          syncUploadArea();
+          syncPresets();
+          schedulePaint();
+        } catch (failure) {
+          showError(avError, failure.message || '图片读取失败');
+          shakeInvalid(dropZone.hidden ? cropStage : dropZone);
+        }
+      };
+
+      const updateName = () => {
+        const raw = nameInput.value;
+        const check = validateDisplayName(raw);
+        nameCount.textContent = `${[...raw.trim()].length} / ${PROFILE_LIMITS.maxNameLength}`;
+        nameCount.classList.toggle('is-over', !check.ok);
+        clearName.hidden = !raw;
+        showError(nameError, check.ok ? '' : check.error);
+        schedulePaint();
+      };
+
+      for (const button of panel.querySelectorAll('[data-leave]')) button.addEventListener('click', leave);
+      nameInput.addEventListener('input', updateName);
+      clearName.addEventListener('click', () => { nameInput.value = ''; updateName(); nameInput.focus(); });
+
+      avTabButtons.forEach(btn => btn.addEventListener('click', () => switchAvTab(btn.dataset.avTab)));
+      presetButtons.forEach(btn => btn.addEventListener('click', () => {
+        showError(avError, '');
+        cropImage = null;
+        draftAvatar = { kind: 'preset', preset: btn.dataset.preset };
+        syncUploadArea();
+        syncPresets();
+        schedulePaint();
+      }));
+
+      resetAvatarBtn.addEventListener('click', () => {
+        showError(avError, '');
+        cropImage = null;
+        draftAvatar = null;
+        syncUploadArea();
+        syncPresets();
+        schedulePaint();
+      });
+
+      const triggerPick = () => { fileInput.value = ''; fileInput.click(); };
+      dropZone.addEventListener('click', triggerPick);
+      dropZone.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); triggerPick(); }
+      });
+      for (const btn of panel.querySelectorAll('[data-av-pick]')) btn.addEventListener('click', triggerPick);
+      fileInput.addEventListener('change', () => { if (fileInput.files?.[0]) void acceptFile(fileInput.files[0]); });
+
+      for (const target of [dropZone, currentWrap, cropStage]) {
+        target.addEventListener('dragover', event => { event.preventDefault(); target.classList.add('is-drag'); });
+        target.addEventListener('dragleave', () => target.classList.remove('is-drag'));
+        target.addEventListener('drop', event => {
+          event.preventDefault();
+          target.classList.remove('is-drag');
+          const file = event.dataTransfer?.files?.[0];
+          if (file) void acceptFile(file);
+        });
+      }
+
+      // 拖拽与滚轮缩放裁剪
+      let drag = null;
+      cropCanvas.addEventListener('pointerdown', event => {
+        if (!cropImage) return;
+        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, ox: cropState.offsetX, oy: cropState.offsetY };
+        cropCanvas.setPointerCapture?.(event.pointerId);
+        cropStage.classList.add('is-dragging');
+      });
+      cropCanvas.addEventListener('pointermove', event => {
+        if (!drag || drag.id !== event.pointerId || !cropImage) return;
+        const side = Math.max(1, cropCanvas.clientWidth || 196);
+        cropState = clampCropState(cropImage.width, cropImage.height, {
+          zoom: cropState.zoom,
+          offsetX: drag.ox + (event.clientX - drag.x) / side,
+          offsetY: drag.oy + (event.clientY - drag.y) / side,
+        });
+        schedulePaint();
+      });
+      const stopDrag = event => {
+        if (!drag || (event && drag.id !== event.pointerId)) return;
+        drag = null;
+        cropStage.classList.remove('is-dragging');
+      };
+      cropCanvas.addEventListener('pointerup', stopDrag);
+      cropCanvas.addEventListener('pointercancel', stopDrag);
+      cropCanvas.addEventListener('wheel', event => {
+        if (!cropImage) return;
+        event.preventDefault();
+        const delta = event.deltaY < 0 ? 0.1 : -0.1;
+        cropState = clampCropState(cropImage.width, cropImage.height, { ...cropState, zoom: cropState.zoom + delta });
+        schedulePaint();
+      }, { passive: false });
+
+      zoomRange.addEventListener('input', () => {
+        if (!cropImage) return;
+        cropState = clampCropState(cropImage.width, cropImage.height, { ...cropState, zoom: Number(zoomRange.value) });
+        schedulePaint();
+      });
+      for (const btn of panel.querySelectorAll('[data-zoom-step]')) {
+        btn.addEventListener('click', () => {
+          if (!cropImage) return;
+          cropState = clampCropState(cropImage.width, cropImage.height, { ...cropState, zoom: cropState.zoom + Number(btn.dataset.zoomStep) });
+          schedulePaint();
+        });
+      }
+      panel.querySelector('[data-crop-reset]').addEventListener('click', () => {
+        if (!cropImage) return;
+        cropState = { zoom: 1, offsetX: 0, offsetY: 0 };
+        schedulePaint();
+      });
+
+      saveBtn.addEventListener('click', async () => {
+        if (saveBtn.disabled || !account.current()) return;
+        const nameCheck = validateDisplayName(nameInput.value);
+        if (!nameCheck.ok) { showError(nameError, nameCheck.error); shakeInvalid(nameInput); nameInput.focus(); return; }
+        showError(avError, '');
+        busy(saveBtn, true, '保存中…');
+        try {
+          let nextAvatar = draftAvatar;
+          if (cropImage) {
+            const exported = exportCroppedAvatar(cropImage.img, cropImage.width, cropImage.height, cropState);
+            nextAvatar = { kind: 'image', src: exported.dataUrl };
+          }
+          const result = await updateAccountProfile(
+            { displayName: nameCheck.value, avatar: nextAvatar },
+            { expectedUserId: account.id, stillCurrent: account.current, user: ui.user },
+          );
+          if (!account.current()) return;
+          ui.user = result.user;
+          renderAll();
+          toast(result.savedTo === 'server' ? '已保存头像与名称' : '已保存头像与名称（暂存本机）');
+          leave();
+        } catch (failure) {
+          if (!saveBtn.isConnected) return;
+          busy(saveBtn, false, '保存资料');
+          showError(avError, failure.message || '资料未保存，重试一次');
+        }
+      });
+
+      syncUploadArea();
+      syncPresets();
+      updateName();
+      return () => { if (previewRaf) cancelAnimationFrame(previewRaf); };
+    },
+  });
+}
+
 /* ---------- 9. 隐私说明 ---------- */
 
 function openPrivacy({ back } = {}) {
@@ -1333,7 +1789,8 @@ function ensureAnchor() {
     closePopover({ focusButton: true });
     if (action === 'relogin') { openLogin(); return; }
     if (action === 'merge') { connectSync({ interactive: true }); return; }
-    if (action === 'account') openAccount('overview');
+    if (action === 'profile') openProfile();
+    else if (action === 'account') openAccount('overview');
     else if (action === 'history') openAccount('history');
     else if (action === 'logout') requestLogout();
   });
@@ -1377,9 +1834,20 @@ function renderPopover(options = {}) {
   const state = currentState();
   const meta = currentMeta();
   const tone = matrixTone(state);
+  const profile = activeProfile();
+  const id = displayIdentity(profile, emailMasked());
   popover.innerHTML = `
     <div class="ap-head">
-      <div class="ap-identity"><span class="ap-email">${esc(emailMasked())}</span><span class="ap-tag">${esc(uidLabel() || '邮箱账号')}</span></div>
+      <div class="ap-identity">
+        <button class="ap-profile-link ui-press" type="button" data-pop="profile" title="修改头像与名称">
+          ${avatarHtml(profile, { size: 'md' })}
+          <span class="ap-id-copy">
+            <span class="${id.hasCustomName ? 'ap-name' : 'ap-email'}">${esc(id.primary)}</span>
+            <small class="ap-id-sub">${esc([id.secondary, uidLabel() || '邮箱账号'].filter(Boolean).join(' · '))}</small>
+          </span>
+        </button>
+        <button class="ap-edit-btn ui-press" type="button" data-pop="profile" aria-label="编辑资料" title="编辑资料">${ICONS.edit}</button>
+      </div>
       <div class="ap-sync-row is-${tone}">
         <div class="ap-sync-info">
           ${syncMatrixHtml(state)}
@@ -1405,8 +1873,18 @@ function renderAnchor() {
   loginPill.hidden = signedIn;
   iconButton.hidden = !signedIn;
   const state = currentState();
-  const dot = iconButton.querySelector('.sync-dot');
-  dot.className = 'sync-dot' + ({ syncing: ' is-syncing', pending: ' is-pending', unlinked: ' is-pending', error: ' is-error', expired: ' is-expired' }[state] || '');
+  if (signedIn) {
+    const profile = activeProfile();
+    const id = displayIdentity(profile, emailMasked());
+    const avatarMarkup = avatarHtml(profile, { size: 'sm', showDefaultIcon: false });
+    const hasVisual = Boolean(avatarMarkup);
+    iconButton.classList.toggle('has-avatar', hasVisual);
+    const label = id.hasCustomName ? `${id.displayName} · 账号与同步` : '账号与同步';
+    iconButton.title = label;
+    iconButton.setAttribute('aria-label', label);
+    const dotClass = 'sync-dot' + ({ syncing: ' is-syncing', pending: ' is-pending', unlinked: ' is-pending', error: ' is-error', expired: ' is-expired' }[state] || '');
+    iconButton.innerHTML = `${hasVisual ? avatarMarkup : ICONS.user}<i class="${dotClass}" aria-hidden="true"></i>`;
+  }
   if (!signedIn) closePopover();
   else if (!popover.hidden) renderPopover();
   document.getElementById('moreBtn')?.classList.toggle('has-account-alert', ui.available && (state === 'error' || state === 'expired'));
@@ -1432,6 +1910,7 @@ function ensureMoreGroup() {
     const historyMode = MOBILE() ? 'replace' : 'push';
     closeMoreMenu();
     if (action === 'login' || action === 'relogin') openLogin({ historyMode });
+    else if (action === 'profile') openProfile({ historyMode });
     else if (action === 'account') openAccount('overview', historyMode);
     else if (action === 'merge') connectSync({ interactive: true });
     else if (action === 'sync') sync.syncNow();
@@ -1454,6 +1933,8 @@ function renderMoreGroup() {
   const state = currentState();
   const meta = currentMeta();
   const tone = matrixTone(state);
+  const profile = activeProfile();
+  const id = displayIdentity(profile, emailMasked());
   const syncAct = state === 'expired'
     ? '<button class="more-account-sync-btn is-primary ui-press" type="button" data-more="relogin">重登</button>'
     : state === 'unlinked'
@@ -1462,7 +1943,13 @@ function renderMoreGroup() {
   moreGroup.innerHTML = `
     <div class="more-account-card">
       <div class="more-account-card-top">
-        <b>${esc(emailMasked())}</b>
+        <button class="more-account-id ui-press" type="button" data-more="profile" title="修改头像与名称">
+          ${avatarHtml(profile, { size: 'sm' })}
+          <span class="more-account-id-copy">
+            <b${id.hasCustomName ? ' class="is-plain"' : ''}>${esc(id.primary)}</b>
+            ${id.secondary ? `<em>${esc(id.secondary)}</em>` : ''}
+          </span>
+        </button>
         ${uidLabel() ? `<span class="ap-tag">${esc(uidLabel())}</span>` : ''}
       </div>
       <div class="more-account-sync is-${tone}">
@@ -1518,13 +2005,14 @@ function renderSlot(el) {
     if (!show) return;
     const meta = currentMeta();
     const tone = matrixTone(ui.user ? state : 'guest');
+    const id = displayIdentity(activeProfile(), emailMasked());
     el.innerHTML = `
       <section class="acct-slot-bar is-${tone}">
         <div class="acct-slot-lead">
           ${syncMatrixHtml(ui.user ? state : 'guest')}
           <div class="acct-slot-copy">
             <h3>账号云端同步</h3>
-            <p>${ui.user ? `${esc(emailMasked())} · ${esc(meta.title)}（${esc(meta.sub)}）` : '登录账号后，各设备自动保持收藏一致。'}</p>
+            <p>${ui.user ? `${esc(id.primary)} · ${esc(meta.title)}（${esc(meta.sub)}）` : '登录账号后，各设备自动保持收藏一致。'}</p>
           </div>
         </div>
         ${ui.user
@@ -1539,12 +2027,17 @@ function renderSlot(el) {
     const meta = currentMeta();
     const signedIn = Boolean(ui.user) || ui.expired;
     const tone = matrixTone(signedIn ? state : 'guest');
+    const profile = activeProfile();
+    const id = displayIdentity(profile, emailMasked());
+    const leadVisual = signedIn
+      ? (avatarHtml(profile, { size: 'md', showDefaultIcon: false }) || syncMatrixHtml(state))
+      : syncMatrixHtml('guest');
     el.innerHTML = `
       <div class="acct-slot-bar is-${tone} account-settings-summary">
         <div class="acct-slot-lead">
-          ${syncMatrixHtml(signedIn ? state : 'guest')}
+          ${leadVisual}
           <div class="acct-slot-copy">
-            <h3${signedIn ? ' class="is-mono"' : ''}>${signedIn ? esc(emailMasked()) : '登录账号'}</h3>
+            <h3${signedIn && !id.hasCustomName ? ' class="is-mono"' : ''}>${signedIn ? esc(id.primary) : '登录账号'}</h3>
             <p>${signedIn ? `${uidLabel() ? esc(uidLabel()) + ' · ' : ''}${esc(meta.title)} · ${esc(meta.sub)}` : '跨设备同步收藏与管理共创投稿'}</p>
           </div>
         </div>
@@ -1644,7 +2137,7 @@ async function detect() {
     if (failure.code === 'UNAVAILABLE') { setAvailable(false); return; }
     if (hint) {
       // 断网或服务出错：按本机标记先显示账号，同步引擎会报「等待联网」。
-      ui.user = { id: hint.id, uid: hint.uid ?? null, emailMasked: hint.emailMasked, createdAt: 0 };
+      ui.user = mergeUserProfile({ id: hint.id, uid: hint.uid ?? null, emailMasked: hint.emailMasked, createdAt: 0 });
       ui.verified = false;
       setAvailable(true);
       sync.start({ userId: hint.id }).catch(() => {});
@@ -1653,6 +2146,13 @@ async function detect() {
 }
 
 function onStorage(event) {
+  if (event.key === ACCOUNT_PROFILE_KEY) {
+    if (ui.user) {
+      ui.user = mergeUserProfile(ui.user);
+      renderAll();
+    }
+    return;
+  }
   if (event.key !== ACCOUNT_HINT_KEY) return;
   const hint = readAccountHint();
   if (ui.user && ui.user.id !== hint?.id) {

@@ -238,6 +238,10 @@ function paintAccount() {
   const { available, user } = submissionAccountState();
   // 已登录时这一栏没有要做的事，整栏不显示（投稿照常自动关联账号）。
   strip.hidden = !available || Boolean(user);
+  const nameInput = $('#subName');
+  if (user?.displayName && nameInput && !nameInput.value.trim() && !readAuthor().name) {
+    nameInput.value = user.displayName;
+  }
   strip.querySelector('span').textContent = '当前为免登录投稿，管理凭据仅存在本机浏览器。';
   strip.querySelector('[data-submit-login]').disabled = busy;
   const limit = $('#subBatchLimit');
@@ -285,7 +289,8 @@ function reset() {
     field.removeAttribute('aria-invalid'); field.removeAttribute('aria-errormessage');
   }
   const author = readAuthor();
-  $('#subName').value = author.name || ''; $('#subAuthorUrl').value = author.url || '';
+  const accountName = submissionAccountState().user?.displayName || '';
+  $('#subName').value = author.name || accountName; $('#subAuthorUrl').value = author.url || '';
   $('#subMore').open = false;
   showError(); paint();
 }

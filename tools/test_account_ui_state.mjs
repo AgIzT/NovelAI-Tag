@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 
 import { lastSyncedLabel, sizeLabel, snapshotLabel, syncStatusMeta, viewState } from '../site/assets/app/account-ui-state.js';
-import { claimAccountSubmissions, currentUser, deleteAccount, listAccountSubmissions, requestCode, signIn, signOut } from '../site/assets/app/account-client.js';
+import { claimAccountSubmissions, currentUser, deleteAccount, listAccountSubmissions, requestCode, signIn, signOut, updateAccountProfile } from '../site/assets/app/account-client.js';
+import {
+  AVATAR_PRESETS, PROFILE_LIMITS, avatarEquals, avatarInitial, clampCropState, clearLocalProfile, displayIdentity, isSafeAvatarSrc, mergeUserProfile, normalizeAvatar, normalizeDisplayName, readLocalProfile, validateDisplayName, writeLocalProfile,
+} from '../site/assets/app/account-profile.js';
 import { loginForSubmissions, submissionAccountState, updateSubmissionAccount } from '../site/assets/app/account-slots.js';
 
 const base = { state: 'idle', pending: 0, lastSyncedAt: 0, error: null };
@@ -236,4 +239,94 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
   } });
   assert.deepEqual(bodies, [{ email: 'human@example.org', purpose: 'login' }, { email: 'human@example.org', purpose: 'login', turnstileToken: 'token-1' }]);
 }
-console.log('PASS account UI: sync states, submission login, account-bound pagination and claims, multi-batch withdrawal or anonymizing');
+
+// 自定义头像与名称：校验、安全白名单、多账号本机隔离、服务端优先合并与远程写入契约。
+{
+  assert.equal(AVATAR_PRESETS.length, 6);
+  assert.equal(normalizeDisplayName('  AgIzT   画师 \n '), 'AgIzT 画师');
+  assert.deepEqual(validateDisplayName(''), { ok: true, value: '', length: 0, error: '' });
+  assert.equal(validateDisplayName('a'.repeat(PROFILE_LIMITS.maxNameLength)).ok, true);
+  assert.equal(validateDisplayName('a'.repeat(PROFILE_LIMITS.maxNameLength + 1)).ok, false);
+  assert.equal(validateDisplayName('bad\u0007name').ok, false);
+
+  assert.equal(isSafeAvatarSrc('data:image/webp;base64,UklGRh4AAABXRUJQVlA4'), true);
+  assert.equal(isSafeAvatarSrc('https://assets.quicktagcloud.com/avatar/1.webp'), true);
+  assert.equal(isSafeAvatarSrc('/r2/avatar/1.webp'), true);
+  assert.equal(isSafeAvatarSrc('javascript:alert(1)'), false);
+  assert.equal(isSafeAvatarSrc('data:image/svg+xml;base64,PHN2Zz4='), false);
+  assert.equal(isSafeAvatarSrc('http://insecure.example/a.png'), false);
+
+  assert.deepEqual(normalizeAvatar('preset:aurora'), { kind: 'preset', preset: 'aurora' });
+  assert.equal(normalizeAvatar('preset:unknown'), null);
+  assert.equal(avatarEquals({ kind: 'preset', preset: 'sage' }, 'preset:sage'), true);
+  assert.equal(avatarEquals({ kind: 'preset', preset: 'sage' }, { kind: 'preset', preset: 'ink' }), false);
+
+  assert.equal(avatarInitial('画师小站', 12, 'ab***@qq.com'), '画');
+  assert.equal(avatarInitial('alice', 12, 'ab***@qq.com'), 'A');
+  assert.equal(avatarInitial('', 12, 'xy***@qq.com'), 'X');
+  assert.deepEqual(displayIdentity({ displayName: '画师A', emailMasked: 'ab***@qq.com' }), {
+    primary: '画师A', secondary: 'ab***@qq.com', hasCustomName: true, displayName: '画师A', emailMasked: 'ab***@qq.com',
+  });
+  assert.deepEqual(displayIdentity({ displayName: '', emailMasked: 'ab***@qq.com' }), {
+    primary: 'ab***@qq.com', secondary: '', hasCustomName: false, displayName: '', emailMasked: 'ab***@qq.com',
+  });
+
+  // 裁剪边界钳制：正方形图 1x 缩放不允许拖出空白；2x 允许最大 ±0.5 归一化偏移
+  assert.deepEqual(clampCropState(400, 400, { zoom: 1, offsetX: 0.4, offsetY: -0.3 }), { zoom: 1, offsetX: 0, offsetY: 0 });
+  assert.deepEqual(clampCropState(400, 400, { zoom: 2, offsetX: 0.8, offsetY: -0.8 }), { zoom: 2, offsetX: 0.5, offsetY: -0.5 });
+
+  // 按 userId 隔离的本机暂存 + 服务端优先合并
+  const map = new Map();
+  const storage = {
+    getItem: k => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: k => map.delete(k),
+  };
+  const savedA = writeLocalProfile('u-a', { displayName: '星尘', avatar: { kind: 'preset', preset: 'aurora' } }, storage);
+  assert.equal(savedA.ok, true);
+  assert.equal(readLocalProfile('u-b', storage), null, '不同账号之间不得串头像和名称');
+  const mergedLocal = mergeUserProfile({ id: 'u-a', uid: 1, emailMasked: 'a***@qq.com' }, storage);
+  assert.equal(mergedLocal.displayName, '星尘');
+  assert.deepEqual(mergedLocal.avatar, { kind: 'preset', preset: 'aurora' });
+  assert.equal(mergedLocal.profileSource, 'local');
+  const mergedServer = mergeUserProfile({ id: 'u-a', uid: 1, emailMasked: 'a***@qq.com', displayName: '服务端名', avatar: { kind: 'preset', preset: 'sage' } }, storage);
+  assert.equal(mergedServer.displayName, '服务端名');
+  assert.deepEqual(mergedServer.avatar, { kind: 'preset', preset: 'sage' });
+  assert.equal(mergedServer.profileSource, 'server');
+  clearLocalProfile('u-a', storage);
+  assert.equal(readLocalProfile('u-a', storage), null);
+
+  // updateAccountProfile：本地模式与远程模式 + 切号防串写
+  storage.setItem('fadian-account-hint', JSON.stringify({ id: 'u-1', uid: 10001, emailMasked: 'a***@qq.com' }));
+  const localResult = await updateAccountProfile(
+    { displayName: '本地昵称', avatar: { kind: 'preset', preset: 'midnight' } },
+    { storage, expectedUserId: 'u-1' },
+  );
+  assert.equal(localResult.savedTo, 'local');
+  assert.equal(localResult.user.displayName, '本地昵称');
+  assert.deepEqual(localResult.user.avatar, { kind: 'preset', preset: 'midnight' });
+  assert.equal(JSON.parse(storage.getItem('fadian-account-hint')).displayName, '本地昵称');
+
+  const remoteBodies = [];
+  const remoteResult = await updateAccountProfile(
+    { displayName: '云端昵称', avatar: { kind: 'preset', preset: 'sage' } },
+    {
+      storage, expectedUserId: 'u-1', remote: true,
+      fetch: async (url, init) => {
+        assert.equal(url, '/api/account/profile');
+        remoteBodies.push(JSON.parse(init.body));
+        return Response.json({ ok: true, user: { id: 'u-1', uid: 10001, emailMasked: 'a***@qq.com', displayName: '云端昵称', avatar: { kind: 'preset', preset: 'sage' } } });
+      },
+    },
+  );
+  assert.equal(remoteResult.savedTo, 'server');
+  assert.equal(remoteBodies[0].displayName, '云端昵称');
+  assert.equal(readLocalProfile('u-1', storage), null, '云端保存成功后清掉本机临时副本');
+
+  storage.setItem('fadian-account-hint', JSON.stringify({ id: 'u-2', uid: 10002, emailMasked: 'b***@qq.com' }));
+  await assert.rejects(
+    updateAccountProfile({ displayName: '越权改名' }, { storage, expectedUserId: 'u-1' }),
+    { code: 'ACCOUNT_CHANGED' },
+  );
+}
+console.log('PASS account UI: sync states, profile avatar/name, submission login, account-bound pagination and claims, multi-batch withdrawal or anonymizing');

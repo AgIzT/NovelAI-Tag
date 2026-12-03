@@ -176,7 +176,8 @@ async function claimLocal() {
 function paintAccountControls() {
   const {available, user} = submissionAccountState();
   const note = mask.querySelector('.my-submissions-note');
-  note.textContent = user ? '当前账号 ' + user.emailMasked + '。'
+  note.textContent = user
+    ? '当前账号 ' + (user.displayName ? user.displayName + '（' + user.emailMasked + '）' : user.emailMasked) + '。'
     : '凭据保存在当前浏览器，清理浏览器数据后将无法管理投稿。';
   const card = mask.querySelector('[data-claim-card]');
   const button = (action, label, disabled = false) => '<button type="button" class="panel-action" data-claim-action="' + action + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
