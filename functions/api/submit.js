@@ -8,7 +8,7 @@ import {
 import { NSFW_SUBMISSIONS_CLOSED } from '../../site/assets/community/constants.js';
 import { digestHex, priorSubmission, submissionIdentity, validRequestKey } from '../_community-owner.js';
 import { linkSubmissions, submissionOwner, submissionSession } from '../_account-submissions.js';
-import { ACCOUNT_COOKIE, accountDeleting, accountDeletionMode, cookieValue, crossOrigin, fail, isSameOriginWrite,
+import { ACCOUNT_COOKIE, accountDeleting, accountDeletionMode, accountsReady, cookieValue, crossOrigin, fail, isSameOriginWrite,
   serverError, sessionHeaders } from '../_account.js';
 import { notifyCommunitySubmission } from '../_community-notify.js';
 import { canonicalKey, writeCanonical, countPendingRecords } from '../_record-store.js';
@@ -192,8 +192,14 @@ export async function onRequestPost(context) {
     identity = await submissionIdentity(requestKey);
     if (requestKey && await priorSubmission(env, identity)) return success();
   }
-  const authorUrl = communityHttpUrl(form.get('authorUrl'));
-  if (form.get('authorUrl') && !authorUrl) return err('主页链接需要使用 http 或 https');
+  // 启用账号系统后采用方案 A：登录投稿实时绑定账号资料（可显式勾选匿名），游客仅允许匿名投稿。
+  const accountsActive = accountsReady(env);
+  const anonymous = ['1', 'true', 'on'].includes(String(form.get('anonymous') || '').toLowerCase());
+  const recordAnonymous = anonymous || (accountsActive && !session);
+  const accountByline = Boolean(session && !recordAnonymous);
+  const rawAuthorUrl = accountsActive || recordAnonymous ? '' : form.get('authorUrl');
+  const authorUrl = communityHttpUrl(rawAuthorUrl);
+  if (rawAuthorUrl && !authorUrl) return err('主页链接需要使用 http 或 https');
   const refEntry = communityRef(parseValue(form.get('refEntry')));
   if (form.get('refEntry') && !refEntry) return err('关联词条格式无效');
 
@@ -209,7 +215,7 @@ export async function onRequestPost(context) {
   const title = defaultSubmissionTitle({ title: form.get('title'), category, prompt });
   const negative = cleanText(form.get('negative'), LIMITS.negative);
   const comment = cleanText(form.get('comment'), LIMITS.comment);
-  const submitter = cleanLine(form.get('submitter'), LIMITS.submitter);
+  const submitter = accountsActive || recordAnonymous ? '' : cleanLine(form.get('submitter'), LIMITS.submitter);
   const tags = normTags(form.get('tags'));
   const nsfw = ['1', 'true', 'on'].includes(String(form.get('nsfw') || '').toLowerCase());
   if (nsfw) return err(NSFW_SUBMISSIONS_CLOSED);
@@ -327,7 +333,9 @@ export async function onRequestPost(context) {
 
   const record = {
     id, title, prompt, negative, comment, tags, category, nsfw, submitter,
-    authorUrl, refEntry, ownerDigest: identity.digest, consentVersion: 1, consentAt: Date.now(),
+    authorUrl, ...(recordAnonymous ? { anonymous: true } : {}),
+    ...(accountByline ? { accountByline: true } : {}),
+    refEntry, ownerDigest: identity.digest, consentVersion: 1, consentAt: Date.now(),
     characterPrompts: characterSlots(topCharacters ?? stored[0]?.characterPrompts),
     model: stored[0]?.model || cleanLine(form.get('model'), 80),
     perImagePrompts: images.every(im => im.params && typeof im.rawTag === 'string' && typeof im.negative === 'string' && Array.isArray(im.characterPrompts)),

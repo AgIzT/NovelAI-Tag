@@ -2,21 +2,43 @@
 import assert from 'node:assert/strict';
 import { advance, callHandler, freezeClock, makeAccountEnv, ORIGIN, restoreClock, signInAs } from './account-test-harness.mjs';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
-import { createSession, sessionCookie } from '../functions/_account.js';
+import { beginAccountDeletion, createSession, sessionCookie, userEmailHash } from '../functions/_account.js';
 import { digestHex, submissionIdentity } from '../functions/_community-owner.js';
 import { findCommunityRecord, moveCommunityRecord } from '../functions/_lib.js';
 import { writeCanonical } from '../functions/_record-store.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
+import { onRequestGet as communityGet } from '../functions/api/community.js';
+import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
+import { onRequestPost as profilePost } from '../functions/api/account/profile.js';
 import { onRequestPost as codePost } from '../functions/api/account/code.js';
 import { onRequestPost as deletePost } from '../functions/api/account/delete.js';
 import { onRequestGet as listGet } from '../functions/api/account/submissions.js';
 import { onRequestPost as claimPost } from '../functions/api/account/submissions/claim.js';
 
 freezeClock();
-const env = makeAccountEnv({ STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: ORIGIN + '/r2' });
+const env = makeAccountEnv({
+  STRINGS_BUCKET: new MemoryR2(),
+  STRINGS_PUBLIC_BASE: ORIGIN + '/r2',
+  USER_AVATARS: new MemoryR2(),
+  ADMIN_TOKEN: 'test-admin-token',
+});
 const aliceEmail = 'alice@example.test', bobEmail = 'bob@example.test';
 const alice = await signInAs(env, aliceEmail), bob = await signInAs(env, bobEmail);
+const aliceUid = env.USER_DB.rows('SELECT uid FROM account_numbers WHERE user_id = ?', alice.userId)[0].uid;
+const bobUid = env.USER_DB.rows('SELECT uid FROM account_numbers WHERE user_id = ?', bob.userId)[0].uid;
+const publicFeed = async (target = env, query = '') => (await communityGet({
+  env: target, request: new Request(ORIGIN + '/api/community' + query),
+})).json();
+const adminCall = (handler, path = [], query = '', body) => handler({
+  env, params: { path },
+  request: new Request(ORIGIN + '/api/admin/community/' + path.join('/') + query, {
+    method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer test-admin-token' }, body: body && JSON.stringify(body),
+  }),
+});
+const sourceRef = { refEntry: JSON.stringify({ codexId: 'book', entryId: 'entry' }) };
+const sourceReturns = () => publicFeed(env, '?view=returns&codexId=book&entryId=entry');
+const setProfile = (who, body) => callHandler(profilePost, env, '/api/account/profile', { cookie: who.cookie, body: { expectedUserId: who.userId, ...body } });
 const list = (who, query = '') => callHandler(listGet, env, '/api/account/submissions' + query, { method: 'GET', cookie: who?.cookie });
 const claim = (who, items, extra, origin) => callHandler(claimPost, env, '/api/account/submissions/claim',
   { cookie: who?.cookie, body: { items, ...extra }, origin });
@@ -68,11 +90,125 @@ assert.equal((await send(null)).accountLinked, false, '账号功能未启用时�
 env.ACCOUNTS_ENABLED = 'true';
 
 const guestKey = crypto.randomUUID();
-const guest = await send(null, guestKey);
+const guest = await send(null, guestKey, undefined, ORIGIN, { submitter: '游客冒充名', authorUrl: 'https://guest.invalid/' });
 const receipt = { id: guest.id, ownerToken: guest.ownerToken };
 assert.equal(guest.accountLinked, false);
+assert.equal((await findCommunityRecord(env, guest.id)).record.submitter, '', '方案 A：游客投稿强制匿名');
+assert.equal((await findCommunityRecord(env, guest.id)).record.authorUrl, '', '方案 A：游客投稿不存主页链接');
+assert.equal((await findCommunityRecord(env, guest.id)).record.anonymous, true, '游客公开匿名须持久化');
 assert.equal((await send(alice, guestKey)).accountLinked, false, '登录后重放游客请求还需要手动认领');
 assert.deepEqual(dbRows(guest.id), []);
+
+// 方案 A：登录投稿实时绑定账号（默认名 用户 #UID、改名/换头像/主页实时联动、显式匿名投稿对外隐藏账号、撞名按 UID 隔离）
+{
+  const livePost = await send(alice, crypto.randomUUID(), alice.userId, ORIGIN, sourceRef);
+  const anonPost = await send(alice, crypto.randomUUID(), alice.userId, ORIGIN, { anonymous: '1' });
+  const bobPost = await send(bob, crypto.randomUUID(), bob.userId);
+  const guestPost = await send(null, crypto.randomUUID(), undefined, ORIGIN, { submitter: '假署名', ...sourceRef });
+  const historicalAnonymous = await send(alice, crypto.randomUUID(), alice.userId, ORIGIN, sourceRef);
+  const historicalHomepage = await send(alice, crypto.randomUUID(), alice.userId, ORIGIN, sourceRef);
+  const historicalUrl = 'https://anonymous-history.example/';
+  for (const [id, authorUrl] of [[historicalAnonymous.id, ''], [historicalHomepage.id, historicalUrl]]) {
+    const historicalFound = await findCommunityRecord(env, id);
+    const { accountByline: _accountByline, ...historicalRecord } = historicalFound.record;
+    await writeCanonical(env.STRINGS_BUCKET, 'community', id, historicalFound, {
+      status: historicalFound.status, record: { ...historicalRecord, authorUrl },
+    });
+  }
+  const historicalSigned = await send(null, crypto.randomUUID(), undefined, ORIGIN,
+    { submitter: '旧署名', authorUrl: 'https://history.example/', ...sourceRef }, { ...env, ACCOUNTS_ENABLED: 'false' });
+  for (const id of [livePost.id, anonPost.id, bobPost.id, guestPost.id, historicalAnonymous.id, historicalHomepage.id, historicalSigned.id]) {
+    await changeStatus(id, 'approved', { nominate: true });
+  }
+
+  // 1) 未改名时默认显示 用户 #UID，显式匿名与游客投稿对外纯匿名
+  let feed = await publicFeed();
+  const liveEntry1 = feed.entries.find(e => e.id === livePost.id);
+  const anonEntry = feed.entries.find(e => e.id === anonPost.id);
+  const guestEntry = feed.entries.find(e => e.id === guestPost.id);
+  assert.equal(liveEntry1.authorUid, aliceUid);
+  assert.equal(liveEntry1.submitter, `用户 #${aliceUid}`);
+  assert.equal(liveEntry1.authorUrl, '');
+  assert.equal(liveEntry1.authorAvatar, undefined);
+  assert.equal(anonEntry.submitter, '');
+  assert.equal(anonEntry.authorUid, undefined);
+  assert.equal(anonEntry.anonymous, undefined, '公开响应不得泄露内部 anonymous 标志');
+  assert.equal(guestEntry.submitter, '');
+  assert.equal(guestEntry.authorUid, undefined);
+  assert.equal(feed.entries.find(e => e.id === historicalAnonymous.id).authorUid, undefined);
+
+  // 2) 账号设置昵称、预设头像与主页后，无需重建 R2 快照即可实时联动；两个账号允许重名且靠 authorUid 隔离
+  assert.equal((await setProfile(alice, { displayName: '撞名画师', avatar: { kind: 'preset', preset: 'aurora' }, authorUrl: 'https://alice.example/', revision: 0 })).status, 200);
+  assert.equal((await setProfile(bob, { displayName: '撞名画师', avatar: { kind: 'preset', preset: 'sage' }, authorUrl: 'https://bob.example/', revision: 0 })).status, 200);
+  feed = await publicFeed();
+  const aliceAfter = feed.entries.find(e => e.id === livePost.id);
+  const bobAfter = feed.entries.find(e => e.id === bobPost.id);
+  assert.equal(aliceAfter.submitter, '撞名画师');
+  assert.equal(aliceAfter.authorUid, aliceUid);
+  assert.deepEqual(aliceAfter.authorAvatar, { kind: 'preset', preset: 'aurora' });
+  assert.equal(aliceAfter.authorUrl, 'https://alice.example/');
+  assert.equal(bobAfter.submitter, '撞名画师');
+  assert.equal(bobAfter.authorUid, bobUid);
+  assert.notEqual(aliceAfter.authorUid, bobAfter.authorUid);
+  assert.deepEqual(bobAfter.authorAvatar, { kind: 'preset', preset: 'sage' });
+  assert.equal(feed.entries.find(e => e.id === anonPost.id).authorUid, undefined, '改资料不影响显式匿名投稿');
+  for (const listing of [feed, await sourceReturns()]) {
+    const historical = listing.entries.find(item => item.id === historicalAnonymous.id);
+    assert.equal(historical.submitter, '');
+    assert.ok(!historical.authorUid && !historical.authorAvatar && !historical.authorUrl);
+    const homepageOnly = listing.entries.find(item => item.id === historicalHomepage.id);
+    assert.equal(homepageOnly.submitter, '', '旧空署名稿即使有旧主页也继续匿名署名');
+    assert.equal(homepageOnly.authorUrl, historicalUrl);
+    assert.ok(!homepageOnly.authorUid && !homepageOnly.authorAvatar);
+    const live = listing.entries.find(item => item.id === livePost.id);
+    assert.equal(live.authorUid, aliceUid);
+    assert.equal(live.accountByline, undefined, '公开响应不返回内部署名状态');
+  }
+
+  // 3) 实时审核列表可见当前资料，静态入典只用原有署名。
+  const adminItems = (await (await adminCall(adminGet, [], '?status=approved')).json()).items;
+  const adminAlice = adminItems.find(item => item.id === livePost.id);
+  assert.equal(adminAlice.submitter, '撞名画师');
+  assert.equal(adminAlice.authorUid, aliceUid);
+  assert.equal(adminItems.find(item => item.id === guestPost.id).anonymous, true);
+  assert.equal(adminItems.find(item => item.id === historicalAnonymous.id).anonymous, true);
+  const nomRes = await adminCall(adminGet, ['nominations']);
+  const nomAlice = (await nomRes.json()).items.find(item => item.id === livePost.id);
+  assert.equal(nomAlice.submitter, '');
+  assert.equal(nomAlice.authorUrl, '');
+  assert.equal(nomAlice.authorUid, undefined);
+  for (const id of [guestPost.id, historicalAnonymous.id, livePost.id]) {
+    assert.equal((await adminCall(adminPost, ['update'], '', { id, status: 'approved',
+      edits: { submitter: '审核误写署名', authorUrl: 'https://review.example/', comment: '新说明' } })).status, 200);
+    const { record } = await findCommunityRecord(env, id);
+    assert.equal(record.comment, '新说明', '锁定署名不影响维护其他字段');
+    assert.equal(record.submitter, '');
+    assert.equal(record.authorUrl, '');
+  }
+
+  // 4) 游客与历史稿的认领只关联管理归属，仍可编辑和撤回。
+  const receipts = [guestPost, historicalSigned].map(({ id, ownerToken }) => ({ id, ownerToken }));
+  assert.deepEqual((await claim(alice, receipts)).body.results.map(row => row.status), ['linked', 'linked']);
+  for (const listing of [await publicFeed(), await sourceReturns()]) {
+    const claimedGuest = listing.entries.find(e => e.id === guestPost.id);
+    const claimedHistoric = listing.entries.find(e => e.id === historicalSigned.id);
+    assert.equal(claimedGuest.submitter, '');
+    assert.ok(!claimedGuest.authorUid && !claimedGuest.authorAvatar && !claimedGuest.authorUrl);
+    assert.equal(claimedHistoric.submitter, '旧署名');
+    assert.equal(claimedHistoric.authorUrl, 'https://history.example/');
+    assert.ok(!claimedHistoric.authorUid && !claimedHistoric.authorAvatar);
+  }
+  assert.ok((await list(alice)).body.submissions.some(item => item.id === guestPost.id));
+  assert.equal((await action(alice, guestPost.id, 'edit', '认领后更新说明')).body.comment, '认领后更新说明');
+
+  // 5) 清理本段测试稿件，免干扰后续固定分页计数
+  for (const id of [livePost.id, anonPost.id, guestPost.id, historicalAnonymous.id, historicalHomepage.id, historicalSigned.id]) {
+    assert.equal((await action(alice, id, 'withdraw')).body.status, 'withdrawn');
+    env.USER_DB.sqlite.prepare('DELETE FROM submission_owners WHERE submission_id = ?').run(id);
+  }
+  assert.equal((await action(bob, bobPost.id, 'withdraw')).body.status, 'withdrawn');
+  env.USER_DB.sqlite.prepare('DELETE FROM submission_owners WHERE submission_id = ?').run(bobPost.id);
+}
 assert.equal((await list()).status, 401);
 assert.equal((await claim(null, [receipt])).status, 401);
 assert.equal((await claim(alice, [receipt], {}, 'https://else.example.test')).status, 403);
@@ -117,15 +253,54 @@ env.USER_DB.batch = batch;
 assert.equal(fallback.status, 201); assert.equal(fallback.accountLinked, false);
 assert.equal((await claim(alice, [{ id: fallback.id, ownerToken: fallback.ownerToken }])).body.results[0].status, 'linked');
 
-// 不勾选注销保留作品并转为匿名（清掉署名和主页），也保留浏览器已有的管理凭据。超过一批时分批续办。
-const credit = { submitter: '鲍勃', authorUrl: 'https://example.com/bob' };
-const keep = await send(bob, undefined, undefined, ORIGIN, credit);
-await changeStatus(keep.id, 'approved');
+// 不勾选注销保留作品并转为匿名（清掉历史署名和主页，实时公开列表也不再带账号身份），超过一批时分批续办。
+assert.equal((await setProfile(bob, { displayName: '鲍勃', avatar: null, authorUrl: 'https://example.com/bob', revision: 1 })).status, 200);
+const keep = await send(bob, crypto.randomUUID(), bob.userId, ORIGIN, sourceRef);
+// 模拟一条历史已自动关联旧稿，其 R2 快照还保留旧文本署名与主页。
+const legacyRecord = await findCommunityRecord(env, keep.id);
+const { accountByline: _accountByline, ...oldSignedRecord } = legacyRecord.record;
+await writeCanonical(env.STRINGS_BUCKET, 'community', keep.id, legacyRecord, {
+  status: legacyRecord.status,
+  record: { ...oldSignedRecord, submitter: '历史旧署名', authorUrl: 'https://legacy.example/bob' },
+});
+await changeStatus(keep.id, 'approved', { nominate: true });
+assert.equal((await publicFeed()).entries.find(entry => entry.id === keep.id).authorUrl, 'https://example.com/bob');
+const oldNomination = (await (await adminCall(adminGet, ['nominations'])).json()).items.find(entry => entry.id === keep.id);
+assert.equal(oldNomination.authorUrl, 'https://legacy.example/bob');
 const bobPending = [];
-for (let i = 0; i < 5; i++) bobPending.push((await send(bob, undefined, undefined, ORIGIN, credit)).id);
-const bobWithdrawn = await send(bob, undefined, undefined, ORIGIN, credit);
+for (let i = 0; i < 5; i++) bobPending.push((await send(bob)).id);
+const bobWithdrawn = await send(bob);
+const withdrawnFound = await findCommunityRecord(env, bobWithdrawn.id);
+await writeCanonical(env.STRINGS_BUCKET, 'community', bobWithdrawn.id, withdrawnFound, {
+  status: 'pending',
+  record: { ...withdrawnFound.record, submitter: '鲍勃' },
+});
 assert.equal((await action(bob, bobWithdrawn.id, 'withdraw')).body.status, 'withdrawn');
 const bobDelete = { email: bobEmail, withdrawSubmissions: false };
+assert.equal(await beginAccountDeletion(env, bob.userId, await userEmailHash(env, bob.userId), 'anonymize'), 'anonymize');
+// 在第一批 R2 写入之前，列表、返图与静态入典均不得回退公开旧署名。
+for (const listing of [await publicFeed(), await sourceReturns()]) {
+  const deleting = listing.entries.find(entry => entry.id === keep.id);
+  assert.equal(deleting.submitter, '');
+  assert.ok(!deleting.authorUid && !deleting.authorAvatar && !deleting.authorUrl);
+}
+const deletingNomination = (await (await adminCall(adminGet, ['nominations'])).json()).items.find(entry => entry.id === keep.id);
+assert.equal(deletingNomination.submitter, '');
+assert.equal(deletingNomination.authorUrl, '');
+env.USER_DB.batch = statements => {
+  if (statements.some(statement => statement.sql.includes('FROM submission_owners so'))) throw new Error('test attribution read unavailable');
+  return batch(statements);
+};
+try {
+  for (const listing of [await publicFeed(), await sourceReturns()]) {
+    const deleting = listing.entries.find(entry => entry.id === keep.id);
+    assert.equal(deleting.submitter, '', '公开作品仍可读，归属查询失败不能复活注销稿的旧署名');
+    assert.ok(!deleting.authorUid && !deleting.authorAvatar && !deleting.authorUrl);
+  }
+  assert.equal((await adminCall(adminGet, ['nominations'])).status, 503, '归属查询失败时静态入典应等待重试');
+} finally {
+  env.USER_DB.batch = batch;
+}
 let deletedBob = await deleteWith(bob, { ...bobDelete, code: await deletionCode(bob, bobEmail) });
 assert.equal(deletedBob.status, 202, '超过一批的转匿名要续办');
 assert.equal((await deleteWith(bob, { ...bobDelete, withdrawSubmissions: true, continuation: deletedBob.body.continuation })).status, 400,
@@ -142,10 +317,12 @@ for (const id of bobPending) {
   assert.equal(found.status, 'pending'); assert.equal(found.record.submitter, ''); assert.equal(found.record.authorUrl, '');
 }
 assert.equal((await findCommunityRecord(env, bobWithdrawn.id)).record.submitter, '鲍勃', '已撤回的稿子不再改');
-const publicList = await (await env.STRINGS_BUCKET.get('community/community.json')).json();
+const publicList = await publicFeed();
 const publicEntry = publicList.entries.find(entry => entry.id === keep.id);
 assert.ok(publicEntry, '转匿名后作品仍在公开列表');
-assert.doesNotMatch(JSON.stringify(publicEntry), /鲍勃|example\.com\/bob/);
+assert.equal(publicEntry.authorUid, undefined);
+assert.equal(publicEntry.submitter, '');
+assert.doesNotMatch(JSON.stringify(publicEntry), /鲍勃|历史旧署名|example\.com\/bob|legacy\.example/);
 const localReceipt = await owner({ env, request: new Request(ORIGIN + '/api/community-owner', {
   method: 'POST', headers: { authorization: 'Bearer ' + keep.ownerToken }, body: JSON.stringify({ id: keep.id, action: 'status' }),
 }) });
@@ -242,9 +419,17 @@ assert.equal((await findCommunityRecord(env, oldId)).status, 'pending');
   const fields = { submitter: '迁移前署名', authorUrl: 'https://example.com/migrated' };
   const seeds = await Promise.all([crypto.randomUUID(), crypto.randomUUID()].map(async key => ({ key, ...await submissionIdentity(key) })));
   const [localSeed, remoteSeed] = seeds.sort((a, b) => a.id.localeCompare(b.id));
-  const local = await send(account, localSeed.key, account.userId, ORIGIN, fields, formal);
-  const remote = await send(account, remoteSeed.key, account.userId, ORIGIN, fields, preview);
+  const local = await send(account, localSeed.key, account.userId, ORIGIN, {}, formal);
+  const remote = await send(account, remoteSeed.key, account.userId, ORIGIN, {}, preview);
   assert.ok(local.accountLinked && remote.accountLinked);
+  // 写入旧文本署名，核验跨桶检查未通过时不会提前改写本批记录。
+  for (const [target, id] of [[formal, local.id], [preview, remote.id]]) {
+    const existing = await findCommunityRecord(target, id);
+    await writeCanonical(target.STRINGS_BUCKET, 'community', id, existing, {
+      status: existing.status,
+      record: { ...existing.record, ...fields },
+    });
+  }
   const remove = async target => callHandler(deletePost, target, '/api/account/delete', {
     cookie: account.cookie, body: { email, code: await deletionCode(account, email) },
   });

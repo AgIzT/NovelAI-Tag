@@ -1,9 +1,13 @@
 import { accountsReady, isSameOriginWrite, readSession } from './_account.js';
+import { publicAuthorFromRow } from './_account-profile.js';
 import { enabledFlag } from './_engagements.js';
 import { safeForActivity } from './_community-hub.js';
 import { ownerReceipt, withdrawSubmission } from './_community-owner.js';
 import { findCommunityRecord, hasPublicHistory, imageUrl, normalizeImageFile, rebuildCommunityAfterWrite, recoverLegacyPublicHistory,
   writeCommunityRecord } from './_lib.js';
+import { communityEntryId } from '../site/assets/community/constants.js';
+
+const AUTHOR_QUERY_BATCH = 80;
 
 export async function submissionSession(env, request) {
   return accountsReady(env) && isSameOriginWrite(request) ? readSession(env, request) : null;
@@ -104,4 +108,113 @@ export async function settleAccountBatch(env, userId, afterId, mode) {
     if (failed) throw failed.reason;
   }
   return { count: page.length, next: results.length > page.length ? page.at(-1).submission_id : '' };
+}
+
+function isMissingProfileColumnOrTable(error) {
+  return /no such (?:column:\s*(?:p\.)?author_url|table:\s*account_profiles)/i.test(String(error && error.message || error));
+}
+
+async function querySubmissionAuthorBatches(env, idList, mode = 'full') {
+  const catalog = env.ACCOUNT_SUBMISSION_CATALOG || null;
+  const hasProfile = mode !== 'uid_only';
+  const profileColumns = hasProfile ? 'p.display_name, p.avatar_preset, p.avatar_id' : "'' AS display_name, NULL AS avatar_preset, NULL AS avatar_id";
+  const authorUrl = mode === 'full' ? 'p.author_url' : "'' AS author_url";
+  const statements = [];
+  for (let offset = 0; offset < idList.length; offset += AUTHOR_QUERY_BATCH) {
+    const part = idList.slice(offset, offset + AUTHOR_QUERY_BATCH);
+    const placeholders = part.map(() => '?').join(', ');
+    statements.push(env.USER_DB.prepare(`
+      SELECT so.submission_id, so.via, n.uid, ${profileColumns}, ${authorUrl}, d.user_id IS NOT NULL AS deleting
+      FROM submission_owners so
+      LEFT JOIN account_numbers n ON n.user_id = so.user_id
+      LEFT JOIN account_deletions d ON d.user_id = so.user_id
+      ${hasProfile ? 'LEFT JOIN account_profiles p ON p.user_id = so.user_id' : ''}
+      WHERE so.submission_id IN (${placeholders})
+        AND (so.catalog IS NULL OR so.catalog = ?)
+    `).bind(...part, catalog));
+  }
+  return env.USER_DB.batch(statements);
+}
+
+// 注销状态与账号归属同批读取，让尚未匿名化的 R2 快照也能立即停止公开署名。
+async function readSubmissionAuthors(env, entries, includeProfile) {
+  const authors = new Map();
+  if (!accountsReady(env) || !Array.isArray(entries) || !entries.length) return authors;
+  const ids = [...new Set(entries.flatMap(entry => {
+    if (!entry || typeof entry !== 'object') return [];
+    if (entry.anonymous || entry.anonymizedAt || entry.catalogSource === 'production-public') return [];
+    const id = communityEntryId(entry.id);
+    return id ? [id] : [];
+  }))];
+  if (!ids.length) return authors;
+  let batches;
+  try {
+    batches = await querySubmissionAuthorBatches(env, ids, includeProfile ? 'full' : 'uid_only');
+  } catch (error) {
+    if (!isMissingProfileColumnOrTable(error)) {
+      console.warn(JSON.stringify({ event: 'community_authors_read_failed', error: String(error?.message || error).slice(0, 200) }));
+      return null;
+    }
+    try {
+      batches = await querySubmissionAuthorBatches(env, ids, /no such table/i.test(String(error?.message || error)) ? 'uid_only' : 'no_url');
+    } catch (fallbackError) {
+      console.warn(JSON.stringify({ event: 'community_authors_fallback_failed', error: String(fallbackError?.message || fallbackError).slice(0, 200) }));
+      return null;
+    }
+  }
+  for (const batch of batches || []) {
+    for (const row of batch?.results || []) {
+      authors.set(row.submission_id, {
+        deleting: Boolean(row.deleting),
+        profile: includeProfile && !row.deleting && row.via === 'submit' ? publicAuthorFromRow(env, row) : null,
+      });
+    }
+  }
+  return authors;
+}
+
+const ANONYMOUS_AUTHOR = Object.freeze({ anonymous: true });
+
+function submissionAuthor(entry, authors) {
+  if (entry.anonymous || entry.anonymizedAt) return ANONYMOUS_AUTHOR;
+  if (entry.catalogSource === 'production-public') return null;
+  // 归属库暂时不可读时，避免把还在注销的作品回退为历史署名。
+  if (!authors) return ANONYMOUS_AUTHOR;
+  const owner = authors.get(communityEntryId(entry.id));
+  if (owner?.deleting) return ANONYMOUS_AUTHOR;
+  // 认领只关联管理权限。旧表单将空署名视为匿名，另填的公开主页仍沿用原地址。
+  if (entry.accountByline === true) return owner?.profile || ANONYMOUS_AUTHOR;
+  if (owner && !entry.submitter) return { anonymous: true, authorUrl: entry.authorUrl };
+  return owner?.profile;
+}
+
+function applySubmissionAuthor(entry, author) {
+  if (!author) return entry;
+  const { authorUid: _uid, authorAvatar: _avatar, ...rest } = entry;
+  if (author.anonymous) return { ...rest, submitter: '', authorUrl: author.authorUrl || '' };
+  const { authorAvatar, ...byline } = author;
+  return { ...rest, ...byline, ...(authorAvatar ? { authorAvatar } : {}) };
+}
+
+export async function attachPublicAuthors(env, entries) {
+  if (!Array.isArray(entries) || !entries.length) return [];
+  const authors = await readSubmissionAuthors(env, entries, true);
+  return entries.map(entry => {
+    if (!entry || typeof entry !== 'object') return entry;
+    const { anonymous: _anonymous, anonymizedAt: _deleted, accountByline: _mode, ...base } = entry;
+    return applySubmissionAuthor(base, submissionAuthor(entry, authors));
+  });
+}
+
+export async function attachAdminAuthors(env, items, { includeProfile = true } = {}) {
+  if (!Array.isArray(items) || !items.length) return [];
+  const authors = await readSubmissionAuthors(env, items, includeProfile);
+  // 静态入典需保留正确的历史署名，等归属库恢复后再重试。
+  if (!authors && !includeProfile) return null;
+  return items.map(item => {
+    if (!item || typeof item !== 'object') return item;
+    const author = submissionAuthor(item, authors);
+    const projected = applySubmissionAuthor(item, author);
+    return author?.anonymous ? { ...projected, anonymous: true } : projected;
+  });
 }

@@ -253,6 +253,63 @@ def main():
 
         check('desktop selector and shared masonry', selector_check)
 
+        def author_facets_check():
+            original = copy.deepcopy(Fixtures.entries)
+            try:
+                for entry, name, uid in zip(Fixtures.entries,
+                                            ['林青', '林青', '林青 #1042', '林青', '林青 (历史)'],
+                                            [1042, 1043, 1044, None, None]):
+                    entry.update(submitter=name, authorUid=uid)
+                visit('?c=community&qa=author-facets')
+                selector = '#communityHubNav [data-hub-filter="author"]'
+                wait_for(cdp, f'document.querySelectorAll({json.dumps(selector)}).length === 5', 'five creator facets')
+                facets = cdp.eval(f'Array.from(document.querySelectorAll({json.dumps(selector)}), button => [button.dataset.value, button.textContent.trim()])')
+                assert len(set(label for _, label in facets)) == 5, facets
+                assert dict(facets)['uid:1042'] == '林青 #1042'
+                assert dict(facets)['uid:1044'] == '林青 #1042 #1044'
+                assert dict(facets)['legacy:林青'] == '林青 (历史)'
+                click(selector + '[data-value="uid:1044"]')
+                wait_state("state.list.length === 1 && state.list[0].authorUid === 1044", 'filter matches the account UID')
+                assert cdp.eval("document.querySelector('.hub-creator-uid')?.textContent") == '#1044'
+                return {'facets': facets}
+            finally:
+                Fixtures.entries = original
+
+        check('creator facets disambiguate full labels and retain UID filters', author_facets_check)
+
+        def author_refresh_check():
+            original = copy.deepcopy(Fixtures.entries)
+            try:
+                Fixtures.entries[0].update(submitter='保存前署名', authorUid=1042)
+                visit('?c=community&qa=author-refresh')
+                wait_state("state.list.some(entry => entry.author === '保存前署名')", 'initial byline')
+                cdp.eval("""(() => {
+                    const realFetch = window.fetch;
+                    window.qaBylineReads = 0;
+                    window.qaRestoreFetch = () => { window.fetch = realFetch; };
+                    window.fetch = async (...args) => {
+                        const url = new URL(args[0], location.href);
+                        if (url.pathname !== '/api/community' || url.search) return realFetch(...args);
+                        const count = ++window.qaBylineReads;
+                        const response = await realFetch(...args);
+                        if (count === 1) await new Promise(resolve => { window.qaReleaseByline = resolve; });
+                        return response;
+                    };
+                    window.dispatchEvent(new Event('focus'));
+                })()""")
+                wait_for(cdp, "typeof window.qaReleaseByline === 'function'", 'pre-save response held in flight')
+                Fixtures.entries[0]['submitter'] = '保存后署名'
+                cdp.eval("""document.dispatchEvent(new CustomEvent('community:owner-changed', { detail: { profile: true } }));
+                    window.qaReleaseByline();""")
+                wait_state("state.list.some(entry => entry.author === '保存后署名')", 'byline refreshed after the write')
+                assert cdp.eval("window.qaBylineReads") == 2
+                return {'requests': 2}
+            finally:
+                cdp.eval("window.qaReleaseByline?.(); window.qaRestoreFetch?.()")
+                Fixtures.entries = original
+
+        check('author update refreshes after an in-flight stale response', author_refresh_check)
+
         def cover_copy_check():
             visit()
             cdp.eval("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.qaCopy=text}}})")
@@ -346,7 +403,7 @@ def main():
             visit()
             click('#communityCodexActions [data-open-submit]')
             wait_for(cdp, "document.querySelector('#submitMask')?.classList.contains('show')", 'submission form')
-            assert cdp.eval("!document.querySelector('#subNsfw') && !!document.querySelector('.compose-nsfw-note')?.offsetWidth && !!document.querySelector('#subName') && !!document.querySelector('#subComment')")
+            assert cdp.eval("!document.querySelector('#subNsfw') && !!document.querySelector('.compose-nsfw-note')?.offsetWidth && !document.querySelector('#subName') && !document.querySelector('#subAuthorUrl') && !!document.querySelector('#subByline') && !!document.querySelector('#subComment')")
             screenshot(cdp, OUT, 'desktop-submit')
             assert cdp.eval("document.querySelector('#subWork').hidden && !document.querySelector('#subConsent').checked")
             click('[data-close-submit]')
@@ -367,7 +424,7 @@ def main():
               const input=document.querySelector('#subFile');input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()""")
             wait_for(cdp, "document.querySelectorAll('.sub-preview').length === 1", 'upload preview')
             cdp.eval("""(()=>{for (const [id,value] of Object.entries({subPrompt:'abstract landscape, soft lighting',
-              subTitle:'本地验收投稿',subName:'界面测试',subComment:'仅发送给回环夹具服务器。'})) {
+              subTitle:'本地验收投稿',subComment:'仅发送给回环夹具服务器。'})) {
               const el=document.getElementById(id);el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));}
               document.getElementById('subConsent').click();})()""")
             click('#subGo')

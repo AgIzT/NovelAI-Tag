@@ -1,7 +1,15 @@
 import { COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, CATEGORY_ALIASES, STRINGS_R2_BASE, communityEntryId } from '../community/constants.js';
+import { normalizePublicAvatar } from './account-profile.js';
 
 export const COMMUNITY_CODEX_ID = 'community';
 export const COMMUNITY_REFRESH_MS = 30_000;
+
+export function communityAuthorKey(entry) {
+  const uid = Number(entry?.authorUid);
+  if (Number.isInteger(uid) && uid > 0) return 'uid:' + uid;
+  const name = String(entry?.author || '').trim();
+  return name ? 'legacy:' + name : '';
+}
 export const COMMUNITY_META = Object.freeze({
   id: COMMUNITY_CODEX_ID, type: 'pack', title: '社区绘集', selectorTitle: '社区绘集',
   author: '社区共创', version: '', hasOriginal: true, nsfw: false,
@@ -74,11 +82,19 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
     const cover = images[coverIndex];
     const rating = String(source.rating || source.level || '').toLowerCase();
     const nsfw = Boolean(source.nsfw) || source.images?.some(item => item?.label === 'nsfw');
+    const authorUid = Number.isInteger(source.authorUid) && source.authorUid > 0 ? source.authorUid : null;
+    const rawAvatar = authorUid ? normalizePublicAvatar(source.authorAvatar) : null;
+    const authorAvatar = rawAvatar?.kind === 'image'
+      ? (() => {
+        const src = communityMediaUrl(rawAvatar.src, baseURI);
+        return src ? { kind: 'image', src } : null;
+      })()
+      : rawAvatar;
     return [{
       id, communityId: id, title: String(source.title || '随手分享'),
       path: [categoryFor(source.category)], tags: String(source.prompt || ''),
       negative: String(source.negative || ''), note: String(source.comment || ''),
-      author: String(source.submitter || ''), authorUrl: String(source.authorUrl || ''),
+      author: String(source.submitter || ''), authorUid, authorAvatar, authorUrl: String(source.authorUrl || ''),
       characterPrompts: Array.isArray(source.characterPrompts) ? source.characterPrompts : [],
       perImagePrompts: source.perImagePrompts === true, model: String(source.model || cover?.model || ''),
       featured: source.featured === true, featuredAt: Number(source.featuredAt) || 0, refEntry: source.refEntry || null,
@@ -108,6 +124,45 @@ export function createCommunitySource({ fetcher = (...args) => fetch(...args), n
   let pending = null;
   const pendingLikes = new Map();
   let likesDuringLoad = null;
+
+  async function fetchSnapshot() {
+    likesDuringLoad = new Map(pendingLikes);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const response = await fetcher(new URL('api/community', globalThis.document?.baseURI || 'http://localhost/').href,
+        { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
+      if (!response.ok) throw new Error(`社区绘集加载失败 (${response.status})`);
+      let raw = await response.json();
+      if (!Array.isArray(raw?.entries)) throw new Error('社区绘集数据格式无效');
+      // 列表按读取时的喜欢状态返回，保留同一请求期间本机更新的结果。
+      if (raw.features?.likes === true && likesDuringLoad.size) {
+        const entries = raw.entries.map(entry => {
+          const update = likesDuringLoad.get(communityEntryId(entry?.id));
+          return update ? { ...entry, ...update } : entry;
+        });
+        raw = { ...raw, entries };
+      }
+      cached = adaptCommunityCodex(raw);
+      loadedAt = now();
+      return cached;
+    } catch (error) {
+      cached = null;
+      throw error; // 下架后不能由 strings.json、旧 release 或示例数据补回。
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  function loadSnapshot(force) {
+    if (!pending && !force && cached && now() - loadedAt < COMMUNITY_REFRESH_MS) return Promise.resolve(cached);
+    pending ??= fetchSnapshot().finally(() => {
+      likesDuringLoad = null;
+      pending = null;
+    });
+    return pending;
+  }
+
   return {
     peek: () => cached,
     trackLikeUpdate(entry, isPending) {
@@ -117,42 +172,16 @@ export function createCommunitySource({ fetcher = (...args) => fetch(...args), n
       else pendingLikes.delete(communityId);
       likesDuringLoad?.set(communityId, update);
     },
-    async load({ force = false, signal } = {}) {
+    async load({ force = false, signal, afterCurrent = false } = {}) {
       signal?.throwIfAborted();
-      if (!pending && !force && cached && now() - loadedAt < COMMUNITY_REFRESH_MS) return cached;
-      pending ??= (async () => {
-        likesDuringLoad = new Map(pendingLikes);
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 12_000);
-        try {
-          const response = await fetcher(new URL('api/community', globalThis.document?.baseURI || 'http://localhost/').href,
-            { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
-          if (!response.ok) throw new Error(`社区绘集加载失败 (${response.status})`);
-          let raw = await response.json();
-          if (!Array.isArray(raw?.entries)) throw new Error('社区绘集数据格式无效');
-          // 列表按读取时的喜欢状态返回，保留同一请求期间本机更新的结果。
-          if (raw.features?.likes === true && likesDuringLoad.size) {
-            const entries = raw.entries.map(entry => {
-              const update = likesDuringLoad.get(communityEntryId(entry?.id));
-              return update ? { ...entry, ...update } : entry;
-            });
-            raw = { ...raw, entries };
-          }
-          cached = adaptCommunityCodex(raw);
-          loadedAt = now();
-          return cached;
-        } catch (error) {
-          cached = null;
-          throw error; // 下架后不能由 strings.json、旧 release 或示例数据补回。
-        } finally {
-          clearTimeout(timeout);
-          likesDuringLoad = null;
-          pending = null;
-        }
-      })();
-      if (!signal) return pending;
+      const reload = () => {
+        signal?.throwIfAborted();
+        return loadSnapshot(true);
+      };
+      // 换书和搜索也会发起读取，写入后的刷新最多只共用写入后发出的请求。
+      const shared = afterCurrent && pending ? pending.then(reload, reload) : loadSnapshot(force || afterCurrent);
+      if (!signal) return shared;
       // 搜索超时只取消自己的等待；同一网络请求仍可完成另一位消费者的换书。
-      const shared = pending;
       return new Promise((resolve, reject) => {
         const abort = () => reject(signal.reason);
         signal.addEventListener('abort', abort, { once: true });

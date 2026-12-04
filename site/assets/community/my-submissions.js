@@ -2,6 +2,7 @@ import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked,
 import { readOwnedRecords } from '../app/local-ownership.js';
 import { claimOutcomeLabel, claimOwnerRecords, ownerAction, ownerRecords, pendingClaimRecords, saveOwnerRecord } from './owner-records.js';
 import { listAccountSubmissions } from '../app/account-client.js';
+import { effectiveDisplayName } from '../app/account-profile.js';
 import { loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
 import { escHtml } from './utils.js';
 import { isEntryNsfw, isR18gEntry } from '../app/access.js';
@@ -160,13 +161,16 @@ async function claimLocal() {
   claimBusy = true; claimReport = [];
   const pending = pendingClaimRecords(cloudRows);
   const titles = new Map(pending.map(row => [row.id,row.title]));
+  let linkedAny = false;
   renderMySubmissions();
   try {
     await claimOwnerRecords(pending, userId, batch => {
+      if (batch.some(row => row.status === 'linked')) linkedAny = true;
       if (accountId === userId) claimReport.push(...batch.map(row => ({...row, title:titles.get(row.id)})));
     });
   } catch (error) { if (accountId === userId) showMessage(error.message); }
   finally {
+    if (linkedAny) document.dispatchEvent(new CustomEvent('community:owner-changed', { detail: { claimed: true } }));
     claimBusy = false;
     if (accountId === userId && mask.classList.contains('show')) await refreshStatus();
     else if (mask.classList.contains('show')) renderMySubmissions({preserveEditor:true});
@@ -176,8 +180,9 @@ async function claimLocal() {
 function paintAccountControls() {
   const {available, user} = submissionAccountState();
   const note = mask.querySelector('.my-submissions-note');
+  const displayName = user ? effectiveDisplayName(user.displayName, user.uid) : '';
   note.textContent = user
-    ? '当前账号 ' + (user.displayName ? user.displayName + '（' + user.emailMasked + '）' : user.emailMasked) + '。'
+    ? '当前账号 ' + (displayName ? displayName + '（' + user.emailMasked + '）' : user.emailMasked) + '。'
     : '凭据保存在当前浏览器，清理浏览器数据后将无法管理投稿。';
   const card = mask.querySelector('[data-claim-card]');
   const button = (action, label, disabled = false) => '<button type="button" class="panel-action" data-claim-action="' + action + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
@@ -188,7 +193,7 @@ function paintAccountControls() {
     else if (!cloudRows) content = '<span>正在读取账号投稿…</span>';
     else {
       const pending = pendingClaimRecords(cloudRows).length;
-      if (pending) content = '<span><b>本机有 ' + pending + ' 篇投稿待认领</b><small>确认投稿归属后，加入当前账号。</small></span>'
+      if (pending) content = '<span><b>本机有 ' + pending + ' 篇投稿待认领</b><small>加入账号后可跨设备管理，公开页面沿用原署名。</small></span>'
         + button('claim',claimBusy ? '正在加入…' : '加入账号',claimBusy);
     }
   }

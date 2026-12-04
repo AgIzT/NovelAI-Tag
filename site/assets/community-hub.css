@@ -58,6 +58,9 @@ html:has(> body.community-view) { scrollbar-color:color-mix(in srgb,CanvasText 4
 .hub-facet h3::after { content:"";flex:1;height:1px;background:var(--line) }
 .hub-facet>div { display:flex;align-items:center;flex-wrap:wrap;gap:5px }
 .hub-facet .hub-chip { min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.hub-chip[data-hub-filter="author"]:has(>small) { display:inline-flex;align-items:baseline;gap:4px }
+.hub-chip[data-hub-filter="author"] > span { min-width:0;overflow:hidden;text-overflow:ellipsis }
+.hub-chip[data-hub-filter="author"] > small { flex:none;font-size:.875em;color:var(--muted) }
 .hub-facet-sort>div { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border-radius:12px;background:var(--tagbg) }
 .hub-facet-sort .hub-chip { min-height:32px;padding:4px 2px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted) }
 .hub-facet-sort .hub-chip[aria-pressed="true"] { border-color:var(--line);background:var(--card);color:var(--accent);box-shadow:var(--mat-frost-rim) }
@@ -104,10 +107,24 @@ html:has(> body.community-view) { scrollbar-color:color-mix(in srgb,CanvasText 4
 .hub-topic .hub-primary,.hub-spot-tools .hub-primary { box-shadow:0 5px 14px var(--accent-glow) }
 .hub-creator { padding:16px 18px;gap:12px;border-color:color-mix(in srgb,var(--accent) 36%,var(--line)) }
 .hub-creator h2,.hub-spot-copy h2 { margin:0;overflow-wrap:anywhere;font:800 20px/1.3 var(--font-display) }
+.hub-creator-head { display:flex;align-items:center;flex-wrap:wrap;gap:6px }
+.hub-creator-uid {
+  padding:1px 6px;border-radius:6px;border:1px solid var(--line);background:var(--tagbg);
+  color:var(--muted);font:700 11px/1.4 var(--font-prompt);font-variant-numeric:tabular-nums;
+}
 .hub-creator-tools { margin-left:auto }
 .hub-creator a { color:var(--accent);text-decoration:none;font-weight:650 }
-.hub-avatar,.hub-author-chip b { display:grid;place-items:center;flex:none;background:var(--accent);color:var(--on-accent) }
+.hub-avatar,.hub-chip-avatar {
+  display:grid;place-items:center;flex:none;overflow:hidden;user-select:none;
+  background:var(--accent);color:var(--on-accent);
+}
 .hub-avatar { width:48px;height:48px;border-radius:16px;box-shadow:0 6px 16px var(--accent-glow);font:800 22px var(--font-display) }
+.hub-chip-avatar { width:22px;height:22px;border-radius:50%;font:800 11px/1 var(--font-display) }
+:is(.hub-avatar,.hub-chip-avatar).is-image { background:var(--tagbg);border:1px solid color-mix(in srgb,var(--text) 12%,transparent) }
+:is(.hub-avatar,.hub-chip-avatar).is-image img { display:block;width:100%;height:100%;object-fit:cover }
+:is(.hub-avatar,.hub-chip-avatar).is-preset { background:var(--av-bg,var(--accent));color:var(--av-fg,var(--on-accent)) }
+:is(.hub-avatar,.hub-chip-avatar).is-default { background:var(--tagbg);color:var(--muted);border:1px solid var(--line);box-shadow:none }
+:is(.hub-avatar,.hub-chip-avatar).is-default svg { width:56%;height:56%;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round }
 .hub-spotlight { display:grid;grid-template-columns:164px minmax(0,1fr);gap:16px;padding:14px;position:relative;overflow:hidden }
 .hub-spotlight::after {
   content:"";position:absolute;pointer-events:none;inset:0;padding:1.5px;border-radius:inherit;opacity:.65;
@@ -127,8 +144,7 @@ html:has(> body.community-view) { scrollbar-color:color-mix(in srgb,CanvasText 4
 .hub-spot-copy footer,.hub-spot-author,.hub-spot-tools { display:flex;align-items:center;flex-wrap:wrap;gap:6px }
 .hub-spot-copy footer { margin-top:auto;justify-content:space-between;gap:8px }
 .hub-author-chip { display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 4px;min-width:0;max-width:100%;border:1px solid var(--line);border-radius:99px;background:var(--tagbg);color:var(--text);cursor:pointer;font:700 12px/1.5 var(--font-ui) }
-.hub-author-chip b { width:22px;height:22px;border-radius:50%;font-weight:800 }
-.hub-author-chip span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.hub-author-chip > span:last-child { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .hub-spot-author { max-width:100%;min-width:0;font-size:12px }
 .hub-spot-author a { color:var(--accent);font-weight:700;text-decoration:none }
 .hub-active { display:flex;align-items:center;flex-wrap:wrap;gap:8px }

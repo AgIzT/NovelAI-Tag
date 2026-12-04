@@ -5,8 +5,9 @@
 export const ACCOUNT_PROFILE_KEY = 'fadian-account-profile-v1';
 
 export const PROFILE_LIMITS = Object.freeze({
-  // 名称会自动填进投稿署名，须与 community/constants.js 的 LIMITS.submitter 一致（测试有防漂移断言）。
+  // 名称与社区绘集署名长度上限保持一致（测试有防漂移断言）。
   maxNameLength: 20,
+  maxAuthorUrlLength: 512,
   maxAvatarSourceBytes: 5 * 1024 * 1024,
   avatarOutputSize: 256,
   maxAvatarDataUrlBytes: 96 * 1024,
@@ -56,14 +57,33 @@ export const AVATAR_PRESETS = Object.freeze([
 
 const PRESET_MAP = new Map(AVATAR_PRESETS.map(item => [item.id, item]));
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const RESERVED_DEFAULT_NAME_RE = /^用户\s*#\s*\d+$/;
+const DEFAULT_IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/gu;
 const DATA_IMAGE_RE = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 const SAFE_HTTP_AVATAR_RE = /^https:\/\/[^\s"'<>]+$/;
 const SAFE_REL_AVATAR_RE = /^\/(?:r2|api)\/[^\s"'<>]+$/;
+const PUBLIC_AVATAR_REL_RE = /^\/api\/community-avatar\/[1-9]\d{0,11}\?v=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PUBLIC_AVATAR_ABS_RE = /^https:\/\/[^\s"'<>]+\/api\/community-avatar\/[1-9]\d{0,11}\?v=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IMAGE_MIME_RE = /^image\/(png|jpe?g|webp|gif)$/i;
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
 export function findAvatarPreset(id) {
   return PRESET_MAP.get(String(id || '')) || null;
+}
+
+export function defaultDisplayName(uid) {
+  return Number.isInteger(uid) && uid > 0 ? `用户 #${uid}` : '';
+}
+
+export function effectiveDisplayName(displayName, uid) {
+  return normalizeDisplayName(displayName) || defaultDisplayName(uid);
+}
+
+export function isDefaultDisplayName(displayName, uid) {
+  const clean = normalizeDisplayName(displayName);
+  if (!clean) return true;
+  const fallback = defaultDisplayName(uid);
+  return Boolean(fallback && clean === fallback);
 }
 
 export function normalizeDisplayName(value) {
@@ -83,13 +103,49 @@ export function validateDisplayName(value) {
   if (length > PROFILE_LIMITS.maxNameLength) {
     return { ok: false, value: normalized, length, error: `名称最多 ${PROFILE_LIMITS.maxNameLength} 个字` };
   }
+  const comparable = normalized.replace(DEFAULT_IGNORABLE_RE, '').normalize('NFKC');
+  if (RESERVED_DEFAULT_NAME_RE.test(comparable)) {
+    return { ok: false, value: normalized, length, error: '「用户 #数字」为系统默认名称，留空即可恢复默认' };
+  }
   return { ok: true, value: normalized, length, error: '' };
+}
+
+export function validateAuthorUrl(value) {
+  const raw = String(value == null ? '' : value).trim();
+  if (!raw) return { ok: true, value: '', error: '' };
+  try {
+    const url = new URL(raw);
+    if (['https:', 'http:'].includes(url.protocol) && url.hostname && !url.username && !url.password) {
+      const canonical = url.href;
+      if (canonical.length > PROFILE_LIMITS.maxAuthorUrlLength) {
+        return { ok: false, value: '', error: `创作者主页最多 ${PROFILE_LIMITS.maxAuthorUrlLength} 个字符` };
+      }
+      return { ok: true, value: canonical, error: '' };
+    }
+  } catch {}
+  return { ok: false, value: '', error: '请填写完整的 http:// 或 https:// 创作者主页' };
 }
 
 export function isSafeAvatarSrc(src) {
   if (typeof src !== 'string' || !src) return false;
   if (DATA_IMAGE_RE.test(src)) return src.length <= PROFILE_LIMITS.maxAvatarDataUrlBytes;
   return SAFE_HTTP_AVATAR_RE.test(src) || SAFE_REL_AVATAR_RE.test(src);
+}
+
+export function isSafePublicAvatarSrc(src) {
+  return typeof src === 'string' && (PUBLIC_AVATAR_REL_RE.test(src) || PUBLIC_AVATAR_ABS_RE.test(src));
+}
+
+export function normalizePublicAvatar(avatar) {
+  if (!avatar || typeof avatar !== 'object') return null;
+  if (avatar.kind === 'preset') {
+    const preset = findAvatarPreset(avatar.preset);
+    return preset ? { kind: 'preset', preset: preset.id } : null;
+  }
+  if (avatar.kind === 'image' && isSafePublicAvatarSrc(avatar.src)) {
+    return { kind: 'image', src: avatar.src };
+  }
+  return null;
 }
 
 export function normalizeAvatar(avatar) {
@@ -126,20 +182,26 @@ export function avatarInitial(displayName, uid, emailMasked = '') {
     const first = [...cleanName][0];
     return /^[a-z]$/.test(first) ? first.toUpperCase() : first;
   }
+  if (Number.isInteger(uid) && uid > 0) return '用';
   const emailChar = String(emailMasked || '').trim().match(/[A-Za-z0-9]/);
   if (emailChar) return emailChar[0].toUpperCase();
-  if (Number.isInteger(uid) && uid >= 0) return String(uid).slice(-1);
   return 'A';
 }
 
 export function displayIdentity(user, fallbackEmail = '') {
   const name = normalizeDisplayName(user?.displayName || '');
+  const uid = Number.isInteger(user?.uid) && user.uid > 0 ? user.uid : null;
+  const fallbackName = defaultDisplayName(uid);
+  const effective = name || fallbackName;
   const email = String(user?.emailMasked || fallbackEmail || '');
   return {
-    primary: name || email,
-    secondary: name ? email : '',
+    primary: effective || email,
+    secondary: effective ? email : '',
     hasCustomName: Boolean(name),
+    hasDefaultName: !name && Boolean(fallbackName),
     displayName: name,
+    effectiveName: effective,
+    defaultName: fallbackName,
     emailMasked: email,
   };
 }
@@ -182,31 +244,41 @@ export function readLocalProfile(userId, storage) {
   const nameCheck = validateDisplayName(entry.displayName || '');
   // 上限曾是 24 字，本机已存的超长名称截短保留，不整个丢掉。
   const displayName = nameCheck.ok ? nameCheck.value
-    : nameCheck.length > PROFILE_LIMITS.maxNameLength ? [...nameCheck.value].slice(0, PROFILE_LIMITS.maxNameLength).join('').trim() : '';
+    : nameCheck.length > PROFILE_LIMITS.maxNameLength
+      ? (() => {
+        const sliced = [...nameCheck.value].slice(0, PROFILE_LIMITS.maxNameLength).join('').trim();
+        return validateDisplayName(sliced).ok ? sliced : '';
+      })()
+      : '';
   const avatar = normalizeAvatar(entry.avatar);
-  if (!displayName && !avatar) return null;
-  return { displayName, avatar, updatedAt: Number(entry.updatedAt) || 0 };
+  const urlCheck = validateAuthorUrl(entry.authorUrl || '');
+  const authorUrl = urlCheck.ok ? urlCheck.value : '';
+  if (!displayName && !avatar && !authorUrl) return null;
+  return { displayName, avatar, authorUrl, updatedAt: Number(entry.updatedAt) || 0 };
 }
 
-export function writeLocalProfile(userId, { displayName = '', avatar = null } = {}, storage) {
+export function writeLocalProfile(userId, { displayName = '', avatar = null, authorUrl = '' } = {}, storage) {
   if (typeof userId !== 'string' || !userId) return { ok: false, error: '未识别账号' };
   const nameCheck = validateDisplayName(displayName);
   if (!nameCheck.ok) return { ok: false, error: nameCheck.error };
   const normalizedAvatar = normalizeAvatar(avatar);
   if (avatar && !normalizedAvatar) return { ok: false, error: '头像格式不支持或体积超出上限' };
+  const urlCheck = validateAuthorUrl(authorUrl);
+  if (!urlCheck.ok) return { ok: false, error: urlCheck.error };
   const map = readAllLocalProfiles(storage);
-  if (!nameCheck.value && !normalizedAvatar) {
+  if (!nameCheck.value && !normalizedAvatar && !urlCheck.value) {
     delete map[userId];
   } else {
     map[userId] = {
       displayName: nameCheck.value,
       avatar: normalizedAvatar,
+      authorUrl: urlCheck.value,
       updatedAt: Date.now(),
     };
   }
   const saved = writeAllLocalProfiles(map, storage);
   if (!saved) return { ok: false, error: '头像未保存：浏览器存储空间不足，换一张小图或改用预设色卡' };
-  return { ok: true, profile: { displayName: nameCheck.value, avatar: normalizedAvatar } };
+  return { ok: true, profile: { displayName: nameCheck.value, avatar: normalizedAvatar, authorUrl: urlCheck.value } };
 }
 
 export function clearLocalProfile(userId, storage) {
@@ -217,8 +289,8 @@ export function clearLocalProfile(userId, storage) {
   writeAllLocalProfiles(map, storage);
 }
 
-// 合并服务端账号与本机预览资料：服务端一旦返回 displayName / avatar 字段即以服务端为准。
-// 合并结果自己也带这两个字段；profileSource 为 local / default 的对象再次合并时要重新读本机，
+// 合并服务端账号与本机预览资料：服务端一旦返回 displayName / avatar / authorUrl 字段即以服务端为准。
+// 合并结果自己也带这些字段；profileSource 为 local / default 的对象再次合并时要重新读本机，
 // 否则保存后的当前页和其它标签页只能拿到旧资料。
 export function mergeUserProfile(user, storage) {
   if (!user || typeof user !== 'object') return user;
@@ -226,6 +298,7 @@ export function mergeUserProfile(user, storage) {
   const hasServerName = !mergedLocally && typeof user.displayName === 'string';
   const hasServerAvatar = !mergedLocally && (Object.prototype.hasOwnProperty.call(user, 'avatar')
     || Object.prototype.hasOwnProperty.call(user, 'avatarUrl'));
+  const hasServerAuthorUrl = !mergedLocally && typeof user.authorUrl === 'string';
   const local = readLocalProfile(user.id, storage);
 
   const rawName = hasServerName ? user.displayName : (local?.displayName || '');
@@ -237,11 +310,15 @@ export function mergeUserProfile(user, storage) {
     : (local?.avatar ?? null);
   const avatar = normalizeAvatar(rawAvatar);
 
-  const profileSource = (hasServerName || hasServerAvatar)
+  const rawAuthorUrl = hasServerAuthorUrl ? user.authorUrl : (local?.authorUrl || '');
+  const urlCheck = validateAuthorUrl(rawAuthorUrl);
+  const authorUrl = urlCheck.ok ? urlCheck.value : '';
+
+  const profileSource = (hasServerName || hasServerAvatar || hasServerAuthorUrl)
     ? 'server'
     : (local ? 'local' : 'default');
 
-  return { ...user, displayName, avatar, profileSource };
+  return { ...user, displayName, avatar, authorUrl, profileSource };
 }
 
 /* ---------- 浏览器端图片读取与正方形 Canvas 裁剪 ---------- */

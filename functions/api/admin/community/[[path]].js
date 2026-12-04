@@ -12,6 +12,7 @@ import {
 } from '../../../_lib.js';
 import { readCanonical, writeCanonical, deleteLegacyRecords } from '../../../_record-store.js';
 import { getCommunityLikesStats, purgeCommunityLikes } from '../../../_engagements.js';
+import { attachAdminAuthors } from '../../../_account-submissions.js';
 import { moderationStatus, writeModerationSettings, serveCommunityAsset } from '../../../_community-moderation.js';
 
 const MUTATIONS = new Set([
@@ -29,9 +30,11 @@ export async function onRequestGet(context) {
   if (route === 'nominations') {
     const records = await listCommunityRecords(context.env, 'approved');
     // 投稿时已同意在本站公开展示并提供原图及参数，收录进静态法典不再另要授权（2026-11-30 维护者定）。
-    const items = records.filter(record => record.nominate && !record.withdrawnAt).map(record => {
+    const rawItems = records.filter(record => record.nominate && !record.withdrawnAt).map(record => {
       const item = toAdminEntry(context.env, record, 'approved');
       return { id: item.id, title: item.title, submitter: item.submitter, authorUrl: item.authorUrl,
+        ...(item.anonymous ? { anonymous: true } : {}), ...(item.anonymizedAt ? { anonymizedAt: item.anonymizedAt } : {}),
+        ...(item.accountByline === true ? { accountByline: true } : {}),
         category: item.category, rating: item.rating || item.level || '', nsfw: item.nsfw,
         coverIndex: item.coverIndex, createdAt: record.createdAt,
         status: 'approved', nominate: true, updatedAt: item.updatedAt, refEntry: item.refEntry,
@@ -40,6 +43,10 @@ export async function onRequestGet(context) {
           negative: im.negative ?? (i === 0 ? item.negative : undefined),
           characterPrompts: im.characterPrompts ?? (i === 0 ? item.characterPrompts : undefined) })) };
     });
+    // 静态法典保留历史公开署名。当前账号资料只在实时绘集投影中使用。
+    const authored = await attachAdminAuthors(context.env, rawItems, { includeProfile: false });
+    if (!authored) return err('暂时无法核对投稿署名，请稍后重试', 503);
+    const items = authored.map(({ anonymous: _anonymous, anonymizedAt: _deleted, accountByline: _mode, ...item }) => item);
     return json({ ok: true, items });
   }
   if (route === 'topic') return json({ ok: true, topic: await readTopic(context.env.STRINGS_BUCKET) });
@@ -99,10 +106,26 @@ async function communityList(env, status, withHints = false) {
 async function listCommunityItems(env, status, withHints = false) {
   let records = await listCommunityRecords(env, status);
   if (withHints) records = await communityDuplicateHints(env, records, records, status === 'pending');
-  return records
+  const items = records
     .filter(Boolean)
     .map(r => toAdminEntry(env, r, status))
     .sort((a, b) => sortTime(status, a) - sortTime(status, b));
+  return attachAdminAuthors(env, items);
+}
+
+async function adminItem(env, record, status) {
+  return (await attachAdminAuthors(env, [toAdminEntry(env, record, status)]))[0];
+}
+
+async function applyAdminEdits(env, record, edits) {
+  if (edits && (Object.hasOwn(edits, 'submitter') || Object.hasOwn(edits, 'authorUrl'))) {
+    const [item] = await attachAdminAuthors(env, [record]);
+    if (item.anonymous || item.anonymizedAt || item.authorUid) {
+      const { submitter: _name, authorUrl: _url, ...unlocked } = edits;
+      return applyCommunityEdits(record, unlocked);
+    }
+  }
+  return applyCommunityEdits(record, edits);
 }
 
 async function getStats(env) {
@@ -164,22 +187,22 @@ async function updateImageParams(env, body, operation) {
   }
   const saved = await writeCommunityRecord(env, found.status, found.record, found);
   await refreshCommunity(env, operation, found.status === 'approved' || hasPublicHistory(saved));
-  return { action: 'params', item: toAdminEntry(env, saved, found.status) };
+  return { action: 'params', item: await adminItem(env, saved, found.status) };
 }
 
 async function updateItem(env, body, operation) {
   const found = await requireItem(env, body.id, statusSearch(body.status), operation);
-  const result = applyCommunityEdits(found.record, body.edits || {});
+  const result = await applyAdminEdits(env, found.record, body.edits || {});
   if (result.error) throw httpError(result.error);
   result.record.status = found.status;
   const saved = await writeCommunityRecord(env, found.status, result.record, found);
   await refreshCommunity(env, operation, found.status === 'approved' || hasPublicHistory(saved));
-  return { action: 'update', item: toAdminEntry(env, saved, found.status) };
+  return { action: 'update', item: await adminItem(env, saved, found.status) };
 }
 
 async function approveItem(env, body, operation) {
   const found = await requireItem(env, body.id, ['pending'], operation);
-  const result = applyCommunityEdits(found.record, body.edits || {});
+  const result = await applyAdminEdits(env, found.record, body.edits || {});
   if (result.error) throw httpError(result.error);
   const now = Date.now();
   const record = await moveCommunityRecord(env, found, 'approved', {
@@ -188,7 +211,7 @@ async function approveItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, true);
-  return { action: 'approve', item: toAdminEntry(env, record, 'approved') };
+  return { action: 'approve', item: await adminItem(env, record, 'approved') };
 }
 
 async function rejectItem(env, body, operation) {
@@ -201,14 +224,14 @@ async function rejectItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, hasPublicHistory(record));
-  return { action: 'reject', item: toAdminEntry(env, record, 'rejected') };
+  return { action: 'reject', item: await adminItem(env, record, 'rejected') };
 }
 
 async function publishItem(env, body, operation) {
   const found = await requireItem(env, body.id, statusSearch(body.status, ['hidden', 'deleted', 'rejected', 'pending']), operation);
   if (found.record.withdrawnAt) throw httpError('作者已经撤回此投稿', 409);
   if (found.status === 'pending') return approveItem(env, body, operation);
-  const result = body.edits ? applyCommunityEdits(found.record, body.edits) : { record: found.record };
+  const result = body.edits ? await applyAdminEdits(env, found.record, body.edits) : { record: found.record };
   if (result.error) throw httpError(result.error);
   const now = Date.now();
   const record = await moveCommunityRecord(env, { ...found, record: result.record }, 'approved', {
@@ -217,14 +240,14 @@ async function publishItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, true);
-  return { action: 'publish', item: toAdminEntry(env, record, 'approved') };
+  return { action: 'publish', item: await adminItem(env, record, 'approved') };
 }
 
 async function unpublishItem(env, body, operation) {
   const found = await requireItem(env, body.id, ['approved', 'hidden'], operation);
   if (found.status === 'hidden') {
     await refreshCommunity(env, operation, true);
-    return { action: 'unpublish', item: toAdminEntry(env, found.record, 'hidden') };
+    return { action: 'unpublish', item: await adminItem(env, found.record, 'hidden') };
   }
   const now = Date.now();
   const record = await moveCommunityRecord(env, found, 'hidden', {
@@ -233,7 +256,7 @@ async function unpublishItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, true);
-  return { action: 'unpublish', item: toAdminEntry(env, record, 'hidden') };
+  return { action: 'unpublish', item: await adminItem(env, record, 'hidden') };
 }
 
 async function deleteItem(env, body, operation) {
@@ -245,7 +268,7 @@ async function deleteItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, hasPublicHistory(record));
-  return { action: 'delete', item: toAdminEntry(env, record, 'deleted') };
+  return { action: 'delete', item: await adminItem(env, record, 'deleted') };
 }
 
 async function restoreItem(env, body, operation) {
@@ -260,7 +283,7 @@ async function restoreItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, target === 'approved' || hasPublicHistory(record));
-  return { action: 'restore', status: target, item: toAdminEntry(env, record, target) };
+  return { action: 'restore', status: target, item: await adminItem(env, record, target) };
 }
 
 async function purgeItem(env, body, operation) {

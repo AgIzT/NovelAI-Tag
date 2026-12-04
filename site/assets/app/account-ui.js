@@ -10,7 +10,7 @@ import {
   ACCOUNT_HINT_KEY, AccountError, changeEmail, currentUser, deleteAccount, listAccountSubmissions, normalizeEmail, readAccountHint, requestCode, signIn, signOut, updateAccountProfile,
 } from './account-client.js';
 import {
-  ACCOUNT_PROFILE_KEY, AVATAR_PRESETS, PROFILE_LIMITS, avatarEquals, avatarInitial, clampCropState, displayIdentity, drawAvatarCropCanvas, exportCroppedAvatar, findAvatarPreset, loadAvatarImageFile, mergeUserProfile, validateDisplayName,
+  ACCOUNT_PROFILE_KEY, AVATAR_PRESETS, PROFILE_LIMITS, avatarEquals, avatarInitial, clampCropState, defaultDisplayName, displayIdentity, drawAvatarCropCanvas, effectiveDisplayName, exportCroppedAvatar, findAvatarPreset, loadAvatarImageFile, mergeUserProfile, validateAuthorUrl, validateDisplayName,
 } from './account-profile.js';
 import { favoritesSync } from './favorites-sync.js';
 import { librarySnapshot } from './favorites-library-store.js';
@@ -112,12 +112,14 @@ function activeProfile() {
   if (ui.user) return mergeUserProfile(ui.user);
   const hint = readAccountHint();
   if (hint) return profileFromHint(hint);
-  return { id: '', uid: ui.lastUid ?? null, emailMasked: ui.lastEmail || '', displayName: '', avatar: null };
+  return { id: '', uid: ui.lastUid ?? null, emailMasked: ui.lastEmail || '', displayName: '', avatar: null, authorUrl: '' };
 }
 
 function profileFromHint(hint) {
   const { id, uid, emailMasked, profileRevision } = hint;
-  const serverProfile = profileRevision > 0 ? { displayName: hint.displayName || '', avatar: hint.avatar ?? null } : {};
+  const serverProfile = profileRevision > 0
+    ? { displayName: hint.displayName || '', avatar: hint.avatar ?? null, authorUrl: hint.authorUrl || '' }
+    : {};
   return mergeUserProfile({ id, uid: uid ?? ui.lastUid ?? null, emailMasked: emailMasked || ui.lastEmail || '',
     profileRevision, ...serverProfile });
 }
@@ -693,7 +695,7 @@ export function openAccount(tab = 'overview', historyMode) {
   const id = displayIdentity(profile, emailMasked());
   const created = ui.user.createdAt ? new Date(ui.user.createdAt) : null;
   const createdLabel = created ? `注册于 ${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}` : '';
-  const metaParts = [id.secondary || (!id.hasCustomName ? emailMasked() : ''), createdLabel].filter(Boolean);
+  const metaParts = [id.secondary, createdLabel].filter(Boolean);
   const labels = ['概览与同步', '云端历史', '安全与注销'];
   showDialog({
     name: 'account:' + TABS[index], size: 'wide', labelledBy: 'accountModalTitle', historyMode,
@@ -705,7 +707,7 @@ export function openAccount(tab = 'overview', historyMode) {
           </button>
           <div class="acct-head-copy">
             <div class="acct-head-title-row">
-              <h2 id="accountModalTitle"${id.hasCustomName ? '' : ' class="is-mono"'}>${esc(id.primary || '我的账号')}</h2>
+              <h2 id="accountModalTitle"${id.hasCustomName || id.hasDefaultName ? '' : ' class="is-mono"'}>${esc(id.primary || '我的账号')}</h2>
               ${uidLabel() ? `<span class="ap-tag">${esc(uidLabel())}</span>` : ''}
             </div>
             ${metaParts.length ? `<p>${metaParts.map((part, i) => i === 0 && part.includes('@') ? `<b>${esc(part)}</b>` : esc(part)).join(' · ')}</p>` : ''}
@@ -1198,6 +1200,7 @@ function mountSecurity(body) {
     try {
       await deleteAccount(deleteTarget, deleteOtp.code(), { withdrawSubmissions, expectedUserId: account.id });
       if (!await finishLocalAccountAction(account)) return;
+      document.dispatchEvent(new CustomEvent('community:owner-changed', { detail: { accountDeleted: true } }));
       toast(withdrawSubmissions ? '已注销账号并撤回账号全部投稿' : '已注销账号，已公开投稿已转为匿名');
     } catch (failure) {
       if (!account.current(true) || !confirmDelete.isConnected) return;
@@ -1306,6 +1309,8 @@ export function openProfile({ back, historyMode } = {}) {
   const initialProfile = activeProfile();
   const initialName = initialProfile.displayName || '';
   const initialAvatar = initialProfile.avatar || null;
+  const initialAuthorUrl = initialProfile.authorUrl || '';
+  const fallbackName = defaultDisplayName(initialProfile.uid);
   const initialTab = initialAvatar?.kind === 'image' ? 'upload' : 'preset';
   const canImport = initialProfile.profileRevision === 0 && initialProfile.profileSource === 'local';
   const saveLabel = canImport ? '同步此设备资料' : '保存资料';
@@ -1315,8 +1320,8 @@ export function openProfile({ back, historyMode } = {}) {
     name: 'profile', size: 'wide', labelledBy: 'accountProfileTitle', historyMode, onEscape: leave,
     html: `<header class="acct-modal-head">
         <div>
-          <h2 id="accountProfileTitle">自定义头像与名称</h2>
-          <p>显示在账号栏与共创默认署名中。</p>
+          <h2 id="accountProfileTitle">账号资料与署名</h2>
+          <p>显示在账号栏与非匿名共创投稿中，修改后已公开作品自动同步。</p>
         </div>
         <button class="acct-modal-close ui-press" type="button" aria-label="关闭" data-leave>×</button>
       </header>
@@ -1358,10 +1363,22 @@ export function openProfile({ back, historyMode } = {}) {
             <span class="acct-name-count" data-name-count>0 / ${PROFILE_LIMITS.maxNameLength}</span>
           </div>
           <div class="acct-inline">
-            <input id="accountDisplayNameInput" class="panel-input" type="text" maxlength="${PROFILE_LIMITS.maxNameLength}" autocomplete="nickname" placeholder="留空则显示打码邮箱" value="${esc(initialName)}">
+            <input id="accountDisplayNameInput" class="panel-input" type="text" maxlength="${PROFILE_LIMITS.maxNameLength}" autocomplete="nickname" placeholder="${esc(fallbackName ? `留空则默认显示 ${fallbackName}` : '填写显示名称')}" value="${esc(initialName)}">
             <button class="panel-action is-sm" type="button" data-clear-name${initialName ? '' : ' hidden'}>清空</button>
           </div>
           <p class="inline-error" role="alert" data-name-error hidden></p>
+        </section>
+
+        <section class="acct-section">
+          <div class="acct-name-head">
+            <label class="acct-field-label" for="accountAuthorUrlInput">创作者主页（可选）</label>
+            <span class="acct-name-count">公开展示</span>
+          </div>
+          <div class="acct-inline">
+            <input id="accountAuthorUrlInput" class="panel-input" type="url" maxlength="${PROFILE_LIMITS.maxAuthorUrlLength}" autocomplete="url" placeholder="https://（显示在你的共创作品与主页头）" value="${esc(initialAuthorUrl)}">
+            <button class="panel-action is-sm" type="button" data-clear-url${initialAuthorUrl ? '' : ' hidden'}>清空</button>
+          </div>
+          <p class="inline-error" role="alert" data-url-error hidden></p>
         </section>
 
         <section class="acct-section">
@@ -1440,6 +1457,9 @@ export function openProfile({ back, historyMode } = {}) {
       const nameCount = panel.querySelector('[data-name-count]');
       const clearName = panel.querySelector('[data-clear-name]');
       const nameError = panel.querySelector('[data-name-error]');
+      const urlInput = panel.querySelector('#accountAuthorUrlInput');
+      const clearUrl = panel.querySelector('[data-clear-url]');
+      const urlError = panel.querySelector('[data-url-error]');
       const resetAvatarBtn = panel.querySelector('[data-avatar-reset]');
       const fileInput = panel.querySelector('[data-av-file]');
       const dropZone = panel.querySelector('[data-av-drop]');
@@ -1463,23 +1483,28 @@ export function openProfile({ back, historyMode } = {}) {
 
       const draftProfile = () => {
         const check = validateDisplayName(nameInput.value);
+        const urlCheck = validateAuthorUrl(urlInput.value);
         return {
           ...initialProfile,
           displayName: check.ok ? check.value : initialName,
+          authorUrl: urlCheck.ok ? urlCheck.value : initialAuthorUrl,
           avatar: draftAvatar,
         };
       };
 
       const isDirty = () => {
         const check = validateDisplayName(nameInput.value);
+        const urlCheck = validateAuthorUrl(urlInput.value);
         const nameChanged = check.ok && check.value !== initialName;
+        const urlChanged = urlCheck.ok && urlCheck.value !== initialAuthorUrl;
         const avatarChanged = Boolean(cropImage) || !avatarEquals(draftAvatar, initialAvatar);
-        return nameChanged || avatarChanged;
+        return nameChanged || urlChanged || avatarChanged;
       };
 
       const syncSaveButton = () => {
         const check = validateDisplayName(nameInput.value);
-        saveBtn.disabled = !check.ok || (!canImport && !isDirty());
+        const urlCheck = validateAuthorUrl(urlInput.value);
+        saveBtn.disabled = !check.ok || !urlCheck.ok || (!canImport && !isDirty());
         resetAvatarBtn.disabled = !cropImage && !draftAvatar;
       };
 
@@ -1495,7 +1520,7 @@ export function openProfile({ back, historyMode } = {}) {
         const initial = avatarInitial(profile.displayName, profile.uid, profile.emailMasked);
         panel.querySelector('[data-preview-name]').textContent = id.primary || '未命名';
         panel.querySelector('[data-preview-sub]').textContent = [uidLabel(), id.secondary].filter(Boolean).join(' · ') || '邮箱账号';
-        panel.querySelector('[data-preview-byline-name]').textContent = profile.displayName || '匿名投稿';
+        panel.querySelector('[data-preview-byline-name]').textContent = effectiveDisplayName(profile.displayName, profile.uid) || '匿名投稿';
         for (const node of panel.querySelectorAll('[data-preset-initial]')) node.textContent = initial;
         for (const slot of panel.querySelectorAll('[data-preview-avatar]')) {
           const size = slot.dataset.previewAvatar;
@@ -1569,9 +1594,19 @@ export function openProfile({ back, historyMode } = {}) {
         schedulePaint();
       };
 
+      const updateUrl = () => {
+        const raw = urlInput.value;
+        const check = validateAuthorUrl(raw);
+        clearUrl.hidden = !raw;
+        showError(urlError, check.ok ? '' : check.error);
+        syncSaveButton();
+      };
+
       for (const button of panel.querySelectorAll('[data-leave]')) button.addEventListener('click', leave);
       nameInput.addEventListener('input', updateName);
       clearName.addEventListener('click', () => { nameInput.value = ''; updateName(); nameInput.focus(); });
+      urlInput.addEventListener('input', updateUrl);
+      clearUrl.addEventListener('click', () => { urlInput.value = ''; updateUrl(); urlInput.focus(); });
 
       avTabButtons.forEach(btn => btn.addEventListener('click', () => switchAvTab(btn.dataset.avTab)));
       presetButtons.forEach(btn => btn.addEventListener('click', () => {
@@ -1666,6 +1701,8 @@ export function openProfile({ back, historyMode } = {}) {
         if (saveBtn.disabled || !account.current()) return;
         const nameCheck = validateDisplayName(nameInput.value);
         if (!nameCheck.ok) { showError(nameError, nameCheck.error); shakeInvalid(nameInput); nameInput.focus(); return; }
+        const urlCheck = validateAuthorUrl(urlInput.value);
+        if (!urlCheck.ok) { showError(urlError, urlCheck.error); shakeInvalid(urlInput); urlInput.focus(); return; }
         showError(avError, '');
         busy(saveBtn, true, '保存中…');
         try {
@@ -1675,13 +1712,14 @@ export function openProfile({ back, historyMode } = {}) {
             nextAvatar = { kind: 'image', src: exported.dataUrl };
           }
           const result = await updateAccountProfile(
-            { displayName: nameCheck.value, avatar: nextAvatar },
+            { displayName: nameCheck.value, avatar: nextAvatar, authorUrl: urlCheck.value },
             { expectedUserId: account.id, stillCurrent: account.current, user: ui.user, revision: initialProfile.profileRevision },
           );
           if (!account.current()) return;
           ui.user = result.user;
           renderAll();
-          toast(result.savedTo === 'server' ? '已保存头像与名称' : '已保存头像与名称（暂存本机）');
+          document.dispatchEvent(new CustomEvent('community:owner-changed', { detail: { profile: true } }));
+          toast(result.savedTo === 'server' ? '已保存账号资料' : '已保存账号资料（暂存本机）');
           leave();
         } catch (failure) {
           if (!saveBtn.isConnected) return;
@@ -1693,6 +1731,7 @@ export function openProfile({ back, historyMode } = {}) {
 
       syncUploadArea();
       syncPresets();
+      updateUrl();
       updateName();
       return () => { if (previewRaf) cancelAnimationFrame(previewRaf); };
     },
@@ -1712,6 +1751,7 @@ function openPrivacy({ back } = {}) {
           <div class="acct-section-head"><h3>云端存储内容</h3></div>
           <ul class="privacy-list">
             <li>邮箱的加密摘要与打码显示（如 <code>ab***@qq.com</code>）。</li>
+            <li>自定义名称、头像与创作者主页（非匿名共创投稿公开展示）。</li>
             <li>收藏条目键、收藏夹、归属关系、备注，以及近 7 天压缩快照。</li>
             <li>社区绘集提交或手动认领的投稿关联关系，以及登录会话摘要。</li>
           </ul>
@@ -1850,7 +1890,7 @@ function renderPopover(options = {}) {
         <button class="ap-profile-link ui-press" type="button" data-pop="profile" title="修改头像与名称">
           ${avatarHtml(profile, { size: 'md' })}
           <span class="ap-id-copy">
-            <span class="${id.hasCustomName ? 'ap-name' : 'ap-email'}">${esc(id.primary)}</span>
+            <span class="${id.hasCustomName || id.hasDefaultName ? 'ap-name' : 'ap-email'}">${esc(id.primary)}</span>
             <small class="ap-id-sub">${esc([id.secondary, uidLabel() || '邮箱账号'].filter(Boolean).join(' · '))}</small>
           </span>
         </button>
@@ -1887,7 +1927,7 @@ function renderAnchor() {
     const avatarMarkup = avatarHtml(profile, { size: 'sm', showDefaultIcon: false });
     const hasVisual = Boolean(avatarMarkup);
     iconButton.classList.toggle('has-avatar', hasVisual);
-    const label = id.hasCustomName ? `${id.displayName} · 账号与同步` : '账号与同步';
+    const label = id.effectiveName ? `${id.effectiveName} · 账号与同步` : '账号与同步';
     iconButton.title = label;
     iconButton.setAttribute('aria-label', label);
     const dotClass = 'sync-dot' + ({ syncing: ' is-syncing', pending: ' is-pending', unlinked: ' is-pending', error: ' is-error', expired: ' is-expired' }[state] || '');
@@ -1954,7 +1994,7 @@ function renderMoreGroup() {
         <button class="more-account-id ui-press" type="button" data-more="profile" title="修改头像与名称">
           ${avatarHtml(profile, { size: 'sm' })}
           <span class="more-account-id-copy">
-            <b${id.hasCustomName ? ' class="is-plain"' : ''}>${esc(id.primary)}</b>
+            <b${id.hasCustomName || id.hasDefaultName ? ' class="is-plain"' : ''}>${esc(id.primary)}</b>
             ${id.secondary ? `<em>${esc(id.secondary)}</em>` : ''}
           </span>
         </button>
@@ -2045,7 +2085,7 @@ function renderSlot(el) {
         <div class="acct-slot-lead">
           ${leadVisual}
           <div class="acct-slot-copy">
-            <h3${signedIn && !id.hasCustomName ? ' class="is-mono"' : ''}>${signedIn ? esc(id.primary) : '登录账号'}</h3>
+            <h3${signedIn && !id.hasCustomName && !id.hasDefaultName ? ' class="is-mono"' : ''}>${signedIn ? esc(id.primary) : '登录账号'}</h3>
             <p>${signedIn ? `${uidLabel() ? esc(uidLabel()) + ' · ' : ''}${esc(meta.title)} · ${esc(meta.sub)}` : '跨设备同步收藏与管理共创投稿'}</p>
           </div>
         </div>
@@ -2064,7 +2104,7 @@ function renderAll() {
   renderQueued = false;
   const confirmed = ui.available && ui.verified && !ui.expired ? ui.user : null;
   if (submissionAccountState().user?.id !== confirmed?.id) pendingClaims = 0;
-  updateSubmissionAccount(ui.available, confirmed, openSubmissionLogin);
+  updateSubmissionAccount(ui.available, confirmed, openSubmissionLogin, openProfile);
   const focused = document.activeElement;
   const menuAction = focused?.dataset.more;
   const popAction = focused?.dataset.pop;

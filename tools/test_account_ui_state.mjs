@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { lastSyncedLabel, sizeLabel, snapshotLabel, syncStatusMeta, viewState } from '../site/assets/app/account-ui-state.js';
 import { claimAccountSubmissions, currentUser, deleteAccount, listAccountSubmissions, requestCode, signIn, signOut, updateAccountProfile } from '../site/assets/app/account-client.js';
 import {
-  AVATAR_PRESETS, PROFILE_LIMITS, avatarEquals, avatarInitial, clampCropState, clearLocalProfile, displayIdentity, exportCroppedAvatar, isSafeAvatarSrc, mergeUserProfile, normalizeAvatar, normalizeDisplayName, readLocalProfile, validateDisplayName, writeLocalProfile,
+  AVATAR_PRESETS, PROFILE_LIMITS, avatarEquals, avatarInitial, clampCropState, clearLocalProfile, defaultDisplayName, displayIdentity, effectiveDisplayName, exportCroppedAvatar, isDefaultDisplayName, isSafeAvatarSrc, isSafePublicAvatarSrc, mergeUserProfile, normalizeAvatar, normalizeDisplayName, normalizePublicAvatar, readLocalProfile, validateAuthorUrl, validateDisplayName, writeLocalProfile,
 } from '../site/assets/app/account-profile.js';
-import { loginForSubmissions, submissionAccountState, updateSubmissionAccount } from '../site/assets/app/account-slots.js';
+import { editProfileForSubmissions, loginForSubmissions, submissionAccountState, updateSubmissionAccount } from '../site/assets/app/account-slots.js';
 
 const base = { state: 'idle', pending: 0, lastSyncedAt: 0, error: null };
 const user = { id: 'u', emailMasked: 'ab***@qq.com' };
@@ -215,9 +215,13 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
   assert.equal(await loginForSubmissions(), null);
   updateSubmissionAccount(true, null, () => Promise.resolve(null));
   assert.equal(await loginForSubmissions(), null);
-  updateSubmissionAccount(true, user, () => { throw Error('已登录'); });
+  let openedProfile = 0;
+  updateSubmissionAccount(true, user, () => { throw Error('已登录'); }, () => { openedProfile += 1; });
   assert.equal(await loginForSubmissions(), user);
+  assert.equal(editProfileForSubmissions(), true);
+  assert.equal(openedProfile, 1);
   updateSubmissionAccount(true, user, null);
+  assert.equal(editProfileForSubmissions(), false);
   assert.equal(changes.length, 2);
   updateSubmissionAccount(false, null, null);
   assert.deepEqual(submissionAccountState(), { available: false, user: null });
@@ -248,6 +252,33 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
   assert.equal(validateDisplayName('a'.repeat(PROFILE_LIMITS.maxNameLength)).ok, true);
   assert.equal(validateDisplayName('a'.repeat(PROFILE_LIMITS.maxNameLength + 1)).ok, false);
   assert.equal(validateDisplayName('bad\u0007name').ok, false);
+  assert.equal(validateDisplayName('用户 #1042').ok, false, '禁止手动冒用系统默认名称格式');
+  assert.equal(validateDisplayName('用户#1').ok, false);
+  assert.equal(validateDisplayName('用户 # 999').ok, false);
+  assert.equal(validateDisplayName('用户 #10\u200B42').ok, false, '默认名比较忽略不可见字符');
+  assert.equal(validateDisplayName('用户 ＃１０４２').ok, false, '默认名比较包含兼容字符');
+  assert.equal(validateDisplayName('用户 #小张').ok, true);
+  assert.equal(validateDisplayName('画师 👩‍🎨').value, '画师 👩‍🎨', '普通昵称保留原样');
+
+  assert.equal(defaultDisplayName(1042), '用户 #1042');
+  assert.equal(defaultDisplayName(null), '');
+  assert.equal(effectiveDisplayName('', 1042), '用户 #1042');
+  assert.equal(effectiveDisplayName('星尘', 1042), '星尘');
+  assert.equal(isDefaultDisplayName('', 1042), true);
+  assert.equal(isDefaultDisplayName('用户 #1042', 1042), true);
+  assert.equal(isDefaultDisplayName('星尘', 1042), false);
+
+  assert.deepEqual(validateAuthorUrl(''), { ok: true, value: '', error: '' });
+  assert.equal(validateAuthorUrl('https://pixiv.net/users/1').value, 'https://pixiv.net/users/1');
+  assert.equal(validateAuthorUrl('javascript:alert(1)').ok, false);
+  assert.equal(validateAuthorUrl('https://user:pass@example.com').ok, false);
+  const homepage = 'https://creator.example/画师';
+  const canonical = validateAuthorUrl(homepage);
+  assert.equal(canonical.ok, true);
+  assert.deepEqual(validateAuthorUrl(canonical.value), canonical);
+  const longHomepage = 'https://creator.example/' + '画'.repeat(56);
+  assert.ok(longHomepage.length < PROFILE_LIMITS.maxAuthorUrlLength);
+  assert.equal(validateAuthorUrl(longHomepage).ok, false, 'URL 编码后的长度也必须符合上限');
 
   assert.equal(isSafeAvatarSrc('data:image/webp;base64,UklGRh4AAABXRUJQVlA4'), true);
   assert.equal(isSafeAvatarSrc('https://assets.quicktagcloud.com/avatar/1.webp'), true);
@@ -256,6 +287,13 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
   assert.equal(isSafeAvatarSrc('data:image/svg+xml;base64,PHN2Zz4='), false);
   assert.equal(isSafeAvatarSrc('http://insecure.example/a.png'), false);
 
+  const sampleUuid = '12345678-1234-4234-8234-1234567890ab';
+  assert.equal(isSafePublicAvatarSrc(`/api/community-avatar/1042?v=${sampleUuid}`), true);
+  assert.equal(isSafePublicAvatarSrc(`https://novelai.quicktagcloud.com/api/community-avatar/1042?v=${sampleUuid}`), true);
+  assert.equal(isSafePublicAvatarSrc('data:image/webp;base64,UklGRh4AAABXRUJQVlA4'), false, '公开头像不得接受内联 data URL');
+  assert.deepEqual(normalizePublicAvatar({ kind: 'preset', preset: 'aurora' }), { kind: 'preset', preset: 'aurora' });
+  assert.equal(normalizePublicAvatar({ kind: 'image', src: 'https://evil.example/a.webp' }), null);
+
   assert.deepEqual(normalizeAvatar('preset:aurora'), { kind: 'preset', preset: 'aurora' });
   assert.equal(normalizeAvatar('preset:unknown'), null);
   assert.equal(avatarEquals({ kind: 'preset', preset: 'sage' }, 'preset:sage'), true);
@@ -263,12 +301,19 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
 
   assert.equal(avatarInitial('画师小站', 12, 'ab***@qq.com'), '画');
   assert.equal(avatarInitial('alice', 12, 'ab***@qq.com'), 'A');
-  assert.equal(avatarInitial('', 12, 'xy***@qq.com'), 'X');
-  assert.deepEqual(displayIdentity({ displayName: '画师A', emailMasked: 'ab***@qq.com' }), {
-    primary: '画师A', secondary: 'ab***@qq.com', hasCustomName: true, displayName: '画师A', emailMasked: 'ab***@qq.com',
+  assert.equal(avatarInitial('', 12, 'xy***@qq.com'), '用', '有 UID 时与默认名「用户 #UID」一致，不依赖邮箱首字');
+  assert.equal(avatarInitial('', null, 'xy***@qq.com'), 'X');
+  assert.deepEqual(displayIdentity({ displayName: '画师A', uid: 1042, emailMasked: 'ab***@qq.com' }), {
+    primary: '画师A', secondary: 'ab***@qq.com', hasCustomName: true, hasDefaultName: false,
+    displayName: '画师A', effectiveName: '画师A', defaultName: '用户 #1042', emailMasked: 'ab***@qq.com',
+  });
+  assert.deepEqual(displayIdentity({ displayName: '', uid: 1042, emailMasked: 'ab***@qq.com' }), {
+    primary: '用户 #1042', secondary: 'ab***@qq.com', hasCustomName: false, hasDefaultName: true,
+    displayName: '', effectiveName: '用户 #1042', defaultName: '用户 #1042', emailMasked: 'ab***@qq.com',
   });
   assert.deepEqual(displayIdentity({ displayName: '', emailMasked: 'ab***@qq.com' }), {
-    primary: 'ab***@qq.com', secondary: '', hasCustomName: false, displayName: '', emailMasked: 'ab***@qq.com',
+    primary: 'ab***@qq.com', secondary: '', hasCustomName: false, hasDefaultName: false,
+    displayName: '', effectiveName: '', defaultName: '', emailMasked: 'ab***@qq.com',
   });
 
   // 裁剪边界钳制：正方形图 1x 缩放不允许拖出空白；2x 允许最大 ±0.5 归一化偏移

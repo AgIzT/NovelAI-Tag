@@ -6,7 +6,8 @@ import { artistStripContents, setStyleUiActions } from './artist-style-ui.js';
 import { isCodexLocked, isEntryAccessBlocked } from './access.js';
 import { isContentBlocked, subscribeContentBlocking } from './content-blocking.js';
 import { openRecentEntry } from './history.js';
-import { adaptCommunityCodex } from './community-codex.js';
+import { adaptCommunityCodex, communityAuthorKey } from './community-codex.js';
+import { AVATAR_PRESETS, avatarInitial, findAvatarPreset, isDefaultDisplayName } from './account-profile.js';
 import { findCodexMeta, fetchCodex } from './data.js';
 import { captureAtlasRoute, resolveDeepLinkEntry } from './router.js';
 import { toast } from './feedback.js';
@@ -31,7 +32,58 @@ let returnTiles = [];
 let returnsExpanded = false;
 const singleArtistsByBook = new WeakMap();
 const artistNames = new WeakMap();
-const labels = { category: '分类', model: '模型', artist: '画师', author: '署名', topic: '话题' };
+const labels = { category: '分类', model: '模型', artist: '画师', author: '作者', topic: '话题' };
+const DEFAULT_AVATAR_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
+
+function creatorAvatarHtml(entry, className) {
+  const avatar = entry?.authorAvatar || null;
+  const uid = entry?.authorUid || null;
+  const name = String(entry?.author || '');
+  const initial = avatarInitial(name, uid);
+  if (avatar?.kind === 'image') {
+    const src = safeHttpUrl(avatar.src);
+    if (src) {
+      return '<span class="' + className + ' is-image" aria-hidden="true"><img src="' + esc(src) + '" alt="" loading="lazy" decoding="async"></span>';
+    }
+  }
+  if (avatar?.kind === 'preset') {
+    const preset = findAvatarPreset(avatar.preset) || AVATAR_PRESETS[0];
+    return '<span class="' + className + ' is-preset" style="--av-bg:' + preset.bg + ';--av-fg:' + preset.fg + '" aria-hidden="true">' + esc(initial) + '</span>';
+  }
+  if (uid && isDefaultDisplayName(name, uid)) {
+    return '<span class="' + className + ' is-default" aria-hidden="true">' + DEFAULT_AVATAR_ICON + '</span>';
+  }
+  return '<span class="' + className + '" aria-hidden="true">' + esc(initial) + '</span>';
+}
+
+function popularAuthors(list) {
+  const groups = new Map();
+  for (const entry of list) {
+    const key = communityAuthorKey(entry);
+    if (!key || !entry.author) continue;
+    const current = groups.get(key);
+    if (current) current.count += 1;
+    else {
+      const uid = entry.authorUid || null;
+      groups.set(key, { key, name: entry.author, uid, note: uid ? '#' + uid : '(历史)', count: 1 });
+    }
+  }
+  const top = [...groups.values()]
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name) || (a.uid || 0) - (b.uid || 0))
+    .slice(0, 8);
+  const byName = new Map();
+  for (const item of top) {
+    const sameName = byName.get(item.name);
+    if (sameName) sameName.push(item);
+    else byName.set(item.name, [item]);
+  }
+  const showNote = new Set(top.filter(item => byName.get(item.name).length > 1));
+  // 附上身份后仍可能撞到另一人的完整昵称，撞到的项也显示身份。
+  for (const item of showNote) {
+    for (const match of byName.get(item.name + ' ' + item.note) || []) showNote.add(match);
+  }
+  return top.map(item => filterButton('author', item.key, item.name, showNote.has(item) ? item.note : '')).join('');
+}
 
 function names(entry) {
   if (!artistNames.has(entry)) {
@@ -66,7 +118,7 @@ export function filterCommunityEntries(entries, codexId) {
   renderHub();
   const list = entries.filter(entry =>
     (!filters.category || entry.path.includes(filters.category)) &&
-    (!filters.author || entry.author === filters.author) &&
+    (!filters.author || communityAuthorKey(entry) === filters.author) &&
     (!filters.model || models(entry).has(filters.model)) &&
     (!filters.artist || names(entry).has(filters.artist)) &&
     (!filters.topic || entry.communityTags?.includes(filters.topic)) &&
@@ -82,11 +134,12 @@ function visibleEntry(entry) {
   return entry && !isEntryAccessBlocked(entry) && !isContentBlocked(entry);
 }
 
-function button(label, attrs) {
-  return '<button type="button" class="hub-chip ui-press" ' + attrs + ' aria-pressed="false">' + esc(label) + '</button>';
+function button(label, attrs, note = '') {
+  const content = note ? '<span>' + esc(label) + '</span> <small>' + esc(note) + '</small>' : esc(label);
+  return '<button type="button" class="hub-chip ui-press" ' + attrs + ' aria-pressed="false">' + content + '</button>';
 }
-function filterButton(key, value, label = value) {
-  return button(label, 'data-hub-filter="' + key + '" data-value="' + esc(value) + '"');
+function filterButton(key, value, label = value, note = '') {
+  return button(label, 'data-hub-filter="' + key + '" data-value="' + esc(value) + '"', note);
 }
 function group(label, html, kind = 'tags') {
   return html ? '<section class="hub-facet hub-facet-' + kind + '"><h3>' + esc(label) + '</h3><div>' + html + '</div></section>' : '';
@@ -142,22 +195,29 @@ function renderHub() {
     group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
     group('参数与模型', paramsFilter + popular(list, 'model', models) +
       (topic?.tag ? filterButton('topic', topic.tag, '#' + topic.tag) : '')) +
-    group('常见画师', popular(list, 'artist', names)) + group('活跃创作者', popular(list, 'author', e => [e.author])) +
+    group('常见画师', popular(list, 'artist', names)) + group('活跃创作者', popularAuthors(list)) +
     '<footer class="hub-nav-foot"><button type="button" class="hub-mine ui-press" data-my-submissions-open>我的投稿 <span aria-hidden="true">↗</span></button></footer>');
   const picks = list.filter(e => e.featured && e.image).sort((a,b) => a.id.localeCompare(b.id));
   const featured = picks.length ? picks[Math.floor(Date.now() / 86400000) % picks.length] : null;
   const activeFilters = Object.keys(labels).filter(key => filters[key] && key !== 'author').map(key => esc(filters[key]));
   if (filters.params) activeFilters.push('含已验证参数');
-  const creator = filters.author ? list.filter(e => e.author === filters.author) : [];
+  const creator = filters.author ? list.filter(e => communityAuthorKey(e) === filters.author) : [];
   const urls = [...new Set(creator.map(entry => safeHttpUrl(entry.authorUrl)).filter(Boolean))];
   draw($('communityMobileSort'), sortChips);
   lead.querySelector('[data-hub-drawer]').setAttribute('aria-expanded', String(!$('sidebar').classList.contains('closed')));
   let creatorMarkup = '', topicMarkup = '', spotlightMarkup = '';
   if (creator.length) {
+    const sample = creator[0];
+    const isAccount = Boolean(sample.authorUid);
+    const displayName = sample.author || '匿名';
+    const showUid = isAccount && !isDefaultDisplayName(displayName, sample.authorUid);
     const liked = likes ? ' · 累计喜欢 ' + creator.reduce((sum, item) => sum + item.likeCount, 0) : '';
-    creatorMarkup = '<b class="hub-avatar" aria-hidden="true">' + esc([...filters.author][0]) + '</b><div><h2>' + esc(filters.author) +
-      '</h2><small>此署名已公开 ' + creator.length + ' 组作品' + liked + '</small></div><div class="hub-creator-tools">' +
-      (urls.length === 1 ? '<a class="hub-chip ui-press" href="' + esc(urls[0]) + '" target="_blank" rel="noopener">创作者主页 ↗</a>' : '') +
+    const profileUrl = isAccount ? safeHttpUrl(sample.authorUrl) : (urls.length === 1 ? urls[0] : '');
+    const countCopy = (isAccount ? '已公开 ' : '历史署名 · 已公开 ') + creator.length + ' 组作品' + liked;
+    creatorMarkup = creatorAvatarHtml(sample, 'hub-avatar') + '<div><div class="hub-creator-head"><h2>' + esc(displayName) +
+      '</h2>' + (showUid ? '<span class="hub-creator-uid">#' + sample.authorUid + '</span>' : '') +
+      '</div><small>' + countCopy + '</small></div><div class="hub-creator-tools">' +
+      (profileUrl ? '<a class="hub-chip ui-press" href="' + esc(profileUrl) + '" target="_blank" rel="noopener">创作者主页 ↗</a>' : '') +
       '<button type="button" class="hub-chip ui-press" data-hub-reset>返回全部作品</button></div>';
   } else if (topic?.tag && topic.title) {
     const participating = list.filter(entry => entry.communityTags?.includes(topic.tag)).length;
@@ -170,14 +230,15 @@ function renderHub() {
     const cover = safeHttpUrl(featured.image);
     const coverPrompts = lightboxImagePrompts(featured, featured.images, featured.coverIndex || 0);
     const credit = safeHttpUrl(featured.authorUrl);
+    const featuredAuthorKey = communityAuthorKey(featured);
     const features = [featured.model, featured.images?.[featured.coverIndex || 0]?.params?.verified && '原图含生成参数',
       featured.perImagePrompts && featured.images?.length > 1 && featured.images.length + ' 张套图逐图留参'].filter(Boolean);
     spotlightMarkup = '<button type="button" class="hub-spot-image" data-hub-open="' + esc(featured.id) + '">' +
       (cover ? '<img src="' + esc(cover) + '" alt="' + esc(featured.title) + '">' : '') + '<b>精选</b></button><div class="hub-spot-copy">' +
       '<small><strong><span lang="en">TODAY · COMMUNITY PICK</span> · 今日共创精选</strong>' + features.map(s => '<span>' + esc(s) + '</span>').join('') + '</small><h2>' + esc(featured.title) + '</h2>' +
       (coverPrompts.tags ? '<p><span>' + esc(coverPrompts.tags) + '</span></p>' : '') + '<footer><div class="hub-spot-author">' +
-      (featured.author ? '<button type="button" class="hub-author-chip ui-press" data-hub-filter="author" data-value="' + esc(featured.author) +
-        '"><b aria-hidden="true">' + esc([...featured.author][0]) + '</b><span>' + esc(featured.author) + '</span></button>' : '<span>匿名投稿</span>') +
+      (featured.author && featuredAuthorKey ? '<button type="button" class="hub-author-chip ui-press" data-hub-filter="author" data-value="' + esc(featuredAuthorKey) +
+        '">' + creatorAvatarHtml(featured, 'hub-chip-avatar') + '<span>' + esc(featured.author) + '</span></button>' : '<span>匿名投稿</span>') +
       (credit ? '<a href="' + esc(credit) + '" target="_blank" rel="noopener">主页 ↗</a>' : '') +
       '</div><div class="hub-spot-tools">' + (coverPrompts.tags ? '<button type="button" class="hub-chip ui-press" data-hub-copy="' + esc(featured.id) + '">复制提示词</button>' : '') +
       '<button type="button" class="hub-primary ui-press" data-hub-open="' + esc(featured.id) + '">拆解与原图</button></div></footer></div>';
@@ -328,11 +389,11 @@ export function initCommunityHub(options) {
     renderHub();
     if (lightboxContext) void updateReturns(lightboxContext, true);
   });
-  document.addEventListener('community:owner-changed', () => { void actions.refresh(); });
+  document.addEventListener('community:owner-changed', () => { void actions.refresh({ afterCurrent: true }); });
   document.addEventListener('community:like-changed', ({ detail }) => {
     if (!active) return;
     if (filters.sort === 'likes') actions.applyFilter({ resetScroll: false });
-    else if (filters.author && filters.author === detail.author) renderHub();
+    else if (filters.author && filters.author === communityAuthorKey(detail)) renderHub();
   });
   document.addEventListener('lightbox:rendered', event => { void updateReturns(event.detail); });
   document.addEventListener('community:clear-detail', clearReturns);
@@ -417,11 +478,12 @@ function paintCommunityCredit(entry, index) {
   box.replaceChildren();
   if (box.hidden) return;
   const name = entry.author || '匿名';
+  const authorKey = communityAuthorKey(entry);
   const home = safeHttpUrl(entry.authorUrl);
   const image = entry.images?.[index];
-  const byline = entry.author
-    ? '<button type="button" class="hub-detail-author" data-hub-filter="author" data-value="' + esc(name) + '"><b>' +
-      esc([...name][0]) + '</b>' + esc(name) + '</button>' : '<span>匿名投稿</span>';
+  const byline = entry.author && authorKey
+    ? '<button type="button" class="hub-detail-author" data-hub-filter="author" data-value="' + esc(authorKey) + '">' +
+      creatorAvatarHtml(entry, 'hub-chip-avatar') + '<span>' + esc(name) + '</span></button>' : '<span>匿名投稿</span>';
   const meta = [entry.path?.at(-1), image?.model || entry.model];
   const published = Number(entry.firstPublishedAt);
   const fromProduction = entry.catalogSource === 'production-public';

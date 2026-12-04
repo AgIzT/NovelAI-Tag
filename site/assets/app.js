@@ -163,6 +163,8 @@ function renderCodexView(codex, seq, {
   closeOldLightbox = false,
 }) {
   if (seq !== codexLoadSeq || isCodexLocked(codex) || options.isCurrent?.() === false) return;
+  // 换书动画等待期间，社区来源可能已完成更新。
+  codex = reconcileCommunityBook(codex);
   if (closeOldLightbox && state.lightbox?.entry) {
     closeLightbox({ historyMode: options.isCurrent ? 'none' : 'replace', immediate: true });
   }
@@ -394,17 +396,21 @@ function syncCommunityActions() {
 }
 
 let communityRefreshPending = null;
+let communityRefreshQueued = null;
 function unavailableCommunityCodex() {
   return { ...COMMUNITY_META, entries: [], tree: [], dataStatus: '暂不可用',
     communityStamp: 'unavailable', dataNotice: '共创内容暂时无法更新，请稍后重试。' };
 }
 
-function syncCommunityBrowseCodex(snapshot = communitySource.peek()) {
-  if (state.browseCodex?.id !== COMMUNITY_CODEX_ID) return;
+function reconcileCommunityBook(codex, snapshot = communitySource.peek()) {
+  if (codex?.id !== COMMUNITY_CODEX_ID) return codex;
   const fresh = snapshot || unavailableCommunityCodex();
-  if (state.browseCodex.communityStamp !== fresh.communityStamp) {
-    state.browseCodex = normalizeCodex(fresh, findCodexMeta(COMMUNITY_CODEX_ID) || COMMUNITY_META);
-  }
+  return codex.communityStamp === fresh.communityStamp ? codex
+    : normalizeCodex(fresh, findCodexMeta(COMMUNITY_CODEX_ID) || COMMUNITY_META);
+}
+
+function syncCommunityBrowseCodex(snapshot) {
+  state.browseCodex = reconcileCommunityBook(state.browseCodex, snapshot);
 }
 
 function reconcileCommunityView(view) {
@@ -431,20 +437,32 @@ function reconcileCommunityView(view) {
   return updated;
 }
 
-async function refreshCommunityView({ force = true } = {}) {
-  if (communityRefreshPending) return communityRefreshPending;
+async function refreshCommunityView({ force = true, afterCurrent = false } = {}) {
+  if (communityRefreshPending) {
+    if (afterCurrent && !communityRefreshQueued) {
+      const refreshAfterPending = () => {
+        communityRefreshQueued = null;
+        return refreshCommunityView({ afterCurrent: true });
+      };
+      communityRefreshQueued = communityRefreshPending.then(refreshAfterPending, refreshAfterPending);
+    }
+    return communityRefreshQueued || communityRefreshPending;
+  }
   const meta = findCodexMeta(COMMUNITY_CODEX_ID);
   if (!meta) return;
   const seq = codexLoadSeq;
+  const startingView = state.codex;
   communityRefreshPending = (async () => {
     let fresh;
     let failed = false;
     try {
-      fresh = await fetchCodex(meta, { force });
+      fresh = await fetchCodex(meta, { force, afterCurrent });
     } catch {
       failed = true;
       fresh = unavailableCommunityCodex();
     }
+    // 有写入发生在读取期间，交给排队的刷新更新界面。
+    if (communityRefreshQueued) return fresh.entries;
     // 搜索/收藏可能先取到新版；即使当前虚拟视图未变，返回书也不能停留在旧审核状态。
     syncCommunityBrowseCodex(fresh);
     // 只比较内容并包含喜欢状态；仅用 R2 revision 会漏掉 D1 的互动更新。
@@ -454,7 +472,8 @@ async function refreshCommunityView({ force = true } = {}) {
     favoritesPreviewStamp = '';
     favoritesPreviewEntries = [];
     document.dispatchEvent(new CustomEvent('community:updated'));
-    if (seq !== codexLoadSeq || !state.codex) return fresh.entries;
+    // 写后快照也适用于期间已落地的社区视图。尚在切换的视图会在落地时读取共享快照。
+    if (!state.codex || (seq !== codexLoadSeq && (!afterCurrent || state.codex === startingView))) return fresh.entries;
     if (state.codex.id !== COMMUNITY_CODEX_ID && !virtualView()) return fresh.entries;
     const updated = replaceCommunityEntries(state.codex, fresh, { isFavorite: isFav });
     updated.tree = buildTreeFromEntries(updated.entries);

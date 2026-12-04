@@ -7,12 +7,17 @@ const start = source.indexOf('function renderCodexView(');
 const end = source.indexOf('\nfunction commitCodexView(', start);
 assert.ok(start >= 0 && end > start);
 const renderSource = source.slice(start, end);
+const communityStart = source.indexOf('function unavailableCommunityCodex(');
+const communityEnd = source.indexOf('function reconcileCommunityView(', communityStart);
+assert.ok(communityStart >= 0 && communityEnd > communityStart);
+const communitySource = source.slice(communityStart, communityEnd);
 
 function harness() {
   const state = { favoritesView: false, allowR18g: false, lightbox: { entry: null }, seenAnimated: new Set() };
   const timers = [];
   const opened = [];
   let urlEntry = '';
+  let snapshot = null;
   const nodes = new Map();
   const noop = () => {};
   const deps = {
@@ -25,7 +30,10 @@ function harness() {
     isCodexLocked: () => false,
     closeLightbox: noop,
     primeResourceHints: noop,
-    COMMUNITY_CODEX_ID: 'community', syncCommunityActions: noop, syncCodexPickerCounts: noop,
+    COMMUNITY_CODEX_ID: 'community', COMMUNITY_META: { id: 'community' }, syncCommunityActions: noop, syncCodexPickerCounts: noop,
+    communitySource: { peek: () => snapshot },
+    findCodexMeta: () => null,
+    normalizeCodex: book => book,
     codexPickerTitle: () => '',
     updateCodexPickerState: noop,
     decodeCodexPathCode: () => [],
@@ -50,11 +58,12 @@ function harness() {
     let codexLoadSeq = 1;
     let communityDeferredDeepLink = null;
     let favoritesFolderHistoryActive = false;
+    ${communitySource}
     ${renderSource}
     return { renderCodexView, nextLoad: () => ++codexLoadSeq };
   `)(...Object.values(deps));
   const codex = { id: 'site-search', title: 'search', tree: [] };
-  const render = (autoOpenEntry = true) => api.renderCodexView(codex, 1, {
+  const render = (autoOpenEntry = true, book = codex) => api.renderCodexView(book, 1, {
     options: { autoOpenEntry },
     parentScrollY: 0,
     enterView: noop,
@@ -66,7 +75,8 @@ function harness() {
     resolveQuery: () => '',
     resolveFilters: () => [],
   });
-  return { state, opened, timers, render, nextLoad: api.nextLoad, setEntry: entry => { urlEntry = entry; } };
+  return { state, opened, timers, render, nextLoad: api.nextLoad, setEntry: entry => { urlEntry = entry; },
+    setSnapshot: book => { snapshot = book; } };
 }
 
 {
@@ -109,5 +119,13 @@ function harness() {
   test.render(false);
   assert.equal(test.timers.length, 0, '历史恢复调用者可自行打开详情');
 }
+{
+  const test = harness();
+  const stale = { id: 'community', communityStamp: 'before', entries: [{ author: '旧署名' }] };
+  const updated = { id: 'community', communityStamp: 'after', entries: [{ author: '当前署名' }] };
+  test.setSnapshot(updated);
+  test.render(false, stale);
+  assert.equal(test.state.codex, updated, '换书动画落地时不能覆盖途中写后刷新的现行署名');
+}
 
-console.log('codex view delayed detail: PASS (6 cases)');
+console.log('codex view delayed detail: PASS (7 cases)');

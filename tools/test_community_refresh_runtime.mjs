@@ -192,6 +192,21 @@ for (const failure of [false, true]) {
   assert.equal(test.events.some(([name]) => name === 'filter' || name === 'lightbox' || name === 'header'), false);
 }
 
+// 轮询已发出后提交资料变更，仍须补一次真正的写后刷新。
+{
+  const previousRead = deferred();
+  const test = runtime({ next: previousRead.promise });
+  const polling = test.refresh();
+  test.setResult(book([post({ submitter: '新署名' })]));
+  const edited = test.refresh({ afterCurrent: true });
+  const deleted = test.refresh({ afterCurrent: true });
+  previousRead.resolve(book([post({ submitter: '写入前的旧署名' })]));
+  await Promise.all([polling, edited, deleted]);
+  assert.equal(state.codex.entries[0].author, '新署名', '已在途的旧响应不能代替写入后的读取');
+  assert.equal(test.events.filter(([name]) => name === 'fetch').length, 2, '同一请求期间的多次写入只需补读一次');
+  assert.equal(test.events.filter(([name]) => name === 'filter').length, 1, '跳过已知过时的响应');
+}
+
 // 虚拟视图清理下架稿件时保留其它法典对象，传播版本；收藏撤销基线随实际构建键更新。
 for (const kind of ['site-search', 'favorites']) {
   const previous = oldBook();
@@ -246,6 +261,22 @@ const virtualBook = (kind, community = oldBook()) => ({
   entries: [{ id: 'other-entry', _srcCodexId: 'other', images: [], path: ['其它书'] },
     ...community.entries.map(entry => ({ ...entry, _srcCodexId: COMMUNITY_CODEX_ID }))],
 });
+// 写后读取晚于收藏或搜索落地时，新视图也要收到已提交的署名。
+for (const kind of ['site-search', 'favorites']) {
+  const before = book([post({ submitter: '旧署名' })]);
+  const after = book([post({ submitter: '新署名' })]);
+  const pending = deferred();
+  const view = virtualBook(kind, before);
+  const test = runtime({ view: before, next: pending.promise, cached: before, virtualResult: view, favorites: ['community:1234abcd'] });
+  const updated = test.refresh({ afterCurrent: true });
+  await (kind === 'favorites' ? test.enterFavorites() : test.enterSearch());
+  assert.equal(state.codex.entries.find(entry => entry.communityId)?.author, '旧署名');
+  test.setSnapshot(after);
+  pending.resolve(after);
+  await updated;
+  assert.equal(state.codex.entries.find(entry => entry.communityId)?.author, '新署名', `${kind} 已落地后仍收到写后快照`);
+  assert.equal(state.codex.entries[0], view.entries[0], '写后刷新保留当前虚拟视图的其它法典词条');
+}
 for (const kind of ['site-search', 'favorites']) {
   const waitingBook = deferred();
   const previous = virtualBook(kind);

@@ -360,7 +360,7 @@ function contentRow(item) {
         <input type="checkbox" data-select-id="${id}"${checked} aria-label="选择 ${escAttr(item.title)}"></div>
       <div class="row-main"><div class="review-signals">${signals}${item.nsfw ? '<span class="badge red">NSFW</span>' : ''}</div>
         <h3>${escHtml(item.title || '未命名投稿')}</h3>
-        <div class="row-meta"><span>${escHtml(item.submitter || '匿名')}</span><span>${escHtml(category)}</span><span>${(item.images || []).length} 张图</span></div>
+        <div class="row-meta"><span>${escHtml(item.authorUid ? `${item.submitter} (#${item.authorUid})` : (item.submitter || '匿名'))}</span><span>${escHtml(category)}</span><span>${(item.images || []).length} 张图</span></div>
         ${moderationReasonLine(item)}
         <p class="queue-prompt">${escHtml(item.prompt || item.comment || '无提示词')}</p>
         <div class="queue-actions"><button type="button" data-queue-action="approve">通过</button><button type="button" data-queue-action="feature">精选并通过</button>
@@ -386,7 +386,7 @@ function contentRow(item) {
           ${moderationBadge(item)}
         </div>
         <div class="row-meta">
-          <span>${escHtml(item.submitter || '匿名')}</span>
+          <span>${escHtml(item.authorUid ? `${item.submitter} (#${item.authorUid})` : (item.submitter || '匿名'))}</span>
           <span>${(item.images || []).length} 张图</span>
           <span>${escHtml(formatDate(item.createdAt, false))}</span>
           <span>${catalog ? '正式站公开作品' : escHtml(STATUS_LABELS[item.status] || item.status)}</span>

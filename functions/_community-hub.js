@@ -75,7 +75,14 @@ function returnCard(entry) {
   return {
     id: entry.id, title: entry.title, firstPublishedAt: entry.firstPublishedAt || 0, createdAt: entry.createdAt || 0,
     characterPrompts: entry.characterPrompts || [], nsfw: Boolean(entry.nsfw), rating: entry.rating || entry.level || '',
-    coverIndex: entry.coverIndex || 0, submitter: entry.submitter || '', tags: entry.tags || [], prompt: entry.prompt || '',
+    coverIndex: entry.coverIndex || 0, submitter: entry.anonymous ? '' : entry.submitter || '',
+    ...(entry.anonymous ? { anonymous: true } : {}),
+    ...(entry.accountByline === true ? { accountByline: true } : {}),
+    ...(entry.authorUid ? { authorUid: entry.authorUid } : {}),
+    ...(entry.authorAvatar ? { authorAvatar: entry.authorAvatar } : {}),
+    ...(entry.authorUrl ? { authorUrl: entry.authorUrl } : {}),
+    ...(entry.catalogSource ? { catalogSource: entry.catalogSource } : {}),
+    tags: entry.tags || [], prompt: entry.prompt || '',
     category: entry.category || [], images: (entry.images || []).map(image =>
       typeof image === 'string' ? { file: returnImageFile(image) } : { file: returnImageFile(image?.file), label: image?.label,
         width: image?.width, height: image?.height, rawTag: image?.rawTag, characterPrompts: image?.characterPrompts }),

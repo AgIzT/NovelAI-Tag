@@ -19,6 +19,7 @@ export async function onRequestPost(context) {
     if (!update) return fail(400, 'BAD_REQUEST', '资料格式无效');
     if (update.tooLarge) return fail(413, 'PAYLOAD_TOO_LARGE', '保存的头像不能超过 72 KiB');
     if (update.nameError) return fail(400, 'BAD_NAME', update.nameError);
+    if (update.urlError) return fail(400, 'BAD_AUTHOR_URL', update.urlError);
     if (update.badAvatar) return fail(400, 'BAD_AVATAR', '请选择 256 × 256 的静态 WebP 或 JPEG 头像');
     if (update.expectedUserId !== userId) return fail(409, 'ACCOUNT_CHANGED', '登录账号已更换');
     if (await accountDeletionMode(env, userId)) return accountDeleting();

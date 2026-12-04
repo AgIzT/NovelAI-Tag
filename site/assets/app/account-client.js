@@ -1,5 +1,5 @@
 import {
-  clearLocalProfile, mergeUserProfile, normalizeAvatar, validateDisplayName, writeLocalProfile,
+  clearLocalProfile, mergeUserProfile, normalizeAvatar, readLocalProfile, validateAuthorUrl, validateDisplayName, writeLocalProfile,
 } from './account-profile.js';
 
 // 账号：邮箱验证码登录。规则的服务端真相在 functions/_account.js；这里只发请求、整理输入和错误。
@@ -64,8 +64,12 @@ function writeHint(storage, user) {
     if (previous?.id === merged.id && previous.profileRevision > merged.profileRevision) return;
     const hint = { id: merged.id, uid: merged.uid ?? null, emailMasked: merged.emailMasked };
     if (merged.displayName) hint.displayName = merged.displayName;
+    if (merged.authorUrl) hint.authorUrl = merged.authorUrl;
     if (Number.isSafeInteger(merged.profileRevision)) hint.profileRevision = merged.profileRevision;
-    if (merged.profileRevision > 0) hint.avatar = merged.avatar;
+    if (merged.profileRevision > 0) {
+      hint.avatar = merged.avatar;
+      hint.authorUrl = merged.authorUrl || '';
+    }
     safeStorage(storage)?.setItem(ACCOUNT_HINT_KEY, JSON.stringify(hint));
   } catch {}
 }
@@ -205,11 +209,14 @@ function cloudProfileBody(data) {
 }
 
 // 云端返回资料版本时走同步，未启用同步的环境仍保留按账号隔离的本机资料。
-export async function updateAccountProfile({ displayName = '', avatar = null } = {}, options = {}) {
+export async function updateAccountProfile({ displayName = '', avatar = null, authorUrl } = {}, options = {}) {
   const nameCheck = validateDisplayName(displayName);
   if (!nameCheck.ok) throw new AccountError('BAD_NAME', nameCheck.error);
   const normalizedAvatar = normalizeAvatar(avatar);
   if (avatar && !normalizedAvatar) throw new AccountError('BAD_AVATAR', '头像格式不支持或体积超出上限');
+  const hasAuthorUrl = authorUrl !== undefined;
+  const urlCheck = hasAuthorUrl ? validateAuthorUrl(authorUrl) : { ok: true, value: undefined };
+  if (!urlCheck.ok) throw new AccountError('BAD_AUTHOR_URL', urlCheck.error);
   const accountId = options.expectedUserId ?? readAccountHint(options.storage)?.id;
   if (!accountId) throw new AccountError('SIGNED_OUT', '登录已过期，重新登录后重试');
 
@@ -219,9 +226,16 @@ export async function updateAccountProfile({ displayName = '', avatar = null } =
     const revision = options.revision ?? options.user?.profileRevision;
     const useRemote = options.remote ?? Number.isSafeInteger(revision);
     if (useRemote) {
+      const payload = {
+        displayName: nameCheck.value,
+        avatar: normalizedAvatar,
+        ...(hasAuthorUrl ? { authorUrl: urlCheck.value } : {}),
+        expectedUserId: accountId,
+        revision: revision ?? 0,
+      };
       const data = await send(URLS.profile, {
         ...options,
-        body: cloudProfileBody({ displayName: nameCheck.value, avatar: normalizedAvatar, expectedUserId: accountId, revision: revision ?? 0 }),
+        body: cloudProfileBody(payload),
       });
       assertExpectedAccount(options.storage, accountId);
       const account = mergeUserProfile(user(data), options.storage);
@@ -230,11 +244,13 @@ export async function updateAccountProfile({ displayName = '', avatar = null } =
       writeHint(options.storage, account);
       return { user: account, savedTo: 'server' };
     }
-    const stored = writeLocalProfile(accountId, { displayName: nameCheck.value, avatar: normalizedAvatar }, options.storage);
+    const existingLocalUrl = options.user?.authorUrl ?? readLocalProfile(accountId, options.storage)?.authorUrl ?? '';
+    const nextAuthorUrl = hasAuthorUrl ? urlCheck.value : existingLocalUrl;
+    const stored = writeLocalProfile(accountId, { displayName: nameCheck.value, avatar: normalizedAvatar, authorUrl: nextAuthorUrl }, options.storage);
     if (!stored.ok) throw new AccountError('STORAGE_WRITE_FAILED', stored.error);
     // 本机登录标记和传入的账号都可能带着旧名称；去掉资料字段再合并，才能读到刚存进本机的值。
     const {
-      displayName: _name, avatar: _avatar, avatarUrl: _avatarUrl, profileSource: _source, ...baseUser
+      displayName: _name, avatar: _avatar, avatarUrl: _avatarUrl, authorUrl: _url, profileSource: _source, ...baseUser
     } = options.user || readAccountHint(options.storage) || { id: accountId };
     const account = mergeUserProfile({ ...baseUser, id: accountId }, options.storage);
     writeHint(options.storage, account);

@@ -4,6 +4,7 @@
 let renderer = null;
 let submissionState = { available: false, user: null };
 let startLogin = null;
+let startProfileEdit = null;
 
 export function submissionAccountState() { return submissionState; }
 
@@ -13,8 +14,15 @@ export function loginForSubmissions() {
   return startLogin();
 }
 
-export function updateSubmissionAccount(available, user, login) {
+export function editProfileForSubmissions() {
+  if (!submissionState.available || !submissionState.user || !startProfileEdit) return false;
+  startProfileEdit();
+  return true;
+}
+
+export function updateSubmissionAccount(available, user, login, editProfile) {
   startLogin = login;
+  startProfileEdit = typeof editProfile === 'function' ? editProfile : null;
   if (submissionState.available === available && submissionState.user === user) return;
   submissionState = { available, user };
   document.dispatchEvent(new CustomEvent('account:changed', { detail: submissionState }));

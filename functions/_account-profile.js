@@ -1,5 +1,7 @@
 import { AVATAR_BYTES, readAvatarImage } from './_account-avatar-image.js';
-import { findAvatarPreset, validateDisplayName } from '../site/assets/app/account-profile.js';
+import {
+  effectiveDisplayName, findAvatarPreset, validateAuthorUrl, validateDisplayName,
+} from '../site/assets/app/account-profile.js';
 
 const BODY_BYTES = AVATAR_BYTES + 4096;
 const WRITE_LEASE_MS = 2 * 60_000;
@@ -9,9 +11,41 @@ export function profileEnabled(env) {
   return Boolean(env.USER_AVATARS);
 }
 
-export function profileRow(env, userId) {
-  return env.USER_DB.prepare('SELECT display_name, avatar_preset, avatar_id, revision FROM account_profiles WHERE user_id = ?')
-    .bind(userId).first();
+function isMissingAuthorUrlColumn(error) {
+  return /(?:no such column:\s*(?:p\.)?|has no column named\s+)author_url\b/i.test(String(error?.message || error));
+}
+
+export async function profileRow(env, userId) {
+  try {
+    return await env.USER_DB.prepare('SELECT display_name, avatar_preset, avatar_id, author_url, revision FROM account_profiles WHERE user_id = ?')
+      .bind(userId).first();
+  } catch (error) {
+    if (!isMissingAuthorUrlColumn(error)) throw error;
+    const row = await env.USER_DB.prepare('SELECT display_name, avatar_preset, avatar_id, revision FROM account_profiles WHERE user_id = ?')
+      .bind(userId).first();
+    return row ? { ...row, author_url: '' } : null;
+  }
+}
+
+export function publicAvatarSrc(uid, avatarId) {
+  return `/api/community-avatar/${uid}?v=${avatarId}`;
+}
+
+export function publicAuthorFromRow(env, row) {
+  const uid = Number(row?.uid);
+  if (!Number.isInteger(uid) || uid <= 0) return null;
+  const nameCheck = validateDisplayName(row.display_name || '');
+  const customName = nameCheck.ok ? nameCheck.value : '';
+  const submitter = effectiveDisplayName(customName, uid);
+  const urlCheck = validateAuthorUrl(row.author_url || '');
+  const authorUrl = urlCheck.ok ? urlCheck.value : '';
+  let authorAvatar = null;
+  if (profileEnabled(env) && row.avatar_id) {
+    authorAvatar = { kind: 'image', src: publicAvatarSrc(uid, row.avatar_id) };
+  } else if (row.avatar_preset && findAvatarPreset(row.avatar_preset)) {
+    authorAvatar = { kind: 'preset', preset: row.avatar_preset };
+  }
+  return { authorUid: uid, submitter, authorUrl, authorAvatar };
 }
 
 export function userWithProfile(user, row) {
@@ -19,7 +53,14 @@ export function userWithProfile(user, row) {
   let avatar = null;
   if (row.avatar_id) avatar = { kind: 'image', src: `/api/account/avatar?v=${row.avatar_id}` };
   else if (row.avatar_preset) avatar = { kind: 'preset', preset: row.avatar_preset };
-  return { ...user, displayName: row.display_name, avatar, profileRevision: row.revision };
+  const urlCheck = validateAuthorUrl(row.author_url || '');
+  return {
+    ...user,
+    displayName: row.display_name,
+    avatar,
+    authorUrl: urlCheck.ok ? urlCheck.value : '',
+    profileRevision: row.revision,
+  };
 }
 
 export async function readUserProfile(env, user) {
@@ -59,8 +100,12 @@ export async function readProfileUpdate(request) {
         || data.revision < 0 || typeof data.displayName !== 'string') return null;
     const name = validateDisplayName(data.displayName);
     if (!name.ok) return { nameError: name.error };
+    const hasAuthorUrl = Object.prototype.hasOwnProperty.call(data, 'authorUrl');
+    if (hasAuthorUrl && typeof data.authorUrl !== 'string') return null;
+    const urlCheck = hasAuthorUrl ? validateAuthorUrl(data.authorUrl) : { ok: true, value: undefined };
+    if (!urlCheck.ok) return { urlError: urlCheck.error };
     const { avatar, revision, expectedUserId } = data;
-    const update = { displayName: name.value, revision, expectedUserId, preset: null, keepAvatar: false };
+    const update = { displayName: name.value, authorUrl: urlCheck.value, revision, expectedUserId, preset: null, keepAvatar: false };
     if (file !== undefined) {
       if (avatar?.kind !== 'upload' || !(file instanceof Blob)) return { badAvatar: true };
       if (file.size > AVATAR_BYTES) return { tooLarge: true };
@@ -110,20 +155,40 @@ export async function saveProfile(env, session, current, update) {
   try {
     if (uploadId && !await stageAvatar(env, userId, uploadId, update.image)) return null;
     const avatarId = uploadId || (update.keepAvatar ? current.avatar_id : null);
+    const authorUrl = update.authorUrl !== undefined ? update.authorUrl : (current?.author_url || '');
     const now = Date.now();
-    return await db.prepare(`
-      INSERT INTO account_profiles (user_id, display_name, avatar_preset, avatar_id, revision)
-      SELECT u.id, ?, ?, ?, ? + 1 FROM users u WHERE u.id = ?
-        AND COALESCE((SELECT revision FROM account_profiles WHERE user_id = u.id), 0) = ?
-        AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = u.id)
-        AND EXISTS (SELECT 1 FROM sessions WHERE token_hash = ? AND user_id = u.id AND expires_at > ?)
-        AND (? IS NULL OR EXISTS (SELECT 1 FROM account_avatar_objects
-          WHERE user_id = u.id AND avatar_id = ? AND pending_until > ?))
-      ON CONFLICT (user_id) DO UPDATE SET display_name = excluded.display_name,
-        avatar_preset = excluded.avatar_preset, avatar_id = excluded.avatar_id, revision = excluded.revision
-      RETURNING display_name, avatar_preset, avatar_id, revision
-    `).bind(update.displayName, update.preset, avatarId, update.revision, userId, update.revision,
-      session.tokenHash, now, uploadId, uploadId, now).first();
+    try {
+      return await db.prepare(`
+        INSERT INTO account_profiles (user_id, display_name, avatar_preset, avatar_id, author_url, revision)
+        SELECT u.id, ?, ?, ?, ?, ? + 1 FROM users u WHERE u.id = ?
+          AND COALESCE((SELECT revision FROM account_profiles WHERE user_id = u.id), 0) = ?
+          AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = u.id)
+          AND EXISTS (SELECT 1 FROM sessions WHERE token_hash = ? AND user_id = u.id AND expires_at > ?)
+          AND (? IS NULL OR EXISTS (SELECT 1 FROM account_avatar_objects
+            WHERE user_id = u.id AND avatar_id = ? AND pending_until > ?))
+        ON CONFLICT (user_id) DO UPDATE SET display_name = excluded.display_name,
+          avatar_preset = excluded.avatar_preset, avatar_id = excluded.avatar_id,
+          author_url = excluded.author_url, revision = excluded.revision
+        RETURNING display_name, avatar_preset, avatar_id, author_url, revision
+      `).bind(update.displayName, update.preset, avatarId, authorUrl, update.revision, userId, update.revision,
+        session.tokenHash, now, uploadId, uploadId, now).first();
+    } catch (error) {
+      if (!isMissingAuthorUrlColumn(error) || authorUrl) throw error;
+      const saved = await db.prepare(`
+        INSERT INTO account_profiles (user_id, display_name, avatar_preset, avatar_id, revision)
+        SELECT u.id, ?, ?, ?, ? + 1 FROM users u WHERE u.id = ?
+          AND COALESCE((SELECT revision FROM account_profiles WHERE user_id = u.id), 0) = ?
+          AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = u.id)
+          AND EXISTS (SELECT 1 FROM sessions WHERE token_hash = ? AND user_id = u.id AND expires_at > ?)
+          AND (? IS NULL OR EXISTS (SELECT 1 FROM account_avatar_objects
+            WHERE user_id = u.id AND avatar_id = ? AND pending_until > ?))
+        ON CONFLICT (user_id) DO UPDATE SET display_name = excluded.display_name,
+          avatar_preset = excluded.avatar_preset, avatar_id = excluded.avatar_id, revision = excluded.revision
+        RETURNING display_name, avatar_preset, avatar_id, revision
+      `).bind(update.displayName, update.preset, avatarId, update.revision, userId, update.revision,
+        session.tokenHash, now, uploadId, uploadId, now).first();
+      return saved ? { ...saved, author_url: '' } : null;
+    }
   } finally {
     if (uploadId) await db.prepare('UPDATE account_avatar_objects SET pending_until = 0 WHERE user_id = ? AND avatar_id = ?')
       .bind(userId, uploadId).run();

@@ -34,6 +34,7 @@ import * as accountEmail from '../functions/api/account/email.js';
 import * as accountDelete from '../functions/api/account/delete.js';
 import * as accountSubmissions from '../functions/api/account/submissions.js';
 import * as claimSubmissions from '../functions/api/account/submissions/claim.js';
+import * as communityAvatar from '../functions/api/community-avatar/[uid].js';
 import * as syncPull from '../functions/api/sync/pull.js';
 import * as syncPush from '../functions/api/sync/push.js';
 import * as snapshots from '../functions/api/sync/snapshots/index.js';
@@ -347,6 +348,10 @@ async function dispatch(context) {
     context.params.id=pathname.split('/').at(-1);
     if (method==='PUT') return likes.onRequestPut(context);
     if (method==='DELETE') return likes.onRequestDelete(context);
+  }
+  if (/^\/api\/community-avatar\/[^/]+$/.test(pathname) && (method==='GET' || method==='HEAD')) {
+    context.params.uid = pathname.split('/').at(-1);
+    return communityAvatar.onRequestGet(context);
   }
   if (pathname.startsWith('/r2/') && ['HEAD','GET'].includes(method)) {
     context.params.key=pathname.slice(4).split('/');
