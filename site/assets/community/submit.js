@@ -145,6 +145,7 @@ export function initSubmitDialog(options = {}) {
   }
   $('#subPreviews').onclick = selectOrRemove;
   $('#subBatch').onclick = event => {
+    if (toggleCharNegative(event)) return;
     if (event.target.closest('[data-remove]')) selectOrRemove(event);
     const btn = event.target.closest('[data-batch-use]');
     if (!btn || busy) return;
@@ -169,7 +170,10 @@ export function initSubmitDialog(options = {}) {
     if (item.submitted || item.frozen) return;
     const field = target.dataset.batchField;
     if (['prompt','negative','title','category'].includes(field)) item[field] = target.value;
-    else if (target.dataset.charField) item.characterPrompts[Number(target.dataset.charIndex)][target.dataset.charField] = target.value;
+    else if (target.dataset.charField) {
+      item.characterPrompts[Number(target.dataset.charIndex)][target.dataset.charField] = target.value;
+      if (target.dataset.charField === 'negative') syncCharNegToggleLabel(target);
+    }
     const hint = row.querySelector('.compose-batch-hint');
     hint.textContent = categoryReason(item, item.category);
   };
@@ -188,11 +192,28 @@ export function initSubmitDialog(options = {}) {
     item.prompt = params.prompt || ''; item.negative = params.negative || '';
     item.characterPrompts = structuredClone(params.characterPrompts || []); paint();
   };
+  $('#subCharacters').onclick = toggleCharNegative;
   $('#subCharacters').oninput = event => {
     const field = event.target;
     if (!field.dataset.charField || locked()) return;
     files[activeIndex].characterPrompts[Number(field.dataset.charIndex)][field.dataset.charField] = field.value;
+    if (field.dataset.charField === 'negative') syncCharNegToggleLabel(field);
   };
+  const consentBox = $('#subConsent', submitMask);
+  if (consentBox) {
+    consentBox.onchange = () => {
+      const wrap = $('#subConsentWrap', submitMask);
+      if (wrap) {
+        wrap.classList.toggle('is-checked', consentBox.checked);
+        wrap.classList.remove('is-invalid');
+      }
+      if (consentBox.hasAttribute('aria-invalid')) {
+        consentBox.removeAttribute('aria-invalid');
+        consentBox.removeAttribute('aria-errormessage');
+        showError();
+      }
+    };
+  }
   submitForm.addEventListener('input', event => {
     const target = event.target, item = files[activeIndex];
     if (target.hasAttribute('aria-invalid')) {
@@ -206,6 +227,23 @@ export function initSubmitDialog(options = {}) {
   });
   submitForm.addEventListener('submit', submitCommunity);
   reset();
+}
+
+function toggleCharNegative(event) {
+  const toggle = event.target.closest?.('[data-char-neg-toggle]');
+  if (!toggle) return false;
+  const box = toggle.closest('.compose-char')?.querySelector('[data-char-field="negative"]');
+  if (!box) return false;
+  const nextOpen = box.hidden;
+  box.hidden = !nextOpen;
+  toggle.setAttribute('aria-expanded', String(nextOpen));
+  if (nextOpen && !box.disabled) box.focus();
+  return true;
+}
+
+function syncCharNegToggleLabel(textarea) {
+  const toggle = textarea.closest?.('.compose-char')?.querySelector('[data-char-neg-toggle]');
+  if (toggle) toggle.textContent = textarea.value.trim() ? '负面 · 已填' : '＋ 负面';
 }
 
 function applyContextOptions(options) {
@@ -259,7 +297,7 @@ function paintAccount() {
   if (strip) {
     // 已登录时顶部署名卡已展示账号身份，无需再显示游客登录提示条。
     strip.hidden = !available || Boolean(user);
-    strip.querySelector('span').textContent = '免登录投稿将以匿名公开，管理凭据仅存在本机浏览器。';
+    strip.querySelector('span').textContent = '管理凭据仅存本机，登录后可跨设备管理。';
     const loginBtn = strip.querySelector('[data-submit-login]');
     if (loginBtn) {
       loginBtn.textContent = '登录以署名投稿';
@@ -279,12 +317,12 @@ function paintAccount() {
     const noteEl = $('#subBylineNote');
     if (noteEl) {
       noteEl.textContent = !user
-        ? (available ? '游客投稿仅支持匿名；登录后将展示账号头像与署名，改名自动同步。' : '当前将以匿名方式公开展示。')
+        ? (available ? '游客匿名公开 · 登录后可署名' : '当前以匿名方式公开展示')
         : anonymous
-          ? '对外显示为匿名投稿，不关联个人主页；仍可在「我的投稿」中管理。'
+          ? '对外匿名 · 可在「我的投稿」管理'
           : user.authorUrl
-            ? '以当前账号署名与头像公开，并附创作者主页；修改资料后自动同步。'
-            : '以当前账号署名与头像公开，修改账号资料后自动同步。';
+            ? '账号署名公开并附创作者主页'
+            : '以当前账号署名与头像公开';
     }
     const editBtn = $('[data-submit-edit-profile]', submitMask);
     if (editBtn) {
@@ -432,8 +470,13 @@ function paintBusy() {
   const button = $('#subGo');
   if (!button) return;
   const dropLabel = $('#subDrop strong');
-  const pickText = parsing ? '正在读取图片…' : '拖入成品图，或点此选图';
-  if (dropLabel.textContent !== pickText) dropLabel.textContent = pickText;
+  if (dropLabel) {
+    const compact = files.length > 0;
+    const pickText = parsing ? (compact ? '读取中…' : '正在读取图片…')
+      : compact ? (files.length >= LIMITS.imageCount ? `已满 ${LIMITS.imageCount} 张` : (mode === 'batch' ? '继续添加图片' : '加图'))
+        : '拖入成品图，或点此选图';
+    if (dropLabel.textContent !== pickText) dropLabel.textContent = pickText;
+  }
   button.disabled = busy || parsing > 0;
   const remaining = files.filter(item => !item.submitted).length;
   button.lastElementChild.textContent = busy ? '正在提交…' : parsing ? '正在读取图片…'
@@ -482,18 +525,44 @@ function paintBatch() {
 }
 
 function paint() {
+  const drop = $('#subDrop');
+  const keepDropFocus = drop && document.activeElement === drop;
   paintAccount();
   const item = files[activeIndex], has = Boolean(item);
+  const sealed = busy || Boolean(frozenGroup) || files.some(image => image.frozen);
   $('#subWork').hidden = !has; $('#subGo').hidden = !has;
-  submitForm.classList.toggle('has-files', has);
+  const consentWrap = $('#subConsentWrap');
+  if (consentWrap) {
+    consentWrap.hidden = !has;
+    consentWrap.classList.toggle('is-checked', Boolean($('#subConsent')?.checked));
+    if (!has) consentWrap.classList.remove('is-invalid');
+  }
+  submitForm.classList?.toggle('has-files', has);
+  submitForm.classList?.toggle('is-batch', has && mode === 'batch');
+  const emptyWrap = $('#subEmptyWrap');
+  const dropSlot = $('#subDropSlot');
+  if (drop && emptyWrap && dropSlot) {
+    const targetParent = has ? dropSlot : emptyWrap;
+    if (drop.parentElement !== targetParent) targetParent.append(drop);
+    emptyWrap.hidden = has;
+  }
   const ctx = $('#subContext');
   ctx.hidden = !Object.keys(context).length;
   ctx.querySelector('span').textContent = context.refEntry ? '灵感来自《' + (context.refEntry.title || '法典词条') + '》'
     : context.topic ? '参与话题 · ' + context.topic : '已带入来源提示词';
   paintBusy();
-  if (!has) { $('#subDrop').disabled = busy; return; }
+  if (drop) {
+    drop.disabled = has ? sealed || files.some(image => image.submitted) || files.length >= LIMITS.imageCount : busy;
+    // 移动选图按钮或达到张数上限都会丢焦点，先把焦点带回投稿弹窗。
+    if (keepDropFocus && isMaskOpen(submitMask) && !isGlobalShortcutBlocked(null, submitMask)) {
+      const target = drop.disabled ? $('[data-close-submit]', submitMask) : drop;
+      if (target && target !== document.activeElement) target.focus({ preventScroll: true });
+    }
+  }
+  if (!has) return;
   const entry = fieldsForEntry();
   $('.compose-main', submitMask).hidden = mode === 'batch';
+  $('#subMore').hidden = mode === 'batch';
   $('#subModeCount').textContent = files.length + ' 张作品';
   $('#subModes').hidden = files.length < 2;
   paintBatch();
@@ -522,9 +591,7 @@ function paint() {
   $('#subCharacters').hidden = !item.characterPrompts.length;
   $('#subParamChoice').hidden = !(item.detected && (context.prompt || context.negative || context.characterPrompts?.length));
   $$('#subTitle,#subPrompt,#subNegative,#subCharacters textarea,[data-use]', submitMask).forEach(el => el.disabled = locked());
-  const sealed = busy || Boolean(frozenGroup) || files.some(image => image.frozen);
   $$('#subAnonymous,#subComment,#subTags,#subConsent,#subContext button,[data-submit-edit-profile]', submitMask).forEach(el => el.disabled = sealed);
-  $('#subDrop').disabled = busy || sealed || files.some(image => image.submitted);
   $('#subSetCover').hidden = !(mode === 'set' && files.length > 1 && activeIndex > 0 && !busy && !frozenGroup
     && !files.some(image => image.submitted || image.frozen));
   $('#subPreviews').innerHTML = files.map((image, i) => '<div class="sub-preview' + (i === activeIndex ? ' is-current' : '') + '">' +
@@ -549,7 +616,12 @@ function focusInvalid(field) {
 
 function validate() {
   if (!files.length) return '请先添加图片';
-  if (!$('#subConsent').checked) { focusInvalid($('#subConsent')); return '请确认作品为本人生成或已获授权同意公开展示'; }
+  if (!$('#subConsent').checked) {
+    const wrap = $('#subConsentWrap');
+    if (wrap) { wrap.classList.add('is-invalid'); shakeInvalid(wrap); }
+    focusInvalid($('#subConsent'));
+    return '请确认作品为本人生成或已获授权同意公开展示';
+  }
   const invalid = files.findIndex(item => !item.submitted && (!item.prompt.trim() || item.prompt.length > LIMITS.prompt || item.negative.length > LIMITS.negative));
   if (invalid !== -1) {
     activeIndex = invalid; paint();

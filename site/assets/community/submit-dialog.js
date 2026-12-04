@@ -8,8 +8,13 @@ export function mountSubmitDialog() {
   template.innerHTML = `
     <div id="submitMask" class="community-mask community-action-mask" role="dialog" aria-modal="true" aria-labelledby="submitTitle" hidden>
       <form id="submitForm" class="dialog-panel submit-panel compose-panel" novalidate>
-        <button class="ui-press dialog-close" type="button" data-close-submit aria-label="关闭投稿弹窗">×</button>
-        <h2 id="submitTitle">投稿到社区绘集</h2>
+        <header class="compose-head">
+          <div class="compose-head-copy">
+            <h2 id="submitTitle">投稿到社区绘集</h2>
+            <p class="compose-nsfw-note">${NSFW_SUBMISSIONS_CLOSED}</p>
+          </div>
+          <button class="ui-press dialog-close" type="button" data-close-submit aria-label="关闭投稿弹窗">×</button>
+        </header>
         <div class="guard-box compose-guard" id="subDraftGuard" role="alert" hidden>
           <b>现在有尚未提交的图片</b>
           <span>清空这份草稿并使用新的投稿来源？</span>
@@ -19,70 +24,94 @@ export function mountSubmitDialog() {
           </div>
         </div>
         <div class="compose-context" id="subContext" hidden><span></span><button class="ui-press" type="button" aria-label="清除投稿来源">×</button></div>
-        <button id="subDrop" class="sub-drop ui-press" type="button">
-          <strong aria-live="polite">拖入成品图，或点此选图</strong>
-          <span>可粘贴图片 · 支持 1–6 张 PNG、JPEG 或 WebP，自动读取生成参数</span>
-        </button>
+        <div id="subEmptyWrap" class="compose-empty-wrap">
+          <button id="subDrop" class="sub-drop ui-press" type="button">
+            <span class="sub-drop-plus" aria-hidden="true">＋</span>
+            <strong aria-live="polite">拖入成品图，或点此选图</strong>
+            <span>可粘贴图片 · 支持 1–6 张 PNG、JPEG 或 WebP，自动读取生成参数</span>
+          </button>
+        </div>
         <input id="subFile" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-        <p class="compose-nsfw-note">${NSFW_SUBMISSIONS_CLOSED}</p>
-        <div id="subWork" hidden>
-          <div class="compose-modes" id="subModes" hidden>
-            <b id="subModeCount"></b>
-            <div class="compose-segments" role="group" aria-label="多图投稿方式">
-              <button class="ui-press" type="button" data-mode="set">合为套图</button><button class="ui-press" type="button" data-mode="batch">逐张投稿</button>
-            </div>
-          </div>
-          <p id="subBatchLimit" class="inline-hint" hidden></p>
-          <div class="compose-main">
-            <div class="compose-rail">
-              <div class="compose-card"><button type="button" class="compose-card-cover ui-press" id="subSetCover" hidden>设为封面</button><img id="subPreviewImage" alt="当前图片的作品卡预览"><div><b id="subPreviewTitle"></b><small id="subPreviewCredit"></small></div></div>
-              <div id="subPreviews" class="sub-previews" aria-label="选择要编辑的图片"></div>
-            </div>
-            <div class="compose-fields">
-              <div class="sub-field">
-                <div class="compose-field-head"><label for="subPrompt">正向提示词</label><span id="subPromptSrc" class="compose-signal"></span></div>
-                <textarea id="subPrompt" class="mono" maxlength="${LIMITS.prompt}" rows="3" placeholder="填写与成品图对应的正向词"></textarea>
+        <div id="subWork" class="compose-work" hidden>
+          <aside class="compose-sidebar sleek-scroll">
+            <div class="compose-rail" id="subRail">
+              <div class="compose-card">
+                <div class="compose-card-media">
+                  <button type="button" class="compose-card-cover ui-press" id="subSetCover" hidden>设为封面</button>
+                  <img id="subPreviewImage" alt="当前图片的作品卡预览">
+                </div>
+                <div class="compose-card-caption"><b id="subPreviewTitle"></b><small id="subPreviewCredit"></small></div>
               </div>
-              <div id="subParamChoice" class="compose-param-choice" hidden><button class="ui-press" type="button" data-use="source">带入来源词</button><button class="ui-press" type="button" data-use="image">恢复原图词</button></div>
-              <div id="subCharacters"></div>
-              <div class="sub-field">
-                <div class="compose-field-head"><label>内容分类</label><small id="subCategoryHint"></small></div>
-                <div id="subCategoryList" class="sub-cat-list"></div><input id="subCategory" type="hidden" value="随手分享">
+              <div class="compose-thumbs-wrap" id="subDropSlot">
+                <div id="subPreviews" class="sub-previews" aria-label="选择要编辑的图片"></div>
               </div>
-              <div class="sub-field"><label for="subTitle">作品标题</label><input type="text" id="subTitle" maxlength="60" placeholder="留空时自动命名"></div>
+            </div>
+            <div class="compose-modes" id="subModes" hidden>
+              <b id="subModeCount"></b>
+              <div class="compose-segments" role="group" aria-label="多图投稿方式">
+                <button class="ui-press" type="button" data-mode="set">合为套图</button><button class="ui-press" type="button" data-mode="batch">逐张投稿</button>
+              </div>
+            </div>
+            <p id="subBatchLimit" class="inline-hint" hidden></p>
+            <div class="compose-identity">
+              <div class="compose-byline compose-byline-card" id="subByline">
+                <div class="compose-byline-lead">
+                  <span id="subBylineAvatar" aria-hidden="true"></span>
+                  <div class="compose-byline-copy">
+                    <b id="subBylineName">匿名投稿</b>
+                    <small id="subBylineNote"></small>
+                  </div>
+                </div>
+                <div class="compose-byline-tools">
+                  <label class="compose-check" id="subAnonymousWrap" hidden><input type="checkbox" id="subAnonymous">本次匿名</label>
+                  <button type="button" class="panel-action is-sm" data-submit-edit-profile hidden>编辑资料</button>
+                </div>
+              </div>
+              <div id="subAccount" class="compose-account-strip" hidden><span></span><button type="button" class="panel-action is-sm" data-submit-login>登录以署名投稿</button></div>
+            </div>
+          </aside>
+          <div class="compose-workspace sleek-scroll">
+            <div class="compose-main">
+              <div class="compose-fields">
+                <div class="sub-field">
+                  <div class="compose-field-head"><label for="subPrompt">正向提示词</label><span id="subPromptSrc" class="compose-signal"></span></div>
+                  <textarea id="subPrompt" class="mono sleek-scroll" maxlength="${LIMITS.prompt}" rows="3" placeholder="填写与成品图对应的正向词"></textarea>
+                </div>
+                <div id="subParamChoice" class="compose-param-choice" hidden><button class="ui-press" type="button" data-use="source">带入来源词</button><button class="ui-press" type="button" data-use="image">恢复原图词</button></div>
+                <div id="subCharacters"></div>
+                <div class="sub-field">
+                  <div class="compose-field-head"><label>内容分类</label><small id="subCategoryHint"></small></div>
+                  <div id="subCategoryList" class="sub-cat-list"></div><input id="subCategory" type="hidden" value="随手分享">
+                </div>
+                <div class="sub-field"><label for="subTitle">作品标题</label><input type="text" id="subTitle" maxlength="60" placeholder="留空时自动命名"></div>
+                <small id="subHint" class="compose-sensitive"></small>
+              </div>
+            </div>
+            <div id="subBatch" class="compose-batch" hidden>
+              <div id="subBatchRows"></div>
+            </div>
+            <div class="compose-fold-pair">
               <details id="subMore" class="sub-more"><summary>负面提示词</summary>
-                <div class="sub-more-body"><textarea aria-label="负面提示词" id="subNegative" class="compose-negative" rows="3" maxlength="${LIMITS.negative}" placeholder="填写需要排除的内容（可选）"></textarea></div>
+                <div class="sub-more-body"><textarea aria-label="负面提示词" id="subNegative" class="compose-negative sleek-scroll" rows="3" maxlength="${LIMITS.negative}" placeholder="填写需要排除的内容（可选）"></textarea></div>
               </details>
-              <small id="subHint" class="compose-sensitive"></small>
+              <details class="sub-more"><summary>创作说明与话题</summary><div class="sub-more-body">
+                <div class="sub-field"><label for="subTags">话题标签</label><input type="text" id="subTags" maxlength="200" placeholder="多个标签用逗号分隔"></div>
+                <div class="sub-field"><label for="subComment">创作说明</label><textarea id="subComment" class="sleek-scroll" rows="2" maxlength="500" placeholder="写点生成思路或参数心得（可选）"></textarea></div>
+              </div></details>
             </div>
-          </div>
-          <div class="compose-byline compose-byline-card" id="subByline">
-            <div class="compose-byline-lead">
-              <span id="subBylineAvatar" aria-hidden="true"></span>
-              <div class="compose-byline-copy">
-                <b id="subBylineName">匿名投稿</b>
-                <small id="subBylineNote"></small>
-              </div>
-            </div>
-            <div class="compose-byline-tools">
-              <button type="button" class="panel-action is-sm" data-submit-edit-profile hidden>编辑资料</button>
-              <label class="compose-check" id="subAnonymousWrap" hidden><input type="checkbox" id="subAnonymous">本次匿名投稿</label>
-            </div>
-          </div>
-          <div id="subBatch" class="compose-batch" hidden>
-            <div id="subBatchRows"></div>
-          </div>
-          <p id="subProgress" class="compose-progress" aria-live="polite"></p>
-          <details class="sub-more"><summary>创作说明与话题</summary><div class="sub-more-body">
-            <div class="sub-field"><label for="subComment">创作说明</label><textarea id="subComment" maxlength="500"></textarea></div>
-            <div class="sub-field"><label for="subTags">话题标签</label><input type="text" id="subTags" maxlength="200" placeholder="多个标签用逗号分隔"></div>
-          </div></details>
-          <div class="compose-permissions">
-            <label class="compose-consent"><input type="checkbox" id="subConsent">我确认为本人生成或已获原作者授权，同意在本站公开展示并提供原图及参数。</label>
+            <p id="subProgress" class="compose-progress" aria-live="polite"></p>
           </div>
         </div>
-        <div id="subAccount" class="compose-account-strip" hidden><span></span><button type="button" class="panel-action" data-submit-login>登录以署名投稿</button></div>
-        <div class="sub-actions"><span id="subErr" class="sub-err" role="status"></span><button class="ui-press" id="subGo" type="submit" hidden><span>提交投稿</span></button></div>
+        <footer class="sub-actions" id="subActions">
+          <label class="compose-consent" id="subConsentWrap" hidden>
+            <input type="checkbox" id="subConsent">
+            <span>我确认为本人生成或已获原作者授权，同意在本站公开展示并提供原图及参数。</span>
+          </label>
+          <div class="compose-submit-group">
+            <span id="subErr" class="sub-err" role="status"></span>
+            <button class="ui-press" id="subGo" type="submit" hidden><span>提交投稿</span></button>
+          </div>
+        </footer>
         <section id="subSuccess" class="submit-success" aria-live="polite" hidden><span aria-hidden="true">✓</span><h3>已提交</h3><p id="subSuccessNote">可在「我的投稿」查看结果。</p>
           <p id="subClaimNote" hidden>加入账号后可跨设备管理，公开页面沿用原署名。</p>
           <div><button type="button" class="panel-action is-primary" data-my-submissions-open>查看我的投稿</button><button type="button" class="panel-action" data-bind-submission hidden>登录并绑定此投稿</button><button type="button" class="panel-action" data-submit-another>再投一条</button></div>

@@ -43,13 +43,22 @@ export function roleName(char, index) {
 
 export function characterEditor(characters, disabled = '') {
   if (!characters?.length) return '';
-  return '<div class="compose-field-head"><b>角色提示词</b><span class="compose-signal">' + characters.length + ' 组角色</span></div>' +
-    characters.map((char, index) => {
-      const label = escHtml(roleName(char, index));
-      const field = (key, name, rows = 1) => '<textarea rows="' + rows + '" aria-label="' + label + ' ' + name +
-        '" data-char-index="' + index + '" data-char-field="' + key + '" maxlength="' + LIMITS.prompt + '"' + disabled + '>' + escHtml(char[key]) + '</textarea>';
-      return '<section class="compose-char"><b>' + label + '</b>' + field('prompt','正向') +
-        '<details' + (char.negative && !char.prompt ? ' open' : '') + '><summary>角色负面' + (char.negative ? ' · 已填写' : '') +
-        '</summary>' + field('negative','负面',2) + '</details></section>';
-    }).join('');
+  const cards = characters.map((char, index) => {
+    const label = escHtml(roleName(char, index));
+    const hasNeg = Boolean(String(char.negative || '').trim());
+    const openNeg = hasNeg && !String(char.prompt || '').trim();
+    const promptField = '<textarea rows="3" class="compose-char-prompt sleek-scroll" aria-label="' + label +
+      ' 正向" data-char-index="' + index + '" data-char-field="prompt" maxlength="' + LIMITS.prompt + '"' +
+      disabled + '>' + escHtml(char.prompt) + '</textarea>';
+    const negField = '<textarea rows="2" class="compose-char-neg sleek-scroll" aria-label="' + label +
+      ' 负面" data-char-index="' + index + '" data-char-field="negative" maxlength="' + LIMITS.negative +
+      '" placeholder="可选：' + label + ' 负面词"' + disabled + (openNeg ? '' : ' hidden') + '>' +
+      escHtml(char.negative) + '</textarea>';
+    const negLabel = hasNeg ? '负面 · 已填' : '＋ 负面';
+    return '<section class="compose-char"><div class="compose-char-head"><b class="compose-char-label">' + label +
+      '</b><button type="button" class="compose-char-neg-toggle" data-char-neg-toggle aria-expanded="' +
+      String(openNeg) + '">' + negLabel + '</button></div>' + promptField + negField + '</section>';
+  }).join('');
+  return '<div class="compose-field-head"><b>角色提示词</b><span class="compose-signal">' + characters.length +
+    ' 组角色</span></div><div class="compose-char-grid" data-count="' + characters.length + '">' + cards + '</div>';
 }

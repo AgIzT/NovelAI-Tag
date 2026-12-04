@@ -49,8 +49,6 @@
 .community-action-mask .my-submission-item em.is-pending{background:var(--tagbg);color:var(--muted)}
 .community-action-mask .my-submissions-count{background:var(--accent-soft);color:var(--accent)}
 .community-action-mask .my-submissions-empty{border:1px dashed var(--line);border-radius:13px;padding:24px;color:var(--muted);text-align:center;font-size:12px;line-height:1.65}
-.community-action-mask .submit-panel.is-success>:not(.dialog-close):not(#submitTitle):not(.submit-success){display:none}
-.community-action-mask .submit-panel.is-success #submitTitle{text-align:center}
 .community-action-mask .submit-success{display:grid;justify-items:center;gap:10px;padding:20px 0 8px;text-align:center}
 .community-action-mask .submit-success[hidden]{display:none}
 .community-action-mask .submit-success>span{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--ok-soft);color:var(--ok);font-size:32px;font-weight:900}
