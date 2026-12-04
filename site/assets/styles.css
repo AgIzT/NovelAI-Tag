@@ -3184,6 +3184,16 @@ body.dark .lightbox{background:rgba(7,9,15,.58);--lb-muted:var(--muted);--neg-in
   border-radius:14px;box-shadow:0 10px 32px rgba(10,15,35,.2);
   cursor:default;
 }
+.lightbox-stage.has-card-preview{container-type:size}
+.lightbox-stage.has-card-preview #lightboxImg{
+  width:min(100%,var(--lb-visible-width,var(--lb-preview-width)),calc(100cqh * var(--lb-preview-aspect)));
+  aspect-ratio:var(--lb-preview-aspect);object-fit:contain;
+}
+/* 原图更大时，等飞图交接后再平滑展开到它能显示的尺寸。 */
+.lightbox:not(.flying):not(.lb-settling) .lightbox-stage.has-card-preview #lightboxImg{
+  --lb-visible-width:var(--lb-original-width);
+  transition:width var(--dur-medium) var(--ease-out);
+}
 .lightbox.flying #lightboxImg{visibility:hidden}
 .lb-fly{
   position:fixed;z-index:90;object-fit:cover;pointer-events:none;
@@ -4430,7 +4440,7 @@ pre.prompt-selecting{border-color:color-mix(in srgb,var(--accent) 40%,var(--line
 @media(prefers-reduced-motion:reduce){
   .lightbox-section pre,.prompt-fold-toggle::after,.prompt-selection-token,.prompt-selection-bar button,.lightbox-actions-minor{transition:none!important}
   .prompt-selection-bar button:active:not(:disabled){scale:1}
-  .lightbox,.lightbox-stage,.lightbox-info,.lb-fold,.lb-fold svg,.lb-circle,.lb-fly,
+  .lightbox,.lightbox-stage,.lightbox-info,.lb-fold,.lb-fold svg,.lb-circle,.lb-fly,#lightboxImg,
   .lightbox-thumbs,.lightbox-thumb,.lightbox-actions button,.section-head button,.float-btn{transition:none!important}
   .lightbox-actions button:hover,.section-head button:hover{transform:none;translate:none}
 }

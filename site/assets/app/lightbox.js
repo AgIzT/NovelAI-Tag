@@ -1750,16 +1750,21 @@ export function renderLightbox() {
   const hasOriginal = !emptyImage && lightboxItemHasOriginal(e, item);
   const origSrc = hasOriginal ? imageItemUrl('original', e, item) : '';
   const origAbs = resolvedUrl(origSrc);
-  /* 卡片用的是小图档时，灯箱先拿已下好的小图垫底，缩略图到了再换上，原图照旧最后换 */
+  /* 卡片用的是小图档时，灯箱先用已加载的小图垫底。 */
   const cardSrc = !emptyImage && thumbSrc && item.path === e.image ? loadedCardUrl(e) : '';
-  const cardAbs = cardSrc ? resolvedUrl(cardSrc) : '';
+  const cardAbs = resolvedUrl(cardSrc);
+  // 飞入目标按完整缩略图占位，小图只提供像素，不参与定尺寸。
+  stage.classList.toggle('has-card-preview', Boolean(cardSrc));
+  img.style.setProperty('--lb-preview-width', cardSrc ? `${Number(e.imageWidth)}px` : '');
+  img.style.setProperty('--lb-preview-aspect', cardSrc ? String(lightboxImageAspect(e)) : '');
+  img.style.removeProperty('--lb-original-width');
   const readableOriginal = hasOriginal && !document.body.classList.contains('local-edition');
   const exampleModel = String((e.communityId && (item?.model || e.model))
     || findCodexMeta(lightboxEntrySourceId(e))?.exampleModel || '').trim();
   img.onload = null;
   img.onerror = emptyImage ? null : () => {
     if (seq !== lbSeq) return;
-    if (cardAbs && resolvedUrl(img.currentSrc || img.src) === cardAbs) {
+    if (cardAbs && img.src === cardAbs) {
       img.src = thumbSrc;
       return;
     }
@@ -1776,6 +1781,7 @@ export function renderLightbox() {
     rememberLightboxAspect(aspectKey, img);
     if (!hasOriginal) return;
     if (resolvedUrl(img.currentSrc || img.src) === origAbs) {
+      if (cardSrc) img.style.setProperty('--lb-original-width', `${img.naturalWidth}px`);
       applyOriginalPresentation(seq, 'ready', readableOriginal, exampleModel);
     }
   };
@@ -1787,12 +1793,12 @@ export function renderLightbox() {
       const pre = new Image();
       lbThumbPreload = pre;
       pre.decoding = 'async';
-      // 只往上换：原图已经换上了，缩略图回来也不再盖住它
-      pre.onload = pre.onerror = () => {
+      // 只用成功加载的缩略图；原图开始接手后，迟到的缩略图也不能盖住它。
+      pre.onload = pre.onerror = event => {
         if (lbThumbPreload === pre) lbThumbPreload = null;
         pre.onload = null;
         pre.onerror = null;
-        if (seq === lbSeq && state.lightbox.entry === e && resolvedUrl(img.currentSrc || img.src) === cardAbs) {
+        if (event.type === 'load' && seq === lbSeq && state.lightbox.entry === e && img.src === cardAbs) {
           img.src = thumbSrc;
         }
       };
