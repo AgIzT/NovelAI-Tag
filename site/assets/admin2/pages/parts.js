@@ -20,7 +20,16 @@ export function modNote(s) {
   const appeal = s.appeal?.at
     ? `<br>机审原结论：退回${MOD_REJECT[s.appeal.rejectCode] ? ' · ' + MOD_REJECT[s.appeal.rejectCode] : ''}，作者 ${when(s.appeal.at)} 请求人工复审` : '';
   return `<div class="note ${tone}"><b>${label}${code}</b>${reasons.length === 1 ? '：' + esc(reasons[0]) : ''}`
-    + `${reasons.length > 1 ? `<ul>${reasons.map(reason => `<li>${esc(reason)}</li>`).join('')}</ul>` : ''}${category}${rerun}${appeal}</div>`;
+    + `${reasons.length > 1 ? `<ul>${reasons.map(reason => `<li>${esc(reason)}</li>`).join('')}</ul>` : ''}${category}${judgedBy(m)}${rerun}${appeal}</div>`;
+}
+
+// 主备渠道的模型判定口径不同，对账时要分得清哪篇是谁判的。12-05 以前的结论没有逐图记，不显示。
+function judgedBy(m) {
+  const seen = new Set();
+  for (const image of Array.isArray(m.images) ? m.images : []) {
+    if (image?.model) seen.add(image.channel ? `${image.model}（${image.channel}）` : image.model);
+  }
+  return seen.size ? `<br>判定模型：${esc([...seen].join('、'))}` : '';
 }
 
 export function dupNote(s) {

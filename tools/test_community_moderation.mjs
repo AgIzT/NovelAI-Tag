@@ -10,7 +10,7 @@ import { notifyCommunitySubmission } from '../functions/_community-notify.js';
 import { findCommunityRecord, LIMITS } from '../functions/_lib.js';
 import {
   MODERATION_HEARTBEAT_KEY, MODERATION_REJECT_REASONS, MODERATION_SETTINGS_KEY,
-  relayFailedHold, countRelayFailedHolds, requestModerationRerun, moderationDigest,
+  relayFailedHold, countRelayFailedHolds, requestModerationRerun, moderationDigest, normalizeModeration,
 } from '../functions/_community-moderation.js';
 
 // 共创机审：审核口令、拉稿、取图、写回结论（三档开关）、降档、通知分支、投稿限频。
@@ -60,6 +60,16 @@ const verdict = (item, decision, extra = {}) => ({ id: item.id, revision: item.r
   model: 'gemini-test', policy: 'v-test', ...extra });
 const pull = async () => (await (await mod('', { headers: { 'x-moderation-runner': 'test', 'x-moderation-model': 'gemini-test' } })).json());
 const write = async (results, options = {}) => (await mod('', { method: 'POST', body: { results }, ...options })).json();
+
+// ---- 逐图写回的模型和渠道、签名原图换串 ----
+{
+  const kept = normalizeModeration({ decision: 'hold', images: [{ index: 0, outcome: 'hold', signature: 'swapped', flags: ['prompt_swapped'],
+    model: 'gpt-6.2-sol', channel: '备用渠道 2' }] }, { digest: 'd', mode: 'shadow', now: 1 });
+  assert.equal(kept.images[0].signature, 'swapped');
+  assert.equal(kept.images[0].model, 'gpt-6.2-sol', '对账要分得清哪条渠道判的');
+  assert.equal(kept.images[0].channel, '备用渠道 2');
+  assert.equal(normalizeModeration({ images: [{ signature: 'forged' }] }, { digest: 'd', mode: 'shadow' }).images[0].signature, '');
+}
 
 // ---- 口令 ----
 assert.equal((await modGet({ env: makeEnv({ COMMUNITY_MODERATOR_TOKEN: '' }), params: params(''), request: request('/api/moderate/community', { token: TOKEN }) })).status, 503, '没配口令时关闭');
@@ -199,7 +209,7 @@ const appealCall = body => owner({ env, waitUntil: promise => appealWaits.push(p
   request: new Request(origin + '/api/community-owner', { method: 'POST', body: JSON.stringify({ id: bad.id, ...body }),
     headers: { authorization: 'Bearer ' + bad.ownerToken, 'content-type': 'application/json' } }) });
 sent.length = 0;
-await env.STRINGS_BUCKET.delete('community/notifications/latest.json');
+await env.STRINGS_BUCKET.put('community/notifications/latest.json', JSON.stringify({ until: Date.now() + 60_000, status: 'sent' }));
 let appealReply = await appealCall({ action: 'appeal' });
 const appealed = await appealReply.json();
 assert.equal(appealReply.status, 200, JSON.stringify(appealed));
@@ -207,7 +217,7 @@ await Promise.all(appealWaits);
 assert.equal(appealed.status, 'pending');
 assert.equal(appealed.aiRejected, false);
 assert.ok(appealed.appealedAt > 0);
-assert.equal(sent.length, 1);
+assert.equal(sent.length, 1, '刚推过别的提醒也照样推申诉');
 assert.match(JSON.stringify(sent[0]), /community_appeal/, '提醒维护者有作者请求人工复审');
 found = await findCommunityRecord(env, bad.id);
 assert.equal(found.status, 'pending');
@@ -296,6 +306,18 @@ assert.equal((await (await admin('moderation')).json()).moderation.heartbeat.ava
 await env.STRINGS_BUCKET.delete('community/notifications/latest.json');
 await notifyCommunitySubmission(env, { id: 'provider-unavailable' });
 assert.equal(sent.length, 1, '机器在线但看图服务暂不可用时先推通知');
+sent.length = 0;
+assert.equal((await mod('heartbeat', { method: 'POST', headers: { 'x-moderation-available': '0', 'x-moderation-blocked': '1' } })).status, 200);
+assert.equal((await (await admin('moderation')).json()).moderation.heartbeat.blocked, true, '后台看得到自检停审');
+await env.STRINGS_BUCKET.delete('community/notifications/latest.json');
+await notifyCommunitySubmission(env, { id: 'canary-paused' });
+assert.equal(sent.length, 1, '自检停审时新投稿照常推');
+sent.length = 0;
+assert.equal((await mod('heartbeat', { method: 'POST' })).status, 200);
+assert.equal((await (await admin('moderation')).json()).moderation.heartbeat.blocked, false);
+await env.STRINGS_BUCKET.delete('community/notifications/latest.json');
+await notifyCommunitySubmission(env, { id: 'appealed-edit', appeal: { at: 1 } });
+assert.equal(sent.length, 1, '请求过复审的稿机审不再看，改说明后照常推');
 sent.length = 0;
 await env.STRINGS_BUCKET.put(MODERATION_HEARTBEAT_KEY, JSON.stringify({ at: Date.now() - 11 * 60 * 1000 }));
 await env.STRINGS_BUCKET.delete('community/notifications/latest.json');
