@@ -111,7 +111,7 @@ function render() {
     const who = a.named ? `<b>${esc(a.name)}</b>（UID ${esc(a.uid)} · ${esc(a.emailMasked)}）` : `<b class="mono">UID ${esc(a.uid)}</b>（${esc(a.emailMasked)}）`;
     body = `<div class="confirm-sum">把 <b>${items.length} 篇</b>投稿关联到 ${who}</div>
       ${items.map(s => `<div class="pick">${ph(s.cover)}<div><b>${esc(s.title)}</b><small>署名 ${esc(byline(s))}${s.authorUrl ? ' · ' + esc(s.authorUrl) : ''} · 投稿于 ${day(s.createdAt)}</small></div></div>`).join('')}
-      <p class="muted" style="font-size:13px;margin:10px 0 0">关联后作者能在「我的投稿」里修改说明和撤回；注销账号时按作者的选择撤回或转匿名。</p>`;
+      <p class="muted" style="font-size:13px;margin:10px 0 0">关联后公开署名改用这个账号的昵称、UID、头像和主页；作者能在「我的投稿」里修改说明和撤回；注销账号时按作者的选择撤回或转匿名。</p>`;
     foot = `<button class="btn" data-act="link-back">上一步</button><button class="btn primary" data-act="link-confirm">确认关联</button>`;
   }
   const title = L.from === 'account' ? `关联投稿到 ${accountLabel(a)}` : `关联「${sub(L.subId)?.title || ''}」到账号`;

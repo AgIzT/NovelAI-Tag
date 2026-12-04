@@ -218,7 +218,7 @@ function paintAccountControls() {
     else if (!cloudRows) content = '<span>正在读取账号投稿…</span>';
     else {
       const pending = pendingClaimRecords(cloudRows).length;
-      if (pending) content = '<span><b>本机有 ' + pending + ' 篇投稿待认领</b><small>加入账号后可跨设备管理，公开页面沿用原署名。</small></span>'
+      if (pending) content = '<span><b>本机有 ' + pending + ' 篇投稿待认领</b><small>加入账号后可跨设备管理，公开页面改用账号署名。</small></span>'
         + button('claim',claimBusy ? '正在加入…' : '加入账号',claimBusy);
     }
   }

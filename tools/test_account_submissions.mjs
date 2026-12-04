@@ -16,6 +16,7 @@ import { onRequestPost as codePost } from '../functions/api/account/code.js';
 import { onRequestPost as deletePost } from '../functions/api/account/delete.js';
 import { onRequestGet as listGet } from '../functions/api/account/submissions.js';
 import { onRequestPost as claimPost } from '../functions/api/account/submissions/claim.js';
+import { linkSubmissions } from '../functions/_account-submissions.js';
 
 freezeClock();
 const env = makeAccountEnv({
@@ -188,23 +189,35 @@ assert.deepEqual(dbRows(guest.id), []);
     assert.equal(record.authorUrl, '');
   }
 
-  // 4) 游客与历史稿的认领只关联管理归属，仍可编辑和撤回。
+  // 4) 游客稿、历史署名稿经作者认领或后台关联后改用账号署名（2026-12-05 维护者定），仍可编辑和撤回；静态入典仍按原署名。
   const receipts = [guestPost, historicalSigned].map(({ id, ownerToken }) => ({ id, ownerToken }));
   assert.deepEqual((await claim(alice, receipts)).body.results.map(row => row.status), ['linked', 'linked']);
+  const adminLinked = await send(null, crypto.randomUUID(), undefined, ORIGIN, sourceRef);
+  await changeStatus(adminLinked.id, 'approved', { nominate: true });
+  await linkSubmissions(env, [adminLinked.id], alice.userId, 'admin');
   for (const listing of [await publicFeed(), await sourceReturns()]) {
-    const claimedGuest = listing.entries.find(e => e.id === guestPost.id);
-    const claimedHistoric = listing.entries.find(e => e.id === historicalSigned.id);
-    assert.equal(claimedGuest.submitter, '');
-    assert.ok(!claimedGuest.authorUid && !claimedGuest.authorAvatar && !claimedGuest.authorUrl);
-    assert.equal(claimedHistoric.submitter, '旧署名');
-    assert.equal(claimedHistoric.authorUrl, 'https://history.example/');
-    assert.ok(!claimedHistoric.authorUid && !claimedHistoric.authorAvatar);
+    for (const id of [guestPost.id, historicalSigned.id, adminLinked.id]) {
+      const linked = listing.entries.find(e => e.id === id);
+      assert.equal(linked.submitter, '撞名画师');
+      assert.equal(linked.authorUid, aliceUid);
+      assert.equal(linked.authorUrl, 'https://alice.example/');
+      assert.deepEqual(linked.authorAvatar, { kind: 'preset', preset: 'aurora' });
+      assert.equal(linked.anonymous, undefined);
+    }
   }
+  assert.equal((await publicFeed()).entries.find(e => e.id === anonPost.id).authorUid, undefined, '登录时选匿名的稿仍匿名');
+  const linkedAdmin = (await (await adminCall(adminGet, [], '?status=approved')).json()).items.find(item => item.id === guestPost.id);
+  assert.equal(linkedAdmin.authorUid, aliceUid);
+  assert.equal(linkedAdmin.anonymous, undefined, '关联后的游客稿后台不再标匿名');
+  const linkedNominations = (await (await adminCall(adminGet, ['nominations'])).json()).items;
+  assert.equal(linkedNominations.find(item => item.id === historicalSigned.id).submitter, '旧署名', '静态入典仍按原署名');
+  assert.equal(linkedNominations.find(item => item.id === guestPost.id).submitter, '');
+  assert.equal(linkedNominations.find(item => item.id === guestPost.id).authorUid, undefined);
   assert.ok((await list(alice)).body.submissions.some(item => item.id === guestPost.id));
   assert.equal((await action(alice, guestPost.id, 'edit', '认领后更新说明')).body.comment, '认领后更新说明');
 
   // 5) 清理本段测试稿件，免干扰后续固定分页计数
-  for (const id of [livePost.id, anonPost.id, guestPost.id, historicalAnonymous.id, historicalHomepage.id, historicalSigned.id]) {
+  for (const id of [livePost.id, anonPost.id, guestPost.id, historicalAnonymous.id, historicalHomepage.id, historicalSigned.id, adminLinked.id]) {
     assert.equal((await action(alice, id, 'withdraw')).body.status, 'withdrawn');
     env.USER_DB.sqlite.prepare('DELETE FROM submission_owners WHERE submission_id = ?').run(id);
   }

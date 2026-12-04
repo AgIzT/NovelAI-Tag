@@ -145,7 +145,8 @@ async function readSubmissionAuthors(env, entries, includeProfile) {
   if (!accountsReady(env) || !Array.isArray(entries) || !entries.length) return authors;
   const ids = [...new Set(entries.flatMap(entry => {
     if (!entry || typeof entry !== 'object') return [];
-    if (entry.anonymous || entry.anonymizedAt || entry.catalogSource === 'production-public') return [];
+    // 匿名稿也要查：游客稿被认领或后台关联后改用账号署名。
+    if (entry.anonymizedAt || entry.catalogSource === 'production-public') return [];
     const id = communityEntryId(entry.id);
     return id ? [id] : [];
   }))];
@@ -169,7 +170,8 @@ async function readSubmissionAuthors(env, entries, includeProfile) {
     for (const row of batch?.results || []) {
       authors.set(row.submission_id, {
         deleting: Boolean(row.deleting),
-        profile: includeProfile && !row.deleting && row.via === 'submit' ? publicAuthorFromRow(env, row) : null,
+        linked: row.via !== 'submit',
+        profile: includeProfile && !row.deleting ? publicAuthorFromRow(env, row) : null,
       });
     }
   }
@@ -179,13 +181,17 @@ async function readSubmissionAuthors(env, entries, includeProfile) {
 const ANONYMOUS_AUTHOR = Object.freeze({ anonymous: true });
 
 function submissionAuthor(entry, authors) {
-  if (entry.anonymous || entry.anonymizedAt) return ANONYMOUS_AUTHOR;
-  if (entry.catalogSource === 'production-public') return null;
+  if (entry.anonymizedAt) return ANONYMOUS_AUTHOR;
+  if (entry.catalogSource === 'production-public') return entry.anonymous ? ANONYMOUS_AUTHOR : null;
   // 归属库暂时不可读时，避免把还在注销的作品回退为历史署名。
   if (!authors) return ANONYMOUS_AUTHOR;
   const owner = authors.get(communityEntryId(entry.id));
   if (owner?.deleting) return ANONYMOUS_AUTHOR;
-  // 认领只关联管理权限。旧表单将空署名视为匿名，另填的公开主页仍沿用原地址。
+  // 作者认领或后台关联的稿（含游客匿名稿和旧署名稿）改用账号资料署名（2026-12-05 维护者定）。
+  // 静态入典不读账号资料，这类稿在那里仍按原署名。
+  if (owner?.linked && owner.profile) return owner.profile;
+  if (entry.anonymous) return ANONYMOUS_AUTHOR;
+  // 旧表单将空署名视为匿名，另填的公开主页仍沿用原地址。
   if (entry.accountByline === true) return owner?.profile || ANONYMOUS_AUTHOR;
   if (owner && !entry.submitter) return { anonymous: true, authorUrl: entry.authorUrl };
   return owner?.profile;
@@ -218,6 +224,12 @@ export async function attachAdminAuthors(env, items, { includeProfile = true } =
     if (!item || typeof item !== 'object') return item;
     const author = submissionAuthor(item, authors);
     const projected = applySubmissionAuthor(item, author);
-    return author?.anonymous ? { ...projected, anonymous: true } : projected;
+    if (author?.anonymous) return { ...projected, anonymous: true };
+    // 关联后的游客稿改用账号署名，后台不再标成匿名。
+    if (author?.authorUid) {
+      const { anonymous: _anonymous, ...named } = projected;
+      return named;
+    }
+    return projected;
   });
 }
