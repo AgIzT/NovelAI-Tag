@@ -3,6 +3,7 @@
 import { listRecordMetadata, decodeCanonical, storageError } from './_record-store.js';
 import { sanitizeAdminFeedbackRecord } from './_feedback.js';
 import { matchesMarker, pendingMarker, abortedMarker } from './_record-index.js';
+import { storeMode, listFeedbackPage } from './_store.js';
 
 const BODY_LIMIT = 200;
 const MAX_LIST_PAGES = 100;
@@ -68,6 +69,43 @@ function sortTime(item) {
     const n = Number(value);
     return Number.isFinite(n) ? Math.max(latest, n) : latest;
   }, 0);
+}
+
+// D1 下直接按排序时间分页查表；游标只记状态和偏移。
+const D1_CURSOR_VERSION = 2;
+
+function readD1Cursor(value, status) {
+  if (!value) return 0;
+  try {
+    if (typeof value !== 'string' || value.length > 512 || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error();
+    const cursor = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(decode64(value.replace(/-/g, '+').replace(/_/g, '/'))));
+    if (!cursor || cursor.v !== D1_CURSOR_VERSION || !Number.isSafeInteger(cursor.o) || cursor.o < BODY_LIMIT
+      || cursor.o % BODY_LIMIT) throw new Error();
+    if (cursor.s !== status) throw paginationConflict();
+    return cursor.o;
+  } catch (error) {
+    if (error.resetPagination) throw error;
+    throw storageError('反馈分页无效，点击「刷新反馈」返回第一页', 400);
+  }
+}
+
+function writeD1Cursor(status, offset) {
+  if (!offset) return '';
+  return encode64(encoder.encode(JSON.stringify({ v: D1_CURSOR_VERSION, s: status, o: offset })))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export async function adminFeedbackList(env, status, { cursor = '' } = {}) {
+  if (await storeMode(env) !== 'd1') return readAdminFeedbackList(env.STRINGS_BUCKET, status, env.ADMIN_TOKEN, { cursor });
+  const offset = readD1Cursor(cursor, status);
+  const page = await listFeedbackPage(env, status, { offset, limit: BODY_LIMIT });
+  if (offset && offset >= page.total) throw paginationConflict();
+  return {
+    items: page.items.map(({ record }) => sanitizeAdminFeedbackRecord(record, status)),
+    indexing: false, total: page.total, offset, pageSize: BODY_LIMIT,
+    nextCursor: offset + BODY_LIMIT < page.total ? writeD1Cursor(status, offset + BODY_LIMIT) : '',
+    previousCursor: writeD1Cursor(status, Math.max(0, offset - BODY_LIMIT)),
+  };
 }
 
 // 桶可能公开：索引地址用管理口令 HMAC，内容用域分离密钥 AES-GCM 加密，禁止落明文目录。

@@ -1,0 +1,372 @@
+// 投稿审核：工具栏（五个状态、筛选），列表模式（勾选、批量条），逐篇模式（大图、机审结论、提示词、参数、所属账号、四个按钮、退回原因框）。
+
+import { S, D, STATUS, CATS, REASONS, MOD, PAGE_SIZE, sub, putItems, listKey, listItems, cover, catOf } from '../state.js';
+import { $, esc, when, toast } from '../ui.js';
+import { v2 } from '../api.js';
+import { pendingSaves } from '../queue.js';
+import { ph, openOriginal } from '../media.js';
+import { recheckParams } from '../params-check.js';
+import { bus } from '../bus.js';
+import * as drawer from './drawer.js';
+import { modNote, dupNote, ownerRow, paramsBlock, promptBlocks, runItemAction, runEdit, runBatch, actionName } from './parts.js';
+
+const BATCH_LIMIT = 100; // 接口一次最多 100 篇
+
+/* ---- 列表数据 ---- */
+
+const busyIds = () => new Set(S.queue.filter(job => job.state === 'saving').flatMap(job => job.ids));
+
+// 第一页每次进页面、换分组或筛选都重新取（别处改过状态的稿要出现在新分组里）；「加载更多」接着往后取。
+// 还有改动在排队时，取回来的旧状态不覆盖本地那几篇。
+export async function loadList({ more = false } = {}) {
+  const tab = S.reviewTab;
+  const filter = { ...S.filter };
+  const key = listKey(tab, filter);
+  const list = D.lists.get(key) || { ids: [], total: 0, nextOffset: null, loaded: false };
+  if (list.loading) return;
+  if (more && (list.nextOffset == null || pendingSaves())) return;
+  list.loading = true;
+  list.error = '';
+  D.lists.set(key, list);
+  bus.render();
+  // 往后取时按本地仍在这个分组里的篇数算起点：点掉的稿已离开服务器上的这个分组，原来的偏移会跳过几篇。
+  const offset = more ? listItems(tab).length : 0;
+  try {
+    const data = await v2('submissions', { status: tab, category: filter.cat, nsfw: filter.nsfw, moderation: tab === 'pending' ? filter.mod : '',
+      limit: PAGE_SIZE, offset });
+    const busy = busyIds();
+    putItems(data.items.filter(item => !busy.has(item.id)));
+    Object.assign(D.duplicates, data.duplicates || {});
+    const fresh = data.items.map(item => item.id);
+    list.ids = more ? [...list.ids, ...fresh.filter(id => !list.ids.includes(id))] : fresh;
+    list.total = data.total;
+    list.nextOffset = data.nextOffset;
+    list.loaded = true;
+    if (data.counts && D.overview && !pendingSaves()) D.overview.submissions.counts = data.counts;
+  } catch (error) {
+    list.error = error.message;
+  }
+  list.loading = false;
+  bus.render();
+  if (tab === 'pending' && S.reviewMode === 'focus') recheckParams(currentFocus());
+}
+
+const currentList = () => D.lists.get(listKey());
+
+/* ---- 打开某一篇（搜索、账号页、广场运营都走这里） ---- */
+
+export async function openSub(id) {
+  let item = sub(id);
+  if (!item) {
+    try {
+      const data = await v2('submission', { id });
+      putItems([data.item]);
+      Object.assign(D.duplicates, data.duplicates || {});
+      item = sub(id);
+    } catch (error) {
+      toast(`没有打开这篇投稿：${error.message}`);
+      return;
+    }
+  }
+  if (item.status === 'pending') {
+    S.reviewTab = 'pending';
+    S.reviewMode = 'focus';
+    S.filter = { cat: '', nsfw: '', mod: '' };
+    S.selected.clear();
+    S.rejectOpen = false;
+    S.imgIndex = 0;
+    if (!currentList()?.loaded) await loadList();
+    const index = listItems('pending').findIndex(one => one.id === id);
+    if (index >= 0) {
+      S.cursor = index;
+      bus.go('review');
+      return;
+    }
+    // 这篇还不在已取到的待审里，就在详情里看
+    bus.go('review');
+    drawer.open(id);
+    return;
+  }
+  if (item.status === 'purged') return;
+  S.reviewTab = item.status;
+  S.selected.clear();
+  bus.go('review');
+  drawer.open(id);
+}
+
+/* ---- 渲染 ---- */
+
+function render(root) {
+  const tab = S.reviewTab;
+  const list = listItems(tab);
+  const focus = tab === 'pending' && S.reviewMode === 'focus';
+  const counts = D.overview?.submissions?.counts || {};
+  const opt = (name, value, label) => `<option value="${value}" ${S.filter[name] === value ? 'selected' : ''}>${label}</option>`;
+  root.innerHTML = `
+  <div class="toolbar">
+    <div class="tabs" role="tablist">${Object.entries(STATUS).map(([key, label]) =>
+      `<button class="tab ${key === tab ? 'on' : ''}" data-rtab="${key}">${label}<b>${counts[key] ?? ''}</b></button>`).join('')}</div>
+    <span class="grow"></span>
+    <select class="select" data-filter="cat" aria-label="分类"><option value="">全部分类</option>${CATS.map(cat => opt('cat', cat, esc(cat))).join('')}</select>
+    <select class="select" data-filter="nsfw" aria-label="分级"><option value="">全部分级</option>${opt('nsfw', 'sfw', '只看全年龄')}${opt('nsfw', 'nsfw', '只看 NSFW')}</select>
+    ${tab === 'pending' ? `<select class="select" data-filter="mod" aria-label="机审结论"><option value="">全部机审结论</option>
+      ${opt('mod', 'hold', '机审转人工')}${opt('mod', 'approve', '机审建议通过')}${opt('mod', 'reject', '机审建议退回')}${opt('mod', 'none', '机审还没看')}</select>
+      <div class="seg"><button class="${focus ? 'on' : ''}" data-mode="focus">逐篇</button><button class="${focus ? '' : 'on'}" data-mode="grid">列表</button></div>` : ''}
+  </div>
+  <div id="reviewBody"></div>`;
+  const body = $('#reviewBody');
+  const state = currentList();
+  if (!list.length) {
+    if (!state?.loaded || (state.loading && !state.ids.length)) {
+      body.innerHTML = state?.error ? errorCard(state.error) : '<div class="card empty" role="status">正在读取…</div>';
+    } else if (state.nextOffset != null) {
+      body.innerHTML = `<div class="card empty">这一页都处理完了。${moreButton(state)}</div>`;
+    } else {
+      body.innerHTML = `<div class="card empty">${tab === 'pending' ? '没有待审投稿。' : `没有${STATUS[tab]}的投稿。`}</div>`;
+    }
+    return;
+  }
+  if (focus) renderFocus(body, list);
+  else renderGrid(body, list, tab, state);
+}
+
+const errorCard = error => `<div class="card empty" role="alert">投稿没有读出来：${esc(error)}
+  <div class="more"><button class="btn" data-act="list-reload">重新读取</button></div></div>`;
+
+function moreButton(state) {
+  if (!state || state.nextOffset == null) return '';
+  if (state.loading) return '<div class="more"><span class="muted" role="status">正在加载…</span></div>';
+  if (state.error) return `<div class="more"><span class="muted" role="alert">没有加载出来：${esc(state.error)}</span>&nbsp;<button class="btn" data-act="more">重试</button></div>`;
+  return `<div class="more"><button class="btn" data-act="more">加载更多</button></div>`;
+}
+
+export function currentFocus() {
+  if (S.page !== 'review' || S.reviewTab !== 'pending' || S.reviewMode !== 'focus') return null;
+  return listItems('pending')[S.cursor] || null;
+}
+
+function renderFocus(body, list) {
+  S.cursor = Math.max(0, Math.min(S.cursor, list.length - 1));
+  const s = list[S.cursor];
+  S.imgIndex = Math.max(0, Math.min(S.imgIndex, s.images.length - 1));
+  const image = s.images[S.imgIndex];
+  const state = currentList();
+  const total = Math.max(list.length, (state?.total || 0) - (state ? state.ids.length - list.length : 0));
+  const entering = s.id !== S.lastFocusId;
+  if (entering) recheckParams(s);
+  setTimeout(() => { S.lastFocusId = s.id; });
+  // 快到已取到的末尾就接着取
+  if (S.cursor >= list.length - 3 && state?.nextOffset != null && !state.loading) setTimeout(() => loadList({ more: true }));
+  body.innerHTML = `
+  <div class="focus${entering ? ' entering' : ''}">
+    <section class="card stage">
+      <div class="stage-top"><span class="counter">第 ${S.cursor + 1} / ${total} 篇</span><span class="grow"></span>
+        <button class="btn sm ghost" data-act="prev" ${S.cursor ? '' : 'disabled'}>上一篇 <kbd>K</kbd></button>
+        <button class="btn sm ghost" data-act="next" ${S.cursor < list.length - 1 ? '' : 'disabled'}>下一篇 <kbd>J</kbd></button>
+        <button class="btn sm ghost" data-act="original">原图</button></div>
+      <div class="stage-img">${ph(image, { eager: true })}</div>
+      ${s.images.length > 1 ? `<div class="thumbs">${s.images.map((one, index) => `<button class="${index === S.imgIndex ? 'on' : ''}" data-img="${index}" aria-label="第 ${index + 1} 张">${ph(one)}</button>`).join('')}</div>` : ''}
+    </section>
+    <section class="card info">
+      <div class="info-scroll" data-keep-scroll="info-${esc(s.id)}">
+        <h2>${esc(s.title)}</h2>
+        <div class="meta"><span>${s.submitter ? esc(s.submitter) : '未署名'}</span><span>${when(s.createdAt)}</span><span>${esc(catOf(s))}</span><span>${s.images.length} 张</span></div>
+        <div class="chips">${s.nsfw ? '<span class="chip red">NSFW</span>' : '<span class="chip">全年龄</span>'}${(s.tags || []).map(tag => `<span class="chip accent"># ${esc(tag)}</span>`).join('')}</div>
+        <div class="block">${modNote(s)}</div>
+        ${dupNote(s)}
+        ${s.comment ? `<div class="block"><h3>作品说明</h3><div>${esc(s.comment)}</div></div>` : ''}
+        ${promptBlocks(s, S.imgIndex)}
+        <div class="block"><h3>图里读出的参数</h3>${paramsBlock(s, S.imgIndex)}</div>
+        <div class="block"><h3>所属账号</h3>${ownerRow(s)}</div>
+        <div class="block"><button class="btn sm ghost" data-act="edit" data-id="${esc(s.id)}">编辑全部字段</button></div>
+      </div>
+      ${S.rejectOpen ? `<div class="reject-box">
+        <div class="field" style="margin-bottom:6px">给投稿人的退回原因</div>
+        <div class="reasons">${REASONS.map(reason => `<button class="${S.rejectReason === reason ? 'on' : ''}" data-reason="${esc(reason)}">${esc(reason)}</button>`).join('')}</div>
+        <div class="reject-row"><input class="input" id="rejectCustom" maxlength="200" placeholder="或填写具体原因" value="${REASONS.includes(S.rejectReason) ? '' : esc(S.rejectReason)}">
+          <button class="btn" data-act="reject-cancel">取消</button><button class="btn danger" data-act="reject-confirm">确认退回</button></div>
+      </div>` : ''}
+      <div class="actionbar">
+        <button class="btn danger" data-act="reject">退回 <kbd>R</kbd></button>
+        <button class="btn" data-act="nsfw">${s.nsfw ? '取消 NSFW' : '标为 NSFW'} <kbd>N</kbd></button>
+        <span class="grow"></span>
+        <button class="btn" data-act="feature">通过并精选 <kbd>F</kbd></button>
+        <button class="btn primary" data-act="approve">通过 <kbd>A</kbd></button>
+      </div>
+    </section>
+  </div>`;
+}
+
+const BATCH = {
+  pending: [['approve', '通过'], ['reject', '退回'], ['move', '移动分类'], ['delete', '删除']],
+  approved: [['unpublish', '下架'], ['move', '移动分类'], ['delete', '删除']],
+  hidden: [['publish', '恢复上架'], ['move', '移动分类'], ['delete', '删除']],
+  rejected: [['publish', '公开'], ['move', '移动分类'], ['delete', '删除']],
+  deleted: [['restore', '恢复'], ['purge', '永久删除']],
+};
+
+function renderGrid(body, list, tab, state) {
+  const ids = new Set(list.map(item => item.id));
+  for (const id of S.selected) if (!ids.has(id)) S.selected.delete(id);
+  const n = S.selected.size;
+  body.innerHTML = `<div class="grid">${list.map(s => {
+    const mod = tab === 'pending' && MOD[s.moderation?.decision];
+    return `
+    <div class="tile ${S.selected.has(s.id) ? 'sel' : ''}" data-open="${esc(s.id)}" role="button" tabindex="0">
+      <input class="tile-check" type="checkbox" data-check="${esc(s.id)}" ${S.selected.has(s.id) ? 'checked' : ''} aria-label="选择「${esc(s.title)}」">
+      ${ph(cover(s))}
+      <b>${esc(s.title)}</b><small>${s.submitter ? esc(s.submitter) : '未署名'} · ${when(s.createdAt)}</small>
+      <div class="chips">${mod ? `<span class="chip ${mod[1]}">${mod[0]}</span>` : ''}${s.featured ? '<span class="chip accent">精选</span>' : ''}
+        ${s.nsfw ? '<span class="chip red">NSFW</span>' : ''}${s.owner ? '' : (tab === 'approved' ? '<span class="chip">未关联账号</span>' : '')}${s.publicReason && tab === 'rejected' ? `<span class="chip red">${esc(s.publicReason)}</span>` : ''}</div>
+    </div>`;
+  }).join('')}</div>
+  ${moreButton(state)}
+  ${n ? `<div class="batchbar"><b>已选 ${n} 篇</b><span class="grow"></span>
+    ${BATCH[tab].map(([key, label]) => key === 'move' ? `<select class="select" style="width:auto;height:32px;border-radius:999px" data-batch-move aria-label="移动分类"><option value="">移动分类</option>${CATS.map(cat => `<option>${esc(cat)}</option>`).join('')}</select>`
+      : `<button class="btn ${['delete', 'purge', 'reject'].includes(key) ? 'danger' : ''}" data-batch="${key}">${label}</button>`).join('')}
+    <button class="btn ghost" data-act="clear-sel">取消选择</button></div>` : ''}`;
+}
+
+/* ---- 动作 ---- */
+
+function move(step) {
+  const list = listItems('pending');
+  const next = S.cursor + step;
+  if (next < 0 || next >= list.length) return;
+  S.cursor = next;
+  S.imgIndex = 0;
+  S.rejectOpen = false;
+  bus.render();
+}
+
+function decide(action) {
+  const s = currentFocus();
+  if (!s) return;
+  if (action === 'nsfw') {
+    runEdit(s, `${s.nsfw ? '取消' : '标记'} NSFW「${s.title}」`, { nsfw: !s.nsfw });
+    bus.render();
+    return;
+  }
+  if (action === 'reject' && !S.rejectOpen) { S.rejectOpen = true; S.rejectReason = ''; bus.render(); return; }
+  const reason = S.rejectReason.trim();
+  if (action === 'reject' && !reason) { toast('选择或填写退回原因'); return; }
+  $('.focus')?.classList.add('leaving');
+  setTimeout(() => {
+    S.rejectOpen = false;
+    S.rejectReason = '';
+    S.imgIndex = 0;
+    const label = runItemAction(s, action, { reason });
+    toast('已' + label);
+    bus.render();
+  }, document.documentElement.classList.contains('motion-off') ? 0 : 140);
+}
+
+function selectedItems() {
+  return [...S.selected].map(sub).filter(Boolean);
+}
+
+function batchDo(action, category = '') {
+  const items = selectedItems();
+  if (!items.length) return;
+  const n = items.length;
+  if (action === 'purge' && !confirm(`永久删除 ${n} 篇投稿？图片和喜欢记录一并删除，无法恢复。`)) return;
+  if (action === 'delete' && !confirm(`删除 ${n} 篇投稿？之后仍可在「已删除」里恢复。`)) return;
+  let reason = '';
+  if (action === 'reject') {
+    reason = (prompt('给这批投稿人的退回原因（作者可见）', REASONS[0]) || '').trim();
+    if (!reason) return;
+  }
+  for (let start = 0; start < n; start += BATCH_LIMIT) {
+    runBatch(items.slice(start, start + BATCH_LIMIT), action, { reason, category, status: S.reviewTab });
+  }
+  S.selected.clear();
+  toast(action === 'move' ? `已移动 ${n} 篇投稿到「${category}」` : `已${actionName(action, items[0])} ${n} 篇投稿`);
+  bus.render();
+}
+
+function click(event) {
+  const t = event.target.closest('[data-rtab],[data-mode],[data-img],[data-reason],[data-batch],[data-act]');
+  if (!t) return false;
+  const d = t.dataset;
+  if (d.rtab) {
+    S.reviewTab = d.rtab;
+    S.selected.clear();
+    S.cursor = 0;
+    S.rejectOpen = false;
+    bus.render();
+    loadList();
+    return true;
+  }
+  if (d.mode) { S.reviewMode = d.mode; S.rejectOpen = false; bus.render(); recheckParams(currentFocus()); return true; }
+  if (d.img) { S.imgIndex = +d.img; bus.render(); return true; }
+  if (d.reason) { S.rejectReason = d.reason; bus.render(); return true; }
+  if (d.batch) { batchDo(d.batch); return true; }
+  switch (d.act) {
+    case 'prev': move(-1); return true;
+    case 'next': move(1); return true;
+    case 'original': { const s = currentFocus(); if (s) openOriginal(s.images[S.imgIndex], s.title); return true; }
+    case 'approve': case 'feature': case 'nsfw': case 'reject': decide(d.act); return true;
+    case 'reject-confirm': decide('reject'); return true;
+    case 'reject-cancel': S.rejectOpen = false; bus.render(); return true;
+    case 'edit': drawer.open(d.id); return true;
+    case 'clear-sel': S.selected.clear(); bus.render(); return true;
+    case 'more': loadList({ more: true }); return true;
+    case 'list-reload': loadList(); return true;
+    default: return false;
+  }
+}
+
+function change(event) {
+  const t = event.target;
+  if (t.dataset.check) {
+    t.checked ? S.selected.add(t.dataset.check) : S.selected.delete(t.dataset.check);
+    bus.render();
+    return true;
+  }
+  if (t.dataset.filter) {
+    S.filter[t.dataset.filter] = t.value;
+    S.cursor = 0;
+    S.selected.clear();
+    bus.render();
+    loadList();
+    return true;
+  }
+  if (t.matches('[data-batch-move]') && t.value) { batchDo('move', t.value); return true; }
+  return false;
+}
+
+function input(event) {
+  if (event.target.id !== 'rejectCustom') return false;
+  S.rejectReason = event.target.value;
+  bus.render();
+  return true;
+}
+
+function key(event, k) {
+  // 列表模式 Ctrl+A 全选当前分组已显示的投稿
+  if ((event.ctrlKey || event.metaKey) && k === 'a') {
+    if (S.reviewTab === 'pending' && S.reviewMode === 'focus') return;
+    event.preventDefault();
+    listItems().forEach(item => S.selected.add(item.id));
+    bus.render();
+    return;
+  }
+  if (event.ctrlKey || event.metaKey) return;
+  const s = currentFocus();
+  if (!s) return;
+  if (k === 'j') move(1);
+  else if (k === 'k') move(-1);
+  else if (event.key === 'ArrowRight' && S.imgIndex < s.images.length - 1) { S.imgIndex++; bus.render(); }
+  else if (event.key === 'ArrowLeft' && S.imgIndex > 0) { S.imgIndex--; bus.render(); }
+  else if (['a', 'f', 'n', 'r'].includes(k) && !S.rejectOpen) { event.preventDefault(); decide({ a: 'approve', f: 'feature', n: 'nsfw', r: 'reject' }[k]); }
+}
+
+export default {
+  title: '投稿审核',
+  load: () => loadList(),
+  render,
+  click,
+  change,
+  input,
+  key,
+};

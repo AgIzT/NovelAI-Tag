@@ -1,0 +1,295 @@
+// 新后台接口 /api/admin/v2：只在 d1 下可用；总览计数、投稿列表（筛选、排序、分页、搜索、重复图、所属账号）、
+// 账号查询、后台关联与解除、操作记录、refEntry 编辑。账号库用真实迁移（含 0006 后台关联）。
+import assert from 'node:assert/strict';
+
+import { SqliteD1, readMigrations, readMigrationsFrom } from './sqlite-d1-test-harness.mjs';
+import { MemoryR2 } from './memory-r2-test-harness.mjs';
+import { storeDb } from './store-test-env.mjs';
+import { freezeClock, restoreClock, makeAccountEnv, signInAs, now } from './account-test-harness.mjs';
+import { importStatements } from '../functions/_store.js';
+import { linkSubmissions } from '../functions/_account-submissions.js';
+import { wishWindow } from '../functions/_birthday_wishes.js';
+import { onRequestGet as v2Get, onRequestPost as v2Post } from '../functions/api/admin/v2/[[path]].js';
+
+const EXTRA = await readMigrations('0001_community_likes.sql', '0006_birthday_wishes.sql', '0007_birthday_messages.sql', '0010_admin_ops.sql');
+const HASH_A = 'a'.repeat(64);
+const HASH_B = 'b'.repeat(64);
+
+freezeClock(Date.UTC(2026, 11, 4, 2, 0, 0));
+const env = makeAccountEnv({
+  STRINGS_BUCKET: new MemoryR2(),
+  STRINGS_PUBLIC_BASE: 'https://cdn.example.test',
+  ADMIN_TOKEN: 'test-token',
+  COMMUNITY_DB: storeDb('d1', EXTRA),
+  COMMUNITY_LIKES_ENABLED: 'true',
+  ENGAGEMENT_COOKIE_SECRET: 'engagement-test-secret-0123456789abcdef',
+  RATE_LIMIT_SALT: 'rate-salt',
+  ACCOUNT_UID_RANGE: '10001-10100',
+  ACCOUNT_SUBMISSION_CATALOG: 'production',
+});
+
+let seq = 0;
+const ids = {};
+function id(name) {
+  ids[name] ||= `0000${String(++seq).padStart(4, '0')}-aaaa-4bbb-8ccc-${String(seq).padStart(12, '0')}`;
+  return ids[name];
+}
+
+async function seed(name, status, fields = {}, { purged = false } = {}) {
+  const record = {
+    id: id(name), status, title: fields.title || name, prompt: fields.prompt || `prompt ${name}`,
+    category: fields.category || ['随手分享'], createdAt: fields.createdAt || now(), updatedAt: fields.updatedAt || fields.createdAt || now(),
+    images: fields.images || [{ key: `community/img/${id(name)}/0.webp`, width: 832, height: 1216 }],
+    ...fields,
+  };
+  await env.COMMUNITY_DB.batch(importStatements(env, 'community', { id: record.id, status, revision: 1, deleted: purged, record: purged ? null : record }));
+}
+
+function ctx(method, path, { body, token = 'test-token', query = '', target = env } = {}) {
+  const headers = token ? { authorization: `Bearer ${token}` } : {};
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  return {
+    env: target,
+    params: { path: path.split('/') },
+    request: new Request(`https://admin.example.test/api/admin/v2/${path}${query ? `?${query}` : ''}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  };
+}
+
+async function call(method, path, options = {}) {
+  const response = await (method === 'GET' ? v2Get : v2Post)(ctx(method, path, options));
+  return { status: response.status, body: await response.json() };
+}
+
+async function ok(method, path, options) {
+  const result = await call(method, path, options);
+  assert.equal(result.status, 200, `${method} ${path}: ${JSON.stringify(result.body)}`);
+  return result.body;
+}
+
+const opsSummaries = () => env.COMMUNITY_DB.rows('SELECT summary FROM admin_ops ORDER BY id').map(row => row.summary);
+
+try {
+  /* ---- 账号库 0006：在已有归属行的库上重建表，行、catalog 和索引都保留，via 多认一个 admin ---- */
+  {
+    const legacy = new SqliteD1(await readMigrationsFrom('migrations-users', '0001_accounts.sql', '0002_favorites_sync.sql',
+      '0003_account_numbers.sql', '0004_sync_read_costs.sql', '0005_account_deletions.sql'));
+    legacy.sqlite.prepare("INSERT INTO submission_owners (submission_id, user_id, linked_at, via, catalog) VALUES ('s1', 'u1', 1, 'submit', 'production')").run();
+    legacy.sqlite.prepare("INSERT INTO submission_owners (submission_id, user_id, linked_at, via, catalog) VALUES ('s2', 'u1', 2, 'claim', NULL)").run();
+    assert.throws(() => legacy.sqlite.prepare("INSERT INTO submission_owners (submission_id, user_id, linked_at, via) VALUES ('s3', 'u1', 3, 'admin')").run());
+    legacy.sqlite.exec(await readMigrationsFrom('migrations-users', '0006_admin_link.sql'));
+    assert.deepEqual(legacy.rows('SELECT submission_id, user_id, linked_at, via, catalog FROM submission_owners ORDER BY submission_id'), [
+      { submission_id: 's1', user_id: 'u1', linked_at: 1, via: 'submit', catalog: 'production' },
+      { submission_id: 's2', user_id: 'u1', linked_at: 2, via: 'claim', catalog: null }]);
+    legacy.sqlite.prepare("INSERT INTO submission_owners (submission_id, user_id, linked_at, via) VALUES ('s3', 'u1', 3, 'admin')").run();
+    assert.throws(() => legacy.sqlite.prepare("INSERT INTO submission_owners (submission_id, user_id, linked_at, via) VALUES ('s4', 'u1', 4, 'other')").run());
+    assert.throws(() => legacy.sqlite.prepare("INSERT INTO submission_owners (submission_id, user_id, linked_at, via, catalog) VALUES ('s5', 'u1', 5, 'admin', 'x')").run());
+    assert.equal(legacy.rows("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'index' AND name = 'submission_owners_user_idx'")[0].n, 1);
+  }
+
+  /* ---- 口令与开关 ---- */
+  assert.equal((await call('GET', 'overview', { token: '' })).status, 401);
+  assert.equal((await call('GET', 'overview', { token: 'wrong' })).status, 401);
+  for (const mode of ['r2', 'freeze']) {
+    const other = { ...env, COMMUNITY_DB: storeDb(mode, EXTRA) };
+    const response = await v2Get(ctx('GET', 'overview', { target: other }));
+    const data = await response.json();
+    assert.equal(response.status, 409);
+    assert.equal(data.storeMode, mode);
+    assert.match(data.error, /切到 D1/);
+  }
+
+  /* ---- 种子 ---- */
+  const t = now();
+  await seed('hold', 'pending', { title: '雨夜霓虹', moderation: { decision: 'hold', reason: '水印' }, createdAt: t - 5000 });
+  await seed('early', 'pending', { moderation: { decision: 'approve' }, createdAt: t - 9000 });
+  await seed('nsfw', 'pending', { nsfw: true, category: ['画风'], createdAt: t - 8000 });
+  await seed('dup', 'pending', { createdAt: t - 7000, ownerDigest: 'f'.repeat(64),
+    images: [{ key: `community/img/${id('dup')}/0.webp`, width: 832, height: 1216, contentHash: HASH_A }] });
+  await seed('knight', 'approved', { title: '银甲骑士', featured: true, category: ['服装'], updatedAt: t - 100,
+    images: [{ key: `community/img/${id('knight')}/0.webp`, width: 832, height: 1216, contentHash: HASH_A },
+      { key: `community/img/${id('knight')}/1.webp`, width: 832, height: 1216, contentHash: HASH_B }] });
+  await seed('library', 'approved', { title: '星空下的图书馆', nominate: true, category: ['场景'], updatedAt: t - 50 });
+  await seed('hidden', 'hidden');
+  await seed('rejected', 'rejected', { title: '水彩小镇' });
+  await seed('deleted', 'deleted');
+  await seed('purged', 'deleted', {}, { purged: true });
+  await env.COMMUNITY_DB.batch(importStatements(env, 'feedback', { id: 'fb000001-aaaa-4bbb-8ccc-000000000001', status: 'pending', revision: 1,
+    record: { id: 'fb000001-aaaa-4bbb-8ccc-000000000001', status: 'pending', progressStatus: 'unread', type: 'site_bug',
+      description: '投稿按钮被导航挡住', contact: 'a7@example.com', createdAt: t - 3000 } }));
+  await env.COMMUNITY_DB.batch(importStatements(env, 'feedback', { id: 'fb000002-aaaa-4bbb-8ccc-000000000002', status: 'pending', revision: 1,
+    record: { id: 'fb000002-aaaa-4bbb-8ccc-000000000002', status: 'pending', progressStatus: 'investigating', type: 'card_content',
+      description: '少了一个右括号', createdAt: t - 2000 } }));
+  await env.COMMUNITY_DB.batch(importStatements(env, 'feedback', { id: 'fb000003-aaaa-4bbb-8ccc-000000000003', status: 'resolved', revision: 1,
+    record: { id: 'fb000003-aaaa-4bbb-8ccc-000000000003', status: 'resolved', progressStatus: 'completed', type: 'suggestion',
+      description: '深色模式搜索框', createdAt: t - 1000 } }));
+  const year = wishWindow(t).year;
+  for (const [n, status] of [[1, 'pending'], [2, 'pending'], [3, 'held'], [4, 'approved']]) {
+    env.COMMUNITY_DB.sqlite.prepare('INSERT INTO birthday_messages (id, year, body, body_key, status, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(`m${n}`, String(year), `生日快乐 ${n}`, `k${n}`, status, t);
+  }
+  env.COMMUNITY_DB.sqlite.prepare(`INSERT INTO engagement_stats (scope, kind, item_id, like_count, updated_at) VALUES ('community', 'like', ?, 7, ?)`)
+    .run(id('knight'), t);
+
+  const alice = await signInAs(env, 'alice@example.com');
+  const bob = await signInAs(env, 'bob@example.com');
+  const gone = await signInAs(env, 'gone@example.com');
+  const uid = userId => env.USER_DB.rows('SELECT uid FROM account_numbers WHERE user_id = ?', userId)[0].uid;
+  const [aliceUid, bobUid, goneUid] = [alice.userId, bob.userId, gone.userId].map(uid);
+  await linkSubmissions(env, [id('early')], alice.userId, 'submit');
+  env.USER_DB.sqlite.prepare("INSERT INTO account_deletions (user_id, mode) VALUES (?, 'anonymize')").run(gone.userId);
+
+  /* ---- 总览 ---- */
+  const overview = await ok('GET', 'overview');
+  assert.deepEqual(overview.submissions.counts, { pending: 4, approved: 2, hidden: 1, rejected: 1, deleted: 1 });
+  assert.equal(overview.submissions.hold, 1);
+  assert.equal(overview.submissions.nsfw, 1);
+  assert.equal(overview.submissions.total, 9);
+  assert.equal(overview.submissions.categories['服装'], 1);
+  assert.equal(overview.submissions.categories['场景'], 1);
+  assert.deepEqual(overview.feedback, { pending: 2, resolved: 1, ignored: 0, unread: 1 });
+  assert.deepEqual(overview.birthday.counts, { pending: 2, held: 1, approved: 1, rejected: 0, hidden: 0 });
+  assert.equal(overview.likes.available, true);
+  assert.equal(overview.likes.top[0].title, '银甲骑士');
+  assert.equal(overview.accounts.registered, 3);
+  assert.equal(overview.accounts.linked, 1);
+  assert.equal(overview.accounts.range.first, 10001);
+  assert.equal(overview.accounts.range.remaining, 100 - 3);
+  assert.equal(overview.accounts.mail.cap, 300);
+  assert.ok(overview.accounts.mail.used >= 3, '三次登录发过三封信');
+  assert.equal(overview.moderation.mode, 'off');
+
+  /* ---- 待审列表：转人工在前，其余先投先审；重复图、所属账号 ---- */
+  const pending = await ok('GET', 'submissions', { query: 'status=pending' });
+  assert.deepEqual(pending.items.map(item => item.id), [id('hold'), id('early'), id('nsfw'), id('dup')]);
+  assert.equal(pending.total, 4);
+  assert.equal(pending.nextOffset, null);
+  assert.equal(pending.counts.approved, 2);
+  const dup = pending.items.find(item => item.id === id('dup'));
+  assert.deepEqual(dup.duplicateImages, [{ index: 0, ids: [id('knight')] }]);
+  assert.equal(pending.duplicates[id('knight')].title, '银甲骑士');
+  assert.equal(dup.hasOwnerToken, true);
+  assert.equal(dup.images[0].contentHash, undefined, '摘要不发给前端');
+  assert.equal(dup.ownerDigest, undefined);
+  const early = pending.items.find(item => item.id === id('early'));
+  assert.deepEqual(early.owner, { uid: aliceUid, emailMasked: 'al***@example.com', via: 'submit', linkedAt: early.owner.linkedAt, deleting: false });
+  assert.equal(pending.items.find(item => item.id === id('hold')).owner, null);
+
+  assert.deepEqual((await ok('GET', 'submissions', { query: 'status=pending&nsfw=nsfw' })).items.map(item => item.id), [id('nsfw')]);
+  assert.deepEqual((await ok('GET', 'submissions', { query: 'status=pending&moderation=none' })).items.map(item => item.id), [id('nsfw'), id('dup')]);
+  assert.deepEqual((await ok('GET', 'submissions', { query: 'status=pending&category=%E7%94%BB%E9%A3%8E' })).items.map(item => item.id), [id('nsfw')]);
+  assert.deepEqual((await ok('GET', 'submissions', { query: 'status=pending&q=%E9%9C%93%E8%99%B9' })).items.map(item => item.id), [id('hold')]);
+  assert.deepEqual((await ok('GET', 'submissions', { query: 'status=pending&q=50%25' })).items, [], 'LIKE 通配符按字面查');
+  const page1 = await ok('GET', 'submissions', { query: 'status=pending&limit=3' });
+  assert.equal(page1.items.length, 3);
+  assert.equal(page1.nextOffset, 3);
+  const page2 = await ok('GET', 'submissions', { query: 'status=pending&limit=3&offset=3' });
+  assert.deepEqual(page2.items.map(item => item.id), [id('dup')]);
+  assert.equal(page2.nextOffset, null);
+  assert.deepEqual((await ok('GET', 'submissions', { query: 'status=approved' })).items.map(item => item.id), [id('library'), id('knight')]);
+  assert.deepEqual((await ok('GET', 'submissions', { query: 'status=approved&flag=featured' })).items.map(item => item.id), [id('knight')]);
+  assert.deepEqual((await ok('GET', 'submissions', { query: 'status=approved&flag=nominate' })).items.map(item => item.id), [id('library')]);
+  assert.equal((await call('GET', 'submissions', { query: 'status=nope' })).status, 400);
+  assert.equal((await ok('GET', 'submission', { query: `id=${id('dup')}` })).item.duplicateImages[0].ids[0], id('knight'));
+  assert.equal((await call('GET', 'submission', { query: `id=${id('purged')}` })).status, 404);
+
+  /* ---- 全局搜索 ---- */
+  const found = await ok('GET', 'search', { query: 'q=%E9%93%B6%E7%94%B2' });
+  assert.deepEqual(found.submissions.map(item => item.id), [id('knight')]);
+  assert.equal((await ok('GET', 'search', { query: 'q=a7%40example.com' })).feedback[0].id, 'fb000001-aaaa-4bbb-8ccc-000000000001');
+  assert.equal((await ok('GET', 'search', { query: `q=${bobUid}` })).account.uid, bobUid);
+  assert.equal((await ok('GET', 'search', { query: 'q=Bob%40Example.com' })).account.uid, bobUid, '邮箱大小写不敏感');
+  assert.equal((await ok('GET', 'search', { query: 'q=' })).account, null);
+
+  /* ---- 账号查询 ---- */
+  const aliceDetail = await ok('GET', 'account', { query: `q=${aliceUid}` });
+  assert.equal(aliceDetail.account.uid, aliceUid);
+  assert.equal(aliceDetail.account.userId, undefined, '不发内部 user id');
+  assert.deepEqual(aliceDetail.submissions.map(item => [item.id, item.via]), [[id('early'), 'submit']]);
+  assert.equal((await ok('GET', 'account', { query: 'q=99999' })).miss, '没有 UID 99999 的账号');
+  assert.equal((await ok('GET', 'account', { query: 'q=nobody%40example.com' })).miss, '没有这个邮箱的账号');
+  assert.equal((await ok('GET', 'account', { query: `q=${goneUid}` })).account.deleting, true);
+
+  /* ---- 关联候选：未关联的在前 ---- */
+  const candidates = await ok('GET', 'link-candidates');
+  assert.ok(!candidates.items.some(item => item.id === id('deleted') || item.id === id('purged')));
+  assert.equal(candidates.items.at(-1).id, id('early'));
+  assert.equal((await ok('GET', 'link-candidates', { query: 'q=%E6%B0%B4%E5%BD%A9' })).items[0].id, id('rejected'));
+
+  /* ---- 后台关联 ---- */
+  const linked = await ok('POST', 'link', { body: { uid: bobUid,
+    ids: [id('rejected'), id('library'), id('early'), id('purged'), 'deadbeef-0000-4000-8000-000000000000'] } });
+  assert.deepEqual(linked.linked, [id('rejected'), id('library')]);
+  assert.deepEqual(linked.blocked.map(item => [item.id, item.reason]), [
+    [id('early'), 'other'], [id('purged'), 'missing'], ['deadbeef-0000-4000-8000-000000000000', 'missing']]);
+  assert.equal(linked.owners[id('library')].via, 'admin');
+  assert.equal(env.USER_DB.rows('SELECT via FROM submission_owners WHERE submission_id = ?', id('library'))[0].via, 'admin');
+  assert.deepEqual((await ok('POST', 'link', { body: { uid: bobUid, ids: [id('library')] } })).blocked[0].reason, 'already');
+  const refused = await call('POST', 'link', { body: { uid: goneUid, ids: [id('hidden')] } });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /注销/);
+  assert.equal((await call('POST', 'link', { body: { uid: 99999, ids: [id('hidden')] } })).status, 404);
+  assert.equal((await call('POST', 'link', { body: { uid: bobUid, ids: [] } })).status, 400);
+  assert.deepEqual((await ok('GET', 'account', { query: `q=${bobUid}` })).submissions.map(item => item.via), ['admin', 'admin']);
+
+  /* ---- 解除关联 ---- */
+  const unlinked = await ok('POST', 'unlink', { body: { uid: bobUid, id: id('library') } });
+  assert.equal(unlinked.title, '星空下的图书馆');
+  assert.equal(env.USER_DB.rows('SELECT COUNT(*) AS n FROM submission_owners WHERE submission_id = ?', id('library'))[0].n, 0);
+  assert.equal((await call('POST', 'unlink', { body: { uid: bobUid, id: id('library') } })).status, 404);
+  assert.equal((await call('POST', 'unlink', { body: { uid: bobUid, id: id('early') } })).status, 404, '别人的稿解除不了');
+
+  /* ---- 投稿动作：返回带所属账号的条目，留操作记录 ---- */
+  const approved = await ok('POST', 'submissions/approve', { body: { id: id('early') } });
+  assert.equal(approved.item.status, 'approved');
+  assert.equal(approved.item.owner.uid, aliceUid);
+  const ref = { codexId: 'suozhang', entryId: 'entry-1', title: '旗袍' };
+  const edited = await ok('POST', 'submissions/update', { body: { id: id('knight'), edits: { refEntry: ref } } });
+  assert.deepEqual(edited.item.refEntry, ref);
+  assert.equal((await ok('POST', 'submissions/update', { body: { id: id('knight'), edits: { refEntry: null } } })).item.refEntry, null);
+  await ok('POST', 'submissions/update', { body: { id: id('knight'), edits: { featured: true, nsfw: false, title: '银甲骑士' } } });
+  const badRef = await call('POST', 'submissions/update', { body: { id: id('knight'), edits: { refEntry: { codexId: 'community', entryId: 'x' } } } });
+  assert.equal(badRef.status, 400);
+  assert.equal(badRef.body.error, '法典词条无效');
+  const batch = await ok('POST', 'submissions/batch', { body: { action: 'reject', ids: [id('hold'), id('nsfw')], publicReason: '重复投稿' } });
+  assert.equal(batch.changed, 2);
+  assert.equal(batch.succeeded[0].item.owner, null);
+  assert.equal((await call('POST', 'submissions/topic', { body: {} })).status, 404, '话题走自己的接口');
+  assert.equal((await call('POST', 'submissions/nope', { body: {} })).status, 404);
+  await ok('POST', 'moderation', { body: { mode: 'shadow' } });
+  assert.equal((await ok('GET', 'moderation')).moderation.mode, 'shadow');
+  await ok('POST', 'topic', { body: { title: '雨夜光影', tag: '雨夜光影' } });
+  await ok('POST', 'submissions/update', { body: { id: id('library'), edits: { tags: ['雨夜光影', '星空'] } } });
+  const topic = await ok('GET', 'topic');
+  assert.equal(topic.topic.tag, '雨夜光影');
+  assert.equal(topic.tagged, 1);
+  await ok('POST', 'rebuild', { body: {} });
+
+  assert.deepEqual(opsSummaries(), [
+    `关联「水彩小镇」「星空下的图书馆」到 UID ${bobUid}`,
+    `解除「星空下的图书馆」和 UID ${bobUid} 的关联`,
+    `通过「early」`,
+    '修改「银甲骑士」：法典词条',
+    '修改「银甲骑士」：法典词条',
+    '修改「银甲骑士」：取消 NSFW、设为精选、标题',
+    '退回 2 篇投稿：重复投稿',
+    '切换机审为「只给建议」',
+    '征集话题改为「雨夜光影」#雨夜光影',
+    '修改「星空下的图书馆」：标签',
+    '重建公开列表',
+  ]);
+  const ops = await ok('GET', 'ops', { query: 'limit=3' });
+  assert.deepEqual(ops.items.map(item => item.summary), ['重建公开列表', '修改「星空下的图书馆」：标签', '征集话题改为「雨夜光影」#雨夜光影']);
+
+  /* ---- 反馈分页附三组计数 ---- */
+  const feedback = await ok('GET', 'feedback', { query: 'status=pending' });
+  assert.equal(feedback.items.length, 2);
+  assert.deepEqual(feedback.counts, { pending: 2, resolved: 1, ignored: 0, unread: 1 });
+  assert.equal((await call('GET', 'feedback', { query: 'status=nope' })).status, 400);
+  assert.equal((await call('GET', 'nope')).status, 404);
+
+  console.log('admin v2 backend: PASS');
+} finally {
+  restoreClock();
+}

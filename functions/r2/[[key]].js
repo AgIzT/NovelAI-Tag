@@ -6,7 +6,7 @@ import { publicCommunityEntry, safeForActivity } from '../_community-hub.js';
 import {
   COMMUNITY_ASSET_KEY_RE, normalizeCommunityRecord, protectedCommunityContentType, PROTECTED_COMMUNITY_MEDIA_PREFIX,
 } from '../_lib.js';
-import { canonicalKey, readCanonical } from '../_record-store.js';
+import { readRecord, recordUnchanged } from '../_store.js';
 
 const protectedHeaders = {
   'cache-control': 'private, no-store',
@@ -21,7 +21,7 @@ async function protectedCommunityImage(env, request, key) {
   if (!id || !contentType) return unavailable();
   const bucket = env.STRINGS_BUCKET;
   try {
-    const current = await readCanonical(bucket, 'community', id);
+    const current = await readRecord(env, 'community', id);
     if (!current || current.deleted || !['approved', 'pending'].includes(current.status)) return unavailable();
     const record = normalizeCommunityRecord(current.record, current.status);
     if (record.withdrawnAt) return unavailable();
@@ -36,8 +36,7 @@ async function protectedCommunityImage(env, request, key) {
     const object = await bucket.get(key);
     if (!object) return unavailable();
     // 取图期间发生下架、撤回或替换时，旧版本失去授权。
-    const latest = await bucket.head(canonicalKey('community', id));
-    if (latest?.etag !== current.etag) {
+    if (!await recordUnchanged(env, 'community', current)) {
       await object.body?.cancel?.();
       return unavailable();
     }

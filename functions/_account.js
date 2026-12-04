@@ -293,6 +293,17 @@ export async function consumeMailQuota(env, now = Date.now(), { signup = false }
   return consumeAccountRate(env, [{ rule: day, identifier: 'site' }], now);
 }
 
+// 后台总览用：今天（北京时间）全站已用的发信额度，只读，不占额度。超限后被拒的尝试也计在桶里，所以封顶到上限。
+export async function readMailUsage(env, now = Date.now()) {
+  const cap = mailDailyCap(env);
+  const bucketStart = Math.floor((now + BEIJING_OFFSET_MS) / DAY_MS) * DAY_MS - BEIJING_OFFSET_MS;
+  const hash = await rateIdentifier(env.ACCOUNT_SECRET, 'rate-mail-site-day', 'site');
+  const count = await env.USER_DB.prepare(`
+    SELECT request_count FROM account_rate_buckets WHERE action = 'mail-site-day' AND identifier_hash = ? AND bucket_start = ?
+  `).bind(hash, bucketStart).first('request_count');
+  return { used: Math.min(cap, Math.max(0, Math.floor(Number(count) || 0))), cap };
+}
+
 /* ---- 人机验证（Cloudflare Turnstile） ----
    只在发登录码前要（登录码也是注册入口；换邮箱、注销本来就要先登录）。
    ACCOUNT_HUMAN_CHECK=true 打开，需要 TURNSTILE_SITE_KEY（公开）和 TURNSTILE_SECRET（密钥）。

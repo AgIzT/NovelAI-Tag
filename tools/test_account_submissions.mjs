@@ -5,7 +5,8 @@ import { MemoryR2 } from './memory-r2-test-harness.mjs';
 import { createSession, sessionCookie } from '../functions/_account.js';
 import { digestHex, submissionIdentity } from '../functions/_community-owner.js';
 import { findCommunityRecord, moveCommunityRecord } from '../functions/_lib.js';
-import { writeCanonical } from '../functions/_record-store.js';
+import { writeRecord } from '../functions/_store.js';
+import { seedRecord, storeEnv } from './store-test-env.mjs';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import { onRequestPost as codePost } from '../functions/api/account/code.js';
@@ -14,7 +15,7 @@ import { onRequestGet as listGet } from '../functions/api/account/submissions.js
 import { onRequestPost as claimPost } from '../functions/api/account/submissions/claim.js';
 
 freezeClock();
-const env = makeAccountEnv({ STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: ORIGIN + '/r2' });
+const env = makeAccountEnv({ STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: ORIGIN + '/r2', ...storeEnv() });
 const aliceEmail = 'alice@example.test', bobEmail = 'bob@example.test';
 const alice = await signInAs(env, aliceEmail), bob = await signInAs(env, bobEmail);
 const list = (who, query = '') => callHandler(listGet, env, '/api/account/submissions' + query, { method: 'GET', cookie: who?.cookie });
@@ -162,8 +163,12 @@ assert.equal(new Set(allIds).size, allIds.length);
 await changeStatus(fallback.id, 'approved');
 const get = env.STRINGS_BUCKET.get.bind(env.STRINGS_BUCKET);
 env.STRINGS_BUCKET.get = () => { throw new Error('test R2 unavailable'); };
+// D1 存储下投稿记录在表里，同时模拟表读不到。
+const prepare = env.COMMUNITY_DB?.prepare.bind(env.COMMUNITY_DB);
+if (prepare) env.COMMUNITY_DB.prepare = sql => /store_settings/.test(sql) ? prepare(sql) : (() => { throw new Error('test D1 unavailable'); })();
 const failed = await deleteWith(alice, { email: aliceEmail, code: await deletionCode(alice, aliceEmail), withdrawSubmissions: true });
 env.STRINGS_BUCKET.get = get;
+if (prepare) env.COMMUNITY_DB.prepare = prepare;
 assert.equal(failed.status, 503);
 assert.deepEqual(dbRows(fallback.id), [{user_id: alice.userId, via: 'claim'}]);
 assert.equal((await list(alice)).status, 200);
@@ -178,8 +183,8 @@ assert.equal((await deleteWith(otherSession, { ...remove, continuation })).statu
 const late = await send(alice);
 assert.equal(late.code, 'ACCOUNT_DELETING');
 const oldId = '00000000', oldToken = '7'.repeat(64);
-await env.STRINGS_BUCKET.put('community/pending/' + oldId + '.json',
-  JSON.stringify({ id: oldId, title: '旧稿', ownerDigest: await digestHex(oldToken), createdAt: Date.now() }));
+await seedRecord(env, 'community', 'pending',
+  { id: oldId, title: '旧稿', ownerDigest: await digestHex(oldToken), createdAt: Date.now() });
 assert.equal((await claim(alice, [{ id: oldId, ownerToken: oldToken }])).body.code, 'ACCOUNT_DELETING');
 let pages = 0;
 while (deleted.status === 202 && pages++ < 20) {
@@ -198,8 +203,9 @@ assert.equal((await findCommunityRecord(env, oldId)).status, 'pending');
 {
   const email = 'both-catalogs@example.com';
   const both = await signInAs(env, email);
+  // 内测站的稿件只在它自己的桶里。
   const preview = { ...env, STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: '/r2',
-    ACCOUNT_DELETE_ON_MAIN: 'true', ACCOUNT_SUBMISSION_CATALOG: 'preview' };
+    ACCOUNT_DELETE_ON_MAIN: 'true', ACCOUNT_SUBMISSION_CATALOG: 'preview', COMMUNITY_DB: undefined };
   const formal = { ...env, ACCOUNT_SUBMISSION_CATALOG: 'production',
     ACCOUNT_PEER_STRINGS_PUBLIC_BASE: '/r2', ACCOUNT_PEER_STRINGS_BUCKET: preview.STRINGS_BUCKET };
   const fields = { submitter: '两边都有的署名', authorUrl: 'https://example.com/artist' };
@@ -238,7 +244,8 @@ assert.equal((await findCommunityRecord(env, oldId)).status, 'pending');
   const account = await signInAs(env, email);
   const formal = { ...env, STRINGS_BUCKET: new MemoryR2(), ACCOUNT_SUBMISSION_CATALOG: 'production',
     ACCOUNT_PREVIEW_CATALOG_RETIRED: 'true' };
-  const preview = { ...env, STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: '/r2', ACCOUNT_SUBMISSION_CATALOG: 'preview' };
+  const preview = { ...env, STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: '/r2', ACCOUNT_SUBMISSION_CATALOG: 'preview',
+    COMMUNITY_DB: undefined };
   const fields = { submitter: '迁移前署名', authorUrl: 'https://example.com/migrated' };
   const seeds = await Promise.all([crypto.randomUUID(), crypto.randomUUID()].map(async key => ({ key, ...await submissionIdentity(key) })));
   const [localSeed, remoteSeed] = seeds.sort((a, b) => a.id.localeCompare(b.id));
@@ -254,7 +261,7 @@ assert.equal((await findCommunityRecord(env, oldId)).status, 'pending');
   assert.deepEqual(dbRows(remote.id), [{ user_id: account.userId, via: 'submit' }]);
 
   const source = await findCommunityRecord(preview, remote.id);
-  await writeCanonical(formal.STRINGS_BUCKET, 'community', remote.id, null, { status: source.status, record: source.record });
+  await writeRecord(formal, 'community', remote.id, null, { status: source.status, record: source.record });
   env.USER_DB.sqlite.prepare("UPDATE submission_owners SET catalog = 'production' WHERE submission_id = ?").run(remote.id);
   env.USER_DB.sqlite.prepare('UPDATE submission_owners SET catalog = NULL WHERE submission_id = ?').run(local.id);
   const partial = { ...formal, ACCOUNT_PEER_STRINGS_PUBLIC_BASE: '/r2' };

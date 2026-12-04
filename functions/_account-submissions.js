@@ -73,7 +73,9 @@ export async function settleAccountBatch(env, userId, afterId, mode) {
     const peerBucket = env.ACCOUNT_PEER_STRINGS_BUCKET;
     const peerPublicBase = env.ACCOUNT_PEER_STRINGS_PUBLIC_BASE;
     if (peerBucket && peerPublicBase) {
-      catalogs.set('preview', { ...env, STRINGS_BUCKET: peerBucket, STRINGS_PUBLIC_BASE: peerPublicBase, ADMIN_TOKEN: undefined });
+      // 内测桶的稿件只在它自己的 R2 里，不读本站 D1 里的投稿表。
+      catalogs.set('preview', { ...env, STRINGS_BUCKET: peerBucket, STRINGS_PUBLIC_BASE: peerPublicBase, ADMIN_TOKEN: undefined,
+        COMMUNITY_DB: undefined });
     } else if (peerBucket || peerPublicBase || !enabledFlag(env.ACCOUNT_PREVIEW_CATALOG_RETIRED)) {
       throw new Error('preview community storage unavailable');
     }

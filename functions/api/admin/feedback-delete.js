@@ -1,9 +1,9 @@
 'use strict';
 
 import { json, err, requireAdmin, validId, cleanLine } from '../../_lib.js';
-import { readCanonical, writeCanonical, deleteLegacyRecords } from '../../_record-store.js';
-import { cleanRecordMarkers } from '../../_record-index.js';
-import { updatePublicFeedbackIndex, findFeedbackRecord, FEEDBACK_STATUSES } from '../../_feedback.js';
+import { readRecord, writeRecord, cleanupTombstone, deleteLegacyCopies } from '../../_store.js';
+import { syncPublicFeedback, findFeedback, FEEDBACK_STATUSES } from '../../_feedback.js';
+import { logOp } from '../../_admin-ops.js';
 
 const STATUSES = new Set(['pending', 'resolved', 'ignored']);
 
@@ -20,21 +20,24 @@ export async function onRequestPost(context) {
   if (!validId(id)) return err('无效的反馈 id');
   if (!STATUSES.has(status)) return err('反馈状态无效');
 
+  let excerpt = '';
   try {
-    let found = await readCanonical(env.STRINGS_BUCKET, 'feedback', id);
-    if (found?.deleted) await cleanRecordMarkers(env.STRINGS_BUCKET, 'feedback', found);
+    let found = await readRecord(env, 'feedback', id);
+    if (found?.deleted) await cleanupTombstone(env, 'feedback', found);
     if (!found?.deleted) {
-      found = await findFeedbackRecord(env.STRINGS_BUCKET, id, status);
+      found = await findFeedback(env, id, status);
       if (!found) return err('这条反馈不存在或状态已变化，点「刷新反馈」重新加载', 404);
-      await writeCanonical(env.STRINGS_BUCKET, 'feedback', id, found, { status: found.status, deleted: true });
+      excerpt = cleanLine(found.record?.description, 20);
+      await writeRecord(env, 'feedback', id, found, { status: found.status, deleted: true });
     }
-    await updatePublicFeedbackIndex(env.STRINGS_BUCKET, { removeIds: [id] });
-    await deleteLegacyRecords(env.STRINGS_BUCKET, 'feedback', id, FEEDBACK_STATUSES);
+    await syncPublicFeedback(env, { removeIds: [id] });
+    await deleteLegacyCopies(env, 'feedback', id, FEEDBACK_STATUSES);
   } catch (error) { return err(error.message || '反馈清理失败，请重试删除', error.status || 503); }
   console.log(JSON.stringify({
     event: 'feedback_deleted',
     feedbackId: id,
     status,
   }));
+  await logOp(env, { action: 'feedback-delete', target: id, summary: excerpt ? `永久删除反馈「${excerpt}」` : '永久删除反馈' });
   return json({ ok: true, id, status });
 }

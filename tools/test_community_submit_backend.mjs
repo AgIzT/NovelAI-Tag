@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { MemoryR2 as MemoryR2Base } from './memory-r2-test-harness.mjs';
+import { readRecord } from '../functions/_store.js';
+import { seedRecord, storeDb, storeEnv, TEST_STORE } from './store-test-env.mjs';
 
 import { onRequestPost as submitPost } from '../functions/api/submit.js';
 import { onRequestGet as communityGet } from '../functions/api/community.js';
@@ -93,6 +95,7 @@ const env = {
   STRINGS_BUCKET: bucket,
   STRINGS_PUBLIC_BASE: 'https://cdn.example.test',
   ADMIN_TOKEN: 'test-token',
+  ...storeEnv(),
 };
 
 // ---- 0. Content-Length 预检：超大 multipart 在 formData 缓冲前直接拒绝 ----
@@ -111,7 +114,7 @@ const env = {
 }
 
 async function pendingRecord(id) {
-  return (await (await bucket.get(`community/records/${id}.json`)).json()).record;
+  return (await readRecord(env, 'community', id)).record;
 }
 
 // ---- 1. 带 NAI 文本块原图：origKey / IHDR 尺寸 / 服务端验证参数 ----
@@ -339,8 +342,9 @@ function adminContext(method, path, body, query = '') {
 // ---- 9. 待审区已满时，在读表单、解析原图之前就拒绝 ----
 {
   const fullBucket = new MemoryR2();
+  const fullEnv = { ...env, STRINGS_BUCKET: fullBucket, ...(TEST_STORE === 'd1' && { COMMUNITY_DB: storeDb() }) };
   for (let i = 0; i < LIMITS.pendingMax; i++) {
-    await fullBucket.put(`community/pending/full-${i}.json`, '{}');
+    await seedRecord(fullEnv, 'community', 'pending', { id: `f${String(i).padStart(7, '0')}` }, { key: `community/pending/full-${i}.json` });
   }
   const before = fullBucket.objects.size;
   const fd = new FormData();
@@ -348,7 +352,7 @@ function adminContext(method, path, body, query = '') {
   fd.append('prompt', 'queue full');
   fd.append('images', new File([new Uint8Array([1, 2, 3, 4])], '1.jpg', { type: 'image/jpeg' }));
   const res = await submitPost({
-    env: { ...env, STRINGS_BUCKET: fullBucket },
+    env: fullEnv,
     request: new Request('https://example.test/api/submit', { method: 'POST', body: fd }),
   });
   const data = await res.json();

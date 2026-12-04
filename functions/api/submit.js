@@ -11,7 +11,8 @@ import { linkSubmissions, submissionOwner, submissionSession } from '../_account
 import { ACCOUNT_COOKIE, accountDeleting, accountDeletionMode, cookieValue, crossOrigin, fail, isSameOriginWrite,
   serverError, sessionHeaders } from '../_account.js';
 import { notifyCommunitySubmission } from '../_community-notify.js';
-import { canonicalKey, writeCanonical, countPendingRecords } from '../_record-store.js';
+import { canonicalKey } from '../_record-store.js';
+import { countPending, readRecord, requireWritable, writeRecord } from '../_store.js';
 import { sniffImageKind, readPngSize, extractTextParams } from '../_params_core.js';
 import { consumeCommunitySubmitRate, submitRateMessage, reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
 
@@ -77,8 +78,9 @@ async function storeSubmission(env, { id, record, uploads, slot }) {
   }
 
   try {
-    // 只读五个精确记录 key；损坏 JSON 也算已占用，不能复用其 ID。
-    const existing = await Promise.all([...COMMUNITY_STATUSES.map(status => `community/${status}/${id}.json`), pendingKey].map(key => bucket.head(key)));
+    // 只读五个旧目录 key 和权威记录；损坏 JSON 也算已占用，不能复用其 ID。
+    const existing = await Promise.all([
+      ...COMMUNITY_STATUSES.map(status => bucket.head(`community/${status}/${id}.json`)), readRecord(env, 'community', id)]);
     if (existing.some(Boolean)) throw new Error('Submission ID already exists');
     attemptId = crypto.randomUUID();
     intent = { version: 1, id, attemptId, pendingKey, mediaKeys: uploads.map(upload => upload.key), createdAt: record.createdAt };
@@ -94,7 +96,7 @@ async function storeSubmission(env, { id, record, uploads, slot }) {
     phase = 'pending';
     pendingUnknown = true;
     try {
-      await writeCanonical(bucket, 'community', id, null, { status: 'pending', record });
+      await writeRecord(env, 'community', id, null, { status: 'pending', record });
     } catch (error) {
       if (error.status === 409 || error.canonicalNotAttempted) pendingUnknown = false;
       throw error;
@@ -175,7 +177,10 @@ export async function onRequestPost(context) {
   }
   // 待审区容量保险丝，防恶意灌水撑爆存储。放在读表单、解析原图之前：队列已满时不再花力气处理上传内容
   let pendCount;
-  try { pendCount = await countPendingRecords(env.STRINGS_BUCKET, 'community', LIMITS.pendingMax); }
+  try {
+    await requireWritable(env);
+    pendCount = await countPending(env, 'community', LIMITS.pendingMax);
+  }
   catch (error) { return err(error.message || '投稿服务暂时不可用，稍后重试', error.status || 503); }
   if (pendCount >= LIMITS.pendingMax) return err('抱歉，待审投稿已满，请等待一段时间后再看', 429);
 
@@ -338,6 +343,8 @@ export async function onRequestPost(context) {
   } catch (error) {
     if (requestKey && await priorSubmission(env, identity)) return success();
     if (requestKey && /already exists/.test(error.message)) return err('相同投稿正在处理，请稍后重试', 409);
+    // 存储正在维护：确定没写进去、图已收回，直接告诉投稿人。
+    if (error.frozen) return err(error.message, error.status);
     throw error;
   }
   if (typeof context.waitUntil === 'function') context.waitUntil(notifyCommunitySubmission(env, record));

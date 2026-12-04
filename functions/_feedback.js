@@ -2,6 +2,7 @@
 
 import { readCanonical, listRecordMetadata, readListedRecords, storageError } from './_record-store.js';
 import { cleanLine, cleanText, listAll } from './_lib.js';
+import { readRecord, storeMode, listPublicFeedback } from './_store.js';
 
 export const FEEDBACK_STATUSES = Object.freeze(['pending', 'resolved', 'ignored']);
 export const FEEDBACK_REPLY_LIMIT = 2000;
@@ -100,6 +101,37 @@ export async function findFeedbackRecord(bucket, id, preferredStatus = '') {
     if (object) return { status, key, etag: object.etag, record: await object.json() };
   }
   return null;
+}
+
+// 按存储开关找反馈：D1 下只查表，R2 下沿用旧目录兼容。
+export async function findFeedback(env, id, preferredStatus = '') {
+  if (await storeMode(env) !== 'd1') return findFeedbackRecord(env.STRINGS_BUCKET, id, preferredStatus);
+  const preferred = normalizeFeedbackStatus(preferredStatus);
+  const current = await readRecord(env, 'feedback', id);
+  return current && !current.deleted && (!preferred || current.status === preferred) ? current : null;
+}
+
+// 公开进度列表：R2 下维护 feedback/public.json；D1 下公开页直接查表，这里不用做事。
+export async function syncPublicFeedback(env, options) {
+  if (await storeMode(env) === 'd1') return null;
+  return updatePublicFeedbackIndex(env.STRINGS_BUCKET, options);
+}
+
+export async function readPublicFeedback(env) {
+  if (await storeMode(env) === 'd1') {
+    const items = (await listPublicFeedback(env))
+      .map(({ record, status }) => sanitizePublicFeedbackRecord(record, status)).filter(Boolean)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, FEEDBACK_PUBLIC_LIMIT);
+    return { updatedAt: Date.now(), items };
+  }
+  const object = await env.STRINGS_BUCKET.get(FEEDBACK_PUBLIC_INDEX_KEY);
+  let index = null;
+  if (object) try { index = await object.json(); } catch { index = null; }
+  return {
+    updatedAt: Number(index?.updatedAt || 0),
+    items: (Array.isArray(index?.items) ? index.items : []).map(sanitizePublicFeedbackProjection).filter(Boolean),
+  };
 }
 
 export function sanitizeAdminFeedbackRecord(record, status) {

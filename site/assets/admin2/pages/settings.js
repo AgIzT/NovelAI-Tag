@@ -1,0 +1,104 @@
+// 设置：机审三档和在线状态、重建公开列表、操作记录。
+
+import { D, MODERATION_MODES } from '../state.js';
+import { esc, when, toast } from '../ui.js';
+import { v2, v2Post } from '../api.js';
+import { save } from '../queue.js';
+import { bus } from '../bus.js';
+
+const MODES = [
+  ['off', '投稿全部人工审核，服务器不取稿。'],
+  ['shadow', '服务器给每篇写结论，通过和退回仍由人工点。'],
+  ['enforce', '机审直接通过或退回；转人工的才推送通知。服务器离线超过 10 分钟，新投稿照常推送。'],
+];
+
+async function loadOps() {
+  try {
+    const data = await v2('ops', { limit: 20 });
+    D.settings.ops = data.items;
+    D.settings.opsError = '';
+  } catch (error) {
+    D.settings.opsError = error.message;
+  }
+  bus.render();
+}
+
+async function load() {
+  D.settings = { ...(D.settings || { moderation: D.overview?.moderation || null, ops: null }), error: '' };
+  bus.render();
+  try {
+    const data = await v2('moderation');
+    D.settings.moderation = data.moderation;
+    if (D.overview) D.overview.moderation = data.moderation;
+  } catch (error) {
+    D.settings.error = error.message;
+  }
+  bus.render();
+  loadOps();
+}
+
+function render(root) {
+  const s = D.settings || {};
+  const mod = s.moderation;
+  const beat = mod?.heartbeat;
+  root.innerHTML = `<div class="two">
+    <div class="stack">
+      <section class="card"><div class="card-head"><h2>共创机审</h2><span class="grow"></span>${mod
+        ? `<span class="chip ${mod.online ? 'green' : 'red'} dot">${mod.online ? '服务在线' : '服务离线'}${beat?.at ? ' · ' + when(beat.at) : ''}</span>` : ''}</div>
+        <div class="card-body">${mod ? `<div class="modes">${MODES.map(([key, text]) =>
+          `<label class="mode"><input type="radio" name="mod" value="${key}" ${mod.mode === key ? 'checked' : ''}><span><b>${MODERATION_MODES[key]}</b><small>${text}</small></span></label>`).join('')}</div>`
+          : s.error ? `<p role="alert" style="margin:0;color:var(--danger-text)">机审设置没有读出来：${esc(s.error)}</p>` : '<p class="muted" role="status" style="margin:0">正在读取…</p>'}</div></section>
+      <section class="card"><div class="card-head"><h2>维护</h2></div>
+        <div class="card-body" style="display:flex;align-items:center;gap:12px"><span style="flex:1">公开列表和投稿状态对不上时，重建一次公开列表。</span>
+          <button class="btn" data-act="rebuild">重建公开列表</button></div></section>
+    </div>
+    <div class="stack">
+      <section class="card"><div class="card-head"><h2>操作记录</h2></div>
+        <div class="card-body">${s.ops ? (s.ops.length ? `<table class="tbl"><tbody>${s.ops.map(op => `<tr><td class="muted" style="white-space:nowrap">${when(op.at)}</td><td>${esc(op.summary)}</td></tr>`).join('')}</tbody></table>`
+          : '<div class="empty" style="padding:20px">还没有操作记录。</div>')
+          : s.opsError ? `<p role="alert" style="margin:0;color:var(--danger-text)">操作记录没有读出来：${esc(s.opsError)}</p>` : '<p class="muted" role="status" style="margin:0">正在读取…</p>'}</div></section>
+    </div>
+  </div>`;
+}
+
+function setMode(mode) {
+  const s = D.settings;
+  const prev = s.moderation.mode;
+  save(`切换机审为「${MODERATION_MODES[mode]}」`, {
+    apply: () => { s.moderation.mode = mode; },
+    revert: () => { s.moderation.mode = prev; },
+    request: () => v2Post('moderation', { mode }),
+    done: data => {
+      s.moderation = data.moderation;
+      if (D.overview) D.overview.moderation = data.moderation;
+      loadOps();
+    },
+  });
+  toast(`已切换机审为「${MODERATION_MODES[mode]}」`);
+  bus.render();
+}
+
+function click(event) {
+  if (event.target.closest('[data-act]')?.dataset.act !== 'rebuild') return false;
+  save('重建公开列表', {
+    apply: () => {},
+    revert: () => {},
+    request: () => v2Post('rebuild'),
+    done: () => { toast('已重建公开列表'); loadOps(); },
+  });
+  return true;
+}
+
+function change(event) {
+  if (event.target.name !== 'mod' || !D.settings?.moderation) return false;
+  setMode(event.target.value);
+  return true;
+}
+
+export default {
+  title: '设置',
+  load,
+  render,
+  click,
+  change,
+};

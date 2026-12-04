@@ -1,16 +1,16 @@
 'use strict';
 
 import { json, err, requireAdmin, validId, cleanLine, cleanText } from '../../_lib.js';
-import { readCanonical, writeCanonical } from '../../_record-store.js';
+import { readRecord, writeRecord } from '../../_store.js';
 import {
   FEEDBACK_REPLY_LIMIT,
   defaultFeedbackProgressStatus,
   feedbackStatusForProgress,
-  findFeedbackRecord,
+  findFeedback,
   normalizeFeedbackProgressStatus,
   normalizeFeedbackStatus,
   sanitizeAdminFeedbackRecord,
-  updatePublicFeedbackIndex,
+  syncPublicFeedback,
 } from '../../_feedback.js';
 
 const LEGACY_ACTION_STATUS = Object.freeze({
@@ -55,11 +55,11 @@ async function updateFeedback(context) {
     : '';
   if (progressStatusRaw && !requestedProgressStatus) return err('反馈展示进度无效');
 
-  const found = await findFeedbackRecord(env.STRINGS_BUCKET, id, sourceStatus);
+  const found = await findFeedback(env, id, sourceStatus);
   if (!found) {
-    if (await readCanonical(env.STRINGS_BUCKET, 'feedback', id)) {
+    if (await readRecord(env, 'feedback', id)) {
       // 状态迁移后重试可能仍带旧 sourceStatus；只修投影，不执行旧回复/公开设置。
-      await updatePublicFeedbackIndex(env.STRINGS_BUCKET, { removeIds: [id] });
+      await syncPublicFeedback(env, { removeIds: [id] });
       return err('反馈状态已变化，公开列表已同步；请刷新反馈后重试', 409);
     }
     return err('这条反馈不存在或状态已变化，点「刷新反馈」重新加载', 404);
@@ -160,9 +160,9 @@ async function updateFeedback(context) {
     }
   }
 
-  await writeCanonical(env.STRINGS_BUCKET, 'feedback', id, found, { status: targetStatus, record: nextRecord });
+  await writeRecord(env, 'feedback', id, found, { status: targetStatus, record: nextRecord });
   // 即使已撤回/原本私密也刷新，修复先前投影失败；调用者只提供 ID。
-  await updatePublicFeedbackIndex(env.STRINGS_BUCKET, { upsertRecord: { id } });
+  await syncPublicFeedback(env, { upsertRecord: { id } });
   return json({
     ok: true,
     id,

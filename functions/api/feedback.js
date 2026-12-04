@@ -2,8 +2,8 @@
 
 import { json, err, LIMITS, cleanLine, cleanText, readJson } from '../_lib.js';
 import { hasNotificationChannel, notificationProvider, sendNotification } from '../_notification.js';
-import { canonicalKey, writeCanonical, countPendingRecords } from '../_record-store.js';
-import { findFeedbackRecord } from '../_feedback.js';
+import { countPending, requireWritable, writeRecord } from '../_store.js';
+import { findFeedback } from '../_feedback.js';
 import { consumeSubmissionRate, hashIp, reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
 
 const TYPES = new Set(['site_bug', 'card_content', 'image_error', 'copy_error', 'suggestion']);
@@ -45,7 +45,10 @@ export async function onRequestPost(context) {
 
   // 目录准备可能需要多次刷新；尚未就绪时不消耗来源频率额度。
   let pendCount;
-  try { pendCount = await countPendingRecords(env.STRINGS_BUCKET, 'feedback', LIMITS.pendingMax); }
+  try {
+    await requireWritable(env);
+    pendCount = await countPending(env, 'feedback', LIMITS.pendingMax);
+  }
   catch (error) { return err(error.message || '待审目录暂不可用，请稍后重试', error.status || 503); }
   if (pendCount >= LIMITS.pendingMax) return err('反馈队列已满，过几天再试', 429);
 
@@ -63,7 +66,6 @@ export async function onRequestPost(context) {
 
   const now = new Date();
   const id = crypto.randomUUID();
-  const key = canonicalKey('feedback', id);
   const record = {
     id,
     status: 'pending',
@@ -90,15 +92,15 @@ export async function onRequestPost(context) {
   };
 
   try {
-    if (await findFeedbackRecord(env.STRINGS_BUCKET, id)) throw Object.assign(new Error('反馈 ID 已占用'), { status: 409 });
-    await writeCanonical(env.STRINGS_BUCKET, 'feedback', id, null, { status: 'pending', record });
+    if (await findFeedback(env, id)) throw Object.assign(new Error('反馈 ID 已占用'), { status: 409 });
+    await writeRecord(env, 'feedback', id, null, { status: 'pending', record });
   } catch (error) {
     if (error.status === 409 || error.canonicalNotAttempted) await releasePendingSlot(env, { queue: 'feedback', id: slot?.id });
     return err(error.message || '反馈提交结果未确认，请稍后核对', error.status || 503);
   }
 
   if (hasNotificationChannel(env)) {
-    context.waitUntil(deliverFeedbackNotification(env.STRINGS_BUCKET, key, env, record));
+    context.waitUntil(deliverFeedbackNotification(env, record));
   }
 
   return json({ ok: true, id }, 201);
@@ -138,7 +140,7 @@ function initialNotificationState(env) {
   return { provider: 'none', status: 'skipped', message: '未配置通知通道' };
 }
 
-async function deliverFeedbackNotification(bucket, recordKey, env, record) {
+async function deliverFeedbackNotification(env, record) {
   const attemptedAt = new Date().toISOString();
   try {
     const provider = notificationProvider(env);
@@ -181,7 +183,7 @@ async function deliverFeedbackNotification(bucket, recordKey, env, record) {
   }
 
   try {
-    await writeNotificationStatus(bucket, record, recordKey);
+    await writeNotificationStatus(env, record);
   } catch (ex) {
     console.error(JSON.stringify({
       event: 'feedback_notification_status_write_failed',
@@ -196,12 +198,12 @@ async function deliverFeedbackNotification(bucket, recordKey, env, record) {
    记录已不存在就放弃，绝不把删掉的反馈（含联系方式）重新写回来。 */
 const NOTIFICATION_WRITE_ATTEMPTS = 3;
 
-async function writeNotificationStatus(bucket, record, recordKey) {
+async function writeNotificationStatus(env, record) {
   for (let attempt = 0; attempt < NOTIFICATION_WRITE_ATTEMPTS; attempt += 1) {
-    const current = await findFeedbackRecord(bucket, record.id);
+    const current = await findFeedback(env, record.id);
     if (!current) return;
     try {
-      await writeCanonical(bucket, 'feedback', record.id, current, {
+      await writeRecord(env, 'feedback', record.id, current, {
         status: current.status, record: { ...current.record, notification: record.notification },
       });
       return;

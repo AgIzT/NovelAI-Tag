@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
 import { SqliteD1, readMigrations } from './sqlite-d1-test-harness.mjs';
+import { storeEnv } from './store-test-env.mjs';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
@@ -19,7 +20,7 @@ globalThis.fetch = async (url, init) => { sent.push(JSON.parse(init.body)); retu
 
 function makeEnv(extra = {}) {
   return { STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: origin, ADMIN_TOKEN: 'admin-test',
-    COMMUNITY_MODERATOR_TOKEN: TOKEN, FEEDBACK_RELAY_URL: 'https://relay.invalid', FEEDBACK_RELAY_SECRET: 'fixture', ...extra };
+    COMMUNITY_MODERATOR_TOKEN: TOKEN, FEEDBACK_RELAY_URL: 'https://relay.invalid', FEEDBACK_RELAY_SECRET: 'fixture', ...storeEnv(), ...extra };
 }
 let env = makeEnv();
 const jpg = new Uint8Array([255, 216, 255, 224, 0, 0, 255, 217]);
@@ -275,8 +276,16 @@ env.STRINGS_BUCKET.put = async (key, ...args) => {
   if (key === `community/records/${inProgress.id}.json`) await setMode('off');
   return result;
 };
+// D1 存储下记录写进表里，同样在这篇提交后关掉开关。
+const saveBatch = env.COMMUNITY_DB?.batch.bind(env.COMMUNITY_DB);
+if (saveBatch) env.COMMUNITY_DB.batch = async statements => {
+  const result = await saveBatch(statements);
+  if (statements[0]?.values?.includes(inProgress.id)) await setMode('off');
+  return result;
+};
 reply = await write([inProgress, afterOff].map(item => verdict(queued.find(candidate => candidate.id === item.id), 'approve')));
 env.STRINGS_BUCKET.put = save;
+if (saveBatch) env.COMMUNITY_DB.batch = saveBatch;
 assert.equal(reply.results[0].applied, 'approve');
 assert.equal(reply.results[1].status, 409);
 assert.equal((await findCommunityRecord(env, afterOff.id)).status, 'pending');

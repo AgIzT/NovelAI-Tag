@@ -92,9 +92,7 @@ LOCAL_HTML_BLOCKS_TO_REMOVE = (
 
 
 LOCAL_ASSET_IGNORE = shutil.ignore_patterns(
-    "admin",
-    "admin.js",
-    "admin.css",
+    "admin*",  # 旧审核页 admin/、admin.js、admin.css 与新后台 admin2/
     "community*",
     "account-ui*.js",
     "account-client.js",

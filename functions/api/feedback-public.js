@@ -1,26 +1,23 @@
 'use strict';
 
-import { err, json, readJson } from '../_lib.js';
-import {
-  FEEDBACK_PUBLIC_INDEX_KEY,
-  sanitizePublicFeedbackProjection,
-} from '../_feedback.js';
+import { err, json } from '../_lib.js';
+import { readPublicFeedback } from '../_feedback.js';
 
 export async function onRequestGet(context) {
   const { env } = context;
   if (!env.STRINGS_BUCKET) return err('服务端未绑定存储桶 STRINGS_BUCKET', 503);
 
-  const index = await readJson(env.STRINGS_BUCKET, FEEDBACK_PUBLIC_INDEX_KEY);
-  const items = (Array.isArray(index?.items) ? index.items : [])
-    .map(sanitizePublicFeedbackProjection)
-    .filter(Boolean);
+  let index;
+  try { index = await readPublicFeedback(env); }
+  catch (error) { return err(error.message || '公开反馈暂时读不到，稍后再试', error.status || 503); }
+  const items = index.items;
   const closed = items.filter(item => (
     item.progressStatus === 'completed' || item.progressStatus === 'declined'
   )).length;
 
   return json({
     ok: true,
-    updatedAt: Number(index?.updatedAt || 0),
+    updatedAt: index.updatedAt,
     summary: {
       total: items.length,
       open: items.length - closed,

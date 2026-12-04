@@ -4,7 +4,7 @@ import { notifyCommunitySubmission } from '../_community-notify.js';
 import { matchesOwnerToken, ownerReceipt, withdrawSubmission } from '../_community-owner.js';
 import { submissionOwner, submissionSession } from '../_account-submissions.js';
 import { sessionHeaders } from '../_account.js';
-import { countPendingRecords } from '../_record-store.js';
+import { countPending } from '../_store.js';
 import { reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
 
 export async function onRequestPost(context) {
@@ -46,7 +46,7 @@ export async function onRequestPost(context) {
     }
     let slot;
     if (found.status === 'approved') {
-      const count = await countPendingRecords(env.STRINGS_BUCKET, 'community', LIMITS.pendingMax);
+      const count = await countPending(env, 'community', LIMITS.pendingMax);
       if (count >= LIMITS.pendingMax) return err('待审队列已满，稍后再试', 429);
       slot = await reservePendingSlot(env, { queue: 'community', pendingCount: count, max: LIMITS.pendingMax });
       if (slot && !slot.reserved) return err('待审队列已满，稍后再试', 429);

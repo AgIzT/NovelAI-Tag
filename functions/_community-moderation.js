@@ -9,7 +9,7 @@ import {
   communityDuplicateHints,
   rebuildCommunityAfterWrite, validId, COMMUNITY_ASSET_KEY_RE, protectedCommunityContentType, PROTECTED_COMMUNITY_MEDIA_PREFIX,
 } from './_lib.js';
-import { canonicalKey } from './_record-store.js';
+import { recordRevision } from './_store.js';
 
 export const MODERATION_MODES = ['off', 'shadow', 'enforce'];
 export const MODERATION_REVIEW_PROTOCOL = 2;
@@ -75,8 +75,7 @@ export async function repairModerationPublications(env, committed = null) {
       const ready = await Promise.all(group.map(async ({ key }) => {
         const [id, file] = key.slice(PUBLICATION_PREFIX.length).split('/');
         if (!validId(id) || !/^\d+\.json$/.test(file || '')) return null;
-        const current = await bucket.head(canonicalKey('community', id));
-        return Number(current?.customMetadata?.revision) > Number.parseInt(file, 10) ? key : null;
+        return await recordRevision(env, 'community', id) > Number.parseInt(file, 10) ? key : null;
       }));
       keys.push(...ready.filter(Boolean));
     }

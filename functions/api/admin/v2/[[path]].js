@@ -1,0 +1,137 @@
+'use strict';
+
+// 新后台接口（site/admin.html）。只在存储开关为 d1 时可用：r2 / freeze 下回 409，页面提示继续用旧后台。
+// 反馈保存与删除、生日留言、受保护图片、待入典导出仍走旧接口（/api/admin/feedback-*、birthday-messages、community/asset、community/nominations）。
+
+import { json, err, requireAdmin, requireStorage, cleanLine } from '../../../_lib.js';
+import { storeMode } from '../../../_store.js';
+import { adminFeedbackList } from '../../../_feedback-list.js';
+import { moderationStatus } from '../../../_community-moderation.js';
+import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList } from '../../../_admin-community.js';
+import { logOp, listOps } from '../../../_admin-ops.js';
+import {
+  overview, listFilters, listSubmissions, readSubmission, search, accountDetail, linkCandidates, linkToAccount, unlinkFromAccount,
+  decorate, feedbackTabCounts, topicSummary,
+} from '../../../_admin-v2.js';
+
+const NOT_D1 = '新后台在存储切到 D1 后启用，切换前继续用旧后台';
+const FEEDBACK_STATUSES = new Set(['pending', 'resolved', 'ignored']);
+
+async function guard(context) {
+  const denied = await requireAdmin(context);
+  if (denied) return denied;
+  const noStorage = requireStorage(context.env);
+  if (noStorage) return noStorage;
+  const mode = await storeMode(context.env);
+  if (mode !== 'd1') return json({ ok: false, error: NOT_D1, storeMode: mode }, 409);
+  return null;
+}
+
+export async function onRequestGet(context) {
+  try {
+    const blocked = await guard(context);
+    if (blocked) return blocked;
+    const { env } = context;
+    const route = routeName(context);
+    const params = new URL(context.request.url).searchParams;
+    if (route === 'overview') return json({ ok: true, ...await overview(env), generatedAt: Date.now() });
+    if (route === 'submissions') {
+      const filters = listFilters(params);
+      if (filters.error) return err(filters.error);
+      return json({ ok: true, ...await listSubmissions(env, filters) });
+    }
+    if (route === 'submission') {
+      const found = await readSubmission(env, String(params.get('id') || ''));
+      return found ? json({ ok: true, ...found }) : err('这篇投稿不存在或已永久删除', 404);
+    }
+    if (route === 'search') return json({ ok: true, ...await search(env, params.get('q')) });
+    if (route === 'account') return json({ ok: true, ...await accountDetail(env, params.get('q')) });
+    if (route === 'link-candidates') return json({ ok: true, items: await linkCandidates(env, params.get('q')) });
+    if (route === 'ops') return json({ ok: true, items: await listOps(env, params.get('limit')) });
+    if (route === 'moderation') return json({ ok: true, moderation: await moderationStatus(env) });
+    if (route === 'topic') return json({ ok: true, ...await topicSummary(env) });
+    if (route === 'feedback') {
+      const status = String(params.get('status') || 'pending');
+      if (!FEEDBACK_STATUSES.has(status)) return err('反馈状态无效');
+      const [page, counts] = await Promise.all([
+        adminFeedbackList(env, status, { cursor: String(params.get('cursor') || '') }),
+        feedbackTabCounts(env),
+      ]);
+      return json({ ok: true, status, ...page, counts });
+    }
+    return err('未知管理接口', 404);
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function onRequestPost(context) {
+  try {
+    const blocked = await guard(context);
+    if (blocked) return blocked;
+    const { env } = context;
+    let body;
+    try { body = await context.request.json(); } catch { return err('请求格式错误'); }
+    body = body && typeof body === 'object' ? body : {};
+    const route = routeName(context);
+    if (route.startsWith('submissions/')) {
+      const action = route.slice('submissions/'.length);
+      if (!COMMUNITY_MUTATIONS.has(action) || action === 'topic') return err('未知管理操作', 404);
+      const data = await runCommunityMutation(env, action, body);
+      return json({ ok: true, ...await withOwners(env, data) });
+    }
+    if (route === 'link') {
+      const result = await linkToAccount(env, body.uid, Array.isArray(body.ids) ? body.ids : []);
+      if (result.linked.length) {
+        await logOp(env, { action: 'link', target: result.linked.length === 1 ? result.linked[0] : '',
+          summary: `关联${result.linked.map(id => `「${result.titles[id] || id}」`).join('')}到 UID ${result.account.uid}`,
+          detail: { uid: result.account.uid, ids: result.linked } });
+      }
+      return json({ ok: true, ...result });
+    }
+    if (route === 'unlink') {
+      const result = await unlinkFromAccount(env, body.uid, body.id);
+      await logOp(env, { action: 'unlink', target: result.id,
+        summary: `解除「${result.title || result.id}」和 UID ${result.account.uid} 的关联`, detail: { uid: result.account.uid } });
+      return json({ ok: true, ...result });
+    }
+    if (route === 'moderation') {
+      await setModerationMode(env, cleanLine(body.mode, 20));
+      return json({ ok: true, moderation: await moderationStatus(env) });
+    }
+    if (route === 'topic') return json({ ok: true, ...await runCommunityMutation(env, 'topic', body) });
+    if (route === 'rebuild') {
+      await rebuildPublicList(env);
+      return json({ ok: true });
+    }
+    return err('未知管理操作', 404);
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+// 保存后前端用返回的条目覆盖本地那一条，所以带上所属账号。
+async function withOwners(env, data) {
+  if (data.item) {
+    const [item] = await decorate(env, [data.item]);
+    return { ...data, item };
+  }
+  if (Array.isArray(data.succeeded)) {
+    const items = await decorate(env, data.succeeded.map(entry => entry.item).filter(Boolean));
+    const byId = new Map(items.map(item => [item.id, item]));
+    return { ...data, succeeded: data.succeeded.map(entry => (byId.has(entry.id) ? { ...entry, item: byId.get(entry.id) } : entry)) };
+  }
+  return data;
+}
+
+function failure(error) {
+  const status = Number(error?.status) || 503;
+  if (status >= 500) console.error(JSON.stringify({ message: 'admin v2 failed', error: String(error?.message || error) }));
+  return json({ ok: false, error: error?.message || '操作失败', ...(error?.resetPagination && { resetPagination: true }) }, status);
+}
+
+function routeName(context) {
+  const raw = context.params && context.params.path;
+  const parts = Array.isArray(raw) ? raw : (raw == null ? [] : String(raw).split('/'));
+  return parts.filter(Boolean).join('/');
+}

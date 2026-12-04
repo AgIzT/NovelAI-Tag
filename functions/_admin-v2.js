@@ -1,0 +1,409 @@
+'use strict';
+
+// 新后台（site/admin.html）的查询：列表、计数、搜索、账号与关联。只在存储开关为 d1 时用，直接查 COMMUNITY_DB 的
+// submissions / feedback 表；账号在 USER_DB，两个库不跨库联查，先查一边再拿 id 去另一边。
+
+import {
+  COMMUNITY_STATUSES, COMMUNITY_CATEGORIES, normalizeCommunityRecord, toAdminEntry, communityDuplicateHints, validId,
+} from './_lib.js';
+import { normalizeEmail, emailHash, accountsReady, uidRange, readMailUsage } from './_account.js';
+import { wishWindow } from './_birthday_wishes.js';
+import { linkSubmissions } from './_account-submissions.js';
+import { getCommunityLikesStats } from './_engagements.js';
+import { moderationStatus } from './_community-moderation.js';
+import { readTopic } from './_community-hub.js';
+
+export const PAGE_SIZE = 60;
+const IN_CHUNK = 90;
+const MODERATION_FILTERS = new Set(['hold', 'approve', 'reject', 'none']);
+// 这几档属于「进行中」；其余（含没写、写错、不属于当前分组的）一律按「待查看」算，与 sanitizeAdminFeedbackRecord 一致。
+const STARTED_PROGRESS = ['accepted', 'investigating', 'in_progress', 'verifying', 'deferred'];
+
+const db = env => env.COMMUNITY_DB;
+const userDb = env => (env.USER_DB && typeof env.USER_DB.prepare === 'function' ? env.USER_DB : null);
+const catalog = env => env.ACCOUNT_SUBMISSION_CATALOG || null;
+const num = value => Math.max(0, Math.floor(Number(value) || 0));
+
+function parse(text) {
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch { return null; }
+}
+
+const likeTerm = q => `%${String(q).replace(/[\\%_]/g, char => '\\' + char)}%`;
+
+function chunks(list, size = IN_CHUNK) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/* ---- 所属账号 ---- */
+
+// id → { uid, emailMasked, via, linkedAt, deleting }。没绑账号库返回空表。
+export async function ownersFor(env, ids) {
+  const users = userDb(env);
+  const owners = new Map();
+  if (!users || !ids.length) return owners;
+  for (const part of chunks([...new Set(ids)])) {
+    const { results } = await users.prepare(`
+      SELECT o.submission_id AS id, o.via, o.linked_at, o.user_id, n.uid, u.email_masked, d.mode AS deleting
+      FROM submission_owners AS o
+      LEFT JOIN account_numbers AS n ON n.user_id = o.user_id
+      LEFT JOIN users AS u ON u.id = o.user_id
+      LEFT JOIN account_deletions AS d ON d.user_id = o.user_id
+      WHERE o.submission_id IN (${part.map(() => '?').join(', ')}) AND (o.catalog IS NULL OR o.catalog = ?)
+    `).bind(...part, catalog(env)).all();
+    for (const row of results) {
+      owners.set(row.id, { uid: row.uid == null ? null : Number(row.uid), emailMasked: String(row.email_masked || ''),
+        via: String(row.via || ''), linkedAt: num(row.linked_at), deleting: Boolean(row.deleting) });
+    }
+  }
+  return owners;
+}
+
+// 后台条目：toAdminEntry 再补所属账号、是否带作者凭据（新程序上线后的投稿才有，有凭据的作者能自己认领）。
+export async function decorate(env, items) {
+  const list = items.filter(Boolean);
+  const owners = await ownersFor(env, list.map(item => item.id));
+  return list.map(item => ({ ...item, owner: owners.get(item.id) || null }));
+}
+
+// 行 → 规范化记录。重复图提示要用记录里的 contentHash，toAdminEntry 之后就没有了，所以分两步。
+function rowRecord(row) {
+  const record = parse(row.record);
+  return record ? normalizeCommunityRecord(record, row.status) : null;
+}
+
+function toItem(env, rec) {
+  return { ...toAdminEntry(env, rec, rec.status), hasOwnerToken: Boolean(rec.ownerDigest) };
+}
+
+function adminItem(env, row) {
+  const rec = rowRecord(row);
+  return rec ? toItem(env, rec) : null;
+}
+
+// 待审稿查重：本批之间、以及和已公开稿比图片摘要。
+async function withHints(env, records, status) {
+  return status === 'pending' && records.length ? communityDuplicateHints(env, records, records, true) : records;
+}
+
+// 重复图提示里的 id 换成标题，前端直接显示「和已公开的『…』是同一张图」。
+async function duplicateTitles(env, items) {
+  const ids = [...new Set(items.flatMap(item => (item.duplicateImages || []).flatMap(dup => dup.ids)))];
+  const titles = {};
+  for (const part of chunks(ids)) {
+    const { results } = await db(env).prepare(`SELECT id, title, status FROM submissions WHERE id IN (${part.map(() => '?').join(', ')})`)
+      .bind(...part).all();
+    for (const row of results) titles[row.id] = { title: row.title, status: row.status };
+  }
+  return titles;
+}
+
+/* ---- 投稿列表 ---- */
+
+export function listFilters(params) {
+  const status = String(params.get('status') || 'pending');
+  if (!COMMUNITY_STATUSES.includes(status)) return { error: '内容状态无效' };
+  const category = String(params.get('category') || '');
+  const nsfw = String(params.get('nsfw') || '');
+  const moderation = String(params.get('moderation') || '');
+  const flag = String(params.get('flag') || '');
+  return {
+    status,
+    category: COMMUNITY_CATEGORIES.includes(category) ? category : '',
+    nsfw: ['sfw', 'nsfw'].includes(nsfw) ? nsfw : '',
+    moderation: MODERATION_FILTERS.has(moderation) ? moderation : '',
+    flag: ['featured', 'nominate'].includes(flag) ? flag : '',
+    q: String(params.get('q') || '').trim().slice(0, 80),
+    offset: Math.min(100000, num(params.get('offset'))),
+    limit: Math.min(100, Math.max(1, num(params.get('limit')) || PAGE_SIZE)),
+  };
+}
+
+function searchClause(q) {
+  if (!q) return { sql: '', binds: [] };
+  const term = likeTerm(q);
+  return {
+    sql: " AND (id = ? OR title LIKE ? ESCAPE '\\' OR submitter LIKE ? ESCAPE '\\' OR record LIKE ? ESCAPE '\\')",
+    binds: [q, term, term, term],
+  };
+}
+
+export async function listSubmissions(env, filters) {
+  const where = ['purged_at = 0', 'status = ?'];
+  const binds = [filters.status];
+  if (filters.category) { where.push('category = ?'); binds.push(filters.category); }
+  if (filters.nsfw) { where.push('nsfw = ?'); binds.push(filters.nsfw === 'nsfw' ? 1 : 0); }
+  if (filters.moderation) { where.push('moderation = ?'); binds.push(filters.moderation === 'none' ? '' : filters.moderation); }
+  if (filters.flag) where.push(`${filters.flag} = 1`);
+  const search = searchClause(filters.q);
+  const condition = where.join(' AND ') + search.sql;
+  const order = filters.status === 'pending'
+    ? "ORDER BY (moderation = 'hold') DESC, created_at ASC, id"
+    : 'ORDER BY updated_at DESC, id';
+  const [page, total, counts] = await db(env).batch([
+    db(env).prepare(`SELECT id, status, record FROM submissions WHERE ${condition} ${order} LIMIT ? OFFSET ?`)
+      .bind(...binds, ...search.binds, filters.limit, filters.offset),
+    db(env).prepare(`SELECT COUNT(*) AS n FROM submissions WHERE ${condition}`).bind(...binds, ...search.binds),
+    db(env).prepare('SELECT status, COUNT(*) AS n FROM submissions WHERE purged_at = 0 GROUP BY status'),
+  ]);
+  const records = await withHints(env, page.results.map(rowRecord).filter(Boolean), filters.status);
+  const items = records.map(rec => toItem(env, rec));
+  const decorated = await decorate(env, items);
+  const n = num(total.results[0]?.n);
+  return {
+    items: decorated,
+    total: n,
+    offset: filters.offset,
+    nextOffset: filters.offset + decorated.length < n ? filters.offset + filters.limit : null,
+    counts: statusCounts(counts.results),
+    duplicates: await duplicateTitles(env, items),
+  };
+}
+
+function statusCounts(rows) {
+  const counts = Object.fromEntries(COMMUNITY_STATUSES.map(status => [status, 0]));
+  for (const row of rows) if (row.status in counts) counts[row.status] = num(row.n);
+  return counts;
+}
+
+export async function readSubmission(env, id) {
+  if (!validId(id)) return null;
+  const row = await db(env).prepare('SELECT id, status, record FROM submissions WHERE id = ? AND purged_at = 0').bind(id).first();
+  if (!row) return null;
+  const rec = rowRecord(row);
+  if (!rec) return null;
+  const items = (await withHints(env, [rec], row.status)).map(record => toItem(env, record));
+  const [item] = await decorate(env, items);
+  return { item, duplicates: await duplicateTitles(env, items) };
+}
+
+/* ---- 总览 ---- */
+
+export async function overview(env, now = Date.now()) {
+  const d = db(env);
+  const [statusRows, categoryRows, totals, feedbackRows, holdRow, likeItems] = await d.batch([
+    d.prepare('SELECT status, COUNT(*) AS n FROM submissions WHERE purged_at = 0 GROUP BY status'),
+    d.prepare("SELECT category, COUNT(*) AS n FROM submissions WHERE purged_at = 0 AND status = 'approved' GROUP BY category"),
+    d.prepare('SELECT COALESCE(SUM(nsfw), 0) AS nsfw, COALESCE(SUM(image_count), 0) AS images, COUNT(*) AS total FROM submissions WHERE purged_at = 0'),
+    d.prepare(`SELECT status, SUM(CASE WHEN status = 'pending' AND progress_status NOT IN (${STARTED_PROGRESS.map(() => '?').join(', ')})
+      THEN 1 ELSE 0 END) AS unread, COUNT(*) AS n FROM feedback WHERE purged_at = 0 GROUP BY status`).bind(...STARTED_PROGRESS),
+    d.prepare("SELECT COUNT(*) AS n FROM submissions WHERE purged_at = 0 AND status = 'pending' AND moderation = 'hold'"),
+    d.prepare('SELECT id, title, status, category FROM submissions WHERE purged_at = 0'),
+  ]);
+  const categories = Object.fromEntries(COMMUNITY_CATEGORIES.map(cat => [cat, 0]));
+  for (const row of categoryRows.results) categories[row.category || COMMUNITY_CATEGORIES[0]] = (categories[row.category || COMMUNITY_CATEGORIES[0]] || 0) + num(row.n);
+  const [likes, moderation, birthday, accounts] = await Promise.all([
+    getCommunityLikesStats(env, likeItems.results.map(row => ({ ...row, category: row.category ? [row.category] : [] })), now),
+    moderationStatus(env),
+    birthdayCounts(env, now),
+    accountOverview(env, now),
+  ]);
+  return {
+    submissions: { counts: statusCounts(statusRows.results), categories, nsfw: num(totals.results[0]?.nsfw),
+      images: num(totals.results[0]?.images), total: num(totals.results[0]?.total), hold: num(holdRow.results[0]?.n) },
+    feedback: feedbackCounts(feedbackRows.results),
+    birthday, likes, moderation, accounts,
+  };
+}
+
+function feedbackCounts(rows) {
+  const counts = { pending: 0, resolved: 0, ignored: 0, unread: 0 };
+  for (const row of rows) {
+    if (row.status in counts) counts[row.status] = num(row.n);
+    counts.unread += num(row.unread);
+  }
+  return counts;
+}
+
+export async function feedbackTabCounts(env) {
+  const { results } = await db(env).prepare(`SELECT status, SUM(CASE WHEN status = 'pending' AND progress_status NOT IN
+    (${STARTED_PROGRESS.map(() => '?').join(', ')}) THEN 1 ELSE 0 END) AS unread, COUNT(*) AS n FROM feedback WHERE purged_at = 0 GROUP BY status`)
+    .bind(...STARTED_PROGRESS).all();
+  return feedbackCounts(results);
+}
+
+async function birthdayCounts(env, now) {
+  const counts = { pending: 0, held: 0, approved: 0, rejected: 0, hidden: 0 };
+  try {
+    const { results } = await db(env).prepare('SELECT status, COUNT(*) AS n FROM birthday_messages WHERE year = ? GROUP BY status')
+      .bind(wishWindow(now).year).all();
+    for (const row of results) if (row.status in counts) counts[row.status] = num(row.n);
+    return { enabled: true, counts };
+  } catch {
+    return { enabled: false, counts };
+  }
+}
+
+async function accountOverview(env, now) {
+  const users = userDb(env);
+  if (!users || !accountsReady(env)) return { enabled: false };
+  const [registered, linked, sequence] = await users.batch([
+    users.prepare('SELECT COUNT(*) AS n FROM users'),
+    users.prepare('SELECT COUNT(*) AS n FROM submission_owners WHERE catalog IS NULL OR catalog = ?').bind(catalog(env)),
+    users.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'account_numbers'"),
+  ]);
+  const range = uidRange(env);
+  const next = Math.max(range?.first || 1, num(sequence.results[0]?.seq) + 1);
+  return {
+    enabled: true,
+    registered: num(registered.results[0]?.n),
+    linked: num(linked.results[0]?.n),
+    mail: await readMailUsage(env, now),
+    range: range ? { first: range.first, last: range.last, remaining: Math.max(0, range.last - next + 1) } : null,
+  };
+}
+
+/* ---- 账号 ---- */
+
+// 纯数字按 UID 查，带 @ 按邮箱查（服务端算摘要，不存明文）。返回 { account } 或 { miss }。
+export async function lookupAccount(env, query) {
+  const users = userDb(env);
+  if (!users || !accountsReady(env)) return { miss: '账号功能没有开启' };
+  const q = String(query || '').trim();
+  const base = `SELECT u.id, u.email_masked, u.created_at, n.uid, d.mode AS deleting FROM users AS u
+    LEFT JOIN account_numbers AS n ON n.user_id = u.id LEFT JOIN account_deletions AS d ON d.user_id = u.id`;
+  let row = null;
+  if (/^\d{1,12}$/.test(q)) {
+    row = await users.prepare(`${base} WHERE n.uid = ?`).bind(Number(q)).first();
+    if (!row) return { miss: `没有 UID ${q} 的账号` };
+  } else if (q.includes('@')) {
+    const email = normalizeEmail(q);
+    if (!email) return { miss: '邮箱格式不对' };
+    row = await users.prepare(`${base} WHERE u.email_hash = ?`).bind(await emailHash(env, email)).first();
+    if (!row) return { miss: '没有这个邮箱的账号' };
+  } else {
+    return { miss: '输入 UID 或邮箱' };
+  }
+  return { account: { userId: String(row.id), uid: row.uid == null ? null : Number(row.uid), emailMasked: String(row.email_masked),
+    createdAt: num(row.created_at), deleting: Boolean(row.deleting) } };
+}
+
+const publicAccount = ({ userId, ...account }) => account;
+
+// 名下投稿：关联行按关联时间倒序；投稿已永久删除的也列出来，方便解除。
+export async function accountDetail(env, query) {
+  const found = await lookupAccount(env, query);
+  if (!found.account) return found;
+  const { results: links } = await userDb(env).prepare(`
+    SELECT submission_id AS id, via, linked_at FROM submission_owners
+    WHERE user_id = ? AND (catalog IS NULL OR catalog = ?) ORDER BY linked_at DESC, submission_id DESC
+  `).bind(found.account.userId, catalog(env)).all();
+  const rows = new Map();
+  for (const part of chunks(links.map(link => link.id))) {
+    const { results } = await db(env).prepare(`SELECT id, status, record FROM submissions WHERE purged_at = 0 AND id IN (${part.map(() => '?').join(', ')})`)
+      .bind(...part).all();
+    for (const row of results) rows.set(row.id, row);
+  }
+  const submissions = links.map(link => {
+    const row = rows.get(link.id);
+    const item = row ? adminItem(env, row) : null;
+    return { ...(item ? summaryItem(item) : { id: link.id, title: '', status: 'purged' }), via: String(link.via), linkedAt: num(link.linked_at) };
+  });
+  return { account: publicAccount(found.account), submissions };
+}
+
+// 列表、关联对话框、账号页只要这些字段。
+function summaryItem(item) {
+  const cover = item.images[item.coverIndex] || item.images[0] || null;
+  return { id: item.id, title: item.title, status: item.status, submitter: item.submitter, authorUrl: item.authorUrl,
+    category: item.category, nsfw: item.nsfw, createdAt: item.createdAt, withdrawnAt: Number(item.withdrawnAt) || 0,
+    anonymizedAt: Number(item.anonymizedAt) || 0, hasOwnerToken: item.hasOwnerToken,
+    cover: cover ? { file: cover.file, width: cover.width, height: cover.height } : null };
+}
+
+export async function linkCandidates(env, query) {
+  const search = searchClause(String(query || '').trim().slice(0, 80));
+  const { results } = await db(env).prepare(`SELECT id, status, record FROM submissions
+    WHERE purged_at = 0 AND status <> 'deleted'${search.sql} ORDER BY created_at ASC, id LIMIT 300`).bind(...search.binds).all();
+  const items = await decorate(env, results.map(row => adminItem(env, row)).filter(Boolean).map(summaryItem));
+  items.sort((a, b) => (a.owner ? 1 : 0) - (b.owner ? 1 : 0) || a.createdAt - b.createdAt);
+  return items.slice(0, 50);
+}
+
+/* ---- 全局搜索 ---- */
+
+export async function search(env, query) {
+  const q = String(query || '').trim().slice(0, 80);
+  if (!q) return { submissions: [], feedback: [], account: null };
+  const sub = searchClause(q);
+  const term = likeTerm(q);
+  const [subs, feedback] = await db(env).batch([
+    db(env).prepare(`SELECT id, status, title FROM submissions WHERE purged_at = 0${sub.sql} ORDER BY updated_at DESC, id LIMIT 6`)
+      .bind(...sub.binds),
+    db(env).prepare(`SELECT id, status, record FROM feedback WHERE purged_at = 0 AND (id = ? OR record LIKE ? ESCAPE '\\')
+      ORDER BY sort_time DESC, id LIMIT 4`).bind(q, term),
+  ]);
+  const account = /^\d{1,12}$/.test(q) || q.includes('@') ? (await lookupAccount(env, q)).account : null;
+  return {
+    submissions: subs.results.map(row => ({ id: row.id, status: row.status, title: row.title })),
+    feedback: feedback.results.map(row => {
+      const record = parse(row.record) || {};
+      return { id: row.id, status: row.status, progressStatus: String(record.progressStatus || ''),
+        description: String(record.description || '').slice(0, 60) };
+    }),
+    account: account ? publicAccount(account) : null,
+  };
+}
+
+/* ---- 关联与解除 ---- */
+
+const linkError = (message, status) => Object.assign(new Error(message), { status });
+
+export async function linkToAccount(env, uid, ids) {
+  const found = await lookupAccount(env, String(uid));
+  if (!found.account) throw linkError(found.miss, 404);
+  const account = found.account;
+  if (account.deleting) throw linkError('账号正在注销，不能关联', 409);
+  const wanted = [...new Set(ids.map(String))].filter(validId).slice(0, 50);
+  if (!wanted.length) throw linkError('选择要关联的投稿', 400);
+  const rows = new Map();
+  for (const part of chunks(wanted)) {
+    const { results } = await db(env).prepare(`SELECT id, title FROM submissions WHERE purged_at = 0 AND id IN (${part.map(() => '?').join(', ')})`)
+      .bind(...part).all();
+    for (const row of results) rows.set(row.id, row);
+  }
+  const before = await ownersFor(env, wanted);
+  const blocked = [];
+  const eligible = [];
+  for (const id of wanted) {
+    const owner = before.get(id);
+    if (!rows.has(id)) blocked.push({ id, reason: 'missing', message: '投稿不存在或已永久删除' });
+    else if (owner && owner.uid !== account.uid) blocked.push({ id, reason: 'other', message: `已在 UID ${owner.uid ?? '?'} 下，先解除才能改` });
+    else if (owner) blocked.push({ id, reason: 'already', message: '已在这个账号下' });
+    else eligible.push(id);
+  }
+  const after = eligible.length ? await linkSubmissions(env, eligible, account.userId, 'admin') : new Map();
+  const linked = [];
+  for (const id of eligible) {
+    if (after.get(id) === account.userId) linked.push(id);
+    else blocked.push({ id, reason: after.has(id) ? 'other' : 'deleting', message: after.has(id) ? '刚被别的账号认领' : '账号正在注销，不能关联' });
+  }
+  return { account: publicAccount(account), linked, blocked, titles: Object.fromEntries([...rows].map(([id, row]) => [id, row.title])),
+    owners: Object.fromEntries(await ownersFor(env, wanted)) };
+}
+
+export async function unlinkFromAccount(env, uid, id) {
+  if (!validId(String(id || ''))) throw linkError('无效的投稿 id', 400);
+  const found = await lookupAccount(env, String(uid));
+  if (!found.account) throw linkError(found.miss, 404);
+  if (found.account.deleting) throw linkError('账号正在注销，等注销处理完再改', 409);
+  const { results } = await userDb(env).prepare(`DELETE FROM submission_owners WHERE submission_id = ? AND user_id = ?
+    AND (catalog IS NULL OR catalog = ?) RETURNING submission_id`).bind(id, found.account.userId, catalog(env)).all();
+  if (!results.length) throw linkError('这篇投稿不在这个账号下', 404);
+  const title = await db(env).prepare('SELECT title FROM submissions WHERE id = ?').bind(id).first('title');
+  return { account: publicAccount(found.account), id, title: String(title || '') };
+}
+
+/* ---- 征集话题 ---- */
+
+// 本期话题和带这个标签的投稿数（待审与已公开）。
+export async function topicSummary(env) {
+  const topic = await readTopic(env.STRINGS_BUCKET);
+  const tagged = topic.tag ? await db(env).prepare(`SELECT COUNT(*) AS n FROM submissions AS s WHERE s.purged_at = 0
+    AND s.status IN ('pending', 'approved') AND EXISTS (SELECT 1 FROM json_each(s.record, '$.tags') WHERE value = ?)`).bind(topic.tag).first('n') : 0;
+  return { topic, tagged: num(tagged) };
+}

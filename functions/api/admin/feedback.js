@@ -4,7 +4,7 @@ import { json, err, requireAdmin, cleanLine } from '../../_lib.js';
 import {
   normalizeFeedbackStatus,
 } from '../../_feedback.js';
-import { readAdminFeedbackList } from '../../_feedback-list.js';
+import { adminFeedbackList } from '../../_feedback-list.js';
 
 export async function onRequestGet(context) {
   const denied = await requireAdmin(context);
@@ -17,7 +17,7 @@ export async function onRequestGet(context) {
   if (!normalizeFeedbackStatus(status)) return err('反馈状态无效');
 
   try {
-    const result = await readAdminFeedbackList(env.STRINGS_BUCKET, status, env.ADMIN_TOKEN, { cursor: url.searchParams.get('cursor') || '' });
+    const result = await adminFeedbackList(env, status, { cursor: url.searchParams.get('cursor') || '' });
     return json({ ok: true, status, ...result }, result.indexing ? 202 : 200);
   } catch (error) {
     if (error?.indexing) return json({ ok: true, status, items: [], indexing: true, remaining: 1 }, 202);

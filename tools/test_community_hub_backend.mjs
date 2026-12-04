@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
+import { seedRecord, storeEnv, TEST_STORE } from './store-test-env.mjs';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import { onRequestGet as community } from '../functions/api/community.js';
@@ -9,7 +10,7 @@ import { anonymizeSubmission } from '../functions/_account-submissions.js';
 import { findCommunityRecord, rebuildCommunityAfterWrite } from '../functions/_lib.js';
 
 const origin = 'https://hub.test';
-const env = { STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: origin, ADMIN_TOKEN: 'local-test' };
+const env = { STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: origin, ADMIN_TOKEN: 'local-test', ...storeEnv() };
 const key = crypto.randomUUID();
 const approvedAt = Date.now();
 const sampleNow = approvedAt + 20 * 86400000;
@@ -169,16 +170,16 @@ isolatedBucket.afterGet = async () => {
 assert.deepEqual((await groupRead()).entries, [expectedGroup[1]]);
 const fetchBefore = globalThis.fetch;
 const legacy = crypto.randomUUID();
-await env.STRINGS_BUCKET.put('community/hidden/' + legacy + '.json', JSON.stringify({
+await seedRecord(env, 'community', 'hidden', {
   id: legacy, title: '历史隐藏稿', prompt: 'rain', images: [], publishedAt: 0,
-}));
+});
 assert.equal((await settings('publish', { id: legacy, status: 'hidden' })).status, 200);
 assert.equal((await browse('')).entries.find(entry => entry.id === legacy).firstPublishedAt, 0);
 const sparse = crypto.randomUUID();
-await env.STRINGS_BUCKET.put('community/pending/' + sparse + '.json', JSON.stringify({
+await seedRecord(env, 'community', 'pending', {
   id: sparse, prompt: 'legacy shared', negative: 'legacy negative', characterPrompts: [{ prompt: 'shared role' }],
   codexConsentVersion: 1, codexConsentAt: 1, images: [{ file: 'first.jpg', negative: 'own negative' }, { file: 'second.jpg' }],
-}));
+});
 assert.equal((await settings('approve', { id: sparse, edits: { coverIndex: 1, prompt: 'edited shared', negative: '', nominate: true } })).status, 200);
 const sparseItem = (await browse('')).entries.find(row => row.id === sparse);
 assert.equal(sparseItem.prompt, 'edited shared');
@@ -189,10 +190,10 @@ assert.deepEqual(promptValues(sparseNominee), [['edited shared', '', sparseItem.
 const crossover = crypto.randomUUID();
 const legacyForm = { title: 'two images', submitter: '', prompt: 'shared', negative: 'shared negative', category: '场景',
   tags: '', comment: 'updated note', adminNote: '', nsfw: false, coverIndex: 1 };
-await env.STRINGS_BUCKET.put('community/pending/' + crossover + '.json', JSON.stringify({
+await seedRecord(env, 'community', 'pending', {
   id: crossover, title: legacyForm.title, prompt: legacyForm.prompt, negative: legacyForm.negative,
   images: [{ file: 'first.jpg', rawTag: 'first only', negative: '' }, { file: 'second.jpg', rawTag: 'second', negative: 'second negative' }],
-}));
+});
 // 9b4b7c0 的审核表单仅换封面和说明也会回送这两个未改过的顶层字段。
 assert.equal((await settings('approve', { id: crossover, edits: legacyForm })).status, 200);
 const current = async () => (await browse('')).entries.find(row => row.id === crossover);
@@ -250,13 +251,13 @@ assert.equal((await publicWork()).authorUrl, '');
 const bucket = env.STRINGS_BUCKET;
 const legacyHash = 'a'.repeat(64);
 const legacyMatch = crypto.randomUUID();
-await bucket.put(`community/approved/${legacyMatch}.json`, JSON.stringify({
+await seedRecord(env, 'community', 'approved', {
   id: legacyMatch, images: [{ file: 'matching.jpg', contentHash: legacyHash }],
-}));
+});
 const pendingMatch = crypto.randomUUID();
-await bucket.put(`community/pending/${pendingMatch}.json`, JSON.stringify({
+await seedRecord(env, 'community', 'pending', {
   id: pendingMatch, images: [{ file: 'matching.jpg', contentHash: legacyHash }],
-}));
+});
 await rebuildCommunityAfterWrite(env);
 const get = bucket.get.bind(bucket);
 let readApprovedLegacy = 0;
@@ -269,6 +270,8 @@ const match = rows => rows.find(row => row.id === pendingMatch).duplicateImages;
 try {
   assert.deepEqual(match(await pendingRows()), [{ index: 0, ids: [legacyMatch] }]);
   assert.equal(readApprovedLegacy, 0);
+  // D1 存储下查重直接查图片摘要表，没有加密索引可测。
+  if (TEST_STORE === 'd1') throw Object.assign(new Error(), { skipped: true });
   const snapshot = await bucket.head('community/community.json');
   const hintKey = `community/review-hints/v1/${snapshot.customMetadata.reviewHints}.bin`;
   const index = await bucket.get(hintKey);
@@ -276,5 +279,7 @@ try {
   await bucket.delete(hintKey);
   assert.deepEqual(match(await pendingRows()), [{ index: 0, ids: [legacyMatch] }]);
   assert.equal(readApprovedLegacy, 1, '旧聚合或缺失索引保留原有查重提示');
+} catch (error) {
+  if (!error.skipped) throw error;
 } finally { bucket.get = get; }
 console.log('community hub moderation, private ownership, activity, consent, retries and notification: PASS');

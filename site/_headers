@@ -43,6 +43,9 @@
 /assets/admin/*.js
   Cache-Control: no-cache
 
+/assets/admin2/*
+  Cache-Control: no-cache
+
 # 审核页：私密页面不缓存，并禁止被外站嵌入（防止套进别人的页面诱导点按钮）。
 # Pages 会把 /review.html 308 到 /review，浏览器最终拿到的是 /review 的响应，两条都要写。
 /review
@@ -51,6 +54,17 @@
   Content-Security-Policy: frame-ancestors 'none'
 
 /review.html
+  Cache-Control: no-store
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
+
+# 新后台（存储切到 D1 后启用）：同审核页
+/admin
+  Cache-Control: no-store
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
+
+/admin.html
   Cache-Control: no-store
   X-Frame-Options: DENY
   Content-Security-Policy: frame-ancestors 'none'

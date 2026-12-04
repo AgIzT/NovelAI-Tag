@@ -2,7 +2,7 @@
 
 import { communitySnapshot, duplicateHints } from './_community-hub.js';
 import { communityEntryId } from '../site/assets/community/constants.js';
-import { readCanonical, writeCanonical, listRecordMetadata, readListedRecords } from './_record-store.js';
+import { readRecord, writeRecord, listRecords, storeMode, approvedDuplicateCandidates } from './_store.js';
 import { recordIndexPrefix } from './_record-index.js';
 import { readReviewHintIndex, writeReviewHintIndex, removeReviewHintIndex } from './_community-review-hints.js';
 
@@ -347,6 +347,12 @@ export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
   if (has('nsfw')) rec.nsfw = !!e.nsfw;
   if (has('coverIndex')) rec.coverIndex = clampIndex(e.coverIndex, rec.images.length);
   if (has('adminNote')) rec.adminNote = cleanText(e.adminNote, LIMITS.comment);
+  // 关联法典词条（社区返图挂在哪个词条下）；null 或空值清除。
+  if (has('refEntry')) {
+    const ref = e.refEntry == null || e.refEntry === '' ? null : communityRef(e.refEntry);
+    if (e.refEntry && !ref) return { error: '法典词条无效' };
+    rec.refEntry = ref;
+  }
   if (!rec.prompt) return { error: 'Prompt 不能为空' };
   rec.title = defaultSubmissionTitle({ title: titleInput, category: rec.category, prompt: rec.prompt });
   rec.updatedAt = now;
@@ -406,9 +412,11 @@ export async function readCommunityRecord(env, status, id) {
 export async function findCommunityRecord(env, id, statuses = COMMUNITY_STATUSES) {
   if (!validId(id)) return null;
   const search = (Array.isArray(statuses) ? statuses : [statuses]).map(s => normCommunityStatus(s, '')).filter(Boolean);
-  const current = await readCanonical(env.STRINGS_BUCKET, 'community', id);
+  const current = await readRecord(env, 'community', id);
   if (current) return !current.deleted && search.includes(current.status)
     ? { ...current, record: normalizeCommunityRecord(current.record, current.status) } : null;
+  // 旧目录副本只在 R2 里有；搬进 D1 时已一并导入。
+  if (await storeMode(env) === 'd1') return null;
   for (const status of search) {
     const key = communityRecordKey(status, id);
     const object = await env.STRINGS_BUCKET.get(key);
@@ -420,16 +428,17 @@ export async function findCommunityRecord(env, id, statuses = COMMUNITY_STATUSES
 }
 
 export async function listCommunityRecords(env, status) {
-  const metadata = await listRecordMetadata(env.STRINGS_BUCKET, 'community', [status]);
-  const records = await readListedRecords(env.STRINGS_BUCKET, metadata);
+  const records = await listRecords(env, 'community', [status]);
   return records.filter(item => item.status === status).map(item => item.record);
 }
 
 export async function communityDuplicateHints(env, records, pending = records, includeApproved = false) {
   const hashes = new Set(records.flatMap(record => (record.images || []).map(image => image?.contentHash).filter(Boolean)));
   if (!hashes.size) return records;
+  const pendingIds = new Set(pending.map(record => record.id));
   const approved = includeApproved
-    ? (await readReviewHintIndex(env, hashes, new Set(pending.map(record => record.id)))) ?? await listCommunityRecords(env, 'approved')
+    ? (await approvedDuplicateCandidates(env, hashes, pendingIds)) ?? (await readReviewHintIndex(env, hashes, pendingIds))
+      ?? await listCommunityRecords(env, 'approved')
     : [];
   return duplicateHints(records, [...pending, ...approved]);
 }
@@ -437,7 +446,7 @@ export async function communityDuplicateHints(env, records, pending = records, i
 export async function writeCommunityRecord(env, status, record, found) {
   if (!found) throw new Error('Missing expected community record version');
   const rec = normalizeCommunityRecord(record, status);
-  await writeCanonical(env.STRINGS_BUCKET, 'community', rec.id, found, { status: rec.status, record: rec });
+  await writeRecord(env, 'community', rec.id, found, { status: rec.status, record: rec });
   return rec;
 }
 
@@ -465,7 +474,7 @@ export async function recoverLegacyPublicHistory(env, found) {
   }
   if (!wasPublished) return found;
   // 同说明重试或后台旧操作可能只重建快照；先按原版本保存证据，以免重建抹掉唯一线索。
-  return writeCanonical(bucket, 'community', id, found, { status: found.status, record: { ...found.record, wasPublished: true } });
+  return writeRecord(env, 'community', id, found, { status: found.status, record: { ...found.record, wasPublished: true } });
 }
 
 export async function rebuildCommunityAfterWrite(env) {
@@ -586,7 +595,8 @@ export async function rebuildCommunity(env) {
     else console.log(JSON.stringify(log));
     // 同内容、同毫秒的重建也必须改变对象字节，防止 ETag 重复放行旧快照。
     const revision = crypto.randomUUID();
-    const reviewHints = await writeReviewHintIndex(env, revision, records);
+    // D1 下查重直接查 submission_images 表，不再另存加密查重索引。
+    const reviewHints = await storeMode(env) === 'd1' ? '' : await writeReviewHintIndex(env, revision, records);
     records.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     const entries = records.map(r => toEntry(env, r));
     const categories = communityCategoriesFromEntries(entries);

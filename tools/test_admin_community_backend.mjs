@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { findCommunityRecord } from '../functions/_lib.js';
 import { MemoryR2 as MemoryR2Base } from './memory-r2-test-harness.mjs';
+import { seedRecord, storeEnv, TEST_STORE } from './store-test-env.mjs';
 
 import {
   onRequestGet as adminGet,
@@ -38,6 +39,7 @@ const env = {
   STRINGS_BUCKET: bucket,
   STRINGS_PUBLIC_BASE: 'https://cdn.example.test',
   ADMIN_TOKEN: 'test-token',
+  ...storeEnv(),
 };
 
 function record(id, status, fields = {}) {
@@ -54,7 +56,7 @@ function record(id, status, fields = {}) {
 }
 
 async function seed(id, status, fields) {
-  await bucket.put(`community/${status}/${id}.json`, JSON.stringify(record(id, status, fields)));
+  await seedRecord(env, 'community', status, record(id, status, fields));
 }
 
 function context(method, path, body) {
@@ -100,7 +102,8 @@ const stats = await responseJson(await adminGet(context('GET', 'stats')));
 assert.deepEqual(stats.counts, { pending: 1, approved: 1, hidden: 1, rejected: 1, deleted: 1 });
 assert.equal(stats.total, 5);
 assert.equal(stats.images, 5);
-assert.equal(bucket.maxActiveStatusLists, 5, 'stats should list all five statuses concurrently');
+// D1 存储下统计直接查表，不再列 R2 目录。
+if (TEST_STORE === 'r2') assert.equal(bucket.maxActiveStatusLists, 5, 'stats should list all five statuses concurrently');
 
 await seed('20000001', 'pending');
 await seed('20000002', 'pending');
