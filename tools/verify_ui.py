@@ -2006,7 +2006,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             raise CheckFailed(f"Mobile onboarding text is wrong: {steps}")
 
         try:
-            # 收藏为空：有下一步，没有用不上的控件
+            # 收藏为空：有下一步，没有用不上的控件。「登录同步云端」是账号槽位，账号功能开着才显示，
+            # 说明句随之换成云同步版；没开时只剩「返回法典」「恢复收藏」和本机浏览器的原句
             cdp.eval(reset)
             navigate(cdp, base + "?codex=suozhang")
             wait_for(cdp, ready, "book before favorites")
@@ -2014,18 +2015,22 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             wait_for(cdp, "Boolean(document.querySelector('#empty .empty-actions'))", "empty favorites actions", timeout=10)
             shown = cdp.eval("""(() => {
   const vis = sel => { const el = document.querySelector(sel); return Boolean(el && el.getClientRects().length); };
-  return { buttons: [...document.querySelectorAll('#empty .empty-actions button')].map(n => n.textContent), text: document.querySelector('#empty').textContent, sort: vis('.favorites-desktop-controls'), sources: vis('#favoritesSources'), more: vis('.favorites-head-more') };
+  const buttons = [...document.querySelectorAll('#empty .empty-actions button')];
+  return { buttons: buttons.filter(n => n.getClientRects().length).map(n => n.textContent), text: document.querySelector('#empty').textContent, sort: vis('.favorites-desktop-controls'), sources: vis('#favoritesSources'), more: vis('.favorites-head-more') };
 })()""")
-            if shown["buttons"] != ["返回法典", "恢复收藏"] or shown["sort"] or shown["sources"] or not shown["more"] or "本机浏览器" not in shown["text"]:
+            account_on = shown["buttons"][:1] == ["登录同步云端"]
+            expected_buttons = (["登录同步云端"] if account_on else []) + ["返回法典", "恢复收藏"]
+            expected_note = "登录账号可跨设备同步" if account_on else "本机浏览器"
+            if shown["buttons"] != expected_buttons or shown["sort"] or shown["sources"] or not shown["more"] or expected_note not in shown["text"]:
                 raise CheckFailed(f"Empty favorites state is wrong: {shown}")
             # 恢复收藏打开备份面板，关闭后焦点回到按钮。进入收藏页后还有一次异步重绘，等它过去
             settle(cdp, 800)
-            cdp.eval("(() => { const b = document.querySelectorAll('#empty .empty-actions button')[1]; b.focus(); b.click(); return true; })()")
+            cdp.eval("(() => { const b = [...document.querySelectorAll('#empty .empty-actions button')].find(n => n.textContent === '恢复收藏'); b.focus(); b.click(); return true; })()")
             wait_for(cdp, "document.querySelector('#favoritesBackupPanel')?.classList.contains('show')", "backup from empty favorites")
             cdp.eval("document.querySelector('#favoritesBackupClose').click(); true")
             wait_for(cdp, "!document.querySelector('#favoritesBackupPanel')?.classList.contains('show') && document.activeElement?.textContent === '恢复收藏'", "focus returns to restore button")
             # 返回法典回到原来那本书
-            cdp.eval("document.querySelectorAll('#empty .empty-actions button')[0].click(); true")
+            cdp.eval("[...document.querySelectorAll('#empty .empty-actions button')].find(n => n.textContent === '返回法典').click(); true")
             # 这一步刚好落在开场包期间（整本还没到），兼当「开场包期间进收藏再返回」的回归。
             wait_for(cdp, ready + " && !document.body.classList.contains('favorites-library-view') && history.state?.route?.codex === 'suozhang'", "back to the book", timeout=15)
             # 有收藏后控件回来
