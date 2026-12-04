@@ -53,7 +53,9 @@ function render(root) {
   const beat = mod?.heartbeat;
   root.innerHTML = `<div class="two">
     <div class="stack">
-      <section class="card"><div class="card-head"><h2>共创机审</h2><span class="grow"></span>${mod?.online && beat?.available === false
+      <section class="card"><div class="card-head"><h2>共创机审</h2><span class="grow"></span>${mod?.online && beat?.blocked
+        ? '<span class="chip amber dot">每日自检没过 · 自动处理暂停</span>'
+        : mod?.online && beat?.available === false
         ? '<span class="chip amber dot">中转站断线 · 每小时探测一次</span>' : ''}${mod
         ? `<span class="chip ${mod.online ? 'green' : 'red'} dot">${mod.online ? '服务在线' : '服务离线'}${beat?.at ? ' · ' + when(beat.at) : ''}</span>` : ''}</div>
         <div class="card-body">${mod ? `<div class="modes">${MODES.map(([key, text]) =>

@@ -92,7 +92,7 @@ export async function readModerationHeartbeat(bucket) {
     const value = await object.json();
     const at = Number(value?.at) || 0;
     return at ? { at, runner: cleanLine(value.runner, 60), model: cleanLine(value.model, 80), policy: cleanLine(value.policy, 40),
-      protocol: Number(value.protocol) || 1, available: value.available !== false } : null;
+      protocol: Number(value.protocol) || 1, available: value.available !== false, blocked: value.blocked === true } : null;
   } catch {
     return null;
   }
@@ -105,7 +105,9 @@ export function moderationReviewProtocol(request) {
 export async function touchModerationHeartbeat(bucket, request, now = Date.now()) {
   const header = name => cleanLine(request.headers.get(name), 80);
   const value = { at: now, runner: header('x-moderation-runner'), model: header('x-moderation-model'), policy: header('x-moderation-policy'),
-    protocol: moderationReviewProtocol(request), available: header('x-moderation-available') !== '0' };
+    protocol: moderationReviewProtocol(request), available: header('x-moderation-available') !== '0',
+    // 自动处理下每日自检没过、服务器停审：后台显示原因，投稿提醒照常推（服务器同时报不可用）。
+    blocked: header('x-moderation-blocked') === '1' };
   try { return Boolean(await bucket.put(MODERATION_HEARTBEAT_KEY, JSON.stringify(value), JSON_META)); }
   catch { console.warn(JSON.stringify({ event: 'moderation_heartbeat_unwritable' })); }
   return false;
@@ -209,10 +211,13 @@ function normImageVerdict(image) {
     consistent: ['yes', 'partial', 'no'].includes(v.consistent) ? v.consistent : '',
     contradictions: clampInt(v.contradictions, 999),
     judged: clampInt(v.judged, 999),
-    signature: ['ok', 'bad', 'none'].includes(v.signature) ? v.signature : '',
+    signature: ['ok', 'bad', 'swapped', 'none'].includes(v.signature) ? v.signature : '',
     wdExplicit: Math.round(Math.max(0, Math.min(1, Number(v.wdExplicit) || 0)) * 1000) / 1000,
     flags: (Array.isArray(v.flags) ? v.flags : []).slice(0, 8).map(flag => cleanLine(flag, 40)).filter(Boolean),
     reason: cleanLine(v.reason, 160),
+    // 哪条渠道、哪个模型判的：主备模型判定口径不同，对账要分开看。
+    model: cleanLine(v.model, 80),
+    channel: cleanLine(v.channel, 40),
   };
 }
 

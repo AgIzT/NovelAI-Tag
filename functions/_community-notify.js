@@ -10,9 +10,23 @@ const NOTICES = {
   appeal: { type: 'community_appeal', title: '法典图鉴 · 有作者请求人工复审', text: '一篇被机审退回的共创投稿，作者请求人工复审，已排到待审列表最前。' },
 };
 
+// 作者请求复审每篇只有一次，不走 15 分钟冷却，免得被刚推过的投稿提醒吞掉。
+const URGENT = new Set(['appeal']);
+
 export async function queueCommunityNotification(env, record, kind = 'submission') {
   if (!hasNotificationChannel(env)) return;
   const notice = NOTICES[kind] || NOTICES.submission;
+  if (URGENT.has(kind)) {
+    try {
+      await sendNotification(env, {
+        id: record.id, type: notice.type, receivedAt: new Date().toISOString(), title: notice.title,
+        desp: `${notice.text}\n\nhttps://novelai.quicktagcloud.com/review.html`,
+      });
+    } catch {
+      console.warn(JSON.stringify({ event: 'community_notification_failed', id: record.id }));
+    }
+    return;
+  }
   const bucket = env.STRINGS_BUCKET;
   try {
     const now = Date.now();
@@ -56,9 +70,10 @@ export async function sendModerationAlert(env, text) {
 }
 
 // 新投稿或改说明退回待审时调用。机审在自动处理且服务器在线时先不推，等转人工再推。
+// 请求过人工复审的稿机审不再看，没有「转人工」那一下，所以照常推。
 export async function notifyCommunitySubmission(env, record) {
   try {
-    if (await moderationDefersNotice(env)) return;
+    if (!record?.appeal && await moderationDefersNotice(env)) return;
   } catch { /* 读不到开关就照旧推 */ }
   await queueCommunityNotification(env, record, 'submission');
 }

@@ -9,11 +9,12 @@ export const MODERATION_MODE_LABELS = { off: '关', shadow: '只给建议', enfo
 const DECISION_LABELS = { approve: '通过', reject: '退回', hold: '转人工' };
 const REJECT_LABELS = { scale: '尺度', gore: '重口', mismatch: '图文不符' };
 const CONSISTENT_LABELS = { yes: '一致', partial: '部分一致', no: '不一致' };
-const SIGNATURE_LABELS = { ok: '签名通过', bad: '签名不符', none: '无签名' };
+const SIGNATURE_LABELS = { ok: '签名通过', bad: '签名不符', swapped: '签名原图换了提示词', none: '无签名' };
 // 服务器端 工具箱/共创机审 写的标记代号。
 const FLAG_LABELS = {
   injection: '注入', minor: '幼态', realistic: '写实照片', spam: '广告或二维码', screenshot: '截图或表情包',
   artist_only: '只有画师串', refused: '模型拒答', failed: '调用失败', daily_cap: '当日额度用完', comment_contact: '说明里有链接或联系方式',
+  orig_mismatch: '原图和展示图不同', prompt_swapped: '签名原图换了提示词', too_many_tags: '提示词过长',
 };
 
 // 当前的自动处理、历史自动处理和只给建议各自显示。
@@ -89,7 +90,7 @@ function imageLine(v, listed) {
     `WD 露骨 ${Number(v.wdExplicit || 0).toFixed(2)}`,
     ...(v.flags || []).map(flag => FLAG_LABELS[flag] || flag),
   ].filter(Boolean);
-  return `<li><b>图 ${Number(v.index) + 1}</b> ${escHtml(parts.join(' · '))}${reason ? `<br><span>${escHtml(reason)}</span>` : ''}</li>`;
+  return `<li><b>图 ${Number(v.index) + 1}</b> ${escHtml([...new Set(parts)].join(' · '))}${reason ? `<br><span>${escHtml(reason)}</span>` : ''}</li>`;
 }
 
 /* ---- 侧栏开关 ---- */
@@ -98,13 +99,18 @@ function providerUnavailable(status) {
   return status?.online && status.heartbeat?.available === false;
 }
 
+// 服务器报不可用有两种原因：每日自检没过停审，或中转站断线。
+function unavailableText(status) {
+  return status.heartbeat?.blocked ? '每日自检没过，自动处理暂停' : '中转站暂不可用';
+}
+
 function onlineText(status) {
   const beat = status?.heartbeat;
   if (!beat?.at) return '服务器还没连上过';
   const minutes = Math.max(0, Math.round((Date.now() - beat.at) / 60000));
   const when = minutes < 1 ? '刚刚' : minutes < 60 ? `${minutes} 分钟前` : formatDate(beat.at);
   const detail = [beat.model, beat.policy].filter(Boolean).join(' · ');
-  const provider = providerUnavailable(status) ? '，中转站暂不可用' : '';
+  const provider = providerUnavailable(status) ? '，' + unavailableText(status) : '';
   return `服务器${status.online ? '在线' : '离线'}${provider}，上次心跳：${when}${detail ? `（${detail}）` : ''}`;
 }
 
@@ -113,7 +119,7 @@ function navText(status) {
   const mode = MODERATION_MODE_LABELS[status.mode] || '关';
   if (status.mode === 'off') return mode;
   if (!status.online) return `${mode} · 离线`;
-  return providerUnavailable(status) ? `${mode} · 中转站暂不可用` : mode;
+  return providerUnavailable(status) ? `${mode} · ${unavailableText(status)}` : mode;
 }
 
 export function bindModerationSwitch(onError) {
