@@ -16,8 +16,9 @@ export function modNote(s) {
   const code = m.decision === 'reject' && MOD_REJECT[m.rejectCode] ? ` · ${MOD_REJECT[m.rejectCode]}` : '';
   const reasons = Array.isArray(m.reasons) ? m.reasons : [];
   const category = m.suggestedCategory && m.suggestedCategory !== catOf(s) ? `<br>建议分类：${esc(m.suggestedCategory)}` : '';
+  const rerun = m.rerunAt ? `<br>已安排重新机审 · ${when(m.rerunAt)}` : '';
   return `<div class="note ${tone}"><b>${label}${code}</b>${reasons.length === 1 ? '：' + esc(reasons[0]) : ''}`
-    + `${reasons.length > 1 ? `<ul>${reasons.map(reason => `<li>${esc(reason)}</li>`).join('')}</ul>` : ''}${category}</div>`;
+    + `${reasons.length > 1 ? `<ul>${reasons.map(reason => `<li>${esc(reason)}</li>`).join('')}</ul>` : ''}${category}${rerun}</div>`;
 }
 
 export function dupNote(s) {

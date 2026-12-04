@@ -5,7 +5,7 @@
 
 import { NSFW_SUBMISSIONS_CLOSED } from '../site/assets/community/constants.js';
 import {
-  err, cleanLine, findCommunityRecord, imagePromptFields, listCommunityRecords, normalizeCommunityRecord, COMMUNITY_CATEGORIES,
+  err, cleanLine, findCommunityRecord, imagePromptFields, listCommunityRecords, normalizeCommunityRecord, writeCommunityRecord, COMMUNITY_CATEGORIES,
   communityDuplicateHints,
   rebuildCommunityAfterWrite, validId, COMMUNITY_ASSET_KEY_RE, protectedCommunityContentType, PROTECTED_COMMUNITY_MEDIA_PREFIX,
 } from './_lib.js';
@@ -153,7 +153,8 @@ export async function moderationCandidates(env, limit, protocol) {
   for (const record of records) {
     if (record.withdrawnAt) continue;
     const digest = await moderationDigest(record);
-    if (record.moderation?.digest === digest && (Number(record.moderation.protocol) || 1) >= protocol) continue;
+    if (record.moderation?.digest === digest && (Number(record.moderation.protocol) || 1) >= protocol
+      && !record.moderation.rerunAt) continue;
     const found = await findCommunityRecord(env, record.id, ['pending']);
     if (found && !found.record.withdrawnAt) candidates.push(found);
     if (candidates.length >= limit) break;
@@ -248,6 +249,41 @@ export async function serveCommunityAsset(env, key) {
       ...(protectedImage && { 'cdn-cache-control': 'no-store', 'x-content-type-options': 'nosniff' }),
     },
   });
+}
+
+// 服务器因中转站断线没审成、写成转人工的稿。新版服务器给这类图标 offline；旧结论只有 failed 和这句理由。
+export const RELAY_FAILURE_REASON = '调用中转站失败';
+
+export function relayFailedHold(record) {
+  const moderation = record?.moderation;
+  if (!moderation || moderation.decision !== 'hold' || moderation.rerunAt || record.withdrawnAt) return false;
+  return (Array.isArray(moderation.images) ? moderation.images : []).some(image => {
+    const flags = Array.isArray(image?.flags) ? image.flags : [];
+    return flags.includes('offline') || (flags.includes('failed') && image.reason === RELAY_FAILURE_REASON);
+  });
+}
+
+export async function countRelayFailedHolds(env) {
+  return (await listCommunityRecords(env, 'pending')).filter(relayFailedHold).length;
+}
+
+// 维护者在后台点「重新机审」：给这类稿记上 rerunAt，下一轮取稿时重新交给服务器。
+// 服务器写回新结论时整个 moderation 换成新的，rerunAt 随之消失。
+export async function requestModerationRerun(env, now = Date.now()) {
+  const ids = [];
+  for (const listed of await listCommunityRecords(env, 'pending')) {
+    if (!relayFailedHold(listed)) continue;
+    const found = await findCommunityRecord(env, listed.id, ['pending']);
+    if (!found || !relayFailedHold(found.record)) continue;
+    try {
+      await writeCommunityRecord(env, 'pending', { ...found.record, moderation: { ...found.record.moderation, rerunAt: now } }, found);
+      ids.push(listed.id);
+    } catch (error) {
+      // 同一时刻作者改稿或服务器写回：这篇已有新状态，不用再安排。
+      if (Number(error?.status) !== 409) throw error;
+    }
+  }
+  return ids;
 }
 
 export async function moderationStatus(env) {

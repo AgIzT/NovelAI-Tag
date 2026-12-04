@@ -6,7 +6,7 @@
 import { json, err, requireAdmin, requireStorage, cleanLine } from '../../../_lib.js';
 import { storeMode } from '../../../_store.js';
 import { adminFeedbackList } from '../../../_feedback-list.js';
-import { moderationStatus } from '../../../_community-moderation.js';
+import { moderationStatus, countRelayFailedHolds, requestModerationRerun } from '../../../_community-moderation.js';
 import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList } from '../../../_admin-community.js';
 import { logOp, listOps } from '../../../_admin-ops.js';
 import {
@@ -48,7 +48,7 @@ export async function onRequestGet(context) {
     if (route === 'account') return json({ ok: true, ...await accountDetail(env, params.get('q')) });
     if (route === 'link-candidates') return json({ ok: true, items: await linkCandidates(env, params.get('q')) });
     if (route === 'ops') return json({ ok: true, items: await listOps(env, params.get('limit')) });
-    if (route === 'moderation') return json({ ok: true, moderation: await moderationStatus(env) });
+    if (route === 'moderation') return json({ ok: true, ...await moderationSummary(env) });
     if (route === 'topic') return json({ ok: true, ...await topicSummary(env) });
     if (route === 'feedback') {
       const status = String(params.get('status') || 'pending');
@@ -97,7 +97,15 @@ export async function onRequestPost(context) {
     }
     if (route === 'moderation') {
       await setModerationMode(env, cleanLine(body.mode, 20));
-      return json({ ok: true, moderation: await moderationStatus(env) });
+      return json({ ok: true, ...await moderationSummary(env) });
+    }
+    if (route === 'moderation/rerun') {
+      const ids = await requestModerationRerun(env);
+      if (ids.length) {
+        await logOp(env, { action: 'moderation-rerun', target: ids.length === 1 ? ids[0] : '',
+          summary: `重新机审 ${ids.length} 篇因中转站断线转人工的稿`, detail: { ids } });
+      }
+      return json({ ok: true, rerun: ids, ...await moderationSummary(env) });
     }
     if (route === 'topic') return json({ ok: true, ...await runCommunityMutation(env, 'topic', body) });
     if (route === 'rebuild') {
@@ -108,6 +116,11 @@ export async function onRequestPost(context) {
   } catch (error) {
     return failure(error);
   }
+}
+
+async function moderationSummary(env) {
+  const [moderation, relayHeld] = await Promise.all([moderationStatus(env), countRelayFailedHolds(env)]);
+  return { moderation, relayHeld };
 }
 
 // 保存后前端用返回的条目覆盖本地那一条，所以带上所属账号。

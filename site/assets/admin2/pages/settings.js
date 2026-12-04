@@ -29,6 +29,7 @@ async function load() {
   try {
     const data = await v2('moderation');
     D.settings.moderation = data.moderation;
+    D.settings.relayHeld = data.relayHeld;
     if (D.overview) D.overview.moderation = data.moderation;
   } catch (error) {
     D.settings.error = error.message;
@@ -37,16 +38,27 @@ async function load() {
   loadOps();
 }
 
+// 服务器因中转站断线没审成、写成转人工的稿，可以重新交给机审。
+function rerunRow(s) {
+  const held = Number(s.relayHeld) || 0;
+  const off = s.moderation?.mode === 'off';
+  return `<div style="display:flex;align-items:center;gap:12px;margin-top:14px">
+    <span style="flex:1">因中转站断线转人工：${held} 篇${held && off ? '<br><small class="muted">机审关着，拨到「只给建议」或「自动处理」后才会重审。</small>' : ''}</span>
+    <button class="btn" data-act="rerun" ${held ? '' : 'disabled'}>重新机审</button></div>`;
+}
+
 function render(root) {
   const s = D.settings || {};
   const mod = s.moderation;
   const beat = mod?.heartbeat;
   root.innerHTML = `<div class="two">
     <div class="stack">
-      <section class="card"><div class="card-head"><h2>共创机审</h2><span class="grow"></span>${mod
+      <section class="card"><div class="card-head"><h2>共创机审</h2><span class="grow"></span>${mod?.online && beat?.available === false
+        ? '<span class="chip amber dot">中转站断线 · 每小时探测一次</span>' : ''}${mod
         ? `<span class="chip ${mod.online ? 'green' : 'red'} dot">${mod.online ? '服务在线' : '服务离线'}${beat?.at ? ' · ' + when(beat.at) : ''}</span>` : ''}</div>
         <div class="card-body">${mod ? `<div class="modes">${MODES.map(([key, text]) =>
-          `<label class="mode"><input type="radio" name="mod" value="${key}" ${mod.mode === key ? 'checked' : ''}><span><b>${MODERATION_MODES[key]}</b><small>${text}</small></span></label>`).join('')}</div>`
+          `<label class="mode"><input type="radio" name="mod" value="${key}" ${mod.mode === key ? 'checked' : ''}><span><b>${MODERATION_MODES[key]}</b><small>${text}</small></span></label>`).join('')}</div>
+          ${rerunRow(s)}`
           : s.error ? `<p role="alert" style="margin:0;color:var(--danger-text)">机审设置没有读出来：${esc(s.error)}</p>` : '<p class="muted" role="status" style="margin:0">正在读取…</p>'}</div></section>
       <section class="card"><div class="card-head"><h2>维护</h2></div>
         <div class="card-body" style="display:flex;align-items:center;gap:12px"><span style="flex:1">公开列表和投稿状态对不上时，重建一次公开列表。</span>
@@ -70,6 +82,7 @@ function setMode(mode) {
     request: () => v2Post('moderation', { mode }),
     done: data => {
       s.moderation = data.moderation;
+      s.relayHeld = data.relayHeld;
       if (D.overview) D.overview.moderation = data.moderation;
       loadOps();
     },
@@ -78,8 +91,32 @@ function setMode(mode) {
   bus.render();
 }
 
+function rerun() {
+  const s = D.settings;
+  const prev = s.relayHeld;
+  save('重新机审断线转人工的稿', {
+    apply: () => { s.relayHeld = 0; },
+    revert: () => { s.relayHeld = prev; },
+    request: () => v2Post('moderation/rerun'),
+    done: data => {
+      s.moderation = data.moderation;
+      s.relayHeld = data.relayHeld;
+      if (D.overview) D.overview.moderation = data.moderation;
+      toast(data.rerun.length ? `已安排 ${data.rerun.length} 篇重新机审` : '没有要重新机审的稿');
+      loadOps();
+      bus.render();
+    },
+  });
+  bus.render();
+}
+
 function click(event) {
-  if (event.target.closest('[data-act]')?.dataset.act !== 'rebuild') return false;
+  const act = event.target.closest('[data-act]')?.dataset.act;
+  if (act === 'rerun') {
+    rerun();
+    return true;
+  }
+  if (act !== 'rebuild') return false;
   save('重建公开列表', {
     apply: () => {},
     revert: () => {},

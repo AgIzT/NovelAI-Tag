@@ -8,7 +8,10 @@ import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functio
 import { onRequestGet as modGet, onRequestPost as modPost } from '../functions/api/moderate/community/[[path]].js';
 import { notifyCommunitySubmission } from '../functions/_community-notify.js';
 import { findCommunityRecord } from '../functions/_lib.js';
-import { MODERATION_HEARTBEAT_KEY, MODERATION_REJECT_REASONS, MODERATION_SETTINGS_KEY } from '../functions/_community-moderation.js';
+import {
+  MODERATION_HEARTBEAT_KEY, MODERATION_REJECT_REASONS, MODERATION_SETTINGS_KEY,
+  relayFailedHold, countRelayFailedHolds, requestModerationRerun,
+} from '../functions/_community-moderation.js';
 
 // 共创机审：审核口令、拉稿、取图、写回结论（三档开关）、降档、通知分支、投稿限频。
 
@@ -120,6 +123,36 @@ assert.equal((await admin('update', { id: first.id, status: 'pending', edits: { 
 data = await pull();
 assert.equal(data.items[0].id, first.id);
 assert.equal(data.items[0].previous.decision, 'hold');
+
+// 中转站断线没审成、转人工的稿：安排重新机审后重新送审，新结论写回后不再带重审标记
+const offline = await newPost({ title: '断线稿' });
+const relayHold = (target, flags, reason) => verdict(target, 'hold', { reasons: [`图 1：${reason}`],
+  images: [{ index: 0, outcome: 'hold', flags, reason }] });
+const pullOne = async postId => (await pull()).items.find(entry => entry.id === postId);
+reply = await write([relayHold(await pullOne(offline.id), ['offline'], '调用中转站失败')]);
+assert.equal(reply.results[0].ok, true);
+assert.equal(await pullOne(offline.id), undefined, '写回转人工后不再送审');
+found = await findCommunityRecord(env, offline.id);
+assert.equal(relayFailedHold(found.record), true);
+const withImage = (flags, reason) => ({ ...found.record, moderation: { ...found.record.moderation, images: [{ flags, reason }] } });
+assert.equal(relayFailedHold(withImage(['failed'], '调用中转站失败')), true, '旧版服务器的结论也认');
+for (const [flags, reason] of [[['refused'], '模型拒答或输出不合规'], [['daily_cap'], '当日额度用完，没有调用模型'], [['failed'], '读不到图片']]) {
+  assert.equal(relayFailedHold(withImage(flags, reason)), false, reason);
+}
+assert.equal(relayFailedHold({ ...found.record, withdrawnAt: 1 }), false);
+assert.equal(await countRelayFailedHolds(env), 1);
+assert.deepEqual(await requestModerationRerun(env, 1234), [offline.id]);
+assert.deepEqual(await requestModerationRerun(env), [], '已安排的不重复安排');
+assert.equal(await countRelayFailedHolds(env), 0);
+assert.equal((await findCommunityRecord(env, offline.id)).record.moderation.rerunAt, 1234);
+const again = await pullOne(offline.id);
+assert.ok(again, '安排后重新送审');
+reply = await write([verdict(again, 'approve')]);
+assert.equal(reply.results[0].ok, true);
+found = await findCommunityRecord(env, offline.id);
+assert.equal(found.record.moderation.decision, 'approve');
+assert.ok(!('rerunAt' in found.record.moderation), '新结论写回后不再带重审标记');
+assert.equal(await pullOne(offline.id), undefined);
 
 // ---- 自动处理 ----
 await setMode('enforce');

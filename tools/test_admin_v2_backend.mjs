@@ -266,6 +266,23 @@ try {
   assert.equal(topic.tagged, 1);
   await ok('POST', 'rebuild', { body: {} });
 
+  /* ---- 因中转站断线转人工的稿：重新机审 ---- */
+  const relayImage = (flags, reason) => ({ decision: 'hold', reasons: [`图 1：${reason}`], images: [{ index: 0, outcome: 'hold', flags, reason }] });
+  await seed('relay', 'pending', { moderation: relayImage(['offline'], '调用中转站失败') });
+  await seed('relay-old', 'pending', { moderation: relayImage(['failed'], '调用中转站失败') });
+  await seed('refused', 'pending', { moderation: relayImage(['refused'], '模型拒答或输出不合规') });
+  await seed('unreadable', 'pending', { moderation: relayImage(['failed'], '读不到图片') });
+  assert.equal((await ok('GET', 'moderation')).relayHeld, 2);
+  const rerun = await ok('POST', 'moderation/rerun', { body: {} });
+  assert.deepEqual([...rerun.rerun].sort(), [id('relay'), id('relay-old')].sort());
+  assert.equal(rerun.relayHeld, 0);
+  assert.equal(rerun.moderation.mode, 'shadow');
+  assert.deepEqual((await ok('POST', 'moderation/rerun', { body: {} })).rerun, [], '已安排的不重复安排');
+  const rerunItem = (await ok('GET', 'submission', { query: `id=${id('relay')}` })).item;
+  assert.equal(rerunItem.moderation.rerunAt, Date.now());
+  assert.equal(rerunItem.moderation.decision, 'hold');
+  assert.ok(!(await ok('GET', 'submission', { query: `id=${id('refused')}` })).item.moderation.rerunAt);
+
   assert.deepEqual(opsSummaries(), [
     `关联「水彩小镇」「星空下的图书馆」到 UID ${bobUid}`,
     `解除「星空下的图书馆」和 UID ${bobUid} 的关联`,
@@ -278,9 +295,10 @@ try {
     '征集话题改为「雨夜光影」#雨夜光影',
     '修改「星空下的图书馆」：标签',
     '重建公开列表',
+    '重新机审 2 篇因中转站断线转人工的稿',
   ]);
   const ops = await ok('GET', 'ops', { query: 'limit=3' });
-  assert.deepEqual(ops.items.map(item => item.summary), ['重建公开列表', '修改「星空下的图书馆」：标签', '征集话题改为「雨夜光影」#雨夜光影']);
+  assert.deepEqual(ops.items.map(item => item.summary), ['重新机审 2 篇因中转站断线转人工的稿', '重建公开列表', '修改「星空下的图书馆」：标签']);
 
   /* ---- 反馈分页附三组计数 ---- */
   const feedback = await ok('GET', 'feedback', { query: 'status=pending' });
