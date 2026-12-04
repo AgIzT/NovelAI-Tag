@@ -90,7 +90,7 @@ function handleDrag(event) {
   if (!overlay) {
     overlay = document.createElement('div');
     overlay.className = 'community-drop-message';
-    overlay.textContent = '松开投稿到共创广场';
+    overlay.textContent = '松开投稿到社区绘集';
     document.body.appendChild(overlay);
   }
   overlay.hidden = false;

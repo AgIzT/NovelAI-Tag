@@ -1,7 +1,7 @@
 // 关联对话框：从账号进（挑投稿）或从投稿进（找账号），两步：选择 → 确认。
 
 import { D, STATUS, sub, cover } from '../state.js';
-import { $, esc, day, toast } from '../ui.js';
+import { $, esc, day, toast, byline } from '../ui.js';
 import { v2, v2Post } from '../api.js';
 import { save } from '../queue.js';
 import { ph, hydrateImages } from '../media.js';
@@ -83,7 +83,7 @@ function render() {
       const other = s.owner && s.owner.uid !== a.uid;
       const mine = s.owner && s.owner.uid === a.uid;
       return `<label class="pick ${s.owner ? 'off' : ''}">${s.owner ? '<span style="width:16px"></span>' : `<input type="checkbox" data-pick="${esc(s.id)}" ${L.picked.has(s.id) ? 'checked' : ''}>`}
-        ${ph(s.cover)}<div><b>${esc(s.title)}</b><small>${s.submitter ? esc(s.submitter) : '未署名'} · 投稿于 ${day(s.createdAt)} · ${STATUS[s.status] || ''}</small></div>
+        ${ph(s.cover)}<div><b>${esc(s.title)}</b><small>${esc(byline(s))} · 投稿于 ${day(s.createdAt)} · ${STATUS[s.status] || ''}</small></div>
         ${other ? `<span class="chip">已在 UID ${esc(s.owner.uid ?? '?')} 下</span>` : mine ? '<span class="chip green">已在这个账号下</span>' : ''}</label>`;
     }).join('');
     body = `<input class="input" id="linkQ" placeholder="标题、投稿人或投稿编号" value="${esc(L.q)}" autocomplete="off" style="margin-bottom:8px">
@@ -101,7 +101,7 @@ function render() {
   } else {
     const items = [...L.picked.values()];
     body = `<div class="confirm-sum">把 <b>${items.length} 篇</b>投稿关联到 <b class="mono">UID ${esc(a.uid)}</b>（${esc(a.emailMasked)}）</div>
-      ${items.map(s => `<div class="pick">${ph(s.cover)}<div><b>${esc(s.title)}</b><small>署名 ${s.submitter ? esc(s.submitter) : '未署名'}${s.authorUrl ? ' · ' + esc(s.authorUrl) : ''} · 投稿于 ${day(s.createdAt)}</small></div></div>`).join('')}
+      ${items.map(s => `<div class="pick">${ph(s.cover)}<div><b>${esc(s.title)}</b><small>署名 ${esc(byline(s))}${s.authorUrl ? ' · ' + esc(s.authorUrl) : ''} · 投稿于 ${day(s.createdAt)}</small></div></div>`).join('')}
       <p class="muted" style="font-size:13px;margin:10px 0 0">关联后作者能在「我的投稿」里修改说明和撤回；注销账号时按作者的选择撤回或转匿名。</p>`;
     foot = `<button class="btn" data-act="link-back">上一步</button><button class="btn primary" data-act="link-confirm">确认关联</button>`;
   }

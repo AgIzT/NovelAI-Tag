@@ -75,7 +75,7 @@ try {
   assert.equal(book.entries[1].liked, false);
   assert.deepEqual(await list('?view=activity'), { available: true, weekCount: 1, dayCount: 1 });
   assert.deepEqual((await list('?view=returns&codexId=test&entryId=artist')).entries.map(e => e.id), [published.id]);
-  assert.ok((await share(old.id)).includes('正式旧稿 · 共创广场'));
+  assert.ok((await share(old.id)).includes('正式旧稿 · 社区绘集'));
 
   const readOnly = await list('', { COMMUNITY_PREVIEW_CATALOG: 'production-public' });
   assert.deepEqual(readOnly.entries.map(e => e.title), ['重号', old.title]);

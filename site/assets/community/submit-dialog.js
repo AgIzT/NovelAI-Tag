@@ -9,7 +9,7 @@ export function mountSubmitDialog() {
     <div id="submitMask" class="community-mask community-action-mask" role="dialog" aria-modal="true" aria-labelledby="submitTitle" hidden>
       <form id="submitForm" class="dialog-panel submit-panel compose-panel" novalidate>
         <button class="ui-press dialog-close" type="button" data-close-submit aria-label="关闭投稿弹窗">×</button>
-        <h2 id="submitTitle">投稿到共创广场</h2>
+        <h2 id="submitTitle">投稿到社区绘集</h2>
         <div class="guard-box compose-guard" id="subDraftGuard" role="alert" hidden>
           <b>现在有尚未提交的图片</b>
           <span>清空这份草稿并使用新的投稿来源？</span>
@@ -56,9 +56,18 @@ export function mountSubmitDialog() {
               <small id="subHint" class="compose-sensitive"></small>
             </div>
           </div>
-          <div class="compose-byline sub-row">
-            <div class="sub-field"><label for="subName">投稿人署名</label><input type="text" id="subName" maxlength="20" placeholder="匿名"></div>
-            <div class="sub-field"><label for="subAuthorUrl">创作者主页（可选）</label><input type="url" id="subAuthorUrl" maxlength="512" placeholder="https://"></div>
+          <div class="compose-byline compose-byline-card" id="subByline">
+            <div class="compose-byline-lead">
+              <span id="subBylineAvatar" aria-hidden="true"></span>
+              <div class="compose-byline-copy">
+                <b id="subBylineName">匿名投稿</b>
+                <small id="subBylineNote"></small>
+              </div>
+            </div>
+            <div class="compose-byline-tools">
+              <button type="button" class="panel-action is-sm" data-submit-edit-profile hidden>编辑资料</button>
+              <label class="compose-check" id="subAnonymousWrap" hidden><input type="checkbox" id="subAnonymous">本次匿名投稿</label>
+            </div>
           </div>
           <div id="subBatch" class="compose-batch" hidden>
             <div id="subBatchRows"></div>
@@ -72,9 +81,10 @@ export function mountSubmitDialog() {
             <label class="compose-consent"><input type="checkbox" id="subConsent">我确认为本人生成或已获原作者授权，同意在本站公开展示并提供原图及参数。</label>
           </div>
         </div>
-        <div id="subAccount" class="compose-account-strip" hidden><span></span><button type="button" class="panel-action" data-submit-login>先登录（保留已填内容）</button></div>
+        <div id="subAccount" class="compose-account-strip" hidden><span></span><button type="button" class="panel-action" data-submit-login>登录以署名投稿</button></div>
         <div class="sub-actions"><span id="subErr" class="sub-err" role="status"></span><button class="ui-press" id="subGo" type="submit" hidden><span>提交投稿</span></button></div>
         <section id="subSuccess" class="submit-success" aria-live="polite" hidden><span aria-hidden="true">✓</span><h3>已提交</h3><p id="subSuccessNote">可在「我的投稿」查看结果。</p>
+          <p id="subClaimNote" hidden>加入账号后可跨设备管理，公开页面沿用原署名。</p>
           <div><button type="button" class="panel-action is-primary" data-my-submissions-open>查看我的投稿</button><button type="button" class="panel-action" data-bind-submission hidden>登录并绑定此投稿</button><button type="button" class="panel-action" data-submit-another>再投一条</button></div>
         </section>
       </form>

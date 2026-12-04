@@ -8,7 +8,7 @@ export function replaceCommunityEntries(view, community, { isFavorite = () => tr
     _srcCodexId: COMMUNITY_CODEX_ID, _srcCodexTitle: community.title, _srcType: 'pack',
     _srcPath: entry.path, _srcAuthor: community.author,
   })).filter(entry => view.view !== 'favorites' || isFavorite(entry));
-  const notice = community.communityStamp === 'unavailable' ? '共创广场暂不可用，重新搜索可重试' : community.dataNotice || '';
+  const notice = community.communityStamp === 'unavailable' ? '社区绘集暂不可用，重新搜索可重试' : community.dataNotice || '';
   const staticComplete = view._staticSearchComplete ?? view._siteSearchComplete ?? true;
   const staticFailures = view._staticFailedSources ?? view._siteSearchFailedSources ?? 0;
   const staticNotice = view._staticSearchNotice ?? view.dataNotice ?? '';

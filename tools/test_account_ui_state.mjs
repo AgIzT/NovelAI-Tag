@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 
 import { lastSyncedLabel, sizeLabel, snapshotLabel, syncStatusMeta, viewState } from '../site/assets/app/account-ui-state.js';
-import { claimAccountSubmissions, currentUser, deleteAccount, listAccountSubmissions, requestCode, signIn, signOut } from '../site/assets/app/account-client.js';
-import { loginForSubmissions, submissionAccountState, updateSubmissionAccount } from '../site/assets/app/account-slots.js';
+import { claimAccountSubmissions, currentUser, deleteAccount, listAccountSubmissions, requestCode, signIn, signOut, updateAccountProfile } from '../site/assets/app/account-client.js';
+import {
+  AVATAR_PRESETS, PROFILE_LIMITS, avatarEquals, avatarInitial, clampCropState, clearLocalProfile, defaultDisplayName, displayIdentity, effectiveDisplayName, exportCroppedAvatar, isDefaultDisplayName, isSafeAvatarSrc, isSafePublicAvatarSrc, mergeUserProfile, normalizeAvatar, normalizeDisplayName, normalizePublicAvatar, readLocalProfile, validateAuthorUrl, validateDisplayName, writeLocalProfile,
+} from '../site/assets/app/account-profile.js';
+import { editProfileForSubmissions, loginForSubmissions, submissionAccountState, updateSubmissionAccount } from '../site/assets/app/account-slots.js';
 
 const base = { state: 'idle', pending: 0, lastSyncedAt: 0, error: null };
 const user = { id: 'u', emailMasked: 'ab***@qq.com' };
@@ -212,9 +215,13 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
   assert.equal(await loginForSubmissions(), null);
   updateSubmissionAccount(true, null, () => Promise.resolve(null));
   assert.equal(await loginForSubmissions(), null);
-  updateSubmissionAccount(true, user, () => { throw Error('已登录'); });
+  let openedProfile = 0;
+  updateSubmissionAccount(true, user, () => { throw Error('已登录'); }, () => { openedProfile += 1; });
   assert.equal(await loginForSubmissions(), user);
+  assert.equal(editProfileForSubmissions(), true);
+  assert.equal(openedProfile, 1);
   updateSubmissionAccount(true, user, null);
+  assert.equal(editProfileForSubmissions(), false);
   assert.equal(changes.length, 2);
   updateSubmissionAccount(false, null, null);
   assert.deepEqual(submissionAccountState(), { available: false, user: null });
@@ -236,4 +243,202 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
   } });
   assert.deepEqual(bodies, [{ email: 'human@example.org', purpose: 'login' }, { email: 'human@example.org', purpose: 'login', turnstileToken: 'token-1' }]);
 }
-console.log('PASS account UI: sync states, submission login, account-bound pagination and claims, multi-batch withdrawal or anonymizing');
+
+// 自定义头像与名称：校验、安全白名单、多账号本机隔离、服务端优先合并与远程写入契约。
+{
+  assert.equal(AVATAR_PRESETS.length, 6);
+  assert.equal(normalizeDisplayName('  AgIzT   画师 \n '), 'AgIzT 画师');
+  assert.deepEqual(validateDisplayName(''), { ok: true, value: '', length: 0, error: '' });
+  assert.equal(validateDisplayName('a'.repeat(PROFILE_LIMITS.maxNameLength)).ok, true);
+  assert.equal(validateDisplayName('a'.repeat(PROFILE_LIMITS.maxNameLength + 1)).ok, false);
+  assert.equal(validateDisplayName('bad\u0007name').ok, false);
+  assert.equal(validateDisplayName('用户 #1042').ok, false, '禁止手动冒用系统默认名称格式');
+  assert.equal(validateDisplayName('用户#1').ok, false);
+  assert.equal(validateDisplayName('用户 # 999').ok, false);
+  assert.equal(validateDisplayName('用户 #10\u200B42').ok, false, '默认名比较忽略不可见字符');
+  assert.equal(validateDisplayName('用户 ＃１０４２').ok, false, '默认名比较包含兼容字符');
+  assert.equal(validateDisplayName('用户 #小张').ok, true);
+  assert.equal(validateDisplayName('画师 👩‍🎨').value, '画师 👩‍🎨', '普通昵称保留原样');
+
+  assert.equal(defaultDisplayName(1042), '用户 #1042');
+  assert.equal(defaultDisplayName(null), '');
+  assert.equal(effectiveDisplayName('', 1042), '用户 #1042');
+  assert.equal(effectiveDisplayName('星尘', 1042), '星尘');
+  assert.equal(isDefaultDisplayName('', 1042), true);
+  assert.equal(isDefaultDisplayName('用户 #1042', 1042), true);
+  assert.equal(isDefaultDisplayName('星尘', 1042), false);
+
+  assert.deepEqual(validateAuthorUrl(''), { ok: true, value: '', error: '' });
+  assert.equal(validateAuthorUrl('https://pixiv.net/users/1').value, 'https://pixiv.net/users/1');
+  assert.equal(validateAuthorUrl('javascript:alert(1)').ok, false);
+  assert.equal(validateAuthorUrl('https://user:pass@example.com').ok, false);
+  const homepage = 'https://creator.example/画师';
+  const canonical = validateAuthorUrl(homepage);
+  assert.equal(canonical.ok, true);
+  assert.deepEqual(validateAuthorUrl(canonical.value), canonical);
+  const longHomepage = 'https://creator.example/' + '画'.repeat(56);
+  assert.ok(longHomepage.length < PROFILE_LIMITS.maxAuthorUrlLength);
+  assert.equal(validateAuthorUrl(longHomepage).ok, false, 'URL 编码后的长度也必须符合上限');
+
+  assert.equal(isSafeAvatarSrc('data:image/webp;base64,UklGRh4AAABXRUJQVlA4'), true);
+  assert.equal(isSafeAvatarSrc('https://assets.quicktagcloud.com/avatar/1.webp'), true);
+  assert.equal(isSafeAvatarSrc('/r2/avatar/1.webp'), true);
+  assert.equal(isSafeAvatarSrc('javascript:alert(1)'), false);
+  assert.equal(isSafeAvatarSrc('data:image/svg+xml;base64,PHN2Zz4='), false);
+  assert.equal(isSafeAvatarSrc('http://insecure.example/a.png'), false);
+
+  const sampleUuid = '12345678-1234-4234-8234-1234567890ab';
+  assert.equal(isSafePublicAvatarSrc(`/api/community-avatar/1042?v=${sampleUuid}`), true);
+  assert.equal(isSafePublicAvatarSrc(`https://novelai.quicktagcloud.com/api/community-avatar/1042?v=${sampleUuid}`), true);
+  assert.equal(isSafePublicAvatarSrc('data:image/webp;base64,UklGRh4AAABXRUJQVlA4'), false, '公开头像不得接受内联 data URL');
+  assert.deepEqual(normalizePublicAvatar({ kind: 'preset', preset: 'aurora' }), { kind: 'preset', preset: 'aurora' });
+  assert.equal(normalizePublicAvatar({ kind: 'image', src: 'https://evil.example/a.webp' }), null);
+
+  assert.deepEqual(normalizeAvatar('preset:aurora'), { kind: 'preset', preset: 'aurora' });
+  assert.equal(normalizeAvatar('preset:unknown'), null);
+  assert.equal(avatarEquals({ kind: 'preset', preset: 'sage' }, 'preset:sage'), true);
+  assert.equal(avatarEquals({ kind: 'preset', preset: 'sage' }, { kind: 'preset', preset: 'ink' }), false);
+
+  assert.equal(avatarInitial('画师小站', 12, 'ab***@qq.com'), '画');
+  assert.equal(avatarInitial('alice', 12, 'ab***@qq.com'), 'A');
+  assert.equal(avatarInitial('', 12, 'xy***@qq.com'), '用', '有 UID 时与默认名「用户 #UID」一致，不依赖邮箱首字');
+  assert.equal(avatarInitial('', null, 'xy***@qq.com'), 'X');
+  assert.deepEqual(displayIdentity({ displayName: '画师A', uid: 1042, emailMasked: 'ab***@qq.com' }), {
+    primary: '画师A', secondary: 'ab***@qq.com', hasCustomName: true, hasDefaultName: false,
+    displayName: '画师A', effectiveName: '画师A', defaultName: '用户 #1042', emailMasked: 'ab***@qq.com',
+  });
+  assert.deepEqual(displayIdentity({ displayName: '', uid: 1042, emailMasked: 'ab***@qq.com' }), {
+    primary: '用户 #1042', secondary: 'ab***@qq.com', hasCustomName: false, hasDefaultName: true,
+    displayName: '', effectiveName: '用户 #1042', defaultName: '用户 #1042', emailMasked: 'ab***@qq.com',
+  });
+  assert.deepEqual(displayIdentity({ displayName: '', emailMasked: 'ab***@qq.com' }), {
+    primary: 'ab***@qq.com', secondary: '', hasCustomName: false, hasDefaultName: false,
+    displayName: '', effectiveName: '', defaultName: '', emailMasked: 'ab***@qq.com',
+  });
+
+  // 裁剪边界钳制：正方形图 1x 缩放不允许拖出空白；2x 允许最大 ±0.5 归一化偏移
+  assert.deepEqual(clampCropState(400, 400, { zoom: 1, offsetX: 0.4, offsetY: -0.3 }), { zoom: 1, offsetX: 0, offsetY: 0 });
+  assert.deepEqual(clampCropState(400, 400, { zoom: 2, offsetX: 0.8, offsetY: -0.8 }), { zoom: 2, offsetX: 0.5, offsetY: -0.5 });
+
+  // 按 userId 隔离的本机暂存 + 服务端优先合并
+  const map = new Map();
+  const storage = {
+    getItem: k => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: k => map.delete(k),
+  };
+  const savedA = writeLocalProfile('u-a', { displayName: '星尘', avatar: { kind: 'preset', preset: 'aurora' } }, storage);
+  assert.equal(savedA.ok, true);
+  assert.equal(readLocalProfile('u-b', storage), null, '不同账号之间不得串头像和名称');
+  const mergedLocal = mergeUserProfile({ id: 'u-a', uid: 1, emailMasked: 'a***@qq.com' }, storage);
+  assert.equal(mergedLocal.displayName, '星尘');
+  assert.deepEqual(mergedLocal.avatar, { kind: 'preset', preset: 'aurora' });
+  assert.equal(mergedLocal.profileSource, 'local');
+  const mergedServer = mergeUserProfile({ id: 'u-a', uid: 1, emailMasked: 'a***@qq.com', displayName: '服务端名', avatar: { kind: 'preset', preset: 'sage' } }, storage);
+  assert.equal(mergedServer.displayName, '服务端名');
+  assert.deepEqual(mergedServer.avatar, { kind: 'preset', preset: 'sage' });
+  assert.equal(mergedServer.profileSource, 'server');
+  clearLocalProfile('u-a', storage);
+  assert.equal(readLocalProfile('u-a', storage), null);
+
+  // updateAccountProfile：本地模式与远程模式 + 切号防串写
+  storage.setItem('fadian-account-hint', JSON.stringify({ id: 'u-1', uid: 10001, emailMasked: 'a***@qq.com' }));
+  const localResult = await updateAccountProfile(
+    { displayName: '本地昵称', avatar: { kind: 'preset', preset: 'midnight' } },
+    { storage, expectedUserId: 'u-1' },
+  );
+  assert.equal(localResult.savedTo, 'local');
+  assert.equal(localResult.user.displayName, '本地昵称');
+  assert.deepEqual(localResult.user.avatar, { kind: 'preset', preset: 'midnight' });
+  assert.equal(JSON.parse(storage.getItem('fadian-account-hint')).displayName, '本地昵称');
+
+  const remoteBodies = [];
+  const remoteResult = await updateAccountProfile(
+    { displayName: '云端昵称', avatar: { kind: 'preset', preset: 'sage' } },
+    {
+      storage, expectedUserId: 'u-1', remote: true,
+      fetch: async (url, init) => {
+        assert.equal(url, '/api/account/profile');
+        remoteBodies.push(JSON.parse(init.body));
+        return Response.json({ ok: true, user: { id: 'u-1', uid: 10001, emailMasked: 'a***@qq.com', displayName: '云端昵称', avatar: { kind: 'preset', preset: 'sage' } } });
+      },
+    },
+  );
+  assert.equal(remoteResult.savedTo, 'server');
+  assert.equal(remoteBodies[0].displayName, '云端昵称');
+  assert.equal(readLocalProfile('u-1', storage), null, '云端保存成功后清掉本机临时副本');
+
+  storage.setItem('fadian-account-hint', JSON.stringify({ id: 'u-2', uid: 10002, emailMasked: 'b***@qq.com' }));
+  await assert.rejects(
+    updateAccountProfile({ displayName: '越权改名' }, { storage, expectedUserId: 'u-1' }),
+    { code: 'ACCOUNT_CHANGED' },
+  );
+}
+
+// 界面传入的是合并过的账号（带 displayName/avatar/profileSource），本机登录标记也带 displayName；
+// 保存后必须立刻拿到新资料，另一个标签页重合并也要读到新值。服务端给过的资料仍以服务端为准。
+{
+  const map = new Map();
+  const storage = {
+    getItem: k => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: k => map.delete(k),
+  };
+  storage.setItem('fadian-account-hint', JSON.stringify({ id: 'u-9', uid: 10009, emailMasked: 'c***@qq.com' }));
+  const me = async () => Response.json({ ok: true, user: { id: 'u-9', uid: 10009, emailMasked: 'c***@qq.com', createdAt: 1 } });
+  const signedIn = await currentUser({ storage, fetch: me });
+  assert.equal(signedIn.profileSource, 'default');
+
+  const first = await updateAccountProfile(
+    { displayName: '星尘', avatar: { kind: 'preset', preset: 'aurora' } },
+    { storage, expectedUserId: 'u-9', user: signedIn },
+  );
+  assert.equal(first.user.displayName, '星尘', '保存后立刻显示新名称');
+  assert.deepEqual(first.user.avatar, { kind: 'preset', preset: 'aurora' });
+
+  const second = await updateAccountProfile({ displayName: '月光', avatar: null }, { storage, expectedUserId: 'u-9', user: first.user });
+  assert.equal(second.user.displayName, '月光', '在已合并的账号上再改一次');
+  assert.equal(second.user.avatar, null);
+
+  const viaHint = await updateAccountProfile({ displayName: '第三次' }, { storage, expectedUserId: 'u-9' });
+  assert.equal(viaHint.user.displayName, '第三次', '本机登录标记里的旧名称不能盖过刚保存的值');
+
+  writeLocalProfile('u-9', { displayName: '别的标签页改的' }, storage);
+  assert.equal(mergeUserProfile(viaHint.user, storage).displayName, '别的标签页改的', '跨标签页重合并读到新值');
+
+  const serverUser = mergeUserProfile({ id: 'u-9', emailMasked: 'c***@qq.com', displayName: '服务端名', avatar: null }, storage);
+  assert.equal(mergeUserProfile(serverUser, storage).displayName, '服务端名', '服务端资料重合并后不被本机覆盖');
+}
+
+// 名称上限与投稿署名上限一致，避免自动填进投稿表单后被服务端截断；本机旧的超长名称截短保留。
+{
+  const { LIMITS } = await import('../site/assets/community/constants.js');
+  assert.equal(PROFILE_LIMITS.maxNameLength, LIMITS.submitter);
+  const map = new Map([['fadian-account-profile-v1', JSON.stringify({ 'u-long': { displayName: '长'.repeat(24), avatar: null } })]]);
+  const storage = { getItem: k => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k) };
+  assert.equal(readLocalProfile('u-long', storage)?.displayName, '长'.repeat(PROFILE_LIMITS.maxNameLength));
+}
+
+// 导出头像时铺的中性底色不能被清掉，否则透明 PNG 回退 JPEG 时透明处发黑。
+{
+  const ops = [];
+  const ctx = {
+    set fillStyle(_v) {}, set imageSmoothingEnabled(_v) {}, set imageSmoothingQuality(_v) {},
+    fillRect: () => ops.push('fillRect'), clearRect: () => ops.push('clearRect'), drawImage: () => ops.push('drawImage'),
+  };
+  const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: { createElement: () => ({ width: 0, height: 0, getContext: () => ctx, toDataURL: mime => `data:${mime};base64,QUJD` }) },
+  });
+  try {
+    const exported = exportCroppedAvatar({}, 400, 300, { zoom: 1, offsetX: 0, offsetY: 0 });
+    assert.equal(exported.mime, 'image/webp');
+    const filled = ops.indexOf('fillRect');
+    assert.ok(filled >= 0 && !ops.slice(filled).includes('clearRect'), `底色铺上后不得再清空：${ops.join(',')}`);
+  } finally {
+    if (documentDescriptor) Object.defineProperty(globalThis, 'document', documentDescriptor);
+    else delete globalThis.document;
+  }
+}
+console.log('PASS account UI: sync states, profile avatar/name, submission login, account-bound pagination and claims, multi-batch withdrawal or anonymizing');

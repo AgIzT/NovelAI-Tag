@@ -1,4 +1,4 @@
-/* 收藏备份弹窗：主站与共创广场共享，颜色只消费 tokens.css。 */
+/* 收藏备份弹窗：主站与社区绘集共享，颜色只消费 tokens.css。 */
 .favorites-backup-mask,
 .favorites-backup-mask *{box-sizing:border-box}
 .favorites-backup-mask[hidden],
@@ -253,7 +253,7 @@ label.favorites-backup-file:has(+ .favorites-backup-file-input:focus-visible){ou
 .favorites-view-backup-btn:hover{translate:0 -1px}
 .favorites-view-backup-icon{font-size:15px;line-height:1}
 
-/* 共创广场结果栏入口；独立一行容器可换行，不占顶栏空间。 */
+/* 社区绘集结果栏入口；独立一行容器可换行，不占顶栏空间。 */
 .community-result-row{
   display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:2px 0 14px;
 }

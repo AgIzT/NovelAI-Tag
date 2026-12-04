@@ -6,6 +6,7 @@ import {
 } from '../_lib.js';
 import { ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries, publicCommunityEntry } from '../_community-hub.js';
 import { readCommunityLikeSnapshot } from '../_engagements.js';
+import { attachPublicAuthors } from '../_account-submissions.js';
 import { communityEntryId } from '../../site/assets/community/constants.js';
 import { mergePreviewEntries, readFeaturedProductionCatalog, readProductionCatalog, usesProductionCatalog } from '../_community-preview.js';
 
@@ -35,11 +36,14 @@ function normalizeCommunityData(data) {
 
 async function withLikes(env, request, data) {
   const normalized = normalizeCommunityData(data);
-  const snapshot = await readCommunityLikeSnapshot(env, normalized.entries, request);
+  const [snapshot, authored] = await Promise.all([
+    readCommunityLikeSnapshot(env, normalized.entries, request),
+    attachPublicAuthors(env, normalized.entries),
+  ]);
   return {
     ...normalized,
     features: { ...(normalized.features || {}), likes: snapshot.available },
-    entries: normalized.entries.map(entry => {
+    entries: authored.map(entry => {
       const id = communityEntryId(entry?.id);
       return { ...entry, likeCount: snapshot.counts.get(id) || 0, liked: snapshot.liked.has(id) };
     }),
@@ -66,7 +70,7 @@ export async function onRequestGet(context = {}) {
   if (view === 'returns') {
     if (!bucket) return json({ available: false, entries: [] }, 503);
     try {
-      return await readReturns(bucket, key, query.get('codexId'), [...new Set(query.getAll('entryId').filter(Boolean))]);
+      return await readReturns(env, bucket, key, query.get('codexId'), [...new Set(query.getAll('entryId').filter(Boolean))]);
     } catch {
       return json({ available: false, entries: [] }, 503);
     }
@@ -98,9 +102,13 @@ async function readPreview(env, request, query, bucket, key) {
   const available = !bothFailed;
   if (view === 'activity') return json({ available, ...activitySummary(compactActivity(entries)) }, bothFailed ? 503 : 200);
   if (view === 'returns') {
-    return json({ available, entries: returnEntries(entries, query.get('codexId'), query.getAll('entryId')).filter(publicCommunityEntry) }, bothFailed ? 503 : 200);
+    const returned = await attachPublicAuthors(
+      test.status === 'fulfilled' ? env : {},
+      returnEntries(entries, query.get('codexId'), query.getAll('entryId')).filter(publicCommunityEntry),
+    );
+    return json({ available, entries: returned }, bothFailed ? 503 : 200);
   }
-  if (bothFailed) return json({ error: '共创广场暂时无法加载' }, 503);
+  if (bothFailed) return json({ error: '社区绘集暂时无法加载' }, 503);
   const dataNotice = (production.status === 'rejected' ? '正式站公开作品暂时无法加载，当前仅显示预览作品。'
     : bucket && test.status === 'rejected' ? '预览作品暂时无法加载，当前仅显示正式站公开作品。' : '') + (production.value?.dataNotice || '');
   return json({
@@ -128,7 +136,7 @@ async function readPart(bucket, key, etag, offset, length) {
   return part?.body ? part.json() : null;
 }
 
-async function readReturns(bucket, key, codexId, entryIds) {
+async function readReturns(env, bucket, key, codexId, entryIds) {
   if (!codexId || !entryIds.length) return json({ available: true, entries: [] });
   const head = await bucket.head(key);
   if (!head) return json({ available: true, entries: [] });
@@ -146,11 +154,13 @@ async function readReturns(bucket, key, codexId, entryIds) {
         const rowsStart = indexStart + indexBytes + ROWS_PREFIX.length;
         const groups = await Promise.all(positions.map(([offset, length]) =>
           readPart(bucket, key, head.etag, rowsStart + offset, length)));
-        if (groups.every(Array.isArray)) return json({ available: true, entries: groups.flat().filter(publicCommunityEntry) });
+        if (groups.every(Array.isArray)) {
+          return json({ available: true, entries: await attachPublicAuthors(env, groups.flat().filter(publicCommunityEntry)) });
+        }
       }
     }
   }
   const snapshot = await (await bucket.get(key))?.json();
   if (!Array.isArray(snapshot?.entries)) throw new Error('invalid collection');
-  return json({ available: true, entries: returnEntries(snapshot.entries, codexId, entryIds).filter(publicCommunityEntry) });
+  return json({ available: true, entries: await attachPublicAuthors(env, returnEntries(snapshot.entries, codexId, entryIds).filter(publicCommunityEntry)) });
 }

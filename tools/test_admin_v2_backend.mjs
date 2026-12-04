@@ -78,7 +78,7 @@ try {
     legacy.sqlite.prepare("INSERT INTO submission_owners (submission_id, user_id, linked_at, via, catalog) VALUES ('s1', 'u1', 1, 'submit', 'production')").run();
     legacy.sqlite.prepare("INSERT INTO submission_owners (submission_id, user_id, linked_at, via, catalog) VALUES ('s2', 'u1', 2, 'claim', NULL)").run();
     assert.throws(() => legacy.sqlite.prepare("INSERT INTO submission_owners (submission_id, user_id, linked_at, via) VALUES ('s3', 'u1', 3, 'admin')").run());
-    legacy.sqlite.exec(await readMigrationsFrom('migrations-users', '0006_admin_link.sql'));
+    legacy.sqlite.exec(await readMigrationsFrom('migrations-users', '0008_admin_link.sql'));
     assert.deepEqual(legacy.rows('SELECT submission_id, user_id, linked_at, via, catalog FROM submission_owners ORDER BY submission_id'), [
       { submission_id: 's1', user_id: 'u1', linked_at: 1, via: 'submit', catalog: 'production' },
       { submission_id: 's2', user_id: 'u1', linked_at: 2, via: 'claim', catalog: null }]);

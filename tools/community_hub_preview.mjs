@@ -27,11 +27,14 @@ import * as deleteFeedback from '../functions/api/admin/feedback-delete.js';
 import * as accountCode from '../functions/api/account/code.js';
 import * as accountLogin from '../functions/api/account/login.js';
 import * as accountMe from '../functions/api/account/me.js';
+import * as accountProfile from '../functions/api/account/profile.js';
+import * as accountAvatar from '../functions/api/account/avatar.js';
 import * as accountLogout from '../functions/api/account/logout.js';
 import * as accountEmail from '../functions/api/account/email.js';
 import * as accountDelete from '../functions/api/account/delete.js';
 import * as accountSubmissions from '../functions/api/account/submissions.js';
 import * as claimSubmissions from '../functions/api/account/submissions/claim.js';
+import * as communityAvatar from '../functions/api/community-avatar/[uid].js';
 import * as syncPull from '../functions/api/sync/pull.js';
 import * as syncPush from '../functions/api/sync/push.js';
 import * as snapshots from '../functions/api/sync/snapshots/index.js';
@@ -210,7 +213,7 @@ async function seedArtistReturnExamples(env, now) {
   return examples;
 }
 
-const bookMeta = { id:'hub_demo', title:'演示法典', author:'共创广场', type:'codex', nsfw:false, entryCount:2, imagedCount:1, hasOriginal:true };
+const bookMeta = { id:'hub_demo', title:'演示法典', author:'社区绘集', type:'codex', nsfw:false, entryCount:2, imagedCount:1, hasOriginal:true };
 const fixedTitles = [
   '星街彗星 · 海天冷光体积光画风串', '高松灯 · 撞色兜帽衫柔和厚涂', '初音未来 · 精致衣料与分层结构串',
   'Velina · 俯视伸展广角构图', '秧秧 · 黑犬汉服国风测试', '罗西 · 灰帽衫兽耳',
@@ -219,6 +222,7 @@ const classes = ['场景','构图','画风','动作','随手分享','人物'];
 const photos = [65, 2, 67, 14, 24, 47].map(i => 'nai5_community_pack_mengshen_' + String(i).padStart(4, '0') + '.jpg');
 const routes = new Map([
   ['/api/account/code', accountCode], ['/api/account/login', accountLogin], ['/api/account/me', accountMe],
+  ['/api/account/profile', accountProfile], ['/api/account/avatar', accountAvatar],
   ['/api/account/logout', accountLogout], ['/api/account/email', accountEmail], ['/api/account/delete', accountDelete],
   ['/api/account/submissions', accountSubmissions], ['/api/account/submissions/claim', claimSubmissions],
   ['/api/sync/pull', syncPull], ['/api/sync/push', syncPush], ['/api/sync/snapshots', snapshots],
@@ -249,6 +253,7 @@ function fixturePng() {
 const png = fixturePng();
 const env = makeAccountEnv({
   ...humanCheck,
+  USER_AVATARS: new MemoryR2(),
   ACCOUNT_MAILER: { async fetch(_url, { body }) {
     console.log('本机演示邮件 · ' + JSON.parse(body).subject);
     return Response.json({ ok: true });
@@ -343,6 +348,10 @@ async function dispatch(context) {
     context.params.id=pathname.split('/').at(-1);
     if (method==='PUT') return likes.onRequestPut(context);
     if (method==='DELETE') return likes.onRequestDelete(context);
+  }
+  if (/^\/api\/community-avatar\/[^/]+$/.test(pathname) && (method==='GET' || method==='HEAD')) {
+    context.params.uid = pathname.split('/').at(-1);
+    return communityAvatar.onRequestGet(context);
   }
   if (pathname.startsWith('/r2/') && ['HEAD','GET'].includes(method)) {
     context.params.key=pathname.slice(4).split('/');

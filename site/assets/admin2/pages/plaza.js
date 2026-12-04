@@ -1,7 +1,7 @@
 // 广场运营：本期征集话题、精选、待入典。
 
 import { S, D, sub, putItems, cover, catOf } from '../state.js';
-import { esc, toast } from '../ui.js';
+import { esc, toast, byline } from '../ui.js';
 import { v2, v2Post } from '../api.js';
 import { save } from '../queue.js';
 import { ph } from '../media.js';
@@ -51,7 +51,7 @@ function render(root) {
       <div class="card-body">${feat.length ? `<div class="feat-grid">${feat.map(s => `<div class="feat">${ph(cover(s))}<span>${esc(s.title)}</span>
         <button class="btn sm ghost" data-act="unfeature" data-id="${esc(s.id)}">取消精选</button></div>`).join('')}</div>` : '<div class="empty" style="padding:20px">在投稿详情里勾「精选」，或审核时按 F。</div>'}</div></section>
     <section class="card"><div class="card-head"><h2>待入典</h2><span class="grow"></span><span class="muted">${nom.length} 篇</span></div>
-      <div class="card-body">${nom.length ? `<table class="tbl"><tbody>${nom.map(s => `<tr><td>${ph(cover(s))}</td><td><a href="#" data-open="${esc(s.id)}">${esc(s.title)}</a><br><small class="muted">${s.submitter ? esc(s.submitter) : '未署名'} · ${esc(catOf(s))}</small></td>
+      <div class="card-body">${nom.length ? `<table class="tbl"><tbody>${nom.map(s => `<tr><td>${ph(cover(s))}</td><td><a href="#" data-open="${esc(s.id)}">${esc(s.title)}</a><br><small class="muted">${esc(byline(s))} · ${esc(catOf(s))}</small></td>
         <td style="text-align:right"><button class="btn sm ghost" data-act="unnominate" data-id="${esc(s.id)}">移出</button></td></tr>`).join('')}</tbody></table>`
         : '<div class="empty" style="padding:20px">在投稿详情里勾「待入典」。</div>'}
         <p class="muted" style="font-size:12px;margin:10px 0 0">收进静态法典用本机「共创精选入典」工具。</p></div></section>

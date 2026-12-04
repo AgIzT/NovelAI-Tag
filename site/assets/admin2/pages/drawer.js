@@ -2,7 +2,7 @@
 // 表单值记在草稿 S.drawerDraft 里（整页重画时不丢），点「保存修改」只把改过的字段发给 update。
 
 import { S, STATUS, CATS, REASONS, sub, cover, catOf } from '../state.js';
-import { $, esc, day, when, toast } from '../ui.js';
+import { $, esc, day, when, toast, byline } from '../ui.js';
 import { ph, openOriginal } from '../media.js';
 import { recheckParams } from '../params-check.js';
 import { bus } from '../bus.js';
@@ -72,8 +72,11 @@ export function render() {
   if (!s || s.status === 'purged') { close(); return; }
   if (!S.drawerDraft) S.drawerDraft = draftOf(s);
   const d = S.drawerDraft;
-  const anonymous = !!s.anonymizedAt;
-  const locked = anonymous ? ' disabled title="作者注销时已转匿名，署名和主页不能再改"' : '';
+  // 署名跟随账号资料、作者选了匿名或注销时已转匿名，这两项都不能在后台改（与旧审核页一致）
+  const lockedWhy = s.authorUid ? `跟随账号 #${s.authorUid} 的资料，作者在账号里改`
+    : s.anonymizedAt ? '作者注销时已转匿名，署名和主页不能再改'
+    : s.anonymous ? '作者选了匿名投稿，署名和主页不能再改' : '';
+  const locked = lockedWhy ? ` disabled title="${esc(lockedWhy)}"` : '';
   const field = (key, label, extra = '') => `<label class="field${extra}">${label}<input class="input" data-draft="${key}" value="${esc(d[key])}"${key === 'submitter' || key === 'authorUrl' ? locked : ''}></label>`;
   const area = (key, label, mono) => `<label class="field full">${label}<textarea class="textarea${mono ? ' mono' : ''}"${mono ? ' style="font-size:13px"' : ''} data-draft="${key}">${esc(d[key])}</textarea></label>`;
   const check = (key, label) => `<label class="check"><input type="checkbox" data-draft="${key}" ${d[key] ? 'checked' : ''}>${label}</label>`;
@@ -82,7 +85,7 @@ export function render() {
     <div class="drawer-head"><b>${esc(s.title)}</b><span class="chip">${STATUS[s.status] || s.status}</span><button class="btn sm ghost" data-act="drawer-close" aria-label="关闭">关闭 <kbd>Esc</kbd></button></div>
     <div class="drawer-body" data-keep-scroll="drawer-${esc(s.id)}">
       <div style="max-width:220px">${ph(s.images[d.coverIndex] || cover(s))}</div>
-      <div class="meta" style="margin-top:8px"><span>${s.submitter ? esc(s.submitter) : '未署名'}</span><span>${day(s.createdAt)}</span><span>${s.images.length} 张</span>
+      <div class="meta" style="margin-top:8px"><span>${esc(byline(s))}</span><span>${day(s.createdAt)}</span><span>${s.images.length} 张</span>
         <button class="btn sm ghost" data-act="drawer-original">原图</button></div>
       ${s.withdrawnAt ? `<div class="block"><div class="note amber"><b>作者已撤回</b>：${when(s.withdrawnAt)}</div></div>` : ''}
       ${s.publicReason ? `<div class="block"><div class="note red"><b>退回原因</b>：${esc(s.publicReason)}</div></div>` : ''}

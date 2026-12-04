@@ -71,7 +71,7 @@ assert.equal(approved.entries[0].images[1].original, `https://images.example.tes
 assert.equal(approved.entries[0].submitter, '投稿人');
 assert.ok(approved.revision);
 const visible = await share();
-assert.match(visible.html, /审核前标题 · 共创广场/);
+assert.match(visible.html, /审核前标题 · 社区绘集/);
 assert.ok(visible.html.includes(`community/img/${id}/1.webp`), '分享第二张图不得退回封面');
 assert.ok(!visible.html.includes(`community/img/${id}/0.webp`));
 assert.ok(visible.html.includes(`/share/community/${id}?image=2`));
@@ -101,7 +101,7 @@ assert.ok(!removed.html.includes('community/img/'));
 await mutate('publish', { status: 'hidden', edits: { nsfw: false } });
 assert.equal((await readPublic()).entries.length, 1, '重新发布无需发法典 release');
 const republished = await share();
-assert.match(republished.html, /审核后标题 · 共创广场/);
+assert.match(republished.html, /审核后标题 · 社区绘集/);
 
 // 旧逐图 NSFW 标签也必须 fail-closed；不依赖 aggregate 的误标副本。
 async function saveApproved(record) {
@@ -136,7 +136,7 @@ for (const field of ['rating', 'level']) {
 await saveApproved({
   ...record, nsfw: false, rating: 'safe', images: record.images.map(({ label, ...image }) => image),
 });
-assert.match((await share()).html, /审核后标题 · 共创广场/, '明确安全的投稿仍可出完整卡');
+assert.match((await share()).html, /审核后标题 · 社区绘集/, '明确安全的投稿仍可出完整卡');
 
 // 旧审核器可能留下 approved + withdrawnAt 的冲突记录。公开读链一律尊重作者撤回。
 const publicRecord = (await findCommunityRecord(env, id, ['approved'])).record;

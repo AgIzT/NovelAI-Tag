@@ -18,7 +18,7 @@ assert.ok(source.length < 16384, `404 页应保持轻量，当前 ${source.lengt
 
 const refs = [...code.matchAll(/(?:href|src)="([^"]*)"/g)].map(m => m[1]);
 assert.ok(refs.length > 0, '没解析到任何引用，正则可能失配了');
-assert.match(code, /<a\b[^>]*\bhref="\/\?c=community"[^>]*>去共创广场<\/a>/, '404 页须直达主站共创视图');
+assert.match(code, /<a\b[^>]*\bhref="\/\?c=community"[^>]*>去社区绘集<\/a>/, '404 页须直达主站共创视图');
 for (const ref of refs) {
   // 这张页会被投递到任意深度的路径（/a/b/c/nope 也走它），相对路径会在那儿再打空一次，
   // 再被换回这张页——正好是它要终结的那种空转。

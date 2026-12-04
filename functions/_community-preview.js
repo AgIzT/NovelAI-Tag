@@ -39,6 +39,18 @@ async function readCatalogJson(body) {
   }
 }
 
+function productionAvatar(avatar) {
+  if (!avatar || typeof avatar !== 'object') return undefined;
+  if (avatar.kind === 'preset') return avatar;
+  if (avatar.kind === 'image' && typeof avatar.src === 'string' && avatar.src) {
+    try {
+      const url = new URL(avatar.src, PUBLIC_CATALOG);
+      if (url.protocol === 'https:') return { kind: 'image', src: url.href };
+    } catch {}
+  }
+  return undefined;
+}
+
 // 只请求已经面向所有访客的列表。没有生产 binding，也不继承访客的请求头、查询或身份。
 export async function readProductionCatalog() {
   const response = await fetch(PUBLIC_CATALOG, {
@@ -48,13 +60,17 @@ export async function readProductionCatalog() {
   if (!response.ok || !response.body) throw new Error(`public catalog HTTP ${response.status}`);
   const catalog = await readCatalogJson(response.body);
   if (!Array.isArray(catalog?.entries)) throw new Error('invalid public catalog');
-  const entries = catalog.entries.filter(isPublished).map(entry => ({
-    ...entry,
-    catalogSource: 'production-public',
-    images: (Array.isArray(entry.images) ? entry.images : []).map(image => typeof image === 'string'
-      ? { file: productionMedia(image) }
-      : { ...image, file: productionMedia(image?.file), ...(image?.original && { original: productionMedia(image.original) }) }),
-  }));
+  const entries = catalog.entries.filter(isPublished).map(entry => {
+    const authorAvatar = productionAvatar(entry.authorAvatar);
+    return {
+      ...entry,
+      ...(authorAvatar ? { authorAvatar } : {}),
+      catalogSource: 'production-public',
+      images: (Array.isArray(entry.images) ? entry.images : []).map(image => typeof image === 'string'
+        ? { file: productionMedia(image) }
+        : { ...image, file: productionMedia(image?.file), ...(image?.original && { original: productionMedia(image.original) }) }),
+    };
+  });
   return { entries, revision: catalog.revision || catalog.generatedAt || '' };
 }
 

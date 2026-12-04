@@ -7,9 +7,15 @@
 //     本机：用与线上相同的解码规则从 raw.json 选出每条记录的权威版本、补好「曾公开过」旁证，存成 <out>/private/snapshot.json。
 //   node tools/migrate_records_to_d1.mjs rehearse --out output/<同一目录>
 //     本机：把快照导进本机 workerd 的 D1（假库 ID，不连远程），对账后写 <out>/rehearsal.json（只含条数和 ID）。
+//   node tools/migrate_records_to_d1.mjs sql      --out output/<同一目录>
+//     本机：把快照写成 <out>/private/import.sql（与 rehearse 同一组导入语句，参数直接写进 SQL）。
+//     正式导入由人执行：wrangler d1 execute novelai-tag-community --remote --file <out>/private/import.sql
+//   node tools/migrate_records_to_d1.mjs verify   --out output/<同一目录>
+//     本机：读 <out>/private/remote-submissions.json、remote-feedback.json、remote-images.json
+//     （wrangler d1 execute --remote --json 的原样输出），与快照逐条对账，写 <out>/verify.json（只含条数和 ID）。
 //
-// private/ 含反馈联系方式、投稿人署名；output/ 不进 Git，演练完删掉 private/。
-// 不写任何远程资源。正式 D1 导入（阶段 4）另做，要维护者当次授权。
+// private/ 含反馈联系方式、投稿人署名；output/ 不进 Git，用完删掉 private/。
+// 本工具自己不连任何远程资源；正式导入和读回由人跑 wrangler，要维护者当次授权。
 
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -373,13 +379,149 @@ async function runRehearse(dir) {
   if (!ok) process.exitCode = 1;
 }
 
-export { exportKind, markPublicHistory, rawBucket, runRehearse };
+/* ---- sql：把导入语句写成 SQL 文件，供 wrangler --remote --file 执行 ---- */
+
+// 只记录语句和参数的假 D1：importStatements 原样生成，与 rehearse、线上写入同一套列和附属表。
+function recordingDb() {
+  return {
+    prepare: sql => ({ sql, bind: (...params) => ({ sql, params }) }),
+    batch: () => { throw new MigrationError('只记录语句，不执行'); },
+  };
+}
+
+function sqlLiteral(value) {
+  if (value === null || value === undefined) return 'NULL';
+  if (typeof value === 'boolean') return value ? '1' : '0';
+  if (typeof value === 'number') {
+    check(Number.isFinite(value), '参数不是有限数字');
+    return String(value);
+  }
+  check(typeof value === 'string', '参数类型不认：' + typeof value);
+  check(!value.includes('\u0000'), '参数里有 NUL 字符');
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+function inlineSql({ sql, params }) {
+  // 先压缩模板里的空白，再填参数：参数值里的空格、换行原样保留。
+  let index = 0;
+  const text = sql.replace(/\s+/g, ' ').trim().replace(/\?/g, () => {
+    check(index < params.length, '参数比占位符少');
+    return sqlLiteral(params[index++]);
+  });
+  check(index === params.length, '参数比占位符多');
+  return text;
+}
+
+// D1 单条语句上限 100 KB，留余量。
+const MAX_STATEMENT_BYTES = 90_000;
+
+function importItems(snapshot, kind) {
+  return snapshot[kind].records.map(item => ({
+    id: item.id, status: item.status, revision: Math.max(1, item.revision || 1), deleted: item.deleted, record: item.record,
+  }));
+}
+
+async function runSql(dir) {
+  const snapshot = JSON.parse(await readFile(join(dir, 'private', 'snapshot.json'), 'utf8'));
+  const target = join(dir, 'private', 'import.sql');
+  check(!existsSync(target), `${target} 已存在；换一个新目录`);
+  const env = { COMMUNITY_DB: recordingDb() };
+  const lines = [];
+  const counts = {};
+  let largest = 0;
+  for (const kind of ['community', 'feedback']) {
+    for (const item of importItems(snapshot, kind)) {
+      for (const statement of importStatements(env, kind, item)) {
+        // 参数里的 ? 不会被替换：占位符只在 sql 模板里，参数值单独拼进去。
+        const text = inlineSql(statement) + ';';
+        const bytes = Buffer.byteLength(text);
+        check(bytes < MAX_STATEMENT_BYTES, `${kind} ${item.id} 的语句 ${bytes} 字节，超过 D1 单条上限`);
+        largest = Math.max(largest, bytes);
+        lines.push(text);
+      }
+      counts[kind] = (counts[kind] || 0) + 1;
+    }
+  }
+  const body = lines.join('\n') + '\n';
+  await writeFile(target, body);
+  const summary = { records: counts, statements: lines.length, largestStatementBytes: largest, fileBytes: Buffer.byteLength(body),
+    sha256: sha(body) };
+  await writeFile(join(dir, 'sql-summary.json'), JSON.stringify(summary, null, 2));
+  console.log(JSON.stringify(summary, null, 2));
+}
+
+/* ---- verify：读回的正式 D1 行与快照逐条对账 ---- */
+
+async function remoteRows(dir, name) {
+  const parsed = JSON.parse(await readFile(join(dir, 'private', `remote-${name}.json`), 'utf8'));
+  const result = Array.isArray(parsed) ? parsed[0] : parsed;
+  check(result && result.success !== false && Array.isArray(result.results), `remote-${name}.json 不是 wrangler --json 的查询结果`);
+  return result.results;
+}
+
+async function runVerify(dir) {
+  const snapshot = JSON.parse(await readFile(join(dir, 'private', 'snapshot.json'), 'utf8'));
+  const tables = { community: await remoteRows(dir, 'submissions'), feedback: await remoteRows(dir, 'feedback') };
+  const imageRows = await remoteRows(dir, 'images');
+  const env = { COMMUNITY_DB: recordingDb() };
+  const rows = {};
+  const mismatches = [];
+  const extra = {};
+  const statusCounts = {};
+  for (const kind of ['community', 'feedback']) {
+    const byId = new Map(tables[kind].map(row => [row.id, row]));
+    const exported = importItems(snapshot, kind);
+    rows[kind] = { exported: exported.length, remote: tables[kind].length };
+    const ids = new Set(exported.map(item => item.id));
+    extra[kind] = [...byId.keys()].filter(id => !ids.has(id));
+    for (const item of exported) {
+      const row = byId.get(item.id);
+      const problems = [];
+      if (!row) problems.push('缺行');
+      else {
+        if (row.status !== item.status) problems.push('状态');
+        if (Number(row.revision) !== item.revision) problems.push('版本号');
+        if (Boolean(Number(row.purged_at)) !== Boolean(item.deleted)) problems.push('永久删除标记');
+        if (!item.deleted && sha(row.record || '') !== sha(JSON.stringify(item.record))) problems.push('正文哈希');
+      }
+      if (problems.length) mismatches.push({ kind, id: item.id, problems });
+    }
+    statusCounts[kind] = {};
+    for (const row of tables[kind]) {
+      const name = Number(row.purged_at) ? '已永久删除' : row.status;
+      statusCounts[kind][name] = (statusCounts[kind][name] || 0) + 1;
+    }
+  }
+  // 查重用的图片摘要：期望行数按同一套派生规则算。
+  const expectedImages = new Set();
+  for (const item of importItems(snapshot, 'community')) {
+    for (const statement of importStatements(env, 'community', item).slice(2)) {
+      const [submissionId, idx, hash] = statement.params;
+      expectedImages.add(`${submissionId}/${idx}/${hash}`);
+    }
+  }
+  const remoteImages = new Set(imageRows.map(row => `${row.submission_id}/${row.idx}/${row.content_hash}`));
+  const images = { expected: expectedImages.size, remote: remoteImages.size,
+    missing: [...expectedImages].filter(key => !remoteImages.has(key)).length,
+    extra: [...remoteImages].filter(key => !expectedImages.has(key)).length };
+  const ok = !mismatches.length && !extra.community.length && !extra.feedback.length
+    && rows.community.exported === rows.community.remote && rows.feedback.exported === rows.feedback.remote
+    && !images.missing && !images.extra;
+  const report = { ok, exportedAt: snapshot.finishedAt, rows, statusCounts, mismatches, extra, images };
+  await writeFile(join(dir, 'verify.json'), JSON.stringify(report, null, 2));
+  console.log(JSON.stringify(report, null, 2));
+  if (!ok) process.exitCode = 1;
+}
+
+export { exportKind, markPublicHistory, rawBucket, runRehearse, runSql, runVerify, inlineSql };
 
 const [command, ...argv] = process.argv.slice(2);
 if (resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) try {
   if (command === 'export') await runExport(outDir(argv));
   else if (command === 'rehearse') await runRehearse(outDir(argv));
-  else throw new MigrationError('用法：export --out output/<目录> | rehearse --out output/<目录>');
+  else if (command === 'sql') await runSql(outDir(argv));
+  else if (command === 'verify') await runVerify(outDir(argv));
+  else throw new MigrationError('用法：export | rehearse | sql | verify，都要 --out output/<目录>');
 } catch (error) {
   console.error(error instanceof MigrationError ? error.message : error);
   process.exitCode = 1;

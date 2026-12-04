@@ -11,6 +11,7 @@ import {
 import { getCommunityLikesStats } from '../../../_engagements.js';
 import { moderationStatus, serveCommunityAsset } from '../../../_community-moderation.js';
 import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList, statusParam } from '../../../_admin-community.js';
+import { attachAdminAuthors } from '../../../_account-submissions.js';
 
 export async function onRequestGet(context) {
   const denied = await requireAdmin(context);
@@ -22,9 +23,11 @@ export async function onRequestGet(context) {
   if (route === 'nominations') {
     const records = await listCommunityRecords(context.env, 'approved');
     // 投稿时已同意在本站公开展示并提供原图及参数，收录进静态法典不再另要授权（2026-11-30 维护者定）。
-    const items = records.filter(record => record.nominate && !record.withdrawnAt).map(record => {
+    const rawItems = records.filter(record => record.nominate && !record.withdrawnAt).map(record => {
       const item = toAdminEntry(context.env, record, 'approved');
       return { id: item.id, title: item.title, submitter: item.submitter, authorUrl: item.authorUrl,
+        ...(item.anonymous ? { anonymous: true } : {}), ...(item.anonymizedAt ? { anonymizedAt: item.anonymizedAt } : {}),
+        ...(item.accountByline === true ? { accountByline: true } : {}),
         category: item.category, rating: item.rating || item.level || '', nsfw: item.nsfw,
         coverIndex: item.coverIndex, createdAt: record.createdAt,
         status: 'approved', nominate: true, updatedAt: item.updatedAt, refEntry: item.refEntry,
@@ -33,6 +36,10 @@ export async function onRequestGet(context) {
           negative: im.negative ?? (i === 0 ? item.negative : undefined),
           characterPrompts: im.characterPrompts ?? (i === 0 ? item.characterPrompts : undefined) })) };
     });
+    // 静态法典保留历史公开署名。当前账号资料只在实时绘集投影中使用。
+    const authored = await attachAdminAuthors(context.env, rawItems, { includeProfile: false });
+    if (!authored) return err('暂时无法核对投稿署名，请稍后重试', 503);
+    const items = authored.map(({ anonymous: _anonymous, anonymizedAt: _deleted, accountByline: _mode, ...item }) => item);
     return json({ ok: true, items });
   }
   if (route === 'topic') return json({ ok: true, topic: await readTopic(context.env.STRINGS_BUCKET) });
@@ -92,10 +99,11 @@ async function communityList(env, status, withHints = false) {
 async function listCommunityItems(env, status, withHints = false) {
   let records = await listCommunityRecords(env, status);
   if (withHints) records = await communityDuplicateHints(env, records, records, status === 'pending');
-  return records
+  const items = records
     .filter(Boolean)
     .map(r => toAdminEntry(env, r, status))
     .sort((a, b) => sortTime(status, a) - sortTime(status, b));
+  return attachAdminAuthors(env, items);
 }
 
 async function getStats(env) {

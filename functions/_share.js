@@ -397,7 +397,7 @@ async function resolveCommunityShareCard(context, path) {
   if (imageNumber > 1) canonical.searchParams.set('image', String(imageNumber));
   return {
     kind: 'entry',
-    title: `${entry.title || '随手分享'} · 共创广场 | ${SITE_NAME}`,
+    title: `${entry.title || '随手分享'} · 社区绘集 | ${SITE_NAME}`,
     description: entry.comment || SITE_DESCRIPTION,
     image: safeImage(selectedImage && { ...selectedImage, url: selectedUrl, alt: entry.title }),
     canonicalUrl: canonical.href,

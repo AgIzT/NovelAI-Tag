@@ -9,6 +9,7 @@ import {
   rateLimited, readJsonBody, readSession, requestIp, serverError, signedOut, unavailable,
   userEmailHash,
 } from '../../_account.js';
+import { profileEnabled, pruneAvatars } from '../../_account-profile.js';
 
 // 注销：填这个账号的邮箱和发到该邮箱的验证码。删除账号、全部会话、云端收藏和云端历史。
 // 账号下的投稿按选择撤回或转匿名，逐批处理；跨多次请求时，续办凭据锁定这次验证过的邮箱、会话和选择，
@@ -86,6 +87,9 @@ export async function onRequestPost(context) {
     const snapshotsRemoved = await deleteUserSnapshots(env, session.userId);
     if (snapshotsRemoved === null) {
       return fail(503, 'SNAPSHOTS_PENDING', '仍在确认云端快照写入，请稍后重新获取验证码继续注销');
+    }
+    if (profileEnabled(env)) {
+      while (await pruneAvatars(env, session.userId, { deleting: true })) { /* 分批清理头像对象。 */ }
     }
     const deleted = await deleteUserRows(env, session.userId, hash, mode, checkedCount);
     if (!deleted) {

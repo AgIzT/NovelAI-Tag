@@ -1,4 +1,4 @@
-// 共创广场与管理端低风险回归：node tools/test_community_frontend_low_risk.mjs
+// 社区绘集与管理端低风险回归：node tools/test_community_frontend_low_risk.mjs
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
@@ -78,11 +78,17 @@ const SUBMIT_CATEGORIES = ['随手分享'];
 const SUBMIT_DISABLED = false;
 const SUBMIT_DISABLED_MESSAGE = '';
 const readImageParams = (...args) => globalThis.${testKey}.readImageParams(...args);
+const safeStorageGet = key => globalThis.${testKey}.storage?.[key] ?? null;
 const safeStorageSet = () => true;
 const saveOwnerRecord = () => true;
-const submissionAccountState = () => ({ available:false, user:null });
+const submissionAccountState = () => globalThis.${testKey}.account || ({ available:false, user:null });
+const editProfileForSubmissions = () => true;
+const loginForSubmissions = async () => null;
+const AVATAR_PRESETS = [{ id: 'aurora', bg: 'linear-gradient(#fff,#000)', fg: '#111' }];
+const findAvatarPreset = id => AVATAR_PRESETS.find(p => p.id === id) || null;
+const avatarInitial = (name, uid) => (name ? [...name][0] : uid ? '用' : 'A');
+const effectiveDisplayName = (name, uid) => (name || (uid ? '用户 #' + uid : ''));
 const titleFor = item => item.title;
-const homepage = value => value;
 const submissionBody = () => new FormData();
 const $ = selector => globalThis.${testKey}.elements.get(selector) || null;
 const $$ = () => [];
@@ -106,9 +112,9 @@ ${source}`;
     ['#subDraftGuard', { hidden: true }],
     ['#subPrompt', prompt], ['#subTitle', title], ['#subNegative', { value: '' }],
     ['#subComment', { value: '' }], ['#subCategory', { value: '随手分享' }],
-    ['#subTags', { value: '' }], ['#subName', { value: '' }], ['#subNsfw', { checked: false }],
+    ['#subTags', { value: '' }], ['#subAnonymous', { checked: false }], ['#subNsfw', { checked: false }],
     ['#subGo', submit], ['#subErr', { textContent: '' }], ['#subPromptSrc', { className: '', textContent: '' }],
-    ['#subConsent', {checked:true}], ['#subAuthorUrl', {value:''}],
+    ['#subConsent', {checked:true}],
     ['#subMore', { open: false }], ['#subPreviews', { set innerHTML(_value) {}, appendChild() {} }],
   ]);
   const fileItem = {
@@ -312,6 +318,57 @@ ${editorSource}`;
     if (documentDescriptor) Object.defineProperty(globalThis, 'document', documentDescriptor);
     else delete globalThis.document;
     delete globalThis.__adminEditor401Test;
+  }
+}
+
+// 方案 A：投稿弹窗不再提供自由署名输入框；登录显示账号实时署名（含默认名 用户 #UID）与匿名勾选，游客固定匿名并引导登录。
+{
+  const control = () => ({ hidden: false, disabled: false, textContent: '', innerHTML: '', checked: false });
+  const strip = { hidden: false, parts: { span: control(), '[data-submit-login]': control() }, querySelector(selector) { return this.parts[selector]; } };
+  const bylineName = control();
+  const bylineNote = control();
+  const bylineAvatar = control();
+  const editProfileBtn = control();
+  const anonWrap = control();
+  const anonCheck = control();
+  const elements = new Map([
+    ['#subAccount', strip], ['#subByline', control()], ['#subBylineName', bylineName], ['#subBylineNote', bylineNote],
+    ['#subBylineAvatar', bylineAvatar], ['[data-submit-edit-profile]', editProfileBtn], ['#subAnonymousWrap', anonWrap],
+    ['#subAnonymous', anonCheck], ['#subMore', { open: false }], ['#subErr', { textContent: '' }], ['[data-bind-submission]', control()],
+  ]);
+  const key = '__communitySubmitAccountName';
+  const fixture = globalThis[key] = {
+    mask: { open: false }, form: { reset() {} }, elements, toasts: [], storage: {},
+    account: { available: true, user: { id: 'u', uid: 1042, displayName: '' } },
+  };
+  const source = (await submitModuleSource(key)) + '\nexport { paintAccount, reset };\n';
+  try {
+    const { paintAccount, reset } = await import(asDataModule(source));
+    reset();
+    paintAccount();
+    assert.equal(strip.hidden, true);
+    assert.equal(bylineName.textContent, '用户 #1042', '未设昵称的账号默认显示 用户 #UID');
+    assert.equal(editProfileBtn.hidden, false);
+    assert.equal(anonWrap.hidden, false);
+
+    fixture.account = { available: true, user: { id: 'u', uid: 1042, displayName: '星尘', authorUrl: 'https://example.com' } };
+    paintAccount();
+    assert.equal(bylineName.textContent, '星尘', '改名后实时更新投稿署名卡');
+    assert.match(bylineNote.textContent, /创作者主页/);
+
+    anonCheck.checked = true;
+    paintAccount();
+    assert.equal(bylineName.textContent, '匿名投稿', '勾选本次匿名投稿后预览切回匿名');
+
+    fixture.account = { available: true, user: null };
+    paintAccount();
+    assert.equal(strip.hidden, false);
+    assert.equal(bylineName.textContent, '匿名投稿', '游客仅支持匿名投稿');
+    assert.equal(editProfileBtn.hidden, true);
+    assert.equal(anonWrap.hidden, true);
+    assert.equal(anonCheck.checked, false);
+  } finally {
+    delete globalThis[key];
   }
 }
 

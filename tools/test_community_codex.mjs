@@ -1,6 +1,7 @@
 // 仅内存夹具：集中适配、访问门控、动态缓存、虚拟视图和同图深链。
 import assert from 'node:assert/strict';
-import { adaptCommunityCodex, COMMUNITY_META, COMMUNITY_REFRESH_MS, createCommunitySource, withCommunityCodex } from '../site/assets/app/community-codex.js';
+import { readFile } from 'node:fs/promises';
+import { adaptCommunityCodex, communityAuthorKey, COMMUNITY_META, COMMUNITY_REFRESH_MS, createCommunitySource, withCommunityCodex } from '../site/assets/app/community-codex.js';
 import { replaceCommunityEntries } from '../site/assets/app/community-refresh.js';
 import { normalizeCodex } from '../site/assets/app/data.js';
 import { isEntryAccessBlocked } from '../site/assets/app/access.js';
@@ -9,6 +10,7 @@ import { state } from '../site/assets/app/state.js';
 import { STRINGS_R2_BASE } from '../site/assets/community/constants.js';
 import { searchableText, parseSearchQuery, matchSearchPlan } from '../site/assets/app/search.js';
 import { atlasUrlForRoute, readUrlState, openEntryDeepLink, setRouterActions } from '../site/assets/app/router.js';
+import { esc } from '../site/assets/app/utils.js';
 
 globalThis.document = { baseURI: 'https://example.com/', addEventListener() {}, querySelector: () => null,
   querySelectorAll: () => [], body: { classList: { contains: () => false } } };
@@ -34,6 +36,26 @@ assert.equal(entry.id, post.id);
 assert.equal(entry.tags, post.prompt);
 assert.equal(entry.note, post.comment);
 assert.equal(entry.author, post.submitter);
+assert.equal(entry.authorUid, null);
+assert.equal(entry.authorAvatar, null);
+assert.equal(communityAuthorKey(entry), 'legacy:投稿者甲');
+assert.equal(communityAuthorKey({ author: '', authorUid: null }), '');
+{
+  const uuid = '12345678-1234-4234-8234-1234567890ab';
+  const [acct, presetAcct, badAvatarAcct] = adaptCommunityCodex({
+    entries: [
+      { ...post, id: 'acct-1', authorUid: 1042, submitter: '用户 #1042', authorAvatar: { kind: 'image', src: `/api/community-avatar/1042?v=${uuid}` } },
+      { ...post, id: 'acct-2', authorUid: 1043, submitter: '撞名', authorAvatar: { kind: 'preset', preset: 'aurora' } },
+      { ...post, id: 'acct-3', authorUid: 1044, submitter: '撞名', authorAvatar: { kind: 'image', src: 'data:image/webp;base64,QUJD' } },
+    ],
+  }, { baseURI: 'https://example.com/' }).entries;
+  assert.equal(acct.authorUid, 1042);
+  assert.equal(communityAuthorKey(acct), 'uid:1042');
+  assert.deepEqual(acct.authorAvatar, { kind: 'image', src: `https://example.com/api/community-avatar/1042?v=${uuid}` });
+  assert.deepEqual(presetAcct.authorAvatar, { kind: 'preset', preset: 'aurora' });
+  assert.equal(badAvatarAcct.authorAvatar, null, '公开条目必须拒收非公开头像来源');
+  assert.notEqual(communityAuthorKey(presetAcct), communityAuthorKey(badAvatarAcct), '同名不同账号按 UID 隔离');
+}
 assert.equal(entry.images.length, 2);
 assert.equal(entry.images[0]._hasOriginal, true);
 assert.equal(entry.images[1]._hasOriginal, false);
@@ -131,6 +153,50 @@ await assert.rejects(source.load(), /offline/);
 assert.equal(source.peek(), null, '不能用旧 API、静态 strings 或示例回填下架内容');
 fail = false; current = raw;
 assert.equal((await source.load()).entries.length, 4);
+
+{
+  const requests = [];
+  const waitingSource = createCommunitySource({ fetcher: () => new Promise((resolve, reject) => requests.push({ resolve, reject })) });
+  const respond = (index, submitter) => requests[index].resolve({ ok: true, json: async () => ({
+    ...raw, entries: [{ ...post, submitter }],
+  }) });
+  const ticking = waitingSource.load();
+  const abort = new AbortController();
+  const canceled = assert.rejects(waitingSource.load({ afterCurrent: true, signal: abort.signal }), { name: 'AbortError' });
+  const fresh = waitingSource.load({ afterCurrent: true });
+  const another = waitingSource.load({ afterCurrent: true });
+  abort.abort();
+  await canceled;
+  assert.equal(requests.length, 1, '读旧请求时先保留同一个在途请求');
+  requests[0].reject(new Error('previous request failed'));
+  await assert.rejects(ticking, /previous request failed/);
+  assert.equal(requests.length, 2, '换书发起的旧请求即使失败也不能吞掉写入后的刷新');
+  respond(1, '新署名');
+  const [result, concurrent] = await Promise.all([fresh, another]);
+  assert.equal(result.entries[0].author, '新署名');
+  assert.equal(result, concurrent);
+}
+
+{
+  const hub = await readFile(new URL('../site/assets/app/community-hub.js', import.meta.url), 'utf8');
+  const authors = hub.slice(hub.indexOf('function popularAuthors('), hub.indexOf('function names('));
+  const buttons = hub.slice(hub.indexOf('function button('), hub.indexOf('function group('));
+  const popularAuthors = new Function('communityAuthorKey', 'esc', authors + buttons + '\nreturn popularAuthors;')(communityAuthorKey, esc);
+  const markup = popularAuthors([
+    { author: 'Alice', authorUid: 1042 },
+    { author: 'Alice', authorUid: 1043 },
+    { author: 'Alice #1042', authorUid: 1044 },
+    { author: 'Alice #1042 #1044', authorUid: 1045 },
+    { author: 'Alice' },
+    { author: 'Alice (历史)' },
+  ]);
+  const labels = new Map([...markup.matchAll(/data-value="([^"]+)"[^>]*>(.*?)<\/button>/g)]
+    .map(([, key, content]) => [key, content.replace(/<[^>]+>/g, '').trim()]));
+  assert.equal(labels.size, 6, '同名、包含 UID 的昵称与历史作者各有独立筛选键');
+  assert.equal(new Set(labels.values()).size, 6, '后缀与其他原名碰撞时最终可见标签仍各自唯一');
+  assert.equal(labels.get('uid:1042'), 'Alice #1042');
+  assert.equal(labels.get('legacy:Alice'), 'Alice (历史)');
+}
 
 {
   let reply;

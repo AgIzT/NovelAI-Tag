@@ -6,6 +6,7 @@ import {
   deleteAccountUrl, ensureUser, fail, isSameOriginWrite, normalizeCode, normalizeEmail, rateLimited, readJsonBody, requestIp,
   serverError, sessionCookie, SIGNUP_CLOSED_MESSAGE, signedOut, unavailable,
 } from '../../_account.js';
+import { readUserProfile } from '../../_account-profile.js';
 
 // 填验证码登录；这个邮箱第一次登录时顺带建账号。
 export async function onRequestPost(context) {
@@ -33,7 +34,7 @@ export async function onRequestPost(context) {
     const token = await createSession(env, account.id, now);
     if (!token) return signedOut();
     const deleteUrl = deleteAccountUrl(env);
-    const user = { ...account.user, ...(deleteUrl && { deleteAccountUrl: deleteUrl }) };
+    const user = await readUserProfile(env, { ...account.user, ...(deleteUrl && { deleteAccountUrl: deleteUrl }) });
     return json({ ok: true, created: account.created, user }, 200, { 'set-cookie': sessionCookie(token) });
   } catch (error) {
     return serverError('account login failed', error);

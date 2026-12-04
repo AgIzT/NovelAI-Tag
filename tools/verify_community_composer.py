@@ -192,7 +192,7 @@ def main(out=OUT):
             sessionStorage.setItem('strings-admin-token','local-fixture');"""})
         navigate(cdp, base + '/?c=sample')
         wait_for(cdp, "document.querySelectorAll('.card').length", 'atlas init')
-        wait_for(cdp, "document.querySelector('#communityHubEntry b')?.textContent==='+1'", 'scheduled activity request finished')
+        wait_for(cdp, "document.querySelector('#communityModeRail')?.dataset.ready!==undefined", 'community mode rail ready')
         view = lambda w,h: cdp.command('Emulation.setDeviceMetricsOverride', {'width': w, 'height': h, 'deviceScaleFactor': 1, 'mobile': w < 600})
         view(1280, 900)
         def click(sel):
@@ -303,15 +303,15 @@ def main(out=OUT):
         cdp.eval("(()=>{const el=document.querySelector('[data-batch-index=\"1\"] [data-batch-field=category]');el.value='构图';el.dispatchEvent(new Event('change',{bubbles:true}));})()")
         click('#subGo')
         assert not POSTS and '授权' in cdp.eval("document.querySelector('#subErr').textContent")
-        fill('#subName', '本机作者')
-        fill('#subAuthorUrl', 'https://example.org/artist')
+        assert cdp.eval("!document.querySelector('#subName') && !document.querySelector('#subAuthorUrl')")
+        assert cdp.eval("document.querySelector('#subBylineName')?.textContent === '匿名投稿' && document.querySelector('#subAnonymousWrap')?.hidden")
         click('#subConsent')
         click('#subGo')
         wait_for(cdp, "document.querySelector('#subErr').textContent.includes('响应中断')", 'recoverable response failure')
         click('#subGo')
         wait_for(cdp, "!document.querySelector('#subSuccess').hidden", 'batch retry success')
         assert len(POSTS) == 3 and len(JOB) == 2 and POSTS[1]['requestKey'] == POSTS[2]['requestKey'] != POSTS[0]['requestKey']
-        assert 'allowCodex' not in POSTS[0] and POSTS[0]['consent'] == '1'
+        assert 'allowCodex' not in POSTS[0] and POSTS[0]['consent'] == '1' and POSTS[0]['submitter'] == '' and POSTS[0]['authorUrl'] == '' and POSTS[0]['anonymous'] == '0'
         assert json.loads(POSTS[0]['imagesMeta'])[0]['characterPrompts'][1]['negative'] == 'second uc'
         assert POSTS[1]['prompt'] == 'landscape 2 edited' and POSTS[1]['category'] == '构图' and POSTS[0]['model'] == 'NAI v4.5'
         click('#subSuccess [data-my-submissions-open]')
@@ -380,15 +380,18 @@ def main(out=OUT):
         click('#subConsent')
         click('#subGo')
         wait_for(cdp, "document.querySelector('[data-bind-submission]')?.offsetWidth>0", 'explicit success claim button')
+        assert cdp.eval("document.querySelector('#subClaimNote')?.textContent.includes('公开页面沿用原署名') && !document.querySelector('#subClaimNote').hidden"), 'receipt explains what is public after claim'
         click('[data-bind-submission]')
         fill('#accountEmailInput', 'draft@example.org')
         click('#accountDialog [data-send]')
         wait_for(cdp, "!!document.querySelector('#accountDialog .otp-cell')", 'login code')
         fill('#accountDialog .otp-cell', '123456')
         wait_for(cdp, "document.querySelector('#subSuccessNote').textContent.includes('已加入账号')", 'login and bind single work')
+        assert cdp.eval("document.querySelector('#subClaimNote').hidden"), 'claim guidance dismisses with claim action'
         assert CLAIMS == [[{'id': 'owned-3', 'status': 'linked'}]], CLAIMS
         click('#subSuccess [data-my-submissions-open]')
         wait_for(cdp, "document.querySelector('[data-claim-action=claim]')?.offsetWidth>0", 'local and cross-device works')
+        assert cdp.eval("document.querySelector('[data-claim-card]').textContent.includes('公开页面沿用原署名')"), 'bulk claim explains what is public'
         assert cdp.eval("document.querySelectorAll('.compose-owner-record').length===4")
         click('[data-owner-filter=rejected]')
         assert cdp.eval("document.querySelectorAll('.compose-owner-record').length===1 && document.querySelector('.my-submissions-list').textContent.includes('缺少说明')")
@@ -423,11 +426,12 @@ def main(out=OUT):
         })()""")
         fill('#accountDialog .otp-cell', '123456')
         wait_for(cdp, "!document.querySelector('#accountDialog.show') && !!document.querySelector('#submitMask.show') && document.querySelector('#subAccount').hidden", 'signed-in draft hides the guest strip')
+        assert cdp.eval("document.querySelector('#subBylineName')?.textContent === '用户 #1' && !document.querySelector('[data-submit-edit-profile]')?.hidden && !document.querySelector('#subAnonymousWrap')?.hidden")
         assert cdp.eval("document.querySelector('#subTitle').value==='登录前填的标题' && document.querySelector('#subComment').value==='登录前填的说明' && document.querySelector('.sub-preview img').src.startsWith('blob:')")
         click('#subConsent')
         click('#subGo')
         wait_for(cdp, "document.querySelector('#subSuccess')?.offsetWidth > 0 && document.querySelector('[data-bind-submission]').hidden", 'signed-in submission needs no claim')
-        assert len(CLAIMS) == 2 and POSTS[-1]['expectedUserId'] == ACCOUNT['id']
+        assert len(CLAIMS) == 2 and POSTS[-1]['expectedUserId'] == ACCOUNT['id'] and POSTS[-1]['anonymous'] == '0'
         assert JOB[POSTS[-1]['requestKey']] in ACCOUNT_WORKS
         assert cdp.eval("localStorage.getItem('fadian-account-hint')===null")
         ACCOUNT['deleteAccountUrl'] = 'https://novelai.quicktagcloud.com/'
@@ -467,6 +471,8 @@ def main(out=OUT):
         wait_for(cdp, "document.querySelectorAll('#submitMask.show .sub-preview').length===3", 'three-image batch')
         click('[data-mode=batch]')
         fill('[data-batch-index="1"] [data-batch-field=prompt]', 'fixture rejects this work')
+        click('#subAnonymous')
+        assert cdp.eval("document.querySelector('#subBylineName')?.textContent === '匿名投稿'")
         click('#subConsent')
         previous_posts = len(POSTS)
         click('#subGo')
@@ -477,6 +483,7 @@ def main(out=OUT):
         click('#subGo')
         wait_for(cdp, "document.querySelector('#subSuccess')?.offsetWidth>0", 'third succeeds after removing rejected item')
         assert [post['prompt'] for post in POSTS[previous_posts:]] == ['landscape 1', 'fixture rejects this work', 'landscape 3']
+        assert all(post['anonymous'] == '1' for post in POSTS[previous_posts:])
         check_no_errors(cdp)
         click('[data-close-submit]')
         wait_for(cdp, "!document.querySelector('#submitMask.show')", 'close composer before checking logout')

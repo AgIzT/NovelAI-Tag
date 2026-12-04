@@ -21,8 +21,8 @@ def start_preview():
     origin = f'http://127.0.0.1:{port}'
     for _ in range(100):
         try:
-            with urlopen(origin + '/api/community?view=activity', timeout=2) as response:
-                return process, origin, json.load(response)
+            with urlopen(origin + '/api/community', timeout=2):
+                return process, origin
         except OSError:
             if process.poll() is not None:
                 break
@@ -53,7 +53,7 @@ def community_callers(cdp, start):
     return callers
 
 
-def verify(cdp, origin, summary, mobile, output):
+def verify(cdp, origin, mobile, output):
     name = 'mobile' if mobile else 'desktop'
     details = {}
     cdp.command('Emulation.setDeviceMetricsOverride', {
@@ -70,7 +70,7 @@ def verify(cdp, origin, summary, mobile, output):
         time.sleep(.45)
         screenshot(cdp, output, f'{name}-{suffix}')
     def on_atlas_surface(label, action):
-        # 初次获得页面焦点与 idle 启动都可查询双态轨道。先结清前一次动作的 CDP 事件。
+        # 先结清前一次操作的 CDP 事件，后续只统计本次动作。
         time.sleep(.7)
         cdp.eval('document.readyState')
         start = len(cdp.events)
@@ -82,15 +82,13 @@ def verify(cdp, origin, summary, mobile, output):
     page_start = len(cdp.events)
     navigate(cdp, origin + '/?c=artist_nai5_personal')
     wait("document.querySelector('#communityModeRail')?.dataset.ready!==undefined && document.querySelector('#codexBtn')?.getAttribute('aria-pressed')==='true'")
-    wait("document.querySelector('#communityHubEntry b')?.textContent==='+" + str(summary['dayCount']) + "'")
+    wait("document.querySelector('#communityHubEntry')?.textContent.trim()==='社区绘集'")
     assert cdp.eval("document.querySelector('header.topbar [data-open-submit],#communityTopSubmit')===null")
     assert cdp.eval("document.querySelector('#codexSelect option[value=community]')===null")
     details['initialCommunityApi'] = [req for req in requests(cdp, page_start) if '/api/community' in req]
-    assert details['initialCommunityApi'] and set(details['initialCommunityApi']) == {'GET /api/community?view=activity'}
-    details['railCount'] = cdp.eval("document.querySelector('#communityHubEntry b').textContent")
-    details['visibleRailCount'] = cdp.eval("document.querySelector('#communityHubEntry b').getBoundingClientRect().width>0")
-    details['visibleActivityDot'] = cdp.eval("document.querySelector('#communityHubEntry .hub-live-dot').getBoundingClientRect().width>0")
-    assert details['visibleActivityDot'] and details['visibleRailCount'] == (not mobile)
+    assert not details['initialCommunityApi']
+    details['communitySelectorText'] = cdp.eval("document.querySelector('#communityHubEntry').textContent.trim()")
+    assert cdp.eval("document.querySelector('#communityHubEntry').childElementCount===0")
 
     def picker():
         click('#codexBtn')
@@ -98,7 +96,7 @@ def verify(cdp, origin, summary, mobile, output):
         if not mobile:
             click('.codex-type[data-type=pack]')
         assert cdp.eval("!document.querySelector('#codexMenu [data-id=community],#codexMenu [data-open-submit],#codexMenu [href*=strings],#codexMenu .hub-picker')")
-        assert not any(word in cdp.eval("document.querySelector('#codexMenu').innerText") for word in ['实时投稿', '随手投稿', '共创广场'])
+        assert not any(word in cdp.eval("document.querySelector('#codexMenu').innerText") for word in ['实时投稿', '随手投稿', '社区绘集'])
         details['pickerLayout'] = cdp.eval("document.querySelector('#codexMenu').className")
         shot('picker')
         cdp.command('Input.dispatchKeyEvent', {'type':'keyDown','key':'Escape','code':'Escape','windowsVirtualKeyCode':27})
@@ -116,7 +114,7 @@ def verify(cdp, origin, summary, mobile, output):
             wait("!document.querySelector('#updatesPopover').hidden")
         wait(f"document.querySelector({json.dumps(panel)})?.querySelectorAll('[data-update-batch]').length>0")
         assert not cdp.eval("document.querySelector('.hub-activity,[data-community-activity]')!==null")
-        assert '共创广场' not in cdp.eval(f'document.querySelector({json.dumps(panel)}).innerText')
+        assert '社区绘集' not in cdp.eval(f'document.querySelector({json.dumps(panel)}).innerText')
         details['staticUpdateRows'] = cdp.eval(f"document.querySelector({json.dumps(panel)}).querySelectorAll('[data-update-batch]').length")
         shot('updates')
         click('#announcementsClose' if mobile else '#announcementsBtn')
@@ -173,7 +171,7 @@ def main():
     cli.add_argument('--out-dir', type=Path, default=OUT)
     output = cli.parse_args().out_dir
     output.mkdir(parents=True, exist_ok=True)
-    process, origin, activity = start_preview()
+    process, origin = start_preview()
     report = {}
     try:
         for mobile in (False, True):
@@ -199,7 +197,7 @@ def main():
                       localStorage.setItem('fadian-dark-mode','light');localStorage.setItem('fadian-search-scope','site');
                     }catch{}"""})
                     name = 'mobile' if mobile else 'desktop'
-                    report[name] = verify(cdp, origin, activity, mobile, output)
+                    report[name] = verify(cdp, origin, mobile, output)
                     print('PASS ' + name, flush=True)
                 finally:
                     if cdp: cdp.close()

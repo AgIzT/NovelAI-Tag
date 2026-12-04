@@ -31,6 +31,7 @@ export const ACCOUNT_RATE_RULES = Object.freeze({
   codeIpDay: { action: 'code-ip-day', windowMs: DAY_MS, limit: 20, offsetMs: BEIJING_OFFSET_MS },
   verifyIp: { action: 'verify-ip', windowMs: TEN_MINUTES, limit: 30 },
   syncUser: { action: 'sync-user', windowMs: 60 * 1000, limit: 60 },
+  profileUser: { action: 'profile-user', windowMs: TEN_MINUTES, limit: 20 },
 });
 
 const EMAIL_RE = /^[^\s@<>()",;:]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
@@ -548,6 +549,7 @@ export async function deleteUserRows(env, userId, hash, mode, checkedSubmissions
   const db = env.USER_DB;
   const tables = ['fav_memberships', 'fav_folders', 'fav_items', 'sync_receipts', 'sync_state', 'submission_owners',
     'sessions', 'account_numbers', 'account_snapshot_writes', 'account_deletions'];
+  if (env.USER_AVATARS) tables.push('account_profiles');
   const results = await db.batch([
     db.prepare(`
       DELETE FROM users WHERE id = ? AND email_hash = ?

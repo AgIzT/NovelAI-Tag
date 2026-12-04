@@ -438,7 +438,7 @@ function execDocument(result) {
   }
 }
 
-// 主站与共创广场保留正向→负面接力，但复制成功后不再附加 NovelAI 外链动作。
+// 主站与社区绘集保留正向→负面接力，但复制成功后不再附加 NovelAI 外链动作。
 {
   const [copySource, lightboxSource, masonrySource, moduleMapSource] = await Promise.all([
     readFile(new URL('../site/assets/app/copy.js', import.meta.url), 'utf8'),

@@ -1,7 +1,7 @@
 // 投稿审核：工具栏（五个状态、筛选），列表模式（勾选、批量条），逐篇模式（大图、机审结论、提示词、参数、所属账号、四个按钮、退回原因框）。
 
 import { S, D, STATUS, CATS, REASONS, MOD, PAGE_SIZE, sub, putItems, listKey, listItems, cover, catOf } from '../state.js';
-import { $, esc, when, toast } from '../ui.js';
+import { $, esc, when, toast, byline } from '../ui.js';
 import { v2 } from '../api.js';
 import { pendingSaves } from '../queue.js';
 import { ph, openOriginal } from '../media.js';
@@ -170,7 +170,7 @@ function renderFocus(body, list) {
     <section class="card info">
       <div class="info-scroll" data-keep-scroll="info-${esc(s.id)}">
         <h2>${esc(s.title)}</h2>
-        <div class="meta"><span>${s.submitter ? esc(s.submitter) : '未署名'}</span><span>${when(s.createdAt)}</span><span>${esc(catOf(s))}</span><span>${s.images.length} 张</span></div>
+        <div class="meta"><span>${esc(byline(s))}</span><span>${when(s.createdAt)}</span><span>${esc(catOf(s))}</span><span>${s.images.length} 张</span></div>
         <div class="chips">${s.nsfw ? '<span class="chip red">NSFW</span>' : '<span class="chip">全年龄</span>'}${(s.tags || []).map(tag => `<span class="chip accent"># ${esc(tag)}</span>`).join('')}</div>
         <div class="block">${modNote(s)}</div>
         ${dupNote(s)}
@@ -215,7 +215,7 @@ function renderGrid(body, list, tab, state) {
     <div class="tile ${S.selected.has(s.id) ? 'sel' : ''}" data-open="${esc(s.id)}" role="button" tabindex="0">
       <input class="tile-check" type="checkbox" data-check="${esc(s.id)}" ${S.selected.has(s.id) ? 'checked' : ''} aria-label="选择「${esc(s.title)}」">
       ${ph(cover(s))}
-      <b>${esc(s.title)}</b><small>${s.submitter ? esc(s.submitter) : '未署名'} · ${when(s.createdAt)}</small>
+      <b>${esc(s.title)}</b><small>${esc(byline(s))} · ${when(s.createdAt)}</small>
       <div class="chips">${mod ? `<span class="chip ${mod[1]}">${mod[0]}</span>` : ''}${s.featured ? '<span class="chip accent">精选</span>' : ''}
         ${s.nsfw ? '<span class="chip red">NSFW</span>' : ''}${s.owner ? '' : (tab === 'approved' ? '<span class="chip">未关联账号</span>' : '')}${s.publicReason && tab === 'rejected' ? `<span class="chip red">${esc(s.publicReason)}</span>` : ''}</div>
     </div>`;

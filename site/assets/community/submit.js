@@ -7,12 +7,13 @@ import { readImageParams } from './png-metadata.js';
 import { rememberOwnedRecord } from '../app/local-ownership.js';
 import { COMMUNITY_SUBMISSIONS_KEY } from './my-submissions.js';
 import { claimOutcomeLabel, claimOwnerRecords, saveOwnerRecord } from './owner-records.js';
-import { loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
-import { homepage, imageDraft, sensitiveHint, submissionBody, titleFor } from './compose-core.js';
+import { editProfileForSubmissions, loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
+import { AVATAR_PRESETS, avatarInitial, effectiveDisplayName, findAvatarPreset } from '../app/account-profile.js';
+import { imageDraft, sensitiveHint, submissionBody, titleFor } from './compose-core.js';
 import { categoryReason, characterEditor, sourceLabel } from './compose-display.js';
-import { $, $$, escHtml, safeStorageGet, safeStorageSet } from './utils.js';
+import { $, $$, escHtml } from './utils.js';
 
-const AUTHOR_PREF = 'fadian-community-author-v1';
+const DEFAULT_AVATAR_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
 let submitMask;
 let submitForm;
 let files = [];
@@ -31,8 +32,23 @@ let onSubmitted = null;
 let unlinkedReceipts = [];
 let bindingReceipts = false;
 
-function readAuthor() {
-  try { return JSON.parse(safeStorageGet(AUTHOR_PREF)) || {}; } catch { return {}; }
+function bylineAvatarHtml(user, anonymous) {
+  if (!user || anonymous) {
+    return `<span class="acct-avatar is-default is-sm" aria-hidden="true">${DEFAULT_AVATAR_ICON}</span>`;
+  }
+  const avatar = user.avatar || null;
+  const initial = avatarInitial(user.displayName, user.uid, user.emailMasked);
+  if (avatar?.kind === 'image' && avatar.src) {
+    return `<span class="acct-avatar is-image is-sm" aria-hidden="true"><img src="${escHtml(avatar.src)}" alt=""></span>`;
+  }
+  if (avatar?.kind === 'preset') {
+    const preset = findAvatarPreset(avatar.preset) || AVATAR_PRESETS[0];
+    return `<span class="acct-avatar is-preset is-sm" style="--av-bg:${preset.bg};--av-fg:${preset.fg}" aria-hidden="true">${escHtml(initial)}</span>`;
+  }
+  if (user.displayName) {
+    return `<span class="acct-avatar is-monogram is-sm" aria-hidden="true">${escHtml(initial)}</span>`;
+  }
+  return `<span class="acct-avatar is-default is-sm" aria-hidden="true">${DEFAULT_AVATAR_ICON}</span>`;
 }
 
 export function initSubmitDialog(options = {}) {
@@ -76,8 +92,12 @@ export function initSubmitDialog(options = {}) {
   };
   $('[data-submit-another]', submitMask).onclick = () => { showForm(); $('#subDrop').focus(); };
   $('[data-submit-login]', submitMask).onclick = () => { void loginForSubmissions().catch(error => showError(error.message)); };
+  const editProfileBtn = $('[data-submit-edit-profile]', submitMask);
+  if (editProfileBtn) editProfileBtn.onclick = () => { editProfileForSubmissions(); };
+  const anonymousBox = $('#subAnonymous', submitMask);
+  if (anonymousBox) anonymousBox.onchange = () => { paintAccount(); paintPreview(); };
   $('[data-bind-submission]', submitMask).onclick = bindSubmitted;
-  document.addEventListener('account:changed', paintAccount);
+  document.addEventListener('account:changed', () => { paintAccount(); paintPreview(); });
   $('#subDrop').onclick = () => { if (!busy) $('#subFile').click(); };
   $('#subFile').onchange = event => { addFiles(event.target.files); event.target.value = ''; };
   $('#subCategoryList').innerHTML = SUBMIT_CATEGORIES.map(category => '<button type="button" class="sub-cat ui-press" data-cat="' + escHtml(category) + '">' + escHtml(category) + '</button>').join('');
@@ -228,18 +248,53 @@ function showForm() {
   unlinkedReceipts = [];
   submitForm.classList?.remove('is-success');
   if ($('#subSuccess')) $('#subSuccess').hidden = true;
-  if ($('#submitTitle')) $('#submitTitle').textContent = '投稿到共创广场';
+  if ($('#submitTitle')) $('#submitTitle').textContent = '投稿到社区绘集';
   if ($('#subWork')) paint();
 }
 
 function paintAccount() {
-  const strip = $('#subAccount');
-  if (!strip) return;
   const { available, user } = submissionAccountState();
-  // 已登录时这一栏没有要做的事，整栏不显示（投稿照常自动关联账号）。
-  strip.hidden = !available || Boolean(user);
-  strip.querySelector('span').textContent = '当前为免登录投稿，管理凭据仅存在本机浏览器。';
-  strip.querySelector('[data-submit-login]').disabled = busy;
+  const sealed = busy || Boolean(frozenGroup) || files.some(image => image.frozen);
+  const strip = $('#subAccount');
+  if (strip) {
+    // 已登录时顶部署名卡已展示账号身份，无需再显示游客登录提示条。
+    strip.hidden = !available || Boolean(user);
+    strip.querySelector('span').textContent = '免登录投稿将以匿名公开，管理凭据仅存在本机浏览器。';
+    const loginBtn = strip.querySelector('[data-submit-login]');
+    if (loginBtn) {
+      loginBtn.textContent = '登录以署名投稿';
+      loginBtn.disabled = busy;
+    }
+  }
+  const byline = $('#subByline');
+  if (byline) {
+    const anonCheck = $('#subAnonymous');
+    if (!user && anonCheck) anonCheck.checked = false;
+    const anonymous = !user || Boolean(anonCheck?.checked);
+    const resolvedName = user ? (effectiveDisplayName(user.displayName, user.uid) || '已登录账号') : '';
+    const avatarBox = $('#subBylineAvatar');
+    if (avatarBox) avatarBox.innerHTML = bylineAvatarHtml(user, anonymous);
+    const nameEl = $('#subBylineName');
+    if (nameEl) nameEl.textContent = anonymous ? '匿名投稿' : resolvedName;
+    const noteEl = $('#subBylineNote');
+    if (noteEl) {
+      noteEl.textContent = !user
+        ? (available ? '游客投稿仅支持匿名；登录后将展示账号头像与署名，改名自动同步。' : '当前将以匿名方式公开展示。')
+        : anonymous
+          ? '对外显示为匿名投稿，不关联个人主页；仍可在「我的投稿」中管理。'
+          : user.authorUrl
+            ? '以当前账号署名与头像公开，并附创作者主页；修改资料后自动同步。'
+            : '以当前账号署名与头像公开，修改账号资料后自动同步。';
+    }
+    const editBtn = $('[data-submit-edit-profile]', submitMask);
+    if (editBtn) {
+      editBtn.hidden = !user;
+      editBtn.disabled = sealed;
+    }
+    const anonWrap = $('#subAnonymousWrap');
+    if (anonWrap) anonWrap.hidden = !user;
+    if (anonCheck) anonCheck.disabled = sealed;
+  }
   const limit = $('#subBatchLimit');
   if (limit) {
     const remaining = files.filter(image => !image.submitted).length;
@@ -249,26 +304,37 @@ function paintAccount() {
     limit.textContent = `游客每小时最多投 ${GUEST_HOURLY_SUBMISSION_LIMIT} 篇${options.length ? '，可' + options.join('或') : ''}。`;
   }
   const bind = $('[data-bind-submission]', submitMask);
-  bind.hidden = !available || !unlinkedReceipts.length;
-  bind.disabled = bindingReceipts;
-  bind.textContent = user ? '将本次投稿加入账号' : unlinkedReceipts.length > 1 ? '登录并绑定本次投稿' : '登录并绑定此投稿';
+  if (bind) {
+    bind.hidden = !available || !unlinkedReceipts.length;
+    bind.disabled = bindingReceipts;
+    bind.textContent = user ? '将本次投稿加入账号' : unlinkedReceipts.length > 1 ? '登录并绑定本次投稿' : '登录并绑定此投稿';
+    const note = $('#subClaimNote');
+    if (note) note.hidden = bind.hidden;
+  }
 }
 
 async function bindSubmitted() {
   if (bindingReceipts || !unlinkedReceipts.length) return;
   const current = generation, receipts = unlinkedReceipts.slice();
+  let linkedAny = false;
   bindingReceipts = true; paintAccount();
   try {
     const user = submissionAccountState().user || await loginForSubmissions();
     if (!user || current !== generation) return;
-    const results = await claimOwnerRecords(receipts, user.id);
+    const results = await claimOwnerRecords(receipts, user.id, batch => {
+      if (batch.some(row => row.status === 'linked')) linkedAny = true;
+    });
     if (current !== generation || submissionAccountState().user?.id !== user.id) return;
     const titles = new Map(receipts.map(row => [row.id, row.title]));
     $('#subSuccessNote').textContent = results.map(row => '《' + titles.get(row.id) + '》' + claimOutcomeLabel(row.status)).join('；') + '。';
     unlinkedReceipts = [];
   } catch (error) {
     if (current === generation) $('#subSuccessNote').textContent = error.message;
-  } finally { bindingReceipts = false; paintAccount(); }
+  } finally {
+    if (linkedAny) document.dispatchEvent(new CustomEvent('community:owner-changed', { detail: { claimed: true } }));
+    bindingReceipts = false;
+    paintAccount();
+  }
 }
 
 function showError(message = '') { const box = $('#subErr'); if (box) box.textContent = message; }
@@ -284,8 +350,8 @@ function reset() {
   for (const field of $$('[aria-invalid]', submitForm)) {
     field.removeAttribute('aria-invalid'); field.removeAttribute('aria-errormessage');
   }
-  const author = readAuthor();
-  $('#subName').value = author.name || ''; $('#subAuthorUrl').value = author.url || '';
+  const anonCheck = $('#subAnonymous');
+  if (anonCheck) anonCheck.checked = false;
   $('#subMore').open = false;
   showError(); paint();
 }
@@ -378,9 +444,12 @@ function paintBusy() {
 function paintPreview() {
   const item = files[activeIndex];
   if (!item) return;
+  const { user } = submissionAccountState();
+  const anonymous = !user || Boolean($('#subAnonymous')?.checked);
+  const credit = anonymous ? '匿名' : (effectiveDisplayName(user.displayName, user.uid) || '匿名');
   $('#subPreviewTitle').textContent = fieldsForEntry().title || titleFor(item);
   $('#subCategoryHint').textContent = categoryReason(item, fieldsForEntry().category);
-  $('#subPreviewCredit').textContent = [fieldsForEntry().category, $('#subName').value.trim() || '匿名', item.model, files.length > 1 ? (mode === 'set' && activeIndex === 0 ? '封面 · 1 / ' : '图 ' + (activeIndex + 1) + ' / ') + files.length : ''].filter(Boolean).join(' · ');
+  $('#subPreviewCredit').textContent = [fieldsForEntry().category, credit, item.model, files.length > 1 ? (mode === 'set' && activeIndex === 0 ? '封面 · 1 / ' : '图 ' + (activeIndex + 1) + ' / ') + files.length : ''].filter(Boolean).join(' · ');
 }
 
 function batchDetailLabel(item) {
@@ -454,7 +523,7 @@ function paint() {
   $('#subParamChoice').hidden = !(item.detected && (context.prompt || context.negative || context.characterPrompts?.length));
   $$('#subTitle,#subPrompt,#subNegative,#subCharacters textarea,[data-use]', submitMask).forEach(el => el.disabled = locked());
   const sealed = busy || Boolean(frozenGroup) || files.some(image => image.frozen);
-  $$('#subName,#subAuthorUrl,#subComment,#subTags,#subConsent,#subContext button', submitMask).forEach(el => el.disabled = sealed);
+  $$('#subAnonymous,#subComment,#subTags,#subConsent,#subContext button,[data-submit-edit-profile]', submitMask).forEach(el => el.disabled = sealed);
   $('#subDrop').disabled = busy || sealed || files.some(image => image.submitted);
   $('#subSetCover').hidden = !(mode === 'set' && files.length > 1 && activeIndex > 0 && !busy && !frozenGroup
     && !files.some(image => image.submitted || image.frozen));
@@ -481,9 +550,6 @@ function focusInvalid(field) {
 function validate() {
   if (!files.length) return '请先添加图片';
   if (!$('#subConsent').checked) { focusInvalid($('#subConsent')); return '请确认作品为本人生成或已获授权同意公开展示'; }
-  if ($('#subAuthorUrl').value.trim() && !homepage($('#subAuthorUrl').value)) {
-    focusInvalid($('#subAuthorUrl')); return '请填写完整的 HTTP 或 HTTPS 创作者主页';
-  }
   const invalid = files.findIndex(item => !item.submitted && (!item.prompt.trim() || item.prompt.length > LIMITS.prompt || item.negative.length > LIMITS.negative));
   if (invalid !== -1) {
     activeIndex = invalid; paint();
@@ -522,7 +588,8 @@ async function submitCommunity(event) {
   const account = submissionAccountState();
   const jobs = split ? files.filter(item => !item.submitted).map(item => [item]) : [files.slice()];
   const common = {
-    submitter: $('#subName').value.trim(), authorUrl: $('#subAuthorUrl').value.trim(), comment: $('#subComment').value.trim(),
+    anonymous: Boolean(account.user && $('#subAnonymous')?.checked),
+    comment: $('#subComment').value.trim(),
     tags: $('#subTags').value.trim(), consent: $('#subConsent').checked, refEntry: context.refEntry,
   };
   groupKey ||= crypto.randomUUID();
@@ -563,7 +630,6 @@ async function submitCommunity(event) {
       onSubmitted?.(record);
       paint();
     }
-    safeStorageSet(AUTHOR_PREF, JSON.stringify({name:common.submitter, url:homepage(common.authorUrl)}));
     frozenGroup = null;
     if (current === generation) {
       finishSubmission();

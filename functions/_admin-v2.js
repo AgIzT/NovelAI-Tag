@@ -8,7 +8,7 @@ import {
 } from './_lib.js';
 import { normalizeEmail, emailHash, accountsReady, uidRange, readMailUsage } from './_account.js';
 import { wishWindow } from './_birthday_wishes.js';
-import { linkSubmissions } from './_account-submissions.js';
+import { linkSubmissions, attachAdminAuthors } from './_account-submissions.js';
 import { getCommunityLikesStats } from './_engagements.js';
 import { moderationStatus } from './_community-moderation.js';
 import { readTopic } from './_community-hub.js';
@@ -64,8 +64,9 @@ export async function ownersFor(env, ids) {
 }
 
 // 后台条目：toAdminEntry 再补所属账号、是否带作者凭据（新程序上线后的投稿才有，有凭据的作者能自己认领）。
+// 署名与旧审核页一致：账号资料同步的作者带 authorUid、显示账号名；注销中的转匿名。
 export async function decorate(env, items) {
-  const list = items.filter(Boolean);
+  const list = await attachAdminAuthors(env, items.filter(Boolean));
   const owners = await ownersFor(env, list.map(item => item.id));
   return list.map(item => ({ ...item, owner: owners.get(item.id) || null }));
 }
@@ -312,6 +313,7 @@ function summaryItem(item) {
   return { id: item.id, title: item.title, status: item.status, submitter: item.submitter, authorUrl: item.authorUrl,
     category: item.category, nsfw: item.nsfw, createdAt: item.createdAt, withdrawnAt: Number(item.withdrawnAt) || 0,
     anonymizedAt: Number(item.anonymizedAt) || 0, hasOwnerToken: item.hasOwnerToken,
+    ...(item.anonymous ? { anonymous: true } : {}), ...(item.accountByline === true ? { accountByline: true } : {}),
     cover: cover ? { file: cover.file, width: cover.width, height: cover.height } : null };
 }
 

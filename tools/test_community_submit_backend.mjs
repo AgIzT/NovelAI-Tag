@@ -217,7 +217,7 @@ let stealthId;
   console.log('  ok  approve: 聚合透出 original/params');
 }
 
-// ---- 6b. 2026-11-30 起不收 NSFW 投稿；共创广场不展示已有的 NSFW 作品（记录仍在） ----
+// ---- 6b. 2026-11-30 起不收 NSFW 投稿；社区绘集不展示已有的 NSFW 作品（记录仍在） ----
 {
   const refused = await submitPost(submitContext({ prompt: 'nsfw try', nsfw: '1' }, [{ thumb: makeJpg() }]));
   assert.equal(refused.status, 400);

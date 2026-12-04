@@ -1,5 +1,5 @@
 /* 生日留言墙后台（birthday-review.html）：维护者用管理口令看全部留言、改状态、整面墙开关。
-   口令与共创广场后台共用同一个 sessionStorage 键，从那边点链接过来不用再输。 */
+   口令与社区绘集后台共用同一个 sessionStorage 键，从那边点链接过来不用再输。 */
 const KEY = 'strings-admin-token';
 const API = '/api/admin/birthday-messages';
 const TABS = [

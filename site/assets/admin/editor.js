@@ -46,6 +46,9 @@ export function renderCommunityDetail(item) {
         <div class="detail-action-buttons"><button type="button" class="primary-btn action-primary" data-action="preview-feature">保存预览精选</button></div>
       </div>`;
   }
+  const authorLocked = Boolean(item.anonymizedAt || item.anonymous || item.authorUid);
+  const submitterLabel = item.authorUid ? `投稿人（账号 #${item.authorUid} 资料同步）` : '投稿人';
+  const authorUrlLabel = item.authorUid ? '创作者主页（账号资料同步）' : '创作者主页';
   return `${heading}
     <div class="review-signals">${reviewSignals(item).map(signal => `<span class="badge ${signal.tone}">${escHtml(signal.text)}</span>`).join('')}</div>
     ${renderModerationDetail(item)}
@@ -55,10 +58,10 @@ export function renderCommunityDetail(item) {
     <form class="editor-form" id="editorForm">
       <div class="field-row">
         ${field('标题', 'editTitle', 'input', item.title || '', '不填自动生成')}
-        ${field('投稿人', 'editSubmitter', 'input', item.submitter || '', '匿名', item.anonymizedAt)}
+        ${field(submitterLabel, 'editSubmitter', 'input', item.submitter || '', '匿名', authorLocked)}
       </div>
       ${field('正向提示词' + promptScope, 'editPrompt', 'textarea-mono', images[0]?.rawTag ?? item.prompt ?? '')}
-      ${field('创作者主页', 'editAuthorUrl', 'input', item.authorUrl || '', 'https://', item.anonymizedAt)}
+      ${field(authorUrlLabel, 'editAuthorUrl', 'input', item.authorUrl || '', 'https://', authorLocked)}
       ${field('负面提示词' + promptScope, 'editNegative', 'textarea-mono', images[0]?.negative ?? item.negative ?? '')}
       <div class="field-row">
         <label class="field"><span class="field-label">分类</span>${categorySelect(item.category)}</label>

@@ -293,8 +293,10 @@ export function normalizeCommunityRecord(record, status = DEFAULT_COMMUNITY_STAT
   rec.prompt = cleanText(rec.prompt, LIMITS.prompt);
   rec.negative = cleanText(rec.negative, LIMITS.negative);
   rec.comment = cleanText(rec.comment, LIMITS.comment);
-  rec.submitter = rec.anonymizedAt ? '' : cleanLine(rec.submitter, LIMITS.submitter);
-  rec.authorUrl = rec.anonymizedAt ? '' : communityHttpUrl(rec.authorUrl);
+  rec.anonymous = !!rec.anonymous;
+  const hideAuthor = rec.anonymous || Boolean(rec.anonymizedAt);
+  rec.submitter = hideAuthor ? '' : cleanLine(rec.submitter, LIMITS.submitter);
+  rec.authorUrl = hideAuthor ? '' : communityHttpUrl(rec.authorUrl);
   rec.refEntry = communityRef(rec.refEntry);
   rec.model = cleanLine(rec.model, 80);
   if (Array.isArray(rec.characterPrompts)) rec.characterPrompts = characterSlots(rec.characterPrompts);
@@ -332,8 +334,9 @@ export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
     rec.negative = next;
   }
   if (has('comment')) rec.comment = cleanText(e.comment, LIMITS.comment);
-  if (!rec.anonymizedAt && has('submitter')) rec.submitter = cleanLine(e.submitter, LIMITS.submitter);
-  if (!rec.anonymizedAt && has('authorUrl')) {
+  const lockAuthor = rec.anonymous || rec.accountByline === true || Boolean(rec.anonymizedAt);
+  if (!lockAuthor && has('submitter')) rec.submitter = cleanLine(e.submitter, LIMITS.submitter);
+  if (!lockAuthor && has('authorUrl')) {
     rec.authorUrl = communityHttpUrl(e.authorUrl);
     if (e.authorUrl && !rec.authorUrl) return { error: '主页链接需要使用 http 或 https' };
   }
@@ -520,6 +523,8 @@ export async function moveCommunityRecord(env, found, nextStatus, updates = {}) 
 
 /* ---- 投稿记录 -> 前端 entry（图片转绝对 URL，供实时共创法典适配器读取） ---- */
 export function toEntry(env, rec) {
+  const anonymous = rec.anonymous || Boolean(rec.anonymizedAt);
+  const accountByline = rec.accountByline === true && !anonymous;
   return {
     id: rec.id,
     title: rec.title || '',
@@ -530,8 +535,10 @@ export function toEntry(env, rec) {
     category: normCategory(rec.category),
     nsfw: !!rec.nsfw,
     ...(rec.rating || rec.level ? { rating: String(rec.rating || rec.level).toLowerCase() } : {}),
-    submitter: rec.anonymizedAt ? '' : rec.submitter || '',
-    authorUrl: rec.anonymizedAt ? '' : communityHttpUrl(rec.authorUrl), model: cleanLine(rec.model, 80),
+    submitter: anonymous || accountByline ? '' : rec.submitter || '',
+    authorUrl: anonymous || accountByline ? '' : communityHttpUrl(rec.authorUrl), model: cleanLine(rec.model, 80),
+    ...(anonymous ? { anonymous: true } : {}),
+    ...(accountByline ? { accountByline: true } : {}),
     ...(rec.refEntry ? { refEntry: { codexId: rec.refEntry.codexId, entryId: rec.refEntry.entryId } } : {}),
     ...(rec.featured === true ? { featured: true, featuredAt: Number(rec.featuredAt || rec.firstPublishedAt || rec.publishedAt || rec.createdAt || 0) } : {}),
     ...(rec.characterPrompts ? { characterPrompts: characterSlots(rec.characterPrompts) } : {}),
@@ -578,7 +585,7 @@ export function toAdminEntry(env, rec, status = rec && rec.status) {
 }
 
 export function emptyCollection() {
-  return { title: '共创广场', author: '', categories: [], entries: [], imagedCount: 0 };
+  return { title: '社区绘集', author: '', categories: [], entries: [], imagedCount: 0 };
 }
 
 // 重新生成聚合发布文件 community/community.json（每次通过/下架后调用）

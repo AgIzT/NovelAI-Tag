@@ -1,7 +1,7 @@
 // 账号：概况、按 UID 或邮箱查账号、名下投稿表、解除关联。
 
 import { S, D, STATUS, VIA, sub } from '../state.js';
-import { $, esc, day, when, toast } from '../ui.js';
+import { $, esc, day, when, toast, byline } from '../ui.js';
 import { v2, v2Post } from '../api.js';
 import { save } from '../queue.js';
 import { ph } from '../media.js';
@@ -73,7 +73,7 @@ function render(root) {
           const purged = s.status === 'purged';
           const title = purged ? `已永久删除的投稿（${s.id.slice(0, 8)}）` : s.title;
           return `<tr><td>${purged ? ph(null) : ph(s.cover)}</td>
-          <td>${purged ? esc(title) : `<a href="#" data-open="${esc(s.id)}">${esc(title)}</a>`}<br><small class="muted">${purged ? '' : `${s.submitter ? esc(s.submitter) : '未署名'} · 投稿于 ${day(s.createdAt)}`}</small></td>
+          <td>${purged ? esc(title) : `<a href="#" data-open="${esc(s.id)}">${esc(title)}</a>`}<br><small class="muted">${purged ? '' : `${esc(byline(s))} · 投稿于 ${day(s.createdAt)}`}</small></td>
           <td>${purged ? '已永久删除' : STATUS[s.status] || esc(s.status)}${s.withdrawnAt ? ' · 已撤回' : ''}</td>
           <td><span class="chip ${s.via === 'admin' ? 'accent' : ''}">${esc(VIA[s.via] || s.via)}</span></td><td>${s.linkedAt ? when(s.linkedAt) : '—'}</td>
           <td style="text-align:right"><button class="btn sm danger" data-act="unlink" data-id="${esc(s.id)}" ${a.deleting ? 'disabled title="账号正在注销，等注销处理完再改"' : ''}>解除关联</button></td></tr>`;

@@ -1,3 +1,7 @@
+import {
+  clearLocalProfile, mergeUserProfile, normalizeAvatar, readLocalProfile, validateAuthorUrl, validateDisplayName, writeLocalProfile,
+} from './account-profile.js';
+
 // 账号：邮箱验证码登录。规则的服务端真相在 functions/_account.js；这里只发请求、整理输入和错误。
 // 不含界面。成功返回数据；失败抛出 AccountError，code 与服务端一致（另有 NETWORK、BAD_RESPONSE），
 // message 是可直接显示的默认提示，界面可按 code 换成带按钮原名的说法。
@@ -11,6 +15,7 @@ const URLS = Object.freeze({
   logout: '/api/account/logout',
   email: '/api/account/email',
   delete: '/api/account/delete',
+  profile: '/api/account/profile',
   submissions: '/api/account/submissions',
   claim: '/api/account/submissions/claim',
 });
@@ -53,7 +58,20 @@ export function readAccountHint(storage) {
 }
 
 function writeHint(storage, user) {
-  try { safeStorage(storage)?.setItem(ACCOUNT_HINT_KEY, JSON.stringify({ id: user.id, uid: user.uid ?? null, emailMasked: user.emailMasked })); } catch {}
+  try {
+    const merged = mergeUserProfile(user, storage);
+    const previous = readAccountHint(storage);
+    if (previous?.id === merged.id && previous.profileRevision > merged.profileRevision) return;
+    const hint = { id: merged.id, uid: merged.uid ?? null, emailMasked: merged.emailMasked };
+    if (merged.displayName) hint.displayName = merged.displayName;
+    if (merged.authorUrl) hint.authorUrl = merged.authorUrl;
+    if (Number.isSafeInteger(merged.profileRevision)) hint.profileRevision = merged.profileRevision;
+    if (merged.profileRevision > 0) {
+      hint.avatar = merged.avatar;
+      hint.authorUrl = merged.authorUrl || '';
+    }
+    safeStorage(storage)?.setItem(ACCOUNT_HINT_KEY, JSON.stringify(hint));
+  } catch {}
 }
 
 export function clearAccountHint(storage) {
@@ -62,7 +80,8 @@ export function clearAccountHint(storage) {
 
 async function send(url, { method = 'POST', body, passive = false, renew = false, fetch: fetchImpl = globalThis.fetch, storage } = {}) {
   const hintId = readAccountHint(storage)?.id;
-  const headers = method === 'POST' ? { 'content-type': 'application/json' } : {};
+  const multipart = body instanceof FormData;
+  const headers = method === 'POST' && !multipart ? { 'content-type': 'application/json' } : {};
   if (renew) headers['x-account-renew'] = '1';
   if (passive) headers['x-account-passive'] = '1';
   let response;
@@ -70,7 +89,7 @@ async function send(url, { method = 'POST', body, passive = false, renew = false
     response = await fetchImpl(url, {
       method,
       headers,
-      body: method === 'POST' ? JSON.stringify(body || {}) : undefined,
+      body: method === 'POST' ? (multipart ? body : JSON.stringify(body || {})) : undefined,
       cache: 'no-store',
       credentials: 'same-origin',
     });
@@ -126,7 +145,7 @@ export async function signIn(email, code, options = {}) {
   const body = checkedPair(email, code);
   return withSessionLock(async () => {
     const data = await send(URLS.login, { ...options, body });
-    const account = user(data);
+    const account = mergeUserProfile(user(data), options.storage);
     writeHint(options.storage, account);
     return { user: account, created: data.created === true };
   }, options.getLocks);
@@ -138,7 +157,7 @@ export async function currentUser(options = {}) {
   const read = async renew => {
     if (renew && readAccountHint(options.storage)?.id !== initialId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
     try {
-      const account = user(await send(URLS.me, { ...options, method: 'GET', renew, passive: !renew }));
+      const account = mergeUserProfile(user(await send(URLS.me, { ...options, method: 'GET', renew, passive: !renew })), options.storage);
       const latestId = readAccountHint(options.storage)?.id;
       if (latestId !== initialId && latestId !== account.id) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
       writeHint(options.storage, account);
@@ -168,9 +187,75 @@ export async function signOut({ all = false, expectedUserId } = {}, options = {}
 }
 
 export async function changeEmail(email, code, options = {}) {
-  const account = user(await send(URLS.email, { ...options, body: checkedPair(email, code) }));
+  const account = mergeUserProfile(user(await send(URLS.email, { ...options, body: checkedPair(email, code) })), options.storage);
   writeHint(options.storage, account);
   return account;
+}
+
+function cloudProfileBody(data) {
+  if (data.avatar?.kind !== 'image') return data;
+  const match = /^data:(image\/(?:webp|jpeg));base64,(.+)$/.exec(data.avatar.src);
+  if (match) {
+    const form = new FormData();
+    form.set('profile', JSON.stringify({ ...data, avatar: { kind: 'upload' } }));
+    const bytes = Uint8Array.from(atob(match[2]), byte => byte.charCodeAt(0));
+    form.set('image', new Blob([bytes], { type: match[1] }), 'avatar');
+    return form;
+  }
+  if (/^\/api\/account\/avatar\?v=[a-f0-9-]{36}$/.test(data.avatar.src)) {
+    return { ...data, avatar: { kind: 'keep' } };
+  }
+  throw new AccountError('BAD_AVATAR', '请重新选择头像图片后再保存');
+}
+
+// 云端返回资料版本时走同步，未启用同步的环境仍保留按账号隔离的本机资料。
+export async function updateAccountProfile({ displayName = '', avatar = null, authorUrl } = {}, options = {}) {
+  const nameCheck = validateDisplayName(displayName);
+  if (!nameCheck.ok) throw new AccountError('BAD_NAME', nameCheck.error);
+  const normalizedAvatar = normalizeAvatar(avatar);
+  if (avatar && !normalizedAvatar) throw new AccountError('BAD_AVATAR', '头像格式不支持或体积超出上限');
+  const hasAuthorUrl = authorUrl !== undefined;
+  const urlCheck = hasAuthorUrl ? validateAuthorUrl(authorUrl) : { ok: true, value: undefined };
+  if (!urlCheck.ok) throw new AccountError('BAD_AUTHOR_URL', urlCheck.error);
+  const accountId = options.expectedUserId ?? readAccountHint(options.storage)?.id;
+  if (!accountId) throw new AccountError('SIGNED_OUT', '登录已过期，重新登录后重试');
+
+  return withSessionLock(async () => {
+    if (options.stillCurrent && !options.stillCurrent()) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+    assertExpectedAccount(options.storage, accountId);
+    const revision = options.revision ?? options.user?.profileRevision;
+    const useRemote = options.remote ?? Number.isSafeInteger(revision);
+    if (useRemote) {
+      const payload = {
+        displayName: nameCheck.value,
+        avatar: normalizedAvatar,
+        ...(hasAuthorUrl ? { authorUrl: urlCheck.value } : {}),
+        expectedUserId: accountId,
+        revision: revision ?? 0,
+      };
+      const data = await send(URLS.profile, {
+        ...options,
+        body: cloudProfileBody(payload),
+      });
+      assertExpectedAccount(options.storage, accountId);
+      const account = mergeUserProfile(user(data), options.storage);
+      if (account.id !== accountId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+      clearLocalProfile(accountId, options.storage);
+      writeHint(options.storage, account);
+      return { user: account, savedTo: 'server' };
+    }
+    const existingLocalUrl = options.user?.authorUrl ?? readLocalProfile(accountId, options.storage)?.authorUrl ?? '';
+    const nextAuthorUrl = hasAuthorUrl ? urlCheck.value : existingLocalUrl;
+    const stored = writeLocalProfile(accountId, { displayName: nameCheck.value, avatar: normalizedAvatar, authorUrl: nextAuthorUrl }, options.storage);
+    if (!stored.ok) throw new AccountError('STORAGE_WRITE_FAILED', stored.error);
+    // 本机登录标记和传入的账号都可能带着旧名称；去掉资料字段再合并，才能读到刚存进本机的值。
+    const {
+      displayName: _name, avatar: _avatar, avatarUrl: _avatarUrl, authorUrl: _url, profileSource: _source, ...baseUser
+    } = options.user || readAccountHint(options.storage) || { id: accountId };
+    const account = mergeUserProfile({ ...baseUser, id: accountId }, options.storage);
+    writeHint(options.storage, account);
+    return { user: account, savedTo: 'local' };
+  }, options.getLocks);
 }
 
 export async function deleteAccount(email, code, options = {}) {
@@ -185,6 +270,7 @@ export async function deleteAccount(email, code, options = {}) {
     data = await send(URLS.delete, { ...options, body: { email: pair.email, withdrawSubmissions, continuation: data.continuation } });
   }
   assertExpectedAccount(options.storage, accountId);
+  clearLocalProfile(accountId, options.storage);
   clearAccountHint(options.storage);
   return { snapshotsRemoved: Number(data.snapshotsRemoved) || 0 };
 }

@@ -135,6 +135,7 @@ await seedAggregate(bucket, [ID_A, ID_B, ID_C, ID_D]);
 // GET 兼容旧的无 request 调用；字段固定存在，且查询按 entry ids 分块。
 {
   const data = await body(await communityGet({ env }));
+  assert.equal(data.title, '社区绘集', '旧聚合文件的标题应使用现行界面名称');
   assert.equal(data.features.likes, true);
   assert.equal(data.entries[0].likeCount, 0);
   assert.equal(data.entries[0].liked, false);

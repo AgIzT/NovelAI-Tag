@@ -13,6 +13,24 @@ import { readRecord, writeRecord, cleanupTombstone, deleteLegacyCopies } from '.
 import { purgeCommunityLikes } from './_engagements.js';
 import { writeModerationSettings } from './_community-moderation.js';
 import { logOp } from './_admin-ops.js';
+import { attachAdminAuthors } from './_account-submissions.js';
+
+// 返回给后台的条目带上当前署名：账号资料同步的作者显示账号名，注销中的转匿名（与旧审核页一致）。
+async function adminItem(env, record, status) {
+  return (await attachAdminAuthors(env, [toAdminEntry(env, record, status)]))[0];
+}
+
+// 署名跟随账号资料或已转匿名时，后台改署名、主页的那两项不生效，其余照改。
+async function applyAdminEdits(env, record, edits) {
+  if (edits && (Object.hasOwn(edits, 'submitter') || Object.hasOwn(edits, 'authorUrl'))) {
+    const [item] = await attachAdminAuthors(env, [record]);
+    if (item.anonymous || item.anonymizedAt || item.authorUid) {
+      const { submitter: _name, authorUrl: _url, ...unlocked } = edits;
+      return applyCommunityEdits(record, unlocked);
+    }
+  }
+  return applyCommunityEdits(record, edits);
+}
 
 export const COMMUNITY_MUTATIONS = new Set([
   'update', 'approve', 'reject', 'publish', 'unpublish',
@@ -120,22 +138,22 @@ async function updateImageParams(env, body, operation) {
   }
   const saved = await writeCommunityRecord(env, found.status, found.record, found);
   await refreshCommunity(env, operation, found.status === 'approved' || hasPublicHistory(saved));
-  return { action: 'params', item: toAdminEntry(env, saved, found.status) };
+  return { action: 'params', item: await adminItem(env, saved, found.status) };
 }
 
 async function updateItem(env, body, operation) {
   const found = await requireItem(env, body.id, statusSearch(body.status), operation);
-  const result = applyCommunityEdits(found.record, body.edits || {});
+  const result = await applyAdminEdits(env, found.record, body.edits || {});
   if (result.error) throw httpError(result.error);
   result.record.status = found.status;
   const saved = await writeCommunityRecord(env, found.status, result.record, found);
   await refreshCommunity(env, operation, found.status === 'approved' || hasPublicHistory(saved));
-  return { action: 'update', item: toAdminEntry(env, saved, found.status) };
+  return { action: 'update', item: await adminItem(env, saved, found.status) };
 }
 
 async function approveItem(env, body, operation) {
   const found = await requireItem(env, body.id, ['pending'], operation);
-  const result = applyCommunityEdits(found.record, body.edits || {});
+  const result = await applyAdminEdits(env, found.record, body.edits || {});
   if (result.error) throw httpError(result.error);
   const now = Date.now();
   const record = await moveCommunityRecord(env, found, 'approved', {
@@ -144,7 +162,7 @@ async function approveItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, true);
-  return { action: 'approve', item: toAdminEntry(env, record, 'approved') };
+  return { action: 'approve', item: await adminItem(env, record, 'approved') };
 }
 
 async function rejectItem(env, body, operation) {
@@ -157,14 +175,14 @@ async function rejectItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, hasPublicHistory(record));
-  return { action: 'reject', item: toAdminEntry(env, record, 'rejected') };
+  return { action: 'reject', item: await adminItem(env, record, 'rejected') };
 }
 
 async function publishItem(env, body, operation) {
   const found = await requireItem(env, body.id, statusSearch(body.status, ['hidden', 'deleted', 'rejected', 'pending']), operation);
   if (found.record.withdrawnAt) throw httpError('作者已经撤回此投稿', 409);
   if (found.status === 'pending') return approveItem(env, body, operation);
-  const result = body.edits ? applyCommunityEdits(found.record, body.edits) : { record: found.record };
+  const result = body.edits ? await applyAdminEdits(env, found.record, body.edits) : { record: found.record };
   if (result.error) throw httpError(result.error);
   const now = Date.now();
   const record = await moveCommunityRecord(env, { ...found, record: result.record }, 'approved', {
@@ -173,14 +191,14 @@ async function publishItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, true);
-  return { action: 'publish', item: toAdminEntry(env, record, 'approved') };
+  return { action: 'publish', item: await adminItem(env, record, 'approved') };
 }
 
 async function unpublishItem(env, body, operation) {
   const found = await requireItem(env, body.id, ['approved', 'hidden'], operation);
   if (found.status === 'hidden') {
     await refreshCommunity(env, operation, true);
-    return { action: 'unpublish', item: toAdminEntry(env, found.record, 'hidden') };
+    return { action: 'unpublish', item: await adminItem(env, found.record, 'hidden') };
   }
   const now = Date.now();
   const record = await moveCommunityRecord(env, found, 'hidden', {
@@ -189,7 +207,7 @@ async function unpublishItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, true);
-  return { action: 'unpublish', item: toAdminEntry(env, record, 'hidden') };
+  return { action: 'unpublish', item: await adminItem(env, record, 'hidden') };
 }
 
 async function deleteItem(env, body, operation) {
@@ -201,7 +219,7 @@ async function deleteItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, hasPublicHistory(record));
-  return { action: 'delete', item: toAdminEntry(env, record, 'deleted') };
+  return { action: 'delete', item: await adminItem(env, record, 'deleted') };
 }
 
 async function restoreItem(env, body, operation) {
@@ -216,7 +234,7 @@ async function restoreItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, target === 'approved' || hasPublicHistory(record));
-  return { action: 'restore', status: target, item: toAdminEntry(env, record, target) };
+  return { action: 'restore', status: target, item: await adminItem(env, record, target) };
 }
 
 async function purgeItem(env, body, operation) {

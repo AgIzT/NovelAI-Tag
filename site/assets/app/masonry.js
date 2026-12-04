@@ -1,9 +1,11 @@
 import { state, VIRTUAL_BUFFER_UP, VIRTUAL_BUFFER_DOWN, RELAYOUT_INTERVAL, RELAYOUT_ANIM_MS, DEFAULT_IMAGE_RATIO } from './state.js';
 import { createImageQueue } from './image-queue.js';
 import { densityConfig } from './state.js';
-import { $, clamp, prefersReducedMotion, updateScrollProgress } from './utils.js';
+import { $, clamp, prefersReducedMotion, safeHttpUrl, updateScrollProgress } from './utils.js';
 import { toast } from './feedback.js';
 import { createCommunityLikeButton } from './community-actions.js';
+import { communityAuthorKey } from './community-codex.js';
+import { AVATAR_PRESETS, avatarInitial, findAvatarPreset, isDefaultDisplayName } from './account-profile.js';
 import { currentHighlightTerms, currentPromptHighlightTerms, hiddenSearchMatch, renderHighlightedText } from './search.js';
 import { hasEntryImage, entryImages, thumbUrl, cardUrl, localAssetUrl, cacheBustUrl, CARD_SPAN_MIN_ASPECT } from './media.js';
 import { copyText, combinedPrompt, combinedPromptLabel, entryPromptText } from './copy.js';
@@ -972,14 +974,46 @@ export function makeCard(placement) {
     meta.className = 'hub-card-meta';
     path.textContent = [e.path.at(-1), e.model].filter(Boolean).join(' · ');
     meta.append(path);
-    if (e.author) {
+    const authorKey = communityAuthorKey(e);
+    if (e.author && authorKey) {
       const author = document.createElement('button');
       author.type = 'button';
       author.className = 'hub-byline';
       author.dataset.hubFilter = 'author';
-      author.dataset.value = e.author;
-      author.textContent = e.author;
-      author.title = '查看同作者其他作品';
+      author.dataset.value = authorKey;
+      author.title = e.authorUid ? '查看该作者其他作品' : '查看同署名历史作品';
+      if (e.authorUid) {
+        const avatar = document.createElement('span');
+        avatar.className = 'hub-byline-avatar';
+        avatar.setAttribute('aria-hidden', 'true');
+        const info = e.authorAvatar;
+        const src = info?.kind === 'image' ? safeHttpUrl(info.src) : '';
+        if (src) {
+          avatar.classList.add('is-image');
+          const img = document.createElement('img');
+          img.src = src;
+          img.alt = '';
+          img.loading = 'lazy';
+          img.decoding = 'async';
+          avatar.append(img);
+        } else if (info?.kind === 'preset') {
+          const preset = findAvatarPreset(info.preset) || AVATAR_PRESETS[0];
+          avatar.classList.add('is-preset');
+          avatar.style.setProperty('--av-bg', preset.bg);
+          avatar.style.setProperty('--av-fg', preset.fg);
+          avatar.textContent = avatarInitial(e.author, e.authorUid);
+        } else if (isDefaultDisplayName(e.author, e.authorUid)) {
+          avatar.classList.add('is-default');
+          avatar.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
+        } else {
+          avatar.textContent = avatarInitial(e.author, e.authorUid);
+        }
+        author.append(avatar);
+      }
+      const name = document.createElement('span');
+      name.className = 'hub-byline-name';
+      name.textContent = e.author;
+      author.append(name);
       meta.append(author);
     }
     body.prepend(meta);

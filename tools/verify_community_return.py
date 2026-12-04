@@ -245,7 +245,7 @@ def main():
             ".forEach((s,i)=>d.items.add(new File([Uint8Array.from(atob(s),c=>c.charCodeAt(0))],'roles'+i+'.png',{type:'image/png'})));"
             "document.querySelector('#subDrop').dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}));})()")
         wait("document.querySelectorAll('.sub-preview').length === 2", 'two source PNGs')
-        fill('#subTitle', title); fill('#subName', '本机回环投稿人')
+        fill('#subTitle', title)
         click('#subConsent'); click('#subGo')
         wait("document.querySelector('#subSuccess')?.hidden===false", 'real submit')
         click('#subSuccess [data-my-submissions-open]')

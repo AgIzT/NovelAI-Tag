@@ -11,6 +11,12 @@ const D = 24 * H;
 const pad = n => String(n).padStart(2, '0');
 
 // 一小时内写几分钟前，一天内写几小时前，再早写日期和时刻（今年的不写年份）。
+// 列表里的署名：账号资料同步的作者带 UID；转匿名的写「匿名」，本来就没填的写「未署名」。
+export function byline(s) {
+  if (s.authorUid) return `${s.submitter || '账号'} (#${s.authorUid})`;
+  return s.submitter || (s.anonymous || s.anonymizedAt ? '匿名' : '未署名');
+}
+
 export function when(t) {
   if (!t) return '—';
   const d = new Date(t);

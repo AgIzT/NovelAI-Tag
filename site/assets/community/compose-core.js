@@ -43,7 +43,7 @@ export function submissionBody(group, details) {
   const fields = {
     title: details.title, prompt: first.prompt, negative: first.negative, characterPrompts: JSON.stringify(first.characterPrompts),
     model: first.model, category: details.category, comment: details.comment, tags: details.tags, submitter: details.submitter,
-    authorUrl: homepage(details.authorUrl), nsfw: details.nsfw ? '1' : '0', consent: details.consent ? '1' : '',
+    authorUrl: homepage(details.authorUrl), anonymous: details.anonymous ? '1' : '0', nsfw: details.nsfw ? '1' : '0', consent: details.consent ? '1' : '',
     requestKey: details.requestKey, refEntry: details.refEntry ? JSON.stringify(details.refEntry) : '',
   };
   for (const [key, value] of Object.entries(fields)) fd.set(key, value || '');
