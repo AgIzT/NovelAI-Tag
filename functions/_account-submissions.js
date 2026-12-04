@@ -3,6 +3,7 @@ import { publicAuthorFromRow } from './_account-profile.js';
 import { enabledFlag } from './_engagements.js';
 import { safeForActivity } from './_community-hub.js';
 import { ownerReceipt, withdrawSubmission } from './_community-owner.js';
+import { ownerReviewStage } from './_community-moderation.js';
 import { findCommunityRecord, hasPublicHistory, imageUrl, normalizeImageFile, rebuildCommunityAfterWrite, recoverLegacyPublicHistory,
   writeCommunityRecord } from './_lib.js';
 import { communityEntryId } from '../site/assets/community/constants.js';
@@ -40,8 +41,8 @@ export async function linkSubmissions(env, ids, userId, via) {
   return new Map(results.at(-1).results.map(row => [row.submission_id, row.user_id]));
 }
 
-export function accountSubmission(env, found) {
-  const receipt = ownerReceipt(found);
+export async function accountSubmission(env, found, mode = 'off') {
+  const receipt = ownerReceipt(found, await ownerReviewStage(found, mode));
   const record = found.record;
   const cover = record.images[record.coverIndex];
   const nsfw = !safeForActivity(record);

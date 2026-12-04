@@ -32,6 +32,25 @@ const freshAppeals = new Map();
 const APPEAL_FX_MS = 1000;
 const CHECK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.6 6.5 11.7 12.8 4.6"/></svg>';
 const labels = {pending:'待审核', approved:'已公开', rejected:'未通过', deleted:'已移除', hidden:'已下架', withdrawn:'已撤回'};
+// 审核进度：服务器给的阶段代号 → 状态胶囊上的字，以及胶囊下面那行说明。旧回执没有代号时只显示 labels 里的状态。
+const STAGE_LABELS = {
+  pending: {machine:'等待机审', held:'转人工审核', manual:'等待人工审核', appeal:'人工复审中'},
+  rejected: {ai:'AI 机审退回', manual:'人工审核退回', appeal:'复审未通过'},
+};
+const STAGE_NOTES = {
+  'pending:machine': 'AI 机审后自动公开、退回，或转人工审核。',
+  'pending:held': 'AI 机审没有直接通过，已转给维护者人工审核。',
+  'pending:manual': '维护者人工审核后公开或退回。',
+  'approved:ai': 'AI 机审通过',
+  'approved:manual': '人工审核通过',
+  'approved:appeal': '人工复审通过',
+  'hidden:': '维护者已下架，广场不再显示。',
+};
+
+function stateLabel(status, mine) {
+  const stage = mine?.stage || (status === 'rejected' && mine?.aiRejected ? 'ai' : '');
+  return STAGE_LABELS[status]?.[stage] || labels[status];
+}
 
 function records() {
   const all = new Map(readOwnedRecords(COMMUNITY_SUBMISSIONS_KEY).map(row => [row.id, row]));
@@ -231,23 +250,23 @@ function ownerButtons(row, status) {
   return appeal + (['pending','approved'].includes(status) ? btn('edit','修改说明') : '') + btn('withdraw','撤回');
 }
 
-// 退回理由和人工复审进度。AI 自动退回的单独标出来，旁边就是「请求人工复审」。
+// 审核进度说明和退回理由。AI 自动退回的单独成块，下面就是「请求人工复审」。
 function reviewNote(row, mine, status) {
   const reason = mine?.reason ? '理由：' + escHtml(mine.reason) : '';
   if (status === 'rejected' && mine?.aiRejected) {
-    return '<div class="owner-ai-review"><p><b>AI 审核退回</b>' + reason + '</p>' +
-      '<small>每篇可请求一次，由维护者人工复审。</small></div>';
+    return '<div class="owner-ai-review"><b>AI 机审未通过退回，未经人工审核</b>' + (reason ? '<p>' + reason + '</p>' : '') +
+      '<small>如果认为 AI 误判，请点击下方请求人工复审</small></div>';
   }
-  if (status === 'rejected' && mine?.appealedAt) return '<small>人工复审未通过' + (reason ? ' · ' + reason : '') + '</small>';
-  if (status === 'rejected' && mine?.reason) return '<small>退回原因 · ' + escHtml(mine.reason) + '</small>';
-  if (status === 'pending' && mine?.appealedAt) {
+  if (status === 'rejected') return reason ? '<small>' + reason + '</small>' : '';
+  if (status === 'pending' && mine?.appealedAt && (mine.stage || 'appeal') === 'appeal') {
     const elapsed = freshAppeals.has(row.id) ? performance.now() - freshAppeals.get(row.id) : Infinity;
     if (elapsed > APPEAL_FX_MS) freshAppeals.delete(row.id);
     const fresh = elapsed <= APPEAL_FX_MS ? ' is-fresh" style="--appeal-elapsed:' + Math.round(elapsed) + 'ms' : '';
     return '<div class="owner-appeal-state"><span class="owner-appeal-done' + fresh + '">' + CHECK_SVG + '已请求人工复审</span>' +
       (formatDate(mine.appealedAt) ? '<small>' + escHtml(formatDate(mine.appealedAt)) + '</small>' : '') + '</div>';
   }
-  return '';
+  const note = STAGE_NOTES[status + ':' + (mine?.stage || '')];
+  return note ? '<small>' + escHtml(note) + '</small>' : '';
 }
 
 export function renderMySubmissions({ preserveEditor = false } = {}) {
@@ -268,7 +287,7 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
     const mine = row.accountOwned ? row : statuses.get(row.id);
     const status = mine?.status;
     if (filter && status !== filter) return '';
-    const text = labels[status] || mine?.error || '查询中…';
+    const text = stateLabel(status, mine) || mine?.error || '查询中…';
     const readable = status === 'approved' && entries.has(row.id);
     const publicEntry = entries.get(row.id);
     const safePublic = readable && !isEntryNsfw(publicEntry) && !publicEntry.nsfw && !isR18gEntry(publicEntry)

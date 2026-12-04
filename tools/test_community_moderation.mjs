@@ -58,6 +58,8 @@ const ownerCall = (posted, body) => owner({ env, request: new Request(origin + '
 const verdict = (item, decision, extra = {}) => ({ id: item.id, revision: item.revision, digest: item.digest, decision, reasons: ['图 1：测试'],
   images: [{ index: 0, outcome: decision, safety: 0, gore: 0, consistent: 'yes', judged: 5, signature: 'none', wdExplicit: 0.01 }],
   model: 'gemini-test', policy: 'v-test', ...extra });
+// 作者在「我的投稿」里看到的审核阶段
+const stageOf = async posted => (await (await ownerCall(posted, { action: 'status' })).json()).stage;
 const pull = async () => (await (await mod('', { headers: { 'x-moderation-runner': 'test', 'x-moderation-model': 'gemini-test' } })).json());
 const write = async (results, options = {}) => (await mod('', { method: 'POST', body: { results }, ...options })).json();
 
@@ -96,7 +98,9 @@ assert.equal(status.moderation.heartbeat.model, 'gemini-test');
 assert.equal((await admin('moderation', { mode: 'auto' })).status, 400);
 
 // ---- 只给建议：写结论、不动状态 ----
+assert.equal(await stageOf(first), 'manual', '机审关着：等待人工审核');
 await setMode('shadow');
+assert.equal(await stageOf(first), 'manual', '只给建议时作者看到的是人工审核');
 data = await pull();
 assert.equal(data.items.length, 1);
 let item = data.items[0];
@@ -116,6 +120,7 @@ assert.equal(found.status, 'pending');
 assert.equal(found.record.moderation.decision, 'approve');
 assert.equal(found.record.moderation.mode, 'shadow');
 assert.equal((await pull()).items.length, 0, '同一内容不重复送审');
+assert.equal(await stageOf(first), 'manual', '只给建议的结论不算机审处理');
 const listed = await (await adminList('pending')).json();
 assert.equal(listed.items[0].moderation.decision, 'approve', '管理端看得到机审结论');
 
@@ -176,12 +181,14 @@ assert.deepEqual(found.record.category, ['人物'], '默认分类换成建议分
 assert.equal(found.record.title, '人物分享', '默认标题跟着换');
 assert.equal(found.record.moderation.categoryFrom, '随手分享');
 assert.equal(found.record.moderation.applied, 'approve');
+assert.equal(await stageOf(first), 'ai', '机审直接公开');
 assert.equal(sent.length, 0, '自动通过不推通知');
 const auto = await (await adminList('approved')).json();
 assert.equal(auto.items[0].moderation.applied, 'approve');
 
 // 投稿人选了具体分类的照旧
 const chosen = await newPost({ category: '场景', title: '雨夜' });
+assert.equal(await stageOf(chosen), 'machine', '自动处理开着、还没出结论：等待机审');
 item = (await pull()).items.find(row => row.id === chosen.id);
 await write([verdict(item, 'approve', { suggestedCategory: '人物' })]);
 found = await findCommunityRecord(env, chosen.id);
@@ -198,6 +205,7 @@ assert.equal(found.status, 'rejected');
 assert.equal(found.record.publicReason, MODERATION_REJECT_REASONS.mismatch);
 assert.match(found.record.adminNote, /^机审退回：/);
 const receipt = await (await ownerCall(bad, { action: 'status' })).json();
+assert.equal(receipt.stage, 'ai', '作者看得出是机审退回的');
 assert.equal(receipt.reason, MODERATION_REJECT_REASONS.mismatch, '作者看到固定的退回理由');
 assert.doesNotMatch(JSON.stringify(receipt), /moderation|机审|矛盾/, '作者回执不带机审细节');
 assert.equal(receipt.aiRejected, true, '作者能看出是 AI 审核退回的');
@@ -230,6 +238,7 @@ assert.equal(relayFailedHold(found.record), false);
 assert.equal((await ownerCall(bad, { action: 'appeal' })).status, 409, '待审中不能再请求');
 assert.equal((await ownerCall(bad, { action: 'edit', comment: '补充说明' })).status, 200);
 assert.equal((await pull()).items.some(row => row.id === bad.id), false, '改了说明也不再机审');
+assert.equal(await stageOf(bad), 'appeal', '改了说明仍是人工复审中');
 const appealedItem = (await (await adminList('pending')).json()).items.find(row => row.id === bad.id);
 assert.equal(appealedItem.appeal.rejectCode, 'mismatch', '后台看得到机审原结论');
 assert.equal(appealedItem.moderation.decision, 'hold');
@@ -245,12 +254,14 @@ assert.equal(final.status, 'rejected');
 assert.equal(final.aiRejected, false);
 assert.ok(final.appealedAt > 0);
 assert.equal(final.reason, '人工复审：参数和图对不上');
+assert.equal(final.stage, 'appeal', '人工复审后退回');
 assert.equal((await (await ownerCall(bad, { action: 'appeal' })).json()).error, '这篇已经请求过人工复审');
 // 人工退回的普通稿不能请求
 const manual = await newPost();
 assert.equal((await admin('reject', { id: manual.id, publicReason: '请补原图' })).status, 200);
 const manualReceipt = await (await ownerCall(manual, { action: 'status' })).json();
 assert.equal(manualReceipt.aiRejected, false);
+assert.equal(manualReceipt.stage, 'manual');
 appealReply = await ownerCall(manual, { action: 'appeal' });
 assert.equal(appealReply.status, 409);
 assert.equal((await appealReply.json()).error, '只有 AI 审核退回的投稿可以请求人工复审');
@@ -269,6 +280,7 @@ sent.length = 0;
 reply = await write([{ ...verdict(item, 'hold'), images: [{ index: 0, outcome: 'hold', flags: ['injection'], reason: '注入' }] }]);
 assert.equal(reply.results[0].applied, '');
 assert.equal((await findCommunityRecord(env, held.id)).status, 'pending');
+assert.equal(await stageOf(held), 'held', '机审转人工');
 assert.equal(sent.length, 1);
 assert.match(JSON.stringify(sent[0]), /community_moderation_hold/);
 
@@ -281,12 +293,14 @@ sent.length = 0;
 assert.equal((await ownerCall(edited, { action: 'edit', comment: '补一句说明' })).status, 200);
 assert.equal((await findCommunityRecord(env, edited.id)).status, 'pending');
 assert.equal(sent.length, 0, '自动处理时改说明也先不推');
+assert.equal(await stageOf(edited), 'machine', '改说明后等机审重看');
 item = (await pull()).items.find(row => row.id === edited.id);
 assert.ok(item, '改说明后重新送审');
 reply = await write([{ ...verdict(item, 'reject'), rejectCode: 'mismatch' }]);
 found = await findCommunityRecord(env, edited.id);
 assert.equal(found.status, 'pending');
 assert.equal(found.record.moderation.decision, 'hold');
+assert.equal(await stageOf(edited), 'held');
 
 // 作者撤回后写回 → 409
 const withdrawn = await newPost();

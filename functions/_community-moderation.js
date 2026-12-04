@@ -147,6 +147,39 @@ export async function moderationDigest(input) {
   return [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('').slice(0, 32);
 }
 
+// 作者在「我的投稿」里看到的审核进度：只给阶段，不带机审理由和分数（免得照着试探）。
+// 待审：appeal 已请求人工复审 / held 自动处理下机审转人工 / machine 等待机审 / manual 等待人工审核。
+// 已公开、退回：ai 机审直接处理 / appeal 人工复审后处理 / manual 人工审核。
+export async function ownerReviewStage(found, mode) {
+  try { return await reviewStage(found, mode); } catch { return ''; }  // 算不出就只显示状态
+}
+
+async function reviewStage({ record, status }, mode) {
+  if (!record || record.withdrawnAt) return '';
+  const moderation = record.moderation;
+  if (status === 'pending') {
+    // 机审不碰请求过复审的稿；复审通过公开后作者再改说明，就是普通的人工审核。
+    if (record.appeal) return Number(record.publishedAt) > Number(record.appeal.at) ? 'manual' : 'appeal';
+    if (moderation?.decision && !moderation.rerunAt && moderation.digest === await moderationDigest(record)) {
+      return moderation.mode === 'enforce' && moderation.decision === 'hold' ? 'held' : 'manual';
+    }
+    return mode === 'enforce' ? 'machine' : 'manual';
+  }
+  if (status === 'approved') {
+    if (record.appeal) return 'appeal';
+    return moderation?.applied === 'approve' && Number(record.reviewedAt) === Number(moderation.checkedAt) ? 'ai' : 'manual';
+  }
+  if (status === 'rejected') {
+    if (record.appeal) return 'appeal';
+    return moderation?.applied === 'reject' ? 'ai' : 'manual';
+  }
+  return '';
+}
+
+export async function currentModerationMode(env) {
+  return env?.STRINGS_BUCKET ? (await readModerationSettings(env.STRINGS_BUCKET)).mode : 'off';
+}
+
 // 待审里还没审过、或审过之后内容变了的稿件，先投先审。
 export async function moderationCandidates(env, limit, protocol) {
   const records = await listCommunityRecords(env, 'pending');
