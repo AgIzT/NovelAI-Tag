@@ -216,7 +216,7 @@ function renderGrid(body, list, tab, state) {
       <input class="tile-check" type="checkbox" data-check="${esc(s.id)}" ${S.selected.has(s.id) ? 'checked' : ''} aria-label="选择「${esc(s.title)}」">
       ${ph(cover(s))}
       <b>${esc(s.title)}</b><small>${esc(byline(s))} · ${when(s.createdAt)}</small>
-      <div class="chips">${mod ? `<span class="chip ${mod[1]}">${mod[0]}</span>` : ''}${s.featured ? '<span class="chip accent">精选</span>' : ''}
+      <div class="chips">${mod ? `<span class="chip ${mod[1]}">${mod[0]}</span>` : ''}${tab === 'pending' && s.appeal ? '<span class="chip accent">作者请求复审</span>' : ''}${s.featured ? '<span class="chip accent">精选</span>' : ''}
         ${s.nsfw ? '<span class="chip red">NSFW</span>' : ''}${s.owner ? '' : (tab === 'approved' ? '<span class="chip">未关联账号</span>' : '')}${s.publicReason && tab === 'rejected' ? `<span class="chip red">${esc(s.publicReason)}</span>` : ''}</div>
     </div>`;
   }).join('')}</div>

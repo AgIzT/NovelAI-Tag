@@ -283,6 +283,17 @@ try {
   assert.equal(rerunItem.moderation.decision, 'hold');
   assert.ok(!(await ok('GET', 'submission', { query: `id=${id('refused')}` })).item.moderation.rerunAt);
 
+  /* ---- 作者请求人工复审的稿：算转人工、排最前，带机审原结论，不进重新机审 ---- */
+  await seed('appeal', 'pending', { createdAt: t + 9000, appeal: { at: t, rejectCode: 'gore', publicReason: '请谅解，本站不接收重口类投稿' },
+    moderation: { decision: 'hold', applied: 'reject', appealedAt: t, reasons: ['作者请求人工复审'],
+      images: [{ index: 0, outcome: 'hold', flags: ['offline'], reason: '调用中转站失败' }] } });
+  const appealList = (await ok('GET', 'submissions', { query: 'status=pending' })).items;
+  assert.ok(appealList.findIndex(item => item.id === id('appeal')) < appealList.findIndex(item => !item.moderation || item.moderation.decision !== 'hold'),
+    '作者请求复审的稿排在没转人工的前面');
+  const appealItem = (await ok('GET', 'submission', { query: `id=${id('appeal')}` })).item;
+  assert.equal(appealItem.appeal.rejectCode, 'gore');
+  assert.deepEqual((await ok('POST', 'moderation/rerun', { body: {} })).rerun, [], '申诉过的稿不交回机审');
+
   assert.deepEqual(opsSummaries(), [
     `关联「水彩小镇」「星空下的图书馆」到 UID ${bobUid}`,
     `解除「星空下的图书馆」和 UID ${bobUid} 的关联`,

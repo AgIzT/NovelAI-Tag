@@ -1,7 +1,7 @@
 import { json, err, validId, requireStorage, cleanText, LIMITS, findCommunityRecord, moveCommunityRecord,
   hasPublicHistory, rebuildCommunityAfterWrite, recoverLegacyPublicHistory } from '../_lib.js';
-import { notifyCommunitySubmission } from '../_community-notify.js';
-import { matchesOwnerToken, ownerReceipt, withdrawSubmission } from '../_community-owner.js';
+import { notifyCommunitySubmission, queueCommunityNotification } from '../_community-notify.js';
+import { aiRejected, appealFields, matchesOwnerToken, ownerReceipt, withdrawSubmission } from '../_community-owner.js';
 import { submissionOwner, submissionSession } from '../_account-submissions.js';
 import { sessionHeaders } from '../_account.js';
 import { countPending } from '../_store.js';
@@ -26,7 +26,8 @@ export async function onRequestPost(context) {
     }
     const receipt = item => json({ ok: true, ...ownerReceipt(item) }, 200, sessionHeaders(account));
     if (body.action === 'status') return receipt(found);
-    if (body.action !== 'edit' && body.action !== 'withdraw') return err('未知投稿操作');
+    if (!['edit', 'withdraw', 'appeal'].includes(body.action)) return err('未知投稿操作');
+    if (body.action === 'appeal') return appeal(context, found, receipt);
     if (body.action === 'withdraw') {
       found = await withdrawSubmission(env, found);
       // 写权威记录成功、更新公开列表失败后，重复撤回只需再同步列表。
@@ -67,4 +68,28 @@ export async function onRequestPost(context) {
     if (error.publicSyncFailed) return err(error.message, error.status);
     return err(error.status === 409 ? '审核状态刚刚变化，刷新后重试' : '暂时未能确认结果，刷新后重试', error.status || 503);
   }
+}
+
+// AI 自动退回的稿，作者可以请求一次人工复审：回到待审，交给维护者。
+async function appeal(context, found, receipt) {
+  const { env } = context;
+  if (found.record.withdrawnAt || found.status !== 'rejected') {
+    if (found.record.appeal) return err('这篇已经请求过人工复审', 409);
+    return err('只有 AI 审核退回的投稿可以请求人工复审', 409);
+  }
+  if (found.record.appeal) return err('这篇已经请求过人工复审', 409);
+  if (!aiRejected(found.record, found.status)) return err('只有 AI 审核退回的投稿可以请求人工复审', 409);
+  const count = await countPending(env, 'community', LIMITS.pendingMax);
+  if (count >= LIMITS.pendingMax) return err('待审队列已满，稍后再试', 429);
+  const slot = await reservePendingSlot(env, { queue: 'community', pendingCount: count, max: LIMITS.pendingMax });
+  if (slot && !slot.reserved) return err('待审队列已满，稍后再试', 429);
+  let saved;
+  try {
+    saved = await moveCommunityRecord(env, found, 'pending', { fields: appealFields(found.record, Date.now()), rebuild: false });
+  } catch (error) {
+    if (error.status === 409 || error.canonicalNotAttempted) await releasePendingSlot(env, { queue: 'community', id: slot?.id });
+    throw error;
+  }
+  if (typeof context.waitUntil === 'function') context.waitUntil(queueCommunityNotification(env, saved, 'appeal'));
+  return receipt({ status: 'pending', record: saved });
 }

@@ -26,6 +26,11 @@ let refreshTimer;
 let refreshing = 0;
 const statuses = new Map();
 const inFlight = new Set();
+// 刚请求人工复审成功的稿 → 开始打勾的时刻。动画播放期间面板重绘（广场刷新会紧接着重绘一次）就从已播的进度接着播，
+// 过了这段时间只显示静态结果。
+const freshAppeals = new Map();
+const APPEAL_FX_MS = 1000;
+const CHECK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.6 6.5 11.7 12.8 4.6"/></svg>';
 const labels = {pending:'待审核', approved:'已公开', rejected:'未通过', deleted:'已移除', hidden:'已下架', withdrawn:'已撤回'};
 
 function records() {
@@ -118,22 +123,23 @@ async function onClick(event) {
     if (!record || inFlight.has(record.id)) return;
     const action = editButton.dataset.ownerAction;
     if (action === 'cancel') { editing = null; renderMySubmissions(); return; }
-    if (action === 'confirm-edit' || action === 'confirm-withdraw') {
+    if (action === 'confirm-edit' || action === 'confirm-withdraw' || action === 'appeal') {
       const editingComment = action === 'confirm-edit' ? mask.querySelector('[data-owner-comment]')?.value : undefined;
       const userId = accountId;
       const editor = editing;
       inFlight.add(record.id); revision++;
       renderMySubmissions({preserveEditor:true});
       try {
-        const updated = await ownerAction(record, action === 'confirm-edit' ? 'edit' : 'withdraw', editingComment);
+        const updated = await ownerAction(record, action === 'appeal' ? 'appeal' : action === 'confirm-edit' ? 'edit' : 'withdraw', editingComment);
         const local = ownerRecords().get(record.id);
         if (updated.status === 'withdrawn' && local?.thumbnail) saveOwnerRecord({...local, thumbnail:''});
         if (local) statuses.set(record.id, updated);
         if (accountId !== userId) return;
         if (cloudRows) cloudRows = cloudRows.map(row => row.id === record.id ? {...row, ...updated} : row);
         if (editing === editor) editing = null;
+        if (action === 'appeal' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) freshAppeals.set(record.id, performance.now());
         document.dispatchEvent(new CustomEvent('community:owner-changed',{detail:{id:record.id,status:updated.status}}));
-        showMessage(action === 'confirm-edit' ? '说明已更新' : '投稿已撤回');
+        showMessage(action === 'appeal' ? '已请求人工复审' : action === 'confirm-edit' ? '说明已更新' : '投稿已撤回');
       } catch (error) { if (accountId === userId) showMessage(error.message); }
       finally { inFlight.delete(record.id); renderMySubmissions({preserveEditor:true}); }
       return;
@@ -209,7 +215,7 @@ function ownerButtons(row, status) {
   if (!(row.ownerToken || row.accountOwned) || status === 'withdrawn') return '';
   const busy = inFlight.has(row.id);
   const btn = (action, label) => {
-    const waiting = busy && action.startsWith('confirm-');
+    const waiting = busy && (action.startsWith('confirm-') || action === 'appeal');
     return '<button type="button" class="ui-press" data-owner-action="' + action + '" data-id="' + escHtml(row.id) + '"' +
       (waiting ? ' aria-busy="true" aria-disabled="true"' : busy ? ' disabled' : '') + '>' +
       (waiting ? '<span class="ui-loader" aria-hidden="true"></span>' : '') + label + '</button>';
@@ -220,7 +226,28 @@ function ownerButtons(row, status) {
       '</textarea></label><small>公开作品修改说明后需重新审核。</small>' + btn('confirm-edit','保存说明') + btn('cancel','取消');
   }
   if (!labels[status]) return btn('refresh','重新查询');
-  return (['pending','approved'].includes(status) ? btn('edit','修改说明') : '') + btn('withdraw','撤回');
+  const mine = row.accountOwned ? row : statuses.get(row.id);
+  const appeal = status === 'rejected' && mine?.aiRejected ? btn('appeal','请求人工复审') : '';
+  return appeal + (['pending','approved'].includes(status) ? btn('edit','修改说明') : '') + btn('withdraw','撤回');
+}
+
+// 退回理由和人工复审进度。AI 自动退回的单独标出来，旁边就是「请求人工复审」。
+function reviewNote(row, mine, status) {
+  const reason = mine?.reason ? '理由：' + escHtml(mine.reason) : '';
+  if (status === 'rejected' && mine?.aiRejected) {
+    return '<div class="owner-ai-review"><p><b>AI 审核退回</b>' + reason + '</p>' +
+      '<small>每篇可请求一次，由维护者人工复审。</small></div>';
+  }
+  if (status === 'rejected' && mine?.appealedAt) return '<small>人工复审未通过' + (reason ? ' · ' + reason : '') + '</small>';
+  if (status === 'rejected' && mine?.reason) return '<small>退回原因 · ' + escHtml(mine.reason) + '</small>';
+  if (status === 'pending' && mine?.appealedAt) {
+    const elapsed = freshAppeals.has(row.id) ? performance.now() - freshAppeals.get(row.id) : Infinity;
+    if (elapsed > APPEAL_FX_MS) freshAppeals.delete(row.id);
+    const fresh = elapsed <= APPEAL_FX_MS ? ' is-fresh" style="--appeal-elapsed:' + Math.round(elapsed) + 'ms' : '';
+    return '<div class="owner-appeal-state"><span class="owner-appeal-done' + fresh + '">' + CHECK_SVG + '已请求人工复审</span>' +
+      (formatDate(mine.appealedAt) ? '<small>' + escHtml(formatDate(mine.appealedAt)) + '</small>' : '') + '</div>';
+  }
+  return '';
 }
 
 export function renderMySubmissions({ preserveEditor = false } = {}) {
@@ -256,7 +283,7 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
       (thumb ? '<img class="compose-owner-thumb" loading="lazy" src="' + escHtml(thumb) + '" alt="">' : '<i class="compose-owner-thumb placeholder" aria-hidden="true">◇</i>') +
       '<span><b>' + escHtml(mine?.title || row.title || '未命名投稿') + '</b><small>' + escHtml([formatDate(row.createdAt), row.accountOwned ? '已同步' : '仅本机凭据'].filter(Boolean).join(' · ')) + '</small></span><em class="state-' +
       escHtml(status || 'unknown') + (readable ? ' is-published' : '') + '">' + escHtml(text) + '</em></button><div class="compose-owner-actions">' +
-      (status === 'rejected' && mine?.reason ? '<small>退回原因 · ' + escHtml(mine.reason) + '</small>' : '') + ownerButtons(row,status) + '</div></div>';
+      reviewNote(row, mine, status) + ownerButtons(row,status) + '</div></div>';
   }).join('');
   const oldLinks = legacy.filter(row => !filter || (filter === 'approved' && entries.has(row.id))).map(row => {
     const readable = entries.has(row.id);

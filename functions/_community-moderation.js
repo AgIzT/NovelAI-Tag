@@ -151,7 +151,8 @@ export async function moderationCandidates(env, limit, protocol) {
   records.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
   const candidates = [];
   for (const record of records) {
-    if (record.withdrawnAt) continue;
+    // 作者请求过人工复审的稿只交给维护者，改了说明也不再机审。
+    if (record.withdrawnAt || record.appeal) continue;
     const digest = await moderationDigest(record);
     if (record.moderation?.digest === digest && (Number(record.moderation.protocol) || 1) >= protocol
       && !record.moderation.rerunAt) continue;
@@ -256,7 +257,7 @@ export const RELAY_FAILURE_REASON = '调用中转站失败';
 
 export function relayFailedHold(record) {
   const moderation = record?.moderation;
-  if (!moderation || moderation.decision !== 'hold' || moderation.rerunAt || record.withdrawnAt) return false;
+  if (!moderation || moderation.decision !== 'hold' || moderation.rerunAt || record.withdrawnAt || record.appeal) return false;
   return (Array.isArray(moderation.images) ? moderation.images : []).some(image => {
     const flags = Array.isArray(image?.flags) ? image.flags : [];
     return flags.includes('offline') || (flags.includes('failed') && image.reason === RELAY_FAILURE_REASON);

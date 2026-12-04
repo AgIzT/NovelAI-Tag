@@ -14,6 +14,7 @@ import {
   MODERATION_REJECT_REASONS, MODERATION_REVIEW_PROTOCOL,
 } from '../../../_community-moderation.js';
 import { queueCommunityNotification, sendModerationAlert } from '../../../_community-notify.js';
+import { APPEAL_REASON } from '../../../_community-owner.js';
 
 const TOKEN_ENV = 'COMMUNITY_MODERATOR_TOKEN';
 const MAX_ITEMS = 10;
@@ -121,6 +122,8 @@ async function applyResult(env, settings, input, run) {
   if (moderation.decision === 'reject' && hasPublicHistory(found.record)) {
     holdForReview(moderation, '这篇曾经公开过，退回交给人工');
   }
+  // 作者请求过人工复审的稿，机审结论只作参考。
+  if (found.record.appeal && moderation.decision !== 'hold') holdForReview(moderation, APPEAL_REASON);
   if (mode === 'enforce') {
     if (!currentProtocol) {
       holdForReview(moderation, '机审程序需要更新，等待人工处理');

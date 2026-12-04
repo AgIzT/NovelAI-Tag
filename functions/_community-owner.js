@@ -28,10 +28,28 @@ export async function matchesOwnerToken(token, digest) {
     && Boolean(digest) && await digestHex(token) === digest;
 }
 
+export const APPEAL_REASON = '作者请求人工复审';
+
+// AI 自动退回、作者还没请求过人工复审。人工退回只能从待审发起，不会带 applied: 'reject'。
+export function aiRejected(record, status) {
+  return status === 'rejected' && !record.withdrawnAt && record.moderation?.applied === 'reject' && !record.appeal;
+}
+
 export function ownerReceipt({ record, status }) {
   const state = record.withdrawnAt ? 'withdrawn' : status;
   return { id: record.id, title: record.title, comment: record.comment, status: state,
-    reason: state === 'rejected' ? record.publicReason || '' : '' };
+    reason: state === 'rejected' ? record.publicReason || '' : '',
+    aiRejected: aiRejected(record, state), appealedAt: Number(record.appeal?.at) || 0 };
+}
+
+// 作者请求人工复审：留下机审原结论，机审结论改成转人工，待审列表里排到最前。
+export function appealFields(record, now) {
+  const moderation = record.moderation || {};
+  const reasons = (Array.isArray(moderation.reasons) ? moderation.reasons : []).filter(reason => reason !== APPEAL_REASON);
+  return {
+    appeal: { at: now, rejectCode: moderation.rejectCode || '', publicReason: record.publicReason || '' },
+    moderation: { ...moderation, decision: 'hold', rejectCode: '', appealedAt: now, reasons: [APPEAL_REASON, ...reasons].slice(0, 8) },
+  };
 }
 
 // 调用方在一篇或一批权威记录写完后重建公开列表；失败后可用同一凭据重试。

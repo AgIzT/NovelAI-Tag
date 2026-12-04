@@ -17,8 +17,10 @@ export function modNote(s) {
   const reasons = Array.isArray(m.reasons) ? m.reasons : [];
   const category = m.suggestedCategory && m.suggestedCategory !== catOf(s) ? `<br>建议分类：${esc(m.suggestedCategory)}` : '';
   const rerun = m.rerunAt ? `<br>已安排重新机审 · ${when(m.rerunAt)}` : '';
+  const appeal = s.appeal?.at
+    ? `<br>机审原结论：退回${MOD_REJECT[s.appeal.rejectCode] ? ' · ' + MOD_REJECT[s.appeal.rejectCode] : ''}，作者 ${when(s.appeal.at)} 请求人工复审` : '';
   return `<div class="note ${tone}"><b>${label}${code}</b>${reasons.length === 1 ? '：' + esc(reasons[0]) : ''}`
-    + `${reasons.length > 1 ? `<ul>${reasons.map(reason => `<li>${esc(reason)}</li>`).join('')}</ul>` : ''}${category}${rerun}</div>`;
+    + `${reasons.length > 1 ? `<ul>${reasons.map(reason => `<li>${esc(reason)}</li>`).join('')}</ul>` : ''}${category}${rerun}${appeal}</div>`;
 }
 
 export function dupNote(s) {

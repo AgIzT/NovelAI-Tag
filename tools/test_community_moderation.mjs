@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
 import { SqliteD1, readMigrations } from './sqlite-d1-test-harness.mjs';
-import { storeEnv } from './store-test-env.mjs';
+import { seedRecord, storeEnv } from './store-test-env.mjs';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
 import { onRequestGet as modGet, onRequestPost as modPost } from '../functions/api/moderate/community/[[path]].js';
 import { notifyCommunitySubmission } from '../functions/_community-notify.js';
-import { findCommunityRecord } from '../functions/_lib.js';
+import { findCommunityRecord, LIMITS } from '../functions/_lib.js';
 import {
   MODERATION_HEARTBEAT_KEY, MODERATION_REJECT_REASONS, MODERATION_SETTINGS_KEY,
-  relayFailedHold, countRelayFailedHolds, requestModerationRerun,
+  relayFailedHold, countRelayFailedHolds, requestModerationRerun, moderationDigest,
 } from '../functions/_community-moderation.js';
 
 // 共创机审：审核口令、拉稿、取图、写回结论（三档开关）、降档、通知分支、投稿限频。
@@ -190,6 +190,67 @@ assert.match(found.record.adminNote, /^机审退回：/);
 const receipt = await (await ownerCall(bad, { action: 'status' })).json();
 assert.equal(receipt.reason, MODERATION_REJECT_REASONS.mismatch, '作者看到固定的退回理由');
 assert.doesNotMatch(JSON.stringify(receipt), /moderation|机审|矛盾/, '作者回执不带机审细节');
+assert.equal(receipt.aiRejected, true, '作者能看出是 AI 审核退回的');
+assert.equal(receipt.appealedAt, 0);
+
+// AI 退回的稿：作者可以请求一次人工复审，回到待审最前，机审不再碰
+const appealWaits = [];
+const appealCall = body => owner({ env, waitUntil: promise => appealWaits.push(promise),
+  request: new Request(origin + '/api/community-owner', { method: 'POST', body: JSON.stringify({ id: bad.id, ...body }),
+    headers: { authorization: 'Bearer ' + bad.ownerToken, 'content-type': 'application/json' } }) });
+sent.length = 0;
+await env.STRINGS_BUCKET.delete('community/notifications/latest.json');
+let appealReply = await appealCall({ action: 'appeal' });
+const appealed = await appealReply.json();
+assert.equal(appealReply.status, 200, JSON.stringify(appealed));
+await Promise.all(appealWaits);
+assert.equal(appealed.status, 'pending');
+assert.equal(appealed.aiRejected, false);
+assert.ok(appealed.appealedAt > 0);
+assert.equal(sent.length, 1);
+assert.match(JSON.stringify(sent[0]), /community_appeal/, '提醒维护者有作者请求人工复审');
+found = await findCommunityRecord(env, bad.id);
+assert.equal(found.status, 'pending');
+assert.equal(found.record.moderation.decision, 'hold', '算转人工，待审列表排最前');
+assert.equal(found.record.moderation.rejectCode, '');
+assert.equal(found.record.moderation.reasons[0], '作者请求人工复审');
+assert.deepEqual(found.record.appeal, { at: appealed.appealedAt, rejectCode: 'mismatch', publicReason: MODERATION_REJECT_REASONS.mismatch });
+assert.equal((await pull()).items.some(row => row.id === bad.id), false, '机审不再取申诉过的稿');
+assert.equal(relayFailedHold(found.record), false);
+assert.equal((await ownerCall(bad, { action: 'appeal' })).status, 409, '待审中不能再请求');
+assert.equal((await ownerCall(bad, { action: 'edit', comment: '补充说明' })).status, 200);
+assert.equal((await pull()).items.some(row => row.id === bad.id), false, '改了说明也不再机审');
+const appealedItem = (await (await adminList('pending')).json()).items.find(row => row.id === bad.id);
+assert.equal(appealedItem.appeal.rejectCode, 'mismatch', '后台看得到机审原结论');
+assert.equal(appealedItem.moderation.decision, 'hold');
+// 万一服务器手里还有旧结论：写回只能转人工
+found = await findCommunityRecord(env, bad.id);
+reply = await write([{ id: bad.id, revision: found.revision, digest: await moderationDigest(found.record), decision: 'approve', reasons: [] }]);
+assert.equal((await findCommunityRecord(env, bad.id)).status, 'pending', '申诉过的稿机审不能直接通过');
+assert.equal((await findCommunityRecord(env, bad.id)).record.moderation.decision, 'hold');
+// 维护者人工复审后退回：作者看到人工理由，不能再请求
+assert.equal((await admin('reject', { id: bad.id, publicReason: '人工复审：参数和图对不上' })).status, 200);
+const final = await (await ownerCall(bad, { action: 'status' })).json();
+assert.equal(final.status, 'rejected');
+assert.equal(final.aiRejected, false);
+assert.ok(final.appealedAt > 0);
+assert.equal(final.reason, '人工复审：参数和图对不上');
+assert.equal((await (await ownerCall(bad, { action: 'appeal' })).json()).error, '这篇已经请求过人工复审');
+// 人工退回的普通稿不能请求
+const manual = await newPost();
+assert.equal((await admin('reject', { id: manual.id, publicReason: '请补原图' })).status, 200);
+const manualReceipt = await (await ownerCall(manual, { action: 'status' })).json();
+assert.equal(manualReceipt.aiRejected, false);
+appealReply = await ownerCall(manual, { action: 'appeal' });
+assert.equal(appealReply.status, 409);
+assert.equal((await appealReply.json()).error, '只有 AI 审核退回的投稿可以请求人工复审');
+// 撤回过的 AI 退回稿不能请求
+const gone = await newPost();
+item = (await pull()).items.find(row => row.id === gone.id);
+await write([{ ...verdict(item, 'reject'), rejectCode: 'scale' }]);
+assert.equal((await ownerCall(gone, { action: 'withdraw' })).status, 200);
+assert.equal((await ownerCall(gone, { action: 'appeal' })).status, 409);
+await env.STRINGS_BUCKET.delete('community/notifications/latest.json');
 
 // 转人工：留在待审，推「需要人工」通知
 const held = await newPost();
@@ -250,6 +311,21 @@ const after = (await (await admin('moderation')).json()).moderation;
 assert.equal(after.mode, 'shadow');
 assert.equal(after.by, 'runner');
 assert.equal((await (await mod('downgrade', { method: 'POST', body: {} })).json()).changed, false, '已经不是自动处理时不动');
+
+// ---- 请求人工复审时待审已满：先报满，稿件留在退回 ----
+env = makeEnv();
+await setMode('enforce');
+const full = await newPost();
+item = (await pull()).items.find(row => row.id === full.id);
+await write([{ ...verdict(item, 'reject'), rejectCode: 'gore' }]);
+for (let i = 0; i < LIMITS.pendingMax; i++) {
+  await seedRecord(env, 'community', 'pending', { id: `q${String(i).padStart(7, '0')}` }, { key: `community/pending/full-${i}.json` });
+}
+const fullReply = await ownerCall(full, { action: 'appeal' });
+assert.equal(fullReply.status, 429);
+assert.equal((await fullReply.json()).error, '待审队列已满，稍后再试');
+assert.equal((await findCommunityRecord(env, full.id)).status, 'rejected');
+assert.equal((await (await ownerCall(full, { action: 'status' })).json()).aiRejected, true, '没请求成功还能再试');
 
 // ---- 恢复已批准但未发布的稿件 ----
 env = makeEnv();
