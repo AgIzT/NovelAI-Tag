@@ -1,4 +1,4 @@
-.hub-entry,.hub-chip,.hub-primary,.hub-mine,.hub-byline {
+.hub-entry,.hub-chip,.hub-primary,.hub-mine {
   font:inherit;cursor:pointer;color:var(--text);border:1px solid var(--line);background:var(--card);
 }
 .hub-entry { flex:none;display:inline-flex;align-items:center;justify-content:center;height:var(--topbar-control-h);padding:0 12px;border-radius:99px;font-size:13px;font-weight:700;white-space:nowrap }
@@ -28,9 +28,9 @@
 #communityAtlasCompact,#communityAtlasNarrow { display:none }
 @media(prefers-reduced-motion:reduce) { .hub-mode-rail[data-ready] .hub-mode-indicator { transition:none } }
 html.motion-off .hub-mode-rail .hub-mode-indicator { transition:none }
-.hub-chip,.hub-primary,.hub-byline,.hub-mine { border-radius:99px;padding:5px 11px;font-size:12px;font-weight:650;line-height:1.5 }
+.hub-chip,.hub-primary,.hub-mine { border-radius:99px;padding:5px 11px;font-size:12px;font-weight:650;line-height:1.5 }
 @media(hover:hover) {
-  .hub-chip:hover,.hub-byline:hover,.hub-mine:hover,.hub-author-chip:hover { color:var(--accent);border-color:var(--accent) }
+  .hub-chip:hover,.hub-mine:hover,.hub-author-chip:hover { color:var(--accent);border-color:var(--accent) }
   .hub-primary:hover,.hub-spot-image:hover { box-shadow:0 0 0 2px var(--accent-glow) }
   .hub-spot-author a:hover { text-decoration:underline }
 }
@@ -150,9 +150,6 @@ html:has(> body.community-view) { scrollbar-color:color-mix(in srgb,CanvasText 4
 .hub-active { display:flex;align-items:center;flex-wrap:wrap;gap:8px }
 .community-view .result-bar-actions { margin-left:auto }
 #communityCodexActions [aria-busy="true"] { opacity:.65;cursor:wait }
-.hub-card .card-path { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
-.hub-byline { max-width:110px;color:var(--accent);background:var(--accent-soft);padding:1px 7px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;white-space:nowrap;font-size:11px }
-.hub-card .card-badges { flex-wrap:wrap;max-width:80% }
 .hub-image-label { max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .hub-active,.hub-notice { font-size:12px;color:var(--muted) }
 .search-status.search-community-empty {

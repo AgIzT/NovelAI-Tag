@@ -1,7 +1,7 @@
 import { state, VIRTUAL_BUFFER_UP, VIRTUAL_BUFFER_DOWN, RELAYOUT_INTERVAL, RELAYOUT_ANIM_MS, DEFAULT_IMAGE_RATIO } from './state.js';
 import { createImageQueue } from './image-queue.js';
 import { densityConfig } from './state.js';
-import { $, clamp, prefersReducedMotion, safeHttpUrl, updateScrollProgress } from './utils.js';
+import { $, clamp, isTouchPrimaryInput, prefersReducedMotion, safeHttpUrl, updateScrollProgress } from './utils.js';
 import { toast } from './feedback.js';
 import { createCommunityLikeButton } from './community-actions.js';
 import { communityAuthorKey } from './community-codex.js';
@@ -741,14 +741,61 @@ export function invalidateBodyMetrics(e) {
   return e && typeof e === 'object' ? bodyMetricsCache.delete(e) : false;
 }
 
+function shortCommunityModel(model) {
+  const text = String(model || '').trim();
+  if (!text) return '';
+  return text.replace(/^(?:NovelAI|NAI)\s+/i, '').replace(/^v(?=\d)/, 'V');
+}
+
+function estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideTags, touchLike }) {
+  const compact = state.density === 'compact';
+  const comfort = state.density === 'comfort';
+  const padX = cfg.mobile ? (compact ? 8 : 9) : (compact ? 9 : comfort ? 13 : 11);
+  const padY = cfg.mobile ? (compact ? 13 : 16) : (compact ? 14 : comfort ? 21 : 19);
+  const contentWidth = Math.max(100, width - padX * 2);
+  const titleCharWidth = compact ? 12 : comfort ? 13.8 : 13;
+  const maxTitleLines = compact ? 1 : 2;
+  const titleLineHeight = compact ? 16.5 : comfort ? 19.5 : 18;
+  const titleLines = clamp(Math.ceil(textUnits(title) / Math.max(8, Math.floor(contentWidth / titleCharWidth))), 1, maxTitleLines);
+  const titleHeight = titleLines * titleLineHeight;
+  const promptText = entryPromptText(e).trim();
+  const hasTags = !hideTags && Boolean(promptText);
+  const tagsHeight = !hasTags ? 0 : (comfort || compact
+    ? (estimateTagLines(promptText, contentWidth, cfg) > 1 ? 34 : 17)
+    : 16);
+  const titleGap = tagsHeight ? 3 : 0;
+  const sourceHeight = e.refEntry ? 26 : 0;
+  const hasAuthor = Boolean(e.author && communityAuthorKey(e));
+  const hasLikes = e.communityFeatures?.likes === true;
+  const footGap = hasAuthor || hasLikes || badgeHeight
+    ? (cfg.mobile ? (compact ? 10 : 13) : (compact ? 12 : 16))
+    : 0;
+  const likeHeight = touchLike ? 44 : (compact ? 22 : cfg.mobile ? 28 : 24);
+  const footRowHeight = hasLikes ? likeHeight : (hasAuthor ? (compact ? 17 : 19) : 0);
+  return {
+    height: Math.ceil(padY + titleHeight + titleGap + tagsHeight + sourceHeight + footGap + footRowHeight + badgeHeight),
+    tagsHeight,
+  };
+}
+
 export function estimateBodyMetrics(e, width) {
   const badgeHeight = masonryActions.favoriteBadgeHeight(e);
   const cfg = densityConfig();
   const title = cardTitleOf(e);
-  const hideTags = (cfg.hideImageTags && hasEntryImage(e)) || masonryActions.leanCard(e);
+  const hideImageTags = e.communityId
+    ? state.density === 'compact' && !currentPromptHighlightTerms().length
+    : cfg.hideImageTags;
+  const hideTags = (hideImageTags && hasEntryImage(e)) || masonryActions.leanCard(e);
+  const touchLike = Boolean(e.communityId && e.communityFeatures?.likes === true && isTouchPrimaryInput());
   const cached = bodyMetricsCache.get(e);
   if (cached && cached.width === width && cached.config === cfg && cached.badgeHeight === badgeHeight
-    && cached.sdMode === state.sdMode && cached.title === title && cached.hideTags === hideTags) return cached.value;
+    && cached.sdMode === state.sdMode && cached.title === title && cached.hideTags === hideTags
+    && cached.touchLike === touchLike) return cached.value;
+  if (e.communityId) {
+    const value = estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideTags, touchLike });
+    bodyMetricsCache.set(e, { width, config: cfg, badgeHeight, sdMode: state.sdMode, title, hideTags, touchLike, value });
+    return value;
+  }
   const contentWidth = Math.max(120, width - cfg.bodyPadX * 2);
   const titleWidth = cfg.mobile ? Math.max(1, width - 2 - cfg.bodyPadX * 2 - (cfg.titleActionWidth || 26)) : contentWidth;
   const titleLines = clamp(Math.ceil(textUnits(title) / Math.max(8, Math.floor(titleWidth / cfg.titleCharWidth))), 1, cfg.maxTitleLines || 2);
@@ -762,7 +809,7 @@ export function estimateBodyMetrics(e, width) {
     height: Math.ceil(cfg.bodyPadTop + titleHeight + titleGap + tagsHeight + footGap + footHeight + badgeHeight + cfg.bodyPadBottom),
     tagsHeight,
   };
-  bodyMetricsCache.set(e, { width, config: cfg, badgeHeight, sdMode: state.sdMode, title, hideTags, value });
+  bodyMetricsCache.set(e, { width, config: cfg, badgeHeight, sdMode: state.sdMode, title, hideTags, touchLike, value });
   return value;
 }
 
@@ -966,14 +1013,85 @@ export function makeCard(placement) {
   node.querySelector('.card-path').textContent = styleCardLine(e) || stylePathText(e) || e.path.join(' › ');
   if (e.communityId) {
     node.classList.add('hub-card');
+    node.classList.toggle('hub-is-pick', Boolean(e.featured));
     const body = node.querySelector('.card-body');
     const wrap = node.querySelector('.card-img-wrap');
     const foot = node.querySelector('.card-foot');
     const path = node.querySelector('.card-path');
-    const meta = document.createElement('div');
-    meta.className = 'hub-card-meta';
-    path.textContent = [e.path.at(-1), e.model].filter(Boolean).join(' · ');
-    meta.append(path);
+    const matchChip = node.querySelector('.search-match-chip');
+    const hasImg = hasEntryImage(e);
+    const hasVerifiedParams = Boolean(e.images?.some(im => im.params?.verified));
+    const hasRoles = Boolean((Array.isArray(e.characterPrompts) && e.characterPrompts.length)
+      || e.images?.some(im => im.characterPrompts?.length));
+    const modelLabel = shortCommunityModel(e.model);
+    const categoryLabel = e.path?.at(-1) || '';
+
+    if (hasImg) {
+      wrap.append(node.querySelector('.fav-btn'));
+      path.remove();
+      const specItems = [];
+      if (modelLabel) {
+        if (!hasVerifiedParams && !hasRoles && categoryLabel) specItems.push({ text: categoryLabel });
+        specItems.push({ text: modelLabel });
+      } else if (categoryLabel) {
+        specItems.push({ text: categoryLabel });
+      }
+      if (hasVerifiedParams) specItems.push({ text: '✦ 参数', kind: 'param' });
+      if (hasRoles) specItems.push({ text: '角色词', kind: 'role' });
+      if (specItems.length) {
+        const bar = document.createElement('div');
+        bar.className = 'hub-img-bar';
+        const specs = document.createElement('span');
+        specs.className = 'hub-img-specs';
+        specItems.forEach((item, index) => {
+          if (index > 0) {
+            const dot = document.createElement('span');
+            dot.className = 'hub-spec-dot';
+            dot.setAttribute('aria-hidden', 'true');
+            dot.textContent = '·';
+            specs.append(dot);
+          }
+          const span = document.createElement('span');
+          span.className = item.kind ? `hub-spec-${item.kind}` : 'hub-spec-label';
+          span.textContent = item.text;
+          specs.append(span);
+        });
+        bar.append(specs);
+        wrap.append(bar);
+      }
+    } else {
+      path.textContent = [categoryLabel, modelLabel].filter(Boolean).join(' · ');
+      if (path.textContent) body.prepend(path);
+      else path.remove();
+    }
+
+    node.querySelector('.card-actions').remove();
+    node.querySelector('.hide-card-btn').remove();
+    wrap.querySelector('.zoom-btn').remove();
+
+    const badges = node.querySelector('.card-badges');
+    if (e.featured) {
+      const badge = document.createElement('span');
+      badge.className = 'hub-image-label hub-pick-badge';
+      badge.textContent = '✦ 精选';
+      badges.prepend(badge);
+    }
+
+    const tagsEl = node.querySelector('.card-tags');
+    if (tagsEl && !entryPromptText(e).trim()) tagsEl.hidden = true;
+    if (matchChip) foot.before(matchChip);
+
+    if (e.refEntry) {
+      const source = document.createElement('button');
+      source.type = 'button';
+      source.className = 'hub-source-ribbon';
+      source.textContent = '↩ 法典返图';
+      source.disabled = true;
+      foot.before(source);
+      document.dispatchEvent(new CustomEvent('community:card-source', { detail: { node: source, refEntry: e.refEntry, item: e } }));
+    }
+
+    const like = createCommunityLikeButton(e, 'hub-card-like');
     const authorKey = communityAuthorKey(e);
     if (e.author && authorKey) {
       const author = document.createElement('button');
@@ -982,62 +1100,47 @@ export function makeCard(placement) {
       author.dataset.hubFilter = 'author';
       author.dataset.value = authorKey;
       author.title = e.authorUid ? '查看该作者其他作品' : '查看同署名历史作品';
-      if (e.authorUid) {
-        const avatar = document.createElement('span');
-        avatar.className = 'hub-byline-avatar';
-        avatar.setAttribute('aria-hidden', 'true');
-        const info = e.authorAvatar;
-        const src = info?.kind === 'image' ? safeHttpUrl(info.src) : '';
-        if (src) {
-          avatar.classList.add('is-image');
-          const img = document.createElement('img');
-          img.src = src;
-          img.alt = '';
-          img.loading = 'lazy';
-          img.decoding = 'async';
-          avatar.append(img);
-        } else if (info?.kind === 'preset') {
-          const preset = findAvatarPreset(info.preset) || AVATAR_PRESETS[0];
-          avatar.classList.add('is-preset');
-          avatar.style.setProperty('--av-bg', preset.bg);
-          avatar.style.setProperty('--av-fg', preset.fg);
-          avatar.textContent = avatarInitial(e.author, e.authorUid);
-        } else if (isDefaultDisplayName(e.author, e.authorUid)) {
-          avatar.classList.add('is-default');
-          avatar.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
-        } else {
-          avatar.textContent = avatarInitial(e.author, e.authorUid);
-        }
-        author.append(avatar);
+      const avatar = document.createElement('span');
+      avatar.className = 'hub-byline-avatar';
+      avatar.setAttribute('aria-hidden', 'true');
+      const info = e.authorUid ? e.authorAvatar : null;
+      const src = info?.kind === 'image' ? safeHttpUrl(info.src) : '';
+      if (src) {
+        avatar.classList.add('is-image');
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        avatar.append(img);
+      } else if (info?.kind === 'preset') {
+        const preset = findAvatarPreset(info.preset) || AVATAR_PRESETS[0];
+        avatar.classList.add('is-preset');
+        avatar.style.setProperty('--av-bg', preset.bg);
+        avatar.style.setProperty('--av-fg', preset.fg);
+        avatar.textContent = avatarInitial(e.author, e.authorUid);
+      } else if (e.authorUid && isDefaultDisplayName(e.author, e.authorUid)) {
+        avatar.classList.add('is-default');
+        avatar.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
+      } else {
+        if (!e.authorUid) avatar.classList.add('is-default');
+        avatar.textContent = avatarInitial(e.author, e.authorUid);
       }
+      author.append(avatar);
       const name = document.createElement('span');
       name.className = 'hub-byline-name';
       name.textContent = e.author;
       author.append(name);
-      meta.append(author);
+      foot.append(author);
+    } else if (like) {
+      const anon = document.createElement('span');
+      anon.className = 'hub-byline is-anon';
+      const name = document.createElement('span');
+      name.className = 'hub-byline-name';
+      name.textContent = '匿名投稿';
+      anon.append(name);
+      foot.append(anon);
     }
-    body.prepend(meta);
-    if (hasEntryImage(e)) wrap.append(node.querySelector('.fav-btn'));
-    node.querySelector('.card-actions').remove();
-    node.querySelector('.hide-card-btn').remove();
-    wrap.querySelector('.zoom-btn').remove();
-    const badges = node.querySelector('.card-badges');
-    for (const label of [e.featured && '精选', e.images?.some(im => im.params?.verified) && '原图参数'].filter(Boolean)) {
-      const badge = document.createElement('span');
-      badge.className = label === '精选' ? 'hub-image-label hub-pick-badge' : 'hub-image-label';
-      badge.textContent = label;
-      badges.prepend(badge);
-    }
-    if (e.refEntry) {
-      const source = document.createElement('button');
-      source.type = 'button';
-      source.className = 'hub-source-ribbon';
-      source.textContent = '↩ 法典返图';
-      source.disabled = true;
-      foot.append(source);
-      document.dispatchEvent(new CustomEvent('community:card-source', { detail: { node: source, refEntry: e.refEntry, item: e } }));
-    }
-    const like = createCommunityLikeButton(e, 'hub-card-like');
     if (like) foot.append(like);
   }
   const hiddenMatch = hiddenSearchMatch(e, highlightTerms);
@@ -1075,7 +1178,14 @@ export function makeCard(placement) {
   if (countBadge) {
     countBadge.hidden = imageCount <= 1;
     const count = countBadge.querySelector('.badge-count-n');
-    if (count) count.textContent = e.communityId ? imageCount + (e.perImagePrompts ? ' 张逐参' : ' 张套图') : String(imageCount);
+    if (count) {
+      count.textContent = e.communityId
+        ? `${imageCount}P${e.perImagePrompts ? ' 逐参' : ''}`
+        : String(imageCount);
+    }
+    if (e.communityId && imageCount > 1) {
+      countBadge.title = `${imageCount} 张${e.perImagePrompts ? '逐图留参套图' : '套图'}`;
+    }
   }
   const negChip = node.querySelector('.badge-neg-chip');
   if (negChip) negChip.hidden = hasImage || !hasNegative;
@@ -1244,8 +1354,9 @@ export function updateCardPosition(node, placement) {
   if (wrap && placement.imageHeight) wrap.style.height = `${placement.imageHeight}px`;
   const tags = node.querySelector('.card-tags');
   if (tags) {
-    tags.hidden = masonryActions.leanCard(placement.entry);
-    tags.style.height = `${placement.tagsHeight}px`;
+    const emptyHub = Boolean(placement.entry?.communityId && !entryPromptText(placement.entry).trim());
+    tags.hidden = emptyHub || masonryActions.leanCard(placement.entry);
+    tags.style.height = placement.entry?.communityId ? 'auto' : `${placement.tagsHeight}px`;
   }
 }
 
@@ -1506,12 +1617,13 @@ function measureCardHeights(cards) {
 
   // 读阶段：第一张卡会结算上面的整批写入，随后读取不再反复弄脏布局。
   return prepared.map(card => {
-    const naturalTagsHeight = card.tags ? Math.ceil(card.tags.scrollHeight) : 0;
-    const naturalTagsBoxHeight = card.tags ? layoutHeight(card.tags) : 0;
+    const tagsHidden = !card.tags || card.tags.hidden || getComputedStyle(card.tags).display === 'none';
+    const naturalTagsHeight = tagsHidden ? 0 : Math.ceil(card.tags.scrollHeight);
+    const naturalTagsBoxHeight = tagsHidden ? 0 : layoutHeight(card.tags);
     const { entry } = card.placement;
     let tagsHeight = card.placement.tagsHeight;
     if (entry?.communityId) {
-      tagsHeight = naturalTagsBoxHeight; // 共创的两行摘要直接使用 CSS 截断后的盒高。
+      tagsHeight = naturalTagsBoxHeight; // 共创的摘要由 CSS 按密度档位截断或收起，直接取真实盒高。
     } else if ((cfg.hideImageTags && hasEntryImage(entry)) || masonryActions.leanCard(entry)) {
       tagsHeight = 0;
     } else if (card.tags) {
@@ -1549,8 +1661,8 @@ export function calibrateCardHeights(cards) {
   for (const measurement of measurements) {
     const { tags, placement, naturalTagsHeight, tagsHeight, measuredHeight } = measurement;
     if (tags) {
-      tags.style.height = `${tagsHeight}px`;
-      tags.classList.toggle('is-clipped', naturalTagsHeight > tagsHeight + 1);
+      tags.style.height = placement.entry?.communityId ? 'auto' : `${tagsHeight}px`;
+      tags.classList.toggle('is-clipped', !placement.entry?.communityId && naturalTagsHeight > tagsHeight + 1);
       placement.tagsHeight = tagsHeight;
     }
     if (measuredHeight > 0 && Math.abs(measuredHeight - placement.height) > 2) {

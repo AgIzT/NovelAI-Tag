@@ -213,17 +213,26 @@ body.dark :is(.theme-btn,#themeMenuBtn):is(:hover,:focus-visible) .ic-theme-rays
   100%{stroke-dashoffset:0}
 }
 
-/* 10. heart：共创喜欢日系双拍心跳 */
+/* 10. heart：共创喜欢日系双拍心跳 + 卡片点亮微环（借鉴 hub #74） */
 .ic-heart{transition:transform var(--dur-medium) var(--ease-jelly),fill var(--dur-fast)}
 .community-like-btn:not([aria-disabled="true"]):hover .ic-heart{transform:scale(1.1) rotate(-5deg)}
 .community-like-btn[aria-pressed="true"] .ic-heart-outline{fill:currentColor}
 .community-like-btn.is-beating .ic-heart{animation:icHeartbeat var(--dur-story) var(--ease-out)}
+.hub-card-like.is-beating[aria-pressed="true"]::after{
+  content:"";position:absolute;left:13px;top:50%;width:22px;height:22px;
+  margin:-11px 0 0 -11px;border-radius:50%;border:2px solid var(--new);
+  pointer-events:none;animation:icHeartRing var(--dur-long) var(--ease-out) forwards;
+}
 @keyframes icHeartbeat{
   0%{transform:scale(1,1)}
   22%{transform:scale(1.26,.84)}
   46%{transform:scale(.88,1.18)}
   72%{transform:scale(1.10,.95)}
   100%{transform:scale(1,1)}
+}
+@keyframes icHeartRing{
+  0%{transform:scale(.35);opacity:.82}
+  100%{transform:scale(1.38);opacity:0}
 }
 
 /* 11. dice：随机探索悬停蓄力 + 点击 180° 弹性翻滚 */
@@ -358,7 +367,7 @@ body.dark :is(.theme-btn,#themeMenuBtn):is(:hover,:focus-visible) .ic-theme-rays
 
 /* ---------- 5. 减少动态效果与 motion-off 守卫 ---------- */
 @media (prefers-reduced-motion:reduce){
-  .ai-ico,.ai-ico *,.announce-count,.ui-hold-btn,.ui-hold-btn::before{
+  .ai-ico,.ai-ico *,.announce-count,.hub-card-like::after,.ui-hold-btn,.ui-hold-btn::before{
     animation:none!important;
     transition:none!important;
   }
@@ -367,6 +376,7 @@ body.dark :is(.theme-btn,#themeMenuBtn):is(:hover,:focus-visible) .ic-theme-rays
 html.motion-off .ai-ico,
 html.motion-off .ai-ico *,
 html.motion-off .announce-count,
+html.motion-off .hub-card-like::after,
 html.motion-off .ui-hold-btn,
 html.motion-off .ui-hold-btn::before{
   animation:none!important;
