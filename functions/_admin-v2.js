@@ -7,6 +7,7 @@ import {
   COMMUNITY_STATUSES, COMMUNITY_CATEGORIES, normalizeCommunityRecord, toAdminEntry, communityDuplicateHints, validId,
 } from './_lib.js';
 import { normalizeEmail, emailHash, accountsReady, uidRange, readMailUsage } from './_account.js';
+import { effectiveDisplayName, validateDisplayName } from '../site/assets/app/account-profile.js';
 import { wishWindow } from './_birthday_wishes.js';
 import { linkSubmissions, attachAdminAuthors } from './_account-submissions.js';
 import { getCommunityLikesStats } from './_engagements.js';
@@ -14,6 +15,7 @@ import { moderationStatus } from './_community-moderation.js';
 import { readTopic } from './_community-hub.js';
 
 export const PAGE_SIZE = 60;
+const ACCOUNT_PAGE = 50;
 const IN_CHUNK = 90;
 const MODERATION_FILTERS = new Set(['hold', 'approve', 'reject', 'none']);
 // 这几档属于「进行中」；其余（含没写、写错、不属于当前分组的）一律按「待查看」算，与 sanitizeAdminFeedbackRecord 一致。
@@ -41,22 +43,24 @@ function chunks(list, size = IN_CHUNK) {
 
 /* ---- 所属账号 ---- */
 
-// id → { uid, emailMasked, via, linkedAt, deleting }。没绑账号库返回空表。
+// id → { uid, name, emailMasked, via, linkedAt, deleting }。没绑账号库返回空表。
 export async function ownersFor(env, ids) {
   const users = userDb(env);
   const owners = new Map();
   if (!users || !ids.length) return owners;
   for (const part of chunks([...new Set(ids)])) {
     const { results } = await users.prepare(`
-      SELECT o.submission_id AS id, o.via, o.linked_at, o.user_id, n.uid, u.email_masked, d.mode AS deleting
+      SELECT o.submission_id AS id, o.via, o.linked_at, o.user_id, n.uid, u.email_masked, d.mode AS deleting, p.display_name
       FROM submission_owners AS o
       LEFT JOIN account_numbers AS n ON n.user_id = o.user_id
       LEFT JOIN users AS u ON u.id = o.user_id
       LEFT JOIN account_deletions AS d ON d.user_id = o.user_id
+      LEFT JOIN account_profiles AS p ON p.user_id = o.user_id
       WHERE o.submission_id IN (${part.map(() => '?').join(', ')}) AND (o.catalog IS NULL OR o.catalog = ?)
     `).bind(...part, catalog(env)).all();
     for (const row of results) {
-      owners.set(row.id, { uid: row.uid == null ? null : Number(row.uid), emailMasked: String(row.email_masked || ''),
+      const uid = row.uid == null ? null : Number(row.uid);
+      owners.set(row.id, { uid, ...accountName(row.display_name, uid), emailMasked: String(row.email_masked || ''),
         via: String(row.via || ''), linkedAt: num(row.linked_at), deleting: Boolean(row.deleting) });
     }
   }
@@ -260,30 +264,77 @@ async function accountOverview(env, now) {
 
 /* ---- 账号 ---- */
 
+const ACCOUNT_COLUMNS = 'u.id, u.email_masked, u.created_at, n.uid, d.mode AS deleting, p.display_name';
+const ACCOUNT_FROM = `FROM users AS u LEFT JOIN account_numbers AS n ON n.user_id = u.id
+  LEFT JOIN account_deletions AS d ON d.user_id = u.id LEFT JOIN account_profiles AS p ON p.user_id = u.id`;
+const ACCOUNT_BASE = `SELECT ${ACCOUNT_COLUMNS} ${ACCOUNT_FROM}`;
+
+// 账号名称与前台署名一致：没起名（或存的名称不合规）的显示「用户 #UID」，named 为 false。
+function accountName(displayName, uid) {
+  const check = validateDisplayName(displayName || '');
+  const custom = check.ok ? check.value : '';
+  return { name: effectiveDisplayName(custom, uid), named: Boolean(custom) };
+}
+
+function accountFromRow(row) {
+  const uid = row.uid == null ? null : Number(row.uid);
+  return { userId: String(row.id), uid, ...accountName(row.display_name, uid), emailMasked: String(row.email_masked),
+    createdAt: num(row.created_at), deleting: Boolean(row.deleting) };
+}
+
+// 「用户 #10023」「#10023」也按 UID 认，方便照着前台署名查。
+const uidQuery = q => /^(?:用户\s*)?#?\s*(\d{1,12})$/.exec(q)?.[1] || '';
+
 // 纯数字按 UID 查，带 @ 按邮箱查（服务端算摘要，不存明文）。返回 { account } 或 { miss }。
 export async function lookupAccount(env, query) {
   const users = userDb(env);
   if (!users || !accountsReady(env)) return { miss: '账号功能没有开启' };
   const q = String(query || '').trim();
-  const base = `SELECT u.id, u.email_masked, u.created_at, n.uid, d.mode AS deleting FROM users AS u
-    LEFT JOIN account_numbers AS n ON n.user_id = u.id LEFT JOIN account_deletions AS d ON d.user_id = u.id`;
   let row = null;
-  if (/^\d{1,12}$/.test(q)) {
-    row = await users.prepare(`${base} WHERE n.uid = ?`).bind(Number(q)).first();
-    if (!row) return { miss: `没有 UID ${q} 的账号` };
+  if (uidQuery(q)) {
+    row = await users.prepare(`${ACCOUNT_BASE} WHERE n.uid = ?`).bind(Number(uidQuery(q))).first();
+    if (!row) return { miss: `没有 UID ${uidQuery(q)} 的账号` };
   } else if (q.includes('@')) {
     const email = normalizeEmail(q);
     if (!email) return { miss: '邮箱格式不对' };
-    row = await users.prepare(`${base} WHERE u.email_hash = ?`).bind(await emailHash(env, email)).first();
+    row = await users.prepare(`${ACCOUNT_BASE} WHERE u.email_hash = ?`).bind(await emailHash(env, email)).first();
     if (!row) return { miss: '没有这个邮箱的账号' };
   } else {
     return { miss: '输入 UID 或邮箱' };
   }
-  return { account: { userId: String(row.id), uid: row.uid == null ? null : Number(row.uid), emailMasked: String(row.email_masked),
-    createdAt: num(row.created_at), deleting: Boolean(row.deleting) } };
+  return { account: accountFromRow(row) };
 }
 
 const publicAccount = ({ userId, ...account }) => account;
+
+// 全部账号：新注册的在前，一页 50 个。q 按名称包含查，也认 UID（含「用户 #UID」）和完整邮箱；
+// 默认名称没有存进库，「用户」两个字查不出没起名的账号，要查就输 UID。
+export async function listAccounts(env, { q = '', offset = 0, limit = ACCOUNT_PAGE } = {}) {
+  const users = userDb(env);
+  if (!users || !accountsReady(env)) return { enabled: false, items: [], total: 0, nextOffset: null };
+  const text = String(q || '').trim().slice(0, 80);
+  const where = [];
+  const binds = [];
+  if (text) {
+    where.push("p.display_name LIKE ? ESCAPE '\\'");
+    binds.push(likeTerm(text));
+    if (uidQuery(text)) { where.push('n.uid = ?'); binds.push(Number(uidQuery(text))); }
+    const email = text.includes('@') ? normalizeEmail(text) : '';
+    if (email) { where.push('u.email_hash = ?'); binds.push(await emailHash(env, email)); }
+  }
+  const filter = where.length ? ` WHERE ${where.join(' OR ')}` : '';
+  const size = Math.min(ACCOUNT_PAGE, Math.max(1, num(limit) || ACCOUNT_PAGE));
+  const start = num(offset);
+  const [rows, count] = await users.batch([
+    users.prepare(`SELECT ${ACCOUNT_COLUMNS}, (SELECT COUNT(*) FROM submission_owners AS o
+      WHERE o.user_id = u.id AND (o.catalog IS NULL OR o.catalog = ?)) AS owned ${ACCOUNT_FROM}${filter}
+      ORDER BY n.uid IS NULL, n.uid DESC, u.created_at DESC, u.id LIMIT ? OFFSET ?`).bind(catalog(env), ...binds, size, start),
+    users.prepare(`SELECT COUNT(*) AS n ${ACCOUNT_FROM}${filter}`).bind(...binds),
+  ]);
+  const total = num(count.results[0]?.n);
+  const items = rows.results.map(row => ({ ...publicAccount(accountFromRow(row)), owned: num(row.owned) }));
+  return { enabled: true, items, total, nextOffset: start + items.length < total ? start + items.length : null };
+}
 
 // 名下投稿：关联行按关联时间倒序；投稿已永久删除的也列出来，方便解除。
 export async function accountDetail(env, query) {
@@ -339,7 +390,7 @@ export async function search(env, query) {
     db(env).prepare(`SELECT id, status, record FROM feedback WHERE purged_at = 0 AND (id = ? OR record LIKE ? ESCAPE '\\')
       ORDER BY sort_time DESC, id LIMIT 4`).bind(q, term),
   ]);
-  const account = /^\d{1,12}$/.test(q) || q.includes('@') ? (await lookupAccount(env, q)).account : null;
+  const account = uidQuery(q) || q.includes('@') ? (await lookupAccount(env, q)).account : null;
   return {
     submissions: subs.results.map(row => ({ id: row.id, status: row.status, title: row.title })),
     feedback: feedback.results.map(row => {

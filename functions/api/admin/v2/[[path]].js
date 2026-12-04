@@ -10,7 +10,7 @@ import { moderationStatus, countRelayFailedHolds, requestModerationRerun } from 
 import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList } from '../../../_admin-community.js';
 import { logOp, listOps } from '../../../_admin-ops.js';
 import {
-  overview, listFilters, listSubmissions, readSubmission, search, accountDetail, linkCandidates, linkToAccount, unlinkFromAccount,
+  overview, listFilters, listSubmissions, readSubmission, search, accountDetail, listAccounts, linkCandidates, linkToAccount, unlinkFromAccount,
   decorate, feedbackTabCounts, topicSummary,
 } from '../../../_admin-v2.js';
 
@@ -46,6 +46,9 @@ export async function onRequestGet(context) {
     }
     if (route === 'search') return json({ ok: true, ...await search(env, params.get('q')) });
     if (route === 'account') return json({ ok: true, ...await accountDetail(env, params.get('q')) });
+    if (route === 'accounts') {
+      return json({ ok: true, ...await listAccounts(env, { q: params.get('q'), offset: params.get('offset'), limit: params.get('limit') }) });
+    }
     if (route === 'link-candidates') return json({ ok: true, items: await linkCandidates(env, params.get('q')) });
     if (route === 'ops') return json({ ok: true, items: await listOps(env, params.get('limit')) });
     if (route === 'moderation') return json({ ok: true, ...await moderationSummary(env) });

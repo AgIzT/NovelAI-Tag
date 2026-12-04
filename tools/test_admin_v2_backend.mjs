@@ -139,6 +139,7 @@ try {
   const [aliceUid, bobUid, goneUid] = [alice.userId, bob.userId, gone.userId].map(uid);
   await linkSubmissions(env, [id('early')], alice.userId, 'submit');
   env.USER_DB.sqlite.prepare("INSERT INTO account_deletions (user_id, mode) VALUES (?, 'anonymize')").run(gone.userId);
+  env.USER_DB.sqlite.prepare('INSERT INTO account_profiles (user_id, display_name, revision) VALUES (?, ?, 1)').run(bob.userId, '小鱼干_50%');
 
   /* ---- 总览 ---- */
   const overview = await ok('GET', 'overview');
@@ -173,7 +174,8 @@ try {
   assert.equal(dup.images[0].contentHash, undefined, '摘要不发给前端');
   assert.equal(dup.ownerDigest, undefined);
   const early = pending.items.find(item => item.id === id('early'));
-  assert.deepEqual(early.owner, { uid: aliceUid, emailMasked: 'al***@example.com', via: 'submit', linkedAt: early.owner.linkedAt, deleting: false });
+  assert.deepEqual(early.owner, { uid: aliceUid, name: `用户 #${aliceUid}`, named: false, emailMasked: 'al***@example.com', via: 'submit',
+    linkedAt: early.owner.linkedAt, deleting: false });
   assert.equal(pending.items.find(item => item.id === id('hold')).owner, null);
 
   assert.deepEqual((await ok('GET', 'submissions', { query: 'status=pending&nsfw=nsfw' })).items.map(item => item.id), [id('nsfw')]);
@@ -210,6 +212,30 @@ try {
   assert.equal((await ok('GET', 'account', { query: 'q=99999' })).miss, '没有 UID 99999 的账号');
   assert.equal((await ok('GET', 'account', { query: 'q=nobody%40example.com' })).miss, '没有这个邮箱的账号');
   assert.equal((await ok('GET', 'account', { query: `q=${goneUid}` })).account.deleting, true);
+  const bobDetail = await ok('GET', 'account', { query: `q=${encodeURIComponent(`用户 #${bobUid}`)}` });
+  assert.deepEqual([bobDetail.account.uid, bobDetail.account.name, bobDetail.account.named], [bobUid, '小鱼干_50%', true], '照前台署名的「用户 #UID」也能查');
+  assert.equal(aliceDetail.account.name, `用户 #${aliceUid}`);
+
+  /* ---- 全部账号：新注册的在前，名称包含、UID、完整邮箱都能查 ---- */
+  const everyone = await ok('GET', 'accounts');
+  assert.deepEqual(everyone.items.map(item => item.uid), [goneUid, bobUid, aliceUid]);
+  assert.equal(everyone.total, 3);
+  assert.equal(everyone.nextOffset, null);
+  assert.deepEqual(everyone.items[2], { uid: aliceUid, name: `用户 #${aliceUid}`, named: false, emailMasked: 'al***@example.com',
+    createdAt: everyone.items[2].createdAt, deleting: false, owned: 1 });
+  assert.equal(everyone.items[0].deleting, true);
+  const names = async q => (await ok('GET', 'accounts', { query: `q=${encodeURIComponent(q)}` })).items.map(item => item.uid);
+  assert.deepEqual(await names('鱼干'), [bobUid]);
+  assert.deepEqual(await names('50%'), [bobUid], 'LIKE 通配符按字面查');
+  assert.deepEqual(await names('干%5'), [], '% 不当通配符');
+  assert.deepEqual(await names(String(aliceUid)), [aliceUid]);
+  assert.deepEqual(await names(`#${goneUid}`), [goneUid]);
+  assert.deepEqual(await names('Bob@Example.com'), [bobUid]);
+  assert.deepEqual(await names('nobody'), []);
+  const firstPage = await ok('GET', 'accounts', { query: 'limit=2' });
+  assert.deepEqual([firstPage.items.length, firstPage.total, firstPage.nextOffset], [2, 3, 2]);
+  const lastPage = await ok('GET', 'accounts', { query: 'limit=2&offset=2' });
+  assert.deepEqual([lastPage.items.map(item => item.uid), lastPage.nextOffset], [[aliceUid], null]);
 
   /* ---- 关联候选：未关联的在前 ---- */
   const candidates = await ok('GET', 'link-candidates');
