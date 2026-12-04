@@ -35,9 +35,10 @@ export function aiRejected(record, status) {
   return status === 'rejected' && !record.withdrawnAt && record.moderation?.applied === 'reject' && !record.appeal;
 }
 
-export function ownerReceipt({ record, status }) {
+// stage 是审核进度代号（见 _community-moderation.js 的 ownerReviewStage），调用方按当前机审开关算好传进来。
+export function ownerReceipt({ record, status }, stage = '') {
   const state = record.withdrawnAt ? 'withdrawn' : status;
-  return { id: record.id, title: record.title, comment: record.comment, status: state,
+  return { id: record.id, title: record.title, comment: record.comment, status: state, stage,
     reason: state === 'rejected' ? record.publicReason || '' : '',
     aiRejected: aiRejected(record, state), appealedAt: Number(record.appeal?.at) || 0 };
 }

@@ -2,6 +2,7 @@ import { json, err, validId, requireStorage, cleanText, LIMITS, findCommunityRec
   hasPublicHistory, rebuildCommunityAfterWrite, recoverLegacyPublicHistory } from '../_lib.js';
 import { notifyCommunitySubmission, queueCommunityNotification } from '../_community-notify.js';
 import { aiRejected, appealFields, matchesOwnerToken, ownerReceipt, withdrawSubmission } from '../_community-owner.js';
+import { currentModerationMode, ownerReviewStage } from '../_community-moderation.js';
 import { submissionOwner, submissionSession } from '../_account-submissions.js';
 import { sessionHeaders } from '../_account.js';
 import { countPending } from '../_store.js';
@@ -24,7 +25,8 @@ export async function onRequestPost(context) {
       if (token) account = await submissionSession(env, request);
       if (!account || !found || await submissionOwner(env, body.id) !== account.userId) return err('投稿凭据无效', 403);
     }
-    const receipt = item => json({ ok: true, ...ownerReceipt(item) }, 200, sessionHeaders(account));
+    const receipt = async item => json({ ok: true, ...ownerReceipt(item, await ownerReviewStage(item, await currentModerationMode(env))) },
+      200, sessionHeaders(account));
     if (body.action === 'status') return receipt(found);
     if (!['edit', 'withdraw', 'appeal'].includes(body.action)) return err('未知投稿操作');
     if (body.action === 'appeal') return appeal(context, found, receipt);

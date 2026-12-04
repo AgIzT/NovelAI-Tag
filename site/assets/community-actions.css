@@ -128,13 +128,10 @@
 .my-submissions-panel :is(button,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .my-submissions-panel .compose-owner-actions button[aria-busy="true"]{cursor:progress}
 .my-submissions-panel .compose-owner-actions [data-owner-action="confirm-withdraw"]{border-color:var(--red);color:var(--red)}
-/* AI 审核退回：标记、理由和「请求人工复审」放在一起；点完原地换成打勾的结果 */
+/* AI 机审退回：说明、理由和「请求人工复审」放在一起；点完原地换成打勾的结果 */
 .my-submissions-panel .owner-ai-review{width:100%;padding:8px 10px;border-radius:10px;background:var(--danger-soft);display:grid;gap:3px}
 .my-submissions-panel .owner-ai-review p{margin:0;color:var(--text);font-size:12px;line-height:1.6}
-.my-submissions-panel .owner-ai-review b{
-  display:inline-block;margin-right:7px;padding:0 7px;border:1px solid currentColor;border-radius:999px;
-  color:var(--danger-text);font-size:11px;font-weight:900;line-height:18px;
-}
+.my-submissions-panel .owner-ai-review b{color:var(--danger-text);font-size:12px;font-weight:900;line-height:1.6}
 .my-submissions-panel .owner-ai-review small{width:auto;color:var(--muted);font-size:11px}
 .my-submissions-panel .compose-owner-actions button[data-owner-action="appeal"]{
   border-color:var(--accent);background:var(--accent);color:var(--on-accent);font-weight:850;box-shadow:0 3px 10px var(--accent-glow);
