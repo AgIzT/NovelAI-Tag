@@ -1,5 +1,6 @@
 import { toast } from '../app/feedback.js';
-import { animateUi, setRollingNumber } from '../app/ui-motion.js';
+import { setRollingNumber } from '../app/ui-motion.js';
+import { atlasIcon, pulseIcon } from '../app/icons.js';
 
 const LIKE_INFO_STORAGE_KEY = 'community-like-info-seen-v1';
 const pendingEntries = new Set();
@@ -54,20 +55,15 @@ export function createLikeButton(entry, className = '', options = {}) {
 
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = ['community-like-btn', 'ui-press', className].filter(Boolean).join(' ');
+  button.className = ['community-like-btn', 'is-pink', 'ui-press', className].filter(Boolean).join(' ');
   button.dataset.likeEntry = key;
-  button.innerHTML = `
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78Z"/></svg>
-    <span data-like-count></span>
-  `;
+  button.innerHTML = `${atlasIcon('heart')}<span data-like-count></span>`;
   button.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
     const current = options.resolveEntry?.(key, entry) || entry;
     if (pendingEntries.has(key) || !likesEnabled(current, options)) return;
-    animateUi(button.querySelector('svg'), [
-      { scale: '1' }, { scale: current.liked ? '.85' : '1.24', offset: .45 }, { scale: '1' },
-    ], { duration: 260 });
+    pulseIcon(button, 'is-beating', 580);
     void toggleCommunityLike(current, options);
   });
   button.addEventListener('keydown', event => {

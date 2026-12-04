@@ -2,6 +2,7 @@
    偏离原型的地方见 docs/decisions/账号系统.md「后续变更」。数据只经 account-client.js 与 favorites-sync.js。
    由 app.js 在初始化后动态加载；本地版（body.local-edition）不加载。 */
 import { esc } from './utils.js';
+import { ATLAS_ICONS } from './icons.js';
 import { toast } from './feedback.js';
 import { bindBackdropDismiss, bindOutsideDismiss, closeMask, configureMask, isMaskOpen, openMask, topInteractionLayer, trapFocus } from './modal.js';
 import { animateUi, setButtonBusy, shakeInvalid } from './ui-motion.js';
@@ -52,12 +53,12 @@ const AVAILABLE_KEY = 'fadian-account-available';
 const MAIN_ACCOUNT_URL = 'https://novelai.quicktagcloud.com/';
 const MOBILE = () => globalThis.matchMedia?.('(max-width:600px)').matches;
 const ICONS = Object.freeze({
-  user: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>',
-  history: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>',
-  submissions: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 10h8M8 14h5"/></svg>',
-  logout: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
-  edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
-  upload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/></svg>',
+  user: ATLAS_ICONS.user,
+  history: ATLAS_ICONS.history,
+  submissions: ATLAS_ICONS.submissions,
+  logout: ATLAS_ICONS.logout,
+  edit: ATLAS_ICONS.edit,
+  upload: ATLAS_ICONS.upload,
 });
 
 const sync = favoritesSync();

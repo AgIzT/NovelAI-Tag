@@ -21,10 +21,15 @@
   --font-mono:var(--font-prompt);
   --on-accent:#fff;
   --red:var(--new);
+  --gold:#f5b301;
   --danger:#d74b66; --danger-text:#c33f59; --danger-soft:rgba(215,75,102,.12);
   /* 语义色：成功 / 提醒。小字压在 *-soft 底上用 *-text，圆点、图标用本色 */
   --ok:#0f9d6b; --ok-soft:rgba(15,157,107,.11); --ok-text:#08734d;
   --warn:#c47a0a; --warn-soft:rgba(217,119,6,.12); --warn-text:#835418;
+  /* Atlas Icons 统一双色微底参数（24×24 网格、1.85px 线宽、主题强调色轻底） */
+  --ic-stroke:1.85;
+  --ic-tint-rest:.08;
+  --ic-tint-hover:.25;
 }
 
 /* 统一节奏：transition / animation 的时长只用五档 --dur-*，曲线用 --ease-out / --ease-spring。
@@ -41,7 +46,27 @@
   --dur-story-base:560ms;  --dur-story:calc(var(--dur-story-base) * var(--motion-scale));   /* 生日等带情节的动画 */
   --ease-out:cubic-bezier(.2,0,0,1);          /* 进场和移动 */
   --ease-spring:cubic-bezier(.34,1.25,.64,1); /* 带回弹的反馈 */
+  --ease-jelly:cubic-bezier(.34,1.56,.64,1);  /* 果冻开关与星标/心跳轻过冲 */
 }
+/* 现代浏览器原生真物理弹簧渐进增强：老浏览器自动保留上方 cubic-bezier 回退 */
+@supports (animation-timing-function: linear(0, 1)){
+  :root{
+    --ease-spring:linear(
+      0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017,
+      1.077 22.5%, 1.088, 1.091 25.6%, 1.084 28.4%, 1.018 40.9%,
+      0.996 47.4%, 0.992 52.7%, 1.001 70.6%, 1
+    );
+    --ease-jelly:linear(
+      0, 0.012, 0.048 2%, 0.194 4.3%, 0.878 12%, 1.132 16.2%, 1.196 19.5%,
+      1.174 22.8%, 1.018 32.1%, 0.959 38.2%, 0.964 43.2%, 1.009 55.6%,
+      1.006 65.5%, 0.998 78.6%, 1
+    );
+  }
+}
+/* 显式把 <meta name="color-scheme"> 映射到 :root，首帧原生控件与滚动条即对齐深浅色。
+   不给 :root 铺 light dark 默认值：tokens.css 也被没有深色样式的后台页加载，系统深色时会把那里的原生控件染黑 */
+:root:has(> head > meta[name="color-scheme"][content="dark"]){color-scheme:dark}
+:root:has(> head > meta[name="color-scheme"][content="light"]){color-scheme:light}
 /* ============ 主题色（换肤）：每套含 light + dark，与深浅色正交；默认梦境 ============ */
 body.theme-teal{--bg:#eaeef5;--panel:#ffffff;--card:#ffffff;--text:#22304a;--muted:#5a6881;--line:#dbe2ee;--accent:#0fa173;--accent-soft:#dff4ea;--tagbg:#f1f4f9;--tagbg-hover:#e8eef6;--accent-glow:rgba(15,161,115,.18);--on-accent:#131316;
   --glow-1:#c5eedc;--glow-2:#e4f2c0;--glow-3:#cdeee8;--glow-spot:#92d6c4}

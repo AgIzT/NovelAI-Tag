@@ -37,7 +37,7 @@ body .masonry .hub-card .card-tags:not([hidden]) {
   border-radius:0; color:var(--muted); font:11.5px/1.45 var(--font-prompt); mask-image:none;
 }
 body .masonry .hub-card .card-foot {
-  position:static; flex-wrap:wrap; gap:2px 6px; margin:0; padding:0; min-height:0;
+  position:static; flex-wrap:wrap; gap:2px 6px; margin:0; padding:0; min-height:0; border-top:0;
 }
 .masonry .hub-card .card-foot:not(:has(> :not([hidden]))) { display:none }
 .masonry .hub-card .card-detail-btn { display:block }

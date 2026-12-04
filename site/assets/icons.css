@@ -1,0 +1,375 @@
+/* Atlas Icons 统一双色微底动态图标体系 + 长按危险确认 + 非扩散换肤防闪锁。
+   所有动效时长与曲线均消费 tokens.css 的 --dur-* / --ease-*（tools/check_motion_tokens.py 守卫），
+   并严格尊重 prefers-reduced-motion 与 html.motion-off。 */
+
+/* ---------- 1. 无过渡换肤 1 帧防闪锁（借鉴 hub #8） ----------
+   从设置抽屉或系统主题变化直接切换皮肤/深浅色时挂在 <html> 上 1 帧，
+   避免不同元素的 transition-duration 不一致导致换色拖影；不触碰 View Transition 圆形扩散。 */
+html.theme-instant *,
+html.theme-instant *::before,
+html.theme-instant *::after{
+  transition:none!important;
+}
+
+/* ---------- 2. Atlas Icons 双色微底基础几何 ---------- */
+.ai-ico{
+  width:20px;height:20px;display:block;flex:none;overflow:visible;
+  fill:none!important;stroke:currentColor;stroke-width:var(--ic-stroke,1.85);
+  stroke-linecap:round;stroke-linejoin:round;
+}
+/* 线宽单独提到 svg.ai-ico：styles.css 等处的「.宿主 svg{stroke-width:2}」与它同权重，本文件后加载才压得住；
+   尺寸仍留在上面的单类选择器，让账号浮层等宿主自己的 svg 尺寸继续生效 */
+svg.ai-ico{stroke-width:var(--ic-stroke,1.85)}
+.ai-ico .ic-tint{
+  fill:var(--accent);stroke:none;opacity:var(--ic-tint-rest,.08);
+  transform-box:fill-box;transform-origin:center;
+  transition:opacity var(--dur-short) ease,transform var(--dur-medium) var(--ease-spring);
+}
+.ai-ico .ic-solid{fill:currentColor;stroke:none}
+.ai-ico .ic-knob{fill:var(--card)}
+.is-gold .ai-ico .ic-tint,
+.filter-btn .ai-ico .ic-tint{fill:var(--gold)}
+.is-pink .ai-ico .ic-tint,
+.community-like-btn .ai-ico .ic-tint{fill:var(--new)}
+.is-danger .ai-ico .ic-tint,
+.hide-card-btn .ai-ico .ic-tint,
+.ui-hold-btn .ai-ico .ic-tint{fill:var(--danger)}
+.is-ok .ai-ico .ic-tint{fill:var(--ok)}
+/* 图上暗底磨砂按钮（放大查看）：白色微底确保在任意深浅图上都通透可读 */
+.zoom-btn .ai-ico .ic-tint{fill:#fff;opacity:.14}
+.zoom-btn:is(:hover,:focus-visible) .ai-ico .ic-tint{opacity:.28}
+
+:is(button,.more-item,.filter-btn,.lb-fold):is(:hover,:focus-visible,.is-active,.open,[aria-expanded="true"],[aria-pressed="true"],.has-filters) .ai-ico .ic-tint,
+.filter-btn input:checked + .filter-icon .ai-ico .ic-tint{
+  opacity:var(--ic-tint-hover,.25);
+}
+
+/* 各宿主尺寸归一化 */
+.topbar .icon-btn .ai-ico,.filter-icon .ai-ico,.float-btn .ai-ico{width:20px;height:20px}
+.search-filter-trigger .ai-ico{width:16px;height:16px}
+.topbar .mobile-search-btn .ai-ico{width:18px;height:18px}
+.more-item .ai-ico{width:19px;height:19px}
+.more-item-slim .ai-ico{width:16px;height:16px}
+.hide-card-btn .ai-ico{width:16px;height:16px}
+body.density-compact .hide-card-btn .ai-ico{width:14px;height:14px}
+.zoom-btn .ai-ico{width:15px;height:15px}
+.lb-fold .ai-ico{width:16px;height:16px}
+.lightbox-more .ai-ico{width:18px;height:18px}
+.community-like-btn .ai-ico{width:16px;height:16px}
+.ui-hold-btn .ai-ico{width:15px;height:15px}
+@media (hover:none),(pointer:coarse){
+  .zoom-btn .ai-ico{width:17px;height:17px}
+}
+
+/* 通用变换盒模型 */
+.ai-ico :is(
+  .ic-menu-top,.ic-menu-mid,.ic-menu-bot,
+  .ic-star-shape,
+  .ic-gear,
+  .ic-lens,.ic-handle,
+  .ic-knob-1,.ic-knob-2,.ic-knob-3,
+  .ic-copy-back,.ic-copy-front,.ic-copy-check,
+  .ic-theme-sun,.ic-theme-rays,.ic-theme-moon,.ic-theme-spark,
+  .ic-eye,.ic-pupil,.ic-slash,
+  .ic-heart,
+  .ic-dice,
+  .ic-top-arrow,
+  .ic-relay-card,.ic-relay-tray,
+  .ic-up-arrow,.ic-up-tray,
+  .ic-pane-div,
+  .ic-dot-1,.ic-dot-2,.ic-dot-3
+){
+  transform-box:fill-box;
+  transform-origin:center;
+}
+
+/* ---------- 3. 16+ 枚高频图标微动效 ---------- */
+
+/* 1. menu：悬停错峰缩长；移动端抽屉打开时中线收束成圆角叉号 */
+.ic-menu-top,.ic-menu-mid,.ic-menu-bot{
+  transition:transform var(--dur-medium) var(--ease-spring),opacity var(--dur-fast);
+}
+.menu-btn:is(:hover,:focus-visible):not(.is-drawer-open) .ic-menu-top{transform:translateX(1.5px)}
+.menu-btn:is(:hover,:focus-visible):not(.is-drawer-open) .ic-menu-mid{transform:scaleX(.76)}
+.menu-btn:is(:hover,:focus-visible):not(.is-drawer-open) .ic-menu-bot{transform:translateX(-1.5px)}
+.menu-btn.is-drawer-open .ic-menu-top{transform:translateY(6px) rotate(45deg)}
+.menu-btn.is-drawer-open .ic-menu-mid{transform:scaleX(0);opacity:0}
+.menu-btn.is-drawer-open .ic-menu-bot{transform:translateY(-6px) rotate(-45deg)}
+@media (max-width:600px){
+  body:has(#sidebar:not(.closed)) .menu-btn .ic-menu-top{transform:translateY(6px) rotate(45deg)}
+  body:has(#sidebar:not(.closed)) .menu-btn .ic-menu-mid{transform:scaleX(0);opacity:0}
+  body:has(#sidebar:not(.closed)) .menu-btn .ic-menu-bot{transform:translateY(-6px) rotate(-45deg)}
+  body:has(#sidebar:not(.closed)) .menu-btn .ai-ico .ic-tint{opacity:var(--ic-tint-hover,.25)}
+}
+
+/* 2. star：顶栏收藏星标（金色点亮 + 弹性轻旋） */
+.ic-star-shape{
+  transition:transform var(--dur-medium) var(--ease-jelly),fill var(--dur-fast);
+}
+.filter-btn:hover .ic-star-shape{transform:rotate(14deg) scale(1.08)}
+.filter-btn input:checked + .filter-icon{
+  background:color-mix(in srgb,var(--gold) 14%,transparent);
+  color:var(--gold);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 30%,transparent);
+}
+.filter-btn input:checked + .filter-icon .ic-star-shape{fill:currentColor}
+.filter-btn.is-popping .ic-star-shape{animation:icStarPop var(--dur-long) var(--ease-out)}
+@keyframes icStarPop{
+  0%{transform:scale(.4) rotate(-18deg)}
+  45%{transform:scale(1.26) rotate(12deg)}
+  72%{transform:scale(.92) rotate(-4deg)}
+  100%{transform:scale(1) rotate(0deg)}
+}
+
+/* 3. bell：顶部枢轴阻尼钟摆 + 铃舌错拍轻晃 */
+.ic-bell-body{transform-box:view-box;transform-origin:12px 3px}
+.ic-bell-clapper{transform-box:view-box;transform-origin:12px 18px}
+:is(.announce-btn:hover,.announce-btn.is-ringing) .ic-bell-body{animation:icBellSwing var(--dur-story) var(--ease-out)}
+:is(.announce-btn:hover,.announce-btn.is-ringing) .ic-bell-clapper{animation:icClapperSwing var(--dur-story) 45ms var(--ease-out)}
+.announce-count{transition:scale var(--dur-medium) var(--ease-jelly)}
+.announce-btn:hover .announce-count{scale:1.14}
+@keyframes icBellSwing{
+  0%,100%{transform:rotate(0deg)}
+  20%{transform:rotate(16deg)}
+  44%{transform:rotate(-13deg)}
+  68%{transform:rotate(8deg)}
+  85%{transform:rotate(-4deg)}
+}
+@keyframes icClapperSwing{
+  0%,100%{transform:translateX(0)}
+  25%{transform:translateX(-2px)}
+  52%{transform:translateX(1.8px)}
+  78%{transform:translateX(-1px)}
+}
+
+/* 4. settings：齿轮阻尼旋（悬停 45°，抽屉开启停 90°） */
+.ic-gear{transition:transform var(--dur-long) var(--ease-spring)}
+:is(#settingsBtn,#settingsMenuBtn):is(:hover,:focus-visible) .ic-gear{transform:rotate(45deg)}
+#settingsBtn.is-active .ic-gear,
+body:has(#settings.show) #settingsBtn .ic-gear{transform:rotate(90deg)}
+#settingsBtn.is-active,
+body:has(#settings.show) #settingsBtn{background:var(--accent-soft);color:var(--accent)}
+body:has(#settings.show) #settingsBtn .ai-ico .ic-tint{opacity:var(--ic-tint-hover,.25)}
+
+/* 5. search：镜片微放大 + 手柄轻缩 */
+.ic-lens,.ic-handle{transition:transform var(--dur-medium) var(--ease-spring)}
+:is(.mobile-search-btn,.zoom-btn):is(:hover,:focus-visible) .ic-lens{transform:scale(1.1)}
+:is(.mobile-search-btn,.zoom-btn):is(:hover,:focus-visible) .ic-handle{transform:translate(-1.2px,-1.2px)}
+
+/* 6. filter：调音台三滑钮错峰滑动，生效/展开态上色锁定 */
+.ic-knob-1,.ic-knob-2,.ic-knob-3{
+  transition:transform var(--dur-medium) var(--ease-spring),fill var(--dur-fast);
+}
+.search-filter-trigger:is(:hover,:focus-visible) .ic-knob-1{transform:translateX(4.5px)}
+.search-filter-trigger:is(:hover,:focus-visible) .ic-knob-2{transform:translateX(-4.5px)}
+.search-filter-trigger:is(:hover,:focus-visible) .ic-knob-3{transform:translateX(4px)}
+.search-filter-trigger:is([aria-expanded="true"],.has-filters) .ic-knob-1{transform:translateX(5.5px);fill:var(--accent)}
+.search-filter-trigger:is([aria-expanded="true"],.has-filters) .ic-knob-2{transform:translateX(-5.5px);fill:var(--accent)}
+.search-filter-trigger:is([aria-expanded="true"],.has-filters) .ic-knob-3{transform:translateX(4.5px);fill:var(--accent)}
+
+/* 7. copy：双页纸张微抬 + 对勾路径手绘 */
+.ic-copy-back,.ic-copy-front{
+  transition:transform var(--dur-medium) var(--ease-spring),opacity var(--dur-short);
+}
+.ic-copy-check{
+  stroke-dasharray:1;stroke-dashoffset:1;opacity:0;
+  transition:stroke-dashoffset var(--dur-medium) var(--ease-out),opacity var(--dur-fast);
+}
+:is(button,.more-item):is(:hover,:focus-visible):not(.is-done) .ic-copy-back{transform:translate(1.5px,-1.5px)}
+:is(button,.more-item):is(:hover,:focus-visible):not(.is-done) .ic-copy-front{transform:translate(-.7px,.7px)}
+.is-done .ic-copy-back,.is-done .ic-copy-front{transform:scale(.72);opacity:0}
+.is-done .ic-copy-check{opacity:1;stroke-dashoffset:0}
+
+/* 8. theme：统一 1.85px 线稿双色日月变形（终结实心月亮视觉重量失衡） */
+.theme-morph .ic-theme-moon,
+.theme-morph .ic-theme-sun,
+.theme-morph .ic-theme-rays,
+.theme-morph .ic-theme-spark{
+  transition:transform var(--dur-long) var(--ease-spring),opacity var(--dur-medium) ease;
+}
+.theme-morph .ic-theme-sun{opacity:0;transform:scale(.45) rotate(-45deg)}
+.theme-morph .ic-theme-rays{opacity:0;transform:scale(.4) rotate(-60deg)}
+.theme-morph .ic-theme-moon{opacity:1;transform:scale(1) rotate(0deg)}
+.theme-morph .ic-theme-spark{opacity:1;transform:scale(1)}
+:is(.theme-btn,#themeMenuBtn):is(:hover,:focus-visible) .ic-theme-moon{transform:rotate(-16deg) scale(1.06)}
+:is(.theme-btn,#themeMenuBtn):is(:hover,:focus-visible) .ic-theme-spark{transform:scale(1.28) rotate(45deg)}
+body.dark .theme-morph .ic-theme-moon{opacity:0;transform:scale(.45) rotate(65deg)}
+body.dark .theme-morph .ic-theme-spark{opacity:0;transform:scale(0) rotate(90deg)}
+body.dark .theme-morph .ic-theme-sun{opacity:1;transform:scale(1) rotate(0deg)}
+body.dark .theme-morph .ic-theme-rays{opacity:1;transform:scale(1) rotate(0deg)}
+body.dark :is(.theme-btn,#themeMenuBtn):is(:hover,:focus-visible) .ic-theme-rays{transform:rotate(28deg) scale(1.06)}
+
+/* 9. hide：卡片「不想看」——静止即带斜杠保证可识别，悬停眨眼并重划斜杠 */
+.ic-eye,.ic-pupil{transition:transform var(--dur-short) var(--ease-out)}
+.ic-slash{stroke-dasharray:1;stroke-dashoffset:0}
+.hide-card-btn:is(:hover,:focus-visible) .ic-eye{animation:icEyeBlink var(--dur-medium) var(--ease-out)}
+.hide-card-btn:is(:hover,:focus-visible) .ic-slash{animation:icSlashDraw var(--dur-medium) var(--ease-out)}
+@keyframes icEyeBlink{
+  0%,100%{transform:scaleY(1)}
+  45%{transform:scaleY(.22)}
+}
+@keyframes icSlashDraw{
+  0%{stroke-dashoffset:1}
+  100%{stroke-dashoffset:0}
+}
+
+/* 10. heart：共创喜欢日系双拍心跳 */
+.ic-heart{transition:transform var(--dur-medium) var(--ease-jelly),fill var(--dur-fast)}
+.community-like-btn:not([aria-disabled="true"]):hover .ic-heart{transform:scale(1.1) rotate(-5deg)}
+.community-like-btn[aria-pressed="true"] .ic-heart-outline{fill:currentColor}
+.community-like-btn.is-beating .ic-heart{animation:icHeartbeat var(--dur-story) var(--ease-out)}
+@keyframes icHeartbeat{
+  0%{transform:scale(1,1)}
+  22%{transform:scale(1.26,.84)}
+  46%{transform:scale(.88,1.18)}
+  72%{transform:scale(1.10,.95)}
+  100%{transform:scale(1,1)}
+}
+
+/* 11. dice：随机探索悬停蓄力 + 点击 180° 弹性翻滚 */
+.ic-dice{transition:transform var(--dur-medium) var(--ease-spring)}
+.random-btn:is(:hover,:focus-visible) .ic-dice{transform:rotate(-12deg) translateY(-1px)}
+.random-btn.is-rolling .ic-dice{animation:icDiceRoll var(--dur-story) var(--ease-out)}
+@keyframes icDiceRoll{
+  0%{transform:rotate(0deg) translateY(0) scale(1)}
+  40%{transform:rotate(110deg) translateY(-4px) scale(1.12)}
+  78%{transform:rotate(192deg) translateY(1px) scale(.94)}
+  100%{transform:rotate(180deg) translateY(0) scale(1)}
+}
+
+/* 12. top：返回顶部悬停上探 + 点击冲顶补位 */
+.ic-top-arrow{transition:transform var(--dur-medium) var(--ease-spring)}
+.back-top:is(:hover,:focus-visible) .ic-top-arrow{transform:translateY(-2.4px)}
+.back-top.is-launching .ic-top-arrow{animation:icTopLaunch var(--dur-long) var(--ease-out)}
+@keyframes icTopLaunch{
+  0%{transform:translateY(0);opacity:1}
+  38%{transform:translateY(-8px);opacity:0}
+  42%{transform:translateY(7px);opacity:0}
+  100%{transform:translateY(0);opacity:1}
+}
+
+/* 13. relay：Tag 中转站芯片落入托盘 + 托盘回弹接住 */
+.ic-relay-card,.ic-relay-tray{transition:transform var(--dur-medium) var(--ease-spring)}
+:is(#tagRelayBtn,#tagRelayMenuLink):is(:hover,:focus-visible) .ic-relay-card{transform:translateY(2px)}
+#tagRelayBtn.is-catching .ic-relay-card{animation:icRelayDrop var(--dur-long) var(--ease-out)}
+#tagRelayBtn.is-catching .ic-relay-tray{animation:icRelayCatch var(--dur-long) var(--ease-out)}
+@keyframes icRelayDrop{
+  0%{transform:translateY(-5px) scale(.92);opacity:.4}
+  45%{transform:translateY(3.5px) scale(1.04);opacity:1}
+  100%{transform:translateY(0) scale(1);opacity:1}
+}
+@keyframes icRelayCatch{
+  0%,32%{transform:translateY(0) scale(1,1)}
+  56%{transform:translateY(2px) scale(1.08,.88)}
+  100%{transform:translateY(0) scale(1,1)}
+}
+
+/* 14. upload：箭头轻盈升空 */
+.ic-up-arrow,.ic-up-tray{transition:transform var(--dur-medium) var(--ease-spring)}
+:is(button,label):is(:hover,:focus-visible) .ic-up-arrow{transform:translateY(-2.4px)}
+:is(button,label):is(:hover,:focus-visible) .ic-up-tray{transform:translateY(.8px)}
+
+/* 15. trash：桶盖绕右上铰链弹开 */
+.ic-trash-lid{
+  transform-box:view-box;transform-origin:19px 7.5px;
+  transition:transform var(--dur-medium) var(--ease-jelly);
+}
+:is(button,.ui-hold-btn):is(:hover,:focus-visible) .ic-trash-lid{transform:rotate(20deg) translateY(-1px)}
+.ui-hold-btn.is-holding .ic-trash-lid{transform:rotate(32deg) translateY(-1.5px)}
+
+/* 16. panel：灯箱侧栏折叠——竖隔线平移 + 双色填充贴右锚点缩放 */
+.ic-pane-div{transition:transform var(--dur-medium) var(--ease-spring)}
+.ic-pane-fill{
+  transform-box:view-box;transform-origin:20.8px 12px;
+  transition:transform var(--dur-medium) var(--ease-spring),opacity var(--dur-short) ease;
+}
+.lb-fold:is(:hover,:focus-visible) .ic-pane-div{transform:translateX(-1.4px)}
+.lb-fold:is(:hover,:focus-visible) .ic-pane-fill{transform:scaleX(1.18)}
+.lightbox.folded .lb-fold .ic-pane-div{transform:translateX(3.2px)}
+.lightbox.folded .lb-fold .ic-pane-fill{transform:scaleX(.25);opacity:0}
+
+/* 17. more：三点波浪错拍轻跳 */
+.ic-dot-1,.ic-dot-2,.ic-dot-3{transition:transform var(--dur-medium) var(--ease-spring)}
+:is(.more-btn,.lightbox-more):is(:hover,:focus-visible) .ic-dot-1{animation:icDotHop var(--dur-long) 0ms var(--ease-out)}
+:is(.more-btn,.lightbox-more):is(:hover,:focus-visible) .ic-dot-2{animation:icDotHop var(--dur-long) 55ms var(--ease-out)}
+:is(.more-btn,.lightbox-more):is(:hover,:focus-visible) .ic-dot-3{animation:icDotHop var(--dur-long) 110ms var(--ease-out)}
+@keyframes icDotHop{
+  0%,100%{transform:translateY(0)}
+  45%{transform:translateY(-2.8px)}
+}
+
+/* ---------- 4. 危险操作长按确认（Hold-to-Confirm，借鉴 hub #6） ---------- */
+.ui-hold-btn{
+  --hold-p:0%;
+  position:relative;overflow:hidden;isolation:isolate;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  user-select:none;-webkit-user-select:none;touch-action:manipulation;
+}
+.ui-hold-btn::before{
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:var(--danger);
+  clip-path:inset(0 calc(100% - var(--hold-p)) 0 0);
+  opacity:.24;
+  transition:opacity var(--dur-fast) ease;
+}
+/* 原本就是实心红底的按钮（如 #favoritesReplaceConfirmBtn / .tag-relay-inline-action-buttons .is-danger），
+   长按时用深半透明推进层，在红底上照样清晰读出进度 */
+.ui-hold-btn.is-danger::before{
+  background:rgba(16,8,14,.34);
+  opacity:1;
+}
+.ui-hold-btn.is-holding{
+  scale:.97!important;
+}
+.ui-hold-btn.is-holding::before{opacity:.34}
+.ui-hold-btn.is-danger.is-holding::before{opacity:1}
+.ui-hold-btn.is-holding .ai-ico{
+  animation:uiHoldTremor 220ms linear infinite;
+}
+.ui-hold-btn .ui-hold-label{
+  display:inline-flex;align-items:center;gap:5px;
+}
+.ui-hold-btn .ui-hold-hint{
+  display:inline-grid;align-items:center;justify-items:center;
+  font-family:var(--font-prompt);font-size:.86em;font-weight:700;opacity:.82;
+  font-variant-numeric:tabular-nums;
+}
+.ui-hold-btn .ui-hold-hint-sizer,
+.ui-hold-btn .ui-hold-hint-live{
+  grid-area:1/1;white-space:nowrap;
+}
+.ui-hold-btn .ui-hold-hint-sizer{
+  visibility:hidden;pointer-events:none;
+}
+.ui-hold-btn.is-danger-outline{
+  border-color:color-mix(in srgb,var(--danger) 38%,var(--line));
+  color:var(--danger-text);
+}
+.ui-hold-btn.is-danger-outline:hover:not(:disabled){
+  border-color:var(--danger);
+  background:var(--danger-soft);
+  color:var(--danger-text);
+}
+@keyframes uiHoldTremor{
+  0%,100%{translate:0 0}
+  25%{translate:-1px .4px}
+  75%{translate:1px -.4px}
+}
+
+/* ---------- 5. 减少动态效果与 motion-off 守卫 ---------- */
+@media (prefers-reduced-motion:reduce){
+  .ai-ico,.ai-ico *,.announce-count,.ui-hold-btn,.ui-hold-btn::before{
+    animation:none!important;
+    transition:none!important;
+  }
+  .ui-hold-btn.is-holding{scale:1!important}
+}
+html.motion-off .ai-ico,
+html.motion-off .ai-ico *,
+html.motion-off .announce-count,
+html.motion-off .ui-hold-btn,
+html.motion-off .ui-hold-btn::before{
+  animation:none!important;
+  transition:none!important;
+}
+html.motion-off .ui-hold-btn.is-holding{scale:1!important}

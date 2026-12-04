@@ -55,11 +55,11 @@ body.dark .theme-option[data-theme="ink"] .theme-swatch i{background:#c8c8d2}
    ⚠ 只换视觉、不动契约：JS 仍向这些节点写 ★/☆/「点击复制」等文本（verify_ui 断言 textContent），
    样式侧用 font-size:0 + ::before mask 把字形替换成矢量图标，JS 与回归用例零改动。 */
 :root{
-  --ico-star-o:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 3.8 2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6L7.1 19l.9-5.5-4-3.9 5.5-.8L12 3.8Z'/%3E%3C/svg%3E");
-  --ico-star-f:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 3.8 2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6L7.1 19l.9-5.5-4-3.9 5.5-.8L12 3.8Z'/%3E%3C/svg%3E");
-  --ico-magnify:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E");
-  --ico-bulb:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 14c.2-1 .7-1.7 1.5-2.5A5.9 5.9 0 0 0 18 8a6 6 0 0 0-12 0c0 1 .2 2.2 1.5 3.5.8.8 1.3 1.5 1.5 2.5'/%3E%3Cpath d='M9 18h6'/%3E%3Cpath d='M10 22h4'/%3E%3C/svg%3E");
-  --ico-clipboard:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='8' height='4' x='8' y='2' rx='1' ry='1'/%3E%3Cpath d='M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2'/%3E%3C/svg%3E");
+  --ico-star-o:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 3.4 2.55 5.16 5.7.83-4.12 4.02.97 5.68L12 16.4l-5.1 2.69.97-5.68L3.75 9.39l5.7-.83L12 3.4Z'/%3E%3C/svg%3E");
+  --ico-star-f:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 3.4 2.55 5.16 5.7.83-4.12 4.02.97 5.68L12 16.4l-5.1 2.69.97-5.68L3.75 9.39l5.7-.83L12 3.4Z'/%3E%3C/svg%3E");
+  --ico-magnify:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E");
+  --ico-bulb:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 14c.2-1 .7-1.7 1.5-2.5A5.9 5.9 0 0 0 18 8a6 6 0 0 0-12 0c0 1 .2 2.2 1.5 3.5.8.8 1.3 1.5 1.5 2.5'/%3E%3Cpath d='M9 18h6'/%3E%3Cpath d='M10 22h4'/%3E%3C/svg%3E");
+  --ico-clipboard:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='8' height='4' x='8' y='2' rx='1' ry='1'/%3E%3Cpath d='M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2'/%3E%3C/svg%3E");
 }
 /* 选中色：最便宜的全站品牌细节 */
 ::selection{background:var(--accent);color:var(--on-accent)}
@@ -130,23 +130,11 @@ body.search-filters-open .topbar{transform:none}
 .icon-btn:hover{background:var(--tagbg)}
 .icon-btn svg{display:block}
 .topbar-actions{margin-left:auto;display:flex;align-items:center;gap:4px;flex:none}
-.theme-btn svg{width:21px;height:21px;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;fill:none}
-/* 日月变形（ui.js themeMorphIcon，2026-11-19 原型方案 D）：浅色是月亮、深色是太阳，形状只挂 body.dark。
-   太阳收起光芒、被 .tm-cut 咬成月牙，带一点回弹；顶栏与「更多」菜单共用。 */
-.theme-morph{rotate:-40deg;transition:rotate var(--dur-long) var(--ease-spring)}
-.theme-morph .tm-core{transform-box:fill-box;transform-origin:center;transition:scale var(--dur-long) var(--ease-spring)}
-.theme-morph .tm-cut{transition:translate var(--dur-long) var(--ease-spring)}
-.theme-morph .tm-rays{transform-box:fill-box;transform-origin:center;scale:.3;rotate:-90deg;opacity:0;
-  transition:scale var(--dur-long) var(--ease-spring),rotate var(--dur-long) var(--ease-spring),opacity var(--dur-medium) ease}
-body.dark .theme-morph{rotate:0deg}
-body.dark .theme-morph .tm-core{scale:.58}
-body.dark .theme-morph .tm-cut{translate:9px -9px}
-body.dark .theme-morph .tm-rays{scale:1;rotate:0deg;opacity:1}
-@media (prefers-reduced-motion:reduce){.theme-morph,.theme-morph *{transition:none!important}}
-.motion-off .theme-morph,.motion-off .theme-morph *{transition:none!important}
-.settings-top-btn svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.theme-btn svg{width:20px;height:20px;stroke:currentColor;stroke-width:var(--ic-stroke,1.85);stroke-linecap:round;stroke-linejoin:round;fill:none}
+/* 日月变形动效已统一收归 icons.css（.theme-morph 双色微底线稿，与顶栏全员同线宽）。 */
+.settings-top-btn svg{width:20px;height:20px;stroke:currentColor;stroke-width:var(--ic-stroke,1.85);stroke-linecap:round;stroke-linejoin:round;fill:none}
 .more-wrap{position:relative;flex:none}
-.more-btn svg{width:21px;height:21px;fill:currentColor}
+.more-btn svg{width:20px;height:20px}
 .more-btn.open{background:var(--accent-soft);color:var(--accent)}
 .more-menu{
   position:absolute;right:0;top:calc(100% + 8px);z-index:45;width:240px;
@@ -1985,10 +1973,10 @@ body.dark .badge-char{
 .card-detail-btn:focus-visible{
   opacity:1;pointer-events:auto;outline:2px solid var(--accent);outline-offset:2px;
 }
-.card-body{padding:10px 11px 10px}
-.card-title-row{display:flex;align-items:center;gap:7px;margin-bottom:7px}
+.card-body{padding:12px 13px 10px}
+.card-title-row{display:flex;align-items:center;gap:6px;margin-bottom:4px}
 .card-title{
-  margin:0;font-size:14px;font-weight:700;line-height:1.35;word-break:break-word;
+  margin:0;font-size:14px;font-weight:750;line-height:1.35;letter-spacing:-.01em;word-break:break-word;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
 }
 .badge-new{
@@ -2018,11 +2006,15 @@ body.dark .badge-char-chip{
 .fav-btn::before{
   content:"";display:block;width:16px;height:16px;background:currentColor;
   -webkit-mask:var(--ico-star-o) center/contain no-repeat;mask:var(--ico-star-o) center/contain no-repeat;
+  transition:transform var(--dur-medium) var(--ease-jelly);
 }
 .fav-btn.on::before{-webkit-mask-image:var(--ico-star-f);mask-image:var(--ico-star-f)}
 .fav-btn:active{scale:.88}
 /* 只给真有悬停的指针：触屏点一下会留下黏住的 :hover，取消收藏后星仍是金色，看着像没取消 */
-@media (hover:hover) and (pointer:fine){.fav-btn:hover{background:var(--tagbg);color:#f5b301}}
+@media (hover:hover) and (pointer:fine){
+  .fav-btn:hover{background:var(--tagbg);color:#f5b301}
+  .fav-btn:hover::before{transform:rotate(12deg) scale(1.08)}
+}
 .fav-btn.on{color:#f5b301}
 /* 收藏点亮的金环与粒子（app/fav-fx.js）：挂 body 的 fixed 层，按星心定位；层级高于灯箱、低于 toast */
 .fav-burst{position:fixed;left:0;top:0;width:0;height:0;z-index:1200;pointer-events:none}
@@ -2032,10 +2024,10 @@ body.dark .badge-char-chip{
 .card.no-img .card-title{font-size:13.8px}
 .card-tags{
   position:relative;   /* 复制时的扫光挂在 ::after 上 */
-  font-size:12px;color:var(--muted);background:var(--tagbg);border-radius:9px;padding:8px 9px;
-  font-family:var(--font-prompt);line-height:1.45;
+  font-size:12px;color:var(--muted);background:transparent;border-radius:6px;padding:0 0 2px;
+  font-family:var(--font-prompt);line-height:1.48;
   white-space:pre-wrap;word-break:break-word;overflow:hidden;
-  transition:background var(--dur-fast);
+  transition:color var(--dur-fast);
 }
 .card-title mark,.card-tags mark,.lightbox-section pre mark{
   color:inherit;background:rgba(255,213,92,.45);border-radius:4px;padding:0 2px;
@@ -2043,8 +2035,15 @@ body.dark .badge-char-chip{
 }
 body.dark .card-title mark,body.dark .card-tags mark,body.dark .lightbox-section pre mark{background:rgba(255,213,92,.22)}
 .card-tags.is-clipped{-webkit-mask-image:linear-gradient(180deg,#000 70%,transparent);mask-image:linear-gradient(180deg,#000 70%,transparent)}
-.card:hover .card-tags{background:var(--tagbg-hover)}
-.card-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:7px;min-height:20px}
+.card:hover .card-tags{color:color-mix(in srgb,var(--text) 78%,var(--muted))}
+.card-foot{
+  --card-foot-pt:7px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin-top:7px;padding-top:var(--card-foot-pt);min-height:27px;
+  border-top:1px solid color-mix(in srgb,var(--line) 74%,transparent);
+  transition:border-color var(--dur-fast);
+}
+.card:hover .card-foot{border-top-color:color-mix(in srgb,var(--accent) 24%,var(--line))}
 .search-match-chip{flex:none;max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid color-mix(in srgb,var(--accent) 34%,var(--line));border-radius:999px;background:var(--accent-soft);padding:2px 6px;color:var(--accent);font-size:9.5px;font-weight:800}
 .card-path{flex:1;min-width:0;color:var(--muted);font-size:10.5px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card-actions{display:flex;align-items:center;gap:4px;flex:none}
@@ -2072,51 +2071,52 @@ body.dark .card-title mark,body.dark .card-tags mark,body.dark .lightbox-section
   .report-card-btn{opacity:.7;pointer-events:auto}
 }
 
-body.density-comfort .card-body{padding:12px 13px 11px}
-body.density-comfort .card-title-row{gap:8px;margin-bottom:8px}
+body.density-comfort .card-body{padding:14px 15px 11px}
+body.density-comfort .card-title-row{gap:7px;margin-bottom:5px}
 body.density-comfort .card-title{font-size:15px;line-height:1.3}
 body.density-comfort .card.no-img .card-title{font-size:14.5px}
 body.density-comfort .card-tags{
-  font-size:12.5px;line-height:1.58;padding:9px 10px;border-radius:10px;
+  font-size:12.5px;line-height:1.56;padding:0 0 2px;border-radius:6px;
 }
-body.density-comfort .card-foot{margin-top:9px;min-height:21px}
+body.density-comfort .card-foot{--card-foot-pt:8px;margin-top:8px;min-height:29px}
 body.density-comfort .card-path{font-size:11px}
 body.density-comfort .card-actions{gap:5px}
 body.density-comfort .mini-copy{padding:2px 7px;font-size:11px}
-body.density-standard .card-body{padding:10px 11px 10px}
-body.density-standard .card-title-row{gap:7px;margin-bottom:7px}
+body.density-standard .card-body{padding:12px 13px 10px}
+body.density-standard .card-title-row{gap:6px;margin-bottom:4px}
 body.density-standard .card-title{font-size:14px;line-height:1.35}
 body.density-standard .card.no-img .card-title{font-size:13.8px}
 body.density-standard .card-tags{
-  font-size:12px;line-height:1.45;padding:8px 9px;border-radius:9px;
+  font-size:12px;line-height:1.48;padding:0 0 2px;border-radius:6px;
 }
-body.density-standard .card-foot{margin-top:7px;min-height:20px}
+body.density-standard .card-foot{--card-foot-pt:7px;margin-top:7px;min-height:27px}
 body.density-standard .card-path{font-size:10.5px}
 body.density-standard .card-actions{gap:4px}
 body.density-standard .mini-copy{padding:2px 6px;font-size:10.5px}
-body.density-compact .card-body{padding:7px}
-body.density-compact .card-title-row{gap:5px;margin-bottom:5px}
+body.density-compact .card-body{padding:9px 9px 7px}
+body.density-compact .card-title-row{gap:5px;margin-bottom:3px}
 body.density-compact .card-title{font-size:12.8px;line-height:1.28}
 body.density-compact .card.no-img .card-title{font-size:12.6px}
 body.density-compact .fav-btn{font-size:0;padding:1px 3px;border-radius:6px}
 body.density-compact .fav-btn::before{width:14px;height:14px}
 body.density-compact .card-tags{
-  font-size:10.8px;line-height:1.32;padding:5px 6px;border-radius:7px;
+  font-size:10.8px;line-height:1.36;padding:0 0 1px;border-radius:4px;
 }
-body.density-compact .card-foot{margin-top:5px;min-height:18px}
+body.density-compact .card-foot{--card-foot-pt:5px;margin-top:5px;min-height:24px}
 body.density-compact .card-path{font-size:9.6px}
 body.density-compact .card-actions{gap:2px}
 body.density-compact .mini-copy{padding:1px 4px;font-size:9.6px;line-height:1.3}
 body.density-compact .report-card-btn{width:20px;height:20px;font-size:11px}
 body.density-compact .copy-hint{display:none}
 /* 桌面卡片底部平时只有路径。操作在鼠标移上或键盘聚焦时才盖到路径右侧，不占位，卡片高度也不变；
-   min-height 留的是原来反馈按钮撑出的高度。触屏宽屏没有悬停，仍按常驻排。 */
+   min-height 含顶部分隔线的 padding-top，.card-actions 贴内容区垂直居中、不压细线。触屏宽屏没有悬停，仍按常驻排。 */
 @media (hover:hover) and (min-width:601px){
   .card-foot{position:relative}
-  .card-foot,body.density-comfort .card-foot,body.density-standard .card-foot{min-height:22px}
-  body.density-compact .card-foot{min-height:20px}
+  .card-foot,body.density-standard .card-foot{min-height:29px}
+  body.density-comfort .card-foot{min-height:30px}
+  body.density-compact .card-foot{min-height:25px}
   .card-actions{
-    position:absolute;right:0;top:50%;translate:0 -50%;padding-left:18px;
+    position:absolute;right:0;top:var(--card-foot-pt,7px);bottom:0;padding-left:18px;
     background:linear-gradient(to right,transparent,var(--card) 14px);
     opacity:0;pointer-events:none;transition:opacity var(--dur-fast);
   }
@@ -2367,7 +2367,7 @@ body.nsfw-unlocked .safety-badge-on{display:inline-flex}
 .switch i::after{
   content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:999px;
   background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);
-  transition:transform var(--dur-medium) var(--ease-spring),width var(--dur-short) var(--ease-out);
+  transition:transform var(--dur-long) var(--ease-jelly),width var(--dur-short) var(--ease-out);
 }
 /* 开关的 input 透明覆盖在整个滑块上：全局矩形环换成贴在药丸滑块上的圆环 */
 .switch input:focus-visible{outline:none}
@@ -2376,9 +2376,11 @@ body.nsfw-unlocked .safety-badge-on{display:inline-flex}
 .switch input:checked + i::after{transform:translateX(18px)}
 /* 已可用的开关：覆盖占位项的灰禁用样式 */
 .switch.live,.switch.live input{opacity:1;cursor:pointer}
-/* 按住时圆钮朝要去的方向拉长，松手弹过去：开着的往左伸，所以位移同步少 5px，右缘不动 */
-.switch.live:active i::after{width:21px}
-.switch.live:active input:checked + i::after{transform:translateX(13px)}
+/* 果冻挤压触感：按住圆钮或整条设置行时，滑块朝目标方向横向拉成胶囊，松手经 --ease-jelly 真弹簧回弹 */
+.set-row:has(.switch.live):active .switch.live i::after,
+.switch.live:active i::after{width:22px}
+.set-row:has(.switch.live):active .switch.live input:checked + i::after,
+.switch.live:active input:checked + i::after{transform:translateX(12px)}
 .set-desc code{
   font-family:var(--font-prompt);font-size:11px;
   background:var(--tagbg);border:1px solid var(--line);border-radius:4px;padding:0 4px;
@@ -3219,7 +3221,7 @@ body.dark .lightbox-info{border-color:rgba(255,255,255,.12)}
 .lb-fold svg{width:15px;height:15px;stroke:currentColor;stroke-width:2.4;fill:none;stroke-linecap:round;stroke-linejoin:round;transition:transform var(--dur-medium)}
 /* 桌面用「侧栏」图形，免得和紧挨着的「下一张」› 撞形：展开时右格填色，收起后留空。手机仍用上下箭头。 */
 .lb-fold-arrow{display:none}
-.lb-fold .lb-fold-panel{width:16px;height:16px;stroke-width:1.9}
+.lb-fold .lb-fold-panel{width:16px;height:16px;stroke-width:var(--ic-stroke,1.85)}
 .lb-fold-pane{fill:currentColor;stroke:none;opacity:.35}
 .lightbox.folded .lb-fold-pane{opacity:0}
 .lightbox-head h2{font-size:18px;line-height:1.35;margin:0 0 4px}
@@ -3767,7 +3769,7 @@ a.lightbox-credit:hover{text-decoration:underline}
   .masonry .card-img{object-fit:contain}
   /* 收藏触区独立覆盖正文右侧，图标对齐首行；44px 按钮不再撑高标题。 */
   .masonry .card-body{position:relative;min-height:44px;--card-title-action:37px;--card-fav-top:14px}
-  body .masonry .card-title-row{flex-wrap:nowrap;align-items:center;min-height:20px;padding-right:var(--card-title-action);gap:6px;margin-bottom:6px}
+  body .masonry .card-title-row{flex-wrap:nowrap;align-items:center;min-height:20px;padding-right:var(--card-title-action);gap:6px;margin-bottom:4px}
   .masonry .card-title{flex:1;min-width:0}
   body .masonry .card-title-row .fav-btn{
     position:absolute;top:0;right:0;z-index:1;display:flex;align-items:flex-start;justify-content:center;width:44px;height:44px;
@@ -3776,17 +3778,18 @@ a.lightbox-credit:hover{text-decoration:underline}
   body .masonry .card-title-row .fav-btn:active::before{scale:.88}
   .masonry :is(.hide-card-btn,.card-actions,.zoom-btn,.favorite-organize-button),
   .masonry .card-title-row :is(.badge-new,.badge-neg-chip,.badge-char-chip){display:none}
-  body.density-standard .masonry .card-body{padding:9px;--card-title-action:41px;--card-fav-top:11px}
-  body.density-standard .masonry .card-tags{font-size:11.5px;line-height:16px;padding:5px 6px}
+  body.density-standard .masonry .card-body{padding:10px 10px 8px;--card-title-action:41px;--card-fav-top:11px}
+  body.density-standard .masonry .card-tags{font-size:11.5px;line-height:16px;padding:0 0 1px}
   body.density-compact .masonry .card-img{object-fit:cover}
   body.density-compact .masonry .card-body{--card-title-action:42px;--card-fav-top:8px}
-  body.density-compact .masonry .card-title-row{min-height:16px;gap:5px;margin-bottom:5px}
+  body.density-compact .masonry .card-title-row{min-height:16px;gap:5px;margin-bottom:3px}
   body.density-compact .masonry .card-title{-webkit-line-clamp:1}
   body.density-compact .masonry .card-title-row .fav-btn{border-radius:8px}
   body.density-compact .masonry .card:not(.no-img) .card-tags{display:none}
-  body .masonry .card-foot{flex-wrap:wrap;gap:4px;margin-top:6px;min-height:14px}
+  body .masonry .card-foot{--card-foot-pt:6px;flex-wrap:wrap;gap:4px;margin-top:6px;padding-top:var(--card-foot-pt);min-height:21px}
   body .masonry .card-path{flex:1;min-width:0;font-size:10px;line-height:14px}
-  body.density-compact .masonry .card-foot{margin-top:5px;min-height:13px}
+  body.density-compact .masonry .card-foot{--card-foot-pt:4px;margin-top:4px;padding-top:var(--card-foot-pt);min-height:18px}
+  body.density-compact .masonry .card:not(.no-img) .card-foot{border-top:0;padding-top:0;margin-top:3px;min-height:13px}
   body.density-compact .masonry .card-path{font-size:9.6px;line-height:1.35}
   .density-option{min-height:66px;border-radius:12px;gap:2px}
   .seg-control{border-radius:12px}
@@ -4307,8 +4310,11 @@ html.vt-arrived.intro-arm .brand,html.vt-arrived.intro-arm .topbar::after{animat
   .feedback-public-state button,.feedback-fallback button,.rail-chip,.tw-arrow):active:not(:disabled),
   .switch.live:active i::after,.theme-option:hover .theme-swatch,
   .search-scope:active .search-scope-label{scale:1}
+  .set-row:has(.switch.live):active .switch.live i::after,
   .switch.live:active i::after{width:16px}
+  .set-row:has(.switch.live):active .switch.live input:checked + i::after,
   .switch.live:active input:checked + i::after{transform:translateX(18px)}
+  .fav-btn::before,.fav-btn:hover::before{transition:none!important;transform:none!important}
 }
 
 /* motion=off：给截图器 / 回归脚本一条直达静止帧的路（URL 参数或 localStorage，UI 里不暴露）。

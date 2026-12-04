@@ -1,5 +1,7 @@
 /* 中转站内的轻量确认 / 命名条。它留在侧栏文档流里，不打开浏览器原生
-   prompt / confirm，也不再叠一层模态框打断连续编排。 */
+   prompt / confirm，也不再叠一层模态框打断连续编排。危险操作（danger: true）接入
+   0.75s 长按确认，避免误点清空或删除。 */
+import { bindHoldConfirm } from './hold-confirm.js';
 
 let refs = null;
 let pending = null;
@@ -7,6 +9,7 @@ let lastTrigger = null;
 
 function finish(value, { restoreFocus = true } = {}) {
   if (!pending || !refs) return;
+  refs.confirmHold?.cancel();
   const { resolve } = pending;
   pending = null;
   // 退场期间保留完整内容与高度；下一次 request 再重置，避免逐行塌掉。
@@ -49,6 +52,12 @@ export function setupRelayAction(root = document) {
   // 局部命名可临时放到操作条旁；其它确认仍从这个原位展开。
   refs.slot = document.createComment('relay action');
   refs.root.before(refs.slot);
+  refs.confirmHold = bindHoldConfirm(refs.confirm, {
+    duration: 750,
+    enabled: false,
+    icon: 'trash',
+    hint: '按住 0.75s',
+  });
   refs.root.addEventListener('submit', event => {
     event.preventDefault();
     if (refs.inputWrap.hidden) finish(true);
@@ -90,8 +99,10 @@ export function requestRelayAction({
   refs.title.textContent = String(title || '确认操作');
   refs.message.textContent = String(message || '');
   refs.message.hidden = !message;
-  refs.confirm.textContent = String(confirmLabel || '确认');
+  const label = String(confirmLabel || '确认');
   refs.confirm.classList.toggle('is-danger', Boolean(danger));
+  if (refs.confirmHold) refs.confirmHold.setEnabled(Boolean(danger), label);
+  else refs.confirm.textContent = label;
   refs.inputWrap.hidden = !input;
   refs.input.value = input ? String(input.value || '') : '';
   if (input) {

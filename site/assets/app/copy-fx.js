@@ -14,6 +14,8 @@
    纪律（roadmap「复制反馈升级」共同约束）：只在 clipboard 写入 resolve 之后调；
    芯片与噪声都是单例节点复用；600ms 内连点走简化版，不让最高频动作变成噪音。 */
 
+import { pulseIcon } from './icons.js';
+
 const GLYPHS = '▓▒░#*+=%$@!?';
 const SCRAMBLE_FRAMES = 4;
 const SCRAMBLE_MS = 30;
@@ -282,6 +284,7 @@ export function playCopySample(node, text, label = '已复制', options = {}) {
       const pulseTarget = () => {
         if (pulsed || gen !== chipGen) return;
         pulsed = true;
+        pulseIcon(flyTo, 'is-catching', 480);
         flyTo.animate?.(
           [
             { scale: '1', filter: 'brightness(1)', offset: 0 },

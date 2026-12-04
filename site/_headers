@@ -19,6 +19,9 @@
 /assets/tokens.css
   Cache-Control: no-cache
 
+/assets/icons.css
+  Cache-Control: no-cache
+
 /assets/community-*.css
   Cache-Control: no-cache
 

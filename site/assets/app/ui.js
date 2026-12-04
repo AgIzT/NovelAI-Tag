@@ -4,6 +4,8 @@ import { $, updateSearchClear, updateScrollProgress, prefersReducedMotion } from
 import { dismissToast, toast } from './feedback.js';
 import { readPreference, writePreference, writePreferences } from './preferences-storage.js';
 import { animateUi, shakeInvalid } from './ui-motion.js';
+import { ATLAS_ICONS, pulseIcon } from './icons.js';
+import { bindHoldConfirm } from './hold-confirm.js';
 import { setPageGlowEnabled, syncPageGlow } from './page-glow.js';
 import { firstUnlockedCodex, isNsfwPathSegment, isR18gName } from './access.js';
 import { closeBannerAbout, renderCodexArchive, renderTree, randomExplore, setUpdateFilter, updateCodexPickerState } from './codex-ui.js';
@@ -35,14 +37,9 @@ import {
   topHistoryLayerId,
 } from './browser-history.js';
 
-/* 深浅色图标：一枚日月变形 SVG 常驻不重建，形状只由 body.dark 决定（styles.css「日月变形」），
-   换色时 CSS 过渡才接得上。浅色显示月亮（点了去深色），深色显示太阳。mask id 每处一枚，不能重名；
-   mask 内两件显式 stroke=none——svg 继承下来的描边色会在深色下变成一圈白，把被咬掉的那块又露出来。 */
-const themeMorphIcon = id => `<svg class="theme-morph" viewBox="0 0 24 24" aria-hidden="true">`
-  + `<mask id="${id}"><rect x="-4" y="-4" width="32" height="32" fill="#fff" stroke="none"/>`
-  + `<circle class="tm-cut" cx="17.5" cy="6.5" r="6.5" fill="#000" stroke="none"/></mask>`
-  + `<circle class="tm-core" cx="12" cy="12" r="8.5" fill="currentColor" stroke="none" mask="url(#${id})"/>`
-  + '<path class="tm-rays" d="M12 1.5v2M12 20.5v2M1.5 12h2M20.5 12h2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M4.6 19.4 6 18M18 6l1.4-1.4"/></svg>';
+/* 深浅色图标：统一 1.85px 线稿双色日月变形 SVG（icons.js），形状只由 body.dark 决定，
+   换色时 CSS 过渡接得上且与顶栏其余线稿图标保持完全一致的视觉重量。 */
+const themeMorphIcon = () => ATLAS_ICONS.theme;
 
 const uiActions = {
   loadCodex: async () => {},
@@ -459,6 +456,7 @@ export function bindUI() {
   }
   $('#onlyFav').onchange = e => {
     if (e.target.checked) {
+      pulseIcon(e.target.closest?.('.filter-btn'), 'is-popping', 460);
       uiActions.openFavoritesView();
     } else {
       const target = state.browseCodex?.id || firstUnlockedCodex()?.id || state.codex?.id;
@@ -489,14 +487,16 @@ export function bindUI() {
     darkMode = next;
     document.body.classList.toggle('dark', d);
     document.documentElement.style.colorScheme = d ? 'dark' : 'light';   // 滚动条等原生控件跟随深浅色
+    const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+    if (colorSchemeMeta) colorSchemeMeta.content = next === 'auto' ? 'light dark' : (d ? 'dark' : 'light');
     const label = d ? '切换浅色模式' : '切换深色模式';
-    if (!themeBtn.querySelector('.theme-morph')) themeBtn.innerHTML = themeMorphIcon('themeMorphTop');
+    if (!themeBtn.querySelector('.theme-morph')) themeBtn.innerHTML = themeMorphIcon();
     themeBtn.setAttribute('aria-label', label);
     if (themeMenuBtn) {
       // 只换文字、不重建图标，变形过渡才接得上；还没建过（或节点不全）就整块写一次
       const text = themeMenuBtn.querySelector('.theme-morph') && themeMenuBtn.querySelector('b');
       if (text) text.textContent = label;
-      else themeMenuBtn.innerHTML = `${themeMorphIcon('themeMorphMenu')}<span><b>${label}</b></span>`;
+      else themeMenuBtn.innerHTML = `${themeMorphIcon()}<span><b>${label}</b></span>`;
     }
     for (const b of document.querySelectorAll('#darkModeControl [data-dark-mode]'))
       b.setAttribute('aria-pressed', b.dataset.darkMode === darkMode ? 'true' : 'false');
@@ -527,6 +527,21 @@ export function bindUI() {
       root.classList.remove('vt-theme');
     });
   };
+  /* 非扩散换肤 1 帧防闪锁（借鉴 hub #8）：从设置抽屉切皮肤/深浅色或跟随系统变色时，
+     短挂 1 帧 html.theme-instant 禁掉各元素不同步的过渡，整页齐刷刷切完，不拖影。 */
+  const withInstantThemeLock = fn => {
+    const root = document.documentElement;
+    if (!root?.classList || prefersReducedMotion() || root.classList.contains('motion-off')) return fn();
+    root.classList.add('theme-instant');
+    let result;
+    try {
+      result = fn();
+    } finally {
+      void root.offsetWidth;
+      requestAnimationFrame(() => root.classList.remove('theme-instant'));
+    }
+    return result;
+  };
   /* 顶栏按钮只管「现在翻到反面」，按下就脱离 auto——用户点它要的是确定结果，不是继续跟系统走 */
   const toggleTheme = origin => revealTheme(origin, () => applyTheme(document.body.classList.contains('dark') ? 'light' : 'dark'));
   themeBtn.onclick = () => toggleTheme(themeBtn);
@@ -535,14 +550,14 @@ export function bindUI() {
   writePreference(LEGACY_DARK_STORAGE_KEY, document.body.classList.contains('dark') ? '1' : '0', { announce: false });
   systemDark.addEventListener('change', () => {
     if (darkMode === 'auto') {
-      applyTheme('auto', { persist: false });
+      withInstantThemeLock(() => applyTheme('auto', { persist: false }));
       // 系统变化不改 auto 偏好；404 和审核页的旧镜像尽力跟随。
       writePreference(LEGACY_DARK_STORAGE_KEY, systemDark.matches ? '1' : '0', { announce: false });
     }
   });
   for (const b of document.querySelectorAll('#darkModeControl [data-dark-mode]')) {
     b.onclick = () => {
-      if (applyTheme(b.dataset.darkMode)) toast(`深浅色：${DARK_MODES.find(m => m.id === darkMode).name}`);
+      if (withInstantThemeLock(() => applyTheme(b.dataset.darkMode))) toast(`深浅色：${DARK_MODES.find(m => m.id === darkMode).name}`);
     };
   }
 
@@ -558,7 +573,7 @@ export function bindUI() {
     return t;
   };
   for (const b of document.querySelectorAll('#themeControl [data-theme]'))
-    b.onclick = () => { const selected = applySkin(b.dataset.theme); if (selected) toast(`界面风格：${selected.name}`); };
+    b.onclick = () => { const selected = withInstantThemeLock(() => applySkin(b.dataset.theme)); if (selected) toast(`界面风格：${selected.name}`); };
   applySkin(readPreference(THEME_STORAGE_KEY, DEFAULT_THEME), { persist: false });
 
   /* 界面字体（换嗓子）：与配色、深浅色同样正交；默认=不加类。
@@ -802,6 +817,7 @@ export function bindUI() {
     };
     announceBtn.onclick = async ev => {
       ev.stopPropagation();
+      pulseIcon(announceBtn, 'is-ringing', 580);
       closeMore({ historyMode: 'none' });
       if (!updatesPopover.hidden || popoverPending) {
         closePopover({ focusButton: true });
@@ -1106,11 +1122,19 @@ export function bindUI() {
     dismissResumePrompt();
     await resumeLastBrowse({ historyMode: 'push', consumeLayer: true });
   };
-  $('#clearRecent').onclick = () => {
-    state.recentEntries = [];
-    saveRecentEntries();
-    renderHistoryPanel();
-  };
+  const clearRecentBtn = $('#clearRecent');
+  if (clearRecentBtn) {
+    bindHoldConfirm(clearRecentBtn, { duration: 750, icon: 'trash', hint: '按住 0.75s', outlineDanger: true });
+    clearRecentBtn.onclick = () => {
+      state.recentEntries = [];
+      saveRecentEntries();
+      renderHistoryPanel();
+    };
+  }
+  const replaceConfirmBtn = $('#favoritesReplaceConfirmBtn');
+  if (replaceConfirmBtn) {
+    bindHoldConfirm(replaceConfirmBtn, { duration: 750, icon: 'trash', hint: '按住 0.75s' });
+  }
   document.addEventListener('openRecentEntry', async ev => {
     await openRecentEntry(ev.detail, { historyMode: 'push', consumeLayer: true, landOnCard: true });
   });
@@ -1249,10 +1273,12 @@ export function bindUI() {
   }
 
   backTopBtn.onclick = () => {
+    pulseIcon(backTopBtn, 'is-launching', 480);
     scrollToTop();
   };
   if (randomBtn) {
     randomBtn.onclick = () => {
+      pulseIcon(randomBtn, 'is-rolling', 580);
       setTopbarHidden(false);
       randomExplore();
     };
