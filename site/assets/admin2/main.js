@@ -75,7 +75,7 @@ function logout() {
   resetParamsCheck();
   S.queue = [];
   S.selected.clear();
-  Object.assign(D, { overview: null, duplicates: {}, fbCounts: null, account: null, birthday: null, plaza: null, settings: null });
+  Object.assign(D, { overview: null, duplicates: {}, fbCounts: null, accounts: null, account: null, birthday: null, plaza: null, settings: null });
   D.items.clear();
   D.lists.clear();
   D.feedback.clear();

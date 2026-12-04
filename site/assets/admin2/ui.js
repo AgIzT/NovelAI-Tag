@@ -17,6 +17,9 @@ export function byline(s) {
   return s.submitter || (s.anonymous || s.anonymizedAt ? '匿名' : '未署名');
 }
 
+// 账号的称呼：起了名的写「名称（UID 10023）」，没起名的只写 UID。
+export const accountLabel = a => (a?.named ? `${a.name}（UID ${a.uid ?? '?'}）` : `UID ${a?.uid ?? '?'}`);
+
 export function when(t) {
   if (!t) return '—';
   const d = new Date(t);

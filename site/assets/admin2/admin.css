@@ -297,6 +297,10 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 .tbl .ph{width:36px;aspect-ratio:3/4!important;border-radius:7px}
 .tbl td:has(> .ph){width:36px}
 .tbl .ph::after{display:none}
+.acc-list tbody tr{cursor:pointer}
+.acc-list tbody tr:hover td{background:var(--tagbg)}
+.acc-list a{color:inherit;font-weight:600;text-decoration:none}
+.acc-list a.muted{color:var(--muted);font-weight:400}
 .overview-strip{display:flex;gap:24px;flex-wrap:wrap;padding:12px 18px}
 .overview-strip b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
 .overview-strip small{color:var(--muted);font-size:12px}

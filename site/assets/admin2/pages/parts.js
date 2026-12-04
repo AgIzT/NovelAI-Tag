@@ -48,7 +48,7 @@ export function ownerRow(s) {
       <button class="btn sm" data-act="link-sub" data-id="${esc(s.id)}">关联到账号</button></div>`;
   }
   const o = s.owner;
-  return `<div class="owner-row"><div><b class="mono">UID ${esc(o.uid ?? '?')}</b> <span class="muted">${esc(o.emailMasked)}</span>
+  return `<div class="owner-row"><div><b class="mono">UID ${esc(o.uid ?? '?')}</b>${o.named ? ` <b>${esc(o.name)}</b>` : ''} <span class="muted">${esc(o.emailMasked)}</span>
     <small>${esc(VIA[o.via] || o.via)}${o.linkedAt ? ' · ' + when(o.linkedAt) : ''}${o.deleting ? ' · 账号注销中' : ''}</small></div>
     <button class="btn sm ghost" data-act="open-account" data-uid="${esc(o.uid ?? '')}">查看账号</button></div>`;
 }

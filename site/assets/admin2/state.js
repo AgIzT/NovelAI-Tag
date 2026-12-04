@@ -24,7 +24,7 @@ export const PAGE_SIZE = 60;
 export const S = {
   page: 'overview', reviewTab: 'pending', reviewMode: 'grid', cursor: 0, imgIndex: 0, rejectOpen: false, rejectReason: '',
   filter: { cat: '', nsfw: '', mod: '' }, selected: new Set(), drawerId: null, drawerDraft: null,
-  fbTab: 'pending', fbId: null, fbDraft: null, wishTab: 'pending', accountQ: '', accountMiss: '',
+  fbTab: 'pending', fbId: null, fbDraft: null, wishTab: 'pending', accountQ: '', accountUid: '', accountMiss: '',
   queue: [], saveOpen: false, searchSel: 0, lastFocusId: null,
 };
 
@@ -35,7 +35,8 @@ export const D = {
   duplicates: {},         // 重复图提示里的投稿 id → { title, status }
   feedback: new Map(),    // 反馈分组 → { items, nextCursor, total, loading, error }
   fbCounts: null,
-  account: null,          // 账号页当前查到的 { account, submissions }
+  accounts: null,         // 账号页的全部账号 { q, items, total, nextOffset, loading, error }
+  account: null,          // 账号页正在看的 { account, submissions }
   birthday: null,
   plaza: null,            // { topic, featured, nominate }
   settings: null,         // { moderation, ops }

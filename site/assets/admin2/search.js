@@ -46,7 +46,7 @@ async function run(q) {
       ...data.submissions.map(item => ({ group: '投稿', label: item.title || '（没有标题）', hint: STATUS[item.status] || '', go: () => bus.openSub(item.id) })),
       ...data.feedback.map(item => ({ group: '反馈', label: item.description.slice(0, 28) || '（没有正文）', hint: PROGRESS[progressOf(item)][0],
         go: () => bus.openFeedback(item) })),
-      ...(data.account ? [{ group: '账号', label: `UID ${data.account.uid ?? '?'} · ${data.account.emailMasked}`,
+      ...(data.account ? [{ group: '账号', label: `UID ${data.account.uid ?? '?'}${data.account.named ? ` · ${data.account.name}` : ''} · ${data.account.emailMasked}`,
         hint: data.account.deleting ? '注销中' : '正常', go: () => bus.openAccount(data.account.uid) }] : []),
     ];
     resultsFor = q;
