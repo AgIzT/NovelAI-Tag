@@ -324,6 +324,10 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     assert.equal(timers.size, 1, '同宽但布局密度变化不能被去重掉');
     drain();
     assert.equal(commits, beforeEnd + 2);
+    assert.equal(timers.size, 1, '重排后留一个缩放收尾计时器');
+    drain();
+    assert.equal(timers.size, 0, '停下后收尾一次，不再排重排');
+    assert.equal(commits, beforeEnd + 2, '收尾只校准，不重排同宽布局');
   } finally {
     endMasonryResize();
     timers.clear();

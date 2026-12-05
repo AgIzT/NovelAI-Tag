@@ -501,6 +501,7 @@ export function clearMasonry() {
   state.layoutSpans = false;
   state.rendered = 0;
   resizeAnchor = null;
+  resizing = false;
   const m = $('#masonry');
   if (m) {
     relayoutAnimating = false;
@@ -868,6 +869,8 @@ let lastLayoutConfig = null;
 const RESIZE_SETTLE_MS = 300;
 let resizeAnchor = null;
 let resizeSettleTimer = 0;
+// 连续缩放中：relayoutVisible 每轮已在目标宽度量过已渲染的卡，强制刷新只校准新挂载的卡，停下后再统一测一次。
+let resizing = false;
 export function scheduleVirtualUpdate() {
   if (virtualRaf) return;
   virtualRaf = requestAnimationFrame(() => {
@@ -974,7 +977,7 @@ export function updateVirtualCards(force = false) {
       calibrations.push({ node, placement });
     } else if (force) {
       updateCardPosition(node, placement);
-      if (!relayoutAnimating) calibrations.push({ node, placement });
+      if (!relayoutAnimating && !resizing) calibrations.push({ node, placement });
     }
     if (node._imageJob) {
       node._imageJob.placement = placement;
@@ -1973,6 +1976,7 @@ export function scheduleRelayout(animate = true) {
   relayoutQueuedAnimate = relayoutQueuedAnimate || animate;
   if (relayoutTimer) return;
   if (!resizeAnchor) resizeAnchor = captureMasonryAnchor();
+  resizing = true;
   clearTimeout(resizeSettleTimer);
   resizeSettleTimer = 0;
   const now = performance.now();
@@ -1992,7 +1996,17 @@ export function scheduleRelayout(animate = true) {
 function settleResize() {
   resizeSettleTimer = 0;
   if (relayoutTimer) return;
+  // 换列动画还没播完：等它收尾后再统一测高。
+  if (relayoutAnimating) {
+    resizeSettleTimer = window.setTimeout(settleResize, RESIZE_SETTLE_MS);
+    return;
+  }
+  const anchor = resizeAnchor;
   resizeAnchor = null;
+  if (!resizing) return;
+  resizing = false;
+  updateVirtualCards(true);
+  restoreMasonryAnchor(anchor);
 }
 
 export function startRelayoutAnimation() {
