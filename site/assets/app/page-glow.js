@@ -173,10 +173,13 @@ function tick(now) {
   // 皮肤、深浅色由 ui.js 主动同步；motion-off 之类别处改的状态在这里兜底
   if (!shouldRun()) { syncPageGlow(); return; }
   const html = document.documentElement;
-  if (html.classList.contains('lightbox-open')) {
+  const masonry = document.getElementById('masonry');
+  if (html.classList.contains('lightbox-open')
+    || masonry?.classList.contains('is-relayouting')
+    || masonry?.classList.contains('is-sizing')) {
     setState('paused');
     glow.last = 0;
-    scheduleLater(PAUSE_POLL_MS);
+    scheduleLater(html.classList.contains('lightbox-open') ? PAUSE_POLL_MS : 120);
     return;
   }
   setState('running');

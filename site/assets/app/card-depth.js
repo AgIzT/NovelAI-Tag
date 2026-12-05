@@ -36,7 +36,7 @@ const TOUCH_SLOP = 8;
 const EDGE_HOLD_PX = 3;
 const RESUME_SLOP = 3;
 const BUSY_ROOT = ['intro-arm', 'codex-switching', 'codex-developing', 'lightbox-open'];
-const BUSY_GRID = ['is-relayouting', 'is-blocking-update', 'is-filtering'];
+const BUSY_GRID = ['is-sizing', 'is-relayouting', 'is-blocking-update', 'is-filtering'];
 
 /* 目标值。px / py 是指针在卡片里的相对位置（0–1），w / h 是卡片尺寸；image 表示卡片有图可挪。 */
 export function depthTargets({ px = 0.5, py = 0.5, w = 1, h = 1, hover = 0, pressed = 0, pressTilt = false, image = true } = {}) {

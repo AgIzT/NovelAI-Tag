@@ -891,6 +891,8 @@ body.dark .codex-door-wrap{border-color:rgba(255,255,255,.1)}
 .layout{
   display:flex;align-items:flex-start;gap:14px;padding:0 14px;
   min-height:calc(100vh - var(--topbar-h) + 2px);
+  /* 允许侧栏向视口外滑动，同时保留目录与中转站的 sticky 坐标系。 */
+  overflow-x:clip;
 }
 .sidebar-backdrop{display:none}
 .sidebar{
@@ -899,12 +901,17 @@ body.dark .codex-door-wrap{border-color:rgba(255,255,255,.1)}
   display:flex;flex-direction:column;
   border:1px solid var(--mat-frost-line);border-radius:18px;
   padding:14px 10px;
-  transition:top var(--dur-medium) var(--ease-out),height var(--dur-medium) var(--ease-out),
-    flex-basis var(--dur-medium) var(--ease-out),width var(--dur-medium) var(--ease-out),
-    padding var(--dur-medium) var(--ease-out),transform var(--dur-medium) var(--ease-out);
+  transition:top var(--dur-medium) var(--ease-out),height var(--dur-medium) var(--ease-out);
   background:var(--mat-frost-bg);-webkit-backdrop-filter:var(--mat-frost-filter);backdrop-filter:var(--mat-frost-filter);box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
 }
-.sidebar.closed{flex-basis:0;width:0;padding-left:0;padding-right:0;border-color:transparent;box-shadow:none}
+:is(.sidebar,.tag-relay-rail).closed:not(.is-panel-closing){display:none}
+:is(.sidebar,.tag-relay-rail).is-panel-closing{
+  position:fixed;inset:auto;left:var(--panel-exit-x);top:var(--panel-exit-y);
+  width:var(--panel-exit-width);height:var(--panel-exit-height);max-height:none;
+  pointer-events:none;transition:none;animation:none;
+}
+.sidebar.is-panel-closing{z-index:25}
+@media (min-width:601px){.sidebar:not(.closed){z-index:2}}
 .sb-head{width:228px;flex:none}
 .tree{
   width:228px;flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
@@ -1628,8 +1635,8 @@ button.crumb{max-width:11em;overflow:hidden;text-overflow:ellipsis;white-space:n
 .masonry.is-filtering{pointer-events:none}
 .card{
   background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;
-  box-shadow:var(--shadow);cursor:pointer;transition:opacity var(--dur-fast),box-shadow var(--dur-fast),border-color var(--dur-fast),transform var(--dur-medium) var(--ease-out);
-  position:absolute;left:0;top:0;contain:layout paint style;will-change:transform;backface-visibility:hidden;
+  box-shadow:var(--shadow);cursor:pointer;transition:opacity var(--dur-fast),box-shadow var(--dur-fast),border-color var(--dur-fast);
+  position:absolute;left:0;top:0;contain:layout paint style;backface-visibility:hidden;
 }
 /* 进场 = 显影：卡片壳只做透明度 + 位移，避免 filter 把整张卡（文字、阴影、图片）
    一起拉进逐帧重栅格。图片层仍有短促的显影波形，参数由 masonry.js 写入。 */
@@ -1675,25 +1682,14 @@ button.crumb{max-width:11em;overflow:hidden;text-overflow:ellipsis;white-space:n
   transition:transform var(--dur-short) var(--ease-out),opacity var(--dur-fast) linear;
 }
 .card.card-retiring{opacity:0;pointer-events:none;transition:none}
-/* 列表高度立即采用新结果；末卡/尾卡只在短暂退场时允许画出新边界，结束恢复 paint containment。 */
-.masonry.has-retiring-cards{contain:layout}
-/* 重排前只在同步测量阶段试排目标尺寸，不能读到上一轮动画的中间值。 */
-.masonry.is-measuring .card,
-.masonry.is-measuring .card-img-wrap,
-.masonry.is-measuring .card-tags{transition:none!important}
-.masonry.is-relayouting .card{
-  transition:
-    transform var(--dur-medium) var(--ease-out),
-    width var(--dur-medium) var(--ease-out),
-    height var(--dur-medium) var(--ease-out),
-    opacity var(--dur-fast),
-    box-shadow var(--dur-fast),
-    border-color var(--dur-fast);
-}
-.masonry.is-relayouting .card-img-wrap,
-.masonry.is-relayouting .card-tags{
-  transition:height var(--dur-medium) var(--ease-out),background var(--dur-fast);
-}
+/* 终态宽度立即生效，允许移动中的卡片经过旧边界。 */
+.masonry:is(.has-retiring-cards,.is-relayouting){contain:layout}
+.card:is(.card-enter,.depth-live){will-change:transform}
+.masonry.is-relayouting>.card{will-change:transform,translate}
+/* 重排与缩放期间暂停新挂载卡的图片滤镜过渡，避免和位移争抢合成预算。 */
+.masonry:is(.is-relayouting,.is-sizing) .card-img{transition:none}
+/* 卡片入场有自己的位移动画。更新网格时由重排接管位置，入场只继续显影。 */
+.masonry:is(.is-sizing,.is-relayouting) .card.card-enter.is-entered{transition-property:opacity}
 .card:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 22%,transparent),var(--shadow-hover);border-color:transparent}
 body.dark .card:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 32%,transparent),var(--shadow-hover)}
 /* 悬停立体放手期间（滚动后、大图关闭后，指针还没挪开）：压住原有悬停样式，指针一动从静止状态起弹簧，不先闪回旧样式。
@@ -1713,7 +1709,7 @@ body.dark .card:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 32%,t
       rgb(var(--depth-shadow-rgb) / clamp(0,calc(var(--depth-lift,0) * var(--depth-shadow-a)),1));
 }
 /* 倾斜、阴影由脚本逐帧驱动，原有的 transform / box-shadow 过渡会把每一帧拖慢；重排、测高、屏蔽补位时交还 masonry。 */
-.masonry:not(.is-relayouting):not(.is-measuring):not(.is-blocking-update)>.card.depth-live:not(.card-retiring){transition:opacity var(--dur-fast)}
+.masonry:not(.is-relayouting):not(.is-sizing):not(.is-blocking-update)>.card.depth-live:not(.card-retiring){transition:opacity var(--dur-fast)}
 /* 反光：鼠标处一团白光，soft-light 叠在图上；白底文字区几乎看不出，靠下面的亮边 */
 .masonry>.card.depth-live:not(.card-retiring)::after{
   content:"";position:absolute;inset:0;z-index:5;pointer-events:none;
@@ -1945,6 +1941,8 @@ body.site-search-head .card-dblclick-hint{display:none}
   animation:featuredSpin 5s linear infinite;
 }
 @keyframes featuredSpin{to{--featured-spin:360deg}}
+/* 流光描边依赖 @property 角度插值，只能在主线程逐帧重绘；瀑布流重排与缩放期间暂挂，避免拉垮帧率。 */
+.masonry:is(.is-relayouting,.is-sizing)>.card.is-featured::after{animation-play-state:paused}
 @media (prefers-reduced-motion:reduce){.masonry>.card.is-featured:not(.depth-live)::after{animation:none;--featured-spin:200deg}}
 /* 今日画师：默认那本书每天一位，置顶在「全部」第一格（app/featured.js） */
 .badge-featured{
@@ -2127,9 +2125,6 @@ body.density-compact .copy-hint{display:none}
 .card.no-img .card-img-wrap{display:none}
 
 @media (prefers-reduced-motion: reduce){
-  .masonry.is-relayouting .card,
-  .masonry.is-relayouting .card-img-wrap,
-  .masonry.is-relayouting .card-tags,
   .card.card-leaving,.fav-btn,
   .topbar,.sidebar,
   .lightbox,.lightbox-stage,.lightbox-info,.lb-fold,.lb-circle,.lb-fly,#lightboxImg,.lightbox-thumbs,
@@ -2704,6 +2699,7 @@ body.dark .feedback-flow li.is-paused .feedback-flow-label{color:#f6c15d}
   position:relative;width:96px;height:96px;flex:none;border-radius:16px;overflow:hidden;
   background:linear-gradient(135deg,var(--accent-soft),rgba(255,255,255,.4));
 }
+.settings-mask:not(.show) .onboarding-scene *{animation-play-state:paused}
 body.dark .onboarding-scene{background:linear-gradient(135deg,var(--accent-soft),rgba(255,255,255,.05))}
 .onboarding-scene .ob-cur{position:absolute;left:0;top:0;width:18px;height:18px;z-index:7;filter:drop-shadow(0 1px 1.5px rgba(20,20,40,.35))}
 .obs-1 .ob-grid{position:absolute;inset:17px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:7px}
@@ -3733,10 +3729,6 @@ a.lightbox-credit:hover{text-decoration:underline}
     position:fixed;z-index:25;top:var(--topbar-h);left:8px;
     height:calc(100vh - var(--topbar-h) - 8px);
     box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
-  }
-  .sidebar.closed{
-    transform:translateX(-120%);box-shadow:none;
-    flex-basis:248px;width:248px;padding:14px 10px;border-color:var(--line);
   }
   .tree{overscroll-behavior:contain}
   .tree-row{min-height:44px;padding-block:0}

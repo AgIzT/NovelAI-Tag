@@ -3,18 +3,18 @@ import { normalizeDensity, densityConfig, normalizeSearchScope } from './state.j
 import { $, updateSearchClear, updateScrollProgress, prefersReducedMotion } from './utils.js';
 import { dismissToast, toast } from './feedback.js';
 import { readPreference, writePreference, writePreferences } from './preferences-storage.js';
-import { animateUi, shakeInvalid } from './ui-motion.js';
+import { animateUi, setPanelOpen, settlePanelMotion, shakeInvalid } from './ui-motion.js';
 import { ATLAS_ICONS, pulseIcon } from './icons.js';
 import { bindHoldConfirm } from './hold-confirm.js';
 import { setPageGlowEnabled, syncPageGlow } from './page-glow.js';
 import { firstUnlockedCodex, isNsfwPathSegment, isR18gName } from './access.js';
-import { closeBannerAbout, renderCodexArchive, renderTree, randomExplore, setUpdateFilter, updateCodexPickerState } from './codex-ui.js';
+import { closeBannerAbout, renderCodexArchive, renderTree, randomExplore, setCodexUiActions, setUpdateFilter, updateCodexPickerState } from './codex-ui.js';
 import { openBlockingManager } from './content-blocking-ui.js';
 import { beginAtlasLayeredSearch, syncUrlState } from './router.js';
 import { parseSearchFilter, parseSearchQuery, removeSearchQueryTerm, serializeSearchFilter, splitSearchPhrases } from './search.js';
 import { closeSearchFilterPanel, renderSearchStatus, setSearchUiActions, setupSearchUi } from './search-ui.js';
 import { renderHistoryPanel, resumeLastBrowse, openRecentEntry, saveRecentEntries, scheduleBrowseStateSave } from './history.js';
-import { captureMasonryAnchor, restoreMasonryAnchor, relayoutVisible, refreshCardPrompts, refreshCopyHints, updateVirtualCards, scheduleVirtualUpdate, scheduleRelayout, beginMasonryResize, endMasonryResize } from './masonry.js';
+import { captureMasonryAnchor, relayoutVisible, relayoutForPanelChange, refreshCardPrompts, refreshCopyHints, scheduleVirtualUpdate, scheduleMasonryResize } from './masonry.js';
 import { bindLightboxControls, refreshLightboxAccess, refreshLightboxNavigation } from './lightbox.js';
 import { isTagZhEnabled, onTagZhChange, setTagZhEnabled } from './tag-zh.js';
 import { scrubClipboardFallback } from './clipboard-fallback.js';
@@ -33,6 +33,7 @@ import {
   goBackFromSearch,
   openHistoryLayer,
   registerHistoryLayer,
+  retireHistoryLayer,
   scheduleHistoryScrollCheckpoint,
   topHistoryLayerId,
 } from './browser-history.js';
@@ -126,9 +127,7 @@ export function applyDensity(value, { render = true, announce = false, persist =
   document.body.classList.add(`density-${next}`);
   updateDensityControls();
   if (!changed || !render || !state.codex) return true;
-  relayoutVisible({ animate: true });
-  restoreMasonryAnchor(anchor);
-  updateVirtualCards(true);
+  relayoutVisible({ animate: true, anchor });
   updateScrollProgress();
   if (announce) toast(`卡片密度：${densityConfig().label}`);
   return true;
@@ -139,7 +138,7 @@ let closeMoreMenuRef = () => {};
 export function closeMoreMenu(options = { historyMode: 'none' }) { closeMoreMenuRef(options); }
 
 export function bindUI() {
-  setRelayRailLayoutActions({ begin: beginMasonryResize, end: endMasonryResize });
+  setRelayRailLayoutActions({ change: relayoutForPanelChange });
   document.querySelectorAll('.settings-mask[id], .favorites-backup-mask[id]')
     .forEach(registerMaskHistory);
   let st;
@@ -287,8 +286,8 @@ export function bindUI() {
         applySearchMode(false);
         if (searchWasOpen) closeHistoryLayer('mobile-search');
         else forgetHistoryLayer('mobile-search');
-        forgetHistoryLayer('mobile-sidebar');
       }
+      syncSidebarMode(ev.matches);
     });
   }
   let searchComposing = false;
@@ -675,41 +674,65 @@ export function bindUI() {
 
   const sidebar = $('#sidebar');
   const sidebarBackdrop = $('#sidebarBackdrop');
+  const menuBtn = $('#menuBtn');
   const savedSidebar = readPreference('fadian-sidebar');
-  if (savedSidebar === 'closed' || (savedSidebar === null && window.innerWidth <= 600)) {
-    sidebar.classList.add('closed');
-  }
-  const setSidebarOpenDirect = (open, { persist = true } = {}) => {
-    if (persist && !writePreference('fadian-sidebar', open ? 'open' : 'closed')) return false;
-    sidebar.classList.toggle('closed', !open);
-    if (document.body.classList.contains('community-view')) {
-      document.querySelector('[data-hub-drawer]')?.setAttribute('aria-expanded', String(open));
-    }
-    return true;
+  setPanelOpen(sidebar, savedSidebar === 'open' || (savedSidebar === null && !mobileQuery.matches), { animate: false });
+  const isMobileSidebarOpen = () => mobileQuery.matches && !state.favoritesView && !sidebar.classList.contains('closed');
+  const setSidebarOpenDirect = (open, { animate = true } = {}) => {
+    if (sidebar.classList.contains('closed') === !open) return;
+    const heldFocus = !open && sidebar.contains(document.activeElement);
+    const updatePanel = () => {
+      setPanelOpen(sidebar, open, { direction: 'left', animate });
+      if (document.body.classList.contains('community-view')) {
+        document.querySelector('[data-hub-drawer]')?.setAttribute('aria-expanded', String(open));
+      }
+    };
+    if (mobileQuery.matches) updatePanel();
+    else relayoutForPanelChange(updatePanel);
+    if (heldFocus) menuBtn.focus({ preventScroll: true });
   };
   registerHistoryLayer('mobile-sidebar', {
-    isOpen: () => mobileQuery.matches && !sidebar.classList.contains('closed'),
-    open: () => setSidebarOpenDirect(true, { persist: false }),
-    close: () => setSidebarOpenDirect(false, { persist: false }),
+    isOpen: isMobileSidebarOpen,
+    open: () => setSidebarOpenDirect(true),
+    close: () => setSidebarOpenDirect(false),
   });
-  sidebarBackdrop?.addEventListener('click', () => {
-    if (!writePreference('fadian-sidebar', 'closed')) return;
-    if (closeHistoryLayer('mobile-sidebar')) return;
-    setSidebarOpenDirect(false, { persist: false });
-    forgetHistoryLayer('mobile-sidebar');
+  const syncSidebarMode = mobile => {
+    settlePanelMotion(sidebar);
+    if (!mobile) {
+      if (topHistoryLayerId() === 'mobile-sidebar' && !topInteractionLayer()) closeHistoryLayer('mobile-sidebar');
+      else retireHistoryLayer('mobile-sidebar');
+      return;
+    }
+    if (!isMobileSidebarOpen()) return;
+    if (topInteractionLayer() || document.body.classList.contains('search-mode')) {
+      setSidebarOpenDirect(false, { animate: false });
+      return;
+    }
+    openHistoryLayer('mobile-sidebar');
+  };
+  const closeMobileSidebar = ({ consumeLayer = false } = {}) => {
+    if (!isMobileSidebarOpen()) return;
+    if (!writePreference('fadian-sidebar', 'closed') && !consumeLayer) return;
+    if (!consumeLayer && closeHistoryLayer('mobile-sidebar')) return;
+    setSidebarOpenDirect(false);
+    if (!consumeLayer) forgetHistoryLayer('mobile-sidebar');
+  };
+  setCodexUiActions({ closeMobileSidebar });
+  window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () => settlePanelMotion(sidebar));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') settlePanelMotion(sidebar);
   });
-  $('#menuBtn').onclick = () => {
+  sidebarBackdrop?.addEventListener('click', () => closeMobileSidebar());
+  menuBtn.onclick = () => {
     // 收藏视图窄屏时这颗按钮唤起收藏夹抽屉；宽屏仍是折叠/展开左栏。
-    if (uiActions.toggleFavoritesFolders($('#menuBtn'))) return;
+    if (uiActions.toggleFavoritesFolders(menuBtn)) return;
     const opening = sidebar.classList.contains('closed');
+    if (mobileQuery.matches && !opening) return closeMobileSidebar();
     if (!writePreference('fadian-sidebar', opening ? 'open' : 'closed')) return;
-    if (mobileQuery.matches && !opening && closeHistoryLayer('mobile-sidebar')) return;
     const replaceLayer = mobileQuery.matches && opening && topHistoryLayerId() === 'banner-about';
     if (replaceLayer) closeBannerAbout();
-    setSidebarOpenDirect(opening, { persist: false });
-    if (!mobileQuery.matches) return;
-    if (opening) openHistoryLayer('mobile-sidebar', { mode: replaceLayer ? 'replace' : 'push' });
-    else forgetHistoryLayer('mobile-sidebar');
+    setSidebarOpenDirect(opening);
+    if (mobileQuery.matches) openHistoryLayer('mobile-sidebar', { mode: replaceLayer ? 'replace' : 'push' });
   };
 
   const moreBtn = $('#moreBtn');
@@ -1182,6 +1205,11 @@ export function bindUI() {
       setSearchMode(false, { restoreButton: true });
       return;
     }
+    if (isMobileSidebarOpen() && topHistoryLayerId() === 'mobile-sidebar') {
+      ev.preventDefault();
+      closeMobileSidebar();
+      return;
+    }
     if (!moreMenu.hidden) { closeMore({ focusButton: true }); return; }
     closeBannerAbout({ historyMode: 'back' });
   });
@@ -1281,29 +1309,26 @@ export function bindUI() {
     };
   }
 
-  /* 手机滑动松手时地址栏伸缩会触发纯高度 resize：列数与卡宽都没变，全量重排只会让卡片
-     被打回估算高度再弹回实测高度（一缩一伸的乱晃感）。只有宽度变了才值得重排；
-     纯高度变化只需刷新虚拟渲染范围（与下方 ResizeObserver 的 2px 宽度守卫同一思路）。 */
+  /* 窗口与容器通知由瀑布流合帧。地址栏伸缩这类高度变化只需要更新虚拟窗口。 */
   let lastWindowWidth = window.innerWidth;
   window.addEventListener('resize', () => {
     const width = window.innerWidth;
-    if (Math.abs(width - lastWindowWidth) >= 2) {
+    if (width !== lastWindowWidth) {
       lastWindowWidth = width;
-      scheduleRelayout(true);
-    } else {
-      scheduleVirtualUpdate();
+      settlePanelMotion(sidebar);
     }
+    scheduleMasonryResize();
     updateScrollProgress();
   }, { passive: true });
 
   if ('ResizeObserver' in window) {
-    let lastMainWidth = 0;
+    let lastWidth = 0;
     const ro = new ResizeObserver(entries => {
-      const width = Math.round(entries[0]?.contentRect?.width || 0);
-      if (!width || Math.abs(width - lastMainWidth) < 2) return;
-      lastMainWidth = width;
-      scheduleRelayout(true);
+      const width = entries[0]?.contentRect?.width;
+      if (!width || width === lastWidth) return;
+      lastWidth = width;
+      scheduleMasonryResize();
     });
-    ro.observe($('#main'));
+    ro.observe($('#masonry'));
   }
 }

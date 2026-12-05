@@ -119,3 +119,44 @@ export function animateUi(element, keyframes, options = {}) {
   animation.finished.then(release, release);
   return animation;
 }
+
+const panelExitGeometry = ['--panel-exit-x', '--panel-exit-y', '--panel-exit-width', '--panel-exit-height'];
+
+export function settlePanelMotion(panel) {
+  cancelUiMotion(panel);
+  if (!panel.classList.contains('is-panel-closing')) return;
+  panel.classList.remove('is-panel-closing');
+  for (const property of panelExitGeometry) panel.style.removeProperty(property);
+}
+
+/* 面板先退出或进入布局，再移动自己的绘制位置。收起的面板暂时固定在原来的屏幕位置。 */
+export function setPanelOpen(panel, open, { direction, animate = true } = {}) {
+  const canAnimate = animate && panel.animate && !prefersReducedMotion()
+    && !document.documentElement.classList.contains('motion-off');
+  const before = canAnimate ? panel.getBoundingClientRect() : null;
+  settlePanelMotion(panel);
+  panel.classList.toggle('closed', !open);
+  panel.inert = !open;
+  panel.setAttribute('aria-hidden', String(!open));
+  if (!canAnimate) return;
+  const box = open ? panel.getBoundingClientRect() : before;
+  if (!box.width || !box.height) return;
+
+  const offscreen = direction === 'down' ? `0 ${Math.max(0, innerHeight - box.top) + 16}px`
+    : direction === 'left' ? `${-box.right - 16}px 0` : `${innerWidth - box.left + 16}px 0`;
+  if (open) {
+    const from = before.width && before.height
+      ? `${before.left - box.left}px ${before.top - box.top}px` : offscreen;
+    animateUi(panel, [{ translate: from }, { translate: '0 0' }], { duration: 320 });
+    return;
+  }
+  [box.left, box.top, box.width, box.height].forEach((value, index) =>
+    panel.style.setProperty(panelExitGeometry[index], `${value}px`));
+  panel.classList.add('is-panel-closing');
+  const animation = animateUi(panel, [{ translate: '0 0' }, { translate: offscreen }], { duration: 320 });
+  const settle = () => {
+    if (panel.classList.contains('closed') && !animations.has(panel)) settlePanelMotion(panel);
+  };
+  if (animation) animation.finished.then(settle, settle);
+  else settle();
+}

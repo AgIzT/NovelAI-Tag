@@ -9,10 +9,6 @@
   border: 1px solid var(--line); box-shadow: var(--shadow);
   translate: none; transform: none;
 }
-.favorites-library-view #sidebar.closed {
-  flex-basis: 0; width: 0; padding-left: 0; padding-right: 0;
-  border-color: transparent; box-shadow: none; overflow: hidden;
-}
 .favorites-library-rail { width: 100%; min-height: 0; overflow: auto; scrollbar-width: thin; }
 .favorites-library-rail[hidden], .favorites-library-header[hidden], .favorites-sources[hidden],
 .favorite-select-check[hidden], .favorites-error[hidden] { display: none !important; }
@@ -117,7 +113,7 @@
 .favorite-select-check { position: absolute; z-index: 12; left: 8px; top: 8px; display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--panel); border-radius: 7px; background: var(--overlay); color: var(--panel); padding: 0; font: 700 14px/1 var(--font-ui); cursor: pointer; }
 .favorite-select-check[aria-checked="true"] { border-color: var(--accent); background: var(--accent); }
 .favorite-library-card { outline: 2px solid transparent; outline-offset: -2px; }
-.favorite-library-card:not(.card-enter) { transition: opacity var(--dur-fast), box-shadow var(--dur-fast), border-color var(--dur-fast), transform var(--dur-medium) var(--ease-out), outline-color var(--dur-fast); }
+.favorite-library-card:not(.card-enter) { transition: opacity var(--dur-fast), box-shadow var(--dur-fast), border-color var(--dur-fast), outline-color var(--dur-fast); }
 .favorite-library-card.is-favorite-selected { outline-color: var(--accent); }
 .favorites-selecting .favorite-library-card { cursor: pointer; }
 .favorites-selecting .favorite-library-card .fav-btn,

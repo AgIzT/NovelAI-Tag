@@ -1,4 +1,4 @@
-import { state, VIRTUAL_BUFFER_UP, VIRTUAL_BUFFER_DOWN, RELAYOUT_INTERVAL, RELAYOUT_ANIM_MS, DEFAULT_IMAGE_RATIO } from './state.js';
+import { state, VIRTUAL_BUFFER_UP, VIRTUAL_BUFFER_DOWN, DEFAULT_IMAGE_RATIO } from './state.js';
 import { createImageQueue } from './image-queue.js';
 import { densityConfig } from './state.js';
 import { $, clamp, isTouchPrimaryInput, prefersReducedMotion, safeHttpUrl, updateScrollProgress } from './utils.js';
@@ -248,6 +248,7 @@ function retireCard(entry, node, animate) {
   const transform = visual.transform;
   settleCardEntry(node);
   // 连点时可能仍在上一轮补位中；退场固定此刻的位置，不先跳到补位终点。
+  node._hasTransformTpl = false;
   node.style.transform = transform;
   node.inert = true;
   node.setAttribute('aria-hidden', 'true');
@@ -291,9 +292,8 @@ function renderBlockingList(m) {
   const lostFocusIndex = [...state.nodes].find(([, node]) => node.contains(active))?.[0];
   const animate = !prefersReducedMotion() && !document.documentElement.classList.contains('motion-off');
   clearTimeout(blockingMotionTimer);
-  clearTimeout(relayoutAnimTimer);
-  relayoutAnimating = false;
-  m.classList.remove('is-relayouting');
+  stopResize();
+  settleRelayoutMotion(m);
   m.classList.toggle('is-blocking-update', animate);
   if (animate) void m.offsetWidth;
   computeLayout({ previous });
@@ -397,30 +397,37 @@ export function captureMasonryAnchor() {
   if (!m || !state.placements.length) return null;
   const mTop = m.getBoundingClientRect().top + window.scrollY;
   const viewportOffset = Math.min(window.innerHeight * 0.32, 240);
-  const anchorY = Math.max(0, window.scrollY + viewportOffset - mTop);
-  const placement = state.placements.find(p => p.top + p.height >= anchorY) || state.placements[0];
+  const anchorY = window.scrollY + viewportOffset - mTop;
+  const placement = state.placements.find(p => p.top <= anchorY && p.top + p.height > anchorY)
+    || state.placements.find(p => p.top >= anchorY);
   if (!placement) return null;
+  const offset = Math.max(0, anchorY - placement.top);
   return {
+    entry: placement.entry,
+    index: placement.index,
     entryId: placement.entry.id,
-    offset: clamp(anchorY - placement.top, 0, Math.max(0, placement.height - 1)),
-    viewportOffset,
+    offset,
+    viewportOffset: viewportOffset + placement.top + offset - anchorY,
   };
 }
 
 export function restoreMasonryAnchor(anchor) {
   if (!anchor) return;
   const m = $('#masonry');
-  const placement = state.placements.find(p => p.entry.id === anchor.entryId);
+  const atIndex = state.placements[anchor.index];
+  const placement = atIndex && atIndex.entry === anchor.entry ? atIndex
+    : state.placements.find(p => p.entry === anchor.entry)
+      || state.placements.find(p => p.entry.id === anchor.entryId && p.entry._srcCodexId === anchor.entry?._srcCodexId);
   if (!m || !placement) return;
   const mTop = m.getBoundingClientRect().top + window.scrollY;
   const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
   const nextTop = mTop + placement.top + Math.min(anchor.offset, Math.max(0, placement.height - 1)) - anchor.viewportOffset;
-  window.scrollTo({ top: clamp(nextTop, 0, maxScroll), left: 0, behavior: 'auto' });
+  const top = clamp(nextTop, 0, maxScroll);
+  if (Math.abs(top - window.scrollY) >= 1) window.scrollTo({ top, left: 0, behavior: 'instant' });
 }
 
 /* ---------------- 虚拟瀑布流 ---------------- */
-export function colCount(w = containerLayoutWidth ?? ($('#masonry').clientWidth || $('#main').clientWidth)) {
-  const cfg = densityConfig();
+export function colCount(w = $('#masonry')?.clientWidth || $('#main')?.clientWidth || 1, cfg = densityConfig()) {
   return cfg.columns || Math.min(cfg.maxColumns || Infinity, Math.max(1, Math.floor((w + cfg.gap) / (cfg.minWidth + cfg.gap))));
 }
 
@@ -431,17 +438,17 @@ export function clearMasonry() {
   dblclickHintAnchorIndex = -1;
   finishBlockingMotion();
   cleanupFilterTransition();
+  stopResize();
+  const m = $('#masonry');
+  settleRelayoutMotion(m);
   for (const node of state.nodes.values()) cleanupCard(node);
   state.nodes.clear();
   state.placements = [];
   state.placementOrder = [];
   state.layoutSpans = false;
   state.rendered = 0;
-  const m = $('#masonry');
   if (m) {
-    relayoutAnimating = false;
-    clearTimeout(relayoutAnimTimer);
-    m.classList.remove('is-relayouting', 'is-filtering');
+    m.classList.remove('is-filtering');
     m.innerHTML = '';
     m.style.height = '0px';
   }
@@ -498,9 +505,9 @@ export function renderList({ resetScroll = false, transition = 'none' } = {}) {
 
 function layoutMetrics() {
   const m = $('#masonry');
-  const width = Math.max(1, containerLayoutWidth ?? (m.clientWidth || $('#main').clientWidth || 1));
+  const width = Math.max(1, m?.clientWidth || $('#main')?.clientWidth || 1);
   const cfg = densityConfig();
-  const n = colCount(width);
+  const n = colCount(width, cfg);
   const itemWidth = Math.max(1, Math.floor((width - cfg.gap * (n - 1)) / n));
   return { m, cfg, n, itemWidth, width };
 }
@@ -518,11 +525,15 @@ const SPAN_LEVEL_TOLERANCE = 0.25;
 const SPAN_FALLBACK_GAP = 0.45;
 export const SPAN_MAX_DEFER = 3;
 
+function cardSpanKnown(e) {
+  const iw = +(e.imageWidth || e.width || e.thumbWidth) || 0;
+  const ih = +(e.imageHeight || e.height || e.thumbHeight) || 0;
+  return iw > 0 && ih > 0 && iw / ih >= CARD_SPAN_MIN_ASPECT ? 2 : 1;
+}
+
 export function cardSpan(e, columns) {
   if (columns < CARD_SPAN_MIN_COLUMNS || !hasEntryImage(e)) return 1;
-  const iw = Number(e.imageWidth || e.width || e.thumbWidth);
-  const ih = Number(e.imageHeight || e.height || e.thumbHeight);
-  return iw > 0 && ih > 0 && iw / ih >= CARD_SPAN_MIN_ASPECT ? 2 : 1;
+  return cardSpanKnown(e);
 }
 
 export function spanWidth(span, itemWidth, gap) {
@@ -549,62 +560,100 @@ export function bestSpanColumn(colHeights, span) {
   return best;
 }
 
-export function computeLayout({ previous, preserveColumns = false } = {}) {
-  const { m, cfg, n, itemWidth, width } = layoutMetrics();
-  const retainColumns = preserveColumns && state.colN === n && state.itemWidth === itemWidth;
-  const colHeights = Array.from({ length: n }, () => 0);
-  const placements = new Array(state.list.length);
-  const order = [];
+export function computeLayout({ metrics = layoutMetrics(), previous, preserveColumns = false, stableColumns = false } = {}) {
+  const { m, cfg, n, itemWidth } = metrics;
+  const list = state.list;
+  const listLen = list.length;
+  const retainColumns = state.colN === n && (stableColumns || (preserveColumns && state.itemWidth === itemWidth));
+  const isArrayPrev = Array.isArray(previous);
+  const measuredAt = isArrayPrev
+    ? (entry, index) => previous[index]?.entry === entry ? previous[index] : undefined
+    : entry => previous?.get(entry);
+  const colHeights = new Array(n).fill(0);
+  const placements = new Array(listLen);
+  const order = new Array(listLen);
+  let orderLen = 0;
+  const bodyContext = cardBodyContext(cfg);
+  const stride = itemWidth + cfg.gap;
   let hasSpans = false;
-  let mayReorder = false;
 
   // 估高缓存身份同时覆盖宽度、密度、复制模式、徽章与内容失效，不能只按同宽复用。
-  const sizeFor = (entry, index, span, measured) => {
-    const cardWidth = spanWidth(span, itemWidth, cfg.gap);
-    const body = estimateBodyMetrics(entry, cardWidth);
+  const sizeFor = (entry, index, span, measured, badgeHeight = masonryActions.favoriteBadgeHeight(entry), hasImg = hasEntryImage(entry)) => {
+    const cardWidth = span === 1 ? itemWidth : spanWidth(span, itemWidth, cfg.gap);
+    const body = estimateCardBody(entry, cardWidth, bodyContext, badgeHeight, hasImg);
     const retained = measured?.width === cardWidth && measured.bodyMetrics === body ? measured : null;
-    const imageHeight = retained?.imageHeight ?? estimateImageHeight(entry, cardWidth, span);
+    const imageHeight = retained?.imageHeight ?? (hasImg ? estimateImageHeightKnown(entry, cardWidth, span, cfg) : 0);
     return {
       index,
       entry,
-      measured,
       span,
       width: cardWidth,
       height: retained?.height ?? Math.ceil(imageHeight + body.height),
       imageHeight,
       tagsHeight: retained?.tagsHeight ?? body.tagsHeight,
-      badgeHeight: masonryActions.favoriteBadgeHeight(entry),
+      badgeHeight,
       bodyMetrics: body,
+      col: 0,
+      left: 0,
+      top: 0,
+      seq: 0,
     };
   };
 
-  const sized = state.list.map((entry, i) => {
-    const measured = previous?.get(entry);
-    const wanted = Math.min(cardSpan(entry, n), n);
-    // 同宽重排沿用上次的跨列数（含退回单列的横图），换了宽度再按规则重算。
-    const span = retainColumns && measured && (measured.span || 1) <= wanted ? (measured.span || 1) : wanted;
-    if (wanted > 1 || (measured?.seq ?? i) !== i) mayReorder = true;
-    return sizeFor(entry, i, span, measured);
-  });
-
   const place = (item, col) => {
-    let top = 0;
-    for (let k = col; k < col + item.span; k++) top = Math.max(top, colHeights[k]);
-    const { measured, ...rest } = item;
-    placements[item.index] = { ...rest, col, left: col * (itemWidth + cfg.gap), top, seq: order.length };
-    order.push(item.index);
-    if (item.span > 1) hasSpans = true;
-    for (let k = col; k < col + item.span; k++) colHeights[k] = top + item.height + cfg.gap;
+    let top = colHeights[col];
+    if (item.span > 1) {
+      for (let k = col + 1; k < col + item.span; k++) {
+        if (colHeights[k] > top) top = colHeights[k];
+      }
+      hasSpans = true;
+    }
+    item.col = col;
+    item.left = col * stride;
+    item.top = top;
+    item.seq = orderLen;
+    placements[item.index] = item;
+    order[orderLen++] = item.index;
+    const nextBottom = top + item.height + cfg.gap;
+    colHeights[col] = nextBottom;
+    if (item.span > 1) {
+      for (let k = col + 1; k < col + item.span; k++) colHeights[k] = nextBottom;
+    }
   };
 
   if (retainColumns) {
-    // 同宽重排沿用原列与原放置顺序，只换高度；原列放不下这张卡才重新挑。
-    // 没有横图卡时放置顺序就是列表顺序，免排序（全站搜索可达数万条）。
-    const rank = item => (item.measured && Number.isFinite(item.measured.seq) ? item.measured.seq : item.index);
-    const ordered = mayReorder ? [...sized].sort((a, b) => rank(a) - rank(b) || a.index - b.index) : sized;
-    for (const item of ordered) {
-      const kept = item.measured && (item.measured.span || 1) === item.span && item.measured.col + item.span <= n;
-      place(item, kept ? item.measured.col : bestSpanColumn(colHeights, item.span).col);
+    // 连续缩放在列数相同的时候也保留原列与放置顺序，避免卡片被反复分到相邻列。
+    const rank = index => {
+      const seq = measuredAt(list[index], index)?.seq;
+      return Number.isFinite(seq) ? seq : index;
+    };
+    // 横图可以改变放置顺序。无跨列卡或原顺序完全一致时直接复用，免去 15k 级排序与校验。
+    let indices;
+    if (previous === state.placements && previous.length === listLen && state.placementOrder.length === listLen) {
+      if (state.layoutSpans) {
+        let sameOrder = true;
+        for (let i = 0; i < listLen; i++) {
+          if (previous[i]?.entry !== list[i]) { sameOrder = false; break; }
+        }
+        if (sameOrder) indices = state.placementOrder;
+      }
+    } else if (previous) {
+      let needsSort = false;
+      for (let i = 0; i < listLen; i++) {
+        if (rank(i) !== i) { needsSort = true; break; }
+      }
+      if (needsSort) indices = Array.from(list.keys()).sort((a, b) => rank(a) - rank(b) || a - b);
+    }
+    for (let i = 0; i < listLen; i++) {
+      const index = indices ? indices[i] : i;
+      const entry = list[index];
+      const measured = measuredAt(entry, index);
+      const hasImg = hasEntryImage(entry);
+      const wanted = hasImg && n >= CARD_SPAN_MIN_COLUMNS ? Math.min(cardSpanKnown(entry), n) : 1;
+      const previousSpan = measured?.span || 1;
+      const span = measured && previousSpan <= wanted ? previousSpan : wanted;
+      const kept = measured && previousSpan === span && measured.col + span <= n;
+      place(sizeFor(entry, index, span, measured, masonryActions.favoriteBadgeHeight(entry), hasImg), kept ? measured.col : bestSpanColumn(colHeights, span).col);
     }
   } else {
     const tolerance = itemWidth * SPAN_LEVEL_TOLERANCE;
@@ -619,20 +668,25 @@ export function computeLayout({ previous, preserveColumns = false } = {}) {
         if (spot.gap > tolerance && !expired) return;
         pending.shift();
         if (spot.gap > fallbackGap) {
-          const narrow = sizeFor(head.item.entry, head.item.index, 1, head.item.measured);
+          const narrow = sizeFor(head.item.entry, head.item.index, 1, head.measured, head.item.badgeHeight, true);
           place(narrow, shortestIndex(colHeights));
         } else {
           place(head.item, spot.col);
         }
       }
     };
-    for (const item of sized) {
-      step = item.index;
-      if (item.span > 1) pending.push({ item });
+    for (let index = 0; index < listLen; index++) {
+      const entry = list[index];
+      const measured = measuredAt(entry, index);
+      const hasImg = hasEntryImage(entry);
+      const span = hasImg && n >= CARD_SPAN_MIN_COLUMNS ? Math.min(cardSpanKnown(entry), n) : 1;
+      const item = sizeFor(entry, index, span, measured, masonryActions.favoriteBadgeHeight(entry), hasImg);
+      step = index;
+      if (item.span > 1) pending.push({ item, measured });
       else place(item, shortestIndex(colHeights));
-      flush();
+      if (pending.length) flush();
     }
-    flush(true);
+    if (pending.length) flush(true);
   }
 
   state.placements = placements;
@@ -641,9 +695,10 @@ export function computeLayout({ previous, preserveColumns = false } = {}) {
   state.layoutSpans = hasSpans;
   state.colN = n;
   state.itemWidth = itemWidth;
-  lastLayoutWidth = width;
   lastLayoutConfig = cfg;
-  const totalHeight = placements.length ? Math.max(...colHeights) - cfg.gap : 0;
+  let maxCol = 0;
+  for (let i = 0; i < n; i++) if (colHeights[i] > maxCol) maxCol = colHeights[i];
+  const totalHeight = placements.length ? maxCol - cfg.gap : 0;
   m.style.height = `${Math.max(0, Math.ceil(totalHeight))}px`;
 }
 
@@ -659,27 +714,46 @@ export function shortestIndex(values) {
    下限放到 0.36，超宽横图完整显示。 */
 const SPAN_IMAGE_MIN_RATIO = 0.36;
 
-export function estimateImageHeight(e, width, span = 1) {
-  if (!hasEntryImage(e)) return 0;
-  const iw = Number(e.imageWidth || e.width || e.thumbWidth);
-  const ih = Number(e.imageHeight || e.height || e.thumbHeight);
+function estimateImageHeightKnown(e, width, span, cfg) {
+  const iw = +(e.imageWidth || e.width || e.thumbWidth) || 0;
+  const ih = +(e.imageHeight || e.height || e.thumbHeight) || 0;
   const ratio = iw > 0 && ih > 0 ? ih / iw : DEFAULT_IMAGE_RATIO;
-  const cfg = densityConfig();
   const minRatio = span > 1 ? SPAN_IMAGE_MIN_RATIO : 0.55;
-  return Math.round(Math.min(width * clamp(ratio, minRatio, cfg.imageMaxRatio || 1.9), cfg.imageMaxHeight || Infinity));
+  const maxRatio = cfg.imageMaxRatio || 1.9;
+  const clamped = ratio < minRatio ? minRatio : ratio > maxRatio ? maxRatio : ratio;
+  const h = width * clamped;
+  const maxH = cfg.imageMaxHeight || Infinity;
+  return Math.round(h < maxH ? h : maxH);
 }
 
-/* 估高是 computeLayout 的热点：每次搜索/筛选都要对**全部命中条目**跑一遍，而 textUnits 是逐字符正则。
-   实测（桌面 Node）5546 条约 17ms、11084 条约 37ms、全站搜索合并 29078 条约 94ms，中端手机再乘 4~6 倍——
-   正好对上 RUM 里 #search 键盘输入 INP P75 528ms。而虚拟滚动只渲染约 20 张卡，算出来的绝大多数当场丢弃。
-   同一条目在宽度/密度不变时结果恒定，按 entry 缓存即可（沿用 search.js searchableTextCache 的套路）。
-   ⚠ 返回的是共享对象，调用方只读不改；本地编辑改词条后要调 invalidateBodyMetrics。 */
+export function estimateImageHeight(e, width, span = 1, cfg = densityConfig()) {
+  if (!hasEntryImage(e)) return 0;
+  return estimateImageHeightKnown(e, width, span, cfg);
+}
+
+/* 估高用于全部匹配条目。条目缓存分别保留最新布局的估高与不依赖卡宽的文案单位数。
+   同宽时可沿用实测高度，变宽时只重算折行。返回的估高对象只读，编辑词条后使整个缓存失效。 */
 const bodyMetricsCache = new WeakMap();
 
-function cardTitleOf(entry) {
-  const artistTitle = !state.favoritesView && !state.siteSearchView
-    && supportsArtistStyles(state.codex) && styleActive(state.codex) && entry.styleArtistTitle;
-  return artistTitle || entry.title;
+function useArtistCardTitles() {
+  return !state.favoritesView && !state.siteSearchView && supportsArtistStyles(state.codex) && styleActive(state.codex);
+}
+
+function cardTitleOf(entry, artistTitles = useArtistCardTitles()) {
+  return (artistTitles && entry.styleArtistTitle) || entry.title;
+}
+
+function cardBodyContext(cfg) {
+  const artistBookScope = !state.favoritesView && !state.siteSearchView && styleActive(state.codex);
+  return {
+    cfg,
+    density: state.density,
+    sdMode: state.sdMode,
+    artistBookScope,
+    artistTitles: artistBookScope && supportsArtistStyles(state.codex),
+    hideCommunityImageTags: state.density === 'compact' && !currentPromptHighlightTerms().length,
+    touch: isTouchPrimaryInput(),
+  };
 }
 
 export function invalidateBodyMetrics(e) {
@@ -692,21 +766,19 @@ function shortCommunityModel(model) {
   return text.replace(/^(?:NovelAI|NAI)\s+/i, '').replace(/^v(?=\d)/, 'V');
 }
 
-function estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideTags, touchLike }) {
-  const compact = state.density === 'compact';
-  const comfort = state.density === 'comfort';
+function estimateCommunityBodyMetrics(e, width, { cfg, density }, badgeHeight, titleUnits, promptLines, touchLike) {
+  const compact = density === 'compact';
+  const comfort = density === 'comfort';
   const padX = cfg.mobile ? (compact ? 8 : 9) : (compact ? 9 : comfort ? 13 : 11);
   const padY = cfg.mobile ? (compact ? 13 : 16) : (compact ? 14 : comfort ? 21 : 19);
   const contentWidth = Math.max(100, width - padX * 2);
   const titleCharWidth = compact ? 12 : comfort ? 13.8 : 13;
   const maxTitleLines = compact ? 1 : 2;
   const titleLineHeight = compact ? 16.5 : comfort ? 19.5 : 18;
-  const titleLines = clamp(Math.ceil(textUnits(title) / Math.max(8, Math.floor(contentWidth / titleCharWidth))), 1, maxTitleLines);
+  const titleLines = clamp(Math.ceil(titleUnits / Math.max(8, Math.floor(contentWidth / titleCharWidth))), 1, maxTitleLines);
   const titleHeight = titleLines * titleLineHeight;
-  const promptText = entryPromptText(e).trim();
-  const hasTags = !hideTags && Boolean(promptText);
-  const tagsHeight = !hasTags ? 0 : (comfort || compact
-    ? (estimateTagLines(promptText, contentWidth, cfg) > 1 ? 34 : 17)
+  const tagsHeight = !promptLines?.length ? 0 : (comfort || compact
+    ? (estimateWrappedTagLines(promptLines, contentWidth, cfg) > 1 ? 34 : 17)
     : 16);
   const titleGap = tagsHeight ? 3 : 0;
   const sourceHeight = e.refEntry ? 26 : 0;
@@ -724,51 +796,86 @@ function estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideT
 }
 
 export function estimateBodyMetrics(e, width) {
-  const badgeHeight = masonryActions.favoriteBadgeHeight(e);
-  const cfg = densityConfig();
-  const title = cardTitleOf(e);
-  const hideImageTags = e.communityId
-    ? state.density === 'compact' && !currentPromptHighlightTerms().length
-    : cfg.hideImageTags;
-  const hideTags = (hideImageTags && hasEntryImage(e)) || masonryActions.leanCard(e);
-  const touchLike = Boolean(e.communityId && e.communityFeatures?.likes === true && isTouchPrimaryInput());
-  const cached = bodyMetricsCache.get(e);
-  if (cached && cached.width === width && cached.config === cfg && cached.badgeHeight === badgeHeight
-    && cached.sdMode === state.sdMode && cached.title === title && cached.hideTags === hideTags
-    && cached.touchLike === touchLike) return cached.value;
-  if (e.communityId) {
-    const value = estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideTags, touchLike });
-    bodyMetricsCache.set(e, { width, config: cfg, badgeHeight, sdMode: state.sdMode, title, hideTags, touchLike, value });
-    return value;
+  return estimateCardBody(e, width, cardBodyContext(densityConfig()), masonryActions.favoriteBadgeHeight(e));
+}
+
+function estimateCardBody(e, width, context, badgeHeight, hasImg = hasEntryImage(e)) {
+  const { cfg, sdMode, artistBookScope, artistTitles, hideCommunityImageTags, touch } = context;
+  const title = cardTitleOf(e, artistTitles);
+  const hideImageTags = e.communityId ? hideCommunityImageTags : cfg.hideImageTags;
+  const hideTags = (hideImageTags && hasImg) || masonryActions.leanCard(e, artistBookScope);
+  const touchLike = Boolean(e.communityId && e.communityFeatures?.likes === true && touch);
+  let cached = bodyMetricsCache.get(e);
+  const sameInputs = Boolean(cached && cached.config === cfg && cached.badgeHeight === badgeHeight
+    && cached.sdMode === sdMode && cached.title === title && cached.hideTags === hideTags
+    && cached.touchLike === touchLike);
+  if (sameInputs && cached.width === width) return cached.value;
+
+  if (!cached) {
+    cached = { titleUnits: textUnits(title) };
+    bodyMetricsCache.set(e, cached);
+  } else if (cached.title !== title) {
+    cached.titleUnits = textUnits(title);
   }
-  const contentWidth = Math.max(120, width - cfg.bodyPadX * 2);
-  const titleWidth = cfg.mobile ? Math.max(1, width - 2 - cfg.bodyPadX * 2 - (cfg.titleActionWidth || 26)) : contentWidth;
-  const titleLines = clamp(Math.ceil(textUnits(title) / Math.max(8, Math.floor(titleWidth / cfg.titleCharWidth))), 1, cfg.maxTitleLines || 2);
-  const titleHeight = Math.max(cfg.mobile ? (cfg.titleMinHeight || 20) : 0, titleLines * cfg.titleLineHeight);
-  const tagsHeight = hideTags ? 0
-    : clamp(estimateTagLines(entryPromptText(e), contentWidth, cfg) * cfg.tagLineHeight + cfg.tagPaddingY, cfg.minTagHeight, cfg.maxTagHeight);
-  const titleGap = tagsHeight ? cfg.titleGap : 0;
-  const footGap = cfg.footGap;
-  const footHeight = cfg.mobile ? cfg.footHeight : (e.negative ? cfg.footHeightNegative : cfg.footHeight);
-  const value = {
-    height: Math.ceil(cfg.bodyPadTop + titleHeight + titleGap + tagsHeight + footGap + footHeight + badgeHeight + cfg.bodyPadBottom),
-    tagsHeight,
-  };
-  bodyMetricsCache.set(e, { width, config: cfg, badgeHeight, sdMode: state.sdMode, title, hideTags, touchLike, value });
+  if (cached.sdMode !== sdMode) cached.promptLines = undefined;
+  if (!hideTags && !cached.promptLines) {
+    const prompt = entryPromptText(e, { sdMode });
+    cached.promptLines = tagLineUnits(e.communityId ? prompt.trim() : prompt);
+  }
+  const promptLines = hideTags ? undefined : cached.promptLines;
+  const value = e.communityId
+    ? estimateCommunityBodyMetrics(e, width, context, badgeHeight, cached.titleUnits, promptLines, touchLike)
+    : estimateRegularCardBody(e, width, cfg, badgeHeight, cached.titleUnits, promptLines, sameInputs ? cached.value : null);
+  cached.width = width;
+  cached.config = cfg;
+  cached.badgeHeight = badgeHeight;
+  cached.sdMode = sdMode;
+  cached.title = title;
+  cached.hideTags = hideTags;
+  cached.touchLike = touchLike;
+  cached.value = value;
   return value;
 }
 
+function estimateRegularCardBody(e, width, cfg, badgeHeight, titleUnits, promptLines, prevValue) {
+  const contentWidth = Math.max(120, width - cfg.bodyPadX * 2);
+  const titleWidth = cfg.mobile ? Math.max(1, width - 2 - cfg.bodyPadX * 2 - (cfg.titleActionWidth || 26)) : contentWidth;
+  const titleLines = clamp(Math.ceil(titleUnits / Math.max(8, Math.floor(titleWidth / cfg.titleCharWidth))), 1, cfg.maxTitleLines || 2);
+  const titleHeight = Math.max(cfg.mobile ? (cfg.titleMinHeight || 20) : 0, titleLines * cfg.titleLineHeight);
+  const tagsHeight = !promptLines ? 0
+    : clamp(estimateWrappedTagLines(promptLines, contentWidth, cfg) * cfg.tagLineHeight + cfg.tagPaddingY, cfg.minTagHeight, cfg.maxTagHeight);
+  const titleGap = tagsHeight ? cfg.titleGap : 0;
+  const footGap = cfg.footGap;
+  const footHeight = cfg.mobile ? cfg.footHeight : (e.negative ? cfg.footHeightNegative : cfg.footHeight);
+  const height = Math.ceil(cfg.bodyPadTop + titleHeight + titleGap + tagsHeight + footGap + footHeight + badgeHeight + cfg.bodyPadBottom);
+  if (prevValue && prevValue.height === height && prevValue.tagsHeight === tagsHeight) return prevValue;
+  return { height, tagsHeight };
+}
+
 export function estimateTagLines(text, width, cfg = densityConfig()) {
+  return estimateWrappedTagLines(tagLineUnits(String(text || '')), width, cfg);
+}
+
+function tagLineUnits(text) {
+  return text ? text.split(/\n+/).map(textUnits) : [];
+}
+
+function estimateWrappedTagLines(lineUnits, width, cfg) {
   const perLine = Math.max(18, Math.floor(width / cfg.tagCharWidth));
-  const lines = String(text || '').split(/\n+/).reduce((sum, line) => {
-    return sum + Math.max(1, Math.ceil(textUnits(line) / perLine));
-  }, 0);
+  let lines = 0;
+  for (const units of lineUnits) {
+    lines += Math.max(1, Math.ceil(units / perLine));
+    if (lines >= cfg.maxTagLines) return cfg.maxTagLines;
+  }
   return clamp(lines, 1, cfg.maxTagLines);
 }
 
 export function textUnits(text) {
   let units = 0;
-  for (const ch of String(text || '')) units += /[\u4e00-\u9fff]/.test(ch) ? 2 : 1;
+  for (const ch of String(text || '')) {
+    const code = ch.charCodeAt(0);
+    units += code >= 0x4e00 && code <= 0x9fff ? 2 : 1;
+  }
   return units;
 }
 
@@ -784,15 +891,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && document
   window.addEventListener('load', () => cardImageQueue.pump(), { once: true });
 }
 
-let relayoutTimer = 0;
-let relayoutAnimTimer = 0;
-let relayoutQueuedAnimate = false;
-let relayoutAnimating = false;
-let lastRelayoutAt = 0;
-// 容器开合期间只消费终态宽度，筛选／新建虚拟卡片也不能退回动画的中间宽度。
-let containerLayoutWidth = null;
-let lastLayoutWidth = 0;
+const RESIZE_SETTLE_MS = 180;
+let resizeFrame = 0;
+let resizeSettleTimer = 0;
+let lastViewportWidth = 0;
+let lastViewportHeight = 0;
 let lastLayoutConfig = null;
+const relayoutAnimations = new Map();
+let relayoutKeptNodes = null;
 export function scheduleVirtualUpdate() {
   if (virtualRaf) return;
   virtualRaf = requestAnimationFrame(() => {
@@ -855,11 +961,10 @@ export function refreshCardPrompts() {
     if (!entry?.characterPrompts?.length) continue;
     renderHighlightedText(node.querySelector('.card-tags'), entryPromptText(entry), highlightTerms);
   }
-  relayoutVisible();
-  restoreMasonryAnchor(anchor);
+  relayoutVisible({ anchor });
 }
 
-export function updateVirtualCards(force = false) {
+export function updateVirtualCards(force = false, { measure = !resizeSettleTimer, entryMotion = !resizeSettleTimer } = {}) {
   const m = $('#masonry');
   if (!m || !state.placements.length) {
     state.rendered = 0;
@@ -896,20 +1001,22 @@ export function updateVirtualCards(force = false) {
       state.nodes.set(placement.index, node);
       m.appendChild(node);
       // 新节点还没有尺寸过渡，首次测高须在这一帧完成，不能留到重排收尾。
-      calibrations.push({ node, placement });
+      if (measure) calibrations.push({ node, placement });
     } else if (force) {
       updateCardPosition(node, placement);
-      if (!relayoutAnimating) calibrations.push({ node, placement });
+      if (measure) calibrations.push({ node, placement });
     }
     if (node._imageJob) {
       node._imageJob.placement = placement;
-      node._imageJob.retier(placement.width);
-      applyCardImageLoadPolicy(node, placement);
+      if (measure) {
+        node._imageJob.retier(placement.width);
+        applyCardImageLoadPolicy(node, placement);
+      }
     }
     const nearViewport = placement.top + placement.height >= entryTop && placement.top <= entryBottom;
     if (node.dataset.entryPending === '1' && nearViewport) {
       delete node.dataset.entryPending;
-      if (suppressThisBatch) {
+      if (suppressThisBatch || !entryMotion) {
         state.seenAnimated.add(`${state.codex.id}:${placement.entry.id}`);
         settleCardEntry(node, { immediate: true });
       } else {
@@ -925,9 +1032,8 @@ export function updateVirtualCards(force = false) {
 
   for (const [index, node] of state.nodes) {
     if (next.has(index)) continue;
-    if (force && relayoutAnimating) {
-      const placement = state.placements[index];
-      if (placement) updateCardPosition(node, placement);
+    if (relayoutKeptNodes?.has(node)) {
+      if (force && state.placements[index]) updateCardPosition(node, state.placements[index]);
       continue;
     }
     cleanupCard(node);
@@ -940,7 +1046,8 @@ export function updateVirtualCards(force = false) {
   // 批量校准可能让缓冲区边缘的 placement 进出范围；下一帧按新位置收敛虚拟节点。
   if (layoutChanged) scheduleVirtualUpdate();
   syncCardDblclickHint();
-  updateReadingSpy();   // 借这里现成的 rAF 滚动节流驱动目录浏览指示条
+  if (measure) updateReadingSpy();   // 连续缩放收尾后，再同步目录浏览指示条
+  return layoutChanged;
 }
 
 export function makeCard(placement) {
@@ -1289,20 +1396,35 @@ export function refreshCopyHints() {
 }
 
 export function updateCardPosition(node, placement) {
-  node.style.width = `${placement.width}px`;
-  node.style.height = `${placement.height}px`;
-  node.style.setProperty('--card-x', `${placement.left}px`);
-  node.style.setProperty('--card-y', `${placement.top}px`);
-  if (!node.style.getPropertyValue('--entry-offset')) node.style.setProperty('--entry-offset', '0px');
+  const s = node.style;
+  const nextWidth = `${placement.width}px`;
+  const nextHeight = `${placement.height}px`;
+  const nextX = `${placement.left}px`;
+  const nextY = `${placement.top}px`;
+  if (s.width !== nextWidth) s.width = nextWidth;
+  if (s.height !== nextHeight) s.height = nextHeight;
+  if (node._cardX !== nextX) { node._cardX = nextX; s.setProperty('--card-x', nextX); }
+  if (node._cardY !== nextY) { node._cardY = nextY; s.setProperty('--card-y', nextY); }
+  if (!s.getPropertyValue('--entry-offset')) s.setProperty('--entry-offset', '0px');
   // 末尾的 --card-tilt 是悬停倾斜的槽（card-depth.js），只有活动卡有值；空后备让静止卡的 transform 与原来逐字相同
-  node.style.transform = 'translate3d(var(--card-x), calc(var(--card-y) + var(--entry-offset, 0px)), 0) var(--card-tilt,)';
+  if (!node._hasTransformTpl) {
+    node.style.transform = 'translate3d(var(--card-x), calc(var(--card-y) + var(--entry-offset, 0px)), 0) var(--card-tilt,)';
+    node._hasTransformTpl = true;
+  }
   const wrap = node.querySelector('.card-img-wrap');
-  if (wrap && placement.imageHeight) wrap.style.height = `${placement.imageHeight}px`;
+  if (wrap && placement.imageHeight) {
+    const nextImgH = `${placement.imageHeight}px`;
+    if (wrap.style.height !== nextImgH) wrap.style.height = nextImgH;
+  }
   const tags = node.querySelector('.card-tags');
   if (tags) {
     const emptyHub = Boolean(placement.entry?.communityId && !entryPromptText(placement.entry).trim());
-    tags.hidden = emptyHub || masonryActions.leanCard(placement.entry);
-    tags.style.height = placement.entry?.communityId ? 'auto' : `${placement.tagsHeight}px`;
+    const nextHidden = emptyHub || masonryActions.leanCard(placement.entry);
+    if (tags.hidden !== nextHidden) tags.hidden = nextHidden;
+    if (!nextHidden) {
+      const nextTagsH = placement.entry?.communityId ? 'auto' : `${placement.tagsHeight}px`;
+      if (tags.style.height !== nextTagsH) tags.style.height = nextTagsH;
+    }
   }
 }
 
@@ -1336,7 +1458,7 @@ function introFocusCount() {
 }
 
 export function maybeAnimateCardEntry(node, placement) {
-  if (prefersReducedMotion() || relayoutAnimating || !state.codex) return;
+  if (prefersReducedMotion() || relayoutKeptNodes || !state.codex) return;
   /* 急滑门控：滚得比阈值快时直接落终态。快速掠过的卡还去演一遍显影，只会糊成一片拖影。
      换书落地时不看它：接力那一下 scrollTo(0) 会被采样成「瞬移」，整批首屏卡就丢了进场。 */
   if (!switchHold && isFlinging()) return;
@@ -1556,9 +1678,10 @@ function measureCardHeights(cards) {
     });
   }
 
-  // 写阶段 1：先让整批标签恢复自然高度，中间不穿插任何尺寸读取。
+  // 写阶段 1：只对可见标签恢复自然高度，跳过已隐藏的 .card-tags（免去无意义的样式脏标记）。
+  const artistBookScope = !state.favoritesView && !state.siteSearchView && styleActive(state.codex);
   for (const card of prepared) {
-    if (card.tags) card.tags.style.height = 'auto';
+    if (card.tags && !card.tags.hidden) card.tags.style.height = 'auto';
   }
 
   // 读阶段：第一张卡会结算上面的整批写入，随后读取不再反复弄脏布局。
@@ -1570,9 +1693,9 @@ function measureCardHeights(cards) {
     let tagsHeight = card.placement.tagsHeight;
     if (entry?.communityId) {
       tagsHeight = naturalTagsBoxHeight; // 共创的摘要由 CSS 按密度档位截断或收起，直接取真实盒高。
-    } else if ((cfg.hideImageTags && hasEntryImage(entry)) || masonryActions.leanCard(entry)) {
+    } else if ((cfg.hideImageTags && hasEntryImage(entry)) || masonryActions.leanCard(entry, artistBookScope)) {
       tagsHeight = 0;
-    } else if (card.tags) {
+    } else if (card.tags && !tagsHidden) {
       tagsHeight = clamp(naturalTagsHeight, cfg.minTagHeight, cfg.maxTagHeight);
     }
     const imageHeight = card.wrap && !card.wrap.hidden && getComputedStyle(card.wrap).display !== 'none'
@@ -1581,11 +1704,12 @@ function measureCardHeights(cards) {
     const naturalBodyHeight = card.body ? layoutHeight(card.body) : 0;
     // body 是在 tags:auto 时读取的；扣掉自然标签盒、加回钳制后的盒高，
     // 即可保持旧版“先钳制标签再量 body”的结果，又不引入第二轮布局读取。
-    const bodyHeight = card.tags
+    const bodyHeight = card.tags && !tagsHidden
       ? Math.max(0, naturalBodyHeight - naturalTagsBoxHeight + tagsHeight)
       : naturalBodyHeight;
     return {
       ...card,
+      tagsHidden,
       naturalTagsHeight,
       tagsHeight,
       imageHeight,
@@ -1602,13 +1726,19 @@ function layoutHeight(el) {
 
 export function calibrateCardHeights(cards) {
   const measurements = measureCardHeights(cards);
-  // 写阶段 2：统一落标签高度，再一次性修正各列后续 placement。
+  // 写阶段 2：只对可见且变化的标签回写高度，避免在无高度变化时弄脏布局触发 playRelayout 二次强排。
   const heightChanges = [];
   for (const measurement of measurements) {
-    const { tags, placement, naturalTagsHeight, tagsHeight, measuredHeight } = measurement;
+    const { tags, tagsHidden, placement, naturalTagsHeight, tagsHeight, measuredHeight } = measurement;
     if (tags) {
-      tags.style.height = placement.entry?.communityId ? 'auto' : `${tagsHeight}px`;
-      tags.classList.toggle('is-clipped', !placement.entry?.communityId && naturalTagsHeight > tagsHeight + 1);
+      if (!tagsHidden) {
+        const nextTagsH = placement.entry?.communityId ? 'auto' : `${tagsHeight}px`;
+        if (tags.style.height !== nextTagsH) tags.style.height = nextTagsH;
+        const nextClipped = !placement.entry?.communityId && naturalTagsHeight > tagsHeight + 1;
+        if (!tags.classList.contains || tags.classList.contains('is-clipped') !== nextClipped) {
+          tags.classList.toggle('is-clipped', nextClipped);
+        }
+      }
       placement.tagsHeight = tagsHeight;
     }
     if (measuredHeight > 0 && Math.abs(measuredHeight - placement.height) > 2) {
@@ -1887,112 +2017,165 @@ export function imageKey(e, url) {
   return `${state.codex.id}:${e.id}:${e.assetRev || ''}:${url}`;
 }
 
-function containerLayoutChanged() {
-  const { width, cfg } = layoutMetrics();
-  return width !== lastLayoutWidth || cfg !== lastLayoutConfig;
+function gridChanged({ cfg, n, itemWidth }) {
+  return cfg !== lastLayoutConfig || n !== state.colN || itemWidth !== state.itemWidth;
 }
 
-// 调用方先同步设置容器终态，再播放容器自己的动画；卡片只提交一次终态布局。
-export function beginMasonryResize() {
-  clearTimeout(relayoutTimer);
-  relayoutTimer = 0;
-  relayoutQueuedAnimate = false;
-  containerLayoutWidth = $('#masonry').clientWidth || $('#main').clientWidth;
-  lastRelayoutAt = performance.now();
-  relayoutVisible({ animate: true });
+function stopResize() {
+  if (resizeFrame) cancelAnimationFrame(resizeFrame);
+  if (resizeSettleTimer) $('#masonry')?.classList.remove('is-sizing');
+  clearTimeout(resizeSettleTimer);
+  resizeFrame = resizeSettleTimer = 0;
 }
 
-export function endMasonryResize() {
-  containerLayoutWidth = null;
-  // 真窗口缩放／断点切换可能改了终态；普通动画收尾的相同宽度不再排第二次。
-  scheduleRelayout(true);
+function settleRelayoutMotion(m) {
+  for (const animation of relayoutAnimations.values()) animation.cancel();
+  relayoutAnimations.clear();
+  relayoutKeptNodes = null;
+  m?.classList.remove('is-relayouting');
 }
 
-export function scheduleRelayout(animate = true) {
-  if (containerLayoutWidth !== null || !containerLayoutChanged()) return;
-  relayoutQueuedAnimate = relayoutQueuedAnimate || animate;
-  if (relayoutTimer) return;
-  const now = performance.now();
-  const delay = Math.max(0, RELAYOUT_INTERVAL - (now - lastRelayoutAt));
-  relayoutTimer = window.setTimeout(() => {
-    relayoutTimer = 0;
-    lastRelayoutAt = performance.now();
-    if (containerLayoutWidth === null && containerLayoutChanged()) {
-      relayoutVisible({ animate: relayoutQueuedAnimate });
-    }
-    relayoutQueuedAnimate = false;
-  }, delay);
-}
-
-export function startRelayoutAnimation() {
-  const m = $('#masonry');
-  if (!m) return;
-  if (prefersReducedMotion() || document.documentElement.classList.contains('motion-off')) {
-    clearTimeout(relayoutAnimTimer);
-    relayoutAnimating = false;
-    m.classList.remove('is-relayouting');
-    return;
+function captureRelayoutRects() {
+  const rects = new Map();
+  const visible = new Set();
+  if (prefersReducedMotion() || document.documentElement.classList.contains('motion-off')) return { rects, visible };
+  const vh = window.innerHeight;
+  for (const node of state.nodes.values()) {
+    if (node.isConnected === false) continue;
+    const box = node.getBoundingClientRect();
+    rects.set(node, box);
+    if (box.bottom > 0 && box.top < vh) visible.add(node);
   }
-  relayoutAnimating = true;
+  return { rects, visible };
+}
+
+function prepareRelayoutMotion(m, before) {
+  settleRelayoutMotion(m);
+  if (!before?.rects?.size) return;
+  relayoutKeptNodes = before.visible;
   m.classList.add('is-relayouting');
-  // Make sure the transition class is active before the new transforms land.
-  void m.offsetWidth;
-  clearTimeout(relayoutAnimTimer);
-  relayoutAnimTimer = window.setTimeout(() => {
-    relayoutAnimating = false;
-    m.classList.remove('is-relayouting');
-    updateVirtualCards(true);
-  }, RELAYOUT_ANIM_MS + 80);
 }
 
-export function relayoutVisible({ animate = false } = {}) {
-  if (!state.codex) return;
-  finishBlockingMotion();
-  const { m, cfg, n, itemWidth } = layoutMetrics();
-  // 列数和卡宽不变时沿用这张卡上次的跨列数（含退回单列的横图），否则按新列数重算。
-  const sameGrid = n === state.colN && itemWidth === state.itemWidth;
-  const spanOf = placement => (sameGrid ? (placement.span || 1) : Math.min(cardSpan(placement.entry, n), n));
-  const cardWidthOf = placement => spanWidth(spanOf(placement), itemWidth, cfg.gap);
-  const previous = new Map(state.placements.map(p => [p.entry, p]));
-  // 先读当前视觉几何；连续 resize 打断上一轮时，要从半途接着移动。
-  const cards = [...state.nodes].map(([index, node]) => {
-    const placement = state.placements[index];
-    const visual = getComputedStyle(node);
-    const wrap = node.querySelector('.card-img-wrap');
-    const tags = node.querySelector('.card-tags');
-    return {
-      node, placement, wrap, tags,
-      width: visual.width, height: visual.height, transform: visual.transform,
-      imageHeight: wrap ? getComputedStyle(wrap).height : '',
-      tagsHeight: tags ? getComputedStyle(tags).height : '',
-    };
-  });
-  // 在同一任务内试排目标宽度、批量测高、恢复起点；浏览器只画最终那次过渡。
-  m.classList.add('is-measuring');
-  try {
-    for (const card of cards) {
-      const cardWidth = cardWidthOf(card.placement);
-      card.node.style.width = `${cardWidth}px`;
-      if (card.wrap) card.wrap.style.height = `${estimateImageHeight(card.placement.entry, cardWidth, spanOf(card.placement))}px`;
-    }
-    for (const measurement of measureCardHeights(cards)) {
-      const { placement, measuredHeight, tagsHeight, imageHeight } = measurement;
-      const cardWidth = cardWidthOf(placement);
-      previous.set(placement.entry, {
-        ...placement, width: cardWidth, height: measuredHeight, tagsHeight, imageHeight,
-        bodyMetrics: estimateBodyMetrics(placement.entry, cardWidth),
-      });
-    }
-  } finally {
-    for (const card of cards) {
-      Object.assign(card.node.style, { width: card.width, height: card.height, transform: card.transform });
-      if (card.wrap) card.wrap.style.height = card.imageHeight;
-      if (card.tags) card.tags.style.height = card.tagsHeight;
-    }
-    void m.offsetWidth;
-    m.classList.remove('is-measuring');
+function playRelayout(m, before, duration = 320) {
+  const vh = window.innerHeight;
+  const moves = [];
+  for (const [node, start] of before.rects) {
+    if (!node.isConnected) continue;
+    const end = node.getBoundingClientRect();
+    const startsInView = start.bottom > 0 && start.top < vh;
+    const endsInView = end.bottom > 0 && end.top < vh;
+    if (!startsInView && !endsInView) continue;
+    const x = start.left - end.left;
+    const y = start.top - end.top;
+    if (Math.abs(x) >= 1 || Math.abs(y) >= 1) moves.push({ node, x, y });
   }
-  if (animate) startRelayoutAnimation();
-  computeLayout({ previous, preserveColumns: true });
-  updateVirtualCards(true);
+  for (const { node, x, y } of moves) {
+    // 卡片基础坐标在 transform 上，独立 translate 无需 composite:'add' 即可与之叠加，
+    // 且默认 replace 模式才能进入 Chromium GPU 合成线程（add 会触发 compositeFailed 退回主线程重绘）。
+    const animation = animateUi(node, [
+      { translate: `${x}px ${y}px` },
+      { translate: '0 0' },
+    ], { duration });
+    if (!animation) continue;
+    relayoutAnimations.set(node, animation);
+    const finish = () => {
+      if (relayoutAnimations.get(node) !== animation) return;
+      relayoutAnimations.delete(node);
+      if (relayoutAnimations.size) return;
+      settleRelayoutMotion(m);
+      scheduleVirtualUpdate();
+    };
+    animation.finished.then(finish, finish);
+  }
+  if (!relayoutAnimations.size) {
+    settleRelayoutMotion(m);
+    scheduleVirtualUpdate();
+  }
+}
+
+function readingAnchor() {
+  const m = $('#masonry');
+  if (m && window.scrollY > 0 && m.getBoundingClientRect().top < Math.min(window.innerHeight * .32, 240)) {
+    return captureMasonryAnchor();
+  }
+  return null;
+}
+
+// 左右栏瞬间交出最终占位。卡片按自己的屏幕坐标播放位移，面板动画不改变布局宽度。
+export function relayoutForPanelChange(change) {
+  const before = state.codex ? captureRelayoutRects() : null;
+  const anchor = state.codex ? readingAnchor() : null;
+  const result = change();
+  if (state.codex) {
+    const metrics = layoutMetrics();
+    if (gridChanged(metrics)) relayoutVisible({ before, anchor, metrics, stableColumns: true });
+  }
+  return result;
+}
+
+export function scheduleMasonryResize() {
+  if (resizeFrame) return;
+  resizeFrame = requestAnimationFrame(() => {
+    resizeFrame = 0;
+    const viewportChanged = window.innerWidth !== lastViewportWidth || window.innerHeight !== lastViewportHeight;
+    lastViewportWidth = window.innerWidth;
+    lastViewportHeight = window.innerHeight;
+    if (!state.codex) return;
+    const metrics = layoutMetrics();
+    if (!gridChanged(metrics)) {
+      if (viewportChanged) updateVirtualCards();
+      return;
+    }
+    const { m, n, cfg } = metrics;
+    const rearranged = n !== state.colN || cfg !== lastLayoutConfig;
+    const before = rearranged ? captureRelayoutRects() : null;
+    const anchor = readingAnchor();
+    finishBlockingMotion();
+    // 换列时从当前画面接力。同列后续更新终点，保留正在播放的叠加位移。
+    if (rearranged) prepareRelayoutMotion(m, before);
+    clearTimeout(resizeSettleTimer);
+    resizeSettleTimer = window.setTimeout(() => {
+      resizeSettleTimer = 0;
+      const finalAnchor = readingAnchor();
+      if (updateVirtualCards(true, { entryMotion: false })) restoreMasonryAnchor(finalAnchor);
+      m.classList.remove('is-sizing');
+    }, RESIZE_SETTLE_MS);
+    m.classList.add('is-sizing');
+    computeLayout({ previous: state.placements, preserveColumns: true, stableColumns: true, metrics });
+    restoreMasonryAnchor(anchor);
+    updateVirtualCards(true);
+    if (before?.rects?.size) playRelayout(m, before, 220);
+  });
+}
+
+export function relayoutVisible({
+  animate = false, anchor = null, before = animate ? captureRelayoutRects() : null,
+  metrics = layoutMetrics(), stableColumns = false,
+} = {}) {
+  if (!state.codex) return;
+  const { m } = metrics;
+  const hasFlip = Boolean(before?.rects?.size);
+  stopResize();
+  finishBlockingMotion();
+  prepareRelayoutMotion(m, before);
+  // 有 FLIP 时已带 .is-relayouting，覆盖同一批门控，避免同帧反复增删 .is-sizing 造成全子树样式重算。
+  if (!hasFlip) m.classList.add('is-sizing');
+  computeLayout({ previous: state.placements, preserveColumns: true, stableColumns, metrics });
+  restoreMasonryAnchor(anchor);
+  if (updateVirtualCards(true, { entryMotion: !hasFlip })) restoreMasonryAnchor(anchor);
+  if (hasFlip) playRelayout(m, before);
+  if (!hasFlip) m.classList.remove('is-sizing');
+}
+
+function settleInterruptedRelayout() {
+  if (!relayoutKeptNodes) return;
+  settleRelayoutMotion($('#masonry'));
+  scheduleVirtualUpdate();
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  window.matchMedia?.('(prefers-reduced-motion: reduce)')?.addEventListener?.('change', settleInterruptedRelayout);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) settleInterruptedRelayout();
+  });
 }

@@ -1585,7 +1585,9 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(indexSource, /id="sidebar"[\s\S]*id="sidebarBackdrop"[\s\S]*id="main"/);
   assert.match(stylesSource, /\.sidebar:not\(\.closed\)\+\.sidebar-backdrop\{[\s\S]*z-index:24[\s\S]*touch-action:none/);
   assert.match(stylesSource, /\.tree\{overscroll-behavior:contain\}/);
-  assert.match(uiSource, /sidebarBackdrop\?\.addEventListener\('click', \(\) => \{\s*if \(!writePreference\('fadian-sidebar', 'closed'\)\) return;\s*if \(closeHistoryLayer\('mobile-sidebar'\)\) return;/);
+  assert.match(uiSource, /sidebarBackdrop\?\.addEventListener\('click', \(\) => closeMobileSidebar\(\)\)/);
+  assert.match(uiSource, /const closeMobileSidebar = [\s\S]*?writePreference\('fadian-sidebar', 'closed'\)[\s\S]*?closeHistoryLayer\('mobile-sidebar'\)/);
+  assert.match(codexUiSource, /if \(isMobile\) codexUiActions\.closeMobileSidebar\(\{ consumeLayer: routeChanged \}\)/);
   assert.doesNotMatch(indexSource, /densityQuickBtn/);
   const railActiveSource = codexUiSource.match(/export function updateRailActive\(\) \{[\s\S]*?\n\}/)?.[0] || '';
   assert.match(railActiveSource, /rail\.scrollTo\(\{[\s\S]*left,[\s\S]*top: rail\.scrollTop/);
@@ -1660,7 +1662,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
 
   // 高度预估、卡片渲染、一键复制必须共用同一个文本源，否则预览和剪贴板对不上、布局也会算错。
   const masonrySource = await readFile(new URL('../site/assets/app/masonry.js', import.meta.url), 'utf8');
-  assert.match(masonrySource, /estimateTagLines\(entryPromptText\(e\), contentWidth, cfg\)/);
+  assert.match(masonrySource, /const prompt = entryPromptText\(e, \{ sdMode \}\);\s*cached\.promptLines = tagLineUnits\([^)]*prompt/);
   assert.match(masonrySource, /renderHighlightedText\(node\.querySelector\('\.card-tags'\), entryPromptText\(e\), currentPromptHighlightTerms\(\)\)/);
   const indexSource = await readFile(new URL('../site/index.html', import.meta.url), 'utf8');
   assert.match(indexSource, /<span class="badge-char" hidden[ >]/);

@@ -166,9 +166,10 @@ export function decorateArtistPickCard(card, entry) {
   syncCard(card, pickOrder());
 }
 
-/* 单画师卡的标题已经是画师名，提示词行不再重复一遍；瀑布流估高、测高与样式用同一判断。 */
-export function leanArtistCard(entry) {
-  if (!inSingleArtistSection(entry)) return false;
+/* 单画师卡的标题已经是画师名，提示词行不再重复一遍；瀑布流估高、测高与样式用同一判断。
+   computeLayout 批量遍历时传入已提升的 bookScope 布尔值，避免对上万条词条逐条跨 DOM 查 body.edit-mode。 */
+export function leanArtistCard(entry, active = bookScope()) {
+  if (!active || entry?.path?.[0] !== SINGLE_ROOT) return false;
   return Boolean(artistOf(entry));
 }
 

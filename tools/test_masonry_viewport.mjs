@@ -16,7 +16,7 @@ globalThis.document = {
   addEventListener: () => {},
   body: { classList: { add: () => {}, remove: () => {}, toggle: () => {} } },
   documentElement: {
-    classList: { add: () => {}, remove: () => {}, toggle: () => {} },
+    classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false },
     clientHeight: 800,
     scrollHeight: 2000,
   },
@@ -42,20 +42,19 @@ const {
   CARD_DOUBLE_CLICK_MS,
   applyCardImageLoadPolicy,
   applyCardHeightChanges,
-  beginMasonryResize,
   cardImageLoadPolicy,
   cleanupCard,
   clearMasonry,
   computeLayout,
   dismissCardDblclickHint,
-  endMasonryResize,
   estimateBodyMetrics,
   estimateImageHeight,
   invalidateBodyMetrics,
   makeCard,
   masonryViewport,
   refreshCopyHints,
-  scheduleRelayout,
+  relayoutForPanelChange,
+  scheduleMasonryResize,
   setMasonryActions,
   syncCardDblclickHint,
   bestSpanColumn,
@@ -266,72 +265,307 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   else window.innerWidth = previous.innerWidth;
 }
 
-// 容器动画只消费终态宽度；快速反向接管锁，结束后真实 resize 与密度变化仍能重排。
+// 两栏立即提交最终宽度，窗口及容器的重复通知只消费最近的一次有效网格。
 {
   const saved = {
     query: document.querySelector, timeout: window.setTimeout, clear: globalThis.clearTimeout,
-    codex: state.codex, list: state.list, density: state.density, innerWidth: window.innerWidth,
+    raf: globalThis.requestAnimationFrame, cancelRaf: globalThis.cancelAnimationFrame,
+    getComputedStyle: globalThis.getComputedStyle, matchMedia: window.matchMedia,
+    codex: state.codex, list: state.list, density: state.density, cardZoom: state.cardZoom,
+    innerWidth: window.innerWidth, innerHeight: window.innerHeight,
   };
+  const frames = new Map();
   const timers = new Map();
-  let timerId = 0, commits = 0;
+  const animations = [];
+  const flush = queue => {
+    const callbacks = [...queue.values()];
+    queue.clear();
+    for (const callback of callbacks) callback(performance.now());
+  };
+  let nextId = 0;
+  let height = '0px';
+  let measuredHeight = 0;
+  const body = {};
+  const card = {
+    isConnected: true,
+    dataset: {},
+    style: { setProperty() {}, getPropertyValue() { return ''; } },
+    querySelector: selector => selector === '.card-body' ? body : null,
+    getBoundingClientRect: () => ({ top: 160, bottom: 280, left: state.colN * 80 }),
+    animate(keyframes) {
+      let finish;
+      const animation = {
+        keyframes,
+        cancelled: false,
+        finished: new Promise(resolve => { finish = resolve; }),
+        cancel() { this.cancelled = true; finish(); },
+      };
+      animations.push(animation);
+      return animation;
+    },
+  };
   const masonry = {
-    clientWidth: 1119, offsetWidth: 1119,
-    classList: { add() {}, remove() {} },
-    style: { set height(value) { commits++; }, get height() { return '0px'; } },
+    clientWidth: 1119,
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    getBoundingClientRect: () => ({ top: 160 }),
+    style: { set height(value) { height = value; }, get height() { return height; } },
   };
   document.querySelector = selector => ['#masonry', '#main'].includes(selector) ? masonry : null;
-  window.setTimeout = callback => { timers.set(++timerId, callback); return timerId; };
+  globalThis.requestAnimationFrame = callback => { frames.set(++nextId, callback); return nextId; };
+  globalThis.cancelAnimationFrame = id => frames.delete(id);
+  window.setTimeout = callback => { timers.set(++nextId, callback); return nextId; };
   globalThis.clearTimeout = id => timers.delete(id);
+  globalThis.getComputedStyle = target => target === body ? { height: `${measuredHeight}px` } : { display: 'block' };
   window.innerWidth = 1440;
+  window.innerHeight = 800;
   state.codex = { id: 'resize-test' };
-  state.list = [];
+  state.list = [{ id: 'resize-card', title: '卡片', tags: 'tag' }];
   state.nodes.clear();
+  state.nodes.set(0, card);
+  state.cardZoom = true;
   state.density = 'standard';
   try {
     computeLayout();
-    masonry.clientWidth = 681;
-    scheduleRelayout();
-    assert.equal(timers.size, 1, '先模拟一条尚未执行的普通 resize');
-    beginMasonryResize();
-    assert.equal(commits, 2, '本次开栏只提交一次终态');
-    assert.equal(timers.size, 0, '开栏接管并取消旧 resize timer');
+    const beforePanel = state.placements;
+    scheduleMasonryResize();
+    const panelResult = relayoutForPanelChange(() => {
+      masonry.clientWidth = 873;
+      return 'panel updated';
+    });
+    assert.equal(panelResult, 'panel updated');
+    assert.notEqual(state.placements, beforePanel);
+    assert.equal(state.colN, 3, '第一块侧栏采用终态宽度');
+    relayoutForPanelChange(() => { masonry.clientWidth = 681; });
     assert.equal(state.itemWidth, 334);
+    const bothPanels = state.placements;
+    relayoutForPanelChange(() => {});
+    scheduleMasonryResize();
+    flush(frames);
+    assert.equal(state.placements, bothPanels, '浮层和开栏后的通知不重复提交已生效的网格');
 
-    masonry.clientWidth = 900;
-    scheduleRelayout();
-    assert.equal(timers.size, 0, '动画中间的 RO 不安排额外重排');
-    computeLayout();
-    assert.equal(state.itemWidth, 334, '动画中更新列表也使用终态卡宽');
+    window.innerHeight = 760;
+    scheduleMasonryResize();
+    flush(frames);
+    assert.equal(state.placements, bothPanels, '单独改变高度只更新虚拟渲染范围');
+    masonry.clientWidth = 680; // 双列仍各占 334px。
+    scheduleMasonryResize();
+    flush(frames);
+    assert.equal(state.placements, bothPanels, '容器差一像素但卡宽相同');
 
-    masonry.clientWidth = 1119;
-    beginMasonryResize();
-    assert.equal(state.itemWidth, 270, '快速反向采用新一轮终态');
-    const beforeEnd = commits;
-    endMasonryResize();
-    scheduleRelayout();
-    assert.equal(timers.size, 0, '收尾与最后一条 RO 都不能补排相同宽度');
-    assert.equal(commits, beforeEnd);
+    window.matchMedia = () => ({ matches: false });
+    masonry.clientWidth = 840;
+    scheduleMasonryResize();
+    masonry.clientWidth = 880;
+    scheduleMasonryResize();
+    assert.equal(frames.size, 1, '窗口与容器通知合并到同一帧');
+    assert.equal(state.placements, bothPanels, '调度本身不立即重排');
+    flush(frames);
+    assert.equal(state.colN, 3);
+    assert.equal(state.itemWidth, 285, '该帧只取最后通知对应的实际宽度');
+    assert.equal(animations.length, 1, '窗口换列时为原有卡片播放一次补位');
+    assert.deepEqual(animations[0].keyframes, [
+      { translate: '-80px 0px' },
+      { translate: '0 0' },
+    ], '以当前视觉坐标到新落点的差值走默认 replace 模式播放位移，确保进入合成线程');
 
-    const drain = () => { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach(fn => fn()); };
-    masonry.clientWidth = 800;
-    scheduleRelayout();
-    assert.equal(timers.size, 1, '解锁后真实宽度变化仍会排队');
-    drain();
-    assert.equal(commits, beforeEnd + 1);
+    masonry.clientWidth = 890;
+    scheduleMasonryResize();
+    flush(frames);
+    assert.equal(state.itemWidth, 288, '补位过程中同列拖动继续更新卡宽');
+    assert.equal(animations.length, 1, '同列后续宽度变化不重播补位');
+    assert.equal(animations[0].cancelled, false, '原补位持续播放');
+    const liveLayout = state.placements;
+    const estimatedHeight = liveLayout[0].height;
+    assert.equal(timers.size, 1);
+    measuredHeight = estimatedHeight + 37;
+    flush(timers);
+    assert.equal(state.placements, liveLayout, '停止拖动时只校准测高');
+    assert.equal(liveLayout[0].height, measuredHeight);
+    flush(frames);
+
+    window.matchMedia = () => ({ matches: true });
     state.density = 'compact';
-    scheduleRelayout();
-    assert.equal(timers.size, 1, '同宽但布局密度变化不能被去重掉');
-    drain();
-    assert.equal(commits, beforeEnd + 2);
+    scheduleMasonryResize();
+    flush(frames);
+    assert.notEqual(state.placements, liveLayout, '容器同宽时仍需响应密度变化');
+    assert.equal(animations[0].cancelled, true, '减少动效下的新网格结清上一轮');
+    assert.equal(animations.length, 1, '减少动效时网格直接落定');
+    flush(timers);
+    flush(frames);
   } finally {
-    endMasonryResize();
-    timers.clear();
     document.querySelector = saved.query;
     window.setTimeout = saved.timeout;
     globalThis.clearTimeout = saved.clear;
+    globalThis.requestAnimationFrame = saved.raf;
+    globalThis.cancelAnimationFrame = saved.cancelRaf;
+    globalThis.getComputedStyle = saved.getComputedStyle;
+    window.matchMedia = saved.matchMedia;
     state.codex = saved.codex;
     state.list = saved.list;
     state.density = saved.density;
+    state.cardZoom = saved.cardZoom;
+    state.nodes.clear();
+    window.innerHeight = saved.innerHeight;
+    if (saved.innerWidth === undefined) delete window.innerWidth;
+    else window.innerWidth = saved.innerWidth;
+  }
+}
+
+// 屏下缓冲卡上移进视口时一并参与 FLIP，避免首帧瞬移重影；始终在屏外的缓冲卡不创建无用动画。
+{
+  const saved = {
+    query: document.querySelector, timeout: window.setTimeout, clear: globalThis.clearTimeout,
+    raf: globalThis.requestAnimationFrame, cancelRaf: globalThis.cancelAnimationFrame,
+    getComputedStyle: globalThis.getComputedStyle, matchMedia: window.matchMedia,
+    codex: state.codex, list: state.list, density: state.density, cardZoom: state.cardZoom,
+    innerWidth: window.innerWidth, innerHeight: window.innerHeight,
+  };
+  const animatedTargets = [];
+  let expanded = false;
+  const makeNode = (id, rectFn) => ({
+    id,
+    isConnected: true,
+    dataset: {},
+    style: { setProperty() {}, getPropertyValue() { return ''; } },
+    querySelector: () => null,
+    getBoundingClientRect: rectFn,
+    animate(keyframes) {
+      let finish;
+      const animation = {
+        id,
+        keyframes,
+        finished: new Promise(resolve => { finish = resolve; }),
+        cancel() { finish(); },
+      };
+      animatedTargets.push(animation);
+      return animation;
+    },
+  });
+  const enteringCard = makeNode('entering', () => expanded
+    ? { top: 520, bottom: 720, left: 600 }
+    : { top: 960, bottom: 1160, left: 20 });
+  const offscreenCard = makeNode('offscreen', () => expanded
+    ? { top: 1400, bottom: 1600, left: 300 }
+    : { top: 1700, bottom: 1900, left: 20 });
+  const masonry = {
+    clientWidth: 1119,
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    getBoundingClientRect: () => ({ top: 0 }),
+    style: { height: '0px' },
+  };
+  document.querySelector = selector => ['#masonry', '#main'].includes(selector) ? masonry : null;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  window.setTimeout = () => 1;
+  globalThis.clearTimeout = () => {};
+  globalThis.getComputedStyle = () => ({ display: 'block', height: '200px' });
+  window.matchMedia = () => ({ matches: false });
+  window.innerWidth = 1440;
+  window.innerHeight = 800;
+  state.codex = { id: 'flip-buffer-test' };
+  state.list = [
+    { id: 'c0', title: '卡0', tags: 'tag' },
+    { id: 'c1', title: '卡1', tags: 'tag' },
+  ];
+  state.nodes.clear();
+  state.nodes.set(0, enteringCard);
+  state.nodes.set(1, offscreenCard);
+  state.cardZoom = true;
+  state.density = 'standard';
+  try {
+    computeLayout();
+    relayoutForPanelChange(() => {
+      expanded = true;
+      masonry.clientWidth = 1397;
+    });
+    assert.deepEqual(animatedTargets.map(a => a.id), ['entering'], '仅对进入视口的缓冲卡播放 FLIP，屏外到屏外卡跳过');
+    assert.deepEqual(animatedTargets[0].keyframes, [
+      { translate: '-580px 440px' },
+      { translate: '0 0' },
+    ]);
+  } finally {
+    document.querySelector = saved.query;
+    window.setTimeout = saved.timeout;
+    globalThis.clearTimeout = saved.clear;
+    globalThis.requestAnimationFrame = saved.raf;
+    globalThis.cancelAnimationFrame = saved.cancelRaf;
+    globalThis.getComputedStyle = saved.getComputedStyle;
+    window.matchMedia = saved.matchMedia;
+    state.codex = saved.codex;
+    state.list = saved.list;
+    state.density = saved.density;
+    state.cardZoom = saved.cardZoom;
+    state.nodes.clear();
+    window.innerHeight = saved.innerHeight;
+    if (saved.innerWidth === undefined) delete window.innerWidth;
+    else window.innerWidth = saved.innerWidth;
+  }
+}
+
+// 同列缩放时保留落列，即使按新宽度从头排会让旧卡换边。
+{
+  const saved = {
+    query: document.querySelector, list: state.list, density: state.density, innerWidth: window.innerWidth,
+  };
+  const masonry = { clientWidth: 490, style: {} };
+  document.querySelector = selector => ['#masonry', '#main'].includes(selector) ? masonry : null;
+  try {
+    window.innerWidth = 1440;
+    state.density = 'standard';
+    const portrait = { image: 'portrait.webp', imageWidth: 1000, imageHeight: 1100, title: '卡', tags: 'tag' };
+    state.list = [
+      { ...portrait, id: 'long-summary', imageHeight: 1000, tags: 'word, '.repeat(12) },
+      { ...portrait, id: 'short-summary' },
+      { ...portrait, id: 'moves-if-repacked' },
+    ];
+    computeLayout();
+    const narrow = state.placements;
+    assert.equal(state.colN, 2);
+    assert.equal(narrow[2].col, 1);
+    masonry.clientWidth = 720;
+    computeLayout({ previous: narrow, stableColumns: true });
+    assert.equal(state.placements[2].col, narrow[2].col);
+    computeLayout();
+    assert.equal(state.placements[2].col, 0, '夹具在从头排版时确实会换列');
+  } finally {
+    document.querySelector = saved.query;
+    state.list = saved.list;
+    state.density = saved.density;
+    if (saved.innerWidth === undefined) delete window.innerWidth;
+    else window.innerWidth = saved.innerWidth;
+  }
+}
+
+// 跨卡宽可复用文本度量，但复制模式、标题变化和显式编辑失效须更新其对应输入。
+{
+  const saved = { density: state.density, sdMode: state.sdMode, innerWidth: window.innerWidth };
+  try {
+    window.innerWidth = 1440;
+    state.density = 'standard';
+    state.sdMode = false;
+    const entry = {
+      title: '卡片',
+      tags: 'tag',
+      characterPrompts: [{ label: '角色'.repeat(25), prompt: '1girl' }],
+    };
+    const narrow = estimateBodyMetrics(entry, 180);
+    const wide = estimateBodyMetrics(entry, 470);
+    assert.deepEqual(narrow, estimateBodyMetrics({ ...entry }, 180));
+    assert.deepEqual(wide, estimateBodyMetrics({ ...entry }, 470));
+    assert.ok(wide.tagsHeight < narrow.tagsHeight, '同一份文本在不同卡宽下按各自宽度换行');
+    state.sdMode = true;
+    const sd = estimateBodyMetrics(entry, 180);
+    assert.ok(sd.tagsHeight < narrow.tagsHeight, 'SD 省略角色标签，摘要行数应下降');
+
+    entry.title = '卡片'.repeat(50);
+    const longTitle = estimateBodyMetrics(entry, 180);
+    assert.ok(longTitle.height > sd.height, '同宽标题改变后更新标题行数');
+    entry.tags = '更多标签 '.repeat(40);
+    invalidateBodyMetrics(entry);
+    assert.ok(estimateBodyMetrics(entry, 330).tagsHeight > longTitle.tagsHeight, '编辑失效后新宽度读取新摘要');
+  } finally {
+    state.density = saved.density;
+    state.sdMode = saved.sdMode;
     if (saved.innerWidth === undefined) delete window.innerWidth;
     else window.innerWidth = saved.innerWidth;
   }
