@@ -469,9 +469,22 @@ export function restoreMasonryAnchor(anchor) {
 }
 
 /* ---------------- 虚拟瀑布流 ---------------- */
+/* 列数滞回：已有列数且密度没变时，宽度要越过分界 COL_HYSTERESIS 才换列，
+   免得在分界附近来回拖时整页反复从头重排。代价是分界附近卡宽最多偏离 minWidth 约 COL_HYSTERESIS / 列数。 */
+export const COL_HYSTERESIS = 24;
+
+function rawColCount(w, cfg) {
+  return cfg.columns || Math.min(cfg.maxColumns || Infinity, Math.max(1, Math.floor((w + cfg.gap) / (cfg.minWidth + cfg.gap))));
+}
+
 export function colCount(w = containerLayoutWidth ?? ($('#masonry').clientWidth || $('#main').clientWidth)) {
   const cfg = densityConfig();
-  return cfg.columns || Math.min(cfg.maxColumns || Infinity, Math.max(1, Math.floor((w + cfg.gap) / (cfg.minWidth + cfg.gap))));
+  const next = rawColCount(w, cfg);
+  if (state.colN && next !== state.colN && cfg === lastLayoutConfig
+    && (rawColCount(w + COL_HYSTERESIS, cfg) === state.colN || rawColCount(w - COL_HYSTERESIS, cfg) === state.colN)) {
+    return state.colN;
+  }
+  return next;
 }
 
 export function clearMasonry() {

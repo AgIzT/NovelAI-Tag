@@ -61,6 +61,7 @@ const {
   bestSpanColumn,
   cardSpan,
   SPAN_MAX_DEFER,
+  COL_HYSTERESIS,
 } = await import('../site/assets/app/masonry.js');
 const { state, densityConfig, DEFAULT_DENSITY } = await import('../site/assets/app/state.js');
 
@@ -678,6 +679,47 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     state.favSelecting = saved.favSelecting;
     state.lightbox = saved.lightbox;
   }
+}
+
+// 列数滞回：分界附近来回拖不反复换列，越过分界 COL_HYSTERESIS 才换；密度变化后按原公式取列数。
+{
+  const originalQuery = document.querySelector;
+  const saved = { density: state.density, innerWidth: window.innerWidth, list: state.list };
+  const masonry = { clientWidth: 1400, style: {} };
+  document.querySelector = selector => ['#masonry', '#main'].includes(selector) ? masonry : null;
+  window.innerWidth = 1440;
+  state.density = 'standard';
+  state.nodes.clear();
+  state.list = Array.from({ length: 6 }, (_, i) => ({ id: `h-${i}`, title: '卡片', tags: 'tag' }));
+  const { minWidth, gap } = densityConfig();
+  const boundary = 5 * (minWidth + gap) - gap;
+  const relayout = width => {
+    masonry.clientWidth = width;
+    computeLayout({ previous: new Map(state.placements.map(p => [p.entry, p])), preserveColumns: true });
+    return state.colN;
+  };
+  state.colN = 0;
+  masonry.clientWidth = boundary + 40;
+  computeLayout();
+  assert.equal(state.colN, 5, '夹具五列');
+  assert.equal(relayout(boundary - 1), 5, '刚过分界不换列');
+  assert.equal(relayout(boundary - COL_HYSTERESIS + 1), 5, '滞回区内不换列');
+  assert.equal(relayout(boundary - COL_HYSTERESIS - 1), 4, '越过滞回区才换列');
+  assert.equal(relayout(boundary + 1), 4, '回拖刚过分界仍保持四列');
+  assert.equal(relayout(boundary + COL_HYSTERESIS), 5, '回拖越过滞回区回到五列');
+  assert.equal(relayout(boundary - 1), 5);
+  state.density = 'comfort';
+  computeLayout();
+  state.density = 'standard';
+  computeLayout();
+  assert.equal(state.colN, 4, '密度变化后不沿用旧列数');
+  document.querySelector = originalQuery;
+  if (saved.innerWidth === undefined) delete window.innerWidth;
+  else window.innerWidth = saved.innerWidth;
+  state.density = saved.density;
+  state.list = saved.list;
+  state.placements = [];
+  state.placementOrder = [];
 }
 
 // 横图卡跨两列：三列以上才跨；卡片不重叠、不越界；补平最多挪 SPAN_MAX_DEFER 位；同宽重排不挪；高度校准重放与从头排一致。
