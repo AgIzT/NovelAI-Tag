@@ -67,11 +67,12 @@ export function claimOutcomeLabel(status) {
   return {linked:'已加入账号', other_account:'已在另一个账号下', invalid:'凭据失效'}[status] || '未加入账号';
 }
 
-export async function ownerAction(record, action, comment) {
+// extra 并进请求体，例如编辑时的 { fields }。
+export async function ownerAction(record, action, extra = {}) {
   const response = await fetch('/api/community-owner', {
     method: 'POST', credentials: 'same-origin', cache: 'no-store',
     headers: { 'Content-Type': 'application/json', ...(record.ownerToken ? { Authorization: 'Bearer ' + record.ownerToken } : {}) },
-    body: JSON.stringify({id: record.id, action, ...(comment === undefined ? {} : {comment})}),
+    body: JSON.stringify({...extra, id: record.id, action}),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.ok) throw new Error(result.error || '暂时无法查询或更新投稿，请稍后重试。');

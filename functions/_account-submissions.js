@@ -19,6 +19,13 @@ export async function submissionOwner(env, id) {
     .bind(id, env.ACCOUNT_SUBMISSION_CATALOG || null).first('user_id');
 }
 
+// 归属账号和关联方式（submit 登录投稿 / claim 作者认领 / admin 后台关联）。没有归属返回 null。
+export async function submissionOwnerLink(env, id) {
+  const row = await env.USER_DB.prepare('SELECT user_id, via FROM submission_owners WHERE submission_id = ? AND (catalog IS NULL OR catalog = ?)')
+    .bind(id, env.ACCOUNT_SUBMISSION_CATALOG || null).first();
+  return row ? { userId: row.user_id, via: row.via || '' } : null;
+}
+
 // 在同一事务检查归属。注销可能在读会话后完成，所以插入还要检查用户存在。
 export async function linkSubmissions(env, ids, userId, via) {
   if (!ids.length) return new Map();
@@ -41,8 +48,8 @@ export async function linkSubmissions(env, ids, userId, via) {
   return new Map(results.at(-1).results.map(row => [row.submission_id, row.user_id]));
 }
 
-export async function accountSubmission(env, found, mode = 'off') {
-  const receipt = ownerReceipt(found, await ownerReviewStage(found, mode));
+export async function accountSubmission(env, found, mode = 'off', amendmentMode = 'off') {
+  const receipt = ownerReceipt(found, await ownerReviewStage(found, mode), amendmentMode);
   const record = found.record;
   const cover = record.images[record.coverIndex];
   const nsfw = !safeForActivity(record);

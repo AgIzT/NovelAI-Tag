@@ -223,6 +223,28 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 .empty{padding:48px 20px;text-align:center;color:var(--muted)}
 .more{display:flex;justify-content:center;margin-top:14px}
 
+/* 修改分组：公开中和修改后并排对比 */
+.amend-list{display:grid;gap:14px;max-width:860px}
+.amend{display:grid;gap:12px;padding:16px;overflow:hidden}
+.amend-head{display:flex;align-items:center;gap:12px}
+.amend-head .ph{width:48px;flex:none;border-radius:9px}
+.amend-head .ph::after{display:none}
+.amend-head .grow{flex:1}
+.amend-title{display:grid;gap:3px;min-width:0}
+.amend-title b{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.amend-title small{color:var(--muted);font-size:12px}
+.amend-diff{display:grid;gap:8px}
+.amend-row{display:grid;grid-template-columns:72px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start}
+.amend-row>span{padding-top:7px;color:var(--muted);font-size:12px;font-weight:700}
+.amend-row div{padding:7px 10px;border-radius:9px;font-size:13px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}
+.amend-row .old{background:var(--tagbg);color:var(--muted)}
+.amend-row .new{background:var(--accent-soft);color:var(--text)}
+.amend-row div:empty::before{content:'（空）';color:var(--muted)}
+.amend-row-head>span{padding:0;font-size:11px}
+.amend-foot{display:flex;align-items:center;gap:8px}
+.amend-foot .grow{flex:1}
+.amend .reject-box{margin:0 -16px -16px}
+
 /* 详情抽屉 */
 .drawer-mask{position:fixed;inset:0;z-index:40;background:var(--overlay);opacity:0;pointer-events:none;transition:opacity var(--dur-medium) var(--ease-out)}
 .drawer-mask.show{opacity:1;pointer-events:auto}
@@ -385,5 +407,8 @@ dialog.viewer{width:auto;max-width:calc(100vw - 32px);background:var(--card)}
   .info .reject-box{position:fixed;left:0;right:0;bottom:58px;z-index:15;box-shadow:var(--popover-shadow)}
   kbd{display:none}
   .toolbar .select{flex:1 1 40%}
+  .amend-row{grid-template-columns:1fr}
+  .amend-row>span{padding-top:0}
+  .amend-row-head{display:none}
   .form-grid{grid-template-columns:1fr}
 }

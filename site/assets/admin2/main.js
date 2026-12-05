@@ -140,7 +140,7 @@ function render() {
   $('#pageTitle').textContent = page.title;
   $$('[data-nav]').forEach(node => node.classList.toggle('on', node.dataset.nav === S.page));
   const o = D.overview;
-  badge('review', o?.submissions?.counts?.pending, o?.submissions?.hold);
+  badge('review', (o?.submissions?.counts?.pending || 0) + (o?.submissions?.amendments || 0), o?.submissions?.hold);
   badge('feedback', o?.feedback?.unread);
   badge('birthday', o?.birthday?.counts?.held);
   $('#pageSub').textContent = '';

@@ -1,9 +1,10 @@
 // 投稿审核：工具栏（五个状态、筛选），列表模式（勾选、批量条），逐篇模式（大图、机审结论、提示词、参数、所属账号、四个按钮、退回原因框）。
+// 「修改」分组：公开稿改了标题、话题标签或创作说明，公开中和修改后并排对比，通过或退回修改。
 
 import { S, D, STATUS, CATS, REASONS, MOD, PAGE_SIZE, sub, putItems, listKey, listItems, cover, catOf } from '../state.js';
 import { $, esc, when, toast, byline } from '../ui.js';
-import { v2 } from '../api.js';
-import { pendingSaves } from '../queue.js';
+import { v2, v2Post } from '../api.js';
+import { pendingSaves, save } from '../queue.js';
 import { ph, openOriginal } from '../media.js';
 import { recheckParams } from '../params-check.js';
 import { bus } from '../bus.js';
@@ -11,6 +12,7 @@ import * as drawer from './drawer.js';
 import { modNote, dupNote, ownerRow, paramsBlock, promptBlocks, runItemAction, runEdit, runBatch, actionName } from './parts.js';
 
 const BATCH_LIMIT = 100; // 接口一次最多 100 篇
+const AMEND = 'amend';
 
 /* ---- 列表数据 ---- */
 
@@ -20,6 +22,7 @@ const busyIds = () => new Set(S.queue.filter(job => job.state === 'saving').flat
 // 还有改动在排队时，取回来的旧状态不覆盖本地那几篇。
 export async function loadList({ more = false } = {}) {
   const tab = S.reviewTab;
+  if (tab === AMEND) { if (!more) loadAmendments(); return; }
   const filter = { ...S.filter };
   const key = listKey(tab, filter);
   const list = D.lists.get(key) || { ids: [], total: 0, nextOffset: null, loaded: false };
@@ -100,12 +103,20 @@ function render(root) {
   const tab = S.reviewTab;
   const list = listItems(tab);
   const focus = tab === 'pending' && S.reviewMode === 'focus';
-  const counts = D.overview?.submissions?.counts || {};
+  const counts = { ...D.overview?.submissions?.counts, [AMEND]: D.overview?.submissions?.amendments };
+  const tabs = Object.entries(STATUS);
+  tabs.splice(1, 0, [AMEND, '修改']);
   const opt = (name, value, label) => `<option value="${value}" ${S.filter[name] === value ? 'selected' : ''}>${label}</option>`;
+  const tabBar = `<div class="tabs" role="tablist">${tabs.map(([key, label]) =>
+    `<button class="tab ${key === tab ? 'on' : ''}" data-rtab="${key}">${label}<b>${key === AMEND ? counts[key] || '' : counts[key] ?? ''}</b></button>`).join('')}</div>`;
+  if (tab === AMEND) {
+    root.innerHTML = `<div class="toolbar">${tabBar}</div><div id="reviewBody"></div>`;
+    renderAmendments($('#reviewBody'));
+    return;
+  }
   root.innerHTML = `
   <div class="toolbar">
-    <div class="tabs" role="tablist">${Object.entries(STATUS).map(([key, label]) =>
-      `<button class="tab ${key === tab ? 'on' : ''}" data-rtab="${key}">${label}<b>${counts[key] ?? ''}</b></button>`).join('')}</div>
+    ${tabBar}
     <span class="grow"></span>
     <select class="select" data-filter="cat" aria-label="分类"><option value="">全部分类</option>${CATS.map(cat => opt('cat', cat, esc(cat))).join('')}</select>
     <select class="select" data-filter="nsfw" aria-label="分级"><option value="">全部分级</option>${opt('nsfw', 'sfw', '只看全年龄')}${opt('nsfw', 'nsfw', '只看 NSFW')}</select>
@@ -285,9 +296,10 @@ function batchDo(action, category = '') {
 }
 
 function click(event) {
-  const t = event.target.closest('[data-rtab],[data-mode],[data-img],[data-reason],[data-batch],[data-act]');
+  const t = event.target.closest('[data-rtab],[data-mode],[data-img],[data-reason],[data-batch],[data-act],[data-amend],[data-amend-reason]');
   if (!t) return false;
   const d = t.dataset;
+  if (d.amend || d.amendReason !== undefined) return amendClick(t);
   if (d.rtab) {
     S.reviewTab = d.rtab;
     S.selected.clear();
@@ -336,6 +348,11 @@ function change(event) {
 }
 
 function input(event) {
+  if (event.target.id === 'amendRejectCustom') {
+    D.amendments.rejectReason = event.target.value;
+    bus.render();
+    return true;
+  }
   if (event.target.id !== 'rejectCustom') return false;
   S.rejectReason = event.target.value;
   bus.render();
@@ -359,6 +376,125 @@ function key(event, k) {
   else if (event.key === 'ArrowRight' && S.imgIndex < s.images.length - 1) { S.imgIndex++; bus.render(); }
   else if (event.key === 'ArrowLeft' && S.imgIndex > 0) { S.imgIndex--; bus.render(); }
   else if (['a', 'f', 'n', 'r'].includes(k) && !S.rejectOpen) { event.preventDefault(); decide({ a: 'approve', f: 'feature', n: 'nsfw', r: 'reject' }[k]); }
+}
+
+/* ---- 修改分组 ---- */
+
+const AMEND_FIELDS = { title: '标题', tags: '话题标签', comment: '创作说明' };
+// 机审退回代号 → 后台看的叫法；作者那边只看到固定的一句理由。
+const AMEND_CODES = { ads: '广告或联系方式', violence: '暴力恐怖', politics: '政治', sexual: '色情', abuse: '辱骂' };
+const AMEND_REASONS = ['标题或说明含站外推广信息', '文字与作品无关', '含不当用语'];
+
+function setAmendCount(n) {
+  if (D.overview?.submissions) D.overview.submissions.amendments = Math.max(0, n);
+}
+
+async function loadAmendments() {
+  const a = D.amendments = { items: [], mode: 'off', rejectId: '', rejectReason: '', ...D.amendments, loading: true, error: '' };
+  bus.render();
+  try {
+    const data = await v2('amendments');
+    if (!pendingSaves()) {
+      a.items = data.items;
+      a.mode = data.mode;
+      setAmendCount(data.total);
+    }
+    a.loaded = true;
+  } catch (error) {
+    a.error = error.message;
+  }
+  a.loading = false;
+  bus.render();
+}
+
+function amendModNote(a) {
+  const m = a.moderation;
+  const code = m?.decision === 'reject' && AMEND_CODES[m.code] ? ` · ${AMEND_CODES[m.code]}` : '';
+  if (a.appeal?.at) {
+    return `<div class="note amber"><b>作者请求人工复审</b><br>机审原结论：退回${code}，作者 ${when(a.appeal.at)} 请求人工复审</div>`;
+  }
+  if (!m?.decision) return '<div class="note plain">机审还没看这份修改。</div>';
+  const [label, tone] = MOD[m.decision] || ['机审结论', 'plain'];
+  const reasons = Array.isArray(m.reasons) ? m.reasons : [];
+  return `<div class="note ${tone}"><b>${label}${code}</b>${reasons.length ? '：' + reasons.map(esc).join('；') : ''}${m.model ? `<br>判定模型：${esc(m.model)}` : ''}</div>`;
+}
+
+function amendCard(s) {
+  const a = s.amendment;
+  const keys = Object.keys(AMEND_FIELDS).filter(key => key in a.fields);
+  const value = (source, key) => esc(key === 'tags' ? (source[key] || []).join('、') : source[key] || '');
+  const list = D.amendments;
+  const rejecting = list.rejectId === s.id;
+  const reason = list.rejectReason.trim();
+  return `<article class="card amend">
+    <header class="amend-head">${ph(cover(s))}<div class="amend-title"><b>${esc(s.title)}</b>
+      <small>${esc(byline(s))} · ${esc(catOf(s))} · 修改于 ${when(a.at)}</small></div><span class="grow"></span>
+      ${a.appeal ? '<span class="chip accent">作者请求复审</span>' : ''}<span class="chip amber">修改 ${keys.length} 项</span></header>
+    <div class="amend-diff"><div class="amend-row amend-row-head"><span></span><span>公开中</span><span>修改后</span></div>
+      ${keys.map(key => `<div class="amend-row"><span>${AMEND_FIELDS[key]}</span><div class="old">${value(s, key)}</div><div class="new">${value(a.fields, key)}</div></div>`).join('')}</div>
+    ${amendModNote(a)}
+    ${rejecting ? `<div class="reject-box amend-reject">
+      <div class="field" style="margin-bottom:6px">给作者的退回理由</div>
+      <div class="reasons">${AMEND_REASONS.map(one => `<button class="${list.rejectReason === one ? 'on' : ''}" data-amend-reason="${esc(one)}" data-id="${esc(s.id)}">${esc(one)}</button>`).join('')}</div>
+      <div class="reject-row"><input class="input" id="amendRejectCustom" maxlength="200" placeholder="或填写具体理由（作者看得到）" value="${AMEND_REASONS.includes(list.rejectReason) ? '' : esc(list.rejectReason)}">
+        <button class="btn" data-amend="cancel" data-id="${esc(s.id)}">取消</button><button class="btn danger" data-amend="confirm-reject" data-id="${esc(s.id)}" ${reason ? '' : 'disabled'}>确认退回</button></div>
+    </div>` : `<div class="amend-foot"><button class="btn danger" data-amend="reject" data-id="${esc(s.id)}">退回修改</button><span class="grow"></span>
+      <button class="btn primary" data-amend="approve" data-id="${esc(s.id)}">通过修改</button></div>`}
+  </article>`;
+}
+
+function renderAmendments(body) {
+  const a = D.amendments;
+  if (!a?.loaded) {
+    body.innerHTML = a?.error ? errorCard(a.error) : '<div class="card empty" role="status">正在读取…</div>';
+    return;
+  }
+  body.innerHTML = a.items.length ? `<div class="amend-list">${a.items.map(amendCard).join('')}</div>`
+    : `<div class="card empty">没有待审核的修改。</div>`;
+}
+
+function decideAmend(item, decision, reason = '') {
+  const a = D.amendments;
+  const verb = decision === 'approve' ? '通过' : '退回';
+  const index = a.items.indexOf(item);
+  save(`${verb}「${item.title}」的修改`, {
+    ids: [item.id],
+    apply: () => { a.items = a.items.filter(one => one !== item); setAmendCount((D.overview?.submissions?.amendments || 1) - 1); },
+    revert: () => {
+      if (!a.items.includes(item)) a.items.splice(Math.min(index, a.items.length), 0, item);
+      setAmendCount((D.overview?.submissions?.amendments || 0) + 1);
+    },
+    request: () => v2Post('amendments/' + decision, { id: item.id, amendmentId: item.amendment.id, ...(reason ? { reason } : {}) }),
+    done: data => {
+      // 公开稿的标题等变了，缓存的那一条作废，下次从服务器取。
+      if (decision === 'approve') D.items.delete(item.id);
+      if (!pendingSaves()) { a.items = data.items; a.mode = data.mode; setAmendCount(data.total); }
+      bus.render();
+    },
+  });
+  a.rejectId = '';
+  a.rejectReason = '';
+  toast(`已${verb}「${item.title}」的修改`);
+  bus.render();
+}
+
+function amendClick(t) {
+  const a = D.amendments;
+  const item = a?.items.find(one => one.id === t.dataset.id);
+  if (!item) return true;
+  if (t.dataset.amendReason !== undefined) { a.rejectReason = t.dataset.amendReason; bus.render(); return true; }
+  switch (t.dataset.amend) {
+    case 'approve': decideAmend(item, 'approve'); break;
+    case 'reject': a.rejectId = item.id; a.rejectReason = ''; bus.render(); break;
+    case 'cancel': a.rejectId = ''; a.rejectReason = ''; bus.render(); break;
+    case 'confirm-reject': {
+      const reason = a.rejectReason.trim();
+      if (!reason) { toast('选择或填写退回理由'); break; }
+      decideAmend(item, 'reject', reason);
+      break;
+    }
+  }
+  return true;
 }
 
 export default {

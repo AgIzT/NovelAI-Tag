@@ -8,12 +8,11 @@ import { rememberOwnedRecord } from '../app/local-ownership.js';
 import { COMMUNITY_SUBMISSIONS_KEY } from './my-submissions.js';
 import { claimOutcomeLabel, claimOwnerRecords, saveOwnerRecord } from './owner-records.js';
 import { editProfileForSubmissions, loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
-import { AVATAR_PRESETS, avatarInitial, effectiveDisplayName, findAvatarPreset } from '../app/account-profile.js';
+import { effectiveDisplayName } from '../app/account-profile.js';
 import { encodeSubmissionPreview, imageDraft, sensitiveHint, submissionBody, titleFor } from './compose-core.js';
-import { categoryReason, characterEditor, sourceLabel } from './compose-display.js';
+import { bylineAvatarHtml, categoryReason, characterEditor, sourceLabel } from './compose-display.js';
 import { $, $$, escHtml } from './utils.js';
 
-const DEFAULT_AVATAR_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
 let submitMask;
 let submitForm;
 let files = [];
@@ -31,25 +30,6 @@ let addQueue = Promise.resolve();
 let onSubmitted = null;
 let unlinkedReceipts = [];
 let bindingReceipts = false;
-
-function bylineAvatarHtml(user, anonymous) {
-  if (!user || anonymous) {
-    return `<span class="acct-avatar is-default is-sm" aria-hidden="true">${DEFAULT_AVATAR_ICON}</span>`;
-  }
-  const avatar = user.avatar || null;
-  const initial = avatarInitial(user.displayName, user.uid, user.emailMasked);
-  if (avatar?.kind === 'image' && avatar.src) {
-    return `<span class="acct-avatar is-image is-sm" aria-hidden="true"><img src="${escHtml(avatar.src)}" alt=""></span>`;
-  }
-  if (avatar?.kind === 'preset') {
-    const preset = findAvatarPreset(avatar.preset) || AVATAR_PRESETS[0];
-    return `<span class="acct-avatar is-preset is-sm" style="--av-bg:${preset.bg};--av-fg:${preset.fg}" aria-hidden="true">${escHtml(initial)}</span>`;
-  }
-  if (user.displayName) {
-    return `<span class="acct-avatar is-monogram is-sm" aria-hidden="true">${escHtml(initial)}</span>`;
-  }
-  return `<span class="acct-avatar is-default is-sm" aria-hidden="true">${DEFAULT_AVATAR_ICON}</span>`;
-}
 
 export function initSubmitDialog(options = {}) {
   submitMask = $('#submitMask');

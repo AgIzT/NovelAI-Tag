@@ -155,9 +155,114 @@
 @media (prefers-reduced-motion:reduce){
   .my-submissions-panel .owner-appeal-done.is-fresh,.my-submissions-panel .owner-appeal-done.is-fresh path{animation:none}
 }
+
+/* 编辑：展开在那一篇的卡片里 */
+.my-submissions-panel .compose-owner-record.is-editing{
+  border-color:color-mix(in srgb,var(--accent) 45%,var(--line));
+  box-shadow:0 0 0 3px var(--accent-glow);
+}
+.my-submissions-panel .compose-owner-record.is-flash{animation:ownerRecordFlash 900ms var(--ease-out) calc(0ms - var(--flash-elapsed,0ms)) backwards}
+@keyframes ownerRecordFlash{from{box-shadow:0 0 0 4px var(--accent-glow)}to{box-shadow:0 0 0 0 transparent}}
+.owner-edit{display:grid;gap:14px;margin-top:10px;padding:14px 0 4px;border-top:1px dashed var(--line)}
+.community-action-mask .owner-edit .sub-field{margin:0}
+.owner-edit-head{display:flex;align-items:center;gap:7px;min-height:20px;margin-bottom:7px}
+.community-action-mask .owner-edit-head label,.owner-edit-head b{margin:0;color:var(--muted);font-size:12px;font-weight:850}
+.owner-edit-mark{
+  display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;
+  background:var(--accent-soft);color:var(--accent);font:800 10px/1.5 var(--font-ui);font-style:normal;
+}
+.owner-edit-mark[hidden]{display:none}
+.owner-edit-head [data-count]{margin-left:auto}
+.owner-edit-count{color:var(--muted);font:650 10.5px/1 var(--font-ui);font-variant-numeric:tabular-nums}
+.owner-edit-count.is-over{color:var(--danger-text)}
+.community-action-mask .owner-edit .sub-field input[type=text]{height:38px;padding:0 12px;border-radius:10px;font-size:13px}
+.community-action-mask .owner-edit .sub-field textarea{min-height:76px;padding:9px 12px;border-radius:10px;font:13px/1.65 var(--font-ui)}
+.community-action-mask .owner-edit .sub-field textarea.mono{font:12px/1.6 var(--font-prompt)}
+.community-action-mask .owner-edit .sub-field :is(input,textarea):read-only{opacity:.7}
+.community-action-mask .owner-edit .sub-cat-list{gap:5px}
+.community-action-mask .owner-edit .sub-cat{padding:4px 11px;min-height:28px;font-size:12px}
+.community-action-mask .owner-edit .sub-cat.active{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.owner-edit-error{margin:6px 0 0;color:var(--danger-text);font-size:11.5px}
+.owner-edit-error:empty{display:none}
+
+/* 封面：从已有例图里点选 */
+.owner-edit-covers{display:flex;gap:8px;flex-wrap:wrap}
+.owner-edit-cover{
+  position:relative;width:52px;aspect-ratio:3/4;padding:0;border:0;border-radius:9px;cursor:pointer;
+  background:var(--tagbg);color:var(--muted);font:800 12px/1 var(--font-ui);
+  outline:2px solid transparent;outline-offset:2px;transition:outline-color var(--dur-fast),scale var(--dur-fast);
+}
+.owner-edit-cover img{display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.owner-edit-cover:hover{outline-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+.my-submissions-panel .owner-edit-cover[aria-pressed=true]{outline-color:var(--accent)}
+.owner-edit-cover i{
+  position:absolute;left:4px;bottom:4px;padding:1px 5px;border-radius:6px;
+  background:var(--accent);color:var(--on-accent);font:800 9.5px/1.45 var(--font-ui);font-style:normal;
+}
+.owner-edit-cover:not([aria-pressed=true]) i{display:none}
+
+/* 署名：账号署名 / 匿名 */
+.owner-edit-seg{
+  display:inline-grid;grid-template-columns:auto auto;gap:3px;padding:3px;
+  border:1px solid var(--line);border-radius:11px;background:var(--tagbg);
+}
+.owner-edit-seg button{
+  display:inline-flex;align-items:center;gap:7px;min-height:32px;padding:4px 13px;border:0;border-radius:8px;
+  background:transparent;color:var(--muted);font:750 12px/1.2 var(--font-ui);cursor:pointer;
+}
+.owner-edit-seg button[aria-pressed=true]{background:var(--card);color:var(--text);box-shadow:var(--shadow)}
+.owner-edit-seg .acct-avatar{width:20px;height:20px;border-radius:50%;flex:none;font-size:10px}
+.owner-edit-anon{width:20px;height:20px;border-radius:50%;flex:none;display:grid;place-items:center;background:var(--line);color:var(--muted);font-size:11px}
+
+/* 锁定区：只看不改 */
+.owner-edit-locked{border:1px solid var(--line);border-radius:12px;background:var(--tagbg)}
+.owner-edit-locked summary{
+  display:flex;align-items:center;gap:8px;padding:10px 12px;cursor:pointer;list-style:none;
+  color:var(--text);font-size:12.5px;font-weight:800;
+}
+.owner-edit-locked summary::-webkit-details-marker{display:none}
+.owner-edit-locked summary svg{width:15px;height:15px;flex:none;fill:none;stroke:var(--muted);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.owner-edit-locked summary small{color:var(--muted);font-size:11px;font-weight:650}
+.owner-edit-locked summary::after{
+  content:'';width:7px;height:7px;margin-left:auto;border-right:1.6px solid var(--muted);border-bottom:1.6px solid var(--muted);
+  rotate:45deg;translate:0 -2px;transition:rotate var(--dur-fast) var(--ease-out),translate var(--dur-fast) var(--ease-out);
+}
+.owner-edit-locked[open] summary::after{rotate:225deg;translate:0 2px}
+.owner-edit-locked-body{display:grid;gap:10px;padding:0 12px 12px}
+.owner-edit-locked h4{margin:0 0 5px;color:var(--muted);font-size:11px;font-weight:800}
+.owner-edit-locked pre{
+  margin:0;max-height:6.6em;overflow:auto;padding:8px 10px;border:1px solid var(--line);border-radius:9px;
+  background:var(--card);color:var(--muted);font:11.5px/1.6 var(--font-prompt);white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.owner-edit-locked-imgs{display:flex;flex-wrap:wrap;gap:6px}
+.owner-edit-locked-imgs span{width:34px;aspect-ratio:3/4;border-radius:7px;overflow:hidden;background:var(--line)}
+.owner-edit-locked-imgs img{display:block;width:100%;height:100%;object-fit:cover}
+.owner-edit-locked p{margin:0;color:var(--muted);font-size:11.5px;line-height:1.6}
+
+/* 底部：改完怎么生效 + 保存 */
+.owner-edit-foot{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.my-submissions-panel .owner-edit-foot>small{flex:1 1 240px;width:auto;color:var(--muted);font-size:11.5px;line-height:1.55}
+.my-submissions-panel .owner-edit-foot>small.is-review{color:var(--warn-text)}
+.my-submissions-panel .owner-edit-foot .compose-owner-actions{margin:0;flex:none}
+.my-submissions-panel .compose-owner-actions .owner-edit-save{border-color:var(--accent);background:var(--accent);color:var(--on-accent)}
+.my-submissions-panel .compose-owner-actions .owner-edit-save:disabled{opacity:.42;cursor:not-allowed}
+
+/* 公开稿的修改：待审核 / 未通过（与 AI 退回块同一套几何） */
+.my-submissions-panel .owner-revision{width:100%;padding:8px 10px;border-radius:10px;background:var(--warn-soft);display:grid;gap:3px}
+.my-submissions-panel .owner-revision b{color:var(--warn-text);font-size:12px;font-weight:900;line-height:1.6}
+.my-submissions-panel .owner-revision p{margin:0;color:var(--text);font-size:12px;line-height:1.6}
+.my-submissions-panel .owner-revision small{width:auto;color:var(--muted);font-size:11px}
+.my-submissions-panel .owner-revision.is-rejected{background:var(--danger-soft)}
+.my-submissions-panel .owner-revision.is-rejected b{color:var(--danger-text)}
+@media (prefers-reduced-motion:reduce){
+  .my-submissions-panel .compose-owner-record.is-flash{animation:none}
+}
 @media(hover:hover){
   .my-submissions-panel :is(.compose-owner-actions,.compose-owner-filters,.my-submissions-footnote) button:not(:disabled):not([aria-disabled="true"]):hover{
     color:var(--accent);border-color:var(--accent);background:var(--accent-soft);
+  }
+  .my-submissions-panel .compose-owner-actions .owner-edit-save:not(:disabled):not([aria-disabled="true"]):hover{
+    border-color:var(--accent);background:var(--accent);color:var(--on-accent);filter:brightness(1.06);
   }
 }
 @media(max-width:600px){

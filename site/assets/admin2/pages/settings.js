@@ -1,4 +1,4 @@
-// 设置：机审三档和在线状态、重建公开列表、操作记录。
+// 设置：机审三档和在线状态、修改审三档、重建公开列表、操作记录。
 
 import { D, MODERATION_MODES } from '../state.js';
 import { esc, when, toast } from '../ui.js';
@@ -10,6 +10,12 @@ const MODES = [
   ['off', '投稿全部人工审核，服务器不取稿。'],
   ['shadow', '服务器给每篇写结论，通过和退回仍由人工点。'],
   ['enforce', '机审直接通过或退回；转人工的才推送通知。服务器离线超过 10 分钟，新投稿照常推送。'],
+];
+// 修改审：公开稿改了标题、话题标签或创作说明。和投稿机审各自一个开关。
+const AMEND_MODES = [
+  ['off', '修改全部人工审核，服务器不取。'],
+  ['shadow', '服务器给每份修改写结论，通过和退回仍由人工点。'],
+  ['enforce', '机审直接通过或退回；转人工的才推送通知。服务器离线超过 10 分钟，新修改照常推送。'],
 ];
 
 async function loadOps() {
@@ -26,16 +32,35 @@ async function loadOps() {
 async function load() {
   D.settings = { ...(D.settings || { moderation: D.overview?.moderation || null, ops: null }), error: '' };
   bus.render();
-  try {
-    const data = await v2('moderation');
-    D.settings.moderation = data.moderation;
-    D.settings.relayHeld = data.relayHeld;
-    if (D.overview) D.overview.moderation = data.moderation;
-  } catch (error) {
-    D.settings.error = error.message;
-  }
+  await Promise.all([(async () => {
+    try {
+      const data = await v2('moderation');
+      D.settings.moderation = data.moderation;
+      D.settings.relayHeld = data.relayHeld;
+      if (D.overview) D.overview.moderation = data.moderation;
+    } catch (error) {
+      D.settings.error = error.message;
+    }
+  })(), (async () => {
+    try {
+      D.settings.amend = (await v2('amendment-moderation')).amendmentModeration;
+      D.settings.amendError = '';
+    } catch (error) {
+      D.settings.amendError = error.message;
+    }
+  })()]);
   bus.render();
   loadOps();
+}
+
+function amendCard(s) {
+  const amend = s.amend;
+  return `<section class="card"><div class="card-head"><h2>修改审（标题、标签、说明）</h2><span class="grow"></span>${amend
+    ? `<span class="chip ${amend.online ? 'green' : 'red'} dot">${amend.online ? '服务在线' : '服务离线'}</span>` : ''}</div>
+    <div class="card-body">${amend ? `<div class="modes">${AMEND_MODES.map(([key, text]) =>
+      `<label class="mode"><input type="radio" name="amend" value="${key}" ${amend.mode === key ? 'checked' : ''}><span><b>${MODERATION_MODES[key]}</b><small>${text}</small></span></label>`).join('')}</div>
+      <p class="muted" style="margin:12px 0 0;font-size:12.5px">机审只看文字，查广告引流、暴力恐怖、政治、色情和辱骂。</p>`
+      : s.amendError ? `<p role="alert" style="margin:0;color:var(--danger-text)">修改审设置没有读出来：${esc(s.amendError)}</p>` : '<p class="muted" role="status" style="margin:0">正在读取…</p>'}</div></section>`;
 }
 
 // 服务器因中转站断线没审成、写成转人工的稿，可以重新交给机审。
@@ -62,6 +87,7 @@ function render(root) {
           `<label class="mode"><input type="radio" name="mod" value="${key}" ${mod.mode === key ? 'checked' : ''}><span><b>${MODERATION_MODES[key]}</b><small>${text}</small></span></label>`).join('')}</div>
           ${rerunRow(s)}`
           : s.error ? `<p role="alert" style="margin:0;color:var(--danger-text)">机审设置没有读出来：${esc(s.error)}</p>` : '<p class="muted" role="status" style="margin:0">正在读取…</p>'}</div></section>
+      ${amendCard(s)}
       <section class="card"><div class="card-head"><h2>维护</h2></div>
         <div class="card-body" style="display:flex;align-items:center;gap:12px"><span style="flex:1">公开列表和投稿状态对不上时，重建一次公开列表。</span>
           <button class="btn" data-act="rebuild">重建公开列表</button></div></section>
@@ -90,6 +116,22 @@ function setMode(mode) {
     },
   });
   toast(`已切换机审为「${MODERATION_MODES[mode]}」`);
+  bus.render();
+}
+
+function setAmendMode(mode) {
+  const s = D.settings;
+  const prev = s.amend.mode;
+  save(`切换修改审为「${MODERATION_MODES[mode]}」`, {
+    apply: () => { s.amend.mode = mode; },
+    revert: () => { s.amend.mode = prev; },
+    request: () => v2Post('amendment-moderation', { mode }),
+    done: data => {
+      s.amend = data.amendmentModeration;
+      loadOps();
+    },
+  });
+  toast(`已切换修改审为「${MODERATION_MODES[mode]}」`);
   bus.render();
 }
 
@@ -129,6 +171,10 @@ function click(event) {
 }
 
 function change(event) {
+  if (event.target.name === 'amend' && D.settings?.amend) {
+    setAmendMode(event.target.value);
+    return true;
+  }
   if (event.target.name !== 'mod' || !D.settings?.moderation) return false;
   setMode(event.target.value);
   return true;

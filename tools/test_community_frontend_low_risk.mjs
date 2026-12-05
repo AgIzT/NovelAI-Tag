@@ -5,6 +5,12 @@ import { readFile } from 'node:fs/promises';
 const asDataModule = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 const stripImports = source => source.replace(/^import[\s\S]*?;\r?\n/gm, '');
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+// submit.js 从 compose-display.js 引署名头像；测试里直接用真实实现。
+const bylineHelperSource = await readFile(new URL('../site/assets/community/compose-display.js', import.meta.url), 'utf8').then(raw => {
+  const src = raw.replace(/\r\n/g, '\n');
+  const start = src.indexOf('export function bylineAvatarHtml');
+  return src.match(/^const DEFAULT_AVATAR_ICON = .*$/m)[0] + '\n' + src.slice(start, src.indexOf('\n}\n', start) + 3).replace('export ', '');
+});
 
 // 当前终态和历史机审结果分别统计。人工翻案或重复上架保留历史记录。
 {
@@ -87,6 +93,7 @@ const loginForSubmissions = async () => null;
 const AVATAR_PRESETS = [{ id: 'aurora', bg: 'linear-gradient(#fff,#000)', fg: '#111' }];
 const findAvatarPreset = id => AVATAR_PRESETS.find(p => p.id === id) || null;
 const avatarInitial = (name, uid) => (name ? [...name][0] : uid ? '用' : 'A');
+${bylineHelperSource}
 const effectiveDisplayName = (name, uid) => (name || (uid ? '用户 #' + uid : ''));
 const titleFor = item => item.title;
 const submissionBody = () => new FormData();

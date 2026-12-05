@@ -9,6 +9,7 @@ function render(root) {
   if (!o) { root.innerHTML = '<div class="card empty" role="status">正在读取…</div>'; return; }
   const counts = o.submissions.counts;
   const hold = o.submissions.hold;
+  const amend = o.submissions.amendments || 0;
   const fb = o.feedback;
   const wish = o.birthday.counts;
   const cats = CATS.map(cat => [cat, o.submissions.categories[cat] || 0]);
@@ -21,8 +22,8 @@ function render(root) {
   $('#pageSub').textContent = `机审：${MODERATION_MODES[mod.mode] || mod.mode} · ${mod.online ? '服务在线' : '服务离线'}`;
   root.innerHTML = `
   <div class="todo-grid">
-    <button class="todo ${counts.pending ? '' : 'zero'}" data-go="review"><small>待审投稿</small><strong>${counts.pending}</strong>
-      ${hold ? `<span class="chip amber">机审转人工 ${hold} 篇</span>` : '<span class="chip">没有转人工</span>'}</button>
+    <button class="todo ${counts.pending || amend ? '' : 'zero'}" data-go="review"><small>待审投稿</small><strong>${counts.pending}</strong>
+      ${hold ? `<span class="chip amber">机审转人工 ${hold} 篇</span>` : '<span class="chip">没有转人工</span>'}${amend ? `<span class="chip accent">修改待审 ${amend} 份</span>` : ''}</button>
     <button class="todo ${fb.unread ? '' : 'zero'}" data-go="feedback"><small>反馈待查看</small><strong>${fb.unread}</strong>
       <span class="chip">进行中共 ${fb.pending} 条</span></button>
     <button class="todo ${wish.held ? '' : 'zero'}" data-go="birthday"><small>生日留言待你定</small><strong>${wish.held}</strong>

@@ -82,6 +82,13 @@ function ownerRequest(env, action, fields = {}) {
 
 const ownerEdit = (env, comment = 'revised') => ownerRequest(env, 'edit', { comment });
 
+// 2026-12-06 起作者改公开稿不再退回待审（改成另存修改）。旧程序留下的「公开过又回到待审」的稿还在库里，
+// 这里直接写出那种状态：权威记录已是待审、公开列表还没重建。
+async function legacyReReview(env) {
+  const before = await findCommunityRecord(env, ID);
+  await writeCommunityRecord(env, 'pending', { ...before.record, comment: 'revised', wasPublished: true }, before);
+}
+
 async function ownerFixture(status = 'approved', fields = {}) {
   const { bucket, env } = fixture();
   const data = { ...record(ID, status), ownerDigest: await digestHex(ownerToken), comment: 'original',
@@ -115,8 +122,8 @@ function failAggregateWrites(bucket, remaining) {
 async function moderatedReReview(action, { failures = 1, retryAsOwner = false, fields = {}, batch = false } = {}) {
   const { bucket, env } = await ownerFixture('approved', fields);
   await assertListed(env, [ID]);
-  failAggregateWrites(bucket, failures);
-  assert.equal((await ownerEdit(env)).status, 503, 'authoritative re-review committed before snapshot failure');
+  failAggregateWrites(bucket, failures - 1);
+  await legacyReReview(env);
   const attempts = bucket.aggregateAttempts;
   assert.equal((await (await ownerRequest(env, 'status')).json()).status, 'pending');
   assert.equal(bucket.aggregateAttempts, attempts, 'receipt polling must not rebuild the public collection');
@@ -204,15 +211,28 @@ const cases = [
     moderatedReReview('delete', { failures: 2, retryAsOwner: true, fields: { publishedAt: 123 } })],
   ['batch rejection repairs re-review projections', () =>
     moderatedReReview('reject', { batch: true, fields: { publishedAt: 123 } })],
-  ['an owner can retry the same edit after a failed rebuild, including an undated publication', async () => {
+  ['an owner text edit on a public item stays an amendment and never touches the public collection', async () => {
+    const { bucket, env } = await ownerFixture();
+    const attempts = bucket.aggregateAttempts;
+    assert.equal((await ownerEdit(env)).status, 200);
+    assert.equal(bucket.aggregateAttempts, attempts, 'amendment alone does not rebuild');
+    const found = await findCommunityRecord(env, ID);
+    assert.equal(found.status, 'approved');
+    assert.equal(found.record.comment, 'original');
+    assert.deepEqual(found.record.amendment.fields, { comment: 'revised' });
+    await assertListed(env, [ID]);
+  }],
+  ['an owner can retry an instant edit after a failed rebuild', async () => {
     const { bucket, env } = await ownerFixture();
     failAggregateWrites(bucket, 1);
-    assert.equal((await ownerEdit(env)).status, 503);
-    assert.equal((await ownerEdit(env)).status, 200);
-    assert.equal((await findCommunityRecord(env, ID)).status, 'pending');
-    assert.equal((await ownerEdit(env)).status, 200);
-    assert.equal((await admin(env, 'reject', { id: ID })).status, 200);
-    await assertListed(env, []);
+    const move = () => ownerRequest(env, 'edit', { fields: { category: '场景' } });
+    assert.equal((await move()).status, 503);
+    assert.equal((await findCommunityRecord(env, ID)).record.category[0], '场景');
+    const attempts = bucket.aggregateAttempts;
+    assert.equal((await move()).status, 200);
+    assert.equal(bucket.aggregateAttempts, attempts + 1, 'retry repairs the public collection');
+    const response = await communityGet({ env, request: new Request('https://example.test/api/community') });
+    assert.deepEqual((await response.json()).entries[0].category, ['场景']);
   }],
   ['a pre-fix pending record without a history flag can be repaired from its publication date', async () => {
     const { env } = await ownerFixture('approved', { publishedAt: 123 });
@@ -229,8 +249,7 @@ const cases = [
     const older = rebuildCommunity(env);
     try {
       await bounded(gate.arrived);
-      failAggregateWrites(bucket, 1);
-      assert.equal((await ownerEdit(env)).status, 503);
+      await legacyReReview(env);
       assert.equal((await admin(env, 'reject', { id: ID })).status, 200);
       await assertListed(env, []);
     } finally { gate.release(); }
@@ -243,8 +262,8 @@ const cases = [
   ['mixed batch reports snapshot failure and repairs all rejected items with one rebuild on retry', async () => {
     const { bucket, env } = await ownerFixture();
     await seed(bucket, NEW_ID, 'pending');
-    failAggregateWrites(bucket, 2);
-    assert.equal((await ownerEdit(env)).status, 503);
+    failAggregateWrites(bucket, 1);
+    await legacyReReview(env);
     const beforeBatch = bucket.aggregateAttempts;
     const batch = () => admin(env, 'batch', { action: 'reject', ids: [ID, NEW_ID], status: 'pending' });
     const failed = await batch();

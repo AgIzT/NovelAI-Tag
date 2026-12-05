@@ -13,6 +13,8 @@ import { linkSubmissions, attachAdminAuthors } from './_account-submissions.js';
 import { getCommunityLikesStats } from './_engagements.js';
 import { moderationStatus } from './_community-moderation.js';
 import { readTopic } from './_community-hub.js';
+import { listAmendmentRecords } from './_store.js';
+import { readAmendmentSettings } from './_community-amendment.js';
 
 export const PAGE_SIZE = 60;
 const ACCOUNT_PAGE = 50;
@@ -169,6 +171,24 @@ export async function listSubmissions(env, filters) {
   };
 }
 
+/* ---- 作品修改（已公开作品改标题、话题标签、创作说明，审过才替换） ---- */
+
+// 作者请求过人工复审的排最前，其次机审转人工或建议退回的，再按提交先后。
+export async function listAmendments(env) {
+  const records = (await listAmendmentRecords(env)).map(record => normalizeCommunityRecord(record, 'approved')).filter(rec => rec.amendment);
+  const rank = rec => rec.amendment.appeal ? 0 : ['hold', 'reject'].includes(rec.amendment.moderation?.decision) ? 1 : 2;
+  records.sort((a, b) => rank(a) - rank(b) || a.amendment.at - b.amendment.at);
+  const items = await decorate(env, records.map(rec => toItem(env, rec)));
+  const settings = await readAmendmentSettings(env.STRINGS_BUCKET);
+  return { items, total: items.length, mode: settings.mode };
+}
+
+export async function amendmentCount(env) {
+  const row = await db(env).prepare(`SELECT COUNT(*) AS n FROM submissions WHERE purged_at = 0 AND status = 'approved'
+    AND json_extract(record, '$.amendment.state') = 'pending'`).first();
+  return num(row?.n);
+}
+
 function statusCounts(rows) {
   const counts = Object.fromEntries(COMMUNITY_STATUSES.map(status => [status, 0]));
   for (const row of rows) if (row.status in counts) counts[row.status] = num(row.n);
@@ -201,15 +221,16 @@ export async function overview(env, now = Date.now()) {
   ]);
   const categories = Object.fromEntries(COMMUNITY_CATEGORIES.map(cat => [cat, 0]));
   for (const row of categoryRows.results) categories[row.category || COMMUNITY_CATEGORIES[0]] = (categories[row.category || COMMUNITY_CATEGORIES[0]] || 0) + num(row.n);
-  const [likes, moderation, birthday, accounts] = await Promise.all([
+  const [likes, moderation, birthday, accounts, amendments] = await Promise.all([
     getCommunityLikesStats(env, likeItems.results.map(row => ({ ...row, category: row.category ? [row.category] : [] })), now),
     moderationStatus(env),
     birthdayCounts(env, now),
     accountOverview(env, now),
+    amendmentCount(env),
   ]);
   return {
     submissions: { counts: statusCounts(statusRows.results), categories, nsfw: num(totals.results[0]?.nsfw),
-      images: num(totals.results[0]?.images), total: num(totals.results[0]?.total), hold: num(holdRow.results[0]?.n) },
+      images: num(totals.results[0]?.images), total: num(totals.results[0]?.total), hold: num(holdRow.results[0]?.n), amendments },
     feedback: feedbackCounts(feedbackRows.results),
     birthday, likes, moderation, accounts,
   };

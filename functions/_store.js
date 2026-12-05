@@ -119,6 +119,19 @@ export async function listRecords(env, kind, statuses) {
   return readListedRecords(env.STRINGS_BUCKET, metadata);
 }
 
+// 有待审修改的已公开投稿（record.amendment.state = pending）。D1 直接查 JSON，R2 扫一遍已公开记录。
+export async function listAmendmentRecords(env) {
+  if (await storeMode(env) === 'd1') {
+    const { results } = await database(env).prepare(`
+      SELECT record FROM submissions
+      WHERE purged_at = 0 AND status = 'approved' AND json_extract(record, '$.amendment.state') = 'pending'
+    `).all();
+    return results.map(row => parseRecord(row.record)).filter(Boolean);
+  }
+  const records = await listRecords(env, 'community', ['approved']);
+  return records.map(item => item.record).filter(record => record?.amendment?.state === 'pending');
+}
+
 // 待审条数，数到 limit 为止。
 export async function countPending(env, kind, limit) {
   const config = kindOf(kind);

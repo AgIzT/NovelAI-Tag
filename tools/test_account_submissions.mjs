@@ -214,7 +214,9 @@ assert.deepEqual(dbRows(guest.id), []);
   assert.equal(linkedNominations.find(item => item.id === guestPost.id).submitter, '');
   assert.equal(linkedNominations.find(item => item.id === guestPost.id).authorUid, undefined);
   assert.ok((await list(alice)).body.submissions.some(item => item.id === guestPost.id));
-  assert.equal((await action(alice, guestPost.id, 'edit', '认领后更新说明')).body.comment, '认领后更新说明');
+  const amended = (await action(alice, guestPost.id, 'edit', '认领后更新说明')).body;
+  assert.deepEqual(amended.amendment, { state: 'pending', fields: ['comment'], stage: 'manual', appealedAt: 0 }, '认领后改公开稿的说明另存修改');
+  assert.notEqual(amended.comment, '认领后更新说明', '审过之前公开的仍是原说明');
 
   // 5) 清理本段测试稿件，免干扰后续固定分页计数
   for (const id of [livePost.id, anonPost.id, guestPost.id, historicalAnonymous.id, historicalHomepage.id, historicalSigned.id, adminLinked.id]) {

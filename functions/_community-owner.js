@@ -1,4 +1,5 @@
 import { findCommunityRecord, moveCommunityRecord, recoverLegacyPublicHistory } from './_lib.js';
+import { ownerAmendment } from './_community-amendment.js';
 
 export const validRequestKey = value => /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value || '');
 
@@ -35,12 +36,14 @@ export function aiRejected(record, status) {
   return status === 'rejected' && !record.withdrawnAt && record.moderation?.applied === 'reject' && !record.appeal;
 }
 
-// stage 是审核进度代号（见 _community-moderation.js 的 ownerReviewStage），调用方按当前机审开关算好传进来。
-export function ownerReceipt({ record, status }, stage = '') {
+// stage 是审核进度代号（见 _community-moderation.js 的 ownerReviewStage），调用方按当前机审开关算好传进来；
+// amendmentMode 是修改审开关，用来算公开稿那份修改的阶段。
+export function ownerReceipt({ record, status }, stage = '', amendmentMode = 'off') {
   const state = record.withdrawnAt ? 'withdrawn' : status;
   return { id: record.id, title: record.title, comment: record.comment, status: state, stage,
     reason: state === 'rejected' ? record.publicReason || '' : '',
-    aiRejected: aiRejected(record, state), appealedAt: Number(record.appeal?.at) || 0 };
+    aiRejected: aiRejected(record, state), appealedAt: Number(record.appeal?.at) || 0,
+    amendment: state === 'approved' ? ownerAmendment(record, amendmentMode) : null };
 }
 
 // 作者请求人工复审：留下机审原结论，机审结论改成转人工，待审列表里排到最前。

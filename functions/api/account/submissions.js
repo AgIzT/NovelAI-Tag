@@ -1,5 +1,6 @@
 import { accountSubmission } from '../../_account-submissions.js';
 import { currentModerationMode } from '../../_community-moderation.js';
+import { amendmentMode } from '../../_community-amendment.js';
 import { accountsReady, fail, readSession, serverError, signedOut, unavailable } from '../../_account.js';
 import { findCommunityRecord, json, requireStorage, validId } from '../../_lib.js';
 
@@ -26,8 +27,8 @@ export async function onRequestGet({ env, request }) {
     const records = await Promise.all(page.map(row => findCommunityRecord(env, row.submission_id)));
     const last = page.at(-1);
     const nextCursor = results.length > PAGE_SIZE ? `${last.linked_at}.${last.submission_id}` : null;
-    const mode = records.some(Boolean) ? await currentModerationMode(env) : 'off';
-    const submissions = await Promise.all(records.filter(Boolean).map(found => accountSubmission(env, found, mode)));
+    const [mode, amendment] = records.some(Boolean) ? await Promise.all([currentModerationMode(env), amendmentMode(env)]) : ['off', 'off'];
+    const submissions = await Promise.all(records.filter(Boolean).map(found => accountSubmission(env, found, mode, amendment)));
     return json({ ok: true, userId: session.userId, submissions, nextCursor });
   } catch (error) {
     return serverError('account submissions list failed', error);

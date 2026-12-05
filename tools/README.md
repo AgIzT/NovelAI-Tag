@@ -199,6 +199,7 @@
 - Node · `test_account_profile_backend.mjs` 用进程内真实账号接口、SQLite 和内存 R2 验证资料双设备同步、旧资料迁移、图片读写权限、并发、重置与注销期间的迟到上传。
 - Node · 投稿 / 反馈防护：`test_submission_guards.mjs`（D1 原子限额与待审名额、D1 不可用时退回、公开反馈快照与推送回写的条件写）；R2 用 `memory-r2-test-harness.mjs`（etag、Headers/对象形式的 `onlyIf` 条件写及首次创建 `*`、可选模拟延迟与读后插入钩子），反馈/共创后台测试共用。共享夹具用递增 ETag，聚合交错测试另用内容哈希 ETag 覆盖同内容版本重复；两者均不是生产存储。
 - Node · 共创机审：`test_community_moderation.mjs`（机审接口 `/api/moderate/community` 的专用口令、三档开关与服务器心跳、只能取待审稿的图、作者改稿或撤回后旧结论返回 409、自动通过时替换默认分类、自动退回的作者回执、转人工通知与延后推送、已公开稿改说明后不自动退回、服务器自行降档、投稿限频在迁移 `0008` 前后的行为；ci）。用内存 R2 与 `sqlite-d1-test-harness.mjs`（真实 `migrations/` SQL），不联网。服务器端审核程序不在本仓库。
+- Node · 投稿编辑与修改审：`test_community_amendment.mjs`（作者取编辑表单、待审核全改含提示词、公开稿分类封面署名即时生效、标题话题标签创作说明另存修改且广场不变、改回原版撤销、放弃修改、署名只限登录投稿的账号、修改审三档开关下机审取修改与写回、AI 退回后申诉、后台通过与退回；p1、ci）。D1 存储，不联网。
 
 `__pycache__/` 是 Python 缓存，忽略。
 

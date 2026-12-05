@@ -15,6 +15,7 @@ import {
 } from '../../../_community-moderation.js';
 import { queueCommunityNotification, sendModerationAlert } from '../../../_community-notify.js';
 import { APPEAL_REASON } from '../../../_community-owner.js';
+import { amendmentCandidates, applyAmendmentResult, finishAmendmentRun, readAmendmentSettings } from '../../../_community-amendment.js';
 
 const TOKEN_ENV = 'COMMUNITY_MODERATOR_TOKEN';
 const MAX_ITEMS = 10;
@@ -28,6 +29,7 @@ export async function onRequestGet(context) {
 
   const route = routeName(context);
   if (route === 'asset') return pendingAsset(context);
+  if (route === 'amendments') return amendmentQueue(context);
   if (route) return err('未知审核接口', 404);
 
   const env = context.env;
@@ -63,6 +65,7 @@ export async function onRequestPost(context) {
   let body;
   try { body = await context.request.json(); } catch { return err('请求格式错误'); }
   if (route === 'downgrade') return downgrade(context, body);
+  if (route === 'amendments') return amendmentResults(context, body);
   if (route) return err('未知审核接口', 404);
 
   const env = context.env;
@@ -225,6 +228,33 @@ async function pendingAsset(context) {
     return err('只能读取待审稿件的图片', 404);
   }
   return serveCommunityAsset(context.env, key);
+}
+
+// 修改审：已公开作品的标题、话题标签、创作说明改动。开关和投稿机审分开，关着时不给，服务器也就不调模型。
+async function amendmentQueue(context) {
+  const settings = await readAmendmentSettings(context.env.STRINGS_BUCKET);
+  if (settings.mode === 'off') return json({ ok: true, mode: 'off', items: [] });
+  const url = new URL(context.request.url);
+  const limit = Math.max(1, Math.min(MAX_ITEMS, Math.floor(Number(url.searchParams.get('limit')) || MAX_ITEMS)));
+  return json({ ok: true, mode: settings.mode, items: await amendmentCandidates(context.env, limit) });
+}
+
+async function amendmentResults(context, body) {
+  const env = context.env;
+  const results = Array.isArray(body?.results) ? body.results.slice(0, MAX_RESULTS) : [];
+  if (!results.length) return err('没有要写回的结论');
+  const settings = await readAmendmentSettings(env.STRINGS_BUCKET);
+  const run = { publications: [], held: [] };
+  const out = [];
+  for (const result of results) {
+    try {
+      out.push(await applyAmendmentResult(env, settings, result, run));
+    } catch (e) {
+      out.push({ id: cleanLine(result?.id, 40), ok: false, status: e.status || 503, error: e.message || '写回失败' });
+    }
+  }
+  const syncError = await finishAmendmentRun(env, run);
+  return json({ ok: true, mode: settings.mode, results: out, ...(syncError && { syncError }) });
 }
 
 // 服务器每天复跑固定样本，结论和基准对不上就调这里：只能从「自动处理」降到「只给建议」。

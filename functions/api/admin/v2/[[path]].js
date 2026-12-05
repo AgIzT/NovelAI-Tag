@@ -11,8 +11,9 @@ import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPu
 import { logOp, listOps } from '../../../_admin-ops.js';
 import {
   overview, listFilters, listSubmissions, readSubmission, search, accountDetail, listAccounts, linkCandidates, linkToAccount, unlinkFromAccount,
-  decorate, feedbackTabCounts, topicSummary,
+  decorate, feedbackTabCounts, topicSummary, listAmendments,
 } from '../../../_admin-v2.js';
+import { decideAmendment, readAmendmentSettings, writeAmendmentSettings } from '../../../_community-amendment.js';
 
 const NOT_D1 = '新后台在存储切到 D1 后启用，切换前继续用旧后台';
 const FEEDBACK_STATUSES = new Set(['pending', 'resolved', 'ignored']);
@@ -52,6 +53,8 @@ export async function onRequestGet(context) {
     if (route === 'link-candidates') return json({ ok: true, items: await linkCandidates(env, params.get('q')) });
     if (route === 'ops') return json({ ok: true, items: await listOps(env, params.get('limit')) });
     if (route === 'moderation') return json({ ok: true, ...await moderationSummary(env) });
+    if (route === 'amendments') return json({ ok: true, ...await listAmendments(env) });
+    if (route === 'amendment-moderation') return json({ ok: true, amendmentModeration: await amendmentSummary(env) });
     if (route === 'topic') return json({ ok: true, ...await topicSummary(env) });
     if (route === 'feedback') {
       const status = String(params.get('status') || 'pending');
@@ -110,6 +113,20 @@ export async function onRequestPost(context) {
       }
       return json({ ok: true, rerun: ids, ...await moderationSummary(env) });
     }
+    if (route === 'amendments/approve' || route === 'amendments/reject') {
+      const decision = route.endsWith('approve') ? 'approve' : 'reject';
+      const record = await decideAmendment(env, { id: body.id, amendmentId: body.amendmentId, decision, reason: body.reason });
+      await logOp(env, { action: 'amendment-' + decision, target: record.id,
+        summary: `${decision === 'approve' ? '通过' : '退回'}「${record.title || record.id}」的修改`,
+        detail: decision === 'reject' ? { reason: cleanLine(body.reason, 200) } : {} });
+      return json({ ok: true, id: record.id, ...await listAmendments(env) });
+    }
+    if (route === 'amendment-moderation') {
+      const settings = await writeAmendmentSettings(env.STRINGS_BUCKET, cleanLine(body.mode, 20));
+      await logOp(env, { action: 'amendment-moderation',
+        summary: `修改审切换为「${{ off: '关', shadow: '只给建议', enforce: '自动处理' }[settings.mode]}」` });
+      return json({ ok: true, amendmentModeration: await amendmentSummary(env) });
+    }
     if (route === 'topic') return json({ ok: true, ...await runCommunityMutation(env, 'topic', body) });
     if (route === 'rebuild') {
       await rebuildPublicList(env);
@@ -119,6 +136,12 @@ export async function onRequestPost(context) {
   } catch (error) {
     return failure(error);
   }
+}
+
+// 修改审和投稿机审是同一个服务，在线状态看同一份心跳。
+async function amendmentSummary(env) {
+  const [{ etag: _etag, ...settings }, moderation] = await Promise.all([readAmendmentSettings(env.STRINGS_BUCKET), moderationStatus(env)]);
+  return { ...settings, online: moderation.online };
 }
 
 async function moderationSummary(env) {

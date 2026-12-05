@@ -7,7 +7,7 @@ import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
 import { onRequestGet as modGet, onRequestPost as modPost } from '../functions/api/moderate/community/[[path]].js';
 import { notifyCommunitySubmission } from '../functions/_community-notify.js';
-import { findCommunityRecord, LIMITS } from '../functions/_lib.js';
+import { findCommunityRecord, moveCommunityRecord, LIMITS } from '../functions/_lib.js';
 import {
   MODERATION_HEARTBEAT_KEY, MODERATION_REJECT_REASONS, MODERATION_SETTINGS_KEY,
   relayFailedHold, countRelayFailedHolds, requestModerationRerun, moderationDigest, normalizeModeration,
@@ -284,18 +284,17 @@ assert.equal(await stageOf(held), 'held', '机审转人工');
 assert.equal(sent.length, 1);
 assert.match(JSON.stringify(sent[0]), /community_moderation_hold/);
 
-// 维护者通过过的稿件，作者改说明回到待审：机审只能转人工，不能退回
+// 公开过又回到待审的稿（2026-12-06 前作者改说明会这样，库里还留着）：机审只能转人工，不能退回。
+// 现在作者改公开稿另存修改，见 test_community_amendment.mjs。
 const edited = await newPost();
 item = (await pull()).items.find(row => row.id === edited.id);
 await write([verdict(item, 'approve')]);
 assert.equal((await findCommunityRecord(env, edited.id)).status, 'approved');
 sent.length = 0;
-assert.equal((await ownerCall(edited, { action: 'edit', comment: '补一句说明' })).status, 200);
-assert.equal((await findCommunityRecord(env, edited.id)).status, 'pending');
-assert.equal(sent.length, 0, '自动处理时改说明也先不推');
-assert.equal(await stageOf(edited), 'machine', '改说明后等机审重看');
+await moveCommunityRecord(env, await findCommunityRecord(env, edited.id), 'pending', { fields: { comment: '补一句说明' }, rebuild: false });
+assert.equal(await stageOf(edited), 'machine', '回到待审后等机审重看');
 item = (await pull()).items.find(row => row.id === edited.id);
-assert.ok(item, '改说明后重新送审');
+assert.ok(item, '回到待审后重新送审');
 reply = await write([{ ...verdict(item, 'reject'), rejectCode: 'mismatch' }]);
 found = await findCommunityRecord(env, edited.id);
 assert.equal(found.status, 'pending');

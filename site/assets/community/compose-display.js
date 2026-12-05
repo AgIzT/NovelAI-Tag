@@ -1,6 +1,29 @@
 import { escHtml } from './utils.js';
 import { suggestCategory } from './compose-core.js';
 import { LIMITS } from './constants.js';
+import { AVATAR_PRESETS, avatarInitial, findAvatarPreset } from '../app/account-profile.js';
+
+const DEFAULT_AVATAR_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
+
+// 投稿表单和「我的投稿」编辑区的署名头像：匿名或未登录显示默认头像。
+export function bylineAvatarHtml(user, anonymous) {
+  if (!user || anonymous) {
+    return `<span class="acct-avatar is-default is-sm" aria-hidden="true">${DEFAULT_AVATAR_ICON}</span>`;
+  }
+  const avatar = user.avatar || null;
+  const initial = avatarInitial(user.displayName, user.uid, user.emailMasked);
+  if (avatar?.kind === 'image' && avatar.src) {
+    return `<span class="acct-avatar is-image is-sm" aria-hidden="true"><img src="${escHtml(avatar.src)}" alt=""></span>`;
+  }
+  if (avatar?.kind === 'preset') {
+    const preset = findAvatarPreset(avatar.preset) || AVATAR_PRESETS[0];
+    return `<span class="acct-avatar is-preset is-sm" style="--av-bg:${preset.bg};--av-fg:${preset.fg}" aria-hidden="true">${escHtml(initial)}</span>`;
+  }
+  if (user.displayName) {
+    return `<span class="acct-avatar is-monogram is-sm" aria-hidden="true">${escHtml(initial)}</span>`;
+  }
+  return `<span class="acct-avatar is-default is-sm" aria-hidden="true">${DEFAULT_AVATAR_ICON}</span>`;
+}
 
 const channels = {text:'PNG 文本块', exif:'EXIF', stealth:'隐写'};
 const evidence = {画风:'画师串', 构图:'镜头词', 服装:'服装词', 动作:'动作词', 场景:'环境词', 人物:'人物或角色词'};

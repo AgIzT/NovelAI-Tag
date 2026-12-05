@@ -7,7 +7,7 @@ import { onRequestGet as community } from '../functions/api/community.js';
 import { onRequestGet as adminGet, onRequestPost as admin } from '../functions/api/admin/community/[[path]].js';
 import { queueCommunityNotification } from '../functions/_community-notify.js';
 import { anonymizeSubmission } from '../functions/_account-submissions.js';
-import { findCommunityRecord, rebuildCommunityAfterWrite } from '../functions/_lib.js';
+import { findCommunityRecord, moveCommunityRecord, rebuildCommunityAfterWrite } from '../functions/_lib.js';
 
 const origin = 'https://hub.test';
 const env = { STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: origin, ADMIN_TOKEN: 'local-test', ...storeEnv() };
@@ -92,7 +92,12 @@ const featureDate = item.featuredAt;
 assert.ok(featureDate >= approvedAt);
 assert.equal((await settings('update', { id:first.id, status:'approved', edits:{ featured:true, comment:'no re-feature' } })).status, 200);
 assert.equal((await browse('')).entries[0].featuredAt, featureDate);
-assert.equal((await (await own(first.id, first.ownerToken, 'edit', { comment: '修改' })).json()).status, 'pending');
+const amended = await (await own(first.id, first.ownerToken, 'edit', { comment: '修改' })).json();
+assert.equal(amended.status, 'approved', '改公开稿的说明不再撤下');
+assert.equal(amended.amendment.state, 'pending');
+assert.equal((await browse('?view=activity')).dayCount, 1);
+// 旧程序留下的「公开过又回到待审」：退回后作者看得到公开理由，重新发布保留首发时间。
+await moveCommunityRecord(env, await findCommunityRecord(env, first.id), 'pending', { fields: { comment: '修改' } });
 assert.equal((await browse('?view=activity')).dayCount, 0);
 assert.equal((await settings('reject', { id: first.id, reason: 'internal only', publicReason: '请补原图' })).status, 200);
 const rejected = await (await own(first.id, first.ownerToken, 'status')).json();

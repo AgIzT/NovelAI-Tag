@@ -312,7 +312,43 @@ export function normalizeCommunityRecord(record, status = DEFAULT_COMMUNITY_STAT
   rec.deletedAt = Number(rec.deletedAt || 0);
   rec.coverIndex = clampIndex(rec.coverIndex, rec.images.length);
   rec.adminNote = cleanText(rec.adminNote, LIMITS.comment);
+  // 作者对已公开作品的文字修改（见 _community-amendment.js）。离开公开态就作废。
+  const amendment = rec.status === 'approved' ? normAmendment(rec.amendment) : null;
+  if (amendment) rec.amendment = amendment;
+  else delete rec.amendment;
   return rec;
+}
+
+export const AMENDMENT_FIELDS = Object.freeze(['title', 'tags', 'comment']);
+const AMENDMENT_DECISIONS = ['approve', 'reject', 'hold'];
+export const AMENDMENT_REJECT_CODES = Object.freeze(['ads', 'violence', 'politics', 'sexual', 'abuse']);
+
+// 修改只存和公开版不同的那几项；state 是 pending（待审）或 rejected（未通过）。
+export function normAmendment(value) {
+  if (!value || typeof value !== 'object' || !['pending', 'rejected'].includes(value.state)) return null;
+  const src = value.fields && typeof value.fields === 'object' ? value.fields : {};
+  const fields = {};
+  if (typeof src.title === 'string' && cleanLine(src.title, LIMITS.title)) fields.title = cleanLine(src.title, LIMITS.title);
+  if (Array.isArray(src.tags)) fields.tags = normTags(src.tags);
+  if (typeof src.comment === 'string') fields.comment = cleanText(src.comment, LIMITS.comment);
+  if (!Object.keys(fields).length) return null;
+  const out = { id: cleanLine(value.id, 40), fields, at: Number(value.at) || 0, state: value.state };
+  if (value.state === 'rejected') {
+    out.reason = cleanLine(value.reason, 200);
+    out.by = value.by === 'ai' ? 'ai' : 'manual';
+    out.rejectedAt = Number(value.rejectedAt) || 0;
+  }
+  if (Number(value.appeal?.at)) out.appeal = { at: Number(value.appeal.at) };
+  const m = value.moderation;
+  if (m && typeof m === 'object' && AMENDMENT_DECISIONS.includes(m.decision)) {
+    out.moderation = {
+      decision: m.decision, code: AMENDMENT_REJECT_CODES.includes(m.code) ? m.code : '',
+      reasons: (Array.isArray(m.reasons) ? m.reasons : []).map(reason => cleanLine(reason, 80)).filter(Boolean).slice(0, 4),
+      model: cleanLine(m.model, 80), policy: cleanLine(m.policy, 40), mode: cleanLine(m.mode, 20),
+      checkedAt: Number(m.checkedAt) || 0, applied: ['approve', 'reject'].includes(m.applied) ? m.applied : '',
+    };
+  }
+  return out;
 }
 
 export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
