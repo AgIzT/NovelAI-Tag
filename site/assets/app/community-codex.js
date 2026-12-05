@@ -71,9 +71,10 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
       const path = communityMediaUrl(item?.file, baseURI);
       if (!path) return;
       const original = communityMediaUrl(item?.original, baseURI);
+      const hasOriginal = Boolean(original && original !== path);
       if (index === Number(source.coverIndex)) coverIndex = images.length;
-      images.push({ path, original: original || path, _hasOriginal: Boolean(original),
-        width: item.width, height: item.height, model: item.model || '', params: item.params || null,
+      images.push({ path, original: original || path, _hasOriginal: hasOriginal,
+        width: item.width, height: item.height, model: item.model || '', params: hasOriginal ? item.params || null : null,
         ...(typeof item.rawTag === 'string' ? { rawTag: item.rawTag } : {}),
         ...(typeof item.negative === 'string' ? { negative: item.negative } : {}),
         ...(Array.isArray(item.characterPrompts) ? { characterPrompts: item.characterPrompts } : {}),

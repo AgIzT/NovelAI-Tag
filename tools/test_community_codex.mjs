@@ -118,6 +118,15 @@ const repeatedPath = normalizeCodex(adaptCommunityCodex({ entries: [{
 }] }), COMMUNITY_META).entries[0];
 assert.equal(repeatedPath.images.length, 2, '历史重复图片仍保留原始编号及逐图参数');
 assert.equal(repeatedPath.images[0].rawTag, 'old image');
+const verifiedParams = { source: 'NovelAI', via: 'text', verified: true };
+const sharedThumbnail = normalizeCodex(adaptCommunityCodex({ entries: [{
+  ...post, images: [
+    { ...post.images[0], params: verifiedParams },
+    { file: post.images[0].file, original: 'https://example.com/r2/community/one.jpg', params: verifiedParams },
+  ],
+}] }), COMMUNITY_META).entries[0];
+assert.deepEqual(sharedThumbnail.images.map(image => image._hasOriginal), [true, false]);
+assert.deepEqual(sharedThumbnail.images.map(image => image.params), [verifiedParams, null]);
 assert.ok(searchableText(entry).includes('投稿者甲'));
 assert.ok(matchSearchPlan(entry, parseSearchQuery('雨夜')));
 assert.ok(matchSearchPlan(entry, parseSearchQuery('说明原文')));

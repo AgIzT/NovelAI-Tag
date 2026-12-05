@@ -41,7 +41,8 @@ try {
   const likes = await import(moduleUrl(`
 const console = { warn() {} };
 const toast = (...args) => globalThis.__communityActionsTest.notices.push(args);
-const animateUi = () => {};
+const atlasIcon = () => '';
+const pulseIcon = () => {};
 const setRollingNumber = (node, next) => { node.textContent = String(next); };
 ${likesSource}`));
   globalThis.__communityActionsTest.createLikeButton = likes.createLikeButton;

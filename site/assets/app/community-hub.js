@@ -231,7 +231,8 @@ function renderHub() {
     const coverPrompts = lightboxImagePrompts(featured, featured.images, featured.coverIndex || 0);
     const credit = safeHttpUrl(featured.authorUrl);
     const featuredAuthorKey = communityAuthorKey(featured);
-    const features = [featured.model, featured.images?.[featured.coverIndex || 0]?.params?.verified && '原图含生成参数',
+    const verified = featured.images?.[featured.coverIndex || 0]?.params?.verified === true;
+    const features = [featured.model, verified && '原图含生成参数',
       featured.perImagePrompts && featured.images?.length > 1 && featured.images.length + ' 张套图逐图留参'].filter(Boolean);
     spotlightMarkup = '<button type="button" class="hub-spot-image" data-hub-open="' + esc(featured.id) + '">' +
       (cover ? '<img src="' + esc(cover) + '" alt="' + esc(featured.title) + '">' : '') + '<b>精选</b></button><div class="hub-spot-copy">' +
@@ -241,7 +242,8 @@ function renderHub() {
         '">' + creatorAvatarHtml(featured, 'hub-chip-avatar') + '<span>' + esc(featured.author) + '</span></button>' : '<span>匿名投稿</span>') +
       (credit ? '<a href="' + esc(credit) + '" target="_blank" rel="noopener">主页 ↗</a>' : '') +
       '</div><div class="hub-spot-tools">' + (coverPrompts.tags ? '<button type="button" class="hub-chip ui-press" data-hub-copy="' + esc(featured.id) + '">复制提示词</button>' : '') +
-      '<button type="button" class="hub-primary ui-press" data-hub-open="' + esc(featured.id) + '">拆解与原图</button></div></footer></div>';
+      '<button type="button" class="hub-primary ui-press" data-hub-open="' + esc(featured.id) + '">' +
+      (verified ? '拆解与原图' : '查看详情') + '</button></div></footer></div>';
   }
   drawPanel(lead, '.hub-creator', creatorMarkup);
   drawPanel(lead, '.hub-topic', topicMarkup);

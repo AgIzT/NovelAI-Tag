@@ -428,7 +428,8 @@ export function normalizeImageList(entry) {
     const primaryIndex = entry.communityId ? entry.coverIndex || 0 : out.findIndex(image => image.path === entry.image);
     if (!entry.communityId && primaryIndex > 0) out.unshift(out.splice(primaryIndex, 1)[0]);
     const primary = out[entry.communityId ? primaryIndex : 0];
-    if (entry.original && primary?.path === entry.image) {
+    // 社区绘集保留逐图标记，同一缩略图路径可以对应不同的上传文件。
+    if (!entry.communityId && entry.original && primary?.path === entry.image) {
       primary.original = entry.original;
       // 来源文件可留作资产备份，但显式禁用的原图能力不能被顶层路径恢复。
       primary._hasOriginal = !(entry.images || []).some(item =>

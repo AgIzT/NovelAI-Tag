@@ -42,6 +42,8 @@ def fixture_entry(index, title, *, adult=False):
         'likeCount': 3 + index, 'liked': False,
     }
     if index == 1:
+        entry['images'][1]['params'] = {'source': 'NovelAI', 'via': 'text', 'verified': True}
+        entry['images'].append({'file': '/qa/1-c.svg', 'width': 720, 'height': 920})
         for i, image in enumerate(entry['images'], 1):
             image.update(rawTag=f'scene {i}', negative=f'negative {i}',
                          characterPrompts=[{'label': 'char1', 'prompt': f'role {i}', 'negative': f'role negative {i}'}])
@@ -340,6 +342,49 @@ def main():
             return {'coverImage': 2, 'thumbnailImage': 1, 'clipboardWritesChecked': 11}
 
         check('approved second cover and per-image clipboard', cover_copy_check)
+
+        def original_status_check():
+            for width in (1440, 390):
+                viewport(width, 900)
+                visit()
+                cdp.eval("""(() => {
+                    const status = document.querySelector('#lightboxOriginalStatus');
+                    window.qaOriginalLabels = [];
+                    new MutationObserver(() => window.qaOriginalLabels.push(status.textContent))
+                      .observe(status, {childList: true});
+                    window.open = url => { window.qaOpenedImage = new URL(url).pathname; };
+                })()""")
+                click('.hub-primary[data-hub-open="qa-community-001"]')
+                for index, path, status, loading, action, readable in [
+                    (1, '/qa/1-b-original.svg', '原图 ✓', '原图加载中…', '查看原图', True),
+                    (0, '/qa/1-original.svg', '上传图 ✓', '上传图加载中…', '查看上传图', False),
+                    (2, '/qa/1-c.svg', '仅缩略图', None, None, False),
+                ]:
+                    if index != 1:
+                        cdp.eval('window.qaOriginalLabels.length = 0')
+                        click(f'#lightboxThumbs button:nth-child({index + 1})')
+                    wait_state(f'state.lightbox.index === {index}', 'selected image')
+                    wait_for(cdp, f"""(() => {{
+                      const image = document.querySelector('#lightboxImg');
+                      return image.naturalWidth > 0 && image.currentSrc.endsWith({json.dumps(path)})
+                        && document.querySelector('#lightboxOriginalStatus').textContent === {json.dumps(status)};
+                    }})()""", status)
+                    labels = cdp.eval('window.qaOriginalLabels')
+                    assert (loading in labels if loading else labels == [status]), labels
+                    assert ('原图加载中…' in labels) == readable, labels
+                    assert cdp.eval("document.querySelector('#lightbox').dataset.original") == ('ready' if readable else '')
+                    assert cdp.eval("Boolean(document.querySelector('#communityCreditLine em'))") == readable
+                    visible = cdp.eval("document.querySelector('#viewOriginal').getBoundingClientRect().width > 0")
+                    assert visible == bool(action), (width, index, visible)
+                    if action:
+                        assert cdp.eval("document.querySelector('#viewOriginal').textContent") == action
+                        click('#viewOriginal')
+                        assert cdp.eval('window.qaOpenedImage') == path
+                click('#lightboxClose')
+            viewport(1440, 1000)
+            return {'viewports': [1440, 390], 'images': ['verified', 'uploaded', 'thumbnail only']}
+
+        check('per-image original status and action on desktop and mobile', original_status_check)
 
         def search_check():
             visit()

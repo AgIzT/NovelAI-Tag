@@ -193,10 +193,6 @@ export function canUseNativeShare(
   return touchDevice && typeof nav?.share === 'function';
 }
 
-function sourceSupportsReadableOriginal(entry) {
-  return entrySourceAllowsOriginal(entry);
-}
-
 function lightboxItemHasOriginal(entry, item) {
   return entryImageCanUseOriginal(entry, item);
 }
@@ -1542,7 +1538,12 @@ export function renderCharacterPrompts(entry, { prompts: source = entry?.charact
   container.querySelectorAll('pre').forEach(syncPromptFold);
 }
 
-export function lightboxOriginalCopy(status, readable, exampleModel = '') {
+export function lightboxOriginalCopy(status, readable, exampleModel = '', unverifiedUpload = false) {
+  if (unverifiedUpload) {
+    if (status === 'loading') return { label: '上传图加载中…', tip: '上传图加载中' };
+    if (status === 'ready') return { label: '上传图 ✓', tip: '可查看或保存上传图' };
+    if (status === 'failed') return { label: '上传图加载失败', tip: '可点「查看上传图」在新标签页打开' };
+  }
   const model = String(exampleModel || '').trim();
   // 用户上传文件的生成参数未经逐图验证；物理原图可用不代表承诺可读参数。
   if (document.body.classList.contains('local-edition')) {
@@ -1574,9 +1575,10 @@ export function lightboxOriginalCopy(status, readable, exampleModel = '') {
   return { label: '仅缩略图', tip: '仅提供缩略图，无法从图片读取生成参数' };
 }
 
-export function lightboxOriginalAction(available, sourceAllowsOriginal = available) {
+export function lightboxOriginalAction(available, sourceAllowsOriginal = available, unverifiedUpload = false) {
   if (available) {
-    return { disabled: false, label: '查看原图', title: '在新标签页查看原图' };
+    const label = unverifiedUpload ? '查看上传图' : '查看原图';
+    return { disabled: false, label, title: '在新标签页' + label };
   }
   return {
     disabled: true,
@@ -1633,7 +1635,7 @@ function placeOriginalStatus() {
   statusEl.style.bottom = `${Math.round(s.bottom - i.bottom + 10)}px`;
 }
 
-function applyOriginalPresentation(seq, status, readable, exampleModel) {
+function applyOriginalPresentation(seq, status, readable, exampleModel, unverifiedUpload) {
   if (seq !== lbSeq) return;
   clearTimeout(lbOriginalStatusTimer);
   lbOriginalStatusTimer = 0;
@@ -1643,7 +1645,7 @@ function applyOriginalPresentation(seq, status, readable, exampleModel) {
   $('#lightbox').dataset.original = readable ? status : '';
   const statusEl = $('#lightboxOriginalStatus');
   const tip = $('#lightboxTip') || document.querySelector('.lightbox-tip');
-  const copy = lightboxOriginalCopy(status, readable, exampleModel);
+  const copy = lightboxOriginalCopy(status, readable, exampleModel, unverifiedUpload);
   if (statusEl) {
     statusEl.hidden = false;
     statusEl.dataset.state = status;
@@ -1746,7 +1748,7 @@ export function renderLightbox() {
   layoutLightboxFrame();
   img.hidden = emptyImage;
   const thumbSrc = emptyImage ? '' : imageItemUrl('image', e, item);
-  const sourceAllowsOriginal = !emptyImage && sourceSupportsReadableOriginal(e);
+  const sourceAllowsOriginal = !emptyImage && entrySourceAllowsOriginal(e);
   const hasOriginal = !emptyImage && lightboxItemHasOriginal(e, item);
   const origSrc = hasOriginal ? imageItemUrl('original', e, item) : '';
   const origAbs = resolvedUrl(origSrc);
@@ -1758,9 +1760,11 @@ export function renderLightbox() {
   img.style.setProperty('--lb-preview-width', cardSrc ? `${Number(e.imageWidth)}px` : '');
   img.style.setProperty('--lb-preview-aspect', cardSrc ? String(lightboxImageAspect(e)) : '');
   img.style.removeProperty('--lb-original-width');
-  const readableOriginal = hasOriginal && !document.body.classList.contains('local-edition');
+  const unverifiedUpload = Boolean(e.communityId && hasOriginal && item.params?.verified !== true);
+  const readableOriginal = hasOriginal && !unverifiedUpload && !document.body.classList.contains('local-edition');
   const exampleModel = String((e.communityId && (item?.model || e.model))
     || findCodexMeta(lightboxEntrySourceId(e))?.exampleModel || '').trim();
+  const presentOriginal = status => applyOriginalPresentation(seq, status, readableOriginal, exampleModel, unverifiedUpload);
   img.onload = null;
   img.onerror = emptyImage ? null : () => {
     if (seq !== lbSeq) return;
@@ -1772,7 +1776,7 @@ export function renderLightbox() {
       img.src = origSrc;
       return;
     }
-    if (hasOriginal) applyOriginalPresentation(seq, 'failed', readableOriginal, exampleModel);
+    if (hasOriginal) presentOriginal('failed');
     notifyImageLoadError(e);
   };
   const aspectKey = emptyImage ? '' : lightboxAspectKey(e, item);
@@ -1782,7 +1786,7 @@ export function renderLightbox() {
     if (!hasOriginal) return;
     if (resolvedUrl(img.currentSrc || img.src) === origAbs) {
       if (cardSrc) img.style.setProperty('--lb-original-width', `${img.naturalWidth}px`);
-      applyOriginalPresentation(seq, 'ready', readableOriginal, exampleModel);
+      presentOriginal('ready');
     }
   };
   /* 垫底加载：先上缩略图（卡片小图已下好就先上小图），原图加载完成后替换 */
@@ -1818,7 +1822,7 @@ export function renderLightbox() {
         if (lbOriginalPreload === pre) lbOriginalPreload = null;
         pre.onload = null;
         pre.onerror = null;
-        applyOriginalPresentation(seq, 'failed', readableOriginal, exampleModel);
+        presentOriginal('failed');
       };
       pre.src = origSrc;
     }
@@ -1831,7 +1835,7 @@ export function renderLightbox() {
     const originalStatus = !sourceAllowsOriginal
       ? 'unavailable'
       : (hasOriginal ? 'loading' : 'thumbnail');
-    applyOriginalPresentation(seq, originalStatus, readableOriginal, exampleModel);
+    presentOriginal(originalStatus);
     showImage();
   }
 
@@ -1999,8 +2003,8 @@ export function renderLightbox() {
   };
   const originalBtn = $('#viewOriginal');
   if (originalBtn) {
-    const action = lightboxOriginalAction(Boolean(hasOriginal && origSrc), sourceAllowsOriginal);
-    originalBtn.hidden = emptyImage;
+    const action = lightboxOriginalAction(Boolean(hasOriginal && origSrc), sourceAllowsOriginal, unverifiedUpload);
+    originalBtn.hidden = emptyImage || Boolean(e.communityId && action.disabled);
     originalBtn.disabled = action.disabled;
     originalBtn.textContent = action.label;
     originalBtn.title = action.title;
