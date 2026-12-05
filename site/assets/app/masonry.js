@@ -606,7 +606,9 @@ export function bestSpanColumn(colHeights, span) {
 
 export function computeLayout({ previous, preserveColumns = false } = {}) {
   const { m, cfg, n, itemWidth, width } = layoutMetrics();
-  const retainColumns = preserveColumns && state.colN === n && state.itemWidth === itemWidth;
+  // 列数与密度不变就沿用原列：拖动缩放时卡宽每步都变，按卡宽判断会每轮从头按最短列重分，
+  // 折行估高一变就整片换列、来回翻转。沿用原列时只按新宽度重算高度和纵向位置。
+  const retainColumns = preserveColumns && state.colN === n && cfg === lastLayoutConfig;
   const colHeights = Array.from({ length: n }, () => 0);
   const placements = new Array(state.list.length);
   const order = [];
@@ -636,7 +638,7 @@ export function computeLayout({ previous, preserveColumns = false } = {}) {
   const sized = state.list.map((entry, i) => {
     const measured = previous?.get(entry);
     const wanted = Math.min(cardSpan(entry, n), n);
-    // 同宽重排沿用上次的跨列数（含退回单列的横图），换了宽度再按规则重算。
+    // 同列数重排沿用上次的跨列数（含退回单列的横图），换了列数或密度再按规则重算。
     const span = retainColumns && measured && (measured.span || 1) <= wanted ? (measured.span || 1) : wanted;
     if (wanted > 1 || (measured?.seq ?? i) !== i) mayReorder = true;
     return sizeFor(entry, i, span, measured);
@@ -653,7 +655,7 @@ export function computeLayout({ previous, preserveColumns = false } = {}) {
   };
 
   if (retainColumns) {
-    // 同宽重排沿用原列与原放置顺序，只换高度；原列放不下这张卡才重新挑。
+    // 同列数重排沿用原列与原放置顺序，只换高度；原列放不下这张卡才重新挑。
     // 没有横图卡时放置顺序就是列表顺序，免排序（全站搜索可达数万条）。
     const rank = item => (item.measured && Number.isFinite(item.measured.seq) ? item.measured.seq : item.index);
     const ordered = mayReorder ? [...sized].sort((a, b) => rank(a) - rank(b) || a.index - b.index) : sized;
@@ -1983,8 +1985,8 @@ export function relayoutVisible({ animate = false } = {}) {
   if (!state.codex) return;
   finishBlockingMotion();
   const { m, cfg, n, itemWidth } = layoutMetrics();
-  // 列数和卡宽不变时沿用这张卡上次的跨列数（含退回单列的横图），否则按新列数重算。
-  const sameGrid = n === state.colN && itemWidth === state.itemWidth;
+  // 列数和密度不变时沿用这张卡上次的跨列数（含退回单列的横图），否则按新列数重算。
+  const sameGrid = n === state.colN && cfg === lastLayoutConfig;
   const spanOf = placement => (sameGrid ? (placement.span || 1) : Math.min(cardSpan(placement.entry, n), n));
   const cardWidthOf = placement => spanWidth(spanOf(placement), itemWidth, cfg.gap);
   const previous = new Map(state.placements.map(p => [p.entry, p]));

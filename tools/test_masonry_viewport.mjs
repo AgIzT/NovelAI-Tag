@@ -761,6 +761,20 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   computeLayout({ previous: new Map(state.placements.map(p => [p.entry, p])), preserveColumns: true });
   assert.deepEqual(geometry(), afterReplay, '重放与从头排一致');
 
+  // 拖动缩放：列数和密度不变时卡宽变了也沿用原列和跨列数，不从头按最短列重分。
+  {
+    const columns = () => state.placements.map(p => [p.col, p.span]);
+    const before = columns();
+    const n = state.colN;
+    for (const width of [1190, 1180, 1170, 1180, 1200]) {
+      masonry.clientWidth = width;
+      computeLayout({ previous: new Map(state.placements.map(p => [p.entry, p])), preserveColumns: true });
+      assert.equal(state.colN, n, `夹具：${width}px 列数不变`);
+      assert.deepEqual(columns(), before, `${width}px 同列数缩放不换列`);
+      checkGeometry(`同列数缩放 ${width}px`);
+    }
+  }
+
   // 收窄到两列：横图卡占满整行，仍不重叠、不越界。
   masonry.clientWidth = 600;
   computeLayout();
