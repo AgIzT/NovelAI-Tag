@@ -629,11 +629,15 @@ export function bestSpanColumn(colHeights, span) {
   return best;
 }
 
-export function computeLayout({ previous, preserveColumns = false } = {}) {
+/* carryBody：拖动缩放中同网格重排时，没挂在 DOM 上的卡沿用上次的正文高度，只按新宽度换算图片高。
+   否则这些卡每帧在「上次实测」和「重新估算」之间来回切，估算误差让它下面整列跟着上下跳一截；
+   滚到中段时锚点只稳住一列，其余列就一抽一抽。停手后挂上的卡照常实测校准。 */
+export function computeLayout({ previous, preserveColumns = false, carryBody = false } = {}) {
   const { m, cfg, n, itemWidth, width } = layoutMetrics();
   // 列数与密度不变就沿用原列：拖动缩放时卡宽每步都变，按卡宽判断会每轮从头按最短列重分，
   // 折行估高一变就整片换列、来回翻转。沿用原列时只按新宽度重算高度和纵向位置。
   const retainColumns = preserveColumns && state.colN === n && cfg === lastLayoutConfig;
+  const carry = carryBody && retainColumns;
   const colHeights = Array.from({ length: n }, () => 0);
   const placements = new Array(state.list.length);
   const order = [];
@@ -646,15 +650,18 @@ export function computeLayout({ previous, preserveColumns = false } = {}) {
     const body = estimateBodyMetrics(entry, cardWidth);
     const retained = measured?.width === cardWidth && measured.bodyMetrics === body ? measured : null;
     const imageHeight = retained?.imageHeight ?? estimateImageHeight(entry, cardWidth, span);
+    const carried = !retained && carry && measured && (measured.span || 1) === span
+      && Number.isFinite(measured.height) && Number.isFinite(measured.imageHeight) ? measured : null;
+    const bodyHeight = carried ? carried.height - carried.imageHeight : body.height;
     return {
       index,
       entry,
       measured,
       span,
       width: cardWidth,
-      height: retained?.height ?? Math.ceil(imageHeight + body.height),
+      height: retained?.height ?? Math.ceil(imageHeight + bodyHeight),
       imageHeight,
-      tagsHeight: retained?.tagsHeight ?? body.tagsHeight,
+      tagsHeight: retained?.tagsHeight ?? carried?.tagsHeight ?? body.tagsHeight,
       badgeHeight: masonryActions.favoriteBadgeHeight(entry),
       bodyMetrics: body,
     };
@@ -943,8 +950,7 @@ export function refreshCardPrompts() {
     if (!entry?.characterPrompts?.length) continue;
     renderHighlightedText(node.querySelector('.card-tags'), entryPromptText(entry), highlightTerms);
   }
-  relayoutVisible();
-  restoreMasonryAnchor(anchor);
+  relayoutVisible({ anchor });
 }
 
 export function updateVirtualCards(force = false) {
@@ -2085,7 +2091,7 @@ export function relayoutVisible({ animate = false, anchor = null } = {}) {
         bodyMetrics: estimateBodyMetrics(placement.entry, cardWidth),
       });
     }
-    computeLayout({ previous, preserveColumns: true });
+    computeLayout({ previous, preserveColumns: true, carryBody: resizing });
     scrollTop = anchorScrollTop(anchor);
     if (scrollTop !== null) shift = scrollTop - window.scrollY;
   } finally {

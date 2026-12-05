@@ -827,6 +827,24 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     }
   }
 
+  // 拖动缩放中（carryBody）：没测过的卡沿用上次的正文高度，只按新宽度换算图片高，
+  // 不在「上次实测」和「重新估算」之间来回切。
+  {
+    masonry.clientWidth = 1200;
+    computeLayout({ previous: new Map(state.placements.map(p => [p.entry, p])), preserveColumns: true });
+    const bumped = new Map(state.placements.map(p => [p.entry, { ...p, height: p.height + 37 }]));
+    masonry.clientWidth = 1190;
+    computeLayout({ previous: bumped, preserveColumns: true, carryBody: true });
+    for (const p of state.placements) {
+      const was = bumped.get(p.entry);
+      assert.equal(p.height, Math.ceil(p.imageHeight + (was.height - was.imageHeight)), '缩放中沿用上次正文高度');
+      assert.equal(p.col, was.col);
+    }
+    checkGeometry('缩放中沿用正文高度');
+    computeLayout({ previous: bumped, preserveColumns: true });
+    assert.ok(state.placements.every(p => p.height !== Math.ceil(p.imageHeight + bumped.get(p.entry).height - bumped.get(p.entry).imageHeight)), '不在缩放中时照常重新估算');
+  }
+
   // 收窄到两列：横图卡占满整行，仍不重叠、不越界。
   masonry.clientWidth = 600;
   computeLayout();
