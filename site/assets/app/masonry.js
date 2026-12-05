@@ -500,6 +500,7 @@ export function clearMasonry() {
   state.placementOrder = [];
   state.layoutSpans = false;
   state.rendered = 0;
+  resizeAnchor = null;
   const m = $('#masonry');
   if (m) {
     relayoutAnimating = false;
@@ -863,6 +864,10 @@ let lastRelayoutAt = 0;
 let containerLayoutWidth = null;
 let lastLayoutWidth = 0;
 let lastLayoutConfig = null;
+// 一次连续缩放开始时记下阅读位置，每轮重排后恢复；停下 RESIZE_SETTLE_MS 后收尾。
+const RESIZE_SETTLE_MS = 300;
+let resizeAnchor = null;
+let resizeSettleTimer = 0;
 export function scheduleVirtualUpdate() {
   if (virtualRaf) return;
   virtualRaf = requestAnimationFrame(() => {
@@ -1967,6 +1972,9 @@ export function scheduleRelayout(animate = true) {
   if (containerLayoutWidth !== null || !containerLayoutChanged()) return;
   relayoutQueuedAnimate = relayoutQueuedAnimate || animate;
   if (relayoutTimer) return;
+  if (!resizeAnchor) resizeAnchor = captureMasonryAnchor();
+  clearTimeout(resizeSettleTimer);
+  resizeSettleTimer = 0;
   const now = performance.now();
   const delay = Math.max(0, RELAYOUT_INTERVAL - (now - lastRelayoutAt));
   relayoutTimer = window.setTimeout(() => {
@@ -1974,9 +1982,17 @@ export function scheduleRelayout(animate = true) {
     lastRelayoutAt = performance.now();
     if (containerLayoutWidth === null && containerLayoutChanged()) {
       relayoutVisible({ animate: relayoutQueuedAnimate && layoutGridChanged() });
+      restoreMasonryAnchor(resizeAnchor);
     }
     relayoutQueuedAnimate = false;
+    resizeSettleTimer = window.setTimeout(settleResize, RESIZE_SETTLE_MS);
   }, delay);
+}
+
+function settleResize() {
+  resizeSettleTimer = 0;
+  if (relayoutTimer) return;
+  resizeAnchor = null;
 }
 
 export function startRelayoutAnimation() {
