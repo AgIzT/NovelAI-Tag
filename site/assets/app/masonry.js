@@ -1,4 +1,4 @@
-import { state, VIRTUAL_BUFFER_UP, VIRTUAL_BUFFER_DOWN, RELAYOUT_INTERVAL, RELAYOUT_ANIM_MS, DEFAULT_IMAGE_RATIO } from './state.js';
+import { state, VIRTUAL_BUFFER_UP, VIRTUAL_BUFFER_DOWN, RELAYOUT_ANIM_MS, DEFAULT_IMAGE_RATIO } from './state.js';
 import { createImageQueue } from './image-queue.js';
 import { densityConfig } from './state.js';
 import { $, clamp, isTouchPrimaryInput, prefersReducedMotion, safeHttpUrl, updateScrollProgress } from './utils.js';
@@ -447,7 +447,10 @@ export function captureMasonryAnchor() {
   if (!m || !state.placements.length) return null;
   const mTop = m.getBoundingClientRect().top + window.scrollY;
   const viewportOffset = Math.min(window.innerHeight * 0.32, 240);
-  const anchorY = Math.max(0, window.scrollY + viewportOffset - mTop);
+  // 阅读线还在瀑布流上方（页面顶部的标题区）：不锚卡片，保持原滚动位置。
+  // 否则锚到首卡会把首卡拉到阅读线上，页面在顶部时一缩放就往下跳一截。
+  if (window.scrollY + viewportOffset < mTop) return null;
+  const anchorY = window.scrollY + viewportOffset - mTop;
   const placement = state.placements.find(p => p.top + p.height >= anchorY) || state.placements[0];
   if (!placement) return null;
   return {
@@ -457,15 +460,22 @@ export function captureMasonryAnchor() {
   };
 }
 
-export function restoreMasonryAnchor(anchor) {
-  if (!anchor) return;
+// 锚点卡回到阅读线时页面应滚到的位置；没有锚点或找不到卡时返回 null。
+function anchorScrollTop(anchor) {
+  if (!anchor) return null;
   const m = $('#masonry');
   const placement = state.placements.find(p => p.entry.id === anchor.entryId);
-  if (!m || !placement) return;
+  if (!m || !placement) return null;
   const mTop = m.getBoundingClientRect().top + window.scrollY;
   const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
   const nextTop = mTop + placement.top + Math.min(anchor.offset, Math.max(0, placement.height - 1)) - anchor.viewportOffset;
-  window.scrollTo({ top: clamp(nextTop, 0, maxScroll), left: 0, behavior: 'auto' });
+  return clamp(nextTop, 0, maxScroll);
+}
+
+export function restoreMasonryAnchor(anchor) {
+  const top = anchorScrollTop(anchor);
+  if (top === null) return;
+  window.scrollTo({ top, left: 0, behavior: 'auto' });
 }
 
 /* ---------------- 虚拟瀑布流 ---------------- */
@@ -506,7 +516,7 @@ export function clearMasonry() {
   if (m) {
     relayoutAnimating = false;
     clearTimeout(relayoutAnimTimer);
-    m.classList.remove('is-relayouting', 'is-filtering');
+    m.classList.remove('is-relayouting', 'is-filtering', 'is-resizing');
     m.innerHTML = '';
     m.style.height = '0px';
   }
@@ -856,11 +866,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && document
   window.addEventListener('load', () => cardImageQueue.pump(), { once: true });
 }
 
-let relayoutTimer = 0;
+// 拖动缩放按帧重排：每帧最多一次，卡片跟着窗口逐帧落到新位置（同网格不放过渡）。
+let relayoutFrame = 0;
 let relayoutAnimTimer = 0;
 let relayoutQueuedAnimate = false;
 let relayoutAnimating = false;
-let lastRelayoutAt = 0;
 // 容器开合期间只消费终态宽度，筛选／新建虚拟卡片也不能退回动画的中间宽度。
 let containerLayoutWidth = null;
 let lastLayoutWidth = 0;
@@ -1957,11 +1967,10 @@ function layoutGridChanged() {
 
 // 调用方先同步设置容器终态，再播放容器自己的动画；卡片只提交一次终态布局。
 export function beginMasonryResize() {
-  clearTimeout(relayoutTimer);
-  relayoutTimer = 0;
+  cancelAnimationFrame(relayoutFrame);
+  relayoutFrame = 0;
   relayoutQueuedAnimate = false;
   containerLayoutWidth = $('#masonry').clientWidth || $('#main').clientWidth;
-  lastRelayoutAt = performance.now();
   relayoutVisible({ animate: true });
 }
 
@@ -1974,28 +1983,31 @@ export function endMasonryResize() {
 export function scheduleRelayout(animate = true) {
   if (containerLayoutWidth !== null || !containerLayoutChanged()) return;
   relayoutQueuedAnimate = relayoutQueuedAnimate || animate;
-  if (relayoutTimer) return;
-  if (!resizeAnchor) resizeAnchor = captureMasonryAnchor();
-  resizing = true;
+  if (relayoutFrame) return;
+  if (!resizing) {
+    resizing = true;
+    resizeAnchor = captureMasonryAnchor();
+    $('#masonry')?.classList.add('is-resizing');
+  }
   clearTimeout(resizeSettleTimer);
   resizeSettleTimer = 0;
-  const now = performance.now();
-  const delay = Math.max(0, RELAYOUT_INTERVAL - (now - lastRelayoutAt));
-  relayoutTimer = window.setTimeout(() => {
-    relayoutTimer = 0;
-    lastRelayoutAt = performance.now();
-    if (containerLayoutWidth === null && containerLayoutChanged()) {
-      relayoutVisible({ animate: relayoutQueuedAnimate && layoutGridChanged() });
-      restoreMasonryAnchor(resizeAnchor);
-    }
-    relayoutQueuedAnimate = false;
-    resizeSettleTimer = window.setTimeout(settleResize, RESIZE_SETTLE_MS);
-  }, delay);
+  relayoutFrame = requestAnimationFrame(runScheduledRelayout);
+}
+
+/* 原来按 150ms 节流、每轮再放 240ms 位移过渡：卡宽卡高一步到位，位置却在追上一轮的目标，
+   拖动时卡片互相压叠、一顿一顿地弹开。改为每帧排一次、同网格直接落位，只有换列才放过渡。 */
+function runScheduledRelayout() {
+  relayoutFrame = 0;
+  if (containerLayoutWidth === null && containerLayoutChanged()) {
+    relayoutVisible({ animate: relayoutQueuedAnimate && layoutGridChanged(), anchor: resizeAnchor });
+  }
+  relayoutQueuedAnimate = false;
+  resizeSettleTimer = window.setTimeout(settleResize, RESIZE_SETTLE_MS);
 }
 
 function settleResize() {
   resizeSettleTimer = 0;
-  if (relayoutTimer) return;
+  if (relayoutFrame) return;
   // 换列动画还没播完：等它收尾后再统一测高。
   if (relayoutAnimating) {
     resizeSettleTimer = window.setTimeout(settleResize, RESIZE_SETTLE_MS);
@@ -2005,6 +2017,7 @@ function settleResize() {
   resizeAnchor = null;
   if (!resizing) return;
   resizing = false;
+  $('#masonry')?.classList.remove('is-resizing');
   updateVirtualCards(true);
   restoreMasonryAnchor(anchor);
 }
@@ -2030,7 +2043,9 @@ export function startRelayoutAnimation() {
   }, RELAYOUT_ANIM_MS + 80);
 }
 
-export function relayoutVisible({ animate = false } = {}) {
+/* anchor：重排后把这张卡留在阅读线上。滚动在卡片起点落定前同步完成，并把滚动量补进起点位移，
+   这样换列过渡从屏幕上原来的位置出发；先放过渡再滚动的话，卡片会先随页面跳一截再滑回来。 */
+export function relayoutVisible({ animate = false, anchor = null } = {}) {
   if (!state.codex) return;
   finishBlockingMotion();
   const { m, cfg, n, itemWidth } = layoutMetrics();
@@ -2052,8 +2067,10 @@ export function relayoutVisible({ animate = false } = {}) {
       tagsHeight: tags ? getComputedStyle(tags).height : '',
     };
   });
-  // 在同一任务内试排目标宽度、批量测高、恢复起点；浏览器只画最终那次过渡。
+  // 在同一任务内试排目标宽度、批量测高、算出新布局、恢复起点；浏览器只画最终那次过渡。
   m.classList.add('is-measuring');
+  let scrollTop = null;
+  let shift = 0;
   try {
     for (const card of cards) {
       const cardWidth = cardWidthOf(card.placement);
@@ -2068,16 +2085,20 @@ export function relayoutVisible({ animate = false } = {}) {
         bodyMetrics: estimateBodyMetrics(placement.entry, cardWidth),
       });
     }
+    computeLayout({ previous, preserveColumns: true });
+    scrollTop = anchorScrollTop(anchor);
+    if (scrollTop !== null) shift = scrollTop - window.scrollY;
   } finally {
     for (const card of cards) {
-      Object.assign(card.node.style, { width: card.width, height: card.height, transform: card.transform });
+      const transform = shift && card.transform !== 'none' ? `translateY(${shift}px) ${card.transform}` : card.transform;
+      Object.assign(card.node.style, { width: card.width, height: card.height, transform });
       if (card.wrap) card.wrap.style.height = card.imageHeight;
       if (card.tags) card.tags.style.height = card.tagsHeight;
     }
+    if (shift) window.scrollTo({ top: scrollTop, left: 0, behavior: 'auto' });
     void m.offsetWidth;
     m.classList.remove('is-measuring');
   }
   if (animate) startRelayoutAnimation();
-  computeLayout({ previous, preserveColumns: true });
   updateVirtualCards(true);
 }

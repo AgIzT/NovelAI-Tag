@@ -14,7 +14,7 @@ import { beginAtlasLayeredSearch, syncUrlState } from './router.js';
 import { parseSearchFilter, parseSearchQuery, removeSearchQueryTerm, serializeSearchFilter, splitSearchPhrases } from './search.js';
 import { closeSearchFilterPanel, renderSearchStatus, setSearchUiActions, setupSearchUi } from './search-ui.js';
 import { renderHistoryPanel, resumeLastBrowse, openRecentEntry, saveRecentEntries, scheduleBrowseStateSave } from './history.js';
-import { captureMasonryAnchor, restoreMasonryAnchor, relayoutVisible, refreshCardPrompts, refreshCopyHints, updateVirtualCards, scheduleVirtualUpdate, scheduleRelayout, beginMasonryResize, endMasonryResize } from './masonry.js';
+import { captureMasonryAnchor, relayoutVisible, refreshCardPrompts, refreshCopyHints, updateVirtualCards, scheduleVirtualUpdate, scheduleRelayout, beginMasonryResize, endMasonryResize } from './masonry.js';
 import { bindLightboxControls, refreshLightboxAccess, refreshLightboxNavigation } from './lightbox.js';
 import { isTagZhEnabled, onTagZhChange, setTagZhEnabled } from './tag-zh.js';
 import { scrubClipboardFallback } from './clipboard-fallback.js';
@@ -127,8 +127,7 @@ export function applyDensity(value, { render = true, announce = false, persist =
   document.body.classList.add(`density-${next}`);
   updateDensityControls();
   if (!changed || !render || !state.codex) return true;
-  relayoutVisible({ animate: true });
-  restoreMasonryAnchor(anchor);
+  relayoutVisible({ animate: true, anchor });
   updateVirtualCards(true);
   updateScrollProgress();
   if (announce) toast(`卡片密度：${densityConfig().label}`);

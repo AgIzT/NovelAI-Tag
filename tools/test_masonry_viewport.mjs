@@ -271,6 +271,7 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
 {
   const saved = {
     query: document.querySelector, timeout: window.setTimeout, clear: globalThis.clearTimeout,
+    raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame,
     codex: state.codex, list: state.list, density: state.density, innerWidth: window.innerWidth,
   };
   const timers = new Map();
@@ -283,6 +284,9 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   document.querySelector = selector => ['#masonry', '#main'].includes(selector) ? masonry : null;
   window.setTimeout = callback => { timers.set(++timerId, callback); return timerId; };
   globalThis.clearTimeout = id => timers.delete(id);
+  // 缩放重排按帧排队：帧回调和计时器放进同一个队列里数
+  globalThis.requestAnimationFrame = callback => { timers.set(++timerId, callback); return timerId; };
+  globalThis.cancelAnimationFrame = id => timers.delete(id);
   window.innerWidth = 1440;
   state.codex = { id: 'resize-test' };
   state.list = [];
@@ -295,7 +299,7 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     assert.equal(timers.size, 1, '先模拟一条尚未执行的普通 resize');
     beginMasonryResize();
     assert.equal(commits, 2, '本次开栏只提交一次终态');
-    assert.equal(timers.size, 0, '开栏接管并取消旧 resize timer');
+    assert.equal(timers.size, 0, '开栏接管并取消旧 resize 帧');
     assert.equal(state.itemWidth, 334);
 
     masonry.clientWidth = 900;
@@ -334,6 +338,8 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     document.querySelector = saved.query;
     window.setTimeout = saved.timeout;
     globalThis.clearTimeout = saved.clear;
+    globalThis.requestAnimationFrame = saved.raf;
+    globalThis.cancelAnimationFrame = saved.caf;
     state.codex = saved.codex;
     state.list = saved.list;
     state.density = saved.density;

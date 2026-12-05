@@ -1693,6 +1693,11 @@ button.crumb{max-width:11em;overflow:hidden;text-overflow:ellipsis;white-space:n
 .masonry.is-relayouting .card-tags{
   transition:background var(--dur-fast);
 }
+/* 拖动缩放中、网格没变：卡片每帧直接落到新位置。宽高本来就一步到位，位移若还过渡 240ms 就会落后半拍，
+   卡片互相压叠再弹开（拖动时的「抽动」）。换列时 .is-relayouting 仍放位移过渡。 */
+.masonry.is-resizing:not(.is-relayouting) .card,
+.masonry.is-resizing:not(.is-relayouting) .card-img-wrap,
+.masonry.is-resizing:not(.is-relayouting) .card-tags{transition:none}
 .card:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 22%,transparent),var(--shadow-hover);border-color:transparent}
 body.dark .card:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 32%,transparent),var(--shadow-hover)}
 /* 悬停立体放手期间（滚动后、大图关闭后，指针还没挪开）：压住原有悬停样式，指针一动从静止状态起弹簧，不先闪回旧样式。
