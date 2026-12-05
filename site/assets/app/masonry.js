@@ -1941,6 +1941,12 @@ function containerLayoutChanged() {
   return width !== lastLayoutWidth || cfg !== lastLayoutConfig;
 }
 
+// 列数或密度变了才算换网格；同网格下卡片沿用原列，位置连续变化，直接落到新位置不放动画。
+function layoutGridChanged() {
+  const { n, cfg } = layoutMetrics();
+  return n !== state.colN || cfg !== lastLayoutConfig;
+}
+
 // 调用方先同步设置容器终态，再播放容器自己的动画；卡片只提交一次终态布局。
 export function beginMasonryResize() {
   clearTimeout(relayoutTimer);
@@ -1967,7 +1973,7 @@ export function scheduleRelayout(animate = true) {
     relayoutTimer = 0;
     lastRelayoutAt = performance.now();
     if (containerLayoutWidth === null && containerLayoutChanged()) {
-      relayoutVisible({ animate: relayoutQueuedAnimate });
+      relayoutVisible({ animate: relayoutQueuedAnimate && layoutGridChanged() });
     }
     relayoutQueuedAnimate = false;
   }, delay);

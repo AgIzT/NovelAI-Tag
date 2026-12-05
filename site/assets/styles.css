@@ -1681,18 +1681,17 @@ button.crumb{max-width:11em;overflow:hidden;text-overflow:ellipsis;white-space:n
 .masonry.is-measuring .card,
 .masonry.is-measuring .card-img-wrap,
 .masonry.is-measuring .card-tags{transition:none!important}
+/* 重排只过渡位移，宽高直接到位：几十张卡逐帧过渡宽高会逐帧重排折行，卡里的文字跟着抖 */
 .masonry.is-relayouting .card{
   transition:
     transform var(--dur-medium) var(--ease-out),
-    width var(--dur-medium) var(--ease-out),
-    height var(--dur-medium) var(--ease-out),
     opacity var(--dur-fast),
     box-shadow var(--dur-fast),
     border-color var(--dur-fast);
 }
 .masonry.is-relayouting .card-img-wrap,
 .masonry.is-relayouting .card-tags{
-  transition:height var(--dur-medium) var(--ease-out),background var(--dur-fast);
+  transition:background var(--dur-fast);
 }
 .card:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 22%,transparent),var(--shadow-hover);border-color:transparent}
 body.dark .card:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 32%,transparent),var(--shadow-hover)}
