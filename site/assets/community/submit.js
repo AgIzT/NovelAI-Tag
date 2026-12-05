@@ -9,7 +9,7 @@ import { COMMUNITY_SUBMISSIONS_KEY } from './my-submissions.js';
 import { claimOutcomeLabel, claimOwnerRecords, saveOwnerRecord } from './owner-records.js';
 import { editProfileForSubmissions, loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
 import { AVATAR_PRESETS, avatarInitial, effectiveDisplayName, findAvatarPreset } from '../app/account-profile.js';
-import { imageDraft, sensitiveHint, submissionBody, titleFor } from './compose-core.js';
+import { encodeSubmissionPreview, imageDraft, sensitiveHint, submissionBody, titleFor } from './compose-core.js';
 import { categoryReason, characterEditor, sourceLabel } from './compose-display.js';
 import { $, $$, escHtml } from './utils.js';
 
@@ -447,7 +447,7 @@ async function compressImage(file) {
   ctx.drawImage(bitmap, 0, 0, width, height);
   bitmap.close?.();
 
-  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  const blob = await encodeSubmissionPreview(canvas);
   if (!blob) throw new Error('图片压缩失败，改选其他图片');
   if (blob.size > LIMITS.imageBytes) throw new Error(`图片压缩后仍超过 ${Math.round(LIMITS.imageBytes / 1024 / 1024)} MB，移除这张图或换用尺寸较小的图片`);
   // The author's private receipt keeps a tiny local JPEG. It never needs a pending object's URL.

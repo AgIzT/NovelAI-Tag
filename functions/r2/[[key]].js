@@ -7,6 +7,7 @@ import {
   COMMUNITY_ASSET_KEY_RE, normalizeCommunityRecord, protectedCommunityContentType, PROTECTED_COMMUNITY_MEDIA_PREFIX,
 } from '../_lib.js';
 import { readRecord, recordUnchanged } from '../_store.js';
+import { communityPreviewJpegKey } from '../_community-preview-media.js';
 
 const protectedHeaders = {
   'cache-control': 'private, no-store',
@@ -25,11 +26,12 @@ async function protectedCommunityImage(env, request, key) {
     if (!current || current.deleted || !['approved', 'pending'].includes(current.status)) return unavailable();
     const record = normalizeCommunityRecord(current.record, current.status);
     if (record.withdrawnAt) return unavailable();
-    const thumbnail = record.images.some(image => image.key === key);
+    const previewSource = communityPreviewJpegKey(key);
+    const thumbnail = record.images.some(image => image.key === (previewSource || key));
     if (current.status === 'approved') {
-      if (!publicCommunityEntry(record) || !record.images.some(image => image.key === key || image.origKey === key)) return unavailable();
+      if (!publicCommunityEntry(record) || (!thumbnail && !record.images.some(image => image.origKey === key))) return unavailable();
     } else {
-      if (!thumbnail || !request || !safeForActivity(record) || !accountsReady(env)) return unavailable();
+      if (previewSource || !thumbnail || !request || !safeForActivity(record) || !accountsReady(env)) return unavailable();
       const session = await readSession(env, request);
       if (!session || await submissionOwner(env, id) !== session.userId) return unavailable();
     }

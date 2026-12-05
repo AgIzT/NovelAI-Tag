@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { extractTextParams, paramsFromFields } from '../functions/_params_core.js';
-import { homepage, imageDraft, sensitiveHint, submissionBody, suggestCategory } from '../site/assets/community/compose-core.js';
+import { encodeSubmissionPreview, homepage, imageDraft, sensitiveHint, submissionBody, suggestCategory } from '../site/assets/community/compose-core.js';
 
 const fields = {
   Software:'NovelAI', Source:'NovelAI Diffusion V4.5 Full',
@@ -41,10 +41,27 @@ const thumbs = new Blob(['thumbnail'],{type:'image/jpeg'});
 const sample = new File(['metadata sample'],'sample.webp',{type:'image/webp'});
 const item = {...imageDraft(sample,expected), file:sample, blob:thumbs, width:10,height:12};
 const body = submissionBody([item],{requestKey:item.requestKey,consent:true,refEntry:{codexId:'book',entryId:'id',title:'作品'}});
+assert.equal(body.get('images').name,'1.jpg');
 assert.equal(body.get('consent'),'1'); assert.equal(body.has('allowCodex'),false);
 assert.equal(body.get('requestKey'),item.requestKey);
 assert.deepEqual(JSON.parse(body.get('imagesMeta'))[0].characterPrompts,expected.characterPrompts);
 assert.equal(body.get('originals').name,'1.webp');
+const preview = await encodeSubmissionPreview({ toBlob(callback, type, quality) {
+  assert.equal(type, 'image/webp');
+  assert.equal(quality, 0.8);
+  callback(new Blob(['compressed'], { type }));
+} });
+const webpBody = submissionBody([{ ...item, blob: preview }], { requestKey: item.requestKey });
+assert.equal(webpBody.get('images').name, '1.webp');
+assert.equal(webpBody.get('images').type, 'image/webp');
+assert.equal(await webpBody.get('originals').text(), 'metadata sample');
+const fallbackRequests = [];
+const fallback = await encodeSubmissionPreview({ toBlob(callback, type, quality) {
+  fallbackRequests.push([type, quality]);
+  callback(type === 'image/webp' ? new Blob(['unsupported'], { type: 'image/png' }) : thumbs);
+} });
+assert.deepEqual(fallbackRequests, [['image/webp', 0.8], ['image/jpeg', 0.85]]);
+assert.equal(fallback, thumbs);
 const plain = imageDraft(new File(['sample'],'snap.png'),null,{prompt:'cloud',negative:'rain'});
 assert.deepEqual([plain.prompt,plain.negative,plain.model],['cloud','rain','']);
 assert.equal(suggestCategory('forest, sky'),'场景'); assert.equal(sensitiveHint('forest',[{prompt:'nsfw'}]),true);

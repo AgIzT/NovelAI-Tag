@@ -9,6 +9,7 @@ import { readCommunityLikeSnapshot } from '../_engagements.js';
 import { attachPublicAuthors } from '../_account-submissions.js';
 import { communityEntryId } from '../../site/assets/community/constants.js';
 import { mergePreviewEntries, readFeaturedProductionCatalog, readProductionCatalog, usesProductionCatalog } from '../_community-preview.js';
+import { communityPreviewUrls, preferCommunityPreviews } from '../_community-preview-media.js';
 
 function normalizeCommunityData(data) {
   const empty = emptyCollection();
@@ -36,14 +37,15 @@ function normalizeCommunityData(data) {
 
 async function withLikes(env, request, data) {
   const normalized = normalizeCommunityData(data);
-  const [snapshot, authored] = await Promise.all([
+  const [snapshot, authored, previewUrls] = await Promise.all([
     readCommunityLikeSnapshot(env, normalized.entries, request),
     attachPublicAuthors(env, normalized.entries),
+    normalized.entries.length ? communityPreviewUrls(env) : new Map(),
   ]);
   return {
     ...normalized,
     features: { ...(normalized.features || {}), likes: snapshot.available },
-    entries: authored.map(entry => {
+    entries: preferCommunityPreviews(authored, previewUrls).map(entry => {
       const id = communityEntryId(entry?.id);
       return { ...entry, likeCount: snapshot.counts.get(id) || 0, liked: snapshot.liked.has(id) };
     }),
@@ -136,6 +138,13 @@ async function readPart(bucket, key, etag, offset, length) {
   return part?.body ? part.json() : null;
 }
 
+async function publicReturnEntries(env, entries) {
+  const visible = entries.filter(publicCommunityEntry);
+  if (!visible.length) return visible;
+  const [authored, previewUrls] = await Promise.all([attachPublicAuthors(env, visible), communityPreviewUrls(env)]);
+  return preferCommunityPreviews(authored, previewUrls);
+}
+
 async function readReturns(env, bucket, key, codexId, entryIds) {
   if (!codexId || !entryIds.length) return json({ available: true, entries: [] });
   const head = await bucket.head(key);
@@ -155,12 +164,12 @@ async function readReturns(env, bucket, key, codexId, entryIds) {
         const groups = await Promise.all(positions.map(([offset, length]) =>
           readPart(bucket, key, head.etag, rowsStart + offset, length)));
         if (groups.every(Array.isArray)) {
-          return json({ available: true, entries: await attachPublicAuthors(env, groups.flat().filter(publicCommunityEntry)) });
+          return json({ available: true, entries: await publicReturnEntries(env, groups.flat()) });
         }
       }
     }
   }
   const snapshot = await (await bucket.get(key))?.json();
   if (!Array.isArray(snapshot?.entries)) throw new Error('invalid collection');
-  return json({ available: true, entries: await attachPublicAuthors(env, returnEntries(snapshot.entries, codexId, entryIds).filter(publicCommunityEntry)) });
+  return json({ available: true, entries: await publicReturnEntries(env, returnEntries(snapshot.entries, codexId, entryIds)) });
 }

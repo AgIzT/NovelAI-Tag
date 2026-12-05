@@ -37,6 +37,12 @@ export function imageDraft(file, meta, context = {}) {
   };
 }
 
+export async function encodeSubmissionPreview(canvas) {
+  const encode = (type, quality) => new Promise(resolve => canvas.toBlob(resolve, type, quality));
+  const webp = await encode('image/webp', 0.8);
+  return webp?.type === 'image/webp' ? webp : encode('image/jpeg', 0.85);
+}
+
 export function submissionBody(group, details) {
   const first = group[0];
   const fd = new FormData();
@@ -50,7 +56,8 @@ export function submissionBody(group, details) {
   const imagesMeta = [];
   let bytes = group.reduce((sum, item) => sum + item.blob.size, 0);
   group.forEach((item, index) => {
-    fd.append('images', item.blob, (index + 1) + '.jpg');
+    const previewExt = item.blob.type === 'image/webp' ? 'webp' : 'jpg';
+    fd.append('images', item.blob, (index + 1) + '.' + previewExt);
     const withOriginal = item.file.size <= LIMITS.origBytes && bytes + item.file.size <= LIMITS.totalBytes;
     if (withOriginal) {
       bytes += item.file.size;

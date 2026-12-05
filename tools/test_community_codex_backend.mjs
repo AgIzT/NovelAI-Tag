@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { onRequestGet as communityGet } from '../functions/api/community.js';
 import { onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
+import { onRequestGet as getMedia } from '../functions/r2/[[key]].js';
 import { renderShareResponse } from '../functions/_share.js';
 import { findCommunityRecord, readCommunityRecord, writeCommunityRecord, rebuildCommunity } from '../functions/_lib.js';
 import { communityLegacyTarget } from '../site/assets/community/legacy-route.js';
@@ -160,7 +161,33 @@ assert.equal((await readPublic()).entries[0].images[1].file, protectedUrl);
 const protectedReturns = await communityGet({ env, request: new Request(origin + '/api/community?view=returns&codexId=sample&entryId=source') });
 assert.equal((await protectedReturns.json()).entries[0].images[1].file, protectedUrl);
 assert.ok((await share()).html.includes(origin + protectedUrl), '受保护图在分享卡用正式站绝对地址');
+const protectedJpeg = `community/protected-img/${id}/1.jpg`;
+const protectedWebp = protectedJpeg.replace('.jpg', '.preview-q80.webp');
+const publicJpeg = `community/img/${id}/2.jpg`;
+const registry = 'community/preview-webp-q80.json';
+await saveApproved({ ...publicRecord, images: [protectedImages[0],
+  { ...protectedImages[1], key: protectedJpeg }, { ...publicRecord.images[2], key: publicJpeg, origKey: publicJpeg }],
+  refEntry: { codexId: 'sample', entryId: 'source' } });
+await rebuildCommunity(env);
+await bucket.put(registry, 'broken JSON');
+assert.equal((await readPublic()).entries[0].images[1].file, '/r2/' + protectedJpeg);
+await bucket.put(registry, JSON.stringify({ version: 1, jpegKeys: [protectedJpeg, publicJpeg] }));
+await bucket.put(protectedWebp, 'protected alternate');
+const getProtectedPreview = () => getMedia({ env, params: { key: protectedWebp.split('/') },
+  request: new Request(origin + '/r2/' + protectedWebp) });
+const previews = (await readPublic()).entries[0].images;
+assert.equal(previews[1].file, '/r2/' + protectedWebp);
+assert.equal(previews[1].original, '/r2/' + protectedImages[1].origKey);
+assert.equal(previews[2].file, `${env.STRINGS_PUBLIC_BASE}/${publicJpeg.replace('.jpg', '.preview-q80.webp')}`);
+assert.equal(previews[2].original, '', '旧记录指回自身缩略图时换档也不能报告原图');
+const backfilledReturns = await communityGet({ env, request: new Request(origin + '/api/community?view=returns&codexId=sample&entryId=source') });
+assert.equal((await backfilledReturns.json()).entries[0].images[1].file, '/r2/' + protectedWebp);
+const publicVariant = await getProtectedPreview();
+assert.equal(publicVariant.status, 200);
+assert.equal(publicVariant.headers.get('content-type'), 'image/webp');
+assert.equal(publicVariant.headers.get('cache-control'), 'private, no-store');
 await mutate('unpublish');
+assert.equal((await getProtectedPreview()).status, 404, '下架后受保护 WebP 与 JPEG 一起失去授权');
 assert.ok(!(await share()).html.includes(protectedUrl));
 
 // 降级外壳的手动入口也要携带相同投稿和相同图片。

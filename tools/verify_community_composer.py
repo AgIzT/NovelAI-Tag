@@ -90,6 +90,13 @@ class Server(Handler):
         if path == '/api/submit':
             mail = BytesParser(policy=policy.default).parsebytes(
                 ('Content-Type: ' + self.headers['Content-Type'] + '\r\n\r\n').encode() + body)
+            previews = [part for part in mail.iter_parts()
+                        if part.get_param('name', header='content-disposition') == 'images']
+            assert previews
+            for index, preview in enumerate(previews, 1):
+                raw = preview.get_payload(decode=True)
+                assert preview.get_content_type() == 'image/webp' and preview.get_filename() == f'{index}.webp'
+                assert raw.startswith(b'RIFF') and raw[8:12] == b'WEBP'
             fields = {p.get_param('name', header='content-disposition'): p.get_payload(decode=True).decode()
                       for p in mail.iter_parts() if not p.get_filename()}
             key = fields['requestKey']
@@ -229,6 +236,9 @@ def main(out=OUT):
                        for e in cdp.events[start:]
                        if e['method'] == 'Network.requestWillBeSent'
                        and e['params'].get('type') in ('Fetch', 'XHR', 'Script')]
+            # The site's scheduled refresh can overlap a drag or paste in search results.
+            traffic = [(url, stack) for url, stack in traffic
+                       if url != '/api/community' or 'refreshVisible' not in stack]
             assert not traffic and not POSTS, (name, traffic, POSTS)
             assert not cdp.eval("Boolean(document.querySelector('#submitMask, #communityInspector, .community-drop-message'))"), name
             atlas_requests[name] = traffic
