@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>resize probe</title>
+<meta name="robots" content="noindex">
+<style>body{margin:0;font:12px/1.4 monospace}#out{white-space:pre-wrap;padding:6px;margin:0}#f{border:0;display:block;height:860px;width:1500px}</style>
+</head><body>
+<pre id="out">probe: loading app…</pre>
+<iframe id="f" src="/"></iframe>
+<script>
+/* 临时调试页（不合并）：同源 iframe 加载真实站点，逐帧改 iframe 宽度模拟拖动窗口，
+   每帧记录卡片目标列（--card-x 排名）和屏幕上的实际位置，统计换列、往返抽动和滚动跳变。 */
+const f = document.getElementById('f');
+const out = document.getElementById('out');
+const log = s => { out.textContent += '\n' + s; };
+const raf = () => new Promise(r => requestAnimationFrame(() => r()));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const cards = () => { const d = f.contentDocument; return d ? [...d.querySelectorAll('#masonry > .card:not(.card-retiring)')] : []; };
+async function waitReady() {
+  let last = -1, stable = 0;
+  for (let i = 0; i < 240; i++) {
+    await sleep(500);
+    const n = cards().length;
+    if (n >= 20 && n === last) { if (++stable >= 8) return n; } else stable = 0;
+    last = n;
+  }
+  return cards().length;
+}
+const cx = c => Math.round(parseFloat(c.style.getPropertyValue('--card-x')) || 0);
+function snap() {
+  const d = f.contentDocument, w = f.contentWindow, m = d.querySelector('#masonry');
+  const mr = m.getBoundingClientRect();
+  const list = cards();
+  const xs = [...new Set(list.map(cx))].sort((a, b) => a - b);
+  const map = new Map();
+  for (const c of list) {
+    const r = c.getBoundingClientRect();
+    if (r.bottom < -200 || r.top > w.innerHeight + 200) continue;   // 只看屏幕内外 200px
+    const ty = parseFloat(c.style.getPropertyValue('--card-y')) || 0;
+    map.set(+c.dataset.index, { col: xs.indexOf(cx(c)), ty, sy: r.top, sx: r.left - mr.left,
+      lag: Math.max(Math.abs(r.top - mr.top - ty), Math.abs(r.left - mr.left - cx(c))), r });
+  }
+  return { cols: xs.length, map, scrollY: w.scrollY, mw: m.clientWidth, mTop: mr.top, relayouting: m.classList.contains('is-relayouting') };
+}
+function newStats() {
+  return { frames: 0, sameColTargetChanges: 0, maxSameColTargetChange: 0, colCountChanges: 0, colCountAt: [],
+    scrollJumps: 0, maxScrollJump: 0, screenReversalsY: 0, screenReversalsX: 0, maxScreenDy: 0, screenDyOver40: 0,
+    settleMaxDy: 0, settleMovedCards: 0, relayoutingFrames: 0,
+    samples: [], steadyFrames: 0, steadyReversalsY: 0, steadyReversalsX: 0, steadyOverlapFrames: 0, steadyMaxScreenDy: 0,
+    overlapFrames: 0, maxOverlap: 0, lagFrames: 0, maxLag: 0, maxFrameMs: 0, avgFrameMs: 0 };
+}
+function step(stats, prev, cur, dirY, dirX, label) {
+  let changed = 0;
+  // 稳定帧：列数没变，且离上次换列已过 450ms（换列过渡 240ms + 收尾），两边分支同一口径
+  const now = performance.now();
+  if (cur.cols !== prev.cols) stats._lastColChange = now;
+  const steady = cur.cols === prev.cols && now - (stats._lastColChange || -1e9) > 450;
+  if (steady) stats.steadyFrames++;
+  else { dirY.clear(); dirX.clear(); }   // 换列动画前后方向重新计
+
+  for (const [i, c] of cur.map) {
+    const p = prev.map.get(i);
+    if (!p) continue;
+    if (c.col !== p.col) changed++;
+    const dy = c.sy - p.sy, dx = c.sx - p.sx;
+    stats.maxScreenDy = Math.max(stats.maxScreenDy, Math.abs(dy));
+    if (Math.abs(dy) > 40) stats.screenDyOver40++;
+    if (steady) stats.steadyMaxScreenDy = Math.max(stats.steadyMaxScreenDy, Math.round(Math.abs(dy)));
+    if (Math.abs(dy) > 1.5) { const s = Math.sign(dy), o = dirY.get(i); if (o && o !== s) { stats.screenReversalsY++; stats.steadyReversalsY++;
+      if (stats.samples.length < 6) stats.samples.push(`w${label} #${i} dy${Math.round(dy)} mTopΔ${Math.round(cur.mTop - prev.mTop)} tyΔ${Math.round(c.ty - p.ty)} hΔ${Math.round(c.r.height - p.r.height)} scrollΔ${Math.round(cur.scrollY - prev.scrollY)}`); } dirY.set(i, s); }
+    if (Math.abs(dx) > 1.5) { const s = Math.sign(dx), o = dirX.get(i); if (o && o !== s) { stats.screenReversalsX++; stats.steadyReversalsX++;
+      if (stats.samples.length < 10) stats.samples.push(`X w${label} #${i} dx${Math.round(dx)} col${p.col}->${c.col} txΔ${Math.round(c.sx - p.sx)} wΔ${Math.round(c.r.width - p.r.width)}`); } dirX.set(i, s); }
+  }
+  if (cur.cols === prev.cols) { stats.sameColTargetChanges += changed; stats.maxSameColTargetChange = Math.max(stats.maxSameColTargetChange, changed); }
+  else { stats.colCountChanges++; stats.colCountAt.push(`${label}:${prev.cols}->${cur.cols}`); }
+  if (cur.scrollY !== prev.scrollY) { stats.scrollJumps++; stats.maxScrollJump = Math.max(stats.maxScrollJump, Math.abs(cur.scrollY - prev.scrollY)); }
+  if (cur.relayouting) stats.relayoutingFrames++;
+  // 屏幕上两张卡互相压住（各边 >3px）就记一帧：拖动时位置落后于宽高会出现
+  const rs = [...cur.map.values()];
+  let worst = 0, lag = 0;
+  for (let a = 0; a < rs.length; a++) {
+    lag = Math.max(lag, rs[a].lag);
+    for (let b = a + 1; b < rs.length; b++) {
+      const A = rs[a].r, B = rs[b].r;
+      const ox = Math.min(A.right, B.right) - Math.max(A.left, B.left), oy = Math.min(A.bottom, B.bottom) - Math.max(A.top, B.top);
+      if (ox > 3 && oy > 3) worst = Math.max(worst, Math.min(ox, oy));
+    }
+  }
+  if (worst) { stats.overlapFrames++; if (steady) stats.steadyOverlapFrames++; }
+  stats.maxOverlap = Math.max(stats.maxOverlap, Math.round(worst));
+  if (!cur.relayouting && lag > 2) stats.lagFrames++;
+  stats.maxLag = Math.max(stats.maxLag, Math.round(lag));
+  stats.frames++;
+}
+async function sweep(name, widths) {
+  const stats = newStats();
+  let prev = snap();
+  const dirY = new Map(), dirX = new Map();
+  let t0 = performance.now(), sum = 0;
+  for (const w of widths) {
+    f.style.width = w + 'px';
+    await raf();
+    const t = performance.now(); stats.maxFrameMs = Math.max(stats.maxFrameMs, Math.round(t - t0)); sum += t - t0; t0 = t;
+    const cur = snap();
+    step(stats, prev, cur, dirY, dirX, w);
+    prev = cur;
+  }
+  // 停手后 1.5 秒：看收尾校准有没有再推一次
+  const stopped = prev;
+  for (let k = 0; k < 90; k++) {
+    await raf();
+    const cur = snap();
+    for (const [i, c] of cur.map) { const p = stopped.map.get(i); if (p) stats.settleMaxDy = Math.max(stats.settleMaxDy, Math.abs(c.sy - p.sy)); }
+    prev = cur;
+  }
+  for (const [i, c] of prev.map) { const p = stopped.map.get(i); if (p && Math.abs(c.sy - p.sy) > 2) stats.settleMovedCards++; }
+  delete stats._lastColChange;
+  stats.avgFrameMs = Math.round(sum / Math.max(1, widths.length) * 10) / 10;
+  stats.colCountAt = stats.colCountAt.slice(0, 12).join(' ');
+  log(`${name}: ${JSON.stringify(stats)}`);
+  return stats;
+}
+const range = (a, b, s) => { const r = []; if (a > b) for (let w = a; w >= b; w -= s) r.push(w); else for (let w = a; w <= b; w += s) r.push(w); return r; };
+(async () => {
+  const n = await waitReady();
+  const w = f.contentWindow;
+  log(`ready: ${n} cards, masonry ${f.contentDocument.querySelector('#masonry').clientWidth}px, title ${f.contentDocument.title}`);
+  await sleep(1500);
+  w.scrollTo(0, 0); await sleep(800);
+  const a = await sweep('top shrink 1500->1000 4px/frame', range(1500, 1000, 4)); await sleep(800);
+  await sweep('top grow 1000->1500 4px/frame', range(1000, 1500, 4)); await sleep(800);
+  await sweep('top shrink 1500->1000 2px/frame', range(1500, 1000, 2)); await sleep(800);
+  f.style.width = '1500px'; await sleep(1200);
+  w.scrollTo(0, 2600); await sleep(1500);
+  await sweep('scrolled shrink 1500->1000', range(1500, 1000, 4)); await sleep(800);
+  await sweep('scrolled grow 1000->1500', range(1000, 1500, 4)); await sleep(800);
+  w.scrollTo(0, 0); await sleep(1000);
+  const b = (a.colCountAt.split(' ')[0] || '').split(':')[0];
+  const bw = +b || 1300;
+  f.style.width = (bw + 30) + 'px'; await sleep(1200);
+  const osc = [];
+  for (let k = 0; k < 6; k++) { osc.push(...range(bw + 30, bw - 30, 3), ...range(bw - 30, bw + 30, 3)); }
+  await sweep(`oscillate ${bw - 30}..${bw + 30}`, osc);
+  log('DONE');
+})().catch(err => log('ERROR ' + (err && err.stack || err)));
+</script>
+</body></html>
