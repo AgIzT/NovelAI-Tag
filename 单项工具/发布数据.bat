@@ -81,10 +81,6 @@ echo == Building artist sample index ==
 call %PY% "tools\build_artist_index.py"
 if errorlevel 1 exit /b 1
 
-echo == Building lightweight opening slices ==
-call %PY% "tools\build_opening_slices.py"
-if errorlevel 1 exit /b 1
-
 echo == Publishing immutable JSON release to Cloudflare R2 ==
 call %PY% "tools\publish_data_r2.py" --publish
 if errorlevel 1 exit /b 1

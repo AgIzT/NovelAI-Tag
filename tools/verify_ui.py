@@ -481,19 +481,6 @@ def settle(cdp: CDP, ms: int = 350) -> None:
     cdp.command("Runtime.evaluate", {"expression": f"new Promise(r => setTimeout(r, {ms}))", "awaitPromise": True}, timeout=5)
 
 
-def wait_full_codex(cdp: CDP, label: str, timeout: float = 15) -> None:
-    """大书先上开场包（只有前几十条），约半秒后才换成整本并重排。
-    从 state.list 挑夹具、或之后会改写列表的用例，要等整本到位，否则挑不到词条或被整本重排覆盖。"""
-    done = cdp.eval(f"""(async () => {{
-      const {{state}} = await import('./assets/app/state.js');
-      const until = Date.now() + {int(timeout * 1000)};
-      while (state.codex?._opening && Date.now() < until) await new Promise(r => setTimeout(r, 100));
-      return !state.codex?._opening;
-    }})()""", timeout=timeout + 5)
-    if not done:
-        raise CheckFailed(f"Timed out waiting for the full codex after the opening pack: {label}")
-
-
 def screenshot(cdp: CDP, out_dir: Path, name: str) -> str:
     data = cdp.command("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False}, timeout=10)["data"]
     path = out_dir / f"{name}.png"
@@ -1884,7 +1871,6 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         cdp.command("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 1000, "deviceScaleFactor": 1, "mobile": False})
         navigate(cdp, base + "?codex=nai5_community_pack")
         wait_for(cdp, ready, "pack book")
-        wait_full_codex(cdp, "pack book")
         settle(cdp, 500)
         foot = """(() => {
   const card = document.querySelector('#masonry .card');
@@ -3553,7 +3539,6 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             cdp.command('Emulation.setTouchEmulationEnabled', {'enabled':True,'maxTouchPoints':1})
             navigate(cdp, base + '?codex=suozhang')
             wait_for(cdp, "document.querySelectorAll('.card').length>0", 'mobile detail source')
-            wait_full_codex(cdp, 'mobile detail source')
             fixture = cdp.eval("""(async()=>{
               const {state}=await import('./assets/app/state.js');
               const {hasEntryImage,entryImages}=await import('./assets/app/media.js');
@@ -3682,7 +3667,6 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             cdp.eval("(() => { try { localStorage.removeItem('fadian-tag-zh'); } catch {} return true; })()")
             navigate(cdp,base+'?codex=suozhang')
             wait_for(cdp,"document.querySelectorAll('.card').length>0",'continuous reading fixture')
-            wait_full_codex(cdp,'continuous reading fixture')
             fixture=cdp.eval("""(async()=>{
               const{state}=await import('./assets/app/state.js');
               const{entryImages,hasEntryImage}=await import('./assets/app/media.js');
@@ -3899,7 +3883,6 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         try:
             navigate(cdp, base + "?codex=suozhang")
             wait_for(cdp, "document.querySelectorAll('.card').length > 0", "touch target fixture source")
-            wait_full_codex(cdp, "touch target fixture source")
             fixture = cdp.eval("""(async () => {
               const {state} = await import('./assets/app/state.js');
               const {hasEntryImage} = await import('./assets/app/media.js');
@@ -3996,7 +3979,6 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         try:
             navigate(cdp, base + "?codex=suozhang")
             wait_for(cdp, "document.querySelectorAll('.card').length > 0", "copy flow fixture source")
-            wait_full_codex(cdp, "copy flow fixture source")
             origin = urllib.parse.urlsplit(base)
             cdp.command("Browser.grantPermissions", {"origin": origin.scheme + '://' + origin.netloc,
                 "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]})

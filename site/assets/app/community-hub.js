@@ -505,7 +505,7 @@ function isArtistReturnEntry({ entry, codexId }) {
 
 // 缺少画风资料的单画师也可返图。只用原书单画师目录里的明确 artist 标签合并同名来源。
 function ungroupedSpecimens(entry, book) {
-  if (book?.id !== STYLE_CODEX_ID || book._opening) return [entry];
+  if (book?.id !== STYLE_CODEX_ID) return [entry];
   const tags = promptArtists(entry.tags);
   if (tags.length !== 1) return [entry];
   if (!singleArtistsByBook.has(book)) {
@@ -582,14 +582,14 @@ async function updateReturns(context, force = false) {
     return;
   }
   let book = styleBookCodex() || (state.codex?.id === codexId ? state.codex : state.browseCodex);
-  const needsFullBook = artistEntry && (book?.id !== codexId || book._opening);
+  const needsFullBook = artistEntry && book?.id !== codexId;
   if (needsFullBook && lightboxContext?.entry !== entry) clearReturns();
   lightboxContext = context;
   $('lightbox')?.classList.toggle('is-community-detail', Boolean(entry.communityId));
   paintCommunityCredit(entry, context.index);
   $('communityReturnShortcut').hidden = !entry.communityId;
   if (needsFullBook) {
-    // 收藏、全站搜索和轻量开场页里的一条词条不能代表这位画师的全部来源。
+    // 收藏和全站搜索里的一条词条不能代表这位画师的全部来源。
     try { book = await fetchCodex(findCodexMeta(codexId)); } catch { book = null; }
     if (lightboxContext !== context || state.lightbox.entry !== entry || !visibleEntry(entry)) return;
   }

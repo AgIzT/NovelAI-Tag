@@ -3,7 +3,6 @@
      按**本地日期**算，同一天所有人同一位；候选为有竖图的常规级，同一画师只算一次。
      与个人的分级开关、屏蔽清单无关——被某人屏蔽了就对他不置顶，不会换成别人。
    - 只挪显示列表，不改 entries：目录树按 entries 顺序现算，挪数据会把那位画师所在的整组顶到目录最前。
-   - 规则和 tools/build_opening_slices.py 的开场排期是同一套，改一边必须同改另一边（测试对拍）。
    决策见本地私有文档 docs/decisions/今日画师.md。 */
 
 import { BIRTHDAY_PREVIEW_PARAM, isBirthday } from './birthday.js';
@@ -60,16 +59,6 @@ export function todayFeatured(codex) {
   const day = localDay(now);
   if (memo.entries === codex.entries && memo.day === day) return memo.entry;
   let entry = null;
-  if (codex._opening) {
-    // 开场轻量包只含前 ~50 条，不能在 50 条上排（否则会选错人，完整数据到达后首卡会跳）。
-    // 直接查构建期预算的日期表；超出日期表范围或是旧规则的数据时，宁可等完整数据补齐再置顶。
-    const id = codex.openingFeaturedSchedule?.[day];
-    if (id) {
-      entry = codex.entries.find(item => item.id === id) || codex.openingFeaturedEntries?.[id] || null;
-    }
-    memo = { entries: codex.entries, day, entry };
-    return entry;
-  }
   const order = featuredOrder(codex.entries);
   if (order.length) {
     const index = featuredDayIndex(now);

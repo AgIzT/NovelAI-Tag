@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Unit tests for tools/codex_note_pack.py and tools/build_opening_slices.py."""
+"""Unit tests for tools/codex_note_pack.py."""
 
-import datetime as dt
 import json
 import tempfile
 import unittest
@@ -12,13 +11,6 @@ from tools.codex_note_pack import (
     pack_codex_notes,
     process_data_dir,
     resolve_entry_note,
-)
-from tools.build_opening_slices import (
-    FEATURED_CODEX_ID,
-    FEATURED_START,
-    OPENING_SCHEMA,
-    build_all,
-    build_opening_slice,
 )
 from tools.build_share_index import entry_description
 
@@ -171,71 +163,6 @@ class CodexNotePackTest(unittest.TestCase):
             self.assertTrue(unpacked[0]["wrote"])
             restored = json.loads((root / "demo.json").read_text(encoding="utf-8"))
             self.assertEqual(restored["entries"], codex["entries"])
-
-
-class OpeningSliceTest(unittest.TestCase):
-    def test_build_opening_slice_and_access_views(self):
-        orig = _make_sample_codex()
-        packed, _ = pack_codex_notes(orig)
-        sl = build_opening_slice(packed, limit=15, base_date=dt.date(2026, 11, 21))
-        self.assertEqual(sl["openingSchema"], OPENING_SCHEMA)
-        self.assertEqual(len(sl["entries"]), 15)
-        self.assertEqual(sl["entryCount"], len(orig["entries"]))
-        # Notes in opening slice are expanded to plain strings.
-        self.assertIsInstance(sl["entries"][0]["note"], str)
-        self.assertIn("NovelAI V5 Full", sl["entries"][0]["note"])
-        # Safe tier hides the 1 NSFW entry; NSFW tier includes it.
-        self.assertEqual(sl["openingAccessView"]["safe"]["hiddenCount"], 1)
-        self.assertEqual(sl["openingAccessView"]["safe"]["visibleCount"], len(orig["entries"]) - 1)
-        self.assertEqual(sl["openingAccessView"]["nsfw"]["hiddenCount"], 0)
-        self.assertEqual(sl["openingAccessView"]["nsfw"]["visibleCount"], len(orig["entries"]))
-
-    def test_featured_schedule_walks_huazhiyu_in_number_order(self):
-        def card(num, tags, source="花枝鱼", **extra):
-            entry = {
-                "id": f"artist_nai5_personal_huazhiyu_{num:04d}", "title": tags, "tags": tags,
-                "path": ["单画师词典", source, "NAI5单画师测试图"], "rating": "safe",
-                "image": f"{num}.webp", "imageWidth": 753, "imageHeight": 1100,
-            }
-            entry.update(extra)
-            return entry
-
-        entries = [
-            card(3, "artist:gamma"),
-            card(1, "artist:alpha"),
-            card(9, "artist:mayrain_only", source="MayRain"),
-            card(2, "artist:beta"),
-            card(4, "artist:Beta"),  # 同一画师，只留 0002
-            card(5, "no_prefix"),  # 没有 artist: 前缀
-        ]
-        codex = {"id": FEATURED_CODEX_ID, "title": "v5", "entries": entries}
-        sl = build_opening_slice(codex, limit=2, base_date=FEATURED_START)
-        self.assertNotIn("openingFeaturedByDay", sl)
-        schedule = sl["openingFeaturedSchedule"]
-        self.assertEqual(len(schedule), 92)
-        day = lambda offset: FEATURED_START + dt.timedelta(days=offset)
-        key = lambda d: f"{d.year}-{d.month}-{d.day}"
-        ids = [schedule[key(day(n))] for n in range(-2, 5)]
-        suffix = [i.rsplit("_", 1)[1] for i in ids]
-        # 名单：0001 alpha、0002 beta、0003 gamma；起点那天是第一位，前两天倒着回绕
-        self.assertEqual(suffix, ["0002", "0003", "0001", "0002", "0003", "0001", "0002"])
-        # 不在首屏切片里的今日卡随包附上
-        self.assertTrue(set(schedule.values()) - {e["id"] for e in sl["entries"]} <= set(sl["openingFeaturedEntries"]))
-
-    def test_build_all_cleans_stale_opening_files(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            codex = _make_sample_codex()
-            (root / "codexes.json").write_text(json.dumps([{"id": "demo", "title": "Demo"}]), encoding="utf-8")
-            (root / "demo.json").write_text(json.dumps(codex, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-            stale = root / "opening" / "removed.json"
-            stale.parent.mkdir(parents=True, exist_ok=True)
-            stale.write_text("{}", encoding="utf-8")
-
-            rows = build_all(root, write=True, min_bytes=100, limit=10)
-            self.assertEqual(len(rows), 1)
-            self.assertTrue((root / "opening" / "demo.json").is_file())
-            self.assertFalse(stale.exists())
 
 
 if __name__ == "__main__":

@@ -342,56 +342,6 @@ function renderBlockingList(m) {
   updateScrollProgress();
 }
 
-// 开场轻量包原地升级为完整词典：按稳定词条 ID + 展示图复用已有卡片 DOM 与在飞图片，
-// 不销毁重挂、不取消下载到一半的卡图，同时把交互引用切换到完整词条对象。
-function renderUpgradeList(m) {
-  const keyOf = entry => (entry ? `${entry.id}\0${entry.image || ''}` : '');
-  const oldByKey = new Map();
-  for (const placement of state.placements) {
-    const k = keyOf(placement.entry);
-    if (!k || oldByKey.has(k)) continue;
-    oldByKey.set(k, { placement, node: state.nodes.get(placement.index) || null });
-  }
-  const previous = new Map();
-  for (const entry of state.list) {
-    const old = oldByKey.get(keyOf(entry));
-    if (old) previous.set(entry, old.placement);
-  }
-  finishBlockingMotion();
-  clearTimeout(relayoutAnimTimer);
-  relayoutAnimating = false;
-  m.classList.remove('is-relayouting');
-  computeLayout({ previous });
-  state.nodes.clear();
-  for (const placement of state.placements) {
-    const k = keyOf(placement.entry);
-    const old = oldByKey.get(k);
-    if (!old?.node) continue;
-    oldByKey.delete(k);
-    const node = old.node;
-    const e = placement.entry;
-    node._entry = e;
-    node.dataset.index = String(placement.index);
-    if (node._imageJob) node._imageJob.placement = placement;
-    const pathEl = node.querySelector('.card-path');
-    if (pathEl && !e.communityId) pathEl.textContent = styleCardLine(e) || stylePathText(e) || e.path.join(' › ');
-    const featured = isFeaturedEntry(e, state.codex);
-    const featuredBadge = node.querySelector('.badge-featured');
-    if (featuredBadge) featuredBadge.hidden = !featured;
-    node.classList.toggle('is-featured', featured);
-    updateCardPosition(node, placement);
-    masonryActions.decorateArtistPickCard(node, e);
-    state.nodes.set(placement.index, node);
-  }
-  for (const { node } of oldByKey.values()) {
-    if (!node) continue;
-    cleanupCard(node);
-    node.remove();
-  }
-  updateVirtualCards(true);
-  updateScrollProgress();
-}
-
 export function setMasonryActions(actions = {}) {
   Object.assign(masonryActions, actions);
 }
@@ -507,11 +457,6 @@ export function renderList({ resetScroll = false, transition = 'none' } = {}) {
   // 搜索退场中仍是旧高亮/命中提示；此时不能把旧 DOM 当作当前结果复用。
   if (transition === 'blocking' && !interruptedFilter && m && state.placements.length && !resetScroll) {
     renderBlockingList(m);
-    return;
-  }
-
-  if (transition === 'upgrade' && !interruptedFilter && m && state.placements.length && !resetScroll) {
-    renderUpgradeList(m);
     return;
   }
 
@@ -958,6 +903,7 @@ export function updateVirtualCards(force = false) {
     }
     if (node._imageJob) {
       node._imageJob.placement = placement;
+      node._imageJob.retier(placement.width);
       applyCardImageLoadPolicy(node, placement);
     }
     const nearViewport = placement.top + placement.height >= entryTop && placement.top <= entryBottom;
@@ -1777,9 +1723,12 @@ export function setupImage(node, placement) {
   const retryBtn = node.querySelector('.img-retry');
   /* 卡片按自己的实际像素挑档：小图够用就用小图（media.js 的 cardUrl），缺了就静默换回缩略图 */
   const thumb = thumbUrl(e);
-  const card = cardUrl(e, placement.width);
+  let card = cardUrl(e, placement.width);
+  let tierWidth = placement.width;
   const primaryUrl = () => (card && !missingCardUrls.has(card) ? card : thumb);
   let usingCard = false;
+  // 卡变宽后从小图换缩略图：已显示的小图先留着，不回到占位
+  let swapping = false;
 
   wrap.hidden = false;
   wrap.style.height = `${placement.imageHeight}px`;
@@ -1812,7 +1761,8 @@ export function setupImage(node, placement) {
     notifyImageLoadError(e);
   };
   const load = (retry = false) => {
-    markLoading();
+    if (swapping) swapping = false;
+    else markLoading();
     const url = primaryUrl();
     usingCard = url === card;
     if (retry) {
@@ -1832,6 +1782,22 @@ export function setupImage(node, placement) {
       load(retry);
     },
     stop: () => img.removeAttribute('src'),
+    /* 卡变宽（改密度、拉宽窗口、转屏）后小图不够清晰就换缩略图；只往清晰换，变窄不退回小图。
+       已显示的小图留在原处，缩略图照常排队，下好再替换。 */
+    retier: width => {
+      if (!card || width === tierWidth) return;
+      tierWidth = width;
+      if (cardUrl(e, width)) return;
+      card = '';
+      if (!usingCard) return;
+      usingCard = false;
+      if (img.classList.contains('is-loaded')) {
+        swapping = true;
+        cardImageQueue.request(job);
+      } else if (img.getAttribute('src')) {
+        img.src = thumb;
+      }
+    },
   };
   node._imageJob = job;
 

@@ -188,7 +188,6 @@ const codexUiActions = {
   openUpdateBatch: async () => {},
   isContentBlocked: () => false,
   bookPreviews: () => [],
-  retryOpening: () => false,
 };
 
 export function setCodexUiActions(actions = {}) {
@@ -1367,33 +1366,6 @@ function accessViewSnapshot() {
     accessViewMemo.allowR18g === allowR18g
   ) return accessViewMemo;
 
-  // 轻量开场包自带构建期按完整词典算好的目录树与条数，首屏无需等 30 MB 完整正文即可正确呈现侧栏。
-  if (
-    state.codex?._opening &&
-    state.codex.openingAccessView &&
-    !state.favoritesView &&
-    !state.siteSearchView &&
-    !document.body?.classList?.contains('edit-mode')
-  ) {
-    const tier = allowR18g ? 'r18g' : (allowNsfw ? 'nsfw' : 'safe');
-    const precomputed = state.codex.openingAccessView[tier];
-    if (precomputed && Array.isArray(precomputed.tree)) {
-      accessViewMemo = {
-        styleStamp,
-        entries,
-        emptyPaths,
-        categoryOrder,
-        locked,
-        allowNsfw,
-        allowR18g,
-        tree: precomputed.tree,
-        hiddenCount: Number(precomputed.hiddenCount || 0),
-        visibleCount: Number(precomputed.visibleCount ?? 0),
-      };
-      return accessViewMemo;
-    }
-  }
-
   const displayCount = styleStamp ? deduplicateStyleEntries(entries, state.codex).length : null;
   accessViewMemo = {
     styleStamp,
@@ -1870,12 +1842,11 @@ export function updateResultBar() {
     count.innerHTML = `<b>${n}</b> <span class="result-count-unit">条</span>`;
   } else {
     count.classList.add('result-root-count');
-    const rootCount = state.codex?._opening ? (visibleEntryCount() || n) : n;
     count.innerHTML = state.codex?.id === 'community'
-      ? `共 <b>${rootCount}</b> <span class="result-count-unit">组共创作品</span>`
-      : `<b>${rootCount}</b> <span class="result-count-unit">条</span>`;
-    setRollingNumber(count.querySelector('b'), rootCount, shownResultCount);
-    shownResultCount = rootCount;
+      ? `共 <b>${n}</b> <span class="result-count-unit">组共创作品</span>`
+      : `<b>${n}</b> <span class="result-count-unit">条</span>`;
+    setRollingNumber(count.querySelector('b'), n, shownResultCount);
+    shownResultCount = n;
     box.appendChild(count);
   }
   if (!count.parentNode) {
@@ -1938,16 +1909,7 @@ export function updateEmptyState(n) {
   let desc = '换个分类或稍后再来看看。';
   const actions = [];
 
-  if (state.codex?._opening && !state.favoritesView && !state.siteSearchView) {
-    if (state.codex._openingFailed) {
-      title = '完整法典加载失败';
-      desc = '点「重新加载」再试一次。';
-      actions.push({ label: '重新加载', action: 'retry-opening' });
-    } else {
-      title = '正在加载完整法典…';
-      desc = '完整词条正在后台补全，稍候自动显示。';
-    }
-  } else if (q) {
+  if (q) {
     title = state.searchPlan?.isSyntax ? '没有符合条件的筛选结果' : '没有找到匹配词条';
     desc = state.siteSearchView
       ? '试试换个关键词，或切到“本书”只在当前法典里找。'
@@ -1996,10 +1958,6 @@ export function updateEmptyState(n) {
 export function handleEmptyAction(action) {
   if (action === 'access-hint') {
     showNsfwLockedHint();
-    return;
-  }
-  if (action === 'retry-opening') {
-    codexUiActions.retryOpening();
     return;
   }
   if (action === 'clear-search') {

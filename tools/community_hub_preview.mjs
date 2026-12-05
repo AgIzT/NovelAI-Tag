@@ -151,16 +151,13 @@ async function seedArtistReturnExamples(env, now) {
     try { return JSON.parse(await readFile(found.file, 'utf8')); }
     catch { console.warn('返图示例无法读取 ' + parts.join('/')); return null; }
   }
-  const [book, opening, styles] = await Promise.all([
-    catalogData(demoArtistBookId + '.json'), catalogData('opening', demoArtistBookId + '.json'), catalogData('artist_styles.json'),
+  const [book, styles] = await Promise.all([
+    catalogData(demoArtistBookId + '.json'), catalogData('artist_styles.json'),
   ]);
   if (!book?.entries?.length) return [];
   const byId = new Map(book.entries.map(entry => [entry.id, entry]));
-  const day = new Date(now);
-  const dayKey = [day.getFullYear(), day.getMonth() + 1, day.getDate()].join('-');
-  const featured = byId.get(opening?.openingFeaturedByDay?.[dayKey]);
   const safeArtist = e => e?.path?.[0] === '单画师词典' && e.rating === 'safe' && !e.nsfw;
-  const candidates = [featured, ...(opening?.entries || book.entries)].filter(e => safeArtist(e) && byId.has(e.id));
+  const candidates = book.entries.filter(e => safeArtist(e) && byId.has(e.id));
   const counts = [1, 3, 6, 2, 0];
   const examples = [];
   const seen = new Set();

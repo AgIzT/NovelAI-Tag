@@ -4,7 +4,7 @@
 
 import { state } from './state.js';
 import { $, esc } from './utils.js';
-import { thumbUrl, assetUrl } from './media.js';
+import { thumbUrl, cardUrl, assetUrl } from './media.js';
 import { fetchCodex, findCodexMeta } from './data.js';
 import { fetchDataJson } from '../data-source.js';
 import { openRecentEntry } from './history.js';
@@ -39,6 +39,17 @@ function entryThumb(entry) {
   return entry && book ? thumbUrl(entry, book) : '';
 }
 
+/* 例图小方块只有几十像素宽：用卡片小图档（多半已在卡片上下过），不再为它另下一份缩略图；
+   没有小图或小图缺失时用缩略图（缺失由 bindArtistStyleUi 的 error 监听换回）。 */
+const TILE_CSS_WIDTH = 120;
+function entryTileImage(entry) {
+  const book = styleBookCodex();
+  if (!entry || !book) return { src: '', fallback: '' };
+  const thumb = thumbUrl(entry, book);
+  const card = cardUrl(entry, TILE_CSS_WIDTH, book);
+  return card ? { src: card, fallback: thumb } : { src: thumb, fallback: '' };
+}
+
 function repEntry(artist) {
   return artist ? styleBookEntry(artist.canonicalEntryId) : null;
 }
@@ -68,7 +79,16 @@ function ensureStyleBook() {
 }
 
 export function bindArtistStyleUi() {
-  $('#artistProfile')?.addEventListener('click', onProfileClick);
+  const box = $('#artistProfile');
+  box?.addEventListener('click', onProfileClick);
+  // 小方块的小图缺失时换回缩略图；error 不冒泡，用捕获
+  box?.addEventListener('error', event => {
+    const img = event.target;
+    const next = img?.dataset?.fallback;
+    if (!next) return;
+    delete img.dataset.fallback;
+    img.src = next;
+  }, true);
 }
 
 /* ---------------- 画风串反查（artist_strings.json，随数据发布） ---------------- */
@@ -146,12 +166,12 @@ function syncPromptPanel() {
 let profileTiles = new Map();   // data-key → 点击动作
 
 /* peek：点格子是盖图预览（按下态由 artist-strip.js 按 data-peek-key 同步），不是换词条 */
-function tile({ key, src, caption, badge = '', pressed = false, peek = false, onOpen }) {
+function tile({ key, src, fallback = '', caption, badge = '', pressed = false, peek = false, onOpen }) {
   profileTiles.set(key, onOpen);
   const peekAttr = peek ? ` data-peek-key="${esc(key)}"` : '';
   const on = peek ? samplePeekKey() === key : pressed;
   return `<button type="button" class="artist-tile ui-press" data-ap-key="${esc(key)}"${peekAttr} aria-pressed="${on ? 'true' : 'false'}" title="${esc(caption)}">
-    <span class="artist-tile-img">${src ? `<img loading="lazy" decoding="async" src="${esc(src)}" alt="">` : ''}${badge ? `<span class="artist-tile-weight${badge.startsWith('×0') ? ' is-down' : ''}">${esc(badge)}</span>` : ''}</span>
+    <span class="artist-tile-img">${src ? `<img loading="lazy" decoding="async" src="${esc(src)}"${fallback ? ` data-fallback="${esc(fallback)}"` : ''} alt="">` : ''}${badge ? `<span class="artist-tile-weight${badge.startsWith('×0') ? ' is-down' : ''}">${esc(badge)}</span>` : ''}</span>
     <span class="artist-tile-name">${esc(caption)}</span>
   </button>`;
 }
@@ -200,7 +220,7 @@ function specimensHtml(entry, artist) {
   const names = new Set(specimens.map(artistNameOf));
   const items = specimens.map(item => tile({
     key: `specimen:${item.id}`,
-    src: entryThumb(item),
+    ...entryTileImage(item),
     caption: names.size > 1 ? `${specimenSource(item)} · ${artistNameOf(item)}` : specimenSource(item) || item.title,
     pressed: item.id === entry.id,
     onOpen: () => { if (item.id !== entry.id) switchStyleExample(item, `specimen:${item.id}`); },
@@ -275,14 +295,15 @@ function paintNear(box, indexes) {
     if (!rep) return null;
     const source = specimenSource(rep);
     return {
-      key: `near:${near.index}`, src: entryThumb(rep),
+      // src 是盖图预览用的缩略图，小方块本身用小图
+      key: `near:${near.index}`, src: entryThumb(rep), tile: entryTileImage(rep),
       name: artistNameOf(repEntry(near)) || artistNameOf(rep),
       source: source ? `例图来源 ${source}` : '',
       onOpen: () => openStyleExample(rep, 'push'),
     };
   }).filter(Boolean);
   const items = peeks.map(item => tile({
-    key: item.key, src: item.src, caption: item.name, peek: true,
+    key: item.key, ...item.tile, caption: item.name, peek: true,
     onOpen: () => toggleSamplePeek(item, peeks),
   }));
   box.innerHTML = items.length

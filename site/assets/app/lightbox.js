@@ -944,10 +944,12 @@ export function preloadLightboxNeighbors(navigation = null) {
     if (isLightboxEntryAccessBlocked(target.entry)) continue;
     const item = target.images[target.index];
     const thumb = imageItemUrl('image', target.entry, item);
-    const original = warmOriginals && lightboxItemHasOriginal(target.entry, item)
-      ? imageItemUrl('original', target.entry, item)
-      : '';
-    for (const url of [thumb, original]) {
+    const originalUrl = lightboxItemHasOriginal(target.entry, item) ? imageItemUrl('original', target.entry, item) : '';
+    // 卡片小图已下好又有原图时，翻过去是小图直接接原图（renderLightbox），缩略图用不上，不预热
+    const cardFirst = Boolean(originalUrl) && originalUrl !== thumb
+      && item.path === target.entry.image && Boolean(loadedCardUrl(target.entry));
+    const original = warmOriginals ? originalUrl : '';
+    for (const url of [cardFirst ? '' : thumb, original]) {
       if (!url || seen.has(url)) continue;
       seen.add(url);
       preloadImage(url);
@@ -1752,9 +1754,11 @@ export function renderLightbox() {
   const hasOriginal = !emptyImage && lightboxItemHasOriginal(e, item);
   const origSrc = hasOriginal ? imageItemUrl('original', e, item) : '';
   const origAbs = resolvedUrl(origSrc);
-  /* 卡片用的是小图档时，灯箱先用已加载的小图垫底。 */
+  /* 卡片用的是小图档时，灯箱先用已加载的小图垫底。有原图就直接等原图，不再中途多下一份缩略图；
+     没有原图时缩略图就是最终那张，照常换上。 */
   const cardSrc = !emptyImage && thumbSrc && item.path === e.image ? loadedCardUrl(e) : '';
   const cardAbs = resolvedUrl(cardSrc);
+  const thumbIsFinal = !hasOriginal || origSrc === thumbSrc;
   // 飞入目标按完整缩略图占位，小图只提供像素，不参与定尺寸。
   stage.classList.toggle('has-card-preview', Boolean(cardSrc));
   img.style.setProperty('--lb-preview-width', cardSrc ? `${Number(e.imageWidth)}px` : '');
@@ -1768,7 +1772,7 @@ export function renderLightbox() {
   img.onload = null;
   img.onerror = emptyImage ? null : () => {
     if (seq !== lbSeq) return;
-    if (cardAbs && img.src === cardAbs) {
+    if (cardAbs && img.src === cardAbs && thumbIsFinal) {
       img.src = thumbSrc;
       return;
     }
@@ -1793,7 +1797,7 @@ export function renderLightbox() {
   const showImage = () => {
     if (seq !== lbSeq) return;
     img.src = cardSrc || thumbSrc || origSrc;
-    if (cardSrc) {
+    if (cardSrc && thumbIsFinal) {
       const pre = new Image();
       lbThumbPreload = pre;
       pre.decoding = 'async';
@@ -1822,6 +1826,8 @@ export function renderLightbox() {
         if (lbOriginalPreload === pre) lbOriginalPreload = null;
         pre.onload = null;
         pre.onerror = null;
+        // 原图取不到时，小图垫底太糊，退回缩略图
+        if (seq === lbSeq && state.lightbox.entry === e && cardAbs && img.src === cardAbs) img.src = thumbSrc;
         presentOriginal('failed');
       };
       pre.src = origSrc;

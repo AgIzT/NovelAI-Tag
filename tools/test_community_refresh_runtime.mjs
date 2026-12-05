@@ -72,7 +72,7 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
     renderLightbox: () => events.push(['lightbox', state.lightbox.entry, state.lightbox.index]),
     window: { scrollY: 0 },
     $: () => ({ textContent: '', value: '' }),
-    cancelSiteSearchObservation() {}, cancelCodexSwitch() {}, cancelOpeningUpgrade() {}, invalidateOrganizeRequest() {},
+    cancelSiteSearchObservation() {}, cancelCodexSwitch() {}, invalidateOrganizeRequest() {},
     prepareViewBaseCodex: async () => state.browseCodex || state.codex,
     parseSearchQuery: () => ({ filters: [] }), prepareSearchZh() {}, recordSiteEvent() {},
     commitCodexView: (_seq, _options, render) => render(),

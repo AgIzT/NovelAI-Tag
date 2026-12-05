@@ -2,7 +2,7 @@ import { state } from './state.js';
 import { stripTrailingSlash } from './utils.js';
 import { hasEntryImage } from './media.js';
 import { toast } from './feedback.js';
-import { fetchDataJson, fetchDataJsonBatch, fetchDataJsonResult, getDataSource, hasReleaseFile } from '../data-source.js';
+import { fetchDataJson, fetchDataJsonBatch, fetchDataJsonResult, getDataSource } from '../data-source.js';
 import { normalizeCategoryOrder, sortCategoryTree } from './category-order.js';
 import { stripNaiDefaultTags } from './nai-default-tags.js';
 import { codexMatches } from './initial-codex.js';
@@ -125,72 +125,6 @@ export async function fetchCodex(meta, { signal, force = false, afterCurrent = f
   codexLoads.set(cached, request);
   state.codexCache.set(key, cached);
   return waitForCodex(cached, key, signal);
-}
-
-export async function fetchCodexOpening(meta, { signal } = {}) {
-  signal?.throwIfAborted();
-  if (!meta?.id || meta.id === COMMUNITY_CODEX_ID || meta.dataUrl) return null;
-  const openingPath = `opening/${meta.id}.json`;
-  try {
-    const exists = await hasReleaseFile(openingPath, { signal });
-    if (exists === false) return null;
-    const result = await fetchDataJsonResult(openingPath, { signal });
-    const data = result?.data;
-    if (!data || data.openingSchema !== 1 || !Array.isArray(data.entries) || !data.entries.length) return null;
-    let sourceMeta = meta;
-    if (result.source === 'r2') {
-      sourceMeta = { ...meta, dataStatus: 'R2 数据', dataRelease: result.release };
-    } else if (result.source === 'proxy' || result.source === 'proxy-fallback') {
-      sourceMeta = {
-        ...meta,
-        dataStatus: result.source === 'proxy-fallback' ? 'R2 代理回退' : 'R2 数据（Pages 代理）',
-        dataRelease: result.release,
-        dataNotice: result.source === 'proxy-fallback'
-          ? 'R2 公网直连失败，已通过 Pages Functions 读取同一发布版本'
-          : '',
-        dataError: result.error?.message || String(result.error || ''),
-      };
-    }
-    const codex = normalizeCodex(data, sourceMeta);
-    codex._opening = true;
-    codex.openingAccessView = data.openingAccessView && typeof data.openingAccessView === 'object' ? data.openingAccessView : null;
-    // 只认花枝鱼轮换规则的日期表；旧数据的 openingFeaturedByDay 是随机抽签结果，读了会先显示旧人选再跳。
-    codex.openingFeaturedSchedule = data.openingFeaturedSchedule && typeof data.openingFeaturedSchedule === 'object' ? data.openingFeaturedSchedule : null;
-    if (data.openingFeaturedEntries && typeof data.openingFeaturedEntries === 'object') {
-      const noteTemplates = Array.isArray(data.noteTemplates) ? data.noteTemplates : null;
-      const normalizedFeatured = {};
-      for (const [id, rawEntry] of Object.entries(data.openingFeaturedEntries)) {
-        if (rawEntry && typeof rawEntry === 'object') {
-          normalizedFeatured[id] = normalizeEntry(rawEntry, codex, codex.entries.length, noteTemplates);
-        }
-      }
-      codex.openingFeaturedEntries = normalizedFeatured;
-      // 把当天的「今日画师」放进开场词条池，这样权限/个人屏蔽与 pinFeatured 走完全同一套逻辑，
-      // 既能零跳动置顶，也不会把其余 90 天的候选画师混进首屏列表。
-      const now = new Date();
-      const dayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
-      const todayId = codex.openingFeaturedSchedule?.[dayKey];
-      if (todayId && normalizedFeatured[todayId] && !codex.entries.some(e => e.id === todayId)) {
-        codex.entries.unshift(normalizedFeatured[todayId]);
-      }
-    }
-    if (Array.isArray(data.openingStyleTree)) {
-      codex._openingStyle = true;
-      codex.styleTree = data.openingStyleTree;
-      codex.styleDivision = 'style';
-      Object.defineProperty(codex, 'displayTree', {
-        configurable: true,
-        get() {
-          const editing = typeof document !== 'undefined' && Boolean(document.body?.classList?.contains('edit-mode'));
-          return !editing && this.styleTree ? this.styleTree : this.tree;
-        },
-      });
-    }
-    return codex;
-  } catch (ex) {
-    if (signal?.aborted) throw ex;
-    return null;
-  }
 }
 
 export async function fetchJson(url, cache = 'default', signal) {

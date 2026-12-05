@@ -3,7 +3,7 @@ import { $, esc, safeJsonParse, updateSearchClear, prefersReducedMotion } from '
 import { setupSiteAnalytics, recordSiteEvent, beginSiteSearchObservation, cancelSiteSearchObservation } from './app/site-analytics.js';
 import { setLoading, showSkeleton, hideSkeleton, replaceSkeleton, toast } from './app/feedback.js';
 import { isCodexLocked, firstUnlockedCodex, showNsfwLockedHint, isEntryAccessBlocked, isR18gPath } from './app/access.js';
-import { loadBootstrapData, fetchCodex, fetchCodexOpening, findCodexMeta, notifyCodexDataStatus, codexUpdateFilters, entryMatchesUpdateFilter, resolveUpdateFilter, buildTreeFromEntries, normalizeCodex } from './app/data.js';
+import { loadBootstrapData, fetchCodex, findCodexMeta, notifyCodexDataStatus, codexUpdateFilters, entryMatchesUpdateFilter, resolveUpdateFilter, buildTreeFromEntries, normalizeCodex } from './app/data.js';
 import { COMMUNITY_CODEX_ID, COMMUNITY_META, COMMUNITY_REFRESH_MS, communitySource } from './app/community-codex.js';
 import { initCommunityActions } from './app/community-actions.js';
 import { replaceCommunityEntries } from './app/community-refresh.js';
@@ -53,11 +53,6 @@ import { setupContentBlocking, hideCard, setBlockingUiActions, updateBlockingSum
 
 let codexLoadSeq = 0;
 let pendingCodexLoad = null;
-let openingUpgrade = null; // { seq, codexId, opening, timer, promise, autoRetries, start }
-// 开场包期间的搜索只查了开头几十条，结果不算数：观察回调先存着，完整法典到了由补全那次重排去记
-let openingSearchSettle = null;
-// 后台补全失败后的自动重试间隔；用完后靠用户操作或「重新加载」再试
-const OPENING_RETRY_DELAYS = [4000, 15000];
 let favoritesBackupBound = false;
 let favoritesFolderHistoryActive = false;
 let favoritesRefreshSeq = 0;
@@ -617,7 +612,6 @@ function watchEditModeForStyles() {
     const now = document.body.classList.contains('edit-mode');
     if (now === editing) return;
     editing = now;
-    if (now && state.codex?._opening) void ensureFullCodexNow();
     if (!supportsArtistStyles(state.codex) || state.favoritesView || state.siteSearchView) return;
     if (state.activePath[0] === SINGLE_ROOT && state.activePath.length > 1) state.activePath = [SINGLE_ROOT];
     renderTree();
@@ -626,165 +620,7 @@ function watchEditModeForStyles() {
   }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
 
-function cancelOpeningUpgrade() {
-  openingSearchSettle = null;
-  if (!openingUpgrade) return;
-  clearTimeout(openingUpgrade.timer);
-  if (openingUpgrade.onLoad) window.removeEventListener('load', openingUpgrade.onLoad);
-  openingUpgrade = null;
-}
-
-function openingViewActive(opening) {
-  return state.codex === opening && !state.favoritesView && !state.siteSearchView;
-}
-
-/* 空状态和搜索提示要跟着「加载中 / 加载失败」换文案；全部视图里卡片不变，不必重排。
-   带 skipOpeningUpgrade：失败后的这次重排不能顺手再发请求，否则断网时会原地打转。 */
-function refreshOpeningPlaceholder() {
-  if (state.list.length && !hasActiveSearchState()) return;
-  applyFilter({
-    transition: 'none',
-    skipOpeningUpgrade: true,
-    ...(openingSearchSettle ? { onSearchSettled: openingSearchSettle } : {}),
-  });
-}
-
-function retryOpeningUpgrade() {
-  if (!state.codex?._opening || openingUpgrade?.opening !== state.codex) return false;
-  void openingUpgrade.start();
-  refreshOpeningPlaceholder();
-  return true;
-}
-
-function canUseOpeningSlice(meta, options = {}) {
-  if (!meta?.id || meta.id === COMMUNITY_CODEX_ID || meta.dataUrl || state.codexCache.has(meta.id)) return false;
-  if (document.body?.classList?.contains('edit-mode')) return false;
-  const u = options.urlState;
-  if (u) {
-    if (u.favorites || u.scope === 'site' || u.entry || u.q || u.pathCode || u.updateFilter || u.onlyNew) return false;
-    if ((Array.isArray(u.path) && u.path.length) || (Array.isArray(u.searchFilters) && u.searchFilters.length)) return false;
-  }
-  if (supportsArtistStyles(meta)) {
-    const division = readPreference('fadian-artist-division');
-    if (division && division !== 'style') return false;
-  }
-  return true;
-}
-
-function scheduleOpeningUpgrade(meta, seq, opening) {
-  // 只换掉旧的补全任务；换书过渡期间输入的搜索回调要留给这次补全去记
-  if (openingUpgrade) {
-    clearTimeout(openingUpgrade.timer);
-    if (openingUpgrade.onLoad) window.removeEventListener('load', openingUpgrade.onLoad);
-  }
-  const upgrade = {
-    seq,
-    codexId: meta.id,
-    opening,
-    timer: 0,
-    onLoad: null,
-    promise: null,
-    autoRetries: 0,
-    start() {
-      if (upgrade.promise) return upgrade.promise;
-      clearTimeout(upgrade.timer);
-      upgrade.timer = 0;
-      if (upgrade.onLoad) {
-        window.removeEventListener('load', upgrade.onLoad);
-        upgrade.onLoad = null;
-      }
-      opening._openingFailed = false;
-      upgrade.promise = fetchCodexForView(meta, {
-        styleTimeoutMs: 25000,
-        retryStyles: Boolean(opening._openingStyle),
-      }).then(fullCodex => {
-        if (openingUpgrade === upgrade) openingUpgrade = null;
-        if (!openingViewActive(opening) || isCodexLocked(fullCodex)) {
-          return fullCodex;
-        }
-        const anchor = window.scrollY > 0 ? captureMasonryAnchor() : null;
-        state.codex = fullCodex;
-        state.browseCodex = fullCodex;
-        if (state.lightbox?.entry) {
-          const matched = fullCodex.entries.find(e => e.id === state.lightbox.entry.id);
-          if (matched) {
-            state.lightbox.entry = matched;
-            if ($('#lightbox')?.classList.contains('is-artist')) renderArtistProfile(matched);
-          }
-        }
-        renderTree();
-        renderCodexHeader({ keepIdentity: true });
-        const onSearchSettled = openingSearchSettle;
-        openingSearchSettle = null;
-        applyFilter({ transition: 'upgrade', ...(onSearchSettled ? { onSearchSettled } : {}) });
-        if (anchor) restoreMasonryAnchor(anchor);
-        announceCodexLoaded(fullCodex);
-        return fullCodex;
-      }, error => {
-        // 补全任务留着、只清掉这次请求：之后的自动重试、用户操作和「重新加载」都还能再发
-        upgrade.promise = null;
-        console.warn('[opening] 完整法典后台补全失败', error);
-        if (openingUpgrade !== upgrade || !openingViewActive(opening)) return null;
-        opening._openingFailed = true;
-        refreshOpeningPlaceholder();
-        if (upgrade.autoRetries < OPENING_RETRY_DELAYS.length) {
-          const delay = OPENING_RETRY_DELAYS[upgrade.autoRetries++];
-          upgrade.timer = window.setTimeout(() => {
-            if (openingUpgrade !== upgrade || !openingViewActive(opening)) return;
-            void upgrade.start();
-            refreshOpeningPlaceholder();
-          }, delay);
-        } else if (state.list.length && !hasActiveSearchState()) {
-          // 全部视图里没有空状态可放按钮，用提示条告诉他只显示了一部分
-          toast('完整法典加载失败，只显示了部分词条', '!', { label: '重新加载', onClick: retryOpeningUpgrade });
-        }
-        return null;
-      });
-      return upgrade.promise;
-    },
-  };
-  const triggerIfActive = async () => {
-    const timer = upgrade.timer;
-    // 解析整本也会占用主线程，等开场落幕并画出终态再发请求。
-    await introSettled();
-    await new Promise(resolve => {
-      // 后台标签的 rAF 可能暂停，定时器保留补全兜底。
-      const fallback = window.setTimeout(resolve, 50);
-      requestAnimationFrame(() => {
-        clearTimeout(fallback);
-        window.setTimeout(resolve, 0);
-      });
-    });
-    // 等待中 window.load 可能重排定时器，搜索也可能已经接管或排好失败重试。
-    if (openingUpgrade === upgrade && upgrade.timer === timer && openingViewActive(opening)) {
-      void upgrade.start();
-    }
-  };
-  // 优先等 window.load 完成后再启动后台补全（设 2.5s 兜底，慢网也不耽误升级），
-  // 避免普通刷新时与首屏可见图或浏览器 load 争抢。用户提前筛选/搜索仍会立即加速。
-  if (document.readyState === 'complete') {
-    upgrade.timer = window.setTimeout(triggerIfActive, 350);
-  } else {
-    upgrade.onLoad = () => {
-      upgrade.onLoad = null;
-      clearTimeout(upgrade.timer);
-      upgrade.timer = window.setTimeout(triggerIfActive, 250);
-    };
-    window.addEventListener('load', upgrade.onLoad, { once: true });
-    upgrade.timer = window.setTimeout(triggerIfActive, 2500);
-  }
-  openingUpgrade = upgrade;
-  return upgrade;
-}
-
-function ensureFullCodexNow() {
-  if (state.codex?._opening && openingUpgrade?.opening === state.codex) {
-    return openingUpgrade.start();
-  }
-  return Promise.resolve(state.codex);
-}
-
-async function fetchCodexInitialOrFull(meta, options) {
+async function fetchCodexToShow(meta) {
   if (meta.id === COMMUNITY_CODEX_ID) {
     try {
       return await fetchCodex(meta, { force: true });
@@ -793,22 +629,16 @@ async function fetchCodexInitialOrFull(meta, options) {
       return normalizeCodex(unavailableCommunityCodex(), meta);
     }
   }
-  if (canUseOpeningSlice(meta, options)) {
-    const opening = await fetchCodexOpening(meta);
-    if (opening) return opening;
-  }
   return fetchCodexForView(meta);
 }
 
 /* 单画师按画风重排（原型）：v5 画师词典要挂画风数据。画风数据（压缩后约 413 KB）和法典数据同时下载，
    两者到齐再渲染，目录不会先出来源再闪成画风；慢线路给足 25 秒超时，避免 6 秒误杀后从画风退回来源。 */
-async function fetchCodexForView(meta, { styleTimeoutMs = 25000, retryStyles = false } = {}) {
+async function fetchCodexForView(meta, { styleTimeoutMs = 25000 } = {}) {
   const styles = supportsArtistStyles(meta) ? loadArtistStyles({ timeoutMs: styleTimeoutMs }) : null;
   const codex = await fetchCodex(meta);
   if (styles) {
-    let loaded = await styles;
-    if (!loaded && retryStyles) loaded = await loadArtistStyles({ timeoutMs: styleTimeoutMs });
-    if (loaded) await attachArtistStyles(codex);
+    if (await styles) await attachArtistStyles(codex);
   }
   return codex;
 }
@@ -828,7 +658,6 @@ export async function loadCodex(id, options = {}) {
     setLoading('在设置中开启「显示 NSFW 内容」后可查看这本法典');
     return;
   }
-  cancelOpeningUpgrade();
   invalidateOrganizeRequest();
   const seq = ++codexLoadSeq;
   pendingCodexLoad = { seq, meta };
@@ -842,14 +671,11 @@ export async function loadCodex(id, options = {}) {
     clearMasonry();
   }
   try {
-    const codex = await fetchCodexInitialOrFull(meta, options);
+    const codex = await fetchCodexToShow(meta);
     if (seq !== codexLoadSeq || options.isCurrent?.() === false || isCodexLocked(meta) || isCodexLocked(codex)) return;
     const wasSwitching = Boolean(state.codex);
     const render = () => renderCodexView(codex, seq, { ...codexViewArgs(options, parentScrollY), closeOldLightbox: Boolean(options.isCurrent) });
     await runCodexViewTransition(seq, () => commitCodexView(seq, options, render), { wasSwitching, transition: options.transition, isCurrent: options.isCurrent });
-    if (codex._opening && seq === codexLoadSeq && state.codex === codex) {
-      scheduleOpeningUpgrade(meta, seq, codex);
-    }
   } catch (ex) {
     if (seq === codexLoadSeq && options.isCurrent?.() !== false) {
       console.error(ex);
@@ -866,7 +692,7 @@ export async function loadCodex(id, options = {}) {
 async function switchCodexAnimated(meta, seq, options, parentScrollY) {
   const isCurrent = () => seq === codexLoadSeq && options.isCurrent?.() !== false && !isCodexLocked(meta);
   setLoading('');
-  const loading = fetchCodexInitialOrFull(meta, options);
+  const loading = fetchCodexToShow(meta);
   const sw = beginCodexSwitch({
     origin: options.origin,
     isCurrent,
@@ -892,9 +718,6 @@ async function switchCodexAnimated(meta, seq, options, parentScrollY) {
          留着它会在新书落地后把旧书词条记到新书名下（PR #37 审查） */
       renderCodexView(codex, seq, { ...codexViewArgs(options, parentScrollY), keepIdentity: true, closeOldLightbox: true });
     }, codex);
-    if (codex._opening && seq === codexLoadSeq && state.codex === codex) {
-      scheduleOpeningUpgrade(meta, seq, codex);
-    }
   } catch (ex) {
     if (!isCurrent()) return;
     console.error(ex);
@@ -964,9 +787,8 @@ async function prepareViewBaseCodex(options) {
   const base = state.codex && !virtualView() ? state.codex : state.browseCodex;
   const requested = findCodexMeta(options.browseCodexId || options.urlState?.codex || '');
   if (requested && isCodexLocked(requested)) return null;
-  if (base && !base._opening && !isCodexLocked(base) && (!requested || base.id === requested.id)) return base;
-  // 底书还是开场包时取它自己的整本，不能落到第一本未锁的书：否则开场包期间进收藏 / 全站搜索，「返回法典」会回到默认那本。
-  const meta = requested || (base?._opening && !isCodexLocked(base) ? findCodexMeta(base.id) : null) || firstUnlockedCodex();
+  if (base && !isCodexLocked(base) && (!requested || base.id === requested.id)) return base;
+  const meta = requested || firstUnlockedCodex();
   if (!meta) return null;
   const codex = await fetchCodex(meta);
   return isCodexLocked(codex) ? null : codex;
@@ -975,7 +797,6 @@ async function prepareViewBaseCodex(options) {
 export async function openFavoritesView(options = {}) {
   if (!options.onSearchSettled) cancelSiteSearchObservation();
   const parentScrollY = options.parentScrollY ?? Math.max(0, window.scrollY || 0);
-  cancelOpeningUpgrade();
   cancelCodexSwitch();
   invalidateOrganizeRequest();
   const seq = ++codexLoadSeq;
@@ -1035,7 +856,6 @@ export async function openFavoritesView(options = {}) {
 export async function openSiteSearchView(options = {}) {
   if (!options.onSearchSettled) cancelSiteSearchObservation();
   const parentScrollY = options.parentScrollY ?? Math.max(0, window.scrollY || 0);
-  cancelOpeningUpgrade();
   cancelCodexSwitch();
   const searchReturnPath = Array.isArray(options.searchReturnPath)
     ? [...options.searchReturnPath]
@@ -1248,12 +1068,8 @@ function renderSearchExperience(plan, directoryOptions, searchZh) {
   const zhNotice = searchZh?.pending ? '正在补充中文对照匹配…'
     : (searchZh?.failed ? '部分中文对照未加载。' : '');
   const missingNotice = missingBooks ? `结果不完整：${missingBooks} 本法典没有加载完。` : '';
-  const openingView = Boolean(state.codex?._opening && !state.favoritesView && !state.siteSearchView);
-  const openingFailed = openingView && Boolean(state.codex._openingFailed);
-  const openingNotice = openingFailed ? '完整法典加载失败，结果不完整。' : '';
   const retryActions = [];
   if (missingBooks) retryActions.push({ id: 'reload-site-search', label: '重新加载' });
-  if (openingFailed) retryActions.push({ id: 'retry-opening', label: '重新加载' });
   if (searchZh?.failed && !searchZh.pending) retryActions.push({ id: 'retry-search-zh', label: '重试中文对照' });
   if (plan?.hasErrors) {
     renderSearchStatus({
@@ -1263,20 +1079,6 @@ function renderSearchExperience(plan, directoryOptions, searchZh) {
       actions: [{ id: 'clear-all', label: '清空整个搜索', primary: true }],
     });
   } else if (active && state.list.length === 0) {
-    if (openingView) {
-      renderSearchStatus(openingFailed
-        ? {
-          kind: 'empty',
-          message: '已加载的词条里没有结果，完整法典加载失败。',
-          actions: [{ id: 'retry-opening', label: '重新加载', primary: true }],
-        }
-        : {
-          kind: 'info',
-          message: '正在加载完整法典，稍候自动补全搜索结果…',
-          pending: true,
-        });
-      return;
-    }
     const count = state.relatedDirectoryCount;
     const siteEmpty = state.siteSearchView && !missingBooks && !zhNotice && !count && findCodexMeta(COMMUNITY_CODEX_ID);
     const actions = retryActions.map((action, index) => ({ ...action, primary: index === 0 }));
@@ -1303,10 +1105,10 @@ function renderSearchExperience(plan, directoryOptions, searchZh) {
       actions,
       pending: Boolean(searchZh?.pending),
     });
-  } else if (active && (missingBooks || openingNotice || zhNotice)) {
+  } else if (active && (missingBooks || zhNotice)) {
     renderSearchStatus({
       kind: 'info',
-      message: [missingNotice, openingNotice, zhNotice].filter(Boolean).join(' '),
+      message: [missingNotice, zhNotice].filter(Boolean).join(' '),
       actions: retryActions,
       pending: Boolean(searchZh?.pending),
     });
@@ -1318,10 +1120,6 @@ function renderSearchExperience(plan, directoryOptions, searchZh) {
 export function applyFilter(options = {}) {
   if (!options.onSearchSettled) cancelSiteSearchObservation();
   const plan = compileSearchState();
-  if (!options.skipOpeningUpgrade && state.codex?._opening && !state.favoritesView && !state.siteSearchView
-    && (plan.hasActiveSearch || state.activePath.length || state.updateFilter || state.artistPickOnly)) {
-    void ensureFullCodexNow();
-  }
   const sourceEntries = isCodexLocked(state.codex) ? [] : state.codex?.entries || [];
   const visibleEntries = sourceEntries.filter(entry => !isEntryAccessBlocked(entry));
   // 目录节点与查询词无关，按法典 entries 引用和权限态缓存；一轮过滤内同时复用于
@@ -1419,10 +1217,7 @@ export function applyFilter(options = {}) {
   }
   renderList(options);
   updateBlockingSummary(blockedCount);
-  // 开场包里只有开头几十条，这时的「有没有结果」不算数，否则整本还没到就被记成零结果
-  const awaitingFullCodex = plan.hasActiveSearch && state.codex?._opening && !state.favoritesView && !state.siteSearchView;
-  if (awaitingFullCodex) openingSearchSettle = options.onSearchSettled || null;
-  else if (!searchZh?.pending) options.onSearchSettled?.({
+  if (!searchZh?.pending) options.onSearchSettled?.({
     active: plan.hasActiveSearch, valid: !plan.hasErrors,
     hasResults: state.list.length > 0,
     scope: state.favoritesView ? 'favorites' : state.siteSearchView ? 'site' : 'codex',
@@ -1623,7 +1418,6 @@ setCodexUiActions({
   syncUrlState,
   openLightbox,
   updateVirtualCards,
-  retryOpening: retryOpeningUpgrade,
 });
 
 setStyleUiActions({
@@ -1706,17 +1500,6 @@ setArtistPickActions({
   applyFilter: () => applyFilter(),
   // 换分法：目录和墙一起换。当前目录在单画师词典更深处时退到单画师词典，其余（含「全部」）留在原处。
   changeDivision: mode => {
-    if (state.codex?._opening) {
-      void ensureFullCodexNow().then(full => {
-        if (!full || full._opening || state.codex !== full) return;
-        if (!setArtistDivision(state.codex, mode)) return;
-        if (state.activePath[0] === SINGLE_ROOT && state.activePath.length > 1) state.activePath = [SINGLE_ROOT];
-        renderTree();
-        applyFilter({ resetScroll: true });
-        syncUrlState({ historyMode: 'replace' });
-      });
-      return;
-    }
     if (!setArtistDivision(state.codex, mode)) return;
     if (state.activePath[0] === SINGLE_ROOT && state.activePath.length > 1) state.activePath = [SINGLE_ROOT];
     renderTree();
@@ -1726,7 +1509,7 @@ setArtistPickActions({
 });
 setupArtistPick();
 
-setUiActions({ loadCodex, toggleFavoritesFolders, openFavoritesView, openSiteSearchView, exitSiteSearchView, applyFilter, applySearch: applyObservedSearch, cancelSearchObservation: cancelSiteSearchObservation, openRelatedDirectory, refreshAccessView, retryOpening: retryOpeningUpgrade });
+setUiActions({ loadCodex, toggleFavoritesFolders, openFavoritesView, openSiteSearchView, exitSiteSearchView, applyFilter, applySearch: applyObservedSearch, cancelSearchObservation: cancelSiteSearchObservation, openRelatedDirectory, refreshAccessView });
 
 /* 更新时间线的行点击：换书 + 落到该批次的筛选，等于替用户按了一次结果栏里的
    「NEW x.xx更新」。换书时把批次当作路由状态交给 loadCodex（换书本身会重置 updateFilter），
@@ -1740,7 +1523,6 @@ async function openUpdateBatch({ codexId, batchId, consumeLayer = false }) {
     });
     return;
   }
-  if (state.codex?._opening) void ensureFullCodexNow();
   // 从全站更新时间线点开往期批次时，和换书一样看全书的那批更新。
   if (inSingleSection() && !hasActiveSearchState()
     && codexUpdateFilters(state.codex).some(filter => filter.id === batchId && !filter.latest)) {

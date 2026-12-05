@@ -169,8 +169,7 @@ export function decorateArtistPickCard(card, entry) {
 /* 单画师卡的标题已经是画师名，提示词行不再重复一遍；瀑布流估高、测高与样式用同一判断。 */
 export function leanArtistCard(entry) {
   if (!inSingleArtistSection(entry)) return false;
-  // 开场包只给已识别的画师卡标记 styleRep，画风索引随后才到。
-  return state.codex._openingStyle ? entry.styleRep === true : Boolean(artistOf(entry));
+  return Boolean(artistOf(entry));
 }
 
 /* ---------- 进入与退出 ---------- */
