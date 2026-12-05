@@ -1585,7 +1585,9 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(indexSource, /id="sidebar"[\s\S]*id="sidebarBackdrop"[\s\S]*id="main"/);
   assert.match(stylesSource, /\.sidebar:not\(\.closed\)\+\.sidebar-backdrop\{[\s\S]*z-index:24[\s\S]*touch-action:none/);
   assert.match(stylesSource, /\.tree\{overscroll-behavior:contain\}/);
-  assert.match(uiSource, /sidebarBackdrop\?\.addEventListener\('click', \(\) => \{\s*if \(!writePreference\('fadian-sidebar', 'closed'\)\) return;\s*if \(closeHistoryLayer\('mobile-sidebar'\)\) return;/);
+  assert.match(uiSource, /sidebarBackdrop\?\.addEventListener\('click', \(\) => closeMobileSidebar\(\)\)/);
+  assert.match(uiSource, /const closeMobileSidebar = [\s\S]*?writePreference\('fadian-sidebar', 'closed'\)[\s\S]*?closeHistoryLayer\('mobile-sidebar'\)/);
+  assert.match(codexUiSource, /if \(isMobile\) codexUiActions\.closeMobileSidebar\(\{ consumeLayer: routeChanged \}\)/);
   assert.doesNotMatch(indexSource, /densityQuickBtn/);
   const railActiveSource = codexUiSource.match(/export function updateRailActive\(\) \{[\s\S]*?\n\}/)?.[0] || '';
   assert.match(railActiveSource, /rail\.scrollTo\(\{[\s\S]*left,[\s\S]*top: rail\.scrollTop/);

@@ -10,17 +10,17 @@ import 本模块（拿 showRailTab）而不成环。
    - 底部 sheet（≤600px）：同样是浮层。 */
 
 import { prefersReducedMotion } from './utils.js';
-import { registerHistoryLayer, closeHistoryLayer, forgetHistoryLayer, openHistoryLayer, retireHistoryLayer } from './browser-history.js';
+import { registerHistoryLayer, closeHistoryLayer, forgetHistoryLayer, openHistoryLayer, retireHistoryLayer, topHistoryLayerId } from './browser-history.js';
 import { topInteractionLayer, trapFocus } from './modal.js';
 import { cancelRelayAction } from './tag-relay-action.js';
 import { settleRelayMotion } from './tag-relay-motion.js';
-import { animateUi, cancelUiMotion } from './ui-motion.js';
-import { RELAYOUT_ANIM_MS } from './state.js';
+import { setPanelOpen, settlePanelMotion } from './ui-motion.js';
 
 const RAIL_STORAGE_KEY = 'fadian-tag-relay-rail';
 const RAIL_LAYER_ID = 'tag-relay-rail';
 /* 断点与 tag-relay.css 里的 @media 必须对齐，否则会出现「CSS 认为是浮层、JS 认为是停靠」的错位 */
 const overlayQuery = window.matchMedia('(max-width:1240px)');
+const phoneQuery = window.matchMedia('(max-width:600px)');
 
 let rail = null;
 let backdrop = null;
@@ -31,39 +31,10 @@ let lastTrigger = null;
 let escYieldsToTopLayer = false;
 const renderers = new Map();
 const dirty = new Set();
-const layoutActions = { begin: () => {}, end: () => {} };
-let dockMotion = null;
+const layoutActions = { change: apply => apply() };
 
 export function setRelayRailLayoutActions(actions) {
   Object.assign(layoutActions, actions);
-}
-
-function finishDockMotion() {
-  if (!dockMotion) return;
-  dockMotion = null;
-  cancelUiMotion(rail);
-  layoutActions.end();
-}
-
-function animateDockResize(from) {
-  // 此时 closed 已切到终态，先让瀑布流按真实终态宽度测高、分列。
-  const to = getComputedStyle(rail).flexBasis;
-  layoutActions.begin();
-  const animation = animateUi(rail, [
-    { flexBasis: from, width: from },
-    { flexBasis: to, width: to },
-  ], { duration: RELAYOUT_ANIM_MS, easing: 'cubic-bezier(.22,1,.36,1)' });
-  dockMotion = animation;
-  if (!animation) {
-    layoutActions.end();
-    return;
-  }
-  const finish = () => {
-    if (dockMotion !== animation) return;
-    dockMotion = null;
-    layoutActions.end();
-  };
-  animation.finished.then(finish, finish);
 }
 
 const isClosed = () => !rail || rail.classList.contains('closed');
@@ -106,28 +77,21 @@ function flush() {
   }
 }
 
-function setOpenDirect(open, trigger = null, focusEditor = false) {
-  if (!rail) return;
+function setOpenDirect(open, trigger = null, focusEditor = false, { animate = true } = {}) {
+  if (!rail || open === isRelayRailOpen()) return;
   /* ⚠ inert 会立刻把焦点踢到 <body>，所以「关栏前焦点在不在栏里」必须先算好 */
   const heldFocus = !open && rail.contains(document.activeElement);
-  const dockFrom = !overlayQuery.matches ? getComputedStyle(rail).flexBasis : null;
-  // 反向时保留刚读到的视觉宽度；旧回调失效，宽度锁由新一轮直接接管。
-  if (dockMotion) {
-    dockMotion = null;
-    cancelUiMotion(rail);
-    if (dockFrom === null) layoutActions.end();
-  }
-  rail.classList.toggle('closed', !open);
-  /* 收起不能只是视觉隐藏：不加 inert，Tab 仍会走进看不见的按钮和输入框 */
-  rail.inert = !open;
-  rail.setAttribute('aria-hidden', String(!open));
+  const updatePanel = () => {
+    setPanelOpen(rail, open, { direction: phoneQuery.matches ? 'down' : 'right', animate });
+    syncChrome();
+  };
+  if (overlayQuery.matches) updatePanel();
+  else layoutActions.change(updatePanel);
   /* ⚠ 这条偏好只描述「桌面停靠态要不要常驻」（读取处也带着 !overlayQuery.matches）。
      浮层态的开合是一次性动作，跟着写就会让手机上开一次再关，把桌面端的常驻偏好冲掉。 */
   if (!overlayQuery.matches) {
     try { localStorage.setItem(RAIL_STORAGE_KEY, open ? 'open' : 'closed'); } catch { /* 隐私模式写不了就算了 */ }
   }
-  syncChrome();
-  if (dockFrom !== null) animateDockResize(dockFrom);
   if (open) {
     dirty.add('warehouse');
     dirty.add('compose');
@@ -224,7 +188,6 @@ export function markRailDirty(changed) {
 function bindMobileViewport() {
   const viewport = window.visualViewport;
   if (!viewport) return;
-  const phoneQuery = window.matchMedia('(max-width:600px)');
   let queued = false, height = '', bottom = '';
   const update = () => {
     queued = false;
@@ -256,19 +219,19 @@ function bindRail() {
   bindMobileViewport();
   window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () => {
     settleRelayMotion();
-    finishDockMotion();
+    settlePanelMotion(rail);
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       settleRelayMotion();
-      finishDockMotion();
+      settlePanelMotion(rail);
     }
   });
   let lastWindowWidth = window.innerWidth;
   window.addEventListener('resize', () => {
     if (window.innerWidth === lastWindowWidth) return;
     lastWindowWidth = window.innerWidth;
-    finishDockMotion();
+    settlePanelMotion(rail);
   }, { passive: true });
   document.querySelector('#tagRelayBtn')?.addEventListener('click', event =>
     toggleRelayRail(event.currentTarget, { focusEditor: event.detail === 0 }));
@@ -338,15 +301,15 @@ function bindRail() {
   });
 
   /* 形态切换（拖窗口、转屏）：停靠 ⇄ 浮层的历史层归属会变，先把旧账清掉 */
+  phoneQuery.addEventListener('change', () => settlePanelMotion(rail));
   overlayQuery.addEventListener('change', () => {
-    finishDockMotion();
+    settlePanelMotion(rail);
     if (overlayQuery.matches) {
       /* A docked rail cannot acquire modal ownership underneath an existing
          dialog. Close it without changing the desktop docking preference. */
       const foreground = topInteractionLayer();
       if (!isClosed() && foreground && foreground !== rail && !rail.contains(foreground)) {
-        setOpenDirect(false);
-        syncChrome();
+        setOpenDirect(false, null, false, { animate: false });
         return;
       }
       /* 停靠 → 浮层：栏若开着，此刻才变成浮层，必须补注册历史层，
@@ -361,10 +324,12 @@ function bindRail() {
          ⚠ 只 forget（replaceState 清空 layers）不会让那条记录消失，用户按返回键
          第一下「没反应」，来回拖窗口跨断点还会一直攒。closeHistoryLayer 在它确实是
          栈顶时真退一格（此时 isRelayRailModal() 已为 false，回退不会顺手把栏关掉），
-         不是栈顶才退化成 forget。 */
+         有上层时只标记旧开栏记录，交给以后实际的历史遍历。 */
       const foreground = topInteractionLayer();
-      if (!isClosed() && foreground && foreground !== rail && !rail.contains(foreground)) retireHistoryLayer(RAIL_LAYER_ID);
-      else if (!isClosed()) closeHistoryLayer(RAIL_LAYER_ID);
+      const canGoBack = topHistoryLayerId() === RAIL_LAYER_ID
+        && (!foreground || foreground === rail || rail.contains(foreground));
+      if (canGoBack) closeHistoryLayer(RAIL_LAYER_ID);
+      else retireHistoryLayer(RAIL_LAYER_ID);
     }
     syncChrome();
   });
@@ -383,9 +348,7 @@ export function setupTagRelayRail() {
   let saved = null;
   try { saved = localStorage.getItem(RAIL_STORAGE_KEY); } catch { saved = null; }
   const shouldOpen = saved === 'open' && !overlayQuery.matches;
-  rail.classList.toggle('closed', !shouldOpen);
-  rail.inert = !shouldOpen;
-  rail.setAttribute('aria-hidden', String(!shouldOpen));
+  setPanelOpen(rail, shouldOpen, { animate: false });
   syncChrome();
   return { open: openRelayRail, close: closeRelayRail, showTab: showRailTab };
 }

@@ -14,7 +14,7 @@ globalThis.window = {
 globalThis.document = {
   activeElement: null,
   addEventListener: () => {},
-  body: { classList: { add: () => {}, remove: () => {}, toggle: () => {} } },
+  body: { classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } },
   documentElement: {
     classList: { add: () => {}, remove: () => {}, toggle: () => {} },
     clientHeight: 800,
@@ -42,19 +42,19 @@ const {
   CARD_DOUBLE_CLICK_MS,
   applyCardImageLoadPolicy,
   applyCardHeightChanges,
-  beginMasonryResize,
+  captureMasonryAnchor,
   cardImageLoadPolicy,
   cleanupCard,
   clearMasonry,
   computeLayout,
   dismissCardDblclickHint,
-  endMasonryResize,
   estimateBodyMetrics,
   estimateImageHeight,
   invalidateBodyMetrics,
   makeCard,
   masonryViewport,
   refreshCopyHints,
+  relayoutForPanelChange,
   scheduleRelayout,
   setMasonryActions,
   syncCardDblclickHint,
@@ -72,6 +72,24 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     style: { height: `${totalHeight}px` },
     getBoundingClientRect: () => ({ top: rectTop }),
   });
+}
+
+// 900px 视口的阅读线在 240px；标题区占据阅读线时，切换密度不应把首卡拉上来。
+{
+  const saved = { query: document.querySelector, placements: state.placements, height: window.innerHeight };
+  let gridTop = 324;
+  try {
+    window.innerHeight = 900;
+    document.querySelector = () => ({ getBoundingClientRect: () => ({ top: gridTop }) });
+    state.placements = [{ entry: { id: 'first' }, top: 0, height: 320 }];
+    assert.equal(captureMasonryAnchor(), null);
+    gridTop = 100;
+    assert.deepEqual(captureMasonryAnchor(), { entryId: 'first', offset: 140, viewportOffset: 240 });
+  } finally {
+    document.querySelector = saved.query;
+    state.placements = saved.placements;
+    window.innerHeight = saved.height;
+  }
 }
 
 // masonry 在页首控件下方：只有 viewportHeight - rect.top 是真实可见区域。
@@ -266,21 +284,42 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   else window.innerWidth = previous.innerWidth;
 }
 
-// 容器动画只消费终态宽度；快速反向接管锁，结束后真实 resize 与密度变化仍能重排。
+// 面板同步切到终态；连点、窗口改宽和密度变化均使用当前几何。
 {
   const saved = {
     query: document.querySelector, timeout: window.setTimeout, clear: globalThis.clearTimeout,
+    raf: globalThis.requestAnimationFrame, cancelRaf: globalThis.cancelAnimationFrame,
+    matchMedia: window.matchMedia, rootClasses: document.documentElement.classList,
     codex: state.codex, list: state.list, density: state.density, innerWidth: window.innerWidth,
   };
   const timers = new Map();
   let timerId = 0, commits = 0;
+  let now = 0;
+  function advance(ms) {
+    now += ms;
+    for (const [id, timer] of timers) {
+      if (timer.due <= now) {
+        timers.delete(id);
+        timer.callback();
+      }
+    }
+  }
+  const gridClasses = new Set();
   const masonry = {
     clientWidth: 1119, offsetWidth: 1119,
-    classList: { add() {}, remove() {} },
+    getBoundingClientRect: () => ({ top: 0 }),
+    classList: {
+      add: (...names) => names.forEach(name => gridClasses.add(name)),
+      remove: (...names) => names.forEach(name => gridClasses.delete(name)),
+      contains: name => gridClasses.has(name),
+    },
     style: { set height(value) { commits++; }, get height() { return '0px'; } },
   };
   document.querySelector = selector => ['#masonry', '#main'].includes(selector) ? masonry : null;
-  window.setTimeout = callback => { timers.set(++timerId, callback); return timerId; };
+  window.setTimeout = (callback, delay) => {
+    timers.set(++timerId, { callback, due: now + delay });
+    return timerId;
+  };
   globalThis.clearTimeout = id => timers.delete(id);
   window.innerWidth = 1440;
   state.codex = { id: 'resize-test' };
@@ -289,46 +328,168 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   state.density = 'standard';
   try {
     computeLayout();
-    masonry.clientWidth = 681;
+    masonry.clientWidth = 900;
     scheduleRelayout();
     assert.equal(timers.size, 1, '先模拟一条尚未执行的普通 resize');
-    beginMasonryResize();
+    relayoutForPanelChange(() => { masonry.clientWidth = 681; });
     assert.equal(commits, 2, '本次开栏只提交一次终态');
     assert.equal(timers.size, 0, '开栏接管并取消旧 resize timer');
     assert.equal(state.itemWidth, 334);
 
-    masonry.clientWidth = 900;
     scheduleRelayout();
-    assert.equal(timers.size, 0, '动画中间的 RO 不安排额外重排');
-    computeLayout();
-    assert.equal(state.itemWidth, 334, '动画中更新列表也使用终态卡宽');
-
-    masonry.clientWidth = 1119;
-    beginMasonryResize();
+    assert.equal(timers.size, 0, '面板切换引发的 RO 不重复提交同一几何');
+    relayoutForPanelChange(() => { masonry.clientWidth = 1119; });
     assert.equal(state.itemWidth, 270, '快速反向采用新一轮终态');
     const beforeEnd = commits;
-    endMasonryResize();
     scheduleRelayout();
+    advance(800);
     assert.equal(timers.size, 0, '收尾与最后一条 RO 都不能补排相同宽度');
     assert.equal(commits, beforeEnd);
 
-    const drain = () => { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach(fn => fn()); };
+    // 空结果没有卡片需要补列，连续改宽只在停稳后记下终态。
+    for (const width of [1080, 980, 880]) {
+      masonry.clientWidth = width;
+      scheduleRelayout();
+      advance(60);
+      assert.equal(commits, beforeEnd, '连续拖动期间保留已提交的布局');
+    }
     masonry.clientWidth = 800;
     scheduleRelayout();
-    assert.equal(timers.size, 1, '解锁后真实宽度变化仍会排队');
-    drain();
+    advance(149);
+    assert.equal(commits, beforeEnd, '末次宽度变化重新起算 150ms');
+    advance(1);
     assert.equal(commits, beforeEnd + 1);
+    assert.deepEqual([state.colN, state.itemWidth], [3, 258], '一次提交采用最后的 800px 宽');
+
+    // 全程三列，即使拖动超过 150ms，也不替换整表；回到起始宽度时取消收尾。
+    const originalPlacements = state.placements;
+    for (const width of [810, 850, 900]) {
+      masonry.clientWidth = width;
+      scheduleRelayout();
+      advance(60);
+      assert.equal(state.placements, originalPlacements, '同列缩放只更新可见区域');
+    }
+    masonry.clientWidth = 800;
+    scheduleRelayout();
+    advance(150);
+    assert.equal(commits, beforeEnd + 1, '停拖前回到原宽，无须提交');
+
     state.density = 'compact';
     scheduleRelayout();
     assert.equal(timers.size, 1, '同宽但布局密度变化不能被去重掉');
-    drain();
+    advance(150);
     assert.equal(commits, beforeEnd + 2);
+
+    // 有内容时测真实 resize 帧。标准档 4→5 的容器断点是 1228px。
+    const frames = new Map();
+    globalThis.requestAnimationFrame = fn => { frames.set(++timerId, fn); return timerId; };
+    globalThis.cancelAnimationFrame = id => frames.delete(id);
+    const dragFrame = (...widths) => {
+      for (const width of widths) {
+        masonry.clientWidth = width;
+        scheduleRelayout();
+      }
+      for (const [id, fn] of [...frames]) {
+        frames.delete(id);
+        fn();
+      }
+    };
+    state.density = 'standard';
+    state.list = Array.from({ length: 6 }, (_, i) => ({ id: String(i), title: '卡', tags: 'tag' }));
+    masonry.clientWidth = 1227;
+    computeLayout();
+    for (const p of state.placements) {
+      state.nodes.set(p.index, { dataset: {}, querySelector: () => null,
+        style: { setProperty() {}, getPropertyValue: () => '' } });
+    }
+    const fourColumns = state.placements;
+    dragFrame(1228, 1227);
+    assert.equal(state.placements, fourColumns, '同一帧短暂跨线、又回到原宽，不提交过期的五列布局');
+    dragFrame(1228);
+    assert.equal(state.colN, 5, '加 1px 到断点，下一帧就出现第五列');
+    assert.equal(state.placements[4].col, 4, '第五列在拖动中已经有卡');
+    const fiveColumns = state.placements;
+    for (const width of [1250, 1227, 1228, 1227]) {
+      dragFrame(width);
+      assert.equal(state.placements, fiveColumns, '同列区间及断点旁小幅往返不全表重排');
+    }
+    advance(149);
+    assert.equal(state.placements, fiveColumns, '缩窄不足一个列间距时，连续拖动仍保留第五列');
+    advance(1);
+    assert.equal(state.colN, 4, '停在断点下方，以真实四列收尾');
+    dragFrame(1228, 1250);
+    assert.deepEqual([state.colN, state.itemWidth], [5, 240], '按帧内最后一个宽度提交');
+    const beforeShrink = commits;
+    dragFrame(1215);
+    assert.deepEqual([state.colN, state.itemWidth], [4, 294], '缩窄超过一个列间距，拖动中立即收列');
+    advance(150);
+    assert.equal(commits, beforeShrink + 1, '收列后宽度未再变，停稳不重复提交');
+
+    // 同一节点从当前屏幕位置滑到第五列，后续的列内缩放不打断这段位移。
+    const animations = [];
+    const movingCard = state.nodes.get(4);
+    const beforeMove = state.placements;
+    let reduced = false, motionOff = false, gridLeft = 0;
+    window.matchMedia = query => query.includes('prefers-reduced-motion') ? { matches: reduced } : saved.matchMedia(query);
+    document.documentElement.classList = { ...saved.rootClasses, contains: name => name === 'motion-off' && motionOff };
+    for (const [index, node] of state.nodes) {
+      node.isConnected = true;
+      const classes = new Set();
+      node.classList = { add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name) };
+      node.getBoundingClientRect = () => {
+        const p = state.placements[index];
+        // 模拟卡面正好处于旧位移中途，模型里的 left 并非它当前的屏幕坐标。
+        const left = gridLeft + p.left + (node === movingCard && state.placements === beforeMove ? 17 : 0);
+        return { x: left, y: p.top, left, top: p.top, right: left + p.width, bottom: p.top + p.height, width: p.width, height: p.height };
+      };
+      node.animate = (frames, options) => {
+        const call = { node, frames, options, cancelled: false };
+        animations.push(call);
+        return { cancel() { call.cancelled = true; }, finished: new Promise(() => {}) };
+      };
+    }
+    const from = movingCard.getBoundingClientRect();
+    dragFrame(1250);
+    const to = movingCard.getBoundingClientRect();
+    const movement = animations.find(call => call.node === movingCard);
+    assert.ok(movement, '跨列时复用的可见卡播放位移动画');
+    const [x, y] = movement.frames[0].translate.split(/\s+/).map(parseFloat);
+    assert.deepEqual([x, y], [from.left - to.left, from.top - to.top], '从屏幕上读到的实际位置接续');
+    assert.equal(movement.frames.at(-1).translate, '0px 0px', '终点交回当前网格位置');
+    assert.equal(movement.options.composite, 'add', '额外位移保留卡面的跟手缩放');
+    assert.ok(movement.options.duration > 0);
+    const count = animations.length;
+    dragFrame(1260);
+    assert.equal(animations.length, count, '同列数只跟随窗口，不重启动画');
+    assert.equal(movement.cancelled, false, '拖动中的位移继续播放');
+    reduced = true;
+    dragFrame(1200);
+    assert.equal(state.colN, 4);
+    assert.equal(animations.length, count, '减少动态效果时换列直接落位');
+    assert.equal(movement.cancelled, true, '已在播放的旧位移也清理');
+    reduced = false;
+    motionOff = true;
+    dragFrame(1250);
+    assert.equal(state.colN, 5);
+    assert.equal(animations.length, count, '站内关闭动效时也跳过换列动画');
+
+    motionOff = false;
+    const beforePanel = movingCard.getBoundingClientRect();
+    relayoutForPanelChange(() => { gridLeft = 100; masonry.clientWidth = 1300; });
+    const panelMovement = animations.slice(count).find(call => call.node === movingCard);
+    assert.equal(state.colN, 5);
+    assert.equal(parseFloat(panelMovement.frames[0].translate),
+      beforePanel.left - movingCard.getBoundingClientRect().left, '同列开合也补偿左栏带来的网格屏幕位移');
   } finally {
-    endMasonryResize();
     timers.clear();
     document.querySelector = saved.query;
     window.setTimeout = saved.timeout;
     globalThis.clearTimeout = saved.clear;
+    globalThis.requestAnimationFrame = saved.raf;
+    globalThis.cancelAnimationFrame = saved.cancelRaf;
+    window.matchMedia = saved.matchMedia;
+    document.documentElement.classList = saved.rootClasses;
+    state.nodes.clear();
     state.codex = saved.codex;
     state.list = saved.list;
     state.density = saved.density;
@@ -761,6 +922,27 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   computeLayout({ previous: new Map(state.placements.map(p => [p.entry, p])), preserveColumns: true });
   assert.deepEqual(geometry(), afterReplay, '重放与从头排一致');
 
+  // 拖动收尾后保留每张卡的列、跨度与原放置顺序，宽高按终态重新计算。
+  const slots = state.placements.map(p => [p.col, p.span, p.seq]);
+  masonry.clientWidth = 1000;
+  computeLayout({ resizeInPlace: true });
+  assert.equal(state.colN, 4);
+  assert.equal(state.itemWidth, 241);
+  for (const p of state.placements) {
+    assert.deepEqual([p.col, p.span, p.seq], slots[p.index], `同列数缩放后第 ${p.index} 张保持原列位`);
+    assert.equal(p.width, p.span * state.itemWidth + (p.span - 1) * state.layoutGap);
+    assert.equal(p.imageHeight, estimateImageHeight(p.entry, p.width, p.span));
+    assert.equal(state.placementOrder[p.seq], p.index);
+  }
+  checkGeometry('同列数缩放收尾');
+
+  // 停拖前列表可能被等长搜索结果替换；旧列位不能复活已退出的条目。
+  state.list = [...state.list];
+  state.list[0] = landscape('replacement');
+  computeLayout({ resizeInPlace: true });
+  assert.equal(state.placements[0].entry, state.list[0]);
+  assert.equal(state.placements[0].span, 2, '新首卡是横图，需按新列表分配跨度');
+
   // 收窄到两列：横图卡占满整行，仍不重叠、不越界。
   masonry.clientWidth = 600;
   computeLayout();
@@ -776,6 +958,21 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   assert.equal(state.layoutSpans, false);
   assert.ok(state.placements.every(p => p.span === 1 && p.width === state.itemWidth));
   checkGeometry('一列');
+
+  // 等待补平的横图最后退回单列；它在列表中排得靠前，实际却在同列另一张卡的下方。
+  masonry.clientWidth = 730;
+  state.list = [194, 149, 125, 151, 129, 118, 150, 45, 132, 97, 136, 117, 123].map((imageHeight, i) =>
+    ({ id: String(i), title: 'x', tags: 'tag', image: 'x', imageWidth: 100, imageHeight }));
+  computeLayout();
+  const deferred = state.placements[7];
+  const earlier = state.placements[9];
+  assert.equal(state.layoutSpans, false);
+  assert.equal(deferred.col, earlier.col);
+  assert.ok(deferred.seq > earlier.seq);
+  const originalTop = deferred.top;
+  applyCardHeightChanges([{ placement: earlier, nextHeight: earlier.height + 53 }]);
+  assert.equal(deferred.top, originalTop + 53, '校高按实际列内顺序平移后继卡');
+  checkGeometry('退回单列后校高');
 
   document.querySelector = originalQuery;
   if (saved.innerWidth === undefined) delete window.innerWidth;

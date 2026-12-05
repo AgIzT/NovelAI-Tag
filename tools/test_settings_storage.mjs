@@ -42,6 +42,7 @@ class Element {
   addEventListener(type, listener) { this.handlers.set(type, listener); }
   closest() { return null; }
   focus() {}
+  blur() {}
   contains() { return false; }
 }
 const elements = new Map();
@@ -59,7 +60,15 @@ const windowListeners = new Map();
 const mediaListeners = new Map();
 globalThis.window = {
   innerWidth: 1100, innerHeight: 800, scrollY: 0,
-  matchMedia: query => ({ matches: false, addEventListener: (name, fn) => mediaListeners.set(query + name, fn) }),
+  matchMedia: query => ({
+    get matches() { return query === '(max-width:600px)' && window.innerWidth <= 600; },
+    addEventListener: (name, fn) => {
+      const key = query + name;
+      const listeners = mediaListeners.get(key) || [];
+      listeners.push(fn);
+      mediaListeners.set(key, listeners);
+    },
+  }),
   addEventListener: (type, fn) => {
     const listeners = windowListeners.get(type) || []; listeners.push(fn); windowListeners.set(type, listeners);
   },
@@ -113,13 +122,40 @@ try {
   if (error.code !== 'ENOENT') throw error; // 首次在修复前运行，生产模块尚不存在。
 }
 const zh = await load('app/tag-zh.js', { ...deps, ...preferences });
+const uiMotion = await load('app/ui-motion.js', deps);
 Object.assign(states.state, { density: 'standard', searchScope: 'site', sdMode: false, cardZoom: false, allowNsfw: false, allowR18g: false });
 let revoked = 0;
+let sidebarHistoryOpen = false;
+let deferSidebarPopstate = false;
+let pendingSidebarPopstate = null;
 const layers = new Map();
-const ui = await load('app/ui.js', { ...deps, ...preferences, ...zh,
+const ui = await load('app/ui.js', { ...deps, ...preferences, ...zh, ...uiMotion,
   isNsfwPathSegment: value => value === 'R18', isR18gName: value => value === 'R18G',
   closeMask: mask => { mask.hidden = true; },
+  relayoutForPanelChange: change => change(),
   registerHistoryLayer: (name, layer) => layers.set(name, layer),
+  topHistoryLayerId: () => sidebarHistoryOpen ? 'mobile-sidebar' : '',
+  openHistoryLayer: name => {
+    if (name === 'mobile-sidebar') sidebarHistoryOpen = true;
+  },
+  closeHistoryLayer: name => {
+    if (name !== 'mobile-sidebar' || !sidebarHistoryOpen) return false;
+    if (deferSidebarPopstate) {
+      if (!pendingSidebarPopstate) {
+        pendingSidebarPopstate = () => {
+          sidebarHistoryOpen = false;
+          pendingSidebarPopstate = null;
+          const layer = layers.get(name);
+          if (layer.isOpen()) layer.close();
+        };
+      }
+      return true;
+    }
+    sidebarHistoryOpen = false;
+    const layer = layers.get(name);
+    if (layer.isOpen()) layer.close();
+    return true;
+  },
 });
 ui.setUiActions({ refreshAccessView: ({ revoked: on }) => { if (on) revoked += 1; } });
 disk.set('fadian-sdmode', '1');
@@ -223,6 +259,35 @@ assert.doesNotThrow(() => {
 fault = null;
 assert.equal(states.state.allowNsfw, false);
 assert.equal(states.state.allowR18g, false);
+
+// 跨到手机时为已展开目录登记历史；切回宽屏消化该记录，保留停靠栏。
+const switchSidebarWidth = width => {
+  window.innerWidth = width;
+  for (const listener of mediaListeners.get('(max-width:600px)change') || []) {
+    listener({ matches: width <= 600 });
+  }
+};
+$('#menuBtn').onclick();
+switchSidebarWidth(600);
+assert.equal(sidebarHistoryOpen, true);
+switchSidebarWidth(601);
+assert.equal(sidebarHistoryOpen, false);
+assert.equal($('#sidebar').classList.contains('closed'), false);
+assert.equal(disk.get('fadian-sidebar'), 'open');
+
+// 移动端关闭目录发出异步 history.back() 期间，连点不提前重开、也不导致偏好与 DOM 脱节。
+switchSidebarWidth(390);
+assert.equal(sidebarHistoryOpen, true);
+deferSidebarPopstate = true;
+$('#menuBtn').onclick();
+assert.equal($('#sidebar').classList.contains('closed'), false, 'popstate 抵达前保持等待关闭态');
+$('#menuBtn').onclick();
+assert.equal(disk.get('fadian-sidebar'), 'closed', '待返回窗口内连点不会把偏好反写回 open');
+pendingSidebarPopstate();
+deferSidebarPopstate = false;
+assert.equal($('#sidebar').classList.contains('closed'), true);
+assert.equal(sidebarHistoryOpen, false);
+switchSidebarWidth(1100);
 
 // 初始读被拒仍能绑定；初始化不能误写默认值覆盖旧字节。
 const saved = [...disk]; fault = { kind: 'property' };

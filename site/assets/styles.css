@@ -891,6 +891,8 @@ body.dark .codex-door-wrap{border-color:rgba(255,255,255,.1)}
 .layout{
   display:flex;align-items:flex-start;gap:14px;padding:0 14px;
   min-height:calc(100vh - var(--topbar-h) + 2px);
+  /* 允许侧栏向视口外滑动，同时保留目录与中转站的 sticky 坐标系。 */
+  overflow-x:clip;
 }
 .sidebar-backdrop{display:none}
 .sidebar{
@@ -899,12 +901,17 @@ body.dark .codex-door-wrap{border-color:rgba(255,255,255,.1)}
   display:flex;flex-direction:column;
   border:1px solid var(--mat-frost-line);border-radius:18px;
   padding:14px 10px;
-  transition:top var(--dur-medium) var(--ease-out),height var(--dur-medium) var(--ease-out),
-    flex-basis var(--dur-medium) var(--ease-out),width var(--dur-medium) var(--ease-out),
-    padding var(--dur-medium) var(--ease-out),transform var(--dur-medium) var(--ease-out);
+  transition:top var(--dur-medium) var(--ease-out),height var(--dur-medium) var(--ease-out);
   background:var(--mat-frost-bg);-webkit-backdrop-filter:var(--mat-frost-filter);backdrop-filter:var(--mat-frost-filter);box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
 }
-.sidebar.closed{flex-basis:0;width:0;padding-left:0;padding-right:0;border-color:transparent;box-shadow:none}
+:is(.sidebar,.tag-relay-rail).closed:not(.is-panel-closing){display:none}
+:is(.sidebar,.tag-relay-rail).is-panel-closing{
+  position:fixed;inset:auto;left:var(--panel-exit-x);top:var(--panel-exit-y);
+  width:var(--panel-exit-width);height:var(--panel-exit-height);max-height:none;
+  pointer-events:none;transition:none;animation:none;
+}
+.sidebar.is-panel-closing{z-index:25}
+@media (min-width:601px){.sidebar:not(.closed){z-index:2}}
 .sb-head{width:228px;flex:none}
 .tree{
   width:228px;flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
@@ -1681,6 +1688,8 @@ button.crumb{max-width:11em;overflow:hidden;text-overflow:ellipsis;white-space:n
 .masonry.is-measuring .card,
 .masonry.is-measuring .card-img-wrap,
 .masonry.is-measuring .card-tags{transition:none!important}
+.masonry.is-resize-preview>.card:not(.card-retiring),
+.masonry>.card.is-changing-column{transform-origin:0 0;transition-property:opacity!important}
 .masonry.is-relayouting .card{
   transition:
     transform var(--dur-medium) var(--ease-out),
@@ -3733,10 +3742,6 @@ a.lightbox-credit:hover{text-decoration:underline}
     position:fixed;z-index:25;top:var(--topbar-h);left:8px;
     height:calc(100vh - var(--topbar-h) - 8px);
     box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
-  }
-  .sidebar.closed{
-    transform:translateX(-120%);box-shadow:none;
-    flex-basis:248px;width:248px;padding:14px 10px;border-color:var(--line);
   }
   .tree{overscroll-behavior:contain}
   .tree-row{min-height:44px;padding-block:0}

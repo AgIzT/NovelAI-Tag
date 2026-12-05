@@ -182,6 +182,7 @@ const codexUiActions = {
   applyFilter: () => {},
   applySearch: async () => {},
   syncUrlState: () => {},
+  closeMobileSidebar: () => {},
   openLightbox: () => {},
   updateVirtualCards: () => {},
   loadUpdates: async () => [],
@@ -1520,21 +1521,10 @@ export function selectPath(path, rowEl) {
   const parentScrollY = Math.max(0, window.scrollY || 0);
   const isMobile = window.innerWidth <= 600;
   const routeChanged = !samePath(state.activePath, path) || (!state.siteSearchView && hasActiveSearch());
-  if (!routeChanged) {
-    if (isMobile && closeHistoryLayer('mobile-sidebar')) return;
-    if (isMobile) {
-      $('#sidebar').classList.add('closed');
-      localStorage.setItem('fadian-sidebar', 'closed');
-      forgetHistoryLayer('mobile-sidebar');
-    }
-    return;
-  }
+  if (isMobile) codexUiActions.closeMobileSidebar({ consumeLayer: routeChanged });
+  if (!routeChanged) return;
   document.querySelectorAll('.tree-row.active').forEach(r => r.classList.remove('active'));
   rowEl.classList.add('active');
-  if (isMobile) {
-    $('#sidebar').classList.add('closed');
-    localStorage.setItem('fadian-sidebar', 'closed');
-  }
   if (state.siteSearchView) {
     // 全站搜索：点目录 = 保留搜索词，把结果收窄到该来源法典/分类（点「全部」回到全站）
     state.activePath = path;

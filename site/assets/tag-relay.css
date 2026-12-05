@@ -31,7 +31,7 @@
 
 /* ---------- 浏览页：中转站侧栏 ---------- */
 /* 形态与左侧目录栏 .sidebar 镜像对称：宽屏贴边常驻并把瀑布流挤窄（走 .layout 的 flex，
-   开合先提交瀑布流终态，再同步播放两边的过渡），窄屏转浮层抽屉 + 遮罩，
+   开合立即切换占位，面板视觉过渡由 ui-motion.js 播放），窄屏转浮层抽屉 + 遮罩，
    手机再转底部 sheet。这样它不像外挂上去的东西——站里本来就有一个长得一样的。 */
 .tag-relay-rail{
   --relay-rail-height:calc(100dvh - var(--topbar-h) - 12px);
@@ -41,11 +41,10 @@
   border:1px solid var(--mat-frost-line);border-radius:18px;
   /* 顶栏显隐时 top / height / max-height 同步过渡，保持底边稳定。
      漏掉 max-height 会先瞬间压短栏高，再随 top 下移，素材区因此回弹。 */
-  /* 宽度交给外壳的受控动画：先测终态，不能让 RO 把中间宽度反复交给卡片。 */
   transition:top var(--dur-medium) var(--ease-out),height var(--dur-medium) var(--ease-out),max-height var(--dur-medium) var(--ease-out);
   background:var(--mat-frost-bg);-webkit-backdrop-filter:var(--mat-frost-filter);backdrop-filter:var(--mat-frost-filter);box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
 }
-.tag-relay-rail.closed{flex-basis:0;width:0;padding:0;border-color:transparent;box-shadow:none}
+.tag-relay-rail.is-panel-closing{z-index:68}
 .tag-relay-rail-backdrop{display:none}
 
 .tag-relay-rail-head{
@@ -116,13 +115,7 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
     --relay-rail-height:calc(100dvh - var(--topbar-h) - 8px);
     position:fixed;z-index:68;top:var(--topbar-h);right:8px;left:auto;
     width:min(440px,calc(100vw - 16px));flex-basis:auto;
-    transition:transform var(--dur-medium) var(--ease-out),
-    top var(--dur-medium) var(--ease-out),height var(--dur-medium) var(--ease-out),max-height var(--dur-medium) var(--ease-out);
     box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
-  }
-  .tag-relay-rail.closed{
-    transform:translateX(calc(100% + 16px));width:min(440px,calc(100vw - 16px));
-    flex-basis:auto;border-color:var(--line);box-shadow:none;
   }
   /* 遮罩的完整样式在本文件末尾那条同断点规则里（带淡入淡出），这里不再写第二份——
      同一个选择器分散两处就会变成"改一处不生效、改两处才生效"。 */
@@ -136,7 +129,6 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
     top:auto;bottom:0;right:0;left:0;width:100%;
     border-radius:22px 22px 0 0;border-bottom:0;
   }
-  .tag-relay-rail.closed{transform:translateY(calc(100% + 16px));width:100%}
   .tag-relay-rail-head{padding:12px 14px 8px}
   .tag-relay-inline-action{grid-template-columns:1fr;padding:9px 14px}
   .tag-relay-inline-action-buttons{justify-content:flex-end}
@@ -624,7 +616,7 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
   .tag-relay-rail .tag-relay-output-boxes:not([hidden]){max-height:0}
 }
 @media (min-width:1241px){
-  /* 收栏是把外框宽度收到 0，里面的内容不能跟着被挤扁——否则收起动画会变成"内容先塌再滑走"。 */
+  .tag-relay-rail:not(.closed){z-index:2}
   .tag-relay-rail>:is(.tag-relay-rail-head,.tag-relay-zone,.tag-relay-output){min-width:438px}
 }
 @media (max-width:1240px){
@@ -635,6 +627,10 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
     transition:opacity var(--dur-short) ease,visibility var(--dur-short);
   }
   .tag-relay-rail:not(.closed)+.tag-relay-rail-backdrop{opacity:1;visibility:visible;pointer-events:auto}
+  .tag-relay-rail.closed:not(.is-panel-closing)+.tag-relay-rail-backdrop{display:none}
+  @starting-style{
+    .tag-relay-rail:not(.closed)+.tag-relay-rail-backdrop{opacity:0}
+  }
 }
 @media (max-height:480px){
   .tag-relay-rail{overflow-y:auto;overscroll-behavior:contain}
@@ -863,7 +859,8 @@ body.dark{--relay-up:#4cc98c;--relay-down:#6ea6f2}
 .relay-image-close{flex:none;min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tagbg);color:var(--text);font:700 13px var(--font-ui);cursor:pointer}
 .relay-image-full{display:block;min-height:0;width:100%;max-height:calc(90dvh - 90px);object-fit:contain;border-radius:8px}
 @media(max-width:600px){
-  #tagRelayRail{height:min(var(--relay-rail-height),var(--relay-visible-height,100dvh));max-height:min(var(--relay-rail-height),var(--relay-visible-height,100dvh));bottom:var(--relay-viewport-bottom,0px);overflow-y:auto;overscroll-behavior:contain}
+  #tagRelayRail{overflow-y:auto;overscroll-behavior:contain}
+  #tagRelayRail:not(.is-panel-closing){height:min(var(--relay-rail-height),var(--relay-visible-height,100dvh));max-height:min(var(--relay-rail-height),var(--relay-visible-height,100dvh));bottom:var(--relay-viewport-bottom,0px)}
   #tagRelayRail .tag-relay-zone-plan{flex:1 0 auto;min-height:214px;max-height:none;overflow:visible}
   #tagRelayRail .tag-relay-zone-plan>.tag-relay-zone-head{display:none}
   #tagRelayRail .relay-save-state:empty{display:none}

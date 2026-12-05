@@ -52,7 +52,6 @@ html:has(> body.community-view) { scrollbar-color:color-mix(in srgb,CanvasText 4
 .hub-nav-head { display:flex;align-items:center;gap:8px;padding:0 6px 9px;border-bottom:1px solid var(--line) }
 .hub-nav-head h2 { margin:0;flex:1;font:800 16px/1.5 var(--font-display) }
 .hub-nav-head small { font:750 11px/1.5 var(--font-ui);color:var(--accent) }
-.community-view #sidebar.closed #communityHubNav { visibility:hidden }
 .hub-mobile-controls { display:none }
 .hub-facet h3 { display:flex;align-items:center;gap:7px;margin:0 0 7px;padding-inline:5px;color:var(--muted);font:750 12px/1.4 var(--font-ui) }
 .hub-facet h3::after { content:"";flex:1;height:1px;background:var(--line) }
