@@ -31,16 +31,63 @@ function mediaUrl(path) {
   return communityHttpUrl(path);
 }
 
+const entryRating = entry => String(entry?.rating || entry?.level || '').trim().toLowerCase();
+
+// 常规作品：动态、分享卡、精选外链只出这一类。
 export function safeForActivity(entry) {
-  const rating = String(entry.rating || entry.level || '').trim().toLowerCase();
+  const rating = entryRating(entry);
   return !entry.nsfw && (!rating || ['safe', 'general', 'sfw'].includes(rating))
     && !(entry.images || []).some(im => im?.label === 'nsfw');
 }
 
-// 广场与受保护媒体共用当前的公开分级判定。
-const HIDE_NSFW = true;
-export function publicCommunityEntry(entry) {
-  return Boolean(entry) && typeof entry === 'object' && (!HIDE_NSFW || safeForActivity(entry));
+// 属于 NSFW 区的作品。R18G 和认不出的分级都不算，开了 NSFW 区也不公开。
+export function zoneNsfwEntry(entry) {
+  if (!entry || typeof entry !== 'object' || safeForActivity(entry)) return false;
+  const rating = entryRating(entry);
+  if (rating && !['safe', 'general', 'sfw', 'nsfw', 'r18', 'restricted'].includes(rating)) return false;
+  return Boolean(entry.nsfw) || ['nsfw', 'r18', 'restricted'].includes(rating)
+    || (entry.images || []).some(im => im?.label === 'nsfw');
+}
+
+// 广场、返图与受保护媒体共用的公开分级判定：NSFW 区关着时只公开常规作品。
+export function publicCommunityEntry(entry, nsfwZone = false) {
+  return Boolean(entry) && typeof entry === 'object' && (safeForActivity(entry) || (nsfwZone === true && zoneNsfwEntry(entry)));
+}
+
+/* ---- NSFW 区总开关（2026-12-06 维护者定：常规 / NSFW 两区，不混排）。关着时和 11-30 起的做法一样：不收、不公开 ---- */
+
+export const NSFW_ZONE_SETTINGS_KEY = 'community/settings/nsfw-zone.json';
+const ZONE_CACHE_MS = 15000;
+const zoneCache = new WeakMap();
+
+export async function readNsfwZoneSettings(bucket) {
+  try {
+    const object = bucket && await bucket.get(NSFW_ZONE_SETTINGS_KEY);
+    if (!object) return { enabled: false, updatedAt: 0, by: '' };
+    const value = await object.json();
+    return { enabled: value?.enabled === true, updatedAt: Number(value?.updatedAt) || 0, by: cleanLine(value?.by, 20), etag: object.etag };
+  } catch {
+    return { enabled: false, updatedAt: 0, by: '' };
+  }
+}
+
+export async function writeNsfwZoneSettings(bucket, enabled, { now = Date.now(), by = 'admin' } = {}) {
+  if (typeof enabled !== 'boolean') throw Object.assign(new Error('NSFW 区开关只能是开或关'), { status: 400 });
+  const value = { enabled, updatedAt: now, by: cleanLine(by, 20) };
+  await bucket.put(NSFW_ZONE_SETTINGS_KEY, JSON.stringify(value), { httpMetadata: { contentType: 'application/json; charset=utf-8' } });
+  zoneCache.set(bucket, { at: now, enabled });
+  return value;
+}
+
+// 媒体路由每张图都会问一次，同一实例内缓存 15 秒；读失败按关处理。
+export async function nsfwZoneEnabled(env, now = Date.now()) {
+  const bucket = env?.STRINGS_BUCKET;
+  if (!bucket) return false;
+  const cached = zoneCache.get(bucket);
+  if (cached && now - cached.at < ZONE_CACHE_MS) return cached.enabled;
+  const { enabled } = await readNsfwZoneSettings(bucket);
+  zoneCache.set(bucket, { at: now, enabled });
+  return enabled;
 }
 
 export function compactActivity(entries, now = Date.now()) {

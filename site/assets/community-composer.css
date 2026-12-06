@@ -130,6 +130,41 @@
 }
 .compose-context button { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 2px 6px; font-size: 15px; line-height: 1; }
 
+/* 投到哪个区：顶栏里的常规区 / NSFW 区滑块（2026-12-07 方案 A）。粉色只用 --new */
+.compose-zone { display: inline-flex; align-items: center; gap: 6px; }
+.compose-zone[hidden] { display: none; }
+.community-action-mask .compose-panel .compose-zone-seg { gap: 2px; padding: 2px; border-radius: 999px; }
+.community-action-mask .compose-panel .compose-zone-seg::before { left: 2px; top: 2px; bottom: 2px; width: calc((100% - 6px) / 2); border-radius: 999px; translate: calc(var(--seg-index) * (100% + 2px)) 0; }
+.community-action-mask .compose-panel .compose-zone-seg.is-nsfw::before { background: var(--new); box-shadow: 0 4px 12px color-mix(in srgb, var(--new) 28%, transparent); }
+.community-action-mask .compose-panel .compose-zone-seg > button { min-height: 28px; min-width: 76px; padding: 3px 12px; border-radius: 999px; font: 800 12px/1.3 var(--font-ui); white-space: nowrap; }
+.community-action-mask .compose-panel .compose-zone-seg > button:disabled { cursor: default; opacity: .6; }
+.community-action-mask .compose-panel .compose-zone-more {
+  min-height: 26px; padding: 2px 9px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--card); color: var(--muted); font: 700 11.5px/1.4 var(--font-ui); cursor: pointer;
+}
+.community-action-mask .compose-panel .compose-zone-more:is(:hover, [aria-expanded="true"]) { border-color: var(--accent); color: var(--accent); }
+.compose-zone-tip {
+  flex: none; margin: 0; padding: 6px 18px; border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--tagbg) 72%, var(--card)); color: var(--muted); font: 600 11.5px/1.45 var(--font-ui);
+}
+.compose-zone-tip.is-nsfw {
+  background: color-mix(in srgb, var(--new) 8%, var(--card));
+  border-bottom-color: color-mix(in srgb, var(--new) 24%, var(--line)); color: var(--text);
+}
+.compose-zone-rules {
+  flex: none; margin: 0; padding: 8px 18px 8px 36px; border-bottom: 1px solid var(--line);
+  background: var(--tagbg); color: var(--text); font: 500 12px/1.7 var(--font-ui);
+}
+.compose-zone-tip[hidden], .compose-zone-rules[hidden] { display: none; }
+@media (pointer: coarse) {
+  .community-action-mask .compose-panel .compose-zone-seg > button { min-height: 34px; }
+  .community-action-mask .compose-panel .compose-zone-more { min-height: 34px; }
+}
+@media (max-width: 600px) {
+  .compose-zone-tip { padding: 6px 14px; }
+  .compose-zone-rules { padding: 8px 14px 8px 30px; }
+}
+
 /* 空状态拖图区 */
 .compose-empty-wrap { padding: 18px; }
 .community-action-mask .compose-panel .sub-drop,
@@ -560,7 +595,7 @@
 
 /* 提交成功态 */
 .community-action-mask .compose-panel.is-success { width: min(540px, 100%); height: auto; }
-.community-action-mask .compose-panel.is-success > .compose-head .compose-nsfw-note { display: none; }
+.community-action-mask .compose-panel.is-success > .compose-head :is(.compose-nsfw-note, .compose-zone) { display: none; }
 .community-action-mask .compose-panel.is-success > :not(.compose-head):not(.submit-success) { display: none !important; }
 .community-action-mask .compose-panel.is-success .submit-success { min-height: 0; overflow-y: auto; padding: 24px 22px 28px; }
 
@@ -697,6 +732,8 @@
     overflow-y: auto;
   }
   .compose-sidebar {
+    /* 单栏时左栏按内容撑高；沿用桌面的 min-height: 0 会被压矮，署名卡叠到正向提示词上 */
+    min-height: auto;
     overflow: visible;
     border-right: 0;
     border-bottom: 1px solid var(--line);

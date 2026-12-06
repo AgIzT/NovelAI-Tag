@@ -9,7 +9,8 @@ import { COMMUNITY_CATEGORIES } from './constants.js';
 import { bylineAvatarHtml } from './compose-display.js';
 import { isEntryNsfw, isR18gEntry } from '../app/access.js';
 import { animateUi } from '../app/ui-motion.js';
-import { COMMUNITY_REFRESH_MS } from '../app/community-codex.js';
+import { COMMUNITY_REFRESH_MS, communitySource } from '../app/community-codex.js';
+import { state } from '../app/state.js';
 
 export const COMMUNITY_SUBMISSIONS_KEY = 'fadian-community-submissions-v1';
 let mask = null;
@@ -598,6 +599,9 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
   const form = preserveEditor && editing?.data ? list.querySelector('[data-edit-form]') : null;
   const focusInForm = form?.contains(focused) ? focused : null;
   const rows = records(), entries = new Map(getEntries().map(entry => [String(entry.id ?? ''),entry]));
+  // NSFW 区开着时，账号稿标出投在哪个区；开了 NSFW 内容才显示 NSFW 稿的缩略图。
+  const zoneOpen = communitySource.peek()?.communityFeatures?.nsfwZone === true;
+  const nsfwVisible = zoneOpen && state.allowNsfw;
   document.querySelectorAll('[data-my-submissions-count]').forEach(node => {
     node.textContent = rows.length ? String(rows.length) : ''; node.hidden = !rows.length;
   });
@@ -617,20 +621,22 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
     const text = stateLabel(status, mine) || mine?.error || '查询中…';
     const readable = status === 'approved' && entries.has(row.id);
     const publicEntry = entries.get(row.id);
-    const safePublic = readable && !isEntryNsfw(publicEntry) && !publicEntry.nsfw && !isR18gEntry(publicEntry)
-      && !(publicEntry.path || []).some(part => /nsfw|r18/i.test(part));
+    const safePublic = readable && !isR18gEntry(publicEntry) && (nsfwVisible || (!isEntryNsfw(publicEntry) && !publicEntry.nsfw
+      && !(publicEntry.path || []).some(part => /nsfw|r18/i.test(part))));
     const localThumb = row.accountOwned ? row.localThumbnail : row.thumbnail;
     const safeThumb = row.ownerToken && localThumb?.length <= 24000 && /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(localThumb);
-    const privateThumb = row.accountOwned && !row.nsfw && (status === 'pending' || safePublic)
+    const privateThumb = row.accountOwned && (!row.nsfw || nsfwVisible) && (status === 'pending' || safePublic)
       && /^(?:https:\/\/|\/(?!\/))/.test(row.thumbnail || '') ? row.thumbnail : '';
     const thumb = privateThumb || ((status === 'pending' || safePublic) && !row.nsfw && safeThumb ? localThumb :
       (safePublic && /^https?:\/\//i.test(publicEntry.image || '') ? publicEntry.image : ''));
+    const zoneLabel = zoneOpen && row.accountOwned
+      ? (row.nsfw ? (row.zoneMovedAt ? '已改投到 NSFW 区' : 'NSFW 区') : '常规区') : '';
     const flash = fxElapsed(flashes, row.id, FLASH_MS);
     return '<div class="compose-owner-record' + (isEditing ? ' is-editing' : '') +
       (flash >= 0 ? ' is-flash" style="--flash-elapsed:' + flash + 'ms' : '') + '">' +
       '<button type="button" class="ui-press my-submission-item" data-my-submission-id="' + escHtml(row.id) + '"' + (readable ? '' : ' disabled') + '>' +
       (thumb ? '<img class="compose-owner-thumb" loading="lazy" src="' + escHtml(thumb) + '" alt="">' : '<i class="compose-owner-thumb placeholder" aria-hidden="true">◇</i>') +
-      '<span><b>' + escHtml(mine?.title || row.title || '未命名投稿') + '</b><small>' + escHtml([formatDate(row.createdAt), row.accountOwned ? '已同步' : '仅本机凭据'].filter(Boolean).join(' · ')) + '</small></span><em class="state-' +
+      '<span><b>' + escHtml(mine?.title || row.title || '未命名投稿') + '</b><small>' + escHtml([formatDate(row.createdAt), zoneLabel, row.accountOwned ? '已同步' : '仅本机凭据'].filter(Boolean).join(' · ')) + '</small></span><em class="state-' +
       escHtml(status || 'unknown') + (readable ? ' is-published' : '') + '">' + escHtml(text) + '</em></button>' +
       (isEditing ? editorHtml(row) : '<div class="compose-owner-actions">' + reviewNote(row, mine, status) + ownerButtons(row,status) + '</div>') + '</div>';
   }).join('');

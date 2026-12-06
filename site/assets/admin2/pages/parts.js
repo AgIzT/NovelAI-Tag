@@ -19,8 +19,15 @@ export function modNote(s) {
   const rerun = m.rerunAt ? `<br>已安排重新机审 · ${when(m.rerunAt)}` : '';
   const appeal = s.appeal?.at
     ? `<br>机审原结论：退回${MOD_REJECT[s.appeal.rejectCode] ? ' · ' + MOD_REJECT[s.appeal.rejectCode] : ''}，作者 ${when(s.appeal.at)} 请求人工复审` : '';
+  // NSFW 区开着时，常规区的稿被判成 NSFW：机审不再按尺度退回，改为建议改投。
+  const zone = s.nsfw && s.zoneMovedAt ? `<br>已改投 NSFW 区 · ${when(s.zoneMovedAt)}`
+    : suggestsNsfwZone(s) ? `<br>建议改投 NSFW 区${s.owner ? '' : '（游客稿只能退回）'}` : '';
   return `<div class="note ${tone}"><b>${label}${code}</b>${reasons.length === 1 ? '：' + esc(reasons[0]) : ''}`
-    + `${reasons.length > 1 ? `<ul>${reasons.map(reason => `<li>${esc(reason)}</li>`).join('')}</ul>` : ''}${category}${judgedBy(m)}${rerun}${appeal}</div>`;
+    + `${reasons.length > 1 ? `<ul>${reasons.map(reason => `<li>${esc(reason)}</li>`).join('')}</ul>` : ''}${category}${zone}${judgedBy(m)}${rerun}${appeal}</div>`;
+}
+
+export function suggestsNsfwZone(s) {
+  return s.status === 'pending' && !s.nsfw && s.moderation?.suggestZone === 'nsfw';
 }
 
 // 主备渠道的模型判定口径不同，对账时要分得清哪篇是谁判的。12-05 以前的结论没有逐图记，不显示。
@@ -103,20 +110,20 @@ export function setStatus(item, to) {
   if (hold && isHold(item)) hold.hold += 1;
 }
 
-const TARGET = { approve: 'approved', feature: 'approved', reject: 'rejected', delete: 'deleted', unpublish: 'hidden', publish: 'approved',
+const TARGET = { approve: 'approved', feature: 'approved', 'zone-approve': 'approved', reject: 'rejected', delete: 'deleted', unpublish: 'hidden', publish: 'approved',
   restore: 'hidden', purge: 'purged' };
 
 export function actionName(action, item) {
-  return { approve: '通过', feature: '通过并精选', reject: '退回', delete: '删除', unpublish: '下架',
+  return { approve: '通过', feature: '通过并精选', 'zone-approve': '改投 NSFW 区并通过', reject: '退回', delete: '删除', unpublish: '下架',
     publish: item?.status === 'hidden' ? '恢复上架' : '公开', restore: '恢复', purge: '永久删除', move: '移动' }[action] || action;
 }
 
 const snapshot = item => ({ status: item.status, featured: item.featured, publicReason: item.publicReason, adminNote: item.adminNote,
-  category: item.category });
+  category: item.category, nsfw: item.nsfw });
 
 function restore(item, prev) {
   setStatus(item, prev.status);
-  Object.assign(item, { featured: prev.featured, publicReason: prev.publicReason, adminNote: prev.adminNote, category: prev.category });
+  Object.assign(item, { featured: prev.featured, publicReason: prev.publicReason, adminNote: prev.adminNote, category: prev.category, nsfw: prev.nsfw });
   if (!D.items.has(item.id)) D.items.set(item.id, item);
 }
 
@@ -124,12 +131,14 @@ function applyAction(item, action, { reason = '', category = '' } = {}) {
   if (action === 'move') { item.category = [category]; return; }
   setStatus(item, TARGET[action]);
   if (action === 'feature') item.featured = true;
+  if (action === 'zone-approve') item.nsfw = true;
   if (action === 'reject') item.publicReason = reason;
   if (action === 'unpublish' && reason) item.adminNote = reason;
 }
 
 function requestBody(item, action, fromStatus, { reason = '' } = {}) {
   if (action === 'feature') return ['approve', { id: item.id, edits: { featured: true } }];
+  if (action === 'zone-approve') return ['approve', { id: item.id, edits: { nsfw: true } }];
   if (action === 'reject') return ['reject', { id: item.id, publicReason: reason }];
   if (action === 'unpublish') return ['unpublish', { id: item.id, reason }];
   if (action === 'restore') return ['restore', { id: item.id, targetStatus: 'hidden' }];

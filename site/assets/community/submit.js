@@ -1,8 +1,10 @@
 import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked, isMaskOpen, openMask, trapFocus } from '../app/modal.js';
 import { toast } from '../app/feedback.js';
 import { animateUi, setButtonBusy, shakeInvalid } from '../app/ui-motion.js';
-import { DEFAULT_COMMUNITY_CATEGORY, GUEST_HOURLY_SUBMISSION_LIMIT, LIMITS, SUBMIT_CATEGORIES,
+import { DEFAULT_COMMUNITY_CATEGORY, GUEST_HOURLY_SUBMISSION_LIMIT, LIMITS, NSFW_ZONE_LOGIN_REQUIRED, SUBMIT_CATEGORIES,
   SUBMIT_DISABLED, SUBMIT_DISABLED_MESSAGE } from './constants.js';
+import { state } from '../app/state.js';
+import { communitySource } from '../app/community-codex.js';
 import { readImageParams } from './png-metadata.js';
 import { rememberOwnedRecord } from '../app/local-ownership.js';
 import { COMMUNITY_SUBMISSIONS_KEY } from './my-submissions.js';
@@ -30,6 +32,10 @@ let addQueue = Promise.resolve();
 let onSubmitted = null;
 let unlinkedReceipts = [];
 let bindingReceipts = false;
+// 投到哪个区：一次投稿（含套图、逐张投稿）整组共用。NSFW 区开关关着时恒为常规区。
+let zone = 'sfw';
+let zoneRequest = 0;
+let zoneRulesOpen = false;
 
 export function initSubmitDialog(options = {}) {
   submitMask = $('#submitMask');
@@ -77,7 +83,13 @@ export function initSubmitDialog(options = {}) {
   const anonymousBox = $('#subAnonymous', submitMask);
   if (anonymousBox) anonymousBox.onchange = () => { paintAccount(); paintPreview(); };
   $('[data-bind-submission]', submitMask).onclick = bindSubmitted;
+  $('#subZone', submitMask).onclick = event => {
+    const option = event.target.closest('[data-zone]');
+    if (option) { void pickZone(option.dataset.zone, option); return; }
+    if (event.target.closest('[data-zone-more]')) { zoneRulesOpen = !zoneRulesOpen; paintZone(); }
+  };
   document.addEventListener('account:changed', () => { paintAccount(); paintPreview(); });
+  document.addEventListener('community:detail-access', () => paintZone());
   $('#subDrop').onclick = () => { if (!busy) $('#subFile').click(); };
   $('#subFile').onchange = event => { addFiles(event.target.files); event.target.value = ''; };
   $('#subCategoryList').innerHTML = SUBMIT_CATEGORIES.map(category => '<button type="button" class="sub-cat ui-press" data-cat="' + escHtml(category) + '">' + escHtml(category) + '</button>').join('');
@@ -249,6 +261,9 @@ export function openSubmitDialog(trigger = document.activeElement, options = {})
   } else if (!withContext && !files.length && !busy && !isMaskOpen(submitMask) && Object.keys(context).length) {
     context = {}; $('#subTags').value = '';
   }
+  // 新开一份投稿时默认投当前所在的区；草稿里已有图就保留原来的选择。
+  if (!isMaskOpen(submitMask) && !files.length && !busy) { zone = defaultZone(); zoneRulesOpen = false; }
+  if (!communitySource.peek()) void communitySource.load().then(() => paintZone(), () => {});
   showForm();
   $('#subDraftGuard').hidden = !needsGuard;
   openMask(submitMask, trigger, options.historyMode ? {historyMode: options.historyMode} : {});
@@ -321,6 +336,7 @@ function paintAccount() {
     const options = [canGroup && '合为套图', available && '登录后逐张投稿'].filter(Boolean);
     limit.textContent = `游客每小时最多投 ${GUEST_HOURLY_SUBMISSION_LIMIT} 篇${options.length ? '，可' + options.join('或') : ''}。`;
   }
+  paintZone();
   const bind = $('[data-bind-submission]', submitMask);
   if (bind) {
     bind.hidden = !available || !unlinkedReceipts.length;
@@ -353,6 +369,67 @@ async function bindSubmitted() {
     bindingReceipts = false;
     paintAccount();
   }
+}
+
+function zoneOpen() { return communitySource.peek()?.communityFeatures?.nsfwZone === true; }
+
+function defaultZone() {
+  const inNsfwZone = document.body.classList.contains('community-view') && state.communityZone === 'nsfw';
+  return inNsfwZone && zoneOpen() && state.allowNsfw && submissionAccountState().user ? 'nsfw' : 'sfw';
+}
+
+// 选 NSFW 区要先登录、再完成成人内容确认；缺哪步就接着打开哪步，都完成后选中。
+async function pickZone(next, trigger) {
+  if (busy || frozenGroup || files.some(image => image.frozen || image.submitted) || !zoneOpen()) return;
+  const request = ++zoneRequest;
+  if (next !== 'nsfw') { zone = 'sfw'; paintZone(); return; }
+  let user = submissionAccountState().user;
+  try {
+    // 登录框关上时就带回账号；页面上的账号状态稍后才更新，这里不等它。
+    user ||= await loginForSubmissions();
+  } catch (error) { showError(error.message); return; }
+  if (request !== zoneRequest || !user) return;
+  document.dispatchEvent(new CustomEvent('atlas:request-nsfw', { detail: { trigger, onGranted: () => {
+    if (request !== zoneRequest || !isMaskOpen(submitMask)) return;
+    zone = 'nsfw';
+    showError();
+    paintZone();
+  } } }));
+}
+
+function paintZone() {
+  const box = $('#subZone');
+  if (!box) return;
+  const open = zoneOpen();
+  if (!open) zone = 'sfw';
+  box.hidden = !open;
+  const note = $('.compose-nsfw-note', submitMask);
+  if (note) note.hidden = open;
+  const tip = $('#subZoneTip');
+  const rules = $('#subZoneRules');
+  if (!open) { tip.hidden = rules.hidden = true; return; }
+  const { user } = submissionAccountState();
+  const nsfw = zone === 'nsfw';
+  const sealed = busy || Boolean(frozenGroup) || files.some(image => image.frozen || image.submitted);
+  const seg = $('.compose-zone-seg', box);
+  seg.style.setProperty('--seg-index', nsfw ? '1' : '0');
+  seg.classList.toggle('is-nsfw', nsfw);
+  for (const option of $$('[data-zone]', box)) {
+    option.setAttribute('aria-checked', String(option.dataset.zone === zone));
+    option.disabled = sealed;
+  }
+  // 顶栏下只留一行：选了 NSFW 区说公开范围，游客说要先登录；其余规则收在「细则」里，两处不重复。
+  tip.textContent = nsfw ? '通过后只在「NSFW 区」公开，不进动态和分享卡' : user ? '' : '投「NSFW 区」要先登录';
+  tip.hidden = !tip.textContent;
+  tip.classList.toggle('is-nsfw', nsfw);
+  $('[data-zone-more]', box).setAttribute('aria-expanded', String(zoneRulesOpen));
+  rules.hidden = !zoneRulesOpen;
+  rules.innerHTML = nsfw
+    ? '<li>一组作品只投一个区：只要有一张属于 NSFW，整组投这里。</li>' +
+      '<li>不收 R18G（血腥、猎奇、重口），审核判为 R18G 会退回。</li>'
+    : '<li>轻度性感（擦边）的作品投这里。</li>' +
+      (user ? '<li>审核判为 NSFW 的稿件会改投到「NSFW 区」，「我的投稿」里会标出。</li>'
+        : '<li>游客稿件被判为 NSFW 会退回。</li>');
 }
 
 function showError(message = '') { const box = $('#subErr'); if (box) box.textContent = message; }
@@ -596,6 +673,10 @@ function focusInvalid(field) {
 
 function validate() {
   if (!files.length) return '请先添加图片';
+  if (zone === 'nsfw' && zoneOpen()) {
+    if (!submissionAccountState().user) return NSFW_ZONE_LOGIN_REQUIRED;
+    if (!state.allowNsfw) return '先完成成人内容确认，再投到 NSFW 区';
+  }
   if (!$('#subConsent').checked) {
     const wrap = $('#subConsentWrap');
     if (wrap) { wrap.classList.add('is-invalid'); shakeInvalid(wrap); }
@@ -650,7 +731,7 @@ async function submitCommunity(event) {
     for (const group of jobs) {
       const first = group[0], entry = split ? first : shared;
       const requestKey = split ? first.requestKey : groupKey;
-      const details = {...common, title:entry.title || titleFor(first), category:entry.category, nsfw:entry.nsfw, requestKey};
+      const details = {...common, title:entry.title || titleFor(first), category:entry.category, nsfw:zone === 'nsfw' && zoneOpen(), requestKey};
       const frozenBody = split ? first.frozen : frozenGroup;
       const body = frozenBody || submissionBody(group, details);
       if (account.available && !body.has('expectedUserId')) body.set('expectedUserId', account.user?.id || '');

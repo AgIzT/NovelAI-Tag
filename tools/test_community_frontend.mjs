@@ -79,7 +79,7 @@ const stripImports = source => source.replace(/^import[\s\S]*?;\r?\n/gm, '');
   // This fixture isolates serialized file processing. The browser suite covers card rendering.
   source = source.replace('function paint() {', 'function paint() { $("#subPreviews").children = files.slice(); return;');
   source = `
-import {imageDraft} from '${new nativeURL('../site/assets/community/compose-core.js', import.meta.url).href}';
+import {encodeSubmissionPreview, imageDraft} from '${new nativeURL('../site/assets/community/compose-core.js', import.meta.url).href}';
 const closeMask = () => {};
 const isMaskOpen = () => false;
 const openMask = () => {};

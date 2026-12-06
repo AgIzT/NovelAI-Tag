@@ -58,7 +58,7 @@ export function communityImagePrompts(defaults, image) {
 }
 
 export function adaptCommunityCodex(raw, { baseURI } = {}) {
-  const features = { likes: raw?.features?.likes === true };
+  const features = { likes: raw?.features?.likes === true, nsfwZone: raw?.features?.nsfwZone === true };
   const ids = new Set();
   const entries = (Array.isArray(raw?.entries) ? raw.entries : []).flatMap(source => {
     const id = communityEntryId(source?.id);

@@ -401,7 +401,13 @@ export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
   if (has('nominate')) rec.nominate = e.nominate === true;
   if (has('tags')) rec.tags = normTags(e.tags);
   if (has('category')) rec.category = normCategory(e.category);
-  if (has('nsfw')) rec.nsfw = !!e.nsfw;
+  if (has('nsfw')) {
+    const nsfw = !!e.nsfw;
+    // 维护者把常规区的稿改投到 NSFW 区：作者在「我的投稿」里看到「已改投到 NSFW 区」。改回常规就去掉。
+    if (nsfw && !rec.nsfw) rec.zoneMovedAt = now;
+    if (!nsfw) delete rec.zoneMovedAt;
+    rec.nsfw = nsfw;
+  }
   if (has('coverIndex')) rec.coverIndex = clampIndex(e.coverIndex, rec.images.length);
   if (has('adminNote')) rec.adminNote = cleanText(e.adminNote, LIMITS.comment);
   // 关联法典词条（社区返图挂在哪个词条下）；null 或空值清除。

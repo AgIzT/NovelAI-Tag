@@ -319,6 +319,10 @@ export function openEntryDeepLink(entryId, { imageIndex = 0, historyMode = 'none
     syncUrlState({ entry: '' });
     return false;
   }
+  // 共创：先切到这篇所在的分区（常规 / NSFW），列表和上一张 / 下一张才对得上。
+  if (state.codex.id === 'community' && typeof document.dispatchEvent === 'function') {
+    document.dispatchEvent(new CustomEvent('community:before-open', { detail: { entry } }));
+  }
   /* push：调用方刚记下一条列表记录、要在其上开详情（最近浏览）。记录里的目录过期、
      卡片不在当前列表时也改到词条所在目录，并就地改写那条列表记录，关灯箱才落在卡片上。 */
   const landing = historyMode === 'push';

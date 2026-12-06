@@ -6,7 +6,8 @@
 import { json, err, requireAdmin, requireStorage, cleanLine } from '../../../_lib.js';
 import { storeMode } from '../../../_store.js';
 import { adminFeedbackList } from '../../../_feedback-list.js';
-import { moderationStatus, countRelayFailedHolds, requestModerationRerun } from '../../../_community-moderation.js';
+import { moderationStatus, countRelayFailedHolds, requestModerationRerun, MODERATION_NSFW_PROTOCOL } from '../../../_community-moderation.js';
+import { readNsfwZoneSettings, writeNsfwZoneSettings } from '../../../_community-hub.js';
 import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList } from '../../../_admin-community.js';
 import { logOp, listOps } from '../../../_admin-ops.js';
 import {
@@ -55,6 +56,7 @@ export async function onRequestGet(context) {
     if (route === 'moderation') return json({ ok: true, ...await moderationSummary(env) });
     if (route === 'amendments') return json({ ok: true, ...await listAmendments(env) });
     if (route === 'amendment-moderation') return json({ ok: true, amendmentModeration: await amendmentSummary(env) });
+    if (route === 'nsfw-zone') return json({ ok: true, nsfwZone: await nsfwZoneSummary(env) });
     if (route === 'topic') return json({ ok: true, ...await topicSummary(env) });
     if (route === 'feedback') {
       const status = String(params.get('status') || 'pending');
@@ -127,6 +129,11 @@ export async function onRequestPost(context) {
         summary: `修改审切换为「${{ off: '关', shadow: '只给建议', enforce: '自动处理' }[settings.mode]}」` });
       return json({ ok: true, amendmentModeration: await amendmentSummary(env) });
     }
+    if (route === 'nsfw-zone') {
+      const settings = await writeNsfwZoneSettings(env.STRINGS_BUCKET, body.enabled);
+      await logOp(env, { action: 'nsfw-zone', summary: settings.enabled ? '开放 NSFW 区' : '关闭 NSFW 区' });
+      return json({ ok: true, nsfwZone: await nsfwZoneSummary(env) });
+    }
     if (route === 'topic') return json({ ok: true, ...await runCommunityMutation(env, 'topic', body) });
     if (route === 'rebuild') {
       await rebuildPublicList(env);
@@ -142,6 +149,12 @@ export async function onRequestPost(context) {
 async function amendmentSummary(env) {
   const [{ etag: _etag, ...settings }, moderation] = await Promise.all([readAmendmentSettings(env.STRINGS_BUCKET), moderationStatus(env)]);
   return { ...settings, online: moderation.online };
+}
+
+// serverReady：机审服务认得 NSFW 区规则（协议 3）。没升级时 NSFW 稿全部人工审核。
+async function nsfwZoneSummary(env) {
+  const [{ etag: _etag, ...settings }, moderation] = await Promise.all([readNsfwZoneSettings(env.STRINGS_BUCKET), moderationStatus(env)]);
+  return { ...settings, serverReady: Number(moderation.heartbeat?.protocol) >= MODERATION_NSFW_PROTOCOL };
 }
 
 async function moderationSummary(env) {

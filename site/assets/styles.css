@@ -2191,6 +2191,7 @@ body:has(#codexMenu:not([hidden])) .float-btn{opacity:0;visibility:hidden;pointe
 }
 .settings-mask.show{opacity:1;pointer-events:auto}
 #nsfwConfirm,#r18gConfirm{z-index:75}
+#nsfwConfirm.is-stacked{z-index:130}
 #feedbackPanel{z-index:100}
 .settings-panel{
   position:relative;width:min(560px,100%);max-height:min(660px,90vh);overflow-y:auto;

@@ -1,9 +1,10 @@
-import { state } from './state.js';
+import { state, NSFW_LOCKED_MESSAGE } from './state.js';
 import { esc, safeHttpUrl } from './utils.js';
 import { promptArtists } from './artist-core.js';
 import { STYLE_CODEX_ID, SINGLE_ROOT, artistOf, specimensOf, styleBookCodex, styleBookEntry } from './artist-style.js';
 import { artistStripContents, setStyleUiActions } from './artist-style-ui.js';
-import { isCodexLocked, isEntryAccessBlocked } from './access.js';
+import { isCodexLocked, isEntryAccessBlocked, isEntryNsfw, isNsfwCodex, isNsfwPathSegment } from './access.js';
+import { LOCK_ICON } from './codex-ui.js';
 import { isContentBlocked, subscribeContentBlocking } from './content-blocking.js';
 import { openRecentEntry } from './history.js';
 import { adaptCommunityCodex, communityAuthorKey } from './community-codex.js';
@@ -20,6 +21,8 @@ const $ = id => document.getElementById(id);
 const initialFilters = () => ({ sort: 'latest', category: '', model: '', artist: '', author: '', topic: '', params: false });
 const sorts = [['latest', '最新公开'], ['likes', '最多喜欢'], ['featured', '✦ 本周精选'], ['random', '随机刷图']];
 let filters = initialFilters();
+// 分区：常规 / NSFW 两区不混排（2026-12-06 维护者定）。不放进筛选，「清除筛选」「返回全部作品」不会把人带出 NSFW 区。
+let zone = 'sfw';
 let actions;
 let active = false;
 let previousBook;
@@ -30,6 +33,8 @@ let loadedReturnKey = '';
 let returnSection;
 let returnTiles = [];
 let returnsExpanded = false;
+let returnNsfwTiles = [];
+let returnNsfwOpen = false;
 const singleArtistsByBook = new WeakMap();
 const artistNames = new WeakMap();
 const labels = { category: '分类', model: '模型', artist: '画师', author: '作者', topic: '话题' };
@@ -140,10 +145,25 @@ function weeklyPick(entry) {
   return entry.featured && time >= Date.now() - 7 * 86400000;
 }
 
+const zoneOf = entry => isEntryNsfw(entry) ? 'nsfw' : 'sfw';
+const zoneEnabled = () => state.codex?.id === 'community' && state.codex.communityFeatures?.nsfwZone === true;
+
+// 没开 NSFW 内容、或 NSFW 区关了，就回常规区。
+function settleZone() {
+  const next = zone === 'nsfw' && (!state.allowNsfw || !zoneEnabled()) ? 'sfw' : zone;
+  if (next !== zone) {
+    zone = next;
+    filters.author = '';
+  }
+  state.communityZone = zone;
+  document.body.classList.toggle('community-zone-nsfw', active && zone === 'nsfw');
+}
+
 export function filterCommunityEntries(entries, codexId) {
   if (codexId !== 'community') return entries;
+  settleZone();
   renderHub();
-  const list = entries.filter(entry =>
+  const list = entries.filter(entry => zoneOf(entry) === zone &&
     (!filters.category || entry.path.includes(filters.category)) &&
     (!filters.author || communityAuthorKey(entry) === filters.author) &&
     (!filters.model || models(entry).has(filters.model)) &&
@@ -205,14 +225,34 @@ function drawPanel(lead, selector, markup) {
   panel.hidden = !markup;
 }
 
+function zoneFacet(all) {
+  if (!zoneEnabled()) return '';
+  const locked = !state.allowNsfw;
+  const count = name => all.filter(entry => zoneOf(entry) === name).length;
+  return '<section class="hub-facet hub-facet-sort hub-zone-facet"><h3>分区</h3><div>' +
+    '<button type="button" class="hub-chip ui-press" data-hub-zone="sfw" aria-pressed="false">常规 <em>' + count('sfw') + '</em></button>' +
+    '<button type="button" class="hub-chip ui-press hub-zone-nsfw" data-hub-zone="nsfw" aria-pressed="false"' +
+      (locked ? ' data-locked title="' + esc(NSFW_LOCKED_MESSAGE) + '">' + LOCK_ICON + 'NSFW' : '>NSFW <em>' + count('nsfw') + '</em>') +
+    '</button></div></section>';
+}
+
+function mobileZoneChips() {
+  if (!zoneEnabled()) return '';
+  return '<button type="button" class="hub-chip ui-press" data-hub-zone="sfw" aria-pressed="false">常规</button>' +
+    '<button type="button" class="hub-chip ui-press hub-zone-nsfw" data-hub-zone="nsfw" aria-pressed="false"' +
+    (state.allowNsfw ? '>' : ' data-locked title="' + esc(NSFW_LOCKED_MESSAGE) + '">' + LOCK_ICON) + 'NSFW</button><i class="hub-mobile-sep" aria-hidden="true"></i>';
+}
+
 function renderHub() {
   if (!active || !state.codex) return;
   const nav = $('communityHubNav');
   const lead = $('communityHubLead');
   if (!nav || !lead) return;
-  const list = state.codex.entries.filter(visibleEntry);
+  settleZone();
+  const all = state.codex.entries.filter(visibleEntry);
+  const list = all.filter(entry => zoneOf(entry) === zone);
   const categoryCounts = counts(list, entry => entry.path.slice(0, 1));
-  const topic = state.codex.topic;
+  const topic = zone === 'sfw' ? state.codex.topic : null;
   if (filters.topic && filters.topic !== topic?.tag) filters.topic = '';
   const categories = ['', ...COMMUNITY_CATEGORIES].map(name =>
     '<button type="button" class="hub-chip hub-category ui-press" data-hub-filter="category" data-value="' + esc(name) +
@@ -223,16 +263,17 @@ function renderHub() {
   const sortChips = sorts.filter(([id]) => id !== 'likes' || likes).map(([id, label]) => filterButton('sort', id, label)).join('');
   const unavailable = isUnavailableCommunity(state.codex);
   const partial = !unavailable && Boolean(state.codex.dataNotice);
-  const emptySquare = !unavailable && !partial && !state.codex.entries.length;
+  const emptySquare = !unavailable && !partial && !state.codex.entries.some(entry => zoneOf(entry) === zone);
   document.body.classList.toggle('community-unavailable', unavailable);
   document.body.classList.toggle('community-empty-square', emptySquare);
   const navStatus = unavailable ? '<small class="is-unavailable">暂不可用</small>'
-    : partial ? '<small class="is-partial">部分可用</small>' : '';
+    : partial ? '<small class="is-partial">部分可用</small>'
+    : zoneEnabled() ? '<small class="hub-zone-name">' + (zone === 'nsfw' ? 'NSFW 区' : '常规区') + '</small>' : '';
   const refined = Object.keys(labels).some(key => Boolean(filters[key])) || filters.params;
   const paramsFilter = button('仅看含原图参数', 'data-hub-filter="params" title="仅显示含原图生成参数的作品（含重绘、放大），可与其他筛选组合"');
   draw(nav, '<header class="hub-nav-head"><h2>社区绘集</h2>' + navStatus + '</header>' +
     '<div class="hub-nav-body">' +
-      group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
+      zoneFacet(all) + group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
       group('参数与模型', paramsFilter + popular(list, 'model', models) +
         (topic?.tag ? filterButton('topic', topic.tag, '#' + topic.tag) : '')) +
       group('常见画师', popular(list, 'artist', names)) + group('活跃创作者', popularAuthors(list)) +
@@ -242,22 +283,30 @@ function renderHub() {
   const featured = picks.length ? picks[Math.floor(Date.now() / 86400000) % picks.length] : null;
   const activeFilters = Object.keys(labels).filter(key => filters[key] && key !== 'author').map(key => esc(filters[key]));
   if (filters.params) activeFilters.push('含原图参数');
-  const creator = filters.author ? list.filter(e => communityAuthorKey(e) === filters.author) : [];
-  const urls = [...new Set(creator.map(entry => safeHttpUrl(entry.authorUrl)).filter(Boolean))];
-  draw($('communityMobileSort'), sortChips);
+  const creatorAll = filters.author ? all.filter(e => communityAuthorKey(e) === filters.author) : [];
+  const creator = creatorAll.filter(entry => zoneOf(entry) === zone);
+  const urls = [...new Set(creatorAll.map(entry => safeHttpUrl(entry.authorUrl)).filter(Boolean))];
+  draw($('communityMobileSort'), mobileZoneChips() + sortChips);
   lead.querySelector('[data-hub-drawer]').setAttribute('aria-expanded', String(!$('sidebar').classList.contains('closed')));
   let creatorMarkup = '', topicMarkup = '', spotlightMarkup = '';
-  if (creator.length) {
-    const sample = creator[0];
+  const zoneStrip = zone === 'nsfw' ? '<div class="hub-zone-copy"><b>NSFW 区</b></div>' +
+    '<button type="button" class="hub-chip ui-press" data-hub-zone="sfw">回常规区</button>' : '';
+  if (creatorAll.length) {
+    const sample = creator[0] || creatorAll[0];
     const isAccount = Boolean(sample.authorUid);
     const displayName = sample.author || '匿名';
     const showUid = isAccount && !isDefaultDisplayName(displayName, sample.authorUid);
     const liked = likes ? ' · 累计喜欢 ' + creator.reduce((sum, item) => sum + item.likeCount, 0) : '';
     const profileUrl = isAccount ? safeHttpUrl(sample.authorUrl) : (urls.length === 1 ? urls[0] : '');
-    const countCopy = (isAccount ? '已公开 ' : '历史署名 · 已公开 ') + creator.length + ' 组作品' + liked;
+    const countCopy = (isAccount ? '' : '历史署名 · ') + (zone === 'nsfw' ? '在 NSFW 区公开 ' : '已公开 ') + creator.length + ' 组作品' + liked;
+    // 另一区的作品只给出入口，不混进来。常规区里没开 NSFW 时 all 里本来就没有 NSFW 作品。
+    const otherZone = zone === 'nsfw' ? 'sfw' : 'nsfw';
+    const other = zoneEnabled() ? creatorAll.length - creator.length : 0;
+    const cross = other ? '<button type="button" class="hub-chip ui-press hub-cross' + (otherZone === 'nsfw' ? ' is-to-nsfw' : '') +
+      '" data-hub-zone="' + otherZone + '" data-keep-author>TA 在' + (otherZone === 'nsfw' ? ' NSFW 区' : '常规区') + '还有 ' + other + ' 组 →</button>' : '';
     creatorMarkup = creatorAvatarHtml(sample, 'hub-avatar') + '<div><div class="hub-creator-head"><h2>' + esc(displayName) +
       '</h2>' + (showUid ? '<span class="hub-creator-uid">#' + sample.authorUid + '</span>' : '') +
-      '</div><small>' + countCopy + '</small></div><div class="hub-creator-tools">' +
+      '</div><small>' + countCopy + '</small></div><div class="hub-creator-tools">' + cross +
       (profileUrl ? '<a class="hub-chip ui-press" href="' + esc(profileUrl) + '" target="_blank" rel="noopener">创作者主页 ↗</a>' : '') +
       '<button type="button" class="hub-chip ui-press" data-hub-reset>返回全部作品</button></div>';
   } else if (topic?.tag && topic.title) {
@@ -280,7 +329,7 @@ function renderHub() {
       featured.perImagePrompts && featured.images?.length > 1 && featured.images.length + ' 张套图逐图留参'].filter(Boolean);
     spotlightMarkup = '<button type="button" class="hub-spot-image" data-hub-open="' + esc(featured.id) + '">' +
       (cover ? '<img src="' + esc(cover) + '" alt="' + esc(featured.title) + '">' : '') + '<b>精选</b></button><div class="hub-spot-copy">' +
-      '<small><strong><span lang="en">TODAY · COMMUNITY PICK</span> · 今日共创精选</strong>' + features.map(s => '<span>' + esc(s) + '</span>').join('') + '</small><h2>' + esc(featured.title) + '</h2>' +
+      '<small><strong><span lang="en">TODAY · COMMUNITY PICK</span> · ' + (zone === 'nsfw' ? '今日 NSFW 精选' : '今日共创精选') + '</strong>' + features.map(s => '<span>' + esc(s) + '</span>').join('') + '</small><h2>' + esc(featured.title) + '</h2>' +
       (coverPrompts.tags ? '<p><span>' + esc(coverPrompts.tags) + '</span></p>' : '') + '<footer><div class="hub-spot-author">' +
       (featured.author && featuredAuthorKey ? '<button type="button" class="hub-author-chip ui-press" data-hub-filter="author" data-value="' + esc(featuredAuthorKey) +
         '">' + creatorAvatarHtml(featured, 'hub-chip-avatar') + '<span>' + esc(featured.author) + '</span></button>' : '<span>匿名投稿</span>') +
@@ -289,10 +338,11 @@ function renderHub() {
       '<button type="button" class="hub-primary ui-press" data-hub-open="' + esc(featured.id) + '">' +
       (verified ? '拆解与原图' : '查看详情') + '</button></div></footer></div>';
   }
+  drawPanel(lead, '.hub-zone-strip', zoneStrip);
   drawPanel(lead, '.hub-creator', creatorMarkup);
   drawPanel(lead, '.hub-topic', topicMarkup);
   drawPanel(lead, '.hub-spotlight', spotlightMarkup);
-  drawPanel(lead, '.hub-active', activeFilters.length || (filters.author && !creator.length) ? activeFilters.join(' / ') +
+  drawPanel(lead, '.hub-active', activeFilters.length || (filters.author && !creatorAll.length) ? activeFilters.join(' / ') +
     '<button type="button" class="hub-chip ui-press" data-hub-reset>清除筛选</button>' : '');
   let notice = '';
   if (unavailable) {
@@ -315,8 +365,10 @@ function renderHub() {
       '<button type="button" class="hub-chip hub-notice-retry ui-press" data-hub-retry>' + HUB_RETRY_ICON + '<span>重试</span></button>';
   } else if (emptySquare) {
     notice = '<div class="hub-state-emblem is-accent" aria-hidden="true">' + HUB_EMPTY_ICON + '</div>' +
-      '<h2 class="hub-state-title">广场还没有公开作品</h2>' +
-      '<p class="hub-state-desc">还没有可展示的共创作品，欢迎分享你的第一组提示词与例图。</p>' +
+      (zone === 'nsfw' ? '<h2 class="hub-state-title">NSFW 区还没有公开作品</h2>' +
+        '<p class="hub-state-desc">NSFW 区只收登录账号的投稿。</p>'
+        : '<h2 class="hub-state-title">广场还没有公开作品</h2>' +
+        '<p class="hub-state-desc">还没有可展示的共创作品，欢迎分享你的第一组提示词与例图。</p>') +
       '<div class="hub-state-actions">' +
         '<button type="button" class="hub-primary hub-state-btn ui-press" data-open-submit>＋ 投第一组作品</button>' +
       '</div>';
@@ -336,6 +388,10 @@ function renderHub() {
     for (const el of region.querySelectorAll('[data-hub-filter][aria-pressed]')) {
       const key = el.dataset.hubFilter;
       const pressed = String(key === 'params' ? filters.params : filters[key] === el.dataset.value);
+      if (el.getAttribute('aria-pressed') !== pressed) el.setAttribute('aria-pressed', pressed);
+    }
+    for (const el of region.querySelectorAll('[data-hub-zone][aria-pressed]')) {
+      const pressed = String(el.dataset.hubZone === zone);
       if (el.getAttribute('aria-pressed') !== pressed) el.setAttribute('aria-pressed', pressed);
     }
   }
@@ -381,7 +437,7 @@ function showView(value) {
   requestAnimationFrame(placeModeIndicator);
   for (const id of ['communityHubLead', 'communityHubNav']) if ($(id)) $(id).hidden = !active;
   if (active) renderHub();
-  else document.body.classList.remove('community-unavailable', 'community-empty-square');
+  else document.body.classList.remove('community-unavailable', 'community-empty-square', 'community-zone-nsfw');
 }
 
 async function browse() {
@@ -391,6 +447,31 @@ async function browse() {
   await actions.loadCodex('community', { historyMode: 'push' });
 }
 function compose(detail) { document.dispatchEvent(new CustomEvent('community:compose', { detail })); }
+
+// 换区：保留排序和分类；模型、画师、话题是按区算的，清掉。从创作者页跨区时保留作者。
+function setZone(next, { keepAuthor = false, focus = false } = {}) {
+  if (!active || !zoneEnabled() || (next === 'nsfw' && !state.allowNsfw)) return;
+  if (next !== zone) {
+    zone = next;
+    filters = { ...filters, model: '', artist: '', topic: '', author: keepAuthor ? filters.author : '' };
+  }
+  renderHub();
+  actions.applyFilter({ resetScroll: true });
+  if (focus && (document.activeElement === document.body || !document.activeElement?.isConnected)) {
+    [...document.querySelectorAll('[data-hub-zone][aria-pressed=true]')]
+      .find(button => button.offsetWidth && !button.closest('.sidebar.closed'))?.focus({ preventScroll: true });
+  }
+}
+
+function requestZone(el) {
+  const next = el.dataset.hubZone === 'nsfw' ? 'nsfw' : 'sfw';
+  const options = { keepAuthor: el.hasAttribute('data-keep-author'), focus: document.activeElement === el };
+  if (next === 'nsfw' && !state.allowNsfw) {
+    document.dispatchEvent(new CustomEvent('atlas:request-nsfw', { detail: { trigger: el, onGranted: () => setZone('nsfw', options) } }));
+    return;
+  }
+  setZone(next, options);
+}
 
 async function hubClick(event) {
   const el = event.target.closest?.('button, a');
@@ -411,6 +492,7 @@ async function hubClick(event) {
     document.dispatchEvent(new CustomEvent('community:return-atlas'));
     return;
   }
+  if (el.hasAttribute('data-hub-zone')) return requestZone(el);
   if (el.hasAttribute('data-hub-open')) return actions.openEntry(el.dataset.hubOpen);
   if (el.hasAttribute('data-hub-copy')) {
     const entry = state.codex?.entries.find(item => item.id === el.dataset.hubCopy);
@@ -485,6 +567,18 @@ export function initCommunityHub(options) {
     else if (filters.author && filters.author === communityAuthorKey(detail)) renderHub();
   });
   document.addEventListener('lightbox:rendered', event => { void updateReturns(event.detail); });
+  // 打开某一篇（分享链接、返图、收藏）时切到它所在的分区，列表和上一张 / 下一张跟着换。
+  document.addEventListener('community:before-open', ({ detail }) => {
+    const entry = detail?.entry;
+    if (!active || !entry?.communityId || !zoneEnabled()) return;
+    const next = zoneOf(entry);
+    if (next === zone || (next === 'nsfw' && !state.allowNsfw)) return;
+    zone = next;
+    const author = filters.author === communityAuthorKey(entry) ? filters.author : '';
+    filters = { ...filters, model: '', artist: '', topic: '', author };
+    renderHub();
+    actions.applyFilter({ resetScroll: true });
+  });
   document.addEventListener('community:clear-detail', clearReturns);
   // 画师资料会独立重画（如从收藏进入后异步加载完成），保留返图区域和请求。
   returnSection = $('communityReturns');
@@ -493,6 +587,12 @@ export function initCommunityHub(options) {
   } });
   $('communityReturnAction')?.addEventListener('click', composeReturn);
   returnSection?.addEventListener('click', event => {
+    if (event.target.closest('[data-return-nsfw]')) {
+      returnNsfwOpen = !returnNsfwOpen;
+      paintReturnTiles();
+      returnSection.querySelector('[data-return-nsfw]')?.focus({ preventScroll: true });
+      return;
+    }
     if (!event.target.closest('[data-expand-returns]')) return;
     const oldCount = returnSection.querySelectorAll('[data-hub-open]').length;
     returnsExpanded = !returnsExpanded;
@@ -502,14 +602,15 @@ export function initCommunityHub(options) {
   });
   $('communityReturnShortcut')?.addEventListener('click', composeReturn);
   document.addEventListener('community:card-source', event => styleSourceRibbon(event.detail));
-  const refreshDetailAccess = () => {
+  const refreshDetailAccess = event => {
     for (const node of document.querySelectorAll('.hub-source-ribbon')) {
       const item = node.closest('.card')?._entry;
       if (item?.refEntry) styleSourceRibbon({ node, item, refEntry: item.refEntry });
     }
     if (lightboxContext) {
       const context = lightboxContext;
-      clearReturns(); // 屏蔽或分级变化时同步撤下旧图，再查询当前可见范围。
+      // 屏蔽或分级收回时同步撤下旧图，再查询当前可见范围；刚开启 NSFW 时留着旧图直接重查。
+      if (!event?.detail?.granted) clearReturns();
       void updateReturns(context);
     }
   };
@@ -650,13 +751,23 @@ function placeReturnSection() {
   }
 }
 
-function paintReturnTiles(tiles = returnTiles) {
+// nsfwTiles：常规词条下的 NSFW 返图，收成一行，点开才排出来。没开 NSFW 时请求结果里本来就没有。
+function paintReturnTiles(tiles = returnTiles, nsfwTiles = returnNsfwTiles) {
   returnTiles = tiles;
+  returnNsfwTiles = nsfwTiles;
   const label = returnSection.querySelector('.section-label');
   const strip = returnSection.querySelector('.artist-strip');
-  label.hidden = strip.hidden = !returnTiles.length;
+  const fold = returnSection.querySelector('.hub-return-nsfw');
+  label.hidden = !returnTiles.length && !returnNsfwTiles.length;
+  strip.hidden = !returnTiles.length;
   label.querySelector('.artist-strip-count').textContent = String(returnTiles.length);
   draw(strip, artistStripContents(returnTiles, returnsExpanded, 'data-expand-returns'));
+  if (!fold) return;
+  fold.hidden = !returnNsfwTiles.length;
+  draw(fold, returnNsfwTiles.length ? '<button type="button" class="hub-return-fold ui-press" data-return-nsfw aria-expanded="' +
+    returnNsfwOpen + '"><span>另有 ' + returnNsfwTiles.length + ' 组 NSFW 返图 <small>来自「NSFW 区」</small></span><b>' +
+    (returnNsfwOpen ? '收起' : '展开') + '</b></button>' +
+    (returnNsfwOpen ? '<div class="artist-strip hub-return-nsfw-strip">' + returnNsfwTiles.join('') + '</div>' : '') : '');
 }
 
 function clearReturns() {
@@ -665,7 +776,9 @@ function clearReturns() {
   returnsRequest?.abort();
   returnsRequest = null;
   returnTiles = [];
+  returnNsfwTiles = [];
   returnsExpanded = false;
+  returnNsfwOpen = false;
   if (returnSection) { returnSection.hidden = true; paintReturnTiles(); }
   const source = $('communityDetailSource');
   if (source) { source.hidden = true; source.replaceChildren(); }
@@ -711,7 +824,8 @@ async function updateReturns(context, force = false) {
   if (sameGroup && !force) return;
   if (!sameGroup) {
     returnsExpanded = false;
-    paintReturnTiles([]);
+    returnNsfwOpen = false;
+    paintReturnTiles([], []);
   }
   loadedReturnKey = key;
   returnsRequest?.abort();
@@ -750,20 +864,24 @@ async function updateReturns(context, force = false) {
     for (const id of ids) search.append('entryId', id);
     const response = await fetch('/api/community?' + search, { cache: 'no-store', signal: controller.signal });
     if (!response.ok) {
-      if (current()) paintReturnTiles([]);
+      if (current()) paintReturnTiles([], []);
       return;
     }
     const data = await response.json();
     if (!current()) return;
     const items = adaptCommunityCodex(data).entries.filter(item => visibleEntry({ ...item, _srcCodexId: 'community' })).sort(newest);
-    const tiles = items.map(item => {
+    const tile = item => {
       const src = safeHttpUrl(item.image);
       return '<button type="button" class="artist-tile ui-press" data-hub-open="' + esc(item.id) + '" title="' + esc(item.title) + '">' +
         '<span class="artist-tile-img">' + (src ? '<img loading="lazy" decoding="async" src="' + esc(src) + '" alt="">' : '') +
         '</span><span class="artist-tile-name">' + esc(item.title) + '</span></button>';
-    });
-    paintReturnTiles(tiles);
+    };
+    // 词条本身在 NSFW 书或 NSFW 章节里时，NSFW 返图和常规返图排在一起。
+    const hostNsfw = isEntryNsfw(entry) || [entry.path, entry._srcPath].some(path => Array.isArray(path) && path.some(isNsfwPathSegment))
+      || isNsfwCodex(findCodexMeta(codexId));
+    const folded = hostNsfw ? [] : items.filter(item => zoneOf(item) === 'nsfw');
+    paintReturnTiles(items.filter(item => !folded.includes(item)).map(tile), folded.map(tile));
   } catch {
-    if (current()) paintReturnTiles([]); // 保留投稿按钮，移除可能已经下架的图片。
+    if (current()) paintReturnTiles([], []); // 保留投稿按钮，移除可能已经下架的图片。
   }
 }

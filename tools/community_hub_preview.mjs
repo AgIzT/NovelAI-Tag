@@ -12,6 +12,7 @@ import { MemoryR2 } from './memory-r2-test-harness.mjs';
 import { makeAccountEnv } from './account-test-harness.mjs';
 import { SqliteD1, readMigrations } from './sqlite-d1-test-harness.mjs';
 import { rebuildCommunity } from '../functions/_lib.js';
+import { writeNsfwZoneSettings } from '../functions/_community-hub.js';
 import { writeCanonical } from '../functions/_record-store.js';
 import { onRequestGet as community } from '../functions/api/community.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
@@ -51,6 +52,8 @@ const portArg = process.argv.indexOf('--port');
 const port = portArg < 0 ? 8779 : Number(process.argv[portArg + 1]);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('请输入 0 到 65535 的端口');
 const siteFonts = process.argv.includes('--site-fonts');
+// --nsfw-zone：打开社区绘集的 NSFW 区，并把几篇演示作品和返图标成 NSFW（图仍是常规演示图），用来看分区切换和返图折叠。
+const nsfwZone = process.argv.includes('--nsfw-zone');
 // --human-check：用 Cloudflare 公开的 Turnstile 测试密钥（永远通过）打开登录前的人机验证，需要能连上 Cloudflare。
 const humanCheck = process.argv.includes('--human-check')
   ? { ACCOUNT_HUMAN_CHECK: 'true', TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET: '1x0000000000000000000000000000000AA' } : {};
@@ -82,6 +85,8 @@ async function atlasFile(root, parts) {
 async function localAtlas() {
   if (!process.argv.includes('--atlas')) return null;
   const workspace = resolve(site, '..');
+  // 工作树一般只拷了 site/data、没有图片缓存：优先用数据和图片都在的那份，都没有图片时再用只有数据的。
+  let dataOnly = null;
   for (const candidate of new Set([workspace, resolve(workspace, '..', 'NovelAI-Tag')])) {
     const root = await realpath(candidate).catch(() => null);
     if (!root) continue;
@@ -97,13 +102,16 @@ async function localAtlas() {
     try { catalog = JSON.parse(await readFile(index.file, 'utf8')); }
     catch { continue; }
     if (!Array.isArray(catalog) || !catalog.length || catalog.some(book => typeof book?.id !== 'string')) continue;
-    return { root, ...mounts, catalog: catalog.map(book => {
+    const found = { root, ...mounts, catalog: catalog.map(book => {
       // 外部书在本地已留正式回退副本，直接用回退的文件名与资产路径。
       if (!book.dataUrl || book.fallbackDataUrl !== 'data/' + book.id + '.json') return book;
       return { ...book, dataUrl:'', assetBaseUrl:'', assetPathMode:'codex', sourceDataUrl:'',
         fallbackDataUrl:'', version:book.fallbackVersion || book.version };
     }) };
+    if (found.images) return found;
+    dataOnly ||= found;
   }
+  if (dataOnly) return dataOnly;
   console.warn('未发现本地法典书目，使用内置演示书目。');
   return null;
 }
@@ -199,6 +207,7 @@ async function seedArtistReturnExamples(env, now) {
           submitter:'本地演示', comment:'返图布局示例，配图取自 V5 法典「' + source + '」的 ' + name + ' 例图。',
           model:'NAI v5', category:['画风'], rating:'safe', refEntry:{ codexId:demoArtistBookId, entryId:specimen.id },
           createdAt:publishedAt, firstPublishedAt:publishedAt, publishedAt,
+          ...(nsfwZone && examples.length === 2 && example.count >= 1 && { nsfw:true, rating:'nsfw' }),
           images:[{ key, width:image.width ?? (i === 0 ? specimen.imageWidth : undefined),
             height:image.height ?? (i === 0 ? specimen.imageHeight : undefined) }],
         };
@@ -277,10 +286,11 @@ for (const [i,title] of fixedTitles.entries()) {
     tags:i<4?['雨夜光影']:[],submitter:i%2?'阿青':'雨点',featured:i<2,model:i%2?'NAI v4.5':'NAI v5',
     nsfw:false,createdAt:publishedAt,firstPublishedAt:publishedAt,publishedAt,
     refEntry:i===0?firstReference:null,images:[{key,width:img.width,height:img.height}]};
-  if (i===5) { record.nsfw=true; record.rating='nsfw'; }
+  if (i===5 || (nsfwZone && i===4)) { record.nsfw=true; record.rating='nsfw'; }
   await writeCanonical(env.STRINGS_BUCKET,'community',id,null,{status:'approved',record});
 }
 const returnExamples = await seedArtistReturnExamples(env, now);
+if (nsfwZone) await writeNsfwZoneSettings(env.STRINGS_BUCKET, true);
 await rebuildCommunity(env);
 const previewMeta = {id:'hub-demo-artist',title:'雨夜光影 · dairi',tags:'artist:dairi, rain, cityscape',
   negative:'lowres',rating:'safe',path:['场景'],image:'demo.jpg',original:'return.png',imageWidth:600,imageHeight:850};

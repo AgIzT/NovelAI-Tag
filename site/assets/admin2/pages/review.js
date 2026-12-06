@@ -9,7 +9,7 @@ import { ph, openOriginal } from '../media.js';
 import { recheckParams } from '../params-check.js';
 import { bus } from '../bus.js';
 import * as drawer from './drawer.js';
-import { modNote, dupNote, ownerRow, paramsBlock, promptBlocks, runItemAction, runEdit, runBatch, actionName } from './parts.js';
+import { modNote, dupNote, ownerRow, paramsBlock, promptBlocks, runItemAction, runEdit, runBatch, actionName, suggestsNsfwZone } from './parts.js';
 
 const BATCH_LIMIT = 100; // 接口一次最多 100 篇
 const AMEND = 'amend';
@@ -202,6 +202,7 @@ function renderFocus(body, list) {
         <button class="btn" data-act="nsfw">${s.nsfw ? '取消 NSFW' : '标为 NSFW'} <kbd>N</kbd></button>
         <span class="grow"></span>
         <button class="btn" data-act="feature">通过并精选 <kbd>F</kbd></button>
+        ${suggestsNsfwZone(s) && s.owner ? '<button class="btn" data-act="zone-approve">改投「NSFW 区」并通过</button>' : ''}
         <button class="btn primary" data-act="approve">通过 <kbd>A</kbd></button>
       </div>
     </section>
@@ -227,7 +228,7 @@ function renderGrid(body, list, tab, state) {
       <input class="tile-check" type="checkbox" data-check="${esc(s.id)}" ${S.selected.has(s.id) ? 'checked' : ''} aria-label="选择「${esc(s.title)}」">
       ${ph(cover(s))}
       <b>${esc(s.title)}</b><small>${esc(byline(s))} · ${when(s.createdAt)}</small>
-      <div class="chips">${mod ? `<span class="chip ${mod[1]}">${mod[0]}</span>` : ''}${tab === 'pending' && s.appeal ? '<span class="chip accent">作者请求复审</span>' : ''}${s.featured ? '<span class="chip accent">精选</span>' : ''}
+      <div class="chips">${mod ? `<span class="chip ${mod[1]}">${mod[0]}</span>` : ''}${suggestsNsfwZone(s) ? '<span class="chip amber">建议改投 NSFW 区</span>' : ''}${tab === 'pending' && s.appeal ? '<span class="chip accent">作者请求复审</span>' : ''}${s.featured ? '<span class="chip accent">精选</span>' : ''}
         ${s.nsfw ? '<span class="chip red">NSFW</span>' : ''}${s.owner ? '' : (tab === 'approved' ? '<span class="chip">未关联账号</span>' : '')}${s.publicReason && tab === 'rejected' ? `<span class="chip red">${esc(s.publicReason)}</span>` : ''}</div>
     </div>`;
   }).join('')}</div>
@@ -317,7 +318,7 @@ function click(event) {
     case 'prev': move(-1); return true;
     case 'next': move(1); return true;
     case 'original': { const s = currentFocus(); if (s) openOriginal(s.images[S.imgIndex], s.title); return true; }
-    case 'approve': case 'feature': case 'nsfw': case 'reject': decide(d.act); return true;
+    case 'approve': case 'feature': case 'zone-approve': case 'nsfw': case 'reject': decide(d.act); return true;
     case 'reject-confirm': decide('reject'); return true;
     case 'reject-cancel': S.rejectOpen = false; bus.render(); return true;
     case 'edit': drawer.open(d.id); return true;

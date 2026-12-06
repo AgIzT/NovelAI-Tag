@@ -5,7 +5,7 @@ import { aiRejected, appealFields, matchesOwnerToken, ownerReceipt, withdrawSubm
 import { currentModerationMode, ownerReviewStage } from '../_community-moderation.js';
 import { amendmentMode, applyApprovedEdit, applyPendingEdit, notifyAmendment, parseOwnerEdit } from '../_community-amendment.js';
 import { submissionOwner, submissionOwnerLink, submissionSession } from '../_account-submissions.js';
-import { safeForActivity } from '../_community-hub.js';
+import { nsfwZoneEnabled, safeForActivity, zoneNsfwEntry } from '../_community-hub.js';
 import { sessionHeaders } from '../_account.js';
 import { countPending } from '../_store.js';
 import { reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
@@ -67,9 +67,10 @@ async function draft({ env }, found, byline, account) {
   if (!editable(found)) return err('此状态不能编辑', 409);
   const record = found.record;
   const pending = record.amendment?.fields || {};
-  const showImages = safeForActivity(record);
+  const showImages = safeForActivity(record) || (zoneNsfwEntry(record) && await nsfwZoneEnabled(env));
+  const nsfw = !safeForActivity(record);
   return json({
-    ok: true, id: record.id, status: found.status, scope: found.status === 'pending' ? 'full' : 'amend',
+    ok: true, id: record.id, status: found.status, scope: found.status === 'pending' ? 'full' : 'amend', nsfw,
     fields: {
       title: pending.title ?? record.title, tags: pending.tags ?? record.tags, comment: pending.comment ?? record.comment,
       category: record.category[0], coverIndex: record.coverIndex, anonymous: Boolean(record.anonymous || record.anonymizedAt),

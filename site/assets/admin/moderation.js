@@ -35,6 +35,8 @@ export function moderationSignals(item) {
   const m = moderationOf(item);
   if (!m) return [];
   const badges = [moderationLabel(item)];
+  // NSFW 区开着时，常规区的稿被判成 NSFW：建议改投（新后台有「改投「NSFW 区」并通过」）。
+  if (m.suggestZone === 'nsfw' && !item.nsfw) badges.push({ text: '建议改投 NSFW 区', tone: 'amber' });
   const chosen = (item.category || [])[0] || '随手分享';
   if (m.categoryFrom && m.suggestedCategory) {
     badges.push({ text: `机审将分类由「${m.categoryFrom}」改为「${m.suggestedCategory}」`, tone: '' });

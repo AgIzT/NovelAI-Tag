@@ -1833,7 +1833,7 @@ export function updateResultBar() {
   } else {
     count.classList.add('result-root-count');
     count.innerHTML = state.codex?.id === 'community'
-      ? `共 <b>${n}</b> <span class="result-count-unit">组共创作品</span>`
+      ? `共 <b>${n}</b> <span class="result-count-unit">${state.communityZone === 'nsfw' ? '组 NSFW 作品' : '组共创作品'}</span>`
       : `<b>${n}</b> <span class="result-count-unit">条</span>`;
     setRollingNumber(count.querySelector('b'), n, shownResultCount);
     shownResultCount = n;
@@ -1854,7 +1854,8 @@ export function updateResultBar() {
     box.appendChild(crumbs);
   }
 
-  const hiddenCount = (!state.siteSearchView && !state.favoritesView) ? accessHiddenCount() : 0;
+  // 社区绘集的 NSFW 作品在单独的「NSFW 区」，分区开关上已经带锁，这里不再计入。
+  const hiddenCount = (!state.siteSearchView && !state.favoritesView && state.codex?.id !== 'community') ? accessHiddenCount() : 0;
   if (hiddenCount > 0) {
     const hiddenHint = document.createElement('button');
     hiddenHint.type = 'button';
