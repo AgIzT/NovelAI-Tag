@@ -34,6 +34,33 @@ const singleArtistsByBook = new WeakMap();
 const artistNames = new WeakMap();
 const labels = { category: '分类', model: '模型', artist: '画师', author: '作者', topic: '话题' };
 const DEFAULT_AVATAR_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
+const HUB_OFFLINE_ICON = '<svg class="ai-ico hub-state-ico" viewBox="0 0 24 24" aria-hidden="true">'
+  + '<path class="ic-tint" d="M6.8 18.5H17.4a3.8 3.8 0 0 0-.1-7.6 5.3 5.3 0 0 0-10.2-.2 4.1 4.1 0 0 0-.3 7.8Z"/>'
+  + '<path d="M9.5 5.7A5.3 5.3 0 0 1 17.3 10.5a3.8 3.8 0 0 1 3.3 6.1"/>'
+  + '<path d="M16.4 18.5H6.8a4.1 4.1 0 0 1-.5-8.15"/>'
+  + '<path d="m3.5 3.5 17 17"/>'
+  + '</svg>';
+const HUB_WARN_ICON = '<svg class="ai-ico hub-warn-ico" viewBox="0 0 24 24" aria-hidden="true">'
+  + '<path class="ic-tint" d="M10.3 4.4 2.7 17.5a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 4.4a2 2 0 0 0-3.4 0Z"/>'
+  + '<path d="M10.3 4.4 2.7 17.5a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 4.4a2 2 0 0 0-3.4 0Z"/>'
+  + '<path d="M12 9.2v4.6"/>'
+  + '<circle class="ic-solid" cx="12" cy="17.1" r="1.15"/>'
+  + '</svg>';
+const HUB_EMPTY_ICON = '<svg class="ai-ico hub-state-ico" viewBox="0 0 24 24" aria-hidden="true">'
+  + '<rect class="ic-tint" x="3.5" y="4.5" width="17" height="15" rx="3"/>'
+  + '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/>'
+  + '<circle cx="9" cy="10" r="1.6"/>'
+  + '<path d="m5 17.5 4.6-4.5a1.5 1.5 0 0 1 2.1 0l2.8 2.8"/>'
+  + '<path d="m13.5 14.8 1.5-1.5a1.5 1.5 0 0 1 2.1 0l2.4 2.4"/>'
+  + '</svg>';
+const HUB_RETRY_ICON = '<svg class="ai-ico hub-retry-ico" viewBox="0 0 24 24" aria-hidden="true">'
+  + '<path d="M20 12a8 8 0 1 1-2.35-5.65"/>'
+  + '<path d="M20 4.5v4.8h-4.8"/>'
+  + '</svg>';
+
+function isUnavailableCommunity(codex) {
+  return Boolean(codex && (codex.communityStamp === 'unavailable' || (codex.dataNotice && !codex.entries?.length)));
+}
 
 function creatorAvatarHtml(entry, className) {
   const avatar = entry?.authorAvatar || null;
@@ -157,8 +184,14 @@ function popular(list, key, listOf) {
 function draw(node, markup) {
   if (!node || node._hubMarkup === markup) return;
   const focused = node.contains(document.activeElement) ? document.activeElement : null;
+  const scrollEl = node.querySelector?.('.hub-nav-body');
+  const scrollTop = scrollEl ? scrollEl.scrollTop : 0;
   node.innerHTML = markup;
   node._hubMarkup = markup;
+  if (scrollTop) {
+    const nextScrollEl = node.querySelector?.('.hub-nav-body');
+    if (nextScrollEl) nextScrollEl.scrollTop = scrollTop;
+  }
   const action = focused?.getAttributeNames().find(name => name.startsWith('data-') || name === 'href');
   if (action) {
     [...node.querySelectorAll('button, a')].find(el => el.getAttribute(action) === focused.getAttribute(action)
@@ -188,15 +221,23 @@ function renderHub() {
   const likes = state.codex.communityFeatures?.likes === true;
   if (!likes && filters.sort === 'likes') filters.sort = 'latest';
   const sortChips = sorts.filter(([id]) => id !== 'likes' || likes).map(([id, label]) => filterButton('sort', id, label)).join('');
+  const unavailable = isUnavailableCommunity(state.codex);
+  const partial = !unavailable && Boolean(state.codex.dataNotice);
+  const emptySquare = !unavailable && !partial && !state.codex.entries.length;
+  document.body.classList.toggle('community-unavailable', unavailable);
+  document.body.classList.toggle('community-empty-square', emptySquare);
+  const navStatus = unavailable ? '<small class="is-unavailable">暂不可用</small>'
+    : partial ? '<small class="is-partial">部分可用</small>' : '';
   const refined = Object.keys(labels).some(key => Boolean(filters[key])) || filters.params;
   const paramsFilter = button('仅看含原图参数', 'data-hub-filter="params" title="仅显示含已验证原图参数的作品，可与其他筛选组合"');
-  draw(nav, '<header class="hub-nav-head"><h2>社区绘集</h2><small>' +
-    (state.codex.communityStamp === 'unavailable' ? '暂不可用' : state.codex.dataNotice ? '部分可用' : '实时源') + '</small></header>' +
-    group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
-    group('参数与模型', paramsFilter + popular(list, 'model', models) +
-      (topic?.tag ? filterButton('topic', topic.tag, '#' + topic.tag) : '')) +
-    group('常见画师', popular(list, 'artist', names)) + group('活跃创作者', popularAuthors(list)) +
-    '<footer class="hub-nav-foot"><button type="button" class="hub-mine ui-press" data-my-submissions-open>我的投稿 <span aria-hidden="true">↗</span></button></footer>');
+  draw(nav, '<header class="hub-nav-head"><h2>社区绘集</h2>' + navStatus + '</header>' +
+    '<div class="hub-nav-body">' +
+      group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
+      group('参数与模型', paramsFilter + popular(list, 'model', models) +
+        (topic?.tag ? filterButton('topic', topic.tag, '#' + topic.tag) : '')) +
+      group('常见画师', popular(list, 'artist', names)) + group('活跃创作者', popularAuthors(list)) +
+    '</div>' +
+    '<footer class="hub-nav-foot"><button type="button" class="hub-mine ui-press" data-my-submissions-open><span>我的投稿</span><span class="hub-mine-arrow" aria-hidden="true">↗</span></button></footer>');
   const picks = list.filter(e => e.featured && e.image).sort((a,b) => a.id.localeCompare(b.id));
   const featured = picks.length ? picks[Math.floor(Date.now() / 86400000) % picks.length] : null;
   const activeFilters = Object.keys(labels).filter(key => filters[key] && key !== 'author').map(key => esc(filters[key]));
@@ -251,8 +292,41 @@ function renderHub() {
   drawPanel(lead, '.hub-active', activeFilters.length || (filters.author && !creator.length) ? activeFilters.join(' / ') +
     '<button type="button" class="hub-chip ui-press" data-hub-reset>清除筛选</button>' : '');
   let notice = '';
-  if (state.codex.dataNotice) notice = esc(state.codex.dataNotice) + ' <button type="button" class="hub-chip ui-press" data-hub-retry>重试</button>';
-  else if (!list.length) notice = '广场还没有可展示的作品。<button type="button" class="hub-chip ui-press" data-open-submit>投第一组作品</button>';
+  if (unavailable) {
+    const returnTarget = returnBook();
+    const reason = state.codex.dataNotice || '共创内容暂时无法更新，请稍后重试。';
+    notice = '<div class="hub-state-emblem is-danger" aria-hidden="true">' + HUB_OFFLINE_ICON + '</div>' +
+      '<span class="hub-state-kicker"><i aria-hidden="true"></i>社区绘集 · 暂不可用</span>' +
+      '<h2 class="hub-state-title">共创内容暂时无法加载</h2>' +
+      '<p class="hub-state-desc">' + esc(reason) + '</p>' +
+      '<p class="hub-state-hint">可能是网络波动或共创服务短暂繁忙，其它常规法典仍可照常浏览。</p>' +
+      '<div class="hub-state-actions">' +
+        '<button type="button" class="hub-primary hub-state-btn ui-press" data-hub-retry>' + HUB_RETRY_ICON + '<span>重新加载</span></button>' +
+        (returnTarget.meta ? '<button type="button" class="hub-chip hub-state-btn ui-press" data-hub-return-atlas>返回法典库</button>' : '') +
+      '</div>';
+  } else if (partial) {
+    notice = '<div class="hub-notice-copy">' +
+        '<span class="hub-notice-ico" aria-hidden="true">' + HUB_WARN_ICON + '</span>' +
+        '<div class="hub-notice-text"><strong>部分共创内容暂未加载</strong><span>' + esc(state.codex.dataNotice) + '</span></div>' +
+      '</div>' +
+      '<button type="button" class="hub-chip hub-notice-retry ui-press" data-hub-retry>' + HUB_RETRY_ICON + '<span>重试</span></button>';
+  } else if (emptySquare) {
+    notice = '<div class="hub-state-emblem is-accent" aria-hidden="true">' + HUB_EMPTY_ICON + '</div>' +
+      '<h2 class="hub-state-title">广场还没有公开作品</h2>' +
+      '<p class="hub-state-desc">还没有可展示的共创作品，欢迎分享你的第一组提示词与例图。</p>' +
+      '<div class="hub-state-actions">' +
+        '<button type="button" class="hub-primary hub-state-btn ui-press" data-open-submit>＋ 投第一组作品</button>' +
+      '</div>';
+  }
+  const noticePanel = lead.querySelector('.hub-notice');
+  if (noticePanel) {
+    noticePanel.classList.toggle('is-unavailable', unavailable);
+    noticePanel.classList.toggle('is-partial', partial);
+    noticePanel.classList.toggle('is-empty', emptySquare);
+    if (unavailable) noticePanel.setAttribute('role', 'alert');
+    else if (partial) noticePanel.setAttribute('role', 'status');
+    else noticePanel.removeAttribute('role');
+  }
   drawPanel(lead, '.hub-notice', notice);
   // 筛选只更新按下状态，让指针回弹、Tab 焦点和手机横向滚动都留在原控件。
   for (const region of [nav, lead]) {
@@ -304,6 +378,7 @@ function showView(value) {
   requestAnimationFrame(placeModeIndicator);
   for (const id of ['communityHubLead', 'communityHubNav']) if ($(id)) $(id).hidden = !active;
   if (active) renderHub();
+  else document.body.classList.remove('community-unavailable', 'community-empty-square');
 }
 
 async function browse() {
@@ -319,9 +394,18 @@ async function hubClick(event) {
   if (!el) return;
   if (el.id === 'communityHubEntry' || el.hasAttribute('data-hub-retry')) {
     if (el.getAttribute('aria-busy') === 'true' || (el.id === 'communityHubEntry' && active)) return;
+    const retrying = el.hasAttribute('data-hub-retry');
     setButtonBusy(el, true);
-    try { await (el.id === 'communityHubEntry' ? browse() : actions.refresh()); }
-    finally { setButtonBusy(el, false); }
+    try {
+      await (el.id === 'communityHubEntry' ? browse() : actions.refresh());
+      if (retrying && active && isUnavailableCommunity(state.codex)) {
+        toast('仍然无法连接共创服务，请稍后再试', '!');
+      }
+    } finally { setButtonBusy(el, false); }
+    return;
+  }
+  if (el.hasAttribute('data-hub-return-atlas')) {
+    document.dispatchEvent(new CustomEvent('community:return-atlas'));
     return;
   }
   if (el.hasAttribute('data-hub-open')) return actions.openEntry(el.dataset.hubOpen);

@@ -1079,6 +1079,11 @@ function renderSearchExperience(plan, directoryOptions, searchZh) {
       actions: [{ id: 'clear-all', label: '清空整个搜索', primary: true }],
     });
   } else if (active && state.list.length === 0) {
+    if (state.codex?.id === COMMUNITY_CODEX_ID && !virtualView()
+      && (state.codex.communityStamp === 'unavailable' || (state.codex.dataNotice && !state.codex.entries?.length))) {
+      renderSearchStatus(null);
+      return;
+    }
     const count = state.relatedDirectoryCount;
     const siteEmpty = state.siteSearchView && !missingBooks && !zhNotice && !count && findCodexMeta(COMMUNITY_CODEX_ID);
     const actions = retryActions.map((action, index) => ({ ...action, primary: index === 0 }));

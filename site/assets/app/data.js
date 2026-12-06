@@ -422,9 +422,9 @@ export function codexStatusTitle(c) {
 }
 
 export function notifyCodexDataStatus(c) {
-  if (!c?.dataNotice) return;
+  if (!c?.dataNotice || c.id === 'community') return;
   const key = `data:${c.id}:${c.dataStatus}:${c.dataError || c.dataNotice}`;
   if (state.sourceNoticesShown.has(key)) return;
   state.sourceNoticesShown.add(key);
-  toast(c.dataNotice);
+  toast(c.dataNotice, '!');
 }

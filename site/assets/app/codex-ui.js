@@ -1892,6 +1892,13 @@ export function updateEmptyState(n) {
   empty.hidden = n > 0;
   if (n > 0) return;
 
+  if (state.codex?.id === 'community' && !state.favoritesView && !state.siteSearchView) {
+    if (state.codex.communityStamp === 'unavailable' || !state.codex.entries?.length) {
+      empty.hidden = true;
+      return;
+    }
+  }
+
   const q = state.query.trim();
   const updateFilter = activeUpdateFilter();
   const hasFilter = Boolean(updateFilter || state.onlyFav || state.activePath.length || q);
@@ -1930,6 +1937,17 @@ export function updateEmptyState(n) {
     title = '这个分类还没有词条';
     desc = '可以返回全部，或从上方横向分类继续逛。';
     actions.push({ label: '返回全部', action: 'show-all' });
+  } else if (state.codex?.id === 'community' && !state.favoritesView && !state.siteSearchView) {
+    const allLocked = accessHiddenCount() > 0 && !state.codex.entries.some(e => !isEntryAccessBlocked(e));
+    if (allLocked) {
+      title = '当前无可浏览的共创作品';
+      desc = '现有共创作品属于分级受限内容，开启对应权限后即可浏览。';
+      actions.push({ label: '查看解锁说明', action: 'access-hint' });
+    } else {
+      title = '当前筛选下还没有作品';
+      desc = '试试切换其它排序或分类，或清除左侧筛选查看全部共创作品。';
+      actions.push({ label: '查看全部作品', hubReset: true });
+    }
   } else if (!hasFilter) {
     desc = '当前法典暂未提供可显示的词条数据。';
   }
@@ -1938,7 +1956,9 @@ export function updateEmptyState(n) {
     `<div class="empty-mark" aria-hidden="true">—</div>` +
     `<h2>${esc(title)}</h2>` +
     `<p>${esc(desc)}</p>` +
-    (actions.length ? `<div class="empty-actions">${actions.map(a => `<button type="button" data-empty-action="${esc(a.action)}">${esc(a.label)}</button>`).join('')}</div>` : '');
+    (actions.length ? `<div class="empty-actions">${actions.map(a => a.hubReset
+      ? `<button type="button" data-hub-reset>${esc(a.label)}</button>`
+      : `<button type="button" data-empty-action="${esc(a.action)}">${esc(a.label)}</button>`).join('')}</div>` : '');
 
   empty.querySelectorAll('[data-empty-action]').forEach(btn => {
     btn.onclick = () => handleEmptyAction(btn.dataset.emptyAction);
