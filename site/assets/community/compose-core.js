@@ -68,7 +68,11 @@ export function submissionBody(group, details) {
     imagesMeta.push({
       width: item.width, height: item.height, rawTag: item.prompt, negative: item.negative,
       characterPrompts: item.characterPrompts, model: item.model,
-      params: withOriginal && item.detected ? {source:item.detected.source, via:item.detected.via} : undefined,
+      params: withOriginal && item.detected ? {
+        source: item.detected.source,
+        via: item.detected.via,
+        ...(item.detected.derived && { derived: item.detected.derived }),
+      } : undefined,
     });
   });
   fd.set('imagesMeta', JSON.stringify(imagesMeta));

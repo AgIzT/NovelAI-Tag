@@ -136,6 +136,43 @@ async function pendingRecord(id) {
   console.log('  ok  submit: NAI 原图 + 服务端验证');
 }
 
+// ---- 1b. NAI 重绘、等比放大、缩小与清空正向词的原图参数判定 ----
+{
+  const inpaintPng = makePng({ width: 1024, height: 1024, texts: {
+    Software: 'NovelAI',
+    Comment: JSON.stringify({ prompt: '1girl', uc: 'lowres', width: 1024, height: 1024, request_type: 'NativeInfillingRequest' }),
+  } });
+  const upscalePng = makePng({ width: 1664, height: 2432, texts: {
+    Software: 'NovelAI',
+    Comment: JSON.stringify({ prompt: '1girl', uc: 'lowres', width: 832, height: 1216, request_type: 'PromptGenerateRequest' }),
+  } });
+  const shrunkPng = makePng({ width: 640, height: 936, texts: {
+    Software: 'NovelAI',
+    Comment: JSON.stringify({ prompt: '1girl', uc: 'lowres', width: 832, height: 1216, request_type: 'PromptGenerateRequest' }),
+  } });
+  const hollowPng = makePng({ width: 832, height: 1216, texts: {
+    Software: 'NovelAI',
+    Comment: JSON.stringify({ prompt: '', uc: 'lowres, bad anatomy', width: 832, height: 1216, request_type: 'PromptGenerateRequest' }),
+  } });
+  const res = await submitPost(submitContext(
+    { prompt: 'derived cases', category: '画风' },
+    [
+      { thumb: makeJpg(), orig: inpaintPng },
+      { thumb: makeJpg(), orig: upscalePng },
+      { thumb: makeJpg(), orig: shrunkPng },
+      { thumb: makeJpg(), orig: hollowPng },
+    ],
+  ));
+  const data = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(data));
+  const rec = await pendingRecord(data.id);
+  assert.deepEqual(rec.images[0].params, { source: 'NovelAI', via: 'text', verified: true, derived: 'inpaint' });
+  assert.deepEqual(rec.images[1].params, { source: 'NovelAI', via: 'text', verified: true, derived: 'upscale' });
+  assert.deepEqual(rec.images[2].params, { source: 'NovelAI', via: 'text', verified: true }, '缩小图不标放大');
+  assert.equal(rec.images[3].params, undefined, '正向清空、只剩负面词的空壳原图不标已验证');
+  console.log('  ok  submit: 重绘/放大识别与空壳过滤');
+}
+
 // ---- 2. 无文本参数原图 + 客户端隐写声明：记录 verified:false ----
 let stealthId;
 {

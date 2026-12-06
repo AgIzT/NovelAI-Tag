@@ -19,7 +19,8 @@ export function resetParamsCheck() {
 export function recheckParams(item) {
   if (!item || !Array.isArray(item.images)) return;
   item.images.forEach((image, index) => {
-    if (!image?.params || image.params.verified || !image.origKey) return;
+    // 机审核出原图被改过的不复检：读得出参数也不能标回已验证。
+    if (!image?.params || image.params.verified || image.params.tampered || !image.origKey) return;
     const memo = `${item.id}:${index}`;
     if (checked.has(memo)) return;
     checked.add(memo);
@@ -36,7 +37,7 @@ export function recheckParams(item) {
 
 async function run(id, index, origKey) {
   const found = await readImageParams(await fetchAsset(origKey));
-  const params = found ? { source: found.source, via: found.via, verified: true } : null;
+  const params = found ? { source: found.source, via: found.via, verified: true, ...(found.derived && { derived: found.derived }) } : null;
   const item = sub(id);
   if (!item) return;
   const before = item.images[index]?.params ?? null;

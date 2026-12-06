@@ -245,4 +245,20 @@ setRouterActions({ applyFilter() {}, renderTree() {}, openLightbox: (...args) =>
 assert.equal(openEntryDeepLink('post-1', { imageIndex: 1, consumeLayer: true }), 'post-1');
 assert.deepEqual(state.activePath, [], '打开深链后仍能按署名浏览所有分类');
 assert.equal(opened[1], 1); assert.equal(opened[3].consumeLayer, true);
+
+const { communityParamsBadge } = await import('../site/assets/app/community-hub.js');
+assert.deepEqual(communityParamsBadge({ source: 'NovelAI', via: 'text', verified: true }),
+  { text: '✦ 原图参数已验证', derived: '', title: '' });
+assert.equal(communityParamsBadge({ source: 'NovelAI', via: 'text', verified: true, derived: 'inpaint' }).text, '原图含参数 · 重绘');
+assert.equal(communityParamsBadge({ source: 'NovelAI', via: 'text', verified: true, derived: 'upscale' }).text, '原图含参数 · 放大');
+assert.equal(communityParamsBadge({ source: 'NovelAI', via: 'text', verified: false }), null);
+assert.equal(communityParamsBadge({ source: 'NovelAI', via: 'text', verified: false, derived: 'inpaint' }), null);
+assert.equal(communityParamsBadge(null), null);
+const [derivedEntry] = adaptCommunityCodex({
+  entries: [{ ...post, id: 'derived-1', images: [
+    { file: '/r2/d1.jpg', original: '/r2/d1.png', params: { source: 'NovelAI', via: 'text', verified: true, derived: 'inpaint' } },
+  ] }],
+}, { baseURI: 'https://example.com/' }).entries;
+assert.deepEqual(derivedEntry.images[0].params, { source: 'NovelAI', via: 'text', verified: true, derived: 'inpaint' });
+
 console.log('community codex adapter, grading, cache, search, virtual views and same-image routes passed');

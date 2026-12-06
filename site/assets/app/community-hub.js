@@ -229,7 +229,7 @@ function renderHub() {
   const navStatus = unavailable ? '<small class="is-unavailable">暂不可用</small>'
     : partial ? '<small class="is-partial">部分可用</small>' : '';
   const refined = Object.keys(labels).some(key => Boolean(filters[key])) || filters.params;
-  const paramsFilter = button('仅看含原图参数', 'data-hub-filter="params" title="仅显示含已验证原图参数的作品，可与其他筛选组合"');
+  const paramsFilter = button('仅看含原图参数', 'data-hub-filter="params" title="仅显示含原图生成参数的作品（含重绘、放大），可与其他筛选组合"');
   draw(nav, '<header class="hub-nav-head"><h2>社区绘集</h2>' + navStatus + '</header>' +
     '<div class="hub-nav-body">' +
       group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
@@ -241,7 +241,7 @@ function renderHub() {
   const picks = list.filter(e => e.featured && e.image).sort((a,b) => a.id.localeCompare(b.id));
   const featured = picks.length ? picks[Math.floor(Date.now() / 86400000) % picks.length] : null;
   const activeFilters = Object.keys(labels).filter(key => filters[key] && key !== 'author').map(key => esc(filters[key]));
-  if (filters.params) activeFilters.push('含已验证参数');
+  if (filters.params) activeFilters.push('含原图参数');
   const creator = filters.author ? list.filter(e => communityAuthorKey(e) === filters.author) : [];
   const urls = [...new Set(creator.map(entry => safeHttpUrl(entry.authorUrl)).filter(Boolean))];
   draw($('communityMobileSort'), sortChips);
@@ -272,8 +272,11 @@ function renderHub() {
     const coverPrompts = lightboxImagePrompts(featured, featured.images, featured.coverIndex || 0);
     const credit = safeHttpUrl(featured.authorUrl);
     const featuredAuthorKey = communityAuthorKey(featured);
-    const verified = featured.images?.[featured.coverIndex || 0]?.params?.verified === true;
-    const features = [featured.model, verified && '原图含生成参数',
+    const coverParams = featured.images?.[featured.coverIndex || 0]?.params;
+    const verified = coverParams?.verified === true;
+    const paramFeature = coverParams?.derived === 'inpaint' ? '重绘原图含参数'
+      : coverParams?.derived === 'upscale' ? '放大原图含参数' : '原图含生成参数';
+    const features = [featured.model, verified && paramFeature,
       featured.perImagePrompts && featured.images?.length > 1 && featured.images.length + ' 张套图逐图留参'].filter(Boolean);
     spotlightMarkup = '<button type="button" class="hub-spot-image" data-hub-open="' + esc(featured.id) + '">' +
       (cover ? '<img src="' + esc(cover) + '" alt="' + esc(featured.title) + '">' : '') + '<b>精选</b></button><div class="hub-spot-copy">' +
@@ -557,6 +560,25 @@ function styleSourceRibbon({ node, item, refEntry }) {
   }).catch(() => {});
 }
 
+export function communityParamsBadge(params) {
+  if (params?.verified !== true) return null;
+  if (params.derived === 'inpaint') {
+    return {
+      text: '原图含参数 · 重绘',
+      derived: 'inpaint',
+      title: '原图经重绘或图生图处理，保留生成参数，可拖入 NovelAI 读取参考（不含底图，无法直接复刻）',
+    };
+  }
+  if (params.derived === 'upscale') {
+    return {
+      text: '原图含参数 · 放大',
+      derived: 'upscale',
+      title: '原图经放大处理，保留生成参数，可拖入 NovelAI 读取参考',
+    };
+  }
+  return { text: '✦ 原图参数已验证', derived: '', title: '' };
+}
+
 function paintCommunityCredit(entry, index) {
   const box = $('communityCreditLine');
   if (!box) return;
@@ -578,9 +600,13 @@ function paintCommunityCredit(entry, index) {
     meta.push(new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' }).format(date) + (published ? ' 公开' : ' 投稿'));
   }
   if (fromProduction) meta.push('正式站公开作品');
+  const badge = communityParamsBadge(image?.params);
+  const badgeHtml = !badge ? ''
+    : badge.derived
+      ? '<em class="hub-param-derived" title="' + esc(badge.title) + '">' + esc(badge.text) + '</em>'
+      : '<em>' + esc(badge.text) + '</em>';
   box.innerHTML = byline + (home ? '<a href="' + esc(home) + '" target="_blank" rel="noopener">主页 ↗</a>' : '') +
-    '<span>' + esc(meta.filter(Boolean).join(' · ')) + '</span>' +
-    (image?.params?.verified ? '<em>✦ 原图参数已验证</em>' : '');
+    '<span>' + esc(meta.filter(Boolean).join(' · ')) + '</span>' + badgeHtml;
 }
 
 function isArtistReturnEntry({ entry, codexId }) {

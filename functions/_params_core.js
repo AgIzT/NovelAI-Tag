@@ -326,12 +326,31 @@ function looksLikeComfyGraph(text) {
   }
 }
 
-export function paramsFromFields(fields) {
+const UPSCALE_ASPECT_TOLERANCE = 0.02;
+
+// NovelAI 局部重绘/图生图（request_type 非纯文生图）返回 'inpaint'；
+// 纯文生图但实际像素严格大于记录尺寸且近似等比返回 'upscale'；普通出图返回 ''。
+function naiDerivedKind(comment, size) {
+  if (!comment || typeof comment !== 'object') return '';
+  const req = typeof comment.request_type === 'string' ? comment.request_type.trim() : '';
+  if (req && req !== 'PromptGenerateRequest') return 'inpaint';
+  const cw = Number(comment.width), ch = Number(comment.height);
+  const aw = Number(size?.width), ah = Number(size?.height);
+  if (Number.isFinite(cw) && Number.isFinite(ch) && cw > 0 && ch > 0
+      && Number.isFinite(aw) && Number.isFinite(ah) && aw > cw && ah > ch) {
+    const ratio = cw / ch;
+    if (Math.abs((aw / ah) - ratio) / ratio <= UPSCALE_ASPECT_TOLERANCE) return 'upscale';
+  }
+  return '';
+}
+
+export function paramsFromFields(fields, actualSize = null) {
   let prompt = '';
   let negative = '';
   let source = fields.Software || fields.Source || 'PNG';
   let characterPrompts = [];
   let model = naiModel(fields.Source);
+  let derived = '';
 
   if (fields.Comment) {
     try {
@@ -341,6 +360,7 @@ export function paramsFromFields(fields) {
       negative = String(neg?.base_caption ?? comment.uc ?? comment.negative_prompt ?? '');
       characterPrompts = naiCharacters(pos, neg);
       model ||= naiModel(comment.model);
+      derived = naiDerivedKind(comment, actualSize);
       if (fields.Software === 'NovelAI' || prompt || negative) source = 'NovelAI';
     } catch {
       // 普通文本 Comment 不是错误；继续尝试 Description / parameters。
@@ -362,7 +382,9 @@ export function paramsFromFields(fields) {
 
   prompt = prompt.trim();
   negative = negative.trim();
-  if (prompt || negative || characterPrompts.length) return { prompt, negative, source, model, characterPrompts };
+  // 正向提示词与角色正向全空、只剩负面词的空壳元数据不视为有效生成参数。
+  const hasPositive = Boolean(prompt || characterPrompts.some(slot => slot.prompt));
+  if (hasPositive) return { prompt, negative, source, model, characterPrompts, ...(derived && { derived }) };
   // ComfyUI：图里有节点图参数但没有可直接填表的 prompt 文本，只识别不填
   if (looksLikeComfyGraph(fields.prompt) || looksLikeComfyGraph(fields.workflow)) {
     return { prompt: '', negative: '', source: 'ComfyUI', model: '', characterPrompts: [] };
@@ -385,7 +407,7 @@ export async function extractTextParams(buffer) {
     if (!chunks.length) return null;
     const fields = fieldsFromChunks(chunks);
     const exif = chunks.find(chunk => chunk.type === 'eXIf');
-    const result = paramsFromFields(exif ? { ...fields, ...exifFields(exif.text) } : fields);
+    const result = paramsFromFields(exif ? { ...fields, ...exifFields(exif.text) } : fields, readPngSize(buffer));
     return result ? { ...result, via: 'text' } : null;
   }
   if (kind === 'jpg' || kind === 'webp') {
@@ -484,6 +506,6 @@ export async function readStealthParams(pixels) {
     }
   }
   if (!fields) fields = { parameters: text };
-  const result = paramsFromFields(fields);
+  const result = paramsFromFields(fields, { width: pixels.width, height: pixels.height });
   return result ? { ...result, via: 'stealth', stealthMagic: payload.magic } : null;
 }

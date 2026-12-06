@@ -54,15 +54,19 @@ export function ownerRow(s) {
 }
 
 const VIAS = { text: '文本块', exif: 'EXIF', stealth: '隐写' };
+const DERIVED = { inpaint: '重绘 / 图生图', upscale: '放大' };
 
 export function paramsBlock(s, index) {
   const image = s.images?.[index];
   const p = image?.params;
   if (!p) return '<div class="note plain">图里没有读到生成参数。</div>';
-  const sig = checking.has(`${s.id}:${index}`) ? ['复检中', 'amber'] : p.verified ? ['已验证', 'green'] : ['待复检', 'amber'];
+  const sig = p.tampered ? ['原图被改动', 'red'] : checking.has(`${s.id}:${index}`) ? ['复检中', 'amber']
+    : p.verified ? (p.derived ? ['已验证 · ' + (p.derived === 'inpaint' ? '重绘' : '放大'), 'green'] : ['已验证', 'green'])
+    : ['待复检', 'amber'];
   return `<div class="params">
     <div><small>来源</small><span>${esc(p.source)}</span></div><div><small>读取方式</small><span>${esc(VIAS[p.via] || p.via)}</span></div>
     <div><small>校验</small><span class="chip ${sig[1]}">${sig[0]}</span></div>
+    ${DERIVED[p.derived] ? `<div style="grid-column:1/-1"><small>处理</small><span>${esc(DERIVED[p.derived])}</span></div>` : ''}
     <div style="grid-column:1/-1"><small>模型</small><span>${esc(image.model || '没有识别出模型')}</span></div></div>`;
 }
 

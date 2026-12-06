@@ -26,14 +26,32 @@ export const LIMITS = {
 // 原图生成参数标注：source=生成器，via=读取途径，verified=是否服务端亲自解析确认
 // （text/exif 服务端可低成本复验=true；stealth 需全图像素解码，Workers CPU 配额跑不动，
 //   只能记录客户端读取结果=false，审核后台会用同一套解析在浏览器里自动复检）
+// derived=NovelAI 重绘/图生图（inpaint）或等比放大（upscale）：原图仍含参考参数，卡片与筛选照常算入，
+// 详情页明确标出重绘/放大以区别直出复刻原图；仅在 verified:true 时透出到公开列表。
+// tampered=机审核出原图被改过（有 NovelAI 签名却验不过，正向清空或文字块被重写）：一律按未验证显示，
+// 后台复检跳过它，免得读出参数又打回已验证。只由机审写入，公开投影不带这个字段。
 export const PARAMS_VIAS = ['text', 'exif', 'stealth'];
+export const PARAMS_DERIVED = ['inpaint', 'upscale'];
 
 export function normImageParams(v) {
   if (!v || typeof v !== 'object') return null;
   const source = cleanLine(v.source, 20);
   const via = PARAMS_VIAS.includes(v.via) ? v.via : '';
   if (!source || !via) return null;
-  return { source, via, verified: !!v.verified };
+  if (v.tampered === true) return { source, via, verified: false, tampered: true };
+  const derived = PARAMS_DERIVED.includes(v.derived) ? v.derived : '';
+  return { source, via, verified: !!v.verified, ...(derived && { derived }) };
+}
+
+export function publicImageParams(v) {
+  const params = normImageParams(v);
+  if (!params) return null;
+  return {
+    source: params.source,
+    via: params.via,
+    verified: params.verified,
+    ...(params.verified && params.derived && { derived: params.derived }),
+  };
 }
 
 export function communityHttpUrl(value) {
@@ -587,7 +605,8 @@ export function toEntry(env, rec) {
       const image = { file: key ? imageUrl(env, key) : normalizeImageFile(im && im.file) };
       if (im.origKey) image.original = imageUrl(env, im.origKey);
       if (im.width && im.height) { image.width = im.width; image.height = im.height; }
-      if (im.params) image.params = im.params;
+      const params = publicImageParams(im.params);
+      if (params) image.params = params;
       Object.assign(image, imagePromptFields(im));
       if (IMAGE_LABELS.includes(im.label)) image.label = im.label;
       return image;

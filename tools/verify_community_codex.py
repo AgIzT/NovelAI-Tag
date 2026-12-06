@@ -386,6 +386,61 @@ def main():
 
         check('per-image original status and action on desktop and mobile', original_status_check)
 
+        def derived_params_check():
+            original = copy.deepcopy(Fixtures.entries)
+            try:
+                Fixtures.entries[1]['images'][0]['params'] = {'source': 'NovelAI', 'via': 'text', 'verified': True, 'derived': 'inpaint'}
+                Fixtures.entries[2]['images'][0]['params'] = {'source': 'NovelAI', 'via': 'text', 'verified': True, 'derived': 'upscale'}
+                Fixtures.entries[3]['images'][0]['params'] = {'source': 'NovelAI', 'via': 'text', 'verified': False}
+                visit('?c=community&qa=derived-params')
+                click('#communityHubNav [data-hub-filter="params"]')
+                wait_state("state.list.length === 3", 'params filter includes direct, inpaint and upscale')
+                assert set(list_ids()) == {'qa-community-001', 'qa-community-002', 'qa-community-003'}, list_ids()
+                card_badges = cdp.eval("""(() => {
+                    const out = {};
+                    for (const card of document.querySelectorAll('#masonry .hub-card')) {
+                        out[card._entry.id] = card.querySelector('.hub-spec-param')?.textContent || '';
+                    }
+                    return out;
+                })()""")
+                assert card_badges == {
+                    'qa-community-001': '✦ 参数',
+                    'qa-community-002': '✦ 参数',
+                    'qa-community-003': '✦ 参数',
+                }, card_badges
+                click('#communityHubNav [data-hub-filter="params"]')
+                wait_state("state.list.length === 5", 'params filter cleared')
+                for entry_id, expected_badge, is_derived, expected_tip, expected_status in [
+                    ('qa-community-002', '原图含参数 · 重绘', True, '经重绘/图生图，保留 NAI V5 生成参数（无法单图复刻）', '原图 ✓'),
+                    ('qa-community-003', '原图含参数 · 放大', True, '经放大处理，保留 NAI V5 生成参数', '原图 ✓'),
+                    ('qa-community-004', '', False, '可查看或保存上传图', '上传图 ✓'),
+                ]:
+                    cdp.eval(f"""(() => {{
+                        const card = [...document.querySelectorAll('#masonry .hub-card')].find(el => el._entry.id === {json.dumps(entry_id)});
+                        card.querySelector('.card-img').click();
+                    }})()""")
+                    wait_state(f"state.lightbox.entry?.id === {json.dumps(entry_id)}", f'open {entry_id}')
+                    wait_for(cdp, f"document.querySelector('#lightboxOriginalStatus')?.textContent === {json.dumps(expected_status)}", expected_status)
+                    got = cdp.eval("""(() => {
+                        const em = document.querySelector('#communityCreditLine em');
+                        return {
+                            badge: em ? em.textContent : '',
+                            derived: em ? em.classList.contains('hub-param-derived') : false,
+                            tip: document.querySelector('#lightboxTip')?.textContent || '',
+                            action: document.querySelector('#viewOriginal')?.textContent || '',
+                        };
+                    })()""")
+                    assert got['badge'] == expected_badge, (entry_id, got)
+                    assert got['derived'] == is_derived, (entry_id, got)
+                    assert got['tip'] == expected_tip, (entry_id, got)
+                    assert got['action'] == ('查看原图' if expected_badge else '查看上传图'), (entry_id, got)
+                    click('#lightboxClose')
+                return {'filteredIds': ['qa-community-001', 'qa-community-002', 'qa-community-003'], 'detailChecked': ['inpaint', 'upscale', 'tampered']}
+            finally:
+                Fixtures.entries = original
+
+        check('derived inpaint/upscale filter, card badge and detail presentation', derived_params_check)
+
         def search_check():
             visit()
             for text in ['测试画师 林青', '雾气说明', '抽象']:

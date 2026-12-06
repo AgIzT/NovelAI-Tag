@@ -296,6 +296,10 @@ ${editorSource}`;
     editor.verifyPendingParams({ ...item('historic'), catalogSource: 'production-public' });
     await nextTurn();
     assert.equal(assetCalls, 0, '仅用于预览精选的公开作品不得触发后台复检与回写');
+    editor.verifyPendingParams({ id: 'tampered', images: [{ index: 0, origKey: 'community/img/tampered/0.png',
+      params: { source: 'NovelAI', via: 'text', verified: false, tampered: true } }] });
+    await nextTurn();
+    assert.equal(assetCalls, 0, '机审核出原图被改过的图不复检，免得标回已验证');
     const assetItem = item('asset401');
     editor.verifyPendingParams(assetItem);
     await nextTurn();

@@ -2,10 +2,11 @@
 
 // 共创机审接口：土耳其服务器凭 COMMUNITY_MODERATOR_TOKEN 拉待审稿、取待审稿的原图、写回结论。
 // 口令只能碰待审稿；通过、退回是否真的执行由审核页开关决定，服务器自己只能把「自动处理」降成「只给建议」。
+// 唯一例外是 originals：给已有稿件标「原图被改过」（去掉标识）或补标「重绘/放大」，不会伪造已验证，也不动别的字段。
 
 import {
-  json, err, requireScopedToken, requireStorage, validId, cleanLine, normImageParams,
-  findCommunityRecord, writeCommunityRecord, moveCommunityRecord, hasPublicHistory,
+  json, err, requireScopedToken, requireStorage, validId, cleanLine, normImageParams, PARAMS_DERIVED,
+  findCommunityRecord, writeCommunityRecord, moveCommunityRecord, hasPublicHistory, rebuildCommunityAfterWrite,
   communityDuplicateHints, listCommunityRecords, defaultSubmissionTitle, DEFAULT_COMMUNITY_CATEGORY, PROTECTED_COMMUNITY_MEDIA_PREFIX,
 } from '../../../_lib.js';
 import {
@@ -66,6 +67,7 @@ export async function onRequestPost(context) {
   try { body = await context.request.json(); } catch { return err('请求格式错误'); }
   if (route === 'downgrade') return downgrade(context, body);
   if (route === 'amendments') return amendmentResults(context, body);
+  if (route === 'originals') return originalMarks(context, body);
   if (route) return err('未知审核接口', 404);
 
   const env = context.env;
@@ -197,6 +199,8 @@ function holdForReview(moderation, reason) {
 }
 
 // 服务器读原图隐写的结果，做法同审核页浏览器复检：读到 → 标成已验证；读不到 → 去掉标注。只改还没验证过的。
+// 条目带 tampered:true 是服务器核出原图被改过：去掉「原图参数」标识（见 _lib.js normImageParams）。
+// 条目带 derived:'inpaint'|'upscale' 是服务器核出 NovelAI 重绘或放大：保留参数并补标详情提示。
 function paramsRecheck(record, list) {
   if (!Array.isArray(list) || !list.length) return {};
   const images = (record.images || []).map(image => ({ ...image }));
@@ -205,17 +209,86 @@ function paramsRecheck(record, list) {
   for (const entry of list.slice(0, images.length)) {
     const index = Math.floor(Number(entry?.index));
     const image = images[index];
-    if (!image?.origKey || image.params?.via !== 'stealth' || image.params.verified || !Object.hasOwn(entry, 'params')) continue;
-    const params = entry.params === null ? null : normImageParams({ ...entry.params, verified: true });
-    if (entry.params !== null && params?.via !== 'stealth') continue;
-    if (params) image.params = params;
-    else {
-      delete image.params;
-      perImagePrompts = false;
+    if (!image?.origKey) continue;
+    if (Object.hasOwn(entry, 'params') && image.params?.via === 'stealth' && !image.params.verified && !image.params.tampered) {
+      const params = entry.params === null ? null : normImageParams({ ...entry.params, verified: true });
+      if (entry.params === null || params?.via === 'stealth') {
+        if (params) image.params = params;
+        else {
+          delete image.params;
+          perImagePrompts = false;
+        }
+        changed = true;
+      }
     }
-    changed = true;
+    if (entry.tampered === true) {
+      if (markTampered(image)) changed = true;
+    } else if (PARAMS_DERIVED.includes(entry.derived) && markDerived(image, entry.derived)) {
+      changed = true;
+    }
   }
   return changed ? { images, perImagePrompts } : {};
+}
+
+function markTampered(image) {
+  if (!image?.origKey || !image.params || image.params.tampered) return false;
+  image.params = normImageParams({ ...image.params, tampered: true });
+  return true;
+}
+
+function markDerived(image, derived) {
+  if (!image?.origKey || !image.params || image.params.tampered || !PARAMS_DERIVED.includes(derived)) return false;
+  if (image.params.derived === derived) return false;
+  image.params = normImageParams({ ...image.params, derived });
+  return true;
+}
+
+const MAX_MARKS = 50;
+
+// 补查工具（工具箱/共创机审/复查原图签名.bat）给已有稿件标「原图被改过」或补标「重绘/放大」。
+// origKey 必须对得上；记录里存了 contentHash 的还要和工具下载到的原图摘要一致，图换过就不标。
+async function originalMarks(context, body) {
+  const env = context.env;
+  const marks = Array.isArray(body?.marks) ? body.marks.slice(0, MAX_MARKS) : [];
+  if (!marks.length) return err('没有要写入的标记');
+  const results = [];
+  let rebuild = false;
+  for (const mark of marks) {
+    const id = String(mark?.id || '');
+    const index = Math.floor(Number(mark?.index));
+    const hasDerived = Object.hasOwn(mark || {}, 'derived') && mark.derived !== undefined && mark.derived !== '';
+    const derived = hasDerived ? String(mark.derived) : '';
+    const result = { id: cleanLine(id, 40), index: Number.isFinite(index) ? index : -1 };
+    try {
+      if (!validId(id) || !Number.isFinite(index) || index < 0) throw httpError('无效的标记');
+      if (hasDerived && !PARAMS_DERIVED.includes(derived)) throw httpError('无效的标记');
+      const found = await findCommunityRecord(env, id, ['pending', 'approved', 'hidden']);
+      if (!found || found.record.withdrawnAt) throw httpError('稿件不在', 404);
+      const images = (found.record.images || []).map(image => ({ ...image }));
+      const image = images[index];
+      if (!image?.origKey || image.origKey !== String(mark.origKey || '')) throw httpError('原图已变化', 409);
+      if (image.contentHash && image.contentHash !== String(mark.contentHash || '')) throw httpError('原图已变化', 409);
+      const applied = hasDerived ? markDerived(image, derived) : markTampered(image);
+      if (!applied) {
+        // 已标过：上次公开列表可能没同步上，工具重发时补一次重建。
+        const already = hasDerived ? image.params?.derived === derived : Boolean(image.params?.tampered);
+        if (found.status === 'approved' && already) rebuild = true;
+        results.push({ ...result, ok: true, changed: false });
+        continue;
+      }
+      const saved = await writeCommunityRecord(env, found.status, { ...found.record, images }, found);
+      if (found.status === 'approved' || hasPublicHistory(saved)) rebuild = true;
+      results.push({ ...result, ok: true, changed: true });
+    } catch (e) {
+      results.push({ ...result, ok: false, status: e.status || 503, error: e.message || '写入失败' });
+    }
+  }
+  let syncError = '';
+  if (rebuild) {
+    try { await rebuildCommunityAfterWrite(env); }
+    catch (e) { syncError = e.message || '公开列表同步未确认'; }
+  }
+  return json({ ok: true, results, ...(syncError && { syncError }) });
 }
 
 // 只给服务器读待审稿自己的图，别的稿件（含已退回、已删除）的图读不到。

@@ -877,6 +877,10 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.equal(lightboxOriginalCopy('ready', true).tip, '可拖入 NovelAI 读取生成参数');
   assert.match(lightboxOriginalCopy('ready', false).tip, /不提供可读取的生成参数/);
   assert.equal(lightboxOriginalCopy('ready', true, 'NoobXL V').tip, '原图保留 NoobXL V 生成参数');
+  assert.equal(lightboxOriginalCopy('ready', true, 'NAI v4.5', false, 'inpaint').tip, '经重绘/图生图，保留 NAI v4.5 生成参数（无法单图复刻）');
+  assert.equal(lightboxOriginalCopy('ready', true, '', false, 'inpaint').tip, '经重绘/图生图，可拖入 NovelAI 读取参数（无法单图复刻）');
+  assert.equal(lightboxOriginalCopy('ready', true, 'NAI v4.5', false, 'upscale').tip, '经放大处理，保留 NAI v4.5 生成参数');
+  assert.equal(lightboxOriginalCopy('ready', true, '', false, 'upscale').tip, '经放大处理，可拖入 NovelAI 读取生成参数');
   assert.equal(lightboxOriginalCopy('loading', true, 'NoobXL V').tip, '原图加载中');
   assert.equal(lightboxOriginalCopy('loading', true).tip, '原图加载中，加载完可拖入 NovelAI');
   assert.match(lightboxOriginalCopy('ready', false, 'NoobXL V').tip, /不提供可读取的生成参数/);

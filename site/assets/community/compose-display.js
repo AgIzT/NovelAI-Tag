@@ -26,6 +26,7 @@ export function bylineAvatarHtml(user, anonymous) {
 }
 
 const channels = {text:'PNG 文本块', exif:'EXIF', stealth:'隐写'};
+const derivedLabels = {inpaint:'重绘', upscale:'放大'};
 const evidence = {画风:'画师串', 构图:'镜头词', 服装:'服装词', 动作:'动作词', 场景:'环境词', 人物:'人物或角色词'};
 
 // 投稿、读图弹窗的样式按需插入。返回加载完成的 Promise（最多等 0.5 秒），打开弹窗前先等它，
@@ -51,7 +52,7 @@ export function loadDialogStyles() {
 export function sourceLabel(meta) {
   if (!meta) return '未读到参数 · 手动填写';
   const source = meta.model || meta.source || '原图';
-  return [source, channels[meta.via]].filter(Boolean).join(' · ');
+  return [source, channels[meta.via], derivedLabels[meta.derived]].filter(Boolean).join(' · ');
 }
 
 export function categoryReason(item, category) {

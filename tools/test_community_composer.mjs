@@ -17,6 +17,26 @@ assert.deepEqual(paramsFromFields(fields),expected);
 assert.equal(paramsFromFields({...fields,Source:'NovelAI'}).model,'');
 assert.equal(paramsFromFields({...fields,Source:'NovelAI Diffusion V5 Full'}).model,'NAI v5');
 assert.equal(paramsFromFields({workflow:'{"nodes":[]}'}).source,'ComfyUI');
+assert.equal(paramsFromFields({
+  Software:'NovelAI',
+  Comment:JSON.stringify({prompt:'portrait',width:832,height:1216,request_type:'NativeInfillingRequest'}),
+},{width:832,height:1216}).derived,'inpaint');
+assert.equal(paramsFromFields({
+  Software:'NovelAI',
+  Comment:JSON.stringify({prompt:'portrait',width:832,height:1216,request_type:'Img2ImgRequest'}),
+},{width:1467,height:2144}).derived,'inpaint');
+assert.equal(paramsFromFields({
+  Software:'NovelAI',
+  Comment:JSON.stringify({prompt:'portrait',width:832,height:1216,request_type:'PromptGenerateRequest'}),
+},{width:1664,height:2432}).derived,'upscale');
+assert.equal(paramsFromFields({
+  Software:'NovelAI',
+  Comment:JSON.stringify({prompt:'portrait',width:832,height:1216,request_type:'PromptGenerateRequest'}),
+},{width:640,height:936}).derived,undefined);
+assert.equal(paramsFromFields({
+  Software:'NovelAI',
+  Comment:JSON.stringify({prompt:'',uc:'lowres',width:832,height:1216}),
+},{width:832,height:1216}),null);
 
 function tiffUserComment(fields) {
   const text = Buffer.concat([Buffer.from('ASCII\0\0\0'),Buffer.from(JSON.stringify(fields))]);

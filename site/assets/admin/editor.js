@@ -257,8 +257,10 @@ function feedbackProgressHint(progressStatus) {
 function paramsBadgeText(params) {
   if (!params) return '';
   const source = params.source || '未知来源';
-  if (params.verified) return `✦ 参数已验证 · ${source}${params.via === 'stealth' ? '（隐写）' : ''}`;
-  return `✦ 参数待复检 · ${source}（隐写声明）`;
+  if (params.tampered) return `原图被改动 · ${source}`;
+  const suffix = params.derived === 'inpaint' ? ' · 重绘' : params.derived === 'upscale' ? ' · 放大' : '';
+  if (params.verified) return `✦ 参数已验证${suffix} · ${source}${params.via === 'stealth' ? '（隐写）' : ''}`;
+  return `✦ 参数待复检${suffix} · ${source}（隐写声明）`;
 }
 
 function renderImageGallery(images, coverIndex, title, itemId = '', viewOnly = false) {
@@ -361,7 +363,7 @@ export function verifyPendingParams(item) {
   if (isCatalogItem(item) || !Array.isArray(item?.images)) return;
   for (const image of item.images) {
     const index = Number(image && image.index || 0);
-    if (!image || !image.params || image.params.verified || !image.origKey) continue;
+    if (!image || !image.params || image.params.verified || image.params.tampered || !image.origKey) continue;
     const memoKey = `${item.id}:${index}`;
     if (paramsChecked.has(memoKey)) continue;
     paramsChecked.add(memoKey);
@@ -379,7 +381,7 @@ export function verifyPendingParams(item) {
 async function recheckImageParams(item, image, index) {
   const blob = await fetchCommunityAsset(image.origKey);
   const found = await readImageParams(blob);
-  const params = found ? { source: found.source, via: found.via, verified: true } : null;
+  const params = found ? { source: found.source, via: found.via, verified: true, ...(found.derived && { derived: found.derived }) } : null;
   await mutateCommunity('params', { id: item.id, imageIndex: index, params });
   image.params = params; // item 是 state 引用，后续重渲染直接生效
   updateParamsBadgeDom(item.id, index, params);

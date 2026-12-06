@@ -129,6 +129,8 @@ async function updateImageParams(env, body, operation) {
   const index = Math.floor(Number(body.imageIndex));
   const images = found.record.images || [];
   if (!Number.isFinite(index) || index < 0 || index >= images.length) throw httpError('图片序号无效');
+  // 机审核出原图被改过的图不收复检结论：读得出参数也不能再标回已验证。
+  if (images[index].params?.tampered) return { action: 'params', item: await adminItem(env, found.record, found.status) };
   const params = body.params == null ? null : normImageParams(body.params);
   if (body.params != null && !params) throw httpError('参数标注格式无效');
   if (params) images[index].params = params;

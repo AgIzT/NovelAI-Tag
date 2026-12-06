@@ -275,11 +275,18 @@ export async function onRequestPost(context) {
         const found = await extractTextParams(origBuf.buffer).catch(() => null);
         if (found) {
           image.parsed = found;
-          image.params = { source: cleanLine(found.source, 20) || 'PNG', via: found.via, verified: true };
+          image.params = {
+            source: cleanLine(found.source, 20) || 'PNG',
+            via: found.via,
+            verified: true,
+            ...(found.derived && { derived: found.derived }),
+          };
         } else {
           // 服务端没读到 → 只接受客户端的隐写声明（text/exif 声明服务端读不到即视为无效）
           const claim = normImageParams(metas[i].params);
-          if (claim && claim.via === 'stealth') image.params = { ...claim, verified: false };
+          if (claim && claim.via === 'stealth') {
+            image.params = { source: claim.source, via: claim.via, verified: false, ...(claim.derived && { derived: claim.derived }) };
+          }
         }
       }
     }

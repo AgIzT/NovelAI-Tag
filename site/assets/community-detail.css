@@ -181,6 +181,11 @@ html.motion-off .masonry > .card.hub-is-pick:not(.depth-live)::after { animation
   font:750 12px/1.4 var(--font-ui); cursor:pointer;
 }
 .hub-detail-meta em { color:var(--accent); font-style:normal; font-size:11px }
+.hub-detail-meta .hub-param-derived {
+  display:inline-flex; align-items:center; padding:1px 7px; border-radius:99px;
+  color:var(--text); background:var(--tagbg); border:1px solid var(--line);
+  font-weight:700; line-height:1.45;
+}
 .hub-detail-meta a:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 @media(hover:hover) {
   :is(.hub-source-ribbon,.hub-detail-source,.hub-detail-author):not(:disabled):hover { box-shadow:0 0 0 2px var(--accent-glow) }

@@ -7,7 +7,7 @@ import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
 import { onRequestGet as modGet, onRequestPost as modPost } from '../functions/api/moderate/community/[[path]].js';
 import { notifyCommunitySubmission } from '../functions/_community-notify.js';
-import { findCommunityRecord, moveCommunityRecord, LIMITS } from '../functions/_lib.js';
+import { findCommunityRecord, moveCommunityRecord, LIMITS, normImageParams, publicImageParams, toEntry } from '../functions/_lib.js';
 import {
   MODERATION_HEARTBEAT_KEY, MODERATION_REJECT_REASONS, MODERATION_SETTINGS_KEY,
   relayFailedHold, countRelayFailedHolds, requestModerationRerun, moderationDigest, normalizeModeration,
@@ -482,6 +482,108 @@ item = (await pull()).items.find(candidate => candidate.id === unavailableOrigin
 await write([verdict(item, 'hold', { params: [{ index: 0 }] })]);
 assert.equal((await findCommunityRecord(env, unavailableOriginal.id)).record.images[0].params?.via, 'stealth',
   '未得到复检结果时保留尚未验证的标注');
+
+// ---- 原图被改过：去掉「原图参数」标识 ----
+{
+  const textParams = { source: 'NovelAI', via: 'text', verified: true };
+  assert.deepEqual(normImageParams({ ...textParams, tampered: true }), { source: 'NovelAI', via: 'text', verified: false, tampered: true },
+    '被改过的原图一律按未验证');
+  assert.deepEqual(normImageParams({ ...textParams, derived: 'inpaint', tampered: true }), { source: 'NovelAI', via: 'text', verified: false, tampered: true },
+    '被改过同时去掉衍生标记');
+  assert.deepEqual(normImageParams({ ...textParams, derived: 'inpaint' }), { ...textParams, derived: 'inpaint' });
+  assert.deepEqual(normImageParams({ ...textParams, derived: 'upscale' }), { ...textParams, derived: 'upscale' });
+  assert.deepEqual(normImageParams({ ...textParams, derived: 'crop' }), textParams, '未知衍生类型忽略');
+  assert.deepEqual(normImageParams({ ...textParams, tampered: 'yes' }), textParams, '只认 true');
+  assert.deepEqual(publicImageParams({ ...textParams, tampered: true }), { source: 'NovelAI', via: 'text', verified: false });
+  assert.deepEqual(publicImageParams({ ...textParams, derived: 'inpaint' }), { ...textParams, derived: 'inpaint' },
+    '已验证参数的衍生类型透出到公开投影');
+  assert.deepEqual(publicImageParams({ source: 'NovelAI', via: 'stealth', verified: false, derived: 'upscale' }),
+    { source: 'NovelAI', via: 'stealth', verified: false }, '未验证隐写不公开透出衍生类型');
+
+  const hash = 'a'.repeat(64);
+  const seedImage = (id, params) => ({ key: `community/img/${id}/1.webp`, origKey: `community/img/${id}/1.orig.png`,
+    width: 832, height: 1216, contentHash: hash, params });
+  const seed = async (status, params, extra = {}) => {
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    await seedRecord(env, 'community', status, { id, title: '原图签名', prompt: '1girl', status, createdAt: now, updatedAt: now,
+      images: [seedImage(id, params)], ...(status === 'approved' && { reviewedAt: now, publishedAt: now, firstPublishedAt: now }), ...extra });
+    return id;
+  };
+
+  // 机审写回：条目带 tampered 就标上；旧协议不动；隐写复检不会把被改过的图标回已验证
+  const tamperedPending = await seed('pending', textParams);
+  item = (await pull()).items.find(candidate => candidate.id === tamperedPending);
+  await write([verdict(item, 'hold', { params: [{ index: 0, tampered: true }] })], { legacy: true });
+  assert.deepEqual((await findCommunityRecord(env, tamperedPending)).record.images[0].params, textParams, '旧协议写回不标');
+  item = (await pull()).items.find(candidate => candidate.id === tamperedPending);
+  await write([verdict(item, 'hold', { params: [{ index: 0, tampered: true }] })]);
+  let saved = (await findCommunityRecord(env, tamperedPending)).record;
+  assert.deepEqual(saved.images[0].params, { source: 'NovelAI', via: 'text', verified: false, tampered: true });
+  assert.equal(toEntry(env, saved).images[0].params.tampered, undefined, '公开投影不带被改标记');
+
+  const stealthTampered = await seed('pending', { source: 'NovelAI', via: 'stealth', verified: false, tampered: true });
+  item = (await pull()).items.find(candidate => candidate.id === stealthTampered);
+  await write([verdict(item, 'hold', { params: [{ index: 0, params: { source: 'NovelAI', via: 'stealth' } }] })]);
+  assert.equal((await findCommunityRecord(env, stealthTampered)).record.images[0].params.verified, false, '隐写复检不改被改过的图');
+
+  // 后台浏览器复检的结论也不收
+  assert.equal((await admin('params', { id: tamperedPending, imageIndex: 0, params: textParams })).status, 200);
+  assert.equal((await findCommunityRecord(env, tamperedPending)).record.images[0].params.tampered, true, '后台复检不把被改过的图标回已验证');
+
+  // 补查接口：给已公开稿件标上，重建公开列表
+  const published = await seed('approved', textParams);
+  const mark = { id: published, index: 0, origKey: `community/img/${published}/1.orig.png`, contentHash: hash };
+  const marks = async (list, options = {}) => mod('originals', { method: 'POST', body: { marks: list }, ...options });
+  assert.equal((await marks([mark], { token: env.ADMIN_TOKEN })).status, 401, '只认审核口令');
+  assert.equal((await marks([])).status, 400);
+  let replied = await (await marks([{ ...mark, origKey: 'community/img/other/1.orig.png' }, { ...mark, contentHash: 'b'.repeat(64) }])).json();
+  assert.deepEqual(replied.results.map(row => [row.ok, row.status]), [[false, 409], [false, 409]], '原图换过就不标');
+  assert.equal((await findCommunityRecord(env, published)).record.images[0].params.verified, true);
+  replied = await (await marks([mark])).json();
+  assert.deepEqual(replied.results.map(row => [row.ok, row.changed]), [[true, true]]);
+  saved = await findCommunityRecord(env, published);
+  assert.equal(saved.status, 'approved');
+  assert.equal(saved.record.images[0].params.tampered, true);
+  const snapshot = await (await env.STRINGS_BUCKET.get('community/community.json')).json();
+  assert.deepEqual(snapshot.entries.find(row => row.id === published).images[0].params, { source: 'NovelAI', via: 'text', verified: false },
+    '公开列表跟着去掉标识');
+  await env.STRINGS_BUCKET.delete('community/community.json');
+  const revision = (await findCommunityRecord(env, published)).revision;
+  replied = await (await marks([mark])).json();
+  assert.deepEqual(replied.results.map(row => [row.ok, row.changed]), [[true, false]], '已标过的不重复写');
+  assert.equal((await findCommunityRecord(env, published)).revision, revision);
+  assert.ok(await env.STRINGS_BUCKET.get('community/community.json'), '重发已标过的已公开稿，补一次公开列表重建');
+  const gone = await (await marks([{ ...mark, id: crypto.randomUUID() }])).json();
+  assert.equal(gone.results[0].status, 404);
+
+  // 机审写回 & 补查接口：补标重绘 / 放大，重建公开列表并保持幂等，不覆盖已标篡改的图
+  const derivedPending = await seed('pending', textParams);
+  item = (await pull()).items.find(candidate => candidate.id === derivedPending);
+  await write([verdict(item, 'hold', { params: [{ index: 0, derived: 'inpaint' }] })]);
+  assert.deepEqual((await findCommunityRecord(env, derivedPending)).record.images[0].params, { ...textParams, derived: 'inpaint' });
+
+  const stealthUpscale = await seed('pending', { source: 'NovelAI', via: 'stealth', verified: false });
+  item = (await pull()).items.find(candidate => candidate.id === stealthUpscale);
+  await write([verdict(item, 'hold', { params: [{ index: 0, params: { source: 'NovelAI', via: 'stealth', derived: 'upscale' }, derived: 'upscale' }] })]);
+  assert.deepEqual((await findCommunityRecord(env, stealthUpscale)).record.images[0].params,
+    { source: 'NovelAI', via: 'stealth', verified: true, derived: 'upscale' });
+
+  const derivedPublished = await seed('approved', textParams);
+  const derivedMark = { id: derivedPublished, index: 0, origKey: `community/img/${derivedPublished}/1.orig.png`, contentHash: hash, derived: 'upscale' };
+  replied = await (await marks([{ ...derivedMark, derived: 'bad' }])).json();
+  assert.deepEqual([replied.results[0].ok, replied.results[0].status], [false, 400], '非法 derived 拒绝');
+  replied = await (await marks([derivedMark])).json();
+  assert.deepEqual(replied.results.map(row => [row.ok, row.changed]), [[true, true]]);
+  const derivedSnap = await (await env.STRINGS_BUCKET.get('community/community.json')).json();
+  assert.deepEqual(derivedSnap.entries.find(row => row.id === derivedPublished).images[0].params,
+    { source: 'NovelAI', via: 'text', verified: true, derived: 'upscale' }, '公开列表带出放大标记');
+  replied = await (await marks([derivedMark])).json();
+  assert.deepEqual(replied.results.map(row => [row.ok, row.changed]), [[true, false]], '重复补标幂等');
+  replied = await (await marks([{ ...mark, derived: 'inpaint' }])).json();
+  assert.deepEqual(replied.results.map(row => [row.ok, row.changed]), [[true, false]], '已标篡改的图不被补成重绘');
+  assert.equal((await findCommunityRecord(env, published)).record.images[0].params.tampered, true);
+}
 
 // ---- 投稿限频 ----
 // 只跑了 0004、没跑 0008：限频写不进去，照常收稿

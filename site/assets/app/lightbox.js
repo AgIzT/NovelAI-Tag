@@ -1540,7 +1540,7 @@ export function renderCharacterPrompts(entry, { prompts: source = entry?.charact
   container.querySelectorAll('pre').forEach(syncPromptFold);
 }
 
-export function lightboxOriginalCopy(status, readable, exampleModel = '', unverifiedUpload = false) {
+export function lightboxOriginalCopy(status, readable, exampleModel = '', unverifiedUpload = false, derived = '') {
   if (unverifiedUpload) {
     if (status === 'loading') return { label: '上传图加载中…', tip: '上传图加载中' };
     if (status === 'ready') return { label: '上传图 ✓', tip: '可查看或保存上传图' };
@@ -1564,12 +1564,21 @@ export function lightboxOriginalCopy(status, readable, exampleModel = '', unveri
     };
   }
   if (status === 'ready') {
-    return {
-      label: '原图 ✓',
-      tip: readable
-        ? (model ? `原图保留 ${model} 生成参数` : '可拖入 NovelAI 读取生成参数')
-        : '原图可查看或保存；此来源不提供可读取的生成参数',
-    };
+    let tip;
+    if (!readable) {
+      tip = '原图可查看或保存；此来源不提供可读取的生成参数';
+    } else if (derived === 'inpaint') {
+      tip = model
+        ? `经重绘/图生图，保留 ${model} 生成参数（无法单图复刻）`
+        : '经重绘/图生图，可拖入 NovelAI 读取参数（无法单图复刻）';
+    } else if (derived === 'upscale') {
+      tip = model
+        ? `经放大处理，保留 ${model} 生成参数`
+        : '经放大处理，可拖入 NovelAI 读取生成参数';
+    } else {
+      tip = model ? `原图保留 ${model} 生成参数` : '可拖入 NovelAI 读取生成参数';
+    }
+    return { label: '原图 ✓', tip };
   }
   if (status === 'failed') {
     return { label: '原图加载失败', tip: '原图加载失败；当前缩略图不含生成参数' };
@@ -1637,7 +1646,7 @@ function placeOriginalStatus() {
   statusEl.style.bottom = `${Math.round(s.bottom - i.bottom + 10)}px`;
 }
 
-function applyOriginalPresentation(seq, status, readable, exampleModel, unverifiedUpload) {
+function applyOriginalPresentation(seq, status, readable, exampleModel, unverifiedUpload, derived = '') {
   if (seq !== lbSeq) return;
   clearTimeout(lbOriginalStatusTimer);
   lbOriginalStatusTimer = 0;
@@ -1647,7 +1656,7 @@ function applyOriginalPresentation(seq, status, readable, exampleModel, unverifi
   $('#lightbox').dataset.original = readable ? status : '';
   const statusEl = $('#lightboxOriginalStatus');
   const tip = $('#lightboxTip') || document.querySelector('.lightbox-tip');
-  const copy = lightboxOriginalCopy(status, readable, exampleModel, unverifiedUpload);
+  const copy = lightboxOriginalCopy(status, readable, exampleModel, unverifiedUpload, derived);
   if (statusEl) {
     statusEl.hidden = false;
     statusEl.dataset.state = status;
@@ -1766,9 +1775,10 @@ export function renderLightbox() {
   img.style.removeProperty('--lb-original-width');
   const unverifiedUpload = Boolean(e.communityId && hasOriginal && item.params?.verified !== true);
   const readableOriginal = hasOriginal && !unverifiedUpload && !document.body.classList.contains('local-edition');
+  const derivedOriginal = readableOriginal && e.communityId ? String(item.params?.derived || '') : '';
   const exampleModel = String((e.communityId && (item?.model || e.model))
     || findCodexMeta(lightboxEntrySourceId(e))?.exampleModel || '').trim();
-  const presentOriginal = status => applyOriginalPresentation(seq, status, readableOriginal, exampleModel, unverifiedUpload);
+  const presentOriginal = status => applyOriginalPresentation(seq, status, readableOriginal, exampleModel, unverifiedUpload, derivedOriginal);
   img.onload = null;
   img.onerror = emptyImage ? null : () => {
     if (seq !== lbSeq) return;
