@@ -1,4 +1,4 @@
-/* Atlas Icons 统一双色微底动态图标体系 + 长按危险确认 + 非扩散换肤防闪锁。
+/* Atlas Icons 统一双色微底动态图标体系与非扩散换肤防闪锁。
    所有动效时长与曲线均消费 tokens.css 的 --dur-* / --ease-*（tools/check_motion_tokens.py 守卫），
    并严格尊重 prefers-reduced-motion 与 html.motion-off。 */
 
@@ -32,8 +32,7 @@ svg.ai-ico{stroke-width:var(--ic-stroke,1.85)}
 .is-pink .ai-ico .ic-tint,
 .community-like-btn .ai-ico .ic-tint{fill:var(--new)}
 .is-danger .ai-ico .ic-tint,
-.hide-card-btn .ai-ico .ic-tint,
-.ui-hold-btn .ai-ico .ic-tint{fill:var(--danger)}
+.hide-card-btn .ai-ico .ic-tint{fill:var(--danger)}
 .is-ok .ai-ico .ic-tint{fill:var(--ok)}
 /* 图上暗底磨砂按钮（放大查看）：白色微底确保在任意深浅图上都通透可读 */
 .zoom-btn .ai-ico .ic-tint{fill:#fff;opacity:.14}
@@ -56,7 +55,6 @@ body.density-compact .hide-card-btn .ai-ico{width:14px;height:14px}
 .lb-fold .ai-ico{width:16px;height:16px}
 .lightbox-more .ai-ico{width:18px;height:18px}
 .community-like-btn .ai-ico{width:16px;height:16px}
-.ui-hold-btn .ai-ico{width:15px;height:15px}
 @media (hover:none),(pointer:coarse){
   .zoom-btn .ai-ico{width:17px;height:17px}
 }
@@ -283,8 +281,7 @@ body.dark :is(.theme-btn,#themeMenuBtn):is(:hover,:focus-visible) .ic-theme-rays
   transform-box:view-box;transform-origin:19px 7.5px;
   transition:transform var(--dur-medium) var(--ease-jelly);
 }
-:is(button,.ui-hold-btn):is(:hover,:focus-visible) .ic-trash-lid{transform:rotate(20deg) translateY(-1px)}
-.ui-hold-btn.is-holding .ic-trash-lid{transform:rotate(32deg) translateY(-1.5px)}
+button:is(:hover,:focus-visible) .ic-trash-lid{transform:rotate(20deg) translateY(-1px)}
 
 /* 16. panel：灯箱侧栏折叠——竖隔线平移 + 双色填充贴右锚点缩放 */
 .ic-pane-div{transition:transform var(--dur-medium) var(--ease-spring)}
@@ -307,79 +304,17 @@ body.dark :is(.theme-btn,#themeMenuBtn):is(:hover,:focus-visible) .ic-theme-rays
   45%{transform:translateY(-2.8px)}
 }
 
-/* ---------- 4. 危险操作长按确认（Hold-to-Confirm，借鉴 hub #6） ---------- */
-.ui-hold-btn{
-  --hold-p:0%;
-  position:relative;overflow:hidden;isolation:isolate;
-  display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  user-select:none;-webkit-user-select:none;touch-action:manipulation;
-}
-.ui-hold-btn::before{
-  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
-  background:var(--danger);
-  clip-path:inset(0 calc(100% - var(--hold-p)) 0 0);
-  opacity:.24;
-  transition:opacity var(--dur-fast) ease;
-}
-/* 原本就是实心红底的按钮（如 #favoritesReplaceConfirmBtn / .tag-relay-inline-action-buttons .is-danger），
-   长按时用深半透明推进层，在红底上照样清晰读出进度 */
-.ui-hold-btn.is-danger::before{
-  background:rgba(16,8,14,.34);
-  opacity:1;
-}
-.ui-hold-btn.is-holding{
-  scale:.97!important;
-}
-.ui-hold-btn.is-holding::before{opacity:.34}
-.ui-hold-btn.is-danger.is-holding::before{opacity:1}
-.ui-hold-btn.is-holding .ai-ico{
-  animation:uiHoldTremor 220ms linear infinite;
-}
-.ui-hold-btn .ui-hold-label{
-  display:inline-flex;align-items:center;gap:5px;
-}
-.ui-hold-btn .ui-hold-hint{
-  display:inline-grid;align-items:center;justify-items:center;
-  font-family:var(--font-prompt);font-size:.86em;font-weight:700;opacity:.82;
-  font-variant-numeric:tabular-nums;
-}
-.ui-hold-btn .ui-hold-hint-sizer,
-.ui-hold-btn .ui-hold-hint-live{
-  grid-area:1/1;white-space:nowrap;
-}
-.ui-hold-btn .ui-hold-hint-sizer{
-  visibility:hidden;pointer-events:none;
-}
-.ui-hold-btn.is-danger-outline{
-  border-color:color-mix(in srgb,var(--danger) 38%,var(--line));
-  color:var(--danger-text);
-}
-.ui-hold-btn.is-danger-outline:hover:not(:disabled){
-  border-color:var(--danger);
-  background:var(--danger-soft);
-  color:var(--danger-text);
-}
-@keyframes uiHoldTremor{
-  0%,100%{translate:0 0}
-  25%{translate:-1px .4px}
-  75%{translate:1px -.4px}
-}
-
-/* ---------- 5. 减少动态效果与 motion-off 守卫 ---------- */
+/* ---------- 4. 减少动态效果与 motion-off 守卫 ---------- */
 @media (prefers-reduced-motion:reduce){
-  .ai-ico,.ai-ico *,.announce-count,.hub-card-like::after,.ui-hold-btn,.ui-hold-btn::before{
+  .ai-ico,.ai-ico *,.announce-count,.hub-card-like::after{
     animation:none!important;
     transition:none!important;
   }
-  .ui-hold-btn.is-holding{scale:1!important}
 }
 html.motion-off .ai-ico,
 html.motion-off .ai-ico *,
 html.motion-off .announce-count,
-html.motion-off .hub-card-like::after,
-html.motion-off .ui-hold-btn,
-html.motion-off .ui-hold-btn::before{
+html.motion-off .hub-card-like::after{
   animation:none!important;
   transition:none!important;
 }
-html.motion-off .ui-hold-btn.is-holding{scale:1!important}

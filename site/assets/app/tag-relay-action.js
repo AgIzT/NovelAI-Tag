@@ -1,7 +1,4 @@
-/* 中转站内的轻量确认 / 命名条。它留在侧栏文档流里，不打开浏览器原生
-   prompt / confirm，也不再叠一层模态框打断连续编排。危险操作（danger: true）接入
-   0.75s 长按确认，避免误点清空或删除。 */
-import { bindHoldConfirm } from './hold-confirm.js';
+/* 中转站内的轻量确认 / 命名条，留在侧栏文档流里。危险操作初始聚焦「取消」。 */
 
 let refs = null;
 let pending = null;
@@ -9,7 +6,6 @@ let lastTrigger = null;
 
 function finish(value, { restoreFocus = true } = {}) {
   if (!pending || !refs) return;
-  refs.confirmHold?.cancel();
   const { resolve } = pending;
   pending = null;
   // 退场期间保留完整内容与高度；下一次 request 再重置，避免逐行塌掉。
@@ -23,7 +19,7 @@ function finish(value, { restoreFocus = true } = {}) {
 
 /* 收栏 / 切页签时把没走完的确认条收掉。这条 form 在侧栏内复用，
    既不随页签隐藏也不随收栏销毁，留着就会在下一次打开时原样浮现。
-   ⚠ 危险的是「清空最近复制」「清空复制历史」「删除方案」这三条 danger 操作：
+   删除、清空或放弃草稿的确认都应当随栏收起：
    用户以为自己已经放弃了，回来随手点一下「确认」就真执行。
    一律按「取消」收尾（resolve(null)），调用方的 `if (!accepted) return` 会照常生效，
    不会留下悬空的 promise；焦点不还，因为要还回去的那个按钮马上就要被 inert / hidden。 */
@@ -52,12 +48,6 @@ export function setupRelayAction(root = document) {
   // 局部命名可临时放到操作条旁；其它确认仍从这个原位展开。
   refs.slot = document.createComment('relay action');
   refs.root.before(refs.slot);
-  refs.confirmHold = bindHoldConfirm(refs.confirm, {
-    duration: 750,
-    enabled: false,
-    icon: 'trash',
-    hint: '按住 0.75s',
-  });
   refs.root.addEventListener('submit', event => {
     event.preventDefault();
     if (refs.inputWrap.hidden) finish(true);
@@ -99,10 +89,8 @@ export function requestRelayAction({
   refs.title.textContent = String(title || '确认操作');
   refs.message.textContent = String(message || '');
   refs.message.hidden = !message;
-  const label = String(confirmLabel || '确认');
+  refs.confirm.textContent = String(confirmLabel || '确认');
   refs.confirm.classList.toggle('is-danger', Boolean(danger));
-  if (refs.confirmHold) refs.confirmHold.setEnabled(Boolean(danger), label);
-  else refs.confirm.textContent = label;
   refs.inputWrap.hidden = !input;
   refs.input.value = input ? String(input.value || '') : '';
   if (input) {
@@ -112,7 +100,7 @@ export function requestRelayAction({
   refs.root.hidden = false;
   const promise = new Promise(resolve => { pending = { resolve }; });
   queueMicrotask(() => {
-    const target = input ? refs.input : refs.confirm;
+    const target = input ? refs.input : (danger ? refs.cancel : refs.confirm);
     target.focus({ preventScroll: true });
     if (input && input.select !== false) target.select();
   });

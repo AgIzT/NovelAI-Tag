@@ -326,6 +326,7 @@ export function renderHistoryPanel() {
   if (resumeDesc) resumeDesc.textContent = browseDesc(state.lastBrowse);
   if (resume) resume.disabled = !state.lastBrowse || Boolean(resumeLocked);
   const clearBtn = $('#clearRecent');
+  const clearConfirmBtn = $('#recentClearSubmit');
   const preferences = getBlockingPreferences();
   const accessibleEntries = state.recentEntries.filter(item => !isHistoryItemLocked(item));
   const checked = accessibleEntries.map(item => ({ item, visibility: historyContentVisibility(item, preferences) }));
@@ -333,6 +334,7 @@ export function renderHistoryPanel() {
   const pending = checked.some(item => item.visibility === 'pending');
   const failed = checked.some(item => item.visibility === 'failed');
   if (clearBtn) clearBtn.disabled = recentEntries.length === 0;
+  if (clearConfirmBtn) clearConfirmBtn.disabled = recentEntries.length === 0;
 
   const list = $('#recentList');
   if (!list) return;

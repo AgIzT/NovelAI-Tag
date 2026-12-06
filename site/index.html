@@ -174,7 +174,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 <link rel="modulepreload" fetchpriority="low" href="assets/app/favorites-view.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/account-slots.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/featured.js">
-<link rel="modulepreload" fetchpriority="low" href="assets/app/hold-confirm.js">
+<link rel="modulepreload" fetchpriority="low" href="assets/app/recent-clear-confirm.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/image-queue.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/initial-codex.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/local-ownership.js">
@@ -972,9 +972,20 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
     </div>
     <div class="history-head">
       <span>最近浏览</span>
-      <button class="ui-press" id="clearRecent" type="button">清空</button>
+      <button class="ui-press" id="clearRecent" type="button" aria-haspopup="dialog">清空</button>
     </div>
     <div id="recentList" class="recent-list"></div>
+  </div>
+</div>
+
+<div id="recentClearConfirm" class="settings-mask" hidden>
+  <div class="settings-panel history-clear-panel" role="alertdialog" aria-modal="true" aria-labelledby="recentClearTitle" aria-describedby="recentClearMessage">
+    <h2 id="recentClearTitle" class="settings-title">清空最近浏览？</h2>
+    <p id="recentClearMessage" class="modal-sub">此操作会删除当前浏览器的全部最近浏览记录。</p>
+    <div class="history-clear-actions">
+      <button id="recentClearCancel" class="panel-action" type="button">取消</button>
+      <button id="recentClearSubmit" class="panel-action is-danger" type="button">确认清空</button>
+    </div>
   </div>
 </div>
 

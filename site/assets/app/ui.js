@@ -5,7 +5,7 @@ import { dismissToast, toast } from './feedback.js';
 import { readPreference, writePreference, writePreferences } from './preferences-storage.js';
 import { animateUi, setPanelOpen, settlePanelMotion, shakeInvalid } from './ui-motion.js';
 import { ATLAS_ICONS, pulseIcon } from './icons.js';
-import { bindHoldConfirm } from './hold-confirm.js';
+import { bindRecentClearConfirm } from './recent-clear-confirm.js';
 import { setPageGlowEnabled, syncPageGlow } from './page-glow.js';
 import { firstUnlockedCodex, isNsfwPathSegment, isR18gName } from './access.js';
 import { closeBannerAbout, renderCodexArchive, renderTree, randomExplore, setCodexUiActions, setUpdateFilter, updateCodexPickerState } from './codex-ui.js';
@@ -13,7 +13,7 @@ import { openBlockingManager } from './content-blocking-ui.js';
 import { beginAtlasLayeredSearch, syncUrlState } from './router.js';
 import { parseSearchFilter, parseSearchQuery, removeSearchQueryTerm, serializeSearchFilter, splitSearchPhrases } from './search.js';
 import { closeSearchFilterPanel, renderSearchStatus, setSearchUiActions, setupSearchUi } from './search-ui.js';
-import { renderHistoryPanel, resumeLastBrowse, openRecentEntry, saveRecentEntries, scheduleBrowseStateSave } from './history.js';
+import { renderHistoryPanel, resumeLastBrowse, openRecentEntry, scheduleBrowseStateSave } from './history.js';
 import { captureMasonryAnchor, restoreMasonryAnchor, relayoutVisible, refreshCardPrompts, refreshCopyHints, updateVirtualCards, scheduleVirtualUpdate, scheduleRelayout, relayoutForPanelChange } from './masonry.js';
 import { bindLightboxControls, refreshLightboxAccess, refreshLightboxNavigation } from './lightbox.js';
 import { isTagZhEnabled, onTagZhChange, setTagZhEnabled } from './tag-zh.js';
@@ -922,6 +922,7 @@ export function bindUI() {
   const nsfwMask = $('#nsfwConfirm');
   const shortcutMask = $('#shortcutHelp');
   const historyMask = $('#historyPanel');
+  const recentClearMask = $('#recentClearConfirm');
   const aboutMask = $('#about');
   const archiveMask = $('#codexArchive');
   const announcementsMask = $('#announcementsPanel');
@@ -1144,19 +1145,7 @@ export function bindUI() {
     dismissResumePrompt();
     await resumeLastBrowse({ historyMode: 'push', consumeLayer: true });
   };
-  const clearRecentBtn = $('#clearRecent');
-  if (clearRecentBtn) {
-    bindHoldConfirm(clearRecentBtn, { duration: 750, icon: 'trash', hint: '按住 0.75s', outlineDanger: true });
-    clearRecentBtn.onclick = () => {
-      state.recentEntries = [];
-      saveRecentEntries();
-      renderHistoryPanel();
-    };
-  }
-  const replaceConfirmBtn = $('#favoritesReplaceConfirmBtn');
-  if (replaceConfirmBtn) {
-    bindHoldConfirm(replaceConfirmBtn, { duration: 750, icon: 'trash', hint: '按住 0.75s' });
-  }
+  if (recentClearMask) bindRecentClearConfirm(recentClearMask, historyMask);
   document.addEventListener('openRecentEntry', async ev => {
     await openRecentEntry(ev.detail, { historyMode: 'push', consumeLayer: true, landOnCard: true });
   });
@@ -1190,7 +1179,7 @@ export function bindUI() {
   // 这里只登记本模块拥有的关闭动作；模态识别与顶层顺序统一由 modal 管理。
   const dismissMasks = new Map([
     [nsfwMask, cancelNsfwConfirm], [r18gMask, cancelR18gConfirm],
-    ...[settingsMask, shortcutMask, historyMask, aboutMask, archiveMask, announcementsMask, feedbackMask, onboardingMask]
+    ...[settingsMask, shortcutMask, historyMask, recentClearMask, aboutMask, archiveMask, announcementsMask, feedbackMask, onboardingMask]
       .filter(Boolean).map(mask => [mask, () => closeMask(mask)]),
   ]);
   window.addEventListener('keydown', ev => {

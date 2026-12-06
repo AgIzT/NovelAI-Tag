@@ -2856,6 +2856,8 @@ body.dark .shortcut-list kbd{box-shadow:0 1px 0 rgba(255,255,255,.06),inset 0 -1
   margin-top:15px;padding:0 2px;color:var(--muted);font-size:11.5px;font-weight:800;letter-spacing:.6px;
   flex:none;
 }
+.history-clear-panel{max-width:400px;padding-bottom:18px}
+.history-clear-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px}
 .recent-list{display:flex;flex-direction:column;gap:7px;margin-top:8px;overflow-y:auto;overflow-x:hidden;padding-right:2px}
 .recent-list>*{flex:none}   /* 列表超高时滚动而不是把条目压扁（flex 子项默认可收缩） */
 .recent-item{
