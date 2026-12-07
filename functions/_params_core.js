@@ -305,13 +305,17 @@ function naiModel(value) {
   return '';
 }
 
+// EXIF UserComment 是通用字段，截图、修图 App 也往里写自己的内容。只认 NovelAI 的 JSON
+// 和带「Steps: 数字,」设置行的 webui 参数（与机审 webui_fields 同一口径），其余当作没有参数。
+const WEBUI_SETTINGS_LINE = /(?:^|\n)Steps:\s*\d+\s*,/;
+
 function exifFields(text) {
   try {
     const data = JSON.parse(text);
     if (data?.Comment || data?.Description || data?.Software === 'NovelAI') return data;
     if (data?.v4_prompt || data?.v4_negative_prompt) return { Software: 'NovelAI', Comment: data };
   } catch {}
-  return { parameters: text };
+  return WEBUI_SETTINGS_LINE.test(text.trim()) ? { parameters: text } : {};
 }
 
 function looksLikeComfyGraph(text) {
@@ -405,8 +409,9 @@ export async function extractTextParams(buffer) {
   if (kind === 'png') {
     const chunks = await readPngTextChunks(buffer);
     if (!chunks.length) return null;
-    const fields = fieldsFromChunks(chunks);
+    // eXIf 的 UserComment 不直接当 parameters，交给 exifFields 判断是不是生成参数
     const exif = chunks.find(chunk => chunk.type === 'eXIf');
+    const fields = fieldsFromChunks(chunks.filter(chunk => chunk !== exif));
     const result = paramsFromFields(exif ? { ...fields, ...exifFields(exif.text) } : fields, readPngSize(buffer));
     return result ? { ...result, via: 'text' } : null;
   }

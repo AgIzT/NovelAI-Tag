@@ -38,24 +38,53 @@ assert.equal(paramsFromFields({
   Comment:JSON.stringify({prompt:'',uc:'lowres',width:832,height:1216}),
 },{width:832,height:1216}),null);
 
-function tiffUserComment(fields) {
-  const text = Buffer.concat([Buffer.from('ASCII\0\0\0'),Buffer.from(JSON.stringify(fields))]);
+function tiffUserComment(comment) {
+  const text = Buffer.concat([Buffer.from('ASCII\0\0\0'),Buffer.from(comment)]);
   const tiff = Buffer.alloc(26 + text.length);
   tiff.write('II'); tiff.writeUInt16LE(42,2); tiff.writeUInt32LE(8,4);
   tiff.writeUInt16LE(1,8); tiff.writeUInt16LE(0x9286,10); tiff.writeUInt16LE(7,12);
   tiff.writeUInt32LE(text.length,14); tiff.writeUInt32LE(26,18); text.copy(tiff,26);
   return tiff;
 }
-const tiff = tiffUserComment(fields);
-const exif = Buffer.concat([Buffer.from('Exif\0\0'), tiff]);
-const jpeg = Buffer.alloc(exif.length + 8);
-jpeg.writeUInt16BE(0xffd8); jpeg.writeUInt16BE(0xffe1,2); jpeg.writeUInt16BE(exif.length+2,4);
-exif.copy(jpeg,6); jpeg.writeUInt16BE(0xffd9,jpeg.length-2);
-const webp = Buffer.alloc(20 + tiff.length); webp.write('RIFF'); webp.writeUInt32LE(webp.length-8,4);
-webp.write('WEBPEXIF',8); webp.writeUInt32LE(tiff.length,16); tiff.copy(webp,20);
-for (const bytes of [jpeg,webp]) {
-  assert.deepEqual(await extractTextParams(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length)),{...expected,via:'exif'});
+function exifJpeg(tiff) {
+  const exif = Buffer.concat([Buffer.from('Exif\0\0'), tiff]);
+  const jpeg = Buffer.alloc(exif.length + 8);
+  jpeg.writeUInt16BE(0xffd8); jpeg.writeUInt16BE(0xffe1,2); jpeg.writeUInt16BE(exif.length+2,4);
+  exif.copy(jpeg,6); jpeg.writeUInt16BE(0xffd9,jpeg.length-2);
+  return jpeg;
 }
+function exifWebp(tiff) {
+  const webp = Buffer.alloc(20 + tiff.length); webp.write('RIFF'); webp.writeUInt32LE(webp.length-8,4);
+  webp.write('WEBPEXIF',8); webp.writeUInt32LE(tiff.length,16); tiff.copy(webp,20);
+  return webp;
+}
+function exifPng(tiff, text = []) {
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(type,4);
+    return Buffer.concat([head, data, Buffer.alloc(4)]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(1); ihdr.writeUInt32BE(1,4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), chunk('IHDR',ihdr),
+    ...text.map(([key, value]) => chunk('tEXt', Buffer.from(`${key}\0${value}`, 'latin1'))),
+    chunk('eXIf',tiff), chunk('IEND',Buffer.alloc(0))]);
+}
+const read = bytes => extractTextParams(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length));
+const naiTiff = tiffUserComment(JSON.stringify(fields));
+for (const bytes of [exifJpeg(naiTiff),exifWebp(naiTiff)]) assert.deepEqual(await read(bytes),{...expected,via:'exif'});
+
+// UserComment 是通用字段：截图、修图 App 写的内容不是生成参数，不能标成原图参数
+const appJson = JSON.stringify({data:{pictureId:'7f97',appversion:'11.9.0',os:'android',product:'retouch'}});
+for (const comment of [appJson,'Screenshot','tree, sky\nNegative prompt: blur']) {
+  const tiff = tiffUserComment(comment);
+  for (const bytes of [exifJpeg(tiff),exifWebp(tiff),exifPng(tiff)]) assert.equal(await read(bytes),null,comment);
+}
+const infotext = 'tree, sky\nNegative prompt: blur\nSteps: 28, Sampler: Euler a, CFG scale: 7, Seed: 1, Size: 832x1216';
+const webuiTiff = tiffUserComment(infotext);
+const webui = {prompt:'tree, sky',negative:'blur',source:'SD-WEBUI',model:'SD',characterPrompts:[]};
+for (const bytes of [exifJpeg(webuiTiff),exifWebp(webuiTiff)]) assert.deepEqual(await read(bytes),{...webui,via:'exif'});
+assert.deepEqual(await read(exifPng(webuiTiff)),{...webui,via:'text'});
+// PNG 自带的 parameters 文本块照旧；截图 eXIf 不影响它
+assert.deepEqual(await read(exifPng(tiffUserComment('Screenshot'),[['parameters',infotext]])),{...webui,via:'text'});
 
 const thumbs = new Blob(['thumbnail'],{type:'image/jpeg'});
 const sample = new File(['metadata sample'],'sample.webp',{type:'image/webp'});
@@ -87,4 +116,4 @@ assert.deepEqual([plain.prompt,plain.negative,plain.model],['cloud','rain','']);
 assert.equal(suggestCategory('forest, sky'),'场景'); assert.equal(sensitiveHint('forest',[{prompt:'nsfw'}]),true);
 assert.equal(homepage('javascript:alert(1)'),''); assert.equal(homepage('https://name:pass@example.org/'),'');
 assert.equal(homepage('https://example.org'),'https://example.org/');
-console.log('community composer: PASS structured roles, model evidence, NAI JPEG/WebP EXIF, multipart, consent, fallback and homepage');
+console.log('community composer: PASS structured roles, model evidence, NAI JPEG/WebP EXIF, non-generation EXIF ignored, multipart, consent, fallback and homepage');
