@@ -40,7 +40,10 @@ export function aiRejected(record, status) {
 // amendmentMode 是修改审开关，用来算公开稿那份修改的阶段。
 export function ownerReceipt({ record, status }, stage = '', amendmentMode = 'off') {
   const state = record.withdrawnAt ? 'withdrawn' : status;
+  const category = Array.isArray(record.category) ? (record.category[0] || '') : String(record.category || '');
+  const imageCount = Array.isArray(record.images) ? record.images.length : 0;
   return { id: record.id, title: record.title, comment: record.comment, status: state, stage,
+    category, imageCount, anonymous: Boolean(record.anonymous || record.anonymizedAt),
     reason: state === 'rejected' ? record.publicReason || '' : '',
     aiRejected: aiRejected(record, state), appealedAt: Number(record.appeal?.at) || 0,
     amendment: state === 'approved' ? ownerAmendment(record, amendmentMode) : null };

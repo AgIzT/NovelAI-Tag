@@ -16,10 +16,18 @@ export const COMMUNITY_SUBMISSIONS_KEY = 'fadian-community-submissions-v1';
 let mask = null;
 let getEntries = () => [];
 let openEntry = null;
+let openSubmit = null;
 let openingEntry = false;
 let revision = 0;
 let editing = null;
+let drawerId = '';
+let previewIndex = 0;
 let filter = '';
+let zoneFilter = '';
+let sortBy = 'newest';
+let searchQuery = '';
+let lastMessage = '';
+let lastMessageTone = '';
 let accountId = null;
 let cloudRows = null;
 let cloudError = '';
@@ -28,21 +36,27 @@ let claimReport = [];
 let refreshTimer;
 let refreshing = 0;
 const statuses = new Map();
+// 抽屉查看态按需缓存待审稿的草稿（用于显示正向/负面提示词与多图）；关闭弹窗或切号时清空。
+const draftCache = new Map();
+const draftLoading = new Set();
 // 正在请求的稿 → 动作名；那个动作的按钮转圈，同一篇的其它按钮停用。
 const inFlight = new Map();
-// 刚请求人工复审成功的稿 → 开始打勾的时刻。动画播放期间面板重绘（广场刷新会紧接着重绘一次）就从已播的进度接着播，
-// 过了这段时间只显示静态结果。修改的申诉用「id:amend」。
+// 刚请求人工复审成功的稿 → 开始打勾的时刻。重绘时从已播进度接着播；修改的申诉用「id:amend」。
 const freshAppeals = new Map();
 const APPEAL_FX_MS = 1000;
 // 刚保存、撤回、放弃修改的那张卡闪一下；重绘时同样接着已播的进度。
 const flashes = new Map();
 const FLASH_MS = 900;
+
 const CHECK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.6 6.5 11.7 12.8 4.6"/></svg>';
-const labels = {pending:'待审核', approved:'已公开', rejected:'未通过', deleted:'已移除', hidden:'已下架', withdrawn:'已撤回'};
-// 审核进度：服务器给的阶段代号 → 状态胶囊上的字，以及胶囊下面那行说明。旧回执没有代号时只显示 labels 里的状态。
+const LOCK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.6"/><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7"/></svg>';
+const REFRESH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+const SEARCH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+
+const labels = { pending: '待审核', approved: '已公开', rejected: '未通过', deleted: '已移除', hidden: '已下架', withdrawn: '已撤回' };
 const STAGE_LABELS = {
-  pending: {machine:'等待机审', held:'转人工审核', manual:'等待人工审核', appeal:'人工复审中'},
-  rejected: {ai:'AI 机审退回', manual:'人工审核退回', appeal:'复审未通过'},
+  pending: { machine: '等待机审', held: '转人工审核', manual: '等待人工审核', appeal: '人工复审中' },
+  rejected: { ai: 'AI 机审退回', manual: '人工审核退回', appeal: '复审未通过' },
 };
 const STAGE_NOTES = {
   'pending:machine': 'AI 机审后自动公开、退回，或转人工审核。',
@@ -52,18 +66,21 @@ const STAGE_NOTES = {
   'approved:manual': '人工审核通过',
   'approved:appeal': '人工复审通过',
   'hidden:': '维护者已下架，广场不再显示。',
+  'withdrawn:': '已撤回，广场不再显示。',
 };
 
 // 编辑：待审核的稿全部可改（含提示词）；已公开的稿分类、封面、署名立即生效，标题、话题标签、创作说明另存修改等审核。
 const TEXT_FIELDS = ['title', 'tags', 'comment'];
 const INSTANT_FIELDS = ['category', 'coverIndex', 'anonymous'];
 const FULL_FIELDS = [...TEXT_FIELDS, ...INSTANT_FIELDS, 'prompt', 'negative'];
-const FIELD_NAMES = {title:'标题', tags:'话题标签', comment:'创作说明', category:'分类', coverIndex:'封面', anonymous:'署名',
-  prompt:'正向提示词', negative:'负面提示词'};
-const AMENDMENT_STAGES = {machine:'等待机审', manual:'等待人工审核', appeal:'人工复审中'};
-const LOCK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.6"/><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7"/></svg>';
+const FIELD_NAMES = {
+  title: '标题', tags: '话题标签', comment: '创作说明', category: '分类',
+  coverIndex: '封面', anonymous: '署名', prompt: '正向提示词', negative: '负面提示词',
+};
+const AMENDMENT_STAGES = { machine: '等待机审', manual: '等待人工审核', appeal: '人工复审中' };
+
 const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const fieldNames = keys => keys.map(key => FIELD_NAMES[key]).join('、');
+const fieldNames = keys => (keys || []).map(key => FIELD_NAMES[key]).filter(Boolean).join('、');
 
 function splitTags(raw) {
   const out = [];
@@ -78,37 +95,56 @@ function splitTags(raw) {
 function normalizeDraft(draft) {
   const autoTitle = draft.category.endsWith('分享') ? draft.category : draft.category + '分享';
   return {
-    title: draft.title.trim().replace(/\s+/g, ' ') || autoTitle, tags: splitTags(draft.tags), comment: draft.comment.trim(),
-    category: draft.category, coverIndex: draft.coverIndex, anonymous: draft.anonymous,
-    prompt: draft.prompt.trim(), negative: draft.negative.trim(),
+    title: draft.title.trim().replace(/\s+/g, ' ') || autoTitle,
+    tags: splitTags(draft.tags),
+    comment: draft.comment.trim(),
+    category: draft.category,
+    coverIndex: draft.coverIndex,
+    anonymous: draft.anonymous,
+    prompt: draft.prompt.trim(),
+    negative: draft.negative.trim(),
   };
 }
 
 function draftFrom(data) {
-  return {title:data.fields.title || '', tags:(data.fields.tags || []).join(', '), comment:data.fields.comment || '',
-    category:data.fields.category, coverIndex:data.fields.coverIndex, anonymous:data.fields.anonymous,
-    prompt:data.prompt || '', negative:data.negative || ''};
+  return {
+    title: data.fields.title || '',
+    tags: (data.fields.tags || []).join(', '),
+    comment: data.fields.comment || '',
+    category: data.fields.category,
+    coverIndex: data.fields.coverIndex,
+    anonymous: data.fields.anonymous,
+    prompt: data.prompt || '',
+    negative: data.negative || '',
+  };
 }
 
 function editChanges() {
-  const {data} = editing;
+  const { data } = editing;
   const now = normalizeDraft(editing.draft), start = normalizeDraft(editing.start);
   const keys = (data.scope === 'full' ? FULL_FIELDS : [...TEXT_FIELDS, ...INSTANT_FIELDS])
     .filter(key => key !== 'anonymous' || data.canByline);
   const fromStart = keys.filter(key => !sameValue(now[key], start[key]));
   const textDiff = data.published ? TEXT_FIELDS.filter(key => !sameValue(now[key], data.published[key])) : [];
-  return {now, fromStart, textDiff, instant:INSTANT_FIELDS.filter(key => fromStart.includes(key)),
-    textEdited:TEXT_FIELDS.some(key => fromStart.includes(key))};
+  return {
+    now, fromStart, textDiff,
+    instant: INSTANT_FIELDS.filter(key => fromStart.includes(key)),
+    textEdited: TEXT_FIELDS.some(key => fromStart.includes(key)),
+  };
 }
 
-// 编辑区底部那句：只在已公开的稿上说改完怎么生效。
+// 抽屉底栏提示：未改时说明生效范围，改动后实时指出哪些即时生效、哪些进入审核。
 function editNote(changes, amendment) {
-  if (editing.data.scope !== 'amend' || !changes.fromStart.length) return {text:'', review:false};
+  if (editing.data.scope !== 'amend') return { text: '保存后重新进入审核。', review: false };
+  if (!changes.fromStart.length) {
+    const instant = INSTANT_FIELDS.filter(key => (key !== 'coverIndex' || editing.data.images.length > 1) && (key !== 'anonymous' || editing.data.canByline));
+    return { text: fieldNames(instant) + '保存后立即生效；' + fieldNames(TEXT_FIELDS) + '审核通过后更新。', review: false };
+  }
   const parts = [];
   if (changes.instant.length) parts.push(fieldNames(changes.instant) + '保存后立即生效');
   if (changes.textEdited && changes.textDiff.length) parts.push(fieldNames(changes.textDiff) + '审核通过后更新，期间广场显示原版');
   else if (changes.textEdited && amendment) parts.push('文字改回原版，保存后' + (amendment.state === 'pending' ? '撤销待审核的修改' : '清除未通过的修改'));
-  return {text:parts.length ? parts.join('；') + '。' : '', review:changes.textEdited && changes.textDiff.length > 0};
+  return { text: parts.length ? parts.join('；') + '。' : '', review: changes.textEdited && changes.textDiff.length > 0 };
 }
 
 // 发给服务器的只有改过的那几项。
@@ -123,14 +159,14 @@ function editPayload(changes) {
 }
 
 function editErrors(changes) {
-  const {limits, scope} = editing.data;
+  const { limits, scope } = editing.data;
   return {
     tags: changes.now.tags.length > limits.tags ? '话题标签最多 ' + limits.tags + ' 个' : '',
     prompt: scope === 'full' && !changes.now.prompt ? '正向提示词不能为空' : '',
   };
 }
 
-const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 // 动效播放期间重绘：负的延迟让新节点从已播的进度接着播。
 function fxElapsed(map, key, duration) {
@@ -139,12 +175,14 @@ function fxElapsed(map, key, duration) {
   return elapsed <= duration ? Math.round(elapsed) : -1;
 }
 
-function actionButton(row, action, label, extra = '') {
+function actionButton(row, action, label, extra = '', attrs = '') {
   const busy = inFlight.has(row.id);
   const waiting = inFlight.get(row.id) === action;
-  return '<button type="' + (action === 'save' ? 'submit' : 'button') + '" class="ui-press' + (extra ? ' ' + extra : '') +
+  return '<button type="' + (action === 'save' ? 'submit' : 'button') + '" class="ui-press msb-btn' + (extra ? ' ' + extra : '') +
     '" data-owner-action="' + action + '" data-id="' + escHtml(row.id) + '"' +
-    (waiting ? ' aria-busy="true" aria-disabled="true"' : busy ? ' disabled' : '') + '>' +
+    (action === 'save' ? ' form="ownerEditForm"' : '') +
+    (waiting ? ' aria-busy="true" aria-disabled="true"' : busy ? ' disabled' : '') +
+    (attrs ? ' ' + attrs : '') + '>' +
     (waiting ? '<span class="ui-loader" aria-hidden="true"></span>' : '') + label + '</button>';
 }
 
@@ -156,21 +194,83 @@ function editImage(src) {
   return src ? '<img src="' + escHtml(src) + '" alt="" loading="lazy" decoding="async">' : '';
 }
 
-// 编辑区：展开在那一篇的卡片里。待审核多出两段提示词；锁定区只看不改。
-function editorHtml(row) {
-  const {data, draft} = editing;
+function formatDate(value) {
+  const time = Number(value);
+  if (!Number.isFinite(time) || time <= 0) return '';
+  try { return new Date(time).toLocaleDateString('zh-CN'); } catch { return ''; }
+}
+
+function formatShortDate(value) {
+  const time = Number(value);
+  if (!Number.isFinite(time) || time <= 0) return '';
+  const date = new Date(time);
+  return (date.getMonth() + 1) + '/' + date.getDate();
+}
+
+function stateLabel(status, mine) {
+  const stage = mine?.stage || (status === 'rejected' && mine?.aiRejected ? 'ai' : '');
+  return STAGE_LABELS[status]?.[stage] || labels[status];
+}
+
+function currentMine(record) {
+  return record.accountOwned ? record : statuses.get(record.id);
+}
+
+function records() {
+  const all = new Map(readOwnedRecords(COMMUNITY_SUBMISSIONS_KEY).map(row => [row.id, row]));
+  for (const [id, row] of ownerRecords()) all.set(id, row);
+  if (submissionAccountState().user?.id === accountId) {
+    for (const row of cloudRows || []) {
+      const local = all.get(row.id);
+      all.set(row.id, { ...local, ...row, accountOwned: true, localThumbnail: local?.thumbnail });
+    }
+  }
+  return [...all.values()].sort((a, b) => b.createdAt - a.createdAt);
+}
+
+function isArchivedStatus(status) {
+  return status === 'hidden' || status === 'withdrawn' || status === 'deleted';
+}
+
+function needsAttention(row, status, mine, loggedIn) {
+  if (status === 'rejected' && mine?.aiRejected) return true;
+  if (status === 'approved' && mine?.amendment?.state === 'rejected') return true;
+  if (loggedIn && !row.accountOwned && row.ownerToken) return true;
+  return false;
+}
+
+function matchesStatusFilter(row, status, mine, f, loggedIn) {
+  if (!f) return true;
+  if (f === 'attention') return needsAttention(row, status, mine, loggedIn);
+  if (f === 'pending') return status === 'pending' || (status === 'approved' && mine?.amendment?.state === 'pending');
+  if (f === 'archived') return isArchivedStatus(status);
+  return status === f;
+}
+
+function resolveThumb(row, status, publicEntry, safePublic, nsfwVisible) {
+  const localThumb = row.accountOwned ? row.localThumbnail : row.thumbnail;
+  const safeThumb = row.ownerToken && localThumb?.length <= 24000 && /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(localThumb);
+  const privateThumb = row.accountOwned && (!row.nsfw || nsfwVisible) && (status === 'pending' || safePublic)
+    && /^(?:https:\/\/|\/(?!\/))/.test(row.thumbnail || '') ? row.thumbnail : '';
+  return privateThumb || ((status === 'pending' || safePublic) && !row.nsfw && safeThumb ? localThumb
+    : (safePublic && /^https?:\/\//i.test(publicEntry?.image || '') ? publicEntry.image : ''));
+}
+
+function editorHtml(row, nsfwVisible) {
+  const { data, draft } = editing;
   const full = data.scope === 'full';
+  const hideNsfw = Boolean(data.nsfw && !nsfwVisible);
   const head = (key, label, inputId) => '<div class="owner-edit-head">' +
     (inputId ? '<label for="' + inputId + '">' + label + '</label>' : '<b>' + label + '</b>') +
     '<i class="owner-edit-mark" data-mark="' + key + '" hidden>已修改</i>' + (inputId ? '<span data-count="' + key + '"></span>' : '') + '</div>';
   const covers = data.images.length > 1 ? '<div class="sub-field">' + head('coverIndex', '封面') +
     '<div class="owner-edit-covers" role="group" aria-label="选择封面">' + data.images.map((src, index) =>
-      '<button type="button" class="owner-edit-cover" data-cover="' + index + '" aria-pressed="' + (draft.coverIndex === index) +
-      '" aria-label="第 ' + (index + 1) + ' 张设为封面">' + (editImage(src) || '<span>' + (index + 1) + '</span>') + '<i>封面</i></button>').join('') +
-    '</div></div>' : '';
+      '<button type="button" class="owner-edit-cover ui-press" data-cover="' + index + '" aria-pressed="' + (draft.coverIndex === index) +
+      '" aria-label="第 ' + (index + 1) + ' 张设为封面">' + (!hideNsfw && editImage(src) || '<span>' + (index + 1) + '</span>') + '<i>封面</i></button>'
+    ).join('') + '</div></div>' : '';
   const prompts = full ? '<div class="sub-field">' + head('prompt', '正向提示词', 'ownerEditPrompt') +
-    '<textarea id="ownerEditPrompt" class="sleek-scroll mono" data-field="prompt" rows="4" maxlength="' + data.limits.prompt + '">' + escHtml(draft.prompt) + '</textarea>' +
-    '<p class="owner-edit-error" data-error="prompt"></p></div>' +
+    '<textarea id="ownerEditPrompt" class="sleek-scroll mono" data-field="prompt" rows="4" maxlength="' + data.limits.prompt + '" aria-describedby="ownerEditPromptErr">' + escHtml(draft.prompt) + '</textarea>' +
+    '<p id="ownerEditPromptErr" class="owner-edit-error" data-error="prompt"></p></div>' +
     '<div class="sub-field">' + head('negative', '负面提示词', 'ownerEditNegative') +
     '<textarea id="ownerEditNegative" class="sleek-scroll mono" data-field="negative" rows="3" maxlength="' + data.limits.negative + '">' + escHtml(draft.negative) + '</textarea></div>' : '';
   const user = submissionAccountState().user;
@@ -184,29 +284,28 @@ function editorHtml(row) {
   const lockedTitle = full ? (data.characters ? '例图与角色提示词' : '例图') : '提示词与例图';
   const lockedNote = full ? (data.characters ? '要换例图或角色提示词，撤回后重新投稿。' : '要换例图，撤回后重新投稿。') : '要换提示词或例图，撤回后重新投稿。';
   const locked = '<details class="owner-edit-locked"><summary>' + LOCK_SVG + lockedTitle + '<small>不能修改</small></summary><div class="owner-edit-locked-body">' +
-    '<div><h4>例图 ' + data.images.length + ' 张</h4><div class="owner-edit-locked-imgs">' + data.images.map(src => '<span>' + editImage(src) + '</span>').join('') + '</div></div>' +
+    '<div><h4>例图 ' + data.images.length + ' 张</h4><div class="owner-edit-locked-imgs">' + data.images.map((src, i) => '<span>' + (!hideNsfw && editImage(src) || '<em>' + (i + 1) + '</em>') + '</span>').join('') + '</div></div>' +
     (full ? '' : '<div><h4>正向提示词</h4><pre>' + escHtml(data.prompt) + '</pre></div>' +
       (data.negative ? '<div><h4>负面提示词</h4><pre>' + escHtml(data.negative) + '</pre></div>' : '')) +
     characters + '<p>' + lockedNote + '</p></div></details>';
-  return '<form class="owner-edit" data-edit-form data-id="' + escHtml(row.id) + '" novalidate>' + covers +
+  return '<form id="ownerEditForm" class="owner-edit" data-edit-form data-id="' + escHtml(row.id) + '" novalidate>' + covers +
     '<div class="sub-field">' + head('title', '作品标题', 'ownerEditTitle') +
     '<input type="text" id="ownerEditTitle" data-field="title" maxlength="' + data.limits.title + '" placeholder="留空时自动命名" value="' + escHtml(draft.title) + '"></div>' +
     '<div class="sub-field">' + head('category', '内容分类') + '<div class="sub-cat-list" role="group" aria-label="内容分类">' +
     COMMUNITY_CATEGORIES.map(cat => '<button type="button" class="sub-cat ui-press' + (draft.category === cat ? ' active' : '') + '" data-cat="' + escHtml(cat) +
       '" aria-pressed="' + (draft.category === cat) + '">' + escHtml(cat) + '</button>').join('') + '</div></div>' +
     '<div class="sub-field">' + head('tags', '话题标签', 'ownerEditTags') +
-    '<input type="text" id="ownerEditTags" data-field="tags" maxlength="200" placeholder="多个标签用逗号分隔" value="' + escHtml(draft.tags) + '"><p class="owner-edit-error" data-error="tags"></p></div>' +
+    '<input type="text" id="ownerEditTags" data-field="tags" maxlength="200" placeholder="多个标签用逗号分隔" aria-describedby="ownerEditTagsErr" value="' + escHtml(draft.tags) + '"><p id="ownerEditTagsErr" class="owner-edit-error" data-error="tags"></p></div>' +
     '<div class="sub-field">' + head('comment', '创作说明', 'ownerEditComment') +
     '<textarea id="ownerEditComment" class="sleek-scroll" data-field="comment" rows="3" maxlength="' + data.limits.comment + '" placeholder="写点生成思路或参数心得（可选）">' + escHtml(draft.comment) + '</textarea></div>' +
-    prompts + byline + locked +
-    '<div class="owner-edit-foot"><small data-edit-note></small><div class="compose-owner-actions"></div></div></form>';
+    prompts + byline + locked + '</form>';
 }
 
-// 打字时只刷新计数、已修改标记、底部说明和保存按钮，不重绘整张卡。
+// 打字时只刷新计数、已修改标记、底栏说明和保存按钮，不重绘整张抽屉。
 function syncEditor() {
-  const form = mask?.querySelector('[data-edit-form]');
-  if (!form || !editing?.data || form.dataset.id !== editing.id) return;
-  const {data, draft} = editing;
+  const form = mask?.querySelector?.('[data-edit-form]');
+  if (!form || !editing?.data || form.dataset?.id !== editing.id) return;
+  const { data, draft } = editing;
   const changes = editChanges(), errors = editErrors(changes);
   const count = (key, length, max) => { const el = form.querySelector('[data-count="' + key + '"]'); if (el) el.innerHTML = counter(length, max); };
   count('title', draft.title.length, data.limits.title);
@@ -217,23 +316,28 @@ function syncEditor() {
   form.querySelectorAll('[data-error]').forEach(el => { el.textContent = errors[el.dataset.error] || ''; });
   form.querySelectorAll('[data-mark]').forEach(mark => { mark.hidden = !changes.fromStart.includes(mark.dataset.mark); });
   const note = editNote(changes, editing.amendment);
-  const noteEl = form.querySelector('[data-edit-note]');
-  noteEl.textContent = note.text;
-  noteEl.classList.toggle('is-review', note.review);
+  const noteEl = mask.querySelector('[data-edit-note]');
+  if (noteEl) {
+    noteEl.textContent = note.text;
+    noteEl.classList?.toggle('is-review', note.review);
+  }
   const busy = inFlight.has(editing.id);
   if (form.dataset.busy !== String(busy)) {
     form.dataset.busy = String(busy);
-    const row = {id:editing.id};
-    form.querySelector('.owner-edit-foot .compose-owner-actions').innerHTML = actionButton(row, 'cancel', '取消') + actionButton(row, 'save', '保存修改', 'owner-edit-save');
+    const actionsHost = mask.querySelector('[data-drawer-edit-actions]');
+    if (actionsHost) {
+      const row = { id: editing.id };
+      actionsHost.innerHTML = actionButton(row, 'cancel', '取消') + actionButton(row, 'save', '保存修改', 'is-primary owner-edit-save');
+    }
     form.querySelectorAll('[data-field]').forEach(field => { field.readOnly = busy; });
     form.querySelectorAll('[data-cat], [data-cover], [data-anon]').forEach(button => { button.disabled = busy; });
   }
-  const save = form.querySelector('[data-owner-action="save"]');
-  if (!busy) save.disabled = !changes.fromStart.length || Object.values(errors).some(Boolean);
+  const save = mask.querySelector('[data-owner-action="save"]');
+  if (save && !busy) save.disabled = !changes.fromStart.length || Object.values(errors).some(Boolean);
 }
 
 function pickEditOption(button) {
-  const {draft} = editing;
+  const { draft } = editing;
   if ('cat' in button.dataset) draft.category = button.dataset.cat;
   else if ('cover' in button.dataset) draft.coverIndex = Number(button.dataset.cover);
   else draft.anonymous = button.dataset.anon === '1';
@@ -244,39 +348,62 @@ function pickEditOption(button) {
   syncEditor();
 }
 
-function stateLabel(status, mine) {
-  const stage = mine?.stage || (status === 'rejected' && mine?.aiRejected ? 'ai' : '');
-  return STAGE_LABELS[status]?.[stage] || labels[status];
-}
-
-function records() {
-  const all = new Map(readOwnedRecords(COMMUNITY_SUBMISSIONS_KEY).map(row => [row.id, row]));
-  for (const [id, row] of ownerRecords()) all.set(id, row);
-  if (submissionAccountState().user?.id === accountId) {
-    for (const row of cloudRows || []) {
-      const local = all.get(row.id);
-      all.set(row.id, {...local, ...row, accountOwned: true, localThumbnail:local?.thumbnail});
-    }
-  }
-  return [...all.values()].sort((a,b) => b.createdAt - a.createdAt);
-}
-
-function formatDate(value) {
-  // new Date(undefined) 不抛错，会显示 Invalid Date
-  const time = Number(value);
-  if (!Number.isFinite(time) || time <= 0) return '';
-  try { return new Date(time).toLocaleDateString('zh-CN'); } catch { return ''; }
-}
-
 function ensureMask() {
   if (mask?.isConnected) return mask;
-  mask = document.createElement('div'); mask.id = 'mySubmissionsPanel'; mask.className = 'community-mask community-action-mask';
-  mask.hidden = true; mask.setAttribute('role','dialog'); mask.setAttribute('aria-modal','true'); mask.setAttribute('aria-labelledby','mySubmissionsTitle');
-  mask.innerHTML = '<div class="dialog-panel my-submissions-panel"><button class="ui-press dialog-close" type="button" data-my-submissions-close aria-label="关闭">×</button>' +
-    '<h2 id="mySubmissionsTitle">我的投稿</h2><p class="my-submissions-note"></p><div data-claim-card></div><p data-claim-report role="status"></p>' +
-    '<div class="compose-owner-filters" role="group" aria-label="按投稿状态筛选">' +
-    ['', 'approved', 'pending', 'rejected'].map(key => '<button type="button" class="ui-press" data-owner-filter="' + key + '">' + (labels[key] || '全部') + '</button>').join('') + '</div>' +
-    '<div class="my-submissions-list"></div><p data-owner-message role="status"></p></div>';
+  mask = document.createElement('div');
+  mask.id = 'mySubmissionsPanel';
+  mask.className = 'community-mask community-action-mask';
+  mask.hidden = true;
+  mask.setAttribute('role', 'dialog');
+  mask.setAttribute('aria-modal', 'true');
+  mask.setAttribute('aria-labelledby', 'mySubmissionsTitle');
+  mask.innerHTML =
+    '<div class="dialog-panel my-submissions-panel">' +
+      '<header class="msb-head">' +
+        '<div class="msb-head-left">' +
+          '<h2 id="mySubmissionsTitle">我的投稿</h2>' +
+          '<span class="msb-identity" data-ms-identity hidden></span>' +
+        '</div>' +
+        '<div class="msb-head-right">' +
+          '<button type="button" class="ui-press msb-new-btn" data-ms-new-submit hidden>＋ 投稿</button>' +
+          '<button type="button" class="ui-press msb-icon-btn" data-owner-action="refresh" aria-label="刷新投稿状态" title="刷新投稿状态">' + REFRESH_SVG + '</button>' +
+          '<button class="ui-press dialog-close" type="button" data-my-submissions-close aria-label="关闭">×</button>' +
+        '</div>' +
+      '</header>' +
+      '<div class="msb-kpi-strip" role="group" aria-label="按状态筛选">' +
+        '<button type="button" class="msb-kpi" data-owner-filter="" aria-pressed="true"><span>全部投稿</span><strong data-kpi-count="all">0</strong></button>' +
+        '<button type="button" class="msb-kpi" data-owner-filter="approved" aria-pressed="false"><span>已公开</span><strong data-kpi-count="approved">0</strong></button>' +
+        '<button type="button" class="msb-kpi" data-owner-filter="pending" aria-pressed="false"><span>待审核</span><strong data-kpi-count="pending">0</strong></button>' +
+        '<button type="button" class="msb-kpi" data-owner-filter="attention" aria-pressed="false"><span>需处理</span><strong data-kpi-count="attention">0</strong></button>' +
+      '</div>' +
+      '<div class="msb-toolbar">' +
+        '<div class="msb-filters" role="group" aria-label="更多状态与排序">' +
+          '<button type="button" class="ui-press msb-filter-pill" data-owner-filter="rejected" aria-pressed="false"><span>未通过</span><span class="msb-filter-count" data-kpi-count="rejected">0</span></button>' +
+          '<button type="button" class="ui-press msb-filter-pill" data-owner-filter="archived" aria-pressed="false"><span>已下架/撤回</span><span class="msb-filter-count" data-kpi-count="archived">0</span></button>' +
+          '<div class="msb-seg-pills" data-ms-sort-group role="group" aria-label="排序方式">' +
+            '<button type="button" class="msb-seg-btn" data-ms-sort="newest" aria-pressed="true">最新投稿</button>' +
+            '<button type="button" class="msb-seg-btn" data-ms-sort="likes" aria-pressed="false">最多喜欢</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="msb-tools-right">' +
+          '<div class="msb-seg-pills" data-ms-zone-group role="group" aria-label="按分区筛选" hidden>' +
+            '<button type="button" class="msb-seg-btn" data-ms-zone="" aria-pressed="true">全部</button>' +
+            '<button type="button" class="msb-seg-btn" data-ms-zone="sfw" aria-pressed="false">常规</button>' +
+            '<button type="button" class="msb-seg-btn is-nsfw" data-ms-zone="nsfw" aria-pressed="false">NSFW</button>' +
+          '</div>' +
+          '<div class="msb-search-wrap">' + SEARCH_SVG + '<input type="search" class="msb-search-input" data-ms-search placeholder="搜标题或分类" aria-label="搜索我的投稿"></div>' +
+        '</div>' +
+      '</div>' +
+      '<div data-claim-card hidden></div>' +
+      '<p data-claim-report role="status" hidden></p>' +
+      '<div class="msb-stage">' +
+        '<div class="msb-grid-wrap msb-scroll"><div class="my-submissions-list"></div></div>' +
+        '<div class="msb-drawer-host" data-drawer-host></div>' +
+      '</div>' +
+      '<div class="msb-live-bar is-empty">' +
+        '<span data-owner-message role="status" aria-live="polite"></span>' +
+      '</div>' +
+    '</div>';
   document.body.appendChild(mask);
   mask.querySelector('[data-my-submissions-close]')?.addEventListener('click', () => closeMask(mask));
   bindBackdropDismiss(mask, () => closeMask(mask));
@@ -287,20 +414,38 @@ function ensureMask() {
     },
     onClose: () => {
       clearInterval(refreshTimer);
-      revision++; editing = null;
+      revision++;
+      editing = null;
+      drawerId = '';
+      draftCache.clear();
+      draftLoading.clear();
     },
   });
   document.addEventListener('account:changed', () => {
     const nextId = submissionAccountState().user?.id || null;
     if (nextId !== accountId) {
-      revision++; editing = null; cloudRows = null; claimReport = []; cloudError = ''; accountId = nextId;
+      revision++;
+      editing = null;
+      drawerId = '';
+      cloudRows = null;
+      claimReport = [];
+      cloudError = '';
+      draftCache.clear();
+      draftLoading.clear();
+      accountId = nextId;
       showMessage('');
-      if (mask.classList.contains('show')) void refreshStatus();
+      if (mask.classList?.contains('show')) void refreshStatus();
     }
-    renderMySubmissions({preserveEditor:true});
+    renderMySubmissions({ preserveEditor: true });
   });
   mask.addEventListener('click', onClick);
   mask.addEventListener('input', event => {
+    const search = event.target.closest?.('[data-ms-search]');
+    if (search) {
+      searchQuery = search.value;
+      renderMySubmissions({ preserveEditor: true });
+      return;
+    }
     const field = event.target.closest?.('[data-edit-form] [data-field]');
     if (!field || !editing?.draft) return;
     editing.draft[field.dataset.field] = field.value;
@@ -311,39 +456,145 @@ function ensureMask() {
     if (!form) return;
     event.preventDefault();
     const record = records().find(row => row.id === form.dataset.id);
-    const save = form.querySelector('[data-owner-action="save"]');
+    const save = mask.querySelector('[data-owner-action="save"]');
     if (record && save && !save.disabled && save.getAttribute('aria-disabled') !== 'true') void saveEdit(record);
   });
   mask.addEventListener('keydown', event => {
     if (isGlobalShortcutBlocked(event, mask) || event.isComposing) return;
     if (event.key === 'Escape') {
-      event.preventDefault(); event.stopPropagation();
-      // 有展开的编辑区或撤回确认，先收起；保存途中不动。
-      if (editing) { if (!inFlight.has(editing.id)) cancelEditing(); }
-      else closeMask(mask);
+      event.preventDefault();
+      event.stopPropagation();
+      // 逐级收起：撤回确认 / 编辑表单 → 侧滑抽屉 → 主弹窗。
+      if (editing) {
+        if (!inFlight.has(editing.id)) cancelEditing();
+      } else if (drawerId) {
+        closeDrawer();
+      } else {
+        closeMask(mask);
+      }
     } else trapFocus(event, mask);
   });
   return mask;
 }
 
-function showMessage(text) {
-  const el = mask?.querySelector('[data-owner-message]');
-  if (el) el.textContent = text;
+function showMessage(text, tone = '') {
+  lastMessage = text || '';
+  lastMessageTone = tone || '';
+  const el = mask?.querySelector?.('[data-owner-message]');
+  if (!el) return;
+  el.textContent = lastMessage;
+  // 没消息时底栏收成零高度；不用 hidden，播报区一直留在页面里，读屏才能播出新消息。
+  el.parentElement?.classList?.toggle('is-empty', !lastMessage);
+  el.classList?.toggle('is-ok', lastMessageTone === 'ok' && Boolean(lastMessage));
+  el.classList?.toggle('is-warn', lastMessageTone === 'warn' && Boolean(lastMessage));
+  el.classList?.toggle('is-error', lastMessageTone === 'error' && Boolean(lastMessage));
+}
+
+function openDrawer(id) {
+  drawerId = id;
+  const pub = getEntries().find(entry => String(entry.id ?? '') === id);
+  previewIndex = Number.isInteger(pub?.coverIndex) && pub.coverIndex > 0 ? pub.coverIndex : 0;
+  if (editing && editing.id !== id) editing = null;
+  const record = records().find(row => row.id === id);
+  renderMySubmissions();
+  if (record) void prefetchDrawerDraft(record);
+  mask?.querySelector?.('[data-ms-drawer-close]')?.focus({ preventScroll: true });
+}
+
+function closeDrawer() {
+  const prevId = drawerId;
+  drawerId = '';
+  editing = null;
+  renderMySubmissions();
+  if (prevId) {
+    mask?.querySelector?.('[data-ms-drawer="' + CSS.escape(prevId) + '"]')?.focus({ preventScroll: true });
+  }
+}
+
+async function prefetchDrawerDraft(record) {
+  const mine = currentMine(record);
+  const status = mine?.status;
+  if (status !== 'pending' || !(record.ownerToken || record.accountOwned)) return;
+  const cached = draftCache.get(record.id);
+  if (cached && cached.status === status) return;
+  if (draftLoading.has(record.id)) return;
+  const userId = accountId;
+  draftLoading.add(record.id);
+  try {
+    const data = await ownerAction(record, 'draft');
+    if (accountId !== userId) return;
+    draftCache.set(record.id, { status: data.status, data });
+    if (drawerId === record.id && !editing) renderMySubmissions({ preserveEditor: true });
+  } catch { /* 查看态预读失败不影响基本状态和管理按钮 */ }
+  finally { draftLoading.delete(record.id); }
 }
 
 async function onClick(event) {
-  const filterButton = event.target.closest('[data-owner-filter]');
-  if (filterButton?.dataset.ownerFilter !== undefined) {
-    if (filter !== filterButton.dataset.ownerFilter) {
-      filter = filterButton.dataset.ownerFilter; editing = null; renderMySubmissions();
+  if (event.target.hasAttribute?.('data-drawer-backdrop')) {
+    if (!editing || !inFlight.has(editing.id)) closeDrawer();
+    return;
+  }
+  const newSubmitBtn = event.target.closest?.('[data-ms-new-submit]');
+  if (newSubmitBtn && 'msNewSubmit' in (newSubmitBtn.dataset || {}) && openSubmit) {
+    closeMask(mask, { historyMode: 'none' });
+    openSubmit(newSubmitBtn);
+    return;
+  }
+  const drawerClose = event.target.closest?.('[data-ms-drawer-close]');
+  if (drawerClose && 'msDrawerClose' in (drawerClose.dataset || {})) {
+    if (!editing || !inFlight.has(editing.id)) closeDrawer();
+    return;
+  }
+  const drawerTrigger = event.target.closest?.('[data-ms-drawer]');
+  if (drawerTrigger?.dataset?.msDrawer) {
+    openDrawer(drawerTrigger.dataset.msDrawer);
+    return;
+  }
+  const previewBtn = event.target.closest?.('[data-ms-preview-idx]');
+  if (previewBtn?.dataset?.msPreviewIdx !== undefined) {
+    previewIndex = Number(previewBtn.dataset.msPreviewIdx) || 0;
+    renderMySubmissions({ preserveEditor: true });
+    return;
+  }
+  const clearBtn = event.target.closest?.('[data-ms-clear-filters]');
+  if (clearBtn && 'msClearFilters' in (clearBtn.dataset || {})) {
+    filter = ''; zoneFilter = ''; searchQuery = '';
+    const input = mask?.querySelector?.('[data-ms-search]');
+    if (input && 'value' in input) input.value = '';
+    renderMySubmissions();
+    return;
+  }
+  const sortBtn = event.target.closest?.('[data-ms-sort]');
+  if (sortBtn?.dataset?.msSort) {
+    if (sortBy !== sortBtn.dataset.msSort) {
+      sortBy = sortBtn.dataset.msSort;
+      renderMySubmissions({ preserveEditor: true });
+    }
+    return;
+  }
+  const zoneBtn = event.target.closest?.('[data-ms-zone]');
+  if (zoneBtn?.dataset?.msZone !== undefined) {
+    if (zoneFilter !== zoneBtn.dataset.msZone) {
+      zoneFilter = zoneBtn.dataset.msZone;
+      renderMySubmissions({ preserveEditor: true });
+    }
+    return;
+  }
+  const filterButton = event.target.closest?.('[data-owner-filter]');
+  if (filterButton?.dataset?.ownerFilter !== undefined) {
+    const next = filterButton.dataset.ownerFilter;
+    if (filter !== next) {
+      filter = next;
+      editing = null;
+      renderMySubmissions();
       animateUi(mask.querySelector('.my-submissions-list'), [{ opacity: .65 }, { opacity: 1 }]);
     }
     return;
   }
-  const claimButton = event.target.closest('[data-claim-action]');
-  if (claimButton?.dataset.claimAction) {
+  const claimButton = event.target.closest?.('[data-claim-action]');
+  if (claimButton?.dataset?.claimAction) {
     if (claimButton.dataset.claimAction === 'login') {
-      try { await loginForSubmissions(); } catch (error) { showMessage(error.message); }
+      try { await loginForSubmissions(); } catch (error) { showMessage(error.message, 'error'); }
     } else if (claimButton.dataset.claimAction === 'retry') {
       await refreshStatus();
     } else if (claimButton.dataset.claimAction === 'claim') {
@@ -351,121 +602,139 @@ async function onClick(event) {
     }
     return;
   }
-  const option = event.target.closest('[data-edit-form] :is([data-cat], [data-cover], [data-anon])');
+  const option = event.target.closest?.('[data-edit-form] :is([data-cat], [data-cover], [data-anon])');
   if (option && ['cat', 'cover', 'anon'].some(key => key in option.dataset)) {
     if (!option.disabled && editing?.draft) pickEditOption(option);
     return;
   }
-  const actionTarget = event.target.closest('[data-owner-action]');
-  if (actionTarget?.dataset.ownerAction) {
+  const actionTarget = event.target.closest?.('[data-owner-action]');
+  if (actionTarget?.dataset?.ownerAction) {
     const action = actionTarget.dataset.ownerAction;
-    // 保存交给表单的 submit。
-    if (action === 'save' || actionTarget.getAttribute('aria-disabled') === 'true') return;
+    if (action === 'save' || actionTarget.getAttribute?.('aria-disabled') === 'true') return;
+    if (action === 'refresh') {
+      showMessage('');
+      await refreshStatus();
+      if (!cloudError) showMessage('已刷新投稿状态', 'ok');
+      return;
+    }
     const record = records().find(row => row.id === actionTarget.dataset.id);
     if (!record || inFlight.has(record.id)) return;
     showMessage('');
     if (action === 'cancel') { cancelEditing(); return; }
-    if (action === 'refresh') { await refreshStatus(); return; }
     if (action === 'edit') { await openEditor(record); return; }
     if (action === 'withdraw') {
-      editing = {id:record.id, action}; renderMySubmissions();
-      const confirm = mask.querySelector('[data-owner-action="confirm-withdraw"]');
-      confirm?.focus();
-      animateUi(confirm?.closest('.compose-owner-actions'), [{ opacity: .55, translate: '0 -3px' }, { opacity: 1, translate: '0 0' }]);
+      drawerId = record.id;
+      editing = { id: record.id, action };
+      renderMySubmissions();
+      const cancelBtn = mask.querySelector('.msb-drawer-foot [data-owner-action="cancel"]');
+      cancelBtn?.focus({ preventScroll: true });
+      animateUi(cancelBtn?.closest?.('.msb-drawer-foot'), [{ opacity: .65 }, { opacity: 1 }]);
       return;
     }
     if (['confirm-withdraw', 'appeal', 'discard'].includes(action)) await runOwnerAction(record, action);
     return;
   }
-  const button = event.target.closest('[data-my-submission-id]');
+  const button = event.target.closest?.('[data-my-submission-id]');
   if (!button || button.disabled || openingEntry) return;
   const entry = getEntries().find(item => String(item.id) === button.dataset.mySubmissionId);
   if (!entry) return;
-  openingEntry = true; button.setAttribute('aria-busy','true');
+  openingEntry = true;
+  button.setAttribute('aria-busy', 'true');
   try {
-    if (await openEntry?.(entry, {consumeLayer:true}) !== false) closeMask(mask, {historyMode:'none'});
-  } finally { openingEntry = false; button.removeAttribute('aria-busy'); }
+    if (await openEntry?.(entry, { consumeLayer: true }) !== false) closeMask(mask, { historyMode: 'none' });
+  } finally {
+    openingEntry = false;
+    button.removeAttribute?.('aria-busy');
+  }
 }
 
-const currentMine = record => record.accountOwned ? record : statuses.get(record.id);
-
 function focusRowAction(id, action) {
-  mask?.querySelector('[data-id="' + CSS.escape(id) + '"][data-owner-action="' + action + '"]:not(:disabled)')?.focus({preventScroll:true});
+  mask?.querySelector?.('[data-id="' + CSS.escape(id) + '"][data-owner-action="' + action + '"]:not(:disabled)')?.focus({ preventScroll: true });
 }
 
 function cancelEditing() {
   if (!editing) return;
-  const {id, action} = editing;
-  editing = null; renderMySubmissions();
+  const { id, action } = editing;
+  editing = null;
+  renderMySubmissions();
   focusRowAction(id, action === 'withdraw' ? 'withdraw' : 'edit');
 }
 
-// 编辑先向服务器取当前值：公开稿有修改就从修改接着改。
+// 编辑：先在抽屉内打开编辑态并向服务器取最新值（公开稿有修改就从修改接着改）。
 async function openEditor(record) {
   const userId = accountId;
-  editing = {id:record.id, action:'edit', loading:true};
+  drawerId = record.id;
+  editing = { id: record.id, action: 'edit', loading: true };
   inFlight.set(record.id, 'edit');
   renderMySubmissions();
   try {
     const data = await ownerAction(record, 'draft');
     if (accountId !== userId || editing?.id !== record.id || !editing.loading) return;
+    draftCache.set(record.id, { status: data.status, data });
     const start = draftFrom(data);
-    editing = {id:record.id, action:'edit', data, start, draft:{...start}, amendment:currentMine(record)?.amendment || null};
+    editing = { id: record.id, action: 'edit', data, start, draft: { ...start }, amendment: currentMine(record)?.amendment || null };
   } catch (error) {
     if (editing?.id === record.id && editing.loading) editing = null;
-    if (accountId === userId) showMessage(error.message);
+    if (accountId === userId) showMessage(error.message, 'error');
   } finally {
     inFlight.delete(record.id);
-    if (mask.classList.contains('show')) renderMySubmissions();
+    if (mask.classList?.contains('show')) renderMySubmissions();
   }
   if (editing?.data && editing.id === record.id) {
     const form = mask.querySelector('[data-edit-form]');
-    form?.querySelector('#ownerEditTitle')?.focus({preventScroll:true});
-    form?.scrollIntoView({block:'nearest', behavior:reducedMotion() ? 'auto' : 'smooth'});
+    form?.querySelector('#ownerEditTitle')?.focus({ preventScroll: true });
     animateUi(form, [{ opacity: .55, translate: '0 -3px' }, { opacity: 1, translate: '0 0' }]);
   }
 }
 
-// 回执并进本机状态和账号列表，再通知广场刷新。
 function applyOwnerUpdate(record, updated) {
   const local = ownerRecords().get(record.id);
-  if (updated.status === 'withdrawn' && local?.thumbnail) saveOwnerRecord({...local, thumbnail:''});
+  if (updated.status === 'withdrawn' && local?.thumbnail) saveOwnerRecord({ ...local, thumbnail: '' });
   if (local) statuses.set(record.id, updated);
-  if (cloudRows) cloudRows = cloudRows.map(row => row.id === record.id ? {...row, ...updated} : row);
-  document.dispatchEvent(new CustomEvent('community:owner-changed',{detail:{id:record.id,status:updated.status}}));
+  if (cloudRows) cloudRows = cloudRows.map(row => row.id === record.id ? { ...row, ...updated } : row);
+  draftCache.delete(record.id);
+  document.dispatchEvent(new CustomEvent('community:owner-changed', { detail: { id: record.id, status: updated.status } }));
 }
 
 async function saveEdit(record) {
   if (!editing?.data || editing.id !== record.id || inFlight.has(record.id)) return;
   const changes = editChanges();
   if (!changes.fromStart.length || Object.values(editErrors(changes)).some(Boolean)) return;
-  const userId = accountId, editor = editing, {scope} = editing.data;
+  const userId = accountId, editor = editing, { scope } = editing.data;
   const message = scope === 'amend' && changes.textEdited
     ? (changes.textDiff.length ? '已提交修改' : editor.amendment?.state === 'pending' ? '已撤销修改' : '已保存修改') : '已保存修改';
-  inFlight.set(record.id, 'save'); revision++; showMessage('');
-  renderMySubmissions({preserveEditor:true});
+  inFlight.set(record.id, 'save');
+  revision++;
+  showMessage('');
+  renderMySubmissions({ preserveEditor: true });
   let saved = false;
   try {
-    const updated = await ownerAction(record, 'edit', {fields:editPayload(changes)});
+    const updated = await ownerAction(record, 'edit', { fields: editPayload(changes) });
     if (accountId !== userId) return;
     applyOwnerUpdate(record, updated);
+    if (changes.fromStart.includes('coverIndex') && drawerId === record.id) previewIndex = changes.now.coverIndex;
     if (editing === editor) editing = null;
     if (!reducedMotion()) flashes.set(record.id, performance.now());
-    showMessage(message);
+    showMessage(message, 'ok');
     saved = true;
-  } catch (error) { if (accountId === userId) showMessage(error.message); }
-  finally { inFlight.delete(record.id); renderMySubmissions({preserveEditor:true}); }
+  } catch (error) {
+    if (accountId === userId) showMessage(error.message, 'error');
+  } finally {
+    inFlight.delete(record.id);
+    renderMySubmissions({ preserveEditor: true });
+  }
   if (!saved) return;
   if (!editing) focusRowAction(record.id, 'edit');
-  // 换了封面：账号列表里的缩图要重新取。
   if (changes.fromStart.includes('coverIndex') && record.accountOwned) void refreshStatus();
+  if (drawerId === record.id) void prefetchDrawerDraft(record);
 }
 
 async function runOwnerAction(record, action) {
   const userId = accountId;
   const appealKey = currentMine(record)?.status === 'approved' ? record.id + ':amend' : record.id;
-  inFlight.set(record.id, action); revision++;
-  renderMySubmissions({preserveEditor:true});
+  inFlight.set(record.id, action);
+  revision++;
+  renderMySubmissions({ preserveEditor: true });
   try {
     const updated = await ownerAction(record, action === 'confirm-withdraw' ? 'withdraw' : action);
     if (accountId !== userId) return;
@@ -475,74 +744,139 @@ async function runOwnerAction(record, action) {
       if (action === 'appeal') freshAppeals.set(appealKey, performance.now());
       flashes.set(record.id, performance.now());
     }
-    showMessage({appeal:'已请求人工复审', discard:'已放弃修改', 'confirm-withdraw':'投稿已撤回'}[action]);
-  } catch (error) { if (accountId === userId) showMessage(error.message); }
-  finally { inFlight.delete(record.id); renderMySubmissions({preserveEditor:true}); }
+    const msg = { appeal: '已请求人工复审', discard: '已放弃修改', 'confirm-withdraw': '已撤回投稿' }[action];
+    showMessage(msg, action === 'confirm-withdraw' ? 'warn' : 'ok');
+  } catch (error) {
+    if (accountId === userId) showMessage(error.message, 'error');
+  } finally {
+    inFlight.delete(record.id);
+    renderMySubmissions({ preserveEditor: true });
+  }
 }
 
 async function claimLocal() {
   const userId = submissionAccountState().user?.id;
   if (claimBusy || !cloudRows || !userId || userId !== accountId) return;
-  claimBusy = true; claimReport = [];
+  claimBusy = true;
+  claimReport = [];
   const pending = pendingClaimRecords(cloudRows);
-  const titles = new Map(pending.map(row => [row.id,row.title]));
+  const titles = new Map(pending.map(row => [row.id, row.title]));
   let linkedAny = false;
   renderMySubmissions();
   try {
     await claimOwnerRecords(pending, userId, batch => {
       if (batch.some(row => row.status === 'linked')) linkedAny = true;
-      if (accountId === userId) claimReport.push(...batch.map(row => ({...row, title:titles.get(row.id)})));
+      if (accountId === userId) claimReport.push(...batch.map(row => ({ ...row, title: titles.get(row.id) })));
     });
-  } catch (error) { if (accountId === userId) showMessage(error.message); }
-  finally {
-    if (linkedAny) document.dispatchEvent(new CustomEvent('community:owner-changed', { detail: { claimed: true } }));
+  } catch (error) {
+    if (accountId === userId) showMessage(error.message, 'error');
+  } finally {
+    if (linkedAny) {
+      document.dispatchEvent(new CustomEvent('community:owner-changed', { detail: { claimed: true } }));
+      showMessage('已将本机投稿加入账号', 'ok');
+    }
     claimBusy = false;
-    if (accountId === userId && mask.classList.contains('show')) await refreshStatus();
-    else if (mask.classList.contains('show')) renderMySubmissions({preserveEditor:true});
+    if (accountId === userId && mask.classList?.contains('show')) await refreshStatus();
+    else if (mask.classList?.contains('show')) renderMySubmissions({ preserveEditor: true });
   }
 }
 
-function paintAccountControls() {
-  const {available, user} = submissionAccountState();
-  const note = mask.querySelector('.my-submissions-note');
-  const displayName = user ? effectiveDisplayName(user.displayName, user.uid) : '';
-  note.textContent = user
-    ? '当前账号 ' + (displayName ? displayName + '（' + user.emailMasked + '）' : user.emailMasked) + '。'
-    : '凭据保存在当前浏览器，清理浏览器数据后将无法管理投稿。';
-  const card = mask.querySelector('[data-claim-card]');
-  const button = (action, label, disabled = false) => '<button type="button" class="panel-action" data-claim-action="' + action + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
-  let content = '';
-  if (available) {
-    if (!user) content = '<span>登录以跨设备管理投稿</span>' + button('login','登录');
-    else if (cloudError) content = '<span>' + escHtml(cloudError) + '</span>' + button('retry','重新查询');
-    else if (!cloudRows) content = '<span>正在读取账号投稿…</span>';
-    else {
-      const pending = pendingClaimRecords(cloudRows).length;
-      if (pending) content = '<span><b>本机有 ' + pending + ' 篇投稿待认领</b><small>加入账号后可跨设备管理，公开页面改用账号署名。</small></span>'
-        + button('claim',claimBusy ? '正在加入…' : '加入账号',claimBusy);
+function paintShellControls(counts, zoneOpen, likesEnabled) {
+  const { available, user } = submissionAccountState();
+
+  const identityEl = mask.querySelector('[data-ms-identity]');
+  if (identityEl) {
+    if (user) {
+      const displayName = effectiveDisplayName(user.displayName, user.uid);
+      const showUidSub = Boolean(user.uid && String(user.displayName || '').trim());
+      identityEl.classList?.remove('is-guest');
+      identityEl.innerHTML = bylineAvatarHtml(user, false) +
+        '<span class="msb-identity-name">' + escHtml(displayName || user.emailMasked) + '</span>' +
+        (showUidSub ? '<span class="msb-identity-sub">#' + escHtml(user.uid) + '</span>' : '');
+      identityEl.hidden = false;
+    } else if (available) {
+      identityEl.classList?.add('is-guest');
+      identityEl.textContent = '未登录';
+      identityEl.hidden = false;
+    } else {
+      identityEl.hidden = true;
     }
   }
-  card.innerHTML = content;
-  card.hidden = !card.innerHTML;
-  const report = mask.querySelector('[data-claim-report]');
-  report.textContent = claimReport.map(row => '《' + (row.title || row.id) + '》' + claimOutcomeLabel(row.status)).join('；');
-  report.hidden = !claimReport.length;
-  mask.querySelectorAll('[data-owner-filter]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.ownerFilter === filter)));
-}
 
-function ownerButtons(row, status) {
-  if (!(row.ownerToken || row.accountOwned) || status === 'withdrawn') return '';
-  const btn = (action, label) => actionButton(row, action, label);
-  if (editing?.id === row.id && editing.action === 'withdraw') {
-    return '<small>撤回后将从广场移除。</small>' + btn('confirm-withdraw','确认撤回') + btn('cancel','取消');
+  const newBtn = mask.querySelector('[data-ms-new-submit]');
+  if (newBtn) newBtn.hidden = !openSubmit;
+
+  const refreshBtn = mask.querySelector('.msb-head [data-owner-action="refresh"]');
+  if (refreshBtn) {
+    refreshBtn.setAttribute('aria-busy', String(refreshing > 0));
+    refreshBtn.innerHTML = (refreshing > 0 ? '<span class="ui-loader" aria-hidden="true"></span>' : '') + REFRESH_SVG;
   }
-  if (!labels[status]) return btn('refresh','重新查询');
-  const mine = row.accountOwned ? row : statuses.get(row.id);
-  const aiRejected = status === 'rejected' ? mine?.aiRejected : status === 'approved' && mine?.amendment?.aiRejected;
-  const appeal = aiRejected ? btn('appeal','请求人工复审') : '';
-  const edit = ['pending','approved'].includes(status) ? btn('edit','编辑') : '';
-  const discard = status === 'approved' && mine?.amendment ? btn('discard','放弃修改') : '';
-  return appeal + edit + discard + btn('withdraw','撤回');
+
+  for (const [key, val] of Object.entries(counts)) {
+    const node = mask.querySelector('[data-kpi-count="' + key + '"]');
+    if (node) node.textContent = String(val);
+  }
+  const attKpi = mask.querySelector('.msb-kpi[data-owner-filter="attention"]');
+  attKpi?.classList?.toggle('is-danger', counts.attention > 0);
+
+  mask.querySelectorAll('[data-owner-filter]').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.ownerFilter === filter));
+  });
+
+  const sortGroup = mask.querySelector('[data-ms-sort-group]');
+  if (sortGroup) {
+    sortGroup.hidden = !likesEnabled;
+    if (!likesEnabled && sortBy === 'likes') sortBy = 'newest';
+    sortGroup.querySelectorAll?.('[data-ms-sort]').forEach(btn => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.msSort === sortBy));
+    });
+  }
+
+  const zoneGroup = mask.querySelector('[data-ms-zone-group]');
+  if (zoneGroup) {
+    zoneGroup.hidden = !zoneOpen;
+    if (!zoneOpen) zoneFilter = '';
+    zoneGroup.querySelectorAll?.('[data-ms-zone]').forEach(btn => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.msZone === zoneFilter));
+    });
+  }
+
+  const card = mask.querySelector('[data-claim-card]');
+  if (card) {
+    const button = (action, label, disabled = false) => '<button type="button" class="panel-action ui-press" data-claim-action="' + action + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
+    let content = '';
+    let warn = false;
+    if (available) {
+      if (!user) {
+        warn = true;
+        content = '<span><small>凭据保存在当前浏览器，登录后可跨设备管理投稿。</small></span>' + button('login', '登录');
+      } else if (cloudError) {
+        warn = true;
+        content = '<span>' + escHtml(cloudError) + '</span>' + button('retry', '重新查询');
+      } else if (!cloudRows) {
+        content = '<span><span class="ui-loader" aria-hidden="true"></span>正在读取账号投稿…</span>';
+      } else {
+        const pending = pendingClaimRecords(cloudRows).length;
+        if (pending) {
+          content = '<span><b>本机有 ' + pending + ' 篇投稿未加入账号</b><small>加入账号后可跨设备管理，公开页面改用账号署名。</small></span>' +
+            button('claim', claimBusy ? '正在加入…' : '加入账号', claimBusy);
+        }
+      }
+    } else {
+      warn = true;
+      content = '<span><small>凭据保存在当前浏览器，清理浏览器数据后将无法管理投稿。</small></span>';
+    }
+    card.classList?.toggle('is-warn', warn);
+    card.innerHTML = content;
+    card.hidden = !content;
+  }
+
+  const report = mask.querySelector('[data-claim-report]');
+  if (report) {
+    report.textContent = claimReport.map(row => '《' + (row.title || row.id) + '》' + claimOutcomeLabel(row.status)).join('；');
+    report.hidden = !claimReport.length;
+  }
+
 }
 
 function appealState(key, at) {
@@ -552,136 +886,364 @@ function appealState(key, at) {
     (formatDate(at) ? '<small>' + escHtml(formatDate(at)) + '</small>' : '') + '</div>';
 }
 
-// 公开稿的修改：待审核、未通过。广场一直显示原版。
-function amendmentNote(row, amendment) {
-  const reason = amendment.reason ? '<p>理由：' + escHtml(amendment.reason) + '</p>' : '';
-  if (amendment.state === 'rejected') {
-    if (amendment.aiRejected) {
-      return '<div class="owner-revision is-rejected"><b>修改被 AI 机审退回，未经人工审核</b>' + reason +
-        '<small>广场显示原版。如果认为 AI 误判，请点击下方请求人工复审</small></div>';
-    }
-    return '<div class="owner-revision is-rejected"><b>修改未通过</b>' + reason + '<small>广场显示原版。</small></div>';
-  }
-  const stage = AMENDMENT_STAGES[amendment.stage];
-  return '<div class="owner-revision"><b>修改待审核' + (stage ? ' · ' + stage : '') + '</b><p>' + escHtml(fieldNames(amendment.fields)) + '</p>' +
-    '<small>广场显示原版，审核通过后更新。</small></div>' +
-    (amendment.stage === 'appeal' && amendment.appealedAt ? appealState(row.id + ':amend', amendment.appealedAt) : '');
-}
-
-// 审核进度说明和退回理由。AI 自动退回的单独成块，下面就是「请求人工复审」。
-function reviewNote(row, mine, status) {
+function drawerCalloutHtml(row, mine, status) {
   const reason = mine?.reason ? '理由：' + escHtml(mine.reason) : '';
   if (status === 'rejected' && mine?.aiRejected) {
-    return '<div class="owner-ai-review"><b>AI 机审未通过退回，未经人工审核</b>' + (reason ? '<p>' + reason + '</p>' : '') +
-      '<small>如果认为 AI 误判，请点击下方请求人工复审</small></div>';
+    return '<div class="msb-callout owner-ai-review"><b>AI 机审未通过退回，未经人工审核</b>' +
+      (reason ? '<p>' + reason + '</p>' : '') +
+      '<small>如果认为 AI 误判，可请求人工复审。</small>' +
+      '<div class="msb-callout-actions">' + actionButton(row, 'appeal', '请求人工复审', 'is-primary is-sm') + '</div></div>';
   }
-  if (status === 'rejected') return reason ? '<small>' + reason + '</small>' : '';
-  if (status === 'approved' && mine?.amendment) return amendmentNote(row, mine.amendment);
-  if (status === 'pending' && mine?.appealedAt && (mine.stage || 'appeal') === 'appeal') return appealState(row.id, mine.appealedAt);
+  if (status === 'rejected') return reason ? '<div class="msb-callout is-danger"><p>' + reason + '</p></div>' : '';
+  if (status === 'approved' && mine?.amendment) {
+    const am = mine.amendment;
+    const amReason = am.reason ? '<p>理由：' + escHtml(am.reason) + '</p>' : '';
+    if (am.state === 'rejected') {
+      return '<div class="msb-callout owner-revision is-rejected"><b>' +
+        (am.aiRejected ? '修改被 AI 机审退回，未经人工审核' : '修改未通过') + '</b>' + amReason +
+        '<small>广场当前显示原版。</small>' +
+        (am.aiRejected ? '<div class="msb-callout-actions">' + actionButton(row, 'appeal', '请求人工复审', 'is-primary is-sm') + '</div>' : '') + '</div>';
+    }
+    const stage = AMENDMENT_STAGES[am.stage];
+    return '<div class="msb-callout owner-revision"><b>修改待审核' + (stage ? ' · ' + stage : '') + '</b>' +
+      '<p>待审内容：' + escHtml(fieldNames(am.fields)) + '</p>' +
+      '<small>广场继续显示原版，审核通过后更新。</small>' +
+      (am.stage === 'appeal' && am.appealedAt ? appealState(row.id + ':amend', am.appealedAt) : '') + '</div>';
+  }
+  if (status === 'pending' && mine?.appealedAt && (mine.stage || 'appeal') === 'appeal') {
+    return '<div class="msb-callout is-ok">' + appealState(row.id, mine.appealedAt) +
+      '<small>维护者人工复审后公开或退回。</small></div>';
+  }
   const note = STAGE_NOTES[status + ':' + (mine?.stage || '')];
-  return note ? '<small>' + escHtml(note) + '</small>' : '';
+  return note ? '<div class="msb-callout"><p>' + escHtml(note) + '</p></div>' : '';
 }
 
-// 「待审核」也列出有修改在等审核的公开稿。
-function matchesFilter(status, mine) {
-  if (!filter) return true;
-  if (filter === 'pending') return status === 'pending' || (status === 'approved' && mine?.amendment?.state === 'pending');
-  return status === filter;
+function cardAlertStrip(row, mine, status, loggedIn) {
+  if (status === 'rejected' && mine?.aiRejected) return { cls: 'is-danger', text: mine.reason ? '理由：' + mine.reason : '未经人工审核' };
+  if (status === 'approved' && mine?.amendment?.state === 'rejected') return { cls: 'is-danger', text: '修改未通过 · 广场显示原版' };
+  if (status === 'approved' && mine?.amendment?.state === 'pending') return { cls: 'is-warn', text: '修改待审核 · ' + fieldNames(mine.amendment.fields) };
+  if (status === 'pending' && mine?.appealedAt && (mine.stage || 'appeal') === 'appeal') return { cls: 'is-ok', text: '已请求人工复审' };
+  if (status === 'rejected' && mine?.reason) return { cls: 'is-danger', text: '理由：' + mine.reason };
+  if (loggedIn && !row.accountOwned && row.ownerToken) return { cls: 'is-warn', text: '仅本机凭据 · 可加入账号' };
+  return null;
+}
+
+function cardFooterButtons(row, mine, status, readable, title) {
+  const canManage = Boolean(row.ownerToken || row.accountOwned) && status !== 'withdrawn';
+  const safeTitle = escHtml(title);
+  if (!labels[status] && canManage) {
+    return actionButton(row, 'refresh', '重新查询', 'is-sm') +
+      '<button type="button" class="ui-press msb-btn is-sm" data-ms-drawer="' + escHtml(row.id) + '">查看</button>';
+  }
+  if (status === 'rejected' && mine?.aiRejected && canManage) {
+    return actionButton(row, 'appeal', '请求复审', 'is-primary is-sm', 'aria-label="请求人工复审《' + safeTitle + '》"') +
+      '<button type="button" class="ui-press msb-btn is-sm" data-ms-drawer="' + escHtml(row.id) + '">查看</button>';
+  }
+  if (readable) {
+    return (canManage ? actionButton(row, 'edit', '编辑', 'is-sm', 'aria-label="编辑《' + safeTitle + '》"') : '') +
+      '<button type="button" class="ui-press msb-btn is-sm" data-my-submission-id="' + escHtml(row.id) + '" aria-label="查看《' + safeTitle + '》词条详情">详情 ↗</button>';
+  }
+  if (['pending', 'approved'].includes(status) && canManage) {
+    return actionButton(row, 'edit', '编辑', 'is-sm', 'aria-label="编辑《' + safeTitle + '》"') +
+      '<button type="button" class="ui-press msb-btn is-sm" data-ms-drawer="' + escHtml(row.id) + '">管理</button>';
+  }
+  return '<button type="button" class="ui-press msb-btn is-sm" data-ms-drawer="' + escHtml(row.id) + '">查看</button>';
+}
+
+function renderDrawer(itemsById, zoneOpen, nsfwVisible, likesEnabled) {
+  const host = mask?.querySelector?.('[data-drawer-host]');
+  if (!host) return;
+  const item = drawerId ? itemsById.get(drawerId) : null;
+  if (!item) {
+    drawerId = '';
+    if (host.innerHTML) host.innerHTML = '';
+    return;
+  }
+  const { row, mine, status, readable, publicEntry, safePublic, thumb, title, category, imageCount, anonymous, likeCount } = item;
+  const canManage = Boolean(row.ownerToken || row.accountOwned) && status !== 'withdrawn';
+  const isEditing = Boolean(editing && editing.action === 'edit' && editing.id === row.id);
+  const isWithdrawing = Boolean(editing && editing.action === 'withdraw' && editing.id === row.id);
+  const cachedDraft = draftCache.get(row.id)?.status === status ? draftCache.get(row.id).data : null;
+
+  let bodyHtml = '';
+  let footHtml = '';
+
+  if (isEditing && editing.loading) {
+    bodyHtml = '<div class="msb-loading-box"><span class="ui-loader" aria-hidden="true"></span><span>正在读取可编辑内容…</span></div>';
+    footHtml = '<div class="msb-drawer-foot"><small class="msb-foot-note"></small><div class="msb-foot-actions">' +
+      actionButton(row, 'cancel', '取消') + '</div></div>';
+  } else if (isEditing && editing.data) {
+    bodyHtml = editorHtml(row, nsfwVisible);
+    footHtml = '<div class="msb-drawer-foot"><small class="msb-foot-note" data-edit-note></small>' +
+      '<div class="msb-foot-actions" data-drawer-edit-actions>' +
+        actionButton(row, 'cancel', '取消') +
+        actionButton(row, 'save', '保存修改', 'is-primary owner-edit-save') +
+      '</div></div>';
+  } else {
+    // 查看与管理态
+    const hideNsfw = Boolean(row.nsfw && !nsfwVisible);
+    const galleryImgs = hideNsfw ? []
+      : safePublic && publicEntry?.images?.length ? publicEntry.images.map(img => img.path || img.thumb || img.image || img.file).filter(Boolean)
+      : cachedDraft?.images?.length ? cachedDraft.images.filter(Boolean) : [];
+    const activeIdx = galleryImgs.length ? Math.min(previewIndex, galleryImgs.length - 1) : 0;
+    const heroImg = galleryImgs[activeIdx] || thumb;
+    const zoneLabel = zoneOpen && row.accountOwned ? (row.nsfw ? (row.zoneMovedAt ? '已改投到 NSFW 区' : 'NSFW 区') : '常规区') : '';
+    const metaChips = [
+      category,
+      zoneLabel,
+      anonymous ? '匿名署名' : (row.accountOwned ? '账号署名' : '仅本机凭据'),
+      formatDate(row.createdAt),
+      readable && likesEnabled ? '♡ ' + likeCount : '',
+    ].filter(Boolean);
+    const filmstrip = galleryImgs.length > 1
+      ? '<div class="msb-filmstrip" role="group" aria-label="切换例图预览">' + galleryImgs.map((src, i) =>
+          '<button type="button" class="msb-film-btn ui-press" data-ms-preview-idx="' + i + '" aria-pressed="' + (i === activeIdx) + '" aria-label="预览第 ' + (i + 1) + ' 张">' +
+          '<img src="' + escHtml(src) + '" alt="" loading="lazy"></button>'
+        ).join('') + '</div>' : '';
+
+    const tags = publicEntry?.communityTags || cachedDraft?.fields?.tags || [];
+    const comment = publicEntry?.note ?? cachedDraft?.fields?.comment ?? mine?.comment ?? '';
+    const promptText = publicEntry?.tags || cachedDraft?.prompt || '';
+    const negativeText = publicEntry?.negative || cachedDraft?.negative || '';
+    const charCount = publicEntry?.characterPrompts?.length || cachedDraft?.characters || 0;
+
+    bodyHtml =
+      '<div class="msb-hero">' +
+        '<div class="msb-hero-thumb">' +
+          (heroImg ? '<img src="' + escHtml(heroImg) + '" alt="">'
+            : '<div class="placeholder' + (hideNsfw ? ' is-nsfw-veil' : '') + '">' + (hideNsfw ? 'NSFW' : '◇') + '</div>') +
+        '</div>' +
+        '<div class="msb-hero-copy">' +
+          '<div class="msb-hero-title"><h4>' + escHtml(title) + '</h4>' +
+            '<em class="msb-badge state-' + escHtml(status || 'unknown') + '">' + escHtml(stateLabel(status, mine) || mine?.error || '查询中…') + '</em></div>' +
+          '<div class="msb-meta-pills">' +
+            metaChips.map(m => '<span class="msb-meta-chip' + (m.includes('NSFW') ? ' is-nsfw' : '') + '">' + escHtml(m) + '</span>').join('') +
+            (imageCount > 1 ? '<span class="msb-meta-chip">' + imageCount + ' 张图</span>' : '') +
+            (readable ? '<button type="button" class="ui-press msb-btn is-sm" data-my-submission-id="' + escHtml(row.id) + '">词条详情 ↗</button>' : '') +
+          '</div>' + filmstrip +
+        '</div>' +
+      '</div>' +
+      drawerCalloutHtml(row, mine, status) +
+      (tags.length || comment ? '<div class="msb-info-block"><h5>话题标签与创作说明</h5>' +
+        (tags.length ? '<div class="msb-tags">' + tags.map(t => '<span class="msb-tag">#' + escHtml(t) + '</span>').join('') + '</div>' : '') +
+        (comment ? '<p class="msb-comment">' + escHtml(comment) + '</p>' : '') + '</div>' : '') +
+      (promptText ? '<div class="msb-info-block"><h5>正向提示词' + (charCount ? '（另含 ' + charCount + ' 组角色提示词）' : '') + '</h5>' +
+        '<pre class="msb-prompt-pre">' + escHtml(promptText) + '</pre>' +
+        (negativeText ? '<h5>负面提示词</h5><pre class="msb-prompt-pre">' + escHtml(negativeText) + '</pre>' : '') + '</div>' : '');
+
+    if (isWithdrawing) {
+      footHtml = '<div class="msb-drawer-foot">' +
+        '<small class="msb-foot-note is-danger" id="msbWithdrawWarn">' +
+          (status === 'approved' ? '撤回后从广场移除，无法恢复。' : status === 'pending' ? '撤回后停止审核，无法恢复。' : '撤回后无法恢复。') + '</small>' +
+        '<div class="msb-foot-actions">' +
+          actionButton(row, 'cancel', '取消') +
+          actionButton(row, 'confirm-withdraw', '确认撤回', 'is-danger', 'aria-describedby="msbWithdrawWarn"') +
+        '</div></div>';
+    } else if (canManage) {
+      footHtml = '<div class="msb-drawer-foot">' +
+        '<div class="msb-foot-actions">' + actionButton(row, 'withdraw', '撤回投稿', 'is-danger-ghost', 'aria-label="撤回《' + escHtml(title) + '》"') + '</div>' +
+        '<div class="msb-foot-actions">' +
+          (status === 'approved' && mine?.amendment ? actionButton(row, 'discard', '放弃修改') : '') +
+          (['pending', 'approved'].includes(status) ? actionButton(row, 'edit', '编辑投稿', 'is-primary', 'aria-label="编辑《' + escHtml(title) + '》"') : '') +
+        '</div></div>';
+    }
+  }
+
+  const headTitle = (isEditing ? '编辑 · ' : '') + title;
+  host.innerHTML =
+    '<div class="msb-drawer-scrim" data-drawer-backdrop>' +
+      '<aside class="msb-drawer" aria-label="投稿详情">' +
+        '<div class="msb-drawer-head">' +
+          '<h3>' + escHtml(headTitle) + '</h3>' +
+          '<button type="button" class="ui-press dialog-close" data-ms-drawer-close aria-label="收起详情">×</button>' +
+        '</div>' +
+        '<div class="msb-drawer-body msb-scroll">' + bodyHtml + '</div>' +
+        footHtml +
+      '</aside>' +
+    '</div>';
 }
 
 export function renderMySubmissions({ preserveEditor = false } = {}) {
-  const list = ensureMask().querySelector('.my-submissions-list');
+  const root = ensureMask();
+  const list = root.querySelector('.my-submissions-list');
+  const gridWrap = root.querySelector('.msb-grid-wrap');
+  const prevGridScroll = gridWrap?.scrollTop || 0;
+  const prevDrawerBody = root.querySelector('.msb-drawer-body');
+  const prevDrawerScroll = prevDrawerBody?.scrollTop || 0;
+
   const focused = document.activeElement;
-  const ownerButton = focused?.closest('[data-owner-action], [data-my-submission-id]');
-  const claimAction = focused?.dataset.claimAction;
-  paintAccountControls();
+  const ownerButton = focused?.closest?.('[data-owner-action], [data-my-submission-id]');
+  const claimAction = focused?.dataset?.claimAction;
+
   // 重绘时把正在编辑的表单节点原样搬回去，光标、选区和滚动位置都不丢。
-  const form = preserveEditor && editing?.data ? list.querySelector('[data-edit-form]') : null;
-  const focusInForm = form?.contains(focused) ? focused : null;
-  const rows = records(), entries = new Map(getEntries().map(entry => [String(entry.id ?? ''),entry]));
-  // NSFW 区开着时，账号稿标出投在哪个区；开了 NSFW 内容才显示 NSFW 稿的缩略图。
-  const zoneOpen = communitySource.peek()?.communityFeatures?.nsfwZone === true;
+  const form = preserveEditor && editing?.data ? root.querySelector('[data-edit-form]') : null;
+  const focusInForm = form?.contains?.(focused) ? focused : null;
+
+  const rows = records();
+  const entries = new Map(getEntries().map(entry => [String(entry.id ?? ''), entry]));
+  const communityMeta = communitySource.peek();
+  const zoneOpen = communityMeta?.communityFeatures?.nsfwZone === true;
+  const likesEnabled = communityMeta?.communityFeatures?.likes !== false;
   const nsfwVisible = zoneOpen && state.allowNsfw;
+  const loggedIn = Boolean(submissionAccountState().user);
+
   document.querySelectorAll('[data-my-submissions-count]').forEach(node => {
-    node.textContent = rows.length ? String(rows.length) : ''; node.hidden = !rows.length;
+    node.textContent = rows.length ? String(rows.length) : '';
+    node.hidden = !rows.length;
   });
+
   const managed = rows.filter(row => row.ownerToken || row.accountOwned);
   const legacy = rows.filter(row => !row.ownerToken && !row.accountOwned);
-  const cards = managed.map(row => {
-    const mine = row.accountOwned ? row : statuses.get(row.id);
+
+  const items = managed.map(row => {
+    const mine = currentMine(row);
     const status = mine?.status;
-    let isEditing = Boolean(editing?.data && editing.id === row.id);
-    // 编辑途中审核状态变了（例如待审核刚被通过），可改范围跟着变，收起让作者重开。
-    if (isEditing && labels[status] && status !== editing.data.status && !inFlight.has(row.id)) {
-      editing = null; isEditing = false;
-      showMessage('审核状态刚刚变化，修改未保存，重新点「编辑」');
+    if (editing?.data && editing.id === row.id) {
+      if (labels[status] && status !== editing.data.status && !inFlight.has(row.id)) {
+        editing = null;
+        showMessage('审核状态刚刚变化，修改未保存，重新点「编辑」', 'warn');
+      } else {
+        editing.amendment = mine?.amendment || null;
+      }
     }
-    if (isEditing) editing.amendment = mine?.amendment || null;
-    if (!matchesFilter(status, mine)) return '';
-    const text = stateLabel(status, mine) || mine?.error || '查询中…';
     const readable = status === 'approved' && entries.has(row.id);
     const publicEntry = entries.get(row.id);
     const safePublic = readable && !isR18gEntry(publicEntry) && (nsfwVisible || (!isEntryNsfw(publicEntry) && !publicEntry.nsfw
       && !(publicEntry.path || []).some(part => /nsfw|r18/i.test(part))));
-    const localThumb = row.accountOwned ? row.localThumbnail : row.thumbnail;
-    const safeThumb = row.ownerToken && localThumb?.length <= 24000 && /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(localThumb);
-    const privateThumb = row.accountOwned && (!row.nsfw || nsfwVisible) && (status === 'pending' || safePublic)
-      && /^(?:https:\/\/|\/(?!\/))/.test(row.thumbnail || '') ? row.thumbnail : '';
-    const thumb = privateThumb || ((status === 'pending' || safePublic) && !row.nsfw && safeThumb ? localThumb :
-      (safePublic && /^https?:\/\//i.test(publicEntry.image || '') ? publicEntry.image : ''));
-    const zoneLabel = zoneOpen && row.accountOwned
-      ? (row.nsfw ? (row.zoneMovedAt ? '已改投到 NSFW 区' : 'NSFW 区') : '常规区') : '';
+    const thumb = resolveThumb(row, status, publicEntry, safePublic, nsfwVisible);
+    const title = mine?.title || row.title || '未命名投稿';
+    const category = mine?.category || publicEntry?.path?.[0] || '';
+    const imageCount = Number(mine?.imageCount) || publicEntry?.images?.length || 0;
+    const anonymous = typeof mine?.anonymous === 'boolean' ? mine.anonymous : false;
+    const likeCount = Number(publicEntry?.likeCount) || 0;
+    return { row, mine, status, readable, publicEntry, safePublic, thumb, title, category, imageCount, anonymous, likeCount };
+  });
+
+  const counts = {
+    all: items.length,
+    approved: items.filter(it => it.status === 'approved').length,
+    pending: items.filter(it => matchesStatusFilter(it.row, it.status, it.mine, 'pending', loggedIn)).length,
+    attention: items.filter(it => needsAttention(it.row, it.status, it.mine, loggedIn)).length,
+    rejected: items.filter(it => it.status === 'rejected').length,
+    archived: items.filter(it => isArchivedStatus(it.status)).length,
+  };
+
+  paintShellControls(counts, zoneOpen, likesEnabled);
+
+  const q = searchQuery.trim().toLowerCase();
+  let visibleItems = items.filter(it => {
+    if (!matchesStatusFilter(it.row, it.status, it.mine, filter, loggedIn)) return false;
+    if (zoneOpen && zoneFilter === 'sfw' && it.row.nsfw) return false;
+    if (zoneOpen && zoneFilter === 'nsfw' && !it.row.nsfw) return false;
+    if (q) {
+      const hay = [it.title, it.category, it.mine?.comment, ...(it.publicEntry?.communityTags || [])].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  if (likesEnabled && sortBy === 'likes') {
+    visibleItems = [...visibleItems].sort((a, b) => b.likeCount - a.likeCount || b.row.createdAt - a.row.createdAt);
+  }
+
+  const cards = visibleItems.map(it => {
+    const { row, mine, status, readable, thumb, title, category, imageCount, likeCount } = it;
+    const text = stateLabel(status, mine) || mine?.error || '查询中…';
     const flash = fxElapsed(flashes, row.id, FLASH_MS);
-    return '<div class="compose-owner-record' + (isEditing ? ' is-editing' : '') +
+    const hideNsfw = Boolean(row.nsfw && !nsfwVisible && ['pending', 'approved'].includes(status));
+    const alert = cardAlertStrip(row, mine, status, loggedIn);
+    const meta = [
+      category,
+      formatShortDate(row.createdAt),
+      readable && likesEnabled ? '♡ ' + likeCount : '',
+    ].filter(Boolean).join(' · ');
+
+    const mediaContent = thumb
+      ? '<img class="compose-owner-thumb" loading="lazy" decoding="async" src="' + escHtml(thumb) + '" alt="">'
+      : '<i class="compose-owner-thumb placeholder' + (hideNsfw ? ' is-nsfw-veil' : '') + '" aria-hidden="true">' + (hideNsfw ? 'NSFW' : '◇') + '</i>';
+
+    const topRightBadges = (zoneOpen && row.accountOwned && row.nsfw ? '<span class="msb-media-pill is-nsfw">NSFW</span>' : '') +
+      (imageCount > 1 ? '<span class="msb-media-pill">' + imageCount + ' 图</span>' : '');
+
+    return '<article class="compose-owner-record msb-card' + (drawerId === row.id ? ' is-selected' : '') +
       (flash >= 0 ? ' is-flash" style="--flash-elapsed:' + flash + 'ms' : '') + '">' +
-      '<button type="button" class="ui-press my-submission-item" data-my-submission-id="' + escHtml(row.id) + '"' + (readable ? '' : ' disabled') + '>' +
-      (thumb ? '<img class="compose-owner-thumb" loading="lazy" src="' + escHtml(thumb) + '" alt="">' : '<i class="compose-owner-thumb placeholder" aria-hidden="true">◇</i>') +
-      '<span><b>' + escHtml(mine?.title || row.title || '未命名投稿') + '</b><small>' + escHtml([formatDate(row.createdAt), zoneLabel, row.accountOwned ? '已同步' : '仅本机凭据'].filter(Boolean).join(' · ')) + '</small></span><em class="state-' +
-      escHtml(status || 'unknown') + (readable ? ' is-published' : '') + '">' + escHtml(text) + '</em></button>' +
-      (isEditing ? editorHtml(row) : '<div class="compose-owner-actions">' + reviewNote(row, mine, status) + ownerButtons(row,status) + '</div>') + '</div>';
+      '<button type="button" class="msb-card-media" data-ms-drawer="' + escHtml(row.id) + '" aria-label="查看《' + escHtml(title) + '》">' +
+        mediaContent +
+        '<em class="msb-media-status state-' + escHtml(status || 'unknown') + (readable ? ' is-published' : '') + '"><i class="msb-media-dot" aria-hidden="true"></i>' + escHtml(text) + '</em>' +
+        (topRightBadges ? '<span class="msb-media-badges">' + topRightBadges + '</span>' : '') +
+      '</button>' +
+      '<div class="msb-card-title-wrap"><h3 class="msb-card-title">' + escHtml(title) + '</h3></div>' +
+      '<div class="msb-card-body">' +
+        '<div class="msb-card-meta">' + escHtml(meta) + '</div>' +
+        (alert ? '<div class="msb-card-strip ' + alert.cls + '">' + escHtml(alert.text) + '</div>' : '') +
+      '</div>' +
+      '<div class="msb-card-foot">' + cardFooterButtons(row, mine, status, readable, title) + '</div>' +
+    '</article>';
   }).join('');
+
   const oldLinks = legacy.filter(row => !filter || (filter === 'approved' && entries.has(row.id))).map(row => {
     const readable = entries.has(row.id);
-    return '<button type="button" data-my-submission-id="' + escHtml(row.id) + '"' + (readable ? '' : ' disabled') + '>' +
+    return '<button type="button" class="ui-press' + (readable ? ' is-published' : '') + '" data-my-submission-id="' + escHtml(row.id) + '"' + (readable ? '' : ' disabled') + '>' +
       escHtml(row.title || '未命名投稿') + ' · ' + (readable ? '已公开' : '尚未公开') + '</button>';
   }).join('');
-  const footnote = oldLinks ? '<aside class="my-submissions-footnote"><p>更早的投稿没有管理凭据，请核对。</p>' + oldLinks + '</aside>' : '';
-  const waitingForAccount = submissionAccountState().user && !cloudRows && !cloudError;
-  const empty = waitingForAccount ? '' : '<div class="my-submissions-empty">' + (filter ? '没有符合此状态的投稿。' : '暂无投稿记录。') + '</div>';
-  list.innerHTML = (cards + footnote) || empty;
+  const footnote = oldLinks ? '<aside class="my-submissions-footnote"><p>更早的投稿没有管理凭据，不能编辑或撤回。</p>' + oldLinks + '</aside>' : '';
+  const waitingForAccount = loggedIn && !cloudRows && !cloudError;
+  const hasAnyFilter = Boolean(filter || zoneFilter || q);
+  const empty = waitingForAccount ? ''
+    : '<div class="my-submissions-empty"><h3>' + (hasAnyFilter ? '当前筛选下没有投稿' : '暂无投稿记录') + '</h3>' +
+      (hasAnyFilter ? '' : '<p>提交投稿后，作品和审核进度会显示在这里。</p>') +
+      (hasAnyFilter ? '<button type="button" class="ui-press msb-btn" data-ms-clear-filters>查看全部</button>'
+        : (openSubmit ? '<button type="button" class="ui-press msb-btn is-primary" data-ms-new-submit>＋ 投稿</button>' : '')) +
+      '</div>';
+
+  const gridHtml = cards ? '<div class="msb-grid">' + cards + '</div>' : '';
+  list.innerHTML = (gridHtml + footnote) || empty;
+
+  const itemsById = new Map(items.map(it => [it.row.id, it]));
+  renderDrawer(itemsById, zoneOpen, nsfwVisible, likesEnabled);
+
   if (form && editing?.data) {
-    const replacement = list.querySelector('[data-edit-form]');
-    if (replacement?.dataset.id === form.dataset.id) {
+    const replacement = root.querySelector('[data-edit-form]');
+    if (replacement?.dataset?.id === form.dataset?.id) {
       replacement.replaceWith(form);
       if (focusInForm?.isConnected) focusInForm.focus({ preventScroll: true });
     }
   }
+  if (gridWrap && prevGridScroll) gridWrap.scrollTop = prevGridScroll;
+  const nextDrawerBody = root.querySelector('.msb-drawer-body');
+  if (preserveEditor && nextDrawerBody && prevDrawerScroll) nextDrawerBody.scrollTop = prevDrawerScroll;
+
   syncEditor();
+
   if (ownerButton && !ownerButton.isConnected) {
-    const id = CSS.escape(ownerButton.dataset.id || ownerButton.dataset.mySubmissionId);
+    const id = CSS.escape(ownerButton.dataset.id || ownerButton.dataset.mySubmissionId || '');
     const action = ownerButton.dataset.ownerAction;
-    const rowButton = name => list.querySelector('[data-id="' + id + '"][data-owner-action="' + name + '"]:not(:disabled)');
+    const rowButton = name => root.querySelector('[data-id="' + id + '"][data-owner-action="' + name + '"]:not(:disabled)');
     const rowAction = action && (rowButton(action) || (action.startsWith('confirm-') && rowButton(action.slice(8))));
-    const next = rowAction || list.querySelector('[data-id="' + id + '"]:not(:disabled), [data-my-submission-id="' + id + '"]:not(:disabled)');
-    (next || mask.querySelector('[data-owner-filter][aria-pressed=true]')).focus({preventScroll:true});
-  } else if (claimAction && !focused.isConnected) {
-    (mask.querySelector('[data-claim-action="' + claimAction + '"]:not(:disabled)') || mask.querySelector('[data-owner-filter][aria-pressed=true]')).focus({preventScroll:true});
+    const next = rowAction || root.querySelector('[data-id="' + id + '"]:not(:disabled), [data-my-submission-id="' + id + '"]:not(:disabled)');
+    (next || root.querySelector('[data-owner-filter][aria-pressed="true"]'))?.focus?.({ preventScroll: true });
+  } else if (claimAction && !focused?.isConnected) {
+    (root.querySelector('[data-claim-action="' + claimAction + '"]:not(:disabled)') || root.querySelector('[data-owner-filter][aria-pressed="true"]'))?.focus?.({ preventScroll: true });
   }
 }
 
 async function refreshStatus() {
   refreshing++;
+  renderMySubmissions({ preserveEditor: true });
   try { await updateStatus(); }
-  finally { refreshing--; }
+  finally {
+    refreshing--;
+    if (mask?.classList?.contains('show')) renderMySubmissions({ preserveEditor: true });
+  }
 }
 
 async function updateStatus() {
   const version = ++revision, userId = submissionAccountState().user?.id || null;
-  if (userId !== accountId) { cloudRows = null; claimReport = []; }
-  accountId = userId; cloudError = '';
+  if (userId !== accountId) { cloudRows = null; claimReport = []; draftCache.clear(); }
+  accountId = userId;
+  cloudError = '';
   if (userId) {
     try {
-      const loaded = await listAccountSubmissions({expectedUserId:userId});
+      const loaded = await listAccountSubmissions({ expectedUserId: userId });
       if (version !== revision || submissionAccountState().user?.id !== userId) return;
       cloudRows = loaded;
     } catch (error) {
@@ -691,40 +1253,55 @@ async function updateStatus() {
   }
   const cloudIds = new Set((cloudRows || []).map(row => row.id));
   const queue = [...ownerRecords().values()].filter(row => !cloudIds.has(row.id));
-  renderMySubmissions({preserveEditor:true});
+  renderMySubmissions({ preserveEditor: true });
   async function next() {
     while (queue.length && version === revision) {
       const row = queue.shift();
       try {
         const status = await ownerAction(row, 'status');
-        if (status.status === 'withdrawn' && row.thumbnail) saveOwnerRecord({...row, thumbnail:''});
+        if (status.status === 'withdrawn' && row.thumbnail) saveOwnerRecord({ ...row, thumbnail: '' });
         if (version === revision && !inFlight.has(row.id)) statuses.set(row.id, status);
       } catch {
-        if (version === revision && !statuses.has(row.id)) statuses.set(row.id, {error:'状态暂不可用'});
+        if (version === revision && !statuses.has(row.id)) statuses.set(row.id, { error: '状态暂不可用' });
       }
     }
   }
-  await Promise.all([next(),next(),next()]);
-  if (version === revision) renderMySubmissions({preserveEditor:true});
+  await Promise.all([next(), next(), next()]);
+  if (version === revision) renderMySubmissions({ preserveEditor: true });
 }
 
 export function refreshOpenMySubmissions() {
-  if (!mask?.classList.contains('show') || document.hidden) return;
-  renderMySubmissions({preserveEditor:true});
+  if (!mask?.classList?.contains('show') || document.hidden) return;
+  renderMySubmissions({ preserveEditor: true });
   if (!refreshing && !claimBusy && !inFlight.size && (submissionAccountState().user || ownerRecords().size)) {
     void refreshStatus();
   }
 }
 
 export function openMySubmissions(trigger = document.activeElement, options = {}) {
-  editing = null; filter = ''; claimReport = []; cloudRows = null; cloudError = '';
+  editing = null;
+  drawerId = '';
+  previewIndex = 0;
+  filter = '';
+  zoneFilter = '';
+  sortBy = 'newest';
+  searchQuery = '';
+  claimReport = [];
+  cloudRows = null;
+  cloudError = '';
+  draftCache.clear();
+  draftLoading.clear();
   accountId = submissionAccountState().user?.id || null;
-  renderMySubmissions(); showMessage('');
+  const input = mask?.querySelector?.('[data-ms-search]');
+  if (input && 'value' in input) input.value = '';
+  showMessage('');
+  renderMySubmissions();
   openMask(ensureMask(), trigger, options);
 }
 
 export function initMySubmissions(options = {}) {
   getEntries = typeof options.getEntries === 'function' ? options.getEntries : getEntries;
   openEntry = typeof options.openEntry === 'function' ? options.openEntry : openEntry;
+  openSubmit = typeof options.openSubmit === 'function' ? options.openSubmit : openSubmit;
   renderMySubmissions();
 }

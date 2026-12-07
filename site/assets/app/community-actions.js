@@ -64,6 +64,11 @@ export async function ensureDialogs() {
       });
       submissions.initMySubmissions({
         getEntries: () => actions.getEntries(),
+        openSubmit: trigger => {
+          const triggerEl = document.querySelector('#communityCodexActions:not([hidden]) [data-open-submit]')
+            || document.getElementById('communityHubEntry') || trigger;
+          submit.openSubmitDialog(triggerEl, { historyMode: 'replace' });
+        },
         openEntry: async (entry, options) => {
           try {
             return await actions.openEntry(entry, options);
