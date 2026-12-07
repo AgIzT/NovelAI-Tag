@@ -30,7 +30,9 @@ export async function onRequestGet({ env, request }) {
     const nextCursor = results.length > PAGE_SIZE ? `${last.linked_at}.${last.submission_id}` : null;
     const [mode, amendment, nsfwZone] = records.some(Boolean)
       ? await Promise.all([currentModerationMode(env), amendmentMode(env), nsfwZoneEnabled(env)]) : ['off', 'off', false];
-    const submissions = await Promise.all(records.filter(Boolean).map(found => accountSubmission(env, found, mode, amendment, nsfwZone)));
+    // 作者移除的已撤回稿和永久删除的稿一样不再列出。
+    const submissions = await Promise.all(records.filter(found => found && !found.record.ownerDismissedAt)
+      .map(found => accountSubmission(env, found, mode, amendment, nsfwZone)));
     return json({ ok: true, userId: session.userId, submissions, nextCursor });
   } catch (error) {
     return serverError('account submissions list failed', error);

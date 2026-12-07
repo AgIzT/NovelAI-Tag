@@ -44,6 +44,8 @@ export function ownerReceipt({ record, status }, stage = '', amendmentMode = 'of
   const imageCount = Array.isArray(record.images) ? record.images.length : 0;
   return { id: record.id, title: record.title, comment: record.comment, status: state, stage,
     category, imageCount, anonymous: Boolean(record.anonymous || record.anonymizedAt),
+    ...(record.ownerDismissedAt ? { dismissed: true } : {}),
+    ...(state === 'withdrawn' && restorable(record) ? { restorable: true } : {}),
     reason: state === 'rejected' ? record.publicReason || '' : '',
     aiRejected: aiRejected(record, state), appealedAt: Number(record.appeal?.at) || 0,
     amendment: state === 'approved' ? ownerAmendment(record, amendmentMode) : null };
@@ -57,6 +59,11 @@ export function appealFields(record, now) {
     appeal: { at: now, rejectCode: moderation.rejectCode || '', publicReason: record.publicReason || '' },
     moderation: { ...moderation, decision: 'hold', rejectCode: '', appealedAt: now, reasons: [APPEAL_REASON, ...reasons].slice(0, 8) },
   };
+}
+
+// 作者撤回的稿能否恢复：撤回前在审核或已公开、没从「我的投稿」移除。退回、下架后再撤回的不能恢复。
+export function restorable(record) {
+  return Boolean(record.withdrawnAt) && !record.ownerDismissedAt && ['pending', 'approved'].includes(record.previousStatus);
 }
 
 // 调用方在一篇或一批权威记录写完后重建公开列表；失败后可用同一凭据重试。

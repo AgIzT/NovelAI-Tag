@@ -67,6 +67,16 @@ export function rememberOwnedRecord(key, value, options = {}) {
   return limited;
 }
 
+export function forgetOwnedRecord(key, id, options = {}) {
+  const target = safeStorage(options.storage);
+  if (!target || !key) return;
+  const records = readOwnedRecords(key, options);
+  if (!records.some(record => record.id === id)) return;
+  try {
+    target.setItem(key, JSON.stringify(records.filter(record => record.id !== id)));
+  } catch {}
+}
+
 export function ownedRecordIds(key, options = {}) {
   return new Set(readOwnedRecords(key, options).map(record => record.id));
 }

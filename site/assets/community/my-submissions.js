@@ -1,6 +1,6 @@
 import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked, openMask, trapFocus } from '../app/modal.js';
-import { readOwnedRecords } from '../app/local-ownership.js';
-import { claimOutcomeLabel, claimOwnerRecords, ownerAction, ownerRecords, pendingClaimRecords, saveOwnerRecord } from './owner-records.js';
+import { forgetOwnedRecord, readOwnedRecords } from '../app/local-ownership.js';
+import { claimOutcomeLabel, claimOwnerRecords, forgetOwnerRecord, ownerAction, ownerRecords, pendingClaimRecords, saveOwnerRecord } from './owner-records.js';
 import { listAccountSubmissions } from '../app/account-client.js';
 import { effectiveDisplayName } from '../app/account-profile.js';
 import { loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
@@ -614,7 +614,7 @@ async function onClick(event) {
     if (action === 'refresh') {
       showMessage('');
       await refreshStatus();
-      if (!cloudError) showMessage('已刷新投稿状态', 'ok');
+      if (!cloudError && !lastMessage) showMessage('已刷新投稿状态', 'ok');
       return;
     }
     const record = records().find(row => row.id === actionTarget.dataset.id);
@@ -622,7 +622,7 @@ async function onClick(event) {
     showMessage('');
     if (action === 'cancel') { cancelEditing(); return; }
     if (action === 'edit') { await openEditor(record); return; }
-    if (action === 'withdraw') {
+    if (action === 'withdraw' || action === 'dismiss') {
       drawerId = record.id;
       editing = { id: record.id, action };
       renderMySubmissions();
@@ -631,7 +631,7 @@ async function onClick(event) {
       animateUi(cancelBtn?.closest?.('.msb-drawer-foot'), [{ opacity: .65 }, { opacity: 1 }]);
       return;
     }
-    if (['confirm-withdraw', 'appeal', 'discard'].includes(action)) await runOwnerAction(record, action);
+    if (['confirm-withdraw', 'confirm-dismiss', 'appeal', 'discard', 'restore'].includes(action)) await runOwnerAction(record, action);
     return;
   }
   const button = event.target.closest?.('[data-my-submission-id]');
@@ -657,7 +657,7 @@ function cancelEditing() {
   const { id, action } = editing;
   editing = null;
   renderMySubmissions();
-  focusRowAction(id, action === 'withdraw' ? 'withdraw' : 'edit');
+  focusRowAction(id, action);
 }
 
 // 编辑：先在抽屉内打开编辑态并向服务器取最新值（公开稿有修改就从修改接着改）。
@@ -685,6 +685,16 @@ async function openEditor(record) {
     form?.querySelector('#ownerEditTitle')?.focus({ preventScroll: true });
     animateUi(form, [{ opacity: .55, translate: '0 -3px' }, { opacity: 1, translate: '0 0' }]);
   }
+}
+
+// 移除或永久删除后，本机凭据、账号列表缓存和打开的详情一起清掉。
+function dropRecord(id) {
+  forgetOwnerRecord(id);
+  forgetOwnedRecord(COMMUNITY_SUBMISSIONS_KEY, id);
+  statuses.delete(id);
+  draftCache.delete(id);
+  if (cloudRows) cloudRows = cloudRows.filter(row => row.id !== id);
+  if (drawerId === id) { drawerId = ''; editing = null; }
 }
 
 function applyOwnerUpdate(record, updated) {
@@ -736,18 +746,25 @@ async function runOwnerAction(record, action) {
   revision++;
   renderMySubmissions({ preserveEditor: true });
   try {
-    const updated = await ownerAction(record, action === 'confirm-withdraw' ? 'withdraw' : action);
+    const updated = await ownerAction(record, action.replace(/^confirm-/, ''));
     if (accountId !== userId) return;
+    if (action === 'confirm-dismiss') {
+      dropRecord(record.id);
+      showMessage('已移除投稿', 'ok');
+      return;
+    }
     applyOwnerUpdate(record, updated);
     if (editing?.id === record.id) editing = null;
     if (!reducedMotion()) {
       if (action === 'appeal') freshAppeals.set(appealKey, performance.now());
       flashes.set(record.id, performance.now());
     }
-    const msg = { appeal: '已请求人工复审', discard: '已放弃修改', 'confirm-withdraw': '已撤回投稿' }[action];
+    const msg = { appeal: '已请求人工复审', discard: '已放弃修改', 'confirm-withdraw': '已撤回投稿', restore: '已恢复投稿' }[action];
     showMessage(msg, action === 'confirm-withdraw' ? 'warn' : 'ok');
   } catch (error) {
-    if (accountId === userId) showMessage(error.message, 'error');
+    if (accountId !== userId) return;
+    if (error.code === 'GONE') dropRecord(record.id);
+    showMessage(error.message, 'error');
   } finally {
     inFlight.delete(record.id);
     renderMySubmissions({ preserveEditor: true });
@@ -947,6 +964,10 @@ function cardFooterButtons(row, mine, status, readable, title) {
     return actionButton(row, 'edit', '编辑', 'is-sm', 'aria-label="编辑《' + safeTitle + '》"') +
       '<button type="button" class="ui-press msb-btn is-sm" data-ms-drawer="' + escHtml(row.id) + '">管理</button>';
   }
+  if (status === 'withdrawn' && (row.ownerToken || row.accountOwned)) {
+    return (mine?.restorable ? actionButton(row, 'restore', '恢复', 'is-sm', 'aria-label="恢复《' + safeTitle + '》"') : '') +
+      actionButton(row, 'dismiss', '移除', 'is-sm is-danger-ghost', 'aria-label="移除《' + safeTitle + '》"');
+  }
   return '<button type="button" class="ui-press msb-btn is-sm" data-ms-drawer="' + escHtml(row.id) + '">查看</button>';
 }
 
@@ -963,6 +984,7 @@ function renderDrawer(itemsById, zoneOpen, nsfwVisible, likesEnabled) {
   const canManage = Boolean(row.ownerToken || row.accountOwned) && status !== 'withdrawn';
   const isEditing = Boolean(editing && editing.action === 'edit' && editing.id === row.id);
   const isWithdrawing = Boolean(editing && editing.action === 'withdraw' && editing.id === row.id);
+  const isDismissing = Boolean(editing && editing.action === 'dismiss' && editing.id === row.id);
   const cachedDraft = draftCache.get(row.id)?.status === status ? draftCache.get(row.id).data : null;
 
   let bodyHtml = '';
@@ -1034,7 +1056,7 @@ function renderDrawer(itemsById, zoneOpen, nsfwVisible, likesEnabled) {
     if (isWithdrawing) {
       footHtml = '<div class="msb-drawer-foot">' +
         '<small class="msb-foot-note is-danger" id="msbWithdrawWarn">' +
-          (status === 'approved' ? '撤回后从广场移除，无法恢复。' : status === 'pending' ? '撤回后停止审核，无法恢复。' : '撤回后无法恢复。') + '</small>' +
+          (status === 'approved' ? '撤回后从广场移除，恢复需重新审核。' : status === 'pending' ? '撤回后停止审核，恢复需重新审核。' : '撤回后无法恢复。') + '</small>' +
         '<div class="msb-foot-actions">' +
           actionButton(row, 'cancel', '取消') +
           actionButton(row, 'confirm-withdraw', '确认撤回', 'is-danger', 'aria-describedby="msbWithdrawWarn"') +
@@ -1046,6 +1068,18 @@ function renderDrawer(itemsById, zoneOpen, nsfwVisible, likesEnabled) {
           (status === 'approved' && mine?.amendment ? actionButton(row, 'discard', '放弃修改') : '') +
           (['pending', 'approved'].includes(status) ? actionButton(row, 'edit', '编辑投稿', 'is-primary', 'aria-label="编辑《' + escHtml(title) + '》"') : '') +
         '</div></div>';
+    } else if (isDismissing) {
+      footHtml = '<div class="msb-drawer-foot">' +
+        '<small class="msb-foot-note is-danger" id="msbDismissWarn">从列表移除后无法恢复。</small>' +
+        '<div class="msb-foot-actions">' +
+          actionButton(row, 'cancel', '取消') +
+          actionButton(row, 'confirm-dismiss', '确认移除', 'is-danger', 'aria-describedby="msbDismissWarn"') +
+        '</div></div>';
+    } else if (status === 'withdrawn' && (row.ownerToken || row.accountOwned)) {
+      footHtml = '<div class="msb-drawer-foot"><div class="msb-foot-actions">' +
+        actionButton(row, 'dismiss', '移除', 'is-danger-ghost', 'aria-label="移除《' + escHtml(title) + '》"') + '</div>' +
+        (mine?.restorable ? '<div class="msb-foot-actions">' + actionButton(row, 'restore', '恢复投稿', 'is-primary', 'aria-label="恢复《' + escHtml(title) + '》"') + '</div>' : '') +
+        '</div>';
     }
   }
 
@@ -1253,20 +1287,28 @@ async function updateStatus() {
   }
   const cloudIds = new Set((cloudRows || []).map(row => row.id));
   const queue = [...ownerRecords().values()].filter(row => !cloudIds.has(row.id));
+  const gone = [];
   renderMySubmissions({ preserveEditor: true });
   async function next() {
     while (queue.length && version === revision) {
       const row = queue.shift();
       try {
         const status = await ownerAction(row, 'status');
+        // 在别的浏览器里移除过的稿，这里的凭据也删掉。
+        if (status.dismissed) { dropRecord(row.id); continue; }
         if (status.status === 'withdrawn' && row.thumbnail) saveOwnerRecord({ ...row, thumbnail: '' });
         if (version === revision && !inFlight.has(row.id)) statuses.set(row.id, status);
-      } catch {
-        if (version === revision && !statuses.has(row.id)) statuses.set(row.id, { error: '状态暂不可用' });
+      } catch (error) {
+        if (error.code === 'GONE') {
+          // 账号列表也不再列永久删除的稿，本机这份凭据一并删掉。
+          dropRecord(row.id);
+          gone.push(row.title || '未命名投稿');
+        } else if (version === revision && !statuses.has(row.id)) statuses.set(row.id, { error: '状态暂不可用' });
       }
     }
   }
   await Promise.all([next(), next(), next()]);
+  if (gone.length) showMessage(gone.map(title => '《' + title + '》').join('') + '已被永久删除，已从列表移除');
   if (version === revision) renderMySubmissions({ preserveEditor: true });
 }
 

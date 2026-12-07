@@ -265,6 +265,25 @@ assert.match(page.body.submissions.find(item => item.id === guest.id).thumbnail,
 assert.ok(!(await list(bob)).body.submissions.some(item => item.id === signed.id));
 assert.equal((await action(alice, guest.id, 'withdraw')).body.status, 'withdrawn');
 assert.equal((await action(alice, guest.id, 'withdraw')).body.status, 'withdrawn');
+// 撤回前在待审的稿可以恢复：回到待审重新审核，再撤回照常。
+assert.equal((await list(alice)).body.submissions.find(item => item.id === guest.id).restorable, true);
+assert.equal((await action(bob, guest.id, 'restore')).status, 403, '别的账号不能恢复');
+assert.equal((await action(alice, guest.id, 'restore')).body.status, 'pending');
+assert.equal((await findCommunityRecord(env, guest.id)).record.withdrawnAt, 0);
+assert.equal((await action(alice, guest.id, 'restore')).status, 409, '没撤回的稿不能恢复');
+assert.equal((await action(alice, guest.id, 'withdraw')).body.status, 'withdrawn');
+// 已撤回的稿作者可从「我的投稿」移除：账号列表不再列出，后台记录保留；没撤回的稿不能移除。
+assert.equal((await action(alice, signed.id, 'dismiss')).status, 409, '没撤回的稿不能移除');
+assert.equal((await action(bob, guest.id, 'dismiss')).status, 403, '别的账号不能移除');
+assert.equal((await action(alice, guest.id, 'dismiss')).body.dismissed, true);
+assert.equal((await action(alice, guest.id, 'dismiss')).body.dismissed, true, '重复移除照常返回');
+assert.ok(!(await list(alice)).body.submissions.some(item => item.id === guest.id), '移除后账号列表不再列出');
+assert.ok((await findCommunityRecord(env, guest.id)).record.withdrawnAt, '移除只记时间，记录还在');
+assert.equal((await action(alice, guest.id, 'restore')).status, 409, '移除后不能恢复');
+// 被退回后才撤回的稿只能移除，不能恢复。
+assert.equal((await action(alice, signed.id, 'withdraw')).body.status, 'withdrawn');
+assert.equal((await action(alice, signed.id, 'status')).body.restorable, undefined);
+assert.equal((await action(alice, signed.id, 'restore')).status, 409);
 assert.equal((await list(alice, '?cursor=broken')).status, 400);
 
 // R2 已成功，D1 写关联失败时仍给出凭据，允许手动补认。

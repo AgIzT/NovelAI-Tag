@@ -1,7 +1,7 @@
 import { json, err, validId, requireStorage, LIMITS, findCommunityRecord, moveCommunityRecord, writeCommunityRecord,
   normalizeCommunityRecord, hasPublicHistory, rebuildCommunityAfterWrite, recoverLegacyPublicHistory, imageUrl, normalizeImageFile } from '../_lib.js';
-import { queueCommunityNotification } from '../_community-notify.js';
-import { aiRejected, appealFields, matchesOwnerToken, ownerReceipt, withdrawSubmission } from '../_community-owner.js';
+import { notifyCommunitySubmission, queueCommunityNotification } from '../_community-notify.js';
+import { aiRejected, appealFields, matchesOwnerToken, ownerReceipt, restorable, withdrawSubmission } from '../_community-owner.js';
 import { currentModerationMode, ownerReviewStage } from '../_community-moderation.js';
 import { amendmentMode, applyApprovedEdit, applyPendingEdit, notifyAmendment, parseOwnerEdit } from '../_community-amendment.js';
 import { submissionOwner, submissionOwnerLink, submissionSession } from '../_account-submissions.js';
@@ -10,7 +10,7 @@ import { sessionHeaders } from '../_account.js';
 import { countPending } from '../_store.js';
 import { reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
 
-const ACTIONS = ['status', 'draft', 'edit', 'discard', 'withdraw', 'appeal'];
+const ACTIONS = ['status', 'draft', 'edit', 'discard', 'withdraw', 'appeal', 'dismiss', 'restore'];
 
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -24,10 +24,12 @@ export async function onRequestPost(context) {
     const session = token ? null : await submissionSession(env, request);
     if (!token && !session) return err('缺少本次投稿的管理凭据', 403);
     let found = await findCommunityRecord(env, body.id);
+    // 永久删除后没有凭据可核对；单独回 GONE，前端据此清掉本机凭据，不再当成可加入账号的稿。
+    if (!found) return json({ ok: false, code: 'GONE', error: '这篇投稿已被永久删除' }, 410);
     let account = session;
-    if (!found || !await matchesOwnerToken(token, found.record.ownerDigest)) {
+    if (!await matchesOwnerToken(token, found.record.ownerDigest)) {
       if (token) account = await submissionSession(env, request);
-      if (!account || !found || await submissionOwner(env, body.id) !== account.userId) return err('投稿凭据无效', 403);
+      if (!account || await submissionOwner(env, body.id) !== account.userId) return err('投稿凭据无效', 403);
     }
     const receipt = async item => {
       const [mode, amendment] = await Promise.all([currentModerationMode(env), amendmentMode(env)]);
@@ -53,6 +55,8 @@ export async function onRequestPost(context) {
     };
     if (body.action === 'draft') return await draft(context, found, byline, account);
     if (body.action === 'discard') return await discard(context, found, receipt);
+    if (body.action === 'dismiss') return await dismiss(context, found, receipt);
+    if (body.action === 'restore') return await restore(context, found, receipt);
     return await edit(context, found, body, byline, receipt);
   } catch (error) {
     if (error.publicSyncFailed) return err(error.message, error.status);
@@ -133,6 +137,38 @@ async function discard({ env }, found, receipt) {
   const { amendment: _amendment, ...record } = found.record;
   const saved = await writeCommunityRecord(env, 'approved', { ...record, updatedAt: Date.now() }, found);
   return receipt({ status: 'approved', record: saved });
+}
+
+// 已撤回的稿：作者从「我的投稿」移除。只记时间，记录和图片留给后台。
+async function dismiss({ env }, found, receipt) {
+  if (!found.record.withdrawnAt) return err('只有已撤回的投稿可以移除', 409);
+  if (found.record.ownerDismissedAt) return receipt(found);
+  const saved = await writeCommunityRecord(env, found.status, { ...found.record, ownerDismissedAt: Date.now() }, found);
+  return receipt({ status: found.status, record: saved });
+}
+
+// 已撤回的稿：作者恢复后回到待审，按现行规则重审（记 rerunAt，内容没变机审也再审一遍）。
+// 公开过的稿保留首发时间；请求过人工复审的稿仍只交给维护者。
+async function restore(context, found, receipt) {
+  const { env } = context;
+  if (!restorable(found.record)) return err('只有撤回前在审核或已公开的投稿可以恢复', 409);
+  const count = await countPending(env, 'community', LIMITS.pendingMax);
+  if (count >= LIMITS.pendingMax) return err('待审队列已满，稍后再试', 429);
+  const slot = await reservePendingSlot(env, { queue: 'community', pendingCount: count, max: LIMITS.pendingMax });
+  if (slot && !slot.reserved) return err('待审队列已满，稍后再试', 429);
+  const now = Date.now();
+  const moderation = found.record.moderation;
+  let saved;
+  try {
+    saved = await moveCommunityRecord(env, found, 'pending', { now, rebuild: false, fields: {
+      withdrawnAt: 0, deletedAt: 0, hiddenAt: 0, restoredAt: now, ...(moderation && { moderation: { ...moderation, rerunAt: now } }),
+    } });
+  } catch (error) {
+    if (error.status === 409 || error.canonicalNotAttempted) await releasePendingSlot(env, { queue: 'community', id: slot?.id });
+    throw error;
+  }
+  await defer(context, notifyCommunitySubmission(env, saved));
+  return receipt({ status: 'pending', record: saved });
 }
 
 // 修改被 AI 退回：作者可以请求一次人工复审，回到待审交给维护者，机审不再碰。

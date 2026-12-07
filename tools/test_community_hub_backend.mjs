@@ -7,7 +7,7 @@ import { onRequestGet as community } from '../functions/api/community.js';
 import { onRequestGet as adminGet, onRequestPost as admin } from '../functions/api/admin/community/[[path]].js';
 import { queueCommunityNotification } from '../functions/_community-notify.js';
 import { anonymizeSubmission } from '../functions/_account-submissions.js';
-import { findCommunityRecord, moveCommunityRecord, rebuildCommunityAfterWrite } from '../functions/_lib.js';
+import { findCommunityRecord, moveCommunityRecord, rebuildCommunityAfterWrite, writeCommunityRecord } from '../functions/_lib.js';
 
 const origin = 'https://hub.test';
 const env = { STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: origin, ADMIN_TOKEN: 'local-test', ...storeEnv() };
@@ -113,6 +113,27 @@ assert.equal((await (await own(first.id, first.ownerToken, 'withdraw')).json()).
 assert.equal((await (await own(first.id, first.ownerToken, 'withdraw')).json()).status, 'withdrawn');
 assert.equal((await settings('restore', { id: first.id, status: 'deleted', targetStatus: 'approved' })).status, 409);
 assert.deepEqual((await browse('?view=returns&codexId=book&entryId=entry')).entries, []);
+// 公开后撤回的稿可以恢复：回到待审、保留首发时间，机审记 rerunAt 重审。
+assert.equal((await (await own(first.id, first.ownerToken, 'status')).json()).restorable, true);
+const withdrawnFound = await findCommunityRecord(env, first.id);
+await writeCommunityRecord(env, 'deleted', { ...withdrawnFound.record, moderation: { decision: 'approve', digest: 'old' } }, withdrawnFound);
+const restoredReceipt = await (await own(first.id, first.ownerToken, 'restore')).json();
+assert.equal(restoredReceipt.status, 'pending');
+const restoredRecord = (await findCommunityRecord(env, first.id)).record;
+assert.equal(restoredRecord.withdrawnAt, 0);
+assert.equal(restoredRecord.firstPublishedAt, item.firstPublishedAt, '恢复保留首发时间');
+assert.ok(restoredRecord.moderation.rerunAt > 0, '恢复后机审重审');
+assert.equal((await (await own(first.id, first.ownerToken, 'withdraw')).json()).status, 'withdrawn');
+// 已撤回的稿作者凭本机凭据移除：状态回执带 dismissed，别的浏览器据此删掉凭据。
+assert.equal((await (await own(first.id, first.ownerToken, 'dismiss')).json()).dismissed, true);
+assert.equal((await (await own(first.id, first.ownerToken, 'status')).json()).dismissed, true);
+assert.equal((await own(first.id, first.ownerToken, 'restore')).status, 409, '移除后不能恢复');
+// 撤回后又在后台永久删除：作者的本机凭据查状态回 GONE，前端据此删掉凭据，不再提示加入账号。
+assert.equal((await settings('purge', { id: first.id, status: 'deleted' })).status, 200);
+const purgedStatus = await own(first.id, first.ownerToken, 'status');
+assert.equal(purgedStatus.status, 410);
+assert.equal((await purgedStatus.json()).code, 'GONE');
+assert.equal((await own(first.id, null, 'status')).status, 403, '没带凭据仍先回缺少凭据');
 const concurrentKey = crypto.randomUUID();
 const attempts = await Promise.all([post(concurrentKey), post(concurrentKey)]);
 assert.ok(attempts.some(response => response.status === 201));

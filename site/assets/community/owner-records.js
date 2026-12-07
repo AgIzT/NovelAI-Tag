@@ -25,6 +25,14 @@ export function saveOwnerRecord(record) {
   } finally { receiptsChanged(); }
 }
 
+// 服务器确认已永久删除的稿：凭据再也用不上，从本机删掉。
+export function forgetOwnerRecord(id) {
+  memory.delete(id);
+  claimOutcomes.delete(id);
+  try { globalThis.localStorage.removeItem(PREFIX + id); } catch {}
+  receiptsChanged();
+}
+
 export function ownerRecords() {
   const records = new Map(memory);
   try {
@@ -75,6 +83,10 @@ export async function ownerAction(record, action, extra = {}) {
     body: JSON.stringify({...extra, id: record.id, action}),
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || !result.ok) throw new Error(result.error || '暂时无法查询或更新投稿，请稍后重试。');
+  if (!response.ok || !result.ok) {
+    const error = new Error(result.error || '暂时无法查询或更新投稿，请稍后重试。');
+    error.code = typeof result.code === 'string' ? result.code : '';
+    throw error;
+  }
   return result;
 }
