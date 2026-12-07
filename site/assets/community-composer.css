@@ -147,10 +147,6 @@
   flex: none; margin: 0; padding: 6px 18px; border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--tagbg) 72%, var(--card)); color: var(--muted); font: 600 11.5px/1.45 var(--font-ui);
 }
-.compose-zone-tip.is-nsfw {
-  background: color-mix(in srgb, var(--new) 8%, var(--card));
-  border-bottom-color: color-mix(in srgb, var(--new) 24%, var(--line)); color: var(--text);
-}
 .compose-zone-rules {
   flex: none; margin: 0; padding: 8px 18px 8px 36px; border-bottom: 1px solid var(--line);
   background: var(--tagbg); color: var(--text); font: 500 12px/1.7 var(--font-ui);

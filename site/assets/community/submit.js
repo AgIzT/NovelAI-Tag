@@ -418,10 +418,9 @@ function paintZone() {
     option.setAttribute('aria-checked', String(option.dataset.zone === zone));
     option.disabled = sealed;
   }
-  // 顶栏下只留一行：选了 NSFW 区说公开范围，游客说要先登录；其余规则收在「细则」里，两处不重复。
-  tip.textContent = nsfw ? '通过后只在「NSFW 区」公开，不进动态和分享卡' : user ? '' : '投「NSFW 区」要先登录';
+  // 顶栏下只在游客停在常规区时提示一行要先登录；规则收在「细则」里。
+  tip.textContent = !nsfw && !user ? '投「NSFW 区」要先登录' : '';
   tip.hidden = !tip.textContent;
-  tip.classList.toggle('is-nsfw', nsfw);
   $('[data-zone-more]', box).setAttribute('aria-expanded', String(zoneRulesOpen));
   rules.hidden = !zoneRulesOpen;
   rules.innerHTML = nsfw
