@@ -355,10 +355,10 @@ def main():
                     window.open = url => { window.qaOpenedImage = new URL(url).pathname; };
                 })()""")
                 click('.hub-primary[data-hub-open="qa-community-001"]')
-                for index, path, status, loading, action, readable, badge in [
-                    (1, '/qa/1-b-original.svg', '原图 ✓', '原图加载中…', '查看原图', True, '原图'),
-                    (0, '/qa/1-original.svg', '上传图 ✓', '上传图加载中…', '查看上传图', False, '上传图'),
-                    (2, '/qa/1-c.svg', '仅缩略图', None, None, False, ''),
+                for index, path, status, loading, action, readable, badge, icon in [
+                    (1, '/qa/1-b-original.svg', '原图 ✓', '原图加载中…', '查看原图', True, '原图', 'orig-ico-ready'),
+                    (0, '/qa/1-original.svg', '上传图 ✓', '上传图加载中…', '查看上传图', False, '上传图', 'orig-ico-thumb'),
+                    (2, '/qa/1-c.svg', '仅缩略图', None, None, False, '', 'orig-ico-thumb'),
                 ]:
                     if index != 1:
                         cdp.eval('window.qaOriginalLabels.length = 0')
@@ -375,6 +375,9 @@ def main():
                     assert cdp.eval("document.querySelector('#lightbox').dataset.original") == ('ready' if readable else '')
                     shown = cdp.eval("(() => { const b = document.querySelector('#lightboxOrigBadge'); return b && !b.hidden ? b.textContent : ''; })()")
                     assert shown == badge, (width, index, shown)
+                    shown_icon = cdp.eval("""(() => [...document.querySelectorAll('#lightboxOrigStrip .lightbox-orig-ico > *')]
+                      .filter(node => getComputedStyle(node).display !== 'none').map(node => node.classList[1]).join(' '))()""")
+                    assert shown_icon == icon, (width, index, shown_icon)
                     visible = cdp.eval("document.querySelector('#viewOriginal').getBoundingClientRect().width > 0")
                     assert visible == bool(action), (width, index, visible)
                     if action:

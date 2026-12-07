@@ -1701,7 +1701,8 @@ function applyOriginalPresentation(seq, status, readable, exampleModel, unverifi
     statusEl.textContent = copy.label;
     placeOriginalStatus();
   }
-  const origState = derived && readable ? 'derived' : status;
+  // 参数未验证的上传图不跟原图同一个图标，用缩略图的（CSS 里非原图状态都落到它）。
+  const origState = derived && readable ? 'derived' : unverifiedUpload && status === 'ready' ? 'upload' : status;
   if (strip?.dataset) strip.dataset.state = origState;
   if (badge) {
     const badgeText = readable

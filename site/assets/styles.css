@@ -3282,7 +3282,8 @@ a.lightbox-credit:hover{text-decoration:underline}
 .lightbox-credit svg{width:13px;height:13px;flex:none;stroke:currentColor;stroke-width:2;fill:none}
 
 /* 3 合 1 原图状态条：Atlas 双色线稿语义图标 + 3×3 噪点加载。
-   所有状态都只是一行小字加「查看原图」，不加框；状态靠图标颜色区分（就绪绿、重绘放大橙、失败红、加载中主题色、无原图灰）。 */
+   所有状态都只是一行小字加「查看原图」，不加框；状态靠图标颜色区分（就绪绿、重绘放大橙、失败红、加载中主题色、无原图灰）。
+   参数未验证的上传图（upload）和无原图一样用灰色缩略图图标，不跟原图共用。 */
 .lightbox-orig-strip{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
   padding:0;margin:-4px 0 10px;
