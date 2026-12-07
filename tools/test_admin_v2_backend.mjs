@@ -344,6 +344,54 @@ try {
   assert.equal((await call('GET', 'feedback', { query: 'status=nope' })).status, 400);
   assert.equal((await call('GET', 'nope')).status, 404);
 
+  /* ---- 机审结果：AI 自己通过、退回的稿，改判的也单列；另起一个库，不动上面的计数 ---- */
+  {
+    const aiEnv = { ...env, COMMUNITY_DB: storeDb('d1', EXTRA) };
+    const at = now();
+    const verdict = (decision, ago, extra = {}) => ({ decision, checkedAt: at - ago, reasons: [`理由 ${decision}`], ...extra });
+    const put = (name, status, fields) => aiEnv.COMMUNITY_DB.batch(importStatements(aiEnv, 'community', { id: id(name), status, revision: 1,
+      record: { id: id(name), status, title: name, prompt: `prompt ${name}`, category: ['随手分享'], createdAt: at - 9e6, updatedAt: at,
+        images: [{ key: `community/img/${id(name)}/0.webp`, width: 832, height: 1216 }], ...fields } }));
+    await put('ai-scale', 'rejected', { moderation: verdict('reject', 1000, { rejectCode: 'scale', applied: 'reject' }) });
+    await put('ai-old', 'rejected', { moderation: verdict('reject', 10 * 86400000, { rejectCode: 'gore', applied: 'reject' }) });
+    await put('ai-ok', 'approved', { moderation: verdict('approve', 2000, { applied: 'approve' }) });
+    await put('ai-ok-pulled', 'hidden', { moderation: verdict('approve', 3000, { applied: 'approve' }) });
+    await put('ai-wrong-reject', 'approved', { moderation: verdict('reject', 4000, { rejectCode: 'mismatch', applied: 'reject' }) });
+    // 作者请求复审：结论换成转人工，原来的退回只留在 appeal 里。
+    await put('appealed', 'pending', { appeal: { at: at - 500, rejectCode: 'mismatch' }, moderation: verdict('hold', 400) });
+    await put('held', 'pending', { moderation: verdict('hold', 600) });
+    await put('moved', 'pending', { nsfw: true, zoneMovedAt: at - 700, moderation: verdict('hold', 700) });
+    await put('shadow-rejected', 'rejected', { moderation: verdict('reject', 800, { rejectCode: 'scale' }) }); // 只给建议档，人退回的
+    await aiEnv.COMMUNITY_DB.batch(importStatements(aiEnv, 'community', { id: id('ai-purged'), status: 'deleted', revision: 1, deleted: true, record: null }));
+
+    const week = `since=${at - 7 * 86400000}`;
+    const view = async (name, query = week) => ok('GET', 'ai-results', { query: `view=${name}&${query}`, target: aiEnv });
+    const titles = data => data.items.map(item => item.title);
+    const rejected = await view('reject');
+    assert.deepEqual(titles(rejected), ['appealed', 'ai-scale', 'ai-wrong-reject'], 'AI 退回按机审时间倒序，含请求复审的');
+    assert.deepEqual(rejected.counts, { reject: 3, approve: 2, hold: 3, zone: 1, overturned: 2 });
+    assert.equal(rejected.items[1].moderation.applied, 'reject');
+    assert.equal(rejected.items[0].appeal.rejectCode, 'mismatch');
+    assert.deepEqual(titles(await view('approve')), ['ai-ok', 'ai-ok-pulled']);
+    assert.deepEqual(titles(await view('hold')), ['appealed', 'held', 'moved']);
+    assert.deepEqual(titles(await view('zone')), ['moved']);
+    assert.deepEqual(titles(await view('overturned')), ['ai-ok-pulled', 'ai-wrong-reject']);
+    const all = await view('reject', 'since=0');
+    assert.equal(all.total, 4, '不限时间时连 10 天前的也算');
+    const paged = await view('reject', `${week}&limit=2`);
+    assert.equal(paged.items.length, 2);
+    assert.equal(paged.nextOffset, 2);
+    assert.equal((await call('GET', 'ai-results', { query: 'view=nope', target: aiEnv })).status, 400);
+
+    // 维护者把 AI 退回的稿改判公开：还在「自动退回」里，同时进「你改判的」。
+    await ok('POST', 'submissions/publish', { body: { id: id('ai-scale') }, target: aiEnv });
+    const after = await view('reject');
+    assert.equal(after.items.find(item => item.title === 'ai-scale').status, 'approved');
+    assert.equal(after.counts.overturned, 3);
+    assert.ok(titles(await view('overturned')).includes('ai-scale'));
+    assert.equal((await ok('GET', 'overview', { target: aiEnv })).submissions.aiRejectedWeek, 3);
+  }
+
   console.log('admin v2 backend: PASS');
 } finally {
   restoreClock();

@@ -13,13 +13,14 @@ import * as drawer from './pages/drawer.js';
 import * as link from './pages/link-dialog.js';
 import overview from './pages/overview.js';
 import review, { openSub } from './pages/review.js';
+import aiResults from './pages/ai-results.js';
 import feedback, { openFeedback } from './pages/feedback.js';
 import accounts, { openAccount } from './pages/accounts.js';
 import plaza from './pages/plaza.js';
 import birthday from './pages/birthday.js';
 import settings from './pages/settings.js';
 
-const PAGES = { overview, review, feedback, birthday, accounts, plaza, settings };
+const PAGES = { overview, review, ai: aiResults, feedback, birthday, accounts, plaza, settings };
 const BRAND = '<div class="brand"><span class="brand-mark">典</span><span><b>法典图鉴后台</b><small>共创广场 · 反馈 · 账号</small></span></div>';
 
 let entered = false;
@@ -78,6 +79,7 @@ function logout() {
   Object.assign(D, { overview: null, duplicates: {}, fbCounts: null, accounts: null, account: null, birthday: null, plaza: null, settings: null });
   D.items.clear();
   D.lists.clear();
+  D.ai.clear();
   D.feedback.clear();
   renderSave();
   showLogin();

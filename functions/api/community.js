@@ -4,17 +4,20 @@ import {
   json, emptyCollection, normalizeImageFile,
   normCategory, communityCategoriesFromEntries,
 } from '../_lib.js';
-import { ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries, publicCommunityEntry } from '../_community-hub.js';
+import {
+  ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries,
+  publicCommunityEntry, nsfwZoneEnabled,
+} from '../_community-hub.js';
 import { readCommunityLikeSnapshot } from '../_engagements.js';
 import { attachPublicAuthors } from '../_account-submissions.js';
 import { communityEntryId } from '../../site/assets/community/constants.js';
 import { mergePreviewEntries, readFeaturedProductionCatalog, readProductionCatalog, usesProductionCatalog } from '../_community-preview.js';
 import { communityPreviewUrls, preferCommunityPreviews } from '../_community-preview-media.js';
 
-function normalizeCommunityData(data) {
+function normalizeCommunityData(data, nsfwZone = false) {
   const empty = emptyCollection();
   const { activity, returnIndex, returnGroups, ...base } = data && typeof data === 'object' ? data : empty;
-  const entries = Array.isArray(base.entries) ? base.entries.filter(publicCommunityEntry).map(entry => {
+  const entries = Array.isArray(base.entries) ? base.entries.filter(entry => publicCommunityEntry(entry, nsfwZone)).map(entry => {
     if (!entry || typeof entry !== 'object') return entry;
     const images = Array.isArray(entry.images) ? entry.images.map(image => {
       if (typeof image === 'string') return normalizeImageFile(image);
@@ -35,8 +38,8 @@ function normalizeCommunityData(data) {
   };
 }
 
-async function withLikes(env, request, data) {
-  const normalized = normalizeCommunityData(data);
+async function withLikes(env, request, data, nsfwZone = false) {
+  const normalized = normalizeCommunityData(data, nsfwZone);
   const [snapshot, authored, previewUrls] = await Promise.all([
     readCommunityLikeSnapshot(env, normalized.entries, request),
     attachPublicAuthors(env, normalized.entries),
@@ -44,7 +47,8 @@ async function withLikes(env, request, data) {
   ]);
   return {
     ...normalized,
-    features: { ...(normalized.features || {}), likes: snapshot.available },
+    // nsfwZone：前端据此显示「常规 / NSFW」分区切换和投稿选区。
+    features: { ...(normalized.features || {}), likes: snapshot.available, nsfwZone },
     entries: preferCommunityPreviews(authored, previewUrls).map(entry => {
       const id = communityEntryId(entry?.id);
       return { ...entry, likeCount: snapshot.counts.get(id) || 0, liked: snapshot.liked.has(id) };
@@ -72,15 +76,16 @@ export async function onRequestGet(context = {}) {
   if (view === 'returns') {
     if (!bucket) return json({ available: false, entries: [] }, 503);
     try {
-      return await readReturns(env, bucket, key, query.get('codexId'), [...new Set(query.getAll('entryId').filter(Boolean))]);
+      return await readReturns(env, bucket, key, query.get('codexId'), [...new Set(query.getAll('entryId').filter(Boolean))],
+        await nsfwZoneEnabled(env));
     } catch {
       return json({ available: false, entries: [] }, 503);
     }
   }
-  const obj = bucket && await bucket.get(key);
+  const [obj, nsfwZone] = await Promise.all([bucket && bucket.get(key), nsfwZoneEnabled(env)]);
   const data = obj && await obj.json().catch(() => null);
   return json({
-    ...await withLikes(env, request, data),
+    ...await withLikes(env, request, data, nsfwZone),
     topic: await readTopic(bucket),
     revision: String(obj?.etag || data?.generatedAt || ''),
   });
@@ -98,7 +103,8 @@ async function readPreview(env, request, query, bucket, key) {
     return { entries: data.entries, revision: obj.etag || data.revision || data.generatedAt || '' };
   };
   const catalog = view === 'activity' || view === 'returns' ? readProductionCatalog() : readFeaturedProductionCatalog(env);
-  const [test, production] = await Promise.allSettled([localSnapshot(), catalog]);
+  const [test, production, zone] = await Promise.allSettled([localSnapshot(), catalog, nsfwZoneEnabled(env)]);
+  const nsfwZone = zone.value === true;
   const entries = mergePreviewEntries(test.value?.entries || [], production.value?.entries || []);
   const bothFailed = test.status === 'rejected' && production.status === 'rejected';
   const available = !bothFailed;
@@ -106,7 +112,7 @@ async function readPreview(env, request, query, bucket, key) {
   if (view === 'returns') {
     const returned = await attachPublicAuthors(
       test.status === 'fulfilled' ? env : {},
-      returnEntries(entries, query.get('codexId'), query.getAll('entryId')).filter(publicCommunityEntry),
+      returnEntries(entries, query.get('codexId'), query.getAll('entryId')).filter(entry => publicCommunityEntry(entry, nsfwZone)),
     );
     return json({ available, entries: returned }, bothFailed ? 503 : 200);
   }
@@ -114,7 +120,7 @@ async function readPreview(env, request, query, bucket, key) {
   const dataNotice = (production.status === 'rejected' ? '正式站公开作品暂时无法加载，当前仅显示预览作品。'
     : bucket && test.status === 'rejected' ? '预览作品暂时无法加载，当前仅显示正式站公开作品。' : '') + (production.value?.dataNotice || '');
   return json({
-    ...await withLikes(test.status === 'fulfilled' ? env : {}, request, { entries }),
+    ...await withLikes(test.status === 'fulfilled' ? env : {}, request, { entries }, nsfwZone),
     topic: await readTopic(bucket).catch(() => null),
     revision: JSON.stringify([test.value?.revision ?? null, production.value?.revision ?? null]),
     ...(dataNotice && { dataNotice }),
@@ -138,14 +144,14 @@ async function readPart(bucket, key, etag, offset, length) {
   return part?.body ? part.json() : null;
 }
 
-async function publicReturnEntries(env, entries) {
-  const visible = entries.filter(publicCommunityEntry);
+async function publicReturnEntries(env, entries, nsfwZone = false) {
+  const visible = entries.filter(entry => publicCommunityEntry(entry, nsfwZone));
   if (!visible.length) return visible;
   const [authored, previewUrls] = await Promise.all([attachPublicAuthors(env, visible), communityPreviewUrls(env)]);
   return preferCommunityPreviews(authored, previewUrls);
 }
 
-async function readReturns(env, bucket, key, codexId, entryIds) {
+async function readReturns(env, bucket, key, codexId, entryIds, nsfwZone = false) {
   if (!codexId || !entryIds.length) return json({ available: true, entries: [] });
   const head = await bucket.head(key);
   if (!head) return json({ available: true, entries: [] });
@@ -164,12 +170,12 @@ async function readReturns(env, bucket, key, codexId, entryIds) {
         const groups = await Promise.all(positions.map(([offset, length]) =>
           readPart(bucket, key, head.etag, rowsStart + offset, length)));
         if (groups.every(Array.isArray)) {
-          return json({ available: true, entries: await publicReturnEntries(env, groups.flat()) });
+          return json({ available: true, entries: await publicReturnEntries(env, groups.flat(), nsfwZone) });
         }
       }
     }
   }
   const snapshot = await (await bucket.get(key))?.json();
   if (!Array.isArray(snapshot?.entries)) throw new Error('invalid collection');
-  return json({ available: true, entries: await publicReturnEntries(env, returnEntries(snapshot.entries, codexId, entryIds)) });
+  return json({ available: true, entries: await publicReturnEntries(env, returnEntries(snapshot.entries, codexId, entryIds), nsfwZone) });
 }

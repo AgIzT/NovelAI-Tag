@@ -140,6 +140,8 @@ const ownerRecords = () => new Map();
 const submissionAccountState = () => ({ available:false, user:null });
 const isEntryNsfw = () => false;
 const isR18gEntry = () => false;
+const communitySource = { peek: () => null };
+const state = { allowNsfw: false };
 const trapFocus = () => {};
 const openMask = (...args) => globalThis.__communityActionsTest.opened.push(args);
 const closeMask = (...args) => globalThis.__communityActionsTest.closed.push(args);

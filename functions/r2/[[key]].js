@@ -2,7 +2,7 @@
 
 import { accountsReady, readSession } from '../_account.js';
 import { submissionOwner } from '../_account-submissions.js';
-import { publicCommunityEntry, safeForActivity } from '../_community-hub.js';
+import { nsfwZoneEnabled, publicCommunityEntry, safeForActivity, zoneNsfwEntry } from '../_community-hub.js';
 import {
   COMMUNITY_ASSET_KEY_RE, normalizeCommunityRecord, protectedCommunityContentType, PROTECTED_COMMUNITY_MEDIA_PREFIX,
 } from '../_lib.js';
@@ -28,10 +28,12 @@ async function protectedCommunityImage(env, request, key) {
     if (record.withdrawnAt) return unavailable();
     const previewSource = communityPreviewJpegKey(key);
     const thumbnail = record.images.some(image => image.key === (previewSource || key));
+    // NSFW 区开着时 NSFW 稿的图也能取到；R18G 和认不出的分级始终不给。只在需要时才读开关。
+    const viewable = safeForActivity(record) || (zoneNsfwEntry(record) && await nsfwZoneEnabled(env));
     if (current.status === 'approved') {
-      if (!publicCommunityEntry(record) || (!thumbnail && !record.images.some(image => image.origKey === key))) return unavailable();
+      if (!publicCommunityEntry(record, viewable) || (!thumbnail && !record.images.some(image => image.origKey === key))) return unavailable();
     } else {
-      if (previewSource || !thumbnail || !request || !safeForActivity(record) || !accountsReady(env)) return unavailable();
+      if (previewSource || !thumbnail || !request || !viewable || !accountsReady(env)) return unavailable();
       const session = await readSession(env, request);
       if (!session || await submissionOwner(env, id) !== session.userId) return unavailable();
     }

@@ -12,9 +12,18 @@ export function mountSubmitDialog() {
           <div class="compose-head-copy">
             <h2 id="submitTitle">投稿到社区绘集</h2>
             <p class="compose-nsfw-note">${NSFW_SUBMISSIONS_CLOSED}</p>
+            <div id="subZone" class="compose-zone" hidden>
+              <div class="seg-tabs compose-zone-seg" role="radiogroup" aria-label="投到哪个区">
+                <button type="button" role="radio" data-zone="sfw" aria-checked="true">常规区</button>
+                <button type="button" role="radio" data-zone="nsfw" aria-checked="false">NSFW 区</button>
+              </div>
+              <button type="button" class="compose-zone-more ui-press" data-zone-more aria-expanded="false" aria-controls="subZoneRules">细则</button>
+            </div>
           </div>
           <button class="ui-press dialog-close" type="button" data-close-submit aria-label="关闭投稿弹窗">×</button>
         </header>
+        <p class="compose-zone-tip" id="subZoneTip" hidden></p>
+        <ul class="compose-zone-rules" id="subZoneRules" hidden></ul>
         <div class="guard-box compose-guard" id="subDraftGuard" role="alert" hidden>
           <b>现在有尚未提交的图片</b>
           <span>清空这份草稿并使用新的投稿来源？</span>

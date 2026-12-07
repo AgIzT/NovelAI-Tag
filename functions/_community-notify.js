@@ -76,7 +76,7 @@ export async function sendModerationAlert(env, text) {
 // 请求过人工复审的稿机审不再看，没有「转人工」那一下，所以照常推。
 export async function notifyCommunitySubmission(env, record) {
   try {
-    if (!record?.appeal && await moderationDefersNotice(env)) return;
+    if (!record?.appeal && await moderationDefersNotice(env, Date.now(), record)) return;
   } catch { /* 读不到开关就照旧推 */ }
   await queueCommunityNotification(env, record, 'submission');
 }

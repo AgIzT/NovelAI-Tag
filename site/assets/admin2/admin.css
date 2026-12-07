@@ -117,7 +117,7 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 .save-row small{font-size:12px;color:var(--danger-text)}
 
 /* ===== 总览 ===== */
-.todo-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:18px}
+.todo-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:18px}
 .todo{display:flex;flex-direction:column;gap:6px;padding:16px 18px;text-align:left;border:1px solid var(--line);border-radius:var(--r-card);
   background:var(--card);box-shadow:var(--shadow);transition:transform var(--dur-fast) var(--ease-out),border-color var(--dur-fast) var(--ease-out)}
 .todo:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
@@ -222,6 +222,22 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 .batchbar .grow{flex:1}
 .empty{padding:48px 20px;text-align:center;color:var(--muted)}
 .more{display:flex;justify-content:center;margin-top:14px}
+
+/* 机审结果：一行一篇，理由写全 */
+.ai-mode{margin-bottom:14px}
+.ai-list{display:grid;gap:10px;max-width:1000px}
+.ai-row{display:grid;grid-template-columns:72px minmax(0,1fr) auto;gap:14px;align-items:start;padding:12px 14px;cursor:pointer;
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:var(--shadow)}
+.ai-row:hover{border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+.ai-row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ai-thumb .ph{max-height:110px;border-radius:10px}
+.ai-thumb .ph::after{display:none}
+.ai-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-bottom:8px}
+.ai-head b{font-weight:700}
+.ai-head small{color:var(--muted);font-size:12.5px}
+.ai-verdict ul{margin:4px 0 0;padding-left:18px}
+.ai-main .chips{margin-top:8px}
+.ai-act{display:flex;flex-direction:column;gap:6px}
 
 /* 修改分组：公开中和修改后并排对比 */
 .amend-list{display:grid;gap:14px;max-width:860px}
@@ -411,4 +427,6 @@ dialog.viewer{width:auto;max-width:calc(100vw - 32px);background:var(--card)}
   .amend-row>span{padding-top:0}
   .amend-row-head{display:none}
   .form-grid{grid-template-columns:1fr}
+  .ai-row{grid-template-columns:56px minmax(0,1fr)}
+  .ai-act{grid-column:2;flex-direction:row}
 }

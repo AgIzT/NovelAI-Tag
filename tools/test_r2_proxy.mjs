@@ -4,6 +4,7 @@ import { onRequestGet } from '../functions/r2/[[key]].js';
 import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
 import { onRequestGet as moderatorGet } from '../functions/api/moderate/community/[[path]].js';
 import { readCanonical, writeCanonical } from '../functions/_record-store.js';
+import { writeNsfwZoneSettings } from '../functions/_community-hub.js';
 import { makeAccountEnv, signInAs } from './account-test-harness.mjs';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
 
@@ -94,6 +95,12 @@ const invoke = key => onRequestGet({ env: { STRINGS_BUCKET: bucket }, params: { 
   assert.equal((await thumbnail(unrelated)).status, 404, '同目录未被稿件引用的图片不公开');
   found = await writeCanonical(store, 'community', id, found, { status: 'approved', record: { ...record, nsfw: true } });
   assert.equal((await thumbnail()).status, 404);
+  // NSFW 区开着：NSFW 稿的图能取到；R18G 仍然不给。
+  await writeNsfwZoneSettings(store, true);
+  assert.equal((await thumbnail()).status, 200);
+  found = await writeCanonical(store, 'community', id, found, { status: 'approved', record: { ...record, nsfw: true, rating: 'r18g' } });
+  assert.equal((await thumbnail()).status, 404, 'R18G 开着 NSFW 区也不公开');
+  await writeNsfwZoneSettings(store, false);
   found = await writeCanonical(store, 'community', id, found, { status: 'approved', record });
 
   store.afterGet = async name => {

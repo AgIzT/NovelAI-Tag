@@ -967,18 +967,32 @@ export function bindUI() {
     if (!state.allowNsfw && (state.activePath || []).some(isNsfwPathSegment)) state.activePath = [];
     updateR18gToggleState();
     refreshContentAccess({ revoked: !state.allowNsfw });
+    // 刚开启：词条详情里的社区返图按新的可见范围重查（收回时 refreshLightboxAccess 已经清过）。
+    if (state.allowNsfw) document.dispatchEvent(new CustomEvent('community:detail-access', { detail: { granted: true } }));
     if (announce) toast(state.allowNsfw ? 'NSFW 法典已解锁' : 'NSFW 法典已锁定');
     return true;
   };
+  // 社区绘集的 NSFW 区、投稿选区等处要求先开 NSFW：确认后接着做原来那一步。
+  let nsfwGranted = null;
   const cancelNsfwConfirm = () => {
+    nsfwGranted = null;
     if (nsfwToggle) nsfwToggle.checked = false;
     closeMask(nsfwMask);
   };
+  document.addEventListener('atlas:request-nsfw', ({ detail }) => {
+    const next = typeof detail?.onGranted === 'function' ? detail.onGranted : null;
+    if (state.allowNsfw) { next?.(); return; }
+    nsfwGranted = next;
+    // 可能从投稿弹窗这类更高一层的弹窗里打开，抬到它们上面。
+    nsfwMask.classList.add('is-stacked');
+    openMask(nsfwMask, detail?.trigger || null);
+  });
   if (nsfwToggle) {
     nsfwToggle.checked = state.allowNsfw;
     nsfwToggle.onchange = e => {
       if (e.target.checked) {
         e.target.checked = false;
+        nsfwGranted = null;
         openMask(nsfwMask, nsfwToggle);
       } else {
         setNsfwAccess(false, { announce: true });
@@ -986,7 +1000,11 @@ export function bindUI() {
     };
   }
   $('#nsfwAccept').onclick = () => {
-    if (setNsfwAccess(true, { announce: true })) closeMask(nsfwMask);
+    if (!setNsfwAccess(true, { announce: true })) return;
+    closeMask(nsfwMask);
+    const next = nsfwGranted;
+    nsfwGranted = null;
+    next?.();
   };
   $('#nsfwCancel').onclick = cancelNsfwConfirm;
   $('#nsfwCancelX').onclick = cancelNsfwConfirm;

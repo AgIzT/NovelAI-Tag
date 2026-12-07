@@ -171,6 +171,51 @@ export async function listSubmissions(env, filters) {
   };
 }
 
+/* ---- 机审结果：自动处理档下 AI 自己通过、退回的稿，一处看（2026-12-07） ---- */
+
+export const AI_VIEWS = ['reject', 'approve', 'hold', 'zone', 'overturned'];
+const AI_APPLIED = "json_extract(record, '$.moderation.applied')";
+const AI_APPEALED = "COALESCE(json_extract(record, '$.appeal.at'), 0) > 0";
+const AI_CHECKED = "COALESCE(json_extract(record, '$.moderation.checkedAt'), 0)";
+// 作者请求复审时机审结论换成转人工，原来的退回只留在 appeal 里，所以「AI 退回」也认 appeal。
+const AI_VIEW_SQL = {
+  reject: `(${AI_APPLIED} = 'reject' OR ${AI_APPEALED})`,
+  approve: `${AI_APPLIED} = 'approve'`,
+  hold: "(status = 'pending' AND moderation = 'hold')",
+  zone: "COALESCE(json_extract(record, '$.zoneMovedAt'), 0) > 0",
+  overturned: `(((${AI_APPLIED} = 'reject' OR ${AI_APPEALED}) AND status = 'approved')`
+    + ` OR (${AI_APPLIED} = 'approve' AND status IN ('hidden', 'rejected', 'deleted')))`,
+};
+
+export function aiResultFilters(params) {
+  const view = String(params.get('view') || 'reject');
+  if (!AI_VIEWS.includes(view)) return { error: '机审结果分组无效' };
+  return {
+    view,
+    since: num(params.get('since')),
+    offset: Math.min(100000, num(params.get('offset'))),
+    limit: Math.min(100, Math.max(1, num(params.get('limit')) || PAGE_SIZE)),
+  };
+}
+
+// 按机审时间倒序；counts 是同一时间范围里五组各几篇。
+export async function listAiResults(env, filters) {
+  const base = `purged_at = 0 AND ${AI_CHECKED} >= ?`;
+  const d = db(env);
+  const [page, ...counts] = await d.batch([
+    d.prepare(`SELECT id, status, record FROM submissions WHERE ${base} AND ${AI_VIEW_SQL[filters.view]}
+      ORDER BY ${AI_CHECKED} DESC, id LIMIT ? OFFSET ?`).bind(filters.since, filters.limit, filters.offset),
+    ...AI_VIEWS.map(view => d.prepare(`SELECT COUNT(*) AS n FROM submissions WHERE ${base} AND ${AI_VIEW_SQL[view]}`).bind(filters.since)),
+  ]);
+  const items = await decorate(env, page.results.map(row => adminItem(env, row)).filter(Boolean));
+  const tally = Object.fromEntries(AI_VIEWS.map((view, index) => [view, num(counts[index].results[0]?.n)]));
+  const total = tally[filters.view];
+  return {
+    items, total, counts: tally, offset: filters.offset,
+    nextOffset: filters.offset + items.length < total ? filters.offset + filters.limit : null,
+  };
+}
+
 /* ---- 作品修改（已公开作品改标题、话题标签、创作说明，审过才替换） ---- */
 
 // 作者请求过人工复审的排最前，其次机审转人工或建议退回的，再按提交先后。
@@ -210,7 +255,7 @@ export async function readSubmission(env, id) {
 
 export async function overview(env, now = Date.now()) {
   const d = db(env);
-  const [statusRows, categoryRows, totals, feedbackRows, holdRow, likeItems] = await d.batch([
+  const [statusRows, categoryRows, totals, feedbackRows, holdRow, likeItems, aiRejectRow] = await d.batch([
     d.prepare('SELECT status, COUNT(*) AS n FROM submissions WHERE purged_at = 0 GROUP BY status'),
     d.prepare("SELECT category, COUNT(*) AS n FROM submissions WHERE purged_at = 0 AND status = 'approved' GROUP BY category"),
     d.prepare('SELECT COALESCE(SUM(nsfw), 0) AS nsfw, COALESCE(SUM(image_count), 0) AS images, COUNT(*) AS total FROM submissions WHERE purged_at = 0'),
@@ -218,6 +263,8 @@ export async function overview(env, now = Date.now()) {
       THEN 1 ELSE 0 END) AS unread, COUNT(*) AS n FROM feedback WHERE purged_at = 0 GROUP BY status`).bind(...STARTED_PROGRESS),
     d.prepare("SELECT COUNT(*) AS n FROM submissions WHERE purged_at = 0 AND status = 'pending' AND moderation = 'hold'"),
     d.prepare('SELECT id, title, status, category FROM submissions WHERE purged_at = 0'),
+    d.prepare(`SELECT COUNT(*) AS n FROM submissions WHERE purged_at = 0 AND ${AI_CHECKED} >= ? AND ${AI_VIEW_SQL.reject}`)
+      .bind(now - 7 * 86400000),
   ]);
   const categories = Object.fromEntries(COMMUNITY_CATEGORIES.map(cat => [cat, 0]));
   for (const row of categoryRows.results) categories[row.category || COMMUNITY_CATEGORIES[0]] = (categories[row.category || COMMUNITY_CATEGORIES[0]] || 0) + num(row.n);
@@ -230,7 +277,8 @@ export async function overview(env, now = Date.now()) {
   ]);
   return {
     submissions: { counts: statusCounts(statusRows.results), categories, nsfw: num(totals.results[0]?.nsfw),
-      images: num(totals.results[0]?.images), total: num(totals.results[0]?.total), hold: num(holdRow.results[0]?.n), amendments },
+      images: num(totals.results[0]?.images), total: num(totals.results[0]?.total), hold: num(holdRow.results[0]?.n), amendments,
+      aiRejectedWeek: num(aiRejectRow.results[0]?.n) },
     feedback: feedbackCounts(feedbackRows.results),
     birthday, likes, moderation, accounts,
   };

@@ -14,8 +14,11 @@ export const SUBMIT_CATEGORIES = Object.freeze([
 export const SUBMIT_DISABLED = false;
 export const SUBMIT_DISABLED_MESSAGE = '投稿功能暂未开放';
 export const GUEST_HOURLY_SUBMISSION_LIMIT = 3;
-// 2026-11-30 起不收 NSFW 投稿（维护者要求）；社区绘集同时不展示已有的 NSFW 作品，见 functions/api/community.js。
+// NSFW 区总开关关着时（11-30 起的做法）不收 NSFW 投稿，也不公开已有的 NSFW 作品；开关和公开判定见 functions/_community-hub.js。
 export const NSFW_SUBMISSIONS_CLOSED = '请谅解，本站不接收 NSFW 类投稿';
+// NSFW 区开着时：只收登录账号的投稿；游客稿被审核判为 NSFW 时退回用后一句。
+export const NSFW_ZONE_LOGIN_REQUIRED = 'NSFW 区只收登录账号的投稿，登录后再投';
+export const NSFW_ZONE_GUEST_REJECTED = 'NSFW 作品要登录后投到 NSFW 区';
 
 export const LIMITS = Object.freeze({
   title: 60,

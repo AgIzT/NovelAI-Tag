@@ -1538,7 +1538,8 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.doesNotMatch(codexUiSource, /这里是大家的画风串/);
   assert.match(localEditionBuilderSource, /html = _remove_online_elements\(html\)/);
   assert.match(localEditionBuilderSource, /body\.local-edition #onboardingBtn,/);
-  assert.match(codexUiSource, /const hiddenCount = \(!state\.siteSearchView && !state\.favoritesView\) \? accessHiddenCount\(\) : 0;/);
+  // 社区绘集按分区显示，不再提示「另有 N 条受限内容」
+  assert.match(codexUiSource, /const hiddenCount = \(!state\.siteSearchView && !state\.favoritesView && state\.codex\?\.id !== 'community'\) \? accessHiddenCount\(\) : 0;/);
   assert.match(codexUiSource, /\$\{hiddenCount\}/);
   assert.match(codexUiSource, /\$\{lockedBooks\}/);
   assert.match(codexUiSource, /查看未解锁范围[\s\S]*access-hint/);

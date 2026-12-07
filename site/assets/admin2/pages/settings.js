@@ -1,4 +1,4 @@
-// 设置：机审三档和在线状态、修改审三档、重建公开列表、操作记录。
+// 设置：机审三档和在线状态、修改审三档、社区绘集 NSFW 区开关、重建公开列表、操作记录。
 
 import { D, MODERATION_MODES } from '../state.js';
 import { esc, when, toast } from '../ui.js';
@@ -48,6 +48,13 @@ async function load() {
     } catch (error) {
       D.settings.amendError = error.message;
     }
+  })(), (async () => {
+    try {
+      D.settings.zone = (await v2('nsfw-zone')).nsfwZone;
+      D.settings.zoneError = '';
+    } catch (error) {
+      D.settings.zoneError = error.message;
+    }
   })()]);
   bus.render();
   loadOps();
@@ -61,6 +68,22 @@ function amendCard(s) {
       `<label class="mode"><input type="radio" name="amend" value="${key}" ${amend.mode === key ? 'checked' : ''}><span><b>${MODERATION_MODES[key]}</b><small>${text}</small></span></label>`).join('')}</div>
       <p class="muted" style="margin:12px 0 0;font-size:12.5px">机审只看文字，查广告引流、暴力恐怖、政治、色情和辱骂。</p>`
       : s.amendError ? `<p role="alert" style="margin:0;color:var(--danger-text)">修改审设置没有读出来：${esc(s.amendError)}</p>` : '<p class="muted" role="status" style="margin:0">正在读取…</p>'}</div></section>`;
+}
+
+// 社区绘集分成常规 / NSFW 两区（2026-12-06）。关着时和 11-30 起一样：不收 NSFW 投稿，NSFW 作品不公开。
+const ZONE_MODES = [
+  ['off', '关', '不收 NSFW 投稿，NSFW 作品不公开。'],
+  ['on', '开', '社区绘集侧栏出现「常规 / NSFW」分区。NSFW 区只收登录账号的投稿，不收 R18G。'],
+];
+
+function zoneCard(s) {
+  const zone = s.zone;
+  const chip = !zone ? '' : zone.serverReady ? '<span class="chip green dot">机审认得 NSFW 区规则</span>'
+    : '<span class="chip amber dot">机审服务未升级 · NSFW 稿人工审核</span>';
+  return `<section class="card"><div class="card-head"><h2>社区绘集 NSFW 区</h2><span class="grow"></span>${chip}</div>
+    <div class="card-body">${zone ? `<div class="modes">${ZONE_MODES.map(([key, label, text]) =>
+      `<label class="mode"><input type="radio" name="zone" value="${key}" ${(zone.enabled ? 'on' : 'off') === key ? 'checked' : ''}><span><b>${label}</b><small>${text}</small></span></label>`).join('')}</div>`
+      : s.zoneError ? `<p role="alert" style="margin:0;color:var(--danger-text)">NSFW 区设置没有读出来：${esc(s.zoneError)}</p>` : '<p class="muted" role="status" style="margin:0">正在读取…</p>'}</div></section>`;
 }
 
 // 服务器因中转站断线没审成、写成转人工的稿，可以重新交给机审。
@@ -88,6 +111,7 @@ function render(root) {
           ${rerunRow(s)}`
           : s.error ? `<p role="alert" style="margin:0;color:var(--danger-text)">机审设置没有读出来：${esc(s.error)}</p>` : '<p class="muted" role="status" style="margin:0">正在读取…</p>'}</div></section>
       ${amendCard(s)}
+      ${zoneCard(s)}
       <section class="card"><div class="card-head"><h2>维护</h2></div>
         <div class="card-body" style="display:flex;align-items:center;gap:12px"><span style="flex:1">公开列表和投稿状态对不上时，重建一次公开列表。</span>
           <button class="btn" data-act="rebuild">重建公开列表</button></div></section>
@@ -135,6 +159,23 @@ function setAmendMode(mode) {
   bus.render();
 }
 
+function setZone(enabled) {
+  const s = D.settings;
+  const prev = s.zone.enabled;
+  const label = enabled ? '开放 NSFW 区' : '关闭 NSFW 区';
+  save(label, {
+    apply: () => { s.zone.enabled = enabled; },
+    revert: () => { s.zone.enabled = prev; },
+    request: () => v2Post('nsfw-zone', { enabled }),
+    done: data => {
+      s.zone = data.nsfwZone;
+      loadOps();
+    },
+  });
+  toast('已' + label);
+  bus.render();
+}
+
 function rerun() {
   const s = D.settings;
   const prev = s.relayHeld;
@@ -171,6 +212,10 @@ function click(event) {
 }
 
 function change(event) {
+  if (event.target.name === 'zone' && D.settings?.zone) {
+    setZone(event.target.value === 'on');
+    return true;
+  }
   if (event.target.name === 'amend' && D.settings?.amend) {
     setAmendMode(event.target.value);
     return true;

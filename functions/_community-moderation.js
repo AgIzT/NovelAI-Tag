@@ -13,6 +13,9 @@ import { recordRevision } from './_store.js';
 
 export const MODERATION_MODES = ['off', 'shadow', 'enforce'];
 export const MODERATION_REVIEW_PROTOCOL = 2;
+// 协议 3：服务器认得 NSFW 区的稿（送审内容带 nsfw: true，走 GPT、按 NSFW 区规则审）。协议 2 的服务器拿不到 NSFW 稿。
+export const MODERATION_NSFW_PROTOCOL = 3;
+const MODERATION_PROTOCOLS = [MODERATION_REVIEW_PROTOCOL, MODERATION_NSFW_PROTOCOL];
 export const MODERATION_SETTINGS_KEY = 'community/settings/moderation.json';
 export const MODERATION_HEARTBEAT_KEY = 'community/settings/moderation-heartbeat.json';
 // 服务器每分钟来一次；超过这个时长没来就当离线，投稿通知恢复马上推。
@@ -99,7 +102,13 @@ export async function readModerationHeartbeat(bucket) {
 }
 
 export function moderationReviewProtocol(request) {
-  return request.headers.get('x-moderation-protocol') === String(MODERATION_REVIEW_PROTOCOL) ? MODERATION_REVIEW_PROTOCOL : 1;
+  const value = request.headers.get('x-moderation-protocol');
+  return MODERATION_PROTOCOLS.find(protocol => value === String(protocol)) || 1;
+}
+
+// 这篇稿要哪一版服务器来审：NSFW 稿要认得 NSFW 区规则的那一版。
+export function moderationProtocolFor(record) {
+  return record?.nsfw ? MODERATION_NSFW_PROTOCOL : MODERATION_REVIEW_PROTOCOL;
 }
 
 export async function touchModerationHeartbeat(bucket, request, now = Date.now()) {
@@ -118,13 +127,14 @@ export function heartbeatFresh(heartbeat, now = Date.now()) {
 }
 
 // 自动处理开着、服务器 10 分钟内来过：投稿时先不推通知，转人工时再推。读不到就照旧推。
-export async function moderationDefersNotice(env, now = Date.now()) {
+// NSFW 稿只有协议 3 的服务器会审，服务器还没升级就照旧推。
+export async function moderationDefersNotice(env, now = Date.now(), record = null) {
   const bucket = env?.STRINGS_BUCKET;
   if (!bucket) return false;
   const settings = await readModerationSettings(bucket);
   if (settings.mode !== 'enforce') return false;
   const heartbeat = await readModerationHeartbeat(bucket);
-  return heartbeatFresh(heartbeat, now) && heartbeat.protocol >= MODERATION_REVIEW_PROTOCOL && heartbeat.available;
+  return heartbeatFresh(heartbeat, now) && heartbeat.protocol >= moderationProtocolFor(record) && heartbeat.available;
 }
 
 function reviewText(record) {
@@ -139,9 +149,11 @@ export async function moderationDigest(input) {
   const images = (record.images || []).map(image => ({
     key: String(image?.key || ''), hash: String(image?.contentHash || ''), ...imagePromptFields(image),
   }));
+  // 分区也影响结论（NSFW 区按另一套规则审）。只在 NSFW 稿上带这一项，常规稿的摘要和以前一样，不会整批重审。
   const payload = JSON.stringify({
     ...reviewText(record), category: (record.category || [])[0] || '', prompt: record.prompt || '',
     negative: record.negative || '', characterPrompts: record.characterPrompts || [], images,
+    ...(record.nsfw && { nsfw: true }),
   });
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
   return [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('').slice(0, 32);
@@ -181,6 +193,7 @@ export async function currentModerationMode(env) {
 }
 
 // 待审里还没审过、或审过之后内容变了的稿件，先投先审。
+// NSFW 稿只交给协议 3 的服务器；旧服务器审过的 NSFW 稿，换成新服务器后重审一次。
 export async function moderationCandidates(env, limit, protocol) {
   const records = await listCommunityRecords(env, 'pending');
   records.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
@@ -188,11 +201,13 @@ export async function moderationCandidates(env, limit, protocol) {
   for (const record of records) {
     // 作者请求过人工复审的稿只交给维护者，改了说明也不再机审。
     if (record.withdrawnAt || record.appeal) continue;
+    if (record.nsfw && protocol < MODERATION_NSFW_PROTOCOL) continue;
     const digest = await moderationDigest(record);
-    if (record.moderation?.digest === digest && (Number(record.moderation.protocol) || 1) >= protocol
+    if (record.moderation?.digest === digest
+      && (Number(record.moderation.protocol) || 1) >= Math.min(protocol, moderationProtocolFor(record))
       && !record.moderation.rerunAt) continue;
     const found = await findCommunityRecord(env, record.id, ['pending']);
-    if (found && !found.record.withdrawnAt) candidates.push(found);
+    if (found && !found.record.withdrawnAt && !(found.record.nsfw && protocol < MODERATION_NSFW_PROTOCOL)) candidates.push(found);
     if (candidates.length >= limit) break;
   }
   const hints = protocol >= MODERATION_REVIEW_PROTOCOL
@@ -218,6 +233,7 @@ function moderationItem(found, digest, duplicateImages = []) {
     characterPrompts: record.characterPrompts || [],
     perImagePrompts: record.perImagePrompts === true,
     createdAt: Number(record.createdAt || 0),
+    ...(record.nsfw && { nsfw: true }),
     images: (record.images || []).map((image, index) => ({
       index,
       key: String(image?.key || ''),

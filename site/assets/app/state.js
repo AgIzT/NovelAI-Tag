@@ -172,6 +172,7 @@ export const state = {
   onlyFav: false,
   allowNsfw: false,
   allowR18g: false,  // R18G/重口内容默认完全隐藏，需多重确认开启
+  communityZone: 'sfw',  // 社区绘集当前分区：sfw 常规区 / nsfw NSFW 区（由 community-hub.js 维护）
   sdMode: false,      // 复制时把 NAI 权重转成 Stable Diffusion 格式
   cardZoom: false,    // 电脑端点有图的卡片也开大图（手机、图包本来就是）
   density: DEFAULT_DENSITY,

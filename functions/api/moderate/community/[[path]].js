@@ -2,6 +2,7 @@
 
 // 共创机审接口：土耳其服务器凭 COMMUNITY_MODERATOR_TOKEN 拉待审稿、取待审稿的原图、写回结论。
 // 口令只能碰待审稿；通过、退回是否真的执行由审核页开关决定，服务器自己只能把「自动处理」降成「只给建议」。
+// NSFW 区开着时，常规区判成 NSFW 的账号稿由这里改投到 NSFW 区（只改 nsfw 和 zoneMovedAt，仍是待审）。
 // 唯一例外是 originals：给已有稿件标「原图被改过」（去掉标识）或补标「重绘/放大」，不会伪造已验证，也不动别的字段。
 
 import {
@@ -12,8 +13,12 @@ import {
 import {
   readModerationSettings, writeModerationSettings, touchModerationHeartbeat, moderationCandidates, moderationReviewProtocol,
   moderationDigest, normalizeModeration, serveCommunityAsset, prepareModerationPublication, repairModerationPublications,
-  MODERATION_REJECT_REASONS, MODERATION_REVIEW_PROTOCOL,
+  MODERATION_REJECT_REASONS, MODERATION_REVIEW_PROTOCOL, MODERATION_NSFW_PROTOCOL,
 } from '../../../_community-moderation.js';
+import { nsfwZoneEnabled } from '../../../_community-hub.js';
+import { submissionOwner } from '../../../_account-submissions.js';
+import { accountsReady } from '../../../_account.js';
+import { NSFW_ZONE_GUEST_REJECTED } from '../../../../site/assets/community/constants.js';
 import { queueCommunityNotification, sendModerationAlert } from '../../../_community-notify.js';
 import { APPEAL_REASON } from '../../../_community-owner.js';
 import { amendmentCandidates, applyAmendmentResult, finishAmendmentRun, readAmendmentSettings } from '../../../_community-amendment.js';
@@ -40,12 +45,14 @@ export async function onRequestGet(context) {
   catch { console.warn(JSON.stringify({ event: 'community_moderation_projection_retry_failed' })); }
   const settings = await readModerationSettings(env.STRINGS_BUCKET);
   // 关着时不给稿件，服务器也就不会花钱调模型。
-  if (settings.mode === 'off') return json({ ok: true, protocol: MODERATION_REVIEW_PROTOCOL, mode: 'off', pendingTotal: 0, items: [] });
+  // 回报服务器自己用的协议号（2 或 3）；更旧的服务器照旧拿到 2，知道该更新了。
+  const served = Math.max(protocol, MODERATION_REVIEW_PROTOCOL);
+  if (settings.mode === 'off') return json({ ok: true, protocol: served, mode: 'off', pendingTotal: 0, items: [] });
 
   const url = new URL(context.request.url);
   const limit = Math.max(1, Math.min(MAX_ITEMS, Math.floor(Number(url.searchParams.get('limit')) || MAX_ITEMS)));
   const { pendingTotal, items } = await moderationCandidates(env, limit, protocol);
-  return json({ ok: true, protocol: MODERATION_REVIEW_PROTOCOL, mode: settings.mode, pendingTotal, items });
+  return json({ ok: true, protocol: served, mode: settings.mode, pendingTotal, items });
 }
 
 export async function onRequestPost(context) {
@@ -57,7 +64,7 @@ export async function onRequestPost(context) {
   const route = routeName(context);
   const protocol = moderationReviewProtocol(context.request);
   if (route === 'heartbeat') {
-    if (protocol !== MODERATION_REVIEW_PROTOCOL) return err('机审程序需要更新', 409);
+    if (protocol < MODERATION_REVIEW_PROTOCOL) return err('机审程序需要更新', 409);
     const bucket = context.env.STRINGS_BUCKET;
     if (!await touchModerationHeartbeat(bucket, context.request)) return err('心跳写入失败', 503);
     const settings = await readModerationSettings(bucket);
@@ -74,7 +81,7 @@ export async function onRequestPost(context) {
   const results = Array.isArray(body?.results) ? body.results.slice(0, MAX_RESULTS) : [];
   if (!results.length) return err('没有要写回的结论');
   const settings = await readModerationSettings(env.STRINGS_BUCKET);
-  const run = { protocol, publications: [], hold: null, duplicateIds: null };
+  const run = { protocol, publications: [], hold: null, duplicateIds: null, nsfwZone: null };
   const out = [];
   for (const result of results) {
     try {
@@ -118,11 +125,16 @@ async function applyResult(env, settings, input, run) {
   if (mode === 'off') throw httpError('机审已关闭，结论未写入', 409);
 
   const digest = await moderationDigest(found.record);
-  const currentProtocol = run.protocol === MODERATION_REVIEW_PROTOCOL;
+  const currentProtocol = run.protocol >= MODERATION_REVIEW_PROTOCOL;
   if (currentProtocol && input.digest !== digest) throw httpError('稿件摘要已更新，结论作废', 409);
   const moderation = normalizeModeration(input, { digest, mode });
   moderation.sourceRevision = revision;
   moderation.protocol = run.protocol;
+  // NSFW 区：NSFW 稿不按尺度退回。常规区的稿判成 NSFW、NSFW 区又开着时，记下「建议改投 NSFW 区」。
+  if (moderation.decision === 'reject' && moderation.rejectCode === 'scale') {
+    if (found.record.nsfw) holdForReview(moderation, 'NSFW 区的稿不按尺度退回，等待人工处理');
+    else if (run.nsfwZone ??= await nsfwZoneEnabled(env)) moderation.suggestZone = 'nsfw';
+  }
   // 维护者通过过的稿件，作者改说明回到待审时，机审不替他推翻原来的决定。
   if (moderation.decision === 'reject' && hasPublicHistory(found.record)) {
     holdForReview(moderation, '这篇曾经公开过，退回交给人工');
@@ -138,6 +150,8 @@ async function applyResult(env, settings, input, run) {
       if (run.duplicateIds.has(id)) holdForReview(moderation, '发现相同图片，等待人工核对');
     }
   }
+  const zoneMove = mode === 'enforce' && moderation.decision === 'reject' && moderation.suggestZone === 'nsfw'
+    && await zoneMoveAllowed(env, id, run.protocol, moderation);
   const record = { ...found.record, moderation, ...(currentProtocol && paramsRecheck(found.record, input.params)) };
   const base = { id, ok: true, decision: moderation.decision };
   // 本条进入写入阶段后可以完成，开关变动会阻止批次内随后到达写入点的稿件。
@@ -145,6 +159,14 @@ async function applyResult(env, settings, input, run) {
     const current = await readModerationSettings(bucket);
     if (current.mode !== mode || current.etag !== settings.etag) throw httpError('机审设置已更新，结论未写入', 409);
   };
+
+  if (zoneMove) {
+    // 改投后摘要跟着变，下一轮取稿按 NSFW 区规则重审；这一步不推转人工通知。
+    holdForReview(moderation, '判为 NSFW，已改投 NSFW 区，等待重新机审');
+    await checkMode();
+    await writeCommunityRecord(env, 'pending', { ...record, nsfw: true, zoneMovedAt: moderation.checkedAt }, found);
+    return { id, ok: true, decision: moderation.decision, applied: 'zone' };
+  }
 
   if (mode !== 'enforce' || moderation.decision === 'hold') {
     await checkMode();
@@ -179,7 +201,8 @@ async function applyResult(env, settings, input, run) {
     fields: {
       ...record,
       adminNote: record.adminNote || cleanLine(`机审退回：${moderation.reasons.join('；') || moderation.rejectCode}`, 200),
-      publicReason: MODERATION_REJECT_REASONS[moderation.rejectCode],
+      // 建议改投却走到退回的只有游客稿：NSFW 区只收账号稿。
+      publicReason: moderation.suggestZone === 'nsfw' ? NSFW_ZONE_GUEST_REJECTED : MODERATION_REJECT_REASONS[moderation.rejectCode],
     },
     rebuild: false,
   });
@@ -190,6 +213,27 @@ async function duplicatePendingIds(env) {
   const pending = await listCommunityRecords(env, 'pending');
   const reviewed = await communityDuplicateHints(env, pending, pending, true);
   return new Set(reviewed.filter(record => record.duplicateImages?.length).map(record => record.id));
+}
+
+const ZONE_SUGGESTION = '建议改投 NSFW 区';
+
+// 自动处理下常规区判成 NSFW 的稿：账号稿改投（返回 true）；游客稿照退回（返回 false，理由换成 NSFW 区只收账号稿）。
+// 查不到归属、或服务器还不认得 NSFW 区规则时转人工，由维护者在后台改投。
+async function zoneMoveAllowed(env, id, protocol, moderation) {
+  let owner;
+  try {
+    if (!accountsReady(env)) throw new Error('accounts unavailable');
+    owner = await submissionOwner(env, id);
+  } catch {
+    holdForReview(moderation, ZONE_SUGGESTION);
+    return false;
+  }
+  if (!owner) return false;
+  if (protocol < MODERATION_NSFW_PROTOCOL) {
+    holdForReview(moderation, ZONE_SUGGESTION);
+    return false;
+  }
+  return true;
 }
 
 function holdForReview(moderation, reason) {
