@@ -642,7 +642,7 @@ function paint() {
     preview.src = item.url;
   }
   paintPreview();
-  $('#subHint').textContent = sensitiveHint(item.prompt, item.characterPrompts) ? '提示词含敏感词，请核对' : '';
+  $('#subHint').textContent = sensitiveHint(item.prompt, item.characterPrompts) ? '提示词看起来好像有NSFW,提示核对分区' : '';
   $('#subCharacters').innerHTML = characterEditor(item.characterPrompts, locked() ? ' disabled' : '');
   $('#subCharacters').hidden = !item.characterPrompts.length;
   $('#subParamChoice').hidden = !(item.detected && (context.prompt || context.negative || context.characterPrompts?.length));
