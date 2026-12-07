@@ -115,6 +115,12 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
     dataStatus: '实时投稿', communityRevision: String(raw?.revision || ''),
     dataNotice: String(raw?.dataNotice || ''),
     communityStamp: JSON.stringify([entries, features.likes, raw?.topic || null, raw?.dataNotice || '']),
+    communityContentStamp: JSON.stringify([
+      entries.map(({ likeCount, liked, ...rest }) => rest),
+      features.likes,
+      raw?.topic || null,
+      raw?.dataNotice || '',
+    ]),
     communityFeatures: features, topic: raw?.topic || null,
   };
 }

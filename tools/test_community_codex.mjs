@@ -229,6 +229,20 @@ const other = { id: 'other', _srcCodexId: 'another' };
 const view = { id: 'favorites', view: 'favorites', entries: [other, { id: 'gone', _srcCodexId: 'community' }] };
 const replaced = replaceCommunityEntries(view, codex, { isFavorite: entry => entry.id === 'post-1' });
 assert.equal(replaced.entries[0], other);
+assert.equal(replaced.communityContentStamp, codex.communityContentStamp, '虚拟视图须传递去喜欢态的内容 stamp');
+{
+  const likedCodex = adaptCommunityCodex({
+    ...raw,
+    entries: raw.entries.map((item, i) => (i === 0 ? { ...item, liked: true, likeCount: 9 } : item)),
+  });
+  const editedCodex = adaptCommunityCodex({
+    ...raw,
+    entries: raw.entries.map((item, i) => (i === 0 ? { ...item, title: '改了标题' } : item)),
+  });
+  assert.notEqual(likedCodex.communityStamp, codex.communityStamp);
+  assert.equal(likedCodex.communityContentStamp, codex.communityContentStamp, '仅喜欢数变化时内容 stamp 必须保持一致');
+  assert.notEqual(editedCodex.communityContentStamp, codex.communityContentStamp, '内容变更时内容 stamp 必须变化');
+}
 assert.deepEqual(replaced.entries.map(entry => entry.id), ['other', 'post-1']);
 assert.equal(replaced.entries[1]._srcCodexId, 'community');
 assert.equal(replaced.entries[1].images[1]._hasOriginal, false);

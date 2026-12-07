@@ -394,7 +394,8 @@ let communityRefreshPending = null;
 let communityRefreshQueued = null;
 function unavailableCommunityCodex() {
   return { ...COMMUNITY_META, entries: [], tree: [], dataStatus: '暂不可用',
-    communityStamp: 'unavailable', dataNotice: '共创内容暂时无法更新，请稍后重试。' };
+    communityStamp: 'unavailable', communityContentStamp: 'unavailable',
+    dataNotice: '共创内容暂时无法更新，请稍后重试。' };
 }
 
 function reconcileCommunityBook(codex, snapshot = communitySource.peek()) {
@@ -463,6 +464,41 @@ async function refreshCommunityView({ force = true, afterCurrent = false } = {})
     // 只比较内容并包含喜欢状态；仅用 R2 revision 会漏掉 D1 的互动更新。
     const changed = state.codex?.communityStamp !== fresh.communityStamp;
     if (!changed) return fresh.entries;
+    // 仅有喜欢数/喜欢态变化时就地同步计数和按钮，不销毁瀑布流、不打断灯箱与滚动位置。
+    const likesOnly = Boolean(
+      !failed
+      && state.codex?.communityContentStamp
+      && fresh.communityContentStamp
+      && state.codex.communityContentStamp === fresh.communityContentStamp,
+    );
+    if (likesOnly) {
+      if (!state.codex || (seq !== codexLoadSeq && (!afterCurrent || state.codex === startingView))) return fresh.entries;
+      if (state.codex.id !== COMMUNITY_CODEX_ID && !virtualView()) return fresh.entries;
+      const freshById = new Map(fresh.entries.map(entry => [entry.communityId, entry]));
+      const updatedEntries = [];
+      for (const entry of state.codex.entries) {
+        if (!entry?.communityId) continue;
+        const latest = freshById.get(entry.communityId);
+        if (!latest) continue;
+        if (entry.likeCount !== latest.likeCount || entry.liked !== latest.liked) {
+          entry.likeCount = latest.likeCount;
+          entry.liked = latest.liked;
+          updatedEntries.push(entry);
+        }
+      }
+      const active = state.lightbox.entry;
+      if (active?.communityId) {
+        const latest = freshById.get(active.communityId);
+        if (latest && (active.likeCount !== latest.likeCount || active.liked !== latest.liked)) {
+          active.likeCount = latest.likeCount;
+          active.liked = latest.liked;
+          if (!updatedEntries.some(entry => entry.communityId === active.communityId)) updatedEntries.push(active);
+        }
+      }
+      state.codex.communityStamp = fresh.communityStamp;
+      document.dispatchEvent(new CustomEvent('community:updated', { detail: { likesOnly: true, updatedEntries } }));
+      return fresh.entries;
+    }
     syncCodexPickerCounts(fresh);
     favoritesPreviewStamp = '';
     favoritesPreviewEntries = [];
@@ -491,7 +527,7 @@ async function refreshCommunityView({ force = true, afterCurrent = false } = {})
     if (!state.favoritesView) renderCodexHeader();
     updateCodexPickerState();
     syncCommunityActions();
-    applyFilter({ transition: 'none' });
+    applyFilter({ transition: 'none', preserveAnchor: true });
     setLoading(failed && state.codex.id === COMMUNITY_CODEX_ID ? fresh.dataNotice : '');
     return fresh.entries;
   })().finally(() => { communityRefreshPending = null; });
@@ -517,6 +553,14 @@ function setupCommunityIntegration() {
     trackLikeUpdate: communitySource.trackLikeUpdate,
     refreshEntries: () => refreshCommunityView(),
     openEntry: (entry, options) => openEntry(entry, { ...options, historyMode: 'replace' }),
+  });
+  document.addEventListener('community:like-changed', ({ detail }) => {
+    if (!detail?.communityId || !state.codex?.entries?.length) return;
+    for (const entry of state.codex.entries) {
+      if (entry?.communityId !== detail.communityId) continue;
+      entry.liked = detail.liked;
+      entry.likeCount = detail.likeCount;
+    }
   });
   const refreshVisible = () => {
     if (document.hidden || !state.codex || pendingCodexLoad) return;

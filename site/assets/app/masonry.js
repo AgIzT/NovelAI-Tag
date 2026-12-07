@@ -382,13 +382,27 @@ function canForceFilterEntry(transition) {
   return !(main?.classList.contains('has-skeleton') || main?.classList.contains('skeleton-visible'));
 }
 
-function renderListNow({ resetScroll = false, forceEntry = false } = {}) {
-  clearMasonry();
-  if (resetScroll) window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+function restoreScrollY(savedScrollY) {
+  if (!(savedScrollY > 0) || typeof window.scrollTo !== 'function') return;
+  const maxScroll = Math.max(0, (document.documentElement?.scrollHeight || 0) - (window.innerHeight || 0));
+  const target = clamp(savedScrollY, 0, maxScroll);
+  if (Math.abs((window.scrollY || 0) - target) > 1) {
+    window.scrollTo({ top: target, left: 0, behavior: 'instant' });
+  }
+}
+
+function renderListNow({ resetScroll = false, forceEntry = false, preserveAnchor = false } = {}) {
+  const anchor = !resetScroll && preserveAnchor ? captureMasonryAnchor() : null;
+  const savedScrollY = resetScroll ? 0 : Math.max(0, window.scrollY || 0);
+  // 非回顶重建先保留容器高度，避免 computeLayout 读取 clientWidth 时 0px 塌陷把 scrollY 钳回顶部。
+  clearMasonry({ keepHeight: !resetScroll });
+  if (resetScroll) window.scrollTo?.({ top: 0, left: 0, behavior: 'auto' });
   computeLayout();
+  if (!resetScroll && !restoreMasonryAnchor(anchor)) restoreScrollY(savedScrollY);
   forceEntryAnim = Boolean(forceEntry);
   updateVirtualCards(true);
   forceEntryAnim = false;
+  if (!resetScroll && !restoreMasonryAnchor(anchor)) restoreScrollY(savedScrollY);
   updateScrollProgress();
 }
 
@@ -410,14 +424,18 @@ export function captureMasonryAnchor() {
 }
 
 export function restoreMasonryAnchor(anchor) {
-  if (!anchor) return;
+  if (!anchor) return false;
   const m = $('#masonry');
   const placement = state.placements.find(p => p.entry.id === anchor.entryId);
-  if (!m || !placement) return;
+  if (!m || !placement) return false;
   const mTop = m.getBoundingClientRect().top + window.scrollY;
   const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
   const nextTop = mTop + placement.top + Math.min(anchor.offset, Math.max(0, placement.height - 1)) - anchor.viewportOffset;
-  window.scrollTo({ top: clamp(nextTop, 0, maxScroll), left: 0, behavior: 'auto' });
+  const target = clamp(nextTop, 0, maxScroll);
+  if (Math.abs((window.scrollY || 0) - target) > 0.5) {
+    window.scrollTo?.({ top: target, left: 0, behavior: 'instant' });
+  }
+  return true;
 }
 
 /* ---------------- 虚拟瀑布流 ---------------- */
@@ -426,7 +444,7 @@ export function colCount(w = $('#masonry').clientWidth || $('#main').clientWidth
   return cfg.columns || Math.min(cfg.maxColumns || Infinity, Math.max(1, Math.floor((w + cfg.gap) / (cfg.minWidth + cfg.gap))));
 }
 
-export function clearMasonry() {
+export function clearMasonry({ keepHeight = false } = {}) {
   discardResizePreview();
   cancelPendingCardCopy();
   detachCardDblclickHint();
@@ -446,11 +464,11 @@ export function clearMasonry() {
     clearTimeout(relayoutAnimTimer);
     m.classList.remove('is-relayouting', 'is-filtering');
     m.innerHTML = '';
-    m.style.height = '0px';
+    if (!keepHeight) m.style.height = '0px';
   }
 }
 
-export function renderList({ resetScroll = false, transition = 'none' } = {}) {
+export function renderList({ resetScroll = false, transition = 'none', preserveAnchor = false } = {}) {
   const m = $('#masonry');
   const shouldTransition = canRunFilterTransition(m, transition);
   const seq = ++filterTransitionSeq;
@@ -464,18 +482,18 @@ export function renderList({ resetScroll = false, transition = 'none' } = {}) {
   }
 
   if (!shouldTransition) {
-    renderListNow({ resetScroll, forceEntry: canForceFilterEntry(transition) });
+    renderListNow({ resetScroll, forceEntry: canForceFilterEntry(transition), preserveAnchor });
     return;
   }
 
   if (!isNearFilterTop()) {
-    renderListNow({ resetScroll, forceEntry: true });
+    renderListNow({ resetScroll, forceEntry: true, preserveAnchor });
     return;
   }
 
   const nodes = [...state.nodes.values()].filter(node => node.isConnected);
   if (!nodes.length) {
-    renderListNow({ resetScroll, forceEntry: true });
+    renderListNow({ resetScroll, forceEntry: true, preserveAnchor });
     return;
   }
 
@@ -495,7 +513,7 @@ export function renderList({ resetScroll = false, transition = 'none' } = {}) {
     filterTransitionTimer = 0;
     if (seq !== filterTransitionSeq) return;
     m.classList.remove('is-filtering');
-    renderListNow({ resetScroll, forceEntry: true });
+    renderListNow({ resetScroll, forceEntry: true, preserveAnchor });
   }, maxDelay + FILTER_EXIT_MS + FILTER_EXIT_PAD_MS);
 }
 

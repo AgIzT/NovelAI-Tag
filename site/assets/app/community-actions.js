@@ -2,7 +2,7 @@ import { toast } from './feedback.js';
 import { isMaskOpen } from './modal.js';
 import { topHistoryLayerId } from './browser-history.js';
 import { setButtonBusy } from './ui-motion.js';
-import { createLikeButton } from '../community/likes.js';
+import { createLikeButton, patchLikeControls } from '../community/likes.js';
 
 let actions = { getEntries: () => [], openEntry: () => false, refreshEntries: null };
 let dialogsPromise = null;
@@ -124,7 +124,11 @@ export function initCommunityActions(options = {}) {
     void openAction(button, button.hasAttribute('data-open-submit') ? 'submit' : 'submissions');
   });
   document.addEventListener('lightbox:rendered', event => renderLightboxLike(event.detail?.entry));
-  document.addEventListener('community:updated', () => {
+  document.addEventListener('community:updated', event => {
+    if (event?.detail?.likesOnly) {
+      for (const entry of event.detail.updatedEntries || []) patchLikeControls(entry);
+      return;
+    }
     // 刷新已打开面板的私有回执。未打开面板时不加载模块或查询回执。
     dialogsPromise?.then(({ submissions }) => submissions.refreshOpenMySubmissions()).catch(() => {});
   });

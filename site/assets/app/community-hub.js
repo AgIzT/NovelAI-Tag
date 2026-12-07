@@ -474,15 +474,15 @@ export function initCommunityHub(options) {
   });
   document.addEventListener('atlas:community-view', e => showView(e.detail.active));
   document.addEventListener('click', event => { void hubClick(event).catch(() => toast('暂时无法打开共创内容', '!')); });
-  document.addEventListener('community:updated', () => {
+  document.addEventListener('community:updated', event => {
     renderHub();
-    if (lightboxContext) void updateReturns(lightboxContext, true);
+    if (!event?.detail?.likesOnly && lightboxContext) void updateReturns(lightboxContext, true);
   });
   document.addEventListener('community:owner-changed', () => { void actions.refresh({ afterCurrent: true }); });
   document.addEventListener('community:like-changed', ({ detail }) => {
     if (!active) return;
-    if (filters.sort === 'likes') actions.applyFilter({ resetScroll: false });
-    else if (filters.author && filters.author === communityAuthorKey(detail)) renderHub();
+    // 点赞时就地保留当前卡片、焦点与滚动位置，不在指针下方重排整列；重选排序或刷新时按新赞数重排。
+    if (filters.author && filters.author === communityAuthorKey(detail)) renderHub();
   });
   document.addEventListener('lightbox:rendered', event => { void updateReturns(event.detail); });
   document.addEventListener('community:clear-detail', clearReturns);

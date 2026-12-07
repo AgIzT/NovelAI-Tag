@@ -44,6 +44,7 @@ const {
   applyCardHeightChanges,
   captureMasonryAnchor,
   cardImageLoadPolicy,
+  cardImageQueue,
   cleanupCard,
   clearMasonry,
   computeLayout,
@@ -55,6 +56,7 @@ const {
   masonryViewport,
   refreshCopyHints,
   relayoutForPanelChange,
+  renderList,
   scheduleRelayout,
   setMasonryActions,
   syncCardDblclickHint,
@@ -982,6 +984,168 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   state.placements = [];
   state.placementOrder = [];
   state.layoutSpans = false;
+}
+
+// 非回顶重建不得先将 #masonry 归零导致浏览器把 scrollY 钳回顶部；带 preserveAnchor 时按阅读线词条保位。
+{
+  const saved = {
+    query: document.querySelector,
+    getComputedStyle: globalThis.getComputedStyle,
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    scrollY: window.scrollY,
+    scrollTo: window.scrollTo,
+    scrollHeight: document.documentElement.scrollHeight,
+    codex: state.codex,
+    list: state.list,
+    placements: state.placements,
+    density: state.density,
+  };
+  let heightPx = 0;
+  let widthReadsAtZero = 0;
+  const scrollCalls = [];
+  const baseTop = 200;
+  const makeStubCard = () => {
+    const props = new Map();
+    const classes = new Set();
+    const children = new Map();
+    const node = {
+      tagName: 'ARTICLE',
+      dataset: {},
+      hidden: false,
+      isConnected: true,
+      scrollHeight: 20,
+      style: {
+        setProperty: (k, v) => props.set(k, v),
+        getPropertyValue: k => props.get(k) || '',
+        removeProperty: k => props.delete(k),
+      },
+      classList: {
+        add: (...names) => names.forEach(n => classes.add(n)),
+        remove: (...names) => names.forEach(n => classes.delete(n)),
+        contains: name => classes.has(name),
+        toggle(name, force) {
+          const on = force ?? !classes.has(name);
+          if (on) classes.add(name);
+          else classes.delete(name);
+          return on;
+        },
+      },
+      setAttribute() {},
+      removeAttribute() {},
+      getAttribute: () => null,
+      append() {},
+      prepend() {},
+      before() {},
+      remove() { node.isConnected = false; },
+      querySelector(selector) {
+        if (!children.has(selector)) children.set(selector, makeStubCard());
+        return children.get(selector);
+      },
+      cloneNode: () => makeStubCard(),
+    };
+    return node;
+  };
+  const cardTpl = { content: { firstElementChild: makeStubCard() } };
+  const masonry = {
+    innerHTML: '',
+    children: [],
+    classList: { add() {}, remove() {}, contains: () => false, toggle() {} },
+    querySelectorAll: () => [],
+    appendChild(child) { this.children.push(child); return child; },
+    get clientWidth() {
+      // 模拟浏览器读 clientWidth 触发同步回流时，按当前高度把 scrollY 钳回可滚范围。
+      const docHeight = baseTop + heightPx;
+      const maxScroll = Math.max(0, docHeight - window.innerHeight);
+      if (heightPx === 0) widthReadsAtZero += 1;
+      if (window.scrollY > maxScroll) window.scrollY = maxScroll;
+      return 1000;
+    },
+    get offsetHeight() { return heightPx; },
+    getBoundingClientRect: () => ({ top: baseTop - window.scrollY }),
+    style: {
+      set height(value) {
+        heightPx = parseFloat(value) || 0;
+        document.documentElement.scrollHeight = baseTop + heightPx;
+      },
+      get height() { return `${heightPx}px`; },
+    },
+  };
+  document.querySelector = selector => {
+    if (selector === '#cardTpl') return cardTpl;
+    if (['#masonry', '#main'].includes(selector)) return masonry;
+    return null;
+  };
+  globalThis.getComputedStyle = el => ({ display: 'block', height: el?.style?.height || '80px' });
+  window.innerWidth = 1280;
+  window.innerHeight = 800;
+  window.scrollTo = opts => {
+    const top = typeof opts === 'object' ? opts.top : Number(opts) || 0;
+    scrollCalls.push(opts);
+    const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    window.scrollY = Math.max(0, Math.min(top, maxScroll));
+  };
+  state.codex = { id: 'community', type: 'pack' };
+  state.density = 'standard';
+  state.nodes.clear();
+  try {
+    state.list = Array.from({ length: 40 }, (_, i) => ({
+      id: `item-${i}`, title: `作品 ${i}`, path: ['插画'], image: `i-${i}.webp`, imageWidth: 800, imageHeight: 1200, tags: '1girl',
+    }));
+    computeLayout();
+    assert.ok(heightPx > 3000, '夹具应足够高以容纳 2200px 滚动');
+
+    window.scrollY = 2200;
+    widthReadsAtZero = 0;
+    scrollCalls.length = 0;
+    renderList({ resetScroll: false, transition: 'none' });
+    assert.equal(widthReadsAtZero, 0, '非回顶重建不得在读取 clientWidth 前把容器高度清零');
+    assert.equal(window.scrollY, 2200, '非回顶重建应保持原滚动位置，不得跳回顶部');
+    assert.ok([...state.nodes.keys()].some(index => index >= 20), '重建后仍应挂载当前滚动深度附近的卡片');
+
+    // 新作品插到顶部并带 preserveAnchor：滚动位置跟随原先正在看的作品向下平移。
+    const anchorBefore = captureMasonryAnchor();
+    assert.ok(anchorBefore);
+    const beforePlacement = state.placements.find(p => p.entry.id === anchorBefore.entryId);
+    state.list = [
+      { id: 'brand-new-0', title: '新投稿 0', path: ['插画'], image: 'n0.webp', imageWidth: 800, imageHeight: 1200, tags: '1girl' },
+      { id: 'brand-new-1', title: '新投稿 1', path: ['插画'], image: 'n1.webp', imageWidth: 800, imageHeight: 1200, tags: '1girl' },
+      { id: 'brand-new-2', title: '新投稿 2', path: ['插画'], image: 'n2.webp', imageWidth: 800, imageHeight: 1200, tags: '1girl' },
+      { id: 'brand-new-3', title: '新投稿 3', path: ['插画'], image: 'n3.webp', imageWidth: 800, imageHeight: 1200, tags: '1girl' },
+      ...state.list,
+    ];
+    renderList({ resetScroll: false, transition: 'none', preserveAnchor: true });
+    const afterPlacement = state.placements.find(p => p.entry.id === anchorBefore.entryId);
+    assert.ok(afterPlacement.top > beforePlacement.top, '顶部新增一行后锚点卡片下移');
+    assert.ok(Math.abs(window.scrollY - (2200 + (afterPlacement.top - beforePlacement.top))) <= 2, '带 preserveAnchor 重建应锚定原阅读卡片');
+
+    // 锚点卡片被删时退回保留原 scrollY，不跳到 0。
+    const scrollBeforeRemove = window.scrollY;
+    state.list = state.list.filter(item => item.id !== anchorBefore.entryId);
+    renderList({ resetScroll: false, transition: 'none', preserveAnchor: true });
+    assert.equal(window.scrollY, scrollBeforeRemove, '锚点消失时保持原滚动深度');
+
+    // 显式 resetScroll: true 仍按原约定回到顶部。
+    renderList({ resetScroll: true, transition: 'none' });
+    assert.equal(window.scrollY, 0, '显式 resetScroll: true 必须回到顶部');
+  } finally {
+    clearMasonry();
+    cardImageQueue.clear();
+    document.querySelector = saved.query;
+    globalThis.getComputedStyle = saved.getComputedStyle;
+    if (saved.innerWidth === undefined) delete window.innerWidth;
+    else window.innerWidth = saved.innerWidth;
+    window.innerHeight = saved.innerHeight;
+    window.scrollY = saved.scrollY;
+    if (saved.scrollTo === undefined) delete window.scrollTo;
+    else window.scrollTo = saved.scrollTo;
+    document.documentElement.scrollHeight = saved.scrollHeight;
+    state.codex = saved.codex;
+    state.list = saved.list;
+    state.placements = saved.placements;
+    state.nodes.clear();
+    state.density = saved.density;
+  }
 }
 
 console.log('masonry viewport and mobile density regressions: PASS');

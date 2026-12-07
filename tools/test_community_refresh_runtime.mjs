@@ -48,7 +48,8 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
   let currentSnapshot = cached;
   let currentVirtual = virtualResult;
   const dependencies = {
-    document: { dispatchEvent() {} }, CustomEvent: class { constructor(type) { this.type = type; } },
+    document: { dispatchEvent(event) { events.push(['event', event.type, event.detail]); } },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     state, COMMUNITY_META, COMMUNITY_CODEX_ID, isEntryAccessBlocked, buildTreeFromEntries, normalizeCodex,
     communitySource: { peek: () => currentSnapshot },
     hasEntryImage, replaceCommunityEntries, isContentBlocked: () => false,
@@ -136,17 +137,46 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
   assert.equal(state.lightbox.index, 1, '刷新不能回到第一张');
   assert.equal(state.lightbox.images[1].original, 'https://images.example.test/1.png');
   assert.equal(test.events.filter(([name]) => name === 'filter').length, 1);
+  assert.deepEqual(test.events.find(([name]) => name === 'filter')[1], { transition: 'none', preserveAnchor: true }, '后台内容更新必须带 preserveAnchor 保位');
   assert.ok(!test.events.some(([name]) => name === 'invalidate-search'), '实时社区变更保留静态法典的搜索缓存');
   assert.deepEqual(test.previews(), { stamp: '', entries: [] });
 }
 
-// 同一聚合版本下 D1 喜欢变化也要更新，不允许只比较 revision。
+// 同一聚合版本下仅 D1 喜欢变化：就地同步喜欢数与状态、刷新社区 stamp，不重建瀑布流或重画灯箱。
 {
-  const test = runtime({ next: book([post({ likeCount: 2, liked: true })]) });
+  const view = oldBook();
+  const next = book([post({ likeCount: 2, liked: true })]);
+  const test = runtime({ view, next });
+  state.lightbox = { entry: view.entries[0], images: view.entries[0].images, index: 1 };
+  const lightboxBefore = state.lightbox.entry;
   await test.refresh();
+  assert.equal(state.codex, view, '仅喜欢变化不得替换整本法典对象');
   assert.equal(state.codex.entries[0].likeCount, 2);
   assert.equal(state.codex.entries[0].liked, true);
-  assert.ok(test.events.some(([name]) => name === 'filter'));
+  assert.equal(state.lightbox.entry, lightboxBefore, '仅喜欢变化不打断当前灯箱');
+  assert.equal(test.events.some(([name]) => name === 'filter'), false, '仅喜欢变化不得重建瀑布流');
+  assert.equal(test.events.some(([name]) => name === 'lightbox'), false, '仅喜欢变化不得重画灯箱');
+  const updatedEvent = test.events.find(([name, type]) => name === 'event' && type === 'community:updated');
+  assert.equal(updatedEvent?.[2]?.likesOnly, true);
+  assert.deepEqual(updatedEvent?.[2]?.updatedEntries?.map(item => [item.communityId, item.liked, item.likeCount]), [['1234abcd', true, 2]]);
+  const beforeRepeat = test.events.length;
+  await test.refresh();
+  assert.deepEqual(test.events.slice(beforeRepeat).map(event => event[0]), ['fetch'], '同步 stamp 后重复轮询直接跳过');
+}
+
+// 本机已先乐观更新过同一赞数，随后轮询读到相同结果时同步 stamp 且不重建列表、不重复重刷按钮。
+{
+  const view = oldBook();
+  view.entries[0].liked = true;
+  view.entries[0].likeCount = 1;
+  const next = book([post({ likeCount: 1, liked: true })]);
+  const test = runtime({ view, next });
+  await test.refresh();
+  assert.equal(state.codex, view);
+  assert.equal(test.events.some(([name]) => name === 'filter'), false);
+  const updatedEvent = test.events.find(([name, type]) => name === 'event' && type === 'community:updated');
+  assert.equal(updatedEvent?.[2]?.likesOnly, true);
+  assert.deepEqual(updatedEvent?.[2]?.updatedEntries, []);
 }
 
 for (const fields of [{ nsfw: true }, { images: [{ file: 'https://images.example.test/a.webp', label: 'nsfw' }] }, { rating: 'r18g' }]) {

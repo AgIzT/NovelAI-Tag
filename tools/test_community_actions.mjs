@@ -46,11 +46,13 @@ const pulseIcon = () => {};
 const setRollingNumber = (node, next) => { node.textContent = String(next); };
 ${likesSource}`));
   globalThis.__communityActionsTest.createLikeButton = likes.createLikeButton;
+  globalThis.__communityActionsTest.patchLikeControls = likes.patchLikeControls;
   const actionsSource = stripImports(await readFile(new URL('../site/assets/app/community-actions.js', import.meta.url), 'utf8'));
   const actions = await import(moduleUrl(`
 const toast = () => {};
 const isMaskOpen = () => false;
 const createLikeButton = globalThis.__communityActionsTest.createLikeButton;
+const patchLikeControls = globalThis.__communityActionsTest.patchLikeControls;
 ${actionsSource}`));
 
   let entries = [{ id: 'public-a', communityId: 'public-a', communityFeatures: { likes: true }, liked: false, likeCount: 2 }];
@@ -102,6 +104,13 @@ ${actionsSource}`));
     ['public-a', true, 3], ['public-a', true, 7],
     ['public-a', false, 6], ['public-a', true, 7],
   ]);
+
+  // 后台同步仅更新喜欢数时，经 community:updated(likesOnly) 就地同步已渲染按钮。
+  document.dispatchEvent(new CustomEvent('community:updated', {
+    detail: { likesOnly: true, updatedEntries: [{ id: 'public-a', communityId: 'public-a', liked: false, likeCount: 12 }] },
+  }));
+  assert.equal(button.count.textContent, '12', 'likesOnly 同步应就地更新已挂载按钮的计数');
+  assert.equal(button.attributes.get('aria-pressed'), 'false', 'likesOnly 同步应就地更新已挂载按钮的选中态');
 
   entries[0].communityFeatures = { likes: false };
   click();

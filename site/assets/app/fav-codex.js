@@ -117,9 +117,11 @@ export async function buildFavoritesCodex() {
   if (failedCount) notices.push(`${failedCount} 条收藏所在的法典加载失败，刷新页面重试`);
   if (missingCount) notices.push(`${missingCount} 条收藏的源词条已不存在`);
 
+  const communityCodex = sources.find(source => source.group.meta.id === 'community')?.codex;
   return {
     ...favoritesViewMeta(),
-    communityStamp: sources.find(source => source.group.meta.id === 'community')?.codex?.communityStamp || '',
+    communityStamp: communityCodex?.communityStamp || '',
+    communityContentStamp: communityCodex?.communityContentStamp || '',
     assetPathMode: 'codex',
     assetBaseUrl: '',
     dataUrl: '',

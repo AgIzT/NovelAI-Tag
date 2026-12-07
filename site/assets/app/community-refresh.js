@@ -21,6 +21,7 @@ export function replaceCommunityEntries(view, community, { isFavorite = () => tr
       dataNotice: [staticNotice, notice].filter(Boolean).join('；'),
     }),
     communityStamp: community.communityStamp,
+    communityContentStamp: community.communityContentStamp || '',
     entries: [...view.entries.filter(entry => entry._srcCodexId !== COMMUNITY_CODEX_ID), ...entries],
     _sourceDirectoryTrees: [
       ...(view._sourceDirectoryTrees || []).filter(source => source.codexId !== COMMUNITY_CODEX_ID),
