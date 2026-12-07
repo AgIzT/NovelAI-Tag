@@ -1128,6 +1128,16 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     // 显式 resetScroll: true 仍按原约定回到顶部。
     renderList({ resetScroll: true, transition: 'none' });
     assert.equal(window.scrollY, 0, '显式 resetScroll: true 必须回到顶部');
+
+    // 人已在页首，即使阅读线落进卡片区，也要留在这里看到新增首排。
+    const topAnchor = captureMasonryAnchor();
+    assert.ok(topAnchor, '页首夹具的阅读线必须落在卡片区');
+    const oldTop = state.placements.find(p => p.entry.id === topAnchor.entryId).top;
+    const newestRow = state.list.slice(0, state.colN).map((entry, i) => ({ ...entry, id: `page-top-${i}` }));
+    state.list = [...newestRow, ...state.list];
+    renderList({ preserveAnchor: true });
+    assert.ok(state.placements.find(p => p.entry.id === topAnchor.entryId).top > oldTop, '新增首排必须把旧锚点卡片推低');
+    assert.equal(window.scrollY, 0, '页首刷新后必须停在顶部，展示新增首排');
   } finally {
     clearMasonry();
     cardImageQueue.clear();

@@ -383,7 +383,7 @@ function canForceFilterEntry(transition) {
 }
 
 function restoreScrollY(savedScrollY) {
-  if (!(savedScrollY > 0) || typeof window.scrollTo !== 'function') return;
+  if (typeof window.scrollTo !== 'function' || window.scrollY === savedScrollY) return;
   const maxScroll = Math.max(0, (document.documentElement?.scrollHeight || 0) - (window.innerHeight || 0));
   const target = clamp(savedScrollY, 0, maxScroll);
   if (Math.abs((window.scrollY || 0) - target) > 1) {
@@ -392,8 +392,9 @@ function restoreScrollY(savedScrollY) {
 }
 
 function renderListNow({ resetScroll = false, forceEntry = false, preserveAnchor = false } = {}) {
-  const anchor = !resetScroll && preserveAnchor ? captureMasonryAnchor() : null;
   const savedScrollY = resetScroll ? 0 : Math.max(0, window.scrollY || 0);
+  // 页首刷新应露出新增首排，只有已经向下滚动时才跟随旧卡片。
+  const anchor = preserveAnchor && savedScrollY > 0 ? captureMasonryAnchor() : null;
   // 非回顶重建先保留容器高度，避免 computeLayout 读取 clientWidth 时 0px 塌陷把 scrollY 钳回顶部。
   clearMasonry({ keepHeight: !resetScroll });
   if (resetScroll) window.scrollTo?.({ top: 0, left: 0, behavior: 'auto' });
