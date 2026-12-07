@@ -83,6 +83,10 @@ const LIMITS = { imageCount: 6, origBytes: 1e9, totalBytes: 1e9, imageBytes: 1e9
 const SUBMIT_CATEGORIES = ['随手分享'];
 const SUBMIT_DISABLED = false;
 const SUBMIT_DISABLED_MESSAGE = '';
+// 分区：这些用例都停在常规区，NSFW 区未开放，不触发加载。
+const NSFW_ZONE_LOGIN_REQUIRED = 'NSFW 区只收登录账号的投稿，登录后再投';
+const state = { communityZone: 'sfw', allowNsfw: false };
+const communitySource = { peek: () => ({ communityFeatures: {} }), load: async () => null };
 const readImageParams = (...args) => globalThis.${testKey}.readImageParams(...args);
 const safeStorageGet = key => globalThis.${testKey}.storage?.[key] ?? null;
 const safeStorageSet = () => true;
@@ -196,7 +200,8 @@ ${source}`;
   const moduleSource = await submitModuleSource('__communitySubmitCompressionRace');
   const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const urlDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'URL');
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } });
+  // 打开空白投稿时按页面所在的区选默认分区，要读 body 的类名。
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null, body: { classList: { contains: () => false } } } });
   Object.defineProperty(globalThis, 'URL', {
     configurable: true,
     value: {

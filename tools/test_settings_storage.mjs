@@ -76,7 +76,7 @@ globalThis.window = {
 globalThis.document = {
   body: new Element(), documentElement: new Element(), activeElement: null,
   querySelector: $, querySelectorAll: selector => lists[selector] || [],
-  addEventListener() {}, createElement: () => new Element(),
+  addEventListener() {}, dispatchEvent: () => true, createElement: () => new Element(),
 };
 globalThis.requestAnimationFrame = () => 0;
 globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
