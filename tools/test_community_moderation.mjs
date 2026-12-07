@@ -7,7 +7,7 @@ import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
 import { onRequestGet as modGet, onRequestPost as modPost } from '../functions/api/moderate/community/[[path]].js';
 import { notifyCommunitySubmission } from '../functions/_community-notify.js';
-import { findCommunityRecord, moveCommunityRecord, LIMITS, normImageParams, publicImageParams, toEntry } from '../functions/_lib.js';
+import { findCommunityRecord, moveCommunityRecord, writeCommunityRecord, LIMITS, normImageParams, publicImageParams, toEntry } from '../functions/_lib.js';
 import {
   MODERATION_HEARTBEAT_KEY, MODERATION_REJECT_REASONS, MODERATION_SETTINGS_KEY,
   relayFailedHold, countRelayFailedHolds, requestModerationRerun, moderationDigest, normalizeModeration,
@@ -583,6 +583,59 @@ assert.equal((await findCommunityRecord(env, unavailableOriginal.id)).record.ima
   replied = await (await marks([{ ...mark, derived: 'inpaint' }])).json();
   assert.deepEqual(replied.results.map(row => [row.ok, row.changed]), [[true, false]], '已标篡改的图不被补成重绘');
   assert.equal((await findCommunityRecord(env, published)).record.images[0].params.tampered, true);
+
+  // 补查接口：重读原图，截图、修图 App 当年被误认成 SD-WebUI 的去掉标注；真参数、隐写、被改过的不动
+  const exifJpeg = comment => {
+    const text = new Uint8Array([...new TextEncoder().encode('ASCII\0\0\0'), ...new TextEncoder().encode(comment)]);
+    const tiff = new Uint8Array(26 + text.length); const tv = new DataView(tiff.buffer);
+    tiff.set([73, 73]); tv.setUint16(2, 42, true); tv.setUint32(4, 8, true);
+    tv.setUint16(8, 1, true); tv.setUint16(10, 0x9286, true); tv.setUint16(12, 7, true);
+    tv.setUint32(14, text.length, true); tv.setUint32(18, 26, true); tiff.set(text, 26);
+    const exif = new Uint8Array([69, 120, 105, 102, 0, 0, ...tiff]);
+    const bytes = new Uint8Array(exif.length + 8); const bv = new DataView(bytes.buffer);
+    bv.setUint16(0, 0xffd8); bv.setUint16(2, 0xffe1); bv.setUint16(4, exif.length + 2); bytes.set(exif, 6); bv.setUint16(bytes.length - 2, 0xffd9);
+    return bytes;
+  };
+  const exifParams = { source: 'SD-WEBUI', via: 'exif', verified: true };
+  const seedJpeg = async (comment, params, status = 'approved') => {
+    const id = await seed(status, params);
+    const found = await findCommunityRecord(env, id);
+    const origKey = `community/img/${id}/1.orig.jpg`;
+    found.record.images[0].origKey = origKey;
+    found.record.perImagePrompts = true;
+    await writeCommunityRecord(env, found.status, found.record, found);
+    if (comment !== null) await env.STRINGS_BUCKET.put(origKey, exifJpeg(comment));
+    return { id, index: 0, origKey, contentHash: hash, reread: true };
+  };
+  const screenshot = await seedJpeg('Screenshot', exifParams);
+  const retouch = await seedJpeg(JSON.stringify({ data: { appversion: '11.9.0', os: 'android', product: 'retouch' } }), exifParams);
+  const webuiJpeg = await seedJpeg('tree\nNegative prompt: blur\nSteps: 28, Sampler: Euler a, Seed: 1', exifParams);
+  const stealthJpeg = await seedJpeg('Screenshot', { source: 'NovelAI', via: 'stealth', verified: true });
+  const tamperedJpeg = await seedJpeg('Screenshot', { ...exifParams, verified: false, tampered: true });
+  const missing = await seedJpeg(null, exifParams);
+  replied = await (await marks([{ ...screenshot, derived: 'inpaint' }])).json();
+  assert.deepEqual([replied.results[0].ok, replied.results[0].status], [false, 400], '重读和补标不能同时要');
+  assert.equal((await marks(Array.from({ length: 11 }, () => screenshot))).status, 200);
+  replied = await (await marks(Array.from({ length: 11 }, () => ({ ...webuiJpeg })))).json();
+  assert.deepEqual(replied.results.at(-1).status, 400, '一次最多重读 10 张');
+  await env.STRINGS_BUCKET.delete('community/community.json');
+  replied = await (await marks([retouch, webuiJpeg, stealthJpeg, tamperedJpeg, missing])).json();
+  assert.deepEqual(replied.results.map(row => [row.ok, row.changed, row.kept ?? false, row.status]),
+    [[true, true, false, undefined], [true, false, true, undefined], [true, false, false, undefined], [true, false, false, undefined], [false, undefined, false, 404]]);
+  for (const id of [screenshot.id, retouch.id]) {
+    const cleared = (await findCommunityRecord(env, id)).record;
+    assert.equal(cleared.images[0].params, undefined, '读不出参数就去掉标注');
+    assert.equal(cleared.perImagePrompts, false);
+  }
+  assert.deepEqual((await findCommunityRecord(env, webuiJpeg.id)).record.images[0].params, exifParams, '真 webui 参数保留');
+  assert.equal((await findCommunityRecord(env, stealthJpeg.id)).record.images[0].params.via, 'stealth', '隐写不在重读范围');
+  assert.equal((await findCommunityRecord(env, tamperedJpeg.id)).record.images[0].params.tampered, true);
+  const rereadSnap = await (await env.STRINGS_BUCKET.get('community/community.json')).json();
+  assert.equal(rereadSnap.entries.find(row => row.id === retouch.id).images[0].params ?? null, null, '公开列表跟着去掉标识');
+  await env.STRINGS_BUCKET.delete('community/community.json');
+  replied = await (await marks([retouch])).json();
+  assert.deepEqual(replied.results.map(row => [row.ok, row.changed]), [[true, false]], '重读幂等');
+  assert.ok(await env.STRINGS_BUCKET.get('community/community.json'), '重发已去掉的已公开稿，补一次公开列表重建');
 }
 
 // ---- 投稿限频 ----

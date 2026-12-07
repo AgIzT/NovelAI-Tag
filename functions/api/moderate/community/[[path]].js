@@ -3,7 +3,8 @@
 // 共创机审接口：土耳其服务器凭 COMMUNITY_MODERATOR_TOKEN 拉待审稿、取待审稿的原图、写回结论。
 // 口令只能碰待审稿；通过、退回是否真的执行由审核页开关决定，服务器自己只能把「自动处理」降成「只给建议」。
 // NSFW 区开着时，常规区判成 NSFW 的账号稿由这里改投到 NSFW 区（只改 nsfw 和 zoneMovedAt，仍是待审）。
-// 唯一例外是 originals：给已有稿件标「原图被改过」（去掉标识）或补标「重绘/放大」，不会伪造已验证，也不动别的字段。
+// 唯一例外是 originals：给已有稿件标「原图被改过」（去掉标识）、补标「重绘/放大」，或让服务器重读原图、读不出参数就去掉标注；
+// 都不会伪造已验证，也不动别的字段。
 
 import {
   json, err, requireScopedToken, requireStorage, validId, cleanLine, normImageParams, PARAMS_DERIVED,
@@ -16,6 +17,7 @@ import {
   MODERATION_REJECT_REASONS, MODERATION_REVIEW_PROTOCOL, MODERATION_NSFW_PROTOCOL,
 } from '../../../_community-moderation.js';
 import { nsfwZoneEnabled } from '../../../_community-hub.js';
+import { extractTextParams } from '../../../_params_core.js';
 import { submissionOwner } from '../../../_account-submissions.js';
 import { accountsReady } from '../../../_account.js';
 import { NSFW_ZONE_GUEST_REJECTED } from '../../../../site/assets/community/constants.js';
@@ -288,6 +290,21 @@ function markDerived(image, derived) {
 }
 
 const MAX_MARKS = 50;
+const MAX_REREADS = 10; // 重读要从 R2 取整张原图，一次请求限量
+const REREAD_VIAS = ['text', 'exif'];
+
+// 重读：服务器用现行识别核心读一遍原图的文本块 / EXIF，读不出生成参数就去掉标注。
+// 2026-12-07 之前，截图、修图 App 写的 EXIF UserComment 被误认成 SD-WebUI 参数并记成已验证。
+// 只会去掉，读得出就原样保留；隐写要全图像素，这里不碰。返回 cleared / kept / skipped。
+async function rereadParams(env, image) {
+  const params = image?.params;
+  if (!image?.origKey || !params?.verified || params.tampered || !REREAD_VIAS.includes(params.via)) return 'skipped';
+  const object = await env.STRINGS_BUCKET.get(image.origKey);
+  if (!object?.body) throw httpError('原图不在', 404);
+  if (await extractTextParams(await new Response(object.body).arrayBuffer()).catch(() => null)) return 'kept';
+  delete image.params;
+  return 'cleared';
+}
 
 // 补查工具（工具箱/共创机审/复查原图签名.bat）给已有稿件标「原图被改过」或补标「重绘/放大」。
 // origKey 必须对得上；记录里存了 contentHash 的还要和工具下载到的原图摘要一致，图换过就不标。
@@ -297,30 +314,38 @@ async function originalMarks(context, body) {
   if (!marks.length) return err('没有要写入的标记');
   const results = [];
   let rebuild = false;
+  let rereads = 0;
   for (const mark of marks) {
     const id = String(mark?.id || '');
     const index = Math.floor(Number(mark?.index));
     const hasDerived = Object.hasOwn(mark || {}, 'derived') && mark.derived !== undefined && mark.derived !== '';
     const derived = hasDerived ? String(mark.derived) : '';
+    const reread = mark?.reread === true;
     const result = { id: cleanLine(id, 40), index: Number.isFinite(index) ? index : -1 };
     try {
       if (!validId(id) || !Number.isFinite(index) || index < 0) throw httpError('无效的标记');
       if (hasDerived && !PARAMS_DERIVED.includes(derived)) throw httpError('无效的标记');
+      if (reread && hasDerived) throw httpError('无效的标记');
+      if (reread && ++rereads > MAX_REREADS) throw httpError(`一次最多重读 ${MAX_REREADS} 张`);
       const found = await findCommunityRecord(env, id, ['pending', 'approved', 'hidden']);
       if (!found || found.record.withdrawnAt) throw httpError('稿件不在', 404);
       const images = (found.record.images || []).map(image => ({ ...image }));
       const image = images[index];
       if (!image?.origKey || image.origKey !== String(mark.origKey || '')) throw httpError('原图已变化', 409);
       if (image.contentHash && image.contentHash !== String(mark.contentHash || '')) throw httpError('原图已变化', 409);
-      const applied = hasDerived ? markDerived(image, derived) : markTampered(image);
+      const outcome = reread ? await rereadParams(env, image) : '';
+      const applied = reread ? outcome === 'cleared' : hasDerived ? markDerived(image, derived) : markTampered(image);
       if (!applied) {
         // 已标过：上次公开列表可能没同步上，工具重发时补一次重建。
-        const already = hasDerived ? image.params?.derived === derived : Boolean(image.params?.tampered);
+        const already = reread ? !image.params
+          : hasDerived ? image.params?.derived === derived : Boolean(image.params?.tampered);
         if (found.status === 'approved' && already) rebuild = true;
-        results.push({ ...result, ok: true, changed: false });
+        results.push({ ...result, ok: true, changed: false, ...(outcome === 'kept' && { kept: true }) });
         continue;
       }
-      const saved = await writeCommunityRecord(env, found.status, { ...found.record, images }, found);
+      // 去掉标注后这篇不再每张都有参数，和后台清标注一样关掉逐图提示词
+      const next = { ...found.record, images, ...(reread && { perImagePrompts: false }) };
+      const saved = await writeCommunityRecord(env, found.status, next, found);
       if (found.status === 'approved' || hasPublicHistory(saved)) rebuild = true;
       results.push({ ...result, ok: true, changed: true });
     } catch (e) {
