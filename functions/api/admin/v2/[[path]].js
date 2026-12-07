@@ -12,7 +12,7 @@ import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPu
 import { logOp, listOps } from '../../../_admin-ops.js';
 import {
   overview, listFilters, listSubmissions, readSubmission, search, accountDetail, listAccounts, linkCandidates, linkToAccount, unlinkFromAccount,
-  decorate, feedbackTabCounts, topicSummary, listAmendments,
+  decorate, feedbackTabCounts, topicSummary, listAmendments, aiResultFilters, listAiResults,
 } from '../../../_admin-v2.js';
 import { decideAmendment, readAmendmentSettings, writeAmendmentSettings } from '../../../_community-amendment.js';
 
@@ -41,6 +41,11 @@ export async function onRequestGet(context) {
       const filters = listFilters(params);
       if (filters.error) return err(filters.error);
       return json({ ok: true, ...await listSubmissions(env, filters) });
+    }
+    if (route === 'ai-results') {
+      const filters = aiResultFilters(params);
+      if (filters.error) return err(filters.error);
+      return json({ ok: true, ...await listAiResults(env, filters) });
     }
     if (route === 'submission') {
       const found = await readSubmission(env, String(params.get('id') || ''));

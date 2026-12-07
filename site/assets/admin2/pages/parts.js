@@ -31,7 +31,7 @@ export function suggestsNsfwZone(s) {
 }
 
 // 主备渠道的模型判定口径不同，对账时要分得清哪篇是谁判的。12-05 以前的结论没有逐图记，不显示。
-function judgedBy(m) {
+export function judgedBy(m) {
   const seen = new Set();
   for (const image of Array.isArray(m.images) ? m.images : []) {
     if (image?.model) seen.add(image.channel ? `${image.model}（${image.channel}）` : image.model);

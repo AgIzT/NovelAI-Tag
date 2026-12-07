@@ -24,6 +24,8 @@ function render(root) {
   <div class="todo-grid">
     <button class="todo ${counts.pending || amend ? '' : 'zero'}" data-go="review"><small>待审投稿</small><strong>${counts.pending}</strong>
       ${hold ? `<span class="chip amber">机审转人工 ${hold} 篇</span>` : '<span class="chip">没有转人工</span>'}${amend ? `<span class="chip accent">修改待审 ${amend} 份</span>` : ''}</button>
+    <button class="todo ${o.submissions.aiRejectedWeek ? '' : 'zero'}" data-go="ai"><small>近 7 天 AI 退回</small><strong>${o.submissions.aiRejectedWeek || 0}</strong>
+      <span class="chip">机审：${MODERATION_MODES[mod.mode] || mod.mode}</span></button>
     <button class="todo ${fb.unread ? '' : 'zero'}" data-go="feedback"><small>反馈待查看</small><strong>${fb.unread}</strong>
       <span class="chip">进行中共 ${fb.pending} 条</span></button>
     <button class="todo ${wish.held ? '' : 'zero'}" data-go="birthday"><small>生日留言待你定</small><strong>${wish.held}</strong>

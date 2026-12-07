@@ -13,11 +13,14 @@ import { makeAccountEnv } from './account-test-harness.mjs';
 import { SqliteD1, readMigrations } from './sqlite-d1-test-harness.mjs';
 import { rebuildCommunity } from '../functions/_lib.js';
 import { writeNsfwZoneSettings } from '../functions/_community-hub.js';
-import { writeCanonical } from '../functions/_record-store.js';
+import { writeModerationSettings, MODERATION_REJECT_REASONS } from '../functions/_community-moderation.js';
+import { appealFields } from '../functions/_community-owner.js';
+import { setStoreMode, writeRecord } from '../functions/_store.js';
 import { onRequestGet as community } from '../functions/api/community.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import * as moderation from '../functions/api/admin/community/[[path]].js';
+import * as adminV2 from '../functions/api/admin/v2/[[path]].js';
 import * as machineReview from '../functions/api/moderate/community/[[path]].js';
 import * as likes from '../functions/api/community-likes/[id].js';
 import * as feedback from '../functions/api/feedback.js';
@@ -54,6 +57,9 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('请输入 
 const siteFonts = process.argv.includes('--site-fonts');
 // --nsfw-zone：打开社区绘集的 NSFW 区，并把几篇演示作品和返图标成 NSFW（图仍是常规演示图），用来看分区切换和返图折叠。
 const nsfwZone = process.argv.includes('--nsfw-zone');
+// --admin：投稿和反馈改存 D1（和正式站一样），挂上新后台 /admin，机审拨到「自动处理」，
+// 再种一组机审结果演示稿：自动通过、各类自动退回、转人工、改投 NSFW 区、作者请求复审、已被改判。
+const adminPreview = process.argv.includes('--admin');
 // --human-check：用 Cloudflare 公开的 Turnstile 测试密钥（永远通过）打开登录前的人机验证，需要能连上 Cloudflare。
 const humanCheck = process.argv.includes('--human-check')
   ? { ACCOUNT_HUMAN_CHECK: 'true', TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET: '1x0000000000000000000000000000000AA' } : {};
@@ -211,7 +217,7 @@ async function seedArtistReturnExamples(env, now) {
           images:[{ key, width:image.width ?? (i === 0 ? specimen.imageWidth : undefined),
             height:image.height ?? (i === 0 ? specimen.imageHeight : undefined) }],
         };
-        await writeCanonical(env.STRINGS_BUCKET, 'community', id, null, { status:'approved', record });
+        await writeRecord(env, 'community', id, null, { status:'approved', record });
         example.count++;
       }
     }
@@ -267,14 +273,79 @@ const env = makeAccountEnv({
   STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE:'/r2', ADMIN_TOKEN:adminToken, COMMUNITY_MODERATOR_TOKEN:moderatorToken, COMMUNITY_LIKES_ENABLED:'true',
   COMMUNITY_SUBMIT_RATE_LIMIT:'off',
   RATE_LIMIT_SALT:'fixture-only', ENGAGEMENT_COOKIE_SECRET:'community-preview-only-demo-cookie-secret',
-  COMMUNITY_DB:new SqliteD1(await readMigrations('0001_community_likes.sql','0002_engagement_tombstones.sql','0004_submission_guards.sql')),
+  COMMUNITY_DB:new SqliteD1(await readMigrations(...(adminPreview
+    ? ['0001_community_likes.sql','0002_engagement_tombstones.sql','0003_favorites_pickup.sql','0004_submission_guards.sql',
+      '0005_site_metrics.sql','0006_birthday_wishes.sql','0007_birthday_messages.sql','0008_community_submit_rate.sql',
+      '0009_submissions_feedback.sql','0010_admin_ops.sql']
+    : ['0001_community_likes.sql','0002_engagement_tombstones.sql','0004_submission_guards.sql']))),
   ASSETS:{fetch: request=>staticResponse(new URL(request.url).pathname)} });
+if (adminPreview) {
+  await setStoreMode(env, 'd1');
+  await writeModerationSettings(env.STRINGS_BUCKET, 'enforce', { note:'本机预览' });
+}
 const localPhotos = await Promise.all(photos.map(async (name, index) => {
   try {
     const location = atlas ? (await atlasFile(atlas.images, ['nai5_community_pack', name]))?.file : resolve(site,'images','nai5_community_pack',name);
     return {bytes:await readFile(location), type:'image/jpeg', ext:'jpg', width:index < 2 ? 733 : 753, height:1100}; }
   catch { return {bytes:png, type:'image/png', ext:'png', width:160, height:220}; }
 }));
+// 机审结果演示稿：moderation 照机审服务写回的样子（见 functions/api/moderate/community 的 applyModeration），
+// 时间从现在往前排，最后一篇在 7 天以前，只在「全部」里出现。
+async function seedAiResults(now) {
+  const hour = 3600000;
+  const MAIN = { model:'gemini-3-flash', channel:'主渠道' };
+  const GPT = { model:'gpt-6.2-sol', channel:'备用渠道 2' };
+  const demos = [
+    { title:'雨夜天台 · 冷色霓虹', status:'approved', ago:1, decision:'approve', reasons:['画面与提示词一致，全年龄'],
+      category:['场景'], categoryFrom:'随手分享' },
+    { title:'泳池边的午后', status:'rejected', ago:2, decision:'reject', rejectCode:'scale',
+      reasons:['泳装裸露面积大，超出常规区尺度'], image:{ outcome:'reject', safety:2 } },
+    { title:'海边日落 · 双人', status:'pending', ago:3, decision:'reject', rejectCode:'mismatch',
+      reasons:['提示词写两个人，图里只有一个'], image:{ outcome:'reject', consistent:'no' }, appeal:true },
+    { title:'换装立绘 · 三视图', status:'pending', ago:4, decision:'hold',
+      reasons:['图片签名对不上，可能改过图'], image:{ outcome:'hold', signature:'bad' } },
+    { title:'废墟骑士 · 断剑', status:'rejected', ago:5, decision:'reject', rejectCode:'mismatch',
+      reasons:['提示词写雨夜城市，图里是白天室内', '角色发色和提示词写的银发对不上'], image:{ outcome:'reject', consistent:'no', contradictions:2 } },
+    { title:'浴室镜前', status:'pending', ago:6, decision:'hold', zone:true,
+      reasons:['判为 NSFW，已改投 NSFW 区，等待重新机审', '浴巾滑落，超出常规区尺度'], image:{ outcome:'reject', safety:2 } },
+    { title:'红衣少女 · 构图测试', status:'approved', ago:8, decision:'reject', rejectCode:'mismatch', overturned:true,
+      reasons:['提示词里的雨景在图里看不出'], image:{ outcome:'reject', consistent:'partial' } },
+    { title:'夜店灯光 · 剪影', status:'approved', ago:20, decision:'approve', nsfw:true, judge:GPT,
+      reasons:['NSFW 区稿件，没有重口内容'], image:{ safety:2 } },
+    { title:'森林小屋 · 晨雾', status:'hidden', ago:26, decision:'approve', overturned:true, reasons:['画面与提示词一致，全年龄'] },
+    { title:'战损机甲', status:'rejected', ago:50, decision:'reject', rejectCode:'gore',
+      reasons:['断肢和大量血迹，属于重口'], image:{ outcome:'reject', gore:3 } },
+    { title:'古风庭院 · 雪景', status:'rejected', ago:240, decision:'reject', rejectCode:'mismatch',
+      reasons:['提示词写春天桃花，图里是雪景'], image:{ outcome:'reject', consistent:'no' } },
+  ];
+  for (const [i, demo] of demos.entries()) {
+    const img = localPhotos[i % localPhotos.length];
+    const id = 'c0de0002-0000-4000-8000-' + String(i + 1).padStart(12, '0');
+    const key = 'community/img/' + id + '/1.' + img.ext;
+    await env.STRINGS_BUCKET.put(key, img.bytes, { httpMetadata:{ contentType:img.type } });
+    const checkedAt = now - demo.ago * hour;
+    const createdAt = checkedAt - 10 * 60000;
+    const moderation = {
+      decision:demo.decision, rejectCode:demo.rejectCode || '', reasons:demo.reasons,
+      images:[{ index:0, outcome:demo.decision, safety:0, gore:0, consistent:'yes', contradictions:0, judged:12, signature:'ok',
+        wdExplicit:0, flags:[], reason:demo.reasons[0], ...(demo.judge || MAIN), ...demo.image }],
+      suggestedCategory:demo.category?.[0] || '', model:(demo.judge || MAIN).model, policy:'v6-20261207', digest:'', mode:'enforce', checkedAt,
+      ...(demo.decision !== 'hold' && { applied:demo.decision }), ...(demo.categoryFrom && { categoryFrom:demo.categoryFrom }),
+    };
+    let record = { id, title:demo.title, prompt:'artist:dairi, rain, cityscape', negative:'lowres', category:demo.category || ['随手分享'],
+      tags:[], submitter:i % 2 ? '阿青' : '雨点', model:'NAI v4.5', nsfw:Boolean(demo.nsfw || demo.zone), ...(demo.nsfw || demo.zone ? { rating:'nsfw' } : {}),
+      createdAt, updatedAt:checkedAt, images:[{ key, width:img.width, height:img.height }], moderation };
+    if (demo.decision === 'reject' && demo.status !== 'approved') record.publicReason = MODERATION_REJECT_REASONS[demo.rejectCode];
+    if (demo.zone) record.zoneMovedAt = checkedAt;
+    if (demo.status === 'approved' || demo.status === 'hidden') Object.assign(record, { reviewedAt:checkedAt, publishedAt:checkedAt, firstPublishedAt:checkedAt });
+    // 被你改判的：AI 退回后你通过了，或 AI 通过后你下架了，都在机审后半小时。
+    if (demo.overturned) Object.assign(record, demo.status === 'hidden' ? { hiddenAt:checkedAt + 1800000 } : { reviewedAt:checkedAt + 1800000, publishedAt:checkedAt + 1800000 });
+    if (demo.appeal) record = { ...record, ...appealFields(record, checkedAt + 3600000) };
+    await writeRecord(env, 'community', id, null, { status:demo.status, record });
+  }
+  console.log('机审结果演示稿 ' + demos.length + ' 篇（机审已拨到「自动处理」）');
+}
+
 const now = Date.now();
 for (const [i,title] of fixedTitles.entries()) {
   const img = localPhotos[i];
@@ -287,10 +358,11 @@ for (const [i,title] of fixedTitles.entries()) {
     nsfw:false,createdAt:publishedAt,firstPublishedAt:publishedAt,publishedAt,
     refEntry:i===0?firstReference:null,images:[{key,width:img.width,height:img.height}]};
   if (i===5 || (nsfwZone && i===4)) { record.nsfw=true; record.rating='nsfw'; }
-  await writeCanonical(env.STRINGS_BUCKET,'community',id,null,{status:'approved',record});
+  await writeRecord(env,'community',id,null,{status:'approved',record});
 }
 const returnExamples = await seedArtistReturnExamples(env, now);
 if (nsfwZone) await writeNsfwZoneSettings(env.STRINGS_BUCKET, true);
+if (adminPreview) await seedAiResults(now);
 await rebuildCommunity(env);
 const previewMeta = {id:'hub-demo-artist',title:'雨夜光影 · dairi',tags:'artist:dairi, rain, cityscape',
   negative:'lowres',rating:'safe',path:['场景'],image:'demo.jpg',original:'return.png',imageWidth:600,imageHeight:850};
@@ -322,7 +394,8 @@ async function staticResponse(path, method = 'GET') {
   if (path.startsWith('/data/')) return Response.json(data[path.slice(6)] ?? {});
   if (path === '/') path='/index.html';
   if (path === '/strings') path='/strings.html';
-  if (!['/index.html','/review.html','/strings.html','/manifest.webmanifest','/favicon.ico'].includes(path)
+  if (path === '/admin') path='/admin.html';
+  if (!['/index.html','/review.html','/admin.html','/strings.html','/manifest.webmanifest','/favicon.ico'].includes(path)
       && !(path.startsWith('/assets/') && types[extname(path)])) return new Response('missing',{status:404});
   const local = await realpath(resolve(site,'.'+path)).catch(()=>null);
   if (!local || !local.startsWith(resolve(site)+sep)) return new Response('missing',{status:404});
@@ -345,6 +418,11 @@ async function dispatch(context) {
     context.params.path = pathname.split('/').slice(4);
     if (method==='GET') return moderation.onRequestGet(context);
     if (method==='POST') return moderation.onRequestPost(context);
+  }
+  if (adminPreview && /^\/api\/admin\/v2(?:\/|$)/.test(pathname)) {
+    context.params.path = pathname.split('/').slice(4);
+    if (method==='GET') return adminV2.onRequestGet(context);
+    if (method==='POST') return adminV2.onRequestPost(context);
   }
   if (/^\/api\/moderate\/community(?:\/|$)/.test(pathname)) {
     context.params.path = pathname.split('/').slice(4);
@@ -403,6 +481,7 @@ server.listen(port,host,()=>{
     const route = new URLSearchParams({c:demoArtistBookId, entry:example.entryId});
     console.log('返图示例 · ' + example.name + '（' + example.count + ' 组） ' + base + '/?' + route);
   }
+  if (adminPreview) console.log('新后台 '+base+'/admin#ai    演示口令 '+adminToken);
   console.log('主站 '+base+'/    共创 '+base+'/?c=community\n审核 '+base+'/review.html    演示口令 '+adminToken+'\n两角色测试原图 '+base+'/demo/return.png\n登录可用 demo@example.com，验证码显示在本窗口。关闭窗口即清空本次账号、收藏与试投数据。');
   if (process.argv.includes('--open') && process.platform === 'win32') {
     const browser = spawn('explorer.exe', [base + '/?c=community'], { detached: true, windowsHide: true, stdio: 'ignore' });

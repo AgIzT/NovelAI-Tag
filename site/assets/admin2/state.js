@@ -26,12 +26,14 @@ export const S = {
   filter: { cat: '', nsfw: '', mod: '' }, selected: new Set(), drawerId: null, drawerDraft: null,
   fbTab: 'pending', fbId: null, fbDraft: null, wishTab: 'pending', accountQ: '', accountUid: '', accountMiss: '',
   queue: [], saveOpen: false, searchSel: 0, lastFocusId: null,
+  aiView: 'reject', aiRange: 'week',
 };
 
 export const D = {
   overview: null,
   items: new Map(),       // 投稿 id → 最新一份后台条目
   lists: new Map(),       // 列表键 → { ids, total, nextOffset, loading, error }
+  ai: new Map(),          // 机审结果「分组|时间」→ { ids, total, counts, nextOffset, loading, error }
   duplicates: {},         // 重复图提示里的投稿 id → { title, status }
   feedback: new Map(),    // 反馈分组 → { items, nextCursor, total, loading, error }
   fbCounts: null,

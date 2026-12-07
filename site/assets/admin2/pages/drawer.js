@@ -88,7 +88,7 @@ export function render() {
       <div class="meta" style="margin-top:8px"><span>${esc(byline(s))}</span><span>${day(s.createdAt)}</span><span>${s.images.length} 张</span>
         <button class="btn sm ghost" data-act="drawer-original">原图</button></div>
       ${s.withdrawnAt ? `<div class="block"><div class="note amber"><b>作者已撤回</b>：${when(s.withdrawnAt)}</div></div>` : ''}
-      ${s.publicReason ? `<div class="block"><div class="note red"><b>退回原因</b>：${esc(s.publicReason)}</div></div>` : ''}
+      ${s.publicReason ? `<div class="block"><div class="note ${s.status === 'rejected' ? 'red' : 'plain'}"><b>${s.status === 'rejected' ? '退回原因' : '之前的退回原因'}</b>：${esc(s.publicReason)}</div></div>` : ''}
       ${s.adminNote ? `<div class="block"><div class="note plain"><b>管理备注</b>：${esc(s.adminNote)}</div></div>` : ''}
       ${s.status === 'pending' ? `<div class="block">${modNote(s)}</div>${dupNote(s)}` : ''}
       <div class="block"><h3>所属账号</h3>${ownerRow(s)}</div>
