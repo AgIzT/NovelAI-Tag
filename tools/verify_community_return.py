@@ -76,7 +76,7 @@ def verify_atlas(cdp, base, out):
     start = len(cdp.events)
     navigate(cdp, base + entry_route(combo))
     wait_for(cdp, "document.querySelector('#lightbox.is-open #lightboxTitle')?.textContent", 'V5 combination', timeout=40)
-    assert not cdp.eval("Boolean(document.querySelector('#communityReturnAction')?.offsetWidth || document.querySelector('#communityReturnShortcut')?.offsetWidth)")
+    assert not cdp.eval("Boolean(document.querySelector('#communityReturnAction')?.offsetWidth || document.querySelector('#communityRemixBar')?.offsetWidth)")
     assert not return_queries(cdp, start)
     start = len(cdp.events)
     open_artist(current)
@@ -166,7 +166,7 @@ def verify_atlas(cdp, base, out):
              'former ordinary book and entry IDs resolved', timeout=20)
     cdp.eval("document.querySelector('#communityDetailSource a').click()")
     wait_for(cdp, "document.querySelector('#lightbox.is-open #lightboxTitle')?.textContent===" + json.dumps(original['title']), 'original ordinary entry')
-    assert not cdp.eval("Boolean(document.querySelector('#communityReturnAction')?.offsetWidth || document.querySelector('#communityReturnShortcut')?.offsetWidth)")
+    assert not cdp.eval("Boolean(document.querySelector('#communityReturnAction')?.offsetWidth || document.querySelector('#communityRemixBar')?.offsetWidth)")
     assert not return_queries(cdp, start)
     check_no_errors(cdp)
     report = dict(bookEntries=len(by_id), group=by_id[current]['tags'], initial=current, sibling=sibling,
@@ -232,7 +232,7 @@ def main():
         title = '双角色回环返图'
         visit('/?c=hub_demo&entry=hub-demo-empty')
         wait("document.querySelector('#lightbox.is-open #lightboxTitle')?.textContent.includes('雾中街景')", 'ordinary detail')
-        assert cdp.eval("document.querySelector('#communityReturns').hidden && document.querySelector('#communityReturnShortcut').hidden")
+        assert cdp.eval("document.querySelector('#communityReturns').hidden && document.querySelector('#communityRemixBar').hidden")
         assert not return_queries(cdp, 0)
         visit(source)
         wait("document.querySelector('#artistProfile #communityReturnAction')?.offsetWidth > 0", 'single artist return action')

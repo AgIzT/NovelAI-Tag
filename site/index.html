@@ -1345,30 +1345,79 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   </div>
   <aside class="lightbox-info" id="lightboxInfo">
       <div class="lightbox-head">
-        <h2 id="lightboxTitle"></h2>
-        <div id="lightboxMeta" class="lightbox-meta"></div>
-        <div id="lightboxTip" class="lightbox-tip">拖入 NovelAI 获取元数据</div>
-        <div id="communityCreditLine" data-community-online class="hub-detail-meta" hidden></div>
-        <span id="communityDetailSource" data-community-online hidden></span>
-        <a id="lightboxCredit" class="lightbox-credit" hidden></a>
-      </div>
-      <div class="lightbox-actions" id="lightboxActions">
-        <button class="ui-press" id="favoriteLightbox" type="button" aria-label="收藏" aria-pressed="false">☆</button>
-        <button class="ui-press" id="copyPositiveDock" type="button">复制正向</button>
-        <button class="ui-press" id="copyNegativeDock" type="button" hidden>复制负面</button>
-        <button class="ui-press" id="viewOriginal" type="button">查看原图</button>
-        <button class="ui-press" id="shareLightbox" type="button">分享</button>
-        <button id="tagZhToggle" class="tag-zh-toggle ui-press" type="button" aria-pressed="true" title="在每个 tag 下方标注中文译名；复制内容不受影响">中文对照</button>
-        <button class="ui-press lightbox-more" id="lightboxMore" type="button" aria-label="更多操作" aria-expanded="false" aria-controls="lightboxActionsMinor">
-          <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><circle class="ic-solid ic-dot-1" cx="6" cy="12" r="1.75"/><circle class="ic-solid ic-dot-2" cx="12" cy="12" r="1.75"/><circle class="ic-solid ic-dot-3" cx="18" cy="12" r="1.75"/></svg>
-        </button>
-        <div class="lightbox-actions-minor" id="lightboxActionsMinor">
-          <button class="ui-press" id="copyAll" type="button">复制全部</button>
-          <button class="ui-press" id="communityReturnShortcut" data-community-online type="button" hidden>用这组词投稿</button>
-          <button class="ui-press" id="copyRawTag" type="button" title="复制当前这张图的原始提示词">复制原始提示词</button>
-          <button class="ui-press" id="organizeLightbox" type="button" hidden>整理到收藏夹</button>
-          <button class="ui-press" id="reportLightbox" type="button">反馈此图</button>
-          <button class="ui-press" id="hideLightbox" type="button">不想看</button>
+        <div class="lightbox-topbar" id="lightboxTopbar">
+          <div class="lightbox-identity">
+            <div id="communityCreditLine" data-community-online class="hub-detail-meta" hidden></div>
+            <div id="lightboxPathLine" class="lightbox-path-line" hidden></div>
+          </div>
+          <div class="lightbox-actions" id="lightboxActions">
+            <button class="ui-press" id="favoriteLightbox" type="button" aria-label="收藏" aria-pressed="false">☆</button>
+            <button class="ui-press" id="copyPositiveDock" type="button">复制正向</button>
+            <button class="ui-press" id="copyNegativeDock" type="button" hidden>复制负面</button>
+            <span data-community-like-host hidden></span>
+            <button class="ui-press lightbox-more" id="lightboxMore" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false" aria-controls="lightboxActionsMinor" commandfor="lightboxActionsMinor" command="toggle-popover">
+              <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><circle class="ic-solid ic-dot-1" cx="6" cy="12" r="1.75"/><circle class="ic-solid ic-dot-2" cx="12" cy="12" r="1.75"/><circle class="ic-solid ic-dot-3" cx="18" cy="12" r="1.75"/></svg>
+            </button>
+            <div class="lightbox-actions-minor" id="lightboxActionsMinor" popover="auto">
+              <div class="lb-menu-list" focusgroup="menu nomemory" aria-labelledby="lightboxMore">
+                <button class="ui-press" id="shareLightbox" type="button">
+                  <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 1 0-7.07-7.07L11.4 4.5"/><path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 1 0 7.07 7.07l1.42-1.42"/></svg></span>
+                  <span class="lb-mi-label">复制链接</span>
+                  <span class="lb-mi-hint" aria-hidden="true">分享</span>
+                </button>
+                <button class="ui-press" id="copyImageLightbox" type="button" hidden>
+                  <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="m5 17 4.4-4.2a1.5 1.5 0 0 1 2.1 0L14 15.2l1.8-1.8a1.5 1.5 0 0 1 2.1 0L20 15.5"/></svg></span>
+                  <span class="lb-mi-label">复制图片</span>
+                </button>
+                <button class="ui-press" id="copyAll" type="button">
+                  <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><path d="m12 3.5 8.5 4.5L12 12.5 3.5 8 12 3.5Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16 8.5 4.5 8.5-4.5"/></svg></span>
+                  <span class="lb-mi-label">复制全部</span>
+                </button>
+                <button class="ui-press" id="copyRawTag" type="button" title="复制当前这张图的原始提示词">
+                  <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><path d="M8.5 8V5.5A1.5 1.5 0 0 1 10 4h8.5A1.5 1.5 0 0 1 20 5.5V14a1.5 1.5 0 0 1-1.5 1.5H16"/><rect x="4" y="8" width="12" height="12" rx="2"/></svg></span>
+                  <span class="lb-mi-label">复制原始提示词</span>
+                </button>
+                <hr class="lb-menu-sep">
+                <button class="ui-press" id="organizeLightbox" type="button" hidden>
+                  <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4.2l2 2.2h6.8a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/></svg></span>
+                  <span class="lb-mi-label">整理到收藏夹</span>
+                </button>
+                <hr class="lb-menu-sep">
+                <button class="ui-press is-muted-item" id="reportLightbox" type="button">
+                  <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><path d="M5 4v16.5"/><path d="M5 5.5h11.2l-1.8 4 1.8 4H5"/></svg></span>
+                  <span class="lb-mi-label">反馈此图</span>
+                </button>
+                <button class="ui-press is-muted-item is-danger-item" id="hideLightbox" type="button">
+                  <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.2 9.5-6.2 9.5 6.2 9.5 6.2-3.5 6.2-9.5 6.2S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.6"/><path d="M4 4l16 16"/></svg></span>
+                  <span class="lb-mi-label">不想看</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="lightbox-title-row">
+          <h2 id="lightboxTitle"></h2>
+          <div id="lightboxMeta" class="lightbox-meta"></div>
+        </div>
+        <div class="lightbox-sublinks">
+          <span id="communityDetailSource" data-community-online hidden></span>
+          <a id="lightboxCredit" class="lightbox-credit" hidden></a>
+        </div>
+        <div class="lightbox-orig-strip" id="lightboxOrigStrip" hidden>
+          <div class="lightbox-orig-info">
+            <span class="lightbox-orig-ico" aria-hidden="true">
+              <svg class="ai-ico orig-ico-ready" viewBox="0 0 24 24"><rect class="ic-tint" x="3.5" y="4.5" width="17" height="15" rx="2.5"/><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.2" r="1.2"/><path d="M7.2 15 10.2 12 12.6 14.4"/><path d="m14 15.2 1.7 1.6 3.3-3.6"/></svg>
+              <svg class="ai-ico orig-ico-derived" viewBox="0 0 24 24"><rect class="ic-tint" x="6.5" y="6.5" width="14" height="13" rx="2.2"/><path d="M4 15.5V6a2 2 0 0 1 2-2h10.5"/><rect x="6.5" y="6.5" width="14" height="13" rx="2.2"/><path d="m10 15.5 2.5-2.5 2 2 2.8-3"/></svg>
+              <span class="ui-loader orig-ico-loading"></span>
+              <svg class="ai-ico orig-ico-thumb" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" stroke-dasharray="3.2 2.4"/><circle cx="9.2" cy="9.5" r="1.2"/><path d="m6.5 16.5 3.8-3.6a1.4 1.4 0 0 1 2 0l2.2 2.1 1.5-1.5a1.4 1.4 0 0 1 2 0l1.2 1.2"/></svg>
+              <svg class="ai-ico orig-ico-failed" viewBox="0 0 24 24"><rect class="ic-tint" x="3.5" y="4.5" width="17" height="15" rx="2.5"/><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M12 8.5v4.5"/><circle class="ic-solid" cx="12" cy="16" r="1"/></svg>
+            </span>
+            <div class="lightbox-orig-copy">
+              <strong id="lightboxOrigBadge" class="lightbox-orig-badge" hidden></strong>
+              <div id="lightboxTip" class="lightbox-tip">拖入 NovelAI 获取元数据</div>
+            </div>
+          </div>
+          <button class="ui-press lightbox-orig-btn" id="viewOriginal" type="button">查看原图</button>
         </div>
       </div>
       <div class="lightbox-columns">
@@ -1377,6 +1426,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
           <div class="lightbox-section">
             <div class="section-head">
               <div class="section-label">正向提示词</div>
+              <button id="tagZhToggle" class="tag-zh-toggle ui-press" type="button" aria-pressed="true" title="在每个 tag 下方标注中文译名；复制内容不受影响">中文对照</button>
               <button id="sdPositivePreview" class="sd-preview-toggle ui-press" type="button" aria-pressed="false" hidden>SD 预览</button>
               <button class="ui-press" id="copyPositive" type="button">复制正向</button>
             </div>
@@ -1417,6 +1467,10 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
           <div id="noteBlock" class="lightbox-section">
             <div class="section-label">备注</div>
             <pre id="lightboxNote"></pre>
+          </div>
+          <div id="communityRemixBar" data-community-online class="lightbox-remix-bar" hidden>
+            <span>用这组提示词创作你的返图</span>
+            <button type="button" id="communityRemixBtn" class="lightbox-remix-btn ui-press">去投稿 →</button>
           </div>
         </div>
       </div>

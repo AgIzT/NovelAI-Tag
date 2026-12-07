@@ -6,15 +6,34 @@
   display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--panel);color:var(--muted);
   font-size:12px;font-weight:850;line-height:1;transition:background var(--dur-fast),color var(--dur-fast),border-color var(--dur-fast),scale var(--dur-fast),opacity var(--dur-fast);
 }
+/* 灯箱顶栏内与收藏/更多组成紧凑无框图标组，窄屏底栏内跟随 38px 胶囊 */
+.lightbox-actions .community-like-btn{
+  height:32px;padding:0 8px;gap:4px;border-color:transparent;border-radius:10px;background:transparent;
+  font-weight:700;
+}
 @media(hover:hover){
   .community-like-btn:not([aria-disabled="true"]):hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+  .lightbox-actions .community-like-btn:not([aria-disabled="true"]):hover{
+    border-color:transparent;background:color-mix(in srgb,var(--new) 10%,transparent);color:var(--new);
+  }
 }
 .community-like-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .community-like-btn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .community-like-btn[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.lightbox-actions .community-like-btn[aria-pressed="true"]{
+  border-color:transparent;background:color-mix(in srgb,var(--new) 12%,transparent);color:var(--new);
+}
 .community-like-btn[aria-pressed="true"] svg{fill:currentColor}
 .community-like-btn[aria-busy="true"]{opacity:.72;cursor:progress}
 .community-like-btn [data-like-count]{min-width:1ch;text-align:center;font-variant-numeric:tabular-nums}
+@media(max-width:600px),(max-width:760px) and (orientation:portrait){
+  .lightbox-actions .community-like-btn{
+    min-height:38px;height:38px;padding:0 10px;border-radius:999px;border-color:var(--line);background:var(--tagbg);
+  }
+  .lightbox-actions .community-like-btn[aria-pressed="true"]{
+    border-color:color-mix(in srgb,var(--new) 46%,var(--line));background:color-mix(in srgb,var(--new) 10%,var(--tagbg));
+  }
+}
 .community-action-mask{
   position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:24px;
   background:var(--overlay);
@@ -277,6 +296,7 @@
 }
 @media(pointer:coarse){
   .community-action-mask button,.community-like-btn{min-height:44px}
+  .lightbox-actions .community-like-btn{min-height:38px}
   .community-action-mask .dialog-close,.community-action-mask .sub-preview button{width:44px;height:44px}
 }
 html.motion-off .community-action-mask,html.motion-off .community-action-mask .dialog-panel{transition:none}

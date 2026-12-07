@@ -111,7 +111,7 @@ const doneTimers = new WeakMap();
    只认真按钮；卡片里的「负面」「全部」传进来的是卡片，仍走卡片的采样环。
    原字靠 color:transparent 藏起来，按钮宽度不变；新字是叠在上面的 aria-hidden 层，
    读屏仍读按钮原名，成功与否由 toast 播报。窄按钮（少于 64px）只放对勾。
-   点完就收起的按钮（手机灯箱「⋯」菜单里的项，收起时整块 inert）不打勾，照旧飘芯片。
+   点完就收起的按钮（灯箱「⋯」菜单里的项，点完菜单即关闭、按钮不再可见）不打勾，照旧飘芯片。
    返回是否打上了，copy.js 据此决定还要不要原地飘芯片。 */
 export function markCopyButton(node) {
   if (typeof HTMLButtonElement === 'undefined' || !(node instanceof HTMLButtonElement)) return false;

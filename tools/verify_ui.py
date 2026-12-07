@@ -2535,8 +2535,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             raise CheckFailed(f"中文小字仍可被选中复制：{before['selectable']}")
         if cdp.eval(raw_text) != target["tags"]:
             raise CheckFailed("对照排版去掉中文后与词条原文不一致")
-        if cdp.eval("document.querySelector('#tagZhToggle')?.previousElementSibling?.id") != "shareLightbox":
-            raise CheckFailed("电脑上中文对照开关应排在动作行「分享」后面")
+        if not cdp.eval("!!document.querySelector('#lightboxTags')?.parentElement?.querySelector('.section-head > #tagZhToggle')"):
+            raise CheckFailed("电脑上中文对照开关应归位在正向提示词标题栏内")
         shot = screenshot(cdp, out_dir, "tag-zh-lightbox")
         cdp.eval("document.querySelector('#lightboxTags .tag-zh-tok')?.click()")
         detail = wait_for(cdp, "document.querySelector('#lightboxInfo .tag-zh-detail')?.textContent || ''", "tag zh detail row")
@@ -3614,8 +3614,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             desktop=cdp.eval(read)
             if desktop['native'] or desktop['toggleVisible'] or desktop['expanded']:
                 raise CheckFailed(f'桌面仍采用手机阅读布局：{desktop}')
-            if cdp.eval("document.querySelector('#lightboxActions').nextElementSibling?.className")!='lightbox-columns':
-                raise CheckFailed('桌面动作栏没有恢复到标题之后')
+            if cdp.eval("document.querySelector('#lightboxActions').parentElement.id")!='lightboxTopbar':
+                raise CheckFailed('桌面动作组没有恢复到顶栏右侧')
             check_no_errors(cdp)
             return {'fixture':fixture,'initial':initial,'expanded':expanded,'noImage':no_image,'desktop':desktop,
                     'screenshot':screenshot(cdp,out_dir,'lightbox-reader-desktop')}
@@ -4015,10 +4015,10 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
                 raise CheckFailed('未覆盖复制提示仍显示时打开更多的路径')
             mobile_tap('#lightboxMore')
             immediate_menu = cdp.eval("""(() => {
-              const buttons = ['viewOriginal','shareLightbox'].map(id => {
+              const buttons = ['shareLightbox','copyAll'].map(id => {
                 const e = document.getElementById(id), r = e.getBoundingClientRect();
                 const hit = document.elementFromPoint(r.left+r.width/2, r.top+r.height/2);
-                return {id, inMenu:e.parentElement.id==='lightboxActionsMinor', hit:e.contains(hit), target:hit?.id||hit?.className};
+                return {id, inMenu:Boolean(e.closest('#lightboxActionsMinor')), hit:e.contains(hit), target:hit?.id||hit?.className};
               });
               return {buttons, negativeVisible:!document.querySelector('#copyNegativeDock').hidden};
             })()""")
@@ -4035,9 +4035,9 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
                 fit=cdp.eval("""(() => {const e=document.querySelector('#copyNegativeDock'),r=e.getBoundingClientRect();return {
                   width:innerWidth,visible:!e.hidden&&r.top>=0&&r.bottom<=innerHeight,
                   overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth,
-                  originalInMore:document.querySelector('#viewOriginal').parentElement.id==='lightboxActionsMinor',
-                  shareInMore:document.querySelector('#shareLightbox').parentElement.id==='lightboxActionsMinor'};})()""")
-                if not fit['visible'] or fit['overflow'] or not fit['originalInMore'] or not fit['shareInMore']:
+                  originalInStrip:Boolean(document.querySelector('#viewOriginal')?.closest('#lightboxOrigStrip')),
+                  shareInMore:Boolean(document.querySelector('#shareLightbox')?.closest('#lightboxActionsMinor'))};})()""")
+                if not fit['visible'] or fit['overflow'] or not fit['originalInStrip'] or not fit['shareInMore']:
                     raise CheckFailed(f"手机持续负面复制底栏布局错误：{fit}")
                 sizes.append(fit)
             mobile_tap('#copyNegativeDock')
@@ -4081,10 +4081,11 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             wait_for(cdp,"!document.querySelector('#copyNegativeDock').hidden","next step before desktop resize")
             cdp.command("Emulation.setDeviceMetricsOverride", {"width":1280,"height":800,"deviceScaleFactor":1,"mobile":False})
             desktop=wait_for(cdp,"""(() => {const n=document.querySelector('#copyNegativeDock');return n.hidden?{
-              original:document.querySelector('#viewOriginal').parentElement.id,
-              share:document.querySelector('#shareLightbox').parentElement.id,
-              zhAfterShare:document.querySelector('#shareLightbox').nextElementSibling?.id==='tagZhToggle'}:null;})()""","desktop copy controls restore")
-            if desktop['original']!='lightboxActions' or desktop['share']!='lightboxActions' or not desktop['zhAfterShare']:
+              actionsHost:document.querySelector('#lightboxActions')?.parentElement?.id,
+              originalInStrip:Boolean(document.querySelector('#viewOriginal')?.closest('#lightboxOrigStrip')),
+              shareInMore:Boolean(document.querySelector('#shareLightbox')?.closest('#lightboxActionsMinor')),
+              zhInSection:Boolean(document.querySelector('#lightboxTags')?.parentElement?.querySelector('.section-head > #tagZhToggle'))}:null;})()""","desktop copy controls restore")
+            if desktop['actionsHost']!='lightboxTopbar' or not desktop['originalInStrip'] or not desktop['shareInMore'] or not desktop['zhInSection']:
                 raise CheckFailed(f"桌面复制控件没有归位：{desktop}")
             check_no_errors(cdp)
             return {"entry":fixture['id'],"characterNegatives":fixture['characterNegatives'],

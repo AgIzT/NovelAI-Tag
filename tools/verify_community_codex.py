@@ -355,10 +355,10 @@ def main():
                     window.open = url => { window.qaOpenedImage = new URL(url).pathname; };
                 })()""")
                 click('.hub-primary[data-hub-open="qa-community-001"]')
-                for index, path, status, loading, action, readable in [
-                    (1, '/qa/1-b-original.svg', '原图 ✓', '原图加载中…', '查看原图', True),
-                    (0, '/qa/1-original.svg', '上传图 ✓', '上传图加载中…', '查看上传图', False),
-                    (2, '/qa/1-c.svg', '仅缩略图', None, None, False),
+                for index, path, status, loading, action, readable, badge in [
+                    (1, '/qa/1-b-original.svg', '原图 ✓', '原图加载中…', '查看原图', True, '原图'),
+                    (0, '/qa/1-original.svg', '上传图 ✓', '上传图加载中…', '查看上传图', False, '上传图'),
+                    (2, '/qa/1-c.svg', '仅缩略图', None, None, False, ''),
                 ]:
                     if index != 1:
                         cdp.eval('window.qaOriginalLabels.length = 0')
@@ -373,7 +373,8 @@ def main():
                     assert (loading in labels if loading else labels == [status]), labels
                     assert ('原图加载中…' in labels) == readable, labels
                     assert cdp.eval("document.querySelector('#lightbox').dataset.original") == ('ready' if readable else '')
-                    assert cdp.eval("Boolean(document.querySelector('#communityCreditLine em'))") == readable
+                    shown = cdp.eval("(() => { const b = document.querySelector('#lightboxOrigBadge'); return b && !b.hidden ? b.textContent : ''; })()")
+                    assert shown == badge, (width, index, shown)
                     visible = cdp.eval("document.querySelector('#viewOriginal').getBoundingClientRect().width > 0")
                     assert visible == bool(action), (width, index, visible)
                     if action:
@@ -410,10 +411,10 @@ def main():
                 }, card_badges
                 click('#communityHubNav [data-hub-filter="params"]')
                 wait_state("state.list.length === 5", 'params filter cleared')
-                for entry_id, expected_badge, is_derived, expected_tip, expected_status in [
-                    ('qa-community-002', '原图含参数 · 重绘', True, '经重绘/图生图，保留 NAI V5 生成参数（无法单图复刻）', '原图 ✓'),
-                    ('qa-community-003', '原图含参数 · 放大', True, '经放大处理，保留 NAI V5 生成参数', '原图 ✓'),
-                    ('qa-community-004', '', False, '可查看或保存上传图', '上传图 ✓'),
+                for entry_id, expected_badge, is_derived, expected_tip, expected_status, expected_action in [
+                    ('qa-community-002', '原图 · 重绘', True, '经重绘/图生图，保留 NAI V5 生成参数（无法单图复刻）', '原图 ✓', '查看原图'),
+                    ('qa-community-003', '原图 · 放大', True, '经放大处理，保留 NAI V5 生成参数', '原图 ✓', '查看原图'),
+                    ('qa-community-004', '上传图', False, '可查看或保存上传图', '上传图 ✓', '查看上传图'),
                 ]:
                     cdp.eval(f"""(() => {{
                         const card = [...document.querySelectorAll('#masonry .hub-card')].find(el => el._entry.id === {json.dumps(entry_id)});
@@ -422,10 +423,10 @@ def main():
                     wait_state(f"state.lightbox.entry?.id === {json.dumps(entry_id)}", f'open {entry_id}')
                     wait_for(cdp, f"document.querySelector('#lightboxOriginalStatus')?.textContent === {json.dumps(expected_status)}", expected_status)
                     got = cdp.eval("""(() => {
-                        const em = document.querySelector('#communityCreditLine em');
+                        const badge = document.querySelector('#lightboxOrigBadge');
                         return {
-                            badge: em ? em.textContent : '',
-                            derived: em ? em.classList.contains('hub-param-derived') : false,
+                            badge: badge && !badge.hidden ? badge.textContent : '',
+                            derived: document.querySelector('#lightboxOrigStrip')?.dataset.state === 'derived',
                             tip: document.querySelector('#lightboxTip')?.textContent || '',
                             action: document.querySelector('#viewOriginal')?.textContent || '',
                         };
@@ -433,7 +434,7 @@ def main():
                     assert got['badge'] == expected_badge, (entry_id, got)
                     assert got['derived'] == is_derived, (entry_id, got)
                     assert got['tip'] == expected_tip, (entry_id, got)
-                    assert got['action'] == ('查看原图' if expected_badge else '查看上传图'), (entry_id, got)
+                    assert got['action'] == expected_action, (entry_id, got)
                     click('#lightboxClose')
                 return {'filteredIds': ['qa-community-001', 'qa-community-002', 'qa-community-003'], 'detailChecked': ['inpaint', 'upscale', 'tampered']}
             finally:

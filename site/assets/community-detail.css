@@ -172,23 +172,21 @@ html.motion-off .masonry > .card.hub-is-pick:not(.depth-live)::after { animation
 
 .hub-source-ribbon:focus-visible,.hub-detail-source:focus-visible,
 .hub-detail-author:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-.hub-detail-meta { display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap; color:var(--muted); font:650 12px/1.5 var(--font-ui) }
+.hub-detail-meta { display:flex; align-items:center; gap:4px 7px; flex-wrap:nowrap; min-width:0; color:var(--lb-muted,var(--muted)); font:600 11.5px/1.4 var(--font-ui) }
 .hub-detail-meta[hidden] { display:none }
-.hub-detail-meta a { text-decoration:none; color:var(--accent) }
+.hub-detail-meta > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.hub-detail-meta a { flex:none; text-decoration:none; color:var(--accent); font-weight:700 }
 .hub-detail-author {
-  display:inline-flex; gap:6px; align-items:center; border-radius:99px;
-  padding:3px 9px 3px 3px; color:var(--text); background:var(--tagbg); border:1px solid var(--line);
-  font:750 12px/1.4 var(--font-ui); cursor:pointer;
+  flex:none; display:inline-flex; gap:6px; align-items:center; max-width:52%; border-radius:99px;
+  padding:2px 7px 2px 2px; color:var(--text); background:transparent; border:0;
+  font:700 12.5px/1.2 var(--font-ui); cursor:pointer;
 }
-.hub-detail-meta em { color:var(--accent); font-style:normal; font-size:11px }
-.hub-detail-meta .hub-param-derived {
-  display:inline-flex; align-items:center; padding:1px 7px; border-radius:99px;
-  color:var(--text); background:var(--tagbg); border:1px solid var(--line);
-  font-weight:700; line-height:1.45;
-}
+.hub-detail-author > span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.hub-detail-author .hub-chip-avatar { width:20px; height:20px; font-size:10px }
 .hub-detail-meta a:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 @media(hover:hover) {
-  :is(.hub-source-ribbon,.hub-detail-source,.hub-detail-author):not(:disabled):hover { box-shadow:0 0 0 2px var(--accent-glow) }
+  :is(.hub-source-ribbon,.hub-detail-source):not(:disabled):hover { box-shadow:0 0 0 2px var(--accent-glow) }
+  .hub-detail-author:not(:disabled):hover { background:var(--tagbg); color:var(--accent) }
   .hub-detail-meta a:hover { text-decoration:underline }
 }
 @keyframes hub-returns-in { from { opacity:.55; translate:0 4px } to { opacity:1; translate:0 0 } }
@@ -198,14 +196,9 @@ html.motion-off .masonry > .card.hub-is-pick:not(.depth-live)::after { animation
   html:not(.motion-off) #communityReturns .artist-strip:not([hidden]) { animation:hub-returns-in var(--dur-short) var(--ease-out) }
 }
 .is-community-detail #lightboxCredit { display:none }
-.is-community-detail .lightbox-head { display:flex; flex-direction:column; align-items:flex-start; gap:5px }
-.is-community-detail #communityCreditLine { order:-1; margin-bottom:2px }
 .is-community-detail #lightboxTitle { font-family:var(--font-display) }
 #communityReturns [hidden] { display:none }
 #communityReturns .section-head:has(.section-label[hidden]) { margin-bottom:0; justify-content:flex-start }
-#lightbox.is-community-detail #communityReturnShortcut {
-  color:var(--accent); border-color:var(--accent); background:var(--accent-soft);
-}
 @media(max-width:600px) {
   body .masonry .hub-card .card-body { padding:9px 9px 7px; min-height:0 }
   body.density-compact .masonry .hub-card .card-body { padding:7px 8px 6px }

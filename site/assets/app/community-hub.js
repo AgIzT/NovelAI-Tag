@@ -500,7 +500,7 @@ export function initCommunityHub(options) {
     const focus = returnsExpanded ? returnSection.querySelectorAll('[data-hub-open]')[oldCount] : returnSection.querySelector('[data-expand-returns]');
     focus?.focus({ preventScroll: true });
   });
-  $('communityReturnShortcut')?.addEventListener('click', composeReturn);
+  $('communityRemixBtn')?.addEventListener('click', composeReturn);
   document.addEventListener('community:card-source', event => styleSourceRibbon(event.detail));
   const refreshDetailAccess = () => {
     for (const node of document.querySelectorAll('.hub-source-ribbon')) {
@@ -560,25 +560,6 @@ function styleSourceRibbon({ node, item, refEntry }) {
   }).catch(() => {});
 }
 
-export function communityParamsBadge(params) {
-  if (params?.verified !== true) return null;
-  if (params.derived === 'inpaint') {
-    return {
-      text: '原图含参数 · 重绘',
-      derived: 'inpaint',
-      title: '原图经重绘或图生图处理，保留生成参数，可拖入 NovelAI 读取参考（不含底图，无法直接复刻）',
-    };
-  }
-  if (params.derived === 'upscale') {
-    return {
-      text: '原图含参数 · 放大',
-      derived: 'upscale',
-      title: '原图经放大处理，保留生成参数，可拖入 NovelAI 读取参考',
-    };
-  }
-  return { text: '✦ 原图参数已验证', derived: '', title: '' };
-}
-
 function paintCommunityCredit(entry, index) {
   const box = $('communityCreditLine');
   if (!box) return;
@@ -600,13 +581,8 @@ function paintCommunityCredit(entry, index) {
     meta.push(new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' }).format(date) + (published ? ' 公开' : ' 投稿'));
   }
   if (fromProduction) meta.push('正式站公开作品');
-  const badge = communityParamsBadge(image?.params);
-  const badgeHtml = !badge ? ''
-    : badge.derived
-      ? '<em class="hub-param-derived" title="' + esc(badge.title) + '">' + esc(badge.text) + '</em>'
-      : '<em>' + esc(badge.text) + '</em>';
   box.innerHTML = byline + (home ? '<a href="' + esc(home) + '" target="_blank" rel="noopener">主页 ↗</a>' : '') +
-    '<span>' + esc(meta.filter(Boolean).join(' · ')) + '</span>' + badgeHtml;
+    '<span>' + esc(meta.filter(Boolean).join(' · ')) + '</span>';
 }
 
 function isArtistReturnEntry({ entry, codexId }) {
@@ -669,7 +645,7 @@ function clearReturns() {
   if (returnSection) { returnSection.hidden = true; paintReturnTiles(); }
   const source = $('communityDetailSource');
   if (source) { source.hidden = true; source.replaceChildren(); }
-  if ($('communityReturnShortcut')) $('communityReturnShortcut').hidden = true;
+  if ($('communityRemixBar')) $('communityRemixBar').hidden = true;
   paintCommunityCredit(null);
   $('lightbox')?.classList.remove('is-community-detail');
 }
@@ -697,7 +673,7 @@ async function updateReturns(context, force = false) {
   lightboxContext = context;
   $('lightbox')?.classList.toggle('is-community-detail', Boolean(entry.communityId));
   paintCommunityCredit(entry, context.index);
-  $('communityReturnShortcut').hidden = !entry.communityId;
+  if ($('communityRemixBar')) $('communityRemixBar').hidden = !entry.communityId;
   if (needsFullBook) {
     // 收藏和全站搜索里的一条词条不能代表这位画师的全部来源。
     try { book = await fetchCodex(findCodexMeta(codexId)); } catch { book = null; }

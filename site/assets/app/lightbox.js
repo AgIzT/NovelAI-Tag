@@ -629,12 +629,27 @@ export function refreshLightboxNavigation(navigation = null) {
   if (!entry || $('#lightbox').hidden || isLightboxEntryAccessBlocked(entry)) return;
   const nav = navigation || lightboxNavigationContext(entry, state.list);
   const emptyImage = lb.images[lb.index]?._editPlaceholder === true;
-  // 第一行路径，第二行图号与条数（样式 pre-line）；单图不显示图号，只剩这一条时不显示条数
+  // 序号轻缀标题右侧，普通法典目录路径放进顶栏左侧身份行；单图不显示图号，只剩这一条时不显示条数
   const position = emptyImage ? '暂无图片' : [
     lb.images.length > 1 ? `第 ${lb.index + 1} / ${lb.images.length} 张` : '',
     nav.index >= 0 && nav.total > 1 ? `第 ${nav.position} / ${nav.total} 条` : '',
   ].filter(Boolean).join(' · ');
-  $('#lightboxMeta').textContent = entry.communityId ? position : [lightboxPathText(entry), position].filter(Boolean).join('\n');
+  $('#lightboxMeta').textContent = position;
+  const pathLine = $('#lightboxPathLine');
+  if (pathLine) {
+    const rawPath = entry.communityId ? '' : lightboxPathText(entry);
+    const titleStr = String(entry.title || '').trim();
+    const codexMeta = !entry.communityId ? findCodexMeta(lightboxEntrySourceId(entry)) : null;
+    const codexTitle = String(codexMeta?.selectorTitle || codexMeta?.title || state.codex?.title || '').trim();
+    // 单级目录与标题重名时（如「泳装 / 泳装」），顶栏改为展示所属法典名，避免上下两行复读
+    const pathText = !entry.communityId && (!rawPath || rawPath.trim() === titleStr)
+      ? (codexTitle && codexTitle !== titleStr ? codexTitle : '')
+      : rawPath;
+    pathLine.textContent = pathText;
+    if (pathText) pathLine.title = pathText;
+    else pathLine.removeAttribute?.('title');
+    pathLine.hidden = !pathText;
+  }
   const configureNavButton = (button, target, direction) => {
     button.hidden = !target;
     if (!target) {
@@ -685,16 +700,18 @@ function clearLightboxContent() {
   resetArtistProfile();
   clearTagZhDetails($('#lightboxInfo'));
   for (const pre of document.querySelectorAll('#lightboxInfo pre')) forgetPromptBlock(pre, '');
-  for (const id of ['lightboxTitle', 'lightboxMeta', 'lightboxCharacterPrompts', 'lightboxThumbs',
+  for (const id of ['lightboxTitle', 'lightboxMeta', 'lightboxPathLine', 'lightboxOrigBadge', 'lightboxCharacterPrompts', 'lightboxThumbs',
     'artistStrip', 'artistStripMissing', 'artistStripCount', 'artistPeekName', 'artistPeekSource', 'artistProfile']) {
     const element = $(`#${id}`);
     if (element) element.replaceChildren();
   }
-  for (const id of ['lightboxThumbs', 'artistStripBlock', 'characterPromptsBlock', 'artistProfile']) {
+  for (const id of ['lightboxThumbs', 'lightboxPathLine', 'lightboxOrigBadge', 'lightboxOrigStrip', 'artistStripBlock', 'characterPromptsBlock', 'artistProfile']) {
     const element = $(`#${id}`);
     if (element) element.hidden = true;
   }
-  for (const id of ['copyPositive', 'copyPositiveDock', 'copyNegative', 'copyNegativeDock', 'copyAll', 'copyRawTag', 'viewOriginal',
+  const origStrip = $('#lightboxOrigStrip');
+  if (origStrip?.dataset) delete origStrip.dataset.state;
+  for (const id of ['copyPositive', 'copyPositiveDock', 'copyNegative', 'copyNegativeDock', 'copyAll', 'copyRawTag', 'copyImageLightbox', 'viewOriginal',
     'shareLightbox', 'favoriteLightbox', 'organizeLightbox', 'reportLightbox', 'hideLightbox', 'sdPositivePreview', 'sdNegativePreview', 'artistPeekOpen']) {
     const button = $(`#${id}`);
     if (button) button.onclick = null;
@@ -1063,11 +1080,11 @@ function syncSelectionDock() {
 }
 
 // 复制正向后，手机底栏保留下一步；换图或重开重置，选词时先把位置交给所选复制。
+// 查看原图常驻原图条、复制链接常驻「⋯」、中文对照常驻正向标题栏，不再跨容器来回搬运。
 function syncLightboxFollowUp() {
   const dock = $('#copyNegativeDock');
   const actions = $('#lightboxActions');
-  const menu = $('#lightboxActionsMinor');
-  if (!dock || !actions || !menu) return;
+  if (!dock || !actions) return;
   const compact = Boolean(window.matchMedia?.(LB_COMPACT_MEDIA).matches);
   const negative = $('#copyNegative');
   const active = compact && !$('#lightbox').hidden && lbNegativeFollowUpSeq > 0
@@ -1076,23 +1093,40 @@ function syncLightboxFollowUp() {
   dock.onclick = active ? negative?.onclick || null : null;
   dock.title = negative?.title || '';
   actions.classList.toggle('has-negative-followup', active);
-  const original = $('#viewOriginal');
-  const share = $('#shareLightbox');
-  if (active) {
-    if (original && original.parentElement !== menu) menu.prepend(original);
-    if (share && share.previousElementSibling !== original) original?.after(share);
-  } else {
-    if (original && original.previousElementSibling !== dock) dock.after(original);
-    if (share && share.previousElementSibling !== original) original?.after(share);
-  }
-  placeTagZhToggle(compact);
   syncLightboxMoreButton();
+}
+
+function isMenuButtonVisible(button) {
+  if (!button || button.hidden) return false;
+  if (typeof getComputedStyle === 'function') {
+    try { if (getComputedStyle(button).display === 'none') return false; } catch {}
+  }
+  return true;
 }
 
 function syncLightboxMoreButton() {
   const more = $('#lightboxMore');
-  if (more) more.hidden = ![...document.querySelectorAll('#lightboxActionsMinor button')]
-    .some(button => !button.hidden && getComputedStyle(button).display !== 'none');
+  const list = document.querySelector?.('#lightboxActionsMinor .lb-menu-list') || $('#lightboxActionsMinor');
+  const buttons = [...(document.querySelectorAll?.('#lightboxActionsMinor button') || [])];
+  if (more) more.hidden = !buttons.some(isMenuButtonVisible);
+  // 隐藏前后缺少可见菜单项的分组分隔线，避免出现双线或孤立顶/底线
+  if (list?.children) {
+    const children = [...list.children];
+    for (let i = 0; i < children.length; i++) {
+      const node = children[i];
+      if (!node.classList?.contains('lb-menu-sep')) continue;
+      let hasPrev = false;
+      for (let p = i - 1; p >= 0; p--) {
+        if (children[p].classList?.contains('lb-menu-sep')) break;
+        if (children[p].tagName === 'BUTTON' && isMenuButtonVisible(children[p])) { hasPrev = true; break; }
+      }
+      let hasNext = false;
+      for (let n = i + 1; n < children.length; n++) {
+        if (children[n].tagName === 'BUTTON' && isMenuButtonVisible(children[n])) { hasNext = true; break; }
+      }
+      node.hidden = !(hasPrev && hasNext);
+    }
+  }
 }
 
 function syncLightboxFavoriteActions() {
@@ -1101,7 +1135,8 @@ function syncLightboxFavoriteActions() {
   const organize = $('#organizeLightbox');
   if (!organize) return;
   const on = Boolean(entry && !lb.hidden && isFav(entry));
-  organize.hidden = !on || lb.classList.contains('no-image') || !window.matchMedia?.(LB_COMPACT_MEDIA).matches;
+  // 桌面与手机都有「⋯」菜单，收藏后两端都能从菜单进入收藏夹整理
+  organize.hidden = !on || lb.classList.contains('no-image');
   if (entry && !lb.hidden) setFavoriteButtonState($('#favoriteLightbox'), on);
   syncLightboxMoreButton();
 }
@@ -1462,7 +1497,7 @@ function entryHasPromptText(entry) {
     .some(item => String(item?.prompt || '').trim() || String(item?.negative || '').trim());
 }
 
-/* 只有一个开关（电脑在动作行、手机在正向标题栏，见 placeTagZhToggle），全部提示词框一起变。对照表第一次要下载，
+/* 只有一个开关（在正向提示词标题栏），全部提示词框一起变。对照表第一次要下载，
    先按原文出、到货再原位换成对照排版；这期间换了词条就丢弃这次结果。 */
 function syncTagZhForEntry(entry, seq) {
   const toggle = $('#tagZhToggle');
@@ -1655,7 +1690,9 @@ function applyOriginalPresentation(seq, status, readable, exampleModel, unverifi
   // 只有能读参数的原图才换光标：加载中显示等待，就绪后显示可抓取。
   $('#lightbox').dataset.original = readable ? status : '';
   const statusEl = $('#lightboxOriginalStatus');
-  const tip = $('#lightboxTip') || document.querySelector('.lightbox-tip');
+  const tip = $('#lightboxTip') || document.querySelector?.('.lightbox-tip');
+  const strip = $('#lightboxOrigStrip');
+  const badge = $('#lightboxOrigBadge');
   const copy = lightboxOriginalCopy(status, readable, exampleModel, unverifiedUpload, derived);
   if (statusEl) {
     statusEl.hidden = false;
@@ -1664,7 +1701,17 @@ function applyOriginalPresentation(seq, status, readable, exampleModel, unverifi
     statusEl.textContent = copy.label;
     placeOriginalStatus();
   }
+  const origState = derived && readable ? 'derived' : status;
+  if (strip?.dataset) strip.dataset.state = origState;
+  if (badge) {
+    const badgeText = readable
+      ? (derived === 'inpaint' ? '原图 · 重绘' : derived === 'upscale' ? '原图 · 放大' : '原图')
+      : (unverifiedUpload && status === 'ready' ? '上传图' : '');
+    badge.textContent = badgeText;
+    badge.hidden = !badgeText;
+  }
   if (tip) tip.textContent = copy.tip;
+  if (strip) strip.title = copy.tip;
   if (status === 'ready' && statusEl) {
     lbOriginalStatusTimer = window.setTimeout(() => {
       lbOriginalStatusTimer = 0;
@@ -1856,16 +1903,22 @@ export function renderLightbox() {
   }
 
   $('#lightboxTitle').textContent = e.title;
+  const setMenuLabel = (button, text) => {
+    const label = button?.querySelector?.('.lb-mi-label') || button;
+    if (label) label.textContent = text;
+  };
   const hideButton = $('#hideLightbox');
   if (hideButton) {
     hideButton.disabled = isContentBlocked(e);
-    hideButton.textContent = hideButton.disabled ? '已屏蔽' : '不想看';
+    setMenuLabel(hideButton, hideButton.disabled ? '已屏蔽' : '不想看');
     hideButton.onclick = () => hideCard(e);
   }
   const nav = lightboxNavigationContext(e, state.list);
   refreshLightboxNavigation(nav);
-  const tip = $('#lightboxTip') || document.querySelector('.lightbox-tip');
+  const tip = $('#lightboxTip') || document.querySelector?.('.lightbox-tip');
   if (tip) tip.hidden = emptyImage;
+  const origStrip = $('#lightboxOrigStrip');
+  if (origStrip) origStrip.hidden = emptyImage;
 
   const credit = item.credit || item.author || e.credit || e.author || '';
   const creditUrl = item.creditUrl || item.authorUrl || e.creditUrl || e.authorUrl || '';
@@ -2014,9 +2067,17 @@ export function renderLightbox() {
   if (organizeBtn) organizeBtn.onclick = ev => {
     ev.stopPropagation();
     if (!refreshLightboxAccess(e) || !isFav(e)) return;
-    const anchor = window.matchMedia?.(LB_COMPACT_MEDIA).matches ? $('#lightboxMore') : organizeBtn;
-    openFavoriteOrganize(e, anchor);
+    openFavoriteOrganize(e, visibleLightboxAnchor(organizeBtn));
   };
+  const copyImgBtn = $('#copyImageLightbox');
+  if (copyImgBtn) {
+    copyImgBtn.hidden = emptyImage;
+    copyImgBtn.onclick = async ev => {
+      ev.stopPropagation();
+      if (!refreshLightboxAccess(e)) return;
+      await copyLightboxImage($('#lightboxImg'));
+    };
+  }
   const originalBtn = $('#viewOriginal');
   if (originalBtn) {
     const action = lightboxOriginalAction(Boolean(hasOriginal && origSrc), sourceAllowsOriginal, unverifiedUpload);
@@ -2056,7 +2117,7 @@ export function renderLightbox() {
   if (reportBtn) {
     // 无图详情同样需要反馈内容；只有原图等图片操作依赖配图。
     reportBtn.hidden = false;
-    reportBtn.textContent = emptyImage ? '反馈词条' : '反馈此图';
+    setMenuLabel(reportBtn, emptyImage ? '反馈词条' : '反馈此图');
     reportBtn.onclick = ev => {
       ev.stopPropagation();
       openReportDialog({
@@ -2068,15 +2129,15 @@ export function renderLightbox() {
       });
     };
   }
-  const actions = document.querySelector('.lightbox-actions');
-  if (actions) {
-    actions.hidden = [favoriteBtn, $('#copyPositiveDock'), $('#copyRawTag'), originalBtn, shareBtn, reportBtn]
-      .filter(Boolean)
-      .every(button => button.hidden);
-  }
-  // 「⋯」里一项都没有（本地版还会用样式藏掉反馈）就不出现
+  // 先刷新「⋯」显隐与分组分隔线，再判断动作栏是否整体为空
   syncLightboxFavoriteActions();
   syncLightboxFollowUp();
+  const actions = document.querySelector?.('.lightbox-actions');
+  if (actions) {
+    actions.hidden = [favoriteBtn, $('#copyPositiveDock'), $('#lightboxMore')]
+      .filter(Boolean)
+      .every(button => button.hidden) && !e.communityId;
+  }
 
   const thumbs = $('#lightboxThumbs');
   const reuseThumbs = lbThumbEntry === e
@@ -2132,18 +2193,81 @@ function isPageZoomed() {
   return (window.visualViewport?.scale || 1) > 1.01;
 }
 
-/* 手机底栏的「⋯」：收着复制原始提示词、反馈、不想看。点外面、按 Esc、选了一项或换词条都收起。 */
+async function copyLightboxImage(img) {
+  if (!img || !img.complete || !(img.naturalWidth > 0)) {
+    toast('图片尚未加载完成', '!');
+    return;
+  }
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.write && typeof ClipboardItem === 'function') {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      canvas.getContext('2d')?.drawImage(img, 0, 0);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (blob) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        toast('已复制图片', '✓');
+        return;
+      }
+    }
+  } catch { /* 跨域原图或浏览器不支持图片剪贴板时回退提示 */ }
+  toast('请右键图片复制，或点「查看原图」保存', 'i');
+}
+
+/* 桌面与手机统一用「⋯」收纳低频动作（复制链接、复制图片、复制全部、复制原始提示词、整理、反馈、不想看）。 */
+const supportsPopoverApi = () => typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
+const supportsAnchorArea = () => typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('position-area: block-end');
+
 function isLightboxMoreOpen() {
-  return Boolean($('#lightboxActions')?.classList.contains('is-more-open'));
+  const menu = $('#lightboxActionsMinor');
+  if (!menu) return false;
+  try { if (menu.matches?.(':popover-open')) return true; } catch {}
+  return Boolean(menu.classList?.contains('is-more-open') || $('#lightboxActions')?.classList?.contains('is-more-open'));
+}
+
+function positionLightboxMoreFallback(menu, more) {
+  if (!menu || !more || supportsAnchorArea()) return;
+  const tr = more.getBoundingClientRect?.();
+  const pr = menu.getBoundingClientRect?.();
+  if (!tr || !pr || !pr.width) return;
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  const compact = Boolean(window.matchMedia?.(LB_COMPACT_MEDIA).matches);
+  let left = tr.right - pr.width;
+  if (left < 10) left = Math.min(tr.left, vw - pr.width - 10);
+  left = Math.max(10, Math.min(left, vw - pr.width - 10));
+  let top = compact ? tr.top - pr.height - 6 : tr.bottom + 6;
+  if (compact && top < 10) top = Math.min(tr.bottom + 6, vh - pr.height - 10);
+  if (!compact && top + pr.height > vh - 10) top = Math.max(10, tr.top - pr.height - 6);
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
 }
 
 function setLightboxMoreOpen(open) {
-  // 短横屏的菜单会经过复制提示所在区域；打开新操作面板时即刻清掉提示及其可点击动作。
-  if (open) dismissToast({ clear: true });
-  $('#lightboxActions')?.classList.toggle('is-more-open', open);
-  $('#lightboxMore')?.setAttribute('aria-expanded', String(open));
   const menu = $('#lightboxActionsMinor');
-  if (menu) menu.inert = !open && Boolean(window.matchMedia?.(LB_COMPACT_MEDIA).matches);
+  const more = $('#lightboxMore');
+  if (open) {
+    // 短横屏的菜单可能与复制提示重叠；打开菜单时即刻清掉提示及其可点击动作。
+    dismissToast({ clear: true });
+    syncLightboxMoreButton();
+  }
+  $('#lightboxActions')?.classList.toggle('is-more-open', open);
+  more?.setAttribute('aria-expanded', String(open));
+  if (!menu) return;
+  if (supportsPopoverApi() && typeof menu.showPopover === 'function') {
+    const currentlyOpen = Boolean(menu.matches?.(':popover-open'));
+    if (open && !currentlyOpen) {
+      try { menu.showPopover({ source: more }); } catch { try { menu.showPopover(); } catch {} }
+      positionLightboxMoreFallback(menu, more);
+    } else if (!open && currentlyOpen) {
+      try { menu.hidePopover(); } catch {}
+    }
+    return;
+  }
+  menu.classList.toggle('is-more-open', open);
+  menu.inert = !open;
+  if (open) positionLightboxMoreFallback(menu, more);
 }
 
 /* 返回刚才是否开着，Esc 和遮罩点击据此只收菜单、不关灯箱 */
@@ -2154,44 +2278,30 @@ function closeLightboxMore({ focus = false } = {}) {
   return true;
 }
 
-/* 手机上收在「⋯」里的按钮点完就藏起来了：复制反馈、手动复制面板和反馈表单的回焦都落在「⋯」上 */
+/* 收在「⋯」里的按钮点完就藏起来了：复制反馈、手动复制面板和反馈/整理弹层的回焦都落在「⋯」上 */
 function visibleLightboxAnchor(button) {
   return button?.offsetParent ? button : ($('#lightboxMore') || button);
 }
 
-/* 电脑动作行紧跟标题；手机原生阅读固定在滚动区外，其余手机布局在栏尾吸底。 */
+/* 电脑动作组（☆ / ♡ / ⋯）在顶栏右侧；手机原生阅读固定在滚动区外底栏，其余手机布局在栏尾吸底。 */
 function placeLightboxActions() {
   const actions = $('#lightboxActions');
-  const columns = document.querySelector('#lightboxInfo .lightbox-columns');
+  const topbar = $('#lightboxTopbar');
+  const columns = document.querySelector?.('#lightboxInfo .lightbox-columns');
   if (!actions || !columns) return;
   closeLightboxMore();
-  const compact = window.matchMedia?.(LB_COMPACT_MEDIA).matches;
+  const compact = Boolean(window.matchMedia?.(LB_COMPACT_MEDIA).matches);
   const menu = $('#lightboxActionsMinor');
-  if (menu) menu.inert = Boolean(compact);
+  if (menu && !supportsPopoverApi()) menu.inert = true;
   if ($('#lightbox').classList.contains('native-reader')) {
     if (actions.parentElement !== $('#lightbox')) $('#lightbox').append(actions);
   } else if (compact) {
     if (actions.previousElementSibling !== columns) columns.after(actions);
-  } else if (actions.nextElementSibling !== columns) {
-    columns.before(actions);
+  } else if (topbar && actions.parentElement !== topbar) {
+    topbar.append(actions);
   }
-  placeTagZhToggle(compact);
   syncLightboxFollowUp();
   syncLightboxFavoriteActions();
-}
-
-/* 中文对照在电脑上排在动作行「分享」后面，正向标题栏就和角色、负面一样只剩选词和复制；
-   手机动作行是吸底底栏、放不下，挪回正向标题栏的小节名后面。 */
-function placeTagZhToggle(compact) {
-  const toggle = $('#tagZhToggle');
-  const share = $('#shareLightbox');
-  const label = $('#lightboxTags')?.parentElement?.querySelector('.section-head > .section-label');
-  if (!toggle || !share || !label) return;
-  if (compact) {
-    if (label.nextElementSibling !== toggle) label.after(toggle);
-  } else if (share.nextElementSibling !== toggle) {
-    share.after(toggle);
-  }
 }
 
 function bindLightboxReader() {
@@ -2241,26 +2351,81 @@ export function bindLightboxControls({ mobileQuery = window.matchMedia('(max-wid
   placeLightboxActions();
   window.matchMedia?.(LB_COMPACT_MEDIA).addEventListener?.('change', placeLightboxActions);
   const more = $('#lightboxMore');
-  if (more) {
-    more.onclick = ev => {
-      ev.stopPropagation();
-      const open = !isLightboxMoreOpen();
-      setLightboxMoreOpen(open);
-      if (open) $('#lightboxActionsMinor')?.querySelector('button:not([hidden])')?.focus({ preventScroll: true });
-    };
-    // 各项自己的点击会 stopPropagation，在捕获阶段先收起菜单；收起后各项不可见，焦点交还「⋯」
-    $('#lightboxActionsMinor')?.addEventListener('click', () => {
+  const menu = $('#lightboxActionsMinor');
+  if (more && menu) {
+    const supportsCommand = typeof HTMLButtonElement !== 'undefined' && 'commandForElement' in HTMLButtonElement.prototype;
+    const menuList = menu.querySelector('.lb-menu-list');
+    let openByKeyboard = false;
+    // 无原生 focusgroup 支持时补全 ARIA menu 角色与方向键/Home/End 导航
+    if (menuList && !('focusGroup' in HTMLElement.prototype)) {
+      menuList.setAttribute('role', 'menu');
+      menuList.querySelectorAll('button:not([role])').forEach(item => item.setAttribute('role', 'menuitem'));
+      menuList.addEventListener('keydown', ev => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) return;
+        const items = [...menuList.querySelectorAll('button')].filter(item => !item.disabled && isMenuButtonVisible(item));
+        const cur = items.indexOf(document.activeElement);
+        if (cur < 0 || !items.length) return;
+        const next = ev.key === 'Home' ? 0 : ev.key === 'End' ? items.length - 1
+          : (cur + (ev.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        items[next].focus({ preventScroll: true });
+      }, true);
+    }
+    more.addEventListener('keydown', ev => {
+      if (ev.key === 'ArrowDown' || ev.key === 'Enter' || ev.key === ' ') {
+        openByKeyboard = true;
+        if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          if (!isLightboxMoreOpen()) setLightboxMoreOpen(true);
+          else menu.querySelector('button:not([hidden]):not(:disabled)')?.focus({ preventScroll: true });
+        }
+      }
+    });
+    if (!supportsCommand || !supportsPopoverApi()) {
+      more.onclick = ev => {
+        ev.stopPropagation();
+        const open = !isLightboxMoreOpen();
+        setLightboxMoreOpen(open);
+        if (open && openByKeyboard) menu.querySelector('button:not([hidden]):not(:disabled)')?.focus({ preventScroll: true });
+        openByKeyboard = false;
+      };
+    } else {
+      more.onclick = ev => { ev.stopPropagation(); };
+    }
+    menu.addEventListener('beforetoggle', ev => {
+      const opening = ev.newState === 'open';
+      if (opening) {
+        dismissToast({ clear: true });
+        syncLightboxMoreButton();
+      }
+      $('#lightboxActions')?.classList.toggle('is-more-open', opening);
+      more.setAttribute('aria-expanded', String(opening));
+    });
+    menu.addEventListener('toggle', ev => {
+      const opening = ev.newState === 'open';
+      $('#lightboxActions')?.classList.toggle('is-more-open', opening);
+      more.setAttribute('aria-expanded', String(opening));
+      if (opening) {
+        positionLightboxMoreFallback(menu, more);
+        if (openByKeyboard) menu.querySelector('button:not([hidden]):not(:disabled)')?.focus({ preventScroll: true });
+        openByKeyboard = false;
+      }
+    });
+    // 各项自己的点击会 stopPropagation，在捕获阶段先收起菜单；焦点交还「⋯」
+    menu.addEventListener('click', ev => {
       if (!isLightboxMoreOpen()) return;
+      if (!(ev.target instanceof Element) || !ev.target.closest('button:not(:disabled)')) return;
       setLightboxMoreOpen(false);
       more.focus({ preventScroll: true });
     }, true);
-    // 点菜单外任何地方都收起。放在文档捕获阶段：复制、选词等按钮自己会 stopPropagation，冒泡阶段收不到
-    document.addEventListener('click', ev => {
+    // 原生 popover 在 pointerdown 时触发轻关闭；记下这次外点，免得同一点击顺带关掉灯箱
+    document.addEventListener('pointerdown', ev => {
       if (!isLightboxMoreOpen()) return;
       if (ev.target instanceof Element && ev.target.closest('#lightboxMore,#lightboxActionsMinor')) return;
-      setLightboxMoreOpen(false);
       moreClosedByThisClick = true;
-      window.setTimeout(() => { moreClosedByThisClick = false; }, 0);
+      window.setTimeout(() => { moreClosedByThisClick = false; }, 120);
+      if (!supportsPopoverApi()) setLightboxMoreOpen(false);
     }, true);
   }
   $('#lightboxFold').onclick = ev => {

@@ -494,10 +494,11 @@ function execDocument(result) {
     assert.match(source, /已复制\$\{combinedPromptLabel\(\w+\)\}/);
     assert.doesNotMatch(source, /已复制正向\+负面/);
   }
-  // 灯箱的「复制全部」只在手机「⋯」里：电脑由样式藏掉（瀑布流卡片上有「全部」），窄屏规则再放出来
-  assert.match(indexSource, /id="lightboxActionsMinor">\s*<button class="ui-press" id="copyAll"/);
-  assert.match(styleSource, /#copyPositiveDock,#copyNegativeDock,\.lightbox-more,#copyAll\{display:none\}/);
-  assert.match(styleSource, /#copyPositiveDock:not\(\[hidden\]\),#copyNegativeDock:not\(\[hidden\]\),#copyAll:not\(\[hidden\]\)\{display:inline-block\}/);
+  // 桌面与手机都从「⋯」菜单提供「复制全部」；手机底栏另有主复制和负面续接按钮
+  assert.match(indexSource, /id="lightboxActionsMinor"[^>]*>[\s\S]*?id="copyAll"/);
+  assert.match(styleSource, /#copyPositiveDock,#copyNegativeDock\{display:none\}/);
+  assert.match(styleSource, /#copyPositiveDock:not\(\[hidden\]\)\{/);
+  assert.match(styleSource, /#copyNegativeDock:not\(\[hidden\]\)\{/);
 }
 
 /* copyText 的实时判定探针：入库快照建不出来时不得 fail-open。
