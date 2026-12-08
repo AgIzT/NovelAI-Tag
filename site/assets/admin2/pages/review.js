@@ -211,8 +211,8 @@ function renderFocus(body, list) {
 
 const BATCH = {
   pending: [['approve', '通过'], ['reject', '退回'], ['move', '移动分类'], ['delete', '删除']],
-  approved: [['unpublish', '下架'], ['move', '移动分类'], ['delete', '删除']],
-  hidden: [['publish', '恢复上架'], ['move', '移动分类'], ['delete', '删除']],
+  approved: [['unpublish', '下架'], ['reject', '退回'], ['move', '移动分类'], ['delete', '删除']],
+  hidden: [['publish', '恢复上架'], ['reject', '退回'], ['move', '移动分类'], ['delete', '删除']],
   rejected: [['publish', '公开'], ['move', '移动分类'], ['delete', '删除']],
   deleted: [['restore', '恢复'], ['purge', '永久删除']],
 };

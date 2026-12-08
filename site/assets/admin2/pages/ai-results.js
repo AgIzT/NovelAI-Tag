@@ -1,7 +1,7 @@
 // 机审结果：「自动处理」档下 AI 自己通过、退回、转人工、改投 NSFW 区的稿一处看；维护者改判过的单列，就是调规则要看的样本。
 // 列表按机审时间倒序，一行一篇写全 AI 的理由；点一行在原地开投稿详情，快捷按钮走投稿审核同一个保存队列。
 
-import { S, D, MOD_REJECT, MODERATION_MODES, PAGE_SIZE, putItems, sub, cover } from '../state.js';
+import { S, D, MOD_REJECT, MODERATION_MODES, PAGE_SIZE, REASONS, putItems, sub, cover } from '../state.js';
 import { $, esc, when, byline } from '../ui.js';
 import { v2 } from '../api.js';
 import { pendingSaves } from '../queue.js';
@@ -98,13 +98,20 @@ function stateOf(s) {
   if (s.status === 'pending') return s.appeal?.at ? ['作者请求复审 · 等你审', 'accent'] : ['等你审', 'amber'];
   if (s.status === 'deleted') return [s.withdrawnAt ? '作者已撤回' : '已删除', ''];
   if (s.status === 'approved') return aiRejected(s) ? ['你已改判公开', 'accent'] : ['公开中', 'green'];
-  if (s.status === 'rejected') return applied(s) === 'approve' ? ['已被你退回', 'accent'] : ['仍是退回', 'red'];
+  if (s.status === 'rejected') {
+    if (applied(s) === 'approve') return ['已被你退回', 'accent'];
+    // AI 退回、你改判公开后又退回的：退回时间晚于机审。请求过复审的另算。
+    if (!s.appeal?.at && Number(s.rejectedAt) > Number(s.moderation?.checkedAt)) return ['公开后又被你退回', 'accent'];
+    return ['仍是退回', 'red'];
+  }
   return [applied(s) === 'approve' ? '已被你下架' : '已下架', applied(s) === 'approve' ? 'accent' : ''];
 }
 
 function quick(s) {
   if (s.status === 'rejected' && aiRejected(s)) return `<button class="btn sm" data-ai-act="publish" data-id="${esc(s.id)}">改判公开</button>`;
-  if (s.status === 'approved' && applied(s) === 'approve') return `<button class="btn sm" data-ai-act="unpublish" data-id="${esc(s.id)}">下架</button>`;
+  const reject = `<button class="btn sm danger" data-ai-act="reject" data-id="${esc(s.id)}">退回</button>`;
+  if (s.status === 'approved' && applied(s) === 'approve') return `${reject}<button class="btn sm" data-ai-act="unpublish" data-id="${esc(s.id)}">下架</button>`;
+  if (s.status === 'hidden' && applied(s) === 'approve') return reject;
   if (s.status === 'pending') return `<button class="btn sm" data-ai-act="review" data-id="${esc(s.id)}">去审核</button>`;
   return '';
 }
@@ -154,7 +161,12 @@ function act(action, id) {
   const s = sub(id);
   if (!s) return;
   if (action === 'review') { bus.openSub(id); return; }
-  runItemAction(s, action);
+  let reason = '';
+  if (action === 'reject') {
+    reason = (prompt('给投稿人的退回原因（作者可见）', REASONS[0]) || '').trim();
+    if (!reason) return;
+  }
+  runItemAction(s, action, { reason });
   bus.render();
 }
 

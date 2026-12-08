@@ -11,8 +11,8 @@ import * as picker from './entry-picker.js';
 
 const ACTS = {
   pending: [['approve', '通过', 'primary'], ['reject', '退回', 'danger'], ['delete', '删除', 'danger']],
-  approved: [['unpublish', '下架', ''], ['delete', '删除', 'danger']],
-  hidden: [['publish', '恢复上架', 'primary'], ['delete', '删除', 'danger']],
+  approved: [['unpublish', '下架', ''], ['reject', '退回', 'danger'], ['delete', '删除', 'danger']],
+  hidden: [['publish', '恢复上架', 'primary'], ['reject', '退回', 'danger'], ['delete', '删除', 'danger']],
   rejected: [['publish', '公开', 'primary'], ['delete', '删除', 'danger']],
   deleted: [['restore', '恢复', 'primary'], ['purge', '永久删除', 'danger']],
 };

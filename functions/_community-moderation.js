@@ -159,6 +159,13 @@ export async function moderationDigest(input) {
   return [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('').slice(0, 32);
 }
 
+// 这篇现在的退回是不是 AI 自动做的。AI 退回时退回时间就是机审时间；
+// 被改判公开后又由维护者退回的，退回时间晚于机审，算人工退回。
+export function rejectedByAi(record) {
+  const moderation = record?.moderation;
+  return moderation?.applied === 'reject' && !(Number(record.rejectedAt) > Number(moderation.checkedAt));
+}
+
 // 作者在「我的投稿」里看到的审核进度：只给阶段，不带机审理由和分数（免得照着试探）。
 // 待审：appeal 已请求人工复审 / held 自动处理下机审转人工 / machine 等待机审 / manual 等待人工审核。
 // 已公开、退回：ai 机审直接处理 / appeal 人工复审后处理 / manual 人工审核。
@@ -183,7 +190,7 @@ async function reviewStage({ record, status }, mode) {
   }
   if (status === 'rejected') {
     if (record.appeal) return 'appeal';
-    return moderation?.applied === 'reject' ? 'ai' : 'manual';
+    return rejectedByAi(record) ? 'ai' : 'manual';
   }
   return '';
 }

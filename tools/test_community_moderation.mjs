@@ -265,6 +265,29 @@ assert.equal(manualReceipt.stage, 'manual');
 appealReply = await ownerCall(manual, { action: 'appeal' });
 assert.equal(appealReply.status, 409);
 assert.equal((await appealReply.json()).error, '只有 AI 审核退回的投稿可以请求人工复审');
+// AI 自动通过的稿，维护者后来退回：作者看到人工理由，不能请求复审，广场撤下
+const passed = await newPost();
+item = (await pull()).items.find(row => row.id === passed.id);
+await write([verdict(item, 'approve')]);
+assert.equal((await findCommunityRecord(env, passed.id)).status, 'approved');
+assert.equal((await admin('reject', { id: passed.id, publicReason: '图和提示词对不上' })).status, 200);
+const pulledBack = await (await ownerCall(passed, { action: 'status' })).json();
+assert.equal(pulledBack.status, 'rejected');
+assert.equal(pulledBack.stage, 'manual', '算人工退回');
+assert.equal(pulledBack.reason, '图和提示词对不上');
+assert.equal(pulledBack.aiRejected, false);
+assert.equal((await findCommunityRecord(env, passed.id)).record.wasPublished, true);
+// AI 退回、维护者改判公开后又退回：也算人工退回，不给请求复审
+const flipped = await newPost();
+item = (await pull()).items.find(row => row.id === flipped.id);
+await write([{ ...verdict(item, 'reject'), rejectCode: 'scale' }]);
+assert.equal((await admin('publish', { id: flipped.id })).status, 200);
+await new Promise(resolve => setTimeout(resolve, 2));
+assert.equal((await admin('reject', { id: flipped.id, publicReason: '请补原图' })).status, 200);
+const flippedReceipt = await (await ownerCall(flipped, { action: 'status' })).json();
+assert.equal(flippedReceipt.stage, 'manual');
+assert.equal(flippedReceipt.aiRejected, false, '不再显示成 AI 退回');
+assert.equal((await ownerCall(flipped, { action: 'appeal' })).status, 409);
 // 撤回过的 AI 退回稿不能请求
 const gone = await newPost();
 item = (await pull()).items.find(row => row.id === gone.id);

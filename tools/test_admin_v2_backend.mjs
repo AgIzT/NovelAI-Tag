@@ -390,6 +390,14 @@ try {
     assert.equal(after.counts.overturned, 3);
     assert.ok(titles(await view('overturned')).includes('ai-scale'));
     assert.equal((await ok('GET', 'overview', { target: aiEnv })).submissions.aiRejectedWeek, 3);
+
+    // AI 自动通过的稿，公开中、已下架都能退回，作者看得到原因；也算改判。
+    const pulledBack = await ok('POST', 'submissions/reject', { body: { id: id('ai-ok'), publicReason: '图和提示词对不上' }, target: aiEnv });
+    assert.equal(pulledBack.item.status, 'rejected');
+    assert.equal(pulledBack.item.publicReason, '图和提示词对不上');
+    await ok('POST', 'submissions/reject', { body: { id: id('ai-ok-pulled'), publicReason: '重复投稿' }, target: aiEnv });
+    assert.deepEqual(titles(await view('overturned')), ['ai-scale', 'ai-ok', 'ai-ok-pulled', 'ai-wrong-reject']);
+    assert.equal((await call('POST', 'submissions/reject', { body: { id: id('ai-ok') }, target: aiEnv })).status, 409, '已退回的不能再退回');
   }
 
   console.log('admin v2 backend: PASS');

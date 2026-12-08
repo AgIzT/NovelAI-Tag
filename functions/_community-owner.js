@@ -1,5 +1,6 @@
 import { findCommunityRecord, moveCommunityRecord, recoverLegacyPublicHistory } from './_lib.js';
 import { ownerAmendment } from './_community-amendment.js';
+import { rejectedByAi } from './_community-moderation.js';
 
 export const validRequestKey = value => /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value || '');
 
@@ -31,9 +32,9 @@ export async function matchesOwnerToken(token, digest) {
 
 export const APPEAL_REASON = '作者请求人工复审';
 
-// AI 自动退回、作者还没请求过人工复审。人工退回只能从待审发起，不会带 applied: 'reject'。
+// AI 自动退回、作者还没请求过人工复审。维护者后来退回的（包括 AI 退回、改判公开后又退回）不算。
 export function aiRejected(record, status) {
-  return status === 'rejected' && !record.withdrawnAt && record.moderation?.applied === 'reject' && !record.appeal;
+  return status === 'rejected' && !record.withdrawnAt && !record.appeal && rejectedByAi(record);
 }
 
 // stage 是审核进度代号（见 _community-moderation.js 的 ownerReviewStage），调用方按当前机审开关算好传进来；

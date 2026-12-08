@@ -167,8 +167,9 @@ async function approveItem(env, body, operation) {
   return { action: 'approve', item: await adminItem(env, record, 'approved') };
 }
 
+// 待审、已公开、已下架的稿都能退回，作者看得到退回原因；公开中的退回后从广场撤下。
 async function rejectItem(env, body, operation) {
-  const found = await requireItem(env, body.id, ['pending'], operation);
+  const found = await requireItem(env, body.id, ['pending', 'approved', 'hidden'], operation);
   const now = Date.now();
   const record = await moveCommunityRecord(env, found, 'rejected', {
     now,
