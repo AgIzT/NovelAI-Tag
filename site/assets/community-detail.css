@@ -177,7 +177,7 @@ html.motion-off .masonry > .card.hub-is-pick:not(.depth-live)::after { animation
 .hub-detail-meta > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .hub-detail-meta a { flex:none; text-decoration:none; color:var(--accent); font-weight:700 }
 .hub-detail-author {
-  flex:none; display:inline-flex; gap:6px; align-items:center; max-width:52%; border-radius:99px;
+  flex:0 1 auto; display:inline-flex; gap:6px; align-items:center; min-width:0; max-width:100%; border-radius:99px;
   padding:2px 7px 2px 2px; color:var(--text); background:transparent; border:0;
   font:700 12.5px/1.2 var(--font-ui); cursor:pointer;
 }

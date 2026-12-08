@@ -1317,6 +1317,10 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
   </button>
   <div class="lightbox-stage" id="lightboxStage">
+    <div id="lightboxOrigFrame" class="lightbox-orig-frame" aria-hidden="true">
+      <span class="lightbox-orig-orbit"></span>
+      <span class="lightbox-orig-flash"></span>
+    </div>
     <img id="lightboxImg" alt="例图">
     <div id="lightboxOriginalStatus" class="lightbox-original-status" role="status" aria-live="polite" hidden></div>
     <div id="lightboxNotice" class="lightbox-notice" role="status" aria-live="polite"></div>
@@ -1396,9 +1400,10 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
             </div>
           </div>
         </div>
-        <div class="lightbox-title-row">
-          <h2 id="lightboxTitle"></h2>
-          <div id="lightboxMeta" class="lightbox-meta"></div>
+        <h2 id="lightboxTitle"></h2>
+        <div class="lightbox-submeta" id="lightboxSubmeta">
+          <span id="communityMetaLine" data-community-online class="lightbox-submeta-item" hidden></span>
+          <span id="lightboxMeta" class="lightbox-meta"></span>
         </div>
         <div class="lightbox-sublinks">
           <span id="communityDetailSource" data-community-online hidden></span>

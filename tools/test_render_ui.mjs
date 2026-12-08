@@ -768,7 +768,9 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.deepEqual(lightboxWideLayout({ width: 1221, height: 800, aspect: portrait, rich: true }),
     { edge: 33, info: 480, right: 531, tight: false, columns: 1 }, '不够分两列时单列同样最宽 480');
   assert.deepEqual(lightboxWideLayout({ width: 1905, height: 1080, aspect: 1100 / 753, rich: true }),
-    { edge: 18, info: 340, right: 376, tight: true, columns: 1 }, '横图图片优先，栏宽同现状');
+    { edge: 18, info: 340, right: 376, tight: true, columns: 1 }, '横图图片优先，栏宽守住原版 340px');
+  assert.deepEqual(lightboxWideLayout({ width: 1440, height: 900, aspect: 16 / 9, rich: true }),
+    { edge: 18, info: 340, right: 376, tight: true, columns: 1 }, '1440 宽屏 16:9 横图保持 340px 原栏宽');
   assert.equal(lightboxWideLayout({ width: 1905, height: 1080, aspect: 629 / 1100, rich: true, thumbs: true }).edge, 103, '套图扣掉缩略条高度和与图片的间距');
   assert.deepEqual(lightboxWideLayout({ width: 1351, height: 768, aspect: portrait, rich: true }).columns, 2, '1366 宽也能分两列');
   assert.deepEqual(lightboxSoloLayout({ width: 1425, rich: true }),

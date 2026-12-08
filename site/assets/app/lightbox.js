@@ -62,10 +62,15 @@ let lbThumbEntry = null;
 let lbThumbImages = null;
 let lbThumbState = null;
 let lbOriginalStatusTimer = 0;
+let lbOriginalVisualTimer = 0;
+let lbOriginalFlashTimer = 0;
+let lbOriginalVisualShown = false;
 let lbRecentTimer = 0;
 let lbNoticeTimer = 0;
 let lbOriginalState = { status: '', readable: false };
 let lbOriginalPreload = null;
+const LB_ORIGINAL_VISUAL_DELAY = 250;
+const LB_ORIGINAL_FLASH_DURATION = 600;
 /* 卡片小图垫底时，后台预载缩略图的那个 Image；换图、关灯箱时撤掉 */
 let lbThumbPreload = null;
 
@@ -90,8 +95,13 @@ export function setLightboxScrollLocked(locked) {
 
 function clearLightboxEntryTimers() {
   clearTimeout(lbOriginalStatusTimer);
+  clearTimeout(lbOriginalVisualTimer);
+  clearTimeout(lbOriginalFlashTimer);
   clearTimeout(lbRecentTimer);
   lbOriginalStatusTimer = 0;
+  lbOriginalVisualTimer = 0;
+  lbOriginalFlashTimer = 0;
+  lbOriginalVisualShown = false;
   lbRecentTimer = 0;
 }
 
@@ -259,7 +269,7 @@ export function fitStageRect(ratio) {
 
 /* 电脑宽屏几何：图片按高度撑满，左右留出翻页键的位置（与 styles.css 舞台内边距一致），横向剩下的全给信息栏。
    有负面或角色词、且能给出 540px 的词条分两列，最宽 1000px；其余单列，最宽 480px。再有剩余就整组居中。
-   横图或窄窗口挤到原有栏宽以下时（tight），栏守住原宽度，翻页键照旧盖在图片两侧。 */
+   横图或窄窗口挤到原有栏宽以下时（tight），栏守住 260–340px 原宽度优先保大图，翻页键照旧盖在图片两侧。 */
 const LB_EDGE = 18;
 const LB_GAP = 18;
 const LB_NAV_LEFT = 62;
@@ -433,7 +443,10 @@ export function flyIn(sourceEl) {
     if (finished) return;
     finished = true;
     // 克隆移除与主图显现同帧完成，交接时只绘制一份阴影。
-    removeFlyCloneAfterPaint(clone, () => lb.classList.remove('flying'));
+    removeFlyCloneAfterPaint(clone, () => {
+      lb.classList.remove('flying');
+      placeOriginalStatus();
+    });
   };
   clone.addEventListener('transitionend', finish, { once: true });
   window.setTimeout(finish, 480);
@@ -700,15 +713,17 @@ function clearLightboxContent() {
   resetArtistProfile();
   clearTagZhDetails($('#lightboxInfo'));
   for (const pre of document.querySelectorAll('#lightboxInfo pre')) forgetPromptBlock(pre, '');
-  for (const id of ['lightboxTitle', 'lightboxMeta', 'lightboxPathLine', 'lightboxOrigBadge', 'lightboxCharacterPrompts', 'lightboxThumbs',
+  for (const id of ['lightboxTitle', 'lightboxMeta', 'communityMetaLine', 'lightboxPathLine', 'lightboxOrigBadge', 'lightboxCharacterPrompts', 'lightboxThumbs',
     'artistStrip', 'artistStripMissing', 'artistStripCount', 'artistPeekName', 'artistPeekSource', 'artistProfile']) {
     const element = $(`#${id}`);
     if (element) element.replaceChildren();
   }
-  for (const id of ['lightboxThumbs', 'lightboxPathLine', 'lightboxOrigBadge', 'lightboxOrigStrip', 'artistStripBlock', 'characterPromptsBlock', 'artistProfile']) {
+  for (const id of ['lightboxThumbs', 'communityMetaLine', 'lightboxPathLine', 'lightboxOrigBadge', 'lightboxOrigStrip', 'artistStripBlock', 'characterPromptsBlock', 'artistProfile']) {
     const element = $(`#${id}`);
     if (element) element.hidden = true;
   }
+  const origFrame = $('#lightboxOrigFrame');
+  if (origFrame?.dataset) delete origFrame.dataset.ready;
   const origStrip = $('#lightboxOrigStrip');
   if (origStrip?.dataset) delete origStrip.dataset.state;
   for (const id of ['copyPositive', 'copyPositiveDock', 'copyNegative', 'copyNegativeDock', 'copyAll', 'copyRawTag', 'copyImageLightbox', 'viewOriginal',
@@ -753,6 +768,8 @@ export function closeLightbox(options = {}) {
     lbOriginalState = { status: '', readable: false };
     hideLightboxNotice({ immediate: true });
     lb.dataset.original = '';
+    delete lb.dataset.origVisual;
+    lb.classList.remove('is-orig-loading', 'is-orig-just-ready');
     setLightboxScrollLocked(false);
     flushDeferredFavoritesViewRefresh();
     return;
@@ -784,6 +801,8 @@ export function closeLightbox(options = {}) {
     lbOriginalState = { status: '', readable: false };
     hideLightboxNotice({ immediate: true });
     lb.dataset.original = '';
+    delete lb.dataset.origVisual;
+    lb.classList.remove('is-orig-loading', 'is-orig-just-ready');
     setLightboxScrollLocked(false);
     flushDeferredFavoritesViewRefresh();
     if (lbFocusReturn?.isConnected) lbFocusReturn.focus({ preventScroll: true });
@@ -1663,32 +1682,90 @@ function hideLightboxNotice({ immediate = false } = {}) {
   else lbNoticeTimer = window.setTimeout(() => { lbNoticeTimer = 0; notice.textContent = ''; }, 200);
 }
 
-/* 原图状态贴在图片自己的左下角：图片在舞台里居中，尺寸随图和窗口变，按实测矩形摆放；
-   图还没尺寸时清掉内联位置，退回样式表里的舞台角落。 */
+/* 原图状态胶囊贴在图片左下角，图框微光框（#lightboxOrigFrame）严格套在图片外缘 0px 贴边；
+   图还没尺寸时清掉内联位置，等待图片撑开后再同步。 */
 function placeOriginalStatus() {
   const statusEl = $('#lightboxOriginalStatus');
+  const frameEl = $('#lightboxOrigFrame');
   const img = $('#lightboxImg');
   const stage = $('#lightboxStage');
-  if (!statusEl || !img || !stage) return;
+  if (!img || !stage) return;
   const s = stage.getBoundingClientRect();
   const i = img.getBoundingClientRect();
   if (!i.width || !i.height || !s.width) {
-    statusEl.style.left = '';
-    statusEl.style.bottom = '';
+    if (statusEl) {
+      statusEl.style.left = '';
+      statusEl.style.bottom = '';
+    }
+    if (frameEl) {
+      delete frameEl.dataset.ready;
+      frameEl.style.left = '';
+      frameEl.style.top = '';
+      frameEl.style.width = '';
+      frameEl.style.height = '';
+    }
     return;
   }
-  statusEl.style.left = `${Math.round(i.left - s.left + 10)}px`;
-  statusEl.style.bottom = `${Math.round(s.bottom - i.bottom + 10)}px`;
+  if (statusEl) {
+    statusEl.style.left = `${Math.round(i.left - s.left + 12)}px`;
+    statusEl.style.bottom = `${Math.round(s.bottom - i.bottom + 12)}px`;
+  }
+  if (frameEl) {
+    frameEl.style.left = `${Math.round(i.left - s.left)}px`;
+    frameEl.style.top = `${Math.round(i.top - s.top)}px`;
+    frameEl.style.width = `${Math.round(i.width)}px`;
+    frameEl.style.height = `${Math.round(i.height)}px`;
+    frameEl.dataset.ready = '1';
+  }
 }
 
 function applyOriginalPresentation(seq, status, readable, exampleModel, unverifiedUpload, derived = '') {
   if (seq !== lbSeq) return;
   clearTimeout(lbOriginalStatusTimer);
+  clearTimeout(lbOriginalVisualTimer);
+  clearTimeout(lbOriginalFlashTimer);
   lbOriginalStatusTimer = 0;
+  lbOriginalVisualTimer = 0;
+  lbOriginalFlashTimer = 0;
   lbOriginalState = { status, readable };
+  const lb = $('#lightbox');
   if (status === 'ready') hideLightboxNotice();
   // 只有能读参数的原图才换光标：加载中显示等待，就绪后显示可抓取。
-  $('#lightbox').dataset.original = readable ? status : '';
+  lb.dataset.original = readable ? status : '';
+  lb.classList.toggle('is-orig-loading', status === 'loading');
+  if (status === 'loading') {
+    lbOriginalVisualShown = false;
+    lb.dataset.origVisual = '0';
+    lb.classList.remove('is-orig-just-ready');
+    // 250ms 防闪门控：本地/缓存秒开的原图不晃出绕边流光；超过 250ms 仍在加载才渐现图框流光与暗玻璃胶囊。
+    lbOriginalVisualTimer = window.setTimeout(() => {
+      lbOriginalVisualTimer = 0;
+      if (seq !== lbSeq || lbOriginalState.status !== 'loading') return;
+      lbOriginalVisualShown = true;
+      $('#lightbox').dataset.origVisual = '1';
+      placeOriginalStatus();
+    }, LB_ORIGINAL_VISUAL_DELAY);
+  } else if (status === 'ready') {
+    const hadVisual = lbOriginalVisualShown;
+    lbOriginalVisualShown = false;
+    lb.dataset.origVisual = '0';
+    if (hadVisual && !prefersReducedMotion() && !document.documentElement?.classList?.contains('motion-off')) {
+      lb.classList.remove('is-orig-just-ready');
+      void lb.offsetWidth;
+      lb.classList.add('is-orig-just-ready');
+      placeOriginalStatus();
+      lbOriginalFlashTimer = window.setTimeout(() => {
+        lbOriginalFlashTimer = 0;
+        if (seq === lbSeq) $('#lightbox')?.classList?.remove('is-orig-just-ready');
+      }, LB_ORIGINAL_FLASH_DURATION);
+    } else {
+      lb.classList.remove('is-orig-just-ready');
+    }
+  } else {
+    lbOriginalVisualShown = false;
+    lb.dataset.origVisual = '0';
+    lb.classList.remove('is-orig-just-ready');
+  }
   const statusEl = $('#lightboxOriginalStatus');
   const tip = $('#lightboxTip') || document.querySelector?.('.lightbox-tip');
   const strip = $('#lightboxOrigStrip');
@@ -1717,7 +1794,7 @@ function applyOriginalPresentation(seq, status, readable, exampleModel, unverifi
     lbOriginalStatusTimer = window.setTimeout(() => {
       lbOriginalStatusTimer = 0;
       if (seq === lbSeq) statusEl.classList.add('is-faded');
-    }, 2000);
+    }, 2200);
   }
 }
 
@@ -1792,13 +1869,21 @@ export function renderLightbox() {
   }
   dropThumbPreload();
   clearTimeout(lbOriginalStatusTimer);
+  clearTimeout(lbOriginalVisualTimer);
+  clearTimeout(lbOriginalFlashTimer);
   lbOriginalStatusTimer = 0;
+  lbOriginalVisualTimer = 0;
+  lbOriginalFlashTimer = 0;
+  lbOriginalVisualShown = false;
   lbOriginalState = { status: '', readable: false };
   hideLightboxNotice({ immediate: true });
   closeLightboxMore();
   // 换词条或换图时按钮立刻回到原字，别把上一条的「已复制」带过来
   for (const button of document.querySelectorAll('#lightbox .copy-done')) clearCopyButton(button);
-  $('#lightbox').dataset.original = '';
+  const lbRoot = $('#lightbox');
+  lbRoot.dataset.original = '';
+  delete lbRoot.dataset.origVisual;
+  lbRoot.classList.remove('is-orig-loading', 'is-orig-just-ready');
   const img = $('#lightboxImg');
   const stage = $('#lightboxStage');
   $('#lightbox').classList.toggle('has-thumbs', lb.images.length > 1);

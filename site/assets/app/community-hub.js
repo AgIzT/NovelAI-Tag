@@ -663,10 +663,17 @@ function styleSourceRibbon({ node, item, refEntry }) {
 
 function paintCommunityCredit(entry, index) {
   const box = $('communityCreditLine');
-  if (!box) return;
-  box.hidden = !entry?.communityId;
-  box.replaceChildren();
-  if (box.hidden) return;
+  const metaEl = $('communityMetaLine');
+  const show = Boolean(entry?.communityId);
+  if (box) {
+    box.hidden = !show;
+    box.replaceChildren();
+  }
+  if (metaEl) {
+    metaEl.hidden = true;
+    metaEl.textContent = '';
+  }
+  if (!show) return;
   const name = entry.author || '匿名';
   const authorKey = communityAuthorKey(entry);
   const home = safeHttpUrl(entry.authorUrl);
@@ -682,8 +689,15 @@ function paintCommunityCredit(entry, index) {
     meta.push(new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' }).format(date) + (published ? ' 公开' : ' 投稿'));
   }
   if (fromProduction) meta.push('正式站公开作品');
-  box.innerHTML = byline + (home ? '<a href="' + esc(home) + '" target="_blank" rel="noopener">主页 ↗</a>' : '') +
-    '<span>' + esc(meta.filter(Boolean).join(' · ')) + '</span>';
+  const metaText = meta.filter(Boolean).join(' · ');
+  // 顶栏左侧只留作者身份与主页链接，不再把分类/模型/日期塞进同一行截断；元信息沉到标题下方与序号合一。
+  if (box) {
+    box.innerHTML = byline + (home ? '<a href="' + esc(home) + '" target="_blank" rel="noopener">主页 ↗</a>' : '');
+  }
+  if (metaEl && metaText) {
+    metaEl.textContent = metaText;
+    metaEl.hidden = false;
+  }
 }
 
 function isArtistReturnEntry({ entry, codexId }) {

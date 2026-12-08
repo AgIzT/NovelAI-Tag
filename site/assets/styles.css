@@ -3120,13 +3120,48 @@ body.dark .lightbox{background:rgba(7,9,15,.58);--lb-muted:var(--muted);--neg-in
 }
 /* 缩略条 74px 高、底边 18px，图片区再让出 12px 间距；改这里要同步 lightbox.js 的 LB_THUMBS_HEIGHT（= 底距 − 18） */
 .lightbox.has-thumbs .lightbox-stage{bottom:104px}
-/* left/bottom 是图片还没尺寸时的退路；有尺寸后 lightbox.js 用内联位置把它贴到图片左下角。 */
+/* 原图加载方案 A：图框外缘 2.5px 绕边强调色流光 + 就绪柔绿落定轻闪（零像素遮挡插画本体），
+   由 placeOriginalStatus 按 #lightboxImg 实测矩形对齐，250ms 防闪门控由 data-orig-visual 控制。 */
+.lightbox-orig-frame{
+  position:absolute;z-index:2;pointer-events:none;border-radius:14px;
+  opacity:0;transition:opacity var(--dur-medium) var(--ease-out);
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 26%,transparent),0 0 22px color-mix(in srgb,var(--accent) 24%,transparent);
+}
+.lightbox[data-orig-visual="1"] .lightbox-orig-frame[data-ready="1"]{opacity:1}
+.lightbox.is-orig-just-ready .lightbox-orig-frame[data-ready="1"]{opacity:1;box-shadow:none}
+.lightbox-orig-orbit{
+  position:absolute;inset:-2.5px;border-radius:16.5px;padding:2.5px;pointer-events:none;
+  opacity:0;transition:opacity var(--dur-medium) var(--ease-out);
+  background:conic-gradient(from var(--featured-spin),transparent 0%,color-mix(in srgb,var(--accent) 18%,transparent) 44%,color-mix(in srgb,var(--accent) 82%,#fff) 68%,var(--accent) 78%,transparent 92%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;
+  animation:featuredSpin 2.2s linear infinite;
+}
+.lightbox[data-orig-visual="1"] .lightbox-orig-frame[data-ready="1"] .lightbox-orig-orbit{opacity:1}
+.lightbox-orig-flash{
+  position:absolute;inset:-2.5px;border-radius:16.5px;pointer-events:none;opacity:0;
+  box-shadow:inset 0 0 0 2.5px var(--ok),0 0 24px color-mix(in srgb,var(--ok) 45%,transparent);
+}
+.lightbox.is-orig-just-ready .lightbox-orig-frame[data-ready="1"] .lightbox-orig-flash{
+  animation:origReadyLock var(--dur-story) var(--ease-out) forwards;
+}
+@keyframes origReadyLock{
+  0%{opacity:0;transform:scale(.992)}
+  28%{opacity:1;transform:scale(1)}
+  100%{opacity:0;transform:scale(1.012)}
+}
+.lightbox:is(.flying,.artist-peeking,.no-image) .lightbox-orig-frame{visibility:hidden;opacity:0}
+/* left/bottom 是图片还没尺寸时的退路；有尺寸后 lightbox.js 用内联位置把它贴到图片左下角。
+   采用深色图面玻璃（--mat-onimage-* 同族），在亮白底和深色氛围插画上都能清晰读出。 */
 .lightbox-original-status{
-  position:absolute;z-index:3;left:12px;bottom:12px;min-height:28px;display:flex;align-items:center;gap:6px;
-  border:1px solid var(--mat-frost-line);border-radius:999px;padding:5px 11px;
-  color:var(--muted);font-size:12px;font-weight:800;line-height:1;
-  pointer-events:none;opacity:1;transition:opacity var(--dur-short) ease;
-  background:var(--mat-frost-bg);-webkit-backdrop-filter:var(--mat-frost-filter);backdrop-filter:var(--mat-frost-filter);box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
+  position:absolute;z-index:3;left:12px;bottom:12px;min-height:28px;max-width:calc(100% - 24px);
+  display:flex;align-items:center;gap:7px;
+  border:1px solid rgb(255 255 255 / .18);border-radius:999px;padding:6px 12px;
+  color:#f8fafc;font-size:12px;font-weight:750;line-height:1.15;white-space:nowrap;
+  pointer-events:none;opacity:1;transform:translateY(0) scale(1);
+  transition:opacity var(--dur-medium) var(--ease-out),transform var(--dur-medium) var(--ease-spring),background var(--dur-short),border-color var(--dur-short),color var(--dur-short);
+  background:rgb(18 20 28 / .68);-webkit-backdrop-filter:var(--mat-onimage-filter);backdrop-filter:var(--mat-onimage-filter);
+  box-shadow:0 8px 24px rgb(0 0 0 / .28),inset 1px 1px 0 rgb(255 255 255 / .22),inset -1px -1px 0 rgb(255 255 255 / .08);
 }
 /* 「继续上次」卡片：电脑端顶替侧栏底的小贴士（.is-docked），侧栏收起或手机端浮在底边（.is-floating），
    手机上让开右侧悬浮按钮列。整张卡点了就继续，右上角只管本次关闭；以后不提示的开关在「浏览记录」里。 */
@@ -3163,19 +3198,33 @@ body.dark .lightbox{background:rgba(7,9,15,.58);--lb-muted:var(--muted);--neg-in
   background:var(--mat-frost-bg);-webkit-backdrop-filter:var(--mat-frost-filter);backdrop-filter:var(--mat-frost-filter);box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
 }
 .lightbox-original-status[hidden]{display:none!important}
-.lightbox-original-status[data-state="ready"]{color:#3d8b5d}
-.lightbox-original-status[data-state="failed"]{color:var(--new)}
-.lightbox-original-status.is-faded{opacity:0}
-.lightbox-original-status[data-state="loading"]{color:var(--accent)}
+.lightbox[data-orig-visual="0"] .lightbox-original-status[data-state="loading"]{opacity:0;transform:translateY(5px) scale(.96)}
+.lightbox-original-status[data-state="ready"]{background:rgb(12 46 34 / .78);border-color:rgb(61 213 152 / .42);color:#b7f7d8}
+.lightbox-original-status[data-state="failed"]{background:rgb(62 18 28 / .82);border-color:rgb(255 107 129 / .44);color:#ffc2cb}
+.lightbox-original-status.is-faded{opacity:0;transform:translateY(4px) scale(.97)}
+.lightbox-original-status[data-state="loading"]{color:#f8fafc}
 /* 和全站等待动画同一个点阵（ui-kit.css 的 .ui-loader），伪元素直接套它的关键帧和几何；
    不播动画时整个藏起来，字已经写着在加载 */
 .lightbox-original-status[data-state="loading"]::before{
-  content:"";--ld-ink:currentColor;--ld-dim:color-mix(in srgb,currentColor 22%,transparent);
+  content:"";--ld-ink:currentColor;--ld-dim:color-mix(in srgb,currentColor 26%,transparent);
   flex:none;font-size:12px;width:.1875em;height:.1875em;margin:0 .625em .625em 0;border-radius:1px;
   animation:uiLoaderMatrix 1.4s linear infinite;
 }
-@media (prefers-reduced-motion:reduce){.lightbox-original-status::before{animation:none;content:none}}
+@media (prefers-reduced-motion:reduce){
+  .lightbox-original-status,.lightbox-orig-frame,.lightbox-orig-orbit,.lightbox-orig-strip::after{transition:none!important}
+  .lightbox-original-status::before{animation:none;content:none}
+  .lightbox-orig-orbit{animation:none;background:var(--accent)}
+  .lightbox[data-orig-visual="1"] .lightbox-orig-frame[data-ready="1"] .lightbox-orig-orbit{opacity:.55}
+  .lightbox-orig-flash{animation:none!important;opacity:0!important}
+  .lightbox-orig-strip::after{animation:none;left:0;width:100%}
+  .lightbox[data-orig-visual="1"] .lightbox-orig-strip[data-state="loading"]::after{opacity:.4}
+  .lightbox.is-orig-loading #lightboxImg{filter:none}
+}
 .motion-off .lightbox-original-status::before{animation:none;content:none}
+.motion-off .lightbox-orig-orbit{animation:none;background:var(--accent)}
+.motion-off .lightbox-orig-flash{animation:none!important;opacity:0!important}
+.motion-off .lightbox-orig-strip::after{animation:none;left:0;width:100%}
+.motion-off .lightbox.is-orig-loading #lightboxImg{filter:none}
 .lightbox[data-original="loading"] #lightboxImg{cursor:progress}
 .lightbox[data-original="ready"] #lightboxImg{cursor:grab}
 /* 原图没加载完就拖时拦下拖动，在图中央说明原因；文字由 lightbox.js 写入，清空即收起。 */
@@ -3194,8 +3243,9 @@ body.dark .lightbox{background:rgba(7,9,15,.58);--lb-muted:var(--muted);--neg-in
 #lightboxImg{
   max-width:100%;max-height:100%;width:auto;height:auto;display:block;
   border-radius:14px;box-shadow:0 10px 32px rgba(10,15,35,.2);
-  cursor:default;
+  cursor:default;transition:filter var(--dur-long) var(--ease-out);
 }
+.lightbox.is-orig-loading #lightboxImg{filter:contrast(.985) saturate(.96)}
 .lightbox-stage.has-card-preview{container-type:size}
 .lightbox-stage.has-card-preview #lightboxImg{
   width:min(100%,var(--lb-visible-width,var(--lb-preview-width)),calc(100cqh * var(--lb-preview-aspect)));
@@ -3204,7 +3254,7 @@ body.dark .lightbox{background:rgba(7,9,15,.58);--lb-muted:var(--muted);--neg-in
 /* 原图更大时，等飞图交接后再平滑展开到它能显示的尺寸。 */
 .lightbox:not(.flying):not(.lb-settling) .lightbox-stage.has-card-preview #lightboxImg{
   --lb-visible-width:var(--lb-original-width);
-  transition:width var(--dur-medium) var(--ease-out);
+  transition:width var(--dur-medium) var(--ease-out),filter var(--dur-long) var(--ease-out);
 }
 .lightbox.flying #lightboxImg{visibility:hidden}
 .lb-fly{
@@ -3246,10 +3296,11 @@ body.dark .lightbox-info{border-color:rgba(255,255,255,.12)}
 .lb-fold .lb-fold-panel{width:16px;height:16px;stroke-width:var(--ic-stroke,1.85)}
 .lb-fold-pane{fill:currentColor;stroke:none;opacity:.35}
 .lightbox.folded .lb-fold-pane{opacity:0}
-/* ---------- 灯箱头部与分级操作（2026-12-07 改版：顶栏图标组 + 原图条 + 「⋯」菜单） ---------- */
+/* ---------- 灯箱头部与分级操作（2026-12-08 改版：顶栏只留身份+表态 / 标题独占整宽 / 轻元信息合一 / 原图条+微光轨） ---------- */
 .lightbox-topbar{
-  display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;min-width:0;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;min-width:0;
 }
+.lightbox-topbar:not(:has(.lightbox-identity > :not([hidden]))):not(:has(.lightbox-actions:not([hidden]))){display:none}
 .lightbox-identity{display:flex;align-items:center;gap:6px;min-width:0;flex:1}
 .lightbox-path-line{
   position:relative;padding-left:18px;font-size:11.5px;font-weight:650;color:var(--muted);
@@ -3262,17 +3313,22 @@ body.dark .lightbox-info{border-color:rgba(255,255,255,.12)}
   mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 5.5A2.5 2.5 0 0 1 7 3h11.5v17H7a2.5 2.5 0 0 1-2.5-2.5v-12Z'/%3E%3Cpath d='M8.5 3v17'/%3E%3C/svg%3E") center/contain no-repeat;
 }
 .lightbox-path-line[hidden]{display:none}
-.lightbox-title-row{
-  display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:8px;
+.lightbox-head h2{font-size:18px;line-height:1.32;margin:0 0 8px;min-width:0;word-break:break-word}
+/* 统一轻元信息行：社区「分类 · 模型 · 日期」与「第 N / M 条」合一沉在标题下方，标题得以 100% 独占整宽 */
+.lightbox-submeta{
+  display:flex;flex-wrap:wrap;align-items:center;gap:2px 0;margin:-4px 0 9px;
+  font-size:11.5px;font-weight:600;line-height:1.45;color:var(--lb-muted,var(--muted));
+  font-variant-numeric:tabular-nums;
 }
-.lightbox-head h2{font-size:18px;line-height:1.32;margin:0;min-width:0;word-break:break-word}
-/* 序号轻缀标题右侧，不再另占黄金一行 */
-.lightbox-meta{
-  flex:none;font-size:11.5px;font-weight:600;color:var(--muted);
-  font-variant-numeric:tabular-nums;white-space:nowrap;
-}
+.lightbox-submeta:not(:has(> :not([hidden]):not(:empty))){display:none}
+.lightbox-submeta-item{min-width:0;overflow-wrap:anywhere}
+.lightbox-submeta-item[hidden],.lightbox-submeta-item:empty{display:none}
+.lightbox-meta{flex:none;white-space:nowrap}
 .lightbox-meta:empty{display:none}
-.lightbox-sublinks{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:-2px 0 10px}
+.lightbox-submeta-item:not([hidden]):not(:empty) + .lightbox-meta:not(:empty)::before{
+  content:"·";margin:0 6px;opacity:.55;
+}
+.lightbox-sublinks{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:-2px 0 9px}
 .lightbox-sublinks:not(:has(> :not([hidden]))){display:none}
 .lightbox-credit{
   display:inline-flex;align-items:center;gap:5px;margin:0;padding:2px 0;
@@ -3281,14 +3337,26 @@ body.dark .lightbox-info{border-color:rgba(255,255,255,.12)}
 a.lightbox-credit:hover{text-decoration:underline}
 .lightbox-credit svg{width:13px;height:13px;flex:none;stroke:currentColor;stroke-width:2;fill:none}
 
-/* 3 合 1 原图状态条：Atlas 双色线稿语义图标 + 3×3 噪点加载。
-   所有状态都只是一行小字加「查看原图」，不加框；状态靠图标颜色区分（就绪绿、重绘放大橙、失败红、加载中主题色、无原图灰）。
-   参数未验证的上传图（upload）和无原图一样用灰色缩略图图标，不跟原图共用。 */
+/* 3 合 1 原图状态条：Atlas 双色线稿语义图标 + 3×3 噪点加载 + 加载态底部 2px 强调色微光轨。
+   无框单行排版，状态靠图标颜色区分（就绪绿、重绘放大橙、失败红、加载中主题色、无原图灰）。 */
 .lightbox-orig-strip{
+  position:relative;overflow:hidden;
   display:flex;align-items:center;justify-content:space-between;gap:10px;
-  padding:0;margin:-4px 0 10px;
+  padding:0 0 4px;margin:0 0 10px;
   border:0;background:transparent;
 }
+.lightbox-orig-strip::after{
+  content:"";position:absolute;left:0;bottom:0;width:42%;height:2px;border-radius:999px;
+  opacity:0;pointer-events:none;
+  background:linear-gradient(90deg,transparent,var(--accent),transparent);
+  animation:origRailSlide 1.4s ease-in-out infinite;
+  transition:opacity var(--dur-short) var(--ease-out);
+}
+@keyframes origRailSlide{
+  0%{transform:translateX(-110%)}
+  100%{transform:translateX(260%)}
+}
+.lightbox[data-orig-visual="1"] .lightbox-orig-strip[data-state="loading"]::after{opacity:1}
 .lightbox-orig-strip[hidden]{display:none!important}
 .lightbox-orig-info{display:flex;align-items:center;gap:6px;min-width:0;flex:1}
 .lightbox-orig-ico{
@@ -3486,24 +3554,26 @@ a.lightbox-credit:hover{text-decoration:underline}
 .section-head button:is(.tag-zh-toggle,.sd-preview-toggle,.prompt-selection-toggle)[aria-pressed="true"]::after{
   transform:scaleX(1);opacity:1;
 }
-/* 标题行放不下时：小节名和复制按钮留在第一行，阅读开关整组换到第二行靠右，不让复制按钮单独掉下去。
-   只给带开关的正向 / 负面小节设容器，免得影响其它小节的尺寸计算。门槛按 2026-12-07 实测宽度再留约 20px 余量：
-   正向「中文对照 + 选择 tag + 复制」约 275px，再加 SD 预览约 330px；负面「SD 预览 + 选择 tag + 复制」约 246px。
-   电脑两栏每栏约 300px、手机约 340px，所以平时都是一行，只有打开 SD 预览设置后的正向小节会换行。 */
+/* 标题行放不下时：小节名和复制主钮留在第一行两端，阅读开关整组换到第二行靠左紧贴标题下沿（消除右飘空洞）。
+   正向「中文对照 + 选择 tag + 复制正向」约 272px，在原 340px 栏宽（内容 ~288–294px）下也能稳坐一行；
+   仅在极窄分屏（< 280px）或开 SD 预览（< 336px）时折到第二行并左对齐。 */
 .lightbox-section:has(> .section-head > :is(.tag-zh-toggle,.sd-preview-toggle)){container:lb-prompt / inline-size}
-@container lb-prompt (max-width:349px){
+@container lb-prompt (max-width:336px){
+  .section-head:has(> .tag-zh-toggle):has(> .sd-preview-toggle:not([hidden])){justify-content:flex-start}
   .section-head:has(> .tag-zh-toggle):has(> .sd-preview-toggle:not([hidden])) > .section-label{order:-2}
   .section-head:has(> .tag-zh-toggle):has(> .sd-preview-toggle:not([hidden])) > button:not(.tag-zh-toggle,.sd-preview-toggle,.prompt-selection-toggle){order:-1}
   .section-head:has(> .tag-zh-toggle):has(> .sd-preview-toggle:not([hidden]))::after{content:"";order:0;flex-basis:100%;height:0}
   .section-head:has(> .tag-zh-toggle):has(> .sd-preview-toggle:not([hidden])) > :is(.tag-zh-toggle,.sd-preview-toggle,.prompt-selection-toggle){order:1}
 }
-@container lb-prompt (max-width:294px){
+@container lb-prompt (max-width:280px){
+  .section-head:has(> .tag-zh-toggle){justify-content:flex-start}
   .section-head:has(> .tag-zh-toggle) > .section-label{order:-2}
   .section-head:has(> .tag-zh-toggle) > button:not(.tag-zh-toggle,.sd-preview-toggle,.prompt-selection-toggle){order:-1}
   .section-head:has(> .tag-zh-toggle)::after{content:"";order:0;flex-basis:100%;height:0}
   .section-head:has(> .tag-zh-toggle) > :is(.tag-zh-toggle,.sd-preview-toggle,.prompt-selection-toggle){order:1}
 }
-@container lb-prompt (max-width:265px){
+@container lb-prompt (max-width:260px){
+  .section-head:has(> .sd-preview-toggle:not([hidden])){justify-content:flex-start}
   .section-head:has(> .sd-preview-toggle:not([hidden])) > .section-label{order:-2}
   .section-head:has(> .sd-preview-toggle:not([hidden])) > button:not(.tag-zh-toggle,.sd-preview-toggle,.prompt-selection-toggle){order:-1}
   .section-head:has(> .sd-preview-toggle:not([hidden]))::after{content:"";order:0;flex-basis:100%;height:0}
