@@ -49,6 +49,11 @@ export function loadDialogStyles() {
   return dialogStylesPromise;
 }
 
+// 触屏没有拖放，空投稿框只说「点此选择」。
+export function pickImageLabel() {
+  return globalThis.matchMedia?.('(pointer:coarse)').matches ? '点此选择成品图' : '拖入成品图，或点此选图';
+}
+
 export function sourceLabel(meta) {
   if (!meta) return '未读到参数 · 手动填写';
   const source = meta.model || meta.source || '原图';

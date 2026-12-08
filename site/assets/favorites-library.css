@@ -144,6 +144,11 @@
   .favorites-folder-more { opacity: 1; width: 44px; height: 44px; margin-right: 0; }
   .favorites-library-view .main { padding-bottom: 140px; }
 }
+/* 手机上不显示整理按钮，角标回到图面左上角；批量整理时勾选框占左上角，角标挪到它下面。 */
+@media (max-width: 600px) {
+  .favorite-library-card .card-badges { top: 8px; }
+  body.favorites-selecting .favorite-library-card .card-badges { top: 38px; }
+}
 @media (max-width: 420px) {
   .favorites-dialog-footer { flex-wrap: wrap; }
   .favorites-heading .favorites-count { font-size: 11px; }

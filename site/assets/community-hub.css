@@ -305,7 +305,15 @@ body.community-zone-nsfw .hub-nav-head small.hub-zone-name { color:var(--new) }
 }
 @media(max-width:600px) {
   .topbar:has(.hub-mode-rail) { gap:4px;padding-inline:6px }
-  .topbar:has(.hub-mode-rail) .topbar-actions .icon-btn,.topbar:has(.hub-mode-rail) .mobile-search-btn { width:30px }
+  /* 法典 / 社区双胶囊不撑满，搜索钮连同右侧按钮组一起靠右，不在右边留空。
+     图标按 34px 触控宽起步，放不下时一起收窄，最窄 27px；不再按屏宽写死窄宽。 */
+  .topbar:has(.hub-mode-rail) .mobile-search-btn { margin-left:auto }
+  .topbar:has(.hub-mode-rail) .hub-mode-rail { flex-shrink:0 }
+  .topbar:has(.hub-mode-rail) .topbar-actions { flex:0 1 auto;min-width:0;gap:2px }
+  .topbar:has(.hub-mode-rail) .topbar-actions > :is(.announce-wrap,.more-wrap) { display:flex;flex:0 1 auto;min-width:0 }
+  .topbar:has(.hub-mode-rail) :is(.menu-btn,.mobile-search-btn,.topbar-actions .icon-btn,.sd-badge) {
+    flex:0 1 var(--topbar-control-h);width:var(--topbar-control-h);min-width:27px;
+  }
   .hub-mode-rail #codexBtn { flex:none;max-width:89px;min-width:62px }
   .hub-mode-rail #codexBtnText,.hub-mode-rail #communityAtlasBack { display:none }
   .hub-mode-rail #communityAtlasCompact { display:inline-block }
@@ -314,19 +322,17 @@ body.community-zone-nsfw .hub-nav-head small.hub-zone-name { color:var(--new) }
 }
 @media(max-width:375px) {
   .topbar:has(.hub-mode-rail) { gap:2px;padding-inline:4px }
-  .topbar:has(.hub-mode-rail) .topbar-actions { gap:0 }
-  .topbar:has(.hub-mode-rail) .icon-btn { width:29px }
   .hub-mode-rail #codexBtn,.hub-mode-rail .hub-entry { padding-inline:5px;gap:3px }
-  .topbar:has(.hub-mode-rail) .topbar-actions .icon-btn,.topbar:has(.hub-mode-rail) .mobile-search-btn { width:27px }
 }
 @media(max-width:345px) {
   .topbar:has(.hub-mode-rail) { gap:1px;padding-inline:3px }
+  .topbar:has(.hub-mode-rail) .topbar-actions { gap:0 }
   .hub-mode-rail #communityAtlasCompact { display:none }
   .hub-mode-rail #communityAtlasNarrow { display:inline-block }
   .hub-mode-rail #codexBtn { min-width:0;gap:2px }
   .hub-mode-rail #codexBtn,.hub-mode-rail .hub-entry { padding-inline:4px }
   .hub-mode-rail .codex-arrow { width:9px }
-  .topbar:has(.hub-mode-rail) .topbar-actions .icon-btn,.topbar:has(.hub-mode-rail) .mobile-search-btn { width:25px }
+  .topbar:has(.hub-mode-rail) :is(.menu-btn,.mobile-search-btn,.topbar-actions .icon-btn,.sd-badge) { min-width:25px }
 }
 @media(min-width:601px) and (max-width:860px) {
   .hub-mode-rail #codexBtn { padding-inline:6px }
@@ -362,13 +368,16 @@ body.community-zone-nsfw .hub-nav-head small.hub-zone-name { color:var(--new) }
   .hub-topic { padding:10px 12px;gap:8px }
   .hub-topic-copy { gap:4px 8px }
   .hub-topic-tools .hub-chip,.hub-topic-tools .hub-primary { padding:4px 9px }
-  .hub-spotlight { grid-template-columns:minmax(0,1fr);gap:8px;padding:10px;border-radius:18px }
-  .hub-spot-image { aspect-ratio:16/9 }
-  .hub-spot-image img { object-position:50% 36% }
-  .hub-spot-copy { gap:4px }
-  .hub-spot-copy h2 { font-size:17px }
-  .hub-spot-copy p { padding:5px 8px }
-  .hub-spot-copy footer { margin-top:4px }
+  /* 手机横卡：左侧保留竖图构图的小图，右侧文字，首屏不再被 16:9 大图占掉一半。 */
+  .hub-spotlight { grid-template-columns:96px minmax(0,1fr);gap:10px;padding:10px;border-radius:18px }
+  .hub-spot-image { border-radius:12px }
+  .hub-spot-image b { top:5px;left:5px;padding:1px 6px;font-size:10px }
+  .hub-spot-copy { gap:3px }
+  .hub-spot-en { display:none }
+  .hub-spot-copy h2 { font-size:15.5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden }
+  .hub-spot-copy p { padding:4px 7px;font-size:11.5px }
+  .hub-spot-copy p span { -webkit-line-clamp:1 }
+  .hub-spot-copy footer { margin-top:4px;gap:6px }
   .hub-spot-tools button { padding:4px 8px }
   .hub-creator { padding:12px }
   .hub-creator-tools { margin-left:0 }

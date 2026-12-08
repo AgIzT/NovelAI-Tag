@@ -12,7 +12,7 @@ import { claimOutcomeLabel, claimOwnerRecords, saveOwnerRecord } from './owner-r
 import { editProfileForSubmissions, loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
 import { effectiveDisplayName } from '../app/account-profile.js';
 import { encodeSubmissionPreview, imageDraft, sensitiveHint, submissionBody, titleFor } from './compose-core.js';
-import { bylineAvatarHtml, categoryReason, characterEditor, sourceLabel } from './compose-display.js';
+import { bylineAvatarHtml, categoryReason, characterEditor, pickImageLabel, sourceLabel } from './compose-display.js';
 import { $, $$, escHtml } from './utils.js';
 
 let submitMask;
@@ -530,7 +530,7 @@ function paintBusy() {
     const compact = files.length > 0;
     const pickText = parsing ? (compact ? '读取中…' : '正在读取图片…')
       : compact ? (files.length >= LIMITS.imageCount ? `已满 ${LIMITS.imageCount} 张` : (mode === 'batch' ? '继续添加图片' : '加图'))
-        : '拖入成品图，或点此选图';
+        : pickImageLabel();
     if (dropLabel.textContent !== pickText) dropLabel.textContent = pickText;
   }
   button.disabled = busy || parsing > 0;

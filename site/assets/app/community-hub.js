@@ -329,7 +329,7 @@ function renderHub() {
       featured.perImagePrompts && featured.images?.length > 1 && featured.images.length + ' 张套图逐图留参'].filter(Boolean);
     spotlightMarkup = '<button type="button" class="hub-spot-image" data-hub-open="' + esc(featured.id) + '">' +
       (cover ? '<img src="' + esc(cover) + '" alt="' + esc(featured.title) + '">' : '') + '<b>精选</b></button><div class="hub-spot-copy">' +
-      '<small><strong><span lang="en">TODAY · COMMUNITY PICK</span> · ' + (zone === 'nsfw' ? '今日 NSFW 精选' : '今日共创精选') + '</strong>' + features.map(s => '<span>' + esc(s) + '</span>').join('') + '</small><h2>' + esc(featured.title) + '</h2>' +
+      '<small><strong><span lang="en" class="hub-spot-en">TODAY · COMMUNITY PICK · </span>' + (zone === 'nsfw' ? '今日 NSFW 精选' : '今日共创精选') + '</strong>' + features.map(s => '<span>' + esc(s) + '</span>').join('') + '</small><h2>' + esc(featured.title) + '</h2>' +
       (coverPrompts.tags ? '<p><span>' + esc(coverPrompts.tags) + '</span></p>' : '') + '<footer><div class="hub-spot-author">' +
       (featured.author && featuredAuthorKey ? '<button type="button" class="hub-author-chip ui-press" data-hub-filter="author" data-value="' + esc(featuredAuthorKey) +
         '">' + creatorAvatarHtml(featured, 'hub-chip-avatar') + '<span>' + esc(featured.author) + '</span></button>' : '<span>匿名投稿</span>') +

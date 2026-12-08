@@ -370,6 +370,8 @@ function ensureMask() {
           '<button class="ui-press dialog-close" type="button" data-my-submissions-close aria-label="关闭">×</button>' +
         '</div>' +
       '</header>' +
+      // 统计、筛选和列表同在 msb-body 里：电脑上列表区单独滚动；窄屏整块一起滚，只留标题栏
+      '<div class="msb-body">' +
       '<div class="msb-kpi-strip" role="group" aria-label="按状态筛选">' +
         '<button type="button" class="msb-kpi" data-owner-filter="" aria-pressed="true"><span>全部投稿</span><strong data-kpi-count="all">0</strong></button>' +
         '<button type="button" class="msb-kpi" data-owner-filter="approved" aria-pressed="false"><span>已公开</span><strong data-kpi-count="approved">0</strong></button>' +
@@ -399,6 +401,7 @@ function ensureMask() {
       '<div class="msb-stage">' +
         '<div class="msb-grid-wrap msb-scroll"><div class="my-submissions-list"></div></div>' +
         '<div class="msb-drawer-host" data-drawer-host></div>' +
+      '</div>' +
       '</div>' +
       '<div class="msb-live-bar is-empty">' +
         '<span data-owner-message role="status" aria-live="polite"></span>' +
@@ -1102,6 +1105,8 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
   const list = root.querySelector('.my-submissions-list');
   const gridWrap = root.querySelector('.msb-grid-wrap');
   const prevGridScroll = gridWrap?.scrollTop || 0;
+  const msbBody = root.querySelector('.msb-body');
+  const prevBodyScroll = msbBody?.scrollTop || 0;
   const prevDrawerBody = root.querySelector('.msb-drawer-body');
   const prevDrawerScroll = prevDrawerBody?.scrollTop || 0;
 
@@ -1243,6 +1248,7 @@ export function renderMySubmissions({ preserveEditor = false } = {}) {
     }
   }
   if (gridWrap && prevGridScroll) gridWrap.scrollTop = prevGridScroll;
+  if (msbBody && prevBodyScroll) msbBody.scrollTop = prevBodyScroll;
   const nextDrawerBody = root.querySelector('.msb-drawer-body');
   if (preserveEditor && nextDrawerBody && prevDrawerScroll) nextDrawerBody.scrollTop = prevDrawerScroll;
 

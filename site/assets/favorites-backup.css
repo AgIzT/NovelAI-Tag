@@ -112,7 +112,8 @@
    本文件只留这个弹窗的排布差异。「确认覆盖」改用 .is-danger 的语义红（不随主题换）。 */
 .favorites-backup-primary{flex:none}
 
-.favorites-backup-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:14px 0 0}
+/* 统计格按条目数自动排：只有一项时占满整行，不留半边空格 */
+.favorites-backup-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:9px;margin:14px 0 0}
 .favorites-backup-stats>div{
   min-width:0;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--tagbg);
 }
@@ -273,11 +274,12 @@ label.favorites-backup-file:has(+ .favorites-backup-file-input:focus-visible){ou
 .clipboard-fallback-footer{justify-content:flex-end}
 .clipboard-fallback-footer .favorites-backup-status{margin-right:auto}
 
-@media(max-width:520px){
+/* 与全站手机断点一致：600px 起贴底；底边让出手势条 */
+@media(max-width:600px){
   .favorites-migration-banner{align-items:stretch;flex-direction:column;gap:10px;padding:13px}
   .favorites-migration-banner-actions{width:100%}
   .favorites-migration-banner-actions .favorites-backup-primary{flex:1}
-  .favorites-backup-mask{align-items:end;padding:8px}
+  .favorites-backup-mask{align-items:end;padding:8px 8px max(8px,env(safe-area-inset-bottom))}
   .favorites-backup-dialog{max-height:calc(100dvh - 16px);border-radius:20px 20px 12px 12px}
   .favorites-backup-header{padding:17px 54px 14px 16px}
   .favorites-backup-mark{width:38px;height:38px;border-radius:12px;font-size:19px}
@@ -293,6 +295,8 @@ label.favorites-backup-file:has(+ .favorites-backup-file-input:focus-visible){ou
   .favorites-pickup-code{font-size:24px}
   .favorites-backup-footer{align-items:stretch;flex-direction:column;gap:7px;padding:10px 14px}
   .favorites-backup-footer .favorites-backup-primary{width:100%}
+  /* 还没读到备份（没有预览、没有提示）时，灰着的「恢复收藏」底栏不占地方 */
+  #favoritesBackupPanel:has(#favoritesImportPreview[hidden]) .favorites-backup-footer:has(#favoritesRestoreBtn:disabled):has(#favoritesBackupError[hidden]):has(#favoritesBackupStatus:empty){display:none}
   .clipboard-fallback-text{min-height:180px}
   .clipboard-fallback-actions{width:100%;display:grid;grid-template-columns:1fr 1fr}
   .clipboard-fallback-footer .favorites-backup-status{text-align:center;margin-right:0}

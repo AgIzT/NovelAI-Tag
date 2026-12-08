@@ -53,6 +53,8 @@
 | `codex_note_pack.py` | 无损备注模板去重：把法典 JSON 里大量重复的完整备注和带变量槽的模板备注（画师名 / 种子）归入顶层 `noteTemplates`，`entry.note` 存下标或 `[下标, 变量…]`，稀有/手写备注保持原字符串；`--unpack --apply` 可随时无损还原；发布数据链自动跑 | 默认只打印计划、不改文件；`--apply` 原子回写 `site/data/<id>.json`（不改外部源书，不联网） |
 | `check_cache_buster.py` | 守卫：确认 JS/CSS 无 `?v=` 缓存号残留（改 JS/CSS 后必跑） | 只读 |
 | `check_motion_tokens.py` | 守卫：CSS 动效时长和曲线都用 `tokens.css` 的统一节奏变量（改动效后跑；`--apply` 按分档自动换成变量） | 默认只读；`--apply` 改写 CSS |
+| `check_mobile_css.py` | 守卫：静态扫 CSS 里四类手机端写法（容器下所有 button 撑到 ≥40px、裸 `vh`、手机贴底 fixed 件缺安全区、421–899px 表外断点）；带基线 `tools/fixtures/mobile_css_baseline.json` 只拦新增，修掉存量后 `--update-baseline` 收小；quick / ci 档已含 | 默认只读；`--update-baseline` 改写基线 |
+| `verify_mobile_layout.py` | 手机布局巡检：起隔离的共创预览（`--atlas`）和无头 Chrome，触屏模拟下在 360 / 375 / 430 宽与 375×667 量首页、更多菜单、侧栏、搜索与筛选、紧凑档、灯箱、画师详情、社区绘集、收藏页，报横向溢出、过大的小字胶囊、过小点击区（伪元素外扩算在内）、悬浮钮压面板、顶栏右空、搜索可输入宽度、双实色主按钮、卡底过高、首卡过低等；约 1 分钟，报告和截图在 `output/mobile-layout/`；基线 `tools/fixtures/mobile_layout_baseline.json` 只拦新增，`--only` 跑部分页面 | 只读，写测试输出；不碰真实账号与生产 |
 | `preview_server.py` | 本地预览 `site/`（带 no-store + `/originals/` 映射；WebP 在站内与原图路由显式使用 `image/webp`；`/share/` 深链只发 App 外壳，验 OG 卡片请用 wrangler pages dev） | 只读网络服务 |
 | `preview_blocking.py` | **🔒 试用已结束**：PR #31 已合并，独立 worktree 与 `fadian-blocking` 配置已清理；原双击入口依赖该配置，后续预览使用主项目 `preview_server.py` 与 `fadian` 配置 | 历史只读预览入口，配置退役后不再使用 |
 | `test_content_blocking.mjs` | 屏蔽词边界、角色/套图正向、稳定身份兼容、保存/恢复/暂停与存储异常回归 | 只读，使用内存测试存储 |

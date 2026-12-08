@@ -869,6 +869,9 @@
   color: var(--text); font-size: 11.5px; line-height: 1.5;
 }
 
+/* 统计、筛选、提示带和舞台的外壳：电脑上不滚动，只有列表区滚 */
+.msb-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+
 /* 5. 主画廊舞台（网格 + 右侧抽屉宿主） */
 .msb-stage {
   position: relative;
@@ -1243,14 +1246,28 @@
   .msb-head { padding: 10px 12px 10px 14px; min-height: 50px; }
   .community-action-mask .my-submissions-panel .msb-head h2 { font-size: 16px; }
   .msb-identity { display: none; }
-  .msb-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .msb-kpi { padding: 8px 12px; border-bottom: 1px solid var(--line); }
-  .msb-kpi:nth-child(2n) { border-inline-end: 0; }
-  .msb-kpi:nth-child(n+3) { border-bottom: 0; }
-  .msb-toolbar { padding: 8px 12px; gap: 7px; }
+  /* 窄屏：四格统计排一行（数字在上），状态与排序并成一行可横滑；
+     统计、筛选和列表一起滚，只有标题栏和底部提示条固定。抽屉定位在面板上，不跟着滚。 */
+  .msb-body { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .msb-stage { display: block; overflow: visible; }
+  .msb-grid-wrap.msb-scroll { overflow: visible; }
+  .msb-kpi { flex-direction: column-reverse; align-items: flex-start; justify-content: flex-end; gap: 2px; padding: 7px 10px; }
+  .msb-kpi strong { font-size: 16px; }
+  .msb-kpi span { font-size: 11px; }
+  .msb-toolbar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; padding: 8px 12px; gap: 7px; }
+  .msb-filters {
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+  }
+  .msb-filters::-webkit-scrollbar { display: none; }
+  .msb-filters > * { flex: none; }
   .msb-tools-right { width: 100%; justify-content: space-between; }
   .msb-search-wrap { flex: 1 1 auto; width: auto; }
   .my-submissions-panel [data-claim-card], .my-submissions-panel [data-claim-report] { padding-inline: 12px; }
+  /* 提示文字可折行，按钮留在同一行，不单独掉到第二行 */
+  .my-submissions-panel [data-claim-card] { flex-wrap: nowrap; }
+  .my-submissions-panel [data-claim-card] > span { flex: 1 1 auto; }
   .msb-grid-wrap { padding: 10px 12px 14px; }
   .msb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
   .msb-media-status { left: 6px; top: 6px; padding: 2px 7px; font-size: 10px; }
@@ -1260,6 +1277,8 @@
   .msb-card-foot { padding: 7px 8px; }
   .msb-stage { position: static; }
   .msb-drawer-host { inset: 0 0 36px 0; z-index: 15; }
+  /* 底部提示条没有内容时高度为 0，抽屉贴到底，不留一道空缝 */
+  .my-submissions-panel:has(> .msb-live-bar.is-empty) .msb-drawer-host { bottom: 0; }
   .msb-drawer { width: 100%; border-inline-start: 0; }
   .msb-hero { grid-template-columns: 74px minmax(0, 1fr); gap: 11px; }
   .msb-hero-thumb { width: 74px; }
@@ -1274,7 +1293,9 @@
 @media (pointer: coarse) {
   .msb-filter-pill, .msb-seg-btn, .my-submissions-panel .owner-edit .sub-cat { min-height: 34px; }
   .msb-btn { min-height: 38px; }
-  .msb-btn.is-primary, .my-submissions-panel [data-claim-card] .panel-action { min-height: 42px; }
+  .msb-btn.is-primary { min-height: 42px; }
+  /* 提示带里的「登录」等是行内小动作，按胶囊档给 34px，字少时也不缩成圆球 */
+  .my-submissions-panel [data-claim-card] .panel-action { min-height: 34px; padding-inline: 12px; }
   .msb-icon-btn, .community-action-mask .my-submissions-panel .dialog-close { width: 40px; height: 40px; min-height: 40px; }
 }
 @media (max-width: 600px) {

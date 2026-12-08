@@ -218,8 +218,14 @@ html.motion-off .masonry > .card.hub-is-pick:not(.depth-live)::after { animation
   .hub-img-bar { padding:14px 6px 5px }
   .hub-img-specs { font-size:9.5px }
 }
+/* 触屏：卡片上的喜欢不吃 community-actions.css 的 44px 通配，心形和数字保持原尺寸，
+   用透明伪元素把点击区扩到 44px 高，不撑高卡片底栏；
+   左侧只外扩到与作者名之间的间隙为止，不吃作者的点击区。::after 留给点亮微环。 */
 @media (hover:none), (pointer:coarse) {
-  body .masonry .hub-card .hub-card-like { min-height:44px; padding-inline:7px }
+  body .masonry .hub-card .hub-card-like { min-height:0; padding-inline:7px }
+  body .masonry .hub-card .hub-card-like::before {
+    content:""; position:absolute; top:50%; left:-4px; right:-8px; height:44px; margin-top:-22px;
+  }
 }
 @media (prefers-reduced-motion:reduce) {
   .hub-detail-author,.hub-card .hub-source-ribbon,.hub-card .hub-byline,.hub-card .hub-card-like,.hub-card .card-img-wrap > .fav-btn { transition:none }

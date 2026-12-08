@@ -1,4 +1,4 @@
-import { loadDialogStyles } from './compose-display.js';
+import { loadDialogStyles, pickImageLabel } from './compose-display.js';
 import { LIMITS, NSFW_SUBMISSIONS_CLOSED } from './constants.js';
 
 export function mountSubmitDialog() {
@@ -36,7 +36,7 @@ export function mountSubmitDialog() {
         <div id="subEmptyWrap" class="compose-empty-wrap">
           <button id="subDrop" class="sub-drop ui-press" type="button">
             <span class="sub-drop-plus" aria-hidden="true">＋</span>
-            <strong aria-live="polite">拖入成品图，或点此选图</strong>
+            <strong aria-live="polite">${pickImageLabel()}</strong>
             <span>可粘贴图片 · 支持 1–6 张 PNG、JPEG 或 WebP，自动读取生成参数</span>
           </button>
         </div>

@@ -61,5 +61,14 @@
 .ap-rank-sample:hover{text-decoration:underline}
 .ap-section[hidden]{display:none}
 .ap-note{margin:0;color:var(--lb-muted,var(--muted));font-size:11.5px;line-height:1.6}
+/* 手机灯箱（断点同 styles.css 的灯箱窄屏）：底栏已有实色「复制正向」，画师卡里这颗同动作的按钮
+   照灯箱正文复制钮降为描边次钮；按钮按详情动作行 38px 给触控高度。 */
+@media (max-width:600px), (max-width:760px) and (orientation:portrait){
+  .ap-copy{min-height:38px;padding-inline:12px;border-color:var(--line);background:var(--tagbg);color:var(--text);box-shadow:none;font-weight:750}
+  .ap-copy:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);filter:none;box-shadow:none}
+  .ap-tag{padding-block:4px}
+  .ap-prompt-toggle{min-height:38px}
+  .ap-rank-sample{display:inline-flex;align-items:center;min-height:34px}
+}
 @media (prefers-reduced-motion:reduce){.ap-prompt-toggle::after{transition:none!important}}
 .motion-off .ap-prompt-toggle::after{transition:none!important}

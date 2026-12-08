@@ -3687,7 +3687,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
                 window.__qaReaderTarget=e.target.id;
                 window.__qaReaderTouchOffset=document.querySelector('#lightboxScroll').scrollTop;
               },{passive:true});
-              document.querySelector('#copyPositive').addEventListener('click',()=>window.__qaReaderClicks++);
+              document.querySelector('#tagZhToggle').addEventListener('click',()=>window.__qaReaderClicks++);
               window.__qaContinuousOpen();await document.fonts.ready;
               return {long:long.id,next:next.id,multi:multi.id};
             })()""",timeout=30)
@@ -3748,10 +3748,10 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             if value['reveal']<50:
                 raise CheckFailed(f'慢起滑仍被丢弃：{value}')
             reset()
-            pos=cdp.eval("(()=>{const r=document.querySelector('#copyPositive').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()")
+            pos=cdp.eval("(()=>{const r=document.querySelector('#tagZhToggle').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()")
             clicks=cdp.eval('window.__qaReaderClicks')
             value=sample('drag starts on button',stroke(pos['y'],pos['y']+120,8,x=pos['x']))
-            if cdp.eval('window.__qaReaderTarget')!='copyPositive' or value['reveal']<50 or cdp.eval('window.__qaReaderClicks')!=clicks:
+            if cdp.eval('window.__qaReaderTarget')!='tagZhToggle' or value['reveal']<50 or cdp.eval('window.__qaReaderClicks')!=clicks:
                 raise CheckFailed(f'按钮起滑被排除或误点击：{value}')
             # 平滑按钮滚动被新触摸立刻停住，保持手指不动时不能继续漂移。
             reset(visible=True)

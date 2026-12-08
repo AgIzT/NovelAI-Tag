@@ -1927,8 +1927,15 @@ body.site-search-head .card-dblclick-hint{display:none}
   .card-dblclick-hint,.card-dblclick-hint-ico::after,.card-dblclick-hint-arrow{animation:none;transition:none}
 }
 .motion-off .card-dblclick-hint,.motion-off .card-dblclick-hint-ico::after,.motion-off .card-dblclick-hint-arrow{animation:none;transition:none}
-@media (max-width:600px){
+/* 「双击放大」是鼠标操作：手机宽度和触屏设备（含平板、折叠屏展开）都不提示 */
+@media (max-width:600px),(pointer:coarse){
   .card-dblclick-hint{display:none}
+}
+/* 按钮字里提到拖放的，触屏换一句；两段字写在同一颗按钮里，只显示一段 */
+.pointer-coarse-text{display:none}
+@media (pointer:coarse){
+  .pointer-fine-text{display:none}
+  .pointer-coarse-text{display:inline}
 }
 .card-badges{
   position:absolute;top:8px;left:8px;z-index:6;display:flex;flex-direction:column;
@@ -2171,9 +2178,13 @@ body.density-compact .copy-hint{display:none}
   background:var(--mat-frost-bg);-webkit-backdrop-filter:var(--mat-frost-filter);backdrop-filter:var(--mat-frost-filter);box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
 }
 .float-btn:hover{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
-/* 法典选择器打开时让出右下角：面板挂在顶栏的层叠上下文里压不过这组按钮，
-   而手机线路图与窄桌面的四卷都会延伸到这个角落 */
-body:has(#codexMenu:not([hidden])) .float-btn{opacity:0;visibility:hidden;pointer-events:none}
+/* 顶栏里长出的面板打开时让出右下角：法典选择器、更多菜单、搜索筛选都挂在顶栏的层叠上下文里，
+   压不过这组按钮；手机线路图、窄屏筛选面板和长菜单都会延伸到这个角落。
+   手机上侧栏抽屉、收藏批量整理栏同理，「继续上次」浮条一起让开。 */
+body:has(#codexMenu:not([hidden]),#moreMenu:not([hidden]),#searchFilterPanel:not([hidden])) :is(.float-btn,.resume-prompt.is-floating){opacity:0;visibility:hidden;pointer-events:none}
+@media (max-width:600px){
+  body:is(:has(#sidebar:not(.closed)),.favorites-selecting) :is(.float-btn,.resume-prompt.is-floating){opacity:0;visibility:hidden;pointer-events:none}
+}
 .float-btn svg{width:20px;height:20px;stroke:currentColor;stroke-width:2.2;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .random-btn{opacity:1;visibility:visible;transform:none}
 /* 随机和中转站的位置固定（中转站是收录动画的落点），回顶只在最上面出现，不把别的按钮顶走 */
@@ -2716,6 +2727,8 @@ body.dark .feedback-flow li.is-paused .feedback-flow-label{color:#f6c15d}
 }
 body.dark .onboarding-scene{background:linear-gradient(135deg,var(--accent-soft),rgba(255,255,255,.05))}
 .onboarding-scene .ob-cur{position:absolute;left:0;top:0;width:18px;height:18px;z-index:7;filter:drop-shadow(0 1px 1.5px rgba(20,20,40,.35))}
+/* 触屏上没有鼠标箭头：只留卡片被点中的变化，不画移动的指针 */
+@media (pointer:coarse){.onboarding-scene .ob-cur{display:none}}
 .obs-1 .ob-grid{position:absolute;inset:17px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:7px}
 .obs-1 .ob-grid i{background:#fff;border:1.5px solid #dcdaf3;border-radius:7px;display:block}
 .obs-1 .ob-grid i.ob-t{animation:ob1t 3.4s ease-in-out infinite}
@@ -3082,13 +3095,13 @@ body.dark .archive-contrib.is-bilibili:hover{background:rgba(251,114,153,.14)}
   background:rgba(255,255,255,.14);color:#fff;font:inherit;font-size:12px;font-weight:850;white-space:nowrap;
 }
 .toast-action:hover,.toast-action:focus-visible{background:#fff;color:var(--accent);outline:none}
-/* 手机上账号底部弹窗、投稿等弹窗打开时，提示条挪到顶部，免得盖住弹窗底部的按钮 */
+/* 手机上账号底部弹窗、投稿、收藏备份等弹窗或收藏批量整理栏在底部时，提示条挪到顶部，免得盖住底部的按钮 */
 @media (max-width:600px){
-  body:has(.acct-modal-mask.show,.community-action-mask.show) .toast{
+  body:is(:has(.acct-modal-mask.show,.community-action-mask.show,.favorites-backup-mask.show),.favorites-selecting) .toast{
     top:calc(14px + env(safe-area-inset-top));bottom:auto;
     transform:translateX(-50%) translateY(-16px);
   }
-  body:has(.acct-modal-mask.show,.community-action-mask.show) .toast.show{transform:translateX(-50%) translateY(0)}
+  body:is(:has(.acct-modal-mask.show,.community-action-mask.show,.favorites-backup-mask.show),.favorites-selecting) .toast.show{transform:translateX(-50%) translateY(0)}
 }
 
 /* ---------- 灯箱（沉浸浮影 + 原位展开） ---------- */
@@ -3902,7 +3915,9 @@ a.lightbox-credit:hover{text-decoration:underline}
   /* 手机底栏复制正向后接出复制负面，同时收起心形以守住一行 4 槽 */
   .lightbox-actions.has-negative-followup [data-community-like-host]{display:none}
   .lightbox-actions.has-negative-followup > :is(#copyPositiveDock,#copyNegativeDock){flex:1 1 auto}
-  /* 手机吸底已有实色主复制钮，正文框头的 #copyPositive 降为轻描边次钮，避免双实色抢焦并保留直接可点性 */
+  /* 手机吸底已有「复制正向」，正文框头和画师卡里同一动作的复制钮不再重复显示；
+     选 tag 时底栏改成「复制所选」，正文这颗以轻描边次钮回来，负责复制全文。 */
+  #lightbox:has(#copyPositiveDock:not([hidden])):not(:has(#lightboxInfo pre.prompt-selecting)) #lightboxInfo :is(.lightbox-column-main .section-head button#copyPositive,.ap-copy){display:none}
   .lightbox-column-main .section-head button#copyPositive{
     border:1px solid var(--line);background:var(--tagbg);color:var(--text);box-shadow:none;font-weight:750;
   }
@@ -4010,6 +4025,8 @@ a.lightbox-credit:hover{text-decoration:underline}
     height:48px;border-radius:18px;padding-left:118px;padding-right:130px;
     box-shadow:var(--shadow);
   }
+  /* 还没输入时清空键不显示，右侧只给筛选键留位，把清空键那段还给输入区 */
+  .search-wrap:has(.search-clear[hidden]) #search{padding-right:84px}
   .search-scope{left:62px;height:24px;min-width:48px;border-radius:7px;padding:0 7px}
   .search-clear{right:90px;width:30px;height:30px}
   .search-filter-trigger{height:30px;border-radius:9px}
@@ -4029,9 +4046,12 @@ a.lightbox-credit:hover{text-decoration:underline}
     touch-action:none;overscroll-behavior:contain;
     background:var(--mat-scrim);
   }
+  /* 高度跟随浏览器工具栏伸缩（dvh），底部内边距让出手势条；材质沿用桌面磨砂。 */
   .sidebar{
     position:fixed;z-index:25;top:var(--topbar-h);left:8px;
     height:calc(100vh - var(--topbar-h) - 8px);
+    height:calc(100dvh - var(--topbar-h) - 8px);
+    padding-bottom:max(14px,env(safe-area-inset-bottom));
     box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
   }
   .tree{overscroll-behavior:contain}
@@ -4051,7 +4071,8 @@ a.lightbox-credit:hover{text-decoration:underline}
   .codex-btn span{flex:1}
   .codex-menu{
     position:fixed;left:12px;right:12px;top:calc(var(--topbar-h) + 6px);width:auto;max-width:none;
-    max-height:calc(100vh - var(--topbar-h) - 20px);overflow:auto;
+    max-height:calc(100vh - var(--topbar-h) - 20px);
+    max-height:calc(100dvh - var(--topbar-h) - 20px);overflow:auto;
   }
   /* 线路图是会滚动的 flex 列：子项不写 flex:none 会被当成可压缩项压扁、互相盖住（V5 版面踩过同一个坑） */
   .codex-menu.metro > *{flex:none}
@@ -4087,10 +4108,11 @@ a.lightbox-credit:hover{text-decoration:underline}
   body.density-standard .masonry .card-body{padding:10px 10px 8px;--card-title-action:41px;--card-fav-top:11px}
   body.density-standard .masonry .card-tags{font-size:11.5px;line-height:16px;padding:0 0 1px}
   body.density-compact .masonry .card-img{object-fit:cover}
-  body.density-compact .masonry .card-body{--card-title-action:42px;--card-fav-top:8px}
+  /* 紧凑三列：星标点击框收到 30×44，标题只让出图标本身的宽度；标题单行按字截断，不因换行在半张卡宽就打省略号 */
+  body.density-compact .masonry .card-body{--card-title-action:17px;--card-fav-top:8px}
   body.density-compact .masonry .card-title-row{min-height:16px;gap:5px;margin-bottom:3px}
-  body.density-compact .masonry .card-title{-webkit-line-clamp:1}
-  body.density-compact .masonry .card-title-row .fav-btn{border-radius:8px}
+  body.density-compact .masonry .card-title{display:block;-webkit-line-clamp:unset;white-space:nowrap;text-overflow:ellipsis}
+  body.density-compact .masonry .card-title-row .fav-btn{width:30px;border-radius:8px}
   body.density-compact .masonry .card:not(.no-img) .card-tags{display:none}
   body .masonry .card-foot{--card-foot-pt:6px;flex-wrap:wrap;gap:4px;margin-top:6px;padding-top:var(--card-foot-pt);min-height:21px}
   body .masonry .card-path{flex:1;min-width:0;font-size:10px;line-height:14px}
@@ -4181,11 +4203,12 @@ a.lightbox-credit:hover{text-decoration:underline}
   .archive-stat b{margin-top:0;font-size:13.5px}
   .archive-stat small{margin-top:0;margin-left:auto}
   .archive-chips,.archive-links{grid-template-columns:1fr}
-  .float-actions{right:14px;bottom:18px;width:38px;height:38px}
+  /* 底边让出全面屏手势条：取 18px 与安全区较大者 */
+  .float-actions{right:14px;bottom:max(18px,env(safe-area-inset-bottom));width:38px;height:38px}
   .float-btn{width:38px;height:38px}
   .back-top{transform:translateY(-80px)}
   .back-top.show{transform:translateY(-92px)}
-  .resume-prompt.is-floating{left:14px;right:62px;bottom:18px;width:auto}   /* 62 = 按钮列 14 + 38 + 间距 10 */
+  .resume-prompt.is-floating{left:14px;right:62px;bottom:max(18px,env(safe-area-inset-bottom));width:auto}   /* 62 = 按钮列 14 + 38 + 间距 10 */
   .resume-prompt-main{grid-template-columns:42px minmax(0,1fr);padding:8px 42px 8px 8px}
   .resume-prompt-thumb{width:42px;height:42px}
   .resume-prompt-close{top:50%;right:6px;width:32px;height:32px;translate:0 -50%}
@@ -4199,6 +4222,7 @@ a.lightbox-credit:hover{text-decoration:underline}
 @media (max-width:420px){
   .topbar{gap:4px}
   #search{padding-left:100px;padding-right:92px}
+  .search-wrap:has(.search-clear[hidden]) #search{padding-right:58px}
   .search-scope{left:48px;width:44px;min-width:44px;padding:0 4px}
   .search-clear{right:58px}
   /* 只剩图标时两个圆钮自成一组，竖线反而碍事；宽度保留 44px 的触摸区。 */
