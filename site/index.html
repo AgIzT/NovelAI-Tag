@@ -1336,9 +1336,13 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         <span class="artist-peek-text">
           <b id="artistPeekName"></b>
           <span id="artistPeekSource"></span>
+          <span id="artistPeekMeta" class="artist-peek-meta" hidden></span>
         </span>
-        <button class="ui-press" id="artistPeekOpen" type="button">打开词条</button>
-        <button class="ui-press" id="artistPeekClose" type="button">回到原图</button>
+        <span class="artist-peek-actions">
+          <button class="ui-press" id="artistPeekCopy" type="button" hidden>复制</button>
+          <button class="ui-press" id="artistPeekOpen" type="button">打开词条</button>
+          <button class="ui-press" id="artistPeekClose" type="button">回到原图</button>
+        </span>
       </figcaption>
     </figure>
   </div>

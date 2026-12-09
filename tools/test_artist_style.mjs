@@ -424,4 +424,50 @@ new Function(...Object.keys(spyDeps), readingSpyBody + '\nupdateReadingSpy();')(
 assert.equal(spyResets, 1, '有搜索词或筛选时不套独立今日卡的阅读例外');
 assert.ok(searchRowQueries > 0, '搜索仍按结果的实际目录定位');
 
+// 画风接近预览摘要：纯内存格式化 post / 常用权重 / v5 像不像
+assert.deepEqual(
+  style.nearArtistSummary({ post: 739, rank: 1 }, { median: 1, count: 2 }, { rankShowable: true }),
+  {
+    pills: [
+      { text: 'post 739', tone: 'neutral' },
+      { text: '常用 1（2 串）', tone: 'neutral' },
+      { text: 'v5 像', tone: 'ok' },
+    ],
+    text: 'post 739 · 常用 1（2 串） · v5 像',
+  },
+);
+assert.deepEqual(
+  style.nearArtistSummary({ post: 290, rank: 2 }, null, { rankShowable: true }),
+  {
+    pills: [
+      { text: 'post 290', tone: 'neutral' },
+      { text: '未入串', tone: 'muted' },
+      { text: 'v5 接近 · 第 2', tone: 'ok' },
+    ],
+    text: 'post 290 · 未入串 · v5 接近 · 第 2',
+  },
+);
+assert.deepEqual(
+  style.nearArtistSummary({ post: null, rank: 40 }, undefined, { rankShowable: true }),
+  {
+    pills: [
+      { text: 'post 未知', tone: 'neutral' },
+      { text: 'v5 不确定', tone: 'warn' },
+    ],
+    text: 'post 未知 · v5 不确定',
+  },
+);
+assert.deepEqual(
+  style.nearArtistSummary({ post: 1200, rank: 1 }, null, { rankShowable: false }),
+  {
+    pills: [
+      { text: 'post 1,200', tone: 'neutral' },
+      { text: '未入串', tone: 'muted' },
+      { text: 'v5 未评估', tone: 'muted' },
+    ],
+    text: 'post 1,200 · 未入串 · v5 未评估',
+  },
+);
+assert.deepEqual(style.nearArtistSummary(null, null), { pills: [], text: '' });
+
 console.log('artist style: PASS');

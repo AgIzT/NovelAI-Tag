@@ -714,11 +714,11 @@ function clearLightboxContent() {
   clearTagZhDetails($('#lightboxInfo'));
   for (const pre of document.querySelectorAll('#lightboxInfo pre')) forgetPromptBlock(pre, '');
   for (const id of ['lightboxTitle', 'lightboxMeta', 'communityMetaLine', 'lightboxPathLine', 'lightboxOrigBadge', 'lightboxCharacterPrompts', 'lightboxThumbs',
-    'artistStrip', 'artistStripMissing', 'artistStripCount', 'artistPeekName', 'artistPeekSource', 'artistProfile']) {
+    'artistStrip', 'artistStripMissing', 'artistStripCount', 'artistPeekName', 'artistPeekSource', 'artistPeekMeta', 'artistProfile']) {
     const element = $(`#${id}`);
     if (element) element.replaceChildren();
   }
-  for (const id of ['lightboxThumbs', 'communityMetaLine', 'lightboxPathLine', 'lightboxOrigBadge', 'lightboxOrigStrip', 'artistStripBlock', 'characterPromptsBlock', 'artistProfile']) {
+  for (const id of ['lightboxThumbs', 'communityMetaLine', 'lightboxPathLine', 'lightboxOrigBadge', 'lightboxOrigStrip', 'artistStripBlock', 'artistPeekMeta', 'characterPromptsBlock', 'artistProfile']) {
     const element = $(`#${id}`);
     if (element) element.hidden = true;
   }
@@ -727,11 +727,11 @@ function clearLightboxContent() {
   const origStrip = $('#lightboxOrigStrip');
   if (origStrip?.dataset) delete origStrip.dataset.state;
   for (const id of ['copyPositive', 'copyPositiveDock', 'copyNegative', 'copyNegativeDock', 'copyAll', 'copyRawTag', 'copyImageLightbox', 'viewOriginal',
-    'shareLightbox', 'favoriteLightbox', 'organizeLightbox', 'reportLightbox', 'hideLightbox', 'sdPositivePreview', 'sdNegativePreview', 'artistPeekOpen']) {
+    'shareLightbox', 'favoriteLightbox', 'organizeLightbox', 'reportLightbox', 'hideLightbox', 'sdPositivePreview', 'sdNegativePreview', 'artistPeekCopy', 'artistPeekOpen']) {
     const button = $(`#${id}`);
     if (button) button.onclick = null;
   }
-  for (const id of ['lightboxPrev', 'lightboxNext']) {
+  for (const id of ['lightboxPrev', 'lightboxNext', 'artistPeekPrev', 'artistPeekNext']) {
     const button = $(`#${id}`);
     button?.removeAttribute('data-nav-label');
     button?.removeAttribute('title');
@@ -2657,8 +2657,8 @@ export function bindLightboxControls({ mobileQuery = window.matchMedia('(max-wid
       ev.preventDefault();
       if (!closeLightboxMore({ focus: true }) && !closeArtistPeek()) closeLightbox();
     }
-    if (ev.key === 'ArrowLeft') { ev.preventDefault(); stepLightbox(-1); }
-    if (ev.key === 'ArrowRight') { ev.preventDefault(); stepLightbox(1); }
+    if (ev.key === 'ArrowLeft') { ev.preventDefault(); if (!stepSamplePeek(-1)) stepLightbox(-1); }
+    if (ev.key === 'ArrowRight') { ev.preventDefault(); if (!stepSamplePeek(1)) stepLightbox(1); }
   });
 
 

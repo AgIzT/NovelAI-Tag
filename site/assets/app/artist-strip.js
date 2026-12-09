@@ -1,9 +1,12 @@
 import { fetchDataJson } from '../data-source.js';
+import { state } from './state.js';
 import { $ } from './utils.js';
 import { findCodexMeta } from './data.js';
 import { assetUrl } from './media.js';
 import { openRecentEntry } from './history.js';
-import { landingPathOf, styleBookEntry } from './artist-style.js';
+import { copyText } from './copy.js';
+import { clearCopyButton } from './copy-fx.js';
+import { STYLE_CODEX_ID, landingPathOf, styleBookEntry } from './artist-style.js';
 import {
   ARTIST_VERSION_LABELS,
   formatArtistWeight,
@@ -14,7 +17,7 @@ import {
 
 /* ---------------- 画师串拆解（灯箱「画师」一栏） ----------------
    把正向提示词里的 artist:xxx 逐个对到画师词典的单画师样张，排成缩略图。
-   点缩略图在大图位置换成样张，再点或点「回到原图」换回；「打开词条」跳到那条画师词条。
+   点缩略图在大图位置换成样张，再点或点「回到原图」换回；可就地复制该画师 tag，「打开词条」跳到那条画师词条。
    索引 artist_index.json 第一次遇到带画师的词条才下载；旧数据版本没有这个文件时整栏不显示。 */
 
 const INDEX_PATH = 'artist_index.json';
@@ -29,9 +32,26 @@ let expanded = false;
 let current = null;       // { entry, codexId, artists }
 let currentTiles = [];    // 画师一栏解析出的全部样张（含折起的），预览前后翻用
 let peekKey = '';
-let peekList = [];        // 正在预览的那一串；手机覆盖层的 ‹ › 和横滑在里面翻
+let peekList = [];        // 正在预览的那一串；电脑与手机的 ‹ ›、键盘 ←/→ 与横滑都在里面翻
 let peekIndex = -1;
 let peekSteppedAt = 0;    // 横滑翻过去后，鼠标拖动松手那一下的 click 不算「换回原图」
+const peekListeners = new Set();
+
+export function currentPeekState() {
+  if (!peekKey || peekIndex < 0 || !peekList[peekIndex]) return null;
+  return { item: peekList[peekIndex], index: peekIndex, total: peekList.length };
+}
+
+export function onSamplePeekChange(listener) {
+  if (typeof listener !== 'function') return () => {};
+  peekListeners.add(listener);
+  return () => peekListeners.delete(listener);
+}
+
+function notifyPeekChange() {
+  const snapshot = currentPeekState();
+  for (const listener of peekListeners) listener(snapshot);
+}
 
 function loadArtistIndex() {
   if (artistIndex !== undefined) return Promise.resolve(artistIndex);
@@ -195,8 +215,27 @@ function syncPressedTiles() {
   }
 }
 
-/* 在大图位置盖一张样张；「打开词条」交给调用方。画风接近一栏也用它。
-   item = { key, src, name, source, onOpen }；list 是同一串的全部 item，可以在里面前后翻。
+function configurePeekNav(button, target, direction) {
+  if (!button) return;
+  const label = direction < 0 ? '上一位' : '下一位';
+  const name = target?.tag || target?.name || '';
+  const text = name ? `${label}：${name}` : label;
+  button.title = text;
+  button.setAttribute('aria-label', text);
+  if (name) button.dataset.navLabel = text;
+  else button.removeAttribute('data-nav-label');
+}
+
+export function updateSamplePeekMeta(text) {
+  const el = $('#artistPeekMeta');
+  if (!el) return;
+  const value = String(text || '').trim();
+  el.textContent = value;
+  el.hidden = !value;
+}
+
+/* 在大图位置盖一张样张；复制与「打开词条」交给调用方。画风接近一栏也用它。
+   item = { key, kind, src, name, tag, source, metaText, onCopy, onOpen }；list 是同一串的全部 item，可以在里面前后翻。
    手机有图阅读时大图常已滚出屏幕，这一层改挂到灯箱根部、盖住阅读区，底下的滚动位置不动。 */
 export function openSamplePeek(item, list = [item]) {
   const peek = $('#artistPeek');
@@ -210,22 +249,51 @@ export function openSamplePeek(item, list = [item]) {
   peek.classList.toggle('is-sheet', sheet);
   const many = peekList.length > 1;
   $('#artistPeekImg').src = item.src;
-  $('#artistPeekName').textContent = item.name;
-  // 位次放最前：窄屏截断时也看得到；写「位」免得和来源里的「共 N 张」混
-  const position = sheet && many ? `第 ${peekIndex + 1} / ${peekList.length} 位` : '';
-  $('#artistPeekSource').textContent = [position, item.source].filter(Boolean).join(' · ');
-  for (const id of ['artistPeekPrev', 'artistPeekNext']) {
-    const button = $('#' + id);
-    if (button) button.hidden = !(sheet && many);
+  const displayName = item.tag || item.name || '';
+  const nameEl = $('#artistPeekName');
+  if (nameEl) {
+    nameEl.textContent = displayName;
+    nameEl.title = displayName;
   }
-  $('#artistPeekOpen').onclick = ev => {
-    ev.stopPropagation();
-    closeArtistPeek();
-    item.onOpen();
-  };
+  // 位次放最前：窄屏截断时也看得到；写「位」免得和来源里的「共 N 张」混
+  const position = many ? `第 ${peekIndex + 1} / ${peekList.length} 位` : '';
+  $('#artistPeekSource').textContent = [position, item.source].filter(Boolean).join(' · ');
+  updateSamplePeekMeta(item.metaText || '');
+  const prevBtn = $('#artistPeekPrev');
+  const nextBtn = $('#artistPeekNext');
+  if (prevBtn) {
+    prevBtn.hidden = !many;
+    if (many) configurePeekNav(prevBtn, peekList[(peekIndex - 1 + peekList.length) % peekList.length], -1);
+  }
+  if (nextBtn) {
+    nextBtn.hidden = !many;
+    if (many) configurePeekNav(nextBtn, peekList[(peekIndex + 1) % peekList.length], 1);
+  }
+  const copyBtn = $('#artistPeekCopy');
+  const openBtn = $('#artistPeekOpen');
+  const canCopy = typeof item.onCopy === 'function';
+  if (copyBtn) {
+    clearCopyButton(copyBtn);
+    copyBtn.hidden = !canCopy;
+    copyBtn.classList.toggle('is-primary', canCopy);
+    copyBtn.title = state.sdMode ? '将以 Stable Diffusion 格式复制' : '复制当前预览画师';
+    copyBtn.onclick = canCopy ? ev => {
+      ev.stopPropagation();
+      item.onCopy(copyBtn);
+    } : null;
+  }
+  if (openBtn) {
+    openBtn.classList.toggle('is-primary', !canCopy);
+    openBtn.onclick = ev => {
+      ev.stopPropagation();
+      closeArtistPeek();
+      item.onOpen();
+    };
+  }
   peek.hidden = false;
   lb.classList.add('artist-peeking');
   syncPressedTiles();
+  notifyPeekChange();
 }
 
 /* 同一张再点就收起，别的就换过去 */
@@ -249,12 +317,42 @@ export function samplePeekKey() {
 
 function peekItemOf(tile) {
   const book = artistIndex.books[tile.sample.version];
-  const title = findCodexMeta(book)?.title || ARTIST_VERSION_LABELS[tile.sample.version];
+  const meta = findCodexMeta(book);
+  const title = meta?.title || ARTIST_VERSION_LABELS[tile.sample.version];
+  const tag = `artist:${tile.name}`;
   return {
     key: tileKey(tile),
+    kind: 'strip',
     src: sampleUrl(tile.sample),
-    name: `artist:${tile.name}`,
+    name: tag,
+    tag,
     source: tile.sample.count > 1 ? `${title} · 共 ${tile.sample.count} 张` : title,
+    onCopy: button => {
+      const realEntry = book === STYLE_CODEX_ID ? styleBookEntry(tile.sample.entryId) : null;
+      const copyEntry = realEntry ? {
+        ...realEntry,
+        _srcCodexId: book,
+        _srcCodexTitle: meta?.selectorTitle || title,
+        _srcPath: realEntry.path,
+        assetCodexId: realEntry.assetCodexId || book,
+      } : {
+        id: tile.sample.entryId,
+        title: tile.name,
+        tags: tag,
+        image: tile.sample.image,
+        assetCodexId: tile.sample.assetCodexId || book,
+        assetRev: tile.sample.assetRev,
+        path: tile.sample.path,
+        rating: 'safe',
+        _srcCodexId: book,
+        _srcCodexTitle: meta?.selectorTitle || title,
+        _srcPath: tile.sample.path,
+      };
+      return copyText(tag, `已复制画师：${tile.name}`, button, {
+        entry: copyEntry,
+        fragment: { text: tag, channel: 'positive', scope: 'positive' },
+      });
+    },
     // v5 画师词典按画风重排时，样张落到画师所在的画风小组，不落到已不在目录里的来源路径
     onOpen: () => openRecentEntry({
       codexId: book, entryId: tile.sample.entryId,
@@ -274,11 +372,32 @@ export function closeArtistPeek() {
     peek.hidden = true;
     peek.classList.remove('is-sheet');
     $('#artistPeekImg')?.removeAttribute('src');
+    updateSamplePeekMeta('');
+    const copyBtn = $('#artistPeekCopy');
+    if (copyBtn) {
+      clearCopyButton(copyBtn);
+      copyBtn.onclick = null;
+      copyBtn.hidden = true;
+      copyBtn.classList.remove('is-primary');
+    }
+    const openBtn = $('#artistPeekOpen');
+    if (openBtn) {
+      openBtn.onclick = null;
+      openBtn.classList.remove('is-primary');
+    }
+    for (const id of ['artistPeekPrev', 'artistPeekNext']) {
+      const btn = $('#' + id);
+      if (!btn) continue;
+      btn.hidden = true;
+      btn.removeAttribute('data-nav-label');
+      btn.removeAttribute('title');
+    }
     const stage = $('#lightboxStage');
     if (stage && peek.parentElement !== stage) stage.append(peek);
   }
   $('#lightbox')?.classList.remove('artist-peeking');
   syncPressedTiles();
+  if (wasOpen) notifyPeekChange();
   return wasOpen;
 }
 

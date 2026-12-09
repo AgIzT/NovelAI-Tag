@@ -454,6 +454,29 @@ export function formatPost(post) {
   return post == null ? 'post 未知' : `post ${formatCount(post)}`;
 }
 
+/* 预览相近画师时的紧凑摘要：全部取自本地已载内存，不发额外请求 */
+export function nearArtistSummary(artist, weight, { rankShowable = false } = {}) {
+  if (!artist) return { pills: [], text: '' };
+  const pills = [
+    { text: formatPost(artist.post), tone: 'neutral' },
+  ];
+  if (weight !== undefined) {
+    pills.push(weight
+      ? { text: `常用 ${Number(weight.median.toFixed(2))}（${formatCount(weight.count)} 串）`, tone: 'neutral' }
+      : { text: '未入串', tone: 'muted' });
+  }
+  if (rankShowable && artist.rank) {
+    pills.push(artist.rank === 1
+      ? { text: 'v5 像', tone: 'ok' }
+      : artist.rank <= 10
+        ? { text: `v5 接近 · 第 ${formatCount(artist.rank)}`, tone: 'ok' }
+        : { text: 'v5 不确定', tone: 'warn' });
+  } else {
+    pills.push({ text: 'v5 未评估', tone: 'muted' });
+  }
+  return { pills, text: pills.map(item => item.text).join(' · ') };
+}
+
 export function specimenSource(entry) {
   return sourceOf(entry);
 }

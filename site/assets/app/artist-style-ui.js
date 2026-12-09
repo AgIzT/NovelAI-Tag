@@ -10,12 +10,17 @@ import { fetchDataJson } from '../data-source.js';
 import { openRecentEntry } from './history.js';
 import { isContentBlocked } from './content-blocking.js';
 import { isEntryAccessBlocked } from './access.js';
+import { copyText } from './copy.js';
+import { clearCopyButton } from './copy-fx.js';
 import { artistKey, formatArtistWeight } from './artist-core.js';
-import { samplePeekKey, toggleSamplePeek } from './artist-strip.js';
+import {
+  closeArtistPeek, currentPeekState, onSamplePeekChange,
+  samplePeekKey, toggleSamplePeek, updateSamplePeekMeta,
+} from './artist-strip.js';
 import {
   STYLE_CODEX_ID, SINGLE_ROOT,
   artistOf, artistByIndex, groupOf, parentOf, groupPath, artistNameOf,
-  formatCount, loadNearArtists, specimensOf, specimenSource,
+  formatCount, nearArtistSummary, loadNearArtists, specimensOf, specimenSource,
   attachArtistStyles, mayHaveStyle, styleActive, styleBookCodex, styleBookEntry, stylePathText, landingPathOf,
 } from './artist-style.js';
 
@@ -78,6 +83,8 @@ function ensureStyleBook() {
   return bookLoad;
 }
 
+let peekSubscribed = false;
+
 export function bindArtistStyleUi() {
   const box = $('#artistProfile');
   box?.addEventListener('click', onProfileClick);
@@ -89,6 +96,10 @@ export function bindArtistStyleUi() {
     delete img.dataset.fallback;
     img.src = next;
   }, true);
+  if (!peekSubscribed) {
+    peekSubscribed = true;
+    onSamplePeekChange(syncPeekTagCard);
+  }
 }
 
 /* ---------------- 画风串反查（artist_strings.json，随数据发布） ---------------- */
@@ -150,6 +161,9 @@ function stringThumb(rep) {
 
 let profileSeq = 0;
 let profileArtist = -1;
+let originTag = '';
+let originName = '';
+let lastPeekCardKey = '';
 const expanded = { near: false, strings: false, prompts: false };
 // 上一位画师的画风接近名单：换同一位画师的例图时同步画出，不先藏起再异步补，免得版面跳
 let nearCache = { artist: -1, indexes: null };
@@ -223,9 +237,12 @@ function specimensHtml(entry, artist) {
     ...entryTileImage(item),
     caption: names.size > 1 ? `${specimenSource(item)} · ${artistNameOf(item)}` : specimenSource(item) || item.title,
     pressed: item.id === entry.id,
-    onOpen: () => { if (item.id !== entry.id) switchStyleExample(item, `specimen:${item.id}`); },
+    onOpen: () => {
+      if (item.id !== entry.id) switchStyleExample(item, `specimen:${item.id}`);
+      else closeArtistPeek();
+    },
   }));
-  return `<div class="lightbox-section ap-section"><div class="section-head"><div class="section-label">例图 <span class="artist-strip-count">${items.length}</span></div></div>${stripHtml('specimens', items)}</div>`;
+  return `<div class="lightbox-section ap-section" data-ap-specimens><div class="section-head"><div class="section-label">例图 <span class="artist-strip-count">${items.length}</span></div></div>${stripHtml('specimens', items)}</div>`;
 }
 
 function stylePathHtml(group, parent) {
@@ -259,7 +276,10 @@ function rankStatHtml(artist) {
     ? '画师识别模型看这张 v5 例图，第一个想到的就是这位画师。'
     : `画师识别模型看这张 v5 例图，把这位画师排在第 ${formatCount(artist.rank)} 名，最先想到的是 ${guess}。`;
   const caveat = artist.rank > 10 ? '可能是 v5 没学会这位的画风，也可能是识别模型不认识这位。' : '';
-  profileTiles.set(key, () => { if (sample.id !== state.lightbox?.entry?.id) switchStyleExample(sample, key); });
+  profileTiles.set(key, () => {
+    if (sample.id !== state.lightbox?.entry?.id) switchStyleExample(sample, key);
+    else closeArtistPeek();
+  });
   return `<div class="ap-stat ap-rank-stat"><dt>${title}</dt><dd>${verdict}</dd>
     <small>${esc(basis)}${esc(caveat)}</small>
     <button type="button" class="ap-rank-sample ui-press" data-ap-key="${esc(key)}">${esc(source ? `看评估用的例图（${source}）` : '看评估用的例图')}</button></div>`;
@@ -288,17 +308,118 @@ function weightOf(list) {
   return list.length ? { median: median(list.map(item => item.weight)), count: list.length } : null;
 }
 
-/* 画风接近：点格子在大图位置预览那位画师，可以连着换；「打开词条」才跳过去（push，能后退回来） */
+function summaryForNear(near) {
+  const weight = stringsIndex === undefined ? undefined : weightOf(stringsOf(near, stringsIndex));
+  const rankShowable = showable(styleBookEntry(near.rankSampleId));
+  return nearArtistSummary(near, weight, { rankShowable });
+}
+
+function nearTagText(rep, near) {
+  const raw = String(rep?.tags || '').trim();
+  if (raw) return raw;
+  const name = artistNameOf(repEntry(near)) || artistNameOf(rep);
+  return name ? `artist:${name}` : '';
+}
+
+function nearCopyEntry(rep) {
+  const meta = findCodexMeta(STYLE_CODEX_ID);
+  return {
+    ...rep,
+    _srcCodexId: STYLE_CODEX_ID,
+    _srcCodexTitle: meta?.selectorTitle || meta?.title || '',
+    _srcPath: rep.path,
+    assetCodexId: rep.assetCodexId || STYLE_CODEX_ID,
+  };
+}
+
+function copyNearArtist(near, rep, button) {
+  if (!showable(rep)) return;
+  const tag = nearTagText(rep, near);
+  if (!tag) return;
+  const name = artistNameOf(repEntry(near)) || artistNameOf(rep);
+  return copyText(tag, `已复制画师：${name}`, button, {
+    entry: nearCopyEntry(rep),
+    fragment: { text: tag, channel: 'positive', scope: 'positive' },
+    accessGuard: () => showable(rep),
+  });
+}
+
+function syncPeekTagCard(peek = currentPeekState()) {
+  const box = $('#artistProfile');
+  const card = box?.querySelector('[data-ap-tag]');
+  if (!card) return;
+  const head = card.querySelector('[data-ap-peek-head]');
+  const label = card.querySelector('[data-ap-peek-label]');
+  const back = card.querySelector('[data-ap-peek-back]');
+  const code = card.querySelector('[data-ap-tag-code]');
+  const copyBtn = card.querySelector('[data-ap-copy]');
+  const metaEl = card.querySelector('[data-ap-peek-meta]');
+  const activeNear = peek?.item?.kind === 'near' ? peek : null;
+  const nextKey = activeNear ? activeNear.item.key : '';
+  if (nextKey !== lastPeekCardKey) {
+    clearCopyButton(copyBtn);
+    lastPeekCardKey = nextKey;
+  }
+  card.classList.toggle('is-peeking', Boolean(activeNear));
+  if (activeNear) {
+    const item = activeNear.item;
+    if (head) head.hidden = false;
+    if (label) label.textContent = `正在预览画风接近 · ${activeNear.index + 1} / ${activeNear.total}`;
+    if (back) {
+      back.textContent = originName ? `回到 ${originName}` : '回到原画师';
+      back.title = originName ? `退出预览，回到 ${originName}` : '退出预览';
+    }
+    if (code) {
+      code.textContent = item.tag || item.name || '';
+      code.title = item.tag || item.name || '';
+    }
+    if (copyBtn) {
+      copyBtn.textContent = '复制此画师';
+      copyBtn.title = state.sdMode ? '将以 Stable Diffusion 格式复制' : '复制当前预览画师';
+    }
+    const near = Number.isInteger(item.artistIndex) ? artistByIndex(item.artistIndex) : null;
+    const summary = near ? summaryForNear(near) : { pills: [], text: item.metaText || '' };
+    updateSamplePeekMeta(summary.text);
+    if (metaEl) {
+      metaEl.innerHTML = summary.pills
+        .map(pill => `<span class="ap-peek-pill${pill.tone !== 'neutral' ? ` is-${pill.tone}` : ''}">${esc(pill.text)}</span>`)
+        .join('');
+      metaEl.hidden = !summary.pills.length;
+    }
+    return;
+  }
+  if (head) head.hidden = true;
+  if (metaEl) {
+    metaEl.replaceChildren();
+    metaEl.hidden = true;
+  }
+  if (code) {
+    code.textContent = originTag;
+    code.title = originTag;
+  }
+  if (copyBtn) {
+    copyBtn.textContent = '复制正向';
+    copyBtn.title = state.sdMode ? '将以 Stable Diffusion 格式复制' : '复制 NovelAI 原文';
+  }
+}
+
+/* 画风接近：点格子在大图位置预览那位画师，可就地复制并连着换；「打开词条」才跳过去（push，能后退回来） */
 function paintNear(box, indexes) {
   const peeks = indexes.map(artistByIndex).map(near => {
     const rep = previewEntry(near);
     if (!rep) return null;
     const source = specimenSource(rep);
+    const name = artistNameOf(repEntry(near)) || artistNameOf(rep);
+    const tag = nearTagText(rep, near);
+    const summary = summaryForNear(near);
     return {
       // src 是盖图预览用的缩略图，小方块本身用小图
-      key: `near:${near.index}`, src: entryThumb(rep), tile: entryTileImage(rep),
-      name: artistNameOf(repEntry(near)) || artistNameOf(rep),
+      key: `near:${near.index}`, kind: 'near', artistIndex: near.index,
+      src: entryThumb(rep), tile: entryTileImage(rep),
+      name, tag,
       source: source ? `例图来源 ${source}` : '',
+      metaText: summary.text,
+      onCopy: button => copyNearArtist(near, rep, button),
       onOpen: () => openStyleExample(rep, 'push'),
     };
   }).filter(Boolean);
@@ -348,6 +469,9 @@ export function renderArtistProfile(entry) {
       box.replaceChildren();
     }
     profileArtist = -1;
+    originTag = '';
+    originName = '';
+    lastPeekCardKey = '';
     expanded.prompts = false;
     styleUiActions.onProfileRendered?.(entry);
     return false;
@@ -371,13 +495,26 @@ export function renderArtistProfile(entry) {
   const group = groupOf(artist);
   const parent = parentOf(group);
   const name = artistNameOf(entry);
-  $('#lightboxTitle').textContent = artistNameOf(repEntry(artist)) || name;
+  originName = artistNameOf(repEntry(artist)) || name;
+  originTag = entry.tags || '';
+  lastPeekCardKey = '';
+  $('#lightboxTitle').textContent = originName;
   lb.classList.add('is-artist');
   const strings = stringsIndex === undefined ? undefined : stringsOf(artist, stringsIndex);
   const weight = strings === undefined ? undefined : weightOf(strings);
   const tags = group.tags.filter(tag => tag !== '辨识度高' && tag !== '辨识度低');
   box.innerHTML = `
-    <div class="ap-tag"><code title="${esc(entry.tags || '')}">${esc(entry.tags || '')}</code><button type="button" class="ui-press ap-copy">复制正向</button></div>
+    <div class="ap-tag" data-ap-tag>
+      <div class="ap-tag-head" data-ap-peek-head hidden>
+        <span class="ap-peek-status" data-ap-peek-label></span>
+        <button type="button" class="ui-press ap-peek-back" data-ap-peek-back></button>
+      </div>
+      <div class="ap-tag-row">
+        <code data-ap-tag-code title="${esc(originTag)}">${esc(originTag)}</code>
+        <button type="button" class="ui-press ap-copy" data-ap-copy>复制正向</button>
+      </div>
+      <div class="ap-peek-meta" data-ap-peek-meta hidden></div>
+    </div>
     <button type="button" class="ui-press ap-prompt-toggle" data-ap-prompts aria-expanded="${expanded.prompts}" aria-controls="lightboxTags lightboxNegative lightboxCharacterPrompts lightboxNote">展开完整提示词与中文对照</button>
     <div class="ap-details">
     <div class="lightbox-section ap-section ap-style">
@@ -393,6 +530,7 @@ export function renderArtistProfile(entry) {
     </div>`;
   box.hidden = false;
   syncPromptPanel();
+  syncPeekTagCard();
   styleUiActions.onProfileRendered?.(entry);
   const paintNearPart = indexes => {
     const near = box.querySelector('[data-ap-near]');
@@ -418,6 +556,8 @@ export function renderArtistProfile(entry) {
       const stat = box.querySelector('[data-ap-weight]');
       if (stat) stat.outerHTML = weightStatHtml(weightOf(list));
       paintStringPart(list);
+      // 若画风串表到达时正开着相近画师预览，顺手补上常用权重
+      syncPeekTagCard();
     });
   } else {
     paintStringPart(strings);
@@ -428,6 +568,9 @@ export function renderArtistProfile(entry) {
 export function resetArtistProfile() {
   profileSeq += 1;
   profileArtist = -1;
+  originTag = '';
+  originName = '';
+  lastPeekCardKey = '';
   expanded.prompts = false;
   profileTiles = new Map();
   $('#lightbox')?.classList.remove('is-artist', 'artist-prompts-open');
@@ -436,8 +579,14 @@ export function resetArtistProfile() {
 function onProfileClick(event) {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
+  if (target.closest('[data-ap-peek-back]')) {
+    event.stopPropagation();
+    closeArtistPeek();
+    return;
+  }
   if (target.closest('[data-ap-prompts]')) {
     event.stopPropagation();
+    if (!expanded.prompts) closeArtistPeek();
     expanded.prompts = !expanded.prompts;
     syncPromptPanel();
     return;
@@ -445,6 +594,11 @@ function onProfileClick(event) {
   const apCopy = target.closest('.ap-copy');
   if (apCopy) {
     event.stopPropagation();
+    const peek = currentPeekState();
+    if (peek?.item?.kind === 'near' && typeof peek.item.onCopy === 'function') {
+      peek.item.onCopy(apCopy);
+      return;
+    }
     // 借灯箱「复制正向」的同一个动作；像手机底栏那样把被点的按钮当锚点，打勾落在这个按钮上
     const copyPositive = $('#copyPositive');
     if (typeof copyPositive?.onclick === 'function') copyPositive.onclick({ currentTarget: apCopy, stopPropagation() {} });

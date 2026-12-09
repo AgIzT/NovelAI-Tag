@@ -26,11 +26,31 @@
 .ap-prompt-toggle[aria-expanded="true"]{color:var(--accent)}
 .ap-prompt-toggle[aria-expanded="true"]::after{margin-top:3px;rotate:225deg}
 .ap-prompt-toggle:hover{background:var(--tagbg);color:var(--accent)}
-.ap-tag{
-  display:flex;align-items:center;gap:8px;min-width:0;padding:6px 6px 6px 12px;
+.artist-profile .ap-tag{
+  flex:auto;display:flex;flex-direction:column;gap:6px;min-width:0;padding:6px 6px 6px 12px;
   border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--tagbg) 78%,var(--panel));
+  font:inherit;color:var(--text);letter-spacing:normal;
+  transition:border-color var(--dur-fast) var(--ease-out),background var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out);
 }
-.ap-tag code{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--text);font:13px/1.4 var(--font-prompt)}
+.artist-profile .ap-tag.is-peeking{
+  padding:9px 10px 10px 12px;border-color:var(--accent);
+  background:color-mix(in srgb,var(--accent-soft) 56%,var(--panel));
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 22%,transparent),var(--shadow);
+}
+#lightbox:not(.native-reader) .artist-profile .ap-tag.is-peeking{position:sticky;top:-18px;z-index:3}
+#lightbox.lb-two-columns:not(.native-reader) .artist-profile .ap-tag.is-peeking{top:0}
+.ap-tag-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;font-size:11px;line-height:1.3}
+.ap-tag-head[hidden]{display:none}
+.ap-peek-status{min-width:0;color:var(--accent);font-weight:800;white-space:nowrap}
+.ap-peek-back{
+  flex:0 1 auto;min-width:0;max-width:52%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  padding:2px 7px;border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line));border-radius:999px;
+  background:color-mix(in srgb,var(--panel) 84%,transparent);color:var(--muted);
+  font-size:11px;font-weight:700;line-height:1.35;cursor:pointer;
+}
+.ap-peek-back:hover{border-color:var(--accent);color:var(--accent)}
+.ap-tag-row{display:flex;align-items:center;gap:8px;min-width:0}
+.artist-profile .ap-tag code{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--text);font:13px/1.4 var(--font-prompt)}
 .ap-copy{
   flex:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:4px 11px;
   border:1px solid transparent;border-radius:999px;background:var(--accent);color:var(--on-accent);
@@ -43,6 +63,31 @@
   mask:var(--ico-clipboard) center/contain no-repeat;
 }
 .ap-copy:hover{filter:brightness(1.05);box-shadow:0 5px 14px color-mix(in srgb,var(--accent) 28%,transparent)}
+.ap-peek-meta{
+  display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding-top:6px;
+  border-top:1px solid color-mix(in srgb,var(--accent) 18%,var(--line));
+}
+.ap-peek-meta[hidden]{display:none}
+.ap-peek-pill{
+  display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 88%,transparent);
+  color:var(--text);font-size:10.5px;font-weight:700;line-height:1.5;font-variant-numeric:tabular-nums;
+}
+.ap-peek-pill.is-muted{color:var(--lb-muted,var(--muted))}
+.ap-peek-pill.is-ok{border-color:color-mix(in srgb,var(--ok) 32%,var(--line));background:var(--ok-soft);color:var(--ok-text)}
+.ap-peek-pill.is-warn{border-color:color-mix(in srgb,var(--warn) 36%,var(--line));background:var(--warn-soft);color:var(--warn-text)}
+/* 预览画风接近时：保留顶部预览卡与下方接近名单清晰，属于原画师的其它分区退弱，避免错当成当前画师 */
+#lightbox.is-artist.artist-peeking .ap-prompt-toggle{opacity:.42}
+#lightbox.is-artist.artist-peeking .ap-details > :not([data-ap-near]){
+  opacity:.42;transition:opacity var(--dur-fast) var(--ease-out);
+}
+#lightbox.is-artist.artist-peeking .ap-details > :not([data-ap-near]):hover{opacity:.78}
+#lightbox.is-artist.artist-peeking [data-ap-specimens] .artist-tile[aria-pressed="true"] .artist-tile-img{
+  border-color:var(--muted);box-shadow:none;
+}
+#lightbox.is-artist.artist-peeking [data-ap-specimens] .artist-tile[aria-pressed="true"] .artist-tile-name{
+  color:var(--lb-muted,var(--muted));
+}
 .ap-style .section-head{justify-content:flex-start;gap:6px}
 .ap-style .section-label{margin-right:4px}
 .ap-path{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0}
@@ -66,9 +111,12 @@
 @media (max-width:600px), (max-width:760px) and (orientation:portrait){
   .ap-copy{min-height:38px;padding-inline:12px;border-color:var(--line);background:var(--tagbg);color:var(--text);box-shadow:none;font-weight:750}
   .ap-copy:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);filter:none;box-shadow:none}
-  .ap-tag{padding-block:4px}
+  .artist-profile .ap-tag:not(.is-peeking){padding-block:4px}
   .ap-prompt-toggle{min-height:38px}
   .ap-rank-sample{display:inline-flex;align-items:center;min-height:34px}
 }
-@media (prefers-reduced-motion:reduce){.ap-prompt-toggle::after{transition:none!important}}
-.motion-off .ap-prompt-toggle::after{transition:none!important}
+@media (prefers-reduced-motion:reduce){
+  .ap-prompt-toggle::after,.artist-profile .ap-tag,#lightbox.is-artist.artist-peeking .ap-details > :not([data-ap-near]){transition:none!important}
+}
+.motion-off :is(.ap-prompt-toggle::after,.artist-profile .ap-tag),
+.motion-off #lightbox.is-artist.artist-peeking .ap-details > :not([data-ap-near]){transition:none!important}
