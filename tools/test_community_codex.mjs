@@ -1,7 +1,7 @@
 // 仅内存夹具：集中适配、访问门控、动态缓存、虚拟视图和同图深链。
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { adaptCommunityCodex, communityAuthorKey, COMMUNITY_META, COMMUNITY_REFRESH_MS, createCommunitySource, withCommunityCodex } from '../site/assets/app/community-codex.js';
+import { adaptCommunityCodex, communityAuthorKey, COMMUNITY_FULL_REFRESH_MS, COMMUNITY_META, COMMUNITY_META_POLL_MS, COMMUNITY_REFRESH_MS, COMMUNITY_VISIBLE_COOLDOWN_MS, createCommunitySource, withCommunityCodex } from '../site/assets/app/community-codex.js';
 import { replaceCommunityEntries } from '../site/assets/app/community-refresh.js';
 import { normalizeCodex } from '../site/assets/app/data.js';
 import { isEntryAccessBlocked } from '../site/assets/app/access.js';
@@ -266,5 +266,68 @@ const [derivedEntry] = adaptCommunityCodex({
   ] }],
 }, { baseURI: 'https://example.com/' }).entries;
 assert.deepEqual(derivedEntry.images[0].params, { source: 'NovelAI', via: 'text', verified: true, derived: 'inpaint' });
+
+// 轻量版本探测（checkMeta / readMeta）：未变化时跳过全量拉取，变化或到期才拉全量，故障时 fail-closed。
+{
+  assert.ok(COMMUNITY_META_POLL_MS >= 60_000 && COMMUNITY_FULL_REFRESH_MS >= 300_000 && COMMUNITY_VISIBLE_COOLDOWN_MS >= 30_000);
+  let clock = 1000;
+  let fullCalls = 0;
+  let metaCalls = 0;
+  let metaState = { available: true, metaStamp: 'stamp-1', revision: 'rev-1', nsfwZone: true };
+  let fullState = { ...raw, revision: 'rev-1', metaStamp: 'stamp-1', features: { likes: true, nsfwZone: true } };
+  let metaFail = false;
+  let fullFail = false;
+  const metaSource = createCommunitySource({
+    now: () => clock,
+    fetcher: async (url) => {
+      if (url.endsWith('?view=meta')) {
+        metaCalls += 1;
+        if (metaFail) throw new Error('meta offline');
+        return { ok: true, json: async () => metaState };
+      }
+      fullCalls += 1;
+      if (fullFail) throw new Error('full offline');
+      return { ok: true, json: async () => fullState };
+    },
+  });
+
+  // 投稿弹窗在未加载社区前只走 readMeta，不拉全量列表。
+  const probed = await metaSource.readMeta();
+  assert.equal(probed.nsfwZone, true);
+  assert.equal(metaSource.peekNsfwZone(), true);
+  assert.equal(metaCalls, 1);
+  assert.equal(fullCalls, 0, 'readMeta 不得触发全量拉取');
+  await metaSource.readMeta();
+  assert.equal(metaCalls, 1, '冷却期内复用 meta 结果');
+
+  // 首次全量加载后，checkMeta 仅调 ?view=meta；stamp 不变时不重拉全量。
+  const snap1 = await metaSource.load();
+  assert.equal(fullCalls, 1);
+  assert.equal(snap1.communityMetaStamp, 'stamp-1');
+  clock += COMMUNITY_META_POLL_MS;
+  const snap2 = await metaSource.load({ checkMeta: true });
+  assert.equal(snap2, snap1);
+  assert.equal(metaCalls, 2);
+  assert.equal(fullCalls, 1, 'metaStamp 未变时不得重复拉取全量列表');
+
+  // 审核/下架改变 metaStamp 后，checkMeta 立即触发全量刷新。
+  metaState = { available: true, metaStamp: 'stamp-2', revision: 'rev-2', nsfwZone: false };
+  fullState = { ...raw, entries: [], revision: 'rev-2', metaStamp: 'stamp-2', features: { likes: true, nsfwZone: false } };
+  const snap3 = await metaSource.load({ checkMeta: true });
+  assert.equal(fullCalls, 2);
+  assert.equal(snap3.entries.length, 0);
+  assert.equal(metaSource.peekNsfwZone(), false);
+
+  // 满 5 分钟兜底周期后，即使 metaStamp 未变也做一次全量同步（收敛他人点赞/改名）。
+  clock += COMMUNITY_FULL_REFRESH_MS + 1;
+  await metaSource.load({ checkMeta: true });
+  assert.equal(fullCalls, 3);
+
+  // meta 与 full 均故障时必须 fail-closed 清空缓存。
+  metaFail = true; fullFail = true;
+  clock += COMMUNITY_META_POLL_MS;
+  await assert.rejects(metaSource.load({ checkMeta: true }), /full offline/);
+  assert.equal(metaSource.peek(), null);
+}
 
 console.log('community codex adapter, grading, cache, search, virtual views and same-image routes passed');

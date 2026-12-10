@@ -3,7 +3,7 @@
 // 后台的投稿动作（通过、退回、上下架、删除、编辑、批量……），旧审核页 /api/admin/community 和新后台 /api/admin/v2 共用。
 // 每个成功的动作在这里写一条操作记录；自动隐写复检（params）不记，免得刷屏。
 
-import { updateTopic } from './_community-hub.js';
+import { invalidateCommunityPublicCache, updateTopic } from './_community-hub.js';
 import {
   validId, cleanLine, normImageParams, COMMUNITY_STATUSES,
   toAdminEntry, findCommunityRecord, writeCommunityRecord,
@@ -105,7 +105,11 @@ async function logMutation(env, action, body, data) {
 }
 
 async function mutate(env, action, body, operation) {
-  if (action === 'topic') return { topic: await updateTopic(env.STRINGS_BUCKET, body) };
+  if (action === 'topic') {
+    const topic = await updateTopic(env.STRINGS_BUCKET, body);
+    await invalidateCommunityPublicCache(env);
+    return { topic };
+  }
   if (action === 'batch') return batchMutate(env, body);
   if (action === 'moveCategory' || action === 'updateCategory') {
     const category = body.category != null ? body.category : body.edits && body.edits.category;

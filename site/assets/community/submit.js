@@ -263,7 +263,10 @@ export function openSubmitDialog(trigger = document.activeElement, options = {})
   }
   // 新开一份投稿时默认投当前所在的区；草稿里已有图就保留原来的选择。
   if (!isMaskOpen(submitMask) && !files.length && !busy) { zone = defaultZone(); zoneRulesOpen = false; }
-  if (!communitySource.peek()) void communitySource.load().then(() => paintZone(), () => {});
+  if (!communitySource.peek()) {
+    const probe = typeof communitySource.readMeta === 'function' ? communitySource.readMeta() : communitySource.load();
+    void probe.then(() => paintZone(), () => {});
+  }
   showForm();
   $('#subDraftGuard').hidden = !needsGuard;
   openMask(submitMask, trigger, options.historyMode ? {historyMode: options.historyMode} : {});
@@ -371,7 +374,11 @@ async function bindSubmitted() {
   }
 }
 
-function zoneOpen() { return communitySource.peek()?.communityFeatures?.nsfwZone === true; }
+function zoneOpen() {
+  return typeof communitySource.peekNsfwZone === 'function'
+    ? communitySource.peekNsfwZone()
+    : communitySource.peek()?.communityFeatures?.nsfwZone === true;
+}
 
 function defaultZone() {
   const inNsfwZone = document.body.classList.contains('community-view') && state.communityZone === 'nsfw';

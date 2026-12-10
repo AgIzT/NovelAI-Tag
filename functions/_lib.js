@@ -1,6 +1,6 @@
 'use strict';
 
-import { communitySnapshot, duplicateHints } from './_community-hub.js';
+import { communitySnapshot, duplicateHints, invalidateCommunityPublicCache } from './_community-hub.js';
 import { communityEntryId } from '../site/assets/community/constants.js';
 import { readRecord, writeRecord, listRecords, storeMode, approvedDuplicateCandidates } from './_store.js';
 import { recordIndexPrefix } from './_record-index.js';
@@ -684,7 +684,10 @@ export async function rebuildCommunity(env) {
       onlyIf: previous ? { etagMatches: previous.etag } : new Headers({ 'if-none-match': '*' }),
     });
     if (written) {
-      await removeReviewHintIndex(bucket, previous?.customMetadata?.reviewHints);
+      await Promise.all([
+        removeReviewHintIndex(bucket, previous?.customMetadata?.reviewHints),
+        invalidateCommunityPublicCache(env),
+      ]);
       return data;
     }
     await removeReviewHintIndex(bucket, reviewHints);

@@ -86,7 +86,12 @@ const SUBMIT_DISABLED_MESSAGE = '';
 // 分区：这些用例都停在常规区，NSFW 区未开放，不触发加载。
 const NSFW_ZONE_LOGIN_REQUIRED = 'NSFW 区只收登录账号的投稿，登录后再投';
 const state = { communityZone: 'sfw', allowNsfw: false };
-const communitySource = { peek: () => ({ communityFeatures: {} }), load: async () => null };
+const communitySource = {
+  peek: () => globalThis.${testKey}.communityPeek === undefined ? { communityFeatures: {} } : globalThis.${testKey}.communityPeek,
+  peekNsfwZone: () => globalThis.${testKey}.nsfwZone === true,
+  readMeta: async () => { globalThis.${testKey}.metaCalls = (globalThis.${testKey}.metaCalls || 0) + 1; return { nsfwZone: globalThis.${testKey}.nsfwZone === true }; },
+  load: async () => { globalThis.${testKey}.loadCalls = (globalThis.${testKey}.loadCalls || 0) + 1; return null; },
+};
 const readImageParams = (...args) => globalThis.${testKey}.readImageParams(...args);
 const safeStorageGet = key => globalThis.${testKey}.storage?.[key] ?? null;
 const safeStorageSet = () => true;
@@ -384,6 +389,39 @@ ${editorSource}`;
     assert.equal(anonWrap.hidden, true);
     assert.equal(anonCheck.checked, false);
   } finally {
+    delete globalThis[key];
+  }
+}
+
+// 未先加载社区绘集时，打开投稿弹窗仅调轻量 readMeta 检查 NSFW 区开关，不触发全量社区列表拉取。
+{
+  const key = '__communitySubmitMetaProbe';
+  const elements = new Map([
+    ['#subDraftGuard', { hidden: true }],
+    ['#subTags', { value: '' }],
+    ['#subSuccess', { hidden: true }],
+    ['#submitTitle', { textContent: '' }],
+  ]);
+  const fixture = globalThis[key] = {
+    mask: { open: false }, form: { classList: { remove() {} } }, elements, toasts: [], storage: {},
+    communityPeek: null, nsfwZone: true, metaCalls: 0, loadCalls: 0,
+  };
+  const docDesc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: { activeElement: null, body: { classList: { contains: () => false } } },
+  });
+  const source = (await submitModuleSource(key)) + '\nexport { zoneOpen };\n';
+  try {
+    const mod = await import(asDataModule(source));
+    mod.openSubmitDialog();
+    await nextTurn();
+    assert.equal(fixture.metaCalls, 1, '投稿弹窗应优先调用轻量 readMeta');
+    assert.equal(fixture.loadCalls, 0, '投稿弹窗不得为了读 NSFW 开关拉取全量列表');
+    assert.equal(mod.zoneOpen(), true);
+  } finally {
+    if (docDesc) Object.defineProperty(globalThis, 'document', docDesc);
+    else delete globalThis.document;
     delete globalThis[key];
   }
 }

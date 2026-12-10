@@ -3,6 +3,9 @@ import { normalizePublicAvatar } from './account-profile.js';
 
 export const COMMUNITY_CODEX_ID = 'community';
 export const COMMUNITY_REFRESH_MS = 30_000;
+export const COMMUNITY_META_POLL_MS = 60_000;
+export const COMMUNITY_FULL_REFRESH_MS = 300_000;
+export const COMMUNITY_VISIBLE_COOLDOWN_MS = 30_000;
 
 export function communityAuthorKey(entry) {
   const uid = Number(entry?.authorUid);
@@ -113,6 +116,7 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
     ...COMMUNITY_META, entries, entryCount: entries.length,
     imagedCount: entries.filter(entry => entry.images.length).length,
     dataStatus: '实时投稿', communityRevision: String(raw?.revision || ''),
+    communityMetaStamp: String(raw?.metaStamp || ''),
     dataNotice: String(raw?.dataNotice || ''),
     communityStamp: JSON.stringify([entries, features.likes, raw?.topic || null, raw?.dataNotice || '']),
     communityContentStamp: JSON.stringify([
@@ -129,15 +133,56 @@ export function createCommunitySource({ fetcher = (...args) => fetch(...args), n
   let cached = null;
   let loadedAt = 0;
   let pending = null;
+  let metaNsfwZone = null;
+  let metaLoadedAt = 0;
+  let metaPending = null;
   const pendingLikes = new Map();
   let likesDuringLoad = null;
+
+  function apiUrl(query = '') {
+    return new URL('api/community' + query, globalThis.document?.baseURI || 'http://localhost/').href;
+  }
+
+  async function fetchMeta() {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8_000);
+    try {
+      const response = await fetcher(apiUrl('?view=meta'),
+        { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
+      if (!response.ok) throw new Error(`社区状态检查失败 (${response.status})`);
+      const raw = await response.json();
+      if (raw?.available !== true) throw new Error('社区状态暂不可用');
+      const nsfwZone = raw.nsfwZone === true;
+      metaNsfwZone = nsfwZone;
+      metaLoadedAt = now();
+      return {
+        metaStamp: String(raw.metaStamp || ''),
+        revision: String(raw.revision || ''),
+        nsfwZone,
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  function loadMeta(force = false) {
+    if (!metaPending && !force && metaNsfwZone !== null && now() - metaLoadedAt < COMMUNITY_REFRESH_MS) {
+      return Promise.resolve({
+        metaStamp: cached?.communityMetaStamp || '',
+        revision: cached?.communityRevision || '',
+        nsfwZone: metaNsfwZone,
+      });
+    }
+    metaPending ??= fetchMeta().finally(() => { metaPending = null; });
+    return metaPending;
+  }
 
   async function fetchSnapshot() {
     likesDuringLoad = new Map(pendingLikes);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
-      const response = await fetcher(new URL('api/community', globalThis.document?.baseURI || 'http://localhost/').href,
+      const response = await fetcher(apiUrl(),
         { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
       if (!response.ok) throw new Error(`社区绘集加载失败 (${response.status})`);
       let raw = await response.json();
@@ -152,6 +197,8 @@ export function createCommunitySource({ fetcher = (...args) => fetch(...args), n
       }
       cached = adaptCommunityCodex(raw);
       loadedAt = now();
+      metaNsfwZone = cached.communityFeatures?.nsfwZone === true;
+      metaLoadedAt = loadedAt;
       return cached;
     } catch (error) {
       cached = null;
@@ -170,8 +217,30 @@ export function createCommunitySource({ fetcher = (...args) => fetch(...args), n
     return pending;
   }
 
+  function withAbort(shared, signal) {
+    if (!signal) return shared;
+    // 搜索超时只取消自己的等待；同一网络请求仍可完成另一位消费者的换书。
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      shared.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    });
+  }
+
   return {
     peek: () => cached,
+    peekNsfwZone: () => (cached ? cached.communityFeatures?.nsfwZone === true : metaNsfwZone === true),
+    async readMeta({ force = false, signal } = {}) {
+      signal?.throwIfAborted();
+      if (!force && cached && now() - loadedAt < COMMUNITY_FULL_REFRESH_MS) {
+        return {
+          metaStamp: cached.communityMetaStamp || '',
+          revision: cached.communityRevision || '',
+          nsfwZone: cached.communityFeatures?.nsfwZone === true,
+        };
+      }
+      return withAbort(loadMeta(force), signal);
+    },
     trackLikeUpdate(entry, isPending) {
       const { communityId, liked, likeCount } = entry;
       const update = { liked, likeCount };
@@ -179,21 +248,28 @@ export function createCommunitySource({ fetcher = (...args) => fetch(...args), n
       else pendingLikes.delete(communityId);
       likesDuringLoad?.set(communityId, update);
     },
-    async load({ force = false, signal, afterCurrent = false } = {}) {
+    async load({ force = false, signal, afterCurrent = false, checkMeta = false } = {}) {
       signal?.throwIfAborted();
       const reload = () => {
         signal?.throwIfAborted();
         return loadSnapshot(true);
       };
+      if (checkMeta && !force && !afterCurrent && !pending && cached && cached.communityMetaStamp
+        && now() - loadedAt < COMMUNITY_FULL_REFRESH_MS) {
+        const verified = (async () => {
+          try {
+            const meta = await loadMeta(true);
+            if (meta.metaStamp && cached && meta.metaStamp === cached.communityMetaStamp) {
+              return cached;
+            }
+          } catch { /* 状态探测失败时回退全量读取，由其按 fail-closed 清理旧快照。 */ }
+          return loadSnapshot(true);
+        })();
+        return withAbort(verified, signal);
+      }
       // 换书和搜索也会发起读取，写入后的刷新最多只共用写入后发出的请求。
       const shared = afterCurrent && pending ? pending.then(reload, reload) : loadSnapshot(force || afterCurrent);
-      if (!signal) return shared;
-      // 搜索超时只取消自己的等待；同一网络请求仍可完成另一位消费者的换书。
-      return new Promise((resolve, reject) => {
-        const abort = () => reject(signal.reason);
-        signal.addEventListener('abort', abort, { once: true });
-        shared.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-      });
+      return withAbort(shared, signal);
     },
   };
 }

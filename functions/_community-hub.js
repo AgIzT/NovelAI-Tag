@@ -1,7 +1,31 @@
 import { cleanLine, communityHttpUrl, normalizeImageFile, PROTECTED_COMMUNITY_MEDIA_URL_PREFIX, COMMUNITY_ASSET_KEY_RE } from './_lib.js';
 
-const topicKey = 'community/settings/topic.json';
+export const COMMUNITY_TOPIC_KEY = 'community/settings/topic.json';
+const topicKey = COMMUNITY_TOPIC_KEY;
 const blankTopic = Object.freeze({ title: '', tag: '' });
+
+export const COMMUNITY_PUBLIC_CACHE_TTL_S = 30;
+
+export function defaultWorkerCache() {
+  const cache = typeof globalThis.caches === 'object' ? globalThis.caches?.default : null;
+  return cache && typeof cache.match === 'function' && typeof cache.put === 'function' ? cache : null;
+}
+
+export function communityPublicCacheKey(env, nsfwZone = false) {
+  const scope = encodeURIComponent(`${String(env?.STRINGS_PUBLIC_BASE || '')}|${String(env?.ACCOUNT_SUBMISSION_CATALOG || '')}`);
+  return `https://community-public-cache.internal/v1/feed?scope=${scope}&nsfw=${nsfwZone ? '1' : '0'}`;
+}
+
+export async function invalidateCommunityPublicCache(env) {
+  const cache = defaultWorkerCache();
+  if (!cache || typeof cache.delete !== 'function') return;
+  try {
+    await Promise.allSettled([
+      cache.delete(communityPublicCacheKey(env, false)),
+      cache.delete(communityPublicCacheKey(env, true)),
+    ]);
+  } catch { /* 单机房缓存清理失败不阻断写入，最多等待短 TTL 过期。 */ }
+}
 
 export async function readTopic(bucket) {
   const stored = bucket && await bucket.get(topicKey);

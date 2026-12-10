@@ -330,4 +330,116 @@ let actorCookie;
   assert.ok(legacyData.entries.every(entry => entry.likeCount === 0 && entry.liked === false));
 }
 
+// 公共快照短期边缘缓存 + 轻量 ?view=meta 探测 + 个人 liked 隔离 + 写后同机房失效 + 故障降级不缓存。
+{
+  const f = makeFixture();
+  const C1 = '20000001';
+  const C2 = '20000002';
+  await seedRecord(f.bucket, C1, 'approved', { title: '作品一' });
+  await seedRecord(f.bucket, C2, 'approved', { title: '作品二' });
+  await seedAggregate(f.bucket, [C1, C2]);
+  const userA = await createLikeActor(f.env, communityContext(f.env).request);
+  const userB = await createLikeActor(f.env, communityContext(f.env).request);
+  await setCommunityLike(f.env, C1, userA.actorId, true);
+
+  let r2Gets = 0;
+  let d1Prepares = 0;
+  const origGet = f.bucket.get.bind(f.bucket);
+  f.bucket.get = async (...args) => { r2Gets += 1; return origGet(...args); };
+  const origPrepare = f.db.prepare.bind(f.db);
+  f.db.prepare = (...args) => { d1Prepares += 1; return origPrepare(...args); };
+
+  const store = new Map();
+  let cachePuts = 0;
+  let cacheDeletes = 0;
+  const mockCache = {
+    async match(key) {
+      const saved = store.get(String(key));
+      return saved ? saved.clone() : undefined;
+    },
+    async put(key, response) {
+      cachePuts += 1;
+      store.set(String(key), response.clone());
+    },
+    async delete(key) {
+      cacheDeletes += 1;
+      return store.delete(String(key));
+    },
+  };
+  const savedCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+  Object.defineProperty(globalThis, 'caches', { configurable: true, value: { default: mockCache } });
+  try {
+    // 1. 首次匿名读取：未命中缓存 → 读 R2 + 查 engagement_stats → 写入 30s 缓存，返回头仍为 no-store。
+    const r1 = await communityGet(communityContext(f.env));
+    assert.equal(r1.headers.get('cache-control'), 'no-store');
+    const d1 = await body(r1);
+    assert.equal(cachePuts, 1);
+    assert.ok(d1.metaStamp);
+    assert.equal(d1.entries.find(e => e.id === C1).likeCount, 1);
+    assert.equal(d1.entries.find(e => e.id === C1).liked, false);
+
+    // ?view=meta 的 metaStamp 与全量响应严格一致，且不读 R2 body、不查 D1。
+    r2Gets = 0; d1Prepares = 0;
+    const meta1 = await body(await communityGet({ env: f.env, request: new Request(`${HTTPS_ORIGIN}/api/community?view=meta`) }));
+    assert.equal(meta1.available, true);
+    assert.equal(meta1.metaStamp, d1.metaStamp);
+    assert.equal(r2Gets, 0, 'view=meta 不得读取完整 R2 对象');
+    assert.equal(d1Prepares, 0, 'view=meta 不得查询 D1');
+
+    // 2. 第二次匿名读取：命中边缘缓存，0 次 R2 get，0 次 D1 查询。
+    r2Gets = 0; d1Prepares = 0;
+    const r2 = await communityGet(communityContext(f.env));
+    assert.equal(r2.headers.get('cache-control'), 'no-store');
+    const d2 = await body(r2);
+    assert.equal(r2Gets, 0, '缓存命中时匿名请求不得读 R2');
+    assert.equal(d1Prepares, 0, '缓存命中时匿名请求不得查 D1');
+    assert.equal(d2.entries.length, 2);
+
+    // 3. 带用户 A Cookie 读取：命中公共缓存，0 次 R2 get，仅 1 次 D1 索引查个人 liked，不串给匿名/用户 B。
+    r2Gets = 0; d1Prepares = 0;
+    const dA = await body(await communityGet(communityContext(f.env, userA.cookie.split(';')[0])));
+    assert.equal(r2Gets, 0);
+    assert.equal(d1Prepares, 1, '带点赞 Cookie 仅需单次索引查询');
+    assert.equal(dA.entries.find(e => e.id === C1).liked, true);
+    assert.equal(dA.entries.find(e => e.id === C2).liked, false);
+
+    r2Gets = 0; d1Prepares = 0;
+    const dB = await body(await communityGet(communityContext(f.env, userB.cookie.split(';')[0])));
+    assert.equal(r2Gets, 0);
+    assert.equal(d1Prepares, 1);
+    assert.equal(dB.entries.find(e => e.id === C1).liked, false, '用户 A 的点赞态绝不得泄露给用户 B');
+
+    // 4. 后台下架后：同机房缓存立即失效，下一读与 view=meta 立即感知变化。
+    await body(await adminPost(adminContext(f.env, 'POST', 'unpublish', { id: C1 })));
+    assert.ok(cacheDeletes >= 2, '重建公开列表应主动清理同机房缓存');
+    const meta2 = await body(await communityGet({ env: f.env, request: new Request(`${HTTPS_ORIGIN}/api/community?view=meta`) }));
+    assert.notEqual(meta2.metaStamp, meta1.metaStamp, '下架后 metaStamp 必须变化');
+    const dAfter = await body(await communityGet(communityContext(f.env)));
+    assert.deepEqual(dAfter.entries.map(e => e.id), [C2]);
+
+    // 5. D1 故障降级态不得写入公共缓存。
+    store.clear();
+    const beforeFaultPuts = cachePuts;
+    const brokenEnv = {
+      ...f.env,
+      COMMUNITY_DB: {
+        prepare: () => { throw new Error('simulated d1 read failure'); },
+        batch: async () => { throw new Error('simulated d1 read failure'); },
+      },
+    };
+    const origErr = console.error;
+    console.error = () => {};
+    try {
+      const degraded = await body(await communityGet(communityContext(brokenEnv)));
+      assert.equal(degraded.features.likes, false);
+      assert.equal(cachePuts, beforeFaultPuts, '点赞库降级结果绝不得写入公共缓存');
+    } finally {
+      console.error = origErr;
+    }
+  } finally {
+    if (savedCaches) Object.defineProperty(globalThis, 'caches', savedCaches);
+    else delete globalThis.caches;
+  }
+}
+
 console.log('community likes backend: PASS');

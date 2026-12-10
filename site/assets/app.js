@@ -4,7 +4,7 @@ import { setupSiteAnalytics, recordSiteEvent, beginSiteSearchObservation, cancel
 import { setLoading, showSkeleton, hideSkeleton, replaceSkeleton, toast } from './app/feedback.js';
 import { isCodexLocked, firstUnlockedCodex, showNsfwLockedHint, isEntryAccessBlocked, isR18gPath } from './app/access.js';
 import { loadBootstrapData, fetchCodex, findCodexMeta, notifyCodexDataStatus, codexUpdateFilters, entryMatchesUpdateFilter, resolveUpdateFilter, buildTreeFromEntries, normalizeCodex } from './app/data.js';
-import { COMMUNITY_CODEX_ID, COMMUNITY_META, COMMUNITY_REFRESH_MS, communitySource } from './app/community-codex.js';
+import { COMMUNITY_CODEX_ID, COMMUNITY_META, COMMUNITY_META_POLL_MS, COMMUNITY_VISIBLE_COOLDOWN_MS, communitySource } from './app/community-codex.js';
 import { initCommunityActions } from './app/community-actions.js';
 import { replaceCommunityEntries } from './app/community-refresh.js';
 import { filterCommunityEntries, initCommunityHub } from './app/community-hub.js';
@@ -433,7 +433,7 @@ function reconcileCommunityView(view) {
   return updated;
 }
 
-async function refreshCommunityView({ force = true, afterCurrent = false } = {}) {
+async function refreshCommunityView({ force = true, afterCurrent = false, checkMeta = false } = {}) {
   if (communityRefreshPending) {
     if (afterCurrent && !communityRefreshQueued) {
       const refreshAfterPending = () => {
@@ -452,7 +452,7 @@ async function refreshCommunityView({ force = true, afterCurrent = false } = {})
     let fresh;
     let failed = false;
     try {
-      fresh = await fetchCodex(meta, { force, afterCurrent });
+      fresh = await fetchCodex(meta, { force, afterCurrent, ...(checkMeta ? { checkMeta: true } : {}) });
     } catch {
       failed = true;
       fresh = unavailableCommunityCodex();
@@ -562,17 +562,21 @@ function setupCommunityIntegration() {
       entry.likeCount = detail.likeCount;
     }
   });
-  const refreshVisible = () => {
+  let lastVisibleCheckAt = 0;
+  const refreshVisible = (fromEvent = false) => {
     if (document.hidden || !state.codex || pendingCodexLoad) return;
     if (state.codex.id === COMMUNITY_CODEX_ID || state.siteSearchView
       || (state.favoritesView && [...state.favs].some(key => key.startsWith(`${COMMUNITY_CODEX_ID}:`)))) {
-      void refreshCommunityView();
+      const now = Date.now();
+      if (fromEvent && now - lastVisibleCheckAt < COMMUNITY_VISIBLE_COOLDOWN_MS) return;
+      lastVisibleCheckAt = now;
+      void refreshCommunityView({ force: false, checkMeta: true });
     }
   };
-  window.setInterval(refreshVisible, COMMUNITY_REFRESH_MS);
-  window.addEventListener('focus', refreshVisible);
-  window.addEventListener('pageshow', refreshVisible);
-  document.addEventListener('visibilitychange', refreshVisible);
+  window.setInterval(() => refreshVisible(false), COMMUNITY_META_POLL_MS);
+  window.addEventListener('focus', () => refreshVisible(true));
+  window.addEventListener('pageshow', () => refreshVisible(true));
+  document.addEventListener('visibilitychange', () => refreshVisible(true));
 }
 
 /* 本地编辑模式探测：只在本机 origin 下、且 /__edit__/ping 有响应（= edit_server 在服务本页）
@@ -667,7 +671,7 @@ function watchEditModeForStyles() {
 async function fetchCodexToShow(meta) {
   if (meta.id === COMMUNITY_CODEX_ID) {
     try {
-      return await fetchCodex(meta, { force: true });
+      return await fetchCodex(meta, communitySource.peek() ? { force: false, checkMeta: true } : { force: true });
     } catch {
       // 第一次进入时同样渲染广场的重试按钮；审核服务恢复后能就地重新取数据。
       return normalizeCodex(unavailableCommunityCodex(), meta);

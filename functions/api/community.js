@@ -6,13 +6,17 @@ import {
 } from '../_lib.js';
 import {
   ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries,
-  publicCommunityEntry, nsfwZoneEnabled,
+  publicCommunityEntry, nsfwZoneEnabled, COMMUNITY_TOPIC_KEY, COMMUNITY_PUBLIC_CACHE_TTL_S, defaultWorkerCache, communityPublicCacheKey,
 } from '../_community-hub.js';
-import { readCommunityLikeSnapshot } from '../_engagements.js';
-import { attachPublicAuthors } from '../_account-submissions.js';
+import {
+  communityLikesAvailable, readActorLikedIds, readCommunityLikeCounts, readCommunityLikeSnapshot,
+} from '../_engagements.js';
+import { attachPublicAuthors, attachPublicAuthorsWithStatus } from '../_account-submissions.js';
 import { communityEntryId } from '../../site/assets/community/constants.js';
 import { mergePreviewEntries, readFeaturedProductionCatalog, readProductionCatalog, usesProductionCatalog } from '../_community-preview.js';
-import { communityPreviewUrls, preferCommunityPreviews } from '../_community-preview-media.js';
+import {
+  COMMUNITY_PREVIEW_MANIFEST, communityPreviewManifest, communityPreviewUrls, preferCommunityPreviews,
+} from '../_community-preview-media.js';
 
 function normalizeCommunityData(data, nsfwZone = false) {
   const empty = emptyCollection();
@@ -56,6 +60,37 @@ async function withLikes(env, request, data, nsfwZone = false) {
   };
 }
 
+function metaStampFor(revision, nsfwZone, topicRevision, previewEtag) {
+  const rev = String(revision || '');
+  return rev ? JSON.stringify([rev, Boolean(nsfwZone), String(topicRevision || ''), String(previewEtag || '')]) : '';
+}
+
+function rawJsonResponse(body, status = 200) {
+  return new Response(body, {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
+function applyActorLikes(payload, actor) {
+  if (!actor || !Array.isArray(payload?.entries)) return payload;
+  if (!actor.available) {
+    return {
+      ...payload,
+      features: { ...(payload.features || {}), likes: false },
+      entries: payload.entries.map(entry => ({ ...entry, likeCount: 0, liked: false })),
+    };
+  }
+  if (!actor.liked.size || payload.features?.likes !== true) return payload;
+  return {
+    ...payload,
+    entries: payload.entries.map(entry => {
+      const id = communityEntryId(entry?.id);
+      return actor.liked.has(id) ? { ...entry, liked: true } : entry;
+    }),
+  };
+}
+
 // GET /api/community — 主站共创法典的实时来源；不进入不可变法典 release。
 export async function onRequestGet(context = {}) {
   const env = context.env || {};
@@ -64,7 +99,28 @@ export async function onRequestGet(context = {}) {
   const view = query?.get('view');
   const bucket = env.STRINGS_BUCKET;
   const key = 'community/community.json';
-  if (usesProductionCatalog(env)) return readPreview(env, request, query, bucket, key);
+  if (usesProductionCatalog(env)) {
+    if (view === 'meta') {
+      return json({ available: true, metaStamp: '', revision: '', nsfwZone: await nsfwZoneEnabled(env) });
+    }
+    return readPreview(env, request, query, bucket, key);
+  }
+  if (view === 'meta') {
+    if (!bucket) return json({ available: false, metaStamp: '', revision: '', nsfwZone: false }, 503);
+    try {
+      const [head, nsfwZone, topicHead, previewHead] = await Promise.all([
+        bucket.head(key),
+        nsfwZoneEnabled(env),
+        bucket.head(COMMUNITY_TOPIC_KEY).catch(() => null),
+        bucket.head(COMMUNITY_PREVIEW_MANIFEST).catch(() => null),
+      ]);
+      const revision = String(head?.etag || '');
+      const metaStamp = metaStampFor(revision, nsfwZone, topicHead?.etag || '', previewHead?.etag || '');
+      return json({ available: true, metaStamp, revision, nsfwZone });
+    } catch {
+      return json({ available: false, metaStamp: '', revision: '', nsfwZone: false }, 503);
+    }
+  }
   if (view === 'activity') {
     if (!bucket) return json({ available: false, ...activitySummary([]) }, 503);
     try {
@@ -82,13 +138,62 @@ export async function onRequestGet(context = {}) {
       return json({ available: false, entries: [] }, 503);
     }
   }
-  const [obj, nsfwZone] = await Promise.all([bucket && bucket.get(key), nsfwZoneEnabled(env)]);
+  const nsfwZone = await nsfwZoneEnabled(env);
+  const cache = bucket ? defaultWorkerCache() : null;
+  const cacheKey = cache ? communityPublicCacheKey(env, nsfwZone) : '';
+  const [cachedRes, actor] = await Promise.all([
+    cache ? cache.match(cacheKey).catch(() => null) : null,
+    readActorLikedIds(env, request),
+  ]);
+  if (cachedRes) {
+    if (!actor.hasActor || (actor.available && actor.liked.size === 0)) {
+      return rawJsonResponse(cachedRes.body);
+    }
+    const cachedPayload = await cachedRes.json().catch(() => null);
+    if (cachedPayload && Array.isArray(cachedPayload.entries)) {
+      return json(applyActorLikes(cachedPayload, actor));
+    }
+  }
+  const [obj, topic, preview] = await Promise.all([
+    bucket && bucket.get(key),
+    readTopic(bucket),
+    communityPreviewManifest(env),
+  ]);
   const data = obj && await obj.json().catch(() => null);
-  return json({
-    ...await withLikes(env, request, data, nsfwZone),
-    topic: await readTopic(bucket),
+  const normalized = normalizeCommunityData(data, nsfwZone);
+  const [counts, authored] = await Promise.all([
+    readCommunityLikeCounts(env, normalized.entries),
+    attachPublicAuthorsWithStatus(env, normalized.entries),
+  ]);
+  const publicPayload = {
+    ...normalized,
+    // nsfwZone：前端据此显示「常规 / NSFW」分区切换和投稿选区。
+    features: { ...(normalized.features || {}), likes: counts.available, nsfwZone },
+    entries: preferCommunityPreviews(authored.entries, preview.urls).map(entry => {
+      const id = communityEntryId(entry?.id);
+      return { ...entry, likeCount: counts.counts.get(id) || 0, liked: false };
+    }),
+    topic,
     revision: String(obj?.etag || data?.generatedAt || ''),
-  });
+    metaStamp: metaStampFor(obj?.etag || '', nsfwZone, topic?.revision || '', preview.etag),
+  };
+  const publicBody = JSON.stringify(publicPayload);
+  // 只缓存完整公共体；D1 作者或点赞故障降级态绝不写进短期边缘缓存。
+  if (cache && obj && authored.complete && (!communityLikesAvailable(env) || counts.available)) {
+    const cachePut = cache.put(cacheKey, new Response(publicBody, {
+      status: 200,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': `public, max-age=${COMMUNITY_PUBLIC_CACHE_TTL_S}`,
+      },
+    })).catch(() => {});
+    if (typeof context.waitUntil === 'function') context.waitUntil(cachePut);
+    else await cachePut;
+  }
+  if (!actor.hasActor || (actor.available && actor.liked.size === 0)) {
+    return rawJsonResponse(publicBody);
+  }
+  return json(applyActorLikes(publicPayload, actor));
 }
 
 // 预览合并只发生在响应中。正式站每次下架、预览审核后重建的变化都从各自最新快照读取。

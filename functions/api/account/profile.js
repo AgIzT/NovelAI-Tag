@@ -1,4 +1,5 @@
 import { json } from '../../_lib.js';
+import { invalidateCommunityPublicCache } from '../../_community-hub.js';
 import {
   ACCOUNT_RATE_RULES, accountDeleting, accountDeletionMode, accountsReady, consumeAccountRate, crossOrigin,
   fail, isSameOriginWrite, rateLimited, readSession, serverError, signedOut,
@@ -34,6 +35,7 @@ export async function onRequestPost(context) {
         if (await accountDeletionMode(env, userId)) return accountDeleting();
         return await readSession(env, request) ? profileChanged() : signedOut();
       }
+      await invalidateCommunityPublicCache(env);
       return json({ ok: true, user: userWithProfile(session.user, saved) });
     } finally {
       try { await pruneAvatars(env, userId); }

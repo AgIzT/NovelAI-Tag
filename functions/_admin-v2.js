@@ -12,7 +12,7 @@ import { wishWindow } from './_birthday_wishes.js';
 import { linkSubmissions, attachAdminAuthors } from './_account-submissions.js';
 import { getCommunityLikesStats } from './_engagements.js';
 import { moderationStatus } from './_community-moderation.js';
-import { readTopic } from './_community-hub.js';
+import { readTopic, invalidateCommunityPublicCache } from './_community-hub.js';
 import { listAmendmentRecords } from './_store.js';
 import { readAmendmentSettings } from './_community-amendment.js';
 
@@ -516,6 +516,7 @@ export async function unlinkFromAccount(env, uid, id) {
   const { results } = await userDb(env).prepare(`DELETE FROM submission_owners WHERE submission_id = ? AND user_id = ?
     AND (catalog IS NULL OR catalog = ?) RETURNING submission_id`).bind(id, found.account.userId, catalog(env)).all();
   if (!results.length) throw linkError('这篇投稿不在这个账号下', 404);
+  await invalidateCommunityPublicCache(env);
   const title = await db(env).prepare('SELECT title FROM submissions WHERE id = ?').bind(id).first('title');
   return { account: publicAccount(found.account), id, title: String(title || '') };
 }

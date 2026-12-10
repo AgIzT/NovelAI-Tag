@@ -1,6 +1,7 @@
 'use strict';
 
 import { json } from '../../_lib.js';
+import { invalidateCommunityPublicCache } from '../../_community-hub.js';
 import { settleAccountBatch } from '../../_account-submissions.js';
 import { rateIdentifier, verifyIdentifier } from '../../_engagements.js';
 import {
@@ -77,6 +78,7 @@ export async function onRequestPost(context) {
     settling = true;
     const savedMode = await beginAccountDeletion(env, session.userId, hash, mode);
     if (!savedMode) return fail(409, 'WRONG_EMAIL', '账号邮箱已变更或账号已删除，重新确认登录状态');
+    await invalidateCommunityPublicCache(env);
     if (savedMode !== mode) {
       const instruction = savedMode === 'withdraw' ? '勾选「同时下架全部共创投稿」' : '取消勾选「同时下架全部共创投稿」';
       return fail(409, 'DELETION_MODE_LOCKED', `请${instruction}，重新获取验证码继续注销`);

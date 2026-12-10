@@ -241,6 +241,60 @@ export async function setCommunityLike(env, itemId, actorId, liked, now = Date.n
   };
 }
 
+export async function readCommunityLikeCounts(env, entries) {
+  const counts = new Map();
+  if (!communityLikesAvailable(env)) return { available: false, counts };
+  const ids = new Set((entries || []).map(entry => communityEntryId(entry?.id)).filter(Boolean));
+  if (!ids.size) return { available: true, counts };
+
+  try {
+    const statements = [];
+    const idList = [...ids];
+    for (let offset = 0; offset < idList.length; offset += PUBLIC_QUERY_ID_BATCH) {
+      const part = idList.slice(offset, offset + PUBLIC_QUERY_ID_BATCH);
+      const placeholders = part.map(() => '?').join(', ');
+      statements.push(env.COMMUNITY_DB.prepare(`
+        SELECT item_id, like_count FROM engagement_stats
+        WHERE scope = ? AND kind = ? AND item_id IN (${placeholders})
+      `).bind(COMMUNITY_LIKE_SCOPE, COMMUNITY_LIKE_KIND, ...part));
+    }
+    const results = await env.COMMUNITY_DB.batch(statements);
+    for (const result of results) {
+      for (const row of rows(result)) {
+        const id = communityEntryId(row.item_id);
+        if (!ids.has(id)) continue;
+        counts.set(id, Math.max(0, Math.floor(Number(row.like_count) || 0)));
+      }
+    }
+    return { available: true, counts };
+  } catch (error) {
+    console.error(JSON.stringify({ message: 'community like counts failed', error: errorMessage(error) }));
+    return { available: false, counts };
+  }
+}
+
+// 仅当请求带有已签名的喜欢 Cookie 时按 engagements_actor_idx 单次读取该用户的喜欢 ID 集合。
+export async function readActorLikedIds(env, request) {
+  const liked = new Set();
+  if (!request || !communityLikesAvailable(env)) return { available: communityLikesAvailable(env), hasActor: false, liked };
+  try {
+    const actorId = await readLikeActor(request, env);
+    if (!actorId) return { available: true, hasActor: false, liked };
+    const result = await env.COMMUNITY_DB.prepare(`
+      SELECT item_id FROM engagements
+      WHERE scope = ? AND kind = ? AND actor_id = ?
+    `).bind(COMMUNITY_LIKE_SCOPE, COMMUNITY_LIKE_KIND, actorId).all();
+    for (const row of rows(result)) {
+      const id = communityEntryId(row.item_id);
+      if (id) liked.add(id);
+    }
+    return { available: true, hasActor: true, liked };
+  } catch (error) {
+    console.error(JSON.stringify({ message: 'community actor likes read failed', error: errorMessage(error) }));
+    return { available: false, hasActor: true, liked };
+  }
+}
+
 export async function readCommunityLikeSnapshot(env, entries, request) {
   const counts = new Map();
   const liked = new Set();
@@ -261,13 +315,13 @@ export async function readCommunityLikeSnapshot(env, entries, request) {
         WHERE scope = ? AND kind = ? AND item_id IN (${placeholders})
       `).bind(COMMUNITY_LIKE_SCOPE, COMMUNITY_LIKE_KIND, ...part));
       statementTypes.push('stats');
-      if (actorId) {
-        statements.push(env.COMMUNITY_DB.prepare(`
-          SELECT item_id FROM engagements
-          WHERE scope = ? AND kind = ? AND actor_id = ? AND item_id IN (${placeholders})
-        `).bind(COMMUNITY_LIKE_SCOPE, COMMUNITY_LIKE_KIND, actorId, ...part));
-        statementTypes.push('actor');
-      }
+    }
+    if (actorId) {
+      statements.push(env.COMMUNITY_DB.prepare(`
+        SELECT item_id FROM engagements
+        WHERE scope = ? AND kind = ? AND actor_id = ?
+      `).bind(COMMUNITY_LIKE_SCOPE, COMMUNITY_LIKE_KIND, actorId));
+      statementTypes.push('actor');
     }
     const results = await env.COMMUNITY_DB.batch(statements);
     for (let index = 0; index < results.length; index += 1) {

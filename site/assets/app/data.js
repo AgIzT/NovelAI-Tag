@@ -51,10 +51,10 @@ function waitForCodex(promise, key, signal) {
   });
 }
 
-export async function fetchCodex(meta, { signal, force = false, afterCurrent = false } = {}) {
+export async function fetchCodex(meta, { signal, force = false, afterCurrent = false, checkMeta = false } = {}) {
   signal?.throwIfAborted();
   if (meta.id === COMMUNITY_CODEX_ID) {
-    const snapshot = await communitySource.load({ signal, force, afterCurrent });
+    const snapshot = await communitySource.load({ signal, force, afterCurrent, checkMeta });
     signal?.throwIfAborted();
     return normalizeCodex(snapshot, meta);
   }

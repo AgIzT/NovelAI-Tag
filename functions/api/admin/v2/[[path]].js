@@ -7,7 +7,7 @@ import { json, err, requireAdmin, requireStorage, cleanLine } from '../../../_li
 import { storeMode } from '../../../_store.js';
 import { adminFeedbackList } from '../../../_feedback-list.js';
 import { moderationStatus, countRelayFailedHolds, requestModerationRerun, MODERATION_NSFW_PROTOCOL } from '../../../_community-moderation.js';
-import { readNsfwZoneSettings, writeNsfwZoneSettings } from '../../../_community-hub.js';
+import { invalidateCommunityPublicCache, readNsfwZoneSettings, writeNsfwZoneSettings } from '../../../_community-hub.js';
 import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList } from '../../../_admin-community.js';
 import { logOp, listOps } from '../../../_admin-ops.js';
 import {
@@ -136,6 +136,7 @@ export async function onRequestPost(context) {
     }
     if (route === 'nsfw-zone') {
       const settings = await writeNsfwZoneSettings(env.STRINGS_BUCKET, body.enabled);
+      await invalidateCommunityPublicCache(env);
       await logOp(env, { action: 'nsfw-zone', summary: settings.enabled ? '开放 NSFW 区' : '关闭 NSFW 区' });
       return json({ ok: true, nsfwZone: await nsfwZoneSummary(env) });
     }

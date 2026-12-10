@@ -1,7 +1,7 @@
 import { accountsReady, isSameOriginWrite, readSession } from './_account.js';
 import { publicAuthorFromRow } from './_account-profile.js';
 import { enabledFlag } from './_engagements.js';
-import { safeForActivity, zoneNsfwEntry } from './_community-hub.js';
+import { invalidateCommunityPublicCache, safeForActivity, zoneNsfwEntry } from './_community-hub.js';
 import { ownerReceipt, withdrawSubmission } from './_community-owner.js';
 import { ownerReviewStage } from './_community-moderation.js';
 import { findCommunityRecord, hasPublicHistory, imageUrl, normalizeImageFile, rebuildCommunityAfterWrite, recoverLegacyPublicHistory,
@@ -45,6 +45,7 @@ export async function linkSubmissions(env, ids, userId, via) {
         AND (catalog IS NULL OR catalog = ?)
     `).bind(...ids, catalog),
   ]);
+  if (via !== 'submit') await invalidateCommunityPublicCache(env);
   return new Map(results.at(-1).results.map(row => [row.submission_id, row.user_id]));
 }
 
@@ -214,14 +215,21 @@ function applySubmissionAuthor(entry, author) {
   return { ...rest, ...byline, ...(authorAvatar ? { authorAvatar } : {}) };
 }
 
-export async function attachPublicAuthors(env, entries) {
-  if (!Array.isArray(entries) || !entries.length) return [];
+export async function attachPublicAuthorsWithStatus(env, entries) {
+  if (!Array.isArray(entries) || !entries.length) return { entries: [], complete: true };
   const authors = await readSubmissionAuthors(env, entries, true);
-  return entries.map(entry => {
-    if (!entry || typeof entry !== 'object') return entry;
-    const { anonymous: _anonymous, anonymizedAt: _deleted, accountByline: _mode, ...base } = entry;
-    return applySubmissionAuthor(base, submissionAuthor(entry, authors));
-  });
+  return {
+    complete: authors !== null,
+    entries: entries.map(entry => {
+      if (!entry || typeof entry !== 'object') return entry;
+      const { anonymous: _anonymous, anonymizedAt: _deleted, accountByline: _mode, ...base } = entry;
+      return applySubmissionAuthor(base, submissionAuthor(entry, authors));
+    }),
+  };
+}
+
+export async function attachPublicAuthors(env, entries) {
+  return (await attachPublicAuthorsWithStatus(env, entries)).entries;
 }
 
 export async function attachAdminAuthors(env, items, { includeProfile = true } = {}) {
