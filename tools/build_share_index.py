@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -18,6 +19,8 @@ SHARE_DIR = DATA_DIR / "share"
 SHARE_INDEX = DATA_DIR / "share-index.json"
 BLOCKED_RATINGS = {"restricted", "r18", "r18g", "nsfw"}
 DESC_LIMIT = 180
+SHARE_BUCKET_HASH = "sha256-mod"
+SHARE_BUCKET_THRESHOLD = 400
 
 # 整本 NSFW 的书（suozhang_r18 / mengshen_r18 等）是否也出「只给标题」的分享卡。
 # ⚠ 关着。这些书的词条名本身就是露骨描述（"骑乘口交""夫目前犯"…），出卡等于把内容
@@ -41,12 +44,88 @@ def read_json(path: Path, default: Any = None) -> Any:
         return default
 
 
-def write_json(path: Path, data: Any) -> None:
+def write_json(path: Path, data: Any, *, compact: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    if compact:
+        text = json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n"
+    else:
+        text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    path.write_text(text, encoding="utf-8")
+
+
+def choose_bucket_count(entry_count: int) -> int:
+    if entry_count <= SHARE_BUCKET_THRESHOLD:
+        return 0
+    if entry_count <= 2000:
+        return 16
+    if entry_count <= 4000:
+        return 32
+    if entry_count <= 10000:
+        return 64
+    if entry_count <= 25000:
+        return 128
+    return 256
+
+
+def share_bucket_id(entry_id: str, bucket_count: int) -> str:
+    digest = hashlib.sha256(str(entry_id).encode("utf-8")).digest()
+    index = ((digest[0] << 8) | digest[1]) % bucket_count
+    return f"{index:02x}"
+
+
+def split_share_shards(per_codex: dict[str, Any]) -> dict[str, Any]:
+    """将大法典分享数据按条目键拆成小桶，小法典保持单文件。
+
+    返回的键均为相对于 site/data/share/ 的 POSIX 路径，例如：
+    - 小法典: "demo.json"
+    - 大法典: "artist_nai5_personal.json" (轻量元数据头) + "artist_nai5_personal/00.json" ...
+    """
+    files: dict[str, Any] = {}
+    for codex_id, shard in per_codex.items():
+        entries = shard.get("entries") if isinstance(shard, dict) else None
+        if not isinstance(entries, dict):
+            files[f"{codex_id}.json"] = shard
+            continue
+        bucket_count = choose_bucket_count(len(entries))
+        if bucket_count <= 0:
+            files[f"{codex_id}.json"] = shard
+            continue
+        buckets: dict[str, dict[str, Any]] = {}
+        for key, item in entries.items():
+            bucket_id = share_bucket_id(key, bucket_count)
+            buckets.setdefault(bucket_id, {})[key] = item
+        bucket_ids = sorted(buckets)
+        header = {k: v for k, v in shard.items() if k != "entries"}
+        header["schema"] = 2
+        header["buckets"] = bucket_count
+        header["bucketHash"] = SHARE_BUCKET_HASH
+        header["bucketIds"] = bucket_ids
+        files[f"{codex_id}.json"] = header
+        grading = {"shareable": bool(shard.get("shareable"))}
+        if shard.get("titleOnly"):
+            grading["titleOnly"] = True
+        for bucket_id in bucket_ids:
+            files[f"{codex_id}/{bucket_id}.json"] = {
+                "schema": 2,
+                "id": codex_id,
+                "bucket": bucket_id,
+                **grading,
+                "entries": buckets[bucket_id],
+            }
+    return files
+
+
+def clean_share_dir(share_dir: Path) -> None:
+    if not share_dir.exists():
+        return
+    for path in share_dir.rglob("*.json"):
+        path.unlink()
+    for subdir in sorted(share_dir.iterdir(), reverse=True):
+        if subdir.is_dir():
+            try:
+                subdir.rmdir()
+            except OSError:
+                pass
 
 
 def clean_text(value: Any) -> str:
@@ -434,15 +513,15 @@ def main() -> int:
         return 2
 
     index, per_codex, warnings = build()
+    shard_files = split_share_shards(per_codex)
     SHARE_DIR.mkdir(parents=True, exist_ok=True)
-    for path in SHARE_DIR.glob("*.json"):
-        path.unlink()
+    clean_share_dir(SHARE_DIR)
     write_json(SHARE_INDEX, index)
-    for codex_id, data in per_codex.items():
-        write_json(SHARE_DIR / f"{codex_id}.json", data)
+    for rel_path, data in shard_files.items():
+        write_json(SHARE_DIR / rel_path, data, compact=True)
 
     print(f"OK: wrote {SHARE_INDEX.relative_to(ROOT).as_posix()}")
-    print(f"OK: wrote {len(per_codex)} codex share files")
+    print(f"OK: wrote {len(shard_files)} share files for {len(per_codex)} codexes")
     total_entries = sum(int(data.get("shareCount") or 0) for data in per_codex.values())
     print(f"OK: indexed {total_entries} safe entries")
     if warnings:

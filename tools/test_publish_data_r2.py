@@ -429,6 +429,34 @@ class PublishNetworkRetryTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2, 4, 8, 10, 10])
         self.assertIn("connection dropped by network or proxy", output.getvalue())
 
+    def test_bucketed_share_release_validates_all_declared_buckets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_data(root)
+            write_json(root / "share" / "demo.json", {
+                "schema": 2, "id": "demo", "shareable": True,
+                "buckets": 16, "bucketHash": "sha256-mod", "bucketIds": ["00", "0a"],
+            })
+            write_json(root / "share" / "demo" / "00.json", {
+                "schema": 2, "id": "demo", "bucket": "00", "shareable": True, "entries": {},
+            })
+            with self.assertRaisesRegex(ValueError, "share bucket file is missing: share/demo/0a.json"):
+                build_release_plan(root)
+            write_json(root / "share" / "demo" / "0a.json", {
+                "schema": 2, "id": "demo", "bucket": "0a", "shareable": True, "entries": {},
+            })
+            plan = build_release_plan(root)
+            names = {item.relative_path for item in plan.files}
+            self.assertIn("share/demo/00.json", names)
+            self.assertIn("share/demo/0a.json", names)
+
+            write_json(root / "share" / "demo.json", {
+                "schema": 2, "id": "demo", "shareable": True,
+                "buckets": 16, "bucketHash": "unknown", "bucketIds": ["00"],
+            })
+            with self.assertRaisesRegex(ValueError, "invalid bucketed share shard metadata"):
+                build_release_plan(root)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 import {
   isV2Release, releaseManifestPath, parseReleaseManifest, objectPath,
-  readV2Json, validateReleasePointer,
+  validateReleasePointer,
 } from '../site/assets/data-release.js';
 
 const V1_RELEASE_RE = /^r-[0-9a-f]{20}$/;
@@ -155,7 +155,14 @@ export function createAtlasDataReader(bucket, prefix = 'data') {
   async function json(release, path) {
     const value = await manifest(release);
     if (!validLogical(path) || !Object.hasOwn(value.files, path)) throw dataError('logical file is absent from this release', 404, false);
-    return readV2Json(value, path, async object => (await rawObject(object, value.files[path])).body);
+    const item = value.files[path];
+    // rawObject 已严格校验长度与 SHA-256；直接解码避免再次拷贝大对象并重复计算整份哈希。
+    const { body } = await rawObject(objectPath(item.sha256), item);
+    try {
+      return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
+    } catch {
+      throw dataError('data object JSON invalid');
+    }
   }
 
   async function manifestObject(release) {

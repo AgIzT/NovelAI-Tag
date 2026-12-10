@@ -280,6 +280,53 @@ class ShareIndexGrading(unittest.TestCase):
         )
         self.assertNotIn("safe-0002", per_codex["safe"]["entries"])
 
+    def test_bucket_hash_vectors_and_large_codex_splitting(self):
+        # 跨语言固定向量（与 tools/test_share_backend.mjs 保持逐字节一致）
+        self.assertEqual(bsi.share_bucket_id("artist_nai5_personal-0001", 128), "78")
+        self.assertEqual(bsi.share_bucket_id("中文-entry", 64), "09")
+        self.assertEqual(bsi.choose_bucket_count(400), 0)
+        self.assertEqual(bsi.choose_bucket_count(401), 16)
+        self.assertEqual(bsi.choose_bucket_count(15000), 128)
+
+        small_entries = [entry(f"small-{i:04d}", f"小条 {i}") for i in range(5)]
+        big_entries = [entry(f"big-{i:04d}", f"大条 {i}") for i in range(450)]
+        aliases = {"old-big-0": "big-0000"}
+        _, per_codex, warnings = self.build(
+            [codex_meta("small"), codex_meta("big", entryAliases=aliases)],
+            {
+                "small": {"id": "small", "entries": small_entries},
+                "big": {"id": "big", "entryAliases": aliases, "entries": big_entries},
+            },
+        )
+        self.assertEqual(warnings, [])
+        files = bsi.split_share_shards(per_codex)
+        self.assertIn("small.json", files)
+        self.assertIn("entries", files["small.json"])
+        header = files["big.json"]
+        self.assertEqual(header["schema"], 2)
+        self.assertEqual(header["buckets"], 16)
+        self.assertEqual(header["bucketHash"], "sha256-mod")
+        self.assertNotIn("entries", header)
+        reconstructed = {}
+        for bid in header["bucketIds"]:
+            bucket = files[f"big/{bid}.json"]
+            self.assertEqual(bucket["id"], "big")
+            self.assertEqual(bucket["bucket"], bid)
+            self.assertTrue(bucket["shareable"])
+            for key, val in bucket["entries"].items():
+                self.assertEqual(bsi.share_bucket_id(key, 16), bid)
+                reconstructed[key] = val
+        self.assertEqual(len(reconstructed), 451)
+        self.assertEqual(reconstructed["old-big-0"]["id"], "big-0000")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            share_dir = Path(tmp) / "share"
+            bsi.write_json(share_dir / "stale.json", {"old": True}, compact=True)
+            bsi.write_json(share_dir / "oldbook" / "00.json", {"old": True}, compact=True)
+            bsi.clean_share_dir(share_dir)
+            self.assertEqual(list(share_dir.rglob("*.json")), [])
+            self.assertFalse((share_dir / "oldbook").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

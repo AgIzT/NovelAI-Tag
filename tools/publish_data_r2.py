@@ -195,11 +195,26 @@ def collect_release_files(data_dir=DATA_DIR):
     if not isinstance(share_codexes, dict):
         raise ValueError("share-index.json must contain a codexes object")
     for cid, entry in sorted(share_codexes.items()):
-        if not isinstance(entry, dict) or not entry.get("shareable"):
+        if not isinstance(entry, dict) or (not entry.get("shareable") and not entry.get("titleOnly")):
             continue
         shard = f"share/{cid}.json"
         if shard not in relative:
             raise ValueError(f"share shard is missing for a shareable codex: {shard}")
+        shard_doc = parsed.get(shard)
+        if isinstance(shard_doc, dict) and shard_doc.get("buckets") is not None:
+            bucket_count = shard_doc.get("buckets")
+            bucket_ids = shard_doc.get("bucketIds")
+            if (not isinstance(bucket_count, int) or isinstance(bucket_count, bool)
+                    or not 1 <= bucket_count <= 256
+                    or shard_doc.get("bucketHash") != "sha256-mod"
+                    or not isinstance(bucket_ids, list)):
+                raise ValueError(f"invalid bucketed share shard metadata: {shard}")
+            for bucket_id in bucket_ids:
+                if not isinstance(bucket_id, str) or not re.fullmatch(r"[0-9a-f]{2}", bucket_id):
+                    raise ValueError(f"invalid share bucket id in {shard}: {bucket_id!r}")
+                bucket_path = f"share/{cid}/{bucket_id}.json"
+                if bucket_path not in relative:
+                    raise ValueError(f"share bucket file is missing: {bucket_path}")
     return tuple(files)
 
 

@@ -637,6 +637,144 @@ try {
       if (failure !== 'missing') assert.equal(response.headers.get('cache-control'), 'no-store');
     }
   }
+
+  // 分桶分享分片（C2）：法典级 0 桶读取、词条级仅读目标桶、别名跨桶命中、跨语言 SHA-256 桶号对齐、门控校验与故障不缓存。
+  {
+    const bucketOf = (id, count) => {
+      const digest = createHash('sha256').update(Buffer.from(id, 'utf8')).digest();
+      return (((digest[0] << 8) | digest[1]) % count).toString(16).padStart(2, '0');
+    };
+    // 固定向量（与 tools/test_build_share_index.py 逐字节对齐）
+    assert.equal(bucketOf('artist_nai5_personal-0001', 128), '78');
+    assert.equal(bucketOf('中文-entry', 64), '09');
+
+    const b1 = bucketOf('big-0001', 16);
+    const bAlias = bucketOf('legacy_big-0002', 16);
+    const b2 = bucketOf('old_alias-0002', 16);
+    const bucketIds = [...new Set([b1, bAlias, b2])].sort();
+    const bucketData = Object.fromEntries(bucketIds.map(id => [id, {
+      schema: 2, id: 'big', bucket: id, shareable: true, entries: {},
+    }]));
+    bucketData[b1].entries['big-0001'] = { id: 'big-0001', title: '分桶词条一', description: 'bucket desc', shareable: true };
+    bucketData[bAlias].entries['legacy_big-0002'] = { id: 'legacy_big-0002', title: '跨桶别名词条', description: 'alias desc', shareable: true };
+    bucketData[b2].entries['old_alias-0002'] = { id: 'legacy_big-0002', title: '跨桶别名词条', description: 'alias desc', shareable: true };
+
+    const bucketedR2 = {
+      'data/current.json': { release },
+      [`data/releases/${release}/share-index.json`]: {
+        codexes: { big: { id: 'big', aliases: ['legacy_big'], shareable: true } },
+        aliases: { legacy_big: 'big' },
+      },
+      [`data/releases/${release}/share/big.json`]: {
+        schema: 2, id: 'big', aliases: ['legacy_big'], shareable: true,
+        title: '大型画师词典', description: '大型画师词典简介',
+        buckets: 16, bucketHash: 'sha256-mod', bucketIds,
+      },
+      ...Object.fromEntries(bucketIds.map(id => [`data/releases/${release}/share/big/${id}.json`, bucketData[id]])),
+    };
+
+    // 法典级只读轻量头，不读任何桶。
+    {
+      const { context, r2Calls } = makeContext({ host: 'novelai.quicktagcloud.com', path: '/share/big', r2: bucketedR2 });
+      const html = await (await renderShareResponse(context)).text();
+      assert.match(html, /<title>大型画师词典 \| 法典图鉴<\/title>/);
+      assert.equal(r2Calls.some(key => key.includes('/share/big/')), false, '法典级分享不得读取词条桶');
+    }
+
+    // 词条级只读目标桶，不读无关桶。
+    {
+      const { context, r2Calls } = makeContext({ host: 'novelai.quicktagcloud.com', path: '/share/big/big-0001', r2: bucketedR2 });
+      const html = await (await renderShareResponse(context)).text();
+      assert.match(html, /<title>分桶词条一 · 大型画师词典 \| 法典图鉴<\/title>/);
+      const bucketReads = r2Calls.filter(key => key.includes('/share/big/'));
+      assert.deepEqual(bucketReads, [`data/releases/${release}/share/big/${b1}.json`]);
+    }
+
+    // 旧规范前缀反解别名可跨桶命中并输出真实 canonical。
+    {
+      const { context } = makeContext({ host: 'novelai.quicktagcloud.com', path: '/share/big/big-0002', r2: bucketedR2 });
+      const html = await (await renderShareResponse(context)).text();
+      assert.match(html, /<title>跨桶别名词条 · 大型画师词典 \| 法典图鉴<\/title>/);
+      assert.match(html, /\/share\/big\/legacy_big-0002/);
+    }
+
+    // 不存在的桶号直接跳过 R2 读并返回通用卡。
+    {
+      let missingId = 'absent-0';
+      for (let i = 0; i < 200; i += 1) {
+        const candidate = `absent-${i}`;
+        if (!bucketIds.includes(bucketOf(candidate, 16))) { missingId = candidate; break; }
+      }
+      const { context, r2Calls } = makeContext({ host: 'novelai.quicktagcloud.com', path: `/share/big/${missingId}`, r2: bucketedR2 });
+      const html = await (await renderShareResponse(context)).text();
+      assert.match(html, /法典图鉴 \| NovelAI Tag Atlas/);
+      assert.equal(r2Calls.some(key => key.includes('/share/big/')), false);
+    }
+
+    // 桶内分级标志与头冲突时必须 fail-closed。
+    {
+      const tampered = { ...bucketedR2, [`data/releases/${release}/share/big/${b1}.json`]: { ...bucketData[b1], shareable: false, titleOnly: true } };
+      const { context } = makeContext({ host: 'novelai.quicktagcloud.com', path: '/share/big/big-0001', r2: tampered });
+      const html = await (await renderShareResponse(context)).text();
+      assert.doesNotMatch(html, /分桶词条一/);
+      assert.match(html, /法典图鉴 \| NovelAI Tag Atlas/);
+    }
+  }
+
+  // 分享页 60s 边缘缓存（C1）：规范 GET 忽略无关 query 命中缓存；不同协议/主机隔离；HEAD、降级和实时共创绝不缓存。
+  {
+    const cacheStore = new Map();
+    const mockCache = {
+      async match(key) { const v = cacheStore.get(String(key)); return v ? v.clone() : undefined; },
+      async put(key, res) { cacheStore.set(String(key), res.clone()); },
+    };
+    const savedCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+    Object.defineProperty(globalThis, 'caches', { configurable: true, value: { default: mockCache } });
+    try {
+      const r2 = {
+        'data/current.json': { release },
+        [`data/releases/${release}/share-index.json`]: remoteIndex,
+        [`data/releases/${release}/share/demo.json`]: remoteBook,
+      };
+      const first = makeContext({ host: 'novelai.quicktagcloud.com', path: '/share/demo/demo-0001?from=qq', r2 });
+      const res1 = await renderShareResponse(first.context);
+      assert.match(await res1.text(), /R2 词条 · R2 法典/);
+      assert.equal(first.r2Calls.length, 3);
+      assert.equal(cacheStore.has('https://novelai.quicktagcloud.com/share/demo/demo-0001'), true);
+
+      const second = makeContext({ host: 'novelai.quicktagcloud.com', path: '/share/demo/demo-0001?from=wx', r2 });
+      const res2 = await renderShareResponse(second.context);
+      assert.match(await res2.text(), /R2 词条 · R2 法典/);
+      assert.equal(second.r2Calls.length, 0, '边缘缓存命中时不得再读 R2');
+      assert.equal(second.shellCalls.length, 0, '边缘缓存命中时不得再取 App 外壳');
+
+      // HTTP 同路径必须独立缓存且保持 noindex，不得复用 HTTPS 正式域响应。
+      const httpCase = makeContext({ host: 'novelai.quicktagcloud.com', path: '/share/demo/demo-0001', r2 });
+      httpCase.context.request = new Request('http://novelai.quicktagcloud.com/share/demo/demo-0001');
+      const httpRes = await renderShareResponse(httpCase.context);
+      assert.equal(httpRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+      assert.equal(httpCase.r2Calls.length, 3);
+
+      // 降级外壳与 HEAD 不得写入缓存。
+      cacheStore.clear();
+      const degraded = makeContext({ host: 'novelai.quicktagcloud.com', path: '/share/demo/demo-0001', shell: null, r2 });
+      await renderShareResponse(degraded.context);
+      assert.equal(cacheStore.size, 0, '降级页不得写入边缘缓存');
+
+      const head = makeContext({ host: 'novelai.quicktagcloud.com', path: '/share/demo/demo-0001', r2 });
+      head.context.request = new Request(head.context.request.url, { method: 'HEAD' });
+      await renderShareResponse(head.context);
+      assert.equal(cacheStore.size, 0, 'HEAD 不得写入边缘缓存');
+
+      // 实时社区分享卡绝不读写边缘缓存。
+      const community = makeContext({ host: 'novelai.quicktagcloud.com', path: '/share/community/post-1', r2 });
+      await renderShareResponse(community.context);
+      assert.equal(cacheStore.size, 0, '社区实时分享不得写入边缘缓存');
+    } finally {
+      if (savedCaches) Object.defineProperty(globalThis, 'caches', savedCaches);
+      else delete globalThis.caches;
+    }
+  }
   console.log('share backend tests passed');
 } finally {
   console.warn = originalWarn;

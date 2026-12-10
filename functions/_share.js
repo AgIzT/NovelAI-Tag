@@ -2,6 +2,7 @@
 
 import { createAtlasDataReader } from './_atlas_data.js';
 import { readCommunityRecord, toEntry, PROTECTED_COMMUNITY_MEDIA_URL_PREFIX } from './_lib.js';
+import { defaultWorkerCache } from './_community-hub.js';
 import { findProductionEntry } from './_community-preview.js';
 
 const APP_SHELL_PATH = '/index.html';
@@ -13,6 +14,28 @@ const SITE_TITLE = '法典图鉴 | NovelAI Tag Atlas';
 const SITE_DESCRIPTION = '按图挑选 NovelAI 提示词、画风串与法典条目。';
 const INDEXABLE_SHARE_HOSTS = new Set(['novelai.quicktagcloud.com']);
 const RELEASE_RE = /^r-[0-9a-f]{20}$/;
+const SHARE_BUCKET_HASH = 'sha256-mod';
+const SHARE_BUCKET_ID_RE = /^[0-9a-f]{2}$/;
+const utf8Encoder = new TextEncoder();
+
+async function shareBucketId(entryId, bucketCount) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', utf8Encoder.encode(String(entryId || ''))));
+  return (((digest[0] << 8) | digest[1]) % bucketCount).toString(16).padStart(2, '0');
+}
+
+function validBucketMeta(codexShare) {
+  const count = codexShare?.buckets;
+  return Number.isInteger(count) && count >= 1 && count <= 256
+    && codexShare.bucketHash === SHARE_BUCKET_HASH
+    && Array.isArray(codexShare.bucketIds);
+}
+
+function gradingFlagsMatch(expectedFull, expectedTitleOnly, candidate) {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const full = candidate.shareable === true;
+  const titleOnly = candidate.titleOnly === true;
+  return full !== titleOnly && full === expectedFull && titleOnly === expectedTitleOnly;
+}
 
 function isIndexableShareHost(request) {
   try {
@@ -316,14 +339,42 @@ async function resolveShareCard(context) {
   ) return genericCard(origin, targetUrl);
 
   if (path.entryId) {
-    const entries = codexShare.entries || {};
-    const entry = resolveShareEntry(entries, path.entryId, path.codexId, {
+    const aliasOwner = {
       id: codexId,
       aliases: [
         ...normalizedAliasList(codex?.aliases),
         ...normalizedAliasList(codexShare?.aliases),
       ],
-    });
+    };
+    let entries;
+    if (codexShare.buckets !== undefined) {
+      if (!validBucketMeta(codexShare)) return genericCard(origin, targetUrl);
+      const allowedBuckets = new Set(codexShare.bucketIds.filter(id => typeof id === 'string' && SHARE_BUCKET_ID_RE.test(id)));
+      const candidates = entryCandidates(path.entryId, path.codexId, aliasOwner);
+      const bucketIds = [...new Set(await Promise.all(candidates.map(id => shareBucketId(id, codexShare.buckets))))]
+        .filter(id => allowedBuckets.has(id));
+      if (!bucketIds.length) return genericCard(origin, targetUrl);
+      let loadedBuckets;
+      try {
+        loadedBuckets = await Promise.all(bucketIds.map(id => dataset.read(`share/${encodePathPart(codexId)}/${id}.json`)));
+      } catch (ex) {
+        console.warn(ex);
+        return genericCard(origin, targetUrl, { transient: isTransientShareDataError(ex) });
+      }
+      entries = Object.create(null);
+      for (let i = 0; i < loadedBuckets.length; i += 1) {
+        const bucket = loadedBuckets[i];
+        if (!bucket || bucket.id !== codexId || bucket.bucket !== bucketIds[i]
+            || !gradingFlagsMatch(fullShard, titleOnlyShard, bucket)
+            || !bucket.entries || typeof bucket.entries !== 'object') {
+          return genericCard(origin, targetUrl);
+        }
+        Object.assign(entries, bucket.entries);
+      }
+    } else {
+      entries = codexShare.entries || {};
+    }
+    const entry = resolveShareEntry(entries, path.entryId, path.codexId, aliasOwner);
     if (!entry || !entry.id) return genericCard(origin, targetUrl);
     const entryTitle = String(entry.title || '').trim();
     const resolvedTargetUrl = deepLinkUrl(origin, codexId, entry.id);
@@ -507,7 +558,25 @@ a{color:#7b4cc2}
 </html>`;
 }
 
+function shareEdgeCacheKey(request) {
+  try {
+    const url = new URL(request.url);
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return '';
+  }
+}
+
 export async function renderShareResponse(context) {
+  const path = parseSharePath(context.request);
+  const canEdgeCache = context.request.method === 'GET' && path.codexId !== 'community';
+  const cache = canEdgeCache ? defaultWorkerCache() : null;
+  const cacheKey = cache ? shareEdgeCacheKey(context.request) : '';
+  if (cache && cacheKey) {
+    const hit = await cache.match(cacheKey).catch(() => null);
+    if (hit) return hit;
+  }
+
   const card = await resolveShareCard(context);
   let body = null;
   let degraded = false;
@@ -523,18 +592,23 @@ export async function renderShareResponse(context) {
       body = renderFallbackHtml(card);
     }
   }
+  const uncacheable = context.request.method === 'HEAD' || card.transient || card.live || degraded;
   const headers = {
     'content-type': 'text/html; charset=utf-8',
     // HEAD 不读取外壳，无法判断 GET 是否会走 fallback；一律 no-store，避免它的
     // 缓存元数据反过来污染同 URL 的 GET 响应。
-    'cache-control': context.request.method === 'HEAD' || card.transient || card.live || degraded
-      ? 'no-store'
-      : APP_SHELL_CACHE_CONTROL,
+    'cache-control': uncacheable ? 'no-store' : APP_SHELL_CACHE_CONTROL,
   };
   // Pages 的 _headers 不作用于 Function 响应。只有正式域上的完整安全卡允许收录；
   // 预览域、仿冒后缀域和门控/通用卡都必须在响应层显式 noindex（HEAD 也同样生效）。
   if (!card.safe || !isIndexableShareHost(context.request)) {
     headers['x-robots-tag'] = 'noindex, nofollow';
   }
-  return new Response(body, { status: 200, headers });
+  const response = new Response(body, { status: 200, headers });
+  if (cache && cacheKey && !uncacheable) {
+    const put = cache.put(cacheKey, response.clone()).catch(() => {});
+    if (typeof context.waitUntil === 'function') context.waitUntil(put);
+    else await put;
+  }
+  return response;
 }
