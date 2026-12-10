@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
-import { seedRecord, storeEnv, TEST_STORE } from './store-test-env.mjs';
+import { readMigrations } from './sqlite-d1-test-harness.mjs';
+import { seedRecord, storeDb, TEST_STORE } from './store-test-env.mjs';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import { onRequestGet as community } from '../functions/api/community.js';
@@ -10,7 +11,10 @@ import { anonymizeSubmission } from '../functions/_account-submissions.js';
 import { findCommunityRecord, moveCommunityRecord, rebuildCommunityAfterWrite, writeCommunityRecord } from '../functions/_lib.js';
 
 const origin = 'https://hub.test';
-const env = { STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: origin, ADMIN_TOKEN: 'local-test', ...storeEnv() };
+// D1 模式与生产同库：永久删除会先清点赞表，缺表时按设计中止（503），所以这里一并建上。
+const ENGAGEMENT_MIGRATIONS = TEST_STORE === 'd1' ? await readMigrations('0001_community_likes.sql', '0002_engagement_tombstones.sql') : '';
+const env = { STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: origin, ADMIN_TOKEN: 'local-test',
+  ...(TEST_STORE === 'd1' && { COMMUNITY_DB: storeDb('d1', ENGAGEMENT_MIGRATIONS) }) };
 const key = crypto.randomUUID();
 const approvedAt = Date.now();
 const sampleNow = approvedAt + 20 * 86400000;
@@ -130,6 +134,9 @@ assert.equal((await (await own(first.id, first.ownerToken, 'status')).json()).di
 assert.equal((await own(first.id, first.ownerToken, 'restore')).status, 409, '移除后不能恢复');
 // 撤回后又在后台永久删除：作者的本机凭据查状态回 GONE，前端据此删掉凭据，不再提示加入账号。
 assert.equal((await settings('purge', { id: first.id, status: 'deleted' })).status, 200);
+if (TEST_STORE === 'd1') {
+  assert.ok(env.COMMUNITY_DB.sqlite.prepare('SELECT 1 FROM engagement_tombstones WHERE item_id = ?').get(first.id), '永久删除留下点赞墓碑');
+}
 const purgedStatus = await own(first.id, first.ownerToken, 'status');
 assert.equal(purgedStatus.status, 410);
 assert.equal((await purgedStatus.json()).code, 'GONE');
