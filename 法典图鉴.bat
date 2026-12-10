@@ -29,7 +29,7 @@ echo   更多工具
 echo      9. 投稿本地测试     10. 画风串编辑
 echo     11. 回归验证         17. 工程自检
 echo     18. 画师挑选         19. 共创精选入典
-echo     20. 共创联调预览
+echo     20. 共创联调预览     21. 历史版本
 echo.
 echo   数据维护
 echo     14. 生成中文对照     15. 补译中文对照 ^(付费^)
@@ -64,6 +64,7 @@ if "%c%"=="17" goto act_project_checks
 if "%c%"=="18" goto act_artist_picker
 if "%c%"=="19" goto act_community_nominations
 if "%c%"=="20" goto act_community_preview
+if "%c%"=="21" goto act_history
 if "%c%"=="0" goto end
 goto menu
 
@@ -141,6 +142,10 @@ goto menu
 
 :act_community_preview
 call :window "community-hub-preview" "共创联调预览.bat"
+goto menu
+
+:act_history
+call :window "fadian-history" "历史版本.bat"
 goto menu
 
 :act_migrate

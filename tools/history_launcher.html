@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>法典图鉴 · 历史版本</title>
+  <style>
+    :root { color-scheme: light; --paper:#f6f5ef; --panel:#fffefa; --line:#dddcd2; --ink:#242c25; --muted:#575f56; --green:#244f38; --wash:#e8efe5; --issue:#873917; }
+    *, *::before, *::after { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font:15px/1.6 "Inter","Microsoft YaHei",system-ui,sans-serif; }
+    header { padding:2.7rem 0 1.9rem; border-bottom:1px solid var(--line); }
+    main, .frame { max-width:1140px; margin:auto; padding-inline:clamp(1rem,4vw,2.7rem); }
+    main { padding-block:1.7rem 3rem; }
+    h1, h2, h3, p { margin:0; }
+    h1 { font-size:clamp(1.7rem,4vw,2.5rem); letter-spacing:-.045em; }
+    h2 { font-size:1.16rem; }
+    h3 { font-size:.98rem; }
+    p, .meta { color:var(--muted); }
+    .kicker { color:var(--green); font-weight:650; }
+    .layout { display:grid; grid-template-columns:minmax(0,1.32fr) minmax(19rem,1fr); gap:1.15rem; align-items:start; }
+    section { min-width:0; padding:1.15rem; border:1px solid var(--line); background:var(--panel); border-radius:12px; }
+    section + section, .cards { margin-top:1rem; }
+    .bar, .actions, .counts { display:flex; flex-wrap:wrap; align-items:center; gap:.55rem; }
+    .bar { justify-content:space-between; margin-bottom:.9rem; }
+    .tabs { display:flex; gap:.25rem; background:var(--paper); border-radius:8px; padding:.18rem; }
+    .tab { border-color:transparent; background:transparent; padding:.28rem .56rem; }
+    .tab[aria-pressed="true"] { background:var(--panel); border-color:var(--line); }
+    label { display:block; font-weight:620; }
+    input, select, button, .button { font:inherit; }
+    input[type="text"], input[type="search"], select { width:100%; padding:.55rem .65rem; border:1px solid #aaa99e; background:#fff; border-radius:6px; color:var(--ink); }
+    input::placeholder { color:#666d65; }
+    button, .button { color:var(--green); border:1px solid var(--line); border-radius:6px; background:var(--panel); padding:.4rem .65rem; text-decoration:none; cursor:pointer; }
+    .primary { color:white; background:var(--green); border-color:var(--green); font-weight:650; }
+    button:hover, .button:hover { box-shadow:0 0 0 2px var(--wash); }
+    button:disabled { opacity:.55; cursor:default; }
+    :focus-visible { outline:2px solid var(--green); outline-offset:2px; }
+    .rows { margin:.75rem 0 .55rem; }
+    .row { width:100%; display:grid; grid-template-columns:7rem minmax(0,1fr); gap:.5rem; text-align:left; border:0; border-radius:0; border-bottom:1px solid var(--line); padding:.58rem .28rem; }
+    .row:first-child { border-top:1px solid var(--line); }
+    .row[data-selected="true"] { background:var(--wash); }
+    .row strong { overflow-wrap:anywhere; }
+    .meta, small { font-size:.82rem; font-weight:400; }
+    .issue { color:var(--issue); }
+    form { display:grid; gap:.8rem; }
+    label input[type="text"], label select { margin-top:.24rem; }
+    .check { display:flex; align-items:baseline; gap:.45rem; font-weight:400; }
+    .check input { accent-color:var(--green); }
+    .note { font-size:.87rem; }
+    #status { margin-top:.65rem; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .cards { display:grid; gap:.7rem; }
+    article { border-top:1px solid var(--line); padding-top:.75rem; }
+    article .actions { margin-top:.45rem; }
+    .counts { font-variant-numeric:tabular-nums; color:var(--muted); margin:.2rem 0; }
+    .result { display:flex; align-items:center; gap:.55rem; flex-wrap:wrap; margin:.55rem 0; overflow-wrap:anywhere; }
+    [hidden] { display:none !important; }
+    @media(max-width:760px) { .layout { grid-template-columns:1fr; } .form-column { order:-1; } }
+    @media(max-width:440px) { .row { grid-template-columns:5.4rem minmax(0,1fr); } .bar { row-gap:.5rem; } section { padding:.85rem; } }
+  </style>
+</head>
+<body>
+  <header><div class="frame"><div class="kicker">法典图鉴</div><h1>历史版本</h1></div></header>
+  <main class="layout">
+    <section aria-labelledby="catalog-title">
+      <div class="bar">
+        <h2 id="catalog-title">版本目录</h2>
+        <div class="tabs"><button id="deployments-mode" class="tab" type="button" aria-pressed="true">Pages 部署</button><button id="git-mode" class="tab" type="button" aria-pressed="false">Git 提交</button></div>
+      </div>
+      <label for="filter" class="meta">筛选日期、链接或提交</label>
+      <input id="filter" type="search" placeholder="2026-06-07">
+      <div id="rows" class="rows"></div>
+      <button type="button" id="more" hidden>显示更多</button>
+      <p id="inventory-counts" class="note"></p>
+    </section>
+    <div class="form-column">
+      <section aria-labelledby="freeze-title">
+        <div class="bar"><h2 id="freeze-title">保存本地快照</h2></div>
+        <form id="freeze">
+          <label>旧链接或 Git 提交<input id="revision" required type="text" placeholder="3859e226 或 636c1dc" autocomplete="off"></label>
+          <label>R2 数据 release <span class="meta">Git 已含数据时留空</span><input id="release" type="text" list="release-options" placeholder="从数据清单选择，或粘贴完整 ID" autocomplete="off"></label>
+          <datalist id="release-options"></datalist>
+          <div id="release-hint" class="note" hidden>
+            <p>下面是所选部署之前存入 R2 的清单。请按当时的数据发布记录确认版本。</p>
+            <select id="nearby" aria-label="参考历史 release"></select>
+          </div>
+          <label class="check"><input id="download" type="checkbox">从 R2 补下载本机缺少的图</label>
+          <div class="actions"><button class="primary" type="submit" data-operation>保存快照</button></div>
+        </form>
+        <p id="status" role="status" aria-live="polite"></p>
+        <div id="result" class="result" hidden></div>
+      </section>
+      <section aria-labelledby="local-title">
+        <div class="bar"><h2 id="local-title">本地快照</h2><span id="saved-count" class="meta"></span></div>
+        <label>分享用的独立 Pages 项目<input id="project" type="text" value="novelai-tag-archive" autocomplete="off"></label>
+        <p class="note">发布会保留这个归档站已分享的版本。首次会创建项目。</p>
+        <label class="check"><input id="accept-gaps" type="checkbox">允许分享含缺图、图像修订不符或外链的快照</label>
+        <div class="cards" id="saved"></div>
+      </section>
+    </div>
+  </main>
+  <script>
+    const $ = id => document.getElementById(id);
+    const page = { mode: "deployments", show: 12, busy: false, selection: "", catalog: null };
+    const formatNumber = new Intl.NumberFormat("zh-CN");
+    const formatDate = value => {
+      const date = new Date(value);
+      return Number.isNaN(date.valueOf()) ? value.slice(0, 10) : date.toLocaleDateString("sv-SE");
+    };
+
+    function node(tag, label, className) {
+      const item = document.createElement(tag);
+      if (label) item.textContent = label;
+      if (className) item.className = className;
+      return item;
+    }
+
+    async function request(path, payload) {
+      const options = payload === undefined ? {} : {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      };
+      const response = await fetch("/api/" + path, options);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "请求未完成");
+      return data;
+    }
+
+    function showStatus(message, error = false) {
+      $("status").textContent = message;
+      $("status").classList.toggle("issue", error);
+    }
+
+    function updateReleaseOptions(row) {
+      const nearby = page.catalog.releases
+        .filter(item => new Date(item.stored) <= new Date(row.created))
+        .sort((a, b) => b.stored.localeCompare(a.stored)).slice(0, 12);
+      $("release-hint").hidden = !nearby.length || row.created.slice(0, 10) < "2026-07-26";
+      $("nearby").replaceChildren(new Option("查看邻近清单", ""));
+      for (const item of nearby) $("nearby").add(new Option(formatDate(item.stored) + " · " + item.id, item.id));
+    }
+
+    function selectRow(row) {
+      page.selection = row.url || row.commit;
+      $("revision").value = page.selection;
+      $("release").value = row.url?.includes("32caaab9.") ? "r-21a8d7d90f2e6059b164" : "";
+      updateReleaseOptions(row);
+      renderRows();
+    }
+
+    function renderRows() {
+      const catalog = page.catalog;
+      const titles = new Map(catalog.git.map(row => [row.commit, row.title]));
+      const tokens = $("filter").value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      const matches = catalog[page.mode].filter(row => tokens.every(token =>
+        [formatDate(row.created), row.url, row.commit, row.branch, row.title || titles.get(row.commit)]
+          .some(value => value?.toLowerCase().includes(token))));
+      $("rows").replaceChildren();
+      for (const row of matches.slice(0, page.show)) {
+        const revision = row.url || row.commit;
+        const button = node("button", "", "row");
+        button.type = "button";
+        button.dataset.selected = String(page.selection === revision);
+        button.append(node("span", formatDate(row.created), "meta"));
+        const info = node("span");
+        const label = row.title || titles.get(row.commit) || row.url?.replace(/^https:\/\//, "").split(".")[0];
+        info.append(node("strong", label));
+        const details = [row.commit?.slice(0, 8), row.branch === "main" ? "正式" : row.branch].filter(Boolean);
+        if (row.dirty) details.push("含未提交改动");
+        else if (row.status && row.status !== "success") details.push("构建未成功");
+        else if (catalog.unavailable.includes(row.commit)) details.push("缺 Git 提交");
+        info.append(document.createElement("br"), node("small", details.join(" · ")));
+        button.append(info);
+        if (row.dirty || (row.status && row.status !== "success") || catalog.unavailable.includes(row.commit)) button.disabled = true;
+        button.addEventListener("click", () => selectRow(row));
+        $("rows").append(button);
+      }
+      if (!matches.length) $("rows").append(node("p", "没有符合条件的版本。"));
+      $("more").hidden = matches.length <= page.show;
+      $("inventory-counts").textContent = matches.length + " 条结果" + (page.mode === "deployments" && catalog.retrieved
+        ? " · 清单保存于 " + formatDate(catalog.retrieved) : "");
+    }
+
+    function action(label, callback) {
+      const button = node("button", label);
+      button.type = "button";
+      button.dataset.operation = "";
+      button.disabled = page.busy;
+      button.addEventListener("click", callback);
+      return button;
+    }
+
+    function renderSaved() {
+      const { snapshots, preview, project } = page.catalog;
+      if (!$("project").dataset.changed) $("project").value = project;
+      $("saved-count").textContent = snapshots.length + " 份";
+      $("saved").replaceChildren();
+      for (const item of [...snapshots].sort((a, b) => b.date.localeCompare(a.date))) {
+        const article = node("article");
+        article.append(node("h3", formatDate(item.date) + " · " + item.title));
+        article.append(node("p", item.commit.slice(0, 8) + (item.release ? " · " + item.release : " · Git 数据"), "meta"));
+        const counts = [formatNumber.format(item.visible) + " 张本地图片"];
+        if (item.missing) counts.push(formatNumber.format(item.missing) + " 张缺图");
+        if (item.mismatches) counts.push(formatNumber.format(item.mismatches) + " 条图片修订不符");
+        if (item.externalBooks || item.externalImages) counts.push("含外链");
+        if (item.largeArchive) counts.push("线上分享使用缩略图，本地保留原图");
+        article.append(node("p", counts.join(" · "), "counts"));
+        const actions = node("div", "", "actions");
+        const link = node("a", "打开预览", "button");
+        link.href = preview + "/versions/" + item.id + "/";
+        link.target = "_blank";
+        link.rel = "noopener";
+        actions.append(link, action("准备发布包", () => launch("package", { id: item.id })),
+          action("发布并复制链接", () => launch("publish", {
+            id: item.id, project: $("project").value.trim(), acceptGaps: $("accept-gaps").checked,
+          })));
+        article.append(actions);
+        $("saved").append(article);
+      }
+      if (!snapshots.length) $("saved").append(node("p", "选一个历史版本并保存快照，即可在这里打开。", "note"));
+    }
+
+    async function refresh() {
+      page.catalog = await request("catalog");
+      $("release-options").replaceChildren(...page.catalog.releases.map(item => new Option(formatDate(item.stored), item.id)));
+      renderRows();
+      renderSaved();
+    }
+
+    async function runStatus() {
+      try {
+        const result = await request("job");
+        if (result.state === "running") {
+          showStatus(result.message);
+          setTimeout(runStatus, 750);
+          return;
+        }
+        page.busy = false;
+        for (const button of document.querySelectorAll("[data-operation]")) button.disabled = false;
+        if (result.state === "idle") return;
+        showStatus(result.message, result.state === "error");
+        if (result.state === "done") {
+          await refresh();
+          $("result").hidden = !(result.link || result.path);
+          $("result").replaceChildren();
+          if (result.link) {
+            const link = node("a", result.link);
+            link.href = result.link;
+            link.target = "_blank";
+            link.rel = "noopener";
+            const copy = action("复制链接", async () => {
+              await navigator.clipboard.writeText(result.link);
+              showStatus("已复制链接");
+            });
+            $("result").append(link, copy);
+            try {
+              await navigator.clipboard.writeText(result.link);
+              showStatus("归档链接已核验并复制");
+            } catch { /* Some browsers require clicking the copy button. */ }
+          }
+          if (result.path) $("result").append(node("code", result.path));
+        }
+      } catch (error) {
+        page.busy = false;
+        for (const button of document.querySelectorAll("[data-operation]")) button.disabled = false;
+        showStatus(error.message, true);
+      }
+    }
+
+    async function launch(operation, payload) {
+      if (page.busy) return;
+      try {
+        await request(operation, payload);
+      } catch (error) {
+        showStatus(error.message, true);
+        return;
+      }
+      page.busy = true;
+      $("result").hidden = true;
+      for (const button of document.querySelectorAll("[data-operation]")) button.disabled = true;
+      runStatus();
+    }
+
+    $("freeze").addEventListener("submit", event => {
+      event.preventDefault();
+      launch("freeze", { revision: $("revision").value.trim(), release: $("release").value.trim(), download: $("download").checked });
+    });
+    $("filter").addEventListener("input", () => { page.show = 12; if (page.catalog) renderRows(); });
+    $("project").addEventListener("input", () => { $("project").dataset.changed = "yes"; });
+    $("nearby").addEventListener("change", event => { if (event.target.value) $("release").value = event.target.value; });
+    $("more").addEventListener("click", () => { page.show += 30; renderRows(); });
+    for (const mode of ["deployments", "git"]) {
+      $(mode + "-mode").addEventListener("click", () => {
+        if (!page.catalog) return;
+        page.mode = mode;
+        page.show = 12;
+        $("deployments-mode").setAttribute("aria-pressed", String(mode === "deployments"));
+        $("git-mode").setAttribute("aria-pressed", String(mode === "git"));
+        renderRows();
+      });
+    }
+    refresh().then(runStatus).catch(error => showStatus(error.message, true));
+  </script>
+</body>
+</html>
