@@ -2,6 +2,7 @@
 
 import { err, json, readCommunityRecord, validId } from '../../_lib.js';
 import { findProductionEntry } from '../../_community-preview.js';
+import { invalidateCommunityPublicCache } from '../../_community-hub.js';
 import {
   communityLikesAvailable, consumeCommunityLikeRateLimit, createLikeActor,
   errorMessage, isSameOriginWrite, readCommunityLikeCount, readLikeActor,
@@ -54,6 +55,8 @@ async function handleLikeWrite(context, targetLiked) {
 
     const result = await setCommunityLike(env, id, actorId, targetLiked);
     if (targetLiked && result.tombstoned) return err('该投稿不存在或当前不可互动', 404);
+    // 公共列表在边缘缓存 30 秒；清掉本机房那份，点赞人马上刷新看到的数字才和「已喜欢」一致。
+    await invalidateCommunityPublicCache(env);
     return json(
       { ok: true, id, liked: result.liked, likeCount: result.likeCount },
       200,

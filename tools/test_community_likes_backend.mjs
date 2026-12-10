@@ -409,9 +409,20 @@ let actorCookie;
     assert.equal(d1Prepares, 1);
     assert.equal(dB.entries.find(e => e.id === C1).liked, false, '用户 A 的点赞态绝不得泄露给用户 B');
 
+    // 3b. 点赞写入后清同机房缓存：点赞人马上刷新，喜欢数与「已喜欢」一致，不停在缓存旧值。
+    const cookieB = userB.cookie.split(';')[0];
+    const beforeLikeDeletes = cacheDeletes;
+    const likedC2 = await body(await likePut(likeContext(f.env, 'PUT', C2, { cookie: cookieB })));
+    assert.equal(likedC2.likeCount, 1);
+    assert.equal(cacheDeletes - beforeLikeDeletes, 2, '点赞成功后清理同机房两份公共缓存');
+    const dB2 = await body(await communityGet(communityContext(f.env, cookieB)));
+    assert.equal(dB2.entries.find(e => e.id === C2).liked, true);
+    assert.equal(dB2.entries.find(e => e.id === C2).likeCount, 1, '刷新后喜欢数应为点赞后的值');
+
     // 4. 后台下架后：同机房缓存立即失效，下一读与 view=meta 立即感知变化。
+    const beforeUnpublishDeletes = cacheDeletes;
     await body(await adminPost(adminContext(f.env, 'POST', 'unpublish', { id: C1 })));
-    assert.ok(cacheDeletes >= 2, '重建公开列表应主动清理同机房缓存');
+    assert.ok(cacheDeletes - beforeUnpublishDeletes >= 2, '重建公开列表应主动清理同机房缓存');
     const meta2 = await body(await communityGet({ env: f.env, request: new Request(`${HTTPS_ORIGIN}/api/community?view=meta`) }));
     assert.notEqual(meta2.metaStamp, meta1.metaStamp, '下架后 metaStamp 必须变化');
     const dAfter = await body(await communityGet(communityContext(f.env)));
