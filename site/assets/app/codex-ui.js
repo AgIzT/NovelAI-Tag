@@ -1,4 +1,4 @@
-import { state, RANDOM_RECENT_LIMIT, NSFW_LOCKED_MESSAGE } from './state.js';
+import { state, RANDOM_RECENT_LIMIT, NSFW_LOCKED_MESSAGE, SIDEBAR_DRAWER_MEDIA } from './state.js';
 import { $, esc, samePath, pathStartsWith, relativeDay, updateSearchClear, prefersReducedMotion, safeHttpUrl } from './utils.js';
 import { isCodexLocked, showNsfwLockedHint, showR18gLockedHint, isEntryAccessBlocked, isEntryNsfw, isNsfwPathSegment, isR18gEntry, isR18gName } from './access.js';
 import { codexStatusLabel, codexStatusClass, codexStatusTitle, codexUpdateFilters, updateFilterDefinitions } from './data.js';
@@ -113,8 +113,10 @@ const codexExampleLabel = c => {
   return model ? `${model}模型例图` : '';
 };
 
-/* 书卡状态签顺序：模型来源 / 原图能力 → NSFW → 其他来源状态 → 更新日期最后。
-   NSFW 解锁/未解锁两枚签同时留在 DOM，由 .locked 类切换，避免刷新整张书卡。 */
+/* 书卡状态签只放能力：模型来源 / 原图能力 → NSFW。
+   NSFW 解锁/未解锁两枚签同时留在 DOM，由 .locked 类切换，避免刷新整张书卡。
+   更新日期和「外部源」写在副标题里（renderCodexSub）：更新日就是收录版本那天，另起一枚签是重复，
+   窄书卡上还会被裁成半个字。 */
 export function renderCodexChips(c = {}) {
   const hasOriginal = c.hasOriginal === true;
   const exampleLabel = codexExampleLabel(c);
@@ -125,10 +127,22 @@ export function renderCodexChips(c = {}) {
   if (c.nsfw) {
     chips.push(`<span class="ci-chip nsfw">NSFW</span><span class="ci-chip lock">${LOCK_ICON}NSFW</span>`);
   }
-  if (isExternalCodex(c)) chips.push('<span class="ci-chip ext">外部源</span>');
-  const updateLabel = updateFilterDefinitions(c).find(filter => filter.latest)?.label || '';
-  if (updateLabel) chips.push(`<span class="ci-chip new">${esc(updateLabel)}</span>`);
   return chips.join('');
+}
+
+/* 书卡副标题：作者 · 日期 · 外部源。作者名长时只截作者，日期段不截。
+   有更新批次时日期写成强调色「11.30更新」，代替同一天的版本号。 */
+export function renderCodexSub(c = {}) {
+  const local = document.body.classList.contains('local-edition');
+  /* 版本恰好是「外部源」时不和外部源标记重复说一遍 */
+  const version = c.version === '外部源' ? '' : String(c.version || '');
+  const updateLabel = local ? '' : updateFilterDefinitions(c).find(filter => filter.latest)?.label || '';
+  const parts = [
+    updateLabel ? `<em class="ci-upd">${esc(updateLabel)}</em>` : esc(version),
+    !local && isExternalCodex(c) ? '外部源' : '',
+  ].filter(Boolean);
+  return `<span class="ci-sub ci-sub-split"><span class="ci-by">${esc(c.author || '未知作者')}</span>` +
+    (parts.length ? `<span class="ci-when"> · ${parts.join(' · ')}</span>` : '') + '</span>';
 }
 
 /* 选择器封面：codexes.json 的 `cover` 字段（本站书＝该书图片目录下的缩略图文件名，
@@ -588,8 +602,6 @@ export function setupCodexPicker() {
     const pct = codexImagedPct(c);
     const count = Number(c.entryCount || 0);
     const cover = codexCoverUrl(c);
-    /* 版本恰好是「外部源」时不和外部源小标重复说一遍 */
-    const version = c.version === '外部源' ? '' : c.version;
     const item = document.createElement('button');
     item.type = 'button';
     item.className = `codex-item ${variant}${locked ? ' locked' : ''}${active ? ' active' : ''}`;
@@ -608,7 +620,7 @@ export function setupCodexPicker() {
       `<span class="ci-head"><span class="ci-name" title="${esc(c.title || codexPickerTitle(c))}">${esc(codexPickerTitle(c))}</span>` +
       (active ? '<span class="ci-now">当前</span>' : '') +
       (n5Featured ? '<span class="ci-n5-chip">V5</span>' : '') + `</span>` +
-      `<span class="ci-sub">${esc([c.author || '未知作者', version].filter(Boolean).join(' · '))}</span>` +
+      renderCodexSub(c) +
       `<span class="ci-tags">${renderCodexChips(c)}</span>` +
       `</span>`;
     item.innerHTML = variant === 'stn'
@@ -1519,7 +1531,7 @@ export function buildNodes(nodes, parent, prefix, depth) {
 
 export function selectPath(path, rowEl) {
   const parentScrollY = Math.max(0, window.scrollY || 0);
-  const isMobile = window.innerWidth <= 600;
+  const isMobile = window.matchMedia(SIDEBAR_DRAWER_MEDIA).matches;   // 抽屉侧栏：点完目录收起
   const routeChanged = !samePath(state.activePath, path) || (!state.siteSearchView && hasActiveSearch());
   if (isMobile) codexUiActions.closeMobileSidebar({ consumeLayer: routeChanged });
   if (!routeChanged) return;

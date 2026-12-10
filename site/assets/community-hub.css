@@ -350,6 +350,11 @@ body.community-zone-nsfw .hub-nav-head small.hub-zone-name { color:var(--new) }
 @media(min-width:601px) and (max-width:660px) {
   .topbar:has(.hub-mode-rail) { gap:4px;padding-inline:6px }
 }
+/* 601–799 开着 SD 时法典钮会被压成「V.」：搜索框让出一点下限，法典钮保底露出短名。 */
+@media(min-width:601px) and (max-width:799px) {
+  .topbar:has(.hub-mode-rail) .search-wrap { min-width:200px }
+  .topbar:has(.hub-mode-rail) .hub-mode-rail #codexBtn { min-width:62px }
+}
 @media(max-width:600px) {
   #communityHubNav .hub-facet-sort .hub-chip { min-height:38px }
   #communityHubNav .hub-category.hub-chip { min-height:44px;padding-block:0 }

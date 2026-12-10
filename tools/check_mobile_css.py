@@ -11,7 +11,8 @@
   bare-vh           height / min-height / max-height 用 vh 却没有同属性的 dvh 覆写。
                     手机浏览器工具栏伸缩时底边会被裁。
   fixed-no-safe-area  手机宽度下贴底的 position:fixed 件，同一规则里没有 env(safe-area-inset-bottom)。
-  mid-breakpoint    421–899px 之间、断点表以外的 max/min-width。手机 / 平板切换只用 600（601）与 760（761）。
+  mid-breakpoint    421–899px 之间、断点表以外的 max/min-width。手机 / 平板切换只用 600（601）与 760（761）；
+                    侧栏抽屉用 799（800），与 state.js 的 SIDEBAR_DRAWER_MEDIA 同步。
 
 基线（tools/fixtures/mobile_css_baseline.json）记的是 2026-12 建检查时已经存在的写法，
 只拦新增；修掉一处后跑 --update-baseline 让基线变小。键里不含行号，挪位置不算新问题。
@@ -30,7 +31,7 @@ ASSETS = ROOT / 'site' / 'assets'
 BASELINE = ROOT / 'tools' / 'fixtures' / 'mobile_css_baseline.json'
 # 旧后台（admin.css，阶段 5 删除）与本地编辑器（edit.css，只在本机）不在手机端范围内。
 SKIP = {'admin.css', 'edit.css', 'tokens.css'}
-ALLOWED_MID = {600, 601, 760, 761}
+ALLOWED_MID = {600, 601, 760, 761, 799, 800}
 
 COMMENT = re.compile(r'/\*.*?\*/', re.S)
 PHONE_MEDIA = re.compile(r'max-width\s*:\s*(\d+(?:\.\d+)?)px')

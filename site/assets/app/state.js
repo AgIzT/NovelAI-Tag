@@ -4,6 +4,8 @@ export const RESIZE_SETTLE_MS = 150;
 export const RELAYOUT_ANIM_MS = 320;
 export const DEFAULT_IMAGE_RATIO = 1.18;
 export const RANDOM_RECENT_LIMIT = 20;
+/* 左侧目录栏在这个宽度以下是抽屉（盖在正文上、点外面收起），以上贴边常驻；styles.css 同一断点。 */
+export const SIDEBAR_DRAWER_MEDIA = '(max-width:799px)';
 export const DENSITY_STORAGE_KEY = 'fadian-density';
 export const DEFAULT_DENSITY = 'standard';
 export const THEME_STORAGE_KEY = 'fadian-theme';

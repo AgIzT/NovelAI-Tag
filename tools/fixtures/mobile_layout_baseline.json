@@ -10,6 +10,12 @@
   "compact|375x812|small-target|button.banner-about-btn": 1,
   "compact|430x932|small-target|button.access-hidden-hint": 1,
   "compact|430x932|small-target|button.banner-about-btn": 1,
+  "composer-batch|360x800|small-target|button.sub-remove": 1,
+  "composer-batch|375x812|small-target|button.sub-remove": 1,
+  "composer-batch|430x932|small-target|button.sub-remove": 1,
+  "composer|360x800|small-target|button.sub-remove": 1,
+  "composer|375x812|small-target|button.sub-remove": 1,
+  "composer|430x932|small-target|button.sub-remove": 1,
   "home|360x800|small-target|button.access-hidden-hint": 1,
   "home|360x800|small-target|button.banner-about-btn": 1,
   "home|375x667|small-target|button.access-hidden-hint": 1,
@@ -18,6 +24,13 @@
   "home|375x812|small-target|button.banner-about-btn": 1,
   "home|430x932|small-target|button.access-hidden-hint": 1,
   "home|430x932|small-target|button.banner-about-btn": 1,
+  "home|680x900|small-target|button#searchFilterBtn": 1,
+  "home|680x900|small-target|button#searchScopeBtn": 1,
+  "home|680x900|small-target|button.access-hidden-hint": 1,
+  "home|680x900|small-target|button.banner-about-btn": 1,
+  "home|680x900|small-target|button.fav-btn": 1,
+  "home|680x900|small-target|button.hide-card-btn": 1,
+  "home|680x900|small-target|button.mini-copy.report-card-btn": 1,
   "hub|360x800|small-target|button.hub-byline": 1,
   "hub|360x800|small-target|button.hub-source-ribbon": 1,
   "hub|375x667|small-target|button.hub-byline": 1,
@@ -51,6 +64,10 @@
   "sidebar|375x812|big-small-pill|button#sbTip": 1,
   "sidebar|375x812|small-target|span.tw-name": 1,
   "sidebar|430x932|big-small-pill|button#sbTip": 1,
-  "sidebar|430x932|small-target|span.tw-name": 1
+  "sidebar|430x932|small-target|span.tw-name": 1,
+  "sidebar|680x900|big-small-pill|button#sbTip": 1,
+  "sidebar|680x900|small-target|button#searchFilterBtn": 1,
+  "sidebar|680x900|small-target|button#searchScopeBtn": 1,
+  "sidebar|680x900|small-target|span.tw-name": 1
  }
 }

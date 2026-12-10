@@ -646,6 +646,8 @@
 
 /* ---------- 本地读图弹窗与我的投稿回执 ---------- */
 .inspect-full summary { font-size: 11px; color: var(--muted); cursor: pointer; }
+/* 触屏上折叠行上下各留 5px，和投稿逐张卡里的「负面与角色词」同高（约 27px），不只是一行 17px 的字 */
+@media (pointer: coarse) { .inspect-full summary { padding-block: 5px; } }
 .inspect-status { color: var(--muted); font-size: 12px; }
 .inspect-status:empty { display: none; }
 .inspect-status > .ui-loader { color: var(--accent); margin-right: calc(.625em + 6px); }
@@ -1321,6 +1323,10 @@ html.motion-off :is(.msb-card.is-flash, .owner-appeal-done.is-fresh, .owner-appe
   .compose-panel .compose-char-neg-toggle,
   .compose-panel .compose-card-cover,
   .compose-panel .compose-head .dialog-close { min-height: 30px; }
+  /* 合为套图 / 逐张投稿、读图结果的「复制参数 / 去投稿」、参数来源二选一都是同排带字胶囊，按胶囊档 34px
+     （同上方 NSFW 分区切换）；桌面 26–28px 在触屏上偏小，通配 44px 又撑成气球 */
+  .compose-segments button,
+  .compose-param-choice button, .compose-owner-actions button, .compose-inspect-actions button { min-height: 34px; }
 }
 @media (max-width: 600px) {
   .community-action-mask .compose-panel {
@@ -1335,7 +1341,8 @@ html.motion-off :is(.msb-card.is-flash, .owner-appeal-done.is-fresh, .owner-appe
   .compose-empty-wrap { padding: 12px; }
   .community-action-mask .compose-panel .sub-drop { min-height: 104px; }
   .compose-work {
-    grid-template-columns: 1fr;
+    /* minmax(0,…)：缩略图条横向滑动，不把整列撑出面板 */
+    grid-template-columns: minmax(0, 1fr);
     overflow-y: auto;
   }
   .compose-sidebar {
@@ -1347,11 +1354,34 @@ html.motion-off :is(.msb-card.is-flash, .owner-appeal-done.is-fresh, .owner-appe
     padding: 10px 12px;
     gap: 8px;
   }
-  .compose-rail { flex-direction: row; align-items: flex-start; gap: 8px; }
-  .compose-card { width: min(132px, 42%); flex: none; }
-  .compose-card-media > img { max-height: 120px; }
-  .compose-card-caption { padding: 5px 7px; font-size: 11.5px; }
-  .compose-thumbs-wrap { flex: 1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* 首屏让给正向提示词：作品卡收成文字卡（标题、分类与署名），图只看左侧缩略图；
+     多图时缩略图条横向滑动，「设为封面」从图上挪进文字卡。署名卡与登录条各收成一行。 */
+  .compose-rail { flex-direction: row; align-items: stretch; gap: 8px; }
+  .compose-panel:not(.is-batch) .compose-thumbs-wrap {
+    display: flex; align-items: flex-start; flex: 0 1 auto; min-width: 0; gap: 6px; overflow-x: auto; scrollbar-width: none;
+  }
+  .compose-panel:not(.is-batch) .compose-thumbs-wrap::-webkit-scrollbar { display: none; }
+  .compose-panel .sub-preview,
+  .community-action-mask .compose-panel.has-files:not(.is-batch) #subDrop { flex: none; width: 52px; }
+  .compose-panel.is-batch .compose-thumbs-wrap { flex: 1; }
+  .compose-card {
+    order: 1; flex: 1 0 128px; min-width: 0; display: flex; flex-direction: column; justify-content: center;
+    border-radius: 10px; box-shadow: none;
+  }
+  .compose-card-media { display: contents; }
+  .compose-card-media > img { display: none; }
+  .compose-card-caption { padding: 6px 9px; font-size: 11.5px; }
+  .compose-card .compose-card-cover {
+    position: static; order: 1; align-self: flex-start; margin: 0 9px 7px; white-space: nowrap;
+    border: 1px solid var(--line); background: var(--card); color: var(--text);
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  .compose-byline-card { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 8px 10px; }
+  .compose-byline-lead { flex: 1 1 150px; }
+  .compose-byline-tools { flex-wrap: nowrap; gap: 8px; padding-top: 0; border-top: 0; }
+  .compose-identity .compose-account-strip { flex-direction: row; align-items: center; gap: 8px; padding: 7px 10px; }
+  .compose-identity .compose-account-strip span { flex: 1; min-width: 0; }
+  .compose-identity .compose-account-strip button { width: auto; flex: none; }
   .compose-workspace { overflow: visible; padding: 12px; }
   .compose-char-grid, .compose-fold-pair { grid-template-columns: 1fr; }
   .compose-fields textarea:focus, .compose-batch-fields textarea:focus, .compose-panel input:focus { font-size: 16px; }

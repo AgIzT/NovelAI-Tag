@@ -825,6 +825,12 @@ body.dark .account-login-pill{background:rgba(255,255,255,.05);border-color:var(
   background-size:12px 12px;
 }
 .acct-preview-cell + .acct-preview-cell{border-inline-start:1px solid var(--line)}
+/* 900px 以下顶栏不显示账号头像（入口在「更多」里），这一格预览的东西在当前屏幕上看不到 */
+@media (max-width:900px){
+  .acct-preview-strip{grid-template-columns:minmax(0,1.42fr) minmax(0,1fr)}
+  .acct-preview-cell.is-topbar{display:none}
+  .acct-preview-cell.is-topbar + .acct-preview-cell{border-inline-start:0}
+}
 .acct-preview-kicker{
   font:700 10.5px/1.2 var(--font-prompt); color:var(--muted); letter-spacing:.03em;
 }
@@ -949,8 +955,6 @@ body.dark .account-login-pill{background:rgba(255,255,255,.05);border-color:var(
 .acct-preset-card[aria-checked="true"] .acct-preset-check{opacity:1}
 
 @media (max-width:600px){
-  .acct-preview-strip{grid-template-columns:1fr}
-  .acct-preview-cell + .acct-preview-cell{border-inline-start:0;border-top:1px solid var(--line)}
   .acct-crop-stage-wrap{grid-template-columns:1fr;justify-items:center}
   .acct-crop-controls{width:100%}
   .acct-preset-grid{grid-template-columns:repeat(2,minmax(0,1fr))}

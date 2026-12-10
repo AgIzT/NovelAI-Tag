@@ -1,4 +1,4 @@
-"""手机布局巡检：触屏模拟下在 360 / 375 / 430 宽量几个主要页面，报出空间浪费和按钮问题。
+"""手机布局巡检：触屏模拟下在 360 / 375 / 430 宽量几个主要页面（680 宽只量首页和侧栏抽屉），报出空间浪费和按钮问题。
 
 用法：
   python tools/verify_mobile_layout.py                    跑全部页面；有基线之外的新问题以 1 退出
@@ -44,6 +44,8 @@ from verify_ui import (  # noqa: E402
 BASELINE = ROOT / 'tools' / 'fixtures' / 'mobile_layout_baseline.json'
 VIEWPORTS = ((360, 800), (375, 812), (430, 932))
 SMALL_SCREEN = (375, 667)
+# 侧栏抽屉到 799px：折叠屏、小平板竖屏走的是电脑顶栏 + 抽屉侧栏，单独量一档
+TABLET = (680, 900)
 
 PRESET = """try{
   localStorage.setItem('fadian-onboarding-v1-done','1');
@@ -324,6 +326,42 @@ def s_hub(sw: Sweep) -> None:
     sw.measure('hub', topbar=True, cardFoot='#masonry .hub-card .card-foot', firstCard='#masonry .hub-card')
 
 
+
+# 投稿窗口与读图窗口：两者的触控高度按控件角色各自定（小胶囊 30 / 34px），
+# 12-08 曾因通配 44px 规则权重升高被撑回气球，这里各拍一档防再犯
+ADD_DEMO_FILES = """(async (selector, n) => { const blob = await (await fetch('/demo/return.png')).blob();
+  const dt = new DataTransfer(); for (let i = 0; i < n; i++) dt.items.add(new File([blob], 'img' + i + '.png', { type: 'image/png' }));
+  const input = document.querySelector(selector); input.files = dt.files; input.dispatchEvent(new Event('change', { bubbles: true })); return true; })"""
+
+
+@surface('composer')
+def s_composer(sw: Sweep) -> None:
+    sw.open('?c=community', cards_ready('#masonry .hub-card'))
+    click(sw.cdp, '[data-open-submit]')
+    wait_for(sw.cdp, "Boolean(document.querySelector('#subFile'))", 'composer opens')
+    sw.cdp.eval(f"({ADD_DEMO_FILES})('#subFile', 3)")
+    wait_for(sw.cdp, "Boolean(document.querySelector('#subWork') && !document.querySelector('#subWork').hidden)", 'composer files')
+    settle(sw.cdp, 900)
+    # 套图模式选中第 2 张，「设为封面」才会出现
+    sw.cdp.eval("document.querySelector('[data-mode=set]')?.click(); document.querySelectorAll('#subPreviews .sub-select')[1]?.click(); true")
+    settle(sw.cdp, 500)
+    sw.measure('composer')
+    sw.cdp.eval("document.querySelector('[data-mode=batch]')?.click(); true")
+    settle(sw.cdp, 600)
+    sw.measure('composer-batch')
+
+
+@surface('inspector')
+def s_inspector(sw: Sweep) -> None:
+    sw.open('?c=community', cards_ready('#masonry .hub-card'))
+    sw.cdp.eval("document.dispatchEvent(new CustomEvent('community:inspect', { detail: { historyMode: 'none' } })); true")
+    wait_for(sw.cdp, "Boolean(document.querySelector('.community-action-mask .community-inspector input[type=file]'))", 'inspector opens')
+    sw.cdp.eval(f"({ADD_DEMO_FILES})('.community-inspector input[type=file]', 1)")
+    wait_for(sw.cdp, "Boolean(document.querySelector('.compose-inspect-actions:not([hidden])'))", 'inspector result')
+    settle(sw.cdp, 500)
+    sw.measure('inspector')
+
+
 @surface('favorites')
 def s_favorites(sw: Sweep) -> None:
     sw.open('', cards_ready('#masonry .card:not(.no-img)'))
@@ -348,6 +386,7 @@ def run(cdp: CDP, base: str, out_dir: Path, only: list[str]) -> Sweep:
     if not only or any(part in 'hub' for part in only):
         plan.append((SMALL_SCREEN, 'hub'))
     plan.append((SMALL_SCREEN, 'home')) if not only or any(part in 'home' for part in only) else None
+    plan += [(TABLET, n) for n in ('home', 'sidebar') if not only or any(part in n for part in only)]
     for (width, height), name in plan:
         sw.viewport(width, height)
         try:

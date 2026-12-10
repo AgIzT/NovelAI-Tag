@@ -1,5 +1,5 @@
 import { state, ADULT_CONFIRMATION_STORAGE_KEY, DENSITY_PRESETS, DENSITY_STORAGE_KEY, THEME_STORAGE_KEY, DEFAULT_THEME, THEMES, FONT_STORAGE_KEY, FONTS, DARK_MODE_STORAGE_KEY, LEGACY_DARK_STORAGE_KEY, DARK_MODES, NSFW_STORAGE_KEY, R18G_STORAGE_KEY, SEARCH_SCOPE_STORAGE_KEY, CARD_ZOOM_STORAGE_KEY, PAGE_GLOW_STORAGE_KEY } from './state.js';
-import { normalizeDensity, densityConfig, normalizeSearchScope } from './state.js';
+import { normalizeDensity, densityConfig, normalizeSearchScope, SIDEBAR_DRAWER_MEDIA } from './state.js';
 import { $, updateSearchClear, updateScrollProgress, prefersReducedMotion } from './utils.js';
 import { dismissToast, toast } from './feedback.js';
 import { readPreference, writePreference, writePreferences } from './preferences-storage.js';
@@ -150,6 +150,7 @@ export function bindUI() {
   const searchScopeBtn = $('#searchScopeBtn');
   const mobileSearchBtn = $('#mobileSearchBtn');
   const mobileQuery = window.matchMedia('(max-width:600px)');
+  const drawerQuery = window.matchMedia(SIDEBAR_DRAWER_MEDIA);
   const mobileSearchInertState = new Map();
   const setMobileSearchSiblingsInert = inert => {
     if (inert) {
@@ -289,7 +290,6 @@ export function bindUI() {
         if (searchWasOpen) closeHistoryLayer('mobile-search');
         else forgetHistoryLayer('mobile-search');
       }
-      syncSidebarMode(ev.matches);
     });
   }
   let searchComposing = false;
@@ -678,8 +678,8 @@ export function bindUI() {
   const sidebarBackdrop = $('#sidebarBackdrop');
   const menuBtn = $('#menuBtn');
   const savedSidebar = readPreference('fadian-sidebar');
-  setPanelOpen(sidebar, savedSidebar === 'open' || (savedSidebar !== 'closed' && !mobileQuery.matches), { animate: false });
-  const isMobileSidebarOpen = () => mobileQuery.matches && !state.favoritesView && !sidebar.classList.contains('closed');
+  setPanelOpen(sidebar, savedSidebar === 'open' || (savedSidebar !== 'closed' && !drawerQuery.matches), { animate: false });
+  const isMobileSidebarOpen = () => drawerQuery.matches && !state.favoritesView && !sidebar.classList.contains('closed');
   const setSidebarOpenDirect = (open, { animate = true } = {}) => {
     if (sidebar.classList.contains('closed') === !open) return;
     const heldFocus = !open && sidebar.contains(document.activeElement);
@@ -689,7 +689,7 @@ export function bindUI() {
         document.querySelector('[data-hub-drawer]')?.setAttribute('aria-expanded', String(open));
       }
     };
-    if (mobileQuery.matches) updatePanel();
+    if (drawerQuery.matches) updatePanel();
     else relayoutForPanelChange(updatePanel);
     if (heldFocus) menuBtn.focus({ preventScroll: true });
   };
@@ -712,6 +712,7 @@ export function bindUI() {
     }
     openHistoryLayer('mobile-sidebar');
   };
+  drawerQuery.addEventListener?.('change', ev => syncSidebarMode(ev.matches));
   const closeMobileSidebar = ({ consumeLayer = false } = {}) => {
     if (!isMobileSidebarOpen()) return;
     if (!writePreference('fadian-sidebar', 'closed') && !consumeLayer) return;
@@ -729,12 +730,12 @@ export function bindUI() {
     // 收藏视图窄屏时这颗按钮唤起收藏夹抽屉；宽屏仍是折叠/展开左栏。
     if (uiActions.toggleFavoritesFolders(menuBtn)) return;
     const opening = sidebar.classList.contains('closed');
-    if (mobileQuery.matches && !opening) return closeMobileSidebar();
+    if (drawerQuery.matches && !opening) return closeMobileSidebar();
     if (!writePreference('fadian-sidebar', opening ? 'open' : 'closed')) return;
-    const replaceLayer = mobileQuery.matches && opening && topHistoryLayerId() === 'banner-about';
+    const replaceLayer = drawerQuery.matches && opening && topHistoryLayerId() === 'banner-about';
     if (replaceLayer) closeBannerAbout();
     setSidebarOpenDirect(opening);
-    if (mobileQuery.matches) openHistoryLayer('mobile-sidebar', { mode: replaceLayer ? 'replace' : 'push' });
+    if (drawerQuery.matches) openHistoryLayer('mobile-sidebar', { mode: replaceLayer ? 'replace' : 'push' });
   };
 
   const moreBtn = $('#moreBtn');
@@ -1248,7 +1249,7 @@ export function bindUI() {
     if (Math.abs(dy) < 4) return;
     if (document.body.classList.contains('search-filters-open')) { setTopbarHidden(false); return; }
     if (document.activeElement === searchInput) { setTopbarHidden(false); return; }
-    if (mobileQuery.matches && !sidebar.classList.contains('closed')) { setTopbarHidden(false); return; }
+    if (drawerQuery.matches && !sidebar.classList.contains('closed')) { setTopbarHidden(false); return; }
     setTopbarHidden(dy > 0 && y > 120);
   }, { passive: true });
   searchInput.addEventListener('focus', () => {

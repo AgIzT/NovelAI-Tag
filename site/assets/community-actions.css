@@ -140,7 +140,9 @@
   .community-action-mask .sub-field input[type=text],.community-action-mask .sub-field textarea,.community-action-mask .sub-field textarea.mono{font-size:16px}
 }
 @media(pointer:coarse){
-  .community-action-mask:not(:has(.my-submissions-panel)) button,.community-like-btn{min-height:44px}
+  /* 通配 44px 只是兜底：包在 :where() 里保持 (0,1,1) 的低权重，让投稿页等各自按控件角色定的高度（30 / 34px）盖得过它。
+     12-08 加「我的投稿」排除时直接写 :not(:has())，权重升到 (0,2,1)，把投稿页的小胶囊又撑回 44px。 */
+  .community-action-mask:where(:not(:has(.my-submissions-panel))) button,.community-like-btn{min-height:44px}
   .lightbox-actions .community-like-btn{min-height:38px}
   .community-action-mask:not(:has(.my-submissions-panel)) .dialog-close,.community-action-mask .sub-preview button{width:44px;height:44px}
 }

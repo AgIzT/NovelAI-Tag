@@ -33,6 +33,6 @@
   "mid-breakpoint|styles.css|max-width:480px": 1,
   "mid-breakpoint|styles.css|max-width:640px": 1,
   "touch-blanket|community-actions.css|.community-action-mask .sub-preview button {height}": 1,
-  "touch-blanket|community-actions.css|.community-action-mask:not(:has(.my-submissions-panel)) button {min-height}": 1
+  "touch-blanket|community-actions.css|.community-action-mask:where(:not(:has(.my-submissions-panel))) button {min-height}": 1
  }
 }

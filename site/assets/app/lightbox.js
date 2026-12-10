@@ -1594,6 +1594,10 @@ export function renderCharacterPrompts(entry, { prompts: source = entry?.charact
   container.querySelectorAll('pre').forEach(syncPromptFold);
 }
 
+/* 触屏没法把图拖进 NovelAI：原图提示改说「保存后导入」。 */
+const coarsePointer = () => Boolean(globalThis.matchMedia?.('(pointer:coarse)').matches);
+const importNovelAi = () => (coarsePointer() ? '保存后可导入 NovelAI' : '可拖入 NovelAI');
+
 export function lightboxOriginalCopy(status, readable, exampleModel = '', unverifiedUpload = false, derived = '') {
   if (unverifiedUpload) {
     if (status === 'loading') return { label: '上传图加载中…', tip: '上传图加载中' };
@@ -1613,7 +1617,7 @@ export function lightboxOriginalCopy(status, readable, exampleModel = '', unveri
     return {
       label: '原图加载中…',
       tip: readable
-        ? (model ? '原图加载中' : '原图加载中，加载完可拖入 NovelAI')
+        ? (model ? '原图加载中' : (coarsePointer() ? '原图加载中，加载完可保存后导入 NovelAI' : '原图加载中，加载完可拖入 NovelAI'))
         : '原图加载中，仅供查看或保存',
     };
   }
@@ -1624,13 +1628,13 @@ export function lightboxOriginalCopy(status, readable, exampleModel = '', unveri
     } else if (derived === 'inpaint') {
       tip = model
         ? `经重绘/图生图，保留 ${model} 生成参数（无法单图复刻）`
-        : '经重绘/图生图，可拖入 NovelAI 读取参数（无法单图复刻）';
+        : `经重绘/图生图，${importNovelAi()} 读取参数（无法单图复刻）`;
     } else if (derived === 'upscale') {
       tip = model
         ? `经放大处理，保留 ${model} 生成参数`
-        : '经放大处理，可拖入 NovelAI 读取生成参数';
+        : `经放大处理，${importNovelAi()} 读取生成参数`;
     } else {
-      tip = model ? `原图保留 ${model} 生成参数` : '可拖入 NovelAI 读取生成参数';
+      tip = model ? `原图保留 ${model} 生成参数` : `${importNovelAi()} 读取生成参数`;
     }
     return { label: '原图 ✓', tip };
   }
@@ -2040,7 +2044,7 @@ export function renderLightbox() {
   clearTagZhDetails($('#lightboxInfo'));
   if (hasPositive) renderPromptBlock($('#lightboxTags'), positive, { highlighted: true });
   else forgetPromptBlock($('#lightboxTags'), readableOriginal
-    ? (exampleModel ? '暂无站内可复制 tags；生成参数保留在原图中。' : '暂无站内可复制 tags；原图就绪后可尝试拖入 NovelAI 读取。')
+    ? (exampleModel ? '暂无站内可复制 tags；生成参数保留在原图中。' : `暂无站内可复制 tags；原图就绪后可尝试${coarsePointer() ? '保存并导入' : '拖入'} NovelAI 读取。`)
     : '暂无站内可复制 tags。');
   renderCharacterPrompts(e, { prompts: characterPrompts, imageLabel: labelFor(prompts.ownCharacters) });
   if (negative) renderPromptBlock($('#lightboxNegative'), negative);

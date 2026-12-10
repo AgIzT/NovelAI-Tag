@@ -1328,7 +1328,7 @@ export function openProfile({ back, historyMode } = {}) {
       </header>
       <div class="acct-modal-body">
         <section class="acct-preview-strip" aria-label="多场景实时预览">
-          <div class="acct-preview-cell">
+          <div class="acct-preview-cell is-topbar">
             <span class="acct-preview-kicker">顶栏</span>
             <div class="acct-preview-sample">
               <span class="acct-preview-topbar-chip">

@@ -138,6 +138,7 @@ const {
   lockedCodexCount,
   railRevealDelta,
   renderCodexChips,
+  renderCodexSub,
   syncCodexPickerCounts,
   visibleEntryCount,
   visibleTree,
@@ -885,6 +886,18 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.equal(lightboxOriginalCopy('ready', true, '', false, 'upscale').tip, '经放大处理，可拖入 NovelAI 读取生成参数');
   assert.equal(lightboxOriginalCopy('loading', true, 'NoobXL V').tip, '原图加载中');
   assert.equal(lightboxOriginalCopy('loading', true).tip, '原图加载中，加载完可拖入 NovelAI');
+  {
+    // 触屏没法拖图：同一组提示改说「保存后导入」。
+    const previousMatchMedia = globalThis.matchMedia;
+    globalThis.matchMedia = query => ({ matches: query === '(pointer:coarse)' });
+    try {
+      assert.equal(lightboxOriginalCopy('ready', true).tip, '保存后可导入 NovelAI 读取生成参数');
+      assert.equal(lightboxOriginalCopy('ready', true, '', false, 'upscale').tip, '经放大处理，保存后可导入 NovelAI 读取生成参数');
+      assert.equal(lightboxOriginalCopy('loading', true).tip, '原图加载中，加载完可保存后导入 NovelAI');
+    } finally {
+      globalThis.matchMedia = previousMatchMedia;
+    }
+  }
   assert.match(lightboxOriginalCopy('ready', false, 'NoobXL V').tip, /不提供可读取的生成参数/);
   assert.match(lightboxOriginalCopy('failed', true).label, /失败/);
   assert.match(lightboxOriginalCopy('thumbnail', false).label, /仅缩略图/);
@@ -933,6 +946,8 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     assert.equal(lightboxOriginalCopy('loading', true).tip, '原图加载中');
     assert.doesNotMatch(renderCodexChips({ hasOriginal: false }), /无原图|no-orig/);
     assert.doesNotMatch(renderCodexChips({ hasOriginal: true }), /含原图|has-orig/);
+    assert.doesNotMatch(renderCodexSub({ author: 'a', version: '2026.8.26', newFilterLabel: '8.26更新', dataUrl: 'https://x/a.json' }),
+      /ci-upd|外部源/, '本地离线版不显示线上更新与来源');
   } finally {
     document.body.classList.remove('local-edition');
   }
@@ -1076,7 +1091,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   ]);
 }
 
-// 法典书卡状态签顺序：原图能力必显，NSFW 第二，更新日期最后；旧 R18 文案不得回流。
+// 法典书卡状态签：原图能力必显，NSFW 第二；外部源与更新日期写进副标题；旧 R18 文案不得回流。
 {
   assert.equal(isN5LaunchCodex({ id: 'artist_nai5_personal' }), true);
   assert.equal(isN5LaunchCodex({ id: 'nai5_community_pack' }), true);
@@ -1091,12 +1106,21 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   });
   const originalAt = full.indexOf('含原图');
   const nsfwAt = full.indexOf('NSFW');
-  const externalAt = full.indexOf('外部源');
-  const updateAt = full.indexOf('8.26更新');
   assert.ok(originalAt >= 0 && originalAt < nsfwAt, '含原图必须是第一枚状态签');
-  assert.ok(nsfwAt < externalAt && externalAt < updateAt, 'NSFW 后接其他状态，更新日期必须最后');
+  assert.doesNotMatch(full, /外部源|更新/, '外部源与更新日期在副标题里，不再做签（窄书卡上会被裁成半个字）');
   assert.match(full, /orig has-orig/);
   assert.doesNotMatch(full, />R18</);
+
+  const fullSub = renderCodexSub({
+    author: '梦神', dataUrl: 'https://example.com/codex.json', version: '2026.8.26', newFilterLabel: '本次8.26更新',
+  });
+  assert.match(fullSub, /<span class="ci-by">梦神<\/span><span class="ci-when"> · <em class="ci-upd">[^<]*8\.26更新<\/em> · 外部源<\/span>/,
+    '作者单独可截，更新日期代替同日版本号并排在外部源前');
+  assert.match(renderCodexSub({ author: '梦神', version: '外部源', dataUrl: 'https://example.com/a.json' }),
+    /class="ci-when"> · 外部源<\/span>/, '版本号就是「外部源」时只说一遍');
+  assert.match(renderCodexSub({ author: '戒红所', version: '2026.11.30' }), /class="ci-when"> · 2026\.11\.30<\/span>/);
+  assert.doesNotMatch(renderCodexSub({ author: '戒红所', version: '2026.11.30' }), /ci-upd/);
+  assert.match(renderCodexSub({ author: '<b>' }), /&lt;b&gt;/);
 
   const withoutOriginal = renderCodexChips({ hasOriginal: false, version: '2026.8.26' });
   assert.match(withoutOriginal, /orig no-orig[^>]*>无原图</);
@@ -1122,7 +1146,8 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   // ⚠ 含原图必须实底、无原图必须描边——两枚同色是 2026-08-27 修过一次的回归。
   assert.match(chipStyles, /\.ci-chip\.has-orig\{border-color:transparent;background:rgba\(29,29,31,\.07\);color:var\(--text\)\}/);
   assert.match(chipStyles, /body\.dark \.ci-chip\.has-orig\{background:rgba\(255,255,255,\.1\)\}/);
-  assert.match(chipStyles, /\.ci-chip\.new\{border-color:var\(--accent\);color:var\(--accent\)\}/, '时效签走描边强调色，别退回最底档');
+  assert.match(chipStyles, /\.ci-upd\{[^}]*color:var\(--accent\)\}/, '更新日期在副标题里走强调色，别和作者名一样沉底');
+  assert.match(chipStyles, /\.ci-sub-split \.ci-when\{flex:none/, '副标题只截作者名，日期段不截');
   assert.match(chipStyles, /\.data-pill\.has-orig\{color:var\(--text\);background:rgba\(29,29,31,\.07\)/, '横幅原图签要跟书卡同一套');
   assert.doesNotMatch(chipStyles, /\.data-pill\.has-orig\{color:#356b64/, '横幅原图签不得回到绿底');
   assert.doesNotMatch(chipStyles, /\.ci-chip\.orig\{display:none\}/, '窄屏也必须保留原图状态签');

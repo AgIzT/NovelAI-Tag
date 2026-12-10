@@ -1,4 +1,4 @@
-import { state } from './state.js';
+import { state, SIDEBAR_DRAWER_MEDIA } from './state.js';
 import { browsePlace, formatRecentTime, isHistoryItemLocked, recentEntryForBrowse, resumeLastBrowse } from './history.js';
 import { findCodexMeta } from './data.js';
 import { codexCoverUrl } from './codex-ui.js';
@@ -106,11 +106,11 @@ function fillThumb(box, content) {
   box.appendChild(img);
 }
 
-/* 电脑端顶替侧栏底的小贴士，不压内容；侧栏收起或手机端才浮在底边 */
+/* 电脑端顶替侧栏底的小贴士，不压内容；侧栏收起或侧栏是抽屉时才浮在底边 */
 function dockTarget() {
   const foot = document.querySelector('#sbFoot');
   if (!foot || foot.hidden || foot.closest('.sidebar')?.classList.contains('closed')) return null;
-  if (window.matchMedia?.('(max-width:600px)').matches) return null;
+  if (window.matchMedia?.(SIDEBAR_DRAWER_MEDIA).matches) return null;
   return foot;
 }
 
@@ -189,7 +189,7 @@ export function setupResumePrompt({ route = {}, onboardingShown = false } = {}) 
   };
   const sidebar = document.querySelector('.sidebar');
   const sidebarObserver = sidebar && typeof MutationObserver === 'function' ? new MutationObserver(place) : null;
-  const mobileQuery = window.matchMedia?.('(max-width:600px)');
+  const mobileQuery = window.matchMedia?.(SIDEBAR_DRAWER_MEDIA);
   const cleanup = () => {
     sidebarObserver?.disconnect();
     mobileQuery?.removeEventListener?.('change', place);
