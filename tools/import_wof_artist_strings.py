@@ -932,7 +932,7 @@ def validate_import(codex_id: str, book_id: str = DEFAULT_BOOK_ID) -> dict[str, 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--source", type=Path, default=Path(r"D:\program\NOVEL\新数据\W.O.F_画风_2026.7.10\画风"))
+    parser.add_argument("--source", type=Path, default=ROOT.parent / "新数据" / "W.O.F_画风_2026.7.10" / "画风")
     # codex_id ＝ W.O.F 系列身份（词条 id 前缀 / images / originals / assetCodexId），合并后没变；
     # book_id  ＝ 数据落点，2026-08-31 起是合并册 artist_nai45_personal。
     parser.add_argument("--codex-id", default=DEFAULT_SERIES_ID)
