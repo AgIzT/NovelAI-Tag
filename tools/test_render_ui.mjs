@@ -1827,9 +1827,21 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.ok(zoneHeadStart > 0); assert.doesNotMatch(zoneHeadBlock, /data-block-tool/);
   assert.doesNotMatch(indexSource, /relayBlockBar|relayBlockTools|relayBlockMenu|relayInspector/);
   assert.match(editorSource, /element\('div', 'relay-token-panel'\)/);
-  assert.match(editorSource, /button\('删除', \(\) => remove\(t\)\)/);
-  assert.match(editorSource, /button\('清除权重'/);
+  assert.match(editorSource, /button\('删除',[\s\S]*remove\(/);
+  assert.match(editorSource, /button\('×1',[\s\S]*'清除权重'/);
   assert.match(editorSource, /button\(name, foldSelection\)/);
+  assert.match(editorSource, /reorderToken/);
+  assert.match(composeSource, /fadian-relay-format/);
+  assert.match(composeSource, /fadian-relay-join/);
+  assert.match(indexSource, /id="relayMenuEnableAll"/);
+  assert.match(indexSource, /id="relayMenuClearChannel"/);
+  assert.match(relayCss, /\.relay-editor-input\.is-single-token::selection\{background:transparent/);
+  assert.ok(
+    relayCss.indexOf(':is(.relay-token,.relay-token-name).is-fold{--h:var(--accent)}')
+      < relayCss.indexOf(':is(.relay-token,.relay-token-name,.relay-token-mult).is-up{--h:var(--relay-up)}'),
+    '词组块默认色必须排在加权/减权色之前，确保加减权词组按方向着色',
+  );
+  assert.match(indexSource, /id="relayOutputToggle"[\s\S]*<path d="m4 6 4 4 4-4"\/>/);
   assert.match(composeSource, /createRelayEditor\(\{[\s\S]*onSourceDrop: addSourceToPlan/);
   // footer 是 compose 的兄弟：格式/连接从整条 rail 取。
   assert.match(composeSource, /bindSegment\(\[\.\.\.scope\.querySelectorAll\('\[data-format\]'\)\]/);

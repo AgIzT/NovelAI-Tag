@@ -219,6 +219,8 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
 }
 .tag-relay-plan-menu button:hover:not(:disabled){background:var(--tagbg);color:var(--accent)}
 .tag-relay-plan-menu button:disabled{opacity:.4;cursor:not-allowed}
+.tag-relay-plan-menu .relay-plan-menu-mobile{display:none}
+.tag-relay-plan-menu button.is-danger:hover:not(:disabled){color:var(--new);background:color-mix(in srgb,var(--new) 10%,transparent)}
 
 .tag-relay-history{flex:none;margin:0 12px 10px;border:1px solid var(--line);border-radius:12px;background:var(--card);overflow:hidden}
 .tag-relay-history>header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
@@ -343,6 +345,16 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
   margin:0;flex:1;min-width:0;font-size:11px;font-weight:800;color:var(--muted);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
+.relay-zone-actions{flex:none;display:inline-flex;align-items:center;gap:4px}
+.relay-zone-link{
+  border:0;border-radius:7px;background:transparent;color:var(--muted);
+  padding:3px 7px;font-size:11px;font-weight:700;line-height:1.25;cursor:pointer;
+  transition:background var(--dur-fast),color var(--dur-fast);
+}
+.relay-zone-link[hidden]{display:none}
+.relay-zone-link:hover:not(:disabled){background:var(--tagbg);color:var(--accent)}
+.relay-zone-link.is-danger:hover:not(:disabled){color:var(--new)}
+.relay-zone-link:disabled{opacity:.38;cursor:not-allowed}
 .tag-relay-zone-empty{
   margin:0;padding:10px 2px;flex:none;color:var(--muted);font-size:11.5px;line-height:1.6;
 }
@@ -376,6 +388,15 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
   font-size:11.5px;font-weight:800;text-align:left;cursor:pointer;
 }
 .tag-relay-chip:hover{border-color:var(--accent);color:var(--accent)}
+.tag-relay-chip.is-in-plan{
+  border-color:color-mix(in srgb,var(--accent) 44%,var(--line));
+  background:color-mix(in srgb,var(--accent) 7%,var(--card));
+}
+.tag-relay-chip-in{
+  flex:none;width:15px;height:15px;margin-right:4px;border-radius:999px;
+  background:var(--accent);color:var(--on-accent);
+  display:grid;place-items:center;font-size:9.5px;font-weight:900;line-height:1;pointer-events:none;
+}
 .tag-relay-chip:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 .tag-relay-chip-name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tag-relay-chip-dot{
@@ -432,6 +453,15 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
   color:var(--muted);font:800 11px/1.2 var(--font-prompt);white-space:nowrap;text-align:left;
 }
 .tag-relay-output-summary:hover{border-color:var(--accent);color:var(--accent)}
+/* 桌面次级行视觉分层：右侧设置 / 成品记录退轻一级，无负面时弱化冗余复制键。 */
+.tag-relay-output-actions>.is-meta{
+  border-color:transparent;background:color-mix(in srgb,var(--card) 74%,transparent);
+}
+.tag-relay-output-actions>.is-meta:hover,.tag-relay-output-actions>.is-meta[aria-expanded="true"]{
+  border-color:var(--accent);background:var(--card);color:var(--accent);
+}
+.tag-relay-output-actions>.is-redundant{opacity:.56}
+.tag-relay-output-actions>.is-redundant:hover:not(:disabled){opacity:1}
 .tag-relay-output-boxes{display:flex;flex-direction:column;gap:7px}
 
 /* ---- 成品记录：浮层，且开在自己的入口正上方 ----
@@ -652,15 +682,24 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
 .relay-editor>div,.relay-editor-bar>div{flex-shrink:0;min-width:0}
 /* 通道切换：站内共用 .seg-tabs 的形制，这里只压窄尺寸去适配 440px 栏。 */
 .relay-editor-channels{min-height:0;margin:0;border:0;border-bottom:1px solid var(--line);border-radius:11px 11px 0 0;background:var(--tagbg)}
-.relay-editor-channels>button{min-height:28px;font-size:12px}
+.relay-editor-channels>button{min-height:28px;font-size:12px;display:inline-flex;align-items:center;justify-content:center;gap:4px}
+.relay-editor-channels>button>.relay-channel-count{margin-left:0;min-width:17px;height:17px;font-size:10px;line-height:1;vertical-align:0}
+.relay-editor-channels>button>.relay-channel-count:empty,
+.relay-editor-channels>button>.relay-channel-total:empty{display:none}
+.relay-editor-channels.seg-tabs>button>.relay-channel-total,
+.relay-editor-channels.seg-tabs>button[aria-selected="true"]>.relay-channel-total{
+  display:inline;min-width:0;height:auto;margin:0;padding:0;border-radius:0;background:none;
+  color:inherit;opacity:.68;font-size:10px;font-weight:700;vertical-align:0;
+}
 /* 输入框外壳。⚠ 外框只在这一层，surface 不加 padding ——
    mirror 是 position:absolute;inset:0，给 surface 加 padding 会让镜像层与 textarea 的字符落点错开。
    左右只留 4px：另外 8px 挪进了镜像与 textarea（两层同改，字的起点仍是 4 + 8 = 12px、折行宽度不变），
-   给块和药丸往外画的部分留画布 —— surface 是滚动容器，画到它外面的会被裁掉（最远是停用块 7px）。 */
+   给块和药丸往外画的部分留画布 —— surface 是滚动容器，画到它外面的会被裁掉（最远是选中块 6.5px）。 */
 .relay-editor-frame{padding:4px 4px 6px;min-width:0}
 .relay-save-state{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;color:var(--muted);font:11px/1.5 var(--font-ui)}
 .relay-save-state button{border:1px solid var(--line);border-radius:999px;padding:3px 8px;background:var(--card);color:var(--text);font:inherit;cursor:pointer}
-:is(.relay-token-panel,.relay-token-body,.relay-token-weight)>:is(button:not(.relay-token-pic),a){border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);padding:4px 10px;font:12px/1.5 var(--font-ui);cursor:pointer;text-decoration:none}
+:is(.relay-token-panel,.relay-token-body,.relay-token-weight,.relay-token-order,.relay-token-actions)>:is(button:not(.relay-token-pic),a){box-sizing:border-box;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);padding:3px 9px;font:12px/1.5 var(--font-ui);cursor:pointer;text-decoration:none}
+:is(.relay-token-panel,.relay-token-body,.relay-token-weight,.relay-token-order,.relay-token-actions)>:is(button:not(.relay-token-pic):not(.relay-token-view-pic),a){display:inline-flex;align-items:center;justify-content:center}
 .relay-editor-surface{position:relative;width:100%;box-sizing:border-box;margin:0;padding:0;text-align:left;border:0;border-radius:0;background:transparent;min-height:56px;max-height:300px;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
 .relay-editor-surface>.relay-editor-mirror,.relay-editor-surface>.relay-editor-input{
   box-sizing:border-box;font:400 13px/2.6 var(--font-prompt);font-style:normal;
@@ -669,18 +708,23 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
   /* inline token 会切断整串 shaping；两层都关掉字偶距/连字，保证断行也相同。 */
   text-transform:none;text-indent:0;text-align:left;direction:ltr;font-kerning:none;font-variant-ligatures:none;
 }
+/* 无注音行时两层同步收紧行距，保持 22 项计算样式完全一致。 */
+.relay-editor-surface.is-compact>.relay-editor-mirror,
+.relay-editor-surface.is-compact>.relay-editor-input{line-height:2.25}
 /* isolation：镜像自成层叠上下文，token 沉到 -1 层，逗号 / 空格 / 换行永远压在块和药丸上面
-   （拖选折叠可能产生「a,#词组」，块往左画的 6px 会盖住紧贴的逗号）。 */
+   （拖选折叠可能产生「a,#词组」，块往左画的 5px 会盖住紧贴的逗号）。 */
 .relay-editor-surface>.relay-editor-mirror{position:absolute;left:0;right:0;top:0;pointer-events:none;color:var(--text);min-height:56px;overflow:hidden;isolation:isolate}
 .relay-editor-surface>.relay-editor-input{position:relative;display:block;width:100%;min-height:56px;resize:none;background:transparent;color:transparent;caret-color:var(--accent);outline:none;overflow:hidden;box-shadow:none;border-radius:0}
-.relay-editor-input::selection{background:color-mix(in srgb,var(--muted) 22%,transparent);color:transparent}
+/* 拖选多词时走柔和主题色淡底；单点词条走贴合的镜像层 .is-current，隐藏原生直角选区避免与圆角块错位叠加。 */
+.relay-editor-input::selection{background:color-mix(in srgb,var(--accent) 22%,transparent);color:transparent}
+.relay-editor-input.is-single-token::selection{background:transparent;color:transparent}
 .relay-editor-surface.is-empty .relay-editor-mirror::after{content:'输入 tag，或从下方选择素材';position:absolute;left:8px;top:8px;color:var(--muted)}
 .relay-editor-surface.is-composing>.relay-editor-input{color:var(--text)}
 .relay-editor-surface.is-composing>.relay-editor-mirror{visibility:hidden}
 /* ---- tag 块「块·药丸」：编辑区、面板头、货架三处同一套语言 ----
    形状说「有几个」：普通 tag 只画文本；带修饰（加权 / 减权 / 停用）的单个 tag = 药丸；一组 tag = 块。
-   颜色说「往哪推」：主题色 = 词组，绿 = 加权，蓝 = 减权；红只留给负向通道和删除。
-   线型说「啥状态」：去底 + 删除线 = 停用，点线 = 重复，斜纹 = 锁定。
+   颜色说「往哪推」：默认词组 = 主题色，加权 = 绿，减权 = 蓝；红只留给负向通道和删除。
+   线型说「啥状态」：柔淡底 + 删除线 = 停用，点线 = 重复，斜纹 = 锁定。
    底 / 字 / 环都由同一个 --h 派生，换肤自动跟随；只新增加权、减权两个语义色。 */
 :root{--relay-up:#2f9e63;--relay-down:#3a78c9}
 body.dark{--relay-up:#4cc98c;--relay-down:#6ea6f2}
@@ -694,17 +738,17 @@ body.dark{--relay-up:#4cc98c;--relay-down:#6ea6f2}
 :is(.relay-token,.relay-token-name,.relay-token-mult):not(.is-up,.is-down,.is-fold){
   --pill-fill:color-mix(in srgb,var(--text) 7%,var(--card));--pill-ink:var(--text);--pill-ring:var(--line);
 }
+/* 源序：.is-fold 在前，.is-up / .is-down 在后，确保加权/减权的词组块按方向变绿/变蓝。 */
+:is(.relay-token,.relay-token-name).is-fold{--h:var(--accent)}
 :is(.relay-token,.relay-token-name,.relay-token-mult).is-up{--h:var(--relay-up)}
 :is(.relay-token,.relay-token-name,.relay-token-mult).is-down{--h:var(--relay-down)}
-:is(.relay-token,.relay-token-name).is-fold{--h:var(--accent)}
 
 /* 编辑区（S 档）只画不占位。⚠ token 上不许有 padding / border / margin / 字重变化，否则 textarea 与镜像错位。
    药丸 = 行内背景（高度就是字的内容区）+ 左右两道零模糊投影各外扩 --pill-x。
-   块左侧叠两道投影：上层底色外扩 --spine-gap 盖出缝，下层主题色再多出 --spine-w 当色脊，色脊不贴字。
-   块左侧两角必须直角：圆角会让下层主题色从缝的圆角里漏出来，色脊变成「[」形。
-   折行保持默认的 slice：前一截右端、后一截左端是平口，读作「接下一行」；clone 会把一个 tag 画成两颗。
-   ⚠ 不加「当前词外圈」：它会和原生选区叠成错位的主题色框（09-21 删过）。 */
-.relay-token{position:relative;z-index:-1;font:inherit;letter-spacing:inherit;--pill-x:3px;--spine-w:2px;--spine-gap:4px}
+   块左侧叠两道投影：上层底色外扩 --spine-gap 盖出缝，下层语义色再多出 --spine-w 当色脊，色脊不贴字。
+   块左侧两角必须直角：圆角会让下层语义色从缝的圆角里漏出来，色脊变成「[」形。
+   折行保持默认的 slice：前一截右端、后一截左端是平口，读作「接下一行」；clone 会把一个 tag 画成两颗。 */
+.relay-token{position:relative;z-index:-1;font:inherit;letter-spacing:inherit;--pill-x:2.5px;--spine-w:2px;--spine-gap:3px}
 .relay-token:is(.is-up,.is-down,.is-fold,.is-off){
   border-radius:999px;background:var(--pill-fill);color:var(--pill-ink);
   box-shadow:calc(var(--pill-x) * -1) 0 0 var(--pill-fill),var(--pill-x) 0 0 var(--pill-fill);
@@ -714,18 +758,22 @@ body.dark{--relay-up:#4cc98c;--relay-down:#6ea6f2}
   box-shadow:calc(var(--spine-gap) * -1) 0 0 var(--pill-fill),
     calc((var(--spine-gap) + var(--spine-w)) * -1) 0 0 var(--h),var(--pill-x) 0 0 var(--pill-fill);
 }
-/* 停用：去掉色相底，只留细环 + 删除线。环是「卡片色投影盖住线色投影」，镜像底就是卡片色。 */
+/* 停用：退到柔淡底 + 柔和删除线，不再用硬灰框抢过启用块的视觉焦点。 */
 .relay-token.is-off{
-  background:var(--card);color:var(--muted);
-  text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--muted) 80%,transparent);
-  box-shadow:calc(var(--pill-x) * -1) 0 0 var(--card),var(--pill-x) 0 0 var(--card),
-    calc(var(--pill-x) * -1) 0 0 1px var(--line),var(--pill-x) 0 0 1px var(--line);
+  --off-bg:color-mix(in srgb,var(--tagbg) 72%,var(--card));
+  background:var(--off-bg);color:color-mix(in srgb,var(--muted) 74%,transparent);
+  text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--muted) 56%,transparent);
+  box-shadow:calc(var(--pill-x) * -1) 0 0 var(--off-bg),var(--pill-x) 0 0 var(--off-bg);
 }
 .relay-token.is-fold.is-off{
-  box-shadow:calc(var(--spine-gap) * -1) 0 0 var(--card),
-    calc((var(--spine-gap) + var(--spine-w)) * -1) 0 0 var(--line),var(--pill-x) 0 0 var(--card),
-    calc((var(--spine-gap) + var(--spine-w)) * -1) 0 0 1px var(--line),var(--pill-x) 0 0 1px var(--line);
+  --off-bg:color-mix(in srgb,var(--tagbg) 72%,var(--card));
+  box-shadow:calc(var(--spine-gap) * -1) 0 0 var(--off-bg),
+    calc((var(--spine-gap) + var(--spine-w)) * -1) 0 0 color-mix(in srgb,var(--muted) 32%,var(--line)),
+    var(--pill-x) 0 0 var(--off-bg);
 }
+/* 语法外壳淡化（只改透明/颜色，绝不影响字宽与断行）。 */
+.relay-sym{opacity:.38}
+.relay-sep{color:color-mix(in srgb,var(--muted) 56%,transparent)}
 /* 重复只是「输出时会合并」的提示：点线下划线，不动形状和色相。组内重复只在注音行打点线。 */
 .relay-token.is-duplicate{
   text-decoration:underline dotted;text-decoration-thickness:1.5px;text-underline-offset:2px;
@@ -739,25 +787,84 @@ body.dark{--relay-up:#4cc98c;--relay-down:#6ea6f2}
   box-shadow:calc(var(--spine-gap) * -1) 0 0 var(--card),
     calc((var(--spine-gap) + var(--spine-w)) * -1) 0 0 var(--muted),var(--pill-x) 0 0 var(--card);
 }
+/* 当前单选词条的贴合高亮（仅作用于已修饰药丸 / 词组块；普通纯文本 tag 保持无框 + 光标）。
+   最远左外扩 = 3 + 2 + 1.5 = 6.5px，完全落在 8px 画布内不裁切。 */
+.relay-token:is(.is-up,.is-down,.is-fold,.is-off).is-current{
+  --pill-fill:color-mix(in srgb,var(--h) 22%,var(--card));
+  background:var(--pill-fill);color:var(--pill-ink);
+  box-shadow:calc(var(--pill-x) * -1) 0 0 var(--pill-fill),var(--pill-x) 0 0 var(--pill-fill),
+    calc(var(--pill-x) * -1) 0 0 1.5px var(--h),var(--pill-x) 0 0 1.5px var(--h);
+}
+.relay-token.is-fold.is-current{
+  box-shadow:calc(var(--spine-gap) * -1) 0 0 var(--pill-fill),
+    calc((var(--spine-gap) + var(--spine-w)) * -1) 0 0 var(--h),var(--pill-x) 0 0 var(--pill-fill),
+    calc((var(--spine-gap) + var(--spine-w)) * -1) 0 0 1.5px var(--h),var(--pill-x) 0 0 1.5px var(--h);
+}
+.relay-token.is-off.is-current{
+  --off-bg:color-mix(in srgb,var(--accent) 9%,var(--card));
+  background:var(--off-bg);color:var(--muted);
+  box-shadow:calc(var(--pill-x) * -1) 0 0 var(--off-bg),var(--pill-x) 0 0 var(--off-bg),
+    calc(var(--pill-x) * -1) 0 0 1.5px color-mix(in srgb,var(--accent) 68%,var(--line)),
+    var(--pill-x) 0 0 1.5px color-mix(in srgb,var(--accent) 68%,var(--line));
+}
+.relay-token.is-fold.is-off.is-current{
+  --off-bg:color-mix(in srgb,var(--accent) 9%,var(--card));
+  box-shadow:calc(var(--spine-gap) * -1) 0 0 var(--off-bg),
+    calc((var(--spine-gap) + var(--spine-w)) * -1) 0 0 var(--accent),var(--pill-x) 0 0 var(--off-bg),
+    calc((var(--spine-gap) + var(--spine-w)) * -1) 0 0 1.5px color-mix(in srgb,var(--accent) 68%,var(--line)),
+    var(--pill-x) 0 0 1.5px color-mix(in srgb,var(--accent) 68%,var(--line));
+}
 /* 注音行：药丸占满字的内容区后，行盒里只剩约 5.8px 给注音上下两道缝。位置不动，行高收成 1。 */
 .relay-token .zh{position:absolute;left:0;top:1.75em;display:inline-flex;align-items:center;gap:4px;font:11px/1 var(--font-ui);color:var(--muted);white-space:nowrap;max-width:132px;overflow:hidden;text-overflow:ellipsis;pointer-events:none;user-select:none;text-decoration:none}
-.relay-token.is-fold .zh{color:var(--accent);opacity:.75;max-width:100%}
+.relay-editor-surface.is-compact .relay-token .zh{top:1.56em}
+.relay-token.is-fold .zh{color:var(--h);opacity:.78}
+.relay-token.is-off .zh{color:var(--muted);opacity:.68}
 .relay-token.is-locked .zh{color:var(--muted);opacity:1}
-.relay-token .pic{flex:none;width:11px;height:11px;border-radius:2px;object-fit:cover;pointer-events:none;user-select:none}
-/* 例图条：正向 / 负向页签下面一行小卡，一组一张，按正文顺序；多了横向滚，不换行。
-   卡片取图的上部（人物脸通常在上三分之一），名字只占一行。当前选中的组描主题色边。 */
-.relay-pics{display:flex;gap:6px;padding:8px 10px 6px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;overscroll-behavior-x:contain;border-bottom:1px solid var(--line)}
+/* 例图条：正向 / 负向页签下面一行小卡，一组一张，按正文顺序；支持拖拽换序、滚轮横滚、边缘渐隐、权重微标与桌面一键启停。 */
+.relay-pics-wrap{position:relative;border-bottom:1px solid var(--line)}
+.relay-pics-wrap[hidden]{display:none}
+.relay-pics-wrap.has-fade-left::before,.relay-pics-wrap.has-fade-right::after{
+  content:'';position:absolute;top:0;bottom:6px;width:22px;pointer-events:none;z-index:2;
+}
+.relay-pics-wrap.has-fade-left::before{left:0;background:linear-gradient(to right,var(--card),transparent)}
+.relay-pics-wrap.has-fade-right::after{right:0;background:linear-gradient(to left,var(--card),transparent)}
+.relay-pics{display:flex;gap:7px;padding:8px 10px 8px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:var(--line) transparent;overscroll-behavior-x:contain}
 .relay-pics[hidden]{display:none}
-.relay-pic{flex:none;display:flex;flex-direction:column;gap:3px;width:60px;padding:0;border:0;background:none;color:var(--muted);font:10.5px/1.3 var(--font-ui);text-align:center;cursor:pointer}
-.relay-pic-img{display:block;width:60px;height:60px;border-radius:6px;object-fit:cover;object-position:50% 22%;background:var(--tagbg);outline:1px solid var(--line);outline-offset:-1px;transition:outline-color var(--dur-fast),opacity var(--dur-fast)}
-.relay-pic-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.relay-pic{position:relative;flex:none;display:flex;flex-direction:column;gap:4px;width:60px;padding:0;border:0;background:none;color:var(--muted);font:10.5px/1.25 var(--font-ui);text-align:center;cursor:pointer;transition:opacity var(--dur-fast),transform var(--dur-fast)}
+.relay-pic[draggable="true"]{cursor:grab}
+.relay-pic[draggable="true"]:active{cursor:grabbing}
+.relay-pic.is-dragging{opacity:.35;transform:scale(.94)}
+.relay-pic.drop-before::before,.relay-pic.drop-after::after{
+  content:'';position:absolute;top:2px;bottom:18px;width:2.5px;border-radius:2px;
+  background:var(--accent);z-index:5;pointer-events:none;box-shadow:0 0 0 2px var(--card);
+}
+.relay-pic.drop-before::before{left:-4.5px}
+.relay-pic.drop-after::after{right:-4.5px}
+.relay-pic-box{position:relative;width:60px;height:60px;border-radius:6px;overflow:hidden;background:var(--tagbg);outline:1px solid var(--line);outline-offset:-1px;transition:outline-color var(--dur-fast),opacity var(--dur-fast)}
+.relay-pic-img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 22%;pointer-events:none;user-select:none;transition:filter var(--dur-fast),opacity var(--dur-fast)}
+.relay-pic-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-bottom:1px}
 .relay-pic:hover,.relay-pic.is-current{color:var(--accent)}
-.relay-pic:hover .relay-pic-img{outline-color:var(--accent)}
-.relay-pic.is-current .relay-pic-img{outline:2px solid var(--accent);outline-offset:-2px}
+.relay-pic:hover .relay-pic-box{outline-color:var(--accent)}
+.relay-pic.is-current .relay-pic-box{outline:2px solid var(--accent);outline-offset:-2px}
 .relay-pic:focus-visible{outline:none}
-.relay-pic:focus-visible .relay-pic-img{outline:2px solid var(--accent);outline-offset:1px}
+.relay-pic:focus-visible .relay-pic-box{outline:2px solid var(--accent);outline-offset:1px}
 .relay-pic.is-off .relay-pic-img{filter:grayscale(1);opacity:.45}
-.relay-pic.is-off .relay-pic-name{text-decoration:line-through}
+.relay-pic.is-off .relay-pic-name{text-decoration:line-through;opacity:.72}
+.relay-pic-weight{
+  position:absolute;left:3px;bottom:3px;z-index:2;padding:1px 4px;border-radius:4px;
+  font:700 9px/1.2 var(--font-prompt);color:#fff;box-shadow:0 1px 4px rgba(0,0,0,.28);pointer-events:none;
+}
+.relay-pic-weight.is-up{background:var(--relay-up)}
+.relay-pic-weight.is-down{background:var(--relay-down)}
+.relay-pic.is-off .relay-pic-weight{opacity:.68;filter:saturate(.4)}
+.relay-pic-eye{
+  position:absolute;right:3px;top:3px;z-index:3;width:20px;height:20px;border:0;border-radius:5px;padding:0;
+  background:rgba(18,20,26,.68);color:#fff;display:grid;place-items:center;cursor:pointer;
+  opacity:0;transform:scale(.9);transition:opacity var(--dur-fast),transform var(--dur-fast),background var(--dur-fast),color var(--dur-fast);
+}
+.relay-pic:hover .relay-pic-eye,.relay-pic:focus-within .relay-pic-eye,.relay-pic.is-off .relay-pic-eye{opacity:1;transform:scale(1)}
+.relay-pic-eye:hover,.relay-pic-eye:focus-visible{outline:none;background:var(--accent);color:var(--on-accent)}
+.relay-pic-eye svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 /* 悬停例图时正文里对应的块加深一档，只改底色，不动形状。 */
 .relay-token.is-fold.is-hot{--pill-fill:color-mix(in srgb,var(--h) 28%,var(--card))}
 /* 放大的例图：挂在 body 上，层级高于侧栏（68）、低于设置浮层（70）和灯箱（80）。只看不点。 */
@@ -766,13 +873,14 @@ body.dark{--relay-up:#4cc98c;--relay-down:#6ea6f2}
 @starting-style{.relay-pic-peek:not([hidden]){opacity:0}}
 .relay-pic-peek img{display:block;width:100%;height:auto;max-height:min(360px,60vh);object-fit:contain;border-radius:6px;background:var(--tagbg)}
 .relay-pic-peek-name{display:block;padding:6px 2px 0;color:var(--text);font:12px/1.4 var(--font-ui);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (prefers-reduced-motion:reduce){.relay-pic-peek{transition:none}}
-.relay-token-panel{display:flex;flex-wrap:wrap;align-items:center;gap:6px;border:0;border-top:1px solid var(--line);border-radius:0 0 11px 11px;background:var(--tagbg);padding:8px 12px;font:12px/1.5 var(--font-ui)}
+@media (prefers-reduced-motion:reduce){.relay-pic-peek,.relay-pic,.relay-pic-eye{transition:none}}
+.relay-token-panel{display:flex;flex-wrap:wrap;align-items:center;gap:5px;border:0;border-top:1px solid var(--line);border-radius:0 0 11px 11px;background:var(--tagbg);padding:8px 11px;font:12px/1.5 var(--font-ui)}
 /* 词组带图时面板分两栏：例图在左，名字和动作在右。点图钉住放大图。 */
 .relay-token-panel.has-pic{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;column-gap:10px}
-.relay-token-body{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
-.relay-token-weight{display:inline-flex;align-items:center;gap:6px;flex:none}
-.relay-token-pic{display:block;width:64px;height:84px;padding:0;border:0;border-radius:6px;overflow:hidden;background:var(--tagbg);outline:1px solid var(--line);outline-offset:-1px;cursor:zoom-in}
+.relay-token-body{display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0}
+.relay-token-head-row{display:flex;align-items:center;gap:6px;width:100%;min-width:0}
+.relay-token-order,.relay-token-weight,.relay-token-actions{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;flex:none}
+.relay-token-pic{display:block;width:58px;height:74px;padding:0;border:0;border-radius:6px;overflow:hidden;background:var(--tagbg);outline:1px solid var(--line);outline-offset:-1px;cursor:zoom-in}
 .relay-token-pic img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 22%}
 .relay-token-pic:hover,.relay-token-pic:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .relay-editor-actions{position:relative}
@@ -791,20 +899,37 @@ body.dark{--relay-up:#4cc98c;--relay-down:#6ea6f2}
 }
 .relay-token-name.is-token.is-fold{border-radius:6px;padding-left:12px;box-shadow:inset 3px 0 0 var(--h),inset 0 0 0 1px var(--pill-ring)}
 .relay-token-name.is-token.is-off{background:var(--card);color:var(--muted);text-decoration:line-through}
-.relay-token-meaning{color:var(--muted);margin-right:auto;font-size:11px}
-/* 倍率跟着方向着色，×1 时退成灰。 */
-.relay-token-mult{min-width:3.4em;text-align:center;color:var(--pill-ink);font:12px/1.5 var(--font-prompt);font-variant-numeric:tabular-nums}
-.relay-token-mult:not(.is-up,.is-down){color:var(--muted)}
-:is(.relay-token-panel,.relay-token-body,.relay-token-weight)>:is(button:not(.relay-token-pic),a):hover{background:var(--tagbg);border-color:var(--accent)}
-:is(.relay-token-panel,.relay-token-body,.relay-token-weight)>button:disabled{opacity:.4;cursor:default}
+.relay-token-meaning{color:var(--muted);flex:1;min-width:0;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 倍率按钮：跟着方向着色，点按可原地直输数字；×1 时退成中性灰。 */
+.relay-token-weight>button.relay-token-mult{
+  min-width:44px;padding:3px 8px;border-color:var(--pill-ring);background:var(--pill-fill);
+  color:var(--pill-ink);font:700 11.5px/1.5 var(--font-prompt);font-variant-numeric:tabular-nums;
+}
+.relay-token-weight>button.relay-token-mult:not(.is-up,.is-down){
+  border-color:var(--line);background:var(--card);color:var(--muted);
+}
+.relay-token-weight>button.relay-token-mult:hover{border-color:var(--accent);background:var(--pill-fill)}
+.relay-mult-input{
+  width:56px;height:26px;padding:0 6px;border:1.5px solid var(--accent);border-radius:999px;
+  background:var(--card);color:var(--text);text-align:center;outline:none;
+  font:700 11.5px/1 var(--font-prompt);font-variant-numeric:tabular-nums;
+}
+.relay-token-order>button,.relay-token-weight>button.is-step{padding:3px 7px;min-width:26px}
+:is(.relay-token-panel,.relay-token-body,.relay-token-weight,.relay-token-order,.relay-token-actions)>:is(button:not(.relay-token-pic):not(.relay-token-mult),a):hover:not(:disabled){background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+:is(.relay-token-panel,.relay-token-body,.relay-token-actions)>button.is-danger:hover:not(:disabled){border-color:var(--new);color:var(--new);background:color-mix(in srgb,var(--new) 10%,var(--card))}
+:is(.relay-token-panel,.relay-token-body,.relay-token-weight,.relay-token-order,.relay-token-actions)>button:disabled{opacity:.4;cursor:default}
 .relay-dedupe-option{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--muted);padding:5px 0}
 .relay-dedupe-option input{accent-color:var(--accent)}
 @media(pointer:coarse){
   .relay-editor-surface>.relay-editor-mirror,.relay-editor-surface>.relay-editor-input{font-size:16px}
+  /* 触屏隐藏例图悬停一键启停，守住防误触与禁长按规范。 */
+  .relay-pic-eye{display:none}
   /* 按用途分配触屏尺寸，不能把每个小动作都扩成同样大的按钮。 */
   .tag-relay-rail :is(.relay-editor-channels>button,.tag-relay-source-tabs>button,.tag-relay-segment>button,
-    :is(.relay-token-panel,.relay-token-body,.relay-token-weight)>:is(button:not(.relay-token-pic),a),.tag-relay-inline-action-buttons>button,
+    :is(.relay-token-panel,.relay-token-body,.relay-token-weight,.relay-token-order,.relay-token-actions)>:is(button:not(.relay-token-pic),a),
+    .relay-zone-link,.tag-relay-inline-action-buttons>button,
     .tag-relay-history-actions>button,.relay-save-state>button){min-height:34px;min-width:30px;font-size:12px}
+  .relay-mult-input{height:34px;width:62px;font-size:13px}
   .tag-relay-rail :is(.tag-relay-plan-menu>button,.ui-select-option){min-height:36px;font-size:12px}
   .tag-relay-rail :is(.tag-relay-plan-more,.tag-relay-rail-close,.relay-shelf-toggle){width:32px;height:32px;min-width:32px;min-height:32px}
   .tag-relay-rail .tag-relay-chip{height:36px;max-width:100%}
@@ -823,6 +948,7 @@ body.dark{--relay-up:#4cc98c;--relay-down:#6ea6f2}
   .tag-relay-output-actions{display:grid}
   .tag-relay-output-gap{display:none}
   .tag-relay-output-actions>button{min-width:0;min-height:34px;height:auto;padding:4px 6px;font-size:12px;white-space:nowrap}
+  .tag-relay-output-actions>.is-meta{border-color:var(--line);background:var(--card)}
   .tag-relay-output-actions .tag-relay-output-summary{gap:3px}
   .tag-relay-output-summary>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .tag-relay-output-actions .relay-disclosure-caret{width:12px;height:12px}
@@ -863,6 +989,7 @@ body.dark{--relay-up:#4cc98c;--relay-down:#6ea6f2}
   #tagRelayRail:not(.is-panel-closing){height:min(var(--relay-rail-height),var(--relay-visible-height,100dvh));max-height:min(var(--relay-rail-height),var(--relay-visible-height,100dvh));bottom:var(--relay-viewport-bottom,0px)}
   #tagRelayRail .tag-relay-zone-plan{flex:1 0 auto;min-height:214px;max-height:none;overflow:visible}
   #tagRelayRail .tag-relay-zone-plan>.tag-relay-zone-head{display:none}
+  #tagRelayRail .tag-relay-plan-menu .relay-plan-menu-mobile:not([hidden]){display:block}
   #tagRelayRail .relay-save-state:empty{display:none}
   /* 最小值包含三行触屏正文和内边距；过矮时整栏滚动，不能挤掉编辑面。 */
   #tagRelayRail .tag-relay-plan-lane.relay-editor{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(160px,1fr) auto;flex:1 0 auto;min-height:200px}
@@ -873,10 +1000,12 @@ body.dark{--relay-up:#4cc98c;--relay-down:#6ea6f2}
   .relay-pics-toggle{display:inline-flex;align-items:center;justify-content:center;flex:none;min-height:34px;padding:5px 10px;border:1px solid var(--line);border-radius:9px;background:var(--tagbg);color:var(--muted);font:700 12px var(--font-ui);cursor:pointer}
   .relay-pics-toggle[hidden]{display:none}
   .relay-pics-toggle[aria-expanded="true"]{color:var(--accent);border-color:var(--accent)}
-  #tagRelayRail .relay-pics{grid-row:2;padding:6px 10px}
+  #tagRelayRail .relay-pics-wrap{grid-row:2}
+  #tagRelayRail .relay-pics{padding:6px 10px}
   #tagRelayRail .relay-pic{width:44px}
-  #tagRelayRail .relay-pic-img{width:44px;height:44px}
+  #tagRelayRail .relay-pic-box{width:44px;height:44px}
   #tagRelayRail .relay-pic-name{display:none}
+  #tagRelayRail .relay-pic-eye{display:none}
   #tagRelayRail .relay-editor-frame{grid-row:3;display:flex;flex-direction:column;min-height:160px}
   #tagRelayRail .relay-editor-frame[hidden]{display:none}
   #tagRelayRail .relay-editor-surface{flex:1 1 0;min-height:150px;max-height:none}

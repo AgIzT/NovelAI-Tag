@@ -1,6 +1,7 @@
 /* 方案持久化由 store 单写；每个方案的本地草稿独立保留，冲突不覆盖输入。 */
 import { copyText } from './copy.js';
 import { dismissToast, toast } from './feedback.js';
+import { readPreference, writePreference } from './preferences-storage.js';
 import { state } from './state.js';
 import { isTagZhComplete, isTagZhEnabled, loadTagZh, lookupLoadedTagZh, onTagZhChange } from './tag-zh.js';
 import { createRelayEditor } from './tag-relay-editor.js';
@@ -15,10 +16,25 @@ import { setupRelayBackup } from './tag-relay-backup.js';
 import { createSelectMenu } from './select-menu.js';
 
 export const RELAY_SOURCE_MIME = 'application/x-relay-source';
+const FORMAT_PREF_KEY = 'fadian-relay-format', JOIN_PREF_KEY = 'fadian-relay-join';
 let refs, editor, picker, ready;
 let mobileOutputQuery, closeMobileOutput = () => {};
+let shelfSyncListener = () => {};
 let activeId = '', loading = false, outputFormat = 'nai', joinMode = 'comma';
 let latest = { positive: '', negative: '' };
+export function setComposeSyncListener(listener) {
+  shelfSyncListener = typeof listener === 'function' ? listener : () => {};
+}
+export function activeChannel() {
+  return editor ? editor.getSession().channel : 'positive';
+}
+export function activeChannelSourceKeys(channel) {
+  return editor ? editor.getChannelSourceKeys(channel) : { keys: new Set(), entryIds: new Set() };
+}
+export function findSourceInPlan(entry, options = {}) {
+  if (!editor || !entry || snapshotLocked(entry)) return null;
+  return editor.focusSource(entry, options);
+}
 const drafts = new Map(), requestedZh = new Set();
 const FORMAT_LABELS = { nai: 'NAI', sd: 'SD', plain: '纯文本' };
 const JOIN_LABELS = { comma: '逗号', newline: '逗号换行' };
@@ -229,6 +245,10 @@ export async function addSourceToPlan(entry, options = {}) {
   if (entry.channel === 'character-negative') { toast('角色负面不能加入方案，复制后粘贴到对应角色的负面栏', '!'); return null; }
   const result = editor.insertSource(entry, options);
   if (result) await flushCompose();
+  else if ((options.negativeOnly || options.channel === 'negative' || editor.getSession().channel === 'negative')
+    && !String(entry.negative || '').trim()) {
+    toast('该素材没有负面提示词', '!');
+  }
   return result;
 }
 function mergedTotal(records = []) { return records.reduce((sum, item) => sum + item.dropped, 0); }
@@ -245,8 +265,21 @@ function compiledChannel(channel) {
 }
 export function renderComposeCounters() {
   if (!refs || !editor) return;
-  const session = editor.getSession();
-  refs.planStats.textContent = `${tokens(session.positive.text).length + tokens(session.negative.text).length} 项`;
+  const session = editor.getSession(), current = session[session.channel];
+  const list = tokens(current.text);
+  const disabled = list.filter(t => t.off && !(t.fold && snapshotLocked(current.folds.get(t.fold)))).length;
+  const channelLabel = session.channel === 'positive' ? '正向' : '负面';
+  refs.planStats.textContent = disabled ? `已停用 ${disabled} 项` : '';
+  if (refs.enableAllBtn) refs.enableAllBtn.hidden = !disabled;
+  if (refs.clearChannelBtn) refs.clearChannelBtn.hidden = !list.length;
+  if (refs.menuEnableAll) {
+    refs.menuEnableAll.hidden = !disabled;
+    refs.menuEnableAll.textContent = disabled ? `全部启用（${disabled}）` : '全部启用';
+  }
+  if (refs.menuClearChannel) {
+    refs.menuClearChannel.hidden = !list.length;
+    refs.menuClearChannel.textContent = `清空当前${channelLabel}`;
+  }
 }
 function renderOutput() {
   if (!refs || !editor) return;
@@ -257,12 +290,15 @@ function renderOutput() {
   mergedNote(refs.negativeMeta, `${negative.tokens.length} 段 · ${latest.negative.length} 字符`, negative.merged);
   refs.copyPositive.disabled = !latest.positive; refs.copyNegative.disabled = !latest.negative;
   refs.copyAll.disabled = !latest.positive && !latest.negative;
+  refs.copyAll.classList?.toggle('is-redundant', Boolean(latest.positive && !latest.negative));
+  refs.copyNegative.classList?.toggle('is-redundant', !latest.negative);
   refs.copyPositiveHint.textContent = latest.positive ? `${positive.tokens.length} 个正向 tag` : '还没有正向内容';
   refs.outputSummary.textContent = `${FORMAT_LABELS[outputFormat]} · ${JOIN_LABELS[joinMode]}`;
   refs.dedupe.checked = editor.getSession().dedupe;
   const merged = [...positive.merged, ...negative.merged];
   refs.outputNote.hidden = !mergedTotal(merged); mergedNote(refs.outputNote, '', merged);
   renderComposeCounters();
+  shelfSyncListener();
 }
 export function refreshComposeAccess() {
   dismissToast({ clear: true }); editor?.refreshAccess(); renderOutput(); renderHistory();
@@ -341,22 +377,24 @@ function renderHistory() {
     actions.append(copy, restore); card.append(actions); refs.historyList.append(card);
   }
 }
-function bindSegment(buttons, apply) {
-  const select = button => {
+function bindSegment(buttons, apply, { initialValue, dataKey } = {}) {
+  const select = (button, { persist = false } = {}) => {
     buttons.forEach(other => { const selected = other === button; other.setAttribute('aria-checked', String(selected)); other.tabIndex = selected ? 0 : -1; });
     const group = button.closest('.tag-relay-segment');
     group.style.setProperty('--seg-n', String(buttons.length)); group.style.setProperty('--seg-i', String(buttons.indexOf(button)));
-    apply(button); renderOutput();
+    apply(button, persist); renderOutput();
   };
   buttons.forEach((button, index) => {
-    button.onclick = () => select(button);
+    button.onclick = () => select(button, { persist: true });
     button.onkeydown = event => {
       const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
       const target = event.key === 'Home' ? buttons[0] : event.key === 'End' ? buttons.at(-1) : step ? buttons[(index + step + buttons.length) % buttons.length] : null;
-      if (target) { event.preventDefault(); select(target); target.focus(); }
+      if (target) { event.preventDefault(); select(target, { persist: true }); target.focus(); }
     };
   });
-  select(buttons.find(button => button.getAttribute('aria-checked') === 'true') || buttons[0]);
+  const initial = (initialValue && dataKey && buttons.find(button => button.dataset?.[dataKey] === initialValue))
+    || buttons.find(button => button.getAttribute('aria-checked') === 'true') || buttons[0];
+  if (initial) select(initial, { persist: false });
 }
 function setupMobileOutput(scope, q) {
   const panel = q('#relayOutputMore'), toggle = q('#relayOutputMoreToggle');
@@ -408,10 +446,42 @@ function setupMobileOutput(scope, q) {
   });
   setOpen(false);
 }
+async function runEnableAll() {
+  if (!editor) return;
+  const count = editor.enableAll();
+  if (!count) return;
+  await flushCompose();
+  toast(`已启用 ${count} 项`, '✓');
+}
+async function runClearChannel(trigger) {
+  if (!editor) return;
+  const channelLabel = editor.getSession().channel === 'positive' ? '正向' : '负面';
+  const accepted = await requestRelayAction({
+    title: `清空当前${channelLabel}提示词？`,
+    message: '清空后可通过提示条「撤销」或 Ctrl+Z 恢复。',
+    confirmLabel: '确认清空',
+    danger: true,
+    trigger,
+  });
+  if (!accepted) return;
+  const cleared = editor.clearChannel();
+  if (!cleared) return;
+  await flushCompose();
+  toast(`已清空${channelLabel}提示词`, '✓', {
+    label: '撤销',
+    onClick: () => {
+      if (!cleared.undo()) return false;
+      void flushCompose();
+      return true;
+    },
+    failureMessage: '内容已有变化，无法一键恢复',
+  });
+}
 function setupPlanActions(scope, q) {
   const menu = q('#relayPlanMenu'), trigger = q('#relayPlanMenuBtn');
   const close = () => { menu.hidden = true; trigger.setAttribute('aria-expanded', 'false'); };
-  const items = () => [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+  const items = () => [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')]
+    .filter(el => !el.hidden && (typeof getComputedStyle !== 'function' || getComputedStyle(el).display !== 'none'));
   const open = (last = false) => {
     menu.hidden = false; trigger.setAttribute('aria-expanded', 'true');
     (last ? items().at(-1) : items()[0])?.focus({ preventScroll: true });
@@ -433,12 +503,16 @@ function setupPlanActions(scope, q) {
       : (current + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
     list[at].focus({ preventScroll: true });
   });
-  const run = (id, action) => { q(id).onclick = async () => {
-    close();
-    // 菜单马上离场，先把焦点交回入口；命名表单会自行接过焦点。
-    trigger.focus({ preventScroll: true });
-    if (await flushCompose()) await action();
-  }; };
+  const run = (id, action) => {
+    const node = q(id);
+    if (!node) return;
+    node.onclick = async () => {
+      close();
+      // 菜单马上离场，先把焦点交回入口；命名表单会自行接过焦点。
+      trigger.focus({ preventScroll: true });
+      if (await flushCompose()) await action();
+    };
+  };
   run('#relayNewPlan', async () => {
     const name = await requestRelayAction({ title: '新建方案', input: { label: '名称', value: '新方案' }, trigger });
     if (!name) return;
@@ -474,14 +548,22 @@ function setupPlanActions(scope, q) {
     const result = await commitRelay(next => deletePlan(next, id), { changed: 'plan' });
     if (result.ok) { drafts.delete(id); openPlan(getActivePlan(relayState())); }
   });
+  run('#relayMenuEnableAll', runEnableAll);
+  run('#relayMenuClearChannel', () => runClearChannel(trigger));
   setupRelayBackup(scope, { beforeAction: flushCompose, afterRestore: () => openPlan(getActivePlan(relayState())) });
 }
 export function setupRelayCompose(root) {
   if (!root) return { render: () => {}, ready: Promise.resolve(), flush: async () => true };
   if (editor) return { render: renderCompose, ready, flush: flushCompose };
   const scope = root.closest('.tag-relay-rail') || root, q = selector => scope.querySelector(selector);
+  const savedFormat = readPreference(FORMAT_PREF_KEY, 'nai');
+  outputFormat = Object.hasOwn(FORMAT_LABELS, savedFormat) ? savedFormat : 'nai';
+  const savedJoin = readPreference(JOIN_PREF_KEY, 'comma');
+  joinMode = Object.hasOwn(JOIN_LABELS, savedJoin) ? savedJoin : 'comma';
   refs = { lane: q('#relayPlanLane'), inlineAction: q('#relayInlineAction'),
-    planStats: q('#relayPlanStats'), dedupe: q('#relayDedupe'), planSelect: q('#relayPlanSelect'),
+    planStats: q('#relayPlanStats'), enableAllBtn: q('#relayEnableAllBtn'), clearChannelBtn: q('#relayClearChannelBtn'),
+    menuEnableAll: q('#relayMenuEnableAll'), menuClearChannel: q('#relayMenuClearChannel'),
+    dedupe: q('#relayDedupe'), planSelect: q('#relayPlanSelect'),
     positiveOut: q('#relayPositiveOutput'), negativeOut: q('#relayNegativeOutput'), positiveMeta: q('#relayPositiveMeta'), negativeMeta: q('#relayNegativeMeta'),
     copyPositive: q('#relayCopyPositive'), copyNegative: q('#relayCopyNegative'), copyAll: q('#relayCopyAll'), copyPositiveHint: q('#relayCopyPositiveHint'), moreToggle: q('#relayOutputMoreToggle'),
     outputSummary: q('#relayOutputSummary'), outputNote: q('#relayOutputNote'), history: q('#relayCopyHistory'), historyList: q('#relayHistoryList'), historyToggle: q('#relayHistoryToggle'),
@@ -497,8 +579,14 @@ export function setupRelayCompose(root) {
   q('#relayPlanPicker').append(picker.element);
   refs.planSelect.onchange = async () => { await switchPlan(refs.planSelect.value); };
   refs.dedupe.onchange = () => editor.setDedupe(refs.dedupe.checked);
-  bindSegment([...scope.querySelectorAll('[data-format]')], button => { outputFormat = button.dataset.format; });
-  bindSegment([...scope.querySelectorAll('[data-join]')], button => { joinMode = button.dataset.join; });
+  bindSegment([...scope.querySelectorAll('[data-format]')], (button, persist) => {
+    outputFormat = button.dataset.format;
+    if (persist) writePreference(FORMAT_PREF_KEY, outputFormat, { announce: false });
+  }, { initialValue: outputFormat, dataKey: 'format' });
+  bindSegment([...scope.querySelectorAll('[data-join]')], (button, persist) => {
+    joinMode = button.dataset.join;
+    if (persist) writePreference(JOIN_PREF_KEY, joinMode, { announce: false });
+  }, { initialValue: joinMode, dataKey: 'join' });
   q('#relayOutputToggle').onclick = event => {
     const button = event.currentTarget, open = button.getAttribute('aria-expanded') !== 'true';
     button.setAttribute('aria-expanded', String(open)); q('#relayOutputBoxes').hidden = !open;
@@ -518,6 +606,8 @@ export function setupRelayCompose(root) {
   refs.copyPositive.onclick = event => copyOutput('positive', event.currentTarget);
   refs.copyNegative.onclick = event => copyOutput('negative', event.currentTarget);
   refs.copyAll.onclick = event => copyOutput('both', event.currentTarget);
+  if (refs.enableAllBtn) refs.enableAllBtn.onclick = runEnableAll;
+  if (refs.clearChannelBtn) refs.clearChannelBtn.onclick = () => runClearChannel(refs.clearChannelBtn);
   setupMobileOutput(scope, q);
   setupPlanActions(scope, q); openPlan(getActivePlan(relayState())); subscribeRelay(syncStoredState);
   onTagZhChange(() => { warmComposeTranslations(); editor.render(); });

@@ -4,13 +4,44 @@ import { analyzeOutput, foldRanges, outputOf, scrub, tokens, wrapWeighted } from
 const ZW = '\u200b';
 const OFF_OPEN = `${ZW}~`, OFF_CLOSE = `~${ZW}`;
 const SOURCE_MIME = 'application/x-relay-source';
+const PIC_DRAG_MIME = 'application/x-relay-pic-index';
 const SEP = /[,，\r\n]/;
+const SYM_RE = /(^~|~$|::|(?<=^|::|\{|\[|\()#|#(?=.))/g;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 const element = (tag, className, text) => {
   const node = document.createElement(tag);
   node.className = className;
   if (tag === 'button' || tag === 'a') node.classList.add('ui-press');
   if (text !== undefined) node.textContent = text;
   return node;
+};
+const formatMult = value => Number(Number(value).toFixed(2)).toString();
+const eyeSvg = off => {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const paths = off
+    ? ['M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.77 21.77 0 0 1 5.06-5.94',
+      'M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19', 'M1 1 23 23']
+    : ['M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z', 'M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6z'];
+  for (const d of paths) {
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+};
+/* 将 # / :: / ~ 拆进只降透明度的 span，不改任何盒模型与字宽，保持镜像逐字符对齐。 */
+const appendTokenText = (parent, rawText) => {
+  if (!/[#:~]/.test(rawText)) { parent.append(rawText); return; }
+  SYM_RE.lastIndex = 0;
+  let last = 0, match;
+  while ((match = SYM_RE.exec(rawText)) !== null) {
+    if (match.index > last) parent.append(rawText.slice(last, match.index));
+    parent.append(element('span', 'relay-sym', match[0]));
+    last = match.index + match[0].length;
+  }
+  if (last < rawText.length) parent.append(rawText.slice(last));
 };
 
 /* 会话只存文本和旁路表。未引用的折叠记录暂不回收：浏览器撤销仍可能恢复它。 */
@@ -28,7 +59,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   channels.setAttribute('role', 'tablist');
   channels.setAttribute('aria-label', '提示词通道');
   channels.style.setProperty('--seg-count', '2');
-  const buttons = new Map();
+  const buttons = new Map(), channelBadges = new Map();
   const phoneQuery = window.matchMedia('(max-width:600px)');
   const editorBar = element('div', 'relay-editor-bar');
   const picsToggle = element('button', 'relay-pics-toggle', '例图 0');
@@ -38,18 +69,22 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   picsToggle.hidden = true;
   editorBar.append(channels, picsToggle);
   /* 例图条：当前通道里带图的词组，按正文顺序一组一张。它不在文字流里，所以能占位，
-     镜像那条「只画不占位」的约束管不到这里。 */
+     镜像那条「只画不占位」的约束管不到这里。外包一层承接左右边缘渐隐提示。 */
+  const picsWrap = element('div', 'relay-pics-wrap');
+  picsWrap.hidden = true;
   const pics = element('div', 'relay-pics');
   pics.id = 'relayEditorPics';
   pics.setAttribute('role', 'group');
   pics.setAttribute('aria-label', '词组例图');
   pics.hidden = true;
-  let picsCount = 0, picsExpanded = false;
+  picsWrap.append(pics);
+  let picsCount = 0, picsExpanded = false, dragPicIndex = -1;
   let panelActive = false, panelSignature = '', picsSignature = '', panelHost = panel;
+  let editingWeightStart = -1, commitPendingWeight = null;
   let editVersion = 0;
   const expansions = new Map();
   root.classList.add('relay-editor');
-  root.replaceChildren(editorBar, pics, actions);
+  root.replaceChildren(editorBar, picsWrap, actions);
   const here = () => session[session.channel];
   const view = () => views.get(session.channel);
   const button = (label, action, host = panelHost) => {
@@ -61,15 +96,19 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     return node;
   };
   for (const [channel, label] of [['positive', '正向'], ['negative', '负面']]) {
-    const channelButton = element('button', '', label);
+    const channelButton = element('button', '');
     channelButton.type = 'button';
     channelButton.setAttribute('role', 'tab');
     channelButton.id = `relayEditorTab-${channel}`;
     channelButton.setAttribute('aria-selected', 'false');
     channelButton.setAttribute('aria-controls', `relayEditorSurface-${channel}`);
+    const badge = element('span', 'relay-channel-count', '');
+    const total = element('span', 'relay-channel-total', '');
+    channelButton.append(label, badge, total);
     channelButton.addEventListener('click', () => switchChannel(channel));
     channels.append(channelButton);
     buttons.set(channel, channelButton);
+    channelBadges.set(channel, { badge, total });
     /* 外框加在新的一层 .relay-editor-frame 上，**不能加在 surface 上**：
        surface 里 mirror 是 position:absolute;inset:0，给它加 padding 会让镜像层偏移、
        与 textarea 的字符落点错开。外框只包一层，两层的排版参数一个都不动。 */
@@ -102,13 +141,31 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     picsExpanded = !picsExpanded;
     syncPicsVisibility();
   });
+  function syncPicsFade() {
+    const scrollWidth = pics.scrollWidth || 0, clientWidth = pics.clientWidth || 0, scrollLeft = pics.scrollLeft || 0;
+    const overflow = scrollWidth > clientWidth + 2;
+    picsWrap.classList.toggle('has-fade-left', overflow && scrollLeft > 4);
+    picsWrap.classList.toggle('has-fade-right', overflow && scrollLeft + clientWidth < scrollWidth - 4);
+  }
+  pics.addEventListener('scroll', syncPicsFade, { passive: true });
+  pics.addEventListener('wheel', event => {
+    if ((pics.scrollWidth || 0) <= (pics.clientWidth || 0) + 1) return;
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      event.preventDefault();
+      pics.scrollLeft += event.deltaY;
+      syncPicsFade();
+    }
+  }, { passive: false });
 
   /* 收放只改变例图区，不重画正文或改写选区，触屏查看后仍能继续编辑原位置。 */
   function syncPicsVisibility() {
     picsToggle.hidden = !picsCount;
     picsToggle.textContent = `例图 ${picsCount}`;
-    pics.hidden = !picsCount || (phoneQuery.matches && !picsExpanded);
-    picsToggle.setAttribute('aria-expanded', String(!pics.hidden));
+    const hidden = !picsCount || (phoneQuery.matches && !picsExpanded);
+    pics.hidden = hidden;
+    picsWrap.hidden = hidden;
+    picsToggle.setAttribute('aria-expanded', String(!hidden));
+    if (!hidden) requestAnimationFrame(syncPicsFade);
   }
   function collapsePics() {
     picsExpanded = false;
@@ -124,7 +181,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   }
 
   /* 唯一的程序写入口。正常路径完全使用原生撤销，仅命令失败后启用降级记录。 */
-  function splice(start, end, text, caret) {
+  function splice(start, end, text, caret, caretEnd) {
     const v = view(), input = v.input, before = snapshot(input);
     const next = before.text.slice(0, start) + text + before.text.slice(end);
     input.focus({ preventScroll: true });
@@ -140,7 +197,8 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
         input.value = next;
       }
       const at = caret ?? start + text.length;
-      input.setSelectionRange(at, at);
+      const to = caretEnd ?? at;
+      input.setSelectionRange(at, to);
       if (v.fallback && !v.replaying && before.text !== next) {
         v.fallback.undo.push({ before, after: snapshot(input) });
         v.fallback.redo.length = 0;
@@ -158,7 +216,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     const target = redo ? record.after : record.before;
     v.replaying = true;
     try {
-      splice(0, v.input.value.length, target.text, target.start);
+      splice(0, v.input.value.length, target.text, target.start, target.end);
       v.input.setSelectionRange(target.start, target.end, target.direction);
     } finally { v.replaying = false; }
     (redo ? history.undo : history.redo).push(record);
@@ -166,13 +224,49 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   }
 
   function currentToken() {
-    const at = view().input.selectionStart;
-    return tokens(here().text).find(t => at >= t.start && at <= t.end) || null;
+    const input = view().input, a = input.selectionStart, b = input.selectionEnd;
+    const list = tokens(here().text);
+    return list.find(t => a >= t.start && b <= t.end) || list.find(t => a >= t.start && a <= t.end) || null;
   }
 
   /* 旧方案可能把折叠占位符与普通文字连写，仍按词组块显示，正文和输出保持原样。 */
   function containsFold(t, folds = here().folds) {
     return Boolean(folds.get(t.fold)) || foldRanges(t.core).some(range => folds.has(range.name));
+  }
+
+  function syncChannelBadges() {
+    for (const channel of ['positive', 'negative']) {
+      const pair = channelBadges.get(channel);
+      if (!pair) continue;
+      const list = tokens(session[channel].text);
+      const total = list.length;
+      const active = list.filter(t => !t.off).length;
+      pair.badge.textContent = total ? String(active) : '';
+      pair.total.textContent = total && active !== total ? `/${total}` : '';
+    }
+  }
+
+  function syncHeight(v = view()) {
+    const scroll = v.surface.scrollTop;
+    v.input.style.height = '0px';
+    v.input.style.height = `${v.mirror.scrollHeight}px`;
+    v.surface.scrollTop = scroll;
+  }
+
+  function syncSelectionVisual(cur = currentToken()) {
+    const v = view(), input = v.input;
+    const a = input.selectionStart, b = input.selectionEnd;
+    const within = Boolean(panelActive && cur && a >= cur.start && b <= cur.end);
+    const styled = Boolean(within && (containsFold(cur) || cur.mult > 1.001 || cur.mult < .999 || cur.off));
+    const singleRange = Boolean(within && a !== b && (styled || containsFold(cur)));
+    input.classList.toggle('is-single-token', singleRange);
+    for (const span of v.mirror.querySelectorAll('.relay-token.is-current')) {
+      span.classList.remove('is-current');
+    }
+    if (styled) {
+      const activeSpan = v.mirror.querySelector(`.relay-token[data-start="${cur.start}"]`);
+      if (activeSpan) activeSpan.classList.add('is-current');
+    }
   }
 
   function paint() {
@@ -182,16 +276,22 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     const duplicates = analyzeOutput(text, folds, { dedupe: session.dedupe, isLocked }).duplicateDetails;
     v.duplicates = duplicates;
     const fragment = document.createDocumentFragment(), list = tokens(text);
-    let at = 0;
+    let at = 0, hasNote = false;
     for (const t of list) {
       /* 首尾零宽守卫放在 span 外：「​~tag~​」「​#词组​」折行时零宽字符会单独留在上一行行尾，
          留在 span 里注音就挂到上一行，块和药丸还会在行尾多画一个空框。文字顺序不变，落点计数不受影响。 */
       const lead = t.core.match(/^​*/)[0], rest = t.core.slice(lead.length);
       const trail = rest.match(/​*$/)[0], body = rest.slice(0, rest.length - trail.length);
       const guarded = Boolean(body);
-      fragment.append(text.slice(at, t.start) + (guarded ? lead : ''));
+      const gap = text.slice(at, t.start);
+      if (gap) {
+        if (/[,，]/.test(gap)) fragment.append(element('span', 'relay-sep', gap));
+        else fragment.append(gap);
+      }
+      if (guarded && lead) fragment.append(lead);
       const fold = folds.get(t.fold), locked = fold && isLocked(fold);
-      const span = element('span', 'relay-token', guarded ? body : t.core);
+      const span = element('span', 'relay-token');
+      appendTokenText(span, guarded ? body : t.core);
       span.dataset.start = String(t.start);
       span.classList.toggle('is-fold', containsFold(t, folds));
       if (fold && !locked) span.dataset.fold = t.fold;
@@ -202,44 +302,93 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       const duplicate = duplicates.get(t.start);
       span.classList.toggle('is-duplicate', duplicate?.kind === 'token');
       span.classList.toggle('is-partial-duplicate', duplicate?.kind === 'group');
+      const foldCount = fold && !locked ? tokens(fold.body).length : 0;
       const label = locked ? '内容已锁定' : fold ? duplicate?.kind === 'group'
-        ? `合并${duplicate.count}项` : duplicate ? '整组重复' : `${tokens(fold.body).length} 项` : translate(t);
+        ? `合并${duplicate.count}项` : duplicate ? '整组重复' : foldCount > 1 ? `${foldCount} 项` : '' : translate(t);
       if (label) {
-        const note = element('span', 'zh');
-        if (fold?.image && !locked) {
-          const pic = element('img', 'pic');
-          pic.src = fold.image; pic.alt = ''; pic.draggable = false;
-          note.append(pic);
-        }
-        note.append(label); span.append(note);
+        hasNote = true;
+        span.append(element('span', 'zh', label));
       }
       fragment.append(span);
       if (guarded && trail) fragment.append(trail);
       at = t.end;
     }
-    fragment.append(text.slice(at));
+    const tailGap = text.slice(at);
+    if (tailGap) {
+      if (/[,，]/.test(tailGap)) fragment.append(element('span', 'relay-sep', tailGap));
+      else fragment.append(tailGap);
+    }
     /* textarea 为末尾换行保留空行；哨兵不属于正文，也不参与落点下标。 */
     if (!text || text.endsWith('\n')) {
       const end = element('span', '', ZW); end.dataset.decoration = 'true'; fragment.append(end);
     }
     v.mirror.replaceChildren(fragment);
     v.surface.classList.toggle('is-empty', !text);
+    v.surface.classList.toggle('is-compact', !hasNote);
+    syncChannelBadges();
     paintPics(list);
-    const scroll = v.surface.scrollTop;
-    v.input.style.height = `${v.mirror.scrollHeight}px`;
-    v.surface.scrollTop = scroll;
     paintPanel(cur, duplicates);
+    syncHeight(v);
   }
 
-  /* 只在组名、图或停用状态变了才重建，打字时不重新解码图片。点卡时再按名字回查位置。 */
+  /* 保留原文分隔符（逗号、空格、换行）的原位调序，走单次 splice 维持原生 Ctrl+Z。 */
+  function reorderToken(fromIndex, toIndex) {
+    const text = here().text, list = tokens(text);
+    if (fromIndex < 0 || toIndex < 0 || fromIndex >= list.length || toIndex >= list.length || fromIndex === toIndex) return;
+    const prefix = text.slice(0, list[0].start);
+    const suffix = text.slice(list.at(-1).end);
+    const seps = [];
+    for (let i = 0; i < list.length - 1; i += 1) seps.push(text.slice(list[i].end, list[i + 1].start));
+    const cores = list.map(t => t.core);
+    const [moved] = cores.splice(fromIndex, 1);
+    cores.splice(toIndex, 0, moved);
+    let rebuilt = prefix, targetStart = prefix.length;
+    for (let i = 0; i < cores.length; i += 1) {
+      if (i === toIndex) targetStart = rebuilt.length;
+      rebuilt += cores[i];
+      if (i < seps.length) rebuilt += seps[i];
+    }
+    rebuilt += suffix;
+    const isFold = Boolean(list[fromIndex]?.fold);
+    editingWeightStart = -1;
+    commitPendingWeight = null;
+    panelActive = true;
+    splice(0, text.length, rebuilt, targetStart, isFold ? targetStart + moved.length : targetStart);
+  }
+
+  function toggleOffToken(t, { fromStrip = false } = {}) {
+    if (!t) return;
+    const next = t.off ? t.core.slice(2, -2) : `${OFF_OPEN}${t.core}${OFF_CLOSE}`;
+    if (next === t.core) return;
+    const input = view().input;
+    const cur = panelActive ? currentToken() : null;
+    const keepPanelOnThis = Boolean(cur && cur.start === t.start && cur.end === t.end);
+    if (fromStrip && !keepPanelOnThis) {
+      editingWeightStart = -1;
+      commitPendingWeight = null;
+      const prevStart = input.selectionStart, prevEnd = input.selectionEnd;
+      const delta = next.length - t.core.length;
+      let caretStart = t.start + next.length, caretEnd = caretStart;
+      if (panelActive && cur) {
+        if (t.end <= cur.start) { caretStart = prevStart + delta; caretEnd = prevEnd + delta; }
+        else if (t.start >= cur.end) { caretStart = prevStart; caretEnd = prevEnd; }
+      }
+      splice(t.start, t.end, next, caretStart, caretEnd);
+      return;
+    }
+    rewrite(t, next, { keepRange: Boolean(t.fold) });
+  }
+
+  /* 只在组名、图、停用、权重或顺序变了才重建，打字时不重新解码图片。 */
   function paintPics(list) {
     const { folds } = here(), seen = new Set(), items = [];
-    for (const t of list) {
+    list.forEach((t, tokenIndex) => {
       const fold = folds.get(t.fold);
-      if (!fold?.image || isLocked(fold) || seen.has(t.fold)) continue;
-      seen.add(t.fold); items.push({ t, fold });
-    }
-    const signature = JSON.stringify(items.map(({ t, fold }) => [t.fold, fold.image, t.off]));
+      if (!fold?.image || isLocked(fold) || seen.has(t.fold)) return;
+      seen.add(t.fold); items.push({ t, fold, tokenIndex });
+    });
+    const signature = JSON.stringify(items.map(({ t, fold, tokenIndex }) =>
+      [t.fold, fold.image, t.off, formatMult(t.mult), tokenIndex]));
     picsCount = items.length;
     if (!picsCount) picsExpanded = false;
     syncPicsVisibility();
@@ -247,26 +396,94 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     picsSignature = signature;
     hidePeek();
     closeImageDialog({ restoreFocus: false });
-    pics.replaceChildren(...items.map(({ t, fold }) => {
-      const card = element('button', 'relay-pic');
-      card.type = 'button';
+    pics.replaceChildren(...items.map(({ t, fold, tokenIndex }) => {
+      const card = element('div', 'relay-pic');
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
       card.dataset.fold = t.fold;
+      card.dataset.tokenIndex = String(tokenIndex);
       card.classList.toggle('is-off', t.off);
       card.setAttribute('aria-label', `选中 #${t.fold}`);
+      const box = element('div', 'relay-pic-box');
       const img = element('img', 'relay-pic-img');
       img.src = fold.image; img.alt = ''; img.draggable = false;
-      card.append(img, element('span', 'relay-pic-name', t.fold));
+      box.append(img);
+      if (Math.abs(t.mult - 1) >= .001) {
+        const badge = element('span', `relay-pic-weight ${t.mult > 1 ? 'is-up' : 'is-down'}`, `×${formatMult(t.mult)}`);
+        badge.setAttribute('aria-hidden', 'true');
+        box.append(badge);
+      }
+      const eye = element('button', 'relay-pic-eye');
+      eye.type = 'button';
+      eye.title = t.off ? '启用此词组' : '停用此词组';
+      eye.setAttribute('aria-label', `${t.off ? '启用' : '停用'} #${t.fold}`);
+      eye.append(eyeSvg(t.off));
+      eye.addEventListener('mousedown', event => event.preventDefault());
+      eye.addEventListener('click', event => {
+        event.stopPropagation();
+        if (commitPendingWeight) commitPendingWeight({ quiet: true, keepSelection: false });
+        const latest = tokens(here().text).find(item => item.fold === t.fold);
+        if (latest) toggleOffToken(latest, { fromStrip: true });
+      });
+      box.append(eye);
+      card.append(box, element('span', 'relay-pic-name', t.fold));
       let touch = false;
       card.addEventListener('pointerdown', event => { touch = event.pointerType !== 'mouse'; });
-      card.addEventListener('mousedown', event => event.preventDefault());
-      card.addEventListener('click', () => selectFold(t.fold, { focus: !touch && !phoneQuery.matches }));
+      card.addEventListener('mousedown', event => { if (!event.target.closest?.('.relay-pic-eye')) event.preventDefault(); });
+      card.addEventListener('click', event => {
+        if (event.target.closest?.('.relay-pic-eye')) return;
+        selectFold(t.fold, { focus: !touch && !phoneQuery.matches });
+      });
+      card.addEventListener('keydown', event => {
+        if (event.target !== card || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault();
+        selectFold(t.fold, { focus: !phoneQuery.matches });
+      });
       card.addEventListener('pointerenter', event => {
         if (event.pointerType !== 'mouse') return;
         hot(t.fold, true); showPeek(card, t.fold);
       });
       card.addEventListener('pointerleave', () => { hot(t.fold, false); if (!peekPinned) hidePeek(); });
+      card.draggable = !phoneQuery.matches;
+      card.addEventListener('dragstart', event => {
+        if (phoneQuery.matches || event.target?.closest?.('.relay-pic-eye')) { event.preventDefault(); return; }
+        dragPicIndex = tokenIndex;
+        event.dataTransfer?.setData(PIC_DRAG_MIME, String(tokenIndex));
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+        hidePeek();
+        requestAnimationFrame(() => { if (card.isConnected && dragPicIndex === tokenIndex) card.classList.add('is-dragging'); });
+      });
+      card.addEventListener('dragend', () => {
+        dragPicIndex = -1;
+        card.classList.remove('is-dragging');
+        for (const node of pics.children) node.classList.remove('drop-before', 'drop-after');
+      });
+      card.addEventListener('dragover', event => {
+        if (dragPicIndex < 0 || dragPicIndex === tokenIndex) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        const rect = card.getBoundingClientRect();
+        const before = event.clientX < rect.left + rect.width / 2;
+        card.classList.toggle('drop-before', before);
+        card.classList.toggle('drop-after', !before);
+      });
+      card.addEventListener('dragleave', () => card.classList.remove('drop-before', 'drop-after'));
+      card.addEventListener('drop', event => {
+        if (dragPicIndex < 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const rect = card.getBoundingClientRect();
+        const before = event.clientX < rect.left + rect.width / 2;
+        const from = dragPicIndex;
+        let to = before ? tokenIndex : tokenIndex + 1;
+        if (from < to) to -= 1;
+        dragPicIndex = -1;
+        for (const node of pics.children) node.classList.remove('drop-before', 'drop-after');
+        if (from !== to) reorderToken(from, to);
+      });
       return card;
     }));
+    requestAnimationFrame(syncPicsFade);
   }
   function hot(name, on) {
     for (const span of view().mirror.querySelectorAll('.relay-token[data-fold]')) {
@@ -275,18 +492,23 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   }
   /* 触屏点卡不聚焦输入框，免得只是想看图却弹出软键盘；面板照样按选区出。 */
   function selectFold(name, { focus = true } = {}) {
+    if (commitPendingWeight) commitPendingWeight({ quiet: true, keepSelection: false });
     const t = tokens(here().text).find(item => item.fold === name);
-    if (!t) return;
+    if (!t) return null;
+    editingWeightStart = -1;
+    commitPendingWeight = null;
     const { input, surface, mirror } = view();
     if (focus) input.focus({ preventScroll: true });
     input.setSelectionRange(t.start, t.end);
     panelActive = true;
     paintPanel(currentToken(), view().duplicates);
     const span = mirror.querySelector(`.relay-token[data-start="${t.start}"]`);
-    if (!span) return;
-    const top = span.offsetTop, bottom = top + span.offsetHeight + 18;
-    if (top < surface.scrollTop) surface.scrollTop = Math.max(0, top - 8);
-    else if (bottom > surface.scrollTop + surface.clientHeight) surface.scrollTop = bottom - surface.clientHeight;
+    if (span) {
+      const top = span.offsetTop, bottom = top + span.offsetHeight + 18;
+      if (top < surface.scrollTop) surface.scrollTop = Math.max(0, top - 8);
+      else if (bottom > surface.scrollTop + surface.clientHeight) surface.scrollTop = bottom - surface.clientHeight;
+    }
+    return t;
   }
   function markPics(t) {
     const current = !panel.hidden && t?.fold;
@@ -425,8 +647,14 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   });
   root.closest('.tag-relay-rail')?.addEventListener('relayclose', resetImageView);
 
-  function rewrite(t, next) {
+  function rewrite(t, next, { keepRange = false } = {}) {
     if (next === t.core) return;
+    editingWeightStart = -1;
+    commitPendingWeight = null;
+    if (keepRange) {
+      splice(t.start, t.end, next, t.start, t.start + next.length);
+      return;
+    }
     const offset = view().input.selectionStart - t.start;
     splice(t.start, t.end, next, t.start + Math.min(Math.max(0, offset), next.length));
   }
@@ -442,6 +670,8 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     let a = t.segStart, b = t.segEnd;
     if (SEP.test(text[b] || '')) b += 1;
     else if (SEP.test(text[a - 1] || '')) a -= 1;
+    editingWeightStart = -1;
+    commitPendingWeight = null;
     splice(a, b, '', a);
   }
   function expand(t) {
@@ -452,6 +682,8 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     const replacement = t.off ? `${OFF_OPEN}${body}${OFF_CLOSE}` : body;
     const channel = session.channel;
     expansions.set(`${channel}:${replacement}`, { name: t.fold, core: t.core });
+    editingWeightStart = -1;
+    commitPendingWeight = null;
     panelActive = false;
     splice(t.start, t.end, replacement, t.start + (t.off ? 2 : 0));
     const version = editVersion;
@@ -498,14 +730,19 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       match = { name };
     }
     if (isLocked(here().folds.get(match.name))) return;
+    editingWeightStart = -1;
+    commitPendingWeight = null;
     panelActive = false;
     splice(selected.start, selected.end, match.core || `${ZW}#${match.name}${ZW}`);
   }
   function paintPanel(t, duplicates = view().duplicates) {
     if (view().selecting) return;
+    const wasHidden = panel.hidden;
     renderPanel(t, duplicates);
+    syncSelectionVisual(t);
     markPics(t);
     if (peekAnchor && !peekAnchor.isConnected) hidePeek();
+    if (wasHidden !== panel.hidden) requestAnimationFrame(() => syncHeight());
   }
   function renderPanel(t, duplicates) {
     const selected = selectedFold();
@@ -513,8 +750,18 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     /* 原子词组被自动选中仍是单条操作，不能误入“折叠选区”。 */
     const singleFold = t?.fold && selected.start >= t.start && selected.end <= t.end;
     panel.hidden = !panelActive || (!t && !hasSelection);
-    if (panel.hidden) { if (panel.childNodes.length) panel.replaceChildren(); return; }
+    if (panel.hidden) {
+      editingWeightStart = -1;
+      commitPendingWeight = null;
+      if (panel.childNodes.length) panel.replaceChildren();
+      return;
+    }
+    const list = tokens(here().text);
+    const tokenIndex = t ? list.findIndex(item => item.start === t.start) : -1;
+    const editingThisWeight = Boolean(t && editingWeightStart === t.start);
+    if (!editingThisWeight) commitPendingWeight = null;
     const signature = JSON.stringify([session.channel, editVersion, selected.start, selected.end, t?.core,
+      tokenIndex, list.length, editingThisWeight,
       duplicates.get(t?.start), t?.fold && isLocked(here().folds.get(t.fold))]);
     /* selectionchange / pointerup / click 可能连发。不要在按下动作按钮后重建它。 */
     if (signature === panelSignature && panel.childNodes.length) return;
@@ -572,6 +819,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       panel.append(pic, box);
       panel.classList.add('has-pic');
     }
+    const headRow = element('div', 'relay-token-head-row');
     const name = element('span', 'relay-token-name', locked ? '内容已锁定' : fold ? `#${t.fold}` : t.name);
     /* 面板头是被点中那一个的放大版：同形同色。锁定时只留文字。 */
     if (!locked) {
@@ -581,12 +829,14 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       name.classList.toggle('is-up', t.mult > 1.001);
       name.classList.toggle('is-down', t.mult < .999);
     }
-    box.append(name);
+    headRow.append(name);
     const duplicate = duplicates.get(t.start);
+    const foldCount = fold && !locked ? tokens(fold.body).length : 0;
     const note = duplicate?.kind === 'group' ? `组内 ${duplicate.count} 个 tag 会在输出时合并`
       : duplicate ? `${fold ? '整组' : '此 tag'}重复，输出时与第 ${duplicate.firstOrdinal} 项合并`
-        : fold ? `${tokens(fold.body).length} 项` : translate(t);
-    if (!locked && note) box.append(element('span', 'relay-token-meaning', note));
+        : fold ? (foldCount > 1 ? `${foldCount} 项` : fold.body) : translate(t);
+    if (!locked && note) headRow.append(element('span', 'relay-token-meaning', note));
+    box.append(headRow);
     if (fold?.image && !locked) {
       const showImage = button('看例图', () => showImageDialog(showImage, t.fold), box);
       showImage.classList.add('relay-token-view-pic');
@@ -594,39 +844,131 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       showImage.setAttribute('aria-label', `查看 #${t.fold} 的例图`);
     }
     if (!locked) {
-      /* 权重四件放一组：面板变窄时整组换行，− 和 + 不会被拆到两行。 */
+      const keepRange = Boolean(fold);
+      const tokenAt = start => tokens(here().text).find(item => item.start === start) || null;
+      const runWithLatest = (fn, { commitWeight = true } = {}) => () => {
+        if (commitWeight && commitPendingWeight) commitPendingWeight({ keepSelection: false });
+        else { editingWeightStart = -1; commitPendingWeight = null; }
+        const latest = tokenAt(t.start);
+        if (latest) fn(latest);
+      };
+      if (list.length > 1) {
+        const order = element('span', 'relay-token-order');
+        box.append(order);
+        const prev = button('←', runWithLatest(latest => {
+          const all = tokens(here().text);
+          const idx = all.findIndex(item => item.start === latest.start);
+          if (idx > 0) reorderToken(idx, idx - 1);
+        }), order);
+        prev.title = '前移一位'; prev.setAttribute('aria-label', '前移一位');
+        prev.disabled = tokenIndex <= 0;
+        const next = button('→', runWithLatest(latest => {
+          const all = tokens(here().text);
+          const idx = all.findIndex(item => item.start === latest.start);
+          if (idx >= 0 && idx < all.length - 1) reorderToken(idx, idx + 1);
+        }), order);
+        next.title = '后移一位'; next.setAttribute('aria-label', '后移一位');
+        next.disabled = tokenIndex < 0 || tokenIndex >= list.length - 1;
+      }
+      /* 权重放一组：面板变窄时整组换行，− 和 + 不会被拆到两行；倍率本身可点按直输。 */
       const weight = element('span', 'relay-token-weight');
       box.append(weight);
       // 按十分位整数加减，按钮始终落在 0.1 刻度，避免浮点尾数累积。
-      button('−', () => rewrite(t, wrapped(t, t.body, (Math.round(t.mult * 10) - 1) / 10)), weight);
-      const mult = element('span', 'relay-token-mult', `×${Number(t.mult.toFixed(1))}`);
-      mult.classList.toggle('is-up', t.mult > 1.001);
-      mult.classList.toggle('is-down', t.mult < .999);
-      weight.append(mult);
-      button('+', () => rewrite(t, wrapped(t, t.body, (Math.round(t.mult * 10) + 1) / 10)), weight);
-      button('清除权重', () => rewrite(t, wrapped(t, t.body, 1)), weight).disabled = Math.abs(t.mult - 1) < .001;
-      button(t.off ? '启用' : '禁用', () => rewrite(t, t.off ? t.core.slice(2, -2) : `${OFF_OPEN}${t.core}${OFF_CLOSE}`));
+      const dec = button('−', runWithLatest(latest => rewrite(latest, wrapped(latest, latest.body, (Math.round(latest.mult * 10) - 1) / 10), { keepRange })), weight);
+      dec.classList.add('is-step'); dec.setAttribute('aria-label', '降低权重');
+      if (editingThisWeight) {
+        const multInput = element('input', 'relay-mult-input');
+        multInput.type = 'number';
+        multInput.step = '0.05';
+        multInput.value = formatMult(t.mult);
+        multInput.setAttribute('aria-label', '输入倍率');
+        let done = false;
+        const commit = ({ quiet = false, keepSelection = true } = {}) => {
+          if (done) return 0;
+          done = true;
+          editingWeightStart = -1;
+          commitPendingWeight = null;
+          const latest = tokenAt(t.start) || t;
+          const val = Number.parseFloat(multInput.value);
+          if (Number.isFinite(val) && Math.abs(val - latest.mult) >= .0001) {
+            const nextCore = wrapped(latest, latest.body, val);
+            if (nextCore === latest.core) {
+              if (!quiet) notify('当前复杂权重语法无法直接改写倍率');
+              if (keepSelection) paintPanel(latest, duplicates);
+              return 0;
+            }
+            const delta = nextCore.length - latest.core.length;
+            if (keepSelection) rewrite(latest, nextCore, { keepRange });
+            else splice(latest.start, latest.end, nextCore, latest.start + nextCore.length, latest.start + nextCore.length);
+            return delta;
+          }
+          if (keepSelection) paintPanel(latest, duplicates);
+          return 0;
+        };
+        commitPendingWeight = commit;
+        multInput.addEventListener('keydown', event => {
+          if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); commit(); }
+          else if (event.key === 'Escape') {
+            event.preventDefault(); event.stopPropagation();
+            done = true; editingWeightStart = -1; commitPendingWeight = null; paintPanel(t, duplicates);
+            panel.querySelector('.relay-token-mult')?.focus?.({ preventScroll: true });
+          }
+        });
+        multInput.addEventListener('blur', () => commit());
+        weight.append(multInput);
+        requestAnimationFrame(() => { multInput.focus({ preventScroll: true }); multInput.select?.(); });
+      } else {
+        const mult = button(`×${formatMult(t.mult)}`, () => {
+          editingWeightStart = t.start;
+          paintPanel(t, duplicates);
+        }, weight);
+        mult.classList.add('relay-token-mult');
+        mult.classList.toggle('is-up', t.mult > 1.001);
+        mult.classList.toggle('is-down', t.mult < .999);
+        mult.title = '点击直接输入倍率';
+        mult.setAttribute('aria-label', `当前倍率 ${formatMult(t.mult)}，点击输入数字`);
+      }
+      const inc = button('+', runWithLatest(latest => rewrite(latest, wrapped(latest, latest.body, (Math.round(latest.mult * 10) + 1) / 10), { keepRange })), weight);
+      inc.classList.add('is-step'); inc.setAttribute('aria-label', '提高权重');
+      if (Math.abs(t.mult - 1) >= .001) {
+        const reset = button('×1', runWithLatest(latest => rewrite(latest, wrapped(latest, latest.body, 1), { keepRange }), { commitWeight: false }), weight);
+        reset.title = '清除权重'; reset.setAttribute('aria-label', '清除权重');
+      }
+      const actGroup = element('span', 'relay-token-actions');
+      box.append(actGroup);
+      panelHost = actGroup;
+      button(t.off ? '启用' : '禁用', runWithLatest(latest => toggleOffToken(latest)));
       if (fold) {
-        button('展开', () => expand(t));
+        button('展开', runWithLatest(latest => expand(latest)));
         if (fold.codexId && fold.entryId) {
           const link = element('a', 'relay-token-source', '查看来源');
           link.href = `/share/${encodeURIComponent(fold.codexId)}/${encodeURIComponent(fold.entryId)}`;
-          link.target = '_blank'; link.rel = 'noopener noreferrer'; box.append(link);
+          link.target = '_blank'; link.rel = 'noopener noreferrer'; actGroup.append(link);
         }
       }
     }
-    button('删除', () => remove(t));
+    const del = button('删除', () => {
+      editingWeightStart = -1;
+      commitPendingWeight = null;
+      const latest = tokens(here().text).find(item => item.start === t.start) || t;
+      remove(latest);
+    });
+    del.classList.add('is-danger');
   }
 
   function atomicSelection() {
     const v = view(), input = v.input;
     if (document.activeElement !== input || v.writing || v.selecting || v.surface.classList.contains('is-composing')) return;
     let a = input.selectionStart, b = input.selectionEnd;
+    const list = tokens(input.value);
     for (const range of foldRanges(input.value)) {
-      if (a === b && a > range.start && a < range.end) { a = range.start; b = range.end; }
+      const token = list.find(t => t.fold === range.name && t.start <= range.start && t.end >= range.end);
+      const start = token ? token.start : range.start;
+      const end = token ? token.end : range.end;
+      if (a === b && a > start && a < end) { a = start; b = end; }
       else {
-        if (a > range.start && a < range.end) a = range.start;
-        if (b > range.start && b < range.end) b = range.end;
+        if (a > start && a < end) a = start;
+        if (b > start && b < end) b = end;
       }
     }
     if (a !== input.selectionStart || b !== input.selectionEnd) input.setSelectionRange(a, b, input.selectionDirection);
@@ -722,9 +1064,12 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       }
       if (['Backspace', 'Delete'].includes(event.key) && deleteAtomic(event.key === 'Backspace')) { event.preventDefault(); return; }
       if (!event.shiftKey && !event.ctrlKey && !event.metaKey && input.selectionStart === input.selectionEnd && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
-        const at = input.selectionStart, right = event.key === 'ArrowRight';
-        const range = foldRanges(input.value).find(r => right ? at >= r.start && at < r.end : at > r.start && at <= r.end);
-        if (range) { event.preventDefault(); input.setSelectionRange(right ? range.end : range.start, right ? range.end : range.start); paintPanel(currentToken(), v.duplicates); }
+        const at = input.selectionStart, right = event.key === 'ArrowRight', list = tokens(input.value);
+        const span = foldRanges(input.value).map(r => {
+          const token = list.find(t => t.fold === r.name && t.start <= r.start && t.end >= r.end);
+          return token ? { start: token.start, end: token.end } : r;
+        }).find(r => right ? at >= r.start && at < r.end : at > r.start && at <= r.end);
+        if (span) { event.preventDefault(); input.setSelectionRange(right ? span.end : span.start, right ? span.end : span.start); paintPanel(currentToken(), v.duplicates); }
       }
     });
     input.addEventListener('paste', event => {
@@ -747,6 +1092,15 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     input.addEventListener('blur', () => root.closest('.tag-relay-rail')?.classList.remove('is-editing'));
     input.addEventListener('pointerdown', event => {
       pointerStart = { x: event.clientX, y: event.clientY, moved: false };
+      if (commitPendingWeight) {
+        const clickedAt = offsetAtPoint(event.clientX, event.clientY);
+        const editAt = editingWeightStart;
+        const delta = commitPendingWeight({ quiet: true, keepSelection: false });
+        const targetAt = Math.max(0, Math.min(input.value.length, editAt >= 0 && clickedAt > editAt ? clickedAt + delta : clickedAt));
+        input.setSelectionRange(targetAt, targetAt);
+      }
+      editingWeightStart = -1;
+      commitPendingWeight = null;
       v.selecting = true;
       paintPanel(currentToken(), v.duplicates);
     });
@@ -801,15 +1155,17 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     new ResizeObserver(() => {
       requestAnimationFrame(() => {
         if (session.channel !== channel) return;
-        const height = v.mirror.scrollHeight;
-        if (height !== input.offsetHeight) input.style.height = `${height}px`;
+        syncHeight(v);
       });
     }).observe(v.mirror);
   }
 
   function switchChannel(next) {
     if (!views.has(next)) return;
+    if (commitPendingWeight) commitPendingWeight({ quiet: true, keepSelection: false });
     resetImageView();
+    editingWeightStart = -1;
+    commitPendingWeight = null;
     session.channel = next;
     panelActive = false;
     for (const [channel, v] of views) {
@@ -825,9 +1181,10 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     paint(); onChange({ content: false });
   }
 
-  function insertSource(entry, { negativeOnly = false, focus = true, at } = {}) {
+  function insertSource(entry, { negativeOnly = false, channel, focus = true, at } = {}) {
     if (!entry || isLocked(entry) || entry.channel === 'character-negative') return null;
-    if (negativeOnly || entry.channel === 'negative') switchChannel('negative');
+    if (negativeOnly || entry.channel === 'negative' || channel === 'negative') switchChannel('negative');
+    else if (channel === 'positive') switchChannel('positive');
     const target = here(), input = view().input, previousFocus = document.activeElement;
     const body = scrub(session.channel === 'negative' ? entry.negative : planItemPrompt({ ...entry, prompt: entry.prompt ?? entry.tags ?? '', channel: 'positive' }));
     if (!body.trim()) return null;
@@ -877,6 +1234,8 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   }
   function loadPlan(plan, { preserveChannel = false } = {}) {
     const currentChannel = session.channel;
+    editingWeightStart = -1;
+    commitPendingWeight = null;
     editVersion += 1; expansions.clear();
     session.dedupe = plan?.dedupe !== false;
     for (const channel of ['positive', 'negative']) {
@@ -901,6 +1260,76 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     }
     switchChannel(preserveChannel ? currentChannel : 'positive');
   }
+  function foldMatchesEntry(fold, name, entry) {
+    if (!fold || !entry || isLocked(fold)) return false;
+    const matchKey = value => String(value || '').trim();
+    if (matchKey(entry.key) && matchKey(fold.key) === matchKey(entry.key)) return true;
+    if (matchKey(entry.relayKey) && matchKey(fold.relayKey) === matchKey(entry.relayKey)) return true;
+    if (matchKey(entry.fragmentKey) && matchKey(fold.fragmentKey) === matchKey(entry.fragmentKey)) return true;
+    if (matchKey(entry.sourceKey) && matchKey(fold.sourceKey) === matchKey(entry.sourceKey) && !entry.scope && !fold.scope) return true;
+    if (matchKey(entry.codexId) && matchKey(entry.entryId)
+      && matchKey(fold.codexId) === matchKey(entry.codexId)
+      && matchKey(fold.entryId) === matchKey(entry.entryId)
+      && (entry.scope || 'entry') === (fold.scope || 'entry')) return true;
+    return false;
+  }
+  function focusSource(entry, { focus = true, channel = session.channel } = {}) {
+    if (!entry || isLocked(entry) || !views.has(channel)) return null;
+    const { text, folds } = session[channel];
+    const hit = tokens(text).find(t => t.fold && foldMatchesEntry(folds.get(t.fold), t.fold, entry));
+    if (!hit) return null;
+    if (channel !== session.channel) switchChannel(channel);
+    selectFold(hit.fold, { focus });
+    return { name: hit.fold, channel };
+  }
+  function getChannelSourceKeys(channel = session.channel) {
+    const target = session[channel] || here();
+    const { text, folds } = target, keys = new Set(), entryIds = new Set();
+    for (const t of tokens(text)) {
+      if (!t.fold) continue;
+      const fold = folds.get(t.fold);
+      if (!fold || isLocked(fold)) continue;
+      for (const value of [fold.key, fold.relayKey, fold.fragmentKey]) {
+        const cleaned = String(value || '').trim();
+        if (cleaned) keys.add(cleaned);
+      }
+      if (fold.sourceKey && (!fold.scope || fold.scope === 'entry')) keys.add(String(fold.sourceKey).trim());
+      if (fold.codexId && fold.entryId) entryIds.add(`${fold.codexId}::${fold.entryId}::${fold.scope || 'entry'}`);
+    }
+    return { keys, entryIds };
+  }
+  function enableAll() {
+    if (commitPendingWeight) commitPendingWeight({ quiet: true, keepSelection: false });
+    const { text, folds } = here(), list = tokens(text);
+    const disabled = list.filter(t => t.off && !(t.fold && isLocked(folds.get(t.fold))));
+    if (!disabled.length) return 0;
+    let next = text;
+    for (const t of disabled.reverse()) {
+      next = next.slice(0, t.start) + t.core.slice(OFF_OPEN.length, -OFF_CLOSE.length) + next.slice(t.end);
+    }
+    editingWeightStart = -1;
+    commitPendingWeight = null;
+    panelActive = false;
+    splice(0, text.length, next, 0);
+    return disabled.length;
+  }
+  function clearChannel() {
+    const channel = session.channel, text = here().text;
+    if (!text) return null;
+    editingWeightStart = -1;
+    commitPendingWeight = null;
+    panelActive = false;
+    splice(0, text.length, '', 0);
+    const version = editVersion;
+    return {
+      channel,
+      undo: () => {
+        if (version !== editVersion || channel !== session.channel) return false;
+        splice(0, here().text.length, text, text.length);
+        return true;
+      },
+    };
+  }
   function refreshAccess() {
     const canonical = snapshotSession();
     const changed = ['positive', 'negative'].some(channel => {
@@ -912,6 +1341,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   }
   switchChannel('positive');
   return { insertSource, splice, switchChannel, getSession: () => session, getSnapshot: snapshotSession, loadPlan, foldSelection,
+    enableAll, clearChannel, focusSource, getChannelSourceKeys, reorderToken,
     setDedupe(enabled) { session.dedupe = Boolean(enabled); paint(); onChange(); },
     render: paint, refreshAccess, focus() { view().input.focus(); } };
 }

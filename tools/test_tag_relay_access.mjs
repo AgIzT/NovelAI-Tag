@@ -757,7 +757,7 @@ try {
       .flatMap(mirror => [...mirror.querySelectorAll('.pic')].filter(node => node.tagName === 'IMG'));
     const stripImages = [...lane.querySelectorAll('.relay-pics')]
       .flatMap(pics => [...pics.querySelectorAll('.relay-pic-img')].filter(node => node.tagName === 'IMG'));
-    assert.equal(mirrorImages.length, 1, '解锁后镜像来源图片恢复，锁定断言不能靠永久隐藏图片通过');
+    assert.equal(mirrorImages.length, 0, '编辑区正文不再重复渲染 11px 微缩图，例图统一由上方例图条展示');
     assert.equal(stripImages.length, 1, '解锁后例图条来源图片恢复，锁定断言不能靠永久隐藏图片通过');
 
     /* —— footer 分段控件：真实 scope + 三种格式 + 两种连接 —— */

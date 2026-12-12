@@ -334,7 +334,7 @@ textareaOverflow:input.scrollWidth>input.clientWidth};''')
             self.key("z", 2)
             self.check(self.text() == before, "second undo did not restore fold")
             self.check(self.js("return qa.folds();") == before_folds, "restored fold lost source/body/image/access/characters")
-            self.check(self.js("return Boolean(qa.mirror().querySelector('.pic'));"), "thumbnail did not return")
+            self.check(self.js("return document.querySelectorAll('.relay-pics .relay-pic-img').length === 1 && qa.mirror().querySelectorAll('.pic').length === 0;"), "strip thumbnail did not return cleanly")
             self.check(self.output() == SOURCE_BODY, "restored fold body missing from output")
             return {**detail, "foldMetadata": before_folds}
 
@@ -592,7 +592,7 @@ textareaOverflow:input.scrollWidth>input.clientWidth};''')
             self.check(ZW not in result['after'] and result['after'] == SOURCE_BODY, 'expanded body differs')
             self.key('z', 2)
             self.check(self.js('return qa.folds();') == before_folds, 'expand undo lost source metadata')
-            self.check(self.js('return qa.mirror().querySelectorAll(".pic").length;') == 1, 'expand undo lost thumbnail')
+            self.check(self.js('return document.querySelectorAll(".relay-pics .relay-pic-img").length === 1 && qa.mirror().querySelectorAll(".pic").length === 0;'), 'expand undo lost strip thumbnail')
             return result
 
         def scrolled_drop():
@@ -680,22 +680,22 @@ return [...qa.mirror().querySelectorAll('.relay-token')].map(e=>{
             self.click('#source')
             self.type('\nblue sky')
             evidence = self.js(r'''
-const token=qa.mirror().querySelector('.is-fold'),pic=token.querySelector('.pic'),note=token.querySelector('.zh');
-const range=document.createRange();range.selectNodeContents(token.firstChild);
+const token=qa.mirror().querySelector('.is-fold'),note=token.querySelector('.zh');
+const textRange=el=>{const r=document.createRange();const parts=[...el.childNodes].filter(n=>!n.classList?.contains('zh'));r.setStartBefore(parts[0]);r.setEndAfter(parts.at(-1));return r.getBoundingClientRect()};
 const rect=r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height});
-const a=range.getBoundingClientRect(),b=pic.getBoundingClientRect();
-const count=document.createRange();count.selectNodeContents(note.lastChild);const c=count.getBoundingClientRect();
-const next=document.createRange();next.selectNodeContents(token.nextElementSibling.firstChild);const d=next.getBoundingClientRect();
-return {title:rect(a),image:rect(b),count:rect(c),nextTitle:rect(d),imageInNote:note.contains(pic),
- overlaps:Math.min(a.right,b.right)>Math.max(a.left,b.left)&&Math.min(a.bottom,b.bottom)>Math.max(a.top,b.top),
+const a=textRange(token),c=note.getBoundingClientRect();
+const d=textRange(token.nextElementSibling);
+return {title:rect(a),count:rect(c),nextTitle:rect(d),
+ inlinePicCount:token.querySelectorAll('.pic').length,
+ stripPicCount:document.querySelectorAll('.relay-pics .relay-pic-img').length,
+ countText:note.textContent,
  tokenBackground:getComputedStyle(token).backgroundColor,tokenShadow:getComputedStyle(token).boxShadow,
  accent:(()=>{const p=document.createElement('i');p.style.color='var(--accent)';document.body.append(p);const c=getComputedStyle(p).color;p.remove();return c})(),
  panelHidden:document.querySelector('.relay-token-panel').hidden};''')
-            self.check(evidence['imageInNote'], 'thumbnail is outside the annotation row')
-            self.check(not evidence['overlaps'], 'thumbnail covers the material title: ' + repr(evidence))
-            self.check(evidence['image']['right'] <= evidence['count']['left'], 'thumbnail covers the item count')
-            self.check(evidence['count']['top'] >= evidence['title']['bottom'], 'item count covers the material title')
-            self.check(max(evidence['image']['bottom'], evidence['count']['bottom']) <= evidence['nextTitle']['top'], 'annotation overlaps the next text line')
+            self.check(evidence['inlinePicCount'] == 0 and evidence['stripPicCount'] == 1, 'group thumbnail should live in top strip only: ' + repr(evidence))
+            self.check(evidence['countText'] == '4 项', 'multi-tag group lost its count note: ' + repr(evidence))
+            self.check(evidence['count']['top'] >= evidence['title']['bottom'] - .5, 'item count covers the material title: ' + repr(evidence))
+            self.check(evidence['count']['bottom'] <= evidence['nextTitle']['top'] + .5, 'annotation overlaps the next text line: ' + repr(evidence))
             # 块是浅色底 + 左端色脊（只画不占位），不是满铺主题色框。
             self.check(evidence['tokenBackground'] != 'rgba(0, 0, 0, 0)' and evidence['tokenShadow'] != 'none',
                        'fold is not drawn as a block: ' + repr(evidence))
@@ -705,7 +705,7 @@ return {title:rect(a),image:rect(b),count:rect(c),nextTitle:rect(d),imageInNote:
             return evidence
 
         def pill_language():
-            # 块·药丸（2026-10-08）：只画不占位、外扩留在裁切框内、零宽守卫在 span 外、分隔符压在药丸上。
+            # 块·药丸（2026-10-08）+ 2026-12-12 视觉升级：只画不占位、外扩留在裁切框内、零宽守卫在 span 外、符号淡化不改字宽。
             self.click('#source')
             self.type(', 1.3::silver hair::, [[blush]], masterpiece, plain, ')
             self.select_token('masterpiece')
@@ -716,19 +716,22 @@ return {title:rect(a),image:rect(b),count:rect(c),nextTitle:rect(d),imageInNote:
 const mirror=qa.mirror(),surface=mirror.parentElement,b=surface.getBoundingClientRect();
 const left=b.left+surface.clientLeft,right=left+surface.clientWidth;
 const px=(s,n)=>parseFloat(s.getPropertyValue(n))||0;
+const tokenText=e=>[...e.childNodes].filter(n=>!n.classList?.contains('zh')).map(n=>n.textContent).join('');
 const tokens=[...mirror.querySelectorAll('.relay-token')].map(e=>{
- const s=getComputedStyle(e),fold=e.classList.contains('is-fold'),off=e.classList.contains('is-off');
+ const s=getComputedStyle(e),fold=e.classList.contains('is-fold'),cur=e.classList.contains('is-current');
  const decorated=s.backgroundColor!=='rgba(0, 0, 0, 0)'||s.backgroundImage!=='none';
- const reachL=decorated?(fold?px(s,'--spine-gap')+px(s,'--spine-w'):px(s,'--pill-x'))+(off?1:0):0;
- const reachR=decorated?px(s,'--pill-x')+(off?1:0):0;
+ const reachL=decorated?(fold?px(s,'--spine-gap')+px(s,'--spine-w'):px(s,'--pill-x'))+(cur?1.5:0):0;
+ const reachR=decorated?px(s,'--pill-x')+(cur?1.5:0):0;
  const rects=[...e.getClientRects()].filter(r=>r.width>=1);
- return {text:e.firstChild.textContent,classes:e.className,
+ const text=tokenText(e);
+ return {text,classes:e.className,
   box:['paddingLeft','paddingRight','marginLeft','marginRight','borderLeftWidth','borderRightWidth'].map(p=>s[p]),
-  zIndex:s.zIndex,guardInside:/^​|​$/.test(e.firstChild.textContent),
+  zIndex:s.zIndex,guardInside:/^​|​$/.test(text),
+  symCount:e.querySelectorAll('.relay-sym').length,
   overflow:Math.max(0,...rects.map(r=>Math.max(left-(r.left-reachL),(r.right+reachR)-right)))};
 });
 return {tokens,isolation:getComputedStyle(mirror).isolation,wrapped:tokens.some(t=>t.text.includes('wrap')&&
- [...mirror.querySelectorAll('.relay-token')].find(e=>e.firstChild.textContent.includes('wrap')).getClientRects().length>1)};''')
+ [...mirror.querySelectorAll('.relay-token')].find(e=>tokenText(e).includes('wrap')).getClientRects().length>1)};''')
             for token in evidence['tokens']:
                 self.check(all(v == '0px' for v in token['box']), 'token got layout-affecting box: ' + repr(token))
                 self.check(token['overflow'] <= .01, 'pill paint is clipped by the editor: ' + repr(token))
@@ -779,7 +782,7 @@ return {name:name.className,mult:mult.className,multColor:getComputedStyle(mult)
             self.check(self.text() == expanded, 'typing was merged into the expansion undo transaction')
             self.key('z', 2)
             self.check(self.text() == before and self.js('return qa.folds();') == metadata, 'undo after typing did not restore fold metadata')
-            self.check(self.js('return qa.mirror().querySelectorAll(".pic").length;') == 1, 'undo lost group thumbnail')
+            self.check(self.js('return document.querySelectorAll(".relay-pics .relay-pic-img").length === 1 && qa.mirror().querySelectorAll(".pic").length === 0;'), 'undo lost strip group thumbnail')
             self.screenshot('direct-edit-undo-restored')
             return {'before': before, 'expanded': expanded, 'typed': typed, 'selectionAfterClick': selection}
 
@@ -1049,9 +1052,95 @@ return {classes:e.className,fold:e.dataset.fold||'',h,accent,
                 cases.append(('13-manual-fold-' + label + suffix,
                               manual_fold_boundaries(label, value, start, end, complete, dedupe, dark)))
         cases.append(('13-manual-fold-legacy-embedded-dark', legacy_embedded_fold))
+        def ux_upgrades_20261212():
+            # 1. 单 tag 词组隐藏「1 项」并进入紧凑行距，多 tag 词组显示「N 项」
+            self.js("qa.editor.insertSource({...qa.source,id:'artist-1',entryId:'artist-1',title:'buqiyong',prompt:'artist:buqiyong',characterPrompts:[]});")
+            self.js("qa.editor.insertSource({...qa.source,id:'artist-2',entryId:'artist-2',title:'yuyumu',prompt:'artist:yuyumu',characterPrompts:[]});")
+            compact = self.js("return {compact:document.querySelector('.relay-editor-surface').classList.contains('is-compact'),zh:qa.mirror().querySelectorAll('.zh').length};")
+            self.check(compact == {'compact': True, 'zh': 0}, '1-tag folds should hide redundant 1项 note: ' + repr(compact))
+            self.assert_geometry('ux-compact')
+            # 2. 选中贴合高亮 + 权重分色 + 直输倍率 + 统一两处选区
+            self.select_token('#buqiyong')
+            self.panel('+')
+            self.panel('+')
+            sel_text = self.js("const i=qa.input();return {single:i.classList.contains('is-single-token'),sel:i.value.slice(i.selectionStart,i.selectionEnd),current:qa.mirror().querySelector('.relay-token.is-current')?.dataset.fold};")
+            self.check(sel_text['single'] and sel_text['sel'].startswith('1.2::') and sel_text['current'] == 'buqiyong', 'weighted fold selection/highlight mismatch: ' + repr(sel_text))
+            colors = self.js(r'''
+const probe=(el,v)=>{const p=document.createElement('i');p.style.color=`var(${v})`;el.append(p);const c=getComputedStyle(p).color;p.remove();return c};
+const tok=qa.mirror().querySelector('.relay-token[data-fold="buqiyong"]');
+return {h:probe(tok,'--h'),up:probe(tok,'--relay-up'),badge:document.querySelector('.relay-pic[data-fold="buqiyong"] .relay-pic-weight')?.textContent};''')
+            self.check(colors['h'] == colors['up'] and colors['badge'] == '×1.2', 'weighted fold did not take green up hue or strip badge: ' + repr(colors))
+            # 点击倍率胶囊直输 0.85
+            self.panel('×1.2')
+            self.type('0.85')
+            self.key('Enter')
+            self.check('0.85::' in self.text(), 'direct multiplier input did not apply 0.85: ' + self.text())
+            down_hue = self.js(r'''
+const probe=(el,v)=>{const p=document.createElement('i');p.style.color=`var(${v})`;el.append(p);const c=getComputedStyle(p).color;p.remove();return c};
+const tok=qa.mirror().querySelector('.relay-token[data-fold="buqiyong"]');
+return {h:probe(tok,'--h'),down:probe(tok,'--relay-down'),badge:document.querySelector('.relay-pic[data-fold="buqiyong"] .relay-pic-weight')?.textContent};''')
+            self.check(down_hue['h'] == down_hue['down'] and down_hue['badge'] == '×0.85', 'down-weighted fold did not take blue hue: ' + repr(down_hue))
+            # 3. 调序按钮 → + Ctrl+Z 撤销（含纯文本 tag 连点 → 保持单条面板不误入折叠选区）
+            before_order = self.text()
+            self.panel('→')
+            reordered = self.text()
+            self.check(reordered.index('#yuyumu') < reordered.index('#buqiyong'), 'reorder → did not move token: ' + reordered)
+            self.key('z', 2)
+            self.check(self.text() == before_order, 'reorder Ctrl+Z did not restore exact text')
+            # 4. 例图小眼睛在面板关闭时不强弹面板；开着另一项时保持原选中项不跳动
+            self.key('Escape')
+            ui.settle(self.cdp, 40)
+            self.check(self.js("return document.querySelector('.relay-token-panel').hidden;"), 'Escape should hide panel')
+            self.click('.relay-pic[data-fold="buqiyong"] .relay-pic-eye')
+            ui.settle(self.cdp, 60)
+            eye_closed = self.js("return {hidden:document.querySelector('.relay-token-panel').hidden,cnt:document.querySelector('#relayEditorTab-positive .relay-channel-count')?.textContent,tot:document.querySelector('#relayEditorTab-positive .relay-channel-total')?.textContent};")
+            self.check(eye_closed == {'hidden': True, 'cnt': '1', 'tot': '/2'}, 'strip eye toggle should not pop panel open when closed: ' + repr(eye_closed))
+            # 选中 #yuyumu 后点 #buqiyong 的小眼睛：应保持 #yuyumu 面板不断开
+            self.select_token('#yuyumu')
+            self.click('.relay-pic[data-fold="buqiyong"] .relay-pic-eye')
+            ui.settle(self.cdp, 60)
+            still_yuyumu = self.js("return {name:document.querySelector('.relay-token-name')?.textContent,cnt:document.querySelector('#relayEditorTab-positive .relay-channel-count')?.textContent};")
+            self.check(still_yuyumu == {'name': '#yuyumu', 'cnt': '2'}, 'strip eye on another tile should preserve current panel token: ' + repr(still_yuyumu))
+            # 5. 倍率直输时直接点「禁用」先结算倍率再禁用；再启用后直输 1.35 并点击另一词条不抢选区
+            self.select_token('#buqiyong')
+            self.panel('×0.85')
+            self.type('1.5')
+            self.panel('禁用')
+            self.check('~1.5::' in self.text(), 'clicking 禁用 while editing multiplier should commit 1.5 first: ' + self.text())
+            self.panel('启用')
+            self.panel('×1.5')
+            self.type('1.35')
+            self.select_token('#yuyumu')
+            after_jump = self.js("return {text:qa.input().value,cur:qa.mirror().querySelector('.relay-token.is-current')?.dataset.fold,panel:document.querySelector('.relay-token-name')?.textContent};")
+            self.check('1.35::' in after_jump['text'] and after_jump['cur'] == 'yuyumu' and after_jump['panel'] == '#yuyumu',
+                       'clicking another token during weight edit should commit weight and land on new token: ' + repr(after_jump))
+            # 6. 纯文本加权 tag 连续点 → 调序，面板不得退化成「折叠为词组」
+            self.js("qa.editor.loadPlan({positive:{text:'1.2::silver hair::, masterpiece, solo',folds:{}},negative:{text:'',folds:{}}});")
+            ui.settle(self.cdp, 40)
+            self.select_token('silver hair')
+            self.panel('→')
+            self.panel('→')
+            plain_after = self.js("return {text:qa.input().value,btns:[...document.querySelectorAll('.relay-token-panel button')].map(b=>b.textContent.trim())};")
+            self.check(plain_after['text'] == 'masterpiece, solo, 1.2::silver hair::' and '←' in plain_after['btns'] and '折叠为词组' not in plain_after['btns'],
+                       'plain tag reorder should stay in single-token mode: ' + repr(plain_after))
+            # 7. clearChannel 返回 undo 句柄可一键恢复
+            clear_undo = self.js("const h=qa.editor.clearChannel();const empty=qa.input().value;const ok=h&&h.undo();return {empty,ok,restored:qa.input().value};")
+            self.check(clear_undo == {'empty': '', 'ok': True, 'restored': 'masterpiece, solo, 1.2::silver hair::'}, 'clearChannel undo failed: ' + repr(clear_undo))
+            # 恢复两张画师卡片以拍最终图并验证几何对齐
+            self.js("qa.editor.loadPlan({positive:{text:'',folds:{}},negative:{text:'',folds:{}}});")
+            self.js("qa.editor.insertSource({...qa.source,id:'artist-1',entryId:'artist-1',title:'buqiyong',prompt:'artist:buqiyong',characterPrompts:[]});")
+            self.js("qa.editor.insertSource({...qa.source,id:'artist-2',entryId:'artist-2',title:'yuyumu',prompt:'artist:yuyumu',characterPrompts:[]});")
+            self.select_token('#buqiyong')
+            self.panel('+')
+            self.panel('+')
+            self.assert_geometry('ux-upgrades-final')
+            self.screenshot('ux-upgrades-20261212')
+            return {'compact': compact, 'sel': sel_text, 'down': down_hue, 'reordered': reordered, 'eyeClosed': eye_closed, 'plainAfter': plain_after}
+
         cases += [('14-manual-fold-disabled-refuses', manual_fold_disabled_refuses),
                   ('14-manual-fold-disabled-source-restore', manual_fold_disabled_source_restore),
-                  ('14-manual-fold-separator-only', manual_fold_separator_only)]
+                  ('14-manual-fold-separator-only', manual_fold_separator_only),
+                  ('15-ux-upgrades-20261212', ux_upgrades_20261212)]
         for name, callback in cases:
             if not only or only in name:
                 self.test(name, callback)

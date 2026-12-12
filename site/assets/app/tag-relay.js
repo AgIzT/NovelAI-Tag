@@ -22,10 +22,14 @@ import {
 } from './tag-relay-rail.js';
 import {
   RELAY_SOURCE_MIME,
+  activeChannel,
+  activeChannelSourceKeys,
   addSourceToPlan,
+  findSourceInPlan,
   renderCompose,
   renderComposeCounters,
   refreshComposeAccess,
+  setComposeSyncListener,
   setupRelayCompose,
 } from './tag-relay-compose.js';
 import { snapshotLocked } from './tag-relay-snapshot.js';
@@ -47,13 +51,80 @@ let shelfMotion = null;
 let mobileShelfQuery;
 let shelfInsertions = 0;
 
-/* 手机抽屉里连续加入：焦点留在芯片上，不弹软键盘；插入时编辑器的临时聚焦不算离开抽屉。 */
+function isEntryInActivePlan(entry, active = activeChannelSourceKeys()) {
+  if (!entry || snapshotLocked(entry)) return false;
+  for (const value of [entry.key, entry.relayKey, entry.fragmentKey]) {
+    const cleaned = String(value || '').trim();
+    if (cleaned && active.keys.has(cleaned)) return true;
+  }
+  if (entry.sourceKey && (!entry.scope || entry.scope === 'entry') && active.keys.has(String(entry.sourceKey).trim())) {
+    return true;
+  }
+  if (entry.codexId && entry.entryId) {
+    const token = `${entry.codexId}::${entry.entryId}::${entry.scope || 'entry'}`;
+    if (active.entryIds.has(token)) return true;
+  }
+  return false;
+}
+
+function applyChipInPlan(chip, entry, inPlan) {
+  chip.classList.toggle('is-in-plan', inPlan);
+  const existing = chip.querySelector('.tag-relay-chip-in');
+  if (inPlan && !existing) {
+    const tick = document.createElement('span');
+    tick.className = 'tag-relay-chip-in';
+    tick.textContent = '✓';
+    tick.setAttribute('aria-hidden', 'true');
+    const main = chip.querySelector('.tag-relay-chip-main');
+    if (main) main.after(tick);
+    else chip.append(tick);
+  } else if (!inPlan && existing) {
+    existing.remove();
+  }
+}
+
+function syncShelfInPlanMarks() {
+  const list = warehouseRoot?.querySelector('#relaySourceList');
+  if (!list) return;
+  const active = activeChannelSourceKeys();
+  for (const chip of list.children) {
+    if (!chip._relayEntry) continue;
+    applyChipInPlan(chip, chip._relayEntry, isEntryInActivePlan(chip._relayEntry, active));
+  }
+}
+
+/* 手机抽屉里连续加入：焦点留在芯片上，不弹软键盘；插入时编辑器的临时聚焦不算离开抽屉。
+   已在目标通道中的素材再次点击改为高亮定位并轻提示，避免误插重复副本；拖入仍允许显式插副本。
+   在「负面」页签点击无负面提示词的普通素材时，自动切回「正向」定位或加入，避免静默无反应。 */
 async function addFromShelf(entry, trigger, options = {}) {
-  if (!mobileShelfQuery?.matches) return addSourceToPlan(entry, options);
-  trigger?.focus({ preventScroll: true });
-  shelfInsertions += 1;
-  try { return await addSourceToPlan(entry, { ...options, focus: false }); }
-  finally { shelfInsertions -= 1; }
+  const mobile = Boolean(mobileShelfQuery?.matches);
+  const hasNeg = Boolean(String(entry?.negative || '').trim());
+  const wantsNegative = Boolean(options.negativeOnly || entry?.channel === 'negative');
+  let targetChannel = wantsNegative ? 'negative' : activeChannel();
+  let switchedToPositive = false;
+  if (!wantsNegative && targetChannel === 'negative' && !hasNeg) {
+    targetChannel = 'positive';
+    switchedToPositive = true;
+  }
+  const existing = findSourceInPlan(entry, { channel: targetChannel, focus: !mobile });
+  if (existing) {
+    if (mobile) trigger?.focus({ preventScroll: true });
+    const channelWord = targetChannel === 'negative' ? '负面' : switchedToPositive ? '正向' : '当前方案';
+    toast(`#${existing.name} 已在${channelWord}中${mobile ? '' : '，已定位'}`);
+    return existing;
+  }
+  const insertOptions = switchedToPositive ? { ...options, channel: 'positive' } : options;
+  let added;
+  if (!mobile) {
+    added = await addSourceToPlan(entry, insertOptions);
+  } else {
+    trigger?.focus({ preventScroll: true });
+    shelfInsertions += 1;
+    try { added = await addSourceToPlan(entry, { ...insertOptions, focus: false }); }
+    finally { shelfInsertions -= 1; }
+  }
+  if (added && switchedToPositive) toast(`已切回正向加入 #${added.name}`, '✓');
+  return added;
 }
 
 function setMobileShelf(open, restoreFocus = false) {
@@ -153,8 +224,9 @@ function relayScope() {
    而那行 tag 预览还是被省略号截断的——真正承载信息的只有中间 37px。
    ⚠ 单击主体加入完整词条；带负向的条目另有一个小「负」键，避免把仅负向藏在菜单里。
       每次加入后的 toast 都提供撤销。 */
-function sourceItem(entry, { removable = true } = {}) {
+function sourceItem(entry, { removable = true, activeKeys = activeChannelSourceKeys() } = {}) {
   const locked = snapshotLocked(entry);
+  const inPlan = !locked && isEntryInActivePlan(entry, activeKeys);
   const suffix = entry.scope === 'selection' ? ' · 选段' : entry.channel?.endsWith('negative') ? ' · 负面' : '';
   const visibleTitle = locked ? '已锁定的成人内容' : entry.title + suffix;
   const hasNegative = !locked && Boolean(String(entry.negative || '').trim());
@@ -162,6 +234,7 @@ function sourceItem(entry, { removable = true } = {}) {
   const chip = document.createElement('div');
   chip.className = locked ? 'tag-relay-chip is-locked' : 'tag-relay-chip';
   chip.dataset.relayMotionKey = entry.key;
+  chip._relayEntry = entry;
 
   /* ⚠ 主体是 div + role=button，不是 <button>：Chrome 里按钮会吞掉拖拽手势，
      dragstart 根本不会发出来，芯片就成了"看着能拖、拖了没反应"。
@@ -199,6 +272,7 @@ function sourceItem(entry, { removable = true } = {}) {
     };
   }
   chip.append(main);
+  if (inPlan) applyChipInPlan(chip, entry, true);
 
   if (hasNegative) {
     const negative = document.createElement('button');
@@ -345,7 +419,8 @@ function renderWarehouse({ motion = true } = {}) {
   const fav = sourceMode === 'favorites';
   /* inbox 的规范顺序已是新的在前（schema v2），这里不再反转 */
   const items = fav ? (favorites || []) : relayInbox();
-  renderRelayList(list, items.map(entry => sourceItem(entry, { removable: !fav })), { group: sourceMode, motion });
+  const activeKeys = activeChannelSourceKeys();
+  renderRelayList(list, items.map(entry => sourceItem(entry, { removable: !fav, activeKeys })), { group: sourceMode, motion });
   empty.hidden = items.length !== 0 || (fav && favoritesLoading);
   /* 空态一屏化后压成一行纯文本（原先是 b + small 两行，占地方）。 */
   empty.textContent = fav
@@ -550,6 +625,7 @@ export async function setupTagRelay() {
   await setupRelayStore();
   setupTagRelayRail();
   warehouseRoot = railPaneRoot('warehouse');
+  setComposeSyncListener(syncShelfInPlanMarks);
   setupRelayCompose(railPaneRoot('compose'));
   setRailPaneRenderers({ warehouse: renderWarehouse, compose: renderCompose });
   if (!relayBound) {
