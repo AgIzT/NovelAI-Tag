@@ -189,6 +189,7 @@ async function relayDemandCaller(env, { visible = false, enabled = true, positiv
     planFolds: v4.planFolds, planForSession: (value, snapshot) => ({ ...value, ...snapshot }),
     snapshotLocked: fold => Boolean(fold.locked), cancelRelayAction() {},
     tokens: text.tokens, foldRanges: text.foldRanges,
+    readPreference: (_key, fallback = null) => fallback, writePreference: () => true,
   });
   vm.runInContext(`${source}\n
     renderOutput = () => {}; renderManager = () => {}; renderSaveState = () => {};
