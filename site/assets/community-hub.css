@@ -355,10 +355,14 @@ body.community-zone-nsfw .hub-nav-head small.hub-zone-name { color:var(--new) }
   .topbar:has(.hub-mode-rail) .search-wrap { min-width:200px }
   .topbar:has(.hub-mode-rail) .hub-mode-rail #codexBtn { min-width:62px }
 }
+@media(max-width:799px) {
+  #communityHubNav { width:100% }
+  .hub-nav-head { padding:4px 8px 8px }
+}
 @media(max-width:600px) {
   #communityHubNav .hub-facet-sort .hub-chip { min-height:38px }
-  #communityHubNav .hub-category.hub-chip { min-height:44px;padding-block:0 }
-  #communityHubNav .hub-category.hub-chip[aria-pressed="true"]::before { top:10px;bottom:10px }
+  #communityHubNav .hub-category.hub-chip { min-height:42px;padding-block:0 }
+  #communityHubNav .hub-category.hub-chip[aria-pressed="true"]::before { top:9px;bottom:9px }
   .hub-mobile-controls,.hub-mobile-controls>div { display:flex;align-items:center;gap:4px }
   .hub-mobile-controls>div {
     flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;padding-right:14px;

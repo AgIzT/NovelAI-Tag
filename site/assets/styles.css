@@ -4064,28 +4064,76 @@ a.lightbox-credit:hover{text-decoration:underline}
   .sidebar:not(.closed)+.sidebar-backdrop{
     display:block;position:fixed;inset:0;z-index:24;border:0;padding:0;
     touch-action:none;overscroll-behavior:contain;
-    background:var(--mat-scrim);
+    background:rgb(15 18 30 / .28);
   }
-  /* 高度跟随浏览器工具栏伸缩（dvh），底部内边距让出手势条；材质沿用桌面磨砂。 */
+  body.dark .sidebar:not(.closed)+.sidebar-backdrop{background:rgb(0 0 0 / .48)}
+  /* 抽屉与顶栏在深色遮罩上直接做 backdrop-filter 时，Chromium 边缘采样衰减会在四周留出一圈发白的厚框；
+     把磨砂层外扩画在 ::before 上再裁回圆角内，消除边缘白框并略提面板不透明度，保持轻薄通透。 */
+  body:not(.favorites-library-view):has(#sidebar:not(.closed)) .topbar{
+    box-shadow:var(--mat-frost-shadow),inset 0 1px 0 rgb(255 255 255 / .55);
+  }
+  body.dark:not(.favorites-library-view):has(#sidebar:not(.closed)) .topbar{
+    box-shadow:var(--mat-frost-shadow),inset 0 1px 0 rgb(255 255 255 / .14);
+  }
+  body:not(.favorites-library-view):has(#sidebar:not(.closed)) .topbar::before{
+    inset:-24px -13px;border-radius:0;
+    clip-path:inset(24px 13px round 999px);
+    background:color-mix(in srgb,var(--panel) 84%,transparent);
+    -webkit-backdrop-filter:blur(16px) saturate(1.35);backdrop-filter:blur(16px) saturate(1.35);
+    box-shadow:none;
+  }
+  body.dark:not(.favorites-library-view):has(#sidebar:not(.closed)) .topbar::before{
+    background:color-mix(in srgb,var(--panel) 86%,transparent);
+  }
+  /* 高度跟随浏览器工具栏伸缩（dvh），底部内边距让出手势条；磨砂层外扩画在 ::before 上由 overflow:hidden 裁齐。 */
   .sidebar{
     position:fixed;z-index:25;top:var(--topbar-h);left:8px;
+    flex-basis:auto;width:min(244px,calc(100vw - 88px));
     height:calc(100vh - var(--topbar-h) - 8px);
     height:calc(100dvh - var(--topbar-h) - 8px);
-    padding-bottom:max(14px,env(safe-area-inset-bottom));
-    box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
+    padding:10px 8px max(10px,env(safe-area-inset-bottom));
+    border:1px solid color-mix(in srgb,var(--line) 85%,transparent);border-radius:16px;
+    background:none;-webkit-backdrop-filter:none;backdrop-filter:none;isolation:isolate;
+    box-shadow:0 12px 32px rgb(20 22 40 / .16),inset 0 1px 0 rgb(255 255 255 / .55);
   }
+  body.dark .sidebar{
+    box-shadow:0 14px 36px rgb(0 0 0 / .52),inset 0 1px 0 rgb(255 255 255 / .12);
+  }
+  .sidebar::before{
+    content:"";position:absolute;inset:-32px;z-index:-1;pointer-events:none;
+    background:color-mix(in srgb,var(--panel) 80%,transparent);
+    -webkit-backdrop-filter:blur(16px) saturate(1.35);backdrop-filter:blur(16px) saturate(1.35);
+  }
+  body.dark .sidebar::before{background:color-mix(in srgb,var(--panel) 84%,transparent)}
+  .sb-head,.tree,.sb-foot{width:100%}
+  .sb-head{padding:4px 8px 8px}
+  .codex-title{font-size:14.5px;line-height:1.35}
   .tree{overscroll-behavior:contain}
-  .tree-row{min-height:44px;padding-block:0}
-  /* 触摸外框固定不转不缩；只转内部字形，避免快速连点落到父目录。 */
+  .tree-row{min-height:42px;padding:0 8px 0 11px;border-radius:9px}
+  .tree-row.active::before{top:9px;bottom:9px;pointer-events:none}
+  .tree-row .tw-name{position:relative;z-index:2}
+  /* 触摸外框固定 44×44 不转不缩；负边距让箭头回位到标准 14px 槽，同级文字像素级对齐。 */
   .tree .tree-row .tw-arrow[role="button"]{
-    display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;border-radius:9px;
-    position:relative;font-size:0;transform:none;scale:none;touch-action:manipulation;transition:background var(--dur-fast);
+    display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;margin:-1px -19px -1px -11px;border-radius:9px;
+    position:relative;z-index:1;font-size:0;transform:none;scale:none;touch-action:manipulation;
   }
-  .tree .tree-row .tw-arrow[role="button"]::before{content:"▾";position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;font-size:10px;line-height:1;transform:rotate(0);transition:transform var(--dur-short) var(--ease-out)}
+  .tree .tree-row .tw-arrow[role="button"]::before{content:"▾";position:absolute;top:0;bottom:0;left:0;width:29px;z-index:1;display:grid;place-items:center;pointer-events:none;font-size:10px;line-height:1;transform:rotate(0);transition:transform var(--dur-short) var(--ease-out)}
+  .tree .tree-row .tw-arrow[role="button"]::after{content:"";position:absolute;top:6px;bottom:6px;left:1px;width:27px;border-radius:8px;pointer-events:none;transition:background var(--dur-fast)}
   .tree-item.collapsed>.tree-row .tw-arrow[role="button"]::before{transform:rotate(-90deg)}
-  .tree-row .tw-arrow[role="button"]:is(:hover,:active){background:var(--tagbg-hover)}
+  .tree-row .tw-arrow[role="button"]:is(:hover,:active)::after{background:var(--tagbg-hover)}
   .tree-row .tw-arrow[role="button"]:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
-  @media (prefers-reduced-motion:reduce){.tree .tree-row .tw-arrow[role="button"]::before{transition:none}}
+  .tree-children{margin-left:14px;padding-left:4px}
+  .sb-foot{margin-top:8px;padding-top:8px}
+  .sb-tip{
+    padding:8px 10px;border-radius:10px;font-size:11.5px;line-height:1.5;
+    background:color-mix(in srgb,var(--tagbg) 76%,transparent);
+  }
+  .motion-off .tree .tree-row .tw-arrow[role="button"]::before,
+  .motion-off .tree .tree-row .tw-arrow[role="button"]::after{transition:none}
+  @media (prefers-reduced-motion:reduce){
+    .tree .tree-row .tw-arrow[role="button"]::before,
+    .tree .tree-row .tw-arrow[role="button"]::after{transition:none}
+  }
 }
 @media (max-width:600px){
   :root{--topbar-h:64px}
@@ -4094,6 +4142,10 @@ a.lightbox-credit:hover{text-decoration:underline}
     flex-wrap:nowrap;gap:6px;align-content:center;
     padding:6px 8px;top:8px;height:48px;min-height:48px;
     width:calc(100% - 16px);margin:8px auto 0;border-radius:18px;
+  }
+  body:not(.favorites-library-view):has(#sidebar:not(.closed)) .topbar::before{
+    inset:-24px -7px;
+    clip-path:inset(24px 7px round 17px);
   }
   body.search-mode .topbar> :not(.search-wrap){opacity:0;pointer-events:none}
   .topbar-actions{gap:2px;margin-left:0}
