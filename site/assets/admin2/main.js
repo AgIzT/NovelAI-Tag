@@ -11,6 +11,7 @@ import { bus } from './bus.js';
 import * as search from './search.js';
 import * as drawer from './pages/drawer.js';
 import * as link from './pages/link-dialog.js';
+import * as merge from './pages/merge-dialog.js';
 import overview from './pages/overview.js';
 import review, { openSub } from './pages/review.js';
 import aiResults from './pages/ai-results.js';
@@ -228,7 +229,7 @@ document.addEventListener('click', event => {
   if (!event.target.closest('.savebox') && S.saveOpen) { S.saveOpen = false; renderSave(); }
   if (search.click(event) || globalClick(event)) return;
   if (!entered) return;
-  if (drawer.click(event) || link.click(event)) return;
+  if (drawer.click(event) || link.click(event) || merge.click(event)) return;
   PAGES[S.page].click?.(event);
 });
 
@@ -236,13 +237,13 @@ $('#drawerMask').addEventListener('click', () => drawer.close());
 
 document.addEventListener('change', event => {
   if (!entered) return;
-  if (drawer.change(event) || link.change(event)) return;
+  if (drawer.change(event) || link.change(event) || merge.change(event)) return;
   PAGES[S.page].change?.(event);
 });
 
 document.addEventListener('input', event => {
   if (!entered || event.target.id === 'globalSearch') return;
-  if (drawer.input(event) || link.input(event)) return;
+  if (drawer.input(event) || link.input(event) || merge.input(event)) return;
   PAGES[S.page].input?.(event);
 });
 

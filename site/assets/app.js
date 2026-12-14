@@ -3,7 +3,7 @@ import { $, esc, safeJsonParse, updateSearchClear, prefersReducedMotion } from '
 import { setupSiteAnalytics, recordSiteEvent, beginSiteSearchObservation, cancelSiteSearchObservation } from './app/site-analytics.js';
 import { setLoading, showSkeleton, hideSkeleton, replaceSkeleton, toast } from './app/feedback.js';
 import { isCodexLocked, firstUnlockedCodex, showNsfwLockedHint, isEntryAccessBlocked, isR18gPath } from './app/access.js';
-import { loadBootstrapData, fetchCodex, findCodexMeta, notifyCodexDataStatus, codexUpdateFilters, entryMatchesUpdateFilter, resolveUpdateFilter, buildTreeFromEntries, normalizeCodex } from './app/data.js';
+import { loadBootstrapData, fetchCodex, findCodexMeta, notifyCodexDataStatus, onCommunityAliasesChange, codexUpdateFilters, entryMatchesUpdateFilter, resolveUpdateFilter, buildTreeFromEntries, normalizeCodex } from './app/data.js';
 import { COMMUNITY_CODEX_ID, COMMUNITY_META, COMMUNITY_META_POLL_MS, COMMUNITY_VISIBLE_COOLDOWN_MS, communitySource } from './app/community-codex.js';
 import { initCommunityActions } from './app/community-actions.js';
 import { replaceCommunityEntries } from './app/community-refresh.js';
@@ -18,7 +18,7 @@ import { hasEntryImage, primeResourceHints, isLocalOrigin } from './app/media.js
 import { favKey, isFav, setFavoritesActions, toggleFav } from './app/favorites.js';
 import { setupFavoritesBackup, subscribeFavoritesChanges, emitFavoritesChanged } from './app/favorites-backup.js';
 import { libraryKeys } from './app/favorites-library-core.js';
-import { ensureLibrary, librarySnapshot, setLibraryStoreActions, setupLibraryStore, subscribeLibrary } from './app/favorites-library-store.js';
+import { ensureLibrary, librarySnapshot, refreshLibraryCodexes, setLibraryStoreActions, setupLibraryStore, subscribeLibrary } from './app/favorites-library-store.js';
 import { setupFavoritesView, setFavoritesViewActions, syncFavoritesView, renderFavoritesRail, renderFavoritesHeader, filterFavoritesScope, filterFavoritesEntries, decorateFavoriteCard, refreshFavoriteBadges, folderBadges, openOrganize, invalidateOrganizeRequest, restoreFavoriteObjects, refreshOpenOrganize, toggleFavoritesFolders } from './app/favorites-view.js';
 import { buildFavoritesCodex, FAVORITES_CODEX_ID } from './app/fav-codex.js';
 import { buildSiteSearchCodex, SITE_SEARCH_CODEX_ID } from './app/site-search.js';
@@ -1527,6 +1527,7 @@ setLibraryStoreActions({
   emitFavoritesChanged,
   openBackup: () => document.querySelector('[data-favorites-backup-open]')?.click(),
 });
+onCommunityAliasesChange(refreshLibraryCodexes);
 subscribeLibrary((snapshot, detail) => {
   state.favs = new Set(libraryKeys(snapshot));
   // 归属/夹名变化不会使活词条失效；面板开着时只有新增/替换素材才需要补回源。

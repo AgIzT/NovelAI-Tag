@@ -355,4 +355,24 @@ assert.equal(signalFailure.broadcasts.length, 0);
   assert.equal(JSON.parse(legacyV2.getItem(KEY)).migratedFrom, 'v1', '补播不改迁移标记');
 }
 
+// 社区绘集读到合并套图的旧 ID 后，书目多出 entryAliases：只在内存里归一，下次保存才写回。
+{
+  const books = [{ id: 'community' }];
+  const library = normalizeLibrary({ libraryId: 'alias-library', updatedAt: '2026-12-14T00:00:00.000Z', migratedFrom: 'v1',
+    communityMigrated: true, presetsSeeded: 1, items: [{ key: 'community:old-1', addedAt: null }, { key: 'community:set', addedAt: null }] },
+    { codexes: books });
+  const storage = new MemoryStorage({ [KEY]: JSON.stringify(library) });
+  const aliasStore = make(storage, { getCodexes: () => books });
+  await aliasStore.ensureLibrary();
+  assert.deepEqual(libraryKeys(aliasStore.librarySnapshot()), ['community:old-1', 'community:set']);
+  const seen = [];
+  aliasStore.subscribeLibrary((value, meta) => seen.push(meta?.source));
+  const writes = storage.writes.length;
+  books[0] = { id: 'community', entryAliases: { 'old-1': 'set' } };
+  aliasStore.refreshLibraryCodexes();
+  assert.deepEqual(libraryKeys(aliasStore.librarySnapshot()), ['community:set']);
+  assert.deepEqual(seen, ['codexes']);
+  assert.equal(storage.writes.length, writes, '只更新内存');
+}
+
 console.log('favorites library store: migration, persistence, failures, locks, cross-tab, companion rollback, presets passed');

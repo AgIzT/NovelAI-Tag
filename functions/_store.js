@@ -348,6 +348,57 @@ async function d1Write(env, kind, id, found, { status, record = null, deleted = 
   return { id, status, revision, operationId: opId, deleted, ...(deleted ? {} : { record }), canonical: true, d1: true };
 }
 
+/* ---- 合并 / 拆回：几条投稿记录、附属表和点赞挪动放进同一批（D1 batch 是一个事务） ---- */
+
+const GUARD_FAILED = /NOT NULL constraint failed: admin_ops\.summary/i;
+
+// writes: [{ found, status, record }]，found 是这次读到的版本。批的第一句是带版本核对的操作记录：
+// 任何一条记录已被改过，summary 取 NULL 违反 NOT NULL，整批回滚，返回 409。extra 是附属语句（挪赞等），
+// 接在记录之后执行。只在 d1 下可用。
+export async function commitCommunityBatch(env, { writes, extra = [], log }) {
+  if (await storeMode(env) !== 'd1') throw notAttempted('合并要先把存储切到 D1', 409);
+  if (!writes.length || writes.some(({ found }) => !found?.d1 || found.deleted)) throw notAttempted('记录版本无效', 409);
+  const db = database(env);
+  const opId = crypto.randomUUID();
+  const now = Date.now();
+  const checks = writes.map(() => '(id = ? AND revision = ?)').join(' OR ');
+  const guard = db.prepare(`
+    INSERT INTO admin_ops (at, action, target, summary, detail)
+    SELECT ?, ?, ?, CASE WHEN (SELECT COUNT(*) FROM submissions WHERE purged_at = 0 AND (${checks})) = ? THEN ? ELSE NULL END, ?
+  `).bind(now, String(log.action || ''), String(log.target || ''),
+    ...writes.flatMap(({ found }) => [found.id, Number(found.revision)]), writes.length,
+    String(log.summary || '').slice(0, 300), log.detail == null ? null : JSON.stringify(log.detail).slice(0, 4000));
+  const statements = [guard];
+  const saved = [];
+  for (const { found, status, record } of writes) {
+    if (!kindOf('community').statuses.includes(status) || record?.id !== found.id) throw notAttempted('记录内容无效');
+    const derived = submissionColumns(record);
+    const names = Object.keys(derived.columns);
+    const revision = Number(found.revision) + 1;
+    statements.push(db.prepare(`
+      UPDATE submissions SET status = ?, revision = ?, op_id = ?, record = ?, purged_at = 0,
+        ${names.map(name => `${name} = ?`).join(', ')}
+      WHERE id = ? AND revision = ? AND purged_at = 0
+    `).bind(status, revision, opId, JSON.stringify(record), ...names.map(name => derived.columns[name]), found.id, Number(found.revision)),
+    ...imageStatements(db, found.id, opId, derived.images));
+    saved.push({ id: found.id, status, revision, operationId: opId, deleted: false, record, canonical: true, d1: true });
+  }
+  statements.push(...extra,
+    db.prepare('DELETE FROM admin_ops WHERE id <= (SELECT MAX(id) FROM admin_ops) - 5000'));
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    if (GUARD_FAILED.test(String(error?.message || error))) throw notAttempted('记录已被其它操作更新，请刷新后重试', 409);
+    // 超时等结果不明：只认本次 op_id，不重放。
+    try {
+      const current = await d1Read(env, 'community', writes[0].found.id);
+      if (current?.operationId === opId) return saved;
+    } catch { /* 读不到也不能推断提交失败 */ }
+    throw storageError('合并结果未确认，请刷新核对后重试');
+  }
+  return saved;
+}
+
 /* ---- 搬迁工具用：按 R2 里的版本号原样导入，按 id 覆盖，可重复执行 ---- */
 export function importStatements(env, kind, { id, status, revision, deleted = false, record = null }) {
   const config = kindOf(kind);

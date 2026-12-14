@@ -14,6 +14,7 @@ import { purgeCommunityLikes } from './_engagements.js';
 import { writeModerationSettings } from './_community-moderation.js';
 import { logOp } from './_admin-ops.js';
 import { attachAdminAuthors } from './_account-submissions.js';
+import { assertNotMergeLocked } from './_community-merge.js';
 
 // 返回给后台的条目带上当前署名：账号资料同步的作者显示账号名，注销中的转匿名（与旧审核页一致）。
 async function adminItem(env, record, status) {
@@ -189,12 +190,13 @@ async function publishItem(env, body, operation) {
   const found = await requireItem(env, body.id, statusSearch(body.status, ['hidden', 'deleted', 'rejected', 'pending']), operation);
   if (found.record.withdrawnAt) throw httpError('作者已经撤回此投稿', 409);
   if (found.status === 'pending') return approveItem(env, body, operation);
+  await assertNotMergeLocked(env, found.record);
   const result = body.edits ? await applyAdminEdits(env, found.record, body.edits) : { record: found.record };
   if (result.error) throw httpError(result.error);
   const now = Date.now();
   const record = await moveCommunityRecord(env, { ...found, record: result.record }, 'approved', {
     now,
-    fields: { hiddenAt: 0, deletedAt: 0, publishedAt: now },
+    fields: { hiddenAt: 0, deletedAt: 0, publishedAt: now, ...unmerged(found.record) },
     rebuild: false,
   });
   await refreshCommunity(env, operation, true);
@@ -232,12 +234,13 @@ async function deleteItem(env, body, operation) {
 async function restoreItem(env, body, operation) {
   const found = await requireItem(env, body.id, ['deleted'], operation);
   if (found.record.withdrawnAt) throw httpError('作者已经撤回此投稿', 409);
+  await assertNotMergeLocked(env, found.record);
   const target = statusParam(body.targetStatus || body.toStatus, 'hidden');
   if (!target || target === 'deleted' || target === 'pending') throw httpError('恢复目标状态无效');
   const now = Date.now();
   const record = await moveCommunityRecord(env, found, target, {
     now,
-    fields: { deletedAt: 0, hiddenAt: target === 'hidden' ? now : 0 },
+    fields: { deletedAt: 0, hiddenAt: target === 'hidden' ? now : 0, ...unmerged(found.record) },
     rebuild: false,
   });
   await refreshCommunity(env, operation, target === 'approved' || hasPublicHistory(record));
@@ -252,6 +255,7 @@ async function purgeItem(env, body, operation) {
   let title = '';
   if (!found?.deleted) {
     found = await requireItem(env, id, statusSearch(body.status), operation);
+    await assertNotMergeLocked(env, found.record);
     title = found.record.title || '';
     found = await writeRecord(env, 'community', id, found, { status: found.status, deleted: true });
   }
@@ -326,6 +330,11 @@ async function requireItem(env, id, statuses = COMMUNITY_STATUSES, operation) {
     throw httpError('这条投稿不存在或状态已变化，点「刷新」重新加载', 404);
   }
   return recoverLegacyPublicHistory(env, found);
+}
+
+// 套图已被永久删除或拆回后，原来并进去的稿可以照常恢复；恢复时去掉过期的合并标记。
+function unmerged(record) {
+  return record.mergedInto ? { mergedInto: undefined } : {};
 }
 
 function statusSearch(status, fallback = COMMUNITY_STATUSES) {

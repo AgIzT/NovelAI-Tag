@@ -620,12 +620,44 @@ export function toEntry(env, rec) {
   };
 }
 
+/* ---- 后台合并为套图（_community-merge.js）留在记录上的两个字段 ---- */
+
+// 合并出来的套图带 merge：{ at, opId, sources: [{ id, title, createdAt, copiedKeys }], backup }。
+export function mergeInfo(record) {
+  const merge = record?.merge;
+  return merge && typeof merge === 'object' && Array.isArray(merge.sources) && merge.backup && typeof merge.backup === 'object' ? merge : null;
+}
+
+// 公开列表的旧 ID → 套图 ID（只取已公开的套图；别名不盖住仍然存在的条目）。
+export function mergeAliases(records) {
+  const live = new Set(records.map(record => record.id));
+  const aliases = {};
+  for (const record of records) {
+    for (const source of mergeInfo(record)?.sources || []) {
+      const sourceId = String(source?.id || '');
+      if (validId(sourceId) && sourceId !== record.id && !live.has(sourceId)) aliases[sourceId] = record.id;
+    }
+  }
+  return aliases;
+}
+
+// 后台条目上的合并摘要：不带备份和复制出来的 key，只够界面显示。被并掉的稿带 mergedInto。
+export function mergeSummary(record) {
+  const merge = mergeInfo(record);
+  const into = record?.mergedInto;
+  return {
+    merge: merge ? { at: Number(merge.at) || 0, sources: merge.sources.map(source => ({ id: String(source?.id || ''), title: cleanLine(source?.title, LIMITS.title) })) } : null,
+    mergedInto: into?.id ? { id: String(into.id), title: cleanLine(into.title, LIMITS.title), at: Number(into.at) || 0, count: Number(into.count) || 0 } : null,
+  };
+}
+
 export function toAdminEntry(env, rec, status = rec && rec.status) {
   const item = normalizeCommunityRecord(rec, status);
   delete item.ownerDigest;
   delete item.wasPublished;
   return {
     ...item,
+    ...mergeSummary(item),
     images: (item.images || []).map((im, index) => {
       const key = String(im && im.key || '');
       return {
@@ -668,11 +700,14 @@ export async function rebuildCommunity(env) {
     records.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     const entries = records.map(r => toEntry(env, r));
     const categories = communityCategoriesFromEntries(entries);
+    // 后台合并成套图的旧 ID：旧收藏、旧链接据此跳到套图。
+    const entryAliases = mergeAliases(records);
     const data = {
       ...emptyCollection(),
       categories,
       entries,
       imagedCount: entries.filter(e => e.images.length).length,
+      ...(Object.keys(entryAliases).length ? { entryAliases } : {}),
       generatedAt: Date.now(),
       revision,
     };

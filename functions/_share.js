@@ -1,7 +1,7 @@
 'use strict';
 
 import { createAtlasDataReader } from './_atlas_data.js';
-import { readCommunityRecord, toEntry, PROTECTED_COMMUNITY_MEDIA_URL_PREFIX } from './_lib.js';
+import { readCommunityRecord, findCommunityRecord, toEntry, PROTECTED_COMMUNITY_MEDIA_URL_PREFIX } from './_lib.js';
 import { defaultWorkerCache } from './_community-hub.js';
 import { findProductionEntry } from './_community-preview.js';
 
@@ -423,15 +423,25 @@ async function resolveCommunityShareCard(context, path) {
   const origin = originOf(context.request);
   const requestedImage = Number(new URL(context.request.url).searchParams.get('image'));
   const imageNumber = Number.isFinite(requestedImage) ? Math.max(1, Math.trunc(requestedImage)) : 1;
-  const target = new URL(deepLinkUrl(origin, 'community', path.entryId));
+  let target = new URL(deepLinkUrl(origin, 'community', path.entryId));
   if (path.entryId && imageNumber > 1) target.searchParams.set('image', String(imageNumber));
   const fallback = { ...genericCard(origin, target.href), live: true };
   if (!path.entryId || !context.env?.STRINGS_BUCKET) return fallback;
 
   let entry;
   try {
-    const record = await readCommunityRecord(context.env, 'approved', path.entryId);
-    entry = record?.id === path.entryId ? toEntry(context.env, record) : await findProductionEntry(context.env, path.entryId);
+    let record = await readCommunityRecord(context.env, 'approved', path.entryId);
+    // 后台合并成套图后被并掉的旧 ID：出套图的卡，链接也指向套图。
+    if (!record) {
+      const merged = await findCommunityRecord(context.env, path.entryId, ['deleted']);
+      const intoId = merged?.record.mergedInto?.id;
+      const into = intoId ? await readCommunityRecord(context.env, 'approved', intoId) : null;
+      if (into?.merge?.sources?.some(source => source?.id === path.entryId)) {
+        record = into;
+        target = new URL(deepLinkUrl(origin, 'community', into.id));
+      }
+    }
+    entry = record ? toEntry(context.env, record) : await findProductionEntry(context.env, path.entryId);
   } catch (error) {
     console.warn('community share read failed', error);
     return fallback;

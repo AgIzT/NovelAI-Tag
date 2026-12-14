@@ -15,6 +15,7 @@ import { moderationStatus } from './_community-moderation.js';
 import { readTopic, invalidateCommunityPublicCache } from './_community-hub.js';
 import { listAmendmentRecords } from './_store.js';
 import { readAmendmentSettings } from './_community-amendment.js';
+import { mergeLock } from './_community-merge.js';
 
 export const PAGE_SIZE = 60;
 const ACCOUNT_PAGE = 50;
@@ -71,10 +72,14 @@ export async function ownersFor(env, ids) {
 
 // 后台条目：toAdminEntry 再补所属账号、是否带作者凭据（新程序上线后的投稿才有，有凭据的作者能自己认领）。
 // 署名与旧审核页一致：账号资料同步的作者带 authorUid、显示账号名；注销中的转匿名。
+// 已并进套图的稿另带 mergeLocked：套图还在、还认它，就只能到套图那里拆回（界面据此不显示恢复、永久删除）。
 export async function decorate(env, items) {
   const list = await attachAdminAuthors(env, items.filter(Boolean));
-  const owners = await ownersFor(env, list.map(item => item.id));
-  return list.map(item => ({ ...item, owner: owners.get(item.id) || null }));
+  const [owners, locks] = await Promise.all([
+    ownersFor(env, list.map(item => item.id)),
+    Promise.all(list.map(item => (item.mergedInto && item.status === 'deleted' ? mergeLock(env, item) : null))),
+  ]);
+  return list.map((item, index) => ({ ...item, owner: owners.get(item.id) || null, ...(locks[index] && { mergeLocked: true }) }));
 }
 
 // 行 → 规范化记录。重复图提示要用记录里的 contentHash，toAdminEntry 之后就没有了，所以分两步。

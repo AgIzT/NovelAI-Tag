@@ -51,11 +51,27 @@ function waitForCodex(promise, key, signal) {
   });
 }
 
+/* 社区绘集的旧 ID → 套图 ID 只在读到投稿列表后才知道。抄到书目里社区那一项上，收藏的星标、收藏墙和备份
+   就能按同一套 entryAliases 认出旧收藏；变了再通知收藏库按新书目重新归一（app.js 接线）。 */
+let communityAliasesChanged = () => {};
+export function onCommunityAliasesChange(callback) { communityAliasesChanged = callback; }
+
+export function syncCommunityAliases(aliases) {
+  const meta = state.codexes?.find(codex => codex.id === COMMUNITY_CODEX_ID);
+  if (!meta) return;
+  const next = aliases && Object.keys(aliases).length ? aliases : null;
+  if (JSON.stringify(meta.entryAliases || null) === JSON.stringify(next)) return;
+  if (next) meta.entryAliases = next;
+  else delete meta.entryAliases;
+  communityAliasesChanged();
+}
+
 export async function fetchCodex(meta, { signal, force = false, afterCurrent = false, checkMeta = false } = {}) {
   signal?.throwIfAborted();
   if (meta.id === COMMUNITY_CODEX_ID) {
     const snapshot = await communitySource.load({ signal, force, afterCurrent, checkMeta });
     signal?.throwIfAborted();
+    syncCommunityAliases(snapshot.entryAliases);
     return normalizeCodex(snapshot, meta);
   }
   const key = meta.id || meta.dataUrl;

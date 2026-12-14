@@ -9,6 +9,7 @@ import { ph, openOriginal } from '../media.js';
 import { recheckParams } from '../params-check.js';
 import { bus } from '../bus.js';
 import * as drawer from './drawer.js';
+import * as mergeDialog from './merge-dialog.js';
 import { modNote, dupNote, ownerRow, paramsBlock, promptBlocks, runItemAction, runEdit, runBatch, actionName, suggestsNsfwZone } from './parts.js';
 
 const BATCH_LIMIT = 100; // 接口一次最多 100 篇
@@ -209,9 +210,16 @@ function renderFocus(body, list) {
   </div>`;
 }
 
+// 合并出来的套图和被并掉的稿各带一个标签（后端字段见 functions/_lib.js mergeSummary）。
+export function mergeChip(s) {
+  if (s.merge) return `<span class="chip accent">套图 · ${s.merge.sources.length + 1} 篇合并</span>`;
+  if (s.mergedInto) return '<span class="chip">已合并</span>';
+  return '';
+}
+
 const BATCH = {
   pending: [['approve', '通过'], ['reject', '退回'], ['move', '移动分类'], ['delete', '删除']],
-  approved: [['unpublish', '下架'], ['reject', '退回'], ['move', '移动分类'], ['delete', '删除']],
+  approved: [['merge', '合并为套图'], ['unpublish', '下架'], ['reject', '退回'], ['move', '移动分类'], ['delete', '删除']],
   hidden: [['publish', '恢复上架'], ['reject', '退回'], ['move', '移动分类'], ['delete', '删除']],
   rejected: [['publish', '公开'], ['move', '移动分类'], ['delete', '删除']],
   deleted: [['restore', '恢复'], ['purge', '永久删除']],
@@ -228,13 +236,14 @@ function renderGrid(body, list, tab, state) {
       <input class="tile-check" type="checkbox" data-check="${esc(s.id)}" ${S.selected.has(s.id) ? 'checked' : ''} aria-label="选择「${esc(s.title)}」">
       ${ph(cover(s))}
       <b>${esc(s.title)}</b><small>${esc(byline(s))} · ${when(s.createdAt)}</small>
-      <div class="chips">${mod ? `<span class="chip ${mod[1]}">${mod[0]}</span>` : ''}${suggestsNsfwZone(s) ? '<span class="chip amber">建议改投 NSFW 区</span>' : ''}${tab === 'pending' && s.appeal ? '<span class="chip accent">作者请求复审</span>' : ''}${s.featured ? '<span class="chip accent">精选</span>' : ''}
+      <div class="chips">${mod ? `<span class="chip ${mod[1]}">${mod[0]}</span>` : ''}${suggestsNsfwZone(s) ? '<span class="chip amber">建议改投 NSFW 区</span>' : ''}${tab === 'pending' && s.appeal ? '<span class="chip accent">作者请求复审</span>' : ''}${s.featured ? '<span class="chip accent">精选</span>' : ''}${mergeChip(s)}
         ${s.nsfw ? '<span class="chip red">NSFW</span>' : ''}${s.owner ? '' : (tab === 'approved' ? '<span class="chip">未关联账号</span>' : '')}${s.publicReason && tab === 'rejected' ? `<span class="chip red">${esc(s.publicReason)}</span>` : ''}</div>
     </div>`;
   }).join('')}</div>
   ${moreButton(state)}
   ${n ? `<div class="batchbar"><b>已选 ${n} 篇</b><span class="grow"></span>
     ${BATCH[tab].map(([key, label]) => key === 'move' ? `<select class="select" style="width:auto;height:32px;border-radius:999px" data-batch-move aria-label="移动分类"><option value="">移动分类</option>${CATS.map(cat => `<option>${esc(cat)}</option>`).join('')}</select>`
+      : key === 'merge' ? `<button class="btn" data-batch="merge" ${n >= 2 && n <= 6 ? '' : 'disabled title="选 2 到 6 篇"'}>${label}</button>`
       : `<button class="btn ${['delete', 'purge', 'reject'].includes(key) ? 'danger' : ''}" data-batch="${key}">${label}</button>`).join('')}
     <button class="btn ghost" data-act="clear-sel">取消选择</button></div>` : ''}`;
 }
@@ -280,6 +289,10 @@ function selectedItems() {
 function batchDo(action, category = '') {
   const items = selectedItems();
   if (!items.length) return;
+  if (action === 'merge') {
+    mergeDialog.open(items.map(s => s.id), () => S.selected.clear());
+    return;
+  }
   const n = items.length;
   if (action === 'purge' && !confirm(`永久删除 ${n} 篇投稿？图片和喜欢记录一并删除，无法恢复。`)) return;
   if (action === 'delete' && !confirm(`删除 ${n} 篇投稿？之后仍可在「已删除」里恢复。`)) return;

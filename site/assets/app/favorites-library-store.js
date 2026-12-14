@@ -350,7 +350,12 @@ export function createLibraryStore({
       if (event?.persisted) reloadFromStorage('pageshow');
     });
   }
-  return { setLibraryStoreActions, ensureLibrary, librarySnapshot, commitLibrary, subscribeLibrary, setupLibraryStore };
+  // 书目里的 entryAliases 变了（社区绘集读到合并套图的旧 ID）：按新书目重读一遍，只更新内存，下次保存时才写回。
+  function refreshLibraryCodexes() {
+    if (initialized) reloadFromStorage('codexes');
+  }
+  return { setLibraryStoreActions, ensureLibrary, librarySnapshot, commitLibrary, subscribeLibrary, setupLibraryStore,
+    refreshLibraryCodexes };
 }
 
 const store = createLibraryStore();
@@ -360,3 +365,4 @@ export const librarySnapshot = store.librarySnapshot;
 export const commitLibrary = store.commitLibrary;
 export const subscribeLibrary = store.subscribeLibrary;
 export const setupLibraryStore = store.setupLibraryStore;
+export const refreshLibraryCodexes = store.refreshLibraryCodexes;

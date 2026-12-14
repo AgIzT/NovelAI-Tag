@@ -359,6 +359,20 @@ dialog::backdrop{background:var(--overlay)}
 .pick b{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pick small{color:var(--muted);font-size:12px}
 .confirm-sum{padding:12px 14px;border-radius:12px;background:var(--tagbg);font-size:14px}
+/* 合并为套图对话框：图片横排点选封面，参数表和第 1 张不同的格子标红 */
+dialog.merge{width:min(760px,calc(100vw - 32px))}
+dialog.merge .dlg-body{max-height:70vh;max-height:70dvh}
+.merge-h{margin:14px 0 6px;font-size:13px;color:var(--muted)}
+.merge-strip{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+.merge-strip button{flex:none;width:84px;padding:0;border:2px solid transparent;border-radius:10px;background:none;color:inherit;text-align:left}
+.merge-strip button.on{border-color:var(--accent)}
+.merge-strip .ph{border-radius:8px}
+.merge-strip .ph::after{display:none}
+.merge-strip small{display:block;padding:3px 2px 0;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.merge-params-wrap{overflow-x:auto}
+.merge-params td,.merge-params th{padding:6px 8px;white-space:nowrap}
+.merge-params td.clip{max-width:140px;overflow:hidden;text-overflow:ellipsis}
+.merge-params td.diff{background:var(--danger-soft);color:var(--danger-text);font-weight:600}
 dialog.viewer{width:auto;max-width:calc(100vw - 32px);background:var(--card)}
 .viewer-body{display:grid;place-items:center;min-width:240px;min-height:160px;padding:8px 16px 16px}
 .viewer-body img{display:block;max-width:calc(100vw - 80px);max-height:calc(100vh - 140px);border-radius:10px}

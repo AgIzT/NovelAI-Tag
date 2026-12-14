@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { adaptCommunityCodex, communityAuthorKey, COMMUNITY_FULL_REFRESH_MS, COMMUNITY_META, COMMUNITY_META_POLL_MS, COMMUNITY_REFRESH_MS, COMMUNITY_VISIBLE_COOLDOWN_MS, createCommunitySource, withCommunityCodex } from '../site/assets/app/community-codex.js';
 import { replaceCommunityEntries } from '../site/assets/app/community-refresh.js';
-import { normalizeCodex } from '../site/assets/app/data.js';
+import { normalizeCodex, onCommunityAliasesChange, syncCommunityAliases } from '../site/assets/app/data.js';
 import { isEntryAccessBlocked } from '../site/assets/app/access.js';
 import { positiveBlockingFields } from '../site/assets/app/content-blocking-core.js';
 import { state } from '../site/assets/app/state.js';
 import { STRINGS_R2_BASE } from '../site/assets/community/constants.js';
 import { searchableText, parseSearchQuery, matchSearchPlan } from '../site/assets/app/search.js';
-import { atlasUrlForRoute, readUrlState, openEntryDeepLink, setRouterActions } from '../site/assets/app/router.js';
+import { atlasUrlForRoute, readUrlState, openEntryDeepLink, setRouterActions, resolveDeepLinkEntry } from '../site/assets/app/router.js';
 import { esc } from '../site/assets/app/utils.js';
 
 globalThis.document = { baseURI: 'https://example.com/', addEventListener() {}, querySelector: () => null,
@@ -328,6 +328,34 @@ assert.deepEqual(derivedEntry.images[0].params, { source: 'NovelAI', via: 'text'
   clock += COMMUNITY_META_POLL_MS;
   await assert.rejects(metaSource.load({ checkMeta: true }), /full offline/);
   assert.equal(metaSource.peek(), null);
+}
+
+// 后台合并套图：旧 ID → 套图 ID。只收指向本次列表里的条目、自身不在列表里的；深链、书目上的收藏别名跟着走。
+{
+  const aliased = adaptCommunityCodex({ entries: [post, { ...post, id: 'live' }], entryAliases: {
+    'merged-away': 'post-1', 'post-1': 'post-1', 'to-missing': 'gone', live: 'post-1', ' spaced': 'post-1', bad: 7,
+  } });
+  assert.deepEqual(aliased.entryAliases, { 'merged-away': 'post-1' });
+  assert.equal(adaptCommunityCodex({ entries: [post], entryAliases: { x: 'gone' } }).entryAliases, undefined);
+  assert.notEqual(aliased.communityContentStamp, adaptCommunityCodex({ entries: [post] }).communityContentStamp);
+  const book = normalizeCodex(aliased, COMMUNITY_META);
+  assert.equal(resolveDeepLinkEntry(book, 'merged-away')?.id, 'post-1', '旧深链打开套图');
+  assert.equal(resolveDeepLinkEntry(book, 'post-1')?.id, 'post-1');
+
+  const saved = state.codexes;
+  let changes = 0;
+  onCommunityAliasesChange(() => { changes += 1; });
+  state.codexes = withCommunityCodex([{ id: 'book' }]);
+  const meta = state.codexes.find(codex => codex.id === COMMUNITY_META.id);
+  syncCommunityAliases(aliased.entryAliases);
+  assert.deepEqual(meta.entryAliases, { 'merged-away': 'post-1' });
+  syncCommunityAliases({ 'merged-away': 'post-1' });
+  assert.equal(changes, 1, '没变就不通知收藏库');
+  syncCommunityAliases(undefined);
+  assert.equal(meta.entryAliases, undefined);
+  assert.equal(changes, 2);
+  onCommunityAliasesChange(() => {});
+  state.codexes = saved;
 }
 
 console.log('community codex adapter, grading, cache, search, virtual views and same-image routes passed');

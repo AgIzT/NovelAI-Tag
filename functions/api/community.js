@@ -20,7 +20,7 @@ import {
 
 function normalizeCommunityData(data, nsfwZone = false) {
   const empty = emptyCollection();
-  const { activity, returnIndex, returnGroups, ...base } = data && typeof data === 'object' ? data : empty;
+  const { activity, returnIndex, returnGroups, entryAliases: rawAliases, ...base } = data && typeof data === 'object' ? data : empty;
   const entries = Array.isArray(base.entries) ? base.entries.filter(entry => publicCommunityEntry(entry, nsfwZone)).map(entry => {
     if (!entry || typeof entry !== 'object') return entry;
     const images = Array.isArray(entry.images) ? entry.images.map(image => {
@@ -32,6 +32,7 @@ function normalizeCommunityData(data, nsfwZone = false) {
     }) : [];
     return { ...entry, category: normCategory(entry.category), images };
   }) : [];
+  const entryAliases = visibleAliases(rawAliases, entries);
   return {
     ...empty,
     ...base,
@@ -39,7 +40,19 @@ function normalizeCommunityData(data, nsfwZone = false) {
     entries,
     categories: communityCategoriesFromEntries(entries),
     imagedCount: entries.filter(e => e && Array.isArray(e.images) && e.images.length).length,
+    ...(entryAliases && { entryAliases }),
   };
+}
+
+// 后台合并成套图的旧 ID → 套图 ID：只给这次看得到的套图（NSFW 区关着时 NSFW 套图的别名不出）。
+function visibleAliases(value, entries) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const visible = new Set(entries.map(entry => communityEntryId(entry?.id)).filter(Boolean));
+  const out = {};
+  for (const [from, to] of Object.entries(value)) {
+    if (typeof to === 'string' && visible.has(to) && !visible.has(from) && from !== to) out[from] = to;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 async function withLikes(env, request, data, nsfwZone = false) {

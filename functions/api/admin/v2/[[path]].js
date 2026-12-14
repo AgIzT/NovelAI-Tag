@@ -3,7 +3,8 @@
 // 新后台接口（site/admin.html）。只在存储开关为 d1 时可用：r2 / freeze 下回 409，页面提示继续用旧后台。
 // 反馈保存与删除、生日留言、受保护图片、待入典导出仍走旧接口（/api/admin/feedback-*、birthday-messages、community/asset、community/nominations）。
 
-import { json, err, requireAdmin, requireStorage, cleanLine } from '../../../_lib.js';
+import { json, err, requireAdmin, requireStorage, cleanLine, toAdminEntry } from '../../../_lib.js';
+import { previewMerge, mergeSubmissions, splitSubmission } from '../../../_community-merge.js';
 import { storeMode } from '../../../_store.js';
 import { adminFeedbackList } from '../../../_feedback-list.js';
 import { moderationStatus, countRelayFailedHolds, requestModerationRerun, MODERATION_NSFW_PROTOCOL } from '../../../_community-moderation.js';
@@ -51,6 +52,12 @@ export async function onRequestGet(context) {
       const found = await readSubmission(env, String(params.get('id') || ''));
       return found ? json({ ok: true, ...found }) : err('这篇投稿不存在或已永久删除', 404);
     }
+    if (route === 'merge-preview') {
+      const ids = [...params.getAll('id'), ...String(params.get('ids') || '').split(',')].filter(Boolean);
+      const preview = await previewMerge(env, ids, (record, status) => toAdminEntry(env, record, status));
+      const decorated = await decorate(env, preview.members);
+      return json({ ok: true, ...preview, members: decorated.map((item, index) => ({ ...item, effectiveImages: preview.members[index].effectiveImages })) });
+    }
     if (route === 'search') return json({ ok: true, ...await search(env, params.get('q')) });
     if (route === 'account') return json({ ok: true, ...await accountDetail(env, params.get('q')) });
     if (route === 'accounts') {
@@ -92,6 +99,12 @@ export async function onRequestPost(context) {
       if (!COMMUNITY_MUTATIONS.has(action) || action === 'topic') return err('未知管理操作', 404);
       const data = await runCommunityMutation(env, action, body);
       return json({ ok: true, ...await withOwners(env, data) });
+    }
+    // 合并、拆回的操作记录和记录本身同批写入（见 _community-merge.js），这里不再另记。
+    if (route === 'merge' || route === 'split') {
+      const result = route === 'merge' ? await mergeSubmissions(env, body) : await splitSubmission(env, body);
+      const items = await decorate(env, [result.target, ...result.sources].map(({ record, status }) => toAdminEntry(env, record, status)));
+      return json({ ok: true, item: items[0], items });
     }
     if (route === 'link') {
       const result = await linkToAccount(env, body.uid, Array.isArray(body.ids) ? body.ids : []);
@@ -185,7 +198,8 @@ async function withOwners(env, data) {
 function failure(error) {
   const status = Number(error?.status) || 503;
   if (status >= 500) console.error(JSON.stringify({ message: 'admin v2 failed', error: String(error?.message || error) }));
-  return json({ ok: false, error: error?.message || '操作失败', ...(error?.resetPagination && { resetPagination: true }) }, status);
+  return json({ ok: false, error: error?.message || '操作失败', ...(error?.resetPagination && { resetPagination: true }),
+    ...(Array.isArray(error?.problems) && { problems: error.problems }) }, status);
 }
 
 function routeName(context) {

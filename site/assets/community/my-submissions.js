@@ -53,7 +53,7 @@ const LOCK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="7
 const REFRESH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
 const SEARCH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
 
-const labels = { pending: '待审核', approved: '已公开', rejected: '未通过', deleted: '已移除', hidden: '已下架', withdrawn: '已撤回' };
+const labels = { pending: '待审核', approved: '已公开', rejected: '未通过', deleted: '已移除', hidden: '已下架', withdrawn: '已撤回', merged: '已合并' };
 const STAGE_LABELS = {
   pending: { machine: '等待机审', held: '转人工审核', manual: '等待人工审核', appeal: '人工复审中' },
   rejected: { ai: 'AI 机审退回', manual: '人工审核退回', appeal: '复审未通过' },
@@ -229,7 +229,7 @@ function records() {
 }
 
 function isArchivedStatus(status) {
-  return status === 'hidden' || status === 'withdrawn' || status === 'deleted';
+  return status === 'hidden' || status === 'withdrawn' || status === 'deleted' || status === 'merged';
 }
 
 function needsAttention(row, status, mine, loggedIn) {
@@ -906,6 +906,16 @@ function appealState(key, at) {
     (formatDate(at) ? '<small>' + escHtml(formatDate(at)) + '</small>' : '') + '</div>';
 }
 
+// 维护者把这篇和同一作者的其它几篇合成了一张套图；广场显示那张套图，旧链接和收藏也跳到它。
+function mergedCalloutHtml(into) {
+  const others = Math.max(1, (Number(into?.count) || 2) - 1);
+  const target = into?.id && getEntries().find(item => String(item.id) === String(into.id));
+  return '<div class="msb-callout"><p>已和你的另外 ' + others + ' 篇合成一张套图' +
+    (into?.title ? '「' + escHtml(into.title) + '」' : '') + '，广场上显示的是这张套图。</p>' +
+    (target ? '<div class="msb-callout-actions"><button type="button" class="ui-press msb-btn is-sm" data-my-submission-id="' +
+      escHtml(String(into.id)) + '">套图详情 ↗</button></div>' : '') + '</div>';
+}
+
 function drawerCalloutHtml(row, mine, status) {
   const reason = mine?.reason ? '理由：' + escHtml(mine.reason) : '';
   if (status === 'rejected' && mine?.aiRejected) {
@@ -915,6 +925,7 @@ function drawerCalloutHtml(row, mine, status) {
       '<div class="msb-callout-actions">' + actionButton(row, 'appeal', '请求人工复审', 'is-primary is-sm') + '</div></div>';
   }
   if (status === 'rejected') return reason ? '<div class="msb-callout is-danger"><p>' + reason + '</p></div>' : '';
+  if (status === 'merged') return mergedCalloutHtml(mine?.mergedInto);
   if (status === 'approved' && mine?.amendment) {
     const am = mine.amendment;
     const amReason = am.reason ? '<p>理由：' + escHtml(am.reason) + '</p>' : '';
@@ -949,7 +960,7 @@ function cardAlertStrip(row, mine, status, loggedIn) {
 }
 
 function cardFooterButtons(row, mine, status, readable, title) {
-  const canManage = Boolean(row.ownerToken || row.accountOwned) && status !== 'withdrawn';
+  const canManage = Boolean(row.ownerToken || row.accountOwned) && status !== 'withdrawn' && status !== 'merged';
   const safeTitle = escHtml(title);
   if (!labels[status] && canManage) {
     return actionButton(row, 'refresh', '重新查询', 'is-sm') +
@@ -984,7 +995,7 @@ function renderDrawer(itemsById, zoneOpen, nsfwVisible, likesEnabled) {
     return;
   }
   const { row, mine, status, readable, publicEntry, safePublic, thumb, title, category, imageCount, anonymous, likeCount } = item;
-  const canManage = Boolean(row.ownerToken || row.accountOwned) && status !== 'withdrawn';
+  const canManage = Boolean(row.ownerToken || row.accountOwned) && status !== 'withdrawn' && status !== 'merged';
   const isEditing = Boolean(editing && editing.action === 'edit' && editing.id === row.id);
   const isWithdrawing = Boolean(editing && editing.action === 'withdraw' && editing.id === row.id);
   const isDismissing = Boolean(editing && editing.action === 'dismiss' && editing.id === row.id);

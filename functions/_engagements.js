@@ -429,6 +429,105 @@ export async function purgeCommunityLikes(env, itemId) {
     db.prepare('DELETE FROM engagement_events WHERE scope = ? AND item_id = ? AND kind = ?')
       .bind(COMMUNITY_LIKE_SCOPE, itemId, COMMUNITY_LIKE_KIND),
   ]);
+  // 合并成的套图被永久删除后，挪赞记录也没用了。0011 没跑时没有这张表，跳过。
+  try {
+    await db.prepare('DELETE FROM engagement_merge_likes WHERE target_id = ?').bind(itemId).run();
+  } catch (error) {
+    if (!/no such table/i.test(errorMessage(error))) throw error;
+  }
+}
+
+/* ---- 合并为套图 / 拆回时挪动喜欢（语句交给 commitCommunityBatch 和记录同批提交） ---- */
+
+const LIKE_WHERE = 'scope = ? AND kind = ?';
+
+// 喜欢表和 0011 的两张表都在才能合并或拆回；缺了直接说要先跑迁移，不在半路失败。
+export async function requireMergeLikeTables(env) {
+  const db = env?.COMMUNITY_DB;
+  try {
+    await db.batch(['engagements', 'engagement_tombstones', 'engagement_events', 'engagement_merge_likes', 'engagement_merge_marks']
+      .map(table => db.prepare(`SELECT 1 FROM ${table} LIMIT 1`)));
+  } catch (error) {
+    if (/no such table/i.test(errorMessage(error))) {
+      throw Object.assign(new Error('互动数据库还没应用 0011 迁移，先跑「互动数据库迁移」再合并'), { status: 503 });
+    }
+    throw error;
+  }
+}
+
+// 触发器在挪赞时记下的增减事件不是真实操作：批开头记下事件表当时的最大 id，批尾删掉之后的。
+function eventMark(db, opId) {
+  return [
+    db.prepare('INSERT INTO engagement_merge_marks (op_id, event_floor) SELECT ?, COALESCE(MAX(id), 0) FROM engagement_events').bind(opId),
+    db.prepare('DELETE FROM engagement_events WHERE id > (SELECT event_floor FROM engagement_merge_marks WHERE op_id = ?)').bind(opId),
+    db.prepare('DELETE FROM engagement_merge_marks WHERE op_id = ?').bind(opId),
+  ];
+}
+
+// 来源稿的喜欢逐行挪到 targetId：同一台设备只留一个（保留原点赞时间），每行记进 engagement_merge_likes 供拆回；
+// 来源加墓碑，挡住合并后迟到的点赞。
+export function mergeLikeStatements(db, { opId, targetId, sourceIds, now = Date.now() }) {
+  const [mark, ...cleanup] = eventMark(db, opId);
+  const statements = [mark];
+  for (const sourceId of sourceIds) {
+    statements.push(
+      db.prepare(`
+        INSERT OR IGNORE INTO engagement_merge_likes (target_id, source_id, actor_id, created_at, target_created)
+        SELECT ?, e.item_id, e.actor_id, e.created_at,
+          CASE WHEN EXISTS (SELECT 1 FROM engagements AS t WHERE t.scope = e.scope AND t.kind = e.kind
+            AND t.item_id = ? AND t.actor_id = e.actor_id) THEN 0 ELSE 1 END
+        FROM engagements AS e WHERE e.scope = ? AND e.kind = ? AND e.item_id = ?
+      `).bind(targetId, targetId, COMMUNITY_LIKE_SCOPE, COMMUNITY_LIKE_KIND, sourceId),
+      db.prepare(`
+        INSERT OR IGNORE INTO engagements (scope, item_id, kind, actor_id, created_at)
+        SELECT scope, ?, kind, actor_id, created_at FROM engagements WHERE ${LIKE_WHERE} AND item_id = ?
+      `).bind(targetId, COMMUNITY_LIKE_SCOPE, COMMUNITY_LIKE_KIND, sourceId),
+      db.prepare(`DELETE FROM engagements WHERE ${LIKE_WHERE} AND item_id = ?`)
+        .bind(COMMUNITY_LIKE_SCOPE, COMMUNITY_LIKE_KIND, sourceId),
+      db.prepare(`
+        INSERT INTO engagement_tombstones (scope, item_id, kind, created_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT (scope, item_id, kind) DO UPDATE SET created_at = excluded.created_at
+      `).bind(COMMUNITY_LIKE_SCOPE, sourceId, COMMUNITY_LIKE_KIND, now),
+    );
+  }
+  return [...statements, ...cleanup];
+}
+
+// 拆回：撤掉合并带来的那几行，按记录把喜欢还给各来源，去掉来源的墓碑。合并后新点的赞留在 targetId。
+export function splitLikeStatements(db, { opId, targetId, sourceIds }) {
+  const [mark, ...cleanup] = eventMark(db, opId);
+  return [
+    mark,
+    ...sourceIds.map(sourceId => db.prepare(`DELETE FROM engagement_tombstones WHERE ${LIKE_WHERE} AND item_id = ?`)
+      .bind(COMMUNITY_LIKE_SCOPE, COMMUNITY_LIKE_KIND, sourceId)),
+    db.prepare(`
+      DELETE FROM engagements WHERE ${LIKE_WHERE} AND item_id = ?
+        AND actor_id IN (SELECT actor_id FROM engagement_merge_likes WHERE target_id = ? AND target_created = 1)
+    `).bind(COMMUNITY_LIKE_SCOPE, COMMUNITY_LIKE_KIND, targetId, targetId),
+    db.prepare(`
+      INSERT OR IGNORE INTO engagements (scope, item_id, kind, actor_id, created_at)
+      SELECT ?, source_id, ?, actor_id, created_at FROM engagement_merge_likes WHERE target_id = ?
+    `).bind(COMMUNITY_LIKE_SCOPE, COMMUNITY_LIKE_KIND, targetId),
+    db.prepare('DELETE FROM engagement_merge_likes WHERE target_id = ?').bind(targetId),
+    ...cleanup,
+  ];
+}
+
+// 合并预览用：几篇现在的喜欢数相加（total），和合并后去重剩下的（merged，同一台设备只算一个）。
+export async function mergeLikeSummary(env, ids) {
+  const db = env?.COMMUNITY_DB;
+  if (!db || !ids.length) return { total: 0, merged: 0 };
+  try {
+    const row = await db.prepare(`
+      SELECT COUNT(*) AS total, COUNT(DISTINCT actor_id) AS merged
+      FROM engagements WHERE ${LIKE_WHERE} AND item_id IN (${ids.map(() => '?').join(', ')})
+    `).bind(COMMUNITY_LIKE_SCOPE, COMMUNITY_LIKE_KIND, ...ids).first();
+    const count = value => Math.max(0, Math.floor(Number(value) || 0));
+    return { total: count(row?.total), merged: count(row?.merged) };
+  } catch (error) {
+    if (/no such table/i.test(errorMessage(error))) return { total: 0, merged: 0 };
+    throw error;
+  }
 }
 
 export function errorMessage(error) {

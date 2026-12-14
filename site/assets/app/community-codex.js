@@ -60,6 +60,21 @@ export function communityImagePrompts(defaults, image) {
   };
 }
 
+// 后台把几篇合成套图后，被并掉的旧 ID → 套图 ID（functions/_lib.js mergeAliases）。只收指向本次列表里的条目、
+// 自己不在列表里的；链式映射由 resolveAtlasEntryId 拒绝。
+function communityAliases(value, ids) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const [from, to] of Object.entries(value)) {
+    const source = communityEntryId(from);
+    const target = communityEntryId(to);
+    if (source && target && source === from && target === to && source !== target && !ids.has(source) && ids.has(target)) {
+      out[source] = target;
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export function adaptCommunityCodex(raw, { baseURI } = {}) {
   const features = { likes: raw?.features?.likes === true, nsfwZone: raw?.features?.nsfwZone === true };
   const ids = new Set();
@@ -112,8 +127,10 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
       communityFeatures: features, likeCount: Math.max(0, Math.floor(Number(source.likeCount) || 0)), liked: Boolean(source.liked),
     }];
   });
+  const entryAliases = communityAliases(raw?.entryAliases, ids);
   return {
     ...COMMUNITY_META, entries, entryCount: entries.length,
+    ...(entryAliases && { entryAliases }),
     imagedCount: entries.filter(entry => entry.images.length).length,
     dataStatus: '实时投稿', communityRevision: String(raw?.revision || ''),
     communityMetaStamp: String(raw?.metaStamp || ''),
@@ -124,6 +141,7 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
       features.likes,
       raw?.topic || null,
       raw?.dataNotice || '',
+      entryAliases || null,
     ]),
     communityFeatures: features, topic: raw?.topic || null,
   };

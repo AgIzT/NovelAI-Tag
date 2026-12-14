@@ -15,6 +15,8 @@ import { rebuildCommunity } from '../functions/_lib.js';
 import { writeNsfwZoneSettings } from '../functions/_community-hub.js';
 import { writeModerationSettings, MODERATION_REJECT_REASONS } from '../functions/_community-moderation.js';
 import { appealFields } from '../functions/_community-owner.js';
+import { linkSubmissions } from '../functions/_account-submissions.js';
+import { emailHash, maskEmail } from '../functions/_account.js';
 import { setStoreMode, writeRecord } from '../functions/_store.js';
 import { onRequestGet as community } from '../functions/api/community.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
@@ -276,7 +278,7 @@ const env = makeAccountEnv({
   COMMUNITY_DB:new SqliteD1(await readMigrations(...(adminPreview
     ? ['0001_community_likes.sql','0002_engagement_tombstones.sql','0003_favorites_pickup.sql','0004_submission_guards.sql',
       '0005_site_metrics.sql','0006_birthday_wishes.sql','0007_birthday_messages.sql','0008_community_submit_rate.sql',
-      '0009_submissions_feedback.sql','0010_admin_ops.sql']
+      '0009_submissions_feedback.sql','0010_admin_ops.sql','0011_community_merge.sql']
     : ['0001_community_likes.sql','0002_engagement_tombstones.sql','0004_submission_guards.sql']))),
   ASSETS:{fetch: request=>staticResponse(new URL(request.url).pathname)} });
 if (adminPreview) {
@@ -346,6 +348,66 @@ async function seedAiResults(now) {
   console.log('机审结果演示稿 ' + demos.length + ' 篇（机审已拨到「自动处理」）');
 }
 
+// 合并为套图演示：同一账号（UID 10088）几分钟内连发的三篇已公开稿，原图带 NovelAI 式参数（CFG、rescale 有一处不同），
+// 两位访客的喜欢有一个重叠。在新后台「已公开」里勾这三篇点「合并为套图」。
+function paramsPng(rgb, comment) {
+  const chunk = (name, payload) => {
+    const data = Buffer.from(payload);
+    const bytes = Buffer.alloc(data.length + 12);
+    bytes.writeUInt32BE(data.length); bytes.write(name,4);
+    data.copy(bytes,8); bytes.writeUInt32BE(crc32(bytes.subarray(4,-4)), bytes.length - 4);
+    return bytes;
+  };
+  const width = 120, height = 176, header = Buffer.alloc(13);
+  header.writeUInt32BE(width,0); header.writeUInt32BE(height,4); header[8] = 8; header[9] = 2;
+  const pixels = Buffer.alloc(height*(1+3*width));
+  for (let y=0; y<height; y++) for (let x=0; x<width; x++) {
+    const at=y*(1+3*width)+1+3*x; pixels[at]=rgb[0]-y/4; pixels[at+1]=rgb[1]-x/4; pixels[at+2]=rgb[2];
+  }
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),
+    chunk('tEXt','Software\0NovelAI'),chunk('tEXt','Comment\0'+JSON.stringify(comment)),
+    chunk('IDAT',deflateSync(pixels)),chunk('IEND',[])]);
+}
+async function seedMergeDemo(now) {
+  const userId = 'merge-demo-user';
+  const email = 'merge-demo@example.com';
+  await env.USER_DB.batch([
+    env.USER_DB.prepare('INSERT INTO users (id, email_hash, email_masked, created_at) VALUES (?, ?, ?, ?)')
+      .bind(userId, await emailHash(env, email), maskEmail(email), now - 86400000),
+    env.USER_DB.prepare('INSERT INTO account_numbers (uid, user_id, created_at) VALUES (?, ?, ?)').bind(10088, userId, now - 86400000),
+  ]);
+  const prompt = 'artist:wanke, artist:freng, photorealistic, glossy skin, dark background';
+  const posts = [
+    { title:'自制画风 · 一', images:[[[235,190,200], 7]] },
+    { title:'自制画风 · 二', images:[[[200,215,240], 7], [[190,235,210], 7]] },
+    { title:'自制画风 · 三', images:[[[240,220,180], 7.5]] },
+  ];
+  const ids = [];
+  for (const [i, post] of posts.entries()) {
+    const id = 'c0de0003-0000-4000-8000-' + String(i + 1).padStart(12, '0');
+    const createdAt = now - (50 - i * 4) * 60000;
+    const images = [];
+    for (const [n, [rgb, scale]] of post.images.entries()) {
+      const bytes = paramsPng(rgb, { prompt, uc:'lowres, bad hands', steps:28, sampler:'k_euler_ancestral', scale,
+        cfg_rescale: scale > 7 ? 0 : 0.3, width:832, height:1216, seed:1000 + i * 10 + n });
+      const key = 'community/img/' + id + '/' + (n + 1) + '.png';
+      const origKey = 'community/img/' + id + '/' + (n + 1) + '.orig.png';
+      await env.STRINGS_BUCKET.put(key, bytes, { httpMetadata:{ contentType:'image/png' } });
+      await env.STRINGS_BUCKET.put(origKey, bytes, { httpMetadata:{ contentType:'image/png' } });
+      images.push({ key, origKey, width:120, height:176, params:{ source:'NovelAI', via:'text', verified:true } });
+    }
+    await writeRecord(env, 'community', id, null, { status:'approved', record:{ id, title:post.title, prompt, negative:'lowres, bad hands',
+      category:['画风'], tags:i === 1 ? ['自制画风'] : [], comment:i === 1 ? '第二张换了配色。' : '', submitter:'合并演示', model:'NAI v4.5',
+      nsfw:false, createdAt, updatedAt:createdAt, reviewedAt:createdAt, publishedAt:createdAt, firstPublishedAt:createdAt, images } });
+    ids.push(id);
+  }
+  await linkSubmissions(env, ids, userId, 'admin');
+  const like = env.COMMUNITY_DB.prepare("INSERT INTO engagements (scope, item_id, kind, actor_id, created_at) VALUES ('community', ?, 'like', ?, ?)");
+  await env.COMMUNITY_DB.batch([like.bind(ids[0], 'demo-actor-a', now - 40 * 60000), like.bind(ids[0], 'demo-actor-b', now - 39 * 60000),
+    like.bind(ids[1], 'demo-actor-b', now - 30 * 60000), like.bind(ids[1], 'demo-actor-c', now - 29 * 60000)]);
+  console.log('合并为套图演示稿 3 篇（UID 10088，在「已公开」里）');
+}
+
 const now = Date.now();
 for (const [i,title] of fixedTitles.entries()) {
   const img = localPhotos[i];
@@ -363,6 +425,7 @@ for (const [i,title] of fixedTitles.entries()) {
 const returnExamples = await seedArtistReturnExamples(env, now);
 if (nsfwZone) await writeNsfwZoneSettings(env.STRINGS_BUCKET, true);
 if (adminPreview) await seedAiResults(now);
+if (adminPreview) await seedMergeDemo(now);
 await rebuildCommunity(env);
 const previewMeta = {id:'hub-demo-artist',title:'雨夜光影 · dairi',tags:'artist:dairi, rain, cityscape',
   negative:'lowres',rating:'safe',path:['场景'],image:'demo.jpg',original:'return.png',imageWidth:600,imageHeight:850};

@@ -1,8 +1,10 @@
 // 投稿详情抽屉：查看、编辑全部字段、按当前状态能做的操作。
 // 表单值记在草稿 S.drawerDraft 里（整页重画时不丢），点「保存修改」只把改过的字段发给 update。
 
-import { S, STATUS, CATS, REASONS, sub, cover, catOf } from '../state.js';
+import { S, STATUS, CATS, REASONS, sub, cover, catOf, putItems } from '../state.js';
 import { $, esc, day, when, toast, byline } from '../ui.js';
+import { v2Post } from '../api.js';
+import { pendingSaves } from '../queue.js';
 import { ph, openOriginal } from '../media.js';
 import { recheckParams } from '../params-check.js';
 import { bus } from '../bus.js';
@@ -39,6 +41,38 @@ function edits(s) {
   if ('tags' in out) out.tags = draft.tags.split(/[,，]/).map(tag => tag.trim()).filter(Boolean);
   if ('refEntry' in out && !out.refEntry) out.refEntry = null;
   return out;
+}
+
+// 合并出来的套图：列出原来的几篇，已公开或已下架时能拆回。被并掉的稿：指向套图；套图还认它时不能恢复或永久删除。
+const canSplit = s => !!s.merge && ['approved', 'hidden'].includes(s.status) && !s.withdrawnAt;
+const actsFor = s => (s.mergeLocked ? [] : ACTS[s.status] || []);
+
+function mergeNote(s) {
+  if (s.merge) {
+    const titles = s.merge.sources.map(one => `「${esc(one.title || one.id)}」`).join('');
+    return `<div class="block"><div class="note plain"><b>由 ${s.merge.sources.length + 1} 篇合并</b>：${when(s.merge.at)}，并进了${titles}</div></div>`;
+  }
+  if (!s.mergedInto) return '';
+  const target = `「${esc(s.mergedInto.title || s.mergedInto.id)}」`;
+  return `<div class="block"><div class="note plain"><b>已合并到${target}</b>：${when(s.mergedInto.at)}。${s.mergeLocked
+    ? `要恢复这篇，到那张套图点「拆回」。<button class="btn sm ghost" data-open="${esc(s.mergedInto.id)}">打开套图</button>`
+    : '那张套图已经拆回或永久删除，这篇可以照常恢复。'}</div></div>`;
+}
+
+async function split(s) {
+  if (pendingSaves()) { toast('还有改动在保存，等保存完再拆回'); return; }
+  const n = s.merge.sources.length + 1;
+  if (!confirm(`拆回「${s.title}」？套图回到合并前的 ${n} 篇，喜欢也还回原来那篇。合并之后改过的标题、说明、分类和标签会回到合并前。`)) return;
+  try {
+    const data = await v2Post('split', { id: s.id });
+    putItems(data.items);
+    S.drawerDraft = null;
+    toast(`已拆回为 ${data.items.length} 篇`);
+    bus.refreshOverview();
+    bus.go(S.page); // 重取当前列表：拆回的几篇回到原来的分组
+  } catch (error) {
+    toast(`没有拆回：${error.message}`);
+  }
 }
 
 export const isOpen = () => !!S.drawerId;
@@ -87,6 +121,7 @@ export function render() {
       <div style="max-width:220px">${ph(s.images[d.coverIndex] || cover(s))}</div>
       <div class="meta" style="margin-top:8px"><span>${esc(byline(s))}</span><span>${day(s.createdAt)}</span><span>${s.images.length} 张</span>
         <button class="btn sm ghost" data-act="drawer-original">原图</button></div>
+      ${mergeNote(s)}
       ${s.withdrawnAt ? `<div class="block"><div class="note amber"><b>作者已撤回</b>：${when(s.withdrawnAt)}</div></div>` : ''}
       ${s.publicReason ? `<div class="block"><div class="note ${s.status === 'rejected' ? 'red' : 'plain'}"><b>${s.status === 'rejected' ? '退回原因' : '之前的退回原因'}</b>：${esc(s.publicReason)}</div></div>` : ''}
       ${s.adminNote ? `<div class="block"><div class="note plain"><b>管理备注</b>：${esc(s.adminNote)}</div></div>` : ''}
@@ -112,7 +147,7 @@ export function render() {
         ? s.images.map((image, index) => `<div style="margin-top:${index ? 10 : 0}px"><small class="muted">第 ${index + 1} 张</small>${paramsBlock(s, index)}</div>`).join('')
         : paramsBlock(s, 0)}</div>
     </div>
-    <div class="drawer-foot">${(ACTS[s.status] || []).map(([key, label, cls]) => `<button class="btn ${cls}" data-dact="${key}">${label}</button>`).join('')}<span class="grow"></span>
+    <div class="drawer-foot">${actsFor(s).map(([key, label, cls]) => `<button class="btn ${cls}" data-dact="${key}">${label}</button>`).join('')}${canSplit(s) ? '<button class="btn" data-act="drawer-split">拆回</button>' : ''}<span class="grow"></span>
       <button class="btn primary" data-act="drawer-save">保存修改</button></div>`;
 }
 
@@ -169,6 +204,7 @@ export function click(event) {
   if (t.dataset.cover) { event.preventDefault(); S.drawerDraft.coverIndex = +t.dataset.cover; render(); return true; }
   switch (t.dataset.act) {
     case 'drawer-close': close(); return true;
+    case 'drawer-split': if (s) split(s); return true;
     case 'drawer-save': if (s) { saveEdits(s); bus.render(); } return true;
     case 'drawer-original': if (s) openOriginal(s.images[S.drawerDraft?.coverIndex ?? 0] || cover(s), s.title); return true;
     default: return false;

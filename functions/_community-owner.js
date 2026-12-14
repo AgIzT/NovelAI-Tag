@@ -39,11 +39,14 @@ export function aiRejected(record, status) {
 
 // stage 是审核进度代号（见 _community-moderation.js 的 ownerReviewStage），调用方按当前机审开关算好传进来；
 // amendmentMode 是修改审开关，用来算公开稿那份修改的阶段。
+// 维护者在后台把它和作者的其它稿合成了一张套图：status 报 merged，带上套图的 ID、标题和一共几篇。
 export function ownerReceipt({ record, status }, stage = '', amendmentMode = 'off') {
-  const state = record.withdrawnAt ? 'withdrawn' : status;
+  const into = !record.withdrawnAt && status === 'deleted' && record.mergedInto?.id ? record.mergedInto : null;
+  const state = record.withdrawnAt ? 'withdrawn' : into ? 'merged' : status;
   const category = Array.isArray(record.category) ? (record.category[0] || '') : String(record.category || '');
   const imageCount = Array.isArray(record.images) ? record.images.length : 0;
   return { id: record.id, title: record.title, comment: record.comment, status: state, stage,
+    ...(into ? { mergedInto: { id: String(into.id), title: String(into.title || ''), count: Number(into.count) || 0 } } : {}),
     category, imageCount, anonymous: Boolean(record.anonymous || record.anonymizedAt),
     ...(record.ownerDismissedAt ? { dismissed: true } : {}),
     ...(state === 'withdrawn' && restorable(record) ? { restorable: true } : {}),
@@ -68,8 +71,9 @@ export function restorable(record) {
 }
 
 // 调用方在一篇或一批权威记录写完后重建公开列表；失败后可用同一凭据重试。
+// 已并进套图的稿不单独撤回：要撤回的是那张套图。
 export async function withdrawSubmission(env, found) {
-  if (found.record.withdrawnAt) return found;
+  if (found.record.withdrawnAt || (found.status === 'deleted' && found.record.mergedInto)) return found;
   found = await recoverLegacyPublicHistory(env, found);
   const record = await moveCommunityRecord(env, found, 'deleted', {
     fields: { withdrawnAt: Date.now(), previousStatus: found.status }, rebuild: false,
