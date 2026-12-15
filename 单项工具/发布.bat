@@ -31,6 +31,9 @@ if errorlevel 1 (
 echo == Checking admin UI ==
 call node admin-ui\build.mjs
 if errorlevel 1 goto :fail
+echo == Checking my submissions UI ==
+call node admin-ui\build.mjs --submissions
+if errorlevel 1 goto :fail
 
 echo == Publishing program updates to GitHub - Cloudflare will auto-deploy ==
 call git add -A

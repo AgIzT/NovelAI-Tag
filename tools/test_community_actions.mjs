@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { mergeRecords, makeItem, statusCounts, filterItems, legacyLinks } from '../submissions-ui/src/model.js';
+import { assessEdit, draftFrom, editPayload } from '../submissions-ui/src/edit.js';
 
 const moduleUrl = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 const stripImports = source => source.replace(/^import .*?;\r?\n/gm, '');
@@ -116,63 +118,103 @@ ${actionsSource}`));
   click();
   assert.equal(requests, 2, '后台关闭喜欢后，已渲染按钮也不能再发请求');
 
-  const list = { innerHTML: '' };
-  const panel = new Button();
-  panel.isConnected = false;
-  panel.querySelector = selector => selector === '.my-submissions-list' ? list : new Button();
-  panel.querySelectorAll = () => [];
-  const opened = [];
-  const closed = [];
-  globalThis.document = {
-    activeElement: null,
-    createElement: () => panel,
-    addEventListener() {},
-    body: { appendChild: node => { node.isConnected = true; } },
-    querySelectorAll: () => [],
+  // 与浏览器共用同一份数据模型。Node 不依赖 npm 或 DOM 模拟框架。
+  const legacy = [{ id: 'public-a', title: '我的作品' }, { id: 'local', title: '旧标题' }];
+  const receipts = new Map([['local', { id: 'local', ownerToken: 'test', title: '本机标题', createdAt: 3 }]]);
+  const cloud = [
+    { id: 'local', title: '云端标题', status: 'approved', createdAt: 3, amendment: { state: 'pending', fields: ['title'] } },
+    { id: 'denied', title: '待复审', status: 'rejected', aiRejected: true, createdAt: 2 },
+    { id: 'merged', title: '已合并', status: 'merged', createdAt: 1 },
+  ];
+  const rows = mergeRecords(legacy, receipts, cloud);
+  assert.equal(rows.length, 4);
+  const local = rows.find(row => row.id === 'local');
+  assert.equal(local.ownerToken, 'test');
+  assert.equal(local.title, '云端标题');
+  const catalog = { entries: new Map([['local', { nsfw: true, image: 'https://example.invalid/x' }]]),
+    zoneOpen: true, canPreview: () => false, nsfwVisible: false, likesEnabled: true };
+  const items = rows.filter(row => row.accountOwned).map(row => makeItem(row, new Map(), catalog, true));
+  assert.deepEqual(statusCounts(items, true), { all: 3, approved: 1, pending: 1, attention: 1, rejected: 1, archived: 1 });
+  assert.equal(items[0].thumb, '', '被分级隐藏的作品不能加载缩略图');
+  assert.equal(items[0].publicEntry, null);
+  assert.equal(items[2].canManage, false, '合并来源禁止管理操作');
+  const opts = { catalog, query: '云端', filter: 'pending', account: { user: {} } };
+  assert.deepEqual(filterItems(items, opts).map(it => it.row.id), ['local']);
+  assert.equal(filterItems(items, { ...opts, zone: 'nsfw' }).length, 0);
+
+  const data = {
+    scope: 'amend', canByline: false, limits: { tags: 2 }, images: ['a', 'b'],
+    fields: { title: '旧的修改', comment: '原说明', category: '画风', tags: ['秋'], anonymous: true, coverIndex: 0 },
+    published: { title: '原稿', comment: '原说明', tags: ['秋'] }, prompt: 'cloud',
   };
-  globalThis.__communityActionsTest.opened = opened;
-  globalThis.__communityActionsTest.closed = closed;
-  const submissionsSource = stripImports(await readFile(new URL('../site/assets/community/my-submissions.js', import.meta.url), 'utf8'));
+  const start = draftFrom(data);
+  const editor = { data, start, draft: { ...start } };
+  assert.equal(assessEdit(editor).valid, false);
+  Object.assign(editor.draft, { category: '人物', anonymous: false, coverIndex: 1, prompt: 'test', tags: '秋，秋' });
+  let info = assessEdit(editor);
+  assert.deepEqual(editPayload(editor, info.changes), { category: '人物', coverIndex: 1 },
+    '公开稿提示词、无权限署名与去重后不变的标签不能送出');
+  assert.equal(info.note.review, false);
+  editor.draft.title = '原稿';
+  info = assessEdit(editor, { state: 'pending' });
+  assert.equal(info.success, '已撤销修改');
+  assert.match(info.note.text, /撤销待审核/);
+  editor.draft.title = '新标题';
+  assert.equal(assessEdit(editor).note.review, true);
+  data.scope = 'full';
+  editor.draft.prompt = '  ';
+  assert.equal(assessEdit(editor).valid, false);
+  editor.draft.prompt = '  cloud, sky  ';
+  editor.draft.tags = '秋，雾, 光';
+  assert.match(assessEdit(editor).errors.tags, /最多 2 个/);
+  editor.draft.tags = '秋，雾, 秋';
+  info = assessEdit(editor);
+  assert.equal(info.valid, true);
+  assert.deepEqual(editPayload(editor, info.changes), {
+    title: '新标题', category: '人物', coverIndex: 1, tags: ['秋', '雾'], prompt: '  cloud, sky  ',
+  });
+
+  const panel = new Button();
+  panel.classList = { contains: name => name === 'show' };
+  const opened = [], closed = [], routed = [];
+  globalThis.document = {
+    activeElement: null, createElement: () => panel, addEventListener() {},
+    body: { appendChild: node => { node.isConnected = true; } },
+  };
+  Object.assign(globalThis.__communityActionsTest, { opened, closed });
+  const submissionsSource = stripImports(await readFile(new URL('../site/assets/community/submissions-host.js', import.meta.url), 'utf8'));
   const submissions = await import(moduleUrl(`
 const bindBackdropDismiss = () => {};
 const configureMask = () => {};
-const ownerRecords = () => new Map();
-const submissionAccountState = () => ({ available:false, user:null });
 const isEntryNsfw = () => false;
 const isR18gEntry = () => false;
 const communitySource = { peek: () => null };
 const state = { allowNsfw: false };
-const trapFocus = () => {};
 const openMask = (...args) => globalThis.__communityActionsTest.opened.push(args);
 const closeMask = (...args) => globalThis.__communityActionsTest.closed.push(args);
-const readOwnedRecords = () => [{ id: 'public-a', title: '我的作品', createdAt: 1 }];
-const escHtml = value => String(value);
 ${submissionsSource}`));
-  let allowOpen = false;
-  const routed = [];
-  submissions.initMySubmissions({
+  let allowOpen = false, bridge;
+  const options = {
     getEntries: () => entries,
     openEntry: (entry, options) => { routed.push({ entry, options }); return allowOpen; },
-  });
+    mount: (root, actions) => { assert.equal(root, panel); bridge = actions; return {}; },
+  };
+  submissions.initMySubmissions(options);
   assert.equal(panel.className, 'community-mask community-action-mask');
-  assert.match(list.innerHTML, /已公开/);
-  assert.match(list.innerHTML, /更早的投稿没有管理凭据/);
+  const links = () => legacyLinks(rows, '', bridge.catalog().entries);
+  assert.deepEqual(links(), [{ id: 'public-a', title: '我的作品', readable: true }]);
   submissions.openMySubmissions(null, { historyMode: 'replace' });
   assert.deepEqual(opened.at(-1)?.[2], { historyMode: 'replace' }, '投稿成功后查看我的投稿应替换当前历史层');
-  const row = new Button();
-  row.removeAttribute = key => row.attributes.delete(key);
-  row.dataset.mySubmissionId = 'public-a';
-  const clickRow = () => panel.listeners.get('click')({ target: { closest: () => row } });
-  await clickRow();
+  await bridge.showEntry('public-a');
   assert.equal(closed.length, 0, '主站分级拒绝打开时不能关闭我的投稿面板');
   assert.equal(routed.at(-1)?.options.consumeLayer, true);
   allowOpen = true;
-  await clickRow();
+  await bridge.showEntry('public-a');
   assert.deepEqual(closed.at(-1)?.[1], { historyMode: 'none' }, '详情路由消费历史层后不能再触发 Back');
   entries = [];
-  submissions.renderMySubmissions();
-  assert.match(list.innerHTML, /尚未公开/);
-  assert.doesNotMatch(list.innerHTML, /is-published/);
+  assert.equal(links()[0].readable, false);
+  await bridge.showEntry('public-a');
+  assert.equal(routed.length, 2, '已下架的词条不能打开');
 } finally {
   globalThis.document = originalDocument;
   globalThis.localStorage = originalStorage;

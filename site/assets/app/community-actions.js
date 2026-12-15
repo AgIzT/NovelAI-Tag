@@ -1,11 +1,12 @@
 import { toast } from './feedback.js';
-import { isMaskOpen } from './modal.js';
-import { topHistoryLayerId } from './browser-history.js';
+import { closeMask } from './modal.js';
+import { getHistoryNavigationVersion, topHistoryLayerId } from './browser-history.js';
 import { setButtonBusy } from './ui-motion.js';
 import { createLikeButton, patchLikeControls } from '../community/likes.js';
 
 let actions = { getEntries: () => [], openEntry: () => false, refreshEntries: null };
 let dialogsPromise = null;
+let submissionsPromise = null;
 let initialized = false;
 let opening = false;
 
@@ -56,19 +57,53 @@ export async function ensureDialogs() {
     dialogsPromise = Promise.all([
       import('../community/submit-dialog.js'),
       import('../community/submit.js'),
-      import('../community/my-submissions.js'),
-    ]).then(async ([fragment, submit, submissions]) => {
+    ]).then(async ([fragment, submit]) => {
       await fragment.mountSubmitDialog();
       submit.initSubmitDialog({
-        onSubmitted: () => submissions.renderMySubmissions(),
+        onSubmitted: () => submissionsPromise?.then(panel => panel.refreshOpenMySubmissions()).catch(() => {}),
       });
+      return { submit };
+    }).catch(error => {
+      dialogsPromise = null;
+      throw error;
+    });
+  }
+  return dialogsPromise;
+}
+
+// 先加载目标，再替换当前历史层。下载失败或用户在等待时返回，均不抢走当前页面。
+async function composeFromSubmissions(button) {
+  if (opening) return;
+  const panel = document.getElementById('mySubmissionsPanel');
+  opening = true;
+  setButtonBusy(button, true);
+  try {
+    const { submit } = await ensureDialogs();
+    if (!panel?.classList.contains('show')) return;
+    const trigger = document.querySelector('#communityCodexActions:not([hidden]) [data-open-submit]')
+      || document.getElementById('communityHubEntry') || button;
+    closeMask(panel, { historyMode: 'none' });
+    submit.openSubmitDialog(trigger, { historyMode: 'replace' });
+  } catch (error) {
+    console.warn('投稿表单加载失败', error);
+    toast('暂时无法打开，稍后重试', '!');
+  } finally {
+    opening = false;
+    setButtonBusy(button, false);
+  }
+}
+
+function ensureSubmissions() {
+  if (!submissionsPromise) {
+    submissionsPromise = Promise.all([
+      import('../community/submissions-host.js'),
+      import('../community/generated/my-submissions.js'),
+      import('../community/dialog-shared.js').then(dialogs => dialogs.loadDialogStyles()),
+    ]).then(([submissions, ui]) => {
       submissions.initMySubmissions({
+        mount: ui.mountSubmissions,
         getEntries: () => actions.getEntries(),
-        openSubmit: trigger => {
-          const triggerEl = document.querySelector('#communityCodexActions:not([hidden]) [data-open-submit]')
-            || document.getElementById('communityHubEntry') || trigger;
-          submit.openSubmitDialog(triggerEl, { historyMode: 'replace' });
-        },
+        openSubmit: composeFromSubmissions,
         openEntry: async (entry, options) => {
           try {
             return await actions.openEntry(entry, options);
@@ -79,13 +114,13 @@ export async function ensureDialogs() {
           }
         },
       });
-      return { submit, submissions };
+      return submissions;
     }).catch(error => {
-      dialogsPromise = null;
+      submissionsPromise = null;
       throw error;
     });
   }
-  return dialogsPromise;
+  return submissionsPromise;
 }
 
 async function openAction(button, kind) {
@@ -93,18 +128,25 @@ async function openAction(button, kind) {
   opening = true;
   setButtonBusy(button, true);
   const fromMore = button.dataset.more === 'submissions';
+  const navigation = getHistoryNavigationVersion();
   const accountTrigger = fromMore ? document.getElementById('moreBtn')
     : button.dataset.pop === 'submissions' ? document.querySelector('[data-account-btn]') : null;
   try {
-    const { submit, submissions } = await ensureDialogs();
     if (kind === 'submit') {
+      const { submit } = await ensureDialogs();
       submit.openSubmitDialog(button);
       return;
     }
     // 每次检查公开状态时请求现行列表，避免把已下架的投稿继续标为已发布。
-    await actions.refreshEntries?.();
-    const replacing = isMaskOpen(document.getElementById('submitMask'));
-    if (replacing) submit.closeSubmitDialog({ historyMode: 'none' });
+    const previous = document.getElementById('submitMask');
+    const replacing = previous?.classList.contains('show');
+    const [submissions] = await Promise.all([ensureSubmissions(), actions.refreshEntries?.()]);
+    if (navigation !== getHistoryNavigationVersion()) return;
+    if (replacing) {
+      if (!previous.classList.contains('show')) return;
+      const { submit } = await dialogsPromise;
+      submit.closeSubmitDialog({ historyMode: 'none' });
+    }
     const trigger = replacing
       ? document.querySelector('#communityCodexActions:not([hidden]) [data-open-submit]') || document.getElementById('communityHubEntry') || button : accountTrigger || button;
     const replaceMenu = fromMore && topHistoryLayerId() === 'more-menu';
@@ -132,9 +174,10 @@ export function initCommunityActions(options = {}) {
   document.addEventListener('community:updated', event => {
     if (event?.detail?.likesOnly) {
       for (const entry of event.detail.updatedEntries || []) patchLikeControls(entry);
+      submissionsPromise?.then(panel => panel.refreshOpenMySubmissions({ catalogOnly: true })).catch(() => {});
       return;
     }
     // 刷新已打开面板的私有回执。未打开面板时不加载模块或查询回执。
-    dialogsPromise?.then(({ submissions }) => submissions.refreshOpenMySubmissions()).catch(() => {});
+    submissionsPromise?.then(panel => panel.refreshOpenMySubmissions()).catch(() => {});
   });
 }

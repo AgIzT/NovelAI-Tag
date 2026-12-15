@@ -3,17 +3,25 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const root = import.meta.dirname;
-const target = resolve(root, '../site/assets/admin2/generated/admin.js');
+// 两个独立入口共用锁文件与构建工具，各自核对源码、生成单文件。Pages 不运行 npm。
+const submissions = process.argv.includes('--submissions');
+const name = submissions ? '我的投稿' : '管理后台';
+const source = submissions ? '../submissions-ui/src' : 'src';
+const command = 'node admin-ui/build.mjs' + (submissions ? ' --submissions' : '');
+const target = resolve(root, '../site/assets/', submissions
+  ? 'community/generated/my-submissions.js' : 'admin2/generated/admin.js');
 const text = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const sha = data => createHash('sha256').update(data).digest('hex');
 const inputs = ['build.mjs', 'package.json', 'package-lock.json'];
 
 function sourceHash() {
-  const files = readdirSync(join(root, 'src'), { recursive: true, withFileTypes: true })
+  const dir = join(root, source);
+  const files = readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile())
-    .map(entry => join(entry.parentPath, entry.name).slice(root.length + 1).replaceAll('\\', '/'))
+    .map(entry => source + '/' + join(entry.parentPath, entry.name).slice(dir.length + 1).replaceAll('\\', '/'))
     .sort();
   return sha(JSON.stringify([...inputs, ...files].map(path => [path, sha(text(join(root, path)))])));
 }
@@ -34,6 +42,8 @@ async function compile(hash) {
   const result = await build({
     root, configFile: false, envDir: false, publicDir: false, logLevel: 'warn',
     plugins: [vue()],
+    // 我的投稿在相邻源码目录，显式使用同一份 Vue 运行时依赖。
+    resolve: submissions ? { alias: { vue: fileURLToPath(import.meta.resolve('vue/dist/vue.runtime.esm-bundler.js')) } } : {},
     define: { 'process.env.NODE_ENV': '"production"' },
     build: {
       write: false, target: 'es2020',
@@ -42,14 +52,14 @@ async function compile(hash) {
         external: id => id.startsWith('@site/'),
         output: { paths: id => id.replace(/^@site\//, '../../') },
       },
-      lib: { entry: join(root, 'src/entry.js'), formats: ['es'] },
+      lib: { entry: join(root, source, 'entry.js'), formats: ['es'] },
     },
   });
   const outputs = [result].flat().flatMap(bundle => bundle.output);
   const chunk = outputs[0];
-  if (outputs.length !== 1 || chunk.type !== 'chunk' || !chunk.exports.includes('mountAdmin')
+  if (outputs.length !== 1 || chunk.type !== 'chunk' || !chunk.exports.includes(submissions ? 'mountSubmissions' : 'mountAdmin')
       || chunk.imports.some(path => !path.startsWith('../../')) || chunk.dynamicImports.length) {
-    throw Error('后台应只生成一个 ES 模块，请检查资源和依赖。');
+    throw Error(name + '应只生成一个 ES 模块，请检查资源和依赖。');
   }
   const license = text(join(root, 'node_modules/vue/LICENSE')).trim();
   const body = '/*! Vue\n' + license + '\n*/\n' + chunk.code.trimEnd() + '\n';
@@ -59,16 +69,16 @@ async function compile(hash) {
   const tmp = target + '.' + process.pid + '.tmp';
   writeFileSync(tmp, stamp(hash, body) + '\n' + body, { flag: 'wx' });
   renameSync(tmp, target);
-  console.log('已生成管理后台 (' + Buffer.byteLength(body) + ' bytes)');
+  console.log('已生成' + name + ' (' + Buffer.byteLength(body) + ' bytes)');
 }
 
 async function main(mode) {
   const hash = sourceHash();
   if (mode !== '--force' && isCurrent(hash)) {
-    console.log(mode === '--check' ? 'admin UI bundle: PASS' : '管理后台已是最新版本。');
+    console.log(mode === '--check' ? (submissions ? 'submissions' : 'admin') + ' UI bundle: PASS' : name + '已是最新版本。');
     return;
   }
-  if (mode === '--check') throw Error('管理后台产物缺失或过期，请运行 node admin-ui/build.mjs。');
+  if (mode === '--check') throw Error(name + '产物缺失或过期，请运行 ' + command + '。');
   // --force 给已安装依赖的开发环境使用。双击入口只在产物过期时按锁文件准备依赖。
   if (mode !== '--force') {
     execSync('npm ci --include=dev --ignore-scripts --no-fund --no-audit --prefer-offline',
@@ -77,7 +87,7 @@ async function main(mode) {
   await compile(hash);
 }
 
-main(process.argv[2]).catch(error => {
-  console.error('后台构建失败：' + error.message);
+main(process.argv.slice(2).find(arg => arg !== '--submissions')).catch(error => {
+  console.error(name + '构建失败：' + error.message);
   process.exitCode = 1;
 });

@@ -146,14 +146,15 @@
 
 - `test_community_composer.mjs` 用合成 PNG 字段、JPEG/WebP EXIF 字节和 multipart 检查角色原始序号、模型识别、逐图草稿、两种授权和手动回填。
 
-- `verify_community_codex.py` 用独立 Chrome 和本机内存投稿夹具，验证顶栏入口、精选与分类、旧链接同图、喜欢、收藏迁移、撤回后刷新和故障重试。桌面与手机视口证据在 `output/playwright/community-hub/`。
+- `verify_community_codex.py` 用独立 Chrome 和本机内存投稿夹具，验证顶栏入口、精选与分类、旧链接同图、喜欢、收藏迁移、撤回后刷新和故障重试。模拟接口提供 `view=meta`，聚焦回归按模块常量推进夹具时钟越过缓存和冷却期。桌面与手机视口证据在 `output/playwright/community-hub/`。
 - `verify_community_main_surfaces.py [--out-dir 目录]` 在临时 Chrome 与本机只读法典预览中验桌面、手机的双态入口、选书器、动态、全站零结果和中转站，记录各动作的 API 请求、截图及汇总。投稿器只打开确认，测试期间不送稿。
 - `verify_community_composer.py` 用独立 Chrome 与回环夹具验证普通法典和全站零结果页拖粘图片时不打开面板、从「更多」打开查参后可拖图读取、在广场拖粘可开投稿草稿。另验中转站、输入框和弹层的拖粘行为、话题标签、套图与拆条重试、作者草稿、撤回和快审按键。截图默认位于 `output/playwright/community-composer/`。
 - `verify_community_return.py` 启动一次性的 `community_hub_preview.mjs` 与独立 Chrome，通过真实 Pages handlers 验证从 V5 单画师例图返图、另一来源例图共享展示、精选、逐图角色词、改说明重审及撤回。截图位于 `output/playwright/community-return/`。两个用例均在回环试用环境中提交图片和审核，结束后关闭所启进程。
 
 测试文件也属于全量台账，按子系统分组；运行组合由被改功能的完成标准或对应 Playbook 决定。
 
-- 八页管理后台由 `../admin-ui/build.mjs` 构建。默认用 Node 内置模块核对源码和产物摘要，过期时在 `admin-ui/` 执行 `npm ci` 并替换 `site/assets/admin2/generated/admin.js`。`--check` 只读，不安装依赖（quick / ci），`--force` 用已装依赖重新构建。Windows 的 `test_publish_entrypoints.py` 用模拟 Node、Git、Python 核对预览、发布及构建失败路径。
+- 从仓库根运行 `node admin-ui/build.mjs` 构建后台，追加 `--submissions` 则仅构建 `submissions-ui/src/` 的「我的投稿」。两者各自核对摘要，过期时在 `admin-ui/` 执行 `npm ci` 后分别生成 `site/assets/admin2/generated/admin.js`、`site/assets/community/generated/my-submissions.js`。`--check` 只读离线核验（quick / ci），`--force` 用已装依赖重新构建。Windows 的 `test_publish_entrypoints.py` 用模拟命令核对两种双击预览、程序发布及构建失败路径。
+- 我的投稿浏览器回归单独运行。以 `node tools/community_hub_preview.mjs --admin --nsfw-zone --port 0` 启动一次性本机内存库，Playwright CLI 打开终端给出的共创 URL，再从仓库根执行 `playwright-cli run-code --filename=submissions-ui/entry-smoke.pw.js`。同目录的 `list`、`editor`、`account`、`access`、`layout`、`recovery`、`lifecycle` 各有同后缀脚本，覆盖列表和预读、编辑与慢请求、切号与修改审、分级和历史、触屏、断网重试、试投全流程。脚本只接受回环地址并使用独立浏览器上下文。最后一项实际写入本机临时库，退出预览即清空。布局截图在 `output/playwright/my-submissions/`。
 - `community_hub_preview.mjs --feedback --port 0` 在下文共创预览的内存 D1 与 R2 里补入反馈、生日留言、修改审、受保护的待复检图和待入典样本。双击 `单项工具/后台反馈预览.bat` 或选菜单 22 会先检查构建，再打开反馈页。八页共用演示口令，退出进程后清空。
 - 后台浏览器回归单独运行。启动一个全新的 `--feedback` 预览，用 Playwright CLI 打开终端所列的本机后台地址，再从仓库根执行 `playwright-cli run-code --filename=admin-ui/feedback-smoke.pw.js`。按同样方式运行 `shell-smoke.pw.js`、`submission-smoke.pw.js`、`review-smoke.pw.js` 和 `pagination-smoke.pw.js`，分别核对登录导航与页面切换、跨页编辑与改判、连续审核与撤回、分页与批量上限。这五组拦截 API 写请求。最后的 `merge-smoke.pw.js` 在本机内存库实际合并并拆回同一账号的三篇合成稿，检查封面、参数、旧链接、喜欢去重和来源锁。每个脚本都使用独立的浏览器上下文，只接受 `127.0.0.1` 的 `/admin`。
 
@@ -186,7 +187,7 @@
 - Python · 发布与安全：`test_build_share_index.py`、`test_sync_r2.py`、`test_card_images.py`、`test_publish_data_r2.py`、`test_publish_safety.py`、`test_publish_entrypoints.py`、`test_favorites_origin_migration_browser.py`、`test_python_tool_safety.py`、`test_lint_docs.py`。
 - Node · 首屏加载：`test_module_preload.mjs`（`index.html` 的 modulepreload 与模块入口的整张静态 import 图一致，漏写或多写都失败）、`test_initial_codex.mjs`（`init()` 与首屏预热共用的选书规则）、`test_image_queue.mjs`（卡片图片调度：可见先下限并发、屏外后下、撤队与取消、缓存直通、卡住让位）、`test_card_tier.mjs`（卡片小图档选档与网址）、`test_note_templates.mjs`（备注模板跨语言还原、今日画师名单与天数）。Python 侧对应 `test_codex_note_pack.py`（无损打包/幂等/还原、分享索引兼容）。首屏预热与内联数据源配置的接线在 `test_data_source.mjs`。前三项在 `run_project_checks.py` 的 quick 与 ci。
 - Node · 数据与路由：`test_entry_aliases.mjs`（同书套图合并的收藏、深链及分享门控）、`test_data_source.mjs`、`test_data_proxy.mjs`、`test_r2_proxy.mjs`、`test_share_backend.mjs`、`test_codex_route_compat.mjs`、`test_path_code.mjs`、`test_404_page.mjs`。
-- Node · 社区绘集：`test_community_codex.mjs` 核对分级、真实封面与原序逐图参数（quick / ci），`test_community_refresh_runtime.mjs` 核对审核与视图返回竞态，`test_community_codex_backend.mjs` 核对实时分享和旧链接，`test_community_hub_backend.mjs` 核对投稿、授权、撤改、话题、活动与通知（ci）。`test_community_actions.mjs` 核对喜欢的即时反馈、失败回滚与本机投稿入口（ci）。
+- Node · 社区绘集：`test_community_codex.mjs` 核对分级、真实封面与原序逐图参数（quick / ci），`test_community_refresh_runtime.mjs` 核对审核与视图返回竞态，`test_community_codex_backend.mjs` 核对实时分享和旧链接，`test_community_hub_backend.mjs` 核对投稿、授权、撤改、话题、活动与通知（ci）。`test_community_actions.mjs` 核对喜欢回滚、旧稿与管理凭据合并、筛选计数、编辑差异、分级与面板历史（quick / ci）。
 - Node · 共创与后台：`test_admin_community_backend.mjs`、`test_admin_feedback_backend.mjs`、`test_community_backend_low_risk.mjs`、`test_community_frontend.mjs`、`test_community_frontend_low_risk.mjs`、`test_community_likes_backend.mjs`、`test_community_submit_backend.mjs`、`test_community_router_url.mjs`（旧链接跳到主站并复原同一张图，ci）。`test_community_rebuild.mjs` 以真实 handler + 内存 R2 的确定性交错验证聚合条件写：已成功下架不被旧快照覆盖、首次创建、同毫秒同内容 ETag、重读重试、冲突耗尽错误传播及分页；纳入 runner 的 ci 组，不联网、不写生产，不替代真实 R2 平台验收。
 - Node · 记录存 D1：`test_d1_store.mjs` 验存储开关（r2 / freeze / d1）、停写、乐观锁、永久删除墓碑与重试、图片摘要查重、反馈分页与公开页，并对比改前改后每个后台操作的存储请求次数；`store-test-env.mjs` 让机审、共创广场、后台管理、投稿、账号五套接口测试带 `--store=d1` 再跑一遍（p1 / ci 的 `*_d1` 检查）。只用内存 R2 与 SQLite，不联网。
 - Node · 新后台接口：`test_admin_v2_backend.mjs` 验 `/api/admin/v2`：没口令 401、开关不是 d1 时 409、总览计数、列表筛选排序分页与 LIKE 转义、重复图提示、所属账号拼接、搜索、关联 / 解除的各种拦截（别的账号下、注销中、已永久删除、不存在）、法典词条编辑与清除、每个写操作留操作记录、机审结果五个分组（自动退回含作者请求复审、自动通过、转人工、改投 NSFW 区、被改判）的筛选计数与时间范围、已公开和已下架的稿也能退回，以及 USER_DB 0006 迁移前后数据不变。只用内存 R2 与 SQLite（p1 / ci）。

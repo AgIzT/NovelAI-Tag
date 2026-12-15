@@ -5,7 +5,7 @@ import { AVATAR_PRESETS, avatarInitial, findAvatarPreset } from '../app/account-
 
 const DEFAULT_AVATAR_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
 
-// 投稿表单和「我的投稿」编辑区的署名头像：匿名或未登录显示默认头像。
+// 投稿表单的署名头像。我的投稿由 Vue 组件 Avatar.vue 使用相同的资料工具渲染。
 export function bylineAvatarHtml(user, anonymous) {
   if (!user || anonymous) {
     return `<span class="acct-avatar is-default is-sm" aria-hidden="true">${DEFAULT_AVATAR_ICON}</span>`;
@@ -29,25 +29,7 @@ const channels = {text:'PNG 文本块', exif:'EXIF', stealth:'隐写'};
 const derivedLabels = {inpaint:'重绘', upscale:'放大'};
 const evidence = {画风:'画师串', 构图:'镜头词', 服装:'服装词', 动作:'动作词', 场景:'环境词', 人物:'人物或角色词'};
 
-// 投稿、读图弹窗的样式按需插入。返回加载完成的 Promise（最多等 0.5 秒），打开弹窗前先等它，
-// 否则第一次打开时弹窗比样式先出来，网速慢会闪一下没排版的表单。
-let dialogStylesPromise = null;
-export function loadDialogStyles() {
-  if (dialogStylesPromise) return dialogStylesPromise;
-  if (document.getElementById('communityDialogStyles')) return (dialogStylesPromise = Promise.resolve());
-  const css = document.createElement('link');
-  css.id = 'communityDialogStyles';
-  css.rel = 'stylesheet';
-  css.href = new URL('../community-composer.css', import.meta.url).href;
-  dialogStylesPromise = new Promise(resolve => {
-    const timer = setTimeout(resolve, 500);
-    const done = () => { clearTimeout(timer); resolve(); };
-    css.addEventListener?.('load', done, { once: true });
-    css.addEventListener?.('error', done, { once: true });
-  });
-  document.head.appendChild(css);
-  return dialogStylesPromise;
-}
+export { loadDialogStyles } from './dialog-shared.js';
 
 // 触屏没有拖放，空投稿框只说「点此选择」。
 export function pickImageLabel() {

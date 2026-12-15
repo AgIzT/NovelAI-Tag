@@ -7,6 +7,7 @@ fixture server; production services and the local data tree are never written.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import sys
 import threading
@@ -103,8 +104,14 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply({'available': True, 'dayCount': 1, 'weekCount': 2})
             if view == 'returns':
                 return self.reply({'entries': []})
-            return self.reply({'error': 'fixture offline'}, status=503) if Fixtures.fail_api else self.reply({
+            if Fixtures.fail_api:
+                return self.reply({'error': 'fixture offline'}, status=503)
+            stamp = hashlib.sha256(json.dumps(Fixtures.entries, sort_keys=True).encode()).hexdigest()
+            if view == 'meta':
+                return self.reply({'available': True, 'metaStamp': stamp, 'nsfwZone': False})
+            return self.reply({
                 'title': '社区绘集', 'entries': Fixtures.entries, 'features': {'likes': True},
+                'metaStamp': stamp,
                 'topic': {'title': '雾中街景', 'tag': '雾中街景'}, 'revision': str(len(Fixtures.requests))})
         if path.startswith('/api/') or path.startswith('/__edit__/'):
             return self.reply({'error': 'fixture only'}, status=404)
@@ -172,7 +179,15 @@ def main():
         cdp.command('Runtime.enable')
         disable_motion(cdp)
         install_error_capture(cdp)
-        seed = """try{if(!localStorage.getItem('qa-community-seeded')){
+        # 在数据源获取 Date.now 引用之前安装夹具时钟。只推进读缓存和聚焦冷却用的墙钟，
+        # 保持定时器、动画和真正的网络请求顺序。每次导航重新从零偏移开始。
+        seed = """(() => {
+          const now = Date.now;
+          let offset = 0;
+          Date.now = () => now() + offset;
+          window.qaAdvance = ms => { offset += ms; };
+        })();
+        try{if(!localStorage.getItem('qa-community-seeded')){
           localStorage.clear();localStorage.setItem('qa-community-seeded','1');
           localStorage.setItem('fadian-motion','off');localStorage.setItem('fadian-onboarding-v1-done','1');
           localStorage.setItem('fadian-dark-mode','light');localStorage.setItem('fadian-search-scope','codex');
@@ -223,6 +238,15 @@ def main():
 
         def list_ids():
             return state('state.list.map(entry=>entry.id)')
+
+        def focus_after_cooldown(*, full=False):
+            # 真实站点会合并短时间内的 focus 事件。模拟用户离开再回来，仍由站点处理刷新。
+            cdp.eval("""(async () => {
+              const config = await import('/assets/app/community-codex.js');
+              const ttl = config.%s;
+              window.qaAdvance(Math.max(ttl, config.COMMUNITY_VISIBLE_COOLDOWN_MS) + 1);
+              window.dispatchEvent(new Event('focus'));
+            })()""" % ('COMMUNITY_FULL_REFRESH_MS' if full else 'COMMUNITY_REFRESH_MS'))
 
         def wait_state(expression, label):
             return wait_for(cdp, f"(async()=>{{const{{state}}=await import('/assets/app/state.js');return {expression};}})()", label)
@@ -297,8 +321,8 @@ def main():
                         if (count === 1) await new Promise(resolve => { window.qaReleaseByline = resolve; });
                         return response;
                     };
-                    window.dispatchEvent(new Event('focus'));
                 })()""")
+                focus_after_cooldown(full=True)
                 wait_for(cdp, "typeof window.qaReleaseByline === 'function'", 'pre-save response held in flight')
                 Fixtures.entries[0]['submitter'] = '保存后署名'
                 cdp.eval("""document.dispatchEvent(new CustomEvent('community:owner-changed', { detail: { profile: true } }));
@@ -572,14 +596,14 @@ def main():
             click('#communityHubNav [data-my-submissions-open]')
             wait_for(cdp, "document.querySelector('[data-my-submission-id=\"qa-community-001\"]')?.disabled", 'withdrawn owned status')
             Fixtures.entries.append(copy.deepcopy(Fixtures.original[0]))
-            cdp.eval("window.dispatchEvent(new Event('focus'))")
+            focus_after_cooldown()
             wait_for(cdp, "document.querySelector('[data-my-submission-id=\"qa-community-001\"]')?.disabled === false", 'already open owned panel refresh')
             Fixtures.entries = [entry for entry in Fixtures.entries if entry['id'] != ENTRY_ID]
-            cdp.eval("window.dispatchEvent(new Event('focus'))")
+            focus_after_cooldown()
             wait_for(cdp, "document.querySelector('[data-my-submission-id=\"qa-community-001\"]')?.disabled", 'already open owned panel withdrawal')
             click('[data-my-submissions-close]')
             Fixtures.entries.append(fixture_entry(7, '刚通过审核的作品'))
-            cdp.eval("window.dispatchEvent(new Event('focus'))")
+            focus_after_cooldown()
             wait_state("state.codex.entries.some(entry=>entry.id==='qa-community-007')", 'approval refresh')
             visit('?c=community&view=favorites')
             assert ENTRY_ID not in list_ids()
@@ -592,13 +616,13 @@ def main():
         def unavailable_check():
             visit(f'?c=community&entry={ENTRY_ID}')
             Fixtures.fail_api = True
-            cdp.eval("window.dispatchEvent(new Event('focus'))")
+            focus_after_cooldown()
             try:
                 wait_state('!state.lightbox.entry && state.codex.entries.length === 0', 'API outage closes stale content')
                 assert ENTRY_ID not in list_ids()
             finally:
                 Fixtures.fail_api = False
-            cdp.eval("window.dispatchEvent(new Event('focus'))")
+            focus_after_cooldown()
             wait_state('state.codex.entries.length === 6', 'API recovered')
             return {'staleContentHidden': True, 'noFallbackResurrection': True, 'recovered': True}
 

@@ -25,7 +25,7 @@ export function saveOwnerRecord(record) {
   } finally { receiptsChanged(); }
 }
 
-// 服务器确认已永久删除的稿：凭据再也用不上，从本机删掉。
+// 服务器确认已移除或永久删除的稿，清理这篇的本机管理凭据。
 export function forgetOwnerRecord(id) {
   memory.delete(id);
   claimOutcomes.delete(id);
@@ -48,10 +48,10 @@ export function ownerRecords() {
   return records;
 }
 
-export function pendingClaimRecords(accountRows) {
+export function pendingClaimRecords(accountRows, receipts = ownerRecords()) {
   const linked = new Set(accountRows.map(row => row.id));
   const userId = submissionAccountState().user?.id;
-  return [...ownerRecords().values()].filter(row => !linked.has(row.id)
+  return [...receipts.values()].filter(row => !linked.has(row.id)
     && !(userId && lastClaimUser === userId && claimOutcomes.has(row.id)));
 }
 

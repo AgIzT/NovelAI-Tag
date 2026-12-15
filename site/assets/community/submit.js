@@ -7,7 +7,7 @@ import { state } from '../app/state.js';
 import { communitySource } from '../app/community-codex.js';
 import { readImageParams } from './png-metadata.js';
 import { rememberOwnedRecord } from '../app/local-ownership.js';
-import { COMMUNITY_SUBMISSIONS_KEY } from './my-submissions.js';
+import { COMMUNITY_SUBMISSIONS_KEY } from './dialog-shared.js';
 import { claimOutcomeLabel, claimOwnerRecords, saveOwnerRecord } from './owner-records.js';
 import { editProfileForSubmissions, loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
 import { effectiveDisplayName } from '../app/account-profile.js';
