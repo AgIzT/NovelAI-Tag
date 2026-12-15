@@ -10,7 +10,7 @@ async page => {
   const slow = gate(), gone = gate(), save = gate(), lateDraft = gate();
   tab.setDefaultTimeout(7000);
   const panel = tab.locator('#mySubmissionsPanel.show');
-  const edit = panel.locator('.msb-card [data-owner-action="edit"]');
+  const edit = panel.locator('.msb-drawer [data-owner-action="edit"]');
   const field = panel.locator('#ownerEditPrompt');
   const saveButton = panel.locator('[data-owner-action="save"]');
   const refresh = () => tab.evaluate(() => document.dispatchEvent(new CustomEvent('community:updated')));
@@ -34,9 +34,10 @@ async page => {
         return route.fulfill({ status:410, json:{ok:false,code:'GONE',error:'已删除'} });
       }
     } else if (body.action === 'draft') {
-      drafts++;
-      if (drafts === 1) await lateDraft.wait;
-      return route.fulfill({json:{ok:true, ...draft, prompt:drafts === 1 ? 'old' : draft.prompt}});
+      // 打开待审稿先预读一次，延迟的是第一次进入编辑时的请求。
+      const request = ++drafts;
+      if (request === 2) await lateDraft.wait;
+      return route.fulfill({json:{ok:true, ...draft, prompt:request === 2 ? 'old' : draft.prompt}});
     } else if (body.action === 'edit') {
       writes.push(body.fields);
       if (writes.length === 1) {
@@ -53,10 +54,12 @@ async page => {
       id, title:'原始标题', createdAt:Date.now(), ownerToken:'fixture',
     })), id);
     await tab.locator('#communityHubNav [data-my-submissions-open]').click();
+    await panel.locator('.msb-card').click();
+    await panel.locator('.msb-prompt-pre').first().waitFor();
     await edit.click();
     await panel.locator('.msb-loading-box').waitFor();
     await tab.keyboard.press('Escape');
-    await panel.locator('.msb-drawer [data-owner-action="edit"]').click();
+    await edit.click();
     await field.waitFor();
     lateDraft.release();
     check(await field.inputValue() === 'clouds', '重开草稿被旧请求覆盖');
@@ -122,7 +125,7 @@ async page => {
     await saveButton.click();
     await panel.getByText('已保存修改', {exact:true}).waitFor();
     check(writes.length === 2 && JSON.stringify(writes[0]) === JSON.stringify(writes[1]), '失败重试字段不一致');
-    await panel.locator('.msb-drawer [data-owner-action="edit"]').click();
+    await edit.click();
     await field.waitFor();
     approved = true;
     await refresh();

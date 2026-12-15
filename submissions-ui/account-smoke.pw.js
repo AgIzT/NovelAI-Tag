@@ -10,7 +10,7 @@ async page => {
   tab.on('pageerror', e => errors.push(e.message));
   const panel = tab.locator('#mySubmissionsPanel.show');
   const action = key => panel.locator('.msb-drawer [data-owner-action="' + key + '"]');
-  const card = id => panel.locator('.msb-card-media[data-ms-drawer="' + id + '"]');
+  const card = id => panel.locator('button.msb-card[data-ms-drawer="' + id + '"]');
   let current = '', linked = false, release, failNext = true, tally = 0;
   const held = new Promise(resolve => { release = resolve; });
   const work = {id:'public', status:'approved', createdAt: 3000, category:'画风', title:'广场的原版', imageCount:2, anonymous:false};
@@ -84,7 +84,8 @@ async page => {
     await panel.locator('[data-claim-report]').filter({hasText:'已加入账号'}).waitFor();
     await panel.locator('[data-claim-card]').waitFor({state:'hidden'});
     check(tally > 0 && await card('stale').count() === 0 && await panel.locator('.msb-card').count() === 2, '切换账号后混入旧数据或本机稿重复');
-    await panel.locator('.msb-card [data-owner-action="edit"][data-id="public"]').click();
+    await card('public').click();
+    await action('edit').click();
     await panel.locator('#ownerEditTitle').fill('修订版');
     check(await panel.locator('#ownerEditPrompt').count() === 0, '公开稿提示词应只读');
     await panel.locator('[data-cover="1"]').click();

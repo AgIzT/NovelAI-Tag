@@ -891,20 +891,24 @@
   grid-template-columns: repeat(auto-fill, minmax(218px, 1fr));
   gap: 14px;
 }
-/* 4 轨 CSS Subgrid（带显式回退）：保证同行卡片封面、标题、元信息、底栏齐平 */
+/* 整卡打开管理抽屉。封面下固定两行，特殊进度与日期共用第二行。 */
 .msb-card.compose-owner-record {
-  grid-row: span 4;
-  display: grid;
-  grid-template-rows: auto auto 1fr auto;
-  grid-template-rows: subgrid;
-  gap: 0;
+  --ui-press-scale: .98;
+  display: flex;
+  flex-direction: column;
+  appearance: none;
+  min-width: 0;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 15px;
   overflow: hidden;
   background: var(--card);
-  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  transition: var(--ui-control-transition);
 }
+.msb-card[data-ms-drawer] { cursor: pointer; }
 .msb-card.is-selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
 .msb-card.is-flash { animation: ownerRecordFlash var(--dur-story) var(--ease-out) calc(0ms - var(--flash-elapsed, 0ms)) backwards; }
 @keyframes ownerRecordFlash { from { box-shadow: 0 0 0 4px var(--accent-glow); } to { box-shadow: 0 0 0 0 transparent; } }
@@ -917,7 +921,6 @@
   padding: 0;
   border: 0;
   background: var(--tagbg);
-  cursor: pointer;
   overflow: hidden;
 }
 .msb-card-media .compose-owner-thumb {
@@ -951,31 +954,35 @@
 }
 .msb-media-pill.is-nsfw { background: color-mix(in srgb, var(--new) 82%, #000); }
 
-.msb-card-title-wrap { padding: 10px 12px 4px; min-width: 0; }
+.msb-card-title-wrap {
+  align-items: center; gap: 6px;
+  padding: 8px 11px 2px; min-width: 0;
+}
 .msb-card-title {
-  margin: 0; font: 750 13.5px/1.35 var(--font-ui); color: var(--text);
+  min-width: 0; margin: 0; font: 750 13.5px/1.35 var(--font-ui); color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.msb-card-body { padding: 0 12px 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.msb-card-hint {
+  display: inline-flex; align-items: center; gap: 1px;
+  color: var(--accent); font: 700 12px/1.35 var(--font-ui);
+}
+.msb-card-body { padding: 0 11px 8px; min-width: 0; }
 .msb-card-meta {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px;
-  font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
-}
-.msb-card-strip {
-  padding: 4px 8px; border-radius: 7px; font: 700 11px/1.4 var(--font-ui);
+  display: block;
+  font-size: 11px; line-height: 1.35; color: var(--muted); font-variant-numeric: tabular-nums;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.msb-card-strip.is-danger { background: var(--danger-soft); color: var(--danger-text); }
-.msb-card-strip.is-warn { background: var(--warn-soft); color: var(--warn-text); }
-.msb-card-strip.is-ok { background: var(--ok-soft); color: var(--ok-text); }
+.msb-card-meta.is-danger { color: var(--danger-text); }
+.msb-card-meta.is-warn { color: var(--warn-text); }
+.msb-card-meta.is-ok { color: var(--ok-text); }
 
-.msb-card-foot {
-  display: flex; align-items: center; gap: 6px;
-  padding: 8px 10px;
-  border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-  background: color-mix(in srgb, var(--tagbg) 45%, var(--card));
+/* 旧标签页可能还在用带独立操作区的 article，保留间距直到页面刷新。 */
+article.msb-card .msb-card-media { cursor: pointer; }
+article.msb-card .msb-card-strip {
+  margin-top: 4px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.msb-card-foot .msb-btn { flex: 1 1 auto; }
+article.msb-card .msb-card-foot { display: flex; gap: 6px; margin-top: auto; padding: 0 9px 8px; }
+article.msb-card .msb-card-foot .msb-btn { flex: 1; }
 
 /* 通用按钮与徽标 */
 .msb-btn {
@@ -991,10 +998,13 @@
 .msb-btn .ui-loader { --loader-size: 11px; margin: 0 5px 5px 0; }
 .msb-btn.is-primary {
   border-color: var(--accent); background: var(--accent); color: var(--on-accent);
-  box-shadow: 0 3px 10px var(--accent-glow);
 }
+.msb-btn.is-primary:not(.is-sm) { box-shadow: 0 3px 10px var(--accent-glow); }
 .msb-btn.is-ghost { border-color: transparent; background: transparent; color: var(--muted); padding-inline: 10px; }
-.msb-btn.is-danger-ghost { border-color: transparent; background: transparent; color: var(--muted); padding-inline: 10px; }
+.msb-btn.is-danger-ghost {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+  background: var(--card); color: var(--danger-text); padding-inline: 12px;
+}
 .msb-btn.is-danger { border-color: var(--danger); background: var(--danger); color: #fff; }
 
 .msb-badge {
@@ -1237,7 +1247,7 @@
     border-color: var(--accent); background: var(--accent); color: var(--on-accent); filter: brightness(1.06);
   }
   .msb-btn.is-ghost:not(:disabled):hover { border-color: transparent; background: var(--tagbg); color: var(--text); }
-  .msb-btn.is-danger-ghost:not(:disabled):hover { border-color: transparent; background: var(--danger-soft); color: var(--danger-text); }
+  .msb-btn.is-danger-ghost:not(:disabled):hover { border-color: var(--danger); background: var(--danger-soft); color: var(--danger-text); }
   .msb-btn.is-danger:not(:disabled):hover { border-color: var(--danger); background: var(--danger); color: #fff; filter: brightness(1.06); }
   .msb-kpi:hover { background: var(--tagbg); }
   .msb-card.compose-owner-record:hover { border-color: color-mix(in srgb, var(--accent) 48%, var(--line)); box-shadow: var(--shadow); }
@@ -1274,9 +1284,8 @@
   .msb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
   .msb-media-status { left: 6px; top: 6px; padding: 2px 7px; font-size: 10px; }
   .msb-media-badges { top: auto; bottom: 6px; right: 6px; }
-  .msb-card-title-wrap { padding: 8px 9px 3px; }
-  .msb-card-body { padding: 0 9px 7px; }
-  .msb-card-foot { padding: 7px 8px; }
+  .msb-card-title-wrap { padding: 6px 9px 2px; }
+  .msb-card-body { padding: 0 9px 6px; }
   .msb-stage { position: static; }
   .msb-drawer-host { inset: 0 0 36px 0; z-index: 15; }
   /* 底部提示条没有内容时高度为 0，抽屉贴到底，不留一道空缝 */
@@ -1288,14 +1297,19 @@
   /* 窄屏分档触控高度：小胶囊 34px / 行动作 38px / 主操作与关闭 42–44px */
   .msb-filter-pill, .my-submissions-panel .owner-edit .sub-cat { min-height: 34px; }
   .msb-btn { min-height: 38px; }
-  .msb-btn.is-primary { min-height: 42px; }
+  .msb-btn.is-primary:not(.is-sm) { min-height: 42px; }
   .community-action-mask .my-submissions-panel .dialog-close { width: 38px; height: 38px; min-height: 38px; }
   .my-submissions-panel .owner-edit .sub-field :is(input[type=text], textarea, textarea.mono) { font-size: 16px; }
 }
 @media (pointer: coarse) {
   .msb-filter-pill, .msb-seg-btn, .my-submissions-panel .owner-edit .sub-cat { min-height: 34px; }
   .msb-btn { min-height: 38px; }
-  .msb-btn.is-primary { min-height: 42px; }
+  .msb-btn.is-primary:not(.is-sm) { min-height: 42px; }
+  /* 复审等行内小按钮维持 28px，利用上下留白扩展为 44px 点击区。 */
+  .msb-callout-actions .msb-btn.is-sm { position: relative; }
+  .msb-callout-actions .msb-btn.is-sm::before {
+    content: ""; position: absolute; inset: 50% 0 auto; height: 44px; translate: 0 -50%;
+  }
   /* 提示带里的「登录」等是行内小动作，按胶囊档给 34px，字少时也不缩成圆球 */
   .my-submissions-panel [data-claim-card] .panel-action { min-height: 34px; padding-inline: 12px; }
   .msb-icon-btn, .community-action-mask .my-submissions-panel .dialog-close { width: 40px; height: 40px; min-height: 40px; }

@@ -27,6 +27,10 @@ const warning = computed(() => {
       <Action :item="item" :action="'confirm-' + p.confirm" class="is-danger" :aria-describedby="warning[0]">{{ warning[2] }}</Action>
     </div>
   </div>
+  <div v-else-if="!item.known" class="msb-drawer-foot">
+    <small class="msb-foot-note" role="status">{{ p.refreshing ? '正在查询投稿状态…' : '暂时无法获取投稿状态' }}</small>
+    <Action :item="item" action="refresh" :disabled="p.refreshing">重新查询</Action>
+  </div>
   <div v-else-if="item.canManage" class="msb-drawer-foot">
     <div class="msb-foot-actions">
       <Action :item="item" action="withdraw" class="is-danger-ghost" :aria-label="'撤回《' + item.title + '》'">撤回投稿</Action>

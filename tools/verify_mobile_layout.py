@@ -326,6 +326,42 @@ def s_hub(sw: Sweep) -> None:
     sw.measure('hub', topbar=True, cardFoot='#masonry .hub-card .card-foot', firstCard='#masonry .hub-card')
 
 
+@surface('submissions')
+def s_submissions(sw: Sweep) -> None:
+    # 只有机审退回才显示复审小按钮。只在当前预览页提供两条模拟回执，不提交投稿。
+    sw.open('?c=community', cards_ready('#masonry .hub-card'))
+    sw.cdp.eval("""(() => {
+      const rows = [
+        {id:'layout-pending', title:'傍晚的山谷', status:'pending', stage:'manual'},
+        {id:'layout-review', title:'海边的灯塔', status:'rejected', aiRejected:true, reason:'请核对图片与提示词'}
+      ];
+      const key = row => 'fadian-community-owner-v1:' + row.id;
+      for (const [i, row] of rows.entries()) localStorage.setItem(key(row),
+        JSON.stringify({id:row.id, title:row.title, ownerToken:'fixture', createdAt:Date.now()-i}));
+      const original = window.fetch;
+      window.fetch = (url, opts) => {
+        if (url !== '/api/community-owner') return original(url, opts);
+        const {id, action} = JSON.parse(opts.body);
+        const row = rows.find(r => r.id === id);
+        return Promise.resolve(Response.json({ok:Boolean(row && action === 'status'), ...row}));
+      };
+      window.clearLayoutReceipts = () => {
+        window.fetch = original;
+        rows.forEach(row => localStorage.removeItem(key(row)));
+      };
+    })()""")
+    try:
+        click(sw.cdp, '#communityHubNav [data-my-submissions-open]')
+        wait_for(sw.cdp, "Boolean(document.querySelector('.msb-card .state-rejected'))", 'review card')
+        settle(sw.cdp, 300)
+        sw.measure('submissions', firstCard='.msb-card')
+        click(sw.cdp, 'button.msb-card[data-ms-drawer="layout-review"]')
+        wait_for(sw.cdp, """Boolean(document.querySelector('.msb-drawer [data-owner-action="appeal"]'))""", 'appeal button')
+        settle(sw.cdp, 300)
+        sw.measure('submissions-appeal')
+    finally:
+        sw.cdp.eval('window.clearLayoutReceipts()')
+
 
 # 投稿窗口与读图窗口：两者的触控高度按控件角色各自定（小胶囊 30 / 34px），
 # 12-08 曾因通配 44px 规则权重升高被撑回气球，这里各拍一档防再犯

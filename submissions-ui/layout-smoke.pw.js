@@ -14,6 +14,7 @@ async page => {
     const errors = [], writes = [];
     const tap = el => touch ? el.tap() : el.click();
     const sheet = tab.locator('#mySubmissionsPanel.show');
+    const card = id => sheet.locator('button.msb-card[data-ms-drawer="' + id + '"]');
     const button = key => sheet.locator('.msb-drawer [data-owner-action="' + key + '"]');
     const names = ['雨后远山','日暮海湾','雪原来信','远方的城','新绿','风起云涌','白昼星河','无人山谷','黄昏物语','荒野之光'];
     const palettes = [['73bec7','ffe5a8','254269'],['d78591','ffcc8c','4a4777'],['90a8c9','edf6fc','4f6f98'],['8479c5','ffddcb','293661'],['8ddbc1','ffeb99','265f67']];
@@ -24,6 +25,9 @@ async page => {
       stage:i===2 ? 'ai':i%5===1 ? 'manual':'', aiRejected:i===2, reason:i===2 ? '请核对图片与提示词':'',
       ownerToken:'fixture', anonymous:true,
     }));
+    rows[3].amendment = {state:'pending',stage:'manual',fields:['title','comment']};
+    rows[4].amendment = {state:'rejected',aiRejected:true,reason:'请核对署名',fields:['title']};
+    rows[5].title = '云和漫长的夏夜 · 等一场黄昏的雨落下之后';
     const publicRows = rows.filter(row => row.status === 'approved').map((row,i) => ({
       ...row, ownerToken:undefined, category:[row.category], likeCount:i+1, tags:['远山','光影'],
       prompt:'landscape, soft lighting', negative:'lowres', comment:'试着用几层远山表现傍晚的光线。',
@@ -87,10 +91,40 @@ async page => {
       await tap(sheet.locator('[data-ms-zone="nsfw"]'));
       await tap(sheet.locator('[data-ms-clear-filters]'));
       await tab.evaluate(() => Promise.all(Array.from(document.querySelectorAll('.msb-card img')).slice(0,4).map(img => img.decode())));
+      await tab.evaluate(() => document.fonts.ready);
+      const cards = await sheet.locator('.msb-card').evaluateAll(list => list.slice(0,6).map(el => {
+        const box = el.getBoundingClientRect();
+        const meta = el.querySelector('.msb-card-meta');
+        const bottom = box.bottom - meta.getBoundingClientRect().bottom + parseFloat(getComputedStyle(meta).paddingBottom);
+        return {height:Math.round(box.height), bottom:Math.round(bottom), overflow:el.scrollWidth - el.clientWidth};
+      }));
+      check(cards.length === 6 && cards.every(c => Math.abs(c.height - cards[0].height) <= 1 && c.bottom <= 12 && c.overflow < 2),
+        '混排或长标题导致整排被撑高或溢出 ' + JSON.stringify(cards));
       await tab.screenshot({path:out+width+'-list.png'});
-      await tap(sheet.locator('.msb-card-media[data-ms-drawer="work-0"]'));
+      const appeals = [];
+      for (const id of ['work-2','work-4']) {
+        await tap(card(id).locator('.msb-card-meta'));
+        const appeal = button('appeal');
+        await appeal.scrollIntoViewIfNeeded();
+        const metrics = await appeal.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          const hit = y => el.contains(document.elementFromPoint(r.left + r.width / 2, y));
+          return {height:r.height, width:r.width, expanded:hit(r.top - 7) && hit(r.bottom + 7)};
+        });
+        check(metrics.height <= 34 && metrics.width < 120 && (!touch || metrics.expanded),
+          '复审小按钮过大或触摸范围不足 ' + id + ' ' + JSON.stringify(metrics));
+        appeals.push(metrics);
+        if (id === 'work-2') await tab.screenshot({path:out+width+'-review.png'});
+        await tap(sheet.locator('[data-ms-drawer-close]'));
+      }
+      await tap(card('work-0').locator(touch ? '.msb-card-title' : '.msb-card-media'));
+      await button('withdraw').waitFor();
+      check(await button('edit').isVisible() && await sheet.locator('.msb-drawer [data-my-submission-id="work-0"]').isVisible(),
+        '已公开稿应同时提供编辑、撤回和词条详情');
+      await tab.screenshot({path:out+width+'-drawer.png'});
       await tap(sheet.locator('[data-ms-preview-idx="1"]'));
       await tap(button('withdraw'));
+      check(await button('cancel').evaluate(el => el === document.activeElement), '撤回确认没有默认选中取消');
       await tap(button('cancel'));
       check(!writes.length, '点取消时不应提交');
       await tap(button('edit'));
@@ -111,14 +145,26 @@ async page => {
       await sheet.locator('.owner-revision').waitFor();
       await tap(button('withdraw'));
       await tap(button('confirm-withdraw'));
+      await button('restore').waitFor();
+      await tap(sheet.locator('[data-ms-drawer-close]'));
+      await tap(card('work-0').locator('.msb-card-hint'));
       await tap(button('restore'));
       await button('edit').waitFor();
       check(writes.join() === 'edit,withdraw,restore', '写动作错误 ' + writes);
       await tap(sheet.locator('[data-ms-drawer-close]'));
       await tab.goBack();
       await sheet.waitFor({state:'hidden'});
+      if (!touch) {
+        await tap(tab.locator('#communityHubNav [data-my-submissions-open]'));
+        await tap(card('work-3').locator('.msb-card-meta'));
+        await tap(sheet.locator('.msb-drawer [data-my-submission-id="work-3"]'));
+        await tab.locator('#lightbox.is-open #lightboxTitle').filter({hasText:rows[3].title}).waitFor();
+        await sheet.waitFor({state:'hidden'});
+        await tab.goBack();
+        await tab.locator('#lightbox.is-open').waitFor({state:'hidden'});
+      }
       check(!errors.length, errors.join(' / '));
-      report.push({width,coarse,dark,size,measure,writes});
+      report.push({width,coarse,dark,size,card:cards[0],appeals,measure,writes});
     } catch (e) {
       await tab.screenshot({path:out+width+'-error.png'});
       throw Error(width + ' ' + e.message + ' errors=' + errors.join(','));

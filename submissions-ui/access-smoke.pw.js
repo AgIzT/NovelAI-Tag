@@ -46,7 +46,8 @@ async page => {
       check(await sheet.locator('.is-nsfw-veil').isVisible() && images.length === 0, '未解锁时请求了分区图片');
       await changeAccess(true);
       await imagesInPanel.first().waitFor();
-      await tap(sheet.locator('.msb-card [data-owner-action="edit"]'));
+      await tap(sheet.locator('.msb-card-meta'));
+      await tap(sheet.locator('.msb-drawer [data-owner-action="edit"]'));
       await sheet.locator('#ownerEditTitle').fill('尚未提交的新标题');
       await sheet.locator('.owner-edit-cover img').first().waitFor();
       await changeAccess(false);

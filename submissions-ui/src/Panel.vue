@@ -69,7 +69,7 @@ const waiting = computed(() => user.value && !p.cloud && !p.cloudError);
             </div>
           </div>
         </div>
-        <div class="msb-drawer-host" data-drawer-host>
+        <div id="msbDrawerHost" class="msb-drawer-host" data-drawer-host>
           <Drawer v-if="p.current" :key="p.current.row.id" :item="p.current" />
         </div>
       </div>

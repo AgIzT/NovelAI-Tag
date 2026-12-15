@@ -46,10 +46,12 @@ async page => {
     await tab.locator('#subConsentWrap').click();
     await tab.locator('#subGo').click();
     await tab.locator('#subSuccess [data-my-submissions-open]').click();
-    await panel.locator('.msb-card [data-owner-action="edit"]').waitFor();
+    const card = panel.locator('button.msb-card');
+    await card.waitFor();
     const layers = await tab.evaluate(() => history.state.layers.map(x => x.id));
     check(layers.join() === 'mySubmissionsPanel', '投稿成功后应替换历史层');
-    await panel.locator('.msb-card [data-owner-action="edit"]').click();
+    await card.click();
+    await button('edit').click();
     const title = panel.locator('#ownerEditTitle');
     await title.waitFor();
     check(await title.inputValue() === '本机联调 · 晴空', '未取到已提交的原稿');
@@ -70,6 +72,9 @@ async page => {
     check(writes.join() === 'edit', '取消还发出了写操作');
     await button('withdraw').click();
     await button('confirm-withdraw').click();
+    await button('restore').waitFor();
+    await panel.locator('[data-ms-drawer-close]').click();
+    await card.locator('.msb-card-title').click();
     await button('restore').click();
     await button('edit').waitFor();
     await button('withdraw').click();

@@ -71,13 +71,13 @@ function resolveThumb(row, status, publicEntry, safePublic, nsfwVisible) {
     : (safePublic && /^https?:\/\//i.test(publicEntry?.image || '') ? publicEntry.image : ''));
 }
 
-function cardAlertStrip(row, mine, status, loggedIn) {
-  if (status === 'rejected' && mine?.aiRejected) return { cls: 'is-danger', text: mine.reason ? '理由：' + mine.reason : '未经人工审核' };
-  if (status === 'approved' && mine?.amendment?.state === 'rejected') return { cls: 'is-danger', text: '修改未通过 · 广场显示原版' };
-  if (status === 'approved' && mine?.amendment?.state === 'pending') return { cls: 'is-warn', text: '修改待审核 · ' + fieldNames(mine.amendment.fields) };
+// 特殊进度占用原有的副标题行。具体理由、待审字段和所有操作留在管理面板。
+function cardNote(row, mine, status, loggedIn) {
+  if (status === 'rejected' && mine?.aiRejected) return { cls: 'is-danger', text: '可请求人工复审' };
+  if (status === 'approved' && mine?.amendment?.state === 'rejected') return { cls: 'is-danger', text: '修改未通过 · 原版公开' };
+  if (status === 'approved' && mine?.amendment?.state === 'pending') return { cls: 'is-warn', text: '修改待审核 · 原版公开' };
   if (status === 'pending' && mine?.appealedAt && (mine.stage || 'appeal') === 'appeal') return { cls: 'is-ok', text: '已请求人工复审' };
-  if (status === 'rejected' && mine?.reason) return { cls: 'is-danger', text: '理由：' + mine.reason };
-  if (loggedIn && !row.accountOwned && row.ownerToken) return { cls: 'is-warn', text: '仅本机凭据 · 可加入账号' };
+  if (loggedIn && !row.accountOwned && row.ownerToken) return { cls: 'is-warn', text: '仅本机 · 可加入账号' };
   return null;
 }
 
@@ -110,7 +110,7 @@ export function makeItem(row, statuses, catalog, loggedIn) {
     known: Boolean(labels[status]), canManage: status !== 'withdrawn' && status !== 'merged',
     canEdit: status === 'pending' || status === 'approved',
     label: stateLabel(status, mine) || mine?.error || '查询中…',
-    alert: cardAlertStrip(row, mine, status, loggedIn),
+    note: cardNote(row, mine, status, loggedIn),
   };
 }
 

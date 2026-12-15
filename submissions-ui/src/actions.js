@@ -129,7 +129,11 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
 
   async function act(item, action, trigger) {
     if (!p.active || !item || p.busy.has(item.row.id)) return;
-    if (action === 'refresh') return refreshStatus(true);
+    if (action === 'refresh') {
+      // 重新查询会禁用按钮，成功后还会替换整行操作。
+      void focus('[data-ms-drawer-close]');
+      return refreshStatus(true);
+    }
     if (action === 'cancel') return cancel();
     if (action === 'edit') { notify(); return edit(item, trigger); }
     if (['withdraw', 'dismiss', 'discard'].includes(action)) {

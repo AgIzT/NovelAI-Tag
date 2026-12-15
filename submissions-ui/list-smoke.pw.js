@@ -7,7 +7,9 @@ async page => {
   const errors = [], requests = [];
   const check = (condition, message) => { if (!condition) throw Error(message); };
   const sheet = tab.locator('#mySubmissionsPanel.show');
-  const card = id => sheet.locator('.msb-card-media[data-ms-drawer="' + id + '"]');
+  const card = id => sheet.locator('button.msb-card[data-ms-drawer="' + id + '"]');
+  const action = name => sheet.locator('.msb-drawer [data-owner-action="' + name + '"]');
+  let failStatus = false;
   const photos = ['/demo/return.png?one', '/demo/return.png?two'];
   let release;
   const hold = new Promise(resolve => { release = resolve; });
@@ -22,6 +24,7 @@ async page => {
         return route.fulfill({ json: { ok: true, status: 'pending', prompt: id + ' 的草稿', negative: 'negative', images: photos, fields: { tags: ['云'] } } });
       }
       if (action !== 'status') { errors.push('意外写操作 ' + action); return route.abort(); }
+      if (id === 'second' && failStatus) return route.fulfill({ status:503, json:{ok:false,error:'暂时无法查询'} });
       const row = {
         first: { status: 'pending', stage: 'held', title: '庭院的光', category: '构图', imageCount: 2 },
         second: { status: 'pending', title: '暮色', category: '画风', imageCount: 2 },
@@ -44,7 +47,8 @@ async page => {
     await sheet.locator('[data-kpi-count="archived"]').getByText('1', {exact:true}).waitFor();
     check(await sheet.locator('[data-my-submission-id="old"]').isDisabled(), '旧稿缺少已下架标记');
     check(await sheet.getByText('更早的投稿没有管理凭据，不能编辑或撤回。').isVisible(), '旧稿缺少提示');
-    check(await sheet.locator('.msb-card-strip img').count() === 0, '作者文本被当作 HTML 解析');
+    check(await sheet.locator('button.msb-card[data-ms-drawer]').count() === 4 &&
+      !await sheet.locator('.msb-card :is(button, a, input, [tabindex], [role="button"])').count(), '每张卡片应只有一个操作入口');
     await sheet.locator('[data-owner-filter="attention"]').click();
     check(await sheet.locator('.msb-card').count() === 1 && await card('rejected').isVisible(), '需处理筛选不正确');
     await sheet.locator('[data-ms-search]').fill('画风');
@@ -53,10 +57,12 @@ async page => {
     check(await sheet.locator('.msb-card').count() === 1 && await card('first').isVisible(), '分类搜索不正确');
     await sheet.locator('[data-ms-search]').fill('');
     check(requests.length === 4, '筛选不应触发额外状态请求');
-    await card('first').click();
+    await card('first').press('Enter');
+    await sheet.locator('[data-ms-drawer-close]:focus').waitFor();
+    check(await card('first').getAttribute('aria-expanded') === 'true', '未标记选中的稿件');
     await sheet.locator('[data-ms-drawer-close]').click();
     await tab.waitForFunction(() => document.activeElement?.dataset.msDrawer === 'first');
-    await card('second').click();
+    await card('second').press('Space');
     await sheet.getByText('second 的草稿', {exact:true}).waitFor();
     release();
     await sheet.locator('[data-ms-preview-idx="1"]').click();
@@ -65,12 +71,30 @@ async page => {
     await sheet.locator('[data-owner-action="refresh"][aria-busy="false"]').waitFor();
     check(await sheet.getByText('second 的草稿', {exact:true}).isVisible(), '旧预读覆盖当前稿');
     await tab.keyboard.press('Escape');
+    await tab.waitForFunction(() => document.activeElement?.dataset.msDrawer === 'second');
+    await card('rejected').getByText('可请求人工复审').click();
+    await action('appeal').waitFor();
+    check(await sheet.locator('.owner-ai-review img').count() === 0 &&
+      await sheet.locator('.owner-ai-review').getByText('<img src=x onerror=alert(1)>').isVisible(), '退回理由应作为纯文本显示');
+    await tab.keyboard.press('Escape');
     await card('merged').click();
     await sheet.getByText('已和你的另外 2 篇', {exact:false}).waitFor();
     check(await sheet.locator('.msb-drawer [data-owner-action]').count() === 0, '合并来源仍有可操作按钮');
     await tab.keyboard.press('Escape');
     await tab.keyboard.press('Escape');
     await sheet.waitFor({state:'hidden'});
+    failStatus = true;
+    await tab.locator('#communityHubNav [data-my-submissions-open]').click();
+    await card('second').getByText('状态暂不可用').waitFor();
+    await card('second').click();
+    await action('refresh').waitFor();
+    check(!await action('withdraw').count() && !await action('edit').count(), '状态未知时不应允许编辑或撤回');
+    failStatus = false;
+    await action('refresh').click();
+    await action('withdraw').waitFor();
+    await action('edit').waitFor();
+    await sheet.getByText('second 的草稿', {exact:true}).waitFor();
+    check(await sheet.locator('.msb-drawer :focus').count() === 1, '查询恢复后键盘焦点应留在管理面板');
     check(!errors.length, errors.join(','));
     return { statusQueries:requests.filter(pair => pair[1] === 'status').length, previews:requests.filter(pair => pair[1] === 'draft').length, errors };
   } finally { release(); await context.close(); }
