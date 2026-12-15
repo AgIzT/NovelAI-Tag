@@ -1,0 +1,121 @@
+// 只在新开的本机 --feedback 演示后台执行。用内存库真正合并三篇合成稿，再拆回。
+// 即使本机打开了别的后台，也只允许把演示 ID 发给本机预览的合并和拆回接口。
+async page => {
+  const { origin, hostname, pathname } = new URL(page.url());
+  if (hostname !== '127.0.0.1' || pathname !== '/admin') throw Error('请先打开本机后台预览');
+  const context = await page.context().browser().newContext({ viewport: { width: 1366, height: 850 } });
+  const tab = await context.newPage();
+  tab.setDefaultTimeout(6000);
+  const errors = [];
+  tab.on('pageerror', e => errors.push(e.message));
+  const check = (pass, label) => { if (!pass) throw Error(label); };
+  const button = name => tab.getByRole('button', { name, exact: true });
+  const login = async () => {
+    await tab.getByRole('textbox', { name: '管理口令' }).fill('community-demo');
+    await button('进入后台').click();
+    await tab.locator('#shell').waitFor();
+  };
+  const writes = [];
+  const [a, b, c] = [1, 2, 3].map(n => 'c0de0003-0000-4000-8000-' + String(n).padStart(12, '0'));
+  await tab.route('**/api/**', route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    if (req.method() === 'GET') return route.continue();
+    const body = req.postDataJSON();
+    if (url.pathname === '/api/admin/v2/merge' && body.ids?.join() === [a, b, c].join()) writes.push('merge');
+    else if (url.pathname === '/api/admin/v2/split' && body.id === a) writes.push('split');
+    else return route.abort();
+    return route.continue();
+  });
+  try {
+    await tab.goto(origin + '/admin#review');
+    await login();
+    const selectTab = id => tab.locator('[data-rtab="'+id+'"]').click();
+    const tile = id => tab.locator('.tile[data-open="'+id+'"]');
+    const select = id => tab.locator('[data-check="'+id+'"]');
+    const merge = tab.locator('dialog.merge');
+    const drawer = tab.locator('#drawer.show');
+    const confirm = merge.locator('[data-act="merge-confirm"]');
+    const data = async () => (await context.request.get(origin+'/api/community')).json();
+    const find = (d,id)=>d.entries.find(one => one.id===id);
+    const before = await data();
+    check(find(before,a)?.likeCount===2 && find(before,b)?.likeCount===2 && find(before,c),'演示初始数据不符');
+    await selectTab('approved');
+    await select(c).check();
+    check(await tab.locator('[data-batch="merge"]').isDisabled(),'单篇不能合并');
+    await select('c0de0002-0000-4000-8000-000000000001').check();
+    await tab.locator('[data-batch="merge"]').click();
+    await merge.getByText('不能合并',{exact:true}).waitFor();
+    check(await confirm.isDisabled(),'预检阻止跨作者合并');
+    await tab.keyboard.press('Escape');
+    await merge.waitFor({state:'detached'});
+    await tab.locator('[data-act="clear-sel"]').click();
+    for(const id of [c,a,b]) await select(id).check();
+    await tab.locator('[data-batch="merge"]').click();
+    await merge.locator('.merge-params td.diff').first().waitFor();
+    await tab.waitForFunction(()=>!document.querySelector('.merge-params').innerText.includes('读取中'));
+    check(!/读不到/.test(await merge.locator('.merge-params').innerText()),'原图参数未读到');
+    const count=await merge.locator('.merge-params td.diff').count();
+    check(count===2,'CFG 和 rescale 两个差异，实际 '+count);
+    check(/4 个.*3 个/.test(await merge.locator('.confirm-sum').innerText()),'喜欢去重数');
+    const covers=merge.locator('[data-merge-cover]');
+    const field=k => merge.locator('[data-merge="'+k+'"]');
+    check(await covers.count()===4 && await covers.nth(0).getAttribute('data-merge-cover')===a+':0','时间顺序');
+    await covers.nth(3).click();
+    check(await field('title').inputValue()==='自制画风 · 三','换封面默认值');
+    await field('title').fill('自制画风合集');
+    await covers.nth(2).click();
+    check(await field('title').inputValue()==='自制画风合集' && await field('tags').inputValue()==='自制画风' && await field('comment').inputValue()==='第二张换了配色。','保留手改值');
+    await field('tags').fill('暖色，冷色,  画风');
+    const response=tab.waitForResponse(r => r.url().endsWith('/v2/merge'));
+    await confirm.click();
+    const result=await (await response).json();
+    check(result.ok && result.item.id===a && result.item.images.length===4 && result.item.coverIndex===2,'合并结果 '+(result.error || ''));
+    check(result.items.slice(1).every(s => s.mergeLocked && s.mergedInto.id===a),'来源锁');
+    check(result.item.tags.join(',')==='暖色,冷色,画风','标签');
+    await merge.waitFor({state:'detached'});
+    await tile(a).getByText('套图 · 3 篇合并').waitFor();
+    check(!await tile(b).count() && !await tile(c).count(),'来源仍在公开列表');
+    const after=await data();
+    const entry=find(after,a);
+    check(entry?.coverIndex===2 && entry.likeCount===3 && after.entryAliases?.[b]===a && after.entryAliases[c]===a && !find(after,b) && !find(after,c),'公开列表旧 ID / 喜欢 / 封面');
+    const share=await context.request.get(origin+'/share/community/'+b);
+    const html=await share.text();
+    check(share.ok() && html.includes('/share/community/'+a) && html.includes('自制画风合集'),'旧链接分享卡跳转 '+share.status());
+    await selectTab('deleted');
+    await tile(b).getByText('已合并',{exact:true}).waitFor();
+    check(await select(b).isDisabled() && await select(c).isDisabled(),'来源可以勾选');
+    await tab.keyboard.press('Control+a');
+    check(!await tab.locator('.batchbar').count(),'全选选中来源');
+    await tile(b).click();
+    await drawer.waitFor();
+    check(!await drawer.locator('[data-dact]').count(),'来源出现恢复或永久删除');
+    await drawer.getByText('打开套图',{exact:true}).click();
+    await drawer.getByText('由 3 篇合并',{exact:true}).waitFor();
+    check(await drawer.locator('[data-cover="2"]').getAttribute('aria-pressed')==='true','详情封面');
+    const split=drawer.locator('[data-act="drawer-split"]');
+    tab.once('dialog',d => d.dismiss());
+    await split.click();
+    check(!writes.includes('split'),'取消拆回');
+    tab.once('dialog',d => d.accept());
+    const separating=tab.waitForResponse(r => r.url().endsWith('/v2/split'));
+    await split.click();
+    check((await separating).ok(),'拆回请求');
+    await split.waitFor({state:'detached'});
+    await tab.keyboard.press('Escape');
+    await tile(b).waitFor();
+    await tile(c).waitFor();
+    const restored=await data();
+    check(!restored.entryAliases?.[b] && !restored.entryAliases?.[c],'旧链接未复原');
+    for(const id of [a,b,c]) {
+      const old=find(before,id), current=find(restored,id);
+      check(current?.title===old.title && current.images.length===old.images.length && current.likeCount===old.likeCount,'拆回未还原 '+id);
+    }
+    check(writes.join(',')==='merge,split','重复操作 '+writes);
+    check(!errors.length, errors.join('\n'));
+    return 'admin merge and split browser: PASS';
+  } finally {
+    await context.close();
+  }
+}

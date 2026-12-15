@@ -22,6 +22,9 @@ import { onRequestGet as community } from '../functions/api/community.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import * as moderation from '../functions/api/admin/community/[[path]].js';
+import { applyApprovedEdit } from '../functions/_community-amendment.js';
+import * as birthdayMessages from '../functions/api/admin/birthday-messages.js';
+import { wishWindow } from '../functions/_birthday_wishes.js';
 import * as adminV2 from '../functions/api/admin/v2/[[path]].js';
 import * as machineReview from '../functions/api/moderate/community/[[path]].js';
 import * as likes from '../functions/api/community-likes/[id].js';
@@ -61,7 +64,8 @@ const siteFonts = process.argv.includes('--site-fonts');
 const nsfwZone = process.argv.includes('--nsfw-zone');
 // --admin：投稿和反馈改存 D1（和正式站一样），挂上新后台 /admin，机审拨到「自动处理」，
 // 再种一组机审结果演示稿：自动通过、各类自动退回、转人工、改投 NSFW 区、作者请求复审、已被改判。
-const adminPreview = process.argv.includes('--admin');
+const feedbackPreview = process.argv.includes('--feedback');
+const adminPreview = feedbackPreview || process.argv.includes('--admin');
 // --human-check：用 Cloudflare 公开的 Turnstile 测试密钥（永远通过）打开登录前的人机验证，需要能连上 Cloudflare。
 const humanCheck = process.argv.includes('--human-check')
   ? { ACCOUNT_HUMAN_CHECK: 'true', TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET: '1x0000000000000000000000000000000AA' } : {};
@@ -337,6 +341,17 @@ async function seedAiResults(now) {
     let record = { id, title:demo.title, prompt:'artist:dairi, rain, cityscape', negative:'lowres', category:demo.category || ['随手分享'],
       tags:[], submitter:i % 2 ? '阿青' : '雨点', model:'NAI v4.5', nsfw:Boolean(demo.nsfw || demo.zone), ...(demo.nsfw || demo.zone ? { rating:'nsfw' } : {}),
       createdAt, updatedAt:checkedAt, images:[{ key, width:img.width, height:img.height }], moderation };
+    if (feedbackPreview && demo.appeal) {
+      // 复检与查看原图走管理员资源接口，图片只存在本机内存存储里。
+      const protectedKey = 'community/protected-img/' + id + '/1.png';
+      const origKey = 'community/protected-img/' + id + '/1.orig.png';
+      const bytes = paramsPng([185, 207, 250], { prompt:record.prompt, uc:record.negative, steps:28, scale:6, seed:73 });
+      for (const mediaKey of [protectedKey, origKey]) {
+        await env.STRINGS_BUCKET.put(mediaKey, bytes, { httpMetadata:{ contentType:'image/png' } });
+      }
+      record.images = [{ key:protectedKey, origKey, width:120, height:176, model:record.model,
+        params:{ source:'NovelAI', via:'stealth', verified:false } }];
+    }
     if (demo.decision === 'reject' && demo.status !== 'approved') record.publicReason = MODERATION_REJECT_REASONS[demo.rejectCode];
     if (demo.zone) record.zoneMovedAt = checkedAt;
     if (demo.status === 'approved' || demo.status === 'hidden') Object.assign(record, { reviewedAt:checkedAt, publishedAt:checkedAt, firstPublishedAt:checkedAt });
@@ -408,6 +423,38 @@ async function seedMergeDemo(now) {
   console.log('合并为套图演示稿 3 篇（UID 10088，在「已公开」里）');
 }
 
+// 在演示库里写入各状态样本，不占用投稿或反馈的测试限额。
+async function seedBirthday(now) {
+  const { year } = wishWindow(now);
+  const insert = env.COMMUNITY_DB.prepare(`INSERT INTO birthday_messages
+    (id, year, body, name, body_key, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  const messages = [
+    ['pending', '祝所长生日快乐！'], ['held', '新的一岁也要好好休息。'],
+    ['approved', '谢谢维护图鉴，生日快乐。'], ['rejected', '退回示例留言'], ['hidden', '隐藏示例留言'],
+  ];
+  await env.COMMUNITY_DB.batch(messages.map(([status, body], i) => insert.bind(
+    'c0de0005-0000-4000-8000-' + String(i + 1).padStart(12, '0'), year, body, '演示用户', body, status, now - (i + 1) * 60000)));
+}
+
+async function seedFeedback(now) {
+  const samples = [
+    ['pending', 'unread', 'suggestion', '能不能给收藏夹加一个按最近使用排序的选项？'],
+    ['pending', 'unread', 'card_content', '这条提示词的中文注解和例图似乎不一致，想请你核对一下。'],
+    ['pending', 'investigating', 'site_bug', '手机上从详情返回列表时，有时会跳回第一张图。', '正在核对返回位置。'],
+    ['resolved', 'completed', 'copy_error', '复制多行提示词后，末尾会多一个空行。', '已修复，感谢反馈。'],
+    ['ignored', 'declined', 'suggestion', '希望能把网站所有的例图一次打包下载。', '暂时没有批量下载计划。'],
+  ];
+  for (const [i, [status, progressStatus, type, description, adminReply = '']] of samples.entries()) {
+    const id = 'c0de0004-0000-4000-8000-' + String(i + 1).padStart(12, '0');
+    const createdAt = now - (i + 1) * 600000;
+    const context = i === 1 ? { codex: { id: bookMeta.id, title: bookMeta.title },
+      entry: { id: 'hub-demo-artist', title: '雨夜光影 · dairi', path: ['场景'] } } : {};
+    const record = { id, status, progressStatus, type, description, adminReply, context,
+      createdAt, statusUpdatedAt: createdAt, publicVisible: false, contact: i === 1 ? 'demo@example.test' : '' };
+    await writeRecord(env, 'feedback', id, null, { status, record });
+  }
+}
+
 const now = Date.now();
 for (const [i,title] of fixedTitles.entries()) {
   const img = localPhotos[i];
@@ -420,12 +467,21 @@ for (const [i,title] of fixedTitles.entries()) {
     nsfw:false,createdAt:publishedAt,firstPublishedAt:publishedAt,publishedAt,
     refEntry:i===0?firstReference:null,images:[{key,width:img.width,height:img.height}]};
   if (i===5 || (nsfwZone && i===4)) { record.nsfw=true; record.rating='nsfw'; }
+  if (feedbackPreview && i < 2) {
+    const fields = i === 0 ? { title:'雨夜光影 · 修改标题', tags:['雨夜光影','霓虹'] } : { comment:'补充构图说明' };
+    Object.assign(record, applyApprovedEdit(record, fields, { now:now - (i + 1) * 60000 }).record);
+  }
+  if (feedbackPreview && i === 2) record.nominate = true;
   await writeRecord(env,'community',id,null,{status:'approved',record});
 }
 const returnExamples = await seedArtistReturnExamples(env, now);
 if (nsfwZone) await writeNsfwZoneSettings(env.STRINGS_BUCKET, true);
 if (adminPreview) await seedAiResults(now);
 if (adminPreview) await seedMergeDemo(now);
+if (feedbackPreview) {
+  await seedFeedback(now);
+  await seedBirthday(now);
+}
 await rebuildCommunity(env);
 const previewMeta = {id:'hub-demo-artist',title:'雨夜光影 · dairi',tags:'artist:dairi, rain, cityscape',
   negative:'lowres',rating:'safe',path:['场景'],image:'demo.jpg',original:'return.png',imageWidth:600,imageHeight:850};
@@ -464,6 +520,7 @@ async function staticResponse(path, method = 'GET') {
   if (!local || !local.startsWith(resolve(site)+sep)) return new Response('missing',{status:404});
   let body = await readFile(local);
   if (path.endsWith('.html')) body = body.toString('utf8').replace(/<link\b[^>]+(?:preconnect|dns-prefetch)[^>]*>/gi,'');
+  if (path === '/admin.html' && !siteFonts) body = body.replace(/<link\b[^>]+fonts\.googleapis\.com[^>]*>/gi, '');
   return new Response(body,{headers:{'content-type':types[extname(path)]}});
 }
 
@@ -481,6 +538,10 @@ async function dispatch(context) {
     context.params.path = pathname.split('/').slice(4);
     if (method==='GET') return moderation.onRequestGet(context);
     if (method==='POST') return moderation.onRequestPost(context);
+  }
+  if (adminPreview && pathname === '/api/admin/birthday-messages') {
+    if (method === 'GET') return birthdayMessages.onRequestGet(context);
+    if (method === 'POST') return birthdayMessages.onRequestPost(context);
   }
   if (adminPreview && /^\/api\/admin\/v2(?:\/|$)/.test(pathname)) {
     context.params.path = pathname.split('/').slice(4);
@@ -544,10 +605,12 @@ server.listen(port,host,()=>{
     const route = new URLSearchParams({c:demoArtistBookId, entry:example.entryId});
     console.log('返图示例 · ' + example.name + '（' + example.count + ' 组） ' + base + '/?' + route);
   }
-  if (adminPreview) console.log('新后台 '+base+'/admin#ai    演示口令 '+adminToken);
+  if (adminPreview && !feedbackPreview) console.log('新后台 '+base+'/admin#ai    演示口令 '+adminToken);
   console.log('主站 '+base+'/    共创 '+base+'/?c=community\n审核 '+base+'/review.html    演示口令 '+adminToken+'\n两角色测试原图 '+base+'/demo/return.png\n登录可用 demo@example.com，验证码显示在本窗口。关闭窗口即清空本次账号、收藏与试投数据。');
+  const startUrl = base + (feedbackPreview ? '/admin#feedback' : '/?c=community');
+  if (feedbackPreview) console.log('\n管理后台（从反馈进入，仅本机演示，关闭窗口即清空） ' + startUrl + '\n演示口令：' + adminToken);
   if (process.argv.includes('--open') && process.platform === 'win32') {
-    const browser = spawn('explorer.exe', [base + '/?c=community'], { detached: true, windowsHide: true, stdio: 'ignore' });
+    const browser = spawn('explorer.exe', [startUrl], { detached: true, windowsHide: true, stdio: 'ignore' });
     browser.on('error', () => console.warn('请在浏览器打开上方共创地址。'));
     browser.unref();
   }

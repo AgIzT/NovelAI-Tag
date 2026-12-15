@@ -8,10 +8,9 @@ from pathlib import Path
 
 @unittest.skipUnless(os.name == "nt", "Windows maintenance batch files")
 class PublishBatchTests(unittest.TestCase):
-    """Run the real entrypoints with fake executables; never call real Git/Python/R2.
+    """Run the real entrypoints with fake executables; never call real Git/Node/Python/R2.
 
-    只钉两件事：发布程序那条链不碰数据；发布数据那条链的顺序是 同步图片 → 分享索引 → 发布。
-    （2026-09-01 维护者定案删除程序兼容闸门，相关用例随之移除。）
+    程序发布和反馈预览先检查后台产物。发布程序不碰数据，发布数据按顺序同步图片、生成索引、发布。
     """
 
     def setUp(self):
@@ -23,13 +22,17 @@ class PublishBatchTests(unittest.TestCase):
         self.batch_dir = self.root / "single"
         self.batch_dir.mkdir()
         source = Path(__file__).resolve().parents[1] / "单项工具"
-        for name in ("发布.bat", "发布数据.bat"):
+        for name in ("发布.bat", "发布数据.bat", "后台反馈预览.bat"):
             shutil.copy2(source / name, self.batch_dir / name)
         self.log = self.root / "calls.log"
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + str(Path(os.environ["SystemRoot"]) / "System32"),
                         CALL_LOG=str(self.log))
         (self.root / "r2_config.json").write_text("{}", encoding="utf-8")
         (self.bin / "git.cmd").write_text('@echo off\necho git %*>>"%CALL_LOG%"\nexit /b 0\n', encoding="ascii")
+        (self.bin / "node.cmd").write_text(
+            '@echo off\necho node %*>>"%CALL_LOG%"\n'
+            'if defined ADMIN_BUILD_EXIT exit /b %ADMIN_BUILD_EXIT%\n'
+            'exit /b 0\n', encoding="ascii")
         (self.bin / "python.cmd").write_text(
             '@echo off\necho python %*>>"%CALL_LOG%"\n'
             'if "%~1"=="tools\\sync_r2.py" if defined SYNC_EXIT exit /b %SYNC_EXIT%\n'
@@ -49,8 +52,27 @@ class PublishBatchTests(unittest.TestCase):
     def test_program_publish_never_uploads_data(self):
         code, calls = self.run_batch("发布.bat")
         self.assertEqual(code, 0)
+        self.assertLess(calls.index("node admin-ui\\build.mjs"), calls.index("git add -A"))
         self.assertIn("git push", calls)
         self.assertNotIn("python", calls)
+        self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
+
+    def test_failed_admin_build_stops_before_staging(self):
+        self.env["ADMIN_BUILD_EXIT"] = "1"
+        code, calls = self.run_batch("发布.bat")
+        self.assertEqual(code, 1)
+        self.assertIn("node admin-ui\\build.mjs", calls)
+        self.assertNotIn("git", calls)
+        self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
+
+    def test_feedback_preview_only_builds_and_opens_local_demo(self):
+        code, calls = self.run_batch("后台反馈预览.bat")
+        self.assertEqual(code, 0)
+        self.assertEqual(calls.splitlines(), [
+            r"node admin-ui\build.mjs",
+            r"node tools\community_hub_preview.mjs --feedback --port 0 --open",
+        ])
+        self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
 
     def test_data_entrypoint_preserves_the_upload_order(self):
         code, calls = self.run_batch("发布数据.bat")
@@ -60,6 +82,7 @@ class PublishBatchTests(unittest.TestCase):
                       "build_tag_zh.py", "build_artist_index.py", "--publish")]
         self.assertEqual(positions, sorted(positions))
         self.assertNotIn("git", calls)
+        self.assertNotIn("admin-ui", calls)
 
     def test_invalid_artist_styles_stop_before_any_upload(self):
         self.env["STYLE_EXIT"] = "1"

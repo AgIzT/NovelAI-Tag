@@ -153,6 +153,10 @@
 
 测试文件也属于全量台账，按子系统分组；运行组合由被改功能的完成标准或对应 Playbook 决定。
 
+- 八页管理后台由 `../admin-ui/build.mjs` 构建。默认用 Node 内置模块核对源码和产物摘要，过期时在 `admin-ui/` 执行 `npm ci` 并替换 `site/assets/admin2/generated/admin.js`。`--check` 只读，不安装依赖（quick / ci），`--force` 用已装依赖重新构建。Windows 的 `test_publish_entrypoints.py` 用模拟 Node、Git、Python 核对预览、发布及构建失败路径。
+- `community_hub_preview.mjs --feedback --port 0` 在下文共创预览的内存 D1 与 R2 里补入反馈、生日留言、修改审、受保护的待复检图和待入典样本。双击 `单项工具/后台反馈预览.bat` 或选菜单 22 会先检查构建，再打开反馈页。八页共用演示口令，退出进程后清空。
+- 后台浏览器回归单独运行。启动一个全新的 `--feedback` 预览，用 Playwright CLI 打开终端所列的本机后台地址，再从仓库根执行 `playwright-cli run-code --filename=admin-ui/feedback-smoke.pw.js`。按同样方式运行 `shell-smoke.pw.js`、`submission-smoke.pw.js`、`review-smoke.pw.js` 和 `pagination-smoke.pw.js`，分别核对登录导航与页面切换、跨页编辑与改判、连续审核与撤回、分页与批量上限。这五组拦截 API 写请求。最后的 `merge-smoke.pw.js` 在本机内存库实际合并并拆回同一账号的三篇合成稿，检查封面、参数、旧链接、喜欢去重和来源锁。每个脚本都使用独立的浏览器上下文，只接受 `127.0.0.1` 的 `/admin`。
+
 - Python · 工程自检：`test_run_project_checks.py` 验零用例、缺输入/运行时、跳过、超时、结果汇总、环境清理、路径及证据边界；使用合成临时文件。`test_project_audit_entrypoints.py` 在 Windows 用假 Python 验工程自检入口的退出码、GBK 恢复与总菜单动作委托；不运行真实发布或生产命令，不代替实体控制台键盘交互。公开 CI 仅运行 runner 的 ci/windows 两组，运行结果和已知基线缺口同时保留；main 默认尾段、公共搜索、渲染契约、统计只读权限、匹配工具与中转站缓存/存储协调回归纳入 ci，VM 模块测试由白名单显式传入所需 Node 参数；共创适配、审核刷新、实时分享、旧收藏迁移、投稿后端、入典与离线包覆盖进入 ci。真实搜索数据采样与旧实现比较保留在 baseline，不可比较时为 BLOCKED。CI 按 `requirements.txt` 安装项目测试依赖。
 
 - Node · 匿名产品统计：`test_site_analytics.mjs`（显式关闭工厂、DNT/GPC 零发送、内存队列、限频、超时、无重试/标识/持久化）；`test_site_metrics_backend.mjs`（真实内存 SQLite migration、同源、字节上限、严格字段枚举、未迁移 disabled、原子全站限额、保留期与已认证聚合报表）；`test_site_metrics_hooks.mjs`（实际复制/分享/导出/过滤函数体的内存依赖回放，成功时序与取消/失败排除）；`test_site_search_observation.mjs`（800ms 前清空/历史提前返回、导航及结果更新取消、无效回调、新旧代次与三个作用域的有效完成）；`test_site_metrics_production.mjs`（独立只读权限/到期、不能进入管理员接口、保留期清理边界及无关表不变）。只读源码和内存夹具，不联网、不写用户存储或生产；不代替真实 Pages Functions 与浏览器验收。后端两项与 `test_site_search_observation.mjs` 在 ci 档。

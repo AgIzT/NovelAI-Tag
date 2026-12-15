@@ -1,0 +1,120 @@
+// 抽屉草稿只保存与当前记录不同的字段。状态动作与审核页面共用同一保存队列。
+import { ref } from 'vue';
+import { S, REASONS, sub, catOf, putItems } from '../state.js';
+import { toast } from '../ui.js';
+import { v2Post } from '../api.js';
+import { markWrite, pendingSaves } from '../queue.js';
+import { recheckParams } from '../params-check.js';
+import { bus } from '../bus.js';
+import { runItemAction, runEdit, actionName } from './parts.js';
+
+const ACTS = {
+  pending: [['approve', '通过', 'primary'], ['reject', '退回', 'danger'], ['delete', '删除', 'danger']],
+  approved: [['unpublish', '下架', ''], ['reject', '退回', 'danger'], ['delete', '删除', 'danger']],
+  hidden: [['publish', '恢复上架', 'primary'], ['reject', '退回', 'danger'], ['delete', '删除', 'danger']],
+  rejected: [['publish', '公开', 'primary'], ['delete', '删除', 'danger']],
+  deleted: [['restore', '恢复', 'primary'], ['purge', '永久删除', 'danger']],
+};
+
+const FIELDS = ['title', 'submitter', 'authorUrl', 'category', 'tags', 'comment', 'prompt', 'negative', 'coverIndex', 'nsfw', 'featured', 'nominate', 'refEntry', 'adminNote'];
+
+function draftOf(s) {
+  return {
+    title: s.title || '', submitter: s.submitter || '', authorUrl: s.authorUrl || '', category: catOf(s), tags: (s.tags || []).join(', '),
+    comment: s.comment || '', prompt: s.prompt || '', negative: s.negative || '', coverIndex: s.coverIndex || 0,
+    nsfw: !!s.nsfw, featured: !!s.featured, nominate: !!s.nominate, refEntry: s.refEntry || null, adminNote: s.adminNote || '',
+  };
+}
+
+const sameRef = (a, b) => (a?.codexId || '') === (b?.codexId || '') && (a?.entryId || '') === (b?.entryId || '');
+
+function edits(s) {
+  const base = draftOf(s);
+  const draft = S.drawerDraft;
+  const out = {};
+  for (const key of FIELDS) {
+    if (key === 'refEntry' ? !sameRef(draft.refEntry, base.refEntry) : draft[key] !== base[key]) out[key] = draft[key];
+  }
+  if ('tags' in out) out.tags = draft.tags.split(/[,，]/).map(tag => tag.trim()).filter(Boolean);
+  if ('refEntry' in out && !out.refEntry) out.refEntry = null;
+  return out;
+}
+
+// 合并出来的套图：列出原来的几篇，已公开或已下架时能拆回。被并掉的稿：指向套图；套图还认它时不能恢复或永久删除。
+export const canSplit = s => !!s.merge && ['approved', 'hidden'].includes(s.status) && !s.withdrawnAt;
+export const actsFor = s => (s.mergeLocked ? [] : ACTS[s.status] || []);
+
+export const splitting = ref(false);
+
+export async function split(s) {
+  if (!canSplit(s) || splitting.value) return;
+  if (pendingSaves()) { toast('还有改动在保存，等保存完再拆回'); return; }
+  const n = s.merge.sources.length + 1;
+  if (!confirm(`拆回「${s.title}」？套图回到合并前的 ${n} 篇，喜欢也还回原来那篇。合并之后改过的标题、说明、分类和标签会回到合并前。`)) return;
+  splitting.value = true;
+  try {
+    const data = await v2Post('split', { id: s.id });
+    markWrite(data.items.map(item => item.id));
+    putItems(data.items);
+    if (S.drawerId === s.id) S.drawerDraft = draftOf(sub(s.id));
+    toast(`已拆回为 ${data.items.length} 篇`);
+    bus.refreshOverview();
+    bus.go(S.page); // 重取当前列表：拆回的几篇回到原来的分组
+  } catch (error) {
+    toast(`没有拆回：${error.message}`);
+  } finally {
+    splitting.value = false;
+  }
+}
+
+export const isOpen = () => !!S.drawerId;
+
+export function open(id) {
+  const item = sub(id);
+  if (!item || item.status === 'purged') return;
+  S.drawerDraft = draftOf(item);
+  S.drawerId = id;
+  recheckParams(item);
+}
+
+export function close() {
+  S.drawerId = null;
+  S.drawerDraft = null;
+}
+
+// 先把没保存的修改排进队列，再做状态操作（队列按顺序发，修改先落地）
+export function saveEdits(s, { quiet = false } = {}) {
+  const changed = edits(s);
+  if (changed.title !== undefined && !changed.title.trim()) delete changed.title; // 标题清空不算改动
+  if (!Object.keys(changed).length) {
+    if (!quiet) toast('没有改动');
+    return false;
+  }
+  const label = `保存「${s.title}」的修改`;
+  runEdit(s, label, changed);
+  S.drawerDraft = draftOf(s);
+  if (!quiet) toast(`已${label}`);
+  return true;
+}
+
+export function drawerAct(action) {
+  const s = sub(S.drawerId);
+  if (!s || !actsFor(s).some(([key]) => key === action)) return;
+  const name = actionName(action, s);
+  if (action === 'purge' && !confirm(`永久删除「${s.title}」？图片和喜欢记录一并删除，无法恢复。`)) return;
+  if (action === 'delete' && !confirm(`删除「${s.title}」？之后仍可在「已删除」里恢复。`)) return;
+  let reason = '';
+  if (action === 'reject') {
+    reason = (prompt('给投稿人的退回原因（作者可见）', REASONS[0]) || '').trim();
+    if (!reason) return;
+  }
+  if (action === 'unpublish') {
+    const typed = prompt('下架原因（只记在管理备注里）', '');
+    if (typed === null) return;
+    reason = typed.trim();
+  }
+  if (action !== 'purge') saveEdits(s, { quiet: true });
+  runItemAction(s, action, { reason });
+  toast(`已${name}「${s.title}」`);
+  close();
+}

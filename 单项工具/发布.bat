@@ -25,8 +25,12 @@ chcp 65001 >nul
 where git >nul 2>nul
 if errorlevel 1 (
   echo Git not found. Please install Git for Windows first.
-  exit /b 1
+  goto :fail
 )
+
+echo == Checking admin UI ==
+call node admin-ui\build.mjs
+if errorlevel 1 goto :fail
 
 echo == Publishing program updates to GitHub - Cloudflare will auto-deploy ==
 call git add -A
@@ -52,8 +56,10 @@ if errorlevel 1 goto :fail
 call git push
 if errorlevel 1 goto :fail
 
+chcp 936 >nul
 exit /b 0
 
 :fail
 echo.
+chcp 936 >nul
 exit /b 1

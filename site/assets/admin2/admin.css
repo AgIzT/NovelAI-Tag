@@ -186,7 +186,7 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 .note.plain{background:var(--tagbg)}
 .note b{font-weight:700}
 .note ul{margin:4px 0 0;padding-left:18px}
-.params{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.params{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .params div{padding:6px 10px;border-radius:9px;background:var(--tagbg)}
 .params small{display:block;font-size:11px;color:var(--muted)}
 .params span{font:600 13px var(--font-mono)}
@@ -195,15 +195,18 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 .owner-row small{display:block;color:var(--muted);font-size:12px}
 .actionbar{display:flex;align-items:center;gap:8px;padding:12px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
 .actionbar .grow{flex:1}
-.info .actionbar{flex-wrap:nowrap;gap:6px}
-.info .actionbar .btn{padding:0 11px}
+.review-actions{flex:none}
+.info .actionbar{gap:6px}
+.info .actionbar .btn{padding:0 8px}
+.info .actionbar [data-act="zone-approve"]{order:1;flex-basis:100%}
+.info-scroll,.tile small,.amend-title,.owner-row,.merge .dlg-body{overflow-wrap:anywhere}
+.info .chip,.tile .chip{white-space:normal;min-height:22px;height:auto;overflow-wrap:anywhere}
+.reject-row .input{min-width:0}
 .reject-box{padding:12px 14px;border-top:1px solid var(--line);background:var(--tagbg);border-radius:0}
 .reasons{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .reasons button{height:28px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--card);font-size:13px}
 .reasons button.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 .reject-row{display:flex;gap:8px}
-.leaving{animation:leave var(--dur-short) var(--ease-out) forwards}
-@keyframes leave{to{opacity:0;transform:translateX(-14px)}}
 .entering{animation:enter var(--dur-medium) var(--ease-out)}
 @keyframes enter{from{opacity:0;transform:translateX(14px)}}
 
@@ -220,6 +223,8 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 .batchbar{position:sticky;bottom:16px;z-index:10;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;padding:10px 14px;
   border:1px solid var(--line);border-radius:999px;background:var(--popover-glass);box-shadow:var(--popover-shadow)}
 .batchbar .grow{flex:1}
+.batchbar .select{width:auto;height:32px;border-radius:999px}
+.tile-check:disabled{cursor:not-allowed}
 .empty{padding:48px 20px;text-align:center;color:var(--muted)}
 .more{display:flex;justify-content:center;margin-top:14px}
 
@@ -255,7 +260,7 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 .amend-row div{padding:7px 10px;border-radius:9px;font-size:13px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}
 .amend-row .old{background:var(--tagbg);color:var(--muted)}
 .amend-row .new{background:var(--accent-soft);color:var(--text)}
-.amend-row div:empty::before{content:'（空）';color:var(--muted)}
+.amend-row div:empty::after{content:'（空）';color:var(--muted)}
 .amend-row-head>span{padding:0;font-size:11px}
 .amend-foot{display:flex;align-items:center;gap:8px}
 .amend-foot .grow{flex:1}
@@ -323,6 +328,8 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 .switch input:checked::after{transform:translateX(16px)}
 
 /* ===== 账号 ===== */
+.acc-table{overflow-x:auto}
+.acc-table .tbl{min-width:570px}
 .acc-search{display:flex;gap:8px;max-width:520px}
 .acc-card{display:flex;align-items:center;gap:16px;padding:16px 18px}
 .acc-uid{font:800 26px var(--font-mono);letter-spacing:-.02em}
@@ -362,11 +369,14 @@ dialog::backdrop{background:var(--overlay)}
 /* 合并为套图对话框：图片横排点选封面，参数表和第 1 张不同的格子标红 */
 dialog.merge{width:min(760px,calc(100vw - 32px))}
 dialog.merge .dlg-body{max-height:70vh;max-height:70dvh}
+.merge .dlg-body>p{font-size:12px;margin:6px 0 0}
+.merge .dlg-foot{flex-wrap:wrap}
+.merge-error{flex:1 1 100%;font-size:14px;color:var(--danger-text);overflow-wrap:anywhere}
 .merge-h{margin:14px 0 6px;font-size:13px;color:var(--muted)}
 .merge-strip{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
-.merge-strip button{flex:none;width:84px;padding:0;border:2px solid transparent;border-radius:10px;background:none;color:inherit;text-align:left}
+.merge-strip button{flex:none;width:110px;padding:0;border:2px solid transparent;border-radius:10px;background:none;color:inherit;text-align:left}
 .merge-strip button.on{border-color:var(--accent)}
-.merge-strip .ph{border-radius:8px}
+.merge-strip .ph{max-height:124px;border-radius:8px}
 .merge-strip .ph::after{display:none}
 .merge-strip small{display:block;padding:3px 2px 0;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .merge-params-wrap{overflow-x:auto}
@@ -378,7 +388,7 @@ dialog.viewer{width:auto;max-width:calc(100vw - 32px);background:var(--card)}
 .viewer-body img{display:block;max-width:calc(100vw - 80px);max-height:calc(100vh - 140px);border-radius:10px}
 
 /* ===== 广场运营 / 设置 ===== */
-.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;align-items:start}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;align-items:start}
 .stack{display:flex;flex-direction:column;gap:14px}
 .feat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px}
 .feat{display:flex;flex-direction:column;gap:4px;font-size:12px}
@@ -418,7 +428,30 @@ dialog.viewer{width:auto;max-width:calc(100vw - 32px);background:var(--card)}
   .ov-grid{grid-template-columns:1fr}
 }
 @media (max-width:860px){
-  .shell{grid-template-columns:1fr}
+  .shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
+  .birthday-head,.two .card-head{flex-wrap:wrap}
+  .birthday-head .switch{flex:none;min-height:38px}
+  .msg{flex-wrap:wrap}
+  .acc-card{flex-wrap:wrap}
+  .acc-card div{flex-basis:170px;overflow-wrap:anywhere}
+  .acc-table .tbl,.acc-table tbody{display:block;min-width:0}
+  .acc-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .acc-table tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 10px;padding:12px 0}
+  .acc-table tr+tr{border-top:1px solid var(--line)}
+  .acc-table td{padding:0;border:0;overflow-wrap:anywhere}
+  .acc-table td:nth-child(1){font-weight:700}
+  .acc-table td:nth-child(3){font-size:12px}
+  .acc-table td:nth-child(4){grid-column:1/3;font-size:12px}
+  .acc-table td:nth-child(5){text-align:right;font-size:12px}
+  .acc-table td:nth-child(6){grid-column:1/-1}
+  .acc-table td:nth-child(6):empty{display:none}
+  .acc-list td:nth-child(3){grid-column:1/-1;grid-row:2}
+  .acc-list td:nth-child(6){grid-column:3;grid-row:1}
+  .acc-list td:nth-child(4)::before{content:"注册于 "}
+  .acc-list td:nth-child(5)::before{content:"投稿 "}
+  .entry-pick .row>*{min-width:0}
+  .msg div{flex-basis:210px}
+  .msg .acts{justify-content:flex-start}
   .rail{position:sticky;top:0;z-index:20;height:auto;flex-direction:row;align-items:center;gap:4px;padding:8px 10px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}
   .brand small,.brand b,.rail-group{display:none}
   .brand{padding:0 4px 0 0}
@@ -433,14 +466,33 @@ dialog.viewer{width:auto;max-width:calc(100vw - 32px);background:var(--card)}
   .inbox-list{max-height:none}
   .stat-row{grid-template-columns:repeat(3,1fr)}
   /* 手机上审核按钮固定在屏幕底部，看图时也能直接点 */
-  .info .actionbar{position:fixed;left:0;right:0;bottom:0;z-index:15;background:var(--popover-glass);box-shadow:var(--popover-shadow);flex-wrap:wrap;backdrop-filter:blur(10px)}
-  .info .reject-box{position:fixed;left:0;right:0;bottom:58px;z-index:15;box-shadow:var(--popover-shadow)}
+  .review-actions{position:fixed;left:0;right:0;bottom:0;z-index:15;max-height:80vh;max-height:80dvh;overflow:auto;
+    padding-bottom:env(safe-area-inset-bottom);background:var(--popover-glass);box-shadow:var(--popover-shadow);backdrop-filter:blur(10px)}
+  .review-toolbar>.grow{display:none}
+  .batchbar{border-radius:20px}
+  .stage-top{flex-wrap:wrap;gap:4px}
+  .amend-row .old::before,.amend-row .new::before{font-size:11px;font-weight:700;margin-right:8px}
+  .amend-row .old::before{content:"公开中"}
+  .amend-row .new::before{content:"修改后"}
   kbd{display:none}
   .toolbar .select{flex:1 1 40%}
-  .amend-row{grid-template-columns:1fr}
+  .amend-row{grid-template-columns:minmax(0,1fr)}
+  .amend-head{flex-wrap:wrap;gap:6px}
+  .amend-title{flex:1 1 140px}
   .amend-row>span{padding-top:0}
   .amend-row-head{display:none}
   .form-grid{grid-template-columns:1fr}
   .ai-row{grid-template-columns:56px minmax(0,1fr)}
   .ai-act{grid-column:2;flex-direction:row}
+}
+
+@media (max-width:600px){
+  #reviewBody .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .tile{min-width:0}
+  .tile .ph::after{font-size:10px}
+  .reject-row{flex-wrap:wrap;justify-content:flex-end}
+  .reject-row .input{flex-basis:100%}
+  .info .actionbar{padding:10px 8px;gap:4px}
+  .info .actionbar .btn{padding:0 7px}
+  #reviewBody:has([data-act="zone-approve"]){padding-bottom:40px}
 }
