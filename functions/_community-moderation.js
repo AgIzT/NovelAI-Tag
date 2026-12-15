@@ -287,7 +287,8 @@ export function normalizeModeration(input, { digest, mode, now = Date.now() }) {
     decision,
     rejectCode,
     reasons: (Array.isArray(v.reasons) ? v.reasons : []).slice(0, 8).map(reason => cleanLine(reason, 120)).filter(Boolean),
-    images: (Array.isArray(v.images) ? v.images : []).slice(0, 6).map(normImageVerdict),
+    // 后台合并出来的套图最多 12 张（_community-merge.js 的 MERGE_IMAGE_LIMIT），撤回后恢复会重审。
+    images: (Array.isArray(v.images) ? v.images : []).slice(0, 12).map(normImageVerdict),
     suggestedCategory: COMMUNITY_CATEGORIES.includes(v.suggestedCategory) ? v.suggestedCategory : '',
     model: cleanLine(v.model, 80),
     policy: cleanLine(v.policy, 40),

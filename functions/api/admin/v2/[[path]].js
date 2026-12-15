@@ -104,7 +104,7 @@ export async function onRequestPost(context) {
     if (route === 'merge' || route === 'split') {
       const result = route === 'merge' ? await mergeSubmissions(env, body) : await splitSubmission(env, body);
       const items = await decorate(env, [result.target, ...result.sources].map(({ record, status }) => toAdminEntry(env, record, status)));
-      return json({ ok: true, item: items[0], items });
+      return json({ ok: true, item: items[0], items, ...(result.warning && { warning: result.warning }) });
     }
     if (route === 'link') {
       const result = await linkToAccount(env, body.uid, Array.isArray(body.ids) ? body.ids : []);

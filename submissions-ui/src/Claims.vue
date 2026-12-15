@@ -8,8 +8,9 @@ const report = computed(() => p.report.map(row => '《' + (row.title || row.id) 
 </script>
 
 <template>
-  <div data-claim-card :class="{ 'is-warn': warn }" :hidden="!warn && p.cloud && !p.pending.length">
-    <span v-if="!p.account.available"><small>凭据保存在当前浏览器，清理浏览器数据后将无法管理投稿。</small></span>
+  <div data-claim-card :class="{ 'is-warn': warn }" :hidden="p.loading || (!warn && p.cloud && !p.pending.length)">
+    <template v-if="p.loading"></template>
+    <span v-else-if="!p.account.available"><small>凭据保存在当前浏览器，清理浏览器数据后将无法管理投稿。</small></span>
     <template v-else-if="!p.account.user">
       <span><small>凭据保存在当前浏览器，登录后可跨设备管理投稿。</small></span>
       <button type="button" class="panel-action ui-press" data-claim-action="login" @click="login">登录</button>

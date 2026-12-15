@@ -1,5 +1,5 @@
 import { computed, nextTick, reactive, shallowReactive, shallowRef, watch } from 'vue';
-import { listAccountSubmissions } from '@site/app/account-client.js';
+import { listAccountSubmissions, readAccountHint } from '@site/app/account-client.js';
 import { loginForSubmissions, submissionAccountState } from '@site/app/account-slots.js';
 import { forgetOwnedRecord, readOwnedRecords } from '@site/app/local-ownership.js';
 import { animateUi } from '@site/app/ui-motion.js';
@@ -11,6 +11,9 @@ import { filterItems, legacyLinks, makeItem, mergeRecords, statusCounts } from '
 import { createActions } from './actions.js';
 
 const filters = () => ({ filter: '', zone: '', query: '', sort: 'newest' });
+// 账号确认、本机凭据查询迟迟没有结果时，最多等这么久就先显示已有的内容。
+const ACCOUNT_WAIT_MS = 6000;
+const STATUS_WAIT_MS = 4000;
 const emptyCatalog = () => ({ entries: new Map(), likesEnabled: true, zoneOpen: false, nsfwVisible: false });
 
 export function createPanel(root, bridge) {
@@ -21,7 +24,11 @@ export function createPanel(root, bridge) {
     statuses: shallowReactive(new Map()), busy: new Map(), refreshing: false, claiming: false, report: [],
     message: '', tone: '', drawerId: '', previewIndex: 0, preview: shallowRef(null), opening: '',
     editor: null, confirm: '', flashes: new Map(), appeals: new Map(),
-    rows: computed(() => mergeRecords(p.legacy, p.receipts, p.cloud)),
+    // 有账号的等第一轮读完再一次显示，免得先闪出一批本机凭据；没登录的直接显示本机记录。
+    // resolving：这台浏览器登录过，账号还没确认。settled：本次打开的第一轮已读完。
+    resolving: false, settled: false,
+    loading: computed(() => p.resolving || Boolean(p.account.user && !p.settled)),
+    rows: computed(() => p.loading ? [] : mergeRecords(p.legacy, p.receipts, p.cloud)),
     items: computed(() => p.rows.filter(row => row.ownerToken || row.accountOwned)
       .map(row => makeItem(row, p.statuses, p.catalog, Boolean(p.account.user)))),
     current: computed(() => p.drawerId ? p.items.find(it => it.row.id === p.drawerId) : null),
@@ -30,12 +37,12 @@ export function createPanel(root, bridge) {
     oldLinks: computed(() => legacyLinks(p.rows, p.filter, p.catalog.entries)),
     hasFilter: computed(() => Boolean(p.filter || p.zone || p.query.trim())),
     pending: computed(() => {
-      if (!p.cloud || !p.account.user) return [];
+      if (p.loading || !p.cloud || !p.account.user) return [];
       return pendingClaimRecords(p.cloud, p.receipts);
     }),
   });
 
-  let session = 0, revision = 0, previewRead = 0;
+  let session = 0, revision = 0, previewRead = 0, accountTimer;
   let opener;
   const currentSession = () => session;
   const active = token => p.active && token === session && p.account.user?.id === submissionAccountState().user?.id;
@@ -116,13 +123,14 @@ export function createPanel(root, bridge) {
   }
 
   async function refreshStatus(announce = false) {
-    if (!p.active || p.refreshing || p.claiming || p.busy.size) return;
+    if (!p.active || p.resolving || p.refreshing || p.claiming || p.busy.size) return;
     const version = ++revision, token = session, userId = p.account.user?.id;
     const valid = () => version === revision && active(token);
     p.refreshing = true;
     if (announce) notify();
     p.cloudError = '';
     readLocal();
+    let statusTimer;
     try {
       if (userId) {
         try {
@@ -134,6 +142,7 @@ export function createPanel(root, bridge) {
           p.cloudError = error.message;
         }
       }
+      statusTimer = setTimeout(() => { if (valid()) p.settled = true; }, STATUS_WAIT_MS);
       const linked = new Set((p.cloud || []).map(row => row.id));
       const queue = [...p.receipts.values()].filter(row => !linked.has(row.id));
       const gone = [];
@@ -166,7 +175,8 @@ export function createPanel(root, bridge) {
       else if (announce && failed) notify('部分投稿状态暂不可用，请稍后重试', 'warn');
       else if (announce && !p.cloudError && !p.message) notify('已刷新投稿状态', 'ok');
     } finally {
-      if (valid()) p.refreshing = false;
+      clearTimeout(statusTimer);
+      if (valid()) { p.refreshing = false; p.settled = true; }
     }
   }
 
@@ -178,6 +188,8 @@ export function createPanel(root, bridge) {
 
   function reset() {
     session++;
+    clearTimeout(accountTimer);
+    p.resolving = p.settled = false;
     invalidateRead();
     clearDrawer();
     opener = null;
@@ -193,7 +205,7 @@ export function createPanel(root, bridge) {
 
   function accountChanged() {
     const account = submissionAccountState();
-    const changed = account.user?.id !== p.account.user?.id;
+    const changed = p.resolving || account.user?.id !== p.account.user?.id;
     if (changed) reset();
     p.account = account;
     if (changed) void refreshStatus();
@@ -205,7 +217,10 @@ export function createPanel(root, bridge) {
     p.active = true;
     p.account = submissionAccountState();
     syncCatalog();
-    void refreshStatus();
+    if (!p.account.available && readAccountHint()) {
+      p.resolving = true;
+      accountTimer = setTimeout(accountChanged, ACCOUNT_WAIT_MS);
+    } else void refreshStatus();
   }
   function close() {
     p.active = false;

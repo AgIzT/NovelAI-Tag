@@ -110,6 +110,17 @@ const invoke = key => onRequestGet({ env: { STRINGS_BUCKET: bucket }, params: { 
   };
   assert.equal((await thumbnail()).status, 404, '读取媒体时已经下架，旧请求不继续返回图像');
   assert.equal((await thumbnail(key, author)).status, 404);
+  // 后台并进套图的稿：只有作者本人能看缩略图。普通已删除、作者撤回的都不给。
+  const mergedInto = { id: 'abcdef02', title: '套图', at: 1, count: 2 };
+  found = await writeCanonical(store, 'community', id, found, { status: 'deleted', record: { ...record, mergedInto } });
+  assert.equal((await thumbnail(key, author)).status, 200);
+  assert.equal((await thumbnail()).status, 404);
+  assert.equal((await thumbnail(key, other)).status, 404);
+  assert.equal((await thumbnail(origKey, author)).status, 404);
+  found = await writeCanonical(store, 'community', id, found, { status: 'deleted', record: { ...record, mergedInto, withdrawnAt: 1 } });
+  assert.equal((await thumbnail(key, author)).status, 404);
+  found = await writeCanonical(store, 'community', id, found, { status: 'deleted', record });
+  assert.equal((await thumbnail(key, author)).status, 404);
   found = await writeCanonical(store, 'community', id, found, { status: 'approved', record });
   assert.equal((await thumbnail()).status, 200);
   const purged = await adminPost({ env, params: { path: ['purge'] },

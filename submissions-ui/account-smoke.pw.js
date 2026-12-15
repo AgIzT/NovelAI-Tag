@@ -68,10 +68,14 @@ async page => {
     })));
     await tab.locator('#communityHubNav [data-my-submissions-open]').click();
     await panel.locator('[data-claim-action="login"]').waitFor();
+    await card('local').waitFor();
     await switchUser('A');
     await panel.getByText('正在读取账号投稿…').waitFor();
+    check(await panel.locator('.msb-card').count() === 0 && await panel.locator('[data-kpi-count="all"]').innerText() === '–' &&
+      await panel.locator('[data-claim-card]').isHidden(), '账号投稿读完前先显示了本机凭据');
     await switchUser('B');
     await panel.locator('[data-claim-action="retry"]').waitFor();
+    check(await card('local').isVisible(), '账号读取失败时应显示本机投稿');
     failNext = false;
     await panel.locator('[data-claim-action="retry"]').click();
     await panel.locator('[data-claim-action="claim"]').waitFor();

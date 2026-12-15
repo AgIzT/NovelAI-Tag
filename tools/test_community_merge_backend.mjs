@@ -1,19 +1,22 @@
 // 后台「合并为套图」与「拆回」（functions/_community-merge.js，经 /api/admin/v2）：
 // 预览与各条拦截、合并后的记录形态与图片副本、点赞按设备去重和墓碑、事件表不留假增减、版本冲突整批回滚并收回副本、
-// 来源稿的锁、公开列表别名、分享卡跳转、作者回执，拆回后全部复原，以及套图永久删除后来源解锁。
+// 来源稿的锁、公开列表别名、分享卡跳转、作者回执，拆回后全部复原，以及套图永久删除后来源解锁；
+// 未关联账号的早期稿（署名提示、关联到作者账号、拆回时解除）、匿名稿不因合并公开作者、12 张上限。
 // 只用内存 R2 与 SQLite，不联网、不写生产。
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 import { readMigrations } from './sqlite-d1-test-harness.mjs';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
 import { storeDb } from './store-test-env.mjs';
 import { freezeClock, restoreClock, makeAccountEnv, signInAs, now } from './account-test-harness.mjs';
 import { importStatements, readRecord, commitCommunityBatch } from '../functions/_store.js';
-import { linkSubmissions } from '../functions/_account-submissions.js';
+import { linkSubmissions, accountSubmission } from '../functions/_account-submissions.js';
 import { setCommunityLike } from '../functions/_engagements.js';
 import { ownerReceipt } from '../functions/_community-owner.js';
-import { normalizeCommunityRecord } from '../functions/_lib.js';
+import { findCommunityRecord, normalizeCommunityRecord } from '../functions/_lib.js';
 import { renderShareResponse } from '../functions/_share.js';
+import { MERGE_IMAGE_LIMIT } from '../functions/_community-merge.js';
 import { onRequestGet as v2Get, onRequestPost as v2Post } from '../functions/api/admin/v2/[[path]].js';
 import { onRequestGet as communityGet } from '../functions/api/community.js';
 
@@ -124,7 +127,7 @@ try {
   const F = await seed('NSFW稿', 'approved', { createdAt: t - 700, nsfw: true });
   const G = await seed('修改待审', 'approved', { createdAt: t - 600,
     amendment: { id: 'am1', state: 'pending', at: t - 500, fields: { title: '新标题' } } });
-  const H = await seed('五张图', 'approved', { createdAt: t - 500 }, 5);
+  const H = await seed('十张图', 'approved', { createdAt: t - 500 }, 10);
   const P = await seed('待审稿', 'pending', { createdAt: t - 400 });
   await linkSubmissions(env, [A, B, C, F, G, H, P], alice.userId, 'submit');
   await linkSubmissions(env, [D], bob.userId, 'submit');
@@ -150,10 +153,9 @@ try {
 
     const problems = async list => (await preview(list)).body.problems.join('\n');
     assert.match(await problems([A, D]), /不是同一个账号/);
-    assert.match(await problems([A, E]), /没有关联账号/);
     assert.match(await problems([A, F]), /常规区和 NSFW 区/);
     assert.match(await problems([A, G]), /有待审的修改/);
-    assert.match(await problems([A, B, H]), /合并后有 8 张图，超过 6 张上限/);
+    assert.match(await problems([A, B, H]), /合并后有 13 张图，超过 12 张上限/);
     assert.match(await problems([A, P]), /不是已公开的稿/);
     assert.equal((await preview([A])).status, 400, '至少两篇');
 
@@ -273,6 +275,11 @@ try {
     const receipt = ownerReceipt(await readRecord(env, 'community', B));
     assert.equal(receipt.status, 'merged');
     assert.deepEqual(receipt.mergedInto, { id: A, title: '合并后的画风', count: 3 });
+    const mine = await accountSubmission(env, await findCommunityRecord(env, B));
+    assert.equal(mine.thumbnail, `https://cdn.example.test/community/img/${B}/1.webp`, '「我的投稿」里仍显示自己原来的封面');
+    const sourceB = await findCommunityRecord(env, B);
+    const withdrawn = { ...sourceB, record: { ...sourceB.record, withdrawnAt: now() } };
+    assert.equal((await accountSubmission(env, withdrawn)).thumbnail, '', '撤回的稿不给封面');
   }
 
   /* ---- 来源的锁、不能再合 ---- */
@@ -341,6 +348,99 @@ try {
     const restored = await ok('POST', 'submissions/restore', { body: { id: C } });
     assert.equal(restored.item.status, 'hidden');
     assert.equal((await record(C)).mergedInto, undefined);
+  }
+
+  /* ---- 没关联账号的早期稿 ---- */
+  {
+    const owner = sid => env.USER_DB.rows('SELECT user_id, via FROM submission_owners WHERE submission_id = ?', sid)[0] || null;
+    const publicEntry = async sid => (await readPublic()).entries.find(entry => entry.id === sid);
+    const aliceUid = env.USER_DB.rows('SELECT uid FROM account_numbers WHERE user_id = ?', alice.userId)[0].uid;
+    const O1 = await seed('早期一', 'approved', { createdAt: t - 9000, submitter: '薯条' }, 2);
+    const O2 = await seed('早期二', 'approved', { createdAt: t - 8000, submitter: '薯条' });
+    const O3 = await seed('早期三', 'approved', { createdAt: t - 7000, submitter: '' });
+    const N = await seed('登录后投', 'approved', { createdAt: t - 6000, accountByline: true, submitter: '' });
+    const anon = await seed('登录匿名', 'approved', { createdAt: t - 5000, anonymous: true, submitter: '' });
+    const gone = await seed('已注销', 'approved', { createdAt: t - 4500, anonymizedAt: t - 10 });
+    await linkSubmissions(env, [N, anon], alice.userId, 'submit');
+    env.USER_DB.sqlite.prepare("INSERT INTO account_profiles (user_id, display_name, revision) VALUES (?, '阿丽', 1)").run(alice.userId);
+
+    // 都没关联、署名相同：只提示核对作者；合并后仍不属于任何账号。
+    let data = (await preview([O1, O2])).body;
+    assert.deepEqual(data.problems, []);
+    assert.deepEqual(data.notes, ['「早期一」「早期二」没有关联账号，核对是不是同一位作者']);
+    let result = await ok('POST', 'merge', { body: { ids: [O1, O2] } });
+    assert.equal(result.item.images.length, 3);
+    assert.equal(owner(O1), null);
+    assert.equal((await publicEntry(O1)).submitter, '薯条');
+    await ok('POST', 'split', { body: { id: O1 } });
+
+    // 署名不同：列出各篇署名和合并后显示谁。
+    data = (await preview([O1, O3])).body;
+    assert.deepEqual(data.problems, []);
+    assert.deepEqual(data.notes.slice(1), ['各篇署名：「早期一」薯条，「早期三」匿名', '合并后的署名跟留下的那篇：薯条']);
+
+    // 和已关联账号的稿合：留下那篇关联到这个账号，用账号署名；提交没成就收回关联。
+    data = (await preview([O1, N])).body;
+    assert.deepEqual(data.problems, []);
+    assert.deepEqual(data.notes, ['「早期一」没有关联账号，核对是不是同一位作者', `各篇署名：「早期一」薯条，「登录后投」阿丽（UID ${aliceUid}）`,
+      `留下的「早期一」会关联到账号 阿丽（UID ${aliceUid}），套图用这个账号署名，拆回时解除`]);
+    bucket.afterGet = async key => {
+      if (!key.startsWith(`community/img/${N}/`)) return;
+      bucket.afterGet = null;
+      db.sqlite.prepare('UPDATE submissions SET revision = revision + 1 WHERE id = ?').run(N);
+    };
+    assert.equal((await call('POST', 'merge', { body: { ids: [O1, N] } })).status, 409);
+    assert.equal(owner(O1), null, '没合成就不留关联');
+    assert.deepEqual(copiesUnder(O1), []);
+    result = await ok('POST', 'merge', { body: { ids: [O1, N] } });
+    assert.equal(result.item.owner.uid, aliceUid);
+    assert.deepEqual(owner(O1), { user_id: alice.userId, via: 'admin' });
+    assert.equal((await publicEntry(O1)).authorUid, aliceUid, '套图用账号署名');
+    result = await ok('POST', 'split', { body: { id: O1 } });
+    assert.equal(result.warning, undefined);
+    assert.equal(owner(O1), null, '拆回时解除关联');
+    assert.deepEqual(owner(N), { user_id: alice.userId, via: 'submit' }, '来源自己的关联不动');
+    assert.equal((await publicEntry(O1)).submitter, '薯条');
+
+    // 合并期间作者自己认领了这篇：拆回时保留。
+    await ok('POST', 'merge', { body: { ids: [O1, N] } });
+    env.USER_DB.sqlite.prepare("UPDATE submission_owners SET via = 'claim' WHERE submission_id = ?").run(O1);
+    await ok('POST', 'split', { body: { id: O1 } });
+    assert.deepEqual(owner(O1), { user_id: alice.userId, via: 'claim' });
+
+    // 登录后选匿名的稿，不能因为合并公开作者；反过来留下的那篇是匿名的，合并后整张匿名。
+    assert.match((await preview([O2, anon])).body.problems.join(), /「登录匿名」是作者匿名投的，合进有署名的套图会公开作者/);
+    assert.match((await preview([N, anon])).body.problems.join(), /「登录匿名」是作者匿名投的/);
+    const late = await seed('后来署名', 'approved', { createdAt: t - 4000, accountByline: true, submitter: '' });
+    await linkSubmissions(env, [late], alice.userId, 'submit');
+    data = (await preview([anon, late])).body;
+    assert.deepEqual(data.problems, []);
+    assert.deepEqual(data.notes, [`各篇署名：「登录匿名」匿名，「后来署名」阿丽（UID ${aliceUid}）`, '合并后的署名跟留下的那篇：匿名']);
+    assert.match((await preview([O2, gone])).body.problems.join(), /「已注销」的作者已注销账号/);
+    env.USER_DB.sqlite.prepare("INSERT INTO account_deletions (user_id, mode) VALUES (?, 'withdraw')").run(alice.userId);
+    assert.match((await preview([O2, N])).body.problems.join(), /作者的账号正在注销/);
+    env.USER_DB.sqlite.prepare('DELETE FROM account_deletions WHERE user_id = ?').run(alice.userId);
+  }
+
+  /* ---- 上限 12 张 ---- */
+  {
+    assert.equal(MERGE_IMAGE_LIMIT, 12);
+    const dialog = await readFile(new URL('../admin-ui/src/pages/merge-dialog.js', import.meta.url), 'utf8');
+    assert.match(dialog, new RegExp(`MERGE_LIMIT = ${MERGE_IMAGE_LIMIT};`), '后台按钮和后端用同一个上限');
+    const singles = [];
+    for (let i = 0; i < 12; i += 1) singles.push(await seed(`单图${i + 1}`, 'approved', { createdAt: t - 20000 + i }));
+    const result = await ok('POST', 'merge', { body: { ids: singles, cover: { id: singles[11], index: 0 } } });
+    assert.equal(result.item.images.length, 12);
+    assert.equal(result.item.coverIndex, 11);
+    assert.equal(copiesUnder(singles[0]).length, 22);
+    const entry = (await readPublic()).entries.find(one => one.id === singles[0]);
+    assert.deepEqual(entry.images.map(image => image.rawTag), singles.map((_, i) => `prompt 单图${i + 1}`), '12 张各带自己的提示词');
+    await ok('POST', 'split', { body: { id: singles[0] } });
+    assert.deepEqual(copiesUnder(singles[0]), []);
+    const extra = await seed('单图13', 'approved', { createdAt: t - 19000 });
+    const over = await preview([...singles, extra]);
+    assert.equal(over.status, 400);
+    assert.match(over.body.error, /一次最多合并 12 篇/);
   }
 
   /* ---- 开关不是 d1、没跑 0011 ---- */

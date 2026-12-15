@@ -23,7 +23,9 @@ async function protectedCommunityImage(env, request, key) {
   const bucket = env.STRINGS_BUCKET;
   try {
     const current = await readRecord(env, 'community', id);
-    if (!current || current.deleted || !['approved', 'pending'].includes(current.status)) return unavailable();
+    // 已并进套图的稿（已删除、带 mergedInto）和待审稿一样，只给作者本人看封面。
+    const merged = current?.status === 'deleted' && Boolean(current.record?.mergedInto?.id);
+    if (!current || current.deleted || !(merged || ['approved', 'pending'].includes(current.status))) return unavailable();
     const record = normalizeCommunityRecord(current.record, current.status);
     if (record.withdrawnAt) return unavailable();
     const previewSource = communityPreviewJpegKey(key);

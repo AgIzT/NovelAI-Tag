@@ -3,6 +3,7 @@ import { S, MOD, CATS, cover } from '../state.js';
 import { byline, when } from '../ui.js';
 import { suggestsNsfwZone } from './parts.js';
 import { openSub, batchDo } from './review.js';
+import { MERGE_LIMIT } from './merge-dialog.js';
 import Photo from '../shared/Photo.vue';
 
 defineProps({ items: Array });
@@ -48,8 +49,8 @@ function move(event) {
       <select v-if="action === 'move'" class="select" data-batch-move aria-label="移动分类" @change="move">
         <option value="">移动分类</option><option v-for="cat in CATS" :key="cat">{{ cat }}</option>
       </select>
-      <button v-else-if="action === 'merge'" class="btn" data-batch="merge" :disabled="S.selected.size < 2 || S.selected.size > 6"
-              title="选 2 到 6 篇" @click="batchDo(action)">{{ label }}</button>
+      <button v-else-if="action === 'merge'" class="btn" data-batch="merge" :disabled="S.selected.size < 2 || S.selected.size > MERGE_LIMIT"
+              :title="`选 2 到 ${MERGE_LIMIT} 篇`" @click="batchDo(action)">{{ label }}</button>
       <button v-else class="btn" :class="{danger: ['delete', 'purge', 'reject'].includes(action)}"
               :data-batch="action" @click="batchDo(action)">{{ label }}</button>
     </template>

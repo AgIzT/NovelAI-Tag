@@ -16,7 +16,10 @@ const isCover = item => merge.value.cover.id === item.member.id && merge.value.c
         <div v-if="merge.data.problems?.length" class="note red" role="alert">
           <b>不能合并</b><ul><li v-for="(problem, i) in merge.data.problems" :key="i">{{ problem }}</li></ul>
         </div>
-        <div class="confirm-sum" :style="{marginTop:merge.data.problems?.length ? '10px' : '0'}">
+        <div v-if="merge.data.notes?.length" class="note amber" :style="{marginTop:merge.data.problems?.length ? '10px' : '0'}">
+          <b>合并前核对</b><ul><li v-for="(text, i) in merge.data.notes" :key="i">{{ text }}</li></ul>
+        </div>
+        <div class="confirm-sum" :style="{marginTop:merge.data.problems?.length || merge.data.notes?.length ? '10px' : '0'}">
           {{ merge.data.members.length }} 篇、{{ images.length }} 张合成一张套图，留下最早的「{{ merge.data.members[0].title }}」（{{ day(merge.data.members[0].createdAt) }}）。
           喜欢现在共 {{ merge.data.likes.total }} 个，同一台设备只算一个，合并后 {{ merge.data.likes.merged }} 个。
         </div>

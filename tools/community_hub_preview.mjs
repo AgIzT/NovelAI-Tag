@@ -65,7 +65,10 @@ const nsfwZone = process.argv.includes('--nsfw-zone');
 // --admin：投稿和反馈改存 D1（和正式站一样），挂上新后台 /admin，机审拨到「自动处理」，
 // 再种一组机审结果演示稿：自动通过、各类自动退回、转人工、改投 NSFW 区、作者请求复审、已被改判。
 const feedbackPreview = process.argv.includes('--feedback');
-const adminPreview = feedbackPreview || process.argv.includes('--admin');
+// --merge-demo：另种一位作者的三篇多图投稿（5 + 4 + 3 张，最早那篇没关联账号），图和提示词取自本机的「Enter 法典」，
+// 在新后台合成一张 12 张的套图看效果。
+const mergeDemo = process.argv.includes('--merge-demo');
+const adminPreview = feedbackPreview || mergeDemo || process.argv.includes('--admin');
 // --human-check：用 Cloudflare 公开的 Turnstile 测试密钥（永远通过）打开登录前的人机验证，需要能连上 Cloudflare。
 const humanCheck = process.argv.includes('--human-check')
   ? { ACCOUNT_HUMAN_CHECK: 'true', TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET: '1x0000000000000000000000000000000AA' } : {};
@@ -423,6 +426,49 @@ async function seedMergeDemo(now) {
   console.log('合并为套图演示稿 3 篇（UID 10088，在「已公开」里）');
 }
 
+async function seedMultiImageMergeDemo(now) {
+  const book = JSON.parse(await readFile(resolve(site, 'data', 'enter_codex.json'), 'utf8'));
+  const byId = new Map(book.entries.map(entry => [entry.id, entry]));
+  const userId = 'merge-set-user';
+  const email = 'merge@example.com';
+  await env.USER_DB.batch([
+    env.USER_DB.prepare('INSERT INTO users (id, email_hash, email_masked, created_at) VALUES (?, ?, ?, ?)')
+      .bind(userId, await emailHash(env, email), maskEmail(email), now - 20 * 86400000),
+    env.USER_DB.prepare('INSERT INTO account_numbers (uid, user_id, created_at) VALUES (?, ?, ?)').bind(10089, userId, now - 20 * 86400000),
+    env.USER_DB.prepare('INSERT INTO account_profiles (user_id, display_name, revision) VALUES (?, ?, 1)').bind(userId, '小满'),
+  ]);
+  const posts = [
+    { title:'哥伦比娅 · 月夜', daysAgo:30, linked:false, comment:'同一套画风，五个月夜场景。', tags:['月夜'], images:['0521', '0528', '0530', '0532', '0553'] },
+    { title:'哥伦比娅 · 水光', daysAgo:2, linked:true, comment:'水面反光多一些的四张。', tags:['水光'], images:['0554', '0552', '0556', '0550'] },
+    { title:'哥伦比娅 · 花海', daysAgo:1, linked:true, comment:'', tags:['花海'], images:['0526', '0549', '0594'] },
+  ];
+  const ids = [];
+  for (const [i, post] of posts.entries()) {
+    const id = 'c0de0006-0000-4000-8000-' + String(i + 1).padStart(12, '0');
+    const at = now - post.daysAgo * 86400000;
+    const images = [];
+    for (const [n, number] of post.images.entries()) {
+      const entry = byId.get('enter_codex-' + number);
+      const key = `community/img/${id}/${n + 1}.jpg`;
+      const origKey = `community/img/${id}/${n + 1}.orig.png`;
+      await env.STRINGS_BUCKET.put(key, await readFile(resolve(site, 'images', 'enter_codex', entry.image)), { httpMetadata:{ contentType:'image/jpeg' } });
+      await env.STRINGS_BUCKET.put(origKey, await readFile(resolve(site, '..', 'originals', 'enter_codex', entry.original)), { httpMetadata:{ contentType:'image/png' } });
+      images.push({ key, origKey, width:entry.imageWidth, height:entry.imageHeight, rawTag:entry.tags, negative:entry.negative || '',
+        characterPrompts:entry.characterPrompts || [], model:'NAI v5', params:{ source:'NovelAI', via:'text', verified:true } });
+    }
+    await writeRecord(env, 'community', id, null, { status:'approved', record:{ id, title:post.title, prompt:images[0].rawTag, negative:images[0].negative,
+      characterPrompts:images[0].characterPrompts, category:['画风'], tags:post.tags, comment:post.comment, model:'NAI v5', nsfw:false,
+      ...(post.linked ? { accountByline:true } : { submitter:'小满' }),
+      createdAt:at, updatedAt:at, reviewedAt:at, publishedAt:at, firstPublishedAt:at, images, perImagePrompts:true } });
+    ids.push(id);
+  }
+  await linkSubmissions(env, ids.filter((_, i) => posts[i].linked), userId, 'submit');
+  const like = env.COMMUNITY_DB.prepare("INSERT INTO engagements (scope, item_id, kind, actor_id, created_at) VALUES ('community', ?, 'like', ?, ?)");
+  await env.COMMUNITY_DB.batch([['a', 0], ['b', 0], ['c', 0], ['b', 1], ['d', 1], ['a', 2], ['e', 2]]
+    .map(([actor, i]) => like.bind(ids[i], 'set-actor-' + actor, now - 3600000)));
+  console.log('多图稿合并演示 3 篇（UID 10089，作者登录邮箱 merge@example.com，在「已公开」里）');
+}
+
 // 在演示库里写入各状态样本，不占用投稿或反馈的测试限额。
 async function seedBirthday(now) {
   const { year } = wishWindow(now);
@@ -478,6 +524,7 @@ const returnExamples = await seedArtistReturnExamples(env, now);
 if (nsfwZone) await writeNsfwZoneSettings(env.STRINGS_BUCKET, true);
 if (adminPreview) await seedAiResults(now);
 if (adminPreview) await seedMergeDemo(now);
+if (mergeDemo) await seedMultiImageMergeDemo(now);
 if (feedbackPreview) {
   await seedFeedback(now);
   await seedBirthday(now);

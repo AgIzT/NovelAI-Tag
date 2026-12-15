@@ -63,9 +63,11 @@ function matchesStatusFilter(row, status, mine, f, loggedIn) {
 function resolveThumb(row, status, publicEntry, safePublic, nsfwVisible) {
   const localThumb = row.accountOwned ? row.localThumbnail : row.thumbnail;
   const safeThumb = row.ownerToken && localThumb?.length <= 24000 && /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(localThumb);
-  const privateThumb = row.accountOwned && (!row.nsfw || nsfwVisible) && (status === 'pending' || safePublic)
+  // 已并进套图的稿照常显示自己的封面，和待审稿一样不靠公开列表。
+  const own = status === 'pending' || status === 'merged' || safePublic;
+  const privateThumb = row.accountOwned && (!row.nsfw || nsfwVisible) && own
     && /^(?:https:\/\/|\/(?!\/))/.test(row.thumbnail || '') ? row.thumbnail : '';
-  return privateThumb || ((status === 'pending' || safePublic) && !row.nsfw && safeThumb ? localThumb
+  return privateThumb || (own && !row.nsfw && safeThumb ? localThumb
     : (safePublic && /^https?:\/\//i.test(publicEntry?.image || '') ? publicEntry.image : ''));
 }
 

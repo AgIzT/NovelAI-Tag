@@ -13,14 +13,14 @@ const zones = { '': '全部', sfw: '常规', nsfw: 'NSFW' };
       :class="{ 'is-danger': key === 'attention' && p.counts.attention > 0 }"
       :data-owner-filter="key === 'all' ? '' : key" :aria-pressed="(p.filter || 'all') === key"
       @click="setFilter(key === 'all' ? '' : key)">
-      <span>{{ label }}</span><strong :data-kpi-count="key">{{ p.counts[key] }}</strong>
+      <span>{{ label }}</span><strong :data-kpi-count="key">{{ p.loading ? '–' : p.counts[key] }}</strong>
     </button>
   </div>
   <div class="msb-toolbar">
     <div class="msb-filters" role="group" aria-label="更多状态与排序">
       <button v-for="(label, key) in other" :key="key" type="button" class="ui-press msb-filter-pill"
         :data-owner-filter="key" :aria-pressed="p.filter === key" @click="setFilter(key)">
-        <span>{{ label }}</span><span class="msb-filter-count" :data-kpi-count="key">{{ p.counts[key] }}</span>
+        <span>{{ label }}</span><span class="msb-filter-count" :data-kpi-count="key">{{ p.loading ? '–' : p.counts[key] }}</span>
       </button>
       <div class="msb-seg-pills" data-ms-sort-group role="group" aria-label="排序方式" :hidden="!p.catalog.likesEnabled">
         <button v-for="(label, key) in sorts" :key="key" type="button" class="msb-seg-btn"

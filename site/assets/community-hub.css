@@ -145,7 +145,7 @@ body.community-zone-nsfw .hub-nav-head small.hub-zone-name { color:var(--new) }
 #communityHubLead:empty { display:none }
 @keyframes hub-panel-in { from { opacity:.55;translate:0 5px } to { opacity:1;translate:0 0 } }
 @media(prefers-reduced-motion:no-preference) {
-  html:not(.motion-off) #communityHubLead > :is(.hub-zone-strip,.hub-creator,.hub-topic,.hub-spotlight,.hub-active,.hub-notice):not([hidden]) {
+  html:not(.motion-off) #communityHubLead > :is(.hub-creator,.hub-topic,.hub-spotlight,.hub-active,.hub-notice):not([hidden]) {
     animation:hub-panel-in var(--dur-short) var(--ease-out);
   }
   html:not(.motion-off) .hub-retry-ico { transition:rotate var(--dur-medium) var(--ease-spring) }
@@ -410,14 +410,6 @@ body.community-zone-nsfw .hub-nav-head small.hub-zone-name { color:var(--new) }
 #communityHubNav .hub-zone-facet .hub-zone-nsfw[data-locked] { color:var(--muted);opacity:.85 }
 #communityMobileSort .hub-zone-nsfw { display:inline-flex;align-items:center;gap:4px }
 .hub-mobile-sep { flex:none;width:1px;height:18px;margin:0 2px;background:var(--line);align-self:center }
-.hub-zone-strip {
-  display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;
-  border:1px solid color-mix(in srgb,var(--new) 32%,var(--line));border-radius:20px;
-  background:linear-gradient(90deg,color-mix(in srgb,var(--new) 9%,var(--card)),var(--card) 62%);box-shadow:var(--shadow);
-}
-.hub-zone-strip[hidden] { display:none }
-.hub-zone-copy { flex:1;min-width:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap }
-.hub-zone-copy b { font:800 15px/1.4 var(--font-display);color:var(--new) }
 .hub-cross.is-to-nsfw { color:var(--new);border-color:color-mix(in srgb,var(--new) 40%,var(--line)) }
 
 /* 常规词条下的 NSFW 返图：收成一行 */

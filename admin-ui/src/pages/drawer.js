@@ -57,7 +57,7 @@ export async function split(s) {
     markWrite(data.items.map(item => item.id));
     putItems(data.items);
     if (S.drawerId === s.id) S.drawerDraft = draftOf(sub(s.id));
-    toast(`已拆回为 ${data.items.length} 篇`);
+    toast(`已拆回为 ${data.items.length} 篇` + (data.warning ? `。${data.warning}` : ''));
     bus.refreshOverview();
     bus.go(S.page); // 重取当前列表：拆回的几篇回到原来的分组
   } catch (error) {

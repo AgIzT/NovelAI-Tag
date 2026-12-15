@@ -7,6 +7,8 @@ import { markWrite, pendingSaves } from '../queue.js';
 import { bus } from '../bus.js';
 import { readPngTextChunks } from '@site/community/params-core.js';
 
+// 一次最多合几篇，也是合并后的图数上限。和后端 functions/_community-merge.js 的 MERGE_IMAGE_LIMIT 一致，图数由后端预检拦。
+export const MERGE_LIMIT = 12;
 export const merge = ref(null);
 let request;
 
@@ -24,7 +26,7 @@ export function close() {
 }
 
 export async function open(ids) {
-  if (ids.length < 2 || ids.length > 6 || merge.value?.busy) return;
+  if (ids.length < 2 || ids.length > MERGE_LIMIT || merge.value?.busy) return;
   if (pendingSaves()) return toast('还有改动在保存，等保存完再合并');
   close();
   request = new AbortController();

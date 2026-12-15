@@ -289,8 +289,6 @@ function renderHub() {
   draw($('communityMobileSort'), mobileZoneChips() + sortChips);
   lead.querySelector('[data-hub-drawer]').setAttribute('aria-expanded', String(!$('sidebar').classList.contains('closed')));
   let creatorMarkup = '', topicMarkup = '', spotlightMarkup = '';
-  const zoneStrip = zone === 'nsfw' ? '<div class="hub-zone-copy"><b>NSFW 区</b></div>' +
-    '<button type="button" class="hub-chip ui-press" data-hub-zone="sfw">回常规区</button>' : '';
   if (creatorAll.length) {
     const sample = creator[0] || creatorAll[0];
     const isAccount = Boolean(sample.authorUid);
@@ -338,7 +336,6 @@ function renderHub() {
       '<button type="button" class="hub-primary ui-press" data-hub-open="' + esc(featured.id) + '">' +
       (verified ? '拆解与原图' : '查看详情') + '</button></div></footer></div>';
   }
-  drawPanel(lead, '.hub-zone-strip', zoneStrip);
   drawPanel(lead, '.hub-creator', creatorMarkup);
   drawPanel(lead, '.hub-topic', topicMarkup);
   drawPanel(lead, '.hub-spotlight', spotlightMarkup);

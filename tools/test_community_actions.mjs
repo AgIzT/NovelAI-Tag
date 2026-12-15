@@ -138,6 +138,14 @@ ${actionsSource}`));
   assert.equal(items[0].thumb, '', '被分级隐藏的作品不能加载缩略图');
   assert.equal(items[0].publicEntry, null);
   assert.equal(items[2].canManage, false, '合并来源禁止管理操作');
+  const cover = (row, opened = catalog) => makeItem({ accountOwned: true, createdAt: 1, thumbnail: 'https://example.invalid/own.webp', ...row },
+    new Map(), opened, true).thumb;
+  assert.equal(cover({ id: 'merged', status: 'merged' }), 'https://example.invalid/own.webp', '已合并的稿显示自己的封面');
+  assert.equal(cover({ id: 'merged', status: 'merged', nsfw: true }), '', '关着成人开关时 NSFW 封面不显示');
+  assert.equal(cover({ id: 'gone', status: 'withdrawn' }), '', '撤回的稿不显示封面');
+  const jpeg = 'data:image/jpeg;base64,AAAA';
+  assert.equal(makeItem({ id: 'guest', ownerToken: 't', createdAt: 1, thumbnail: jpeg }, new Map([['guest', { status: 'merged' }]]), catalog, false).thumb,
+    jpeg, '没登录时用本机留的缩略图');
   const opts = { catalog, query: '云端', filter: 'pending', account: { user: {} } };
   assert.deepEqual(filterItems(items, opts).map(it => it.row.id), ['local']);
   assert.equal(filterItems(items, { ...opts, zone: 'nsfw' }).length, 0);
