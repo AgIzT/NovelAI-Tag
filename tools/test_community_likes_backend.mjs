@@ -343,9 +343,12 @@ let actorCookie;
   await setCommunityLike(f.env, C1, userA.actorId, true);
 
   let r2Gets = 0;
+  let r2Heads = 0;
   let d1Prepares = 0;
   const origGet = f.bucket.get.bind(f.bucket);
   f.bucket.get = async (...args) => { r2Gets += 1; return origGet(...args); };
+  const origHead = f.bucket.head.bind(f.bucket);
+  f.bucket.head = async (...args) => { r2Heads += 1; return origHead(...args); };
   const origPrepare = f.db.prepare.bind(f.db);
   f.db.prepare = (...args) => { d1Prepares += 1; return origPrepare(...args); };
 
@@ -378,15 +381,23 @@ let actorCookie;
     assert.equal(d1.entries.find(e => e.id === C1).likeCount, 1);
     assert.equal(d1.entries.find(e => e.id === C1).liked, false);
 
-    // ?view=meta 的 metaStamp 与全量响应严格一致，且不读 R2 body、不查 D1。
-    r2Gets = 0; d1Prepares = 0;
+    // ?view=meta 的 metaStamp 与全量响应严格一致，不读 R2 body、不查 D1；第二次命中 20s 边缘缓存零 R2 head。
+    r2Gets = 0; r2Heads = 0; d1Prepares = 0;
     const meta1 = await body(await communityGet({ env: f.env, request: new Request(`${HTTPS_ORIGIN}/api/community?view=meta`) }));
     assert.equal(meta1.available, true);
     assert.equal(meta1.metaStamp, d1.metaStamp);
     assert.equal(r2Gets, 0, 'view=meta 不得读取完整 R2 对象');
     assert.equal(d1Prepares, 0, 'view=meta 不得查询 D1');
+    assert.ok(r2Heads >= 1);
 
-    // 2. 第二次匿名读取：命中边缘缓存，0 次 R2 get，0 次 D1 查询。
+    r2Gets = 0; r2Heads = 0; d1Prepares = 0;
+    const meta1Hit = await body(await communityGet({ env: f.env, request: new Request(`${HTTPS_ORIGIN}/api/community?view=meta`) }));
+    assert.equal(meta1Hit.metaStamp, meta1.metaStamp);
+    assert.equal(r2Heads, 0, 'view=meta 命中边缘缓存时不得重复 head R2');
+    assert.equal(r2Gets, 0);
+    assert.equal(d1Prepares, 0);
+
+    // 2. 第二次匿名读取（旧无参入口）：命中边缘缓存，0 次 R2 get，0 次 D1 查询。
     r2Gets = 0; d1Prepares = 0;
     const r2 = await communityGet(communityContext(f.env));
     assert.equal(r2.headers.get('cache-control'), 'no-store');
@@ -395,7 +406,50 @@ let actorCookie;
     assert.equal(d1Prepares, 0, '缓存命中时匿名请求不得查 D1');
     assert.equal(d2.entries.length, 2);
 
-    // 3. 带用户 A Cookie 读取：命中公共缓存，0 次 R2 get，仅 1 次 D1 索引查个人 liked，不串给匿名/用户 B。
+    // 2b. 新公私分离入口 ?view=public：即使带用户 A Cookie 也零解析直出缓存、零 D1、返回 ETag，并支持 If-None-Match 304。
+    r2Gets = 0; d1Prepares = 0;
+    const pubRes = await communityGet({
+      env: f.env,
+      request: new Request(`${HTTPS_ORIGIN}/api/community?view=public`, { headers: { cookie: userA.cookie.split(';')[0] } }),
+    });
+    assert.equal(pubRes.headers.get('cache-control'), 'no-store');
+    const pubEtag = pubRes.headers.get('etag');
+    assert.ok(pubEtag && pubEtag.startsWith('W/"cp-'), 'view=public 应返回轻量弱 ETag');
+    const pubData = await body(pubRes);
+    assert.equal(r2Gets, 0, 'view=public 命中缓存不得读 R2');
+    assert.equal(d1Prepares, 0, 'view=public 带点赞 Cookie 也不得查 D1 或按人重拼');
+    assert.equal(pubData.entries.find(e => e.id === C1).liked, false, 'view=public 绝不混入个人 liked');
+    assert.ok(Number.isFinite(pubData.cachedAt) && pubData.cachedAt > 0);
+
+    r2Gets = 0; d1Prepares = 0;
+    const notMod = await communityGet({
+      env: f.env,
+      request: new Request(`${HTTPS_ORIGIN}/api/community?view=public`, { headers: { 'if-none-match': pubEtag } }),
+    });
+    assert.equal(notMod.status, 304);
+    assert.equal(notMod.headers.get('etag'), pubEtag);
+    assert.equal(notMod.headers.get('cache-control'), 'no-store');
+    assert.equal(await notMod.text(), '');
+    assert.equal(r2Gets, 0);
+    assert.equal(d1Prepares, 0);
+
+    // 2c. ?view=my-likes：无 Cookie 零 D1；有 Cookie 仅单次索引查本人点赞 ID，并返回服务端时钟供前端抗时钟偏移。
+    r2Gets = 0; d1Prepares = 0;
+    const anonLikes = await body(await communityGet({ env: f.env, request: new Request(`${HTTPS_ORIGIN}/api/community?view=my-likes`) }));
+    assert.deepEqual({ available: anonLikes.available, hasActor: anonLikes.hasActor, ids: anonLikes.ids }, { available: true, hasActor: false, ids: [] });
+    assert.ok(Number.isFinite(anonLikes.serverNow) && anonLikes.serverNow > 0);
+    assert.equal(d1Prepares, 0, '无 Cookie 的 my-likes 不得查 D1');
+
+    r2Gets = 0; d1Prepares = 0;
+    const userALikes = await body(await communityGet({
+      env: f.env,
+      request: new Request(`${HTTPS_ORIGIN}/api/community?view=my-likes`, { headers: { cookie: userA.cookie.split(';')[0] } }),
+    }));
+    assert.deepEqual({ available: userALikes.available, hasActor: userALikes.hasActor, ids: userALikes.ids }, { available: true, hasActor: true, ids: [C1] });
+    assert.ok(Number.isFinite(userALikes.serverNow) && userALikes.serverNow > 0);
+    assert.equal(d1Prepares, 1);
+
+    // 3. 旧无参入口带用户 A Cookie：保持向后兼容，命中公共缓存后合并个人 liked，不串给用户 B。
     r2Gets = 0; d1Prepares = 0;
     const dA = await body(await communityGet(communityContext(f.env, userA.cookie.split(';')[0])));
     assert.equal(r2Gets, 0);
@@ -409,23 +463,25 @@ let actorCookie;
     assert.equal(d1Prepares, 1);
     assert.equal(dB.entries.find(e => e.id === C1).liked, false, '用户 A 的点赞态绝不得泄露给用户 B');
 
-    // 3b. 点赞写入后清同机房缓存：点赞人马上刷新，喜欢数与「已喜欢」一致，不停在缓存旧值。
+    // 3b. 点赞写入不再清掉公共大列表缓存；?view=my-likes 实时反映点赞态，避免单次 +1 炸掉 5 分钟公共缓存。
     const cookieB = userB.cookie.split(';')[0];
     const beforeLikeDeletes = cacheDeletes;
     const likedC2 = await body(await likePut(likeContext(f.env, 'PUT', C2, { cookie: cookieB })));
     assert.equal(likedC2.likeCount, 1);
-    assert.equal(cacheDeletes - beforeLikeDeletes, 2, '点赞成功后清理同机房两份公共缓存');
-    const dB2 = await body(await communityGet(communityContext(f.env, cookieB)));
-    assert.equal(dB2.entries.find(e => e.id === C2).liked, true);
-    assert.equal(dB2.entries.find(e => e.id === C2).likeCount, 1, '刷新后喜欢数应为点赞后的值');
+    assert.equal(cacheDeletes - beforeLikeDeletes, 0, '点赞不再触发全量公共列表缓存失效');
+    const userBLikes = await body(await communityGet({
+      env: f.env,
+      request: new Request(`${HTTPS_ORIGIN}/api/community?view=my-likes`, { headers: { cookie: cookieB } }),
+    }));
+    assert.deepEqual({ available: userBLikes.available, hasActor: userBLikes.hasActor, ids: userBLikes.ids }, { available: true, hasActor: true, ids: [C2] });
 
-    // 4. 后台下架后：同机房缓存立即失效，下一读与 view=meta 立即感知变化。
+    // 4. 后台下架后：同机房公共列表与 meta 缓存立即失效，下一读与 view=meta 立即感知变化。
     const beforeUnpublishDeletes = cacheDeletes;
     await body(await adminPost(adminContext(f.env, 'POST', 'unpublish', { id: C1 })));
-    assert.ok(cacheDeletes - beforeUnpublishDeletes >= 2, '重建公开列表应主动清理同机房缓存');
+    assert.ok(cacheDeletes - beforeUnpublishDeletes >= 3, '重建公开列表应主动清理公共列表与 meta 缓存');
     const meta2 = await body(await communityGet({ env: f.env, request: new Request(`${HTTPS_ORIGIN}/api/community?view=meta`) }));
     assert.notEqual(meta2.metaStamp, meta1.metaStamp, '下架后 metaStamp 必须变化');
-    const dAfter = await body(await communityGet(communityContext(f.env)));
+    const dAfter = await body(await communityGet({ env: f.env, request: new Request(`${HTTPS_ORIGIN}/api/community?view=public`, { headers: { 'if-none-match': pubEtag } }) }));
     assert.deepEqual(dAfter.entries.map(e => e.id), [C2]);
 
     // 5. D1 故障降级态不得写入公共缓存。

@@ -15,8 +15,8 @@ function likesEnabled(entry, options = {}) {
     ? options.isEnabled(entry) : entry?.communityFeatures?.likes === true;
 }
 
-function publishLikeState(entry, options) {
-  options.onChange?.(entry, pendingEntries.has(entryKey(entry)));
+function publishLikeState(entry, options, confirmed = false) {
+  options.onChange?.(entry, pendingEntries.has(entryKey(entry)), confirmed);
   patchLikeControls(entry);
 }
 
@@ -108,6 +108,7 @@ export async function toggleCommunityLike(entry, options = {}) {
   pendingEntries.add(key);
   publishLikeState(entry, options);
 
+  let confirmed = false;
   try {
     const response = await fetch(`/api/community-likes/${encodeURIComponent(key)}`, {
       method: nextLiked ? 'PUT' : 'DELETE',
@@ -120,6 +121,7 @@ export async function toggleCommunityLike(entry, options = {}) {
 
     entry.liked = Boolean(result.liked);
     entry.likeCount = normalizeLikeCount(result.likeCount);
+    confirmed = true;
     if (nextLiked && entry.liked) showFirstLikeInfo();
   } catch (error) {
     entry.liked = previous.liked;
@@ -128,6 +130,6 @@ export async function toggleCommunityLike(entry, options = {}) {
     toast('喜欢操作未完成，稍后重试', '!');
   } finally {
     pendingEntries.delete(key);
-    publishLikeState(entry, options);
+    publishLikeState(entry, options, confirmed);
   }
 }

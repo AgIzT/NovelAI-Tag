@@ -19,17 +19,24 @@ async function main() {
   const originalFetch = globalThis.fetch;
   const originalDocument = globalThis.document;
   try {
-    let calls = 0;
+    const calls = [];
     globalThis.document = { baseURI: 'https://atlas.example/' };
     globalThis.fetch = async url => {
-      calls += 1;
-      assert.equal(String(url), 'https://atlas.example/api/community');
+      const href = String(url);
+      calls.push(href);
+      if (href === 'https://atlas.example/api/community?view=my-likes') {
+        return { ok: true, json: async () => ({ available: true, hasActor: false, ids: [] }) };
+      }
+      assert.equal(href, 'https://atlas.example/api/community?view=public');
       return { ok: true, json: async () => ({ entries: [post] }) };
     };
     const fetched = await fetchCodex(COMMUNITY_META, { force: true });
     assert.equal(fetched.entries[0].tags, 'rain', 'live API entries are cleaned after community adaptation');
     assert.equal(fetched.entries[0].negative, negative);
-    assert.equal(calls, 1);
+    assert.deepEqual(calls, [
+      'https://atlas.example/api/community?view=public',
+      'https://atlas.example/api/community?view=my-likes',
+    ]);
     assert.deepEqual(post, snapshot, 'loading never writes the API or mutates its source');
   } finally {
     globalThis.fetch = originalFetch;

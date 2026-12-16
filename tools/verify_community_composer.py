@@ -238,7 +238,7 @@ def main(out=OUT):
                        and e['params'].get('type') in ('Fetch', 'XHR', 'Script')]
             # The site's scheduled refresh can overlap a drag or paste in search results.
             traffic = [(url, stack) for url, stack in traffic
-                       if url != '/api/community' or 'refreshVisible' not in stack]
+                       if url.split('?', 1)[0] != '/api/community' or 'refreshVisible' not in stack]
             assert not traffic and not POSTS, (name, traffic, POSTS)
             assert not cdp.eval("Boolean(document.querySelector('#submitMask, #communityInspector, .community-drop-message'))"), name
             atlas_requests[name] = traffic

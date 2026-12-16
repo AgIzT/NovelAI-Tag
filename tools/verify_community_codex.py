@@ -104,6 +104,14 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply({'available': True, 'dayCount': 1, 'weekCount': 2})
             if view == 'returns':
                 return self.reply({'entries': []})
+            if view == 'my-likes':
+                if Fixtures.fail_api:
+                    return self.reply({'available': False, 'hasActor': False, 'ids': []})
+                liked_ids = [entry['id'] for entry in Fixtures.entries if entry.get('liked')]
+                return self.reply({
+                    'available': True, 'hasActor': True, 'ids': liked_ids,
+                    'serverNow': int(time.time() * 1000),
+                })
             if Fixtures.fail_api:
                 return self.reply({'error': 'fixture offline'}, status=503)
             stamp = hashlib.sha256(json.dumps(Fixtures.entries, sort_keys=True).encode()).hexdigest()
@@ -315,7 +323,8 @@ def main():
                     window.qaRestoreFetch = () => { window.fetch = realFetch; };
                     window.fetch = async (...args) => {
                         const url = new URL(args[0], location.href);
-                        if (url.pathname !== '/api/community' || url.search) return realFetch(...args);
+                        const view = url.searchParams.get('view');
+                        if (url.pathname !== '/api/community' || (view && view !== 'public')) return realFetch(...args);
                         const count = ++window.qaBylineReads;
                         const response = await realFetch(...args);
                         if (count === 1) await new Promise(resolve => { window.qaReleaseByline = resolve; });

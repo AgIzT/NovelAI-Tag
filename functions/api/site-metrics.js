@@ -1,14 +1,45 @@
 import { json } from '../_lib.js';
 import { isSameOriginWrite } from '../_engagements.js';
-import { readSiteMetricBody, siteMetricPrivacyBlocked, siteMetricsAvailable, writeSiteMetrics } from '../_site_metrics.js';
+import { defaultWorkerCache } from '../_community-hub.js';
+import {
+  readSiteMetricBody, siteMetricBinding, siteMetricPrivacyBlocked,
+  siteMetricsAvailable, SITE_METRICS_CACHE_TTL_S, writeSiteMetrics,
+} from '../_site_metrics.js';
+
+const SITE_METRICS_ENABLED_CACHE_KEY = 'https://site-metrics-cache.internal/v1/enabled';
+const ENABLED_JSON = '{"enabled":true}';
 
 function cleanRequestUrl(request) {
   try { return new URL(request.url).search === ''; } catch { return false; }
 }
 
-export async function onRequestGet({ request, env }) {
-  if (!cleanRequestUrl(request) || siteMetricPrivacyBlocked(request)) return json({ enabled: false });
-  return json({ enabled: await siteMetricsAvailable(env) });
+export async function onRequestGet(context = {}) {
+  const { request, env } = context;
+  if (!cleanRequestUrl(request) || siteMetricPrivacyBlocked(request) || !siteMetricBinding(env)) {
+    return json({ enabled: false });
+  }
+  const cache = defaultWorkerCache();
+  const cached = cache ? await cache.match(SITE_METRICS_ENABLED_CACHE_KEY).catch(() => null) : null;
+  if (cached) {
+    return new Response(cached.body, {
+      status: 200,
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  }
+  const enabled = await siteMetricsAvailable(env);
+  if (!enabled) return json({ enabled: false });
+  if (cache) {
+    const put = cache.put(SITE_METRICS_ENABLED_CACHE_KEY, new Response(ENABLED_JSON, {
+      status: 200,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': `public, max-age=${SITE_METRICS_CACHE_TTL_S}`,
+      },
+    })).catch(() => {});
+    if (typeof context.waitUntil === 'function') context.waitUntil(put);
+    else await put;
+  }
+  return json({ enabled: true });
 }
 
 export async function onRequestPost({ request, env }) {

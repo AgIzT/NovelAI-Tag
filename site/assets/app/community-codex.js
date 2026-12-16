@@ -4,8 +4,11 @@ import { normalizePublicAvatar } from './account-profile.js';
 export const COMMUNITY_CODEX_ID = 'community';
 export const COMMUNITY_REFRESH_MS = 30_000;
 export const COMMUNITY_META_POLL_MS = 60_000;
-export const COMMUNITY_FULL_REFRESH_MS = 300_000;
+export const COMMUNITY_FULL_REFRESH_MS = 600_000;
 export const COMMUNITY_VISIBLE_COOLDOWN_MS = 30_000;
+export const COMMUNITY_RECENT_LIKE_TTL_MS = 300_000;
+const RECENT_LIKES_STORAGE_KEY = 'community-recent-likes-v1';
+const MAX_RECENT_LIKES = 64;
 
 export function communityAuthorKey(entry) {
   const uid = Number(entry?.authorUid);
@@ -147,15 +150,69 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
   };
 }
 
-export function createCommunitySource({ fetcher = (...args) => fetch(...args), now = Date.now } = {}) {
+function defaultSessionStorage() {
+  try { return globalThis.sessionStorage || null; } catch { return null; }
+}
+
+function readRecentLikes(storage, currentNow) {
+  const map = new Map();
+  if (!storage || typeof storage.getItem !== 'function') return map;
+  let parsed = null;
+  try { parsed = JSON.parse(storage.getItem(RECENT_LIKES_STORAGE_KEY) || 'null'); } catch { return map; }
+  if (!parsed || typeof parsed !== 'object') return map;
+  for (const [rawId, value] of Object.entries(parsed)) {
+    const id = communityEntryId(rawId);
+    const at = Number(value?.at);
+    const serverAt = Number.isFinite(Number(value?.serverAt)) ? Number(value.serverAt) : at;
+    const likeCount = Math.max(0, Math.floor(Number(value?.likeCount) || 0));
+    if (!id || !Number.isFinite(at) || currentNow < at || currentNow - at >= COMMUNITY_RECENT_LIKE_TTL_MS) continue;
+    map.set(id, { liked: Boolean(value?.liked), likeCount, at, serverAt });
+  }
+  return map;
+}
+
+function writeRecentLikes(storage, map) {
+  if (!storage || typeof storage.setItem !== 'function') return;
+  try {
+    if (!map.size) {
+      if (typeof storage.removeItem === 'function') storage.removeItem(RECENT_LIKES_STORAGE_KEY);
+      return;
+    }
+    const ordered = [...map.entries()].sort((a, b) => b[1].at - a[1].at).slice(0, MAX_RECENT_LIKES);
+    storage.setItem(RECENT_LIKES_STORAGE_KEY, JSON.stringify(Object.fromEntries(ordered)));
+  } catch { /* 存储受限时退回纯内存态，不阻断点赞。 */ }
+}
+
+function likedSetKey(likedSet) {
+  return likedSet ? [...likedSet].sort().join(',') : '';
+}
+
+export function createCommunitySource({
+  fetcher = (...args) => fetch(...args),
+  now = Date.now,
+  storage = defaultSessionStorage,
+} = {}) {
   let cached = null;
+  let publicRaw = null;
+  let publicEtag = '';
   let loadedAt = 0;
   let pending = null;
   let metaNsfwZone = null;
   let metaLoadedAt = 0;
   let metaPending = null;
+  let actorKnownAbsent = false;
+  let lastLikedKey = '';
+  let lastLikesDegraded = false;
+  let clockOffset = 0;
   const pendingLikes = new Map();
   let likesDuringLoad = null;
+
+  function resolveStorage() {
+    if (typeof storage === 'function') {
+      try { return storage(); } catch { return null; }
+    }
+    return storage || null;
+  }
 
   function apiUrl(query = '') {
     return new URL('api/community' + query, globalThis.document?.baseURI || 'http://localhost/').href;
@@ -195,31 +252,115 @@ export function createCommunitySource({ fetcher = (...args) => fetch(...args), n
     return metaPending;
   }
 
-  async function fetchSnapshot() {
+  async function fetchSnapshot(force = false) {
     likesDuringLoad = new Map(pendingLikes);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
-      const response = await fetcher(apiUrl(),
-        { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
-      if (!response.ok) throw new Error(`社区绘集加载失败 (${response.status})`);
-      let raw = await response.json();
-      if (!Array.isArray(raw?.entries)) throw new Error('社区绘集数据格式无效');
-      // 列表按读取时的喜欢状态返回，保留同一请求期间本机更新的结果。
-      if (raw.features?.likes === true && likesDuringLoad.size) {
-        const entries = raw.entries.map(entry => {
-          const update = likesDuringLoad.get(communityEntryId(entry?.id));
-          return update ? { ...entry, ...update } : entry;
-        });
-        raw = { ...raw, entries };
+      const publicOptions = { cache: 'no-store', credentials: 'same-origin', signal: controller.signal };
+      if (!force && publicRaw && publicEtag) {
+        publicOptions.headers = { 'If-None-Match': publicEtag };
       }
-      cached = adaptCommunityCodex(raw);
-      loadedAt = now();
+      const publicPromise = fetcher(apiUrl('?view=public'), publicOptions);
+      const likesPromise = actorKnownAbsent
+        ? null
+        : fetcher(apiUrl('?view=my-likes'),
+          { cache: 'no-store', credentials: 'same-origin', signal: controller.signal }).catch(() => null);
+      const [response, likesResponse] = await Promise.all([publicPromise, likesPromise]);
+
+      let raw;
+      let notModified = false;
+      if (response.status === 304 && publicRaw) {
+        raw = publicRaw;
+        notModified = true;
+      } else {
+        if (!response.ok) throw new Error(`社区绘集加载失败 (${response.status})`);
+        raw = await response.json();
+        if (!Array.isArray(raw?.entries)) throw new Error('社区绘集数据格式无效');
+        publicRaw = raw;
+        publicEtag = response.headers?.get?.('etag') || '';
+      }
+
+      const likesData = likesResponse?.ok ? await likesResponse.json().catch(() => null) : null;
+      const hasMyLikesContract = Boolean(likesData && typeof likesData.available === 'boolean');
+      let likesDegraded = false;
+      let likedSet = null;
+      if (hasMyLikesContract) {
+        if (likesData.available === false) {
+          likesDegraded = true;
+        } else {
+          actorKnownAbsent = likesData.hasActor === false;
+          likedSet = new Set(Array.isArray(likesData.ids) ? likesData.ids.map(communityEntryId).filter(Boolean) : []);
+        }
+      }
+
+      const currentNow = now();
+      const serverNow = Number(likesData?.serverNow);
+      if (Number.isFinite(serverNow) && serverNow > 0) {
+        clockOffset = serverNow - currentNow;
+      }
+      const store = resolveStorage();
+      const recentLikes = readRecentLikes(store, currentNow);
+      const publicCachedAt = Number(raw.cachedAt) || 0;
+      let prunedRecent = false;
+      if (publicCachedAt > 0 && recentLikes.size) {
+        for (const [id, item] of recentLikes) {
+          if (publicCachedAt >= item.serverAt) {
+            recentLikes.delete(id);
+            prunedRecent = true;
+          }
+        }
+        if (prunedRecent) writeRecentLikes(store, recentLikes);
+      }
+
+      const nextLikedKey = likedSet ? likedSetKey(likedSet) : lastLikedKey;
+      if (notModified && cached && !likesDegraded && !lastLikesDegraded && !likesDuringLoad.size && !recentLikes.size
+        && nextLikedKey === lastLikedKey) {
+        loadedAt = currentNow;
+        metaLoadedAt = loadedAt;
+        return cached;
+      }
+
+      let mergedRaw = raw;
+      if (likesDegraded) {
+        mergedRaw = {
+          ...raw,
+          features: { ...(raw.features || {}), likes: false },
+          entries: raw.entries.map(entry => ({ ...entry, likeCount: 0, liked: false })),
+        };
+      } else if (raw.features?.likes === true && (likedSet || recentLikes.size || likesDuringLoad.size)) {
+        const entries = raw.entries.map(entry => {
+          const id = communityEntryId(entry?.id);
+          const inFlight = likesDuringLoad.get(id);
+          if (inFlight) return { ...entry, liked: Boolean(inFlight.liked), likeCount: inFlight.likeCount };
+          let liked = likedSet ? likedSet.has(id) : Boolean(entry?.liked);
+          let likeCount = Math.max(0, Math.floor(Number(entry?.likeCount) || 0));
+          const recent = recentLikes.get(id);
+          if (recent && (!publicCachedAt || recent.serverAt > publicCachedAt)) {
+            if (!likedSet || recent.liked === liked) {
+              liked = Boolean(recent.liked);
+              likeCount = recent.liked ? Math.max(likeCount, recent.likeCount, 1) : recent.likeCount;
+            }
+          }
+          if (liked && likeCount < 1) likeCount = 1;
+          return { ...entry, liked, likeCount };
+        });
+        mergedRaw = { ...raw, entries };
+      }
+
+      cached = adaptCommunityCodex(mergedRaw);
+      loadedAt = currentNow;
+      lastLikedKey = likesDegraded ? '' : nextLikedKey;
+      lastLikesDegraded = likesDegraded;
       metaNsfwZone = cached.communityFeatures?.nsfwZone === true;
       metaLoadedAt = loadedAt;
       return cached;
     } catch (error) {
       cached = null;
+      publicRaw = null;
+      publicEtag = '';
+      lastLikedKey = '';
+      lastLikesDegraded = false;
       throw error; // 下架后不能由 strings.json、旧 release 或示例数据补回。
     } finally {
       clearTimeout(timeout);
@@ -228,7 +369,7 @@ export function createCommunitySource({ fetcher = (...args) => fetch(...args), n
 
   function loadSnapshot(force) {
     if (!pending && !force && cached && now() - loadedAt < COMMUNITY_REFRESH_MS) return Promise.resolve(cached);
-    pending ??= fetchSnapshot().finally(() => {
+    pending ??= fetchSnapshot(force).finally(() => {
       likesDuringLoad = null;
       pending = null;
     });
@@ -259,12 +400,21 @@ export function createCommunitySource({ fetcher = (...args) => fetch(...args), n
       }
       return withAbort(loadMeta(force), signal);
     },
-    trackLikeUpdate(entry, isPending) {
+    trackLikeUpdate(entry, isPending, confirmed = false) {
       const { communityId, liked, likeCount } = entry;
-      const update = { liked, likeCount };
-      if (isPending) pendingLikes.set(communityId, update);
-      else pendingLikes.delete(communityId);
-      likesDuringLoad?.set(communityId, update);
+      const id = communityEntryId(communityId);
+      const update = { liked: Boolean(liked), likeCount: Math.max(0, Math.floor(Number(likeCount) || 0)) };
+      actorKnownAbsent = false;
+      if (isPending) pendingLikes.set(id, update);
+      else pendingLikes.delete(id);
+      likesDuringLoad?.set(id, update);
+      if (!isPending && confirmed && id) {
+        const currentNow = now();
+        const store = resolveStorage();
+        const recent = readRecentLikes(store, currentNow);
+        recent.set(id, { ...update, at: currentNow, serverAt: Math.round(currentNow + clockOffset) });
+        writeRecentLikes(store, recent);
+      }
     },
     async load({ force = false, signal, afterCurrent = false, checkMeta = false } = {}) {
       signal?.throwIfAborted();

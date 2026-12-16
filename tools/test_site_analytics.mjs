@@ -147,6 +147,23 @@ for (const nav of [{ globalPrivacyControl: true }, { doNotTrack: '1' }, { doNotT
   analytics.stop();
 }
 {
+  // 15 秒合批窗口：连续操作在 15s 内合并为单次 POST，避免 5s 切碎请求。
+  const f = fixture();
+  const analytics = createSiteAnalytics({ enabled: true, host: f.host });
+  await analytics.start();
+  analytics.record('copy_success', 'prompt');
+  await f.tick(8_000);
+  assert.equal(f.calls.length, 1, '未满 15s 合批窗口不提前发包');
+  analytics.record('copy_success', 'text');
+  await f.tick(7_000);
+  assert.equal(f.calls.length, 2, '满 15s 后一次批量上报两条事件');
+  assert.deepEqual(JSON.parse(f.calls[1].options.body).events, [
+    { name: 'copy_success', detail: 'prompt' },
+    { name: 'copy_success', detail: 'text' },
+  ]);
+  analytics.stop();
+}
+{
   const f = fixture();
   const analytics = createSiteAnalytics({ enabled: true, host: f.host });
   await analytics.start();

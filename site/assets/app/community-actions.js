@@ -24,8 +24,8 @@ export function createCommunityLikeButton(entry, className = '') {
   return createLikeButton(resolveEntry(communityId(entry), entry), className, {
     isEnabled: item => item?.communityFeatures?.likes === true,
     resolveEntry,
-    onChange: (item, pending) => {
-      actions.trackLikeUpdate?.(item, pending);
+    onChange: (item, pending, confirmed = false) => {
+      actions.trackLikeUpdate?.(item, pending, confirmed);
       entry.liked = item.liked;
       entry.likeCount = item.likeCount;
       for (const candidate of actions.getEntries()) {

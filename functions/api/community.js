@@ -6,7 +6,8 @@ import {
 } from '../_lib.js';
 import {
   ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries,
-  publicCommunityEntry, nsfwZoneEnabled, COMMUNITY_TOPIC_KEY, COMMUNITY_PUBLIC_CACHE_TTL_S, defaultWorkerCache, communityPublicCacheKey,
+  publicCommunityEntry, nsfwZoneEnabled, COMMUNITY_TOPIC_KEY, COMMUNITY_PUBLIC_CACHE_TTL_S, COMMUNITY_META_CACHE_TTL_S,
+  defaultWorkerCache, communityPublicCacheKey, communityMetaCacheKey,
 } from '../_community-hub.js';
 import {
   communityLikesAvailable, readActorLikedIds, readCommunityLikeCounts, readCommunityLikeSnapshot,
@@ -78,11 +79,41 @@ function metaStampFor(revision, nsfwZone, topicRevision, previewEtag) {
   return rev ? JSON.stringify([rev, Boolean(nsfwZone), String(topicRevision || ''), String(previewEtag || '')]) : '';
 }
 
-function rawJsonResponse(body, status = 200) {
-  return new Response(body, {
-    status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+function publicCacheEtag(metaStamp, builtAt) {
+  const input = `${metaStamp || 'empty'}|${builtAt}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b) >>> 0;
+  }
+  return `W/"cp-${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}-${Number(builtAt).toString(36)}"`;
+}
+
+function normalizeEtagToken(value) {
+  return String(value || '').trim().replace(/^W\//i, '');
+}
+
+function ifNoneMatchMatches(request, etag) {
+  if (!request || !etag) return false;
+  const header = request.headers?.get?.('if-none-match');
+  if (!header) return false;
+  const target = normalizeEtagToken(etag);
+  return header.split(',').some(part => {
+    const token = part.trim();
+    return token === '*' || (token && normalizeEtagToken(token) === target);
   });
+}
+
+function rawJsonResponse(body, status = 200, etag = '') {
+  const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+  if (etag) headers.etag = etag;
+  return new Response(body, { status, headers });
+}
+
+function notModifiedResponse(etag) {
+  return new Response(null, { status: 304, headers: { 'cache-control': 'no-store', etag } });
 }
 
 function applyActorLikes(payload, actor) {
@@ -116,10 +147,22 @@ export async function onRequestGet(context = {}) {
     if (view === 'meta') {
       return json({ available: true, metaStamp: '', revision: '', nsfwZone: await nsfwZoneEnabled(env) });
     }
+    if (view === 'my-likes') {
+      const actor = await readActorLikedIds(env, request);
+      return json({ available: actor.available, hasActor: actor.hasActor, ids: [...actor.liked], serverNow: Date.now() });
+    }
     return readPreview(env, request, query, bucket, key);
+  }
+  if (view === 'my-likes') {
+    const actor = await readActorLikedIds(env, request);
+    return json({ available: actor.available, hasActor: actor.hasActor, ids: [...actor.liked], serverNow: Date.now() });
   }
   if (view === 'meta') {
     if (!bucket) return json({ available: false, metaStamp: '', revision: '', nsfwZone: false }, 503);
+    const cache = defaultWorkerCache();
+    const metaKey = cache ? communityMetaCacheKey(env) : '';
+    const cachedMeta = cache ? await cache.match(metaKey).catch(() => null) : null;
+    if (cachedMeta) return rawJsonResponse(cachedMeta.body);
     try {
       const [head, nsfwZone, topicHead, previewHead] = await Promise.all([
         bucket.head(key),
@@ -129,7 +172,19 @@ export async function onRequestGet(context = {}) {
       ]);
       const revision = String(head?.etag || '');
       const metaStamp = metaStampFor(revision, nsfwZone, topicHead?.etag || '', previewHead?.etag || '');
-      return json({ available: true, metaStamp, revision, nsfwZone });
+      const metaBody = JSON.stringify({ available: true, metaStamp, revision, nsfwZone });
+      if (cache) {
+        const metaPut = cache.put(metaKey, new Response(metaBody, {
+          status: 200,
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': `public, max-age=${COMMUNITY_META_CACHE_TTL_S}`,
+          },
+        })).catch(() => {});
+        if (typeof context.waitUntil === 'function') context.waitUntil(metaPut);
+        else await metaPut;
+      }
+      return rawJsonResponse(metaBody);
     } catch {
       return json({ available: false, metaStamp: '', revision: '', nsfwZone: false }, 503);
     }
@@ -151,14 +206,24 @@ export async function onRequestGet(context = {}) {
       return json({ available: false, entries: [] }, 503);
     }
   }
+  const publicOnly = view === 'public';
   const nsfwZone = await nsfwZoneEnabled(env);
   const cache = bucket ? defaultWorkerCache() : null;
   const cacheKey = cache ? communityPublicCacheKey(env, nsfwZone) : '';
   const [cachedRes, actor] = await Promise.all([
     cache ? cache.match(cacheKey).catch(() => null) : null,
-    readActorLikedIds(env, request),
+    publicOnly ? null : readActorLikedIds(env, request),
   ]);
   if (cachedRes) {
+    const cachedEtag = cachedRes.headers?.get?.('etag') || '';
+    if (publicOnly) {
+      if (cachedEtag && ifNoneMatchMatches(request, cachedEtag)) {
+        const cancel = cachedRes.body?.cancel?.().catch?.(() => {});
+        if (cancel && typeof context.waitUntil === 'function') context.waitUntil(cancel);
+        return notModifiedResponse(cachedEtag);
+      }
+      return rawJsonResponse(cachedRes.body, 200, cachedEtag);
+    }
     if (!actor.hasActor || (actor.available && actor.liked.size === 0)) {
       return rawJsonResponse(cachedRes.body);
     }
@@ -178,6 +243,8 @@ export async function onRequestGet(context = {}) {
     readCommunityLikeCounts(env, normalized.entries),
     attachPublicAuthorsWithStatus(env, normalized.entries),
   ]);
+  const builtAt = Date.now();
+  const metaStamp = metaStampFor(obj?.etag || '', nsfwZone, topic?.revision || '', preview.etag);
   const publicPayload = {
     ...normalized,
     // nsfwZone：前端据此显示「常规 / NSFW」分区切换和投稿选区。
@@ -188,20 +255,27 @@ export async function onRequestGet(context = {}) {
     }),
     topic,
     revision: String(obj?.etag || data?.generatedAt || ''),
-    metaStamp: metaStampFor(obj?.etag || '', nsfwZone, topic?.revision || '', preview.etag),
+    metaStamp,
+    cachedAt: builtAt,
   };
   const publicBody = JSON.stringify(publicPayload);
+  const cacheable = Boolean(cache && obj && authored.complete && (!communityLikesAvailable(env) || counts.available));
+  const etag = cacheable ? publicCacheEtag(metaStamp, builtAt) : '';
   // 只缓存完整公共体；D1 作者或点赞故障降级态绝不写进短期边缘缓存。
-  if (cache && obj && authored.complete && (!communityLikesAvailable(env) || counts.available)) {
+  if (cacheable) {
     const cachePut = cache.put(cacheKey, new Response(publicBody, {
       status: 200,
       headers: {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': `public, max-age=${COMMUNITY_PUBLIC_CACHE_TTL_S}`,
+        etag,
       },
     })).catch(() => {});
     if (typeof context.waitUntil === 'function') context.waitUntil(cachePut);
     else await cachePut;
+  }
+  if (publicOnly) {
+    return rawJsonResponse(publicBody, 200, etag);
   }
   if (!actor.hasActor || (actor.available && actor.liked.size === 0)) {
     return rawJsonResponse(publicBody);

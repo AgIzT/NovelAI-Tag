@@ -4,7 +4,8 @@ export const COMMUNITY_TOPIC_KEY = 'community/settings/topic.json';
 const topicKey = COMMUNITY_TOPIC_KEY;
 const blankTopic = Object.freeze({ title: '', tag: '' });
 
-export const COMMUNITY_PUBLIC_CACHE_TTL_S = 30;
+export const COMMUNITY_PUBLIC_CACHE_TTL_S = 300;
+export const COMMUNITY_META_CACHE_TTL_S = 20;
 
 export function defaultWorkerCache() {
   const cache = typeof globalThis.caches === 'object' ? globalThis.caches?.default : null;
@@ -16,6 +17,11 @@ export function communityPublicCacheKey(env, nsfwZone = false) {
   return `https://community-public-cache.internal/v1/feed?scope=${scope}&nsfw=${nsfwZone ? '1' : '0'}`;
 }
 
+export function communityMetaCacheKey(env) {
+  const scope = encodeURIComponent(`${String(env?.STRINGS_PUBLIC_BASE || '')}|${String(env?.ACCOUNT_SUBMISSION_CATALOG || '')}`);
+  return `https://community-public-cache.internal/v1/meta?scope=${scope}`;
+}
+
 export async function invalidateCommunityPublicCache(env) {
   const cache = defaultWorkerCache();
   if (!cache || typeof cache.delete !== 'function') return;
@@ -23,6 +29,7 @@ export async function invalidateCommunityPublicCache(env) {
     await Promise.allSettled([
       cache.delete(communityPublicCacheKey(env, false)),
       cache.delete(communityPublicCacheKey(env, true)),
+      cache.delete(communityMetaCacheKey(env)),
     ]);
   } catch { /* 单机房缓存清理失败不阻断写入，最多等待短 TTL 过期。 */ }
 }

@@ -143,19 +143,24 @@ assert.equal(withCommunityCodex(books).filter(book => book.id === 'community').l
 assert.equal(withCommunityCodex(withCommunityCodex(books)).length, 2);
 assert.equal(withCommunityCodex(books, { localEdition: true }).length, 1);
 
-let now = 1, count = 0, fail = false, current = raw;
-const source = createCommunitySource({ now: () => now, fetcher: async (url, options) => {
-  count++;
-  assert.equal(url, 'https://example.com/api/community');
+let now = 1, count = 0, myLikesCalls = 0, fail = false, current = raw;
+const source = createCommunitySource({ now: () => now, storage: null, fetcher: async (url, options) => {
   assert.equal(options.cache, 'no-store');
+  if (url === 'https://example.com/api/community?view=my-likes') {
+    myLikesCalls += 1;
+    return { ok: true, json: async () => ({ available: true, hasActor: false, ids: [] }) };
+  }
+  count++;
+  assert.equal(url, 'https://example.com/api/community?view=public');
   if (fail) throw new Error('offline');
   return { ok: true, json: async () => current };
 } });
 const [first, concurrent] = await Promise.all([source.load(), source.load()]);
-assert.equal(first, concurrent); assert.equal(count, 1);
+assert.equal(first, concurrent); assert.equal(count, 1); assert.equal(myLikesCalls, 1);
 await source.load(); assert.equal(count, 1);
 current = { ...raw, entries: [], revision: 'rev-2' };
 await source.load({ force: true }); assert.equal(source.peek().entries.length, 0);
+assert.equal(myLikesCalls, 1, '已知无点赞 Cookie 的访客在未点赞前不再重复请求 my-likes');
 now += COMMUNITY_REFRESH_MS + 1;
 fail = true;
 await assert.rejects(source.load(), /offline/);
@@ -165,7 +170,12 @@ assert.equal((await source.load()).entries.length, 4);
 
 {
   const requests = [];
-  const waitingSource = createCommunitySource({ fetcher: () => new Promise((resolve, reject) => requests.push({ resolve, reject })) });
+  const waitingSource = createCommunitySource({ storage: null, fetcher: (url) => {
+    if (url.endsWith('?view=my-likes')) {
+      return Promise.resolve({ ok: true, json: async () => ({ available: true, hasActor: false, ids: [] }) });
+    }
+    return new Promise((resolve, reject) => requests.push({ resolve, reject }));
+  } });
   const respond = (index, submitter) => requests[index].resolve({ ok: true, json: async () => ({
     ...raw, entries: [{ ...post, submitter }],
   }) });
@@ -209,7 +219,13 @@ assert.equal((await source.load()).entries.length, 4);
 
 {
   let reply;
-  const waitingSource = createCommunitySource({ fetcher: () => new Promise(resolve => { reply = resolve; }) });
+  let myLikesReply = { available: true, hasActor: true, ids: [] };
+  const waitingSource = createCommunitySource({ storage: null, fetcher: (url) => {
+    if (url.endsWith('?view=my-likes')) {
+      return Promise.resolve({ ok: true, json: async () => myLikesReply });
+    }
+    return new Promise(resolve => { reply = resolve; });
+  } });
   const respond = (liked, likeCount) => reply({ ok: true, json: async () => ({
     ...raw, entries: [{ ...post, liked, likeCount }],
   }) });
@@ -220,8 +236,9 @@ assert.equal((await source.load()).entries.length, 4);
   const [kept] = (await stale).entries;
   assert.equal(kept.liked, true);
   assert.equal(kept.likeCount, 7);
+  myLikesReply = { available: true, hasActor: true, ids: [post.id] };
   const fresh = waitingSource.load({ force: true });
-  respond(true, 11);
+  respond(false, 11);
   assert.equal((await fresh).entries[0].likeCount, 11, '后续发起的列表读取更新喜欢数');
 }
 
@@ -279,11 +296,15 @@ assert.deepEqual(derivedEntry.images[0].params, { source: 'NovelAI', via: 'text'
   let fullFail = false;
   const metaSource = createCommunitySource({
     now: () => clock,
+    storage: null,
     fetcher: async (url) => {
       if (url.endsWith('?view=meta')) {
         metaCalls += 1;
         if (metaFail) throw new Error('meta offline');
         return { ok: true, json: async () => metaState };
+      }
+      if (url.endsWith('?view=my-likes')) {
+        return { ok: true, json: async () => ({ available: true, hasActor: false, ids: [] }) };
       }
       fullCalls += 1;
       if (fullFail) throw new Error('full offline');
@@ -318,7 +339,7 @@ assert.deepEqual(derivedEntry.images[0].params, { source: 'NovelAI', via: 'text'
   assert.equal(snap3.entries.length, 0);
   assert.equal(metaSource.peekNsfwZone(), false);
 
-  // 满 5 分钟兜底周期后，即使 metaStamp 未变也做一次全量同步（收敛他人点赞/改名）。
+  // 满 10 分钟兜底周期后，即使 metaStamp 未变也做一次全量同步（收敛他人点赞/改名）。
   clock += COMMUNITY_FULL_REFRESH_MS + 1;
   await metaSource.load({ checkMeta: true });
   assert.equal(fullCalls, 3);
@@ -328,6 +349,142 @@ assert.deepEqual(derivedEntry.images[0].params, { source: 'NovelAI', via: 'text'
   clock += COMMUNITY_META_POLL_MS;
   await assert.rejects(metaSource.load({ checkMeta: true }), /full offline/);
   assert.equal(metaSource.peek(), null);
+}
+
+// 公私分离合表：ETag 304 复用公共快照、sessionStorage 保鲜刚点过的赞数、跨标签页红心兜底 ≥1、my-likes 降级。
+{
+  const bag = new Map();
+  const mockStorage = {
+    getItem: key => (bag.has(key) ? bag.get(key) : null),
+    setItem: (key, value) => { bag.set(key, String(value)); },
+    removeItem: key => { bag.delete(key); },
+  };
+  let clock = 10_000;
+  let serverEtag = 'W/"cp-v1"';
+  let serverCachedAt = 9_000;
+  let serverEntries = [{ ...post, likeCount: 0, liked: false }];
+  let serverMyLikes = { available: true, hasActor: true, ids: [] };
+  let lastIfNoneMatch = null;
+  let public200Count = 0;
+  let public304Count = 0;
+  const fetcher = async (url, options = {}) => {
+    if (url.endsWith('?view=my-likes')) {
+      return { ok: true, json: async () => serverMyLikes };
+    }
+    lastIfNoneMatch = options.headers?.['If-None-Match'] || null;
+    if (lastIfNoneMatch && lastIfNoneMatch === serverEtag) {
+      public304Count += 1;
+      return { ok: false, status: 304, headers: new Headers({ etag: serverEtag }) };
+    }
+    public200Count += 1;
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ etag: serverEtag }),
+      json: async () => ({
+        ...raw,
+        revision: 'rev-p1',
+        metaStamp: 'ms-p1',
+        cachedAt: serverCachedAt,
+        features: { likes: true, nsfwZone: false },
+        entries: serverEntries,
+      }),
+    };
+  };
+
+  const tab1 = createCommunitySource({ now: () => clock, storage: mockStorage, fetcher });
+  const snap1 = await tab1.load();
+  assert.equal(public200Count, 1);
+  assert.equal(snap1.entries[0].liked, false);
+  assert.equal(snap1.entries[0].likeCount, 0);
+
+  // 未确认的失败写入不得写进 sessionStorage；确认成功后写入。
+  tab1.trackLikeUpdate({ communityId: post.id, liked: true, likeCount: 1 }, false, false);
+  assert.equal(bag.size, 0, '失败回滚不得写入近期点赞缓存');
+  clock += 1_000; // 11_000 > serverCachedAt(9_000)
+  tab1.trackLikeUpdate({ communityId: post.id, liked: true, likeCount: 1 }, false, true);
+  assert.equal(bag.size, 1);
+
+  // 模拟 F5 刷新（新 source 实例）：公共缓存仍停在 9_000 的旧数字 0，my-likes 返回已赞，合并后应为 liked=true, likeCount=1。
+  serverMyLikes = { available: true, hasActor: true, ids: [post.id] };
+  const tabReload = createCommunitySource({ now: () => clock, storage: mockStorage, fetcher });
+  const reloaded = await tabReload.load();
+  assert.equal(reloaded.entries[0].liked, true);
+  assert.equal(reloaded.entries[0].likeCount, 1, '刷新后命中旧公共缓存也不得出现红心配 0');
+
+  // 满冷却期自动刷新：发送 If-None-Match 命中 304，零重下且直接复用缓存对象。
+  clock += COMMUNITY_REFRESH_MS + 1;
+  const cachedReuse = await tabReload.load();
+  assert.equal(lastIfNoneMatch, 'W/"cp-v1"');
+  assert.equal(public304Count, 1);
+  assert.equal(cachedReuse.entries[0].likeCount, 1);
+
+  // 显式 force 跳过 If-None-Match，拿到服务端重建后的新缓存（cachedAt >= recent.at）并自动清理过期 sessionStorage。
+  serverEtag = 'W/"cp-v2"';
+  serverCachedAt = 12_000;
+  serverEntries = [{ ...post, likeCount: 5, liked: false }];
+  const forced = await tabReload.load({ force: true });
+  assert.equal(lastIfNoneMatch, null, 'force 刷新不带 If-None-Match');
+  assert.equal(forced.entries[0].likeCount, 5);
+  assert.equal(bag.size, 0, '服务端缓存已晚于本机写入时应清理 sessionStorage 条目');
+
+  // 跨标签页无 sessionStorage 时，若 my-likes 返回已赞而公共缓存仍为 0，兜底至少显示 1。
+  serverCachedAt = 12_000;
+  serverEntries = [{ ...post, likeCount: 0, liked: false }];
+  const crossTab = createCommunitySource({ now: () => clock, storage: null, fetcher });
+  assert.equal((await crossTab.load()).entries[0].likeCount, 1, '跨标签页红心兜底至少显示 1');
+
+  // 模拟本机时钟比服务端慢 2 分钟（Windows 常见时间偏移）：借助 my-likes.serverNow 对齐后，刚点的赞数仍不早退。
+  {
+    const skewBag = new Map();
+    const skewStorage = {
+      getItem: key => (skewBag.has(key) ? skewBag.get(key) : null),
+      setItem: (key, value) => { skewBag.set(key, String(value)); },
+      removeItem: key => { skewBag.delete(key); },
+    };
+    let clientNow = 100_000;
+    const serverRealNow = () => clientNow + 120_000;
+    const cachedAtBeforeLike = serverRealNow() - 5_000; // 215_000 > clientNow(100_000)
+    let likedOnServer = [];
+    const skewFetcher = async (url) => {
+      if (url.endsWith('?view=my-likes')) {
+        return { ok: true, json: async () => ({ available: true, hasActor: true, ids: likedOnServer, serverNow: serverRealNow() }) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ etag: 'W/"cp-skew"' }),
+        json: async () => ({
+          ...raw,
+          revision: 'rev-s1',
+          metaStamp: 'ms-s1',
+          cachedAt: cachedAtBeforeLike,
+          features: { likes: true, nsfwZone: false },
+          entries: [{ ...post, likeCount: 4, liked: false }],
+        }),
+      };
+    };
+    const tabSkew = createCommunitySource({ now: () => clientNow, storage: skewStorage, fetcher: skewFetcher });
+    await tabSkew.load();
+    clientNow += 2_000;
+    tabSkew.trackLikeUpdate({ communityId: post.id, liked: true, likeCount: 5 }, false, true);
+    likedOnServer = [post.id];
+    const tabSkewReload = createCommunitySource({ now: () => clientNow, storage: skewStorage, fetcher: skewFetcher });
+    const skewLoaded = await tabSkewReload.load();
+    assert.equal(skewLoaded.entries[0].liked, true);
+    assert.equal(skewLoaded.entries[0].likeCount, 5, '本机时钟落后服务端时仍应保鲜本机确认的赞数');
+  }
+
+  // my-likes 返回 available=false 时关闭点赞能力；后续即便 public 命中 304，只要 my-likes 恢复也必须恢复点赞能力。
+  serverMyLikes = { available: false, hasActor: true, ids: [] };
+  const degraded = await crossTab.load({ force: true });
+  assert.equal(degraded.communityFeatures.likes, false);
+  assert.equal(degraded.entries[0].likeCount, 0);
+  serverMyLikes = { available: true, hasActor: false, ids: [] };
+  clock += COMMUNITY_REFRESH_MS + 1;
+  const recoveredOn304 = await crossTab.load();
+  assert.equal(lastIfNoneMatch, serverEtag);
+  assert.equal(recoveredOn304.communityFeatures.likes, true, 'my-likes 恢复后即使 public 命中 304 也必须重新开启点赞');
 }
 
 // 后台合并套图：旧 ID → 套图 ID。只收指向本次列表里的条目、自身不在列表里的；深链、书目上的收藏别名跟着走。

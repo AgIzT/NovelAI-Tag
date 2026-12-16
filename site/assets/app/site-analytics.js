@@ -6,7 +6,7 @@ const MINUTE_MS = 60_000;
 const QUEUE_LIMIT = 48;
 const EVENT_LIMIT = 60;
 const REQUEST_LIMIT = 6;
-const FLUSH_MS = 5_000;
+const FLUSH_MS = 15_000;
 const TIMEOUT_MS = 3_000;
 
 function privacyBlocked(host) {

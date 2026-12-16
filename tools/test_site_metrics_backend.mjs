@@ -121,4 +121,55 @@ for (const table of ['site_metric_counts', 'site_metric_rate', 'site_metric_meta
 }
 const backend = await readFile(new URL('../functions/_site_metrics.js', import.meta.url), 'utf8');
 assert.ok(!/clientIp|readLikeActor|rateIdentifier|console\.|user-agent|cf-connecting-ip/.test(backend));
+
+// 实例级 WeakMap 预检缓存与 GET 60s 边缘缓存：减少每次 GET/POST 重复查表结构，同时保持禁用/隐私头/表故障 fail-closed。
+{
+  const cacheDb = new SqliteD1(migration);
+  let batchCalls = 0;
+  const origBatch = cacheDb.batch.bind(cacheDb);
+  cacheDb.batch = async (...args) => { batchCalls += 1; return origBatch(...args); };
+  const cacheEnv = { ...env, COMMUNITY_DB: cacheDb };
+  const store = new Map();
+  let cachePuts = 0;
+  const savedCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+  Object.defineProperty(globalThis, 'caches', {
+    configurable: true,
+    value: {
+      default: {
+        async match(key) { const hit = store.get(String(key)); return hit ? hit.clone() : undefined; },
+        async put(key, response) { cachePuts += 1; store.set(String(key), response.clone()); },
+      },
+    },
+  });
+  try {
+    // 首次 GET 查一次 D1 并写入 60s 边缘缓存；第二次 GET 直接命中边缘缓存，0 次 D1。
+    assert.deepEqual(await (await onRequestGet({ env: cacheEnv, request: new Request(`${origin}/api/site-metrics`) })).json(), { enabled: true });
+    assert.equal(batchCalls, 1);
+    assert.equal(cachePuts, 1);
+
+    batchCalls = 0;
+    const hitGet = await onRequestGet({ env: cacheEnv, request: new Request(`${origin}/api/site-metrics`) });
+    assert.equal(hitGet.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await hitGet.json(), { enabled: true });
+    assert.equal(batchCalls, 0, 'GET 命中边缘缓存不得查 D1');
+
+    // 即使边缘缓存已热，带隐私头或关停环境变量仍立即返回 disabled。
+    await disabled(await onRequestGet({ env: cacheEnv, request: new Request(`${origin}/api/site-metrics`, { headers: { 'sec-gpc': '1' } }) }));
+    await disabled(await onRequestGet({ env: { ...cacheEnv, SITE_METRICS_ENABLED: 'false' }, request: new Request(`${origin}/api/site-metrics`) }));
+
+    // 同实例 POST 复用 60s WeakMap 预检缓存，仅执行 1 次写入 batch（不再每次先跑 3 条查表 SQL）。
+    batchCalls = 0;
+    assert.equal((await onRequestPost(context(undefined, { env: cacheEnv }))).status, 200);
+    assert.equal(batchCalls, 1, 'POST 命中实例预检缓存后仅应执行 1 次 D1 写入 batch');
+
+    // 表结构失效导致写入失败后，必须主动失效 WeakMap 缓存，下次 siteMetricsAvailable 重新探测返回 false。
+    cacheDb.sqlite.exec('DROP TABLE site_metric_counts');
+    await disabled(await onRequestPost(context(undefined, { env: cacheEnv })));
+    assert.equal(await siteMetricsAvailable(cacheEnv), false, '写入失败后预检缓存应失效并回退 false');
+  } finally {
+    if (savedCaches) Object.defineProperty(globalThis, 'caches', savedCaches);
+    else delete globalThis.caches;
+  }
+}
+
 console.log('PASS anonymous metrics backend: real SQLite migration, strict schema, disabled fallback, privacy, atomic throttle, retention, authenticated aggregates');

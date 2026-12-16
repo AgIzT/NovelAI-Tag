@@ -4,8 +4,11 @@ import { parseSiteMetrics } from '../site/assets/site-metrics-contract.js';
 export const SITE_METRIC_BODY_BYTES = 2048;
 export const SITE_METRIC_RETENTION_DAYS = 90;
 export const SITE_METRIC_GLOBAL_REQUEST_LIMIT = 240;
+export const SITE_METRICS_CACHE_TTL_S = 60;
+const AVAILABILITY_CACHE_MS = SITE_METRICS_CACHE_TTL_S * 1000;
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
+const availabilityCache = new WeakMap();
 
 export function siteMetricPrivacyBlocked(request) {
   return request.headers.get('sec-gpc') === '1' || request.headers.get('dnt') === '1';
@@ -17,17 +20,21 @@ export function siteMetricBinding(env) {
     ? env.COMMUNITY_DB : null;
 }
 
-export async function siteMetricsAvailable(env) {
+export async function siteMetricsAvailable(env, now = Date.now()) {
   const db = siteMetricBinding(env);
   if (!db) return false;
+  const cached = availabilityCache.get(db);
+  if (cached && now >= cached.at && now - cached.at < AVAILABILITY_CACHE_MS) return true;
   try {
     const results = await db.batch([
       db.prepare('SELECT schema_version FROM site_metric_meta WHERE singleton = 1'),
       db.prepare('SELECT day, name, detail, event_count FROM site_metric_counts LIMIT 0'),
       db.prepare('SELECT window_start, request_count, expires_at FROM site_metric_rate LIMIT 0'),
     ]);
-    return results.every(result => result.success !== false)
+    const ok = results.every(result => result.success !== false)
       && results[0].results?.[0]?.schema_version === 1;
+    if (ok) availabilityCache.set(db, { at: now });
+    return ok;
   } catch { return false; }
 }
 
@@ -101,10 +108,16 @@ export async function writeSiteMetrics(env, events, now = Date.now()) {
   }
   try {
     const results = await db.batch(statements);
-    if (results.some(result => result.success === false)) return { enabled: false };
+    if (results.some(result => result.success === false)) {
+      availabilityCache.delete(db);
+      return { enabled: false };
+    }
     const limited = Number(results[3].results?.[0]?.request_count) > SITE_METRIC_GLOBAL_REQUEST_LIMIT;
     return { enabled: true, limited, retryAfter: Math.ceil((windowStart + MINUTE_MS - now) / 1000) };
-  } catch { return { enabled: false }; }
+  } catch {
+    availabilityCache.delete(db);
+    return { enabled: false };
+  }
 }
 
 export async function readSiteMetricsReport(env, now = Date.now()) {
