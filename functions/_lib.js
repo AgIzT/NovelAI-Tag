@@ -6,7 +6,8 @@ import { readRecord, writeRecord, listRecords, storeMode, approvedDuplicateCandi
 import { recordIndexPrefix } from './_record-index.js';
 import { readReviewHintIndex, writeReviewHintIndex, removeReviewHintIndex } from './_community-review-hints.js';
 
-// 投稿字段上限（前后端一致）
+// 投稿字段上限（前后端一致）。图片的张数、原图体积和总体积是旧页面一次传完时用的，
+// 现行上限在 site/assets/community/submission-limits.js。
 export const LIMITS = {
   title: 60,
   prompt: 8000,
@@ -22,6 +23,9 @@ export const LIMITS = {
   totalBytes: 60 * 1024 * 1024,
   pendingMax: 300,
 };
+
+// 一条投稿记录的上限：D1 一行最多 2 MB，留出其它列的余量。投稿和合并套图共用。
+export const MAX_RECORD_BYTES = 1_800_000;
 
 // 原图生成参数标注：source=生成器，via=读取途径，verified=是否服务端亲自解析确认
 // （text/exif 服务端可低成本复验=true；stealth 需全图像素解码，Workers CPU 配额跑不动，
@@ -102,6 +106,7 @@ export function normCommunityImage(im) {
   if (im.file) out.file = String(im.file);
   if (!out.key && !out.file) return null;
   if (im.origKey) out.origKey = String(im.origKey);
+  if (Number(im.origBytes) > 0) out.origBytes = Math.floor(Number(im.origBytes));
   const width = clampDim(im.width);
   const height = clampDim(im.height);
   if (width && height) { out.width = width; out.height = height; }
@@ -610,6 +615,7 @@ export function toEntry(env, rec) {
       const key = String(im && im.key || '');
       const image = { file: key ? imageUrl(env, key) : normalizeImageFile(im && im.file) };
       if (im.origKey) image.original = imageUrl(env, im.origKey);
+      if (im.origKey && Number(im.origBytes) > 0) image.originalBytes = Number(im.origBytes);
       if (im.width && im.height) { image.width = im.width; image.height = im.height; }
       const params = publicImageParams(im.params);
       if (params) image.params = params;

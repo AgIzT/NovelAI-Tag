@@ -3218,6 +3218,10 @@ body.dark .lightbox{background:rgba(7,9,15,.58);--lb-muted:var(--muted);--neg-in
 .lightbox[data-orig-visual="0"] .lightbox-original-status[data-state="loading"]{opacity:0;transform:translateY(5px) scale(.96)}
 .lightbox-original-status[data-state="ready"]{background:rgb(12 46 34 / .78);border-color:rgb(61 213 152 / .42);color:#b7f7d8}
 .lightbox-original-status[data-state="failed"]{background:rgb(62 18 28 / .82);border-color:rgb(255 107 129 / .44);color:#ffc2cb}
+/* 大原图点了才下载：整个胶囊就是按钮 */
+.lightbox-original-status[data-state="deferred"]{padding:0;pointer-events:auto}
+.lightbox-original-load{min-height:32px;border:0;border-radius:inherit;background:transparent;padding:6px 14px;color:inherit;font:inherit}
+@media (pointer:coarse){.lightbox-original-load{min-height:44px}}
 .lightbox-original-status.is-faded{opacity:0;transform:translateY(4px) scale(.97)}
 .lightbox-original-status[data-state="loading"]{color:#f8fafc}
 /* 和全站等待动画同一个点阵（ui-kit.css 的 .ui-loader），伪元素直接套它的关键帧和几何；

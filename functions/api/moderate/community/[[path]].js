@@ -17,7 +17,7 @@ import {
   MODERATION_REJECT_REASONS, MODERATION_REVIEW_PROTOCOL, MODERATION_NSFW_PROTOCOL,
 } from '../../../_community-moderation.js';
 import { nsfwZoneEnabled } from '../../../_community-hub.js';
-import { extractTextParams } from '../../../_params_core.js';
+import { ImageStreamError, readStreamParams } from '../../../_params_stream.js';
 import { submissionOwner } from '../../../_account-submissions.js';
 import { accountsReady } from '../../../_account.js';
 import { NSFW_ZONE_GUEST_REJECTED } from '../../../../site/assets/community/constants.js';
@@ -301,7 +301,8 @@ async function rereadParams(env, image) {
   if (!image?.origKey || !params?.verified || params.tampered || !REREAD_VIAS.includes(params.via)) return 'skipped';
   const object = await env.STRINGS_BUCKET.get(image.origKey);
   if (!object?.body) throw httpError('原图不在', 404);
-  if (await extractTextParams(await new Response(object.body).arrayBuffer()).catch(() => null)) return 'kept';
+  try { if ((await readStreamParams(object.body)).params) return 'kept'; }
+  catch (error) { if (!(error instanceof ImageStreamError)) throw error; }
   delete image.params;
   return 'cleared';
 }

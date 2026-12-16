@@ -96,6 +96,7 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
       if (index === Number(source.coverIndex)) coverIndex = images.length;
       images.push({ path, original: original || path, _hasOriginal: hasOriginal,
         width: item.width, height: item.height, model: item.model || '', params: hasOriginal ? item.params || null : null,
+        ...(hasOriginal && Number(item.originalBytes) > 0 ? { originalBytes: Number(item.originalBytes) } : {}),
         ...(typeof item.rawTag === 'string' ? { rawTag: item.rawTag } : {}),
         ...(typeof item.negative === 'string' ? { negative: item.negative } : {}),
         ...(Array.isArray(item.characterPrompts) ? { characterPrompts: item.characterPrompts } : {}),

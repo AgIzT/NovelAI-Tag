@@ -1,7 +1,7 @@
 import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked, isMaskOpen, openMask, trapFocus } from '../app/modal.js';
 import { toast } from '../app/feedback.js';
 import { animateUi, setButtonBusy, shakeInvalid } from '../app/ui-motion.js';
-import { DEFAULT_COMMUNITY_CATEGORY, GUEST_HOURLY_SUBMISSION_LIMIT, LIMITS, NSFW_ZONE_LOGIN_REQUIRED, SUBMIT_CATEGORIES,
+import { DEFAULT_COMMUNITY_CATEGORY, LIMITS, NSFW_ZONE_LOGIN_REQUIRED, SUBMIT_CATEGORIES,
   SUBMIT_DISABLED, SUBMIT_DISABLED_MESSAGE } from './constants.js';
 import { state } from '../app/state.js';
 import { communitySource } from '../app/community-codex.js';
@@ -11,7 +11,9 @@ import { COMMUNITY_SUBMISSIONS_KEY } from './dialog-shared.js';
 import { claimOutcomeLabel, claimOwnerRecords, saveOwnerRecord } from './owner-records.js';
 import { editProfileForSubmissions, loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
 import { effectiveDisplayName } from '../app/account-profile.js';
-import { encodeSubmissionPreview, imageDraft, sensitiveHint, submissionBody, titleFor } from './compose-core.js';
+import { encodeSubmissionPreview, imageDraft, sensitiveHint, titleFor } from './compose-core.js';
+import { DAILY_SUBMISSIONS, SUBMISSION_LIMITS } from './submission-limits.js';
+import { describeUpload, oversizeMessage, uploadedBody, uploadImages } from './upload-client.js';
 import { bylineAvatarHtml, categoryReason, characterEditor, pickImageLabel, sourceLabel } from './compose-display.js';
 import { $, $$, escHtml } from './utils.js';
 
@@ -26,6 +28,8 @@ let groupKey = '';
 let pendingContextOptions = null;
 let frozenGroup = null;
 let busy = false;
+let busyNote = '';
+let todays = []; // 这份投稿每投成一篇，后台报的当天篇数
 let parsing = 0;
 let generation = 0;
 let addQueue = Promise.resolve();
@@ -334,10 +338,11 @@ function paintAccount() {
   const limit = $('#subBatchLimit');
   if (limit) {
     const remaining = files.filter(image => !image.submitted).length;
-    limit.hidden = Boolean(user) || mode !== 'batch' || remaining <= GUEST_HOURLY_SUBMISSION_LIMIT;
+    const perDay = user ? DAILY_SUBMISSIONS.account : DAILY_SUBMISSIONS.guest;
+    limit.hidden = mode !== 'batch' || remaining <= perDay;
     const canGroup = !files.some(image => image.submitted || image.frozen);
-    const options = [canGroup && '合为套图', available && '登录后逐张投稿'].filter(Boolean);
-    limit.textContent = `游客每小时最多投 ${GUEST_HOURLY_SUBMISSION_LIMIT} 篇${options.length ? '，可' + options.join('或') : ''}。`;
+    const options = [canGroup && '合为套图', user ? '移除几张' : available && '登录后逐张投稿'].filter(Boolean);
+    limit.textContent = `${user ? '每个账号' : '未登录'}每天最多投 ${perDay} 篇${options.length ? '，可' + options.join('或') : ''}。`;
   }
   paintZone();
   const bind = $('[data-bind-submission]', submitMask);
@@ -445,7 +450,7 @@ function canRemoveImage(item) { return Boolean(item && !busy && !frozenGroup && 
 
 function reset() {
   for (const item of files) URL.revokeObjectURL(item.url);
-  files = []; activeIndex = 0; mode = 'set'; groupKey = ''; frozenGroup = null;
+  files = []; activeIndex = 0; mode = 'set'; groupKey = ''; frozenGroup = null; todays = [];
   shared = {title:'', category:DEFAULT_COMMUNITY_CATEGORY, nsfw:false}; context = {};
   submitForm.reset();
   for (const field of $$('[aria-invalid]', submitForm)) {
@@ -459,28 +464,34 @@ function reset() {
 
 export function addFiles(list) {
   if (busy || frozenGroup || files.some(item => item.submitted || item.frozen)) return Promise.resolve();
-  const batch = Array.from(list || []), current = generation;
+  const batch = Array.from(list || []), current = generation, problems = [];
+  // 一次选多张时，前面没收下的原因不能被后面成功的盖掉。
+  const refuse = message => { problems.push(message); showError(problems.join('；')); };
   parsing++; paintBusy();
   const job = addQueue.then(async () => {
     for (const file of batch) {
       if (generation !== current) break;
-      if (files.length >= LIMITS.imageCount) { showError('图片最多 ' + LIMITS.imageCount + ' 张'); break; }
+      if (files.length >= SUBMISSION_LIMITS.imageCount) { refuse('图片最多 ' + SUBMISSION_LIMITS.imageCount + ' 张'); break; }
       if (!/^image\/(png|jpe?g|webp)$/i.test(file.type || '') && !/\.(png|jpe?g|webp)$/i.test(file.name || '')) {
-        showError('请选择 PNG、JPEG 或 WebP 图片'); continue;
+        refuse('请选择 PNG、JPEG 或 WebP 图片'); continue;
       }
+      const oversize = oversizeMessage(file);
+      if (oversize) { refuse(oversize); continue; }
       try {
         const meta = await readImageParams(file);
         if (generation !== current) break;
         const compressed = await compressImage(file);
         if (generation !== current) break;
-        const item = { ...imageDraft(file, meta, context), ...compressed, file, url:URL.createObjectURL(compressed.blob) };
+        const upload = await describeUpload(file, compressed.blob);
+        if (generation !== current) break;
+        const item = { ...imageDraft(file, meta, context), ...compressed, file, upload, url:URL.createObjectURL(compressed.blob) };
         if (!files.length) {
           shared = {title:item.title, category:item.category, nsfw:item.nsfw};
           $('#subMore').open = !item.prompt || Boolean(context.prompt && context.prompt !== item.prompt);
         }
         if (item.nsfw) shared.nsfw = true;
-        files.push(item); showError(); paint();
-      } catch (error) { if (generation === current) showError(error.message || '图片处理失败'); }
+        files.push(item); showError(problems.join('；')); paint();
+      } catch (error) { if (generation === current) refuse(error.message || '图片处理失败'); }
     }
   });
   addQueue = job.catch(() => {});
@@ -536,13 +547,13 @@ function paintBusy() {
   if (dropLabel) {
     const compact = files.length > 0;
     const pickText = parsing ? (compact ? '读取中…' : '正在读取图片…')
-      : compact ? (files.length >= LIMITS.imageCount ? `已满 ${LIMITS.imageCount} 张` : (mode === 'batch' ? '继续添加图片' : '加图'))
+      : compact ? (files.length >= SUBMISSION_LIMITS.imageCount ? `已满 ${SUBMISSION_LIMITS.imageCount} 张` : (mode === 'batch' ? '继续添加图片' : '加图'))
         : pickImageLabel();
     if (dropLabel.textContent !== pickText) dropLabel.textContent = pickText;
   }
   button.disabled = busy || parsing > 0;
   const remaining = files.filter(item => !item.submitted).length;
-  button.lastElementChild.textContent = busy ? '正在提交…' : parsing ? '正在读取图片…'
+  button.lastElementChild.textContent = busy ? busyNote || '正在提交…' : parsing ? '正在读取图片…'
     : mode === 'batch' && files.length > 1 ? '提交剩余 ' + remaining + ' 条' : '提交投稿';
   setButtonBusy(button, button.disabled);
 }
@@ -615,7 +626,7 @@ function paint() {
     : context.topic ? '参与话题 · ' + context.topic : '已带入来源提示词';
   paintBusy();
   if (drop) {
-    drop.disabled = has ? sealed || files.some(image => image.submitted) || files.length >= LIMITS.imageCount : busy;
+    drop.disabled = has ? sealed || files.some(image => image.submitted) || files.length >= SUBMISSION_LIMITS.imageCount : busy;
     // 移动选图按钮或达到张数上限都会丢焦点，先把焦点带回投稿弹窗。
     if (keepDropFocus && isMaskOpen(submitMask) && !isGlobalShortcutBlocked(null, submitMask)) {
       const target = drop.disabled ? $('[data-close-submit]', submitMask) : drop;
@@ -660,12 +671,8 @@ function paint() {
   $('#subPreviews').innerHTML = files.map((image, i) => '<div class="sub-preview' + (i === activeIndex ? ' is-current' : '') + '">' +
     '<button type="button" class="sub-select ui-press" data-pick="' + i + '" aria-pressed="' + (i === activeIndex) + '" aria-label="编辑第 ' + (i+1) + ' 张"><img src="' + image.url + '" alt=""><span>' + (image.submitted ? '已提交' : mode === 'set' && files.length > 1 && i === 0 ? '封面' : '图 ' + (i+1)) + '</span></button>' +
     (canRemoveImage(image) ? '<button class="sub-remove ui-press" type="button" aria-label="移除第 ' + (i+1) + ' 张" data-remove="' + i + '">×</button>' : '') + '</div>').join('');
-  const bytes = files.reduce((sum, image) => sum + image.blob.size, 0);
-  let total = bytes;
   const summaries = files.map((image, i) => {
-    const withOriginal = image.file.size <= LIMITS.origBytes && (mode === 'batch' ? image.blob.size : total) + image.file.size <= LIMITS.totalBytes;
-    if (mode === 'set' && withOriginal) total += image.file.size;
-    const note = image.submitted ? '已提交' : image.error || (!withOriginal ? '仅上传预览图（原图超出体积限制）' : '');
+    const note = image.submitted ? '已提交' : image.error || '';
     return note ? '图 ' + (i+1) + ' · ' + note : '';
   });
   $('#subProgress').textContent = summaries.filter(Boolean).join('\n');
@@ -706,7 +713,16 @@ function validate() {
   return '';
 }
 
+// 账号当天投到第几篇时提醒一次每日上限；逐张投稿跨过那一篇也提醒，数字按最后一篇算。
+function dailyReminder() {
+  const last = todays.at(-1);
+  if (!last || last.limit !== DAILY_SUBMISSIONS.account || !todays.some(today => today.count === DAILY_SUBMISSIONS.remindAt)) return '';
+  return `今天已经投了 ${last.count} 篇，谢谢分享！为了防止刷稿，目前每个账号每天最多投 ${last.limit} 篇，撤回的也算在内。` +
+    (last.remaining ? `今天还可以投 ${last.remaining} 篇。` : '明天 0 点后可以继续投。');
+}
+
 function finishSubmission() {
+  const reminder = dailyReminder();
   const localOnly = files.some(item => item.unsavedReceipt);
   unlinkedReceipts = files.map(item => item.unlinkedReceipt).filter(Boolean);
   reset();
@@ -714,6 +730,8 @@ function finishSubmission() {
   $('#submitTitle').textContent = '投稿已提交';
   $('#subSuccessNote').textContent = localOnly && unlinkedReceipts.length ? '已提交。本浏览器未能保存撤回凭据，本页关闭前仍可管理。'
     : '可在「我的投稿」查看结果。';
+  const todayNote = $('#subTodayNote');
+  if (todayNote) { todayNote.textContent = reminder; todayNote.hidden = !reminder; }
   $('[data-my-submissions-open]', $('#subSuccess'))?.focus();
 }
 
@@ -732,15 +750,36 @@ async function submitCommunity(event) {
     tags: $('#subTags').value.trim(), consent: $('#subConsent').checked, refEntry: context.refEntry,
   };
   groupKey ||= crypto.randomUUID();
+  const expectedUserId = account.available ? account.user?.id || '' : undefined;
+  const progress = note => { busyNote = note; paintBusy(); };
+  for (const item of files) item.error = '';
   busy = true; showError(); paint();
   try {
-    for (const group of jobs) {
+    for (const [jobIndex, group] of jobs.entries()) {
       const first = group[0], entry = split ? first : shared;
       const requestKey = split ? first.requestKey : groupKey;
       const details = {...common, title:entry.title || titleFor(first), category:entry.category, nsfw:zone === 'nsfw' && zoneOpen(), requestKey};
       const frozenBody = split ? first.frozen : frozenGroup;
-      const body = frozenBody || submissionBody(group, details);
-      if (account.available && !body.has('expectedUserId')) body.set('expectedUserId', account.user?.id || '');
+      // 结果不明的那次原样重发，不用再传图。
+      if (!frozenBody) {
+        let sending = false;
+        try {
+          await uploadImages(group, { requestKey, expectedUserId,
+            check: today => {
+              const left = jobs.length - jobIndex;
+              if (today.remaining >= left) return;
+              const canGroup = !files.some(image => image.submitted || image.frozen);
+              throw new Error(`今天还可以投 ${today.remaining} 篇，这里有 ${left} 张。移除几张${canGroup ? '，或改成「合为套图」' : '再提交'}`);
+            },
+            onProgress: (done, total) => { sending = true; progress(split
+              ? (jobs.length > 1 ? `正在提交 ${jobIndex + 1} / ${jobs.length}` : '') : total > 1 ? `正在上传 ${done} / ${total}` : '正在上传…'); },
+          });
+        // 还没开始传就停下，是篇数或账号的问题，不算在某一张上。
+        } catch (err) { if (split && sending) first.error = err.message; throw err; }
+        if (!split) progress('');
+      }
+      const body = frozenBody || uploadedBody(group, details);
+      if (account.available && !body.has('expectedUserId')) body.set('expectedUserId', expectedUserId);
       if (split) first.frozen = body; else frozenGroup = body;
       let result;
       try {
@@ -750,7 +789,8 @@ async function submitCommunity(event) {
           // 已收到但还在处理的请求，以及先前结果不明的请求，需要原样重试。
           const rejected = typeof result.error === 'string' && response.status >= 400 && response.status < 500
             && response.status !== 408 && (response.status !== 409 || result.code === 'ACCOUNT_CHANGED');
-          if (!frozenBody && rejected) {
+          // 图没传全：后台确认过这篇还没投成，解开后重新提交会接着传。
+          if ((!frozenBody && rejected) || result.code === 'UPLOAD_INCOMPLETE') {
             if (split) first.frozen = null; else frozenGroup = null;
           }
           throw new Error(result.error || '提交没成功，点「提交投稿」重试');
@@ -759,6 +799,7 @@ async function submitCommunity(event) {
         first.error = err.message || '网络中断，请重试'; throw err;
       }
       for (const item of group) { item.submitted = true; item.frozen = null; item.error = ''; }
+      if (result.today) todays.push(result.today);
       const record = {id:result.id, title:details.title, createdAt:Date.now()};
       rememberOwnedRecord(COMMUNITY_SUBMISSIONS_KEY, record);
       if (result.ownerToken) {
@@ -774,9 +815,9 @@ async function submitCommunity(event) {
       finishSubmission();
     } else {
       for (const item of files.filter(item => item.submitted)) URL.revokeObjectURL(item.url);
-      files = files.filter(item => !item.submitted); activeIndex = 0; groupKey = '';
+      files = files.filter(item => !item.submitted); activeIndex = 0; groupKey = ''; todays = [];
     }
     toast('已提交投稿');
   } catch (err) { if (current === generation) showError(err.message || '网络错误，点提交可重试'); }
-  finally { busy = false; paint(); }
+  finally { busy = false; busyNote = ''; paint(); }
 }

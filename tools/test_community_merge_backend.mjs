@@ -1,7 +1,7 @@
 // 后台「合并为套图」与「拆回」（functions/_community-merge.js，经 /api/admin/v2）：
 // 预览与各条拦截、合并后的记录形态与图片副本、点赞按设备去重和墓碑、事件表不留假增减、版本冲突整批回滚并收回副本、
 // 来源稿的锁、公开列表别名、分享卡跳转、作者回执，拆回后全部复原，以及套图永久删除后来源解锁；
-// 未关联账号的早期稿（署名提示、关联到作者账号、拆回时解除）、匿名稿不因合并公开作者、12 张上限。
+// 未关联账号的早期稿（署名提示、关联到作者账号、拆回时解除）、匿名稿不因合并公开作者、张数上限。
 // 只用内存 R2 与 SQLite，不联网、不写生产。
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -127,7 +127,7 @@ try {
   const F = await seed('NSFW稿', 'approved', { createdAt: t - 700, nsfw: true });
   const G = await seed('修改待审', 'approved', { createdAt: t - 600,
     amendment: { id: 'am1', state: 'pending', at: t - 500, fields: { title: '新标题' } } });
-  const H = await seed('十张图', 'approved', { createdAt: t - 500 }, 10);
+  const H = await seed('很多图', 'approved', { createdAt: t - 500 }, 23);
   const P = await seed('待审稿', 'pending', { createdAt: t - 400 });
   await linkSubmissions(env, [A, B, C, F, G, H, P], alice.userId, 'submit');
   await linkSubmissions(env, [D], bob.userId, 'submit');
@@ -155,7 +155,7 @@ try {
     assert.match(await problems([A, D]), /不是同一个账号/);
     assert.match(await problems([A, F]), /常规区和 NSFW 区/);
     assert.match(await problems([A, G]), /有待审的修改/);
-    assert.match(await problems([A, B, H]), /合并后有 13 张图，超过 12 张上限/);
+    assert.match(await problems([A, B, H]), /合并后有 26 张图，超过 25 张上限/);
     assert.match(await problems([A, P]), /不是已公开的稿/);
     assert.equal((await preview([A])).status, 400, '至少两篇');
 
@@ -422,25 +422,26 @@ try {
     env.USER_DB.sqlite.prepare('DELETE FROM account_deletions WHERE user_id = ?').run(alice.userId);
   }
 
-  /* ---- 上限 12 张 ---- */
+  /* ---- 上限 25 张，和投稿一致 ---- */
   {
-    assert.equal(MERGE_IMAGE_LIMIT, 12);
+    const max = MERGE_IMAGE_LIMIT;
+    assert.equal(max, 25);
     const dialog = await readFile(new URL('../admin-ui/src/pages/merge-dialog.js', import.meta.url), 'utf8');
-    assert.match(dialog, new RegExp(`MERGE_LIMIT = ${MERGE_IMAGE_LIMIT};`), '后台按钮和后端用同一个上限');
+    assert.match(dialog, /MERGE_LIMIT = SUBMISSION_LIMITS\.imageCount;/, '后台按钮和后端用同一个上限');
     const singles = [];
-    for (let i = 0; i < 12; i += 1) singles.push(await seed(`单图${i + 1}`, 'approved', { createdAt: t - 20000 + i }));
-    const result = await ok('POST', 'merge', { body: { ids: singles, cover: { id: singles[11], index: 0 } } });
-    assert.equal(result.item.images.length, 12);
-    assert.equal(result.item.coverIndex, 11);
-    assert.equal(copiesUnder(singles[0]).length, 22);
+    for (let i = 0; i < max; i += 1) singles.push(await seed(`单图${i + 1}`, 'approved', { createdAt: t - 20000 + i }));
+    const result = await ok('POST', 'merge', { body: { ids: singles, cover: { id: singles[max - 1], index: 0 } } });
+    assert.equal(result.item.images.length, max);
+    assert.equal(result.item.coverIndex, max - 1);
+    assert.equal(copiesUnder(singles[0]).length, (max - 1) * 2);
     const entry = (await readPublic()).entries.find(one => one.id === singles[0]);
-    assert.deepEqual(entry.images.map(image => image.rawTag), singles.map((_, i) => `prompt 单图${i + 1}`), '12 张各带自己的提示词');
+    assert.deepEqual(entry.images.map(image => image.rawTag), singles.map((_, i) => `prompt 单图${i + 1}`), '每张各带自己的提示词');
     await ok('POST', 'split', { body: { id: singles[0] } });
     assert.deepEqual(copiesUnder(singles[0]), []);
-    const extra = await seed('单图13', 'approved', { createdAt: t - 19000 });
+    const extra = await seed('多一张', 'approved', { createdAt: t - 19000 });
     const over = await preview([...singles, extra]);
     assert.equal(over.status, 400);
-    assert.match(over.body.error, /一次最多合并 12 篇/);
+    assert.match(over.body.error, /一次最多合并 25 篇/);
   }
 
   /* ---- 开关不是 d1、没跑 0011 ---- */

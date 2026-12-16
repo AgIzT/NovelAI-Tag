@@ -20,6 +20,7 @@ import { emailHash, maskEmail } from '../functions/_account.js';
 import { setStoreMode, writeRecord } from '../functions/_store.js';
 import { onRequestGet as community } from '../functions/api/community.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
+import * as submitUpload from '../functions/api/submit-upload.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import * as moderation from '../functions/api/admin/community/[[path]].js';
 import { applyApprovedEdit } from '../functions/_community-amendment.js';
@@ -280,7 +281,8 @@ const env = makeAccountEnv({
     return Response.json({ ok: true });
   } },
   STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE:'/r2', ADMIN_TOKEN:adminToken, COMMUNITY_MODERATOR_TOKEN:moderatorToken, COMMUNITY_LIKES_ENABLED:'true',
-  COMMUNITY_SUBMIT_RATE_LIMIT:'off',
+  // --daily-limit：照正式站算每天最多投几篇（账号 8、未登录 2），看第 5 篇提醒和投满提示；要和 --admin 一起用。
+  ...(process.argv.includes('--daily-limit') ? {} : { COMMUNITY_SUBMIT_RATE_LIMIT:'off' }),
   RATE_LIMIT_SALT:'fixture-only', ENGAGEMENT_COOKIE_SECRET:'community-preview-only-demo-cookie-secret',
   COMMUNITY_DB:new SqliteD1(await readMigrations(...(adminPreview
     ? ['0001_community_likes.sql','0002_engagement_tombstones.sql','0003_favorites_pickup.sql','0004_submission_guards.sql',
@@ -576,6 +578,8 @@ async function dispatch(context) {
   const method = request.method;
   if (pathname === '/api/community' && method==='GET') return community(context);
   if (pathname === '/api/submit' && method==='POST') return submit(context);
+  if (pathname === '/api/submit-upload' && method==='POST') return submitUpload.onRequestPost(context);
+  if (pathname === '/api/submit-upload' && method==='PUT') return submitUpload.onRequestPut(context);
   if (pathname === '/api/community-owner' && method==='POST') return owner(context);
   if (/^\/api\/sync\/snapshots\/[^/]+$/.test(pathname) && method === 'GET') {
     context.params.day = pathname.split('/').at(-1);

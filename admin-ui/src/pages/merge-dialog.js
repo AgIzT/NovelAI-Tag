@@ -2,13 +2,16 @@
 import { computed, ref } from 'vue';
 import { S, catOf, putItems } from '../state.js';
 import { toast } from '../ui.js';
-import { v2, v2Post, fetchAsset } from '../api.js';
+import { v2, v2Post, fetchAssetHead } from '../api.js';
 import { markWrite, pendingSaves } from '../queue.js';
 import { bus } from '../bus.js';
 import { readPngTextChunks } from '@site/community/params-core.js';
+import { SUBMISSION_LIMITS } from '@site/community/submission-limits.js';
 
-// 一次最多合几篇，也是合并后的图数上限。和后端 functions/_community-merge.js 的 MERGE_IMAGE_LIMIT 一致，图数由后端预检拦。
-export const MERGE_LIMIT = 12;
+// 一次最多合几篇，也是合并后的图数上限，和投稿、后端预检用同一个数。图数由后端预检拦。
+export const MERGE_LIMIT = SUBMISSION_LIMITS.imageCount;
+// 生成参数写在 PNG 像素数据前面，读这么多就够。
+const SETTINGS_BYTES = 1024 * 1024;
 export const merge = ref(null);
 let request;
 
@@ -70,8 +73,7 @@ function pickSettings(comment) {
 async function readSettings(settings, key, signal) {
   settings.set(key, 'loading');
   try {
-    const blob = await fetchAsset(key, signal);
-    const chunks = await readPngTextChunks(await blob.arrayBuffer());
+    const chunks = await readPngTextChunks(await fetchAssetHead(key, SETTINGS_BYTES, signal));
     const text = chunks.find(chunk => chunk.keyword === 'Comment')?.text;
     const parsed = text ? JSON.parse(text) : null;
     settings.set(key, parsed && typeof parsed === 'object' ? pickSettings(parsed) : null);

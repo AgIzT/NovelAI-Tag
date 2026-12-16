@@ -207,6 +207,12 @@ function lightboxItemHasOriginal(entry, item) {
   return entryImageCanUseOriginal(entry, item);
 }
 
+/* 原图超过 10 MB 时先看预览图，点了才下载（投稿原图单张可到 50 MB）。
+   这次打开网页期间点过的，再翻回来直接显示。 */
+const LARGE_ORIGINAL_BYTES = 10 * 1024 * 1024;
+const loadedLargeOriginals = new Set();
+const originalWaitsForClick = (item, url) => Number(item?.originalBytes) > LARGE_ORIGINAL_BYTES && !loadedLargeOriginals.has(url);
+
 
 export function applyFlyRect(el, rect, radius) {
   el.style.left = rect.left + 'px';
@@ -980,7 +986,8 @@ export function preloadLightboxNeighbors(navigation = null) {
     if (isLightboxEntryAccessBlocked(target.entry)) continue;
     const item = target.images[target.index];
     const thumb = imageItemUrl('image', target.entry, item);
-    const originalUrl = lightboxItemHasOriginal(target.entry, item) ? imageItemUrl('original', target.entry, item) : '';
+    const ownOriginal = lightboxItemHasOriginal(target.entry, item) ? imageItemUrl('original', target.entry, item) : '';
+    const originalUrl = originalWaitsForClick(item, ownOriginal) ? '' : ownOriginal;
     // 卡片小图已下好又有原图时，翻过去是小图直接接原图（renderLightbox），缩略图用不上，不预热
     const cardFirst = Boolean(originalUrl) && originalUrl !== thumb
       && item.path === target.entry.image && Boolean(loadedCardUrl(target.entry));
@@ -1638,6 +1645,9 @@ export function lightboxOriginalCopy(status, readable, exampleModel = '', unveri
     }
     return { label: '原图 ✓', tip };
   }
+  if (status === 'deferred') {
+    return { label: '加载原图', tip: readable ? '当前是预览图，加载原图后可读取生成参数' : '当前是预览图' };
+  }
   if (status === 'failed') {
     return { label: '原图加载失败', tip: '原图加载失败；当前缩略图不含生成参数' };
   }
@@ -1661,6 +1671,7 @@ export function lightboxOriginalAction(available, sourceAllowsOriginal = availab
 export function lightboxOriginalDragHint(status, readable) {
   if (!readable) return '';
   if (status === 'loading') return '原图加载中，加载完再拖';
+  if (status === 'deferred') return '当前是预览图，点「加载原图」后再拖';
   if (status === 'failed') return '原图加载失败，点「查看原图」在新标签页打开';
   return '';
 }
@@ -1904,7 +1915,8 @@ export function renderLightbox() {
      没有原图时缩略图就是最终那张，照常换上。 */
   const cardSrc = !emptyImage && thumbSrc && item.path === e.image ? loadedCardUrl(e) : '';
   const cardAbs = resolvedUrl(cardSrc);
-  const thumbIsFinal = !hasOriginal || origSrc === thumbSrc;
+  const deferOriginal = hasOriginal && origSrc !== thumbSrc && originalWaitsForClick(item, origSrc);
+  const thumbIsFinal = !hasOriginal || origSrc === thumbSrc || deferOriginal;
   // 飞入目标按完整缩略图占位，小图只提供像素，不参与定尺寸。
   stage.classList.toggle('has-card-preview', Boolean(cardSrc));
   img.style.setProperty('--lb-preview-width', cardSrc ? `${Number(e.imageWidth)}px` : '');
@@ -1940,6 +1952,27 @@ export function renderLightbox() {
       presentOriginal('ready');
     }
   };
+  const loadOriginal = () => {
+    const pre = new Image();
+    lbOriginalPreload = pre;
+    pre.decoding = 'async';
+    pre.onload = () => {
+      if (lbOriginalPreload === pre) lbOriginalPreload = null;
+      pre.onload = null;
+      pre.onerror = null;
+      loadedLargeOriginals.add(origSrc);
+      if (seq === lbSeq && state.lightbox.entry === e) img.src = origSrc;
+    };
+    pre.onerror = () => {
+      if (lbOriginalPreload === pre) lbOriginalPreload = null;
+      pre.onload = null;
+      pre.onerror = null;
+      // 原图取不到时，小图垫底太糊，退回缩略图
+      if (seq === lbSeq && state.lightbox.entry === e && cardAbs && img.src === cardAbs) img.src = thumbSrc;
+      presentOriginal('failed');
+    };
+    pre.src = origSrc;
+  };
   /* 垫底加载：先上缩略图（卡片小图已下好就先上小图），原图加载完成后替换 */
   const showImage = () => {
     if (seq !== lbSeq) return;
@@ -1959,26 +1992,7 @@ export function renderLightbox() {
       };
       pre.src = thumbSrc;
     }
-    if (hasOriginal && origSrc !== thumbSrc) {
-      const pre = new Image();
-      lbOriginalPreload = pre;
-      pre.decoding = 'async';
-      pre.onload = () => {
-        if (lbOriginalPreload === pre) lbOriginalPreload = null;
-        pre.onload = null;
-        pre.onerror = null;
-        if (seq === lbSeq && state.lightbox.entry === e) img.src = origSrc;
-      };
-      pre.onerror = () => {
-        if (lbOriginalPreload === pre) lbOriginalPreload = null;
-        pre.onload = null;
-        pre.onerror = null;
-        // 原图取不到时，小图垫底太糊，退回缩略图
-        if (seq === lbSeq && state.lightbox.entry === e && cardAbs && img.src === cardAbs) img.src = thumbSrc;
-        presentOriginal('failed');
-      };
-      pre.src = origSrc;
-    }
+    if (hasOriginal && origSrc !== thumbSrc && !deferOriginal) loadOriginal();
   };
   const statusEl = $('#lightboxOriginalStatus');
   if (emptyImage) {
@@ -1987,8 +2001,22 @@ export function renderLightbox() {
   } else {
     const originalStatus = !sourceAllowsOriginal
       ? 'unavailable'
-      : (hasOriginal ? 'loading' : 'thumbnail');
+      : deferOriginal ? 'deferred' : (hasOriginal ? 'loading' : 'thumbnail');
     presentOriginal(originalStatus);
+    if (deferOriginal && statusEl) {
+      const load = document.createElement('button');
+      load.type = 'button';
+      load.className = 'lightbox-original-load ui-press';
+      load.textContent = `加载原图（${Math.ceil(item.originalBytes / 1024 / 1024)} MB）`;
+      load.onclick = event => {
+        event.stopPropagation();
+        if (seq !== lbSeq) return;
+        presentOriginal('loading');
+        loadOriginal();
+      };
+      statusEl.replaceChildren(load);
+      placeOriginalStatus();
+    }
     showImage();
   }
 

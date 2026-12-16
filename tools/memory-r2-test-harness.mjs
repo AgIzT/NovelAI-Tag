@@ -1,6 +1,7 @@
 // 内存版 R2：get / head / put / delete / list，支持 onlyIf 对象或 Headers 的 ETag 条件写。
 // 条件不满足时 put 返回 null、不写入；if-none-match: * 只允许对象不存在时创建。
 // afterGet(key) 钩子在「已读到内容、还没返回给调用方」时执行，用来在测试里制造两个操作交错。
+// 带 sha256 时和 R2 一样核对内容，对不上就抛错、不写入。流按字节收下。
 // latencyMs > 0 时每次操作先等一会儿，模拟线上网络往返，让并发请求真的能交错。
 export class MemoryR2 {
   constructor({ latencyMs = 0 } = {}) {
@@ -52,7 +53,11 @@ export class MemoryR2 {
     const raw = typeof value === 'string' ? value
       : value instanceof Uint8Array ? value
         : value instanceof ArrayBuffer ? new Uint8Array(value)
-          : await new Response(value).text();
+          : new Uint8Array(await new Response(value).arrayBuffer());
+    if (options.sha256) {
+      const digest = await crypto.subtle.digest('SHA-256', typeof raw === 'string' ? new TextEncoder().encode(raw) : raw);
+      if (Buffer.from(digest).toString('hex') !== options.sha256) throw new Error('put: The SHA-256 checksum you specified did not match what we received. (10037)');
+    }
     await this.wait();
     const conditions = options.onlyIf;
     const expected = conditions instanceof Headers ? conditions.get('if-match') ?? undefined : conditions?.etagMatches;

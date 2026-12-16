@@ -13,6 +13,7 @@ export const SUBMIT_CATEGORIES = Object.freeze([
 
 export const SUBMIT_DISABLED = false;
 export const SUBMIT_DISABLED_MESSAGE = '投稿功能暂未开放';
+// 旧投稿页还在引用；现行的每日篇数在 submission-limits.js。
 export const GUEST_HOURLY_SUBMISSION_LIMIT = 3;
 // NSFW 区总开关关着时（11-30 起的做法）不收 NSFW 投稿，也不公开已有的 NSFW 作品；开关和公开判定见 functions/_community-hub.js。
 export const NSFW_SUBMISSIONS_CLOSED = '请谅解，本站不接收 NSFW 类投稿';
@@ -27,6 +28,7 @@ export const LIMITS = Object.freeze({
   comment: 500,
   submitter: 20,
   tags: 8,
+  // imageCount、origBytes、totalBytes 只管旧投稿页那种一次传完的方式；现行的张数和原图上限在 submission-limits.js。
   imageCount: 6,
   imageBytes: 3 * 1024 * 1024,
   origBytes: 10 * 1024 * 1024,

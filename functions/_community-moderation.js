@@ -4,6 +4,7 @@
 // 结论存进投稿记录的 moderation 字段：管理端可见，公开列表（toEntry）和作者回执（ownerReceipt）都不带。
 
 import { NSFW_SUBMISSIONS_CLOSED } from '../site/assets/community/constants.js';
+import { SUBMISSION_LIMITS } from '../site/assets/community/submission-limits.js';
 import {
   err, cleanLine, findCommunityRecord, imagePromptFields, listCommunityRecords, normalizeCommunityRecord, writeCommunityRecord, COMMUNITY_CATEGORIES,
   communityDuplicateHints,
@@ -260,7 +261,7 @@ function clampInt(value, max) {
 function normImageVerdict(image) {
   const v = image && typeof image === 'object' ? image : {};
   return {
-    index: clampInt(v.index, 5),
+    index: clampInt(v.index, SUBMISSION_LIMITS.imageCount - 1),
     outcome: DECISIONS.includes(v.outcome) ? v.outcome : 'hold',
     safety: clampInt(v.safety, 3),
     gore: clampInt(v.gore, 3),
@@ -287,8 +288,7 @@ export function normalizeModeration(input, { digest, mode, now = Date.now() }) {
     decision,
     rejectCode,
     reasons: (Array.isArray(v.reasons) ? v.reasons : []).slice(0, 8).map(reason => cleanLine(reason, 120)).filter(Boolean),
-    // 后台合并出来的套图最多 12 张（_community-merge.js 的 MERGE_IMAGE_LIMIT），撤回后恢复会重审。
-    images: (Array.isArray(v.images) ? v.images : []).slice(0, 12).map(normImageVerdict),
+    images: (Array.isArray(v.images) ? v.images : []).slice(0, SUBMISSION_LIMITS.imageCount).map(normImageVerdict),
     suggestedCategory: COMMUNITY_CATEGORIES.includes(v.suggestedCategory) ? v.suggestedCategory : '',
     model: cleanLine(v.model, 80),
     policy: cleanLine(v.policy, 40),

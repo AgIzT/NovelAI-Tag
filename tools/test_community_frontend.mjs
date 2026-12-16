@@ -18,7 +18,7 @@ const stripImports = source => source.replace(/^import[\s\S]*?;\r?\n/gm, '');
   assert.equal((await source.load()).entries[0].id, 'recovered');
 }
 
-// addFiles 的所有入口共用 Promise 队列：第二批要等第一批完成，并且不能越过 6 张上限。
+// addFiles 的所有入口共用 Promise 队列：第二批要等第一批完成，并且不能越过张数上限；超过单张上限的图当场说明、不收。
 {
   const nativeURL = globalThis.URL;
   const submitSource = await readFile(new URL('../site/assets/community/submit.js', import.meta.url), 'utf8');
@@ -86,7 +86,10 @@ const openMask = () => {};
 const trapFocus = () => {};
 const toast = () => {};
 const DEFAULT_COMMUNITY_CATEGORY = '随手分享';
-const LIMITS = { imageCount: 6, origBytes: 1e9, totalBytes: 1e9, imageBytes: 1e9, prompt: 1000, negative: 1000 };
+const LIMITS = { imageBytes: 1e9, prompt: 1000, negative: 1000 };
+const SUBMISSION_LIMITS = { imageCount: 6 };
+const describeUpload = async () => ({});
+const oversizeMessage = file => file.size > 50 ? file.name + ' 太大' : '';
 const SUBMIT_CATEGORIES = ['随手分享'];
 const SUBMIT_DISABLED = false;
 const SUBMIT_DISABLED_MESSAGE = '';
@@ -98,7 +101,7 @@ ${source}
 `;
   const { addFiles } = await import(asDataModule(source));
   const makeFile = index => ({ name: `${index}.png`, type: 'image/png', size: 1 });
-  const firstBatch = addFiles([1, 2, 3, 4, 5, 6].map(makeFile));
+  const firstBatch = addFiles([1, 2, { ...makeFile('big'), size: 51 }, 3, 4, 5, 6].map(one => typeof one === 'number' ? makeFile(one) : one));
   const secondBatch = addFiles([makeFile(7)]);
   await Promise.resolve();
   assert.deepEqual(started, ['1.png'], '第二个入口不能在第一批处理中插队');
@@ -107,6 +110,8 @@ ${source}
   assert.deepEqual(started, ['1.png', '2.png', '3.png', '4.png', '5.png', '6.png']);
   assert.equal(previews.children.length, 6);
   assert.equal(errorBox.textContent, '图片最多 6 张');
+  await addFiles([{ ...makeFile('big'), size: 51 }]);
+  assert.equal(errorBox.textContent, '图片最多 6 张', '已满时先说已满');
   globalThis.URL = nativeURL;
   delete globalThis.__communitySubmitTest;
 }

@@ -80,7 +80,7 @@ export async function birthdayApi(body, signal) {
   return data;
 }
 
-export async function fetchAsset(key, signal) {
+async function assetResponse(key, signal) {
   const id = session;
   const response = await fetch('/api/admin/community/asset?key=' + encodeURIComponent(key), {
     headers: { authorization: 'Bearer ' + token() }, signal,
@@ -92,5 +92,21 @@ export async function fetchAsset(key, signal) {
     throw new ApiError('管理口令无效，重新填写后点「进入后台」', { status: 401 });
   }
   if (!response.ok) throw new ApiError('图片加载失败', { status: response.status });
-  return response.blob();
+  return response;
+}
+
+export const fetchAsset = async (key, signal) => (await assetResponse(key, signal)).blob();
+
+// 只读文件开头的 bytes 个字节，够看生成参数就停，不把整张原图下完（单张可到 50 MB）。
+export async function fetchAssetHead(key, bytes, signal) {
+  const reader = (await assetResponse(key, signal)).body.getReader();
+  const parts = [];
+  for (let size = 0; size < bytes;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    size += value.byteLength;
+  }
+  reader.cancel().catch(() => {});
+  return new Blob(parts).arrayBuffer();
 }

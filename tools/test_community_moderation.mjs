@@ -661,7 +661,7 @@ assert.equal((await findCommunityRecord(env, unavailableOriginal.id)).record.ima
   assert.ok(await env.STRINGS_BUCKET.get('community/community.json'), '重发已去掉的已公开稿，补一次公开列表重建');
 }
 
-// ---- 投稿限频 ----
+// ---- 每日投稿篇数（账号、分天、并发见 test_submission_upload.mjs） ----
 // 只跑了 0004、没跑 0008：限频写不进去，照常收稿
 env = makeEnv({ RATE_LIMIT_SALT: 'fixture', COMMUNITY_DB: new SqliteD1(await readMigrations('0004_submission_guards.sql')) });
 const warnBefore = console.warn;
@@ -670,14 +670,14 @@ for (let i = 0; i < 5; i++) assert.equal((await post({}, '198.51.100.6')).status
 console.warn = warnBefore;
 env = makeEnv({ RATE_LIMIT_SALT: 'fixture', COMMUNITY_DB: new SqliteD1(await readMigrations('0004_submission_guards.sql', '0008_community_submit_rate.sql')) });
 await env.COMMUNITY_DB.prepare("INSERT INTO submission_rate_buckets VALUES ('feedback', 'old', 0, 1, 9999999999999)").run();
-for (let i = 0; i < 3; i++) assert.equal((await post({}, '198.51.100.7')).status, 201);
+for (let i = 0; i < 2; i++) assert.equal((await post({}, '198.51.100.7')).status, 201);
 const limited = await post({}, '198.51.100.7');
 assert.equal(limited.status, 429);
-assert.match((await limited.json()).error, /^投稿太频繁，\d+ 分钟后再试$/);
+assert.equal((await limited.json()).error, '未登录每天最多投 2 篇，登录后每天可以投 8 篇');
 assert.ok(Number(limited.headers.get('retry-after')) > 0);
 assert.equal((await post({}, '198.51.100.8')).status, 201, '不同 IP 各算各的');
 assert.equal((await post({ consent: '0' }, '198.51.100.9')).status, 400);
-for (let i = 0; i < 3; i++) assert.equal((await post({}, '198.51.100.9')).status, 201, '填错被拒的那次不计数');
+for (let i = 0; i < 2; i++) assert.equal((await post({}, '198.51.100.9')).status, 201, '填错被拒的那次不计数');
 env.COMMUNITY_SUBMIT_RATE_LIMIT = 'off';
 assert.equal((await post({}, '198.51.100.7')).status, 201, '本机联调预览可以关掉限频');
 const kept = await env.COMMUNITY_DB.prepare("SELECT COUNT(*) AS n FROM submission_rate_buckets WHERE scope = 'feedback'").first('n');

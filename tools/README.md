@@ -207,7 +207,8 @@
 - Node · 账号与收藏同步：`test_accounts_backend.mjs`（验证码登录、库里只存摘要、Cookie 属性、一次性与输错上限、限流与全站发信上限、预览名单、会话、换邮箱、注销）、`test_account_submissions.mjs`（登录投稿、双凭据管理、并发认领、分页、两种注销方式与中途重试）、`test_favorites_sync_backend.mjs`（操作校验、重放、备注合并、收藏夹改名、删除优先、上限、分页、乐观锁、整份重拉、每天一份云端历史、删除标记清理、账号隔离）、`test_favorites_sync_client.mjs`（两台模拟设备经进程内 fetch 直连真实接口的全链路：首次合并、离线增删、断网续传、换账号、只用云端、退出保护、共创星标与快照覆盖恢复、2000 条分批）。`test_account_ui_state.mjs`（账号状态、投稿登录返回值、列表与认领的账号校验、分批注销）。后端与同步测试共用 `account-test-harness.mjs`（真实 `migrations-users/` SQL、内存 R2、假发信绑定、冻结时钟）；不联网，不替代分支预览上的真实登录验收。账号库迁移双击 `单项工具/账号数据库迁移.bat`。
 - Node · `test_account_profile_backend.mjs` 用进程内真实账号接口、SQLite 和内存 R2 验证资料双设备同步、旧资料迁移、图片读写权限、并发、重置与注销期间的迟到上传。
 - Node · 投稿 / 反馈防护：`test_submission_guards.mjs`（D1 原子限额与待审名额、D1 不可用时退回、公开反馈快照与推送回写的条件写）；R2 用 `memory-r2-test-harness.mjs`（etag、Headers/对象形式的 `onlyIf` 条件写及首次创建 `*`、可选模拟延迟与读后插入钩子），反馈/共创后台测试共用。共享夹具用递增 ETag，聚合交错测试另用内容哈希 ETag 覆盖同内容版本重复；两者均不是生产存储。
-- Node · 共创机审：`test_community_moderation.mjs`（机审接口 `/api/moderate/community` 的专用口令、三档开关与服务器心跳、只能取待审稿的图、作者改稿或撤回后旧结论返回 409、自动通过时替换默认分类、自动退回的作者回执、维护者后来退回 AI 通过或改判公开的稿时作者看到人工退回、转人工通知与延后推送、已公开稿改说明后不自动退回、服务器自行降档、投稿限频在迁移 `0008` 前后的行为；ci）。用内存 R2 与 `sqlite-d1-test-harness.mjs`（真实 `migrations/` SQL），不联网。服务器端审核程序不在本仓库。
+- Node · 投稿上传与每日篇数：`test_submission_upload.mjs`（25 张、单张 50 MB 边界、传坏与断点续传、重复提交只算一篇、残留清理不碰已投的稿、流式认参数与整张识别一致、账号 8 / 未登录 2、第 5 篇提醒；p1、ci）。合成图片、内存 R2 和 SQLite，不联网；本机看界面用 `community_hub_preview.mjs --admin --daily-limit`，后一个参数打开每日篇数。
+- Node · 共创机审：`test_community_moderation.mjs`（机审接口 `/api/moderate/community` 的专用口令、三档开关与服务器心跳、只能取待审稿的图、作者改稿或撤回后旧结论返回 409、自动通过时替换默认分类、自动退回的作者回执、维护者后来退回 AI 通过或改判公开的稿时作者看到人工退回、转人工通知与延后推送、已公开稿改说明后不自动退回、服务器自行降档、每日篇数在迁移 `0008` 前后的行为；ci）。用内存 R2 与 `sqlite-d1-test-harness.mjs`（真实 `migrations/` SQL），不联网。服务器端审核程序不在本仓库。
 - Node · 投稿编辑与修改审：`test_community_amendment.mjs`（作者取编辑表单、待审核全改含提示词、公开稿分类封面署名即时生效、标题话题标签创作说明另存修改且广场不变、改回原版撤销、放弃修改、署名只限登录投稿的账号、修改审三档开关下机审取修改与写回、AI 退回后申诉、后台通过与退回；p1、ci）。D1 存储，不联网。
 
 `__pycache__/` 是 Python 缓存，忽略。

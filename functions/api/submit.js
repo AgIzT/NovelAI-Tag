@@ -1,7 +1,7 @@
 'use strict';
 
 import {
-  json, err, LIMITS, requireStorage,
+  json, err, LIMITS, MAX_RECORD_BYTES, requireStorage,
   cleanLine, cleanText, normTags, normCategory, defaultSubmissionTitle,
   normImageParams, COMMUNITY_STATUSES, imagePromptFields, communityHttpUrl, communityRef, characterSlots,
 } from '../_lib.js';
@@ -15,15 +15,18 @@ import { notifyCommunitySubmission } from '../_community-notify.js';
 import { canonicalKey } from '../_record-store.js';
 import { countPending, readRecord, requireWritable, writeRecord } from '../_store.js';
 import { sniffImageKind, readPngSize, extractTextParams } from '../_params_core.js';
-import { consumeCommunitySubmitRate, submitRateMessage, reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
+import { dailyLimitMessage, releasePendingSlot, reservePendingSlot, returnDailySubmission, takeDailySubmission } from '../_submission_guards.js';
+import { collectUploads, finishManifest, manifestParts, partKey, readManifest } from '../_submission_uploads.js';
 
 // POST /api/submit — 游客或已登录用户投稿（multipart 表单）
-// 流程：字段/图片校验 → 压缩图 + 原图写入 R2 待审区
-// 图片字段：images=压缩图(瀑布流用) / originals=原图(放大与参数保全用,文件名=对应序号)
-//          / imagesMeta=JSON [{width,height,params}]（客户端读出的尺寸与隐写参数声明）
+// 图片先由 /api/submit-upload 逐张传好，这里带 uploaded=1，只收文字和 imagesMeta，按上传清单取图入库。
+// 旧页面（浏览器缓存里还没换新的）仍把图放在同一个请求里，按 LIMITS 的旧上限收：
+//   images=压缩图(瀑布流用) / originals=原图(放大与参数保全用,文件名=对应序号)
+// imagesMeta=JSON [{width,height,params}]（客户端读出的尺寸与隐写参数声明）
 // 参数标注可信度：text/exif 由本函数服务端亲自解析原图=verified:true；
 // stealth 需全图像素解码(CPU 配额跑不动)，记录客户端声明=verified:false，审核后台复检。
 
+const TOO_LONG = '这组图的提示词加起来太长，存不进一篇，删短几张的提示词或分成两篇';
 const CONTENT_TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 
 function parseImagesMeta(raw, count) {
@@ -52,7 +55,8 @@ async function compensateMedia(bucket, keys) {
   return failed;
 }
 
-async function storeSubmission(env, { id, record, uploads, slot }) {
+// mediaKeys：已经传好的图，投不成也不收回，作者重试还要用，没人用时由上传清单到期清掉。
+async function storeSubmission(env, { id, record, uploads, slot, mediaKeys = uploads.map(upload => upload.key) }) {
   const bucket = env.STRINGS_BUCKET;
   const pendingKey = canonicalKey('community', id);
   const recoveryKey = `community/submission-recovery/${id}.json`;
@@ -84,7 +88,7 @@ async function storeSubmission(env, { id, record, uploads, slot }) {
       ...COMMUNITY_STATUSES.map(status => bucket.head(`community/${status}/${id}.json`)), readRecord(env, 'community', id)]);
     if (existing.some(Boolean)) throw new Error('Submission ID already exists');
     attemptId = crypto.randomUUID();
-    intent = { version: 1, id, attemptId, pendingKey, mediaKeys: uploads.map(upload => upload.key), createdAt: record.createdAt };
+    intent = { version: 1, id, attemptId, pendingKey, mediaKeys, createdAt: record.createdAt };
     phase = 'intent';
     intentObject = await create(recoveryKey, JSON.stringify(intent), { contentType: 'application/json; charset=utf-8' });
     if (!intentObject) throw new Error('Submission recovery key already exists');
@@ -130,6 +134,7 @@ async function storeSubmission(env, { id, record, uploads, slot }) {
       }));
     }
     if (!pendingUnknown) await releasePendingSlot(env, { queue: 'community', id: slot?.id });
+    error.notStored = !pendingUnknown;
     throw error;
   }
   // pending 已确认提交。清单删除失败仅留待核对，不能触发媒体回滚或返回投稿失败。
@@ -154,7 +159,8 @@ export async function onRequestPost(context) {
     session = await submissionSession(env, request);
     if (session && await accountDeletionMode(env, session.userId)) return accountDeleting();
   } catch (error) { return serverError('submission session check failed', error); }
-  async function success(newSubmission = false) {
+  // today：今天投到第几篇，只在这次真的新投成时带上。
+  async function success(newSubmission = false, today = null) {
     let accountLinked = false;
     if (session) {
       try {
@@ -168,7 +174,8 @@ export async function onRequestPost(context) {
         console.warn('account submission link unavailable');
       }
     }
-    return json({ ok: true, id: identity.id, ownerToken: identity.token, accountLinked }, 201, sessionHeaders(session));
+    return json({ ok: true, id: identity.id, ownerToken: identity.token, accountLinked,
+      ...(today && { today: { count: today.count, limit: today.limit, remaining: today.remaining } }) }, 201, sessionHeaders(session));
   }
   if (identity && await priorSubmission(env, identity)) return success();
   const contentLength = Number(request.headers.get('content-length') || 0);
@@ -230,9 +237,14 @@ export async function onRequestPost(context) {
 
   if (!prompt) return err('正向提示词不能为空');
 
+  const uploaded = form.get('uploaded') === '1';
+  const manifest = uploaded ? await readManifest(env, identity.id) : null;
+  const ready = manifest && await collectUploads(env, manifest);
+  if (uploaded && !ready) return fail(409, 'UPLOAD_INCOMPLETE', '图片还没传完，点「提交投稿」继续上传');
+
   // 压缩图（必需，瀑布流展示）
-  const files = form.getAll('images').filter(f => f && typeof f.arrayBuffer === 'function');
-  if (files.length < 1) return err('至少需要 1 张例图');
+  const files = uploaded ? [] : form.getAll('images').filter(f => f && typeof f.arrayBuffer === 'function');
+  if (!uploaded && files.length < 1) return err('至少需要 1 张例图');
   if (files.length > LIMITS.imageCount) return err(`例图最多 ${LIMITS.imageCount} 张`);
 
   // 原图（可选，按文件名序号与压缩图配对；单张超限/损坏时静默降级为只有压缩图）
@@ -244,12 +256,52 @@ export async function onRequestPost(context) {
     const index = Number(m[1]) - 1;
     if (index >= 0 && index < files.length && !origByIndex.has(index)) origByIndex.set(index, f);
   }
-  // 6 张图各带满长度的正负提示词与 12 组角色词约 125 万字，留余量。
-  if (String(form.get('imagesMeta') || '').length > 1600000) return err('逐图参数超长', 413);
-  const metas = parseImagesMeta(form.get('imagesMeta'), files.length);
+  // 一条记录本来就存不下更多（见 MAX_RECORD_BYTES），先挡掉明显超长的。
+  if (String(form.get('imagesMeta') || '').length > MAX_RECORD_BYTES) return err(TOO_LONG, 413);
+  const metas = parseImagesMeta(form.get('imagesMeta'), ready ? ready.length : files.length);
+
+  // 服务端亲自解析文本块/EXIF（image.parsed），命中即为已验证参数；逐图提示词以作者填的为准，没填用读到的。
+  function applyParams(image, own, i) {
+    const parsed = image.parsed;
+    if (parsed) {
+      image.params = {
+        source: cleanLine(parsed.source, 20) || 'PNG',
+        via: parsed.via,
+        verified: true,
+        ...(parsed.derived && { derived: parsed.derived }),
+      };
+    } else if (image.origExt) {
+      // 服务端没读到 → 只接受客户端的隐写声明（text/exif 声明服务端读不到即视为无效）
+      const claim = normImageParams(own.params);
+      if (claim && claim.via === 'stealth') {
+        image.params = { source: claim.source, via: claim.via, verified: false, ...(claim.derived && { derived: claim.derived }) };
+      }
+    }
+    if (String(own.rawTag ?? parsed?.prompt ?? '').length > LIMITS.prompt
+        || String(own.negative ?? parsed?.negative ?? '').length > LIMITS.negative
+        || invalidRoles(own.characterPrompts ?? parsed?.characterPrompts)) {
+      return err('第 ' + (i + 1) + ' 张逐图提示词超出长度或角色数上限，请调整后重试');
+    }
+    const declared = imagePromptFields(own);
+    Object.assign(image, declared);
+    if (parsed) {
+      Object.assign(image, imagePromptFields({
+        rawTag: declared.rawTag ?? parsed.prompt, negative: declared.negative ?? parsed.negative,
+        characterPrompts: declared.characterPrompts ?? parsed.characterPrompts ?? [], model: parsed.model || declared.model,
+      }));
+    }
+    return null;
+  }
 
   let total = 0;
   const images = [];
+  for (const [i, image] of (ready || []).entries()) {
+    // PNG 的尺寸以原图文件头为准，其它格式用客户端上报的。
+    if (!image.width || !image.height) Object.assign(image, { width: clampDim(metas[i].width), height: clampDim(metas[i].height) });
+    const problem = applyParams(image, metas[i], i);
+    if (problem) return problem;
+    images.push(image);
+  }
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
     if (f.size > LIMITS.imageBytes) return err(`第 ${i + 1} 张图超过 ${Math.round(LIMITS.imageBytes / 1024 / 1024)} MB，移除这张图或换用较小的图片`, 413);
@@ -274,72 +326,31 @@ export async function onRequestPost(context) {
           const size = readPngSize(origBuf.buffer);
           if (size) { image.width = size.width; image.height = size.height; }
         }
-        // 服务端亲自解析文本块/EXIF；命中即为已验证参数
-        const found = await extractTextParams(origBuf.buffer).catch(() => null);
-        if (found) {
-          image.parsed = found;
-          image.params = {
-            source: cleanLine(found.source, 20) || 'PNG',
-            via: found.via,
-            verified: true,
-            ...(found.derived && { derived: found.derived }),
-          };
-        } else {
-          // 服务端没读到 → 只接受客户端的隐写声明（text/exif 声明服务端读不到即视为无效）
-          const claim = normImageParams(metas[i].params);
-          if (claim && claim.via === 'stealth') {
-            image.params = { source: claim.source, via: claim.via, verified: false, ...(claim.derived && { derived: claim.derived }) };
-          }
-        }
+        image.parsed = await extractTextParams(origBuf.buffer).catch(() => null);
       }
     }
-    const own = metas[i];
-    if (String(own.rawTag ?? image.parsed?.prompt ?? '').length > LIMITS.prompt
-        || String(own.negative ?? image.parsed?.negative ?? '').length > LIMITS.negative
-        || invalidRoles(own.characterPrompts ?? image.parsed?.characterPrompts)) {
-      return err('第 ' + (i + 1) + ' 张逐图提示词超出长度或角色数上限，请调整后重试');
-    }
-    const declared = imagePromptFields(own);
-    Object.assign(image, declared);
-    if (image.parsed) {
-      const parsed = image.parsed;
-      Object.assign(image, imagePromptFields({
-        rawTag: declared.rawTag ?? parsed.prompt, negative: declared.negative ?? parsed.negative,
-        characterPrompts: declared.characterPrompts ?? parsed.characterPrompts ?? [], model: parsed.model || declared.model,
-      }));
-    }
+    const problem = applyParams(image, metas[i], i);
+    if (problem) return problem;
     image.contentHash = await digestHex(image.origBuf || image.buf);
     images.push(image);
   }
 
-  // 限频放在所有校验之后：填错被退回的那次不算数，只有真要落库的投稿才计次。
-  const limited = await consumeCommunitySubmitRate(env, request, session?.userId || '');
-  if (limited) {
-    return json({ ok: false, error: submitRateMessage(limited) }, 429, { 'retry-after': String(limited.retryAfter) });
-  }
-
-  // 并发保险：前面的 R2 计数只负责尽早拒绝；真正的上限在写入前用 D1 原子占位守住。
-  // 放在所有校验和解析之后，无效上传不会白占名额；D1 不可用时 slot 为 null，退回只看 R2 计数。
-  const slot = await reservePendingSlot(env, { queue: 'community', pendingCount: pendCount, max: LIMITS.pendingMax });
-  if (slot && !slot.reserved) return err('抱歉，待审投稿已满，请等待一段时间后再看', 429);
-
-  // 先准备完整的精确 key 清单，持久化恢复意图后才开始上传媒体。
   const id = identity.id;
   const stored = [];
   const uploads = [];
   for (let i = 0; i < images.length; i++) {
     const im = images[i];
-    const key = `community/img/${id}/${i + 1}.${im.ext}`;
-    uploads.push({ key, body: im.buf, httpMetadata: {
+    const key = im.key || `community/img/${id}/${i + 1}.${im.ext}`;
+    const record = { key, ...imagePromptFields(im), contentHash: im.contentHash };
+    if (im.buf) uploads.push({ key, body: im.buf, httpMetadata: {
       contentType: CONTENT_TYPES[im.ext], cacheControl: 'public, max-age=31536000, immutable',
     } });
-    const record = { key, ...imagePromptFields(im), contentHash: im.contentHash };
-    if (im.origBuf) {
-      const origKey = `community/img/${id}/${i + 1}.orig.${im.origExt}`;
-      uploads.push({ key: origKey, body: im.origBuf, httpMetadata: {
+    if (im.origExt) {
+      record.origKey = im.origKey || `community/img/${id}/${i + 1}.orig.${im.origExt}`;
+      record.origBytes = im.origBytes || im.origBuf.byteLength;
+      if (im.origBuf) uploads.push({ key: record.origKey, body: im.origBuf, httpMetadata: {
         contentType: CONTENT_TYPES[im.origExt], cacheControl: 'public, max-age=31536000, immutable',
       } });
-      record.origKey = origKey;
     }
     if (im.width && im.height) { record.width = im.width; record.height = im.height; }
     if (im.params) record.params = im.params;
@@ -356,15 +367,39 @@ export async function onRequestPost(context) {
     perImagePrompts: images.every(im => im.params && typeof im.rawTag === 'string' && typeof im.negative === 'string' && Array.isArray(im.characterPrompts)),
     images: stored, createdAt: Date.now(),
   };
+  if (new TextEncoder().encode(JSON.stringify(record)).length > MAX_RECORD_BYTES) return err(TOO_LONG, 413);
+
+  // 每日篇数放在所有校验之后：填错被退回的那次不算数，只有真要落库的投稿才计次。
+  const userId = session?.userId || '';
+  const today = await takeDailySubmission(env, request, userId);
+  if (today && !today.allowed) return json({ ok: false, error: dailyLimitMessage(userId, today.limit) }, 429, { 'retry-after': String(today.retryAfter) });
+
+  // 并发保险：前面的 R2 计数只负责尽早拒绝；真正的上限在写入前用 D1 原子占位守住。
+  // 放在所有校验和解析之后，无效上传不会白占名额；D1 不可用时 slot 为 null，退回只看 R2 计数。
+  const slot = await reservePendingSlot(env, { queue: 'community', pendingCount: pendCount, max: LIMITS.pendingMax });
+  if (slot && !slot.reserved) {
+    await returnDailySubmission(env, request, userId);
+    return err('抱歉，待审投稿已满，请等待一段时间后再看', 429);
+  }
+
   try {
-    await storeSubmission(env, { id, record, uploads, slot });
+    await storeSubmission(env, { id, record, uploads, slot,
+      ...(manifest && { mediaKeys: manifestParts(manifest.images).map(part => partKey(id, part)) }) });
   } catch (error) {
+    // 确定没写进去的不算一篇：包括同一篇同时到了两次、另一次已经写成的。
+    if (error.notStored) await returnDailySubmission(env, request, userId);
     if (requestKey && await priorSubmission(env, identity)) return success();
     if (requestKey && /already exists/.test(error.message)) return err('相同投稿正在处理，请稍后重试', 409);
     // 存储正在维护：确定没写进去、图已收回，直接告诉投稿人。
     if (error.frozen) return err(error.message, error.status);
     throw error;
   }
+  if (manifest) {
+    // 清理没做完不影响这篇稿：清单到期后还会再清一次。
+    const cleanup = finishManifest(env, manifest, record).catch(error =>
+      console.warn(JSON.stringify({ event: 'community_upload_cleanup_failed', id, message: String(error?.message || error).slice(0, 200) })));
+    if (typeof context.waitUntil === 'function') context.waitUntil(cleanup); else await cleanup;
+  }
   if (typeof context.waitUntil === 'function') context.waitUntil(notifyCommunitySubmission(env, record));
-  return success(true);
+  return success(true, today);
 }

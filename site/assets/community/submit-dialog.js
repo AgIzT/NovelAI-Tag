@@ -1,5 +1,6 @@
 import { loadDialogStyles, pickImageLabel } from './compose-display.js';
 import { LIMITS, NSFW_SUBMISSIONS_CLOSED } from './constants.js';
+import { SUBMISSION_LIMITS } from './submission-limits.js';
 
 export function mountSubmitDialog() {
   const ready = loadDialogStyles();
@@ -37,7 +38,7 @@ export function mountSubmitDialog() {
           <button id="subDrop" class="sub-drop ui-press" type="button">
             <span class="sub-drop-plus" aria-hidden="true">＋</span>
             <strong aria-live="polite">${pickImageLabel()}</strong>
-            <span>可粘贴图片 · 支持 1–6 张 PNG、JPEG 或 WebP，自动读取生成参数</span>
+            <span>可粘贴图片 · 最多 ${SUBMISSION_LIMITS.imageCount} 张 PNG、JPEG 或 WebP，单张 ${SUBMISSION_LIMITS.origBytes / 1024 / 1024} MB 以内，自动读取生成参数</span>
           </button>
         </div>
         <input id="subFile" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
@@ -122,6 +123,7 @@ export function mountSubmitDialog() {
           </div>
         </footer>
         <section id="subSuccess" class="submit-success" aria-live="polite" hidden><span aria-hidden="true">✓</span><h3>已提交</h3><p id="subSuccessNote">可在「我的投稿」查看结果。</p>
+          <p id="subTodayNote" hidden></p>
           <p id="subClaimNote" hidden>加入账号后可跨设备管理，公开页面沿用原署名。</p>
           <div><button type="button" class="panel-action is-primary" data-my-submissions-open>查看我的投稿</button><button type="button" class="panel-action" data-bind-submission hidden>登录并绑定此投稿</button><button type="button" class="panel-action" data-submit-another>再投一条</button></div>
         </section>

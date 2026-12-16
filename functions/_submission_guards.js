@@ -1,6 +1,7 @@
 'use strict';
 
-import { GUEST_HOURLY_SUBMISSION_LIMIT } from '../site/assets/community/constants.js';
+import { DAILY_SUBMISSIONS } from '../site/assets/community/submission-limits.js';
+import { BEIJING_OFFSET_MS } from './_account.js';
 
 // 投稿 / 反馈的防刷限额与待审容量保险丝。
 // 原先两道都是「先在 R2 里数一下、再写进去」：同时到达的请求会数到同一个数、一起放行。
@@ -10,20 +11,7 @@ import { GUEST_HOURLY_SUBMISSION_LIMIT } from '../site/assets/community/constant
 
 export const PENDING_RESERVATION_TTL_MS = 5 * 60 * 1000;
 
-const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * HOUR_MS;
-// 共创投稿限频（2026-12-03 机审计划定的初值）：每篇投稿都要调一次看图模型，刷稿就是刷钱。
-// 未登录按 IP 算，登录按账号算；小时和天两档都要过。
-export const COMMUNITY_SUBMIT_RATES = {
-  guest: [
-    { scope: 'community-ip-hour', limit: GUEST_HOURLY_SUBMISSION_LIMIT, windowMs: HOUR_MS },
-    { scope: 'community-ip-day', limit: 10, windowMs: DAY_MS },
-  ],
-  account: [
-    { scope: 'community-user-hour', limit: 10, windowMs: HOUR_MS },
-    { scope: 'community-user-day', limit: 30, windowMs: DAY_MS },
-  ],
-};
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function rows(result) {
   return Array.isArray(result && result.results) ? result.results : [];
@@ -78,22 +66,84 @@ export function hashIp(request, env) {
   return hashRateValue(env, raw);
 }
 
-// 投稿限频：返回 null 表示放行（含 D1 不可用），否则返回超出的那一档和还要等多久。
-// 只有本机联调预览（tools/community_hub_preview.mjs）设 COMMUNITY_SUBMIT_RATE_LIMIT=off，方便反复试投。
-export async function consumeCommunitySubmitRate(env, request, userId, now = Date.now()) {
-  if (env.COMMUNITY_SUBMIT_RATE_LIMIT === 'off') return null;
-  const rules = userId ? COMMUNITY_SUBMIT_RATES.account : COMMUNITY_SUBMIT_RATES.guest;
-  const identifierHash = userId ? await hashRateValue(env, `user:${userId}`) : await hashIp(request, env);
-  for (const rule of rules) {
-    const rate = await consumeSubmissionRate(env, { ...rule, identifierHash, now });
-    if (rate && !rate.allowed) return { retryAfter: rate.retryAfter, daily: rule.windowMs >= DAY_MS };
-  }
-  return null;
+/* ---- 每天最多投几篇（2026-12-16 维护者定：账号 8、未登录 2，撤回的也算） ----
+   每篇投稿都要调看图模型，刷稿就是刷钱。登录按账号算，未登录按 IP 算，按北京时间分天。
+   投成才计数；撤回和删除不还。沿用 0008 的两个 day 档，不另建表。 */
+
+// 这个来源的摘要：账号或 IP，不能反推。
+export function submissionActor(env, request, userId) {
+  return userId ? hashRateValue(env, `user:${userId}`) : hashIp(request, env);
 }
 
-export function submitRateMessage({ retryAfter, daily }) {
-  if (daily) return `今天的投稿次数已到上限，${Math.max(1, Math.ceil(retryAfter / 3600))} 小时后再试`;
-  return `投稿太频繁，${Math.max(1, Math.ceil(retryAfter / 60))} 分钟后再试`;
+async function dailyBucket(env, request, userId, now) {
+  // 只有本机联调预览（tools/community_hub_preview.mjs）设 COMMUNITY_SUBMIT_RATE_LIMIT=off，方便反复试投。
+  if (!env.COMMUNITY_DB || env.COMMUNITY_SUBMIT_RATE_LIMIT === 'off') return null;
+  const start = Math.floor((now + BEIJING_OFFSET_MS) / DAY_MS) * DAY_MS - BEIJING_OFFSET_MS;
+  return {
+    scope: userId ? 'community-user-day' : 'community-ip-day',
+    actor: await submissionActor(env, request, userId),
+    limit: userId ? DAILY_SUBMISSIONS.account : DAILY_SUBMISSIONS.guest,
+    start, end: start + DAY_MS,
+  };
+}
+
+// 今天投了几篇，只看不计。D1 不可用返回 null，调用方照常放行。
+export async function peekDailySubmissions(env, request, userId, now = Date.now()) {
+  const bucket = await dailyBucket(env, request, userId, now);
+  if (!bucket) return null;
+  try {
+    const count = Number(await env.COMMUNITY_DB.prepare(`
+      SELECT request_count FROM submission_rate_buckets WHERE scope = ? AND identifier_hash = ? AND bucket_start = ?
+    `).bind(bucket.scope, bucket.actor, bucket.start).first('request_count')) || 0;
+    return { count, limit: bucket.limit, remaining: Math.max(0, bucket.limit - count) };
+  } catch (error) {
+    warnFallback('submission_daily_d1_unavailable', error);
+    return null;
+  }
+}
+
+// 记一篇。满了不再加，同时到达的也不会多放。返回 { allowed, count, limit, remaining, retryAfter }，D1 不可用返回 null。
+export async function takeDailySubmission(env, request, userId, now = Date.now()) {
+  const bucket = await dailyBucket(env, request, userId, now);
+  if (!bucket) return null;
+  const { scope, actor, limit, start, end } = bucket;
+  try {
+    const results = await env.COMMUNITY_DB.batch([
+      env.COMMUNITY_DB.prepare('DELETE FROM submission_rate_buckets WHERE expires_at <= ?').bind(now),
+      env.COMMUNITY_DB.prepare(`
+        INSERT INTO submission_rate_buckets (scope, identifier_hash, bucket_start, request_count, expires_at)
+        VALUES (?, ?, ?, 1, ?)
+        ON CONFLICT (scope, identifier_hash, bucket_start) DO UPDATE SET
+          request_count = submission_rate_buckets.request_count + 1
+          WHERE submission_rate_buckets.request_count < ?
+        RETURNING request_count
+      `).bind(scope, actor, start, end, limit),
+    ]);
+    const row = rows(results[1])[0];
+    const count = row ? Number(row.request_count) : limit;
+    return { allowed: Boolean(row), count, limit, remaining: Math.max(0, limit - count),
+      retryAfter: Math.max(1, Math.ceil((end - now) / 1000)) };
+  } catch (error) {
+    warnFallback('submission_daily_d1_unavailable', error);
+    return null;
+  }
+}
+
+// 记了数却确定没写进去：还回去。还不掉只是当天少投一篇。
+export async function returnDailySubmission(env, request, userId, now = Date.now()) {
+  const bucket = await dailyBucket(env, request, userId, now);
+  if (!bucket) return;
+  try {
+    await env.COMMUNITY_DB.prepare(`
+      UPDATE submission_rate_buckets SET request_count = request_count - 1
+      WHERE scope = ? AND identifier_hash = ? AND bucket_start = ? AND request_count > 0
+    `).bind(bucket.scope, bucket.actor, bucket.start).run();
+  } catch (error) { warnFallback('submission_daily_return_failed', error); }
+}
+
+export function dailyLimitMessage(userId, limit) {
+  return userId ? `今天的 ${limit} 篇已经投满，明天 0 点后可以继续投`
+    : `未登录每天最多投 ${limit} 篇，登录后每天可以投 ${DAILY_SUBMISSIONS.account} 篇`;
 }
 
 // 写入 R2 待审区之前占一个名额：R2 里已有的条数 + 未过期名额 < max 才占得到。

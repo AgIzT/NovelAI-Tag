@@ -70,7 +70,8 @@ let submitForm = globalThis.${testKey}.form;`);
       source = source.replace('let files = [];', `let files = [globalThis.${testKey}.fileItem];`);
     }
     // These fixtures exercise races with a panel that has been reopened. Rendering is covered in Chrome.
-    source = source.replace('function paint() {', 'function paint() { return;');
+    source = source.replace('function paint() {', 'function paint() { return;')
+      .replace('function paintBusy() {', 'function paintBusy() { return;');
     source += '\nexport { submitCommunity };\n';
     return `
 const closeMask = mask => { mask.open = false; };
@@ -79,7 +80,12 @@ const openMask = mask => { mask.open = true; };
 const trapFocus = () => {};
 const toast = (...args) => globalThis.${testKey}.toasts.push(args);
 const DEFAULT_COMMUNITY_CATEGORY = '随手分享';
-const LIMITS = { imageCount: 6, origBytes: 1e9, totalBytes: 1e9, imageBytes: 1e9, prompt: 8000, negative: 8000 };
+const LIMITS = { imageBytes: 1e9, prompt: 8000, negative: 8000 };
+const SUBMISSION_LIMITS = { imageCount: 25 };
+const DAILY_SUBMISSIONS = { account: 8, guest: 2, remindAt: 5 };
+const describeUpload = async () => ({});
+const oversizeMessage = () => '';
+const uploadImages = async () => {};
 const SUBMIT_CATEGORIES = ['随手分享'];
 const SUBMIT_DISABLED = false;
 const SUBMIT_DISABLED_MESSAGE = '';
@@ -105,7 +111,7 @@ const avatarInitial = (name, uid) => (name ? [...name][0] : uid ? '用' : 'A');
 ${bylineHelperSource}
 const effectiveDisplayName = (name, uid) => (name || (uid ? '用户 #' + uid : ''));
 const titleFor = item => item.title;
-const submissionBody = () => new FormData();
+const uploadedBody = () => new FormData();
 const $ = selector => globalThis.${testKey}.elements.get(selector) || null;
 const $$ = () => [];
 const escHtml = value => String(value ?? '');
@@ -162,6 +168,7 @@ ${source}`;
     prompt.value = 'new prompt';
     title.value = 'new title';
     submitModule.openSubmitDialog();
+    await nextTurn();
     resolveFetch({ ok: true, status: 200, json: async () => ({ ok: true, id: 'old-post' }) });
     await pending;
     assert.equal(resets, 0, '旧请求成功回调不得 reset 新会话');

@@ -11,7 +11,7 @@
 // 留下那篇也关联到这个账号：作者才能在「我的投稿」里管理套图，注销账号时套图也会一起处理。拆回时解除。
 
 import {
-  LIMITS, COMMUNITY_ASSET_KEY_RE, PROTECTED_COMMUNITY_MEDIA_PREFIX,
+  LIMITS, MAX_RECORD_BYTES, COMMUNITY_ASSET_KEY_RE, PROTECTED_COMMUNITY_MEDIA_PREFIX,
   validId, cleanLine, characterSlots, normalizeCommunityRecord, rebuildCommunityAfterWrite, mergeInfo,
 } from './_lib.js';
 import { readRecord, commitCommunityBatch, storeMode } from './_store.js';
@@ -20,12 +20,11 @@ import { invalidateCommunityPublicCache } from './_community-hub.js';
 import {
   requireMergeLikeTables, mergeLikeStatements, splitLikeStatements, mergeLikeSummary,
 } from './_engagements.js';
+import { SUBMISSION_LIMITS } from '../site/assets/community/submission-limits.js';
 
 const MIN_MEMBERS = 2;
-// 合并后的图数上限，比投稿的 LIMITS.imageCount 高。后台「合并为套图」按钮用的是 admin-ui/src/pages/merge-dialog.js 里的同一个数。
-export const MERGE_IMAGE_LIMIT = 12;
-// D1 一行最多 2 MB，留些余量给派生列。
-const MAX_RECORD_BYTES = 1_800_000;
+// 合并后的图数上限，和投稿一致。后台「合并为套图」按钮（admin-ui/src/pages/merge-dialog.js）用同一个数。
+export const MERGE_IMAGE_LIMIT = SUBMISSION_LIMITS.imageCount;
 const COPY_CONCURRENCY = 4;
 
 function fail(message, status = 400, extra = {}) {
@@ -210,8 +209,8 @@ async function copyObjects(bucket, pairs, names) {
   const copyOne = async ([from, to]) => {
     const object = await bucket.get(from);
     if (!object) throw fail(`${names.get(from) || '有一张图'}在存储里找不到，不能合并`, 409);
-    const body = typeof object.arrayBuffer === 'function' ? await object.arrayBuffer() : object.body;
-    await bucket.put(to, body, { httpMetadata: object.httpMetadata, customMetadata: { mergedFrom: from } });
+    // 直接把流交给 R2，不读进内存：原图单张可到 50 MB。
+    await bucket.put(to, object.body, { httpMetadata: object.httpMetadata, customMetadata: { mergedFrom: from } });
     done.push(to);
   };
   for (let i = 0; i < pairs.length; i += COPY_CONCURRENCY) {
