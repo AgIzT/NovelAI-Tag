@@ -13,7 +13,7 @@ import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPu
 import { logOp, listOps } from '../../../_admin-ops.js';
 import {
   overview, listFilters, listSubmissions, readSubmission, search, accountDetail, listAccounts, linkCandidates, linkToAccount, unlinkFromAccount,
-  decorate, feedbackTabCounts, topicSummary, listAmendments, aiResultFilters, listAiResults,
+  decorate, feedbackTabCounts, topicSummary, listAmendments, aiResultFilters, listAiResults, uidStatus, changeUid,
 } from '../../../_admin-v2.js';
 import { decideAmendment, readAmendmentSettings, writeAmendmentSettings } from '../../../_community-amendment.js';
 
@@ -63,6 +63,7 @@ export async function onRequestGet(context) {
     if (route === 'accounts') {
       return json({ ok: true, ...await listAccounts(env, { q: params.get('q'), offset: params.get('offset'), limit: params.get('limit') }) });
     }
+    if (route === 'uid') return json({ ok: true, ...await uidStatus(env, params.get('uid'), params.get('to')) });
     if (route === 'link-candidates') return json({ ok: true, items: await linkCandidates(env, params.get('q')) });
     if (route === 'ops') return json({ ok: true, items: await listOps(env, params.get('limit')) });
     if (route === 'moderation') return json({ ok: true, ...await moderationSummary(env) });
@@ -119,6 +120,12 @@ export async function onRequestPost(context) {
       const result = await unlinkFromAccount(env, body.uid, body.id);
       await logOp(env, { action: 'unlink', target: result.id,
         summary: `解除「${result.title || result.id}」和 UID ${result.account.uid} 的关联`, detail: { uid: result.account.uid } });
+      return json({ ok: true, ...result });
+    }
+    if (route === 'uid') {
+      const result = await changeUid(env, body.uid, body.to, { reuse: body.reuse === true });
+      const owner = result.account.named ? `「${result.account.name}」的` : '';
+      await logOp(env, { action: 'uid', summary: `把${owner} UID ${result.from} 改为 ${result.to}`, detail: { from: result.from, to: result.to } });
       return json({ ok: true, ...result });
     }
     if (route === 'moderation') {

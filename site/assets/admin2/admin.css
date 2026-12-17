@@ -366,6 +366,9 @@ dialog::backdrop{background:var(--overlay)}
 .pick b{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pick small{color:var(--muted);font-size:12px}
 .confirm-sum{padding:12px 14px;border-radius:12px;background:var(--tagbg);font-size:14px}
+/* 查到结果会多出几行，固定上沿，免得边输入边整框上移。 */
+#uidDialog{margin-top:16vh}
+.uid-state{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:24px;margin-bottom:10px;font-size:13px;overflow-wrap:anywhere}
 /* 合并为套图对话框：图片横排点选封面，参数表和第 1 张不同的格子标红 */
 dialog.merge{width:min(760px,calc(100vw - 32px))}
 dialog.merge .dlg-body{max-height:70vh;max-height:70dvh}

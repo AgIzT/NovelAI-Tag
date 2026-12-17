@@ -71,7 +71,7 @@ ACCOUNT_INPUTS = (
     "tools/account-test-harness.mjs", "tools/sqlite-d1-test-harness.mjs", "tools/memory-r2-test-harness.mjs",
     "migrations-users/0001_accounts.sql", "migrations-users/0002_favorites_sync.sql", "migrations-users/0003_account_numbers.sql",
     "migrations-users/0004_sync_read_costs.sql", "migrations-users/0005_account_deletions.sql", "migrations-users/0006_account_profiles.sql",
-    "migrations-users/0007_account_profile_url.sql", "migrations-users/0008_admin_link.sql",
+    "migrations-users/0007_account_profile_url.sql", "migrations-users/0008_admin_link.sql", "migrations-users/0009_retired_numbers.sql",
     "functions/_account.js", "functions/_sync.js", "functions/_sync_http.js", "functions/_engagements.js", "functions/_lib.js", "functions/_community-hub.js",
     "functions/api/account/code.js", "functions/api/account/login.js", "functions/api/account/me.js",
     "functions/api/account/logout.js", "functions/api/account/email.js", "functions/api/account/delete.js",

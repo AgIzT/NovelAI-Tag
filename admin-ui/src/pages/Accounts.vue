@@ -5,6 +5,7 @@ import { day, when, byline } from '../ui.js';
 import { bus } from '../bus.js';
 import { loading, lookup, back, filterAccounts, searchNow, loadAccounts, unlink } from './accounts.js';
 import * as link from './link-dialog.js';
+import { open as openUid } from './uid-dialog.js';
 import Photo from '../shared/Photo.vue';
 
 const stats = computed(() => D.overview?.accounts);
@@ -42,6 +43,8 @@ onMounted(() => { if (document.activeElement === document.body) search.value?.fo
           <span class="acc-uid">UID {{ account.uid ?? '?' }}</span>
           <div><b :class="{muted: !account.named}">{{ account.name || '—' }}</b><small>{{ account.emailMasked }} · 注册于 {{ day(account.createdAt) }}</small></div>
           <span class="chip dot" :class="account.deleting ? 'amber' : 'green'">{{ account.deleting ? '注销中' : '正常' }}</span>
+          <button class="btn" data-act="change-uid" :disabled="account.deleting || account.uid == null"
+                  :title="account.deleting ? '账号正在注销，不能改 UID' : undefined" @click="openUid">改 UID</button>
           <button class="btn primary" data-act="link-account" :disabled="account.deleting" :title="account.deleting ? '账号正在注销，不能关联' : undefined"
                   @click="link.open('account', account.uid)">关联投稿</button>
         </section>

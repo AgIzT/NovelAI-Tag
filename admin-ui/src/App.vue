@@ -13,6 +13,7 @@ import { openSub, cancelOpen } from './pages/review.js';
 import * as drawer from './pages/drawer.js';
 import * as link from './pages/link-dialog.js';
 import * as merge from './pages/merge-dialog.js';
+import * as uid from './pages/uid-dialog.js';
 import { refreshOverview } from './pages/overview.js';
 import { openFeedback } from './pages/feedback.js';
 import Login from './shell/Login.vue';
@@ -22,6 +23,7 @@ import GlobalSearch from './shell/GlobalSearch.vue';
 import SaveStatus from './shell/SaveStatus.vue';
 import MergeDialog from './pages/MergeDialog.vue';
 import LinkDialog from './pages/LinkDialog.vue';
+import UidDialog from './pages/UidDialog.vue';
 import SubmissionDrawer from './pages/SubmissionDrawer.vue';
 import OriginalViewer from './shared/OriginalViewer.vue';
 
@@ -38,6 +40,7 @@ function leave() {
   merge.close();
   drawer.close();
   link.close();
+  uid.close();
   original.value = null;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
 }
@@ -158,6 +161,7 @@ onBeforeUnmount(() => {
     </div>
     <SubmissionDrawer />
     <LinkDialog />
+    <UidDialog />
     <OriginalViewer />
     <MergeDialog />
     <KeyHelp ref="help" />

@@ -410,12 +410,72 @@ export async function listAccounts(env, { q = '', offset = 0, limit = ACCOUNT_PA
   const [rows, count] = await users.batch([
     users.prepare(`SELECT ${ACCOUNT_COLUMNS}, (SELECT COUNT(*) FROM submission_owners AS o
       WHERE o.user_id = u.id AND (o.catalog IS NULL OR o.catalog = ?)) AS owned ${ACCOUNT_FROM}${filter}
-      ORDER BY n.uid IS NULL, n.uid DESC, u.created_at DESC, u.id LIMIT ? OFFSET ?`).bind(catalog(env), ...binds, size, start),
+      ORDER BY u.created_at DESC, n.uid DESC, u.id LIMIT ? OFFSET ?`).bind(catalog(env), ...binds, size, start),
     users.prepare(`SELECT COUNT(*) AS n ${ACCOUNT_FROM}${filter}`).bind(...binds),
   ]);
   const total = num(count.results[0]?.n);
   const items = rows.results.map(row => ({ ...publicAccount(accountFromRow(row)), owned: num(row.owned) }));
   return { enabled: true, items, total, nextOffset: start + items.length < total ? start + items.length : null };
+}
+
+/* ---- 改 UID：把预留的小号给指定账号 ---- */
+
+const uidError = (message, status) => Object.assign(new Error(message), { status });
+
+// 看一个号能不能给。state：free 没人用过；used 以前有人用过、现在空着；taken 有人在用；same 就是现在的号；
+// out 超出能给的范围。能给的是号段起点以前、以及已经发到的号：再往后的会自动发给新注册，给出去会撞号。
+// 登录、收藏、投稿和喜欢都按内部 user_id 认人，UID 只存在 account_numbers 一处。
+async function checkUid(env, uid, wanted) {
+  const found = await lookupAccount(env, String(uid ?? ''));
+  if (!found.account) throw uidError(found.miss, 404);
+  const text = String(wanted ?? '').trim();
+  const to = /^\d{1,8}$/.test(text) ? Number(text) : 0;
+  const users = userDb(env);
+  let sequence, holder, retired;
+  try {
+    [sequence, holder, retired] = await users.batch([
+      users.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'account_numbers'"),
+      users.prepare(`${ACCOUNT_BASE} WHERE n.uid = ?`).bind(to),
+      users.prepare('SELECT uid FROM retired_numbers WHERE uid = ?').bind(to),
+    ]);
+  } catch (error) {
+    if (!/no such table/i.test(String(error?.message || error))) throw error;
+    throw uidError('账号库还没升级，先运行「账号数据库迁移」', 503);
+  }
+  const last = Math.max((uidRange(env)?.first || 1) - 1, num(sequence.results[0]?.seq));
+  const base = { found, to, last };
+  if (to < 1 || to > last) return { ...base, state: 'out' };
+  if (to === found.account.uid) return { ...base, state: 'same' };
+  if (holder.results[0]) return { ...base, state: 'taken', holder: publicAccount(accountFromRow(holder.results[0])) };
+  return { ...base, state: retired.results[0] ? 'used' : 'free' };
+}
+
+// 给接口用：去掉内部 user id。
+export async function uidStatus(env, uid, wanted) {
+  const { found, ...status } = await checkUid(env, uid, wanted);
+  return { account: publicAccount(found.account), ...status };
+}
+
+// 改号。reuse：后台已经看到「以前有人用过」，仍然要用。换下来的旧号由触发器记进 retired_numbers。
+export async function changeUid(env, uid, wanted, { reuse = false } = {}) {
+  const status = await checkUid(env, uid, wanted);
+  const { account } = status.found;
+  const { to } = status;
+  if (account.deleting) throw uidError('账号正在注销，不能改 UID', 409);
+  if (status.state === 'out') throw uidError(`填 1 到 ${status.last} 之间的号`, 400);
+  if (status.state === 'same') throw uidError(`现在就是 UID ${to}`, 400);
+  if (status.state === 'taken') throw uidError(`UID ${to} 已有人在用`, 409);
+  if (status.state === 'used' && !reuse) throw uidError(`UID ${to} 以前有人用过，确认后再改`, 409);
+  const users = userDb(env);
+  // 核对和改号在同一句里：期间号被占、账号又改过号或开始注销，就一行也不改。
+  const { results } = await users.prepare(`UPDATE account_numbers SET uid = ? WHERE user_id = ? AND uid = ?
+    AND NOT EXISTS (SELECT 1 FROM account_numbers WHERE uid = ?)
+    AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = ?) RETURNING uid`)
+    .bind(to, account.userId, account.uid, to, account.userId).all();
+  if (!results.length) throw uidError('账号或号码刚有变化，没有改，重新打开账号再试', 409);
+  await invalidateCommunityPublicCache(env);
+  const after = await lookupAccount(env, String(to));
+  return { from: account.uid, to, account: publicAccount(after.account) };
 }
 
 // 名下投稿：关联行按关联时间倒序；投稿已永久删除的也列出来，方便解除。

@@ -322,6 +322,98 @@ try {
   assert.equal(appealItem.appeal.rejectCode, 'gore');
   assert.deepEqual((await ok('POST', 'moderation/rerun', { body: {} })).rerun, [], '申诉过的稿不交回机审');
 
+  /* ---- 改 UID：预留小号、占用、用过的号、超出范围、注销中；只动号码，登录、归属都还认得 ---- */
+  {
+    const uidEnv = makeAccountEnv({ ACCOUNT_UID_RANGE: '10001-10100', ACCOUNT_SUBMISSION_CATALOG: 'production', ADMIN_TOKEN: 'test-token',
+      STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: 'https://cdn.example.test', COMMUNITY_DB: storeDb('d1', EXTRA) });
+    const get = async (from, to) => ok('GET', 'uid', { query: `uid=${from}&to=${encodeURIComponent(to)}`, target: uidEnv });
+    const post = (from, to, extra = {}) => call('POST', 'uid', { body: { uid: from, to, ...extra }, target: uidEnv });
+    const mei = await signInAs(uidEnv, 'mei@example.com');
+    const lan = await signInAs(uidEnv, 'lan@example.com');
+    const bye = await signInAs(uidEnv, 'bye@example.com');
+    const uidOf = user => uidEnv.USER_DB.rows('SELECT uid FROM account_numbers WHERE user_id = ?', user.userId)[0]?.uid;
+    const retired = () => uidEnv.USER_DB.rows('SELECT uid FROM retired_numbers ORDER BY uid').map(row => row.uid);
+    const sequence = () => uidEnv.USER_DB.rows("SELECT seq FROM sqlite_sequence WHERE name = 'account_numbers'")[0].seq;
+    assert.deepEqual([mei, lan, bye].map(uidOf), [10001, 10002, 10003]);
+    await linkSubmissions(uidEnv, [id('early')], mei.userId, 'submit');
+    uidEnv.USER_DB.sqlite.prepare('INSERT INTO account_profiles (user_id, display_name, revision) VALUES (?, ?, 1)').run(mei.userId, '梅子');
+
+    const free = await get(10001, '888');
+    assert.deepEqual([free.state, free.to, free.last, free.holder], ['free', 888, 10003, undefined]);
+    assert.equal(JSON.stringify(free).includes(mei.userId), false, '不发内部 user id');
+    for (const bad of ['0', '-5', '8.5', 'abc', '', '10004', '99999999', '999999999999']) assert.equal((await get(10001, bad)).state, 'out', bad);
+    assert.equal((await get(10001, '10001')).state, 'same');
+    const taken = await get(10002, '10001');
+    assert.deepEqual([taken.state, taken.holder.uid, taken.holder.name, taken.holder.userId], ['taken', 10001, '梅子', undefined]);
+    assert.equal((await call('GET', 'uid', { query: 'uid=55555&to=888', target: uidEnv })).status, 404);
+
+    const changed = await post(10001, 888);
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.deepEqual([changed.body.from, changed.body.to, changed.body.account.uid, changed.body.account.userId], [10001, 888, 888, undefined]);
+    assert.equal(uidOf(mei), 888);
+    assert.deepEqual(retired(), [10001], '换下来的旧号登记');
+    assert.equal(sequence(), 10003, '改成小号不动发号序列');
+    assert.equal(uidEnv.USER_DB.rows('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?', mei.userId)[0].n, 1, '登录还在');
+    assert.deepEqual(uidEnv.USER_DB.rows('SELECT submission_id FROM submission_owners WHERE user_id = ?', mei.userId).map(row => row.submission_id), [id('early')]);
+    assert.equal((await ok('GET', 'account', { query: 'q=888', target: uidEnv })).account.name, '梅子');
+    assert.deepEqual((await ok('GET', 'accounts', { target: uidEnv })).items.map(item => item.uid), [10003, 10002, 888], '列表仍按注册先后');
+    assert.equal(uidOf(await signInAs(uidEnv, 'mei@example.com')), 888, '再次登录不会领回大号');
+    assert.equal(uidOf(await signInAs(uidEnv, 'new@example.com')), 10004, '新注册接着最大的号往后排');
+
+    assert.equal((await post(10001, 777)).status, 404, '旧号已经没有账号');
+    assert.equal((await post(10002, 888)).status, 409);
+    assert.equal((await post(888, 888)).status, 400);
+    assert.equal((await post(888, 10005)).status, 400, '还没发到的大号不能给');
+    assert.equal(uidOf(lan), 10002);
+
+    // 用过的号要确认一次；改错了也靠它改回来，改回后原来的号不再算空着。
+    assert.equal((await get(10002, '10001')).state, 'used');
+    const unconfirmed = await post(888, 10001);
+    assert.equal(unconfirmed.status, 409);
+    assert.match(unconfirmed.body.error, /以前有人用过/);
+    assert.equal(uidOf(mei), 888);
+    assert.equal((await post(888, 10001, { reuse: true })).status, 200);
+    assert.deepEqual([uidOf(mei), retired()], [10001, [888]]);
+
+    // 注销：进行中不能改；注销完号码算用过。
+    uidEnv.USER_DB.sqlite.prepare("INSERT INTO account_deletions (user_id, mode) VALUES (?, 'anonymize')").run(bye.userId);
+    const leaving = await post(10003, 666);
+    assert.equal(leaving.status, 409);
+    assert.match(leaving.body.error, /注销/);
+    uidEnv.USER_DB.sqlite.prepare('DELETE FROM account_numbers WHERE user_id = ?').run(bye.userId);
+    uidEnv.USER_DB.sqlite.prepare('DELETE FROM users WHERE id = ?').run(bye.userId);
+    assert.deepEqual(retired(), [888, 10003]);
+
+    // 两个请求抢同一个号：只有一个成。
+    const race = await Promise.all([post(10001, 520), post(10002, 520)]);
+    assert.deepEqual(race.map(result => result.status).sort(), [200, 409]);
+    assert.equal(uidEnv.USER_DB.rows('SELECT COUNT(*) AS n FROM account_numbers WHERE uid = 520')[0].n, 1);
+
+    const winner = race[0].status === 200 ? '把「梅子」的 UID 10001 改为 520' : '把 UID 10002 改为 520';
+    assert.deepEqual(uidEnv.COMMUNITY_DB.rows('SELECT action, summary FROM admin_ops ORDER BY id').map(row => [row.action, row.summary]), [
+      ['uid', '把「梅子」的 UID 10001 改为 888'], ['uid', '把「梅子」的 UID 888 改为 10001'], ['uid', winner]]);
+  }
+
+  /* ---- 账号库 0009：已发范围里缺的号补登记；没执行迁移时改号停用，不会漏记旧号 ---- */
+  {
+    const before = ['0001_accounts.sql', '0002_favorites_sync.sql', '0003_account_numbers.sql', '0004_sync_read_costs.sql', '0005_account_deletions.sql',
+      '0006_account_profiles.sql', '0007_account_profile_url.sql', '0008_admin_link.sql'];
+    const old = new SqliteD1(await readMigrationsFrom('migrations-users', ...before));
+    for (const [n, uid] of [1, 1000, 1001, 1004, 10001, 10003, 10005].entries()) {
+      old.sqlite.prepare('INSERT INTO users (id, email_hash, email_masked, created_at) VALUES (?, ?, ?, ?)').run(`u${n}`, `h${n}`, 'x***@example.com', n);
+      old.sqlite.prepare('INSERT INTO account_numbers (uid, user_id, created_at) VALUES (?, ?, ?)').run(uid, `u${n}`, n);
+    }
+    old.sqlite.prepare('DELETE FROM account_numbers WHERE uid = 10005').run();
+    const refused = await call('POST', 'uid', { body: { uid: 1001, to: 888 }, target: { ...env, USER_DB: old } });
+    assert.equal(refused.status, 503);
+    assert.match(refused.body.error, /账号数据库迁移/);
+    assert.equal(old.rows('SELECT COUNT(*) AS n FROM account_numbers WHERE uid = 1001')[0].n, 1);
+    old.sqlite.exec(await readMigrationsFrom('migrations-users', '0009_retired_numbers.sql'));
+    assert.deepEqual(old.rows('SELECT uid FROM retired_numbers ORDER BY uid').map(row => row.uid), [1002, 1003, 10002, 10004, 10005]);
+    const empty = new SqliteD1(await readMigrationsFrom('migrations-users', ...before, '0009_retired_numbers.sql'));
+    assert.equal(empty.rows('SELECT COUNT(*) AS n FROM retired_numbers')[0].n, 0, '空库不登记');
+  }
+
   assert.deepEqual(opsSummaries(), [
     `关联「水彩小镇」「星空下的图书馆」到 UID ${bobUid}`,
     `解除「星空下的图书馆」和 UID ${bobUid} 的关联`,
