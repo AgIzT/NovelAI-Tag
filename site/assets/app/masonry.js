@@ -545,35 +545,37 @@ const SPAN_FALLBACK_GAP = 0.45;
 export const SPAN_MAX_DEFER = 3;
 
 /* 社区绘集多图套图（B+C 方案）：
-   - 桌面 ≥3 列且非紧凑密度下，≥4 张的套图升格为跨两列画报大卡（左大图 + 右侧 3 张副图，超量盖 +N）；
-   - 2–3 张套图，或因空洞保护 / 窄屏 / 手机退回单列的套图，在封面正下方附 2–4 格（手机 2–3 格）迷你副图条；
-   - 紧凑密度收起副图条、不跨列，保留清晰叠图角标。 */
+   - 桌面 ≥3 列（含紧凑密度）下，≥4 张的套图升格为跨两列画报大卡（左大图 + 右侧 3 张副图，超量盖 +N）；
+   - 2–3 张套图，或因空洞保护 / 窄屏 / 手机退回单列的套图，在封面正下方附迷你副图条（桌面标准/舒适 2–4 格，桌面紧凑与手机 2–3 格）；
+   - 仅手机紧凑（三列图墙）收起副图条、不跨列，保留清晰叠图角标。 */
 export const HUB_HERO_MIN_IMAGES = 4;
 export const HUB_HERO_MIN_COLUMNS = 3;
 const HUB_MULTI_STRIP_HEIGHT_DESKTOP = 53; // 46px 缩图 + 6px 上下内距 + 1px 顶线
+const HUB_MULTI_STRIP_HEIGHT_COMPACT = 43; // 36px 缩图 + 6px 上下内距 + 1px 顶线
 const HUB_MULTI_STRIP_HEIGHT_MOBILE = 45;  // 38px 缩图 + 6px 上下内距 + 1px 顶线
 
 export function isCommunityHeroEligible(e, columns) {
   if (!e?.communityId || columns < HUB_HERO_MIN_COLUMNS || !hasEntryImage(e)) return false;
-  if (state.density === 'compact' || densityConfig().mobile) return false;
+  if (densityConfig().mobile) return false;
   return entryImages(e).length >= HUB_HERO_MIN_IMAGES;
 }
 
 export function isCommunityHeroPlacement(e, span = 1) {
   if (!e?.communityId || span < 2 || !hasEntryImage(e)) return false;
-  if (state.density === 'compact' || densityConfig().mobile) return false;
+  if (densityConfig().mobile) return false;
   return entryImages(e).length >= HUB_HERO_MIN_IMAGES;
 }
 
 export function estimateCommunityMultiStripHeight(e, span = 1, cfg = densityConfig()) {
   if (!e?.communityId || !hasEntryImage(e)) return 0;
-  if (state.density === 'compact') return 0;
+  if (cfg.mobile && state.density === 'compact') return 0;
   if (entryImages(e).length <= 1) return 0;
   if (isCommunityHeroPlacement(e, span)) return 0;
-  return cfg.mobile ? HUB_MULTI_STRIP_HEIGHT_MOBILE : HUB_MULTI_STRIP_HEIGHT_DESKTOP;
+  if (cfg.mobile) return HUB_MULTI_STRIP_HEIGHT_MOBILE;
+  return state.density === 'compact' ? HUB_MULTI_STRIP_HEIGHT_COMPACT : HUB_MULTI_STRIP_HEIGHT_DESKTOP;
 }
 
-export function communityMultiThumbSlots(e, { hero = false, mobile = false } = {}) {
+export function communityMultiThumbSlots(e, { hero = false, mobile = false, compact = false } = {}) {
   const images = entryImages(e);
   const total = images.length;
   if (total <= 1) return { items: [], overflow: 0, coverIndex: 0 };
@@ -587,8 +589,8 @@ export function communityMultiThumbSlots(e, { hero = false, mobile = false } = {
     }
     return { items: others, overflow: Math.max(0, total - 1 - others.length), coverIndex };
   }
-  // 方案 B 迷你副图条：桌面最多 4 格、手机 2–3 格；封面在展示窗外时把封面排到第 1 格。
-  const cap = mobile ? Math.min(3, total) : Math.min(4, total);
+  // 方案 B 迷你副图条：桌面标准/舒适最多 4 格，桌面紧凑与手机 2–3 格；封面在展示窗外时把封面排到第 1 格。
+  const cap = (mobile || compact) ? Math.min(3, total) : Math.min(4, total);
   const indices = [];
   if (coverIndex < cap) {
     for (let i = 0; i < cap; i++) indices.push(i);
@@ -785,7 +787,7 @@ const SPAN_IMAGE_MIN_RATIO = 0.36;
 export function estimateImageHeight(e, width, span = 1) {
   if (!hasEntryImage(e)) return 0;
   if (isCommunityHeroPlacement(e, span)) {
-    return Math.round(clamp(width * 0.56, 240, 345));
+    return Math.round(clamp(width * 0.56, 250, 345));
   }
   const iw = Number(e.imageWidth || e.width || e.thumbWidth);
   const ih = Number(e.imageHeight || e.height || e.thumbHeight);
@@ -1496,24 +1498,25 @@ function syncCommunityMultiCard(node, placement) {
   const isHero = isCommunityHeroPlacement(entry, placement.span);
   const compact = state.density === 'compact';
   const mobile = Boolean(cfg.mobile);
+  const hideStrip = mobile && compact;
   node.classList.toggle('hub-is-hero', isHero);
   if (placement.imageHeight) {
     stage.style.height = isHero ? `${placement.imageHeight}px` : '';
     wrap.style.height = isHero ? '100%' : `${placement.imageHeight}px`;
   }
-  strip.hidden = compact && !isHero;
+  strip.hidden = hideStrip && !isHero;
   const images = entryImages(entry);
   const total = images.length;
   const coverIndex = clamp(Number(entry.coverIndex) || 0, 0, Math.max(0, total - 1));
-  const modeKey = `${isHero ? 'hero' : (compact ? 'none' : (mobile ? 'mob' : 'desk'))}:${total}:${coverIndex}`;
+  const modeKey = `${isHero ? 'hero' : (hideStrip ? 'none' : (mobile ? 'mob' : (compact ? 'comp' : 'desk')))}:${total}:${coverIndex}`;
   if (node._hubMultiMode === modeKey) return;
   node._hubMultiMode = modeKey;
   restoreCommunityMultiPreview(node);
-  if (compact && !isHero) {
+  if (hideStrip && !isHero) {
     strip.replaceChildren();
     return;
   }
-  const { items, overflow } = communityMultiThumbSlots(entry, { hero: isHero, mobile });
+  const { items, overflow } = communityMultiThumbSlots(entry, { hero: isHero, mobile, compact });
   strip.dataset.cols = String(items.length);
   const fragment = document.createDocumentFragment();
   items.forEach((slot, pos) => {
@@ -1846,9 +1849,9 @@ function measureCardHeights(cards) {
     }
     const isHero = Boolean(card.node.classList?.contains?.('hub-is-hero'));
     const imageHeight = isHero && card.stage
-      ? layoutHeight(card.stage)
+      ? targetLayoutHeight(card.stage)
       : (card.wrap && !card.wrap.hidden && getComputedStyle(card.wrap).display !== 'none'
-        ? layoutHeight(card.wrap)
+        ? targetLayoutHeight(card.wrap)
         : 0);
     const stripHeight = !isHero && card.strip && !card.strip.hidden && getComputedStyle(card.strip).display !== 'none'
       ? layoutHeight(card.strip)
@@ -1864,6 +1867,8 @@ function measureCardHeights(cards) {
       naturalTagsHeight,
       tagsHeight,
       imageHeight,
+      stripHeight,
+      bodyHeight,
       measuredHeight: Math.ceil(imageHeight + stripHeight + bodyHeight),
     };
   });
@@ -1873,6 +1878,15 @@ function measureCardHeights(cards) {
    超过校准阈值就会把列挪一下再挪回。全站 box-sizing:border-box，平卡两种读法数值相同。 */
 function layoutHeight(el) {
   return parseFloat(getComputedStyle(el).height) || 0;
+}
+
+function targetLayoutHeight(el) {
+  const inline = el?.style?.height;
+  if (typeof inline === 'string' && inline.endsWith('px')) {
+    const px = parseFloat(inline);
+    if (Number.isFinite(px) && px > 0) return px;
+  }
+  return layoutHeight(el);
 }
 
 export function calibrateCardHeights(cards) {
@@ -2454,18 +2468,20 @@ export function relayoutVisible({ animate = false } = {}) {
   // 列数和卡宽不变时沿用这张卡上次的跨列数（含退回单列的横图），否则按新列数重算。
   const sameGrid = n === state.colN && itemWidth === state.itemWidth;
   const spanOf = placement => (sameGrid ? (placement.span || 1) : Math.min(cardSpan(placement.entry, n), n));
-  const cardWidthOf = placement => spanWidth(spanOf(placement), itemWidth, cfg.gap);
   const previous = new Map(state.placements.map(p => [p.entry, p]));
   // 先读当前视觉几何；连续 resize 打断上一轮时，要从半途接着移动。
   const cards = [...state.nodes].map(([index, node]) => {
     const placement = state.placements[index];
     const visual = getComputedStyle(node);
+    const stage = node.querySelector('.hub-media-stage');
     const wrap = node.querySelector('.card-img-wrap');
     const tags = node.querySelector('.card-tags');
     return {
-      node, placement, wrap, tags,
+      node, placement, stage, wrap, tags,
+      hadHero: Boolean(node.classList?.contains?.('hub-is-hero')),
       width: visual.width, height: visual.height, transform: visual.transform,
-      imageHeight: wrap ? getComputedStyle(wrap).height : '',
+      stageHeight: stage ? stage.style.height : '',
+      imageHeight: wrap ? wrap.style.height : '',
       tagsHeight: tags ? getComputedStyle(tags).height : '',
     };
   });
@@ -2473,21 +2489,42 @@ export function relayoutVisible({ animate = false } = {}) {
   m.classList.add('is-measuring');
   try {
     for (const card of cards) {
-      const cardWidth = cardWidthOf(card.placement);
+      const nextSpan = spanOf(card.placement);
+      const cardWidth = spanWidth(nextSpan, itemWidth, cfg.gap);
+      const nextHero = isCommunityHeroPlacement(card.placement.entry, nextSpan);
+      const nextImgHeight = estimateImageHeight(card.placement.entry, cardWidth, nextSpan);
       card.node.style.width = `${cardWidth}px`;
-      if (card.wrap) card.wrap.style.height = `${estimateImageHeight(card.placement.entry, cardWidth, spanOf(card.placement))}px`;
+      if (card.stage) {
+        card.node.classList.toggle('hub-is-hero', nextHero);
+        card.stage.style.height = nextHero ? `${nextImgHeight}px` : '';
+        if (card.wrap) card.wrap.style.height = nextHero ? '100%' : `${nextImgHeight}px`;
+      } else if (card.wrap) {
+        card.wrap.style.height = `${nextImgHeight}px`;
+      }
     }
     for (const measurement of measureCardHeights(cards)) {
-      const { placement, measuredHeight, tagsHeight, imageHeight } = measurement;
-      const cardWidth = cardWidthOf(placement);
+      const { placement, tagsHeight, imageHeight, bodyHeight } = measurement;
+      const nextSpan = spanOf(placement);
+      const cardWidth = spanWidth(nextSpan, itemWidth, cfg.gap);
+      const nextStripHeight = estimateCommunityMultiStripHeight(placement.entry, nextSpan, cfg);
       previous.set(placement.entry, {
-        ...placement, width: cardWidth, height: measuredHeight, tagsHeight, imageHeight,
+        ...placement,
+        span: nextSpan,
+        stripHeight: nextStripHeight,
+        width: cardWidth,
+        height: Math.ceil(imageHeight + nextStripHeight + bodyHeight),
+        tagsHeight,
+        imageHeight,
         bodyMetrics: estimateBodyMetrics(placement.entry, cardWidth),
       });
     }
   } finally {
     for (const card of cards) {
       Object.assign(card.node.style, { width: card.width, height: card.height, transform: card.transform });
+      if (card.stage) {
+        card.node.classList.toggle('hub-is-hero', card.hadHero);
+        card.stage.style.height = card.stageHeight;
+      }
       if (card.wrap) card.wrap.style.height = card.imageHeight;
       if (card.tags) card.tags.style.height = card.tagsHeight;
     }

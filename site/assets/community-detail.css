@@ -173,7 +173,7 @@ body .masonry .hub-card .card-foot:has(> .favorite-folder-badges) { flex-wrap:wr
 @media (hover:hover) and (pointer:fine) {
   .hub-multi-thumb:hover { border-color:var(--accent) }
 }
-body.density-compact .hub-multi-thumbs { display:none }
+body.density-compact .hub-card:not(.hub-is-hero) .hub-multi-thumb { height:36px }
 
 .hub-card .card-img-wrap > .fav-btn {
   position:absolute; z-index:8; inset:7px 7px auto auto; margin:0; padding:0; border:0;
@@ -270,6 +270,7 @@ html.motion-off .masonry > .card.hub-is-pick:not(.depth-live)::after { animation
   .masonry .hub-card .card-badges { top:5px; left:5px; gap:3px; max-width:calc(100% - 42px) }
   .hub-card .card-badges :is(.hub-image-label,.badge-count) { padding:2px 6px 2px 5px }
   .hub-multi-thumb { height:38px }
+  body.density-compact .hub-multi-thumbs { display:none }
   .hub-img-bar { padding:14px 6px 5px }
   .hub-img-specs { font-size:9.5px }
 }

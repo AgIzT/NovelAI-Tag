@@ -1199,16 +1199,26 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     assert.equal(estimateCommunityMultiStripHeight(set4, 1), 53, '退回单列的 ≥4 图套图叠加桌面副图条高度');
     assert.equal(estimateCommunityMultiStripHeight(set3, 1), 53, '桌面 2–3 图套图叠加副图条高度');
 
-    // 紧凑密度下不跨列、不显示副图条。
+    // 桌面紧凑密度同样启用完整 B+C：≥4 图跨两列画报卡，2–3 图与回落单列叠加 43px 精简副图条（最多 3 格）。
     state.density = 'compact';
-    assert.equal(cardSpan(set4, 4), 1, '紧凑密度下不跨两列');
-    assert.equal(estimateCommunityMultiStripHeight(set3, 1), 0, '紧凑密度下收起副图条');
+    assert.equal(cardSpan(set4, 5), 2, '桌面紧凑密度 ≥3 列下 ≥4 图同样跨两列');
+    assert.equal(isCommunityHeroPlacement(set4, 2), true);
+    assert.equal(estimateImageHeight(set4, 380, 2), 250, '桌面紧凑画报卡保底 250px，避免竖图封面过扁');
+    assert.equal(estimateCommunityMultiStripHeight(set4, 2), 0);
+    assert.equal(estimateCommunityMultiStripHeight(set3, 1), 43, '桌面紧凑单列套图叠加 43px 精简副图条高度');
+    assert.equal(estimateCommunityMultiStripHeight(set4, 1), 43, '桌面紧凑回落单列的 ≥4 图套图叠加 43px 副图条高度');
+    assert.deepEqual(communityMultiThumbSlots(set7, { hero: false, mobile: false, compact: true }).items.map(s => s.index), [0, 1, 2]);
+    assert.equal(communityMultiThumbSlots(set7, { hero: false, mobile: false, compact: true }).overflow, 4, '桌面紧凑单列最多 3 格，7 图余 +4');
 
-    // 手机宽度下：≥4 图不跨列，迷你副图条按手机 45px 估高。
-    state.density = 'standard';
+    // 手机宽度下：标准档不跨列、叠加 45px 迷你副图条；手机紧凑（三列图墙）继续收起副图条。
     window.innerWidth = 375;
+    assert.equal(cardSpan(set4, 3), 1, '手机紧凑三列图墙不跨两列');
+    assert.equal(isCommunityHeroPlacement(set4, 2), false);
+    assert.equal(estimateCommunityMultiStripHeight(set4, 1), 0, '手机紧凑三列图墙收起副图条');
+    assert.equal(estimateCommunityMultiStripHeight(set3, 1), 0);
+    state.density = 'standard';
     assert.equal(cardSpan(set4, 2), 1);
-    assert.equal(estimateCommunityMultiStripHeight(set4, 1), 45, '手机端套图叠加 45px 迷你副图条高度');
+    assert.equal(estimateCommunityMultiStripHeight(set4, 1), 45, '手机标准档套图叠加 45px 迷你副图条高度');
 
     // 槽位切分：画报卡右侧去重封面取 3 张；桌面副图条 2–4 格；手机副图条 2–3 格；自定义 coverIndex 时必露封面。
     assert.deepEqual(communityMultiThumbSlots(set7, { hero: true }).items.map(s => s.index), [1, 2, 3]);
