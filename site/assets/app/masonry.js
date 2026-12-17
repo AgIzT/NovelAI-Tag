@@ -13,7 +13,7 @@ import { isFav } from './favorites.js';
 import { updateReadingSpy } from './codex-ui.js';
 import { animateUi, cancelUiMotion, rhythmTiming } from './ui-motion.js';
 import { isFeaturedEntry } from './featured.js';
-import { styleActive, styleCardLine, stylePathText, supportsArtistStyles } from './artist-style.js';
+import { artistOf, styleActive, styleCardLine, stylePathText, supportsArtistStyles } from './artist-style.js';
 
 const masonryActions = {
   openLightbox: () => {},
@@ -1239,6 +1239,7 @@ export function makeCard(placement) {
 
   const reportBtn = node.querySelector('.report-card-btn');
   const hideBtn = node.querySelector('.hide-card-btn');
+  if (hideBtn && artistOf(e)) hideBtn.setAttribute('aria-label', '不想看，隐藏这位画师');
   if (hideBtn) hideBtn.onclick = ev => {
     ev.stopPropagation();
     cancelPendingCardCopy(node);

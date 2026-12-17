@@ -125,6 +125,11 @@ export function loadArtistStyles({ timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
   return loading;
 }
 
+/* 画师身份表是否已加载：屏蔽清单据此决定能不能把例图认到画师 */
+export function artistStylesLoaded() {
+  return Boolean(styles);
+}
+
 async function sourceFingerprint(codex) {
   const rows = codex.entries.filter(entry => entry.path?.[0] === SINGLE_ROOT)
     .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import {
   BLOCKING_STORAGE_KEY, normalizeBlockingPreferences, compileBlockedWords, positiveBlockingFields, matchBlockedWord,
 } from '../site/assets/app/content-blocking-core.js';
@@ -8,6 +9,7 @@ import {
   contentBlockReason, isContentBlocked, setContentBlockingEnabled, removeBlockedWord,
   receiveBlockingStorage, invalidateBlockingEntry, BLOCKING_SIGNAL_KEY,
 } from '../site/assets/app/content-blocking.js';
+import { attachArtistStyles, deduplicateStyleEntries } from '../site/assets/app/artist-style.js';
 
 const match = (word, entry) => matchBlockedWord(positiveBlockingFields(entry), compileBlockedWords([word]));
 assert.equal(match('male', { tags: 'female, smile' }), '', '整词匹配不能误伤 female');
@@ -176,4 +178,68 @@ assert.deepEqual(getBlockingPreferences(), known);
 localStorage.setItem = write;
 assert.equal((await addBlockedWords('retry-word')).ok, true, '写权限恢复后允许重新提交');
 assert.deepEqual(JSON.parse(storage.get(BLOCKING_STORAGE_KEY)).words, ['old-word', 'retry-word']);
-console.log('content blocking: matching, aliases, persistence, latest-base edits, read recovery, invalid raw preservation, signal rollback and readback passed');
+// v5 画师词典一位画师只出一张卡：屏蔽任意一张例图就屏蔽整位画师，别的例图不能补上来。
+const BOOK = 'artist_nai5_personal';
+const single = (id, source, tags) => ({ id: `${BOOK}_${id}`, title: id, tags, path: ['单画师词典', source, '例图'] });
+const nax = single('nax_1', 'nax.moe(无原图)', 'artist:alpha');
+const mayrain = { ...single('baolong_1', 'MayRain', 'artist:alpha'), title: 'alpha' };
+const yuyan = single('yuyan_1', '雨燕(无原图)', 'artist:alpha');
+const other = single('baolong_2', 'MayRain', 'artist:beta');
+const unsorted = single('agizt_9', 'AgIzT', 'artist:alpha, artist:beta');
+const mix = { ...single('wof_1', 'W.O.F', 'artist:alpha, artist:beta'), path: ['画风组词典', 'W.O.F'] };
+const v5Entries = [nax, mayrain, yuyan, other, unsorted, mix];
+const styleData = {
+  schema: 3, codexId: BOOK, idPrefix: `${BOOK}_`, nearShard: 8, nearRevision: '0123456789abcdef',
+  parents: [{ name: '甲类', groups: [0] }], groups: [{ name: '甲一', parent: 0 }],
+  artists: [{ e: 'nax_1', c: 'baolong_1', g: 0, x: ['baolong_1', 'yuyan_1'] }, { e: 'baolong_2', g: 0 }],
+  sourceFingerprint: createHash('sha256').update(JSON.stringify(v5Entries.filter(item => item.path[0] === '单画师词典')
+    .sort((a, b) => a.id < b.id ? -1 : 1)
+    .map(item => [item.id, item.path, item.image || '', item.rating || 'safe', item.tags || '']))).digest('hex'),
+};
+const v5Book = { id: BOOK, title: 'v5 画师词典', entries: v5Entries, tree: [{ name: '单画师词典', count: 5, children: [] }] };
+const visible = () => deduplicateStyleEntries(v5Entries.filter(item => !isContentBlocked(item)), v5Book).map(item => item.title);
+const resetList = (entries = []) => {
+  storage.set(BLOCKING_STORAGE_KEY, JSON.stringify({ version: 1, enabled: true, words: [], entries }));
+  loadContentBlocking();
+};
+state.codexes = [...state.codexes, { id: BOOK, title: 'v5 画师词典' }];
+state.codex = v5Book;
+
+// 画风数据还没加载：旧记录只认得那一张；新记录自带其它例图的键。
+resetList([{ key: `${BOOK}:${nax.id}`, codexId: BOOK, title: 'nax_1' }]);
+assert.deepEqual([nax, mayrain].map(isContentBlocked), [true, false]);
+resetList([{ key: `${BOOK}:${mayrain.id}`, codexId: BOOK, title: 'alpha', specimens: [`${BOOK}:${nax.id}`, `${BOOK}:${yuyan.id}`] }]);
+assert.deepEqual([nax, mayrain, yuyan, other].map(isContentBlocked), [true, true, true, false]);
+
+resetList();
+let styleRequests = 0;
+globalThis.fetch = async () => { styleRequests += 1; return { ok: true, json: async () => styleData }; };
+const hiddenArtist = await hideContentEntry(nax);
+assert.equal(styleRequests, 1, '画风数据没加载时先认出画师再保存');
+assert.equal(await attachArtistStyles(v5Book), true);
+assert.deepEqual(visible(), ['baolong_2', 'agizt_9', 'wof_1'], '同一画师的其它例图不补位，未归类和画风串不受牵连');
+assert.equal(contentBlockReason(yuyan).type, 'artist');
+await restoreContentEntry(hiddenArtist.key);
+assert.deepEqual(visible(), ['yuyan_1', 'baolong_2', 'agizt_9', 'wof_1']);
+
+const again = await hideContentEntry(yuyan);
+assert.deepEqual([again.key, again.artist], [`${BOOK}:${mayrain.id}`, 'alpha'], '不论点哪张例图，都记规范姓名那条');
+assert.equal(getBlockingPreferences().entries.length, 1);
+assert.deepEqual(getBlockingPreferences().entries[0].specimens, [`${BOOK}:${nax.id}`, `${BOOK}:${yuyan.id}`]);
+assert.equal((await hideContentEntry(nax)).error, '这位画师已在屏蔽清单中');
+assert.equal((await hideContentEntry(mix)).artist, undefined, '画风串仍按单张卡片屏蔽');
+assert.deepEqual(visible(), ['baolong_2', 'agizt_9']);
+
+// 以前逐张屏蔽留下的记录按画师生效；恢复其中一条即恢复整位画师。
+resetList([nax, yuyan].map(item => ({ key: `${BOOK}:${item.id}`, codexId: BOOK, title: item.title })));
+assert.deepEqual(visible(), ['baolong_2', 'agizt_9', 'wof_1'], '旧记录升级为整位画师');
+assert.deepEqual(getBlockingPreferences().entries.map(item => item.title), ['nax_1'], '同一画师的旧记录在清单里只列一行');
+await restoreContentEntry(`${BOOK}:${nax.id}`);
+assert.equal(JSON.parse(storage.get(BLOCKING_STORAGE_KEY)).entries.length, 0);
+assert.equal(getBlockingPreferences().entries.length, 0);
+assert.equal(isContentBlocked(nax), false);
+const badSpecimens = JSON.stringify({ version: 1, words: [], entries: [{ key: 'book:a', specimens: [3] }] });
+storage.set(BLOCKING_STORAGE_KEY, badSpecimens);
+assert.ok(loadContentBlocking().error, '损坏的例图键不裁掉后当成正常清单');
+assert.equal(storage.get(BLOCKING_STORAGE_KEY), badSpecimens);
+console.log('content blocking: matching, aliases, persistence, latest-base edits, read recovery, invalid raw preservation, signal rollback and readback, whole-artist blocking passed');

@@ -1,9 +1,16 @@
 export const BLOCKING_STORAGE_KEY = 'fadian-content-blocking-v1';
 export const BLOCKING_WORD_LIMIT = 100;
 export const BLOCKING_ENTRY_LIMIT = 5000;
+const SPECIMEN_KEY_LIMIT = 50;
 
 export function normalizeBlockedWord(value) {
   return String(value ?? '').normalize('NFKC').toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/* 屏蔽整位画师时，记录里一并存下这位画师其它例图的键：画风数据还没加载的视图也能认出来。 */
+export function validSpecimenKeys(value) {
+  return Array.isArray(value) && value.length <= SPECIMEN_KEY_LIMIT
+    && value.every(key => typeof key === 'string' && key && key.length <= 500);
 }
 
 export function normalizeBlockingPreferences(value) {
@@ -27,6 +34,7 @@ export function normalizeBlockingPreferences(value) {
       codexTitle: String(item.codexTitle || '').slice(0, 200),
       rating: String(item.rating || ''),
       path: Array.isArray(item.path) ? item.path.map(String) : [],
+      ...(validSpecimenKeys(item.specimens) && item.specimens.length ? { specimens: [...item.specimens] } : {}),
     })),
   };
 }

@@ -29,7 +29,8 @@ function showSaveError(result) {
 export async function hideCard(entry) {
   const result = await hideContentEntry(entry);
   if (showSaveError(result)) return;
-  toast(getBlockingPreferences().enabled ? '已隐藏卡片' : '已加入屏蔽清单，屏蔽已暂停', '✓', {
+  const done = result.artist ? `已隐藏画师：${result.artist}` : '已隐藏卡片';
+  toast(getBlockingPreferences().enabled ? done : '已加入屏蔽清单，屏蔽已暂停', '✓', {
     label: '撤销', onClick: async () => {
       if (!showSaveError(await restoreContentEntry(result.key))) toast('已撤销隐藏');
     },
@@ -275,7 +276,8 @@ export function promptBlockedEntry(entry, reveal) {
   const mask = $('#blockingReveal');
   if (!mask) return;
   $('#blockingRevealReason').textContent = reason.type === 'word'
-    ? `命中屏蔽词「${reason.word}」。` : '这张卡片已在屏蔽清单中。';
+    ? `命中屏蔽词「${reason.word}」。`
+    : reason.type === 'artist' ? '这位画师已在屏蔽清单中。' : '这张卡片已在屏蔽清单中。';
   const sourceId = entry._srcCodexId || state.codex?.id;
   $('#blockingRevealOnce').onclick = () => {
     if (sourceId !== (entry._srcCodexId || state.codex?.id)) { closeMask(mask); return; }
