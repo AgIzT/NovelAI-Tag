@@ -7,7 +7,7 @@ import { createCommunityLikeButton } from './community-actions.js';
 import { communityAuthorKey } from './community-codex.js';
 import { AVATAR_PRESETS, avatarInitial, findAvatarPreset, isDefaultDisplayName } from './account-profile.js';
 import { currentHighlightTerms, currentPromptHighlightTerms, hiddenSearchMatch, renderHighlightedText } from './search.js';
-import { hasEntryImage, entryImages, thumbUrl, cardUrl, localAssetUrl, cacheBustUrl, CARD_SPAN_MIN_ASPECT } from './media.js';
+import { hasEntryImage, entryImages, thumbUrl, cardUrl, imageItemUrl, localAssetUrl, cacheBustUrl, CARD_SPAN_MIN_ASPECT } from './media.js';
 import { copyText, combinedPrompt, combinedPromptLabel, entryPromptText } from './copy.js';
 import { isFav } from './favorites.js';
 import { updateReadingSpy } from './codex-ui.js';
@@ -544,8 +544,70 @@ const SPAN_LEVEL_TOLERANCE = 0.25;
 const SPAN_FALLBACK_GAP = 0.45;
 export const SPAN_MAX_DEFER = 3;
 
+/* 社区绘集多图套图（B+C 方案）：
+   - 桌面 ≥3 列且非紧凑密度下，≥4 张的套图升格为跨两列画报大卡（左大图 + 右侧 3 张副图，超量盖 +N）；
+   - 2–3 张套图，或因空洞保护 / 窄屏 / 手机退回单列的套图，在封面正下方附 2–4 格（手机 2–3 格）迷你副图条；
+   - 紧凑密度收起副图条、不跨列，保留清晰叠图角标。 */
+export const HUB_HERO_MIN_IMAGES = 4;
+export const HUB_HERO_MIN_COLUMNS = 3;
+const HUB_MULTI_STRIP_HEIGHT_DESKTOP = 53; // 46px 缩图 + 6px 上下内距 + 1px 顶线
+const HUB_MULTI_STRIP_HEIGHT_MOBILE = 45;  // 38px 缩图 + 6px 上下内距 + 1px 顶线
+
+export function isCommunityHeroEligible(e, columns) {
+  if (!e?.communityId || columns < HUB_HERO_MIN_COLUMNS || !hasEntryImage(e)) return false;
+  if (state.density === 'compact' || densityConfig().mobile) return false;
+  return entryImages(e).length >= HUB_HERO_MIN_IMAGES;
+}
+
+export function isCommunityHeroPlacement(e, span = 1) {
+  if (!e?.communityId || span < 2 || !hasEntryImage(e)) return false;
+  if (state.density === 'compact' || densityConfig().mobile) return false;
+  return entryImages(e).length >= HUB_HERO_MIN_IMAGES;
+}
+
+export function estimateCommunityMultiStripHeight(e, span = 1, cfg = densityConfig()) {
+  if (!e?.communityId || !hasEntryImage(e)) return 0;
+  if (state.density === 'compact') return 0;
+  if (entryImages(e).length <= 1) return 0;
+  if (isCommunityHeroPlacement(e, span)) return 0;
+  return cfg.mobile ? HUB_MULTI_STRIP_HEIGHT_MOBILE : HUB_MULTI_STRIP_HEIGHT_DESKTOP;
+}
+
+export function communityMultiThumbSlots(e, { hero = false, mobile = false } = {}) {
+  const images = entryImages(e);
+  const total = images.length;
+  if (total <= 1) return { items: [], overflow: 0, coverIndex: 0 };
+  const coverIndex = clamp(Number(e?.coverIndex) || 0, 0, total - 1);
+  if (hero) {
+    // 跨两列画报卡左侧已是封面，右侧展示其余最多 3 张不重复副图；超出第 4 张时第 3 格盖 +N。
+    const others = [];
+    for (let i = 0; i < total; i++) {
+      if (i !== coverIndex) others.push({ index: i, item: images[i] });
+      if (others.length === 3) break;
+    }
+    return { items: others, overflow: Math.max(0, total - 1 - others.length), coverIndex };
+  }
+  // 方案 B 迷你副图条：桌面最多 4 格、手机 2–3 格；封面在展示窗外时把封面排到第 1 格。
+  const cap = mobile ? Math.min(3, total) : Math.min(4, total);
+  const indices = [];
+  if (coverIndex < cap) {
+    for (let i = 0; i < cap; i++) indices.push(i);
+  } else {
+    indices.push(coverIndex);
+    for (let i = 0; i < total && indices.length < cap; i++) {
+      if (i !== coverIndex) indices.push(i);
+    }
+  }
+  return {
+    items: indices.map(index => ({ index, item: images[index] })),
+    overflow: Math.max(0, total - indices.length),
+    coverIndex,
+  };
+}
+
 export function cardSpan(e, columns) {
   if (columns < CARD_SPAN_MIN_COLUMNS || !hasEntryImage(e)) return 1;
+  if (isCommunityHeroEligible(e, columns)) return 2;
   const iw = Number(e.imageWidth || e.width || e.thumbWidth);
   const ih = Number(e.imageHeight || e.height || e.thumbHeight);
   return iw > 0 && ih > 0 && iw / ih >= CARD_SPAN_MIN_ASPECT ? 2 : 1;
@@ -613,7 +675,9 @@ export function computeLayout({ previous, preserveColumns = false, resizeInPlace
   const sizeFor = (entry, index, span, measured) => {
     const cardWidth = spanWidth(span, itemWidth, cfg.gap);
     const body = estimateBodyMetrics(entry, cardWidth);
-    const retained = measured?.width === cardWidth && measured.bodyMetrics === body ? measured : null;
+    const stripHeight = estimateCommunityMultiStripHeight(entry, span, cfg);
+    const retained = measured?.width === cardWidth && measured.bodyMetrics === body
+      && (measured.span || 1) === span && (measured.stripHeight || 0) === stripHeight ? measured : null;
     const imageHeight = retained?.imageHeight ?? estimateImageHeight(entry, cardWidth, span);
     return {
       index,
@@ -621,8 +685,9 @@ export function computeLayout({ previous, preserveColumns = false, resizeInPlace
       measured,
       span,
       width: cardWidth,
-      height: retained?.height ?? Math.ceil(imageHeight + body.height),
+      height: retained?.height ?? Math.ceil(imageHeight + stripHeight + body.height),
       imageHeight,
+      stripHeight,
       tagsHeight: retained?.tagsHeight ?? body.tagsHeight,
       badgeHeight: masonryActions.favoriteBadgeHeight(entry),
       bodyMetrics: body,
@@ -719,6 +784,9 @@ const SPAN_IMAGE_MIN_RATIO = 0.36;
 
 export function estimateImageHeight(e, width, span = 1) {
   if (!hasEntryImage(e)) return 0;
+  if (isCommunityHeroPlacement(e, span)) {
+    return Math.round(clamp(width * 0.56, 240, 345));
+  }
   const iw = Number(e.imageWidth || e.width || e.thumbWidth);
   const ih = Number(e.imageHeight || e.height || e.thumbHeight);
   const ratio = iw > 0 && ih > 0 ? ih / iw : DEFAULT_IMAGE_RATIO;
@@ -1034,6 +1102,7 @@ export function makeCard(placement) {
     const path = node.querySelector('.card-path');
     const matchChip = node.querySelector('.search-match-chip');
     const hasImg = hasEntryImage(e);
+    const hubImages = hasImg ? entryImages(e) : [];
     const hasVerifiedParams = Boolean(e.images?.some(im => im.params?.verified));
     const hasRoles = Boolean((Array.isArray(e.characterPrompts) && e.characterPrompts.length)
       || e.images?.some(im => im.characterPrompts?.length));
@@ -1052,6 +1121,7 @@ export function makeCard(placement) {
       }
       if (hasVerifiedParams) specItems.push({ text: '✦ 参数', kind: 'param' });
       if (hasRoles) specItems.push({ text: '角色词', kind: 'role' });
+      if (hubImages.length > 1 && e.perImagePrompts) specItems.push({ text: '逐图词', kind: 'perimg' });
       if (specItems.length) {
         const bar = document.createElement('div');
         bar.className = 'hub-img-bar';
@@ -1072,6 +1142,19 @@ export function makeCard(placement) {
         });
         bar.append(specs);
         wrap.append(bar);
+      }
+      if (hubImages.length > 1) {
+        node.classList.add('hub-has-multi');
+        const stage = document.createElement('div');
+        stage.className = 'hub-media-stage';
+        wrap.before(stage);
+        stage.append(wrap);
+        const strip = document.createElement('div');
+        strip.className = 'hub-multi-thumbs';
+        strip.setAttribute('role', 'group');
+        strip.setAttribute('aria-label', '套图预览');
+        stage.append(strip);
+        stage.addEventListener('mouseleave', () => restoreCommunityMultiPreview(node));
       }
     } else {
       path.textContent = [categoryLabel, modelLabel].filter(Boolean).join(' · ');
@@ -1194,11 +1277,11 @@ export function makeCard(placement) {
     const count = countBadge.querySelector('.badge-count-n');
     if (count) {
       count.textContent = e.communityId
-        ? `${imageCount}P${e.perImagePrompts ? ' 逐参' : ''}`
+        ? `${imageCount} 图`
         : String(imageCount);
     }
     if (e.communityId && imageCount > 1) {
-      countBadge.title = `${imageCount} 张${e.perImagePrompts ? '逐图留参套图' : '套图'}`;
+      countBadge.title = `${imageCount} 张${e.perImagePrompts ? '套图（每张带独立提示词）' : '套图'}`;
     }
   }
   const negChip = node.querySelector('.badge-neg-chip');
@@ -1263,17 +1346,23 @@ export function makeCard(placement) {
 
   if (hasImage) {
     setupImage(node, placement);
+    if (node.classList.contains('hub-has-multi')) syncCommunityMultiCard(node, placement);
   } else {
     node.classList.add('no-img');
   }
 
   syncCopyHint(node, e);
-  const openDetail = () => {
+  const openDetail = (explicitIndex = null) => {
     cancelPendingCardCopy(node);
     const cur = currentEntry();
     const img = hasImage ? node.querySelector('.card-img') : null;
-    masonryActions.openLightbox(cur, cur.communityId ? cur.coverIndex || 0 : 0, img, { allowEmpty: true });
+    const fallbackIndex = cur.communityId
+      ? (Number.isInteger(node._hubPreviewIndex) ? node._hubPreviewIndex : (cur.coverIndex || 0))
+      : 0;
+    const targetIndex = Number.isInteger(explicitIndex) ? explicitIndex : fallbackIndex;
+    masonryActions.openLightbox(cur, targetIndex, img, { allowEmpty: true });
   };
+  node._openDetailAt = openDetail;
   const detailBtn = node.querySelector('.card-detail-btn');
   if (detailBtn) {
     detailBtn.setAttribute('aria-label', `查看详情：${title}`);
@@ -1290,7 +1379,7 @@ export function makeCard(placement) {
   };
   node.onclick = ev => {
     const cur = currentEntry();
-    if (ev?.target?.closest?.('[data-hub-filter], .hub-card-like, .hub-source-ribbon')) return;
+    if (ev?.target?.closest?.('[data-hub-filter], .hub-card-like, .hub-source-ribbon, .hub-multi-thumbs')) return;
     if (cardClickOpensDetail(cur)) {
       cancelPendingCardCopy();
       openDetail();
@@ -1362,6 +1451,107 @@ function restoreCardTransform(node) {
   node.style.transform = 'translate3d(var(--card-x), calc(var(--card-y) + var(--entry-offset, 0px)), 0) var(--card-tilt,)';
 }
 
+function setCommunityMultiPreview(node, targetIndex, total, coverIndex, previewUrl) {
+  const img = node.querySelector('.card-img');
+  if (!img || !img.classList.contains('is-loaded') || !previewUrl) return;
+  if (!node._hubCoverSrc) node._hubCoverSrc = img.getAttribute('src') || '';
+  if (targetIndex === coverIndex) {
+    restoreCommunityMultiPreview(node);
+    return;
+  }
+  node._hubPreviewing = true;
+  node._hubPreviewIndex = targetIndex;
+  if (img.getAttribute('src') !== previewUrl) img.src = previewUrl;
+  const count = node.querySelector('.badge-count-n');
+  if (count) count.textContent = `${targetIndex + 1} / ${total} 图`;
+  node.querySelectorAll('.hub-multi-thumb').forEach(btn => {
+    btn.classList.toggle('is-active', Number(btn.dataset.imgIndex) === targetIndex);
+  });
+}
+
+function restoreCommunityMultiPreview(node) {
+  const entry = node?._entry;
+  const total = entry ? entryImages(entry).length : 0;
+  const coverIndex = total > 0 ? clamp(Number(entry?.coverIndex) || 0, 0, total - 1) : 0;
+  if (node._hubPreviewing && node._hubCoverSrc) {
+    const img = node.querySelector('.card-img');
+    if (img && img.getAttribute('src') !== node._hubCoverSrc) img.src = node._hubCoverSrc;
+  }
+  node._hubPreviewing = false;
+  node._hubPreviewIndex = undefined;
+  const count = node.querySelector('.badge-count-n');
+  if (count && total > 1) count.textContent = `${total} 图`;
+  node.querySelectorAll('.hub-multi-thumb').forEach(btn => {
+    btn.classList.toggle('is-active', Number(btn.dataset.imgIndex) === coverIndex);
+  });
+}
+
+function syncCommunityMultiCard(node, placement) {
+  const entry = placement?.entry;
+  const stage = node?.querySelector?.('.hub-media-stage');
+  const strip = node?.querySelector?.('.hub-multi-thumbs');
+  const wrap = node?.querySelector?.('.card-img-wrap');
+  if (!entry || !stage || !strip || !wrap) return;
+  const cfg = densityConfig();
+  const isHero = isCommunityHeroPlacement(entry, placement.span);
+  const compact = state.density === 'compact';
+  const mobile = Boolean(cfg.mobile);
+  node.classList.toggle('hub-is-hero', isHero);
+  if (placement.imageHeight) {
+    stage.style.height = isHero ? `${placement.imageHeight}px` : '';
+    wrap.style.height = isHero ? '100%' : `${placement.imageHeight}px`;
+  }
+  strip.hidden = compact && !isHero;
+  const images = entryImages(entry);
+  const total = images.length;
+  const coverIndex = clamp(Number(entry.coverIndex) || 0, 0, Math.max(0, total - 1));
+  const modeKey = `${isHero ? 'hero' : (compact ? 'none' : (mobile ? 'mob' : 'desk'))}:${total}:${coverIndex}`;
+  if (node._hubMultiMode === modeKey) return;
+  node._hubMultiMode = modeKey;
+  restoreCommunityMultiPreview(node);
+  if (compact && !isHero) {
+    strip.replaceChildren();
+    return;
+  }
+  const { items, overflow } = communityMultiThumbSlots(entry, { hero: isHero, mobile });
+  strip.dataset.cols = String(items.length);
+  const fragment = document.createDocumentFragment();
+  items.forEach((slot, pos) => {
+    const src = imageItemUrl('image', entry, slot.item);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'hub-multi-thumb' + (!isHero && slot.index === coverIndex ? ' is-active' : '');
+    btn.dataset.imgIndex = String(slot.index);
+    btn.title = `查看第 ${slot.index + 1} / ${total} 张`;
+    btn.setAttribute('aria-label', `查看第 ${slot.index + 1} 张（共 ${total} 张）`);
+    if (src) {
+      const thumbImg = document.createElement('img');
+      thumbImg.loading = 'lazy';
+      thumbImg.decoding = 'async';
+      thumbImg.alt = '';
+      thumbImg.src = src;
+      btn.append(thumbImg);
+    }
+    if (pos === items.length - 1 && overflow > 0) {
+      const more = document.createElement('span');
+      more.className = 'hub-multi-more';
+      more.setAttribute('aria-hidden', 'true');
+      more.textContent = `+${overflow}`;
+      btn.append(more);
+    }
+    btn.addEventListener('mouseenter', () => {
+      if (isTouchPrimaryInput() || !src) return;
+      setCommunityMultiPreview(node, slot.index, total, coverIndex, src);
+    });
+    btn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      node._openDetailAt?.(slot.index);
+    });
+    fragment.append(btn);
+  });
+  strip.replaceChildren(fragment);
+}
+
 export function updateCardPosition(node, placement) {
   node.style.width = `${placement.width}px`;
   node.style.height = `${placement.height}px`;
@@ -1369,8 +1559,12 @@ export function updateCardPosition(node, placement) {
   node.style.setProperty('--card-y', `${placement.top}px`);
   if (!node.style.getPropertyValue('--entry-offset')) node.style.setProperty('--entry-offset', '0px');
   restoreCardTransform(node);
-  const wrap = node.querySelector('.card-img-wrap');
-  if (wrap && placement.imageHeight) wrap.style.height = `${placement.imageHeight}px`;
+  if (node.classList?.contains?.('hub-has-multi')) {
+    syncCommunityMultiCard(node, placement);
+  } else {
+    const wrap = node.querySelector('.card-img-wrap');
+    if (wrap && placement.imageHeight) wrap.style.height = `${placement.imageHeight}px`;
+  }
   const tags = node.querySelector('.card-tags');
   if (tags) {
     const emptyHub = Boolean(placement.entry?.communityId && !entryPromptText(placement.entry).trim());
@@ -1624,6 +1818,8 @@ function measureCardHeights(cards) {
     prepared.push({
       ...card,
       tags: card.node.querySelector('.card-tags'),
+      stage: card.node.querySelector('.hub-media-stage'),
+      strip: card.node.querySelector('.hub-multi-thumbs'),
       wrap: card.node.querySelector('.card-img-wrap'),
       body: card.node.querySelector('.card-body'),
     });
@@ -1648,8 +1844,14 @@ function measureCardHeights(cards) {
     } else if (card.tags) {
       tagsHeight = clamp(naturalTagsHeight, cfg.minTagHeight, cfg.maxTagHeight);
     }
-    const imageHeight = card.wrap && !card.wrap.hidden && getComputedStyle(card.wrap).display !== 'none'
-      ? layoutHeight(card.wrap)
+    const isHero = Boolean(card.node.classList?.contains?.('hub-is-hero'));
+    const imageHeight = isHero && card.stage
+      ? layoutHeight(card.stage)
+      : (card.wrap && !card.wrap.hidden && getComputedStyle(card.wrap).display !== 'none'
+        ? layoutHeight(card.wrap)
+        : 0);
+    const stripHeight = !isHero && card.strip && !card.strip.hidden && getComputedStyle(card.strip).display !== 'none'
+      ? layoutHeight(card.strip)
       : 0;
     const naturalBodyHeight = card.body ? layoutHeight(card.body) : 0;
     // body 是在 tags:auto 时读取的；扣掉自然标签盒、加回钳制后的盒高，
@@ -1662,7 +1864,7 @@ function measureCardHeights(cards) {
       naturalTagsHeight,
       tagsHeight,
       imageHeight,
-      measuredHeight: Math.ceil(imageHeight + bodyHeight),
+      measuredHeight: Math.ceil(imageHeight + stripHeight + bodyHeight),
     };
   });
 }
@@ -1879,10 +2081,16 @@ export function setupImage(node, placement) {
   node._imageJob = job;
 
   img.onload = () => {
+    if (node._hubPreviewing) return;
+    node._hubCoverSrc = img.getAttribute('src') || '';
     markLoaded();
     cardImageQueue.finish(job);
   };
   img.onerror = () => {
+    if (node._hubPreviewing) {
+      restoreCommunityMultiPreview(node);
+      return;
+    }
     if (usingCard) {
       // 小图还没传上去或被删了：记下来别再试，这次直接换缩略图，不算加载失败
       usingCard = false;
@@ -1938,6 +2146,10 @@ export function cleanupCard(node) {
   cancelPendingCardCopy(node);
   detachCardDblclickHint(node);
   cancelUiMotion(node);
+  node._hubPreviewing = false;
+  node._hubCoverSrc = '';
+  node._hubPreviewIndex = undefined;
+  node._hubMultiMode = '';
   // 还在排队的直接撤掉，一个字节都不花；在飞的由队列取消请求并空出名额
   if (node._imageJob) {
     cardImageQueue.cancel(node._imageJob);

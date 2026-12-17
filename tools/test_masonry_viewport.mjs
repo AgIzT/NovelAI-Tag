@@ -62,6 +62,10 @@ const {
   syncCardDblclickHint,
   bestSpanColumn,
   cardSpan,
+  communityMultiThumbSlots,
+  estimateCommunityMultiStripHeight,
+  isCommunityHeroEligible,
+  isCommunityHeroPlacement,
   SPAN_MAX_DEFER,
 } = await import('../site/assets/app/masonry.js');
 const { state, densityConfig, DEFAULT_DENSITY } = await import('../site/assets/app/state.js');
@@ -1155,6 +1159,73 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     state.placements = saved.placements;
     state.nodes.clear();
     state.density = saved.density;
+  }
+}
+
+// 社区多图套图 B+C：桌面 ≥3 列且非紧凑下 ≥4 图跨两列画报卡；2–3 图、紧凑与手机双列回落单列迷你副图条（手机 2–3 格、桌面 2–4 格）。
+{
+  const savedDensity = state.density;
+  const savedWidth = window.innerWidth;
+  const makeSet = (n, extra = {}) => ({
+    id: `hub-set-${n}`,
+    communityId: `hub-set-${n}`,
+    title: `套图 ${n}`,
+    image: 'img1.webp',
+    imageWidth: 832,
+    imageHeight: 1216,
+    images: Array.from({ length: n }, (_, i) => ({ path: `img${i + 1}.webp`, width: 832, height: 1216 })),
+    ...extra,
+  });
+  try {
+    window.innerWidth = 1440;
+    state.density = 'standard';
+    const set2 = makeSet(2);
+    const set3 = makeSet(3);
+    const set4 = makeSet(4);
+    const set7 = makeSet(7);
+    const ordinary4 = { ...set4, communityId: undefined };
+
+    assert.equal(isCommunityHeroEligible(set4, 3), true, '桌面 ≥3 列、≥4 图的社区套图满足跨两列画报卡门槛');
+    assert.equal(cardSpan(set4, 3), 2);
+    assert.equal(cardSpan(set3, 4), 1, '3 图竖图套图不跨两列，保持方案 B 副图条');
+    assert.equal(cardSpan(set2, 4), 1, '2 图竖图套图不跨两列');
+    assert.equal(cardSpan(set4, 2), 1, '2 列窄屏 / 手机双列下 ≥4 图不跨两列，保持方案 B');
+    assert.equal(cardSpan(ordinary4, 4), 1, '普通法典多图词条不触发社区跨列画报卡');
+
+    assert.equal(isCommunityHeroPlacement(set4, 2), true);
+    assert.equal(isCommunityHeroPlacement(set4, 1), false);
+    assert.equal(estimateImageHeight(set4, 520, 2), Math.round(520 * 0.56), '跨两列画报卡高度按 0.56 比例估高');
+    assert.equal(estimateCommunityMultiStripHeight(set4, 2), 0, '跨两列画报卡副图在右侧，不叠加底条高度');
+    assert.equal(estimateCommunityMultiStripHeight(set4, 1), 53, '退回单列的 ≥4 图套图叠加桌面副图条高度');
+    assert.equal(estimateCommunityMultiStripHeight(set3, 1), 53, '桌面 2–3 图套图叠加副图条高度');
+
+    // 紧凑密度下不跨列、不显示副图条。
+    state.density = 'compact';
+    assert.equal(cardSpan(set4, 4), 1, '紧凑密度下不跨两列');
+    assert.equal(estimateCommunityMultiStripHeight(set3, 1), 0, '紧凑密度下收起副图条');
+
+    // 手机宽度下：≥4 图不跨列，迷你副图条按手机 45px 估高。
+    state.density = 'standard';
+    window.innerWidth = 375;
+    assert.equal(cardSpan(set4, 2), 1);
+    assert.equal(estimateCommunityMultiStripHeight(set4, 1), 45, '手机端套图叠加 45px 迷你副图条高度');
+
+    // 槽位切分：画报卡右侧去重封面取 3 张；桌面副图条 2–4 格；手机副图条 2–3 格；自定义 coverIndex 时必露封面。
+    assert.deepEqual(communityMultiThumbSlots(set7, { hero: true }).items.map(s => s.index), [1, 2, 3]);
+    assert.equal(communityMultiThumbSlots(set7, { hero: true }).overflow, 3, '7 图画报卡左 1 右 3，余 +3');
+    assert.deepEqual(communityMultiThumbSlots(set7, { hero: false, mobile: false }).items.map(s => s.index), [0, 1, 2, 3]);
+    assert.equal(communityMultiThumbSlots(set7, { hero: false, mobile: false }).overflow, 3);
+    assert.deepEqual(communityMultiThumbSlots(set7, { hero: false, mobile: true }).items.map(s => s.index), [0, 1, 2]);
+    assert.equal(communityMultiThumbSlots(set7, { hero: false, mobile: true }).overflow, 4, '手机端最多 3 格，7 图余 +4');
+    assert.deepEqual(communityMultiThumbSlots(set2, { hero: false, mobile: true }).items.map(s => s.index), [0, 1]);
+    const customCover = makeSet(5, { coverIndex: 4 });
+    assert.deepEqual(communityMultiThumbSlots(customCover, { hero: true }).items.map(s => s.index), [0, 1, 2]);
+    assert.equal(communityMultiThumbSlots(customCover, { hero: true }).overflow, 1);
+    assert.deepEqual(communityMultiThumbSlots(customCover, { hero: false, mobile: true }).items.map(s => s.index), [4, 0, 1]);
+  } finally {
+    state.density = savedDensity;
+    if (savedWidth === undefined) delete window.innerWidth;
+    else window.innerWidth = savedWidth;
   }
 }
 
