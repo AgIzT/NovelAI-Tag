@@ -232,7 +232,78 @@ function settleZone() {
   document.body.classList.toggle('community-zone-nsfw', active && zone === 'nsfw');
 }
 
-export function filterCommunityEntries(entries, codexId) {
+// 默认「最新公开」广场流里做轻量同作者打散：
+// 同一署名作者连续最多放 maxConsecutive 篇，之后至少隔 minGap 篇其他作品再逐篇插回；
+// 匿名投稿（communityAuthorKey 为空）不归为同一作者；尾部无可插队作者时按原时间序自然兜底，不藏稿、不丢稿。
+export function interleaveLatestByAuthor(entries, { maxConsecutive = 2, minGap = 3 } = {}) {
+  if (!Array.isArray(entries) || entries.length <= maxConsecutive) return Array.isArray(entries) ? entries.slice() : [];
+  const cap = Math.max(1, Math.floor(maxConsecutive));
+  const gap = Math.max(0, Math.floor(minGap));
+  const result = [];
+  const deferred = [];
+  const lastPos = new Map();
+  const streak = new Map();
+  const cooling = new Map();
+
+  const canEmit = (key, pos, fromDeferred) => {
+    if (!key) return true;
+    const prev = lastPos.get(key);
+    if (prev === undefined) return true;
+    const between = pos - prev - 1;
+    if (fromDeferred || cooling.get(key)) return between >= gap;
+    if (between === 0) return (streak.get(key) || 0) < cap;
+    return true;
+  };
+
+  const emit = (entry, key, fromDeferred) => {
+    const pos = result.length;
+    result.push(entry);
+    if (!key) return;
+    const prev = lastPos.get(key);
+    const between = prev === undefined ? Infinity : pos - prev - 1;
+    lastPos.set(key, pos);
+    if (fromDeferred) {
+      streak.set(key, 1);
+      cooling.set(key, true);
+      return;
+    }
+    const nextStreak = between === 0 ? (streak.get(key) || 0) + 1 : 1;
+    streak.set(key, nextStreak);
+    cooling.set(key, nextStreak >= cap);
+  };
+
+  const flushReadyDeferred = () => {
+    while (deferred.length) {
+      const pos = result.length;
+      const idx = deferred.findIndex(item => canEmit(item.key, pos, true));
+      if (idx < 0) break;
+      const [item] = deferred.splice(idx, 1);
+      emit(item.entry, item.key, true);
+    }
+  };
+
+  for (const entry of entries) {
+    flushReadyDeferred();
+    const key = communityAuthorKey(entry);
+    if (canEmit(key, result.length, false)) emit(entry, key, false);
+    else deferred.push({ entry, key });
+  }
+
+  while (deferred.length) {
+    const pos = result.length;
+    let idx = deferred.findIndex(item => canEmit(item.key, pos, true));
+    if (idx < 0) {
+      const prevKey = pos ? communityAuthorKey(result[pos - 1]) : '';
+      idx = prevKey ? deferred.findIndex(item => item.key !== prevKey) : 0;
+      if (idx < 0) idx = 0;
+    }
+    const [item] = deferred.splice(idx, 1);
+    emit(item.entry, item.key, true);
+  }
+  return result;
+}
+
+export function filterCommunityEntries(entries, codexId, options = {}) {
   if (codexId !== 'community') return entries;
   settleZone();
   renderHub();
@@ -249,6 +320,12 @@ export function filterCommunityEntries(entries, codexId) {
   else if (filters.sort === 'featured') list.sort((a,b) => featuredTime(b) - featuredTime(a) || newest(a,b));
   else if (filters.sort === 'random') list.sort((a,b) => randomOrder(a.id) - randomOrder(b.id) || newest(a,b));
   else list.sort(newest);
+  const hasHubFilter = Boolean(
+    filters.category || filters.tag || filters.author || filters.model || filters.artist || filters.topic || filters.params
+  );
+  if (filters.sort === 'latest' && !hasHubFilter && !options.hasActiveSearch && !state.activePath?.length) {
+    return interleaveLatestByAuthor(list);
+  }
   return list;
 }
 

@@ -175,4 +175,139 @@ ${source}
   }
 }
 
+// 广场默认「最新公开」轻量同作者打散：连续最多 2 篇、随后至少隔 3 篇其他作品插回，匿名不归同一作者，筛选/搜索/切排序一律保持原序。
+{
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const prevLoc = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const classList = { toggle() {}, contains: () => false, add() {}, remove() {} };
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      baseURI: 'https://example.com/',
+      activeElement: null,
+      body: { classList },
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+  });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) },
+  });
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: new URL('https://example.com/?c=community'),
+  });
+  try {
+    const { state } = await import('../site/assets/app/state.js');
+    const {
+      interleaveLatestByAuthor,
+      filterCommunityEntries,
+      applyCommunityRouteState,
+    } = await import('../site/assets/app/community-hub.js');
+
+    const item = (id, authorUid, firstPublishedAt, extra = {}) => ({
+      id,
+      title: id,
+      authorUid,
+      author: authorUid ? `作者${authorUid}` : (extra.author || ''),
+      firstPublishedAt,
+      createdAt: firstPublishedAt,
+      likeCount: extra.likeCount ?? 0,
+      path: [extra.category || '整图分享'],
+      communityTags: extra.tags || [],
+      images: [{ file: `/r2/${id}.jpg`, params: extra.verified ? { verified: true } : null }],
+      nsfw: false,
+      ...extra,
+    });
+
+    // 1) 单作者 6 连发 + 6 篇其他作者（故意打乱 id 字典序以验证按 firstPublishedAt 倒序）：前 2 篇留在最前，其余隔 3 篇逐篇插回，零丢稿。
+    const burst = [
+      item('z-a1', 1001, 200), item('y-a2', 1001, 199), item('x-a3', 1001, 198),
+      item('w-a4', 1001, 197), item('v-a5', 1001, 196), item('u-a6', 1001, 195),
+      item('b1', 1002, 194), item('c1', 1003, 193), item('d1', 1004, 192),
+      item('e1', 1005, 191), item('f1', 1006, 190), item('g1', 1007, 189),
+    ];
+    const spread = interleaveLatestByAuthor(burst);
+    assert.deepEqual(
+      spread.map(entry => entry.id),
+      ['z-a1', 'y-a2', 'b1', 'c1', 'd1', 'x-a3', 'e1', 'f1', 'g1', 'w-a4', 'v-a5', 'u-a6'],
+    );
+    assert.deepEqual(spread.map(e => e.id).sort(), burst.map(e => e.id).sort(), '打散不得丢稿或重复');
+
+    // 2) 双作者同时连发：互相错开且各自内部时间序严格保留。
+    const dualBurst = [
+      item('a1', 1001, 300), item('a2', 1001, 299), item('a3', 1001, 298), item('a4', 1001, 297),
+      item('b1', 1002, 296), item('b2', 1002, 295), item('b3', 1002, 294), item('b4', 1002, 293),
+      item('c1', 1003, 292), item('d1', 1004, 291), item('e1', 1005, 290), item('f1', 1006, 289),
+    ];
+    const dualOut = interleaveLatestByAuthor(dualBurst).map(e => e.id);
+    // a3(5) 后隔 d1(6)、b3(7)、e1(8) 满 3 篇，a4 落 9；b3(7) 后隔 e1(8)、a4(9)、f1(10) 满 3 篇，b4 落 11。
+    assert.deepEqual(dualOut, ['a1', 'a2', 'b1', 'b2', 'c1', 'a3', 'd1', 'b3', 'e1', 'a4', 'f1', 'b4']);
+
+    // 3) 无署名匿名投稿（authorUid=null, author=''）互不当作同作者，不被打散。
+    const anonRun = [
+      item('n1', null, 105), item('n2', null, 104), item('n3', null, 103), item('n4', null, 102),
+      item('b1', 1002, 101),
+    ];
+    assert.deepEqual(interleaveLatestByAuthor(anonRun).map(e => e.id), ['n1', 'n2', 'n3', 'n4', 'b1']);
+
+    // 4) 全是同一作者时自然按原时间序兜底，不抛错也不乱序。
+    const soloOnly = [item('s1', 1001, 50), item('s2', 1001, 49), item('s3', 1001, 48), item('s4', 1001, 47)];
+    assert.deepEqual(interleaveLatestByAuthor(soloOnly).map(e => e.id), ['s1', 's2', 's3', 's4']);
+
+    // 5) filterCommunityEntries 门控：默认最新流打散；开启搜索、分类、作者、排序均恢复严格原序。
+    const savedCodex = state.codex;
+    const savedPath = state.activePath;
+    state.codex = { id: 'community', entries: burst, communityFeatures: {} };
+    state.activePath = [];
+    try {
+      applyCommunityRouteState({ hubSort: 'latest' });
+      assert.deepEqual(
+        filterCommunityEntries(burst, 'community').map(e => e.id),
+        ['z-a1', 'y-a2', 'b1', 'c1', 'd1', 'x-a3', 'e1', 'f1', 'g1', 'w-a4', 'v-a5', 'u-a6'],
+        '默认未筛选最新流应启用轻量打散',
+      );
+      assert.deepEqual(
+        filterCommunityEntries(burst, 'community', { hasActiveSearch: true }).map(e => e.id),
+        burst.map(e => e.id),
+        '激活搜索时应保留严格时间序',
+      );
+      applyCommunityRouteState({ hubSort: 'latest', hubCategory: '整图分享' });
+      assert.deepEqual(
+        filterCommunityEntries(burst, 'community').map(e => e.id),
+        burst.map(e => e.id),
+        '筛选分类时应保留严格时间序',
+      );
+      applyCommunityRouteState({ hubSort: 'latest', hubAuthor: 'uid:1001' });
+      assert.deepEqual(
+        filterCommunityEntries(burst, 'community').map(e => e.id),
+        ['z-a1', 'y-a2', 'x-a3', 'w-a4', 'v-a5', 'u-a6'],
+        '点进作者主页时应保留该作者严格时间序',
+      );
+      applyCommunityRouteState({ hubSort: 'likes' });
+      const liked = burst.map((e, i) => ({ ...e, likeCount: 100 - i }));
+      assert.deepEqual(
+        filterCommunityEntries(liked, 'community').map(e => e.id),
+        liked.map(e => e.id),
+        '按最多喜欢排序时不得打散',
+      );
+      applyCommunityRouteState({ hubSort: 'latest' });
+    } finally {
+      state.codex = savedCodex;
+      state.activePath = savedPath;
+    }
+  } finally {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+    if (prevWin) Object.defineProperty(globalThis, 'window', prevWin);
+    else delete globalThis.window;
+    if (prevLoc) Object.defineProperty(globalThis, 'location', prevLoc);
+    else delete globalThis.location;
+  }
+}
+
 console.log('community/admin frontend regressions: PASS');

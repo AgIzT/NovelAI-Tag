@@ -1244,7 +1244,7 @@ export function applyFilter(options = {}) {
     : unblocked;
   state.list = state.favoritesView ? filterFavoritesEntries(ordered) : rankSearchResults(ordered, plan);
   if (state.codex?.dataSource === 'community' && !virtualView()) {
-    state.list = filterCommunityEntries(state.list, COMMUNITY_CODEX_ID);
+    state.list = filterCommunityEntries(state.list, COMMUNITY_CODEX_ID, { hasActiveSearch: plan.hasActiveSearch });
   }
   // 今日画师只在那本书的「全部」视图置顶：有目录、搜索 / 筛选、更新筛选、收藏或全站搜索时保持原顺序
   if (!state.favoritesView && !state.siteSearchView && !plan.hasActiveSearch && !state.activePath.length && !updateFilter && !pickOnly) {
