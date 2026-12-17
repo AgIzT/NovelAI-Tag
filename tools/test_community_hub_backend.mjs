@@ -275,8 +275,10 @@ assert.equal(await anonymizeSubmission(env, await findCommunityRecord(env, anony
   '匿名已落库而公开列表尚未重建时，重试仍要求重建');
 await rebuildCommunityAfterWrite(env);
 assert.equal((await publicWork()).submitter, '');
+assert.equal((await settings('update', { id: anonymous.id, status: 'approved', edits: { ...retryCredit, category: '服装穿搭' } })).status, 200);
+assert.deepEqual((await publicWork()).category, ['服装穿搭']);
 assert.equal((await settings('update', { id: anonymous.id, status: 'approved', edits: { ...retryCredit, category: '人物' } })).status, 200);
-assert.deepEqual((await publicWork()).category, ['人物']);
+assert.deepEqual((await publicWork()).category, ['整图分享'], '旧分类人物应归入整图分享');
 assert.equal((await publicWork()).submitter, '');
 assert.equal((await publicWork()).authorUrl, '');
 

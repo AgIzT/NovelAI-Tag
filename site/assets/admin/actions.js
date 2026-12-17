@@ -1,6 +1,7 @@
 import {
   $, $$, state, STATUS_LABELS, FEEDBACK_LABELS, currentItems, selectedItem, selectedFeedback,
   isBatchActionAllowed, feedbackDirectory, feedbackProgressStatus, feedbackProgressInfo, isCatalogItem, batchItems,
+  normalizeCommunityCategory,
 } from './state.js';
 import {
   token, setToken, clearToken, getCommunity, getStats, mutateCommunity,
@@ -925,8 +926,8 @@ function normalizeBatchFailures(errors, attemptedIds) {
 function updateStatsForEdit(before, after) {
   const stats = state.stats;
   if (!stats || !before || !after) return;
-  const beforeCategory = (before.category || [])[0] || '随手分享';
-  const afterCategory = (after.category || [])[0] || '随手分享';
+  const beforeCategory = normalizeCommunityCategory((before.category || [])[0]);
+  const afterCategory = normalizeCommunityCategory((after.category || [])[0]);
   stats.categories ||= {};
   if (beforeCategory !== afterCategory) {
     changeCount(stats.categories, beforeCategory, -1);
@@ -949,7 +950,7 @@ function adjustStatsForMove(item, from, to, purge) {
     stats.images = Math.max(0, Number(stats.images || 0) - (item.images || []).length);
     if (item.nsfw) stats.nsfw = Math.max(0, Number(stats.nsfw || 0) - 1);
     stats.categories ||= {};
-    changeCount(stats.categories, (item.category || [])[0] || '随手分享', -1);
+    changeCount(stats.categories, normalizeCommunityCategory((item.category || [])[0]), -1);
   }
   stats.generatedAt = Date.now();
 }

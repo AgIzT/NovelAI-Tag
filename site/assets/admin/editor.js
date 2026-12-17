@@ -1,5 +1,5 @@
 import {
-  COMMUNITY_CATEGORIES, STATUS_LABELS, FEEDBACK_LABELS,
+  COMMUNITY_CATEGORIES, STATUS_LABELS, FEEDBACK_LABELS, normalizeCommunityCategory,
   FEEDBACK_PROGRESS, FEEDBACK_PROGRESS_STATUSES,
   feedbackDirectory, feedbackProgressStatus, feedbackProgressInfo,
   feedbackProgressBadgeClass, escHtml, escAttr, formatDate, isCatalogItem,
@@ -211,7 +211,7 @@ function field(label, id, type, value, placeholder = '', disabled = false) {
 }
 
 function categorySelect(category) {
-  const current = Array.isArray(category) ? category[0] : category;
+  const current = normalizeCommunityCategory(Array.isArray(category) ? category[0] : category);
   return `<select id="editCategory">${COMMUNITY_CATEGORIES.map(cat => `<option value="${escAttr(cat)}"${cat === current ? ' selected' : ''}>${escHtml(cat)}</option>`).join('')}</select>`;
 }
 

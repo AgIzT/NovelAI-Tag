@@ -8,7 +8,7 @@
 
 import {
   cleanLine, cleanText, normTags, defaultSubmissionTitle, applyCommunityEdits, normAmendment, findCommunityRecord,
-  writeCommunityRecord, rebuildCommunityAfterWrite, validId, LIMITS, COMMUNITY_CATEGORIES, AMENDMENT_FIELDS, AMENDMENT_REJECT_CODES,
+  writeCommunityRecord, rebuildCommunityAfterWrite, validId, LIMITS, resolveCommunityCategory, AMENDMENT_FIELDS, AMENDMENT_REJECT_CODES,
 } from './_lib.js';
 import { listAmendmentRecords } from './_store.js';
 import {
@@ -79,8 +79,9 @@ export function parseOwnerEdit(body) {
     fields.comment = cleanText(src.comment, LIMITS.comment);
   }
   if ('category' in src) {
-    if (!COMMUNITY_CATEGORIES.includes(src.category)) return { error: '内容分类无效' };
-    fields.category = [src.category];
+    const resolved = typeof src.category === 'string' ? resolveCommunityCategory(src.category) : '';
+    if (!resolved) return { error: '内容分类无效' };
+    fields.category = [resolved];
   }
   if ('coverIndex' in src) {
     if (!Number.isInteger(src.coverIndex) || src.coverIndex < 0) return { error: '封面无效' };

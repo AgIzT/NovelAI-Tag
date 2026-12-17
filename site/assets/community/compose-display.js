@@ -27,7 +27,14 @@ export function bylineAvatarHtml(user, anonymous) {
 
 const channels = {text:'PNG 文本块', exif:'EXIF', stealth:'隐写'};
 const derivedLabels = {inpaint:'重绘', upscale:'放大'};
-const evidence = {画风:'画师串', 构图:'镜头词', 服装:'服装词', 动作:'动作词', 场景:'环境词', 人物:'人物或角色词'};
+const evidence = { 画风: '纯画师串', 构图动作: '镜头或动作词', 服装穿搭: '服装词', 场景氛围: '环境词' };
+const categoryGuide = {
+  整图分享: '完整成图、角色人设、同人或趣图',
+  画风: '画师串、渲染质感与画面特效',
+  构图动作: '镜头视角、景别、海报分格与人物动作',
+  场景氛围: '背景环境、建筑风景与光影氛围',
+  服装穿搭: '服装款式、穿搭组合与饰品细节',
+};
 
 export { loadDialogStyles } from './dialog-shared.js';
 
@@ -44,8 +51,9 @@ export function sourceLabel(meta) {
 
 export function categoryReason(item, category) {
   const suggested = suggestCategory(item.prompt, item.characterPrompts);
-  if (category !== suggested) return '当前已选「' + category + '」';
-  return evidence[suggested] ? '根据' + evidence[suggested] + '推荐「' + suggested + '」' : '';
+  const guide = categoryGuide[category] || '';
+  if (category !== suggested) return guide || ('当前已选「' + category + '」');
+  return evidence[suggested] ? '按' + evidence[suggested] + '推荐' + (guide ? ' · ' + guide : '') : guide;
 }
 
 export function roleName(char, index) {

@@ -1,4 +1,4 @@
-import { COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, CATEGORY_ALIASES, STRINGS_R2_BASE, communityEntryId } from '../community/constants.js';
+import { DEFAULT_COMMUNITY_CATEGORY, STRINGS_R2_BASE, communityEntryId, normalizeCommunityCategory } from '../community/constants.js';
 import { normalizePublicAvatar } from './account-profile.js';
 
 export const COMMUNITY_CODEX_ID = 'community';
@@ -33,8 +33,7 @@ export function withCommunityCodex(codexes, { localEdition = false } = {}) {
 
 function categoryFor(value) {
   const raw = String((Array.isArray(value) ? value[0] : value) || '').split('/')[0].trim();
-  return COMMUNITY_CATEGORIES.includes(raw) ? raw
-    : CATEGORY_ALIASES.get(raw.toLowerCase().replace(/\s+/g, '')) || DEFAULT_COMMUNITY_CATEGORY;
+  return normalizeCommunityCategory(raw);
 }
 
 export function communityMediaUrl(file, baseURI = globalThis.document?.baseURI || 'http://localhost/') {
@@ -114,7 +113,7 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
       })()
       : rawAvatar;
     return [{
-      id, communityId: id, title: String(source.title || '随手分享'),
+      id, communityId: id, title: String(source.title || DEFAULT_COMMUNITY_CATEGORY),
       path: [categoryFor(source.category)], tags: String(source.prompt || ''),
       negative: String(source.negative || ''), note: String(source.comment || ''),
       author: String(source.submitter || ''), authorUid, authorAvatar, authorUrl: String(source.authorUrl || ''),

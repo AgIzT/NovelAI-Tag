@@ -225,14 +225,14 @@ const cases = [
   ['an owner can retry an instant edit after a failed rebuild', async () => {
     const { bucket, env } = await ownerFixture();
     failAggregateWrites(bucket, 1);
-    const move = () => ownerRequest(env, 'edit', { fields: { category: '场景' } });
+    const move = () => ownerRequest(env, 'edit', { fields: { category: '场景氛围' } });
     assert.equal((await move()).status, 503);
-    assert.equal((await findCommunityRecord(env, ID)).record.category[0], '场景');
+    assert.equal((await findCommunityRecord(env, ID)).record.category[0], '场景氛围');
     const attempts = bucket.aggregateAttempts;
     assert.equal((await move()).status, 200);
     assert.equal(bucket.aggregateAttempts, attempts + 1, 'retry repairs the public collection');
     const response = await communityGet({ env, request: new Request('https://example.test/api/community') });
-    assert.deepEqual((await response.json()).entries[0].category, ['场景']);
+    assert.deepEqual((await response.json()).entries[0].category, ['场景氛围']);
   }],
   ['a pre-fix pending record without a history flag can be repaired from its publication date', async () => {
     const { env } = await ownerFixture('approved', { publishedAt: 123 });

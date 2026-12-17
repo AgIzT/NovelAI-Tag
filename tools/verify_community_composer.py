@@ -310,7 +310,7 @@ def main(out=OUT):
         # 2026-11-30 起不收 NSFW 投稿：没有 NSFW 勾选，只留提示
         assert cdp.eval("!document.querySelector('#subBatchNsfw, #subNsfw, [data-batch-field=nsfw]')")
         assert cdp.eval("(()=>{const el=document.querySelector('.compose-nsfw-note');return !!el.offsetParent && el.textContent.includes('本站不接收 NSFW 类投稿')})()"), '逐张投稿时也看得到不收 NSFW 的提示'
-        cdp.eval("(()=>{const el=document.querySelector('[data-batch-index=\"1\"] [data-batch-field=category]');el.value='构图';el.dispatchEvent(new Event('change',{bubbles:true}));})()")
+        cdp.eval("(()=>{const el=document.querySelector('[data-batch-index=\"1\"] [data-batch-field=category]');el.value='构图动作';el.dispatchEvent(new Event('change',{bubbles:true}));})()")
         click('#subGo')
         assert not POSTS and '授权' in cdp.eval("document.querySelector('#subErr').textContent")
         assert cdp.eval("!document.querySelector('#subName') && !document.querySelector('#subAuthorUrl')")
@@ -323,7 +323,7 @@ def main(out=OUT):
         assert len(POSTS) == 3 and len(JOB) == 2 and POSTS[1]['requestKey'] == POSTS[2]['requestKey'] != POSTS[0]['requestKey']
         assert 'allowCodex' not in POSTS[0] and POSTS[0]['consent'] == '1' and POSTS[0]['submitter'] == '' and POSTS[0]['authorUrl'] == '' and POSTS[0]['anonymous'] == '0'
         assert json.loads(POSTS[0]['imagesMeta'])[0]['characterPrompts'][1]['negative'] == 'second uc'
-        assert POSTS[1]['prompt'] == 'landscape 2 edited' and POSTS[1]['category'] == '构图' and POSTS[0]['model'] == 'NAI v4.5'
+        assert POSTS[1]['prompt'] == 'landscape 2 edited' and POSTS[1]['category'] == '构图动作' and POSTS[0]['model'] == 'NAI v4.5'
         click('#subSuccess [data-my-submissions-open]')
         wait_for(cdp, "document.querySelectorAll('[data-owner-action=edit]').length===2", 'private status')
         assert cdp.eval("[...document.querySelectorAll('.compose-owner-thumb')].every(el=>el.tagName==='IMG' && el.src.startsWith('data:image/jpeg;base64,'))")
@@ -660,7 +660,7 @@ def main(out=OUT):
         assert cdp.eval("document.querySelectorAll('[data-select-id]:checked').length === 2")
         assert '已选 2 条' in cdp.eval("document.querySelector('#toolbar').innerText")
         assert not cdp.eval(f"{history_row}.querySelector('[data-select-id]') !== null")
-        cdp.eval("document.querySelector('#batchCategory').value='人物'")
+        cdp.eval("document.querySelector('#batchCategory').value='整图分享'")
         click('[data-batch-action=moveCategory]')
         wait_for(cdp, "!document.querySelector('[data-batch-action]')", 'bulk edit includes only local approved submissions')
         assert REVIEWS[-1]['action'] == 'moveCategory' and '0' not in REVIEWS[-1]['ids']

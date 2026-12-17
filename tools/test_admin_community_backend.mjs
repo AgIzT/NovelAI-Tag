@@ -138,7 +138,7 @@ assert.equal(bucket.communityWrites, 1, 'batch moveCategory on approved items sh
 const categoryAggregate = JSON.parse(bucket.objects.get('community/community.json'));
 assert.deepEqual(
   categoryAggregate.entries.filter(item => ['20000001', '20000002'].includes(item.id)).map(item => item.category),
-  [['场景'], ['场景']],
+  [['场景氛围'], ['场景氛围']],
 );
 
 bucket.communityWrites = 0;

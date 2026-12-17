@@ -86,7 +86,7 @@ assert.equal((await mod('heartbeat', { method: 'POST', token: '' })).status, 401
 assert.equal((await mod('heartbeat', { method: 'POST', legacy: true })).status, 409);
 
 // ---- 默认关：不给稿件，但记心跳 ----
-const first = await newPost({ title: '', category: '随手分享' });
+const first = await newPost({ title: '', category: '整图分享' });
 let data = await pull();
 assert.equal(data.mode, 'off');
 assert.deepEqual(data.items, []);
@@ -112,12 +112,13 @@ const asset = await mod('asset', { query: '?key=' + encodeURIComponent(item.imag
 assert.equal(asset.status, 200);
 assert.deepEqual(new Uint8Array(await asset.arrayBuffer()), jpg);
 assert.equal((await mod('asset', { query: '?key=' + encodeURIComponent('community/img/' + crypto.randomUUID() + '/1.jpg') })).status, 404);
-let reply = await write([verdict(item, 'approve', { suggestedCategory: '人物' })]);
+let reply = await write([verdict(item, 'approve', { suggestedCategory: '构图' })]);
 assert.equal(reply.results[0].ok, true);
 assert.equal(reply.results[0].applied, '');
 let found = await findCommunityRecord(env, first.id);
 assert.equal(found.status, 'pending');
 assert.equal(found.record.moderation.decision, 'approve');
+assert.equal(found.record.moderation.suggestedCategory, '构图动作', '机审返回旧分类名也自动映射到新五分类');
 assert.equal(found.record.moderation.mode, 'shadow');
 assert.equal((await pull()).items.length, 0, '同一内容不重复送审');
 assert.equal(await stageOf(first), 'manual', '只给建议的结论不算机审处理');
@@ -173,13 +174,13 @@ assert.equal(await pullOne(offline.id), undefined);
 await setMode('enforce');
 item = data.items[0];
 sent.length = 0;
-reply = await write([verdict(item, 'approve', { suggestedCategory: '人物' })]);
+reply = await write([verdict(item, 'approve', { suggestedCategory: '构图动作' })]);
 assert.equal(reply.results[0].applied, 'approve');
 found = await findCommunityRecord(env, first.id);
 assert.equal(found.status, 'approved');
-assert.deepEqual(found.record.category, ['人物'], '默认分类换成建议分类');
-assert.equal(found.record.title, '人物分享', '默认标题跟着换');
-assert.equal(found.record.moderation.categoryFrom, '随手分享');
+assert.deepEqual(found.record.category, ['构图动作'], '默认分类换成建议分类');
+assert.equal(found.record.title, '构图动作分享', '默认标题跟着换');
+assert.equal(found.record.moderation.categoryFrom, '整图分享');
 assert.equal(found.record.moderation.applied, 'approve');
 assert.equal(await stageOf(first), 'ai', '机审直接公开');
 assert.equal(sent.length, 0, '自动通过不推通知');
@@ -187,12 +188,12 @@ const auto = await (await adminList('approved')).json();
 assert.equal(auto.items[0].moderation.applied, 'approve');
 
 // 投稿人选了具体分类的照旧
-const chosen = await newPost({ category: '场景', title: '雨夜' });
+const chosen = await newPost({ category: '场景氛围', title: '雨夜' });
 assert.equal(await stageOf(chosen), 'machine', '自动处理开着、还没出结论：等待机审');
 item = (await pull()).items.find(row => row.id === chosen.id);
-await write([verdict(item, 'approve', { suggestedCategory: '人物' })]);
+await write([verdict(item, 'approve', { suggestedCategory: '服装穿搭' })]);
 found = await findCommunityRecord(env, chosen.id);
-assert.deepEqual(found.record.category, ['场景']);
+assert.deepEqual(found.record.category, ['场景氛围']);
 assert.equal(found.record.title, '雨夜');
 
 // 自动退回：理由只从固定文案里取
@@ -471,9 +472,9 @@ assert.equal((await admin('update', { id: original.id, status: 'pending',
 const updated = (await pull()).items.find(candidate => candidate.id === original.id);
 assert.notEqual(updated.digest, item.digest);
 assert.equal((await write([verdict({ ...updated, digest: item.digest }, 'approve')])).results[0].status, 409);
-assert.equal((await admin('update', { id: original.id, status: 'pending', edits: { category: '构图' } })).status, 200);
+assert.equal((await admin('update', { id: original.id, status: 'pending', edits: { category: '构图动作' } })).status, 200);
 const recategorized = (await pull()).items.find(candidate => candidate.id === original.id);
-assert.equal(recategorized.category, '构图');
+assert.equal(recategorized.category, '构图动作');
 assert.notEqual(recategorized.digest, updated.digest, '模型看到的物件分类也进入摘要');
 assert.equal((await write([verdict(recategorized, 'approve')], { legacy: true })).results[0].decision, 'hold');
 assert.equal((await findCommunityRecord(env, original.id)).status, 'pending');
@@ -673,7 +674,7 @@ await env.COMMUNITY_DB.prepare("INSERT INTO submission_rate_buckets VALUES ('fee
 for (let i = 0; i < 2; i++) assert.equal((await post({}, '198.51.100.7')).status, 201);
 const limited = await post({}, '198.51.100.7');
 assert.equal(limited.status, 429);
-assert.equal((await limited.json()).error, '未登录每天最多投 2 篇，登录后每天可以投 8 篇');
+assert.equal((await limited.json()).error, '未登录每天最多投 2 篇，登录后每天可以投 5 篇');
 assert.ok(Number(limited.headers.get('retry-after')) > 0);
 assert.equal((await post({}, '198.51.100.8')).status, 201, '不同 IP 各算各的');
 assert.equal((await post({ consent: '0' }, '198.51.100.9')).status, 400);

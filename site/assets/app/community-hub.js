@@ -15,14 +15,16 @@ import { toast } from './feedback.js';
 import { setButtonBusy } from './ui-motion.js';
 import { copyEntry } from './copy.js';
 import { lightboxImagePrompts, closeLightbox } from './lightbox.js';
-import { COMMUNITY_CATEGORIES } from '../community/constants.js';
+import { COMMUNITY_CATEGORIES, COMMUNITY_PRESET_TAGS, resolveCommunityCategory } from '../community/constants.js';
 
 const $ = id => document.getElementById(id);
-const initialFilters = () => ({ sort: 'latest', category: '', model: '', artist: '', author: '', topic: '', params: false });
-const sorts = [['latest', '最新公开'], ['likes', '最多喜欢'], ['featured', '✦ 本周精选'], ['random', '随机刷图']];
+const initialFilters = () => ({ sort: 'latest', category: '', tag: '', model: '', artist: '', author: '', topic: '', params: false });
+const sorts = [['latest', '最新公开'], ['likes', '最多喜欢'], ['featured', '✦ 精选作品'], ['random', '随机刷图']];
+const SORT_IDS = new Set(sorts.map(([id]) => id));
 let filters = initialFilters();
 // 分区：常规 / NSFW 两区不混排（2026-12-06 维护者定）。不放进筛选，「清除筛选」「返回全部作品」不会把人带出 NSFW 区。
 let zone = 'sfw';
+const scrollerFadeObservers = new WeakMap();
 let actions;
 let active = false;
 let previousBook;
@@ -37,7 +39,7 @@ let returnNsfwTiles = [];
 let returnNsfwOpen = false;
 const singleArtistsByBook = new WeakMap();
 const artistNames = new WeakMap();
-const labels = { category: '分类', model: '模型', artist: '画师', author: '作者', topic: '话题' };
+const labels = { category: '分类', tag: '标签', model: '模型', artist: '画师', author: '作者', topic: '话题' };
 const DEFAULT_AVATAR_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
 const HUB_OFFLINE_ICON = '<svg class="ai-ico hub-state-ico" viewBox="0 0 24 24" aria-hidden="true">'
   + '<path class="ic-tint" d="M6.8 18.5H17.4a3.8 3.8 0 0 0-.1-7.6 5.3 5.3 0 0 0-10.2-.2 4.1 4.1 0 0 0-.3 7.8Z"/>'
@@ -140,9 +142,80 @@ function newest(a, b) {
     || String(a.id).localeCompare(String(b.id));
 }
 
-function weeklyPick(entry) {
-  const time = entry.featuredAt || entry.firstPublishedAt || entry.createdAt || 0;
-  return entry.featured && time >= Date.now() - 7 * 86400000;
+function featuredTime(entry) {
+  return entry.featuredAt || entry.firstPublishedAt || entry.createdAt || 0;
+}
+
+function isFeaturedPick(entry) {
+  return entry.featured === true;
+}
+
+export function captureCommunityRouteState() {
+  const out = {};
+  if (zone === 'nsfw') out.hubZone = 'nsfw';
+  if (filters.sort && filters.sort !== 'latest') out.hubSort = filters.sort;
+  if (filters.category) out.hubCategory = filters.category;
+  if (filters.tag) out.hubTag = filters.tag;
+  if (filters.author) out.hubAuthor = filters.author;
+  if (filters.model) out.hubModel = filters.model;
+  if (filters.artist) out.hubArtist = filters.artist;
+  if (filters.topic) out.hubTopic = filters.topic;
+  if (filters.params) out.hubParams = true;
+  return out;
+}
+
+export function applyCommunityRouteState(urlState) {
+  if (!urlState || typeof urlState !== 'object') return;
+  const nextZone = urlState.hubZone === 'nsfw' && state.allowNsfw ? 'nsfw' : 'sfw';
+  const nextSort = SORT_IDS.has(urlState.hubSort) ? urlState.hubSort : 'latest';
+  zone = nextZone;
+  filters = {
+    sort: nextSort,
+    category: resolveCommunityCategory(urlState.hubCategory),
+    tag: String(urlState.hubTag || '').trim(),
+    model: String(urlState.hubModel || '').trim(),
+    artist: String(urlState.hubArtist || '').trim(),
+    author: String(urlState.hubAuthor || '').trim(),
+    topic: String(urlState.hubTopic || '').trim(),
+    params: Boolean(urlState.hubParams),
+  };
+  if (nextSort === 'random' && !seed) seed = Math.random() * 0xffffffff >>> 0;
+  settleZone();
+}
+
+function syncMobileScrollFade(scroller) {
+  if (!scroller || typeof IntersectionObserver !== 'function') return;
+  if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('animation-timeline', 'scroll()')) return;
+  scrollerFadeObservers.get(scroller)?.disconnect();
+  const first = scroller.firstElementChild;
+  const last = scroller.lastElementChild;
+  if (!first || !last) {
+    scroller.classList.remove('more-start', 'more-end');
+    return;
+  }
+  const observer = new IntersectionObserver(entries => {
+    for (const { target, intersectionRatio } of entries) {
+      scroller.classList.toggle(target === first ? 'more-start' : 'more-end', intersectionRatio < 1);
+    }
+  }, { root: scroller, threshold: 1, rootMargin: '1px' });
+  observer.observe(first);
+  observer.observe(last);
+  scrollerFadeObservers.set(scroller, observer);
+}
+
+function revealMobileChip(el) {
+  if (!el || !el.closest?.('#communityMobileCats, #communityMobileSort')) return;
+  try {
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+  } catch {
+    const scroller = el.closest('#communityMobileCats, #communityMobileSort');
+    if (!scroller) return;
+    const pad = 20;
+    const left = el.offsetLeft - pad;
+    const right = el.offsetLeft + el.offsetWidth + pad;
+    if (left < scroller.scrollLeft) scroller.scrollLeft = Math.max(0, left);
+    else if (right > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = right - scroller.clientWidth;
+  }
 }
 
 const zoneOf = entry => isEntryNsfw(entry) ? 'nsfw' : 'sfw';
@@ -165,13 +238,15 @@ export function filterCommunityEntries(entries, codexId) {
   renderHub();
   const list = entries.filter(entry => zoneOf(entry) === zone &&
     (!filters.category || entry.path.includes(filters.category)) &&
+    (!filters.tag || entry.communityTags?.includes(filters.tag)) &&
     (!filters.author || communityAuthorKey(entry) === filters.author) &&
     (!filters.model || models(entry).has(filters.model)) &&
     (!filters.artist || names(entry).has(filters.artist)) &&
     (!filters.topic || entry.communityTags?.includes(filters.topic)) &&
     (!filters.params || entry.images?.some(item => item.params?.verified)) &&
-    (filters.sort !== 'featured' || weeklyPick(entry)));
+    (filters.sort !== 'featured' || isFeaturedPick(entry)));
   if (filters.sort === 'likes') list.sort((a,b) => b.likeCount - a.likeCount || newest(a,b));
+  else if (filters.sort === 'featured') list.sort((a,b) => featuredTime(b) - featuredTime(a) || newest(a,b));
   else if (filters.sort === 'random') list.sort((a,b) => randomOrder(a.id) - randomOrder(b.id) || newest(a,b));
   else list.sort(newest);
   return list;
@@ -199,6 +274,18 @@ function counts(list, listOf) {
 function popular(list, key, listOf) {
   return [...counts(list, listOf)].sort((a,b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8)
     .map(([value]) => filterButton(key, value)).join('');
+}
+function popularTags(list, excludeTopicTag = '') {
+  const tagCounts = counts(list, entry => entry.communityTags || []);
+  if (excludeTopicTag) tagCounts.delete(excludeTopicTag);
+  const preset = COMMUNITY_PRESET_TAGS.filter(tag => (tagCounts.get(tag) || 0) > 0);
+  const rest = [...tagCounts.entries()]
+    .filter(([tag]) => !preset.includes(tag))
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([tag]) => tag);
+  const picked = [...preset, ...rest].slice(0, 8);
+  if (filters.tag && !picked.includes(filters.tag)) picked.unshift(filters.tag);
+  return picked.map(tag => filterButton('tag', tag, '#' + tag)).join('');
 }
 
 function draw(node, markup) {
@@ -274,6 +361,7 @@ function renderHub() {
   draw(nav, '<header class="hub-nav-head"><h2>社区绘集</h2>' + navStatus + '</header>' +
     '<div class="hub-nav-body">' +
       zoneFacet(all) + group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
+      group('话题标签', popularTags(list, topic?.tag)) +
       group('参数与模型', paramsFilter + popular(list, 'model', models) +
         (topic?.tag ? filterButton('topic', topic.tag, '#' + topic.tag) : '')) +
       group('常见画师', popular(list, 'artist', names)) + group('活跃创作者', popularAuthors(list)) +
@@ -286,7 +374,16 @@ function renderHub() {
   const creatorAll = filters.author ? all.filter(e => communityAuthorKey(e) === filters.author) : [];
   const creator = creatorAll.filter(entry => zoneOf(entry) === zone);
   const urls = [...new Set(creatorAll.map(entry => safeHttpUrl(entry.authorUrl)).filter(Boolean))];
-  draw($('communityMobileSort'), mobileZoneChips() + sortChips);
+  const mobileCategories = ['', ...COMMUNITY_CATEGORIES].map(name =>
+    '<button type="button" class="hub-chip hub-mobile-cat ui-press" data-hub-filter="category" data-value="' + esc(name) +
+    '" aria-pressed="false"><span>' + esc(name || '全部') +
+    '</span><em>' + (name ? categoryCounts.get(name) || 0 : list.length) + '</em></button>').join('');
+  const mobileSortEl = $('communityMobileSort');
+  const mobileCatsEl = $('communityMobileCats');
+  draw(mobileSortEl, mobileZoneChips() + sortChips);
+  draw(mobileCatsEl, mobileCategories);
+  syncMobileScrollFade(mobileSortEl);
+  syncMobileScrollFade(mobileCatsEl);
   lead.querySelector('[data-hub-drawer]').setAttribute('aria-expanded', String(!$('sidebar').classList.contains('closed')));
   let creatorMarkup = '', topicMarkup = '', spotlightMarkup = '';
   if (creatorAll.length) {
@@ -450,10 +547,11 @@ function setZone(next, { keepAuthor = false, focus = false } = {}) {
   if (!active || !zoneEnabled() || (next === 'nsfw' && !state.allowNsfw)) return;
   if (next !== zone) {
     zone = next;
-    filters = { ...filters, model: '', artist: '', topic: '', author: keepAuthor ? filters.author : '' };
+    filters = { ...filters, tag: '', model: '', artist: '', topic: '', author: keepAuthor ? filters.author : '' };
   }
   renderHub();
   actions.applyFilter({ resetScroll: true });
+  actions.syncUrlState?.({ historyMode: 'replace', transition: 'filter' });
   if (focus && (document.activeElement === document.body || !document.activeElement?.isConnected)) {
     [...document.querySelectorAll('[data-hub-zone][aria-pressed=true]')]
       .find(button => button.offsetWidth && !button.closest('.sidebar.closed'))?.focus({ preventScroll: true });
@@ -500,6 +598,7 @@ async function hubClick(event) {
     return;
   }
   const hadFocus = document.activeElement === el;
+  let pushHistory = false;
   if (el.hasAttribute('data-hub-filter')) {
     const key = el.dataset.hubFilter;
     if (!Object.hasOwn(filters, key)) return;
@@ -510,16 +609,18 @@ async function hubClick(event) {
     const val = el.dataset.value || '';
     if (key === 'params') filters.params = !filters.params;
     else if (key === 'sort') { filters.sort = val; if (val === 'random') seed = Math.random() * 0xffffffff >>> 0; }
-    else if (key === 'author' && (authorLink || filters.author !== val)) filters = { ...initialFilters(), author: val };
+    else if (key === 'author' && (authorLink || filters.author !== val)) { filters = { ...initialFilters(), author: val }; pushHistory = true; }
     else filters[key] = filters[key] === val ? '' : val;
-  } else if (el.hasAttribute('data-hub-reset')) filters = initialFilters();
+  } else if (el.hasAttribute('data-hub-reset')) { pushHistory = Boolean(filters.author); filters = initialFilters(); }
   else if (el.hasAttribute('data-hub-join')) {
     if (state.codex?.topic?.tag) return compose({ trigger: el, topic: state.codex.topic.tag });
     return;
   } else if (el.hasAttribute('data-hub-drawer')) return $('menuBtn')?.click();
   else return;
   renderHub();
+  revealMobileChip(el);
   actions.applyFilter({ resetScroll: true });
+  actions.syncUrlState?.({ historyMode: pushHistory ? 'push' : 'replace', transition: 'filter' });
   if (hadFocus && !el.isConnected && document.activeElement === document.body) {
     const next = $('communityHubLead').querySelector('.hub-creator [data-hub-reset]') ||
       [...document.querySelectorAll('[data-hub-filter="sort"][aria-pressed=true]')].find(button => button.offsetWidth && !button.closest('.sidebar.closed')) ||
@@ -572,7 +673,7 @@ export function initCommunityHub(options) {
     if (next === zone || (next === 'nsfw' && !state.allowNsfw)) return;
     zone = next;
     const author = filters.author === communityAuthorKey(entry) ? filters.author : '';
-    filters = { ...filters, model: '', artist: '', topic: '', author };
+    filters = { ...filters, tag: '', model: '', artist: '', topic: '', author };
     renderHub();
     actions.applyFilter({ resetScroll: true });
   });

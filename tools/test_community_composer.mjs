@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { extractTextParams, paramsFromFields } from '../functions/_params_core.js';
-import { encodeSubmissionPreview, homepage, imageDraft, sensitiveHint, submissionBody, suggestCategory } from '../site/assets/community/compose-core.js';
+import { encodeSubmissionPreview, homepage, imageDraft, parseSubmissionTags, sensitiveHint, submissionBody, suggestCategory, toggleSubmissionTag } from '../site/assets/community/compose-core.js';
+import { COMMUNITY_CATEGORIES, COMMUNITY_PRESET_TAGS, normalizeCommunityCategory, resolveCommunityCategory } from '../site/assets/community/constants.js';
+import { categoryReason } from '../site/assets/community/compose-display.js';
 
 const fields = {
   Software:'NovelAI', Source:'NovelAI Diffusion V4.5 Full',
@@ -113,7 +115,38 @@ assert.deepEqual(fallbackRequests, [['image/webp', 0.8], ['image/jpeg', 0.85]]);
 assert.equal(fallback, thumbs);
 const plain = imageDraft(new File(['sample'],'snap.png'),null,{prompt:'cloud',negative:'rain'});
 assert.deepEqual([plain.prompt,plain.negative,plain.model],['cloud','rain','']);
-assert.equal(suggestCategory('forest, sky'),'场景'); assert.equal(sensitiveHint('forest',[{prompt:'nsfw'}]),true);
+assert.equal(suggestCategory('forest, sky'),'场景氛围');
+assert.equal(suggestCategory('from above, 1girl'), '构图动作');
+assert.equal(suggestCategory('running, 1girl'), '构图动作');
+assert.equal(suggestCategory('blue dress, 1girl'), '服装穿搭');
+assert.equal(suggestCategory('1.4::artist:a::, 0.8::artist:b::, artist:c, masterpiece, best quality, year 2026, 1girl, solo'), '画风');
+assert.equal(suggestCategory('artist:a, artist:b, artist:c, 1girl, blue dress, snowy street, cafe window, warm lighting, coffee cup, scarf, breath vapor, twilight, bokeh, snowing, winter coat, smile'), '整图分享', '完整成图即使带 3+ 画师串也不误推画风');
+assert.equal(suggestCategory('artist:a, artist:b, artist:c, masterpiece', [{ label: 'char1', prompt: '1girl, smile', negative: '' }]), '整图分享', '带角色分栏的成图默认留给作者自选');
+assert.equal(suggestCategory('2girls, a vibrant painterly anime illustration with soft lighting captured from above wearing a dress'), '整图分享', '自然语言长句不被零散词误猜');
+assert.deepEqual(COMMUNITY_CATEGORIES, ['整图分享', '画风', '构图动作', '场景氛围', '服装穿搭']);
+assert.deepEqual(COMMUNITY_PRESET_TAGS, ['同人二创', '纯画师串', '海报分格', '玩梗趣图', '美食静物', 'OC人设']);
+for (const [legacy, expected] of [
+  ['随手分享', '整图分享'], ['人物', '整图分享'], ['角色', '整图分享'],
+  ['构图', '构图动作'], ['动作', '构图动作'],
+  ['场景', '场景氛围'], ['背景', '场景氛围'],
+  ['服装', '服装穿搭'], ['穿搭', '服装穿搭'],
+  ['画风', '画风'],
+]) {
+  assert.equal(resolveCommunityCategory(legacy), expected, `旧分类 ${legacy} 应映射到 ${expected}`);
+  assert.equal(normalizeCommunityCategory(legacy), expected);
+}
+assert.equal(resolveCommunityCategory('不存在'), '');
+assert.equal(normalizeCommunityCategory('不存在'), '整图分享');
+assert.match(categoryReason({ prompt: 'forest, sky', characterPrompts: [] }, '场景氛围'), /按环境词推荐/);
+assert.deepEqual(parseSubmissionTags('#同人二创, OC人设，同人二创, , 美食静物'), ['同人二创', 'OC人设', '美食静物']);
+const addedTag = toggleSubmissionTag('水彩', '同人二创', 8);
+assert.deepEqual(addedTag, { tags: ['水彩', '同人二创'], value: '水彩, 同人二创', added: true, limitReached: false });
+const removedTag = toggleSubmissionTag(addedTag.value, '同人二创', 8);
+assert.deepEqual(removedTag, { tags: ['水彩'], value: '水彩', added: false, limitReached: false });
+const cappedTag = toggleSubmissionTag('a,b,c,d,e,f,g,h', '同人二创', 8);
+assert.equal(cappedTag.limitReached, true);
+assert.equal(cappedTag.tags.length, 8);
+assert.equal(sensitiveHint('forest',[{prompt:'nsfw'}]),true);
 assert.equal(homepage('javascript:alert(1)'),''); assert.equal(homepage('https://name:pass@example.org/'),'');
 assert.equal(homepage('https://example.org'),'https://example.org/');
 console.log('community composer: PASS structured roles, model evidence, NAI JPEG/WebP EXIF, non-generation EXIF ignored, multipart, consent, fallback and homepage');

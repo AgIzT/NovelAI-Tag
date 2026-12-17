@@ -7,7 +7,7 @@ import { loadBootstrapData, fetchCodex, findCodexMeta, notifyCodexDataStatus, on
 import { COMMUNITY_CODEX_ID, COMMUNITY_META, COMMUNITY_META_POLL_MS, COMMUNITY_VISIBLE_COOLDOWN_MS, communitySource } from './app/community-codex.js';
 import { initCommunityActions } from './app/community-actions.js';
 import { replaceCommunityEntries } from './app/community-refresh.js';
-import { filterCommunityEntries, initCommunityHub } from './app/community-hub.js';
+import { applyCommunityRouteState, captureCommunityRouteState, filterCommunityEntries, initCommunityHub } from './app/community-hub.js';
 import { initCommunityComposer } from './community/compose-entry.js';
 import { sortCategoryEntries } from './app/category-order.js';
 import { parseSearchFilter, parseSearchQuery, matchSearchPlan, rankSearchResults, splitSearchPhrases } from './app/search.js';
@@ -547,7 +547,7 @@ function setupCommunityIntegration() {
     const entry = state.codex.entries.find(item => item.id === id);
     return Boolean(openEntryDeepLink(id, { imageIndex: imageIndex ?? entry?.coverIndex ?? 0, historyMode, consumeLayer }));
   };
-  initCommunityHub({ loadCodex, applyFilter, openEntry, refresh: refreshCommunityView });
+  initCommunityHub({ loadCodex, applyFilter, openEntry, refresh: refreshCommunityView, syncUrlState });
   initCommunityActions({
     getEntries: () => communitySource.peek()?.entries || [],
     trackLikeUpdate: communitySource.trackLikeUpdate,
@@ -640,6 +640,7 @@ const codexViewArgs = (options, parentScrollY) => ({
   applyViewUrlState: (urlState, c) => {
     state.updateFilter = resolveUpdateFilter(c, requestedUpdateFilter(urlState));
     applyUrlSearchScope(urlState);
+    if (c.id === COMMUNITY_CODEX_ID && urlState) applyCommunityRouteState(urlState);
   },
   resolveQuery: urlState => urlState?.q || '',
 });
@@ -1377,6 +1378,15 @@ async function applyAtlasHistoryRoute(route = {}, context = {}) {
     searchFilters: searchFilterValues(route),
     entry: '',
     updateFilter: requestedUpdateFilter(route),
+    ...(route.hubZone ? { hubZone: route.hubZone } : {}),
+    ...(route.hubSort ? { hubSort: route.hubSort } : {}),
+    ...(route.hubCategory ? { hubCategory: route.hubCategory } : {}),
+    ...(route.hubTag ? { hubTag: route.hubTag } : {}),
+    ...(route.hubAuthor ? { hubAuthor: route.hubAuthor } : {}),
+    ...(route.hubModel ? { hubModel: route.hubModel } : {}),
+    ...(route.hubArtist ? { hubArtist: route.hubArtist } : {}),
+    ...(route.hubTopic ? { hubTopic: route.hubTopic } : {}),
+    ...(route.hubParams ? { hubParams: true } : {}),
   };
   state.suppressUrlSync = true;
   state.searchHistorySessionId = String(context.target?.sessionId || '');
@@ -1404,6 +1414,7 @@ async function applyAtlasHistoryRoute(route = {}, context = {}) {
       state.updateFilter = resolveUpdateFilter(state.codex, requestedUpdateFilter(route));
       state.searchScope = route.scope === 'site' ? 'site' : 'codex';
       updateSearchScopeControl();
+      if (state.codex.id === COMMUNITY_CODEX_ID) applyCommunityRouteState(urlState);
       const nextPath = normalizeCodexRoutePath(state.codex, urlState.path, urlState.codex);
       state.activePath = !state.allowR18g && isR18gPath(nextPath) ? [] : nextPath;
       state.query = urlState.q;
@@ -1520,7 +1531,7 @@ setFavoritesViewActions({
     } else syncUrlState({ ...options, saveBrowse: false });
   },
 });
-setRouterActions({ favoritesFolderCode });
+setRouterActions({ favoritesFolderCode, communityRouteState: captureCommunityRouteState });
 
 setLibraryStoreActions({
   getCodexes: () => state.codexes,

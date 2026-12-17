@@ -22,7 +22,7 @@ from pack_import_core import (attach_per_image_prompts, build_tree, clean_charac
 ROOT = Path(__file__).resolve().parents[1]
 BOOK = "community_curated_pack"
 API = "https://novelai.quicktagcloud.com/api/admin/community/"
-CATEGORIES = {"画风", "人物", "服装", "动作", "构图", "场景", "随手分享"}
+CATEGORIES = {"整图分享", "画风", "构图动作", "场景氛围", "服装穿搭", "人物", "服装", "动作", "构图", "场景", "随手分享"}
 ROLES = {"safe": "safe", "sfw": "safe", "general": "safe", "restricted": "restricted",
          "nsfw": "r18", "r18": "r18", "r18g": "r18g"}
 

@@ -414,8 +414,22 @@
   width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); padding: 10px;
 }
 .community-action-mask .compose-panel .sub-cat-list { gap: 5px; }
-.community-action-mask .compose-panel .sub-cat { padding: 4px 11px; min-height: 28px; font-size: 12px; }
-.community-action-mask .compose-panel .sub-cat.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.community-action-mask .compose-panel .sub-cat:not(.sub-preset-tag) { padding: 4px 11px; min-height: 28px; font-size: 12px; }
+.community-action-mask .compose-panel .sub-cat:not(.sub-preset-tag).active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.community-action-mask .compose-panel .compose-preset-field { margin-top: 11px; }
+.community-action-mask .compose-panel.is-batch .compose-preset-field { margin-top: 10px; }
+.community-action-mask :is(.compose-panel, .my-submissions-panel) .sub-preset-list { gap: 5px; }
+.community-action-mask :is(.compose-panel, .my-submissions-panel) .sub-preset-tag {
+  padding: 3px 10px; min-height: 27px; font-size: 11.5px;
+  background: var(--tagbg); border-style: dashed; color: var(--muted);
+}
+.community-action-mask :is(.compose-panel, .my-submissions-panel) .sub-preset-tag::before { content: "#"; margin-inline-end: 2px; opacity: .7; }
+.community-action-mask :is(.compose-panel, .my-submissions-panel) .sub-preset-tag[aria-pressed="true"] {
+  border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 700;
+}
+.community-action-mask :is(.compose-panel, .my-submissions-panel) .sub-preset-tag[aria-pressed="true"]::before { content: "✓"; margin-inline-end: 3px; opacity: 1; }
+.community-action-mask :is(.compose-panel, .my-submissions-panel) .sub-preset-tag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.my-submissions-panel .owner-edit .sub-preset-list { margin-top: 6px; }
 
 /* 重点重构：宽裕双列角色提示词卡片 */
 .compose-char-grid {
@@ -1149,8 +1163,8 @@ article.msb-card .msb-card-foot .msb-btn { flex: 1; }
 .my-submissions-panel .owner-edit .sub-field textarea.mono { font: 12px/1.6 var(--font-prompt); }
 .my-submissions-panel .owner-edit .sub-field :is(input, textarea):read-only { opacity: .7; }
 .my-submissions-panel .owner-edit .sub-cat-list { gap: 5px; }
-.my-submissions-panel .owner-edit .sub-cat { padding: 4px 11px; min-height: 28px; font-size: 12px; }
-.my-submissions-panel .owner-edit .sub-cat.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.my-submissions-panel .owner-edit .sub-cat:not(.sub-preset-tag) { padding: 4px 11px; min-height: 28px; font-size: 12px; }
+.my-submissions-panel .owner-edit .sub-cat:not(.sub-preset-tag).active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .owner-edit-error { margin: 5px 0 0; color: var(--danger-text); font-size: 11.5px; }
 .owner-edit-error:empty { display: none; }
 .owner-edit-covers { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -1295,14 +1309,16 @@ article.msb-card .msb-card-foot .msb-btn { flex: 1; }
   .msb-hero-thumb { width: 74px; }
   .msb-live-bar { position: relative; z-index: 20; height: 36px; padding: 7px 12px; }
   /* 窄屏分档触控高度：小胶囊 34px / 行动作 38px / 主操作与关闭 42–44px */
-  .msb-filter-pill, .my-submissions-panel .owner-edit .sub-cat { min-height: 34px; }
+  .msb-filter-pill, .my-submissions-panel .owner-edit .sub-cat,
+  .community-action-mask .compose-panel .sub-cat { min-height: 34px; }
   .msb-btn { min-height: 38px; }
   .msb-btn.is-primary:not(.is-sm) { min-height: 42px; }
   .community-action-mask .my-submissions-panel .dialog-close { width: 38px; height: 38px; min-height: 38px; }
   .my-submissions-panel .owner-edit .sub-field :is(input[type=text], textarea, textarea.mono) { font-size: 16px; }
 }
 @media (pointer: coarse) {
-  .msb-filter-pill, .msb-seg-btn, .my-submissions-panel .owner-edit .sub-cat { min-height: 34px; }
+  .msb-filter-pill, .msb-seg-btn, .my-submissions-panel .owner-edit .sub-cat,
+  .community-action-mask .compose-panel .sub-cat { min-height: 34px; }
   .msb-btn { min-height: 38px; }
   .msb-btn.is-primary:not(.is-sm) { min-height: 42px; }
   /* 复审等行内小按钮维持 28px，利用上下留白扩展为 44px 点击区。 */

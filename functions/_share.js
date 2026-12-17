@@ -1,7 +1,7 @@
 'use strict';
 
 import { createAtlasDataReader } from './_atlas_data.js';
-import { readCommunityRecord, findCommunityRecord, toEntry, PROTECTED_COMMUNITY_MEDIA_URL_PREFIX } from './_lib.js';
+import { readCommunityRecord, findCommunityRecord, toEntry, DEFAULT_COMMUNITY_CATEGORY, PROTECTED_COMMUNITY_MEDIA_URL_PREFIX } from './_lib.js';
 import { defaultWorkerCache } from './_community-hub.js';
 import { findProductionEntry } from './_community-preview.js';
 
@@ -458,7 +458,7 @@ async function resolveCommunityShareCard(context, path) {
   if (imageNumber > 1) canonical.searchParams.set('image', String(imageNumber));
   return {
     kind: 'entry',
-    title: `${entry.title || '随手分享'} · 社区绘集 | ${SITE_NAME}`,
+    title: `${entry.title || DEFAULT_COMMUNITY_CATEGORY} · 社区绘集 | ${SITE_NAME}`,
     description: entry.comment || SITE_DESCRIPTION,
     image: safeImage(selectedImage && { ...selectedImage, url: selectedUrl, alt: entry.title }),
     canonicalUrl: canonical.href,

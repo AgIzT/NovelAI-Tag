@@ -1,7 +1,9 @@
 'use strict';
 
 import { communitySnapshot, duplicateHints, invalidateCommunityPublicCache } from './_community-hub.js';
-import { communityEntryId } from '../site/assets/community/constants.js';
+import {
+  CATEGORY_ALIASES, COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, communityEntryId, resolveCommunityCategory,
+} from '../site/assets/community/constants.js';
 import { readRecord, writeRecord, listRecords, storeMode, approvedDuplicateCandidates } from './_store.js';
 import { recordIndexPrefix } from './_record-index.js';
 import { readReviewHintIndex, writeReviewHintIndex, removeReviewHintIndex } from './_community-review-hints.js';
@@ -119,8 +121,7 @@ export function normCommunityImage(im) {
 }
 
 export const IMAGE_LABELS = ['gallery', 'face', 'scene', 'nsfw'];
-export const COMMUNITY_CATEGORIES = ['随手分享', '画风', '人物', '服装', '动作', '构图', '场景'];
-export const DEFAULT_COMMUNITY_CATEGORY = '随手分享';
+export { COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, resolveCommunityCategory };
 export const COMMUNITY_STATUSES = ['pending', 'approved', 'hidden', 'rejected', 'deleted'];
 export const DEFAULT_COMMUNITY_STATUS = 'pending';
 export const PROTECTED_COMMUNITY_MEDIA_PREFIX = 'community/protected-img/';
@@ -132,32 +133,16 @@ export function protectedCommunityContentType(key) {
   return PROTECTED_IMAGE_TYPES.get(key.split('.').at(-1).toLowerCase()) || '';
 }
 
-const CATEGORY_ALIASES = new Map([
-  ['画风', '画风'],
-  ['style', '画风'],
-  ['人物', '人物'],
-  ['面部', '人物'],
-  ['角色', '人物'],
-  ['face', '人物'],
-  ['服装', '服装'],
-  ['穿搭', '服装'],
-  ['衣服', '服装'],
-  ['outfit', '服装'],
-  ['clothing', '服装'],
-  ['动作', '动作'],
-  ['pose', '动作'],
-  ['构图', '构图'],
-  ['composition', '构图'],
-  ['场景', '场景'],
-  ['背景', '场景'],
-  ['环境', '场景'],
-  ['scene', '场景'],
-  ['background', '场景'],
-  ['environment', '场景'],
-  ['随手分享', '随手分享'],
-  ['gallery', '随手分享'],
-  ['其他', '随手分享'],
-]);
+export function categoryQueryValues(category) {
+  const canonical = resolveCommunityCategory(category);
+  if (!canonical) return [];
+  const values = new Set([canonical]);
+  for (const [alias, target] of CATEGORY_ALIASES) {
+    if (target === canonical) values.add(alias);
+  }
+  if (canonical === DEFAULT_COMMUNITY_CATEGORY) values.add('');
+  return [...values];
+}
 
 const ABS_URL_RE = /^(?:https?:)?\/\//i;
 const HOST_PATH_RE = /^[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?(?:\/|$)/i;
@@ -281,10 +266,7 @@ export function normTags(v) {
 
 export function normCategoryName(v) {
   const s = cleanLine(v, LIMITS.category);
-  if (!s) return DEFAULT_COMMUNITY_CATEGORY;
-  if (COMMUNITY_CATEGORIES.includes(s)) return s;
-  const key = s.toLowerCase().replace(/\s+/g, '');
-  return CATEGORY_ALIASES.get(key) || DEFAULT_COMMUNITY_CATEGORY;
+  return resolveCommunityCategory(s) || DEFAULT_COMMUNITY_CATEGORY;
 }
 
 export function normCategory(v) {

@@ -1,5 +1,5 @@
 import { adminApi, mutateCommunity } from './api.js';
-import { autoModerationApplied, escHtml, formatDate, moderationOf } from './state.js';
+import { autoModerationApplied, DEFAULT_COMMUNITY_CATEGORY, escHtml, formatDate, moderationOf, normalizeCommunityCategory } from './state.js';
 import { setButtonBusy } from '../app/ui-motion.js';
 
 // 共创机审在审核页上的显示：列表徽标、详情里的逐图结论、按机审结论筛选、侧栏的开关。
@@ -37,11 +37,11 @@ export function moderationSignals(item) {
   const badges = [moderationLabel(item)];
   // NSFW 区开着时，常规区的稿被判成 NSFW：建议改投（新后台有「改投「NSFW 区」并通过」）。
   if (m.suggestZone === 'nsfw' && !item.nsfw) badges.push({ text: '建议改投 NSFW 区', tone: 'amber' });
-  const chosen = (item.category || [])[0] || '随手分享';
+  const chosen = normalizeCommunityCategory((item.category || [])[0]);
   if (m.categoryFrom && m.suggestedCategory) {
     badges.push({ text: `机审将分类由「${m.categoryFrom}」改为「${m.suggestedCategory}」`, tone: '' });
   }
-  else if (m.suggestedCategory && m.suggestedCategory !== chosen && chosen !== '随手分享') {
+  else if (m.suggestedCategory && m.suggestedCategory !== chosen && chosen !== DEFAULT_COMMUNITY_CATEGORY) {
     badges.push({ text: `机审建议分类：${m.suggestedCategory}`, tone: '' });
   }
   return badges;

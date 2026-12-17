@@ -23,6 +23,7 @@ const routerActions = {
   applyHistoryRoute: async () => {},
   restoreHistoryScroll: async () => {},
   favoritesFolderCode: () => '',
+  communityRouteState: () => null,
 };
 
 const DEFAULT_DOCUMENT_TITLE = '法典图鉴 · NovelAI 提示词';
@@ -59,6 +60,16 @@ export function readUrlState() {
     ? pathValues.map(seg => seg.trim()).filter(Boolean)
     : decodeLegacyPathParam(pathValues[0] || '');
   const codex = share.codex || params.get('c') || params.get('codex') || '';
+  const hubZone = params.get('zone') === 'nsfw' ? 'nsfw' : '';
+  const rawSort = params.get('sort') || '';
+  const hubSort = ['likes', 'featured', 'random'].includes(rawSort) ? rawSort : '';
+  const hubCategory = (params.get('cat') || '').trim();
+  const hubTag = (params.get('tag') || '').trim();
+  const hubAuthor = (params.get('author') || '').trim();
+  const hubModel = (params.get('model') || '').trim();
+  const hubArtist = (params.get('artist') || '').trim();
+  const hubTopic = (params.get('topic') || '').trim();
+  const hubParams = params.get('params') === '1';
   return {
     codex,
     favorites: params.get('fav') === '1' || params.get('view') === 'favorites' || codex === 'favorites',
@@ -73,6 +84,15 @@ export function readUrlState() {
     entry: share.entry || params.get('entry') || hash.get('entry') || '',
     imageIndex: urlImageIndex(params.get('image') || hash.get('image')),
     updateFilter: params.get('update') || (params.get('new') === '1' ? 'latest' : ''),
+    ...(hubZone ? { hubZone } : {}),
+    ...(hubSort ? { hubSort } : {}),
+    ...(hubCategory ? { hubCategory } : {}),
+    ...(hubTag ? { hubTag } : {}),
+    ...(hubAuthor ? { hubAuthor } : {}),
+    ...(hubModel ? { hubModel } : {}),
+    ...(hubArtist ? { hubArtist } : {}),
+    ...(hubTopic ? { hubTopic } : {}),
+    ...(hubParams ? { hubParams: true } : {}),
   };
 }
 
@@ -100,6 +120,9 @@ export function captureAtlasRoute(entryOverride) {
       favSource: state.favSource || '',
       favSort: state.favSort || 'recent',
     } : {}),
+    ...(routeCodex === 'community' && !state.favoritesView && !state.siteSearchView
+      ? (routerActions.communityRouteState?.() || {})
+      : {}),
   };
 }
 
@@ -184,6 +207,17 @@ export function atlasUrlForRoute(route) {
   if (route.codex) params.set('c', route.codex);
   if (route.favorites) params.set('fav', '1');
   if (route.updateFilter) params.set('update', route.updateFilter);
+  if (route.codex === 'community' && !virtualView) {
+    if (route.hubZone === 'nsfw') params.set('zone', 'nsfw');
+    if (route.hubSort && route.hubSort !== 'latest') params.set('sort', route.hubSort);
+    if (route.hubCategory) params.set('cat', route.hubCategory);
+    if (route.hubTag) params.set('tag', route.hubTag);
+    if (route.hubAuthor) params.set('author', route.hubAuthor);
+    if (route.hubModel) params.set('model', route.hubModel);
+    if (route.hubArtist) params.set('artist', route.hubArtist);
+    if (route.hubTopic) params.set('topic', route.hubTopic);
+    if (route.hubParams) params.set('params', '1');
+  }
   const q = String(route.q || '').trim();
   const searchFilters = Array.isArray(route.searchFilters)
     ? route.searchFilters.map(value => String(value ?? ''))

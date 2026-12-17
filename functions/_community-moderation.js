@@ -6,7 +6,7 @@
 import { NSFW_SUBMISSIONS_CLOSED } from '../site/assets/community/constants.js';
 import { SUBMISSION_LIMITS } from '../site/assets/community/submission-limits.js';
 import {
-  err, cleanLine, findCommunityRecord, imagePromptFields, listCommunityRecords, normalizeCommunityRecord, writeCommunityRecord, COMMUNITY_CATEGORIES,
+  err, cleanLine, findCommunityRecord, imagePromptFields, listCommunityRecords, normalizeCommunityRecord, writeCommunityRecord, resolveCommunityCategory,
   communityDuplicateHints,
   rebuildCommunityAfterWrite, validId, COMMUNITY_ASSET_KEY_RE, protectedCommunityContentType, PROTECTED_COMMUNITY_MEDIA_PREFIX,
 } from './_lib.js';
@@ -289,7 +289,7 @@ export function normalizeModeration(input, { digest, mode, now = Date.now() }) {
     rejectCode,
     reasons: (Array.isArray(v.reasons) ? v.reasons : []).slice(0, 8).map(reason => cleanLine(reason, 120)).filter(Boolean),
     images: (Array.isArray(v.images) ? v.images : []).slice(0, SUBMISSION_LIMITS.imageCount).map(normImageVerdict),
-    suggestedCategory: COMMUNITY_CATEGORIES.includes(v.suggestedCategory) ? v.suggestedCategory : '',
+    suggestedCategory: typeof v.suggestedCategory === 'string' ? resolveCommunityCategory(v.suggestedCategory) : '',
     model: cleanLine(v.model, 80),
     policy: cleanLine(v.policy, 40),
     digest: cleanLine(digest, 64),

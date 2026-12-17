@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { communityLegacyTarget } from '../site/assets/community/legacy-route.js';
-import { readUrlState } from '../site/assets/app/router.js';
+import { atlasUrlForRoute, readUrlState } from '../site/assets/app/router.js';
 
 const base = 'https://example.org';
 for (const path of ['/strings', '/strings/', '/strings.html', '/sub/strings.html']) {
@@ -33,6 +33,33 @@ try {
   assert.deepEqual(redirected, ['/?c=community&entry=public-1&image=2']);
   assert.equal(link.href, redirected[0]);
 } finally {
+  delete globalThis.location;
+  delete globalThis.document;
+}
+
+// 社区绘集筛选参数可编码进 URL 并无损读回；默认值不写进地址栏。
+{
+  globalThis.document = { baseURI: base + '/' };
+  const route = {
+    codex: 'community', hubZone: 'nsfw', hubSort: 'featured', hubCategory: '构图动作', hubTag: '同人二创',
+    hubAuthor: 'uid:1005', hubModel: 'NAI v5', hubArtist: 'rella', hubTopic: '冬日', hubParams: true,
+  };
+  const encoded = atlasUrlForRoute(route);
+  globalThis.location = new URL(encoded, base);
+  const parsed = readUrlState();
+  assert.equal(parsed.codex, 'community');
+  assert.equal(parsed.hubZone, 'nsfw');
+  assert.equal(parsed.hubSort, 'featured');
+  assert.equal(parsed.hubCategory, '构图动作');
+  assert.equal(parsed.hubTag, '同人二创');
+  assert.equal(parsed.hubAuthor, 'uid:1005');
+  assert.equal(parsed.hubModel, 'NAI v5');
+  assert.equal(parsed.hubArtist, 'rella');
+  assert.equal(parsed.hubTopic, '冬日');
+  assert.equal(parsed.hubParams, true);
+
+  const plain = atlasUrlForRoute({ codex: 'community', hubSort: 'latest' });
+  assert.equal(plain, '/?c=community');
   delete globalThis.location;
   delete globalThis.document;
 }

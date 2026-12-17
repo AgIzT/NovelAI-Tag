@@ -1,7 +1,7 @@
 // 页面状态 S（看哪页、哪个分组、勾了哪些……）与数据 D（从接口取来的投稿、反馈等），以及各处共用的叫法。
 
 import { reactive } from 'vue';
-import { COMMUNITY_CATEGORIES } from '@site/community/constants.js';
+import { COMMUNITY_CATEGORIES, normalizeCommunityCategory } from '@site/community/constants.js';
 import { FEEDBACK_PROGRESS } from '@site/app/feedback-progress.js';
 
 export const CATS = COMMUNITY_CATEGORIES;
@@ -72,7 +72,7 @@ export function listItems(tab = S.reviewTab) {
 }
 
 export function matchesFilter(item, tab, filter = S.filter) {
-  if (filter.cat && (item.category || [])[0] !== filter.cat) return false;
+  if (filter.cat && catOf(item) !== filter.cat) return false;
   if (filter.nsfw && (filter.nsfw === 'nsfw') !== !!item.nsfw) return false;
   if (tab === 'pending' && filter.mod) {
     const decision = item.moderation?.decision || '';
@@ -90,4 +90,4 @@ export function bumpCount(from, to, n = 1) {
 }
 
 export const cover = item => item?.images?.[item.coverIndex] || item?.images?.[0] || null;
-export const catOf = item => (item?.category || [])[0] || CATS[0];
+export const catOf = item => normalizeCommunityCategory((item?.category || [])[0]);

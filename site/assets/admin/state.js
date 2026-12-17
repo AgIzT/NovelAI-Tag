@@ -2,15 +2,22 @@ import {
   FEEDBACK_PROGRESS,
   FEEDBACK_PROGRESS_STATUSES,
 } from '../app/feedback-progress.js';
+import {
+  COMMUNITY_CATEGORIES,
+  DEFAULT_COMMUNITY_CATEGORY,
+  normalizeCommunityCategory,
+} from '../community/constants.js';
 
 export const KEY = 'strings-admin-token';
 
 export {
   FEEDBACK_PROGRESS,
   FEEDBACK_PROGRESS_STATUSES,
+  COMMUNITY_CATEGORIES,
+  DEFAULT_COMMUNITY_CATEGORY,
+  normalizeCommunityCategory,
 };
 
-export const COMMUNITY_CATEGORIES = ['随手分享', '画风', '人物', '服装', '动作', '构图', '场景'];
 export const COMMUNITY_STATUSES = ['pending', 'approved', 'hidden', 'rejected', 'deleted'];
 
 export const STATUS_LABELS = {
@@ -90,7 +97,7 @@ export function formatDate(value, withTime = true) {
 export function currentItems() {
   const q = state.query.trim().toLowerCase();
   const items = state.items.filter(item => {
-    if (state.category && (item.category || [])[0] !== state.category) return false;
+    if (state.category && normalizeCommunityCategory((item.category || [])[0]) !== state.category) return false;
     if (state.nsfw === 'sfw' && item.nsfw) return false;
     if (state.nsfw === 'nsfw' && !item.nsfw) return false;
     if (!matchesModerationFilter(item, state.moderation, state.status)) return false;

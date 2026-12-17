@@ -1,6 +1,7 @@
 <script setup>
 import { computed, inject } from 'vue';
-import { COMMUNITY_CATEGORIES } from '@site/community/constants.js';
+import { COMMUNITY_CATEGORIES, COMMUNITY_PRESET_TAGS } from '@site/community/constants.js';
+import { parseSubmissionTags, toggleSubmissionTag } from '@site/community/compose-core.js';
 import { effectiveDisplayName } from '@site/app/account-profile.js';
 import Avatar from './Avatar.vue';
 import EditField from './EditField.vue';
@@ -13,6 +14,13 @@ const full = computed(() => data.value.scope === 'full');
 const hidden = computed(() => p.current.hidden || (data.value.nsfw && !p.catalog.nsfwVisible));
 const busy = computed(() => p.busy.has(p.drawerId));
 const locked = computed(() => !full.value ? '提示词与例图' : data.value.characters ? '例图与角色提示词' : '例图');
+const tagLimit = computed(() => data.value.limits?.tags || 8);
+const selectedTags = computed(() => parseSubmissionTags(draft.value.tags));
+function togglePresetTag(tag) {
+  if (busy.value) return;
+  const next = toggleSubmissionTag(draft.value.tags, tag, tagLimit.value);
+  if (!next.limitReached) draft.value.tags = next.value;
+}
 </script>
 
 <template>
@@ -36,7 +44,15 @@ const locked = computed(() => !full.value ? '提示词与例图' : data.value.ch
           :disabled="busy" @click="draft.category = cat">{{ cat }}</button>
       </div>
     </EditField>
-    <EditField field="tags" label="话题标签" input="ownerEditTags" placeholder="多个标签用逗号分隔" error-id="ownerEditTagsErr" />
+    <EditField field="tags" label="话题标签" input="ownerEditTags" placeholder="多个标签用逗号分隔" error-id="ownerEditTagsErr">
+      <div class="sub-cat-list sub-preset-list" role="group" aria-label="常用标签">
+        <button v-for="tag in COMMUNITY_PRESET_TAGS" :key="tag" type="button" class="sub-cat sub-preset-tag ui-press"
+          :class="{ active: selectedTags.includes(tag) }" :data-preset-tag="tag"
+          :aria-pressed="selectedTags.includes(tag)"
+          :disabled="busy || (!selectedTags.includes(tag) && selectedTags.length >= tagLimit)"
+          @click="togglePresetTag(tag)">{{ tag }}</button>
+      </div>
+    </EditField>
     <EditField field="comment" label="创作说明" input="ownerEditComment" :rows="3" placeholder="写点生成思路或参数心得（可选）" />
     <template v-if="full">
       <EditField field="prompt" label="正向提示词" input="ownerEditPrompt" :rows="4" error-id="ownerEditPromptErr" />

@@ -5,7 +5,7 @@ import { mergePreviewEntries, previewAdminEntry, readFeaturedProductionCatalog, 
 
 import {
   json, err, requireAdmin, requireStorage, cleanLine,
-  COMMUNITY_STATUSES, DEFAULT_COMMUNITY_STATUS,
+  COMMUNITY_STATUSES, DEFAULT_COMMUNITY_STATUS, normCategoryName,
   communityDuplicateHints, listCommunityRecords, toAdminEntry,
 } from '../../../_lib.js';
 import { getCommunityLikesStats } from '../../../_engagements.js';
@@ -121,7 +121,7 @@ async function getStats(env) {
     for (const item of items) {
       images += (item.images || []).length;
       if (item.nsfw) nsfw += 1;
-      const cat = (item.category || [])[0] || '随手分享';
+      const cat = normCategoryName((item.category || [])[0]);
       categories[cat] = (categories[cat] || 0) + 1;
     }
   }

@@ -5,6 +5,7 @@
 
 import {
   COMMUNITY_STATUSES, COMMUNITY_CATEGORIES, normalizeCommunityRecord, toAdminEntry, communityDuplicateHints, validId,
+  resolveCommunityCategory, normCategoryName, categoryQueryValues,
 } from './_lib.js';
 import { normalizeEmail, emailHash, accountsReady, uidRange, readMailUsage } from './_account.js';
 import { effectiveDisplayName, validateDisplayName } from '../site/assets/app/account-profile.js';
@@ -125,7 +126,7 @@ export function listFilters(params) {
   const flag = String(params.get('flag') || '');
   return {
     status,
-    category: COMMUNITY_CATEGORIES.includes(category) ? category : '',
+    category: resolveCommunityCategory(category),
     nsfw: ['sfw', 'nsfw'].includes(nsfw) ? nsfw : '',
     moderation: MODERATION_FILTERS.has(moderation) ? moderation : '',
     flag: ['featured', 'nominate'].includes(flag) ? flag : '',
@@ -147,7 +148,11 @@ function searchClause(q) {
 export async function listSubmissions(env, filters) {
   const where = ['purged_at = 0', 'status = ?'];
   const binds = [filters.status];
-  if (filters.category) { where.push('category = ?'); binds.push(filters.category); }
+  if (filters.category) {
+    const values = categoryQueryValues(filters.category);
+    where.push(`category IN (${values.map(() => '?').join(', ')})`);
+    binds.push(...values);
+  }
   if (filters.nsfw) { where.push('nsfw = ?'); binds.push(filters.nsfw === 'nsfw' ? 1 : 0); }
   if (filters.moderation) { where.push('moderation = ?'); binds.push(filters.moderation === 'none' ? '' : filters.moderation); }
   if (filters.flag) where.push(`${filters.flag} = 1`);
@@ -272,9 +277,12 @@ export async function overview(env, now = Date.now()) {
       .bind(now - 7 * 86400000),
   ]);
   const categories = Object.fromEntries(COMMUNITY_CATEGORIES.map(cat => [cat, 0]));
-  for (const row of categoryRows.results) categories[row.category || COMMUNITY_CATEGORIES[0]] = (categories[row.category || COMMUNITY_CATEGORIES[0]] || 0) + num(row.n);
+  for (const row of categoryRows.results) {
+    const cat = normCategoryName(row.category);
+    categories[cat] = (categories[cat] || 0) + num(row.n);
+  }
   const [likes, moderation, birthday, accounts, amendments] = await Promise.all([
-    getCommunityLikesStats(env, likeItems.results.map(row => ({ ...row, category: row.category ? [row.category] : [] })), now),
+    getCommunityLikesStats(env, likeItems.results.map(row => ({ ...row, category: [normCategoryName(row.category)] })), now),
     moderationStatus(env),
     birthdayCounts(env, now),
     accountOverview(env, now),

@@ -1,7 +1,7 @@
 import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked, isMaskOpen, openMask, trapFocus } from '../app/modal.js';
 import { toast } from '../app/feedback.js';
 import { animateUi, setButtonBusy, shakeInvalid } from '../app/ui-motion.js';
-import { DEFAULT_COMMUNITY_CATEGORY, LIMITS, NSFW_ZONE_LOGIN_REQUIRED, SUBMIT_CATEGORIES,
+import { COMMUNITY_PRESET_TAGS, DEFAULT_COMMUNITY_CATEGORY, LIMITS, NSFW_ZONE_LOGIN_REQUIRED, SUBMIT_CATEGORIES,
   SUBMIT_DISABLED, SUBMIT_DISABLED_MESSAGE } from './constants.js';
 import { state } from '../app/state.js';
 import { communitySource } from '../app/community-codex.js';
@@ -11,7 +11,7 @@ import { COMMUNITY_SUBMISSIONS_KEY } from './dialog-shared.js';
 import { claimOutcomeLabel, claimOwnerRecords, saveOwnerRecord } from './owner-records.js';
 import { editProfileForSubmissions, loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
 import { effectiveDisplayName } from '../app/account-profile.js';
-import { encodeSubmissionPreview, imageDraft, sensitiveHint, titleFor } from './compose-core.js';
+import { encodeSubmissionPreview, imageDraft, parseSubmissionTags, sensitiveHint, titleFor, toggleSubmissionTag } from './compose-core.js';
 import { DAILY_SUBMISSIONS, SUBMISSION_LIMITS } from './submission-limits.js';
 import { describeUpload, oversizeMessage, uploadedBody, uploadImages } from './upload-client.js';
 import { bylineAvatarHtml, categoryReason, characterEditor, pickImageLabel, sourceLabel } from './compose-display.js';
@@ -102,6 +102,26 @@ export function initSubmitDialog(options = {}) {
     if (!button || locked()) return;
     fieldsForEntry().category = button.dataset.cat; paint();
   };
+  const presetList = $('#subPresetTags');
+  if (presetList) {
+    presetList.innerHTML = COMMUNITY_PRESET_TAGS.map(tag =>
+      '<button type="button" class="sub-cat sub-preset-tag ui-press" data-preset-tag="' + escHtml(tag) + '" aria-pressed="false">' + escHtml(tag) + '</button>'
+    ).join('');
+    presetList.onclick = event => {
+      const button = event.target.closest('[data-preset-tag]');
+      if (!button || busy || Boolean(frozenGroup) || files.some(image => image.frozen)) return;
+      const input = $('#subTags');
+      if (!input) return;
+      const next = toggleSubmissionTag(input.value, button.dataset.presetTag, LIMITS.tags);
+      if (next.limitReached) {
+        showError('话题标签最多 ' + LIMITS.tags + ' 个，删减已有标签后再选');
+        return;
+      }
+      input.value = next.value;
+      showError();
+      paintPresetTags();
+    };
+  }
   $('#subModes').onclick = event => {
     const button = event.target.closest('[data-mode]');
     if (!button || busy || frozenGroup || files.some(item => item.submitted || item.frozen)) return;
@@ -215,6 +235,7 @@ export function initSubmitDialog(options = {}) {
     if (target.hasAttribute('aria-invalid')) {
       target.removeAttribute('aria-invalid'); target.removeAttribute('aria-errormessage'); showError();
     }
+    if (target.id === 'subTags') paintPresetTags();
     if (!item || locked() || target.closest('#subBatch')) return;
     if (target.id === 'subTitle') fieldsForEntry().title = target.value;
     if (target.id === 'subPrompt') item.prompt = target.value;
@@ -558,6 +579,23 @@ function paintBusy() {
   setButtonBusy(button, button.disabled);
 }
 
+function paintPresetTags(sealed = busy || Boolean(frozenGroup) || files.some(image => image.frozen)) {
+  const list = $('#subPresetTags');
+  if (!list) return;
+  const tags = parseSubmissionTags($('#subTags')?.value || '');
+  $$('[data-preset-tag]', list).forEach(button => {
+    const active = tags.includes(button.dataset.presetTag);
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+    button.disabled = sealed;
+  });
+  const hint = $('#subPresetTagsHint');
+  if (hint) {
+    const prefix = mode === 'batch' && files.length > 1 ? '本批共用 · ' : '';
+    hint.textContent = tags.length ? `${prefix}已选 ${tags.length} / ${LIMITS.tags}` : `${prefix}可选，最多 ${LIMITS.tags} 个`;
+  }
+}
+
 function paintPreview() {
   const item = files[activeIndex];
   if (!item) return;
@@ -650,6 +688,7 @@ function paint() {
     const active = button.dataset.cat === entry.category;
     button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); button.disabled = locked();
   });
+  paintPresetTags(sealed);
   $('#subPromptSrc').textContent = sourceLabel(item.detected);
   $('#subPromptSrc').classList.toggle('is-manual', !item.detected);
   const preview = $('#subPreviewImage');

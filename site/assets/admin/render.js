@@ -3,6 +3,7 @@ import {
   BATCH_ACTIONS_BY_STATUS, escHtml, escAttr, formatDate, currentItems, selectedItem,
   selectedFeedback, currentFeedbackItems, selectionCounts, pluralCount, feedbackDirectory,
   feedbackProgressStatus, feedbackProgressInfo, feedbackProgressBadgeClass, isCatalogItem, batchItems,
+  normalizeCommunityCategory,
 } from './state.js';
 import { renderCommunityDetail, renderFeedbackDetail, verifyPendingParams } from './editor.js';
 import { clearProtectedImages, loadProtectedImages, reviewImageSource } from './media.js';
@@ -206,7 +207,7 @@ function topLikeRow(item, index) {
       <div class="likes-top-main">
         <b title="${escAttr(title)}">${escHtml(title)}</b>
         <div class="likes-top-meta">
-          <span class="badge accent">${escHtml(category || '随手分享')}</span>
+          <span class="badge accent">${escHtml(normalizeCommunityCategory(category))}</span>
           <span>${escHtml(status)}</span>
         </div>
       </div>
@@ -350,7 +351,7 @@ export function renderDetail() {
 function contentRow(item) {
   const catalog = isCatalogItem(item);
   const img = (item.images || [])[Number(item.coverIndex || 0)] || (item.images || [])[0];
-  const category = (item.category || [])[0] || '随手分享';
+  const category = normalizeCommunityCategory((item.category || [])[0]);
   const checked = state.selectedIds.has(item.id) ? ' checked' : '';
   if (item.status === 'pending') {
     const id = escAttr(item.id);

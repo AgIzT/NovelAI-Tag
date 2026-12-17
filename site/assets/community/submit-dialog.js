@@ -90,8 +90,8 @@ export function mountSubmitDialog() {
                 <div id="subParamChoice" class="compose-param-choice" hidden><button class="ui-press" type="button" data-use="source">带入来源词</button><button class="ui-press" type="button" data-use="image">恢复原图词</button></div>
                 <div id="subCharacters"></div>
                 <div class="sub-field">
-                  <div class="compose-field-head"><label>内容分类</label><small id="subCategoryHint"></small></div>
-                  <div id="subCategoryList" class="sub-cat-list"></div><input id="subCategory" type="hidden" value="随手分享">
+                  <div class="compose-field-head"><b id="subCategoryLabel">内容分类</b><small id="subCategoryHint"></small></div>
+                  <div id="subCategoryList" class="sub-cat-list" role="group" aria-labelledby="subCategoryLabel"></div><input id="subCategory" type="hidden" value="整图分享">
                 </div>
                 <div class="sub-field"><label for="subTitle">作品标题</label><input type="text" id="subTitle" maxlength="60" placeholder="留空时自动命名"></div>
                 <small id="subHint" class="compose-sensitive"></small>
@@ -99,6 +99,10 @@ export function mountSubmitDialog() {
             </div>
             <div id="subBatch" class="compose-batch" hidden>
               <div id="subBatchRows"></div>
+            </div>
+            <div class="sub-field compose-preset-field">
+              <div class="compose-field-head"><b id="subPresetTagsLabel">常用标签</b><small id="subPresetTagsHint">可选，最多 ${LIMITS.tags} 个</small></div>
+              <div id="subPresetTags" class="sub-cat-list sub-preset-list" role="group" aria-labelledby="subPresetTagsLabel"></div>
             </div>
             <div class="compose-fold-pair">
               <details id="subMore" class="sub-more"><summary>负面提示词</summary>

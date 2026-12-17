@@ -1,5 +1,6 @@
-export const COMMUNITY_CATEGORIES = Object.freeze(['随手分享', '画风', '人物', '服装', '动作', '构图', '场景']);
-export const DEFAULT_COMMUNITY_CATEGORY = '随手分享';
+export const COMMUNITY_CATEGORIES = Object.freeze(['整图分享', '画风', '构图动作', '场景氛围', '服装穿搭']);
+export const DEFAULT_COMMUNITY_CATEGORY = '整图分享';
+export const COMMUNITY_PRESET_TAGS = Object.freeze(['同人二创', '纯画师串', '海报分格', '玩梗趣图', '美食静物', 'OC人设']);
 // 历史投稿既有数字也有字符串 ID；公开列表、收藏与互动都按同一文本键读取。
 export function communityEntryId(value) {
   if (typeof value === 'string') return value.trim();
@@ -38,28 +39,43 @@ export const LIMITS = Object.freeze({
 export const STRINGS_R2_BASE = 'https://pub-a66b6b5ffa0d44a89eb7dd6fa1070b58.r2.dev';
 
 export const CATEGORY_ALIASES = new Map([
+  ['整图分享', '整图分享'],
+  ['随手分享', '整图分享'],
+  ['人物', '整图分享'],
+  ['面部', '整图分享'],
+  ['角色', '整图分享'],
+  ['face', '整图分享'],
+  ['gallery', '整图分享'],
+  ['其他', '整图分享'],
   ['画风', '画风'],
   ['style', '画风'],
-  ['人物', '人物'],
-  ['面部', '人物'],
-  ['角色', '人物'],
-  ['face', '人物'],
-  ['服装', '服装'],
-  ['穿搭', '服装'],
-  ['衣服', '服装'],
-  ['outfit', '服装'],
-  ['clothing', '服装'],
-  ['动作', '动作'],
-  ['pose', '动作'],
-  ['构图', '构图'],
-  ['composition', '构图'],
-  ['场景', '场景'],
-  ['背景', '场景'],
-  ['环境', '场景'],
-  ['scene', '场景'],
-  ['background', '场景'],
-  ['environment', '场景'],
-  ['随手分享', '随手分享'],
-  ['gallery', '随手分享'],
-  ['其他', '随手分享'],
+  ['构图动作', '构图动作'],
+  ['构图', '构图动作'],
+  ['动作', '构图动作'],
+  ['composition', '构图动作'],
+  ['pose', '构图动作'],
+  ['场景氛围', '场景氛围'],
+  ['场景', '场景氛围'],
+  ['背景', '场景氛围'],
+  ['环境', '场景氛围'],
+  ['scene', '场景氛围'],
+  ['background', '场景氛围'],
+  ['environment', '场景氛围'],
+  ['服装穿搭', '服装穿搭'],
+  ['服装', '服装穿搭'],
+  ['穿搭', '服装穿搭'],
+  ['衣服', '服装穿搭'],
+  ['outfit', '服装穿搭'],
+  ['clothing', '服装穿搭'],
 ]);
+
+export function resolveCommunityCategory(value) {
+  const raw = String(value == null ? '' : value).trim();
+  if (!raw) return '';
+  if (COMMUNITY_CATEGORIES.includes(raw)) return raw;
+  return CATEGORY_ALIASES.get(raw.toLowerCase().replace(/\s+/g, '')) || '';
+}
+
+export function normalizeCommunityCategory(value) {
+  return resolveCommunityCategory(value) || DEFAULT_COMMUNITY_CATEGORY;
+}

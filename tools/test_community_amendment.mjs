@@ -80,7 +80,7 @@ assert.equal(reply.body.canByline, false, '游客稿没有署名一栏');
 assert.equal(reply.body.images.length, 2);
 assert.deepEqual(reply.body.fields.tags, ['水彩', '淡色']);
 reply = await guest(draftPost, { action: 'edit', fields: { title: '新标题', prompt: '1girl, smile, garden', negative: 'bad hands',
-  tags: '花园, 午后', comment: '新说明', category: '场景', coverIndex: 1 } });
+  tags: '花园, 午后', comment: '新说明', category: '场景氛围', coverIndex: 1 } });
 assert.equal(reply.status, 200, JSON.stringify(reply.body));
 assert.equal(reply.body.status, 'pending');
 let saved = await record(draftPost.id);
@@ -88,7 +88,7 @@ assert.equal(saved.title, '新标题');
 assert.equal(saved.prompt, '1girl, smile, garden');
 assert.equal(saved.negative, 'bad hands');
 assert.deepEqual(saved.tags, ['花园', '午后']);
-assert.deepEqual(saved.category, ['场景']);
+assert.deepEqual(saved.category, ['场景氛围']);
 assert.equal(saved.coverIndex, 1);
 assert.equal(saved.amendment, undefined, '待审稿不另存修改');
 assert.notEqual(await moderationDigest(saved), digestBefore, '内容摘要变了，机审会重审');
@@ -96,6 +96,9 @@ assert.equal((await guest(draftPost, { action: 'edit', fields: { prompt: '  ' } 
 assert.match((await guest(draftPost, { action: 'edit', fields: { tags: 'a,b,c,d,e,f,g,h,i' } })).body.error, /最多 8 个/);
 assert.equal((await guest(draftPost, { action: 'edit', fields: { images: [] } })).body.error, '这一项不能修改');
 assert.equal((await guest(draftPost, { action: 'edit', fields: { category: '不存在' } })).status, 400);
+const legacyAliasEdit = await guest(draftPost, { action: 'edit', fields: { category: '构图' } });
+assert.equal(legacyAliasEdit.status, 200, '旧前端发来的旧分类别名应兼容映射到新分类');
+assert.deepEqual((await record(draftPost.id)).category, ['构图动作']);
 assert.equal((await guest(draftPost, { action: 'edit', fields: { anonymous: false } })).status, 403, '游客稿不能改署名');
 
 // ---- 已公开：文字另存修改，广场不变；分类、封面立即生效 ----
@@ -190,7 +193,7 @@ assert.deepEqual(receipt.amendment, { state: 'rejected', fields: ['comment'], re
 assert.equal((await guest(live, { action: 'appeal' })).status, 409, '人工退回的修改不能申诉');
 assert.equal((await guest(live, { action: 'edit', fields: { comment: '加个联系方式 QQ 123' } })).status, 409, '原样再提交被拦');
 const categoryBefore = (await record(live.id)).category[0];
-const otherCategory = categoryBefore === '构图' ? '场景' : '构图';
+const otherCategory = categoryBefore === '构图动作' ? '场景氛围' : '构图动作';
 assert.equal((await guest(live, { action: 'edit', fields: { category: otherCategory } })).status, 200, '未通过的修改挂着，也能只改分类');
 saved = await record(live.id);
 assert.equal(saved.category[0], otherCategory);

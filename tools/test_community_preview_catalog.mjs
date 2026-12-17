@@ -105,7 +105,7 @@ try {
   assert.deepEqual(new Set(rows.items.map(e => e.id)), new Set([old.id, published.id, inherited.id, '0']));
   assert.equal(rows.items.find(e => e.id === published.id).title, published.title);
   const zero = rows.items.find(e => e.id === '0');
-  assert.deepEqual(zero.category, ['场景']);
+  assert.deepEqual(zero.category, ['场景氛围']);
   assert.equal(zero.createdAt, 0);
   assert.equal(zero.status, 'approved');
   assert.match(zero.images[0].file, /^https:\/\/.+\/images\/strings\/archive.jpg$/);

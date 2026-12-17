@@ -24,7 +24,7 @@ const count = computed(() => props.field === 'tags' ? assessment.value.changes.n
       :rows="rows" :data-field="field" :maxlength="limit" :placeholder="placeholder" :readonly="busy" :aria-describedby="errorId"></textarea>
     <input v-else-if="input" :id="input" v-model="draft[field]" type="text" :data-field="field" :placeholder="placeholder"
       :maxlength="field === 'tags' ? 200 : limit" :readonly="busy" :aria-describedby="errorId">
-    <slot v-else />
+    <slot />
     <p v-if="errorId" :id="errorId" class="owner-edit-error" :data-error="field">{{ assessment.errors[field] }}</p>
   </div>
 </template>

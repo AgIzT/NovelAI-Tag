@@ -147,8 +147,8 @@ try {
   assert.equal(overview.submissions.hold, 1);
   assert.equal(overview.submissions.nsfw, 1);
   assert.equal(overview.submissions.total, 9);
-  assert.equal(overview.submissions.categories['服装'], 1);
-  assert.equal(overview.submissions.categories['场景'], 1);
+  assert.equal(overview.submissions.categories['服装穿搭'], 1);
+  assert.equal(overview.submissions.categories['场景氛围'], 1);
   assert.deepEqual(overview.feedback, { pending: 2, resolved: 1, ignored: 0, unread: 1 });
   assert.deepEqual(overview.birthday.counts, { pending: 2, held: 1, approved: 1, rejected: 0, hidden: 0 });
   assert.equal(overview.likes.available, true);
@@ -181,6 +181,8 @@ try {
   assert.deepEqual((await ok('GET', 'submissions', { query: 'status=pending&nsfw=nsfw' })).items.map(item => item.id), [id('nsfw')]);
   assert.deepEqual((await ok('GET', 'submissions', { query: 'status=pending&moderation=none' })).items.map(item => item.id), [id('nsfw'), id('dup')]);
   assert.deepEqual((await ok('GET', 'submissions', { query: 'status=pending&category=%E7%94%BB%E9%A3%8E' })).items.map(item => item.id), [id('nsfw')]);
+  assert.deepEqual((await ok('GET', 'submissions', { query: 'status=approved&category=%E6%9C%8D%E8%A3%85%E7%A9%BF%E6%90%AD' })).items.map(item => item.id), [id('knight')], '新分类筛选应命中库中旧分类服装记录');
+  assert.deepEqual((await ok('GET', 'submissions', { query: 'status=approved&category=%E5%9C%BA%E6%99%AF%E6%B0%9B%E5%9B%B4' })).items.map(item => item.id), [id('library')], '新分类筛选应命中库中旧分类场景记录');
   assert.deepEqual((await ok('GET', 'submissions', { query: 'status=pending&q=%E9%9C%93%E8%99%B9' })).items.map(item => item.id), [id('hold')]);
   assert.deepEqual((await ok('GET', 'submissions', { query: 'status=pending&q=50%25' })).items, [], 'LIKE 通配符按字面查');
   const page1 = await ok('GET', 'submissions', { query: 'status=pending&limit=3' });
