@@ -1,7 +1,7 @@
 <script setup>
 import { S, MOD, CATS, cover } from '../state.js';
 import { byline, when } from '../ui.js';
-import { suggestsNsfwZone } from './parts.js';
+import { localModels, suggestsNsfwZone } from './parts.js';
 import { openSub, batchDo } from './review.js';
 import { MERGE_LIMIT } from './merge-dialog.js';
 import Photo from '../shared/Photo.vue';
@@ -38,6 +38,7 @@ function move(event) {
         <span v-if="s.merge" class="chip accent">套图 · {{ s.merge.sources.length + 1 }} 篇合并</span>
         <span v-else-if="s.mergedInto" class="chip">已合并</span>
         <span v-if="s.nsfw" class="chip red">NSFW</span>
+        <span v-for="model in localModels(s)" :key="model" class="chip">{{ model }}</span>
         <span v-if="!s.owner && S.reviewTab === 'approved'" class="chip">未关联账号</span>
         <span v-if="s.publicReason && S.reviewTab === 'rejected'" class="chip red">{{ s.publicReason }}</span>
       </div>

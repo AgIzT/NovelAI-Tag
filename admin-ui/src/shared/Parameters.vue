@@ -17,12 +17,16 @@ const status = computed(() => {
 </script>
 
 <template>
-  <div v-if="!params" class="note plain">图里没有读到生成参数。</div>
+  <div v-if="!params && !image.model" class="note plain">图里没有读到生成参数。</div>
+  <div v-else-if="!params" class="params">
+    <div style="grid-column:1/-1"><small>模型（{{ image.modelBy === 'author' ? '作者填写' : '图里没有读到参数' }}）</small><span>{{ image.model }}</span></div>
+  </div>
   <div v-else class="params">
     <div><small>来源</small><span>{{ params.source }}</span></div>
     <div><small>读取方式</small><span>{{ VIAS[params.via] || params.via }}</span></div>
     <div><small>校验</small><span class="chip" :class="status[1]">{{ status[0] }}</span></div>
     <div v-if="DERIVED[params.derived]" style="grid-column:1/-1"><small>处理</small><span>{{ DERIVED[params.derived] }}</span></div>
-    <div style="grid-column:1/-1"><small>模型</small><span>{{ image.model || '没有识别出模型' }}</span></div>
+    <div style="grid-column:1/-1"><small>模型{{ image.modelBy === 'author' ? '（作者填写）' : '' }}</small><span>{{ image.model || '没有识别出模型' }}</span></div>
+    <div v-if="image.checkpoint" style="grid-column:1/-1"><small>底模</small><span>{{ image.checkpoint }}</span></div>
   </div>
 </template>

@@ -1,6 +1,6 @@
 import { escHtml } from './utils.js';
 import { suggestCategory } from './compose-core.js';
-import { LIMITS } from './constants.js';
+import { LIMITS, LOCAL_UNKNOWN, MODEL_GROUPS, modelChoiceLabel } from './constants.js';
 import { AVATAR_PRESETS, avatarInitial, findAvatarPreset } from '../app/account-profile.js';
 
 const DEFAULT_AVATAR_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
@@ -46,7 +46,15 @@ export function pickImageLabel() {
 export function sourceLabel(meta) {
   if (!meta) return '未读到参数 · 手动填写';
   const source = meta.model || meta.source || '原图';
-  return [source, channels[meta.via], derivedLabels[meta.derived]].filter(Boolean).join(' · ');
+  const detail = meta.checkpoint || (meta.model === LOCAL_UNKNOWN ? meta.source : '');
+  return [source, detail, channels[meta.via], derivedLabels[meta.derived]].filter(Boolean).join(' · ');
+}
+
+// 「所用模型」下拉的选项，第一项是不填。
+export function modelOptions(selected = '', empty = '不填') {
+  const option = (value, label) => '<option value="' + escHtml(value) + '"' + (value === selected ? ' selected' : '') + '>' + escHtml(label) + '</option>';
+  return option('', empty) + MODEL_GROUPS.map(group => '<optgroup label="' + escHtml(group.label) + '">' +
+    group.models.map(model => option(model, modelChoiceLabel(model))).join('') + '</optgroup>').join('');
 }
 
 export function categoryReason(item, category) {

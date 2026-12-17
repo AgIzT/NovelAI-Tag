@@ -189,7 +189,7 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--lin
 .params{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .params div{padding:6px 10px;border-radius:9px;background:var(--tagbg)}
 .params small{display:block;font-size:11px;color:var(--muted)}
-.params span{font:600 13px var(--font-mono)}
+.params span{font:600 13px var(--font-mono);overflow-wrap:anywhere}
 .owner-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
 .owner-row div{flex:1;min-width:0}
 .owner-row small{display:block;color:var(--muted);font-size:12px}

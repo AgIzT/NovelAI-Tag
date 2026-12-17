@@ -115,13 +115,14 @@ try {
   const A = await seed('画风A', 'approved', { createdAt: t - 3000, firstPublishedAt: t - 2900,
     characterPrompts: [{ label: 'char1', prompt: 'char A' }] });
   const B = await seed('画风B', 'approved', { createdAt: t - 2000, firstPublishedAt: t - 3500, comment: 'B 的说明',
-    tags: ['tagB'], featured: true, featuredAt: t - 100,
+    tags: ['tagB'], featured: true, featuredAt: t - 100, model: 'Anima',
     images: [
-      { key: `community/img/${id('画风B')}/1.webp`, origKey: `community/img/${id('画风B')}/1.orig.png`, width: 832, height: 1216 },
+      { key: `community/img/${id('画风B')}/1.webp`, origKey: `community/img/${id('画风B')}/1.orig.png`, width: 832, height: 1216,
+        model: 'Anima', checkpoint: 'Anima Base v1.0' },
       { key: `community/img/${id('画风B')}/2.webp`, origKey: `community/img/${id('画风B')}/2.orig.png`, width: 1216, height: 832,
         rawTag: 'per image B2', negative: 'neg B2' },
     ] });
-  const C = await seed('画风C', 'approved', { createdAt: t - 1000, comment: 'C 的说明', tags: ['tagC'] });
+  const C = await seed('画风C', 'approved', { createdAt: t - 1000, comment: 'C 的说明', tags: ['tagC'], model: 'NAI v5' });
   const D = await seed('别人的', 'approved', { createdAt: t - 900 });
   const E = await seed('没关联', 'approved', { createdAt: t - 800 });
   const F = await seed('NSFW稿', 'approved', { createdAt: t - 700, nsfw: true });
@@ -219,6 +220,8 @@ try {
     assert.deepEqual(target.images.map(image => image.rawTag), ['prompt 画风A', 'prompt 画风B', 'per image B2', 'prompt 画风C']);
     assert.deepEqual(target.images.map(image => image.negative), ['neg 画风A', 'neg 画风B', 'neg B2', 'neg 画风C']);
     assert.deepEqual(target.images[0].characterPrompts, [{ label: 'char1', prompt: 'char A', negative: '' }]);
+    assert.deepEqual(target.images.map(image => [image.model, image.checkpoint]),
+      [[undefined, undefined], ['Anima', 'Anima Base v1.0'], [undefined, undefined], ['NAI v5', undefined]], '没写模型的图不借别张的');
     assert.equal(target.images[0].key, `community/img/${A}/1.webp`, '留下那篇的图不动');
     for (const image of target.images.slice(1)) {
       assert.match(image.key, new RegExp(`^community/img/${A}/m[0-9a-f]{8}-\\d\\.webp$`));

@@ -16,7 +16,7 @@ import { flattenCardDepth } from './card-depth.js';
 import { recordRecentEntry } from './history.js';
 import { atlasUrlForRoute, syncUrlState } from './router.js';
 import { findCodexMeta } from './data.js';
-import { communityImagePrompts } from './community-codex.js';
+import { communityImagePrompts, isLocalModel } from './community-codex.js';
 import { entryImages, hasEntryImage, imageItemUrl } from './media.js';
 import {
   entryImageCanUseOriginal,
@@ -1601,11 +1601,11 @@ export function renderCharacterPrompts(entry, { prompts: source = entry?.charact
   container.querySelectorAll('pre').forEach(syncPromptFold);
 }
 
-/* 触屏没法把图拖进 NovelAI：原图提示改说「保存后导入」。 */
+/* 触屏没法把图拖进生成器：原图提示改说「保存后导入」。ComfyUI 的图只有 ComfyUI 读得了。 */
 const coarsePointer = () => Boolean(globalThis.matchMedia?.('(pointer:coarse)').matches);
-const importNovelAi = () => (coarsePointer() ? '保存后可导入 NovelAI' : '可拖入 NovelAI');
+const importInto = app => (coarsePointer() ? `保存后可导入 ${app}` : `可拖入 ${app}`);
 
-export function lightboxOriginalCopy(status, readable, exampleModel = '', unverifiedUpload = false, derived = '') {
+export function lightboxOriginalCopy(status, readable, exampleModel = '', unverifiedUpload = false, derived = '', app = 'NovelAI') {
   if (unverifiedUpload) {
     if (status === 'loading') return { label: '上传图加载中…', tip: '上传图加载中' };
     if (status === 'ready') return { label: '上传图 ✓', tip: '可查看或保存上传图' };
@@ -1624,7 +1624,7 @@ export function lightboxOriginalCopy(status, readable, exampleModel = '', unveri
     return {
       label: '原图加载中…',
       tip: readable
-        ? (model ? '原图加载中' : (coarsePointer() ? '原图加载中，加载完可保存后导入 NovelAI' : '原图加载中，加载完可拖入 NovelAI'))
+        ? (model ? '原图加载中' : (coarsePointer() ? `原图加载中，加载完可保存后导入 ${app}` : `原图加载中，加载完可拖入 ${app}`))
         : '原图加载中，仅供查看或保存',
     };
   }
@@ -1635,13 +1635,13 @@ export function lightboxOriginalCopy(status, readable, exampleModel = '', unveri
     } else if (derived === 'inpaint') {
       tip = model
         ? `经重绘/图生图，保留 ${model} 生成参数（无法单图复刻）`
-        : `经重绘/图生图，${importNovelAi()} 读取参数（无法单图复刻）`;
+        : `经重绘/图生图，${importInto(app)} 读取参数（无法单图复刻）`;
     } else if (derived === 'upscale') {
       tip = model
         ? `经放大处理，保留 ${model} 生成参数`
-        : `经放大处理，${importNovelAi()} 读取生成参数`;
+        : `经放大处理，${importInto(app)} 读取生成参数`;
     } else {
-      tip = model ? `原图保留 ${model} 生成参数` : `${importNovelAi()} 读取生成参数`;
+      tip = model ? `原图保留 ${model} 生成参数${app === 'ComfyUI' ? `，${importInto(app)}` : ''}` : `${importInto(app)} 读取生成参数`;
     }
     return { label: '原图 ✓', tip };
   }
@@ -1734,7 +1734,7 @@ function placeOriginalStatus() {
   }
 }
 
-function applyOriginalPresentation(seq, status, readable, exampleModel, unverifiedUpload, derived = '') {
+function applyOriginalPresentation(seq, status, readable, exampleModel, unverifiedUpload, derived = '', app = 'NovelAI') {
   if (seq !== lbSeq) return;
   clearTimeout(lbOriginalStatusTimer);
   clearTimeout(lbOriginalVisualTimer);
@@ -1785,7 +1785,7 @@ function applyOriginalPresentation(seq, status, readable, exampleModel, unverifi
   const tip = $('#lightboxTip') || document.querySelector?.('.lightbox-tip');
   const strip = $('#lightboxOrigStrip');
   const badge = $('#lightboxOrigBadge');
-  const copy = lightboxOriginalCopy(status, readable, exampleModel, unverifiedUpload, derived);
+  const copy = lightboxOriginalCopy(status, readable, exampleModel, unverifiedUpload, derived, app);
   if (statusEl) {
     statusEl.hidden = false;
     statusEl.dataset.state = status;
@@ -1925,9 +1925,10 @@ export function renderLightbox() {
   const unverifiedUpload = Boolean(e.communityId && hasOriginal && item.params?.verified !== true);
   const readableOriginal = hasOriginal && !unverifiedUpload && !document.body.classList.contains('local-edition');
   const derivedOriginal = readableOriginal && e.communityId ? String(item.params?.derived || '') : '';
-  const exampleModel = String((e.communityId && (item?.model || e.model))
+  const exampleModel = String((e.communityId && (item?.model ?? e.model))
     || findCodexMeta(lightboxEntrySourceId(e))?.exampleModel || '').trim();
-  const presentOriginal = status => applyOriginalPresentation(seq, status, readableOriginal, exampleModel, unverifiedUpload, derivedOriginal);
+  const importApp = e.communityId && item?.params?.source === 'ComfyUI' ? 'ComfyUI' : 'NovelAI';
+  const presentOriginal = status => applyOriginalPresentation(seq, status, readableOriginal, exampleModel, unverifiedUpload, derivedOriginal, importApp);
   img.onload = null;
   img.onerror = emptyImage ? null : () => {
     if (seq !== lbSeq) return;
@@ -2110,7 +2111,7 @@ export function renderLightbox() {
   renderArtistProfile(e);
 
   $('#copyPositive').hidden = !hasPositive;
-  $('#copyPositive').title = state.sdMode ? '将以 Stable Diffusion 格式复制' : '复制 NovelAI 原文';
+  $('#copyPositive').title = state.sdMode ? '将以 Stable Diffusion 格式复制' : isLocalModel(exampleModel) ? '复制原文' : '复制 NovelAI 原文';
   $('#copyPositive').onclick = async ev => {
     ev.stopPropagation();
     if (!refreshLightboxAccess(e)) return;
@@ -2136,7 +2137,7 @@ export function renderLightbox() {
   dockSelection = null;
   syncSelectionDock();
   $('#copyNegative').hidden = !negative;
-  $('#copyNegative').title = state.sdMode ? '将以 Stable Diffusion 格式复制' : '复制 NovelAI 原文';
+  $('#copyNegative').title = state.sdMode ? '将以 Stable Diffusion 格式复制' : isLocalModel(exampleModel) ? '复制原文' : '复制 NovelAI 原文';
   $('#copyNegative').onclick = ev => {
     ev.stopPropagation();
     if (!refreshLightboxAccess(e)) return;

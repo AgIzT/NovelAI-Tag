@@ -16,16 +16,17 @@ const ACTS = {
   deleted: [['restore', '恢复', 'primary'], ['purge', '永久删除', 'danger']],
 };
 
-const FIELDS = ['title', 'submitter', 'authorUrl', 'category', 'tags', 'comment', 'prompt', 'negative', 'coverIndex', 'nsfw', 'featured', 'nominate', 'refEntry', 'adminNote'];
+const FIELDS = ['title', 'submitter', 'authorUrl', 'category', 'tags', 'comment', 'prompt', 'negative', 'coverIndex', 'models', 'nsfw', 'featured', 'nominate', 'refEntry', 'adminNote'];
 
 function draftOf(s) {
   return {
     title: s.title || '', submitter: s.submitter || '', authorUrl: s.authorUrl || '', category: catOf(s), tags: (s.tags || []).join(', '),
-    comment: s.comment || '', prompt: s.prompt || '', negative: s.negative || '', coverIndex: s.coverIndex || 0,
+    comment: s.comment || '', prompt: s.prompt || '', negative: s.negative || '', coverIndex: s.coverIndex || 0, models: s.images.map(image => image.model || ''),
     nsfw: !!s.nsfw, featured: !!s.featured, nominate: !!s.nominate, refEntry: s.refEntry || null, adminNote: s.adminNote || '',
   };
 }
 
+const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const sameRef = (a, b) => (a?.codexId || '') === (b?.codexId || '') && (a?.entryId || '') === (b?.entryId || '');
 
 function edits(s) {
@@ -33,7 +34,8 @@ function edits(s) {
   const draft = S.drawerDraft;
   const out = {};
   for (const key of FIELDS) {
-    if (key === 'refEntry' ? !sameRef(draft.refEntry, base.refEntry) : draft[key] !== base[key]) out[key] = draft[key];
+    const same = key === 'refEntry' ? sameRef : key === 'models' ? sameList : Object.is;
+    if (!same(draft[key], base[key])) out[key] = draft[key];
   }
   if ('tags' in out) out.tags = draft.tags.split(/[,，]/).map(tag => tag.trim()).filter(Boolean);
   if ('refEntry' in out && !out.refEntry) out.refEntry = null;

@@ -11,10 +11,10 @@ import { COMMUNITY_SUBMISSIONS_KEY } from './dialog-shared.js';
 import { claimOutcomeLabel, claimOwnerRecords, saveOwnerRecord } from './owner-records.js';
 import { editProfileForSubmissions, loginForSubmissions, submissionAccountState } from '../app/account-slots.js';
 import { effectiveDisplayName } from '../app/account-profile.js';
-import { encodeSubmissionPreview, imageDraft, parseSubmissionTags, sensitiveHint, titleFor, toggleSubmissionTag } from './compose-core.js';
+import { canPickModel, encodeSubmissionPreview, imageDraft, parseSubmissionTags, pickModel, sensitiveHint, titleFor, toggleSubmissionTag } from './compose-core.js';
 import { DAILY_SUBMISSIONS, SUBMISSION_LIMITS } from './submission-limits.js';
 import { describeUpload, oversizeMessage, uploadedBody, uploadImages } from './upload-client.js';
-import { bylineAvatarHtml, categoryReason, characterEditor, pickImageLabel, sourceLabel } from './compose-display.js';
+import { bylineAvatarHtml, categoryReason, characterEditor, modelOptions, pickImageLabel, sourceLabel } from './compose-display.js';
 import { $, $$, escHtml } from './utils.js';
 
 let submitMask;
@@ -186,6 +186,7 @@ export function initSubmitDialog(options = {}) {
     if (item.submitted || item.frozen) return;
     const field = target.dataset.batchField;
     if (['prompt','negative','title','category'].includes(field)) item[field] = target.value;
+    else if (field === 'model') pickModel(item, target.value);
     else if (target.dataset.charField) {
       item.characterPrompts[Number(target.dataset.charIndex)][target.dataset.charField] = target.value;
       if (target.dataset.charField === 'negative') syncCharNegToggleLabel(target);
@@ -240,6 +241,7 @@ export function initSubmitDialog(options = {}) {
     if (target.id === 'subTitle') fieldsForEntry().title = target.value;
     if (target.id === 'subPrompt') item.prompt = target.value;
     if (target.id === 'subNegative') item.negative = target.value;
+    if (target.id === 'subModel') pickModel(item, target.value);
     paintPreview();
   });
   submitForm.addEventListener('submit', submitCommunity);
@@ -625,7 +627,8 @@ function paintBatch() {
     return '<section class="compose-batch-row" data-batch-index="' + index + '"><div class="compose-batch-image"><img src="' + item.url + '" alt="图 ' + num + '">' + remove + '</div>' +
       '<div class="compose-batch-fields"><input aria-label="图 ' + num + ' 标题" data-batch-field="title" maxlength="60" value="' + escHtml(item.title) + '"' + disabled + '>' +
       '<div class="compose-batch-meta"><select aria-label="图 ' + num + ' 分类" data-batch-field="category"' + disabled + '>' + SUBMIT_CATEGORIES.map(cat =>
-        '<option' + (item.category === cat ? ' selected' : '') + '>' + escHtml(cat) + '</option>').join('') + '</select></div>' +
+        '<option' + (item.category === cat ? ' selected' : '') + '>' + escHtml(cat) + '</option>').join('') + '</select>' +
+      (canPickModel(item) ? '<select aria-label="图 ' + num + ' 所用模型" data-batch-field="model"' + disabled + '>' + modelOptions(item.model, '所用模型（可选）') + '</select>' : '') + '</div>' +
       '<textarea class="mono" rows="2" aria-label="图 ' + num + ' 正向提示词" placeholder="填写正向提示词" data-batch-field="prompt" maxlength="' + LIMITS.prompt + '"' + disabled + '>' + escHtml(item.prompt) + '</textarea>' +
       '<div class="compose-batch-signals"><span class="compose-signal' + (item.detected ? '' : ' is-manual') + '">' + escHtml(sourceLabel(item.detected)) +
       '</span> <small class="compose-batch-hint">' + escHtml(categoryReason(item, item.category)) + '</small></div>' +
@@ -691,6 +694,8 @@ function paint() {
   paintPresetTags(sealed);
   $('#subPromptSrc').textContent = sourceLabel(item.detected);
   $('#subPromptSrc').classList.toggle('is-manual', !item.detected);
+  $('#subModelField').hidden = !canPickModel(item);
+  $('#subModel').value = canPickModel(item) ? item.model : '';
   const preview = $('#subPreviewImage');
   if (preview.getAttribute('src') !== item.url) {
     if (preview.hasAttribute('src') && mode === 'set') {
@@ -703,7 +708,7 @@ function paint() {
   $('#subCharacters').innerHTML = characterEditor(item.characterPrompts, locked() ? ' disabled' : '');
   $('#subCharacters').hidden = !item.characterPrompts.length;
   $('#subParamChoice').hidden = !(item.detected && (context.prompt || context.negative || context.characterPrompts?.length));
-  $$('#subTitle,#subPrompt,#subNegative,#subCharacters textarea,[data-use]', submitMask).forEach(el => el.disabled = locked());
+  $$('#subTitle,#subPrompt,#subNegative,#subModel,#subCharacters textarea,[data-use]', submitMask).forEach(el => el.disabled = locked());
   $$('#subAnonymous,#subComment,#subTags,#subConsent,#subContext button,[data-submit-edit-profile]', submitMask).forEach(el => el.disabled = sealed);
   $('#subSetCover').hidden = !(mode === 'set' && files.length > 1 && activeIndex > 0 && !busy && !frozenGroup
     && !files.some(image => image.submitted || image.frozen));

@@ -9,7 +9,7 @@
 import {
   json, err, requireScopedToken, requireStorage, validId, cleanLine, normImageParams, PARAMS_DERIVED,
   findCommunityRecord, writeCommunityRecord, moveCommunityRecord, hasPublicHistory, rebuildCommunityAfterWrite,
-  communityDuplicateHints, listCommunityRecords, defaultSubmissionTitle, DEFAULT_COMMUNITY_CATEGORY, PROTECTED_COMMUNITY_MEDIA_PREFIX,
+  communityDuplicateHints, listCommunityRecords, setImageModel, defaultSubmissionTitle, DEFAULT_COMMUNITY_CATEGORY, PROTECTED_COMMUNITY_MEDIA_PREFIX,
 } from '../../../_lib.js';
 import {
   readModerationSettings, writeModerationSettings, touchModerationHeartbeat, moderationCandidates, moderationReviewProtocol,
@@ -244,12 +244,13 @@ function holdForReview(moderation, reason) {
   if (!moderation.reasons.includes(reason)) moderation.reasons = [reason, ...moderation.reasons].slice(0, 8);
 }
 
-// 服务器读原图隐写的结果，做法同审核页浏览器复检：读到 → 标成已验证；读不到 → 去掉标注。只改还没验证过的。
+// 服务器读原图隐写的结果，做法同审核页浏览器复检：读到 → 标成已验证；读不到 → 去掉标注和跟着它报上来的模型。只改还没验证过的。
 // 条目带 tampered:true 是服务器核出原图被改过：去掉「原图参数」标识（见 _lib.js normImageParams）。
 // 条目带 derived:'inpaint'|'upscale' 是服务器核出 NovelAI 重绘或放大：保留参数并补标详情提示。
 function paramsRecheck(record, list) {
   if (!Array.isArray(list) || !list.length) return {};
   const images = (record.images || []).map(image => ({ ...image }));
+  const next = { images, model: record.model };
   let perImagePrompts = record.perImagePrompts;
   let changed = false;
   for (const entry of list.slice(0, images.length)) {
@@ -262,6 +263,7 @@ function paramsRecheck(record, list) {
         if (params) image.params = params;
         else {
           delete image.params;
+          if (image.modelBy !== 'author') setImageModel(next, index);
           perImagePrompts = false;
         }
         changed = true;
@@ -273,7 +275,7 @@ function paramsRecheck(record, list) {
       changed = true;
     }
   }
-  return changed ? { images, perImagePrompts } : {};
+  return changed ? { ...next, perImagePrompts } : {};
 }
 
 function markTampered(image) {

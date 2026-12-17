@@ -15,6 +15,7 @@ import { notifyCommunitySubmission } from '../_community-notify.js';
 import { canonicalKey } from '../_record-store.js';
 import { countPending, readRecord, requireWritable, writeRecord } from '../_store.js';
 import { sniffImageKind, readPngSize, extractTextParams } from '../_params_core.js';
+import { isKnownModel } from '../../site/assets/community/constants.js';
 import { dailyLimitMessage, releasePendingSlot, reservePendingSlot, returnDailySubmission, takeDailySubmission } from '../_submission_guards.js';
 import { collectUploads, finishManifest, manifestParts, partKey, readManifest } from '../_submission_uploads.js';
 
@@ -261,6 +262,7 @@ export async function onRequestPost(context) {
   const metas = parseImagesMeta(form.get('imagesMeta'), ready ? ready.length : files.length);
 
   // 服务端亲自解析文本块/EXIF（image.parsed），命中即为已验证参数；逐图提示词以作者填的为准，没填用读到的。
+  // 模型相反：图里读到了就以图为准，读不到才用作者选的。
   function applyParams(image, own, i) {
     const parsed = image.parsed;
     if (parsed) {
@@ -282,13 +284,19 @@ export async function onRequestPost(context) {
         || invalidRoles(own.characterPrompts ?? parsed?.characterPrompts)) {
       return err('第 ' + (i + 1) + ' 张逐图提示词超出长度或角色数上限，请调整后重试');
     }
-    const declared = imagePromptFields(own);
+    const { model, checkpoint, modelBy, ...declared } = imagePromptFields(own);
     Object.assign(image, declared);
     if (parsed) {
       Object.assign(image, imagePromptFields({
         rawTag: declared.rawTag ?? parsed.prompt, negative: declared.negative ?? parsed.negative,
-        characterPrompts: declared.characterPrompts ?? parsed.characterPrompts ?? [], model: parsed.model || declared.model,
+        characterPrompts: declared.characterPrompts ?? parsed.characterPrompts ?? [],
       }));
+    }
+    if (parsed?.model) Object.assign(image, { model: parsed.model, checkpoint: parsed.checkpoint });
+    else if (isKnownModel(model)) {
+      // 隐写参数只有浏览器读得到，模型也跟着它走；其余都算作者自己选的。
+      const read = image.params?.via === 'stealth' && !modelBy;
+      Object.assign(image, read ? { model, checkpoint } : { model, modelBy: 'author' });
     }
     return null;
   }
@@ -363,7 +371,7 @@ export async function onRequestPost(context) {
     ...(accountByline ? { accountByline: true } : {}),
     refEntry, ownerDigest: identity.digest, consentVersion: 1, consentAt: Date.now(),
     characterPrompts: characterSlots(topCharacters ?? stored[0]?.characterPrompts),
-    model: stored[0]?.model || cleanLine(form.get('model'), 80),
+    model: stored[0]?.model || '',
     perImagePrompts: images.every(im => im.params && typeof im.rawTag === 'string' && typeof im.negative === 'string' && Array.isArray(im.characterPrompts)),
     images: stored, createdAt: Date.now(),
   };

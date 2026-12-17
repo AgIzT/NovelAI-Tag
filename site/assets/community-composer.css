@@ -393,6 +393,7 @@
   display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
   color: var(--ok-text); background: var(--ok-soft); font: 700 10.5px/1.4 var(--font-ui);
 }
+.compose-signal { min-width: 0; overflow-wrap: anywhere; } /* 底模文件名可能很长 */
 .compose-field-head small:not(:empty) { color: var(--muted); background: var(--tagbg); font-weight: 650; }
 .compose-signal.is-manual { background: var(--tagbg); color: var(--muted); }
 
@@ -410,6 +411,11 @@
   border-radius: 10px;
   font-size: 13px;
 }
+.compose-panel .sub-field select {
+  width: 100%; height: 36px; padding: 0 11px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); color: var(--text); font: 13px/1.4 var(--font-ui);
+}
+.compose-panel .sub-field select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .compose-panel .sub-field input[type=url], .compose-owner-actions textarea {
   width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); padding: 10px;
 }
@@ -1414,7 +1420,7 @@ html.motion-off :is(.msb-card.is-flash, .owner-appeal-done.is-fresh, .owner-appe
   .compose-identity .compose-account-strip button { width: auto; flex: none; }
   .compose-workspace { overflow: visible; padding: 12px; }
   .compose-char-grid, .compose-fold-pair { grid-template-columns: 1fr; }
-  .compose-fields textarea:focus, .compose-batch-fields textarea:focus, .compose-panel input:focus { font-size: 16px; }
+  .compose-fields textarea:focus, .compose-batch-fields textarea:focus, .compose-panel :is(input, select):focus { font-size: 16px; }
   .compose-panel :is(.compose-negative, [data-batch-field="negative"], [data-char-field="negative"]) { font-size: 16px; }
   .community-action-mask .compose-panel .sub-actions {
     flex-direction: column; align-items: stretch; gap: 8px; padding: 9px 12px;

@@ -3,10 +3,14 @@ import { D, sub, putItems, bumpCount } from '../state.js';
 import { toast } from '../ui.js';
 import { submissionAction } from '../api.js';
 import { save, laterJobsFor } from '../queue.js';
+import { isLocalModel } from '@site/community/constants.js';
 
 export function suggestsNsfwZone(s) {
   return s.status === 'pending' && !s.nsfw && s.moderation?.suggestZone === 'nsfw';
 }
+
+// 这篇用到的本地模型家族，审核时一眼看出不是 NovelAI 的图。
+export const localModels = s => [...new Set((s.images || []).map(image => image.model).filter(isLocalModel))];
 
 export function judgedBy(m) {
   const seen = new Set();
@@ -98,8 +102,10 @@ export function runItemAction(item, action, options = {}) {
 // 编辑字段（NSFW、精选、待入典、分类……）：edits 原样发给 update。
 export function runEdit(item, label, edits) {
   const status = item.status;
-  const prev = Object.fromEntries(Object.keys(edits).map(key => [key, item[key]]));
-  const local = { ...edits, ...(edits.category && { category: [edits.category] }), ...(typeof edits.tags === 'string' && { tags: edits.tags.split(/[,，]/).map(t => t.trim()).filter(Boolean) }) };
+  const { models, ...plain } = edits;
+  const local = { ...plain, ...(edits.category && { category: [edits.category] }), ...(typeof edits.tags === 'string' && { tags: edits.tags.split(/[,，]/).map(t => t.trim()).filter(Boolean) }),
+    ...(models && { images: item.images.map((image, i) => (models[i] === (image.model || '') ? image : { ...image, model: models[i], checkpoint: '', modelBy: '' })) }) };
+  const prev = Object.fromEntries(Object.keys(local).map(key => [key, item[key]]));
   save(label, {
     ids: [item.id],
     apply: () => Object.assign(item, local),

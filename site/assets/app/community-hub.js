@@ -15,7 +15,9 @@ import { toast } from './feedback.js';
 import { setButtonBusy } from './ui-motion.js';
 import { copyEntry } from './copy.js';
 import { lightboxImagePrompts, closeLightbox } from './lightbox.js';
-import { COMMUNITY_CATEGORIES, COMMUNITY_PRESET_TAGS, resolveCommunityCategory } from '../community/constants.js';
+import {
+  COMMUNITY_CATEGORIES, COMMUNITY_PRESET_TAGS, LOCAL_UNKNOWN, MODEL_GROUPS, isLocalModel, modelChoiceLabel, resolveCommunityCategory,
+} from '../community/constants.js';
 
 const $ = id => document.getElementById(id);
 const initialFilters = () => ({ sort: 'latest', category: '', tag: '', model: '', artist: '', author: '', topic: '', params: false });
@@ -129,6 +131,13 @@ function names(entry) {
 
 function models(entry) {
   return new Set([entry.model, ...(entry.images || []).map(item => item.model)].filter(Boolean));
+}
+
+const ALL_LOCAL = 'local'; // 网址里的 model=local：全部本地模型
+const modelFilterLabel = value => (value === ALL_LOCAL ? LOCAL_UNKNOWN : modelChoiceLabel(value));
+function matchesModel(entry) {
+  const found = models(entry);
+  return filters.model === ALL_LOCAL ? [...found].some(isLocalModel) : found.has(filters.model);
 }
 
 function randomOrder(id) {
@@ -311,7 +320,7 @@ export function filterCommunityEntries(entries, codexId, options = {}) {
     (!filters.category || entry.path.includes(filters.category)) &&
     (!filters.tag || entry.communityTags?.includes(filters.tag)) &&
     (!filters.author || communityAuthorKey(entry) === filters.author) &&
-    (!filters.model || models(entry).has(filters.model)) &&
+    (!filters.model || matchesModel(entry)) &&
     (!filters.artist || names(entry).has(filters.artist)) &&
     (!filters.topic || entry.communityTags?.includes(filters.topic)) &&
     (!filters.params || entry.images?.some(item => item.params?.verified)) &&
@@ -351,6 +360,20 @@ function counts(list, listOf) {
 function popular(list, key, listOf) {
   return [...counts(list, listOf)].sort((a,b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8)
     .map(([value]) => filterButton(key, value)).join('');
+}
+// NovelAI 按版本从新到旧，本地模型按篇数、认不出底模的排最后；两个以上的本地家族前面再给一个「本地模型」总项。
+function modelFilters(list) {
+  const found = counts(list, models);
+  const chip = value => filterButton('model', value, modelFilterLabel(value), String(found.get(value) || 0));
+  const nai = MODEL_GROUPS[0].models.filter(model => found.has(model));
+  const rank = model => (model === LOCAL_UNKNOWN ? 1 : isLocalModel(model) ? 0 : 2);
+  const others = [...found.keys()].filter(model => !nai.includes(model))
+    .sort((a, b) => rank(a) - rank(b) || found.get(b) - found.get(a) || a.localeCompare(b));
+  if (others.filter(isLocalModel).length > 1) {
+    found.set(ALL_LOCAL, list.filter(entry => [...models(entry)].some(isLocalModel)).length);
+    others.unshift(ALL_LOCAL);
+  }
+  return [...nai, ...others].map(chip).join('');
 }
 function popularTags(list, excludeTopicTag = '') {
   const tagCounts = counts(list, entry => entry.communityTags || []);
@@ -438,15 +461,15 @@ function renderHub() {
   draw(nav, '<header class="hub-nav-head"><h2>社区绘集</h2>' + navStatus + '</header>' +
     '<div class="hub-nav-body">' +
       zoneFacet(all) + group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
-      group('话题标签', popularTags(list, topic?.tag)) +
-      group('参数与模型', paramsFilter + popular(list, 'model', models) +
+      group('模型', modelFilters(list)) + group('话题标签', popularTags(list, topic?.tag)) +
+      group('参数', paramsFilter +
         (topic?.tag ? filterButton('topic', topic.tag, '#' + topic.tag) : '')) +
       group('常见画师', popular(list, 'artist', names)) + group('活跃创作者', popularAuthors(list)) +
     '</div>' +
     '<footer class="hub-nav-foot"><button type="button" class="hub-mine ui-press" data-my-submissions-open><span>我的投稿</span><span class="hub-mine-arrow" aria-hidden="true">↗</span></button></footer>');
   const picks = list.filter(e => e.featured && e.image).sort((a,b) => a.id.localeCompare(b.id));
   const featured = picks.length ? picks[Math.floor(Date.now() / 86400000) % picks.length] : null;
-  const activeFilters = Object.keys(labels).filter(key => filters[key] && key !== 'author').map(key => esc(filters[key]));
+  const activeFilters = Object.keys(labels).filter(key => filters[key] && key !== 'author').map(key => esc(key === 'model' ? modelFilterLabel(filters.model) : filters[key]));
   if (filters.params) activeFilters.push('含原图参数');
   const creatorAll = filters.author ? all.filter(e => communityAuthorKey(e) === filters.author) : [];
   const creator = creatorAll.filter(entry => zoneOf(entry) === zone);
@@ -856,7 +879,8 @@ function paintCommunityCredit(entry, index) {
   const byline = entry.author && authorKey
     ? '<button type="button" class="hub-detail-author" data-hub-filter="author" data-value="' + esc(authorKey) + '">' +
       creatorAvatarHtml(entry, 'hub-chip-avatar') + '<span>' + esc(name) + '</span></button>' : '<span>匿名投稿</span>';
-  const meta = [entry.path?.at(-1), image?.model || entry.model];
+  const model = image ? image.model : entry.model;
+  const meta = [entry.path?.at(-1), model && image?.modelBy === 'author' ? model + '（作者填写）' : model, image?.checkpoint];
   const published = Number(entry.firstPublishedAt);
   const fromProduction = entry.catalogSource === 'production-public';
   const date = published || (fromProduction && Number(entry.createdAt));

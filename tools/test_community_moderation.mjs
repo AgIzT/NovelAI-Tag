@@ -494,13 +494,16 @@ assert.equal((await findCommunityRecord(env, earlier.id)).status, 'pending');
 assert.equal((await admin('approve', { id: earlier.id })).status, 200);
 assert.deepEqual((await pull()).items.find(candidate => candidate.id === later.id).duplicateImages, [{ index: 0 }]);
 
-const stealth = { imagesMeta: JSON.stringify([{ params: { source: 'NovelAI', via: 'stealth' } }]) };
+const stealth = { imagesMeta: JSON.stringify([{ model: 'NAI v5', params: { source: 'NovelAI', via: 'stealth' } }]) };
 const claimed = await newPost(stealth, { original: true });
 item = (await pull()).items.find(candidate => candidate.id === claimed.id);
 assert.equal(item.images[0].params?.via, 'stealth');
 reply = await write([verdict(item, 'approve', { params: [{ index: 0, params: null }] })]);
 assert.equal(reply.results[0].applied, 'approve');
-assert.equal((await findCommunityRecord(env, claimed.id)).record.images[0].params, undefined);
+{
+  const { record } = await findCommunityRecord(env, claimed.id);
+  assert.deepEqual([record.images[0].params, record.images[0].model, record.model], [undefined, undefined, ''], '没读到隐写，跟着报的模型也去掉');
+}
 const unavailableOriginal = await newPost(stealth, { original: true });
 item = (await pull()).items.find(candidate => candidate.id === unavailableOriginal.id);
 await write([verdict(item, 'hold', { params: [{ index: 0 }] })]);

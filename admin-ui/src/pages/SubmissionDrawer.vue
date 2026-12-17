@@ -11,6 +11,7 @@ import OwnerRow from '../shared/OwnerRow.vue';
 import Parameters from '../shared/Parameters.vue';
 import ModerationNote from '../shared/ModerationNote.vue';
 import DuplicateNote from '../shared/DuplicateNote.vue';
+import { MODEL_GROUPS, isKnownModel, modelChoiceLabel } from '@site/community/constants.js';
 
 const panel = ref(null);
 const s = computed(() => sub(S.drawerId));
@@ -93,10 +94,17 @@ watch(s, item => { if (!item && S.drawerId) close(); });
           </div>
         </div>
         <div class="block">
-          <h3>图里读出的参数</h3>
+          <h3>参数与模型</h3>
           <div v-for="(_, index) in s.images" :key="index" :style="{ marginTop: index ? '10px' : '0' }">
             <small v-if="s.images.length > 1" class="muted">第 {{ index + 1 }} 张</small>
             <Parameters :item="s" :index="index" />
+            <label class="field" style="margin-top:6px">改正模型<select class="select" :data-model="index" v-model="draft.models[index]">
+              <option value="">没有模型</option>
+              <option v-if="draft.models[index] && !isKnownModel(draft.models[index])">{{ draft.models[index] }}</option>
+              <optgroup v-for="group in MODEL_GROUPS" :key="group.id" :label="group.label">
+                <option v-for="model in group.models" :key="model" :value="model">{{ modelChoiceLabel(model) }}</option>
+              </optgroup>
+            </select></label>
           </div>
         </div>
       </div>
