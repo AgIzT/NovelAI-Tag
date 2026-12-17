@@ -164,7 +164,9 @@ await test('browser replay invalidates the existing ordinary UI load generation'
   const a = { id: 'a' }, b = { id: 'b' };
   const state = { codex: a, browseCodex: a, favoritesView: false, siteSearchView: false, activePath: [],
     lightbox: { entry: null }, searchReturnPath: [], allowR18g: false, query: 'dog' };
+  const communityRoutes = [];
   const deps = { state, codexLoadSeq: 7, pendingCodexLoad: { seq: 7, meta: b },
+    COMMUNITY_CODEX_ID: 'community', applyCommunityRouteState: route => communityRoutes.push(route),
     isHistoryRestoreToken: () => true, findCodexMeta: id => [a, b].find(book => book.id === id), isCodexLocked: () => false,
     firstUnlockedCodex: () => a, searchFilterValues: () => [], requestedUpdateFilter: () => '', suppressBrowseStateSave() {},
     cancelCodexSwitch() {}, replaceSkeleton() {}, resolveUpdateFilter: (_, value) => value, updateSearchScopeControl() {},
@@ -181,6 +183,7 @@ await test('browser replay invalidates the existing ordinary UI load generation'
   assert.equal(state.query, 'cat');
   assert.notEqual(deps.codexLoadSeq, 7);
   assert.equal(deps.pendingCodexLoad, null);
+  assert.deepEqual(communityRoutes, [], 'an ordinary codex must not touch community filters');
 });
 await test('pack image index survives normalization and restore', async () => {
   const f = fixture(); f.state.lightbox = { entry: { id: 'pack', path: [] }, index: 3 };
