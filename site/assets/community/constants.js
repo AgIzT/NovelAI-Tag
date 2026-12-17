@@ -79,3 +79,19 @@ export function resolveCommunityCategory(value) {
 export function normalizeCommunityCategory(value) {
   return resolveCommunityCategory(value) || DEFAULT_COMMUNITY_CATEGORY;
 }
+
+/* ---- 生成模型 ---- 家族名存进投稿记录的 image.model，改名要连旧记录一起改。识别规则在 model-taxonomy.js。 */
+export const LOCAL_UNKNOWN = '本地模型'; // 有本地生成参数，但认不出底模
+export const MODEL_GROUPS = Object.freeze([
+  { id: 'nai', label: 'NovelAI', models: Object.freeze(['NAI v5', 'NAI v4.5', 'NAI v4', 'NAI v3', 'NAI v1/v2', 'NAI']) },
+  { id: 'local', label: '本地模型', models: Object.freeze(['Anima', 'Krea2', 'Illustrious', 'NoobAI', 'Pony', 'SDXL', 'SD1.5', 'SD3', 'Flux', 'Chroma',
+    'Z-Image', 'Qwen-Image', 'MOSS-Image', 'NewBie', 'HiDream', 'HunyuanImage', 'Lumina', 'Wan', LOCAL_UNKNOWN]) },
+]);
+const GROUP_BY_MODEL = new Map(MODEL_GROUPS.flatMap(group => group.models.map(model => [model, group.id])));
+
+export const isKnownModel = model => GROUP_BY_MODEL.has(model);
+export const isLocalModel = model => GROUP_BY_MODEL.get(model) === 'local';
+// 下拉和筛选里要和同组其它选项分得开；单独出现时（卡片、详情）直接用家族名。
+export const modelChoiceLabel = model => ({ NAI: 'NAI（版本不明）', [LOCAL_UNKNOWN]: '其他本地模型' })[model] || model;
+
+export const CHECKPOINT_MAX = 120;

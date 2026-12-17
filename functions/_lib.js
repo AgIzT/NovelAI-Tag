@@ -2,7 +2,7 @@
 
 import { communitySnapshot, duplicateHints, invalidateCommunityPublicCache } from './_community-hub.js';
 import {
-  CATEGORY_ALIASES, COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, communityEntryId, resolveCommunityCategory,
+  CATEGORY_ALIASES, CHECKPOINT_MAX, COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, communityEntryId, isKnownModel, isLocalModel, resolveCommunityCategory,
 } from '../site/assets/community/constants.js';
 import { readRecord, writeRecord, listRecords, storeMode, approvedDuplicateCandidates } from './_store.js';
 import { recordIndexPrefix } from './_record-index.js';
@@ -87,13 +87,28 @@ export function characterSlots(value) {
   });
 }
 
+// model 是家族名（名单在 constants.js），checkpoint 是具体底模，只有本地模型才有；
+// modelBy:'author' 表示图里读不到、由作者自己选的。
 export function imagePromptFields(image) {
   const fields = {};
   if (typeof image?.rawTag === 'string') fields.rawTag = cleanText(image.rawTag, LIMITS.prompt);
   if (typeof image?.negative === 'string') fields.negative = cleanText(image.negative, LIMITS.negative);
   if (Array.isArray(image?.characterPrompts)) fields.characterPrompts = characterSlots(image.characterPrompts);
-  if (image?.model) fields.model = cleanLine(image.model, 80);
+  if (image?.model) {
+    fields.model = cleanLine(image.model, 80);
+    const checkpoint = isLocalModel(fields.model) ? cleanLine(image.checkpoint, CHECKPOINT_MAX) : '';
+    if (checkpoint) fields.checkpoint = checkpoint;
+    if (image.modelBy === 'author') fields.modelBy = 'author';
+  }
   return fields;
+}
+
+// 换掉一张图的模型，整套换，不留上一个模型的底模名和「作者填写」。首图的模型同时是整篇的模型。
+export function setImageModel(record, index, { model = '', checkpoint = '' } = {}) {
+  const image = record.images[index];
+  for (const key of ['model', 'checkpoint', 'modelBy']) delete image[key];
+  Object.assign(image, imagePromptFields({ model, checkpoint }));
+  if (index === 0) record.model = model;
 }
 
 function clampDim(v) {
@@ -396,6 +411,16 @@ export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
     rec.nsfw = nsfw;
   }
   if (has('coverIndex')) rec.coverIndex = clampIndex(e.coverIndex, rec.images.length);
+  // 逐张的模型家族，没改的那几张原样带回来，空串是清除。
+  if (has('models')) {
+    if (!Array.isArray(e.models) || e.models.length !== rec.images.length) return { error: '模型和图片数量对不上，重新打开这篇再改' };
+    for (const [index, value] of e.models.entries()) {
+      const model = cleanLine(value, 80);
+      if (model === (rec.images[index].model || '')) continue;
+      if (model && !isKnownModel(model)) return { error: '没有这个模型：' + model };
+      setImageModel(rec, index, { model });
+    }
+  }
   if (has('adminNote')) rec.adminNote = cleanText(e.adminNote, LIMITS.comment);
   // 关联法典词条（社区返图挂在哪个词条下）；null 或空值清除。
   if (has('refEntry')) {

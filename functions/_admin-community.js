@@ -5,7 +5,7 @@
 
 import { invalidateCommunityPublicCache, updateTopic } from './_community-hub.js';
 import {
-  validId, cleanLine, normImageParams, COMMUNITY_STATUSES,
+  validId, cleanLine, normImageParams, setImageModel, COMMUNITY_STATUSES,
   toAdminEntry, findCommunityRecord, writeCommunityRecord,
   moveCommunityRecord, applyCommunityEdits, hasPublicHistory, rebuildCommunity, rebuildCommunityAfterWrite, recoverLegacyPublicHistory, deleteImages,
 } from './_lib.js';
@@ -15,6 +15,7 @@ import { writeModerationSettings } from './_community-moderation.js';
 import { logOp } from './_admin-ops.js';
 import { attachAdminAuthors } from './_account-submissions.js';
 import { assertNotMergeLocked } from './_community-merge.js';
+import { isKnownModel } from '../site/assets/community/constants.js';
 
 // 返回给后台的条目带上当前署名：账号资料同步的作者显示账号名，注销中的转匿名（与旧审核页一致）。
 async function adminItem(env, record, status) {
@@ -46,7 +47,7 @@ const MODERATION_NAMES = { off: '关', shadow: '只给建议', enforce: '自动�
 // 修改记录里写改了哪几项；勾选类按界面上的说法写开还是关。
 const EDIT_NAMES = {
   title: '标题', submitter: '投稿人', authorUrl: '主页链接', category: '分类', tags: '标签', comment: '作品说明',
-  prompt: '正向提示词', negative: '负面提示词', coverIndex: '封面', adminNote: '管理备注', refEntry: '法典词条',
+  prompt: '正向提示词', negative: '负面提示词', coverIndex: '封面', models: '模型', adminNote: '管理备注', refEntry: '法典词条',
 };
 const EDIT_FLAGS = { nsfw: ['标为 NSFW', '取消 NSFW'], featured: ['设为精选', '取消精选'], nominate: ['设为待入典', '移出待入典'] };
 
@@ -138,10 +139,14 @@ async function updateImageParams(env, body, operation) {
   if (images[index].params?.tampered) return { action: 'params', item: await adminItem(env, found.record, found.status) };
   const params = body.params == null ? null : normImageParams(body.params);
   if (body.params != null && !params) throw httpError('参数标注格式无效');
-  if (params) images[index].params = params;
-  else {
+  if (params) {
+    images[index].params = params;
+    if (isKnownModel(body.model)) setImageModel(found.record, index, body);
+  } else {
     delete images[index].params;
     found.record.perImagePrompts = false;
+    // 原图里没有这份参数，跟着它报上来的模型也不算数；作者自己选的留着。
+    if (images[index].modelBy !== 'author') setImageModel(found.record, index);
   }
   const saved = await writeCommunityRecord(env, found.status, found.record, found);
   await refreshCommunity(env, operation, found.status === 'approved' || hasPublicHistory(saved));

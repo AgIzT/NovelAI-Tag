@@ -153,7 +153,7 @@ function explicitPrompts(image, record) {
     negative: typeof image.negative === 'string' ? image.negative : record.negative,
     characterPrompts: characterSlots(Array.isArray(image.characterPrompts) ? image.characterPrompts : record.characterPrompts),
   };
-  const model = image.model || record.model;
+  const model = image.model || (record.images.some(one => one.model) ? '' : record.model);
   if (model) out.model = model;
   return out;
 }

@@ -1,4 +1,4 @@
-import { loadDialogStyles, pickImageLabel } from './compose-display.js';
+import { loadDialogStyles, modelOptions, pickImageLabel } from './compose-display.js';
 import { LIMITS, NSFW_SUBMISSIONS_CLOSED } from './constants.js';
 import { SUBMISSION_LIMITS } from './submission-limits.js';
 
@@ -89,6 +89,10 @@ export function mountSubmitDialog() {
                 </div>
                 <div id="subParamChoice" class="compose-param-choice" hidden><button class="ui-press" type="button" data-use="source">带入来源词</button><button class="ui-press" type="button" data-use="image">恢复原图词</button></div>
                 <div id="subCharacters"></div>
+                <div class="sub-field" id="subModelField" hidden>
+                  <div class="compose-field-head"><label for="subModel">所用模型</label><small>可选</small></div>
+                  <select id="subModel">${modelOptions()}</select>
+                </div>
                 <div class="sub-field">
                   <div class="compose-field-head"><b id="subCategoryLabel">内容分类</b><small id="subCategoryHint"></small></div>
                   <div id="subCategoryList" class="sub-cat-list" role="group" aria-labelledby="subCategoryLabel"></div><input id="subCategory" type="hidden" value="整图分享">

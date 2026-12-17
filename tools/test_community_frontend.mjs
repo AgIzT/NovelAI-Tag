@@ -295,6 +295,20 @@ ${source}
         liked.map(e => e.id),
         '按最多喜欢排序时不得打散',
       );
+      // 6) 模型筛选：一篇里任一张对得上就算；model=local 是全部本地模型。
+      const mixed = [
+        item('m1', 1001, 9, { model: 'NAI v5' }),
+        item('m2', 1002, 8, { model: 'Anima', images: [{ model: 'Anima' }, { model: 'Krea2' }] }),
+        item('m3', 1003, 7, { model: '本地模型' }), item('m4', 1004, 6),
+      ];
+      const byModel = value => {
+        applyCommunityRouteState({ hubModel: value });
+        return filterCommunityEntries(mixed, 'community').map(e => e.id);
+      };
+      assert.deepEqual(byModel('NAI v5'), ['m1']);
+      assert.deepEqual(byModel('Krea2'), ['m2']);
+      assert.deepEqual(byModel('本地模型'), ['m3']);
+      assert.deepEqual(byModel('local'), ['m2', 'm3']);
       applyCommunityRouteState({ hubSort: 'latest' });
     } finally {
       state.codex = savedCodex;

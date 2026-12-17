@@ -4,8 +4,11 @@
 //   2. JPEG / WebP 的 EXIF UserComment（webui 保存 jpg/webp 时参数所在）
 //   3. 隐写通道 LSB 全部 4 变体：stealth_pnginfo / stealth_pngcomp（alpha）
 //      + stealth_rgbinfo / stealth_rgbcomp（RGB），gzip 与未压缩均支持
-// 字段映射：NovelAI（Comment JSON / v4 caption / Description）→ SD-WEBUI（parameters）→ ComfyUI（prompt/workflow 仅识别不填表）。
+// 字段映射：NovelAI（Comment JSON / v4 caption / Description）→ SD-WEBUI（parameters）→ ComfyUI（沿主采样器取正负面，取不到就只识别不填表）。
+// 模型家族和具体底模由 model-taxonomy.js 判断。
 // 口径对齐 tools/sd_metadata_inspector.py；改这里时同步检查该脚本。
+
+import { classifyModel, comfyPrompts, isApiGraph, parseLooseJson } from './model-taxonomy.js';
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -297,14 +300,6 @@ function naiCharacters(positive, negative) {
   return characters;
 }
 
-function naiModel(value) {
-  const model = String(value || '');
-  if (/\b(?:nai|novelai).*?(?:v(?:ersion)?[\s._-]*|diffusion[\s._-]*)4[._-]5\b/i.test(model)) return 'NAI v4.5';
-  if (/\b(?:nai|novelai).*?(?:v(?:ersion)?[\s._-]*|diffusion[\s._-]*)5\b/i.test(model)) return 'NAI v5';
-  if (/\b(?:nai|novelai).*?(?:v(?:ersion)?[\s._-]*|diffusion[\s._-]*)4\b/i.test(model)) return 'NAI v4';
-  return '';
-}
-
 // EXIF UserComment 是通用字段，截图、修图 App 也往里写自己的内容。只认 NovelAI 的 JSON
 // 和带「Steps: 数字,」设置行的 webui 参数（与机审 webui_fields 同一口径），其余当作没有参数。
 const WEBUI_SETTINGS_LINE = /(?:^|\n)Steps:\s*\d+\s*,/;
@@ -314,20 +309,14 @@ function exifFields(text) {
     const data = JSON.parse(text);
     if (data?.Comment || data?.Description || data?.Software === 'NovelAI') return data;
     if (data?.v4_prompt || data?.v4_negative_prompt) return { Software: 'NovelAI', Comment: data };
+    if (looksLikeComfyGraph(data?.prompt) || looksLikeComfyGraph(data?.workflow)) return { prompt: data.prompt, workflow: data.workflow };
   } catch {}
   return WEBUI_SETTINGS_LINE.test(text.trim()) ? { parameters: text } : {};
 }
 
 function looksLikeComfyGraph(text) {
-  if (!text || text[0] !== '{') return false;
-  try {
-    const graph = JSON.parse(text);
-    if (!graph || typeof graph !== 'object') return false;
-    if (Array.isArray(graph.nodes)) return true; // workflow 格式
-    return Object.values(graph).some(node => node && typeof node === 'object' && node.class_type); // API prompt 格式
-  } catch {
-    return false;
-  }
+  const graph = typeof text === 'string' && text[0] === '{' ? parseLooseJson(text) : text;
+  return Boolean(graph) && (Array.isArray(graph.nodes) || isApiGraph(graph)); // workflow 格式 / API prompt 格式
 }
 
 const UPSCALE_ASPECT_TOLERANCE = 0.02;
@@ -353,7 +342,6 @@ export function paramsFromFields(fields, actualSize = null) {
   let negative = '';
   let source = fields.Software || fields.Source || 'PNG';
   let characterPrompts = [];
-  let model = naiModel(fields.Source);
   let derived = '';
 
   if (fields.Comment) {
@@ -363,7 +351,6 @@ export function paramsFromFields(fields, actualSize = null) {
       prompt = String(pos?.base_caption ?? comment.prompt ?? '');
       negative = String(neg?.base_caption ?? comment.uc ?? comment.negative_prompt ?? '');
       characterPrompts = naiCharacters(pos, neg);
-      model ||= naiModel(comment.model);
       derived = naiDerivedKind(comment, actualSize);
       if (fields.Software === 'NovelAI' || prompt || negative) source = 'NovelAI';
     } catch {
@@ -376,24 +363,26 @@ export function paramsFromFields(fields, actualSize = null) {
     if (fields.Software === 'NovelAI' || fields.Source === 'NovelAI' || fields.Comment) source = 'NovelAI';
   }
 
+  const comfy = looksLikeComfyGraph(fields.prompt) || looksLikeComfyGraph(fields.workflow);
   if (!prompt && fields.parameters) {
     const webui = splitWebuiParameters(fields.parameters);
     prompt = webui.prompt;
     negative = webui.negative;
-    source = 'SD-WEBUI';
-    model = 'SD';
+    source = comfy ? 'ComfyUI' : 'SD-WEBUI'; // ComfyUI 的存图节点也会顺手写一份 parameters
+  }
+  if (!prompt && comfy) {
+    ({ prompt, negative } = comfyPrompts(fields.prompt));
+    source = 'ComfyUI';
   }
 
   prompt = prompt.trim();
   negative = negative.trim();
   // 正向提示词与角色正向全空、只剩负面词的空壳元数据不视为有效生成参数。
   const hasPositive = Boolean(prompt || characterPrompts.some(slot => slot.prompt));
-  if (hasPositive) return { prompt, negative, source, model, characterPrompts, ...(derived && { derived }) };
-  // ComfyUI：图里有节点图参数但没有可直接填表的 prompt 文本，只识别不填
-  if (looksLikeComfyGraph(fields.prompt) || looksLikeComfyGraph(fields.workflow)) {
-    return { prompt: '', negative: '', source: 'ComfyUI', model: '', characterPrompts: [] };
-  }
-  return null;
+  // ComfyUI：有节点图但取不到提示词文本时，只识别不填。
+  if (!hasPositive && !comfy) return null;
+  const { model, checkpoint } = classifyModel(fields);
+  return { prompt, negative, source, model, ...(checkpoint && { checkpoint }), characterPrompts, ...(derived && { derived }) };
 }
 
 export function fieldsFromChunks(chunks) {

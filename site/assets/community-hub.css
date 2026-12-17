@@ -72,9 +72,9 @@ body.community-zone-nsfw .hub-nav-head small.hub-zone-name { color:var(--new) }
 }
 .hub-facet>div { display:flex;align-items:center;flex-wrap:wrap;gap:5px }
 .hub-facet .hub-chip { min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
-.hub-chip[data-hub-filter="author"]:has(>small) { display:inline-flex;align-items:baseline;gap:4px }
-.hub-chip[data-hub-filter="author"] > span { min-width:0;overflow:hidden;text-overflow:ellipsis }
-.hub-chip[data-hub-filter="author"] > small { flex:none;font-size:.875em;color:var(--muted) }
+.hub-chip:is([data-hub-filter="author"],[data-hub-filter="model"]):has(>small) { display:inline-flex;align-items:baseline;gap:4px }
+.hub-chip:is([data-hub-filter="author"],[data-hub-filter="model"]) > span { min-width:0;overflow:hidden;text-overflow:ellipsis }
+.hub-chip:is([data-hub-filter="author"],[data-hub-filter="model"]) > small { flex:none;font-size:.875em;color:var(--muted) }
 #communityHubNav .hub-facet-sort>div {
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:0 2px;
 }

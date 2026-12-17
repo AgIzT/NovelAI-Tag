@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { extractTextParams, paramsFromFields } from '../functions/_params_core.js';
-import { encodeSubmissionPreview, homepage, imageDraft, parseSubmissionTags, sensitiveHint, submissionBody, suggestCategory, toggleSubmissionTag } from '../site/assets/community/compose-core.js';
+import { canPickModel, encodeSubmissionPreview, homepage, imageDraft, parseSubmissionTags, pickModel, sensitiveHint, submissionBody, suggestCategory, toggleSubmissionTag } from '../site/assets/community/compose-core.js';
 import { COMMUNITY_CATEGORIES, COMMUNITY_PRESET_TAGS, normalizeCommunityCategory, resolveCommunityCategory } from '../site/assets/community/constants.js';
-import { categoryReason } from '../site/assets/community/compose-display.js';
+import { categoryReason, modelOptions, sourceLabel } from '../site/assets/community/compose-display.js';
 
 const fields = {
   Software:'NovelAI', Source:'NovelAI Diffusion V4.5 Full',
@@ -16,7 +16,7 @@ const expected = {
   characterPrompts:[{label:'char1',prompt:'first',negative:''},{label:'char3',prompt:'',negative:'third negative only'}],
 };
 assert.deepEqual(paramsFromFields(fields),expected);
-assert.equal(paramsFromFields({...fields,Source:'NovelAI'}).model,'');
+assert.equal(paramsFromFields({...fields,Source:'NovelAI'}).model,'NAI');
 assert.equal(paramsFromFields({...fields,Source:'NovelAI Diffusion V5 Full'}).model,'NAI v5');
 assert.equal(paramsFromFields({workflow:'{"nodes":[]}'}).source,'ComfyUI');
 assert.equal(paramsFromFields({
@@ -82,7 +82,7 @@ for (const comment of [appJson,'Screenshot','tree, sky\nNegative prompt: blur'])
 }
 const infotext = 'tree, sky\nNegative prompt: blur\nSteps: 28, Sampler: Euler a, CFG scale: 7, Seed: 1, Size: 832x1216';
 const webuiTiff = tiffUserComment(infotext);
-const webui = {prompt:'tree, sky',negative:'blur',source:'SD-WEBUI',model:'SD',characterPrompts:[]};
+const webui = {prompt:'tree, sky',negative:'blur',source:'SD-WEBUI',model:'本地模型',characterPrompts:[]};
 for (const bytes of [exifJpeg(webuiTiff),exifWebp(webuiTiff)]) assert.deepEqual(await read(bytes),{...webui,via:'exif'});
 assert.deepEqual(await read(exifPng(webuiTiff)),{...webui,via:'text'});
 // PNG 自带的 parameters 文本块照旧；截图 eXIf 不影响它
@@ -113,6 +113,23 @@ const fallback = await encodeSubmissionPreview({ toBlob(callback, type, quality)
 } });
 assert.deepEqual(fallbackRequests, [['image/webp', 0.8], ['image/jpeg', 0.85]]);
 assert.equal(fallback, thumbs);
+// 读到模型的不能改；读不到的由作者选，只认名单里的
+pickModel(item, 'Anima');
+assert.equal(item.model, 'NAI v4.5');
+const unread = { ...imageDraft(new File(['sample'], 'snap.png'), null), file: new File(['sample'], 'snap.png'), blob: thumbs };
+const metaOf = one => JSON.parse(submissionBody([one], { requestKey: one.requestKey }).get('imagesMeta'))[0];
+assert.equal(canPickModel(unread), true);
+assert.equal('modelBy' in metaOf(unread), false, '不选就不带');
+pickModel(unread, 'Krea2');
+assert.deepEqual([metaOf(unread).model, metaOf(unread).modelBy], ['Krea2', 'author']);
+pickModel(unread, 'made up');
+assert.equal(unread.model, '');
+const animaMeta = { prompt: 'a', negative: '', source: 'ComfyUI', via: 'text', model: 'Anima', checkpoint: 'Anima Base v1.0', characterPrompts: [] };
+assert.equal(metaOf({ ...unread, ...imageDraft(unread.file, animaMeta) }).checkpoint, 'Anima Base v1.0');
+assert.equal(sourceLabel(animaMeta), 'Anima · Anima Base v1.0 · PNG 文本块');
+assert.equal(sourceLabel({ source: 'ComfyUI', model: '本地模型', via: 'text' }), '本地模型 · ComfyUI · PNG 文本块');
+assert.match(modelOptions('Krea2'), /^<option value="">不填<\/option><optgroup label="NovelAI">.*<option value="Krea2" selected>Krea2<\/option>/);
+
 const plain = imageDraft(new File(['sample'],'snap.png'),null,{prompt:'cloud',negative:'rain'});
 assert.deepEqual([plain.prompt,plain.negative,plain.model],['cloud','rain','']);
 assert.equal(suggestCategory('forest, sky'),'场景氛围');

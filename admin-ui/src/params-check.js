@@ -47,7 +47,7 @@ async function run(id, index, origKey, session) {
     ids: [id],
     apply: () => { const image = sub(id)?.images[index]; if (image) image.params = params; },
     revert: () => { const image = sub(id)?.images[index]; if (image) image.params = before; },
-    request: () => submissionAction('params', { id, imageIndex: index, params }),
+    request: () => submissionAction('params', { id, imageIndex: index, params, model: found?.model, checkpoint: found?.checkpoint }),
     done: (data, job) => { if (data.item && !laterJobsFor(job, id)) putItems([data.item]); },
   });
 }

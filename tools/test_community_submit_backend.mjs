@@ -192,6 +192,37 @@ let stealthId;
   console.log('  ok  submit: 隐写声明落库 verified:false');
 }
 
+// ---- 2b. 模型：图里读到的为准；读不到才用作者选的；隐写跟着浏览器读到的走；名单外的丢弃 ----
+let modelsId;
+{
+  const anima = JSON.stringify({
+    1: { class_type: 'UNETLoader', inputs: { unet_name: 'anima-base-v1.0.safetensors' } },
+    2: { class_type: 'CLIPTextEncode', inputs: { text: 'forest, sky' } },
+    3: { class_type: 'KSampler', inputs: { steps: 20, model: ['1', 0], positive: ['2', 0] } },
+  });
+  const res = await submitPost(submitContext({ prompt: 'models', model: 'made up' }, [
+    { thumb: makeJpg(), orig: makePng({ texts: { prompt: anima } }), meta: { model: 'Krea2', modelBy: 'author', checkpoint: 'fake' } },
+    { thumb: makeJpg(), orig: makePng(), meta: { model: 'Krea2', checkpoint: 'fake' } },
+    { thumb: makeJpg(), orig: makePng(), meta: { model: 'Pony', checkpoint: 'ponyDiffusionV6XL', params: { source: 'SD-WEBUI', via: 'stealth' } } },
+    { thumb: makeJpg(), orig: makePng(), meta: { model: 'made up', modelBy: 'author' } },
+    { thumb: makeJpg(), orig: makePng({ texts: NAI_TEXTS }), meta: { model: 'NAI v5' } },
+  ]));
+  const data = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(data));
+  modelsId = data.id;
+  const rec = await pendingRecord(modelsId);
+  const of = im => [im.model, im.checkpoint, im.modelBy];
+  assert.deepEqual(rec.images.map(of), [
+    ['Anima', 'Anima Base v1.0', undefined], ['Krea2', undefined, 'author'], ['Pony', 'ponyDiffusionV6XL', undefined],
+    [undefined, undefined, undefined], ['NAI', undefined, undefined],
+  ]);
+  assert.equal(rec.model, 'Anima');
+  assert.deepEqual(rec.images[0].params, { source: 'ComfyUI', via: 'text', verified: true });
+  assert.equal(rec.images[0].rawTag, 'forest, sky', 'ComfyUI 图的提示词也能读出来');
+  assert.equal(rec.images[1].params, undefined, '作者自己选模型不算读到参数');
+  console.log('  ok  submit: 模型以图为准、作者可补填');
+}
+
 // ---- 3. 伪造 text 声明（服务端读不到）→ 参数被丢弃 ----
 {
   const res = await submitPost(submitContext(
@@ -319,6 +350,33 @@ function adminContext(method, path, body, query = '') {
   assert.equal(entry.images[0].params, undefined, '公开聚合徽标应随之消失');
   assert.equal(entry.images[0].original, `https://cdn.example.test/community/img/${stealthId}/1.orig.png`, '原图不受影响');
   console.log('  ok  admin: params 复检持久化');
+}
+
+// ---- 7c. 后台改正模型；复检结论带上模型，没检出就连隐写报上来的模型一起去掉 ----
+{
+  const edit = models => adminPost(adminContext('POST', 'update', { id: modelsId, status: 'pending', edits: { models } }));
+  const refused = await edit(['Anima', 'Krea2', 'Pony', 'made up', 'NAI']);
+  assert.equal(refused.status, 400);
+  assert.equal((await edit(['Anima'])).status, 400, '数量对不上不改');
+  assert.equal((await edit(['Illustrious', 'Krea2', 'Pony', 'Flux', ''])).status, 200);
+  let rec = await pendingRecord(modelsId);
+  assert.deepEqual(rec.images.map(im => [im.model, im.checkpoint, im.modelBy]), [
+    ['Illustrious', undefined, undefined], ['Krea2', undefined, 'author'], ['Pony', 'ponyDiffusionV6XL', undefined], ['Flux', undefined, undefined],
+    [undefined, undefined, undefined],
+  ], '只动改过的那几张');
+  assert.equal(rec.model, 'Illustrious', '首图的模型就是整篇的模型');
+
+  const recheck = (params, extra) => adminPost(adminContext('POST', 'params', { id: modelsId, imageIndex: 2, params, ...extra }));
+  assert.equal((await recheck({ source: 'SD-WEBUI', via: 'stealth', verified: true }, { model: 'NoobAI', checkpoint: 'noob_v1' })).status, 200);
+  rec = await pendingRecord(modelsId);
+  assert.deepEqual([rec.images[2].model, rec.images[2].checkpoint], ['NoobAI', 'noob_v1']);
+  assert.equal((await recheck(null)).status, 200);
+  rec = await pendingRecord(modelsId);
+  assert.equal(rec.images[2].model, undefined);
+
+  const entry = toEntry(env, rec);
+  assert.deepEqual([entry.model, entry.images[1].model, entry.images[1].modelBy], ['Illustrious', 'Krea2', 'author']);
+  console.log('  ok  admin: 改正模型与复检');
 }
 
 // ---- 7. 旧 schema 图片（只有 key/label）经 toEntry 不变形 ----

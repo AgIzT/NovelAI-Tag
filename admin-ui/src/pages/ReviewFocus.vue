@@ -6,7 +6,7 @@ import { openOriginal } from '../media.js';
 import { recheckParams } from '../params-check.js';
 import { move, decide, cancelReject } from './review.js';
 import { open } from './drawer.js';
-import { promptsFor, suggestsNsfwZone } from './parts.js';
+import { localModels, promptsFor, suggestsNsfwZone } from './parts.js';
 import Photo from '../shared/Photo.vue';
 import ModerationNote from '../shared/ModerationNote.vue';
 import DuplicateNote from '../shared/DuplicateNote.vue';
@@ -55,6 +55,7 @@ async function copy() {
         <div class="meta"><span>{{ byline(item) }}</span><span>{{ when(item.createdAt) }}</span><span>{{ catOf(item) }}</span><span>{{ item.images.length }} 张</span></div>
         <div class="chips">
           <span class="chip" :class="{red:item.nsfw}">{{ item.nsfw ? 'NSFW' : '全年龄' }}</span>
+          <span v-for="model in localModels(item)" :key="model" class="chip">{{ model }}</span>
           <span v-for="tag in item.tags" :key="tag" class="chip accent"># {{ tag }}</span>
         </div>
         <div class="block"><ModerationNote :item="item" /></div>
@@ -66,7 +67,7 @@ async function copy() {
         </div>
         <div v-if="prompts.negative" class="block"><h3>负面提示词{{ prompts.suffix }}</h3><pre class="prompt">{{ prompts.negative }}</pre></div>
         <div v-if="roles" class="block"><h3>角色提示词</h3><pre class="prompt">{{ roles }}</pre></div>
-        <div class="block"><h3>图里读出的参数</h3><Parameters :item="item" :index="S.imgIndex" /></div>
+        <div class="block"><h3>参数与模型</h3><Parameters :item="item" :index="S.imgIndex" /></div>
         <div class="block"><h3>所属账号</h3><OwnerRow :item="item" /></div>
         <div class="block"><button class="btn sm ghost" data-act="edit" :data-id="item.id" @click="open(item.id)">编辑全部字段</button></div>
       </div>

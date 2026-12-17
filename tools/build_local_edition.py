@@ -103,6 +103,7 @@ LOCAL_ASSET_IGNORE = shutil.ignore_patterns(
 # 组合根保持同一套 import；发行包只提供离线接口，不携带投稿、喜欢或在线内容源。
 LOCAL_COMMUNITY_MODULES = {
     "community-codex.js": """export const COMMUNITY_CODEX_ID = 'community';
+export const isLocalModel = () => false;
 export const COMMUNITY_META = Object.freeze({ id: COMMUNITY_CODEX_ID });
 export const COMMUNITY_REFRESH_MS = 30_000;
 export function withCommunityCodex(codexes) {

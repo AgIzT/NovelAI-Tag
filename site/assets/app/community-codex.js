@@ -1,6 +1,9 @@
 import { DEFAULT_COMMUNITY_CATEGORY, STRINGS_R2_BASE, communityEntryId, normalizeCommunityCategory } from '../community/constants.js';
 import { normalizePublicAvatar } from './account-profile.js';
 
+// 灯箱从这里取：本地版不带 community/，用打包脚本里的占位模块。
+export { isLocalModel } from '../community/constants.js';
+
 export const COMMUNITY_CODEX_ID = 'community';
 export const COMMUNITY_REFRESH_MS = 30_000;
 export const COMMUNITY_META_POLL_MS = 60_000;
@@ -86,6 +89,8 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
     ids.add(id);
     const images = [];
     let coverIndex = 0;
+    // 旧记录只有整篇的模型；套图里有一张写了模型，就各看各的，没写的不借首图的。
+    const sharedModel = source.images?.some?.(item => item?.model) ? '' : String(source.model || '');
     (Array.isArray(source.images) ? source.images : []).forEach((value, index) => {
       const item = typeof value === 'string' ? { file: value } : value;
       const path = communityMediaUrl(item?.file, baseURI);
@@ -94,7 +99,10 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
       const hasOriginal = Boolean(original && original !== path);
       if (index === Number(source.coverIndex)) coverIndex = images.length;
       images.push({ path, original: original || path, _hasOriginal: hasOriginal,
-        width: item.width, height: item.height, model: item.model || '', params: hasOriginal ? item.params || null : null,
+        width: item.width, height: item.height, model: item.model || sharedModel,
+        ...(item.checkpoint ? { checkpoint: String(item.checkpoint) } : {}),
+        ...(item.modelBy === 'author' ? { modelBy: 'author' } : {}),
+        params: hasOriginal ? item.params || null : null,
         ...(hasOriginal && Number(item.originalBytes) > 0 ? { originalBytes: Number(item.originalBytes) } : {}),
         ...(typeof item.rawTag === 'string' ? { rawTag: item.rawTag } : {}),
         ...(typeof item.negative === 'string' ? { negative: item.negative } : {}),
