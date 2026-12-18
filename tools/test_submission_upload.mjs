@@ -211,7 +211,7 @@ const single = async n => [await image(png({ n }), jpg(n))];
   assert.equal(withdrawn.status, 200);
   assert.deepEqual((await guest.all(await single(2))).today, { count: 2, limit: 2, remaining: 0 }, '撤回的也算');
   const third = await guest.all(await single(3));
-  assert.deepEqual([third.status, third.error], [429, '未登录每天最多投 2 篇，登录后每天可以投 5 篇'], '开始上传前就拦下');
+  assert.deepEqual([third.status, third.error], [429, '未登录每天最多投 2 篇，登录后每天可以投 8 篇'], '开始上传前就拦下');
   assert.equal((await client(env, { ip: '203.0.113.10' }).all(await single(4))).status, 201, '不同 IP 各算各的');
 
   const request = new Request(ORIGIN, { headers: { 'cf-connecting-ip': '198.51.100.1' } });
@@ -222,21 +222,21 @@ const single = async n => [await image(png({ n }), jpg(n))];
   assert.equal((await takeDailySubmission(env, request, '', at + 60_000)).count, 1, '过了 0 点重新算');
 }
 
-/* ---- 账号：第 5 篇能投，第 6 篇拦下；旧页面一次传完的方式也算在内 ---- */
+/* ---- 账号：第 8 篇能投，第 9 篇拦下；旧页面一次传完的方式也算在内 ---- */
 {
   const env = { ...makeAccountEnv(), ...makeEnv() };
   const user = await signInAs(env, 'daily@example.com');
   const author = client(env, { cookie: user.cookie });
   const counts = [];
-  for (let i = 0; i < 4; i += 1) counts.push((await author.all(await single(i))).today.count);
-  assert.deepEqual(counts, [1, 2, 3, 4]);
+  for (let i = 0; i < 7; i += 1) counts.push((await author.all(await single(i))).today.count);
+  assert.deepEqual(counts, [1, 2, 3, 4, 5, 6, 7]);
   const form = new FormData();
   for (const [k, v] of Object.entries({ requestKey: crypto.randomUUID(), consent: '1', prompt: 'old page' })) form.set(k, v);
   form.append('images', new File([jpg(99)], '1.jpg'));
   const old = await submit({ env, request: new Request(ORIGIN + '/api/submit', { method: 'POST', body: form, headers: { cookie: user.cookie, origin: ORIGIN, 'sec-fetch-site': 'same-origin' } }) });
-  assert.deepEqual((await old.json()).today, { count: 5, limit: 5, remaining: 0 });
-  const sixth = await author.all(await single(50));
-  assert.deepEqual([sixth.status, sixth.error], [429, '今天的 5 篇已经投满，明天 0 点后可以继续投']);
+  assert.deepEqual((await old.json()).today, { count: 8, limit: 8, remaining: 0 });
+  const ninth = await author.all(await single(50));
+  assert.deepEqual([ninth.status, ninth.error], [429, '今天的 8 篇已经投满，明天 0 点后可以继续投']);
   assert.equal((await author.start(crypto.randomUUID(), await single(51), { expectedUserId: 'someone-else' })).code, 'ACCOUNT_CHANGED');
 }
 
@@ -276,16 +276,16 @@ const single = async n => [await image(png({ n }), jpg(n))];
   await assert.rejects(readStreamParams(enc.encode('<html>not an image</html>')));
 }
 
-/* ---- 投稿页：第 3 篇提醒一次，其余不提醒 ---- */
+/* ---- 投稿页：第 5 篇提醒一次，其余不提醒 ---- */
 {
   const source = (await readFile(new URL('../site/assets/community/submit.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
   const from = source.indexOf('function dailyReminder()');
-  const reminder = (counts, limit = 5) => new Function('DAILY_SUBMISSIONS', 'todays', source.slice(from, source.indexOf('\n}\n', from) + 2) + 'return dailyReminder();')(
+  const reminder = (counts, limit = 8) => new Function('DAILY_SUBMISSIONS', 'todays', source.slice(from, source.indexOf('\n}\n', from) + 2) + 'return dailyReminder();')(
     DAILY_SUBMISSIONS, counts.map(count => ({ count, limit, remaining: limit - count })));
-  assert.equal(reminder([3]), '今天已经投了 3 篇，谢谢分享！为了防止刷稿，目前每个账号每天最多投 5 篇，撤回的也算在内。今天还可以投 2 篇。');
-  assert.match(reminder([2, 3, 4]), /^今天已经投了 4 篇.*还可以投 1 篇。$/, '逐张投稿跨过第 3 篇也提醒');
-  assert.match(reminder([3, 4, 5]), /明天 0 点后可以继续投。$/);
-  for (const counts of [[], [2], [4], [5]]) assert.equal(reminder(counts), '');
+  assert.equal(reminder([5]), '今天已经投了 5 篇，谢谢分享！为了防止刷稿，目前每个账号每天最多投 8 篇，撤回的也算在内。今天还可以投 3 篇。');
+  assert.match(reminder([4, 5, 6]), /^今天已经投了 6 篇.*还可以投 2 篇。$/, '逐张投稿跨过第 5 篇也提醒');
+  assert.match(reminder([5, 6, 7, 8]), /明天 0 点后可以继续投。$/);
+  for (const counts of [[], [4], [6], [8]]) assert.equal(reminder(counts), '');
   assert.equal(reminder([1, 2], 2), '', '未登录不提醒');
 }
 

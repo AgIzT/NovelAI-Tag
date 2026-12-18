@@ -9,4 +9,4 @@ export const SUBMISSION_LIMITS = Object.freeze({
 });
 
 // 每天最多投几篇，按北京时间分天，撤回的也算。未登录按 IP 计。remindAt：账号当天投到第几篇时提醒一次。
-export const DAILY_SUBMISSIONS = Object.freeze({ account: 5, guest: 2, remindAt: 3 });
+export const DAILY_SUBMISSIONS = Object.freeze({ account: 8, guest: 2, remindAt: 5 });

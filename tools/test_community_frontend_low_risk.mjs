@@ -82,7 +82,7 @@ const toast = (...args) => globalThis.${testKey}.toasts.push(args);
 const DEFAULT_COMMUNITY_CATEGORY = '随手分享';
 const LIMITS = { imageBytes: 1e9, prompt: 8000, negative: 8000 };
 const SUBMISSION_LIMITS = { imageCount: 25 };
-const DAILY_SUBMISSIONS = { account: 5, guest: 2, remindAt: 3 };
+const DAILY_SUBMISSIONS = { account: 8, guest: 2, remindAt: 5 };
 const describeUpload = async () => ({});
 const oversizeMessage = () => '';
 const uploadImages = async () => {};

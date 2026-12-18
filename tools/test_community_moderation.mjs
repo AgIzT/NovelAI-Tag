@@ -677,7 +677,7 @@ await env.COMMUNITY_DB.prepare("INSERT INTO submission_rate_buckets VALUES ('fee
 for (let i = 0; i < 2; i++) assert.equal((await post({}, '198.51.100.7')).status, 201);
 const limited = await post({}, '198.51.100.7');
 assert.equal(limited.status, 429);
-assert.equal((await limited.json()).error, '未登录每天最多投 2 篇，登录后每天可以投 5 篇');
+assert.equal((await limited.json()).error, '未登录每天最多投 2 篇，登录后每天可以投 8 篇');
 assert.ok(Number(limited.headers.get('retry-after')) > 0);
 assert.equal((await post({}, '198.51.100.8')).status, 201, '不同 IP 各算各的');
 assert.equal((await post({ consent: '0' }, '198.51.100.9')).status, 400);
