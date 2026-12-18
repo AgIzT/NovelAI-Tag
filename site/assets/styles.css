@@ -2951,6 +2951,24 @@ body.dark .shortcut-list kbd{box-shadow:0 1px 0 rgba(255,255,255,.06),inset 0 -1
 }
 .about-credits p{margin:0 0 4px}
 .about-credits p:last-child{margin-bottom:0}
+.about-group-card{width:100%;align-items:center;text-align:left;cursor:pointer}
+.group-panel{max-width:440px;padding:22px 22px 18px}
+.group-panel .settings-title{word-break:break-word}
+.group-number-box{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin-top:14px;padding:12px 14px;border-radius:14px;
+  border:1px solid var(--line);background:var(--tagbg);
+}
+.group-number-copy{min-width:0;flex:1}
+.group-number-label{display:block;font-size:11px;font-weight:700;color:var(--muted)}
+.group-number-value{
+  display:block;margin-top:2px;font-family:var(--font-prompt);font-size:18px;font-weight:800;
+  letter-spacing:.04em;color:var(--text);user-select:all;word-break:break-all;
+}
+.group-panel-actions{
+  display:flex;justify-content:flex-end;gap:9px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);
+}
+.group-join-link{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
 
 /* 法典档案面板 */
 .archive-panel{max-width:660px;padding-bottom:20px}
@@ -4312,6 +4330,9 @@ a.lightbox-credit:hover{text-decoration:underline}
   .seg-row .theme-control{width:100%}
   .card-zoom-set-row{display:none}   /* 手机点卡片本来就开大图 */
   .about-links{grid-template-columns:1fr}
+  .group-number-box{flex-wrap:wrap}
+  .group-panel-actions{flex-wrap:wrap}
+  .group-panel-actions>:is(button,a){flex:1}
   .archive-hero{align-items:flex-start}
   .archive-cover{width:50px;height:68px}
   .archive-stats{grid-template-columns:1fr}

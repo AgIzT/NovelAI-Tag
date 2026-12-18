@@ -38,6 +38,8 @@ PRODUCT_NAME = "法典图鉴本地版"
 LOCAL_CSS = """
 /* 独立本地版：隐藏需要线上后端或公开站点上下文的入口。 */
 body.local-edition #globalReportBtn,
+body.local-edition #groupMenuBtn,
+body.local-edition #groupPanel,
 body.local-edition .more-item[href*="github.com/AgIzT/NovelAI-Tag"],
 body.local-edition #announcementsBtn,
 body.local-edition #announcementsFeedbackLink,

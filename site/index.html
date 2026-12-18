@@ -414,6 +414,17 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
           </button>
         </div>
         <div class="more-group" role="group" aria-label="关于">
+          <button id="groupMenuBtn" class="more-item" type="button" role="menuitem" hidden>
+            <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path class="ic-tint" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2Z"/>
+              <circle class="ic-tint" cx="9" cy="7" r="3.5"/>
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+              <circle cx="9" cy="7" r="3.5"/>
+              <path d="M22 21v-2a4 4 0 0 0-3-3.8"/>
+              <path d="M16 3.5a3.5 3.5 0 0 1 0 7"/>
+            </svg>
+            <span><b>QQ 交流群</b><small id="groupMenuSub"></small></span>
+          </button>
           <button id="aboutBtn" class="more-item" type="button" role="menuitem">
             <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><circle class="ic-tint" cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="9"/><path d="M12 11.5v5"/><path d="M12 8h.01"/></svg>
             <span><b>关于本站</b><small>友链、技巧和鸣谢</small></span>
@@ -1150,6 +1161,18 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <div class="about-brand-line">法典<span>图鉴</span></div>
       <p id="aboutIntro" class="about-intro"></p>
     </div>
+    <div id="aboutGroupSection" hidden>
+      <div class="about-sub">交流群</div>
+      <button id="aboutGroupCard" class="about-link about-group-card ui-press" type="button">
+        <span class="al-text">
+          <span id="aboutGroupName" class="al-label"></span>
+          <span id="aboutGroupMeta" class="al-desc"></span>
+        </span>
+        <span class="al-ext" aria-hidden="true">
+          <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </span>
+      </button>
+    </div>
     <div class="about-sub">友情链接</div>
     <div id="aboutLinks" class="about-links"></div>
     <div class="about-sub">使用技巧</div>
@@ -1157,6 +1180,27 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <ul id="aboutTips" class="about-tips"></ul>
     </div>
     <div id="aboutCredits" class="about-credits"></div>
+  </div>
+</div>
+
+<div id="groupPanel" class="settings-mask" hidden>
+  <div class="settings-panel group-panel" role="dialog" aria-modal="true" aria-labelledby="groupPanelTitle">
+    <button id="groupClose" class="settings-close" type="button" aria-label="关闭">×</button>
+    <div class="modal-head">
+      <h2 id="groupPanelTitle" class="settings-title">QQ 交流群</h2>
+      <p id="groupPanelDesc" class="modal-sub" hidden></p>
+    </div>
+    <div id="groupNumberBox" class="group-number-box" hidden>
+      <div class="group-number-copy">
+        <span class="group-number-label">QQ 群号</span>
+        <code id="groupNumberValue" class="group-number-value"></code>
+      </div>
+      <button id="groupCopyBtn" class="panel-action is-primary" type="button">复制群号</button>
+    </div>
+    <div class="group-panel-actions">
+      <button id="groupCancelBtn" class="panel-action" type="button">关闭</button>
+      <a id="groupJoinLink" class="panel-action group-join-link" target="_blank" rel="noopener" hidden>打开 QQ 加群</a>
+    </div>
   </div>
 </div>
 

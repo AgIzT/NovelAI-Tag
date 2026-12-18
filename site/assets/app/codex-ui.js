@@ -2647,15 +2647,67 @@ export function renderCodexArchive() {
 
 /* 关于本站（设置框）+ 侧栏小贴士轮播 */
 let tipTimer = 0;
+export function normalizeAboutGroup(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.active === false) return null;
+  const name = String(raw.name || '').trim();
+  const number = String(raw.number || '').trim();
+  const desc = String(raw.desc || '').trim();
+  const url = safeHttpUrl(raw.url) || '';
+  if (!number && !url) return null;
+  return { name: name || 'QQ 交流群', number, desc, url };
+}
+
 let tipIndex = 0;
 export function setupAbout() {
   const about = state.about || {};
   const links = Array.isArray(about.links) ? about.links : [];
   const tips = Array.isArray(about.tips) ? about.tips : [];
   const credits = Array.isArray(about.credits) ? about.credits : [];
+  const localEdition = Boolean(document.body?.classList.contains('local-edition'));
+  const group = localEdition ? null : normalizeAboutGroup(about.group);
 
   const intro = $('#aboutIntro');
   if (intro) intro.textContent = about.intro || '';
+
+  const groupMenuBtn = $('#groupMenuBtn');
+  const groupMenuSub = $('#groupMenuSub');
+  if (groupMenuBtn) groupMenuBtn.hidden = !group;
+  if (groupMenuSub) groupMenuSub.textContent = group ? (group.number ? `群号 ${group.number}` : group.name) : '';
+
+  const aboutGroupSection = $('#aboutGroupSection');
+  const aboutGroupName = $('#aboutGroupName');
+  const aboutGroupMeta = $('#aboutGroupMeta');
+  if (aboutGroupSection) aboutGroupSection.hidden = !group;
+  if (aboutGroupName) aboutGroupName.textContent = group ? group.name : '';
+  if (aboutGroupMeta) {
+    aboutGroupMeta.textContent = group
+      ? [group.number ? `QQ 群 ${group.number}` : '', group.desc].filter(Boolean).join(' · ')
+      : '';
+  }
+
+  const groupTitle = $('#groupPanelTitle');
+  const groupDesc = $('#groupPanelDesc');
+  const groupNumberBox = $('#groupNumberBox');
+  const groupNumberValue = $('#groupNumberValue');
+  const groupJoinLink = $('#groupJoinLink');
+  if (groupTitle) groupTitle.textContent = group ? group.name : 'QQ 交流群';
+  if (groupDesc) {
+    groupDesc.textContent = group?.desc || '';
+    groupDesc.hidden = !group?.desc;
+  }
+  if (groupNumberBox) groupNumberBox.hidden = !group?.number;
+  if (groupNumberValue) groupNumberValue.textContent = group?.number || '';
+  if (groupJoinLink) {
+    if (group?.url) {
+      groupJoinLink.href = group.url;
+      groupJoinLink.hidden = false;
+      groupJoinLink.classList.toggle('is-primary', !group.number);
+    } else {
+      groupJoinLink.removeAttribute('href');
+      groupJoinLink.hidden = true;
+      groupJoinLink.classList.remove('is-primary');
+    }
+  }
 
   const linkBox = $('#aboutLinks');
   if (linkBox) {

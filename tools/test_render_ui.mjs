@@ -136,6 +136,7 @@ const {
   invalidateAccessViewMemo,
   isN5LaunchCodex,
   lockedCodexCount,
+  normalizeAboutGroup,
   railRevealDelta,
   renderCodexChips,
   renderCodexSub,
@@ -2155,6 +2156,36 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   state.allowNsfw = true;
   assert.match(updateRowCover(lockedBook), /<img class="update-row-cover"[^>]*locked-cover/, '解锁后恢复真实封面');
   state.allowNsfw = allowNsfw;
+}
+
+{
+  // QQ 交流群配置归一：禁用、缺群号与链接或非 http(s) 链接不展示；有任意一项即按实际能力开放。
+  assert.equal(normalizeAboutGroup(null), null);
+  assert.equal(normalizeAboutGroup({ active: false, name: '旧群', number: '123', url: 'https://qm.qq.com/x' }), null);
+  assert.equal(normalizeAboutGroup({ active: true, name: '空群', number: '  ', url: 'javascript:alert(1)' }), null);
+  assert.deepEqual(
+    normalizeAboutGroup({
+      active: true,
+      name: 'Retry://魔法目录咏唱室',
+      number: ' 961248550 ',
+      url: 'https://qm.qq.com/cgi-bin/qm/qr?group_code=961248550',
+      desc: '讨论提示词。',
+    }),
+    {
+      name: 'Retry://魔法目录咏唱室',
+      number: '961248550',
+      desc: '讨论提示词。',
+      url: 'https://qm.qq.com/cgi-bin/qm/qr?group_code=961248550',
+    },
+  );
+  assert.deepEqual(
+    normalizeAboutGroup({ number: '961248550', url: 'javascript:alert(1)' }),
+    { name: 'QQ 交流群', number: '961248550', desc: '', url: '' },
+  );
+  const shell = await readFile(new URL('../site/index.html', import.meta.url), 'utf8');
+  assert.match(shell, /id="groupMenuBtn"[^>]*\bhidden\b/);
+  assert.match(shell, /id="aboutGroupSection"[^>]*\bhidden\b/);
+  assert.match(shell, /id="groupPanel"[^>]*class="settings-mask"[^>]*\bhidden\b/);
 }
 
 console.log('render UI regressions: PASS');

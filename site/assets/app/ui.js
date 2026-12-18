@@ -8,7 +8,7 @@ import { ATLAS_ICONS, pulseIcon } from './icons.js';
 import { bindRecentClearConfirm } from './recent-clear-confirm.js';
 import { setPageGlowEnabled, syncPageGlow } from './page-glow.js';
 import { firstUnlockedCodex, isNsfwPathSegment, isR18gName } from './access.js';
-import { closeBannerAbout, renderCodexArchive, renderTree, randomExplore, setCodexUiActions, setUpdateFilter, updateCodexPickerState } from './codex-ui.js';
+import { closeBannerAbout, normalizeAboutGroup, renderCodexArchive, renderTree, randomExplore, setCodexUiActions, setUpdateFilter, updateCodexPickerState } from './codex-ui.js';
 import { openBlockingManager } from './content-blocking-ui.js';
 import { beginAtlasLayeredSearch, syncUrlState } from './router.js';
 import { parseSearchFilter, parseSearchQuery, removeSearchQueryTerm, serializeSearchFilter, splitSearchPhrases } from './search.js';
@@ -17,7 +17,8 @@ import { renderHistoryPanel, resumeLastBrowse, openRecentEntry, scheduleBrowseSt
 import { captureMasonryAnchor, restoreMasonryAnchor, relayoutVisible, refreshCardPrompts, refreshCopyHints, updateVirtualCards, scheduleVirtualUpdate, scheduleRelayout, relayoutForPanelChange } from './masonry.js';
 import { bindLightboxControls, refreshLightboxAccess, refreshLightboxNavigation } from './lightbox.js';
 import { isTagZhEnabled, onTagZhChange, setTagZhEnabled } from './tag-zh.js';
-import { scrubClipboardFallback } from './clipboard-fallback.js';
+import { writeClipboardText } from './clipboard.js';
+import { scrubClipboardFallback, showClipboardFallback } from './clipboard-fallback.js';
 import { bindBackdropDismiss, bindOutsideDismiss, openMask, closeMask, registerMaskHistory, trapFocus, topInteractionLayer, isGlobalShortcutBlocked } from './modal.js';
 import { setupAnnouncements, openAnnouncementsPanel, updateAnnouncementBadge } from './announcements.js';
 import { loadUpdates, renderUpdatesDigest, handleUpdateRowClick } from './updates.js';
@@ -925,6 +926,7 @@ export function bindUI() {
   const historyMask = $('#historyPanel');
   const recentClearMask = $('#recentClearConfirm');
   const aboutMask = $('#about');
+  const groupMask = $('#groupPanel');
   const archiveMask = $('#codexArchive');
   const announcementsMask = $('#announcementsPanel');
   const feedbackMask = $('#feedbackPanel');
@@ -1179,6 +1181,52 @@ export function bindUI() {
   $('#aboutClose').onclick = () => closeMask(aboutMask);
   bindBackdropDismiss(aboutMask, () => closeMask(aboutMask));
   aboutMask.onkeydown = ev => trapFocus(ev, aboutMask);
+  if (groupMask) {
+    let groupCopyTimer = 0;
+    const groupCopyBtn = $('#groupCopyBtn');
+    const resetGroupCopyBtn = () => {
+      clearTimeout(groupCopyTimer);
+      groupCopyTimer = 0;
+      if (groupCopyBtn) groupCopyBtn.textContent = '复制群号';
+    };
+    const activeGroup = () => (
+      document.body?.classList.contains('local-edition') ? null : normalizeAboutGroup(state.about?.group)
+    );
+    const closeGroupPanel = () => {
+      resetGroupCopyBtn();
+      closeMask(groupMask);
+    };
+    $('#groupMenuBtn')?.addEventListener('click', () => {
+      if (!activeGroup()) return;
+      resetGroupCopyBtn();
+      openFromMore(groupMask);
+    });
+    $('#aboutGroupCard')?.addEventListener('click', ev => {
+      if (!activeGroup()) return;
+      resetGroupCopyBtn();
+      openMask(groupMask, ev.currentTarget, { historyMode: 'push' });
+    });
+    $('#groupClose')?.addEventListener('click', closeGroupPanel);
+    $('#groupCancelBtn')?.addEventListener('click', closeGroupPanel);
+    bindBackdropDismiss(groupMask, closeGroupPanel);
+    groupMask.onkeydown = ev => trapFocus(ev, groupMask);
+    groupCopyBtn?.addEventListener('click', async () => {
+      const number = activeGroup()?.number;
+      if (!number) return;
+      const result = await writeClipboardText(number);
+      if (result.ok) {
+        clearTimeout(groupCopyTimer);
+        groupCopyBtn.textContent = '已复制';
+        groupCopyTimer = setTimeout(() => {
+          groupCopyTimer = 0;
+          groupCopyBtn.textContent = '复制群号';
+        }, 1800);
+        toast(`已复制群号：${number}`);
+      } else if (!result.blocked) {
+        showClipboardFallback(number, { trigger: groupCopyBtn });
+      }
+    });
+  }
   $('#archiveClose').onclick = () => closeMask(archiveMask);
   bindBackdropDismiss(archiveMask, () => closeMask(archiveMask));
   archiveMask.onkeydown = ev => trapFocus(ev, archiveMask);
@@ -1198,7 +1246,7 @@ export function bindUI() {
   // 这里只登记本模块拥有的关闭动作；模态识别与顶层顺序统一由 modal 管理。
   const dismissMasks = new Map([
     [nsfwMask, cancelNsfwConfirm], [r18gMask, cancelR18gConfirm],
-    ...[settingsMask, shortcutMask, historyMask, recentClearMask, aboutMask, archiveMask, announcementsMask, feedbackMask, onboardingMask]
+    ...[settingsMask, shortcutMask, historyMask, recentClearMask, aboutMask, groupMask, archiveMask, announcementsMask, feedbackMask, onboardingMask]
       .filter(Boolean).map(mask => [mask, () => closeMask(mask)]),
   ]);
   window.addEventListener('keydown', ev => {
