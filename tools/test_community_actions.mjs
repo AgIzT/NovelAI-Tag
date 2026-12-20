@@ -17,7 +17,8 @@ class Button {
     this.dataset = {};
     this.attributes = new Map();
     this.listeners = new Map();
-    this.count = { textContent: '' };
+    this.count = { textContent: '', dataset: {} };
+    this.classList = { contains: name => this.className.split(' ').includes(name) };
     this.disabled = false;
   }
   setAttribute(key, value) { this.attributes.set(key, value); }
@@ -66,6 +67,20 @@ ${actionsSource}`));
   assert.equal(actions.createCommunityLikeButton({ id: 'ordinary-entry' }), null);
   assert.equal(actions.createCommunityLikeButton({ communityId: 'disabled', communityFeatures: { likes: false } }), null);
 
+  const card = actions.createCommunityLikeButton(clone, 'hub-card-like');
+  const updateCount = likeCount => globalThis.__communityActionsTest.patchLikeControls({ ...entries[0], likeCount });
+  updateCount(0);
+  assert.equal(card.count.textContent, '赞');
+  assert.equal(button.count.textContent, '0', '灯箱保留数字');
+  assert.match(card.attributes.get('aria-label'), /当前 0 个喜欢/);
+  updateCount(15800);
+  assert.equal(card.count.textContent, '1.6万');
+  assert.equal(card.count.dataset.tiny, '16K');
+  assert.equal(button.count.textContent, '15800');
+  updateCount(2);
+  assert.equal(card.count.textContent, '2');
+  assert.equal(card.count.dataset.tiny, undefined);
+
   globalThis.fetch = async (url, init) => {
     requests += 1;
     requestBody = { url, init };
@@ -81,6 +96,7 @@ ${actionsSource}`));
   assert.equal(button.attributes.get('aria-disabled'), 'true');
   assert.equal(button.disabled, false, '等待回应时保留按钮的键盘焦点');
   assert.equal(button.count.textContent, '3');
+  assert.equal(card.count.textContent, '3');
   assert.equal(clone.liked, true);
 
   // 刷新列表换掉词条对象后，在途喜欢响应仍必须同步到新对象。
@@ -98,6 +114,7 @@ ${actionsSource}`));
   finishRequest({ ok: false, status: 503, json: async () => ({ error: 'busy' }) });
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(entries[0].likeCount, 7, '失败必须回滚计数');
+  assert.equal(card.count.textContent, '7');
   assert.equal(clone.liked, true, '失败必须回滚词条副本');
   assert.equal(button.attributes.get('aria-pressed'), 'true');
   assert.equal(button.attributes.get('aria-disabled'), 'false');

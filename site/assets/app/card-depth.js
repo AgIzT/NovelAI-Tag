@@ -267,6 +267,8 @@ function resolveHover() {
   if (!hoverAllowed()) { setHover(null); return; }
   const el = pointer.target;
   const cand = cardOf(el);
+  // 绘集仅在图面跟随指针，移向标题时就放平，避免底栏的点赞目标跟着移动。
+  if (cand?.classList.contains('hub-card') && el.closest('.card-body')) { setHover(null); return; }
   if (cand && eligible(cand)) { setHover(cand); return; }
   // 卡片倾斜后，下沉的那条边会从指针底下退开几像素；指针还在卡片原来的位置里就别放手，免得边上来回抖
   const cur = hoverCard?.isConnected ? hoverCard : null;
@@ -414,7 +416,7 @@ export function setupCardDepth() {
     pointer.type = e.pointerType;
     if (e.button !== 0 || !e.isPrimary || !enabled()) return;
     const card = cardOf(e.target);
-    if (!card || !eligible(card) || e.target.closest('button, a, input, textarea, select, label')) return;
+    if (!card || !eligible(card) || e.target.closest('button, a, input, textarea, select, label, .hub-card .card-foot')) return;
     cancelPress();
     press = { card, id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY, timer: 0, on: false, at: 0, view: opensView(card) };
     if (e.pointerType === 'touch') press.timer = setTimeout(startPress, TOUCH_DELAY_MS);

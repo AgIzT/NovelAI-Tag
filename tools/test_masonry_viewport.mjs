@@ -1202,6 +1202,14 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     // 桌面紧凑密度同样启用完整 B+C：≥4 图跨两列画报卡，2–3 图与回落单列叠加 43px 精简副图条（最多 3 格）。
     state.density = 'compact';
     assert.equal(cardSpan(set4, 5), 2, '桌面紧凑密度 ≥3 列下 ≥4 图同样跨两列');
+    const communityCard = makeSet(1, { title: '海天冷光', author: '夕蓝', communityFeatures: { likes: true },
+      workStats: { views: 128, copies: 16 } });
+    const compactBody = width => estimateBodyMetrics(communityCard, width).height;
+    assert.equal(compactBody(180), 75, '窄卡仅留作者和统计两行，点赞不另占行');
+    assert.equal(compactBody(243), compactBody(180));
+    assert.equal(compactBody(244), compactBody(180) - 4, '内容宽度达到 224px 时底栏并为一行');
+    assert.equal(estimateBodyMetrics({ ...communityCard, workStats: null }, 180).height, compactBody(244),
+      '读取不到统计时不留空行');
     assert.equal(isCommunityHeroPlacement(set4, 2), true);
     assert.equal(estimateImageHeight(set4, 380, 2), 250, '桌面紧凑画报卡保底 250px，避免竖图封面过扁');
     assert.equal(estimateCommunityMultiStripHeight(set4, 2), 0);
@@ -1213,6 +1221,7 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     // 手机宽度下：标准档不跨列、叠加 45px 迷你副图条；手机紧凑（三列图墙）继续收起副图条。
     window.innerWidth = 375;
     assert.equal(cardSpan(set4, 3), 1, '手机紧凑三列图墙不跨两列');
+    assert.equal(compactBody(115), 66, '手机三列下紧凑卡的标题、作者和互动数据不空出多余行');
     assert.equal(isCommunityHeroPlacement(set4, 2), false);
     assert.equal(estimateCommunityMultiStripHeight(set4, 1), 0, '手机紧凑三列图墙收起副图条');
     assert.equal(estimateCommunityMultiStripHeight(set3, 1), 0);

@@ -38,7 +38,7 @@ const RETIRE_SCALE = 0.72;
    等待期间点了另一张卡就立即兑现上一张的复制；点了卡内按钮、切到多选/编辑或卡片回收则取消待发复制。 */
 export const CARD_DOUBLE_CLICK_MS = 220;
 export const CARD_DBLCLICK_HINT_KEY = 'fadian-card-dblclick-hint-v1';
-const CARD_INTERACTIVE_SELECTOR = 'button, a, input, select, textarea, label';
+const CARD_INTERACTIVE_SELECTOR = 'button, a, input, select, textarea, label, .hub-card .card-foot';
 
 let filterTransitionSeq = 0;
 let filterTransitionTimer = 0;
@@ -822,11 +822,12 @@ function estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideT
   const compact = state.density === 'compact';
   const comfort = state.density === 'comfort';
   const padX = cfg.mobile ? (compact ? 8 : 9) : (compact ? 9 : comfort ? 13 : 11);
-  const padY = cfg.mobile ? (compact ? 13 : 16) : (compact ? 14 : comfort ? 21 : 19);
+  const mobileCompact = cfg.mobile && compact;
+  const padY = (cfg.mobile ? (compact ? 6 : 9) : (compact ? 8 : comfort ? 12 : 11)) + 5;
   const contentWidth = Math.max(100, width - padX * 2);
   const titleCharWidth = compact ? 12 : comfort ? 13.8 : 13;
   const maxTitleLines = compact ? 1 : 2;
-  const titleLineHeight = compact ? 16.5 : comfort ? 19.5 : 18;
+  const titleLineHeight = mobileCompact ? 15.6 : compact ? 16.5 : comfort ? 19.5 : 18;
   const titleLines = clamp(Math.ceil(textUnits(title) / Math.max(8, Math.floor(contentWidth / titleCharWidth))), 1, maxTitleLines);
   const titleHeight = titleLines * titleLineHeight;
   const promptText = entryPromptText(e).trim();
@@ -838,13 +839,10 @@ function estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideT
   const sourceHeight = e.refEntry ? 26 : 0;
   const hasAuthor = Boolean(e.author && communityAuthorKey(e));
   const hasLikes = e.communityFeatures?.likes === true;
-  const footGap = hasAuthor || hasLikes || e.workStats || badgeHeight
-    ? (cfg.mobile ? (compact ? 10 : 13) : (compact ? 12 : 16))
-    : 0;
-  // 喜欢按钮的触屏热区用伪元素外扩，不占底栏高度。窄卡的统计独占下一行。
-  const likeHeight = compact ? 22 : cfg.mobile ? 28 : 24;
-  const statsHeight = e.workStats && width - padX * 2 - 2 < 206 ? 18 : 0;
-  const footRowHeight = (hasLikes ? likeHeight : (hasAuthor || e.workStats ? (compact ? 17 : 19) : 0)) + statsHeight;
+  // 与 community-detail.css 的 hub-body 容器和底栏网格同步。按钮上下各借用 5px 留白。
+  const footGap = hasAuthor || hasLikes || e.workStats || badgeHeight ? (mobileCompact ? 5 : compact ? 7 : 8) : 0;
+  const stacked = e.workStats && width - padX * 2 - 2 < 224;
+  const footRowHeight = stacked ? (mobileCompact ? 34 : 38) : hasLikes ? 34 : (hasAuthor || e.workStats ? 24 : 0);
   return {
     height: Math.ceil(padY + titleHeight + titleGap + tagsHeight + sourceHeight + footGap + footRowHeight + badgeHeight),
     tagsHeight,
@@ -1084,6 +1082,7 @@ export function updateVirtualCards(force = false) {
 
 const compactWorkCount = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
 const narrowWorkCount = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 0 });
+const tinyWorkCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 0 });
 
 function paintWorkStats(row, stats) {
   for (const key of ['views', 'copies']) {
@@ -1096,6 +1095,8 @@ function paintWorkStats(row, stats) {
     number.textContent = compactWorkCount.format(count);
     if (count >= 100000) number.dataset.short = narrowWorkCount.format(count);
     else delete number.dataset.short;
+    if (count >= 1000) number.dataset.tiny = tinyWorkCount.format(count);
+    else delete number.dataset.tiny;
   }
 }
 
@@ -1229,7 +1230,7 @@ export function makeCard(placement) {
       author.className = 'hub-byline';
       author.dataset.hubFilter = 'author';
       author.dataset.value = authorKey;
-      author.title = e.authorUid ? '查看该作者其他作品' : '查看同署名历史作品';
+      author.title = e.author + (e.authorUid ? ' · 查看该作者其他作品' : ' · 查看同署名历史作品');
       const avatar = document.createElement('span');
       avatar.className = 'hub-byline-avatar';
       avatar.setAttribute('aria-hidden', 'true');
@@ -1260,6 +1261,10 @@ export function makeCard(placement) {
       const name = document.createElement('span');
       name.className = 'hub-byline-name';
       name.textContent = e.author;
+      if (e.authorUid && isDefaultDisplayName(e.author, e.authorUid)) {
+        name.dataset.shortUid = '#' + e.authorUid;
+        author.setAttribute('aria-label', author.title);
+      }
       author.append(name);
       foot.append(author);
     } else if (like || e.workStats) {
@@ -1420,7 +1425,8 @@ export function makeCard(placement) {
   };
   node.onclick = ev => {
     const cur = currentEntry();
-    if (ev?.target?.closest?.('[data-hub-filter], .hub-card-like, .hub-source-ribbon, .hub-multi-thumbs')) return;
+    // 数据、分隔处和点赞旁的空白都不打开灯箱。作者按钮继续冒泡给绘集筛选。
+    if (ev?.target?.closest?.('[data-hub-filter], .hub-card .card-foot, .hub-source-ribbon, .hub-multi-thumbs')) return;
     if (cardClickOpensDetail(cur)) {
       cancelPendingCardCopy();
       openDetail();

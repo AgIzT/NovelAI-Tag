@@ -4,6 +4,8 @@ import { atlasIcon, pulseIcon } from '../app/icons.js';
 
 const LIKE_INFO_STORAGE_KEY = 'community-like-info-seen-v1';
 const pendingEntries = new Set();
+const cardLikeCount = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
+const tinyLikeCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 0 });
 let likeInfoShownThisSession = false;
 
 function entryKey(entry) {
@@ -36,9 +38,14 @@ function patchLikeButton(button, entry) {
   // 保持键盘焦点；同稿的所有入口共用 pendingEntries 防止重复提交。
   button.setAttribute('aria-disabled', String(pending));
   const countNode = button.querySelector('[data-like-count]');
-  if (countNode && countNode.textContent !== String(count)) {
-    setRollingNumber(countNode, count, countNode.textContent || null);
-  }
+  const card = button.classList?.contains('hub-card-like');
+  const label = card ? (count ? cardLikeCount.format(count) : '赞') : String(count);
+  if (!countNode) return;
+  if (card && count >= 1000) countNode.dataset.tiny = tinyLikeCount.format(count);
+  else if (card) delete countNode.dataset.tiny;
+  if (countNode.textContent === label) return;
+  if (card && (!count || countNode.textContent === '赞' || count >= 10000)) countNode.textContent = label;
+  else setRollingNumber(countNode, count, countNode.textContent || null);
 }
 
 export function patchLikeControls(entry) {
