@@ -51,7 +51,8 @@ async page => {
         '<path fill="#'+land+'" d="M0 398 Q180 516 480 385V640H0Z"/></svg>';
       return route.fulfill({contentType:'image/svg+xml',body:image});
     });
-    await tab.route('**/api/community', route => route.fulfill({json:{entries:publicRows,features:{likes:true,nsfwZone:true}}}));
+    await tab.route('**/api/community?view=public', route => route.fulfill({json:{entries:publicRows,features:{likes:true,nsfwZone:true}}}));
+    await tab.route('**/api/community?view=my-likes', route => route.fulfill({json:{available:true,hasActor:false,ids:[]}}));
     await tab.route('**/api/community-owner', route => {
       const {id,action,fields} = route.request().postDataJSON();
       const row = rows.find(r => r.id === id);
@@ -64,7 +65,7 @@ async page => {
       if (action === 'withdraw') Object.assign(row,{status:'withdrawn',restorable:true});
       if (action === 'restore') Object.assign(row,{status:'pending',stage:'manual'});
       if (action === 'edit') row.amendment = {state:'pending',stage:'manual',fields:Object.keys(fields)};
-      return route.fulfill({json:{ok:true,...row}});
+      return route.fulfill({json:{ok:true,...row,workStats:row.status === 'approved' ? {views:1234,copies:56} : undefined}});
     });
     try {
       await tab.goto(url.origin + '/?c=community');
@@ -94,12 +95,13 @@ async page => {
       await tab.evaluate(() => document.fonts.ready);
       const cards = await sheet.locator('.msb-card').evaluateAll(list => list.slice(0,6).map(el => {
         const box = el.getBoundingClientRect();
-        const meta = el.querySelector('.msb-card-meta');
+        const meta = el.querySelector('.msb-stats') || el.querySelector('.msb-card-meta');
         const bottom = box.bottom - meta.getBoundingClientRect().bottom + parseFloat(getComputedStyle(meta).paddingBottom);
         return {height:Math.round(box.height), bottom:Math.round(bottom), overflow:el.scrollWidth - el.clientWidth};
       }));
       check(cards.length === 6 && cards.every(c => Math.abs(c.height - cards[0].height) <= 1 && c.bottom <= 12 && c.overflow < 2),
         '混排或长标题导致整排被撑高或溢出 ' + JSON.stringify(cards));
+      check(await sheet.locator('.msb-card .msb-stats').count() === publicRows.length, '仅已公开演示稿应显示统计');
       await tab.screenshot({path:out+width+'-list.png'});
       const appeals = [];
       for (const id of ['work-2','work-4']) {

@@ -22,6 +22,8 @@ import { onRequestGet as community } from '../functions/api/community.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import * as submitUpload from '../functions/api/submit-upload.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
+import { onRequestPost as workStats } from '../functions/api/community-work-stats.js';
+import * as siteMetrics from '../functions/api/site-metrics.js';
 import * as moderation from '../functions/api/admin/community/[[path]].js';
 import { applyApprovedEdit } from '../functions/_community-amendment.js';
 import * as birthdayMessages from '../functions/api/admin/birthday-messages.js';
@@ -284,10 +286,11 @@ const env = makeAccountEnv({
   // --daily-limit：照正式站算每天最多投几篇（账号 8、未登录 2），看第 5 篇提醒和投满提示；要和 --admin 一起用。
   ...(process.argv.includes('--daily-limit') ? {} : { COMMUNITY_SUBMIT_RATE_LIMIT:'off' }),
   RATE_LIMIT_SALT:'fixture-only', ENGAGEMENT_COOKIE_SECRET:'community-preview-only-demo-cookie-secret',
+  SITE_METRICS_ENABLED:adminPreview ? 'true' : 'false',
   COMMUNITY_DB:new SqliteD1(await readMigrations(...(adminPreview
     ? ['0001_community_likes.sql','0002_engagement_tombstones.sql','0003_favorites_pickup.sql','0004_submission_guards.sql',
       '0005_site_metrics.sql','0006_birthday_wishes.sql','0007_birthday_messages.sql','0008_community_submit_rate.sql',
-      '0009_submissions_feedback.sql','0010_admin_ops.sql','0011_community_merge.sql']
+      '0009_submissions_feedback.sql','0010_admin_ops.sql','0011_community_merge.sql','0012_community_work_stats.sql']
     : ['0001_community_likes.sql','0002_engagement_tombstones.sql','0004_submission_guards.sql']))),
   ASSETS:{fetch: request=>staticResponse(new URL(request.url).pathname)} });
 if (adminPreview) {
@@ -581,6 +584,9 @@ async function dispatch(context) {
   if (pathname === '/api/submit-upload' && method==='POST') return submitUpload.onRequestPost(context);
   if (pathname === '/api/submit-upload' && method==='PUT') return submitUpload.onRequestPut(context);
   if (pathname === '/api/community-owner' && method==='POST') return owner(context);
+  if (pathname === '/api/community-work-stats' && method==='POST') return workStats(context);
+  if (adminPreview && pathname === '/api/site-metrics' && method==='GET') return siteMetrics.onRequestGet(context);
+  if (adminPreview && pathname === '/api/site-metrics' && method==='POST') return siteMetrics.onRequestPost(context);
   if (/^\/api\/sync\/snapshots\/[^/]+$/.test(pathname) && method === 'GET') {
     context.params.day = pathname.split('/').at(-1);
     return snapshotDay.onRequestGet(context);

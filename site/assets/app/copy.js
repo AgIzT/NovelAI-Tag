@@ -129,6 +129,7 @@ function isFirstIntake() {
 }
 
 export async function copyText(text, message, node, options = {}) {
+  const workId = options.entry?.communityId || options.accessEntry?.communityId || options.workId;
   /* 词条归属必须在任何 await 之前冻住；否则剪贴板授权等待期间切换法典，
      snapshotEntry 会读到新的 state.codex，把刚复制的旧词条挂到错误书下。 */
   const relaySnapshot = options.relaySnapshot || (options.entry
@@ -212,6 +213,7 @@ export async function copyText(text, message, node, options = {}) {
 
   recordSiteEvent('copy_success', options.promptCopy === true || options.entry || options.accessEntry || options.relaySnapshot
     || options.fragment || options.expectRelayIntake ? 'prompt' : 'text');
+  if (workId) document.dispatchEvent(new CustomEvent('community:prompt-copied', { detail: workId }));
   if (node) {
     replayCopiedClass(node);
   }
@@ -236,7 +238,7 @@ export async function copyText(text, message, node, options = {}) {
       duration: 5_000,
       onClick: () => copyText(followUp.text, followUp.message || '已复制负面', node, {
         sampleLabel: '已复制负面',
-        accessSnapshot,
+        accessSnapshot, workId,
         relaySnapshot: followUpSnapshot,
         expectRelayIntake: Boolean(followUp.fragment && options.entry),
       }),

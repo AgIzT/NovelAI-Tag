@@ -13,6 +13,7 @@ import {
   communityLikesAvailable, readActorLikedIds, readCommunityLikeCounts, readCommunityLikeSnapshot,
 } from '../_engagements.js';
 import { attachPublicAuthors, attachPublicAuthorsWithStatus } from '../_account-submissions.js';
+import { readWorkStats } from '../_work-stats.js';
 import { communityEntryId } from '../../site/assets/community/constants.js';
 import { mergePreviewEntries, readFeaturedProductionCatalog, readProductionCatalog, usesProductionCatalog } from '../_community-preview.js';
 import {
@@ -239,9 +240,10 @@ export async function onRequestGet(context = {}) {
   ]);
   const data = obj && await obj.json().catch(() => null);
   const normalized = normalizeCommunityData(data, nsfwZone);
-  const [counts, authored] = await Promise.all([
+  const [counts, authored, stats] = await Promise.all([
     readCommunityLikeCounts(env, normalized.entries),
     attachPublicAuthorsWithStatus(env, normalized.entries),
+    readWorkStats(env, normalized.entries),
   ]);
   const builtAt = Date.now();
   const metaStamp = metaStampFor(obj?.etag || '', nsfwZone, topic?.revision || '', preview.etag);
@@ -251,7 +253,7 @@ export async function onRequestGet(context = {}) {
     features: { ...(normalized.features || {}), likes: counts.available, nsfwZone },
     entries: preferCommunityPreviews(authored.entries, preview.urls).map(entry => {
       const id = communityEntryId(entry?.id);
-      return { ...entry, likeCount: counts.counts.get(id) || 0, liked: false };
+      return { ...entry, likeCount: counts.counts.get(id) || 0, liked: false, workStats: stats?.get(id) };
     }),
     topic,
     revision: String(obj?.etag || data?.generatedAt || ''),
@@ -259,9 +261,9 @@ export async function onRequestGet(context = {}) {
     cachedAt: builtAt,
   };
   const publicBody = JSON.stringify(publicPayload);
-  const cacheable = Boolean(cache && obj && authored.complete && (!communityLikesAvailable(env) || counts.available));
+  const cacheable = Boolean(cache && obj && authored.complete && stats && (!communityLikesAvailable(env) || counts.available));
   const etag = cacheable ? publicCacheEtag(metaStamp, builtAt) : '';
-  // 只缓存完整公共体；D1 作者或点赞故障降级态绝不写进短期边缘缓存。
+  // 只缓存完整公共体，作者、点赞或作品统计查询失败时不缓存降级结果。
   if (cacheable) {
     const cachePut = cache.put(cacheKey, new Response(publicBody, {
       status: 200,

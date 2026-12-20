@@ -464,7 +464,7 @@ async function refreshCommunityView({ force = true, afterCurrent = false, checkM
     // 只比较内容并包含喜欢状态；仅用 R2 revision 会漏掉 D1 的互动更新。
     const changed = state.codex?.communityStamp !== fresh.communityStamp;
     if (!changed) return fresh.entries;
-    // 仅有喜欢数/喜欢态变化时就地同步计数和按钮，不销毁瀑布流、不打断灯箱与滚动位置。
+    // 仅有互动变化时就地同步计数和按钮，沿用 likesOnly 通知，保留灯箱与滚动位置。
     const likesOnly = Boolean(
       !failed
       && state.codex?.communityContentStamp
@@ -476,10 +476,16 @@ async function refreshCommunityView({ force = true, afterCurrent = false, checkM
       if (state.codex.id !== COMMUNITY_CODEX_ID && !virtualView()) return fresh.entries;
       const freshById = new Map(fresh.entries.map(entry => [entry.communityId, entry]));
       const updatedEntries = [];
+      const updatedStats = new Map();
       for (const entry of state.codex.entries) {
         if (!entry?.communityId) continue;
         const latest = freshById.get(entry.communityId);
         if (!latest) continue;
+        if (latest.workStats && (entry.workStats?.views !== latest.workStats.views
+          || entry.workStats?.copies !== latest.workStats.copies)) {
+          entry.workStats = latest.workStats;
+          updatedStats.set(entry.communityId, latest.workStats);
+        }
         if (entry.likeCount !== latest.likeCount || entry.liked !== latest.liked) {
           entry.likeCount = latest.likeCount;
           entry.liked = latest.liked;
@@ -489,6 +495,7 @@ async function refreshCommunityView({ force = true, afterCurrent = false, checkM
       const active = state.lightbox.entry;
       if (active?.communityId) {
         const latest = freshById.get(active.communityId);
+        if (latest?.workStats) active.workStats = latest.workStats;
         if (latest && (active.likeCount !== latest.likeCount || active.liked !== latest.liked)) {
           active.likeCount = latest.likeCount;
           active.liked = latest.liked;
@@ -496,7 +503,7 @@ async function refreshCommunityView({ force = true, afterCurrent = false, checkM
         }
       }
       state.codex.communityStamp = fresh.communityStamp;
-      document.dispatchEvent(new CustomEvent('community:updated', { detail: { likesOnly: true, updatedEntries } }));
+      document.dispatchEvent(new CustomEvent('community:updated', { detail: { likesOnly: true, updatedEntries, updatedStats } }));
       return fresh.entries;
     }
     syncCodexPickerCounts(fresh);

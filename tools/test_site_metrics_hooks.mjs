@@ -29,6 +29,7 @@ function copyFixture(result) {
     async writeClipboardText() { trace.push('clipboard'); return result; },
     showClipboardFallback() { trace.push('manual'); return true; }, toast() {},
     recordSiteEvent(name, detail) { trace.push(`${name}:${detail}`); },
+    document: { dispatchEvent(event) { trace.push(`${event.type}:${event.detail}`); } },
     replayCopiedClass() {}, async recordPreparedCopiedEntry() { trace.push('intake'); return false; },
     playCopySample() {}, markCopyButton: () => false, relayTossTarget() {}, sampleLabelFrom: () => 'copy',
   };
@@ -37,6 +38,12 @@ function copyFixture(result) {
 }
 for (const result of [{ ok: true }, { ok: false }, { ok: false, blocked: true }]) {
   const { trace, copy } = copyFixture(result);
+  for (const source of ['entry', 'accessEntry', 'workId']) {
+    trace.length = 0;
+    await copy('private', 'private', null, { [source]: source === 'workId' ? 'abc12345' : { communityId: 'abc12345' } });
+    assert.deepEqual(trace.filter(item => item.startsWith('community:')),
+      result.ok ? ['community:prompt-copied:abc12345'] : []);
+  }
   for (const [options, detail] of [[{ entry: {} }, 'prompt'], [{ promptCopy: true }, 'prompt'], [{}, 'text'], [{ promptCopy: 'true' }, 'text']]) {
     trace.length = 0;
     await copy('PRIVATE PROMPT', 'PRIVATE TITLE', null, options);

@@ -1,5 +1,6 @@
 <script setup>
 import { inject } from 'vue';
+import WorkStats from './WorkStats.vue';
 defineProps({ item: { type: Object, required: true } });
 const { p, openDrawer } = inject('submissions');
 </script>
@@ -31,6 +32,7 @@ const { p, openDrawer } = inject('submissions');
     </span>
     <span class="msb-card-body">
       <span class="msb-card-meta" :class="item.note?.cls">{{ item.note?.text || item.meta }}</span>
+      <WorkStats v-if="item.workStats" :stats="item.workStats" compact />
     </span>
   </button>
 </template>

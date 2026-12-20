@@ -2,6 +2,7 @@
 import { computed, inject } from 'vue';
 import { formatDate } from './model.js';
 import ReviewNote from './ReviewNote.vue';
+import WorkStats from './WorkStats.vue';
 
 const props = defineProps({ item: { type: Object, required: true } });
 const { p, showEntry } = inject('submissions');
@@ -55,6 +56,10 @@ const characters = computed(() => entry.value?.characterPrompts?.length || draft
     </div>
   </div>
   <ReviewNote :item="item" />
+  <div v-if="item.workStats" class="msb-work-activity">
+    <WorkStats :stats="item.workStats" />
+    <p>从统计启用起累计，含本人操作。打开详情计一次查看，套图翻页不重复计。复制只计成功次数。{{ item.status === 'merged' ? '合并后的数据计入套图。' : '' }}</p>
+  </div>
   <div v-if="tags.length || comment" class="msb-info-block">
     <h5>话题标签与创作说明</h5>
     <div v-if="tags.length" class="msb-tags"><span v-for="(tag, i) in tags" :key="i" class="msb-tag">#{{ tag }}</span></div>

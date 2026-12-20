@@ -52,7 +52,7 @@ body.density-compact .masonry .hub-card .hub-card-like { height:22px; font-size:
 .hub-source-ribbon:disabled { opacity:.65; cursor:default }
 .hub-card .hub-source-ribbon { display:block; margin-top:6px }
 
-/* 作者与点赞合一底栏 */
+/* 作者、查看量、提示词复制量和喜欢。按卡片宽度换行，兼容套图跨列。 */
 body .masonry .hub-card .card-foot {
   position:static; display:flex; align-items:center; justify-content:space-between; flex-wrap:nowrap; gap:6px;
   margin:8px 0 0; padding:7px 0 0; min-height:0;
@@ -62,6 +62,25 @@ body .masonry .hub-card .card-foot:has(> .favorite-folder-badges) { flex-wrap:wr
 .masonry .hub-card:hover .card-foot { border-top-color:color-mix(in srgb,var(--accent) 26%,var(--line)) }
 .masonry .hub-card .card-foot:not(:has(> :not([hidden]))) { display:none }
 .masonry .hub-card .card-detail-btn { display:block }
+.masonry .hub-card .card-body:has(.hub-work-stats) { container:hub-body / inline-size }
+.hub-work-stats,.hub-work-stats > span {
+  display:inline-flex; flex:none; align-items:center; gap:4px;
+  color:var(--muted); font:650 11.5px/1 var(--font-ui); font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+.hub-work-stats { gap:12px }
+.hub-work-stats .ai-ico { width:14px; height:14px }
+@container hub-body (width < 206px) {
+  body .masonry .hub-card .card-foot:has(.hub-work-stats) { flex-wrap:wrap; row-gap:3px }
+  .hub-work-stats { order:1; flex-basis:100%; height:15px }
+}
+@container hub-body (width < 130px) {
+  .hub-work-stats { gap:6px; justify-content:space-between }
+  .hub-work-stats > span { font-size:10px; gap:2px }
+  .hub-work-stats .ai-ico { width:12px; height:12px }
+  .hub-work-stats [data-short] { font-size:0 }
+  .hub-work-stats [data-short]::after { content:attr(data-short); font-size:10px }
+}
 
 .hub-card .hub-byline {
   display:inline-flex; align-items:center; justify-content:flex-start; gap:5px;

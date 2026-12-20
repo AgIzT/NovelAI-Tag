@@ -1,4 +1,5 @@
 import { accountSubmission } from '../../_account-submissions.js';
+import { attachWorkStats } from '../../_work-stats.js';
 import { currentModerationMode } from '../../_community-moderation.js';
 import { amendmentMode } from '../../_community-amendment.js';
 import { nsfwZoneEnabled } from '../../_community-hub.js';
@@ -33,6 +34,7 @@ export async function onRequestGet({ env, request }) {
     // 作者移除的已撤回稿和永久删除的稿一样不再列出。
     const submissions = await Promise.all(records.filter(found => found && !found.record.ownerDismissedAt)
       .map(found => accountSubmission(env, found, mode, amendment, nsfwZone)));
+    await attachWorkStats(env, submissions);
     return json({ ok: true, userId: session.userId, submissions, nextCursor });
   } catch (error) {
     return serverError('account submissions list failed', error);

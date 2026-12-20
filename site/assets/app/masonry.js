@@ -4,6 +4,7 @@ import { densityConfig } from './state.js';
 import { $, clamp, isTouchPrimaryInput, prefersReducedMotion, safeHttpUrl, updateScrollProgress } from './utils.js';
 import { toast } from './feedback.js';
 import { createCommunityLikeButton } from './community-actions.js';
+import { atlasIcon } from './icons.js';
 import { communityAuthorKey } from './community-codex.js';
 import { AVATAR_PRESETS, avatarInitial, findAvatarPreset, isDefaultDisplayName } from './account-profile.js';
 import { currentHighlightTerms, currentPromptHighlightTerms, hiddenSearchMatch, renderHighlightedText } from './search.js';
@@ -817,7 +818,7 @@ function shortCommunityModel(model) {
   return text.replace(/^(?:NovelAI|NAI)\s+/i, '').replace(/^v(?=\d)/, 'V');
 }
 
-function estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideTags, touchLike }) {
+function estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideTags }) {
   const compact = state.density === 'compact';
   const comfort = state.density === 'comfort';
   const padX = cfg.mobile ? (compact ? 8 : 9) : (compact ? 9 : comfort ? 13 : 11);
@@ -837,11 +838,13 @@ function estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideT
   const sourceHeight = e.refEntry ? 26 : 0;
   const hasAuthor = Boolean(e.author && communityAuthorKey(e));
   const hasLikes = e.communityFeatures?.likes === true;
-  const footGap = hasAuthor || hasLikes || badgeHeight
+  const footGap = hasAuthor || hasLikes || e.workStats || badgeHeight
     ? (cfg.mobile ? (compact ? 10 : 13) : (compact ? 12 : 16))
     : 0;
-  const likeHeight = touchLike ? 44 : (compact ? 22 : cfg.mobile ? 28 : 24);
-  const footRowHeight = hasLikes ? likeHeight : (hasAuthor ? (compact ? 17 : 19) : 0);
+  // 喜欢按钮的触屏热区用伪元素外扩，不占底栏高度。窄卡的统计独占下一行。
+  const likeHeight = compact ? 22 : cfg.mobile ? 28 : 24;
+  const statsHeight = e.workStats && width - padX * 2 - 2 < 206 ? 18 : 0;
+  const footRowHeight = (hasLikes ? likeHeight : (hasAuthor || e.workStats ? (compact ? 17 : 19) : 0)) + statsHeight;
   return {
     height: Math.ceil(padY + titleHeight + titleGap + tagsHeight + sourceHeight + footGap + footRowHeight + badgeHeight),
     tagsHeight,
@@ -856,14 +859,12 @@ export function estimateBodyMetrics(e, width) {
     ? state.density === 'compact' && !currentPromptHighlightTerms().length
     : cfg.hideImageTags;
   const hideTags = (hideImageTags && hasEntryImage(e)) || masonryActions.leanCard(e);
-  const touchLike = Boolean(e.communityId && e.communityFeatures?.likes === true && isTouchPrimaryInput());
   const cached = bodyMetricsCache.get(e);
   if (cached && cached.width === width && cached.config === cfg && cached.badgeHeight === badgeHeight
-    && cached.sdMode === state.sdMode && cached.title === title && cached.hideTags === hideTags
-    && cached.touchLike === touchLike) return cached.value;
+    && cached.sdMode === state.sdMode && cached.title === title && cached.hideTags === hideTags) return cached.value;
   if (e.communityId) {
-    const value = estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideTags, touchLike });
-    bodyMetricsCache.set(e, { width, config: cfg, badgeHeight, sdMode: state.sdMode, title, hideTags, touchLike, value });
+    const value = estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideTags });
+    bodyMetricsCache.set(e, { width, config: cfg, badgeHeight, sdMode: state.sdMode, title, hideTags, value });
     return value;
   }
   const contentWidth = Math.max(120, width - cfg.bodyPadX * 2);
@@ -879,7 +880,7 @@ export function estimateBodyMetrics(e, width) {
     height: Math.ceil(cfg.bodyPadTop + titleHeight + titleGap + tagsHeight + footGap + footHeight + badgeHeight + cfg.bodyPadBottom),
     tagsHeight,
   };
-  bodyMetricsCache.set(e, { width, config: cfg, badgeHeight, sdMode: state.sdMode, title, hideTags, touchLike, value });
+  bodyMetricsCache.set(e, { width, config: cfg, badgeHeight, sdMode: state.sdMode, title, hideTags, value });
   return value;
 }
 
@@ -1081,6 +1082,36 @@ export function updateVirtualCards(force = false) {
   updateReadingSpy();   // 借这里现成的 rAF 滚动节流驱动目录浏览指示条
 }
 
+const compactWorkCount = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
+const narrowWorkCount = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 0 });
+
+function paintWorkStats(row, stats) {
+  for (const key of ['views', 'copies']) {
+    const count = stats[key];
+    const label = (key === 'views' ? '查看 ' : '提示词复制 ') + count.toLocaleString('zh-CN') + ' 次';
+    const item = row.querySelector('[data-work-count="' + key + '"]');
+    item.title = label;
+    item.setAttribute('aria-label', label);
+    const number = item.lastElementChild;
+    number.textContent = compactWorkCount.format(count);
+    if (count >= 100000) number.dataset.short = narrowWorkCount.format(count);
+    else delete number.dataset.short;
+  }
+}
+
+// 只更新虚拟窗口中已挂载的数字，屏外作品从最新词条建卡。
+if (typeof document !== 'undefined') {
+  document.addEventListener('community:updated', ({ detail }) => {
+    if (!detail?.updatedStats?.size) return;
+    for (const node of state.nodes.values()) {
+      const stats = detail.updatedStats.get(node._entry?.communityId);
+      if (!stats) continue;
+      const row = node.querySelector('.hub-work-stats');
+      if (row) paintWorkStats(row, stats);
+    }
+  });
+}
+
 export function makeCard(placement) {
   const e = placement.entry;
   const title = cardTitleOf(e);
@@ -1231,7 +1262,7 @@ export function makeCard(placement) {
       name.textContent = e.author;
       author.append(name);
       foot.append(author);
-    } else if (like) {
+    } else if (like || e.workStats) {
       const anon = document.createElement('span');
       anon.className = 'hub-byline is-anon';
       const name = document.createElement('span');
@@ -1239,6 +1270,14 @@ export function makeCard(placement) {
       name.textContent = '匿名投稿';
       anon.append(name);
       foot.append(anon);
+    }
+    if (e.workStats) {
+      const stats = document.createElement('span');
+      stats.className = 'hub-work-stats';
+      stats.innerHTML = '<span role="img" data-work-count="views">' + atlasIcon('eye') + '<span></span></span>'
+        + '<span role="img" data-work-count="copies">' + atlasIcon('copy') + '<span></span></span>';
+      paintWorkStats(stats, e.workStats);
+      foot.append(stats);
     }
     if (like) foot.append(like);
   }

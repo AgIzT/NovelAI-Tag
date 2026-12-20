@@ -189,11 +189,14 @@ export function createSiteAnalytics({ enabled = false, host = globalThis } = {})
     } catch { stop(); }
   }
 
-  return { start, record, beginSearch, cancelSearch, flush, stop };
+  // 深链可能先于开关响应打开详情。允许短暂排队，发送前必须确认服务已启用。
+  function canReport(pending = false) { return started && (ready || pending) && allowed(); }
+  return { start, record, beginSearch, cancelSearch, flush, stop, canReport };
 }
 
 const siteAnalytics = createSiteAnalytics({ enabled: SITE_ANALYTICS_ENABLED });
 export function setupSiteAnalytics() { void siteAnalytics.start(); }
+export function canReportWorkStats(pending) { return siteAnalytics.canReport(pending); }
 export function recordSiteEvent(name, detail) { siteAnalytics.record(name, detail); }
 export function beginSiteSearchObservation() { return siteAnalytics.beginSearch(); }
 export function cancelSiteSearchObservation() { siteAnalytics.cancelSearch(); }

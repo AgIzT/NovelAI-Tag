@@ -616,6 +616,12 @@ CHECKS = (
           + ACCOUNT_INPUTS + MODERATION_INPUTS,
           r"^admin v2 backend: PASS$", sqlite=True,
           read="Synthetic submissions, feedback, accounts and birthday messages in SQLite :memory:"),
+    Check("community_work_stats", "node", ("tools/test_community_work_stats.mjs",),
+          ("tools/test_community_work_stats.mjs", "functions/_work-stats.js", "functions/api/community-work-stats.js",
+           "functions/api/community.js", "functions/api/community-owner.js", "functions/api/account/submissions.js", "site/assets/community/work-stats.js",
+           "site/assets/app/site-analytics.js", "submissions-ui/src/model.js", "migrations/0012_community_work_stats.sql")
+          + ACCOUNT_INPUTS, r"^PASS community work stats$", sqlite=True,
+          read="Synthetic submissions, memory R2 and SQLite :memory: with migration SQL"),
     Check("community_merge_backend", "node", ("tools/test_community_merge_backend.mjs",),
           ("tools/test_community_merge_backend.mjs", "functions/_community-merge.js", "functions/_store.js",
            "functions/_engagements.js", "functions/_admin-community.js", "functions/_community-owner.js",
@@ -682,7 +688,7 @@ PROFILES = {
            "accounts_backend", "account_profile_backend", "account_submissions", "favorites_sync_backend", "favorites_sync_client", "account_ui_state",
            "favorites_replace_confirmation",
            "d1_store", "community_moderation_d1", "community_hub_backend_d1", "admin_community_d1", "community_submit_d1", "account_submissions_d1",
-           "admin_v2_backend", "admin_ui_bundle", "submissions_ui_bundle", "community_merge_backend", "community_amendment", "community_nsfw_zone"),
+           "admin_v2_backend", "admin_ui_bundle", "submissions_ui_bundle", "community_merge_backend", "community_work_stats", "community_amendment", "community_nsfw_zone"),
     "windows": ("publish_entrypoints", "audit_entrypoints"),
     "baseline": ("search_benchmark", "search_legacy_comparison"),
 }

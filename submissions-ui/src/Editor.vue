@@ -1,7 +1,7 @@
 <script setup>
 import { computed, inject } from 'vue';
 import { COMMUNITY_CATEGORIES, COMMUNITY_PRESET_TAGS } from '@site/community/constants.js';
-import { parseSubmissionTags, toggleSubmissionTag } from '@site/community/compose-core.js';
+import { parseSubmissionTags, toggleSubmissionTag } from '@site/community/submission-tags.js';
 import { effectiveDisplayName } from '@site/app/account-profile.js';
 import Avatar from './Avatar.vue';
 import EditField from './EditField.vue';

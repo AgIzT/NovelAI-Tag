@@ -8,6 +8,7 @@ import { submissionOwner, submissionOwnerLink, submissionSession } from '../_acc
 import { nsfwZoneEnabled, safeForActivity, zoneNsfwEntry } from '../_community-hub.js';
 import { sessionHeaders } from '../_account.js';
 import { countPending } from '../_store.js';
+import { attachWorkStats } from '../_work-stats.js';
 import { reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
 
 const ACTIONS = ['status', 'draft', 'edit', 'discard', 'withdraw', 'appeal', 'dismiss', 'restore'];
@@ -33,7 +34,9 @@ export async function onRequestPost(context) {
     }
     const receipt = async item => {
       const [mode, amendment] = await Promise.all([currentModerationMode(env), amendmentMode(env)]);
-      return json({ ok: true, ...ownerReceipt(item, await ownerReviewStage(item, mode), amendment) }, 200, sessionHeaders(account));
+      const result = ownerReceipt(item, await ownerReviewStage(item, mode), amendment);
+      await attachWorkStats(env, [result]);
+      return json({ ok: true, ...result }, 200, sessionHeaders(account));
     };
     if (!ACTIONS.includes(body.action)) return err('未知投稿操作');
     if (body.action === 'status') return await receipt(found);

@@ -120,8 +120,12 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
         return src ? { kind: 'image', src } : null;
       })()
       : rawAvatar;
+    const stats = source.workStats;
+    const workStats = stats && [stats.views, stats.copies].every(n => Number.isSafeInteger(n) && n >= 0)
+      ? { views: stats.views, copies: stats.copies } : null;
     return [{
       id, communityId: id, title: String(source.title || DEFAULT_COMMUNITY_CATEGORY),
+      workStats,
       path: [categoryFor(source.category)], tags: String(source.prompt || ''),
       negative: String(source.negative || ''), note: String(source.comment || ''),
       author: String(source.submitter || ''), authorUid, authorAvatar, authorUrl: String(source.authorUrl || ''),
@@ -148,7 +152,8 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
     dataNotice: String(raw?.dataNotice || ''),
     communityStamp: JSON.stringify([entries, features.likes, raw?.topic || null, raw?.dataNotice || '']),
     communityContentStamp: JSON.stringify([
-      entries.map(({ likeCount, liked, ...rest }) => rest),
+      // 有无统计行影响卡高，单纯数字变化可就地更新。
+      entries.map(({ likeCount, liked, workStats, ...rest }) => ({ ...rest, hasStats: Boolean(workStats) })),
       features.likes,
       raw?.topic || null,
       raw?.dataNotice || '',

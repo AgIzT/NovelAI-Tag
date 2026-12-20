@@ -62,6 +62,9 @@ export const ATLAS_ICONS = Object.freeze({
     + '</g>'
     + '<path class="ic-theme-rays" d="M12 2.4v2M12 19.6v2M2.4 12h2M19.6 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M5.2 18.8l1.4-1.4M17.4 6.6l1.4-1.4"/>'
     + '</svg>',
+  eye: '<svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true">'
+    + '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/>'
+    + '<circle cx="12" cy="12" r="2.8"/></svg>',
   hide: '<svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true">'
     + '<g class="ic-eye">'
     + '<path class="ic-tint" d="M2.5 12s3.5-6.2 9.5-6.2 9.5 6.2 9.5 6.2-3.5 6.2-9.5 6.2S2.5 12 2.5 12Z"/>'

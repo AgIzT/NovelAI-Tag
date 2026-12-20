@@ -38,7 +38,7 @@ export async function siteMetricsAvailable(env, now = Date.now()) {
   } catch { return false; }
 }
 
-export async function readSiteMetricBody(request) {
+export async function readSiteMetricBody(request, parse = parseSiteMetrics) {
   const declared = request.headers.get('content-length');
   if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > SITE_METRIC_BODY_BYTES)) {
     return { status: 413 };
@@ -61,7 +61,7 @@ export async function readSiteMetricBody(request) {
     const joined = new Uint8Array(bytes);
     let offset = 0;
     for (const chunk of chunks) { joined.set(chunk, offset); offset += chunk.byteLength; }
-    const events = parseSiteMetrics(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(joined)));
+    const events = parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(joined)));
     return events ? { events } : { status: 400 };
   } catch { return { status: 400 }; }
   finally { reader.releaseLock(); }

@@ -19,7 +19,7 @@ async page => {
   const id = 'owner-test';
   const draft = {
     scope:'full', status:'pending', id, canByline:false,
-    fields:{title:'我的练习', tags:['风景'], category:'场景', comment:'原创场景', anonymous:true, coverIndex:0},
+    fields:{title:'我的练习', tags:['风景'], category:'场景氛围', comment:'原创场景', anonymous:true, coverIndex:0},
     limits:{title:60,tags:2,comment:500,prompt:5000,negative:5000},
     prompt:'clouds', negative:'', images:['/demo/return.png?1','/demo/return.png?2'], characters:2,
   };
@@ -46,7 +46,7 @@ async page => {
       }
       draft.prompt = body.fields.prompt;
     } else { errors.push('意外写操作 ' + body.action); return route.abort(); }
-    return route.fulfill({json:{ok:true, id, status:approved ? 'approved':'pending', title:'我的练习', category:'场景', imageCount:2}});
+    return route.fulfill({json:{ok:true, id, status:approved ? 'approved':'pending', title:'我的练习', category:'场景氛围', imageCount:2}});
   });
   try {
     await tab.goto(url.origin + '/?c=community');
@@ -78,7 +78,7 @@ async page => {
     await field.fill('   ');
     check(await saveButton.isDisabled(), '空提示词不应允许提交');
     await panel.locator('[data-cover="1"]').click();
-    await panel.locator('[data-cat="构图"]').click();
+    await panel.locator('[data-cat="构图动作"]').click();
     const text = 'Clouds, blue sky, bright sun, '.repeat(70);
     await field.fill(text);
     await panel.locator('.owner-edit-locked summary').click();
@@ -120,7 +120,7 @@ async page => {
     check(await field.inputValue() === text && writes.length === 1, '草稿丢失或重复提交');
     check(await tab.evaluate(id => Boolean(localStorage.getItem('fadian-community-owner-v1:' + id)),id), '旧 GONE 误删凭据');
     const sent = writes[0];
-    check(Object.keys(sent).sort().join() === 'category,coverIndex,prompt,tags' && sent.category === '构图' &&
+    check(Object.keys(sent).sort().join() === 'category,coverIndex,prompt,tags' && sent.category === '构图动作' &&
       sent.coverIndex === 1 && sent.tags.join() === '山,云' && sent.prompt === text, '只应提交规整后的差异');
     await saveButton.click();
     await panel.getByText('已保存修改', {exact:true}).waitFor();

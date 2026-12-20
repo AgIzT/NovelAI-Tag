@@ -144,6 +144,8 @@
 
 ## 🧪 测试
 
+- Node · 绘集作品数据：`test_community_work_stats.mjs`（ci）用内存 D1/R2 核对查看、提示词复制、公开列表批量读取、分区、账号及本机凭据、计数限流与缺表降级。`community_hub_preview.mjs --admin --port 0` 在临时库启用作品计数和匿名统计，`playwright-cli run-code --filename=submissions-ui/work-stats-smoke.pw.js` 仅在本机预览投审演示套图，核验公开卡片、作者列表与详情。
+
 - `test_community_composer.mjs` 用合成 PNG 字段、JPEG/WebP EXIF 字节和 multipart 检查角色原始序号、模型识别、逐图草稿、两种授权和手动回填。
 
 - `verify_community_codex.py` 用独立 Chrome 和本机内存投稿夹具，验证顶栏入口、精选与分类、旧链接同图、喜欢、收藏迁移、撤回后刷新和故障重试。模拟接口提供 `view=meta`，聚焦回归按模块常量推进夹具时钟越过缓存和冷却期。桌面与手机视口证据在 `output/playwright/community-hub/`。

@@ -125,6 +125,26 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
   assert.deepEqual(test.previews(), { stamp: 'old', entries: ['old'] });
 }
 
+// 查看和复制数单独变化，沿用卡片和灯箱。统计缺失时不显示假零。
+{
+  const view = book([post({ workStats: { views: 0, copies: 0 } })]);
+  const counts = { views: 1234, copies: 56 };
+  const next = book([post({ workStats: counts })]);
+  assert.equal(view.communityContentStamp, next.communityContentStamp);
+  assert.notEqual(view.communityContentStamp, oldBook().communityContentStamp);
+  assert.equal(book([post({ workStats: { views: -1, copies: 2 } })]).entries[0].workStats, null);
+  const test = runtime({ view, next });
+  state.lightbox = { entry: { ...view.entries[0] }, images: view.entries[0].images, index: 1 };
+  await test.refresh();
+  assert.equal(state.codex, view);
+  assert.deepEqual(view.entries[0].workStats, counts);
+  assert.deepEqual(state.lightbox.entry.workStats, counts);
+  assert.ok(!test.events.some(([name]) => name === 'filter' || name === 'lightbox'));
+  const detail = test.events.find(([name, type]) => name === 'event' && type === 'community:updated')[2];
+  assert.deepEqual(detail.updatedStats.get('1234abcd'), counts);
+  assert.deepEqual(detail.updatedEntries, []);
+}
+
 // 一般内容更新原地替换灯箱条目，仍停在同一张图，并失效跨书/收藏预览。
 {
   const view = oldBook();

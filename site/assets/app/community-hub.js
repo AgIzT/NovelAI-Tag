@@ -14,6 +14,7 @@ import { captureAtlasRoute, resolveDeepLinkEntry } from './router.js';
 import { toast } from './feedback.js';
 import { setButtonBusy } from './ui-motion.js';
 import { copyEntry } from './copy.js';
+import { initWorkStats } from '../community/work-stats.js';
 import { lightboxImagePrompts, closeLightbox } from './lightbox.js';
 import {
   COMMUNITY_CATEGORIES, COMMUNITY_PRESET_TAGS, LOCAL_UNKNOWN, MODEL_GROUPS, isLocalModel, modelChoiceLabel, resolveCommunityCategory,
@@ -732,6 +733,7 @@ async function hubClick(event) {
 export function initCommunityHub(options) {
   if (actions) return;
   actions = options;
+  initWorkStats();
   const rail = $('communityModeRail');
   if (rail) {
     const observer = new ResizeObserver(placeModeIndicator);

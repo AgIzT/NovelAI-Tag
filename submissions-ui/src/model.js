@@ -103,10 +103,13 @@ export function makeItem(row, statuses, catalog, loggedIn) {
   const category = mine?.category || publicEntry?.path?.[0] || '';
   const imageCount = Number(mine?.imageCount) || publicEntry?.images?.length || 0;
   const likeCount = Number(publicEntry?.likeCount) || 0;
+  const stats = mine?.workStats;
+  const workStats = (status === 'approved' || status === 'merged') && stats
+    && [stats.views, stats.copies].every(n => Number.isSafeInteger(n) && n >= 0) ? stats : null;
   const meta = [category, formatShortDate(row.createdAt), readable && catalog.likesEnabled ? '♡ ' + likeCount : '']
     .filter(Boolean).join(' · ');
   return {
-    row, mine, status, readable, publicEntry, hidden, thumb, title, category, imageCount, likeCount, meta,
+    row, mine, status, readable, publicEntry, hidden, thumb, title, category, imageCount, likeCount, workStats, meta,
     known: Boolean(labels[status]), canManage: status !== 'withdrawn' && status !== 'merged',
     canEdit: status === 'pending' || status === 'approved',
     label: stateLabel(status, mine) || mine?.error || '查询中…',
