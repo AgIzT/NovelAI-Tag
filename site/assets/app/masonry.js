@@ -839,7 +839,7 @@ function estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideT
   const sourceHeight = e.refEntry ? 26 : 0;
   const hasAuthor = Boolean(e.author && communityAuthorKey(e));
   const hasLikes = e.communityFeatures?.likes === true;
-  // 与 community-detail.css 的 hub-body 容器和底栏网格同步。按钮上下各借用 5px 留白。
+  // 与 community-detail.css 的底栏网格同步。底栏最后 5px 已计入 padY，点赞区向上延伸的 5px 不占行高。
   const footGap = hasAuthor || hasLikes || e.workStats || badgeHeight ? (mobileCompact ? 5 : compact ? 7 : 8) : 0;
   const stacked = e.workStats && width - padX * 2 - 2 < 224;
   const footRowHeight = stacked ? (mobileCompact ? 34 : 38) : hasLikes ? 34 : (hasAuthor || e.workStats ? 24 : 0);

@@ -4,8 +4,7 @@ import { atlasIcon, pulseIcon } from '../app/icons.js';
 
 const LIKE_INFO_STORAGE_KEY = 'community-like-info-seen-v1';
 const pendingEntries = new Set();
-const cardLikeCount = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
-const tinyLikeCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 0 });
+const cardLikeCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 0 });
 let likeInfoShownThisSession = false;
 
 function entryKey(entry) {
@@ -39,12 +38,12 @@ function patchLikeButton(button, entry) {
   button.setAttribute('aria-disabled', String(pending));
   const countNode = button.querySelector('[data-like-count]');
   const card = button.classList?.contains('hub-card-like');
-  const label = card ? (count ? cardLikeCount.format(count) : '赞') : String(count);
   if (!countNode) return;
-  if (card && count >= 1000) countNode.dataset.tiny = tinyLikeCount.format(count);
+  const label = card && count >= 10000 ? cardLikeCount.format(count) : String(count);
+  if (card && count >= 1000 && count < 10000) countNode.dataset.tiny = cardLikeCount.format(count);
   else if (card) delete countNode.dataset.tiny;
   if (countNode.textContent === label) return;
-  if (card && (!count || countNode.textContent === '赞' || count >= 10000)) countNode.textContent = label;
+  if (card && count >= 10000) countNode.textContent = label;
   else setRollingNumber(countNode, count, countNode.textContent || null);
 }
 
@@ -64,7 +63,8 @@ export function createLikeButton(entry, className = '', options = {}) {
   button.type = 'button';
   button.className = ['community-like-btn', 'is-pink', 'ui-press', className].filter(Boolean).join(' ');
   button.dataset.likeEntry = key;
-  button.innerHTML = `${atlasIcon('heart')}<span data-like-count></span>`;
+  const content = `${atlasIcon('heart')}<span data-like-count></span>`;
+  button.innerHTML = button.classList.contains('hub-card-like') ? `<span class="hub-like-content">${content}</span>` : content;
   button.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();

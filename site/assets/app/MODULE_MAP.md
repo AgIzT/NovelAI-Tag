@@ -59,7 +59,7 @@
 | `feedback.js` | 加载态、骨架屏与可操作 toast | 骨架屏和 toast 的计时 / 焦点状态 | `utils.js` | 只提供反馈表面，不拥有业务提交 |
 | `feedback-progress.js` | 反馈状态元数据、关闭态判断与公开进度流 | — | — | 浏览器与管理端共享的纯数据契约 |
 | `site-analytics.js` | `setupSiteAnalytics`、`recordSiteEvent`、`beginSiteSearchObservation`、`cancelSiteSearchObservation`、`canReportWorkStats` 与纯测试工厂 `createSiteAnalytics` | 内存队列、限频窗口、请求控制器与搜索观察回调 | `../site-metrics-contract.js` | 组合根初始化，服务确认开启后才发送。DNT/GPC 零发送，不持有业务状态、访客/会话/批次 ID 或持久存储。全站只投递固定事件/分类，作品计数只复用开关和隐私判断 |
-| `../community/work-stats.js` | `initWorkStats` 由 `community-hub.js` 初始化 | 当前详情 ID、待发动作和请求时间，仅在内存 | `site-analytics.js` | 监听灯箱渲染与清空、`copy.js` 的 `community:prompt-copied`。翻同套图不重记，成功复制提示词才记次数。同源 POST 不带凭据。公开列表和作者回执均返回累计值。仅数字变化时 `app.js` 经 `community:updated` 传递 `updatedStats`，`masonry.js` 就地更新图标旁的数字。绘集底栏左侧作者与统计在窄卡分两行，宽卡同排，右侧独立点赞。容器断点和估高分别在 `community-detail.css` 与 `estimateCommunityBodyMetrics`，两处同步修改。底栏不触发整卡操作，`card-depth.js` 在绘集正文上方收起倾斜，`../community/likes.js` 只在卡片把零赞显示为「赞」 |
+| `../community/work-stats.js` | `initWorkStats` 由 `community-hub.js` 初始化 | 当前详情 ID、待发动作和请求时间，仅在内存 | `site-analytics.js` | 监听灯箱渲染与清空、`copy.js` 的 `community:prompt-copied`。翻同套图不重记，成功复制提示词才记次数。同源 POST 不带凭据。公开列表和作者回执均返回累计值。仅数字变化时 `app.js` 经 `community:updated` 传递 `updatedStats`，`masonry.js` 就地更新图标旁的数字。绘集底栏左侧作者与统计在窄卡分两行，宽卡同排，右侧独立点赞。容器断点和估高分别在 `community-detail.css` 与 `estimateCommunityBodyMetrics`，两处同步修改。底栏不触发整卡操作，`card-depth.js` 在绘集正文上方收起倾斜，`../community/likes.js` 在卡片上显示爱心与数字（含 0）。未点赞时默认灰色，悬停仅在图标和数字下显示淡粉底，点亮后只保留实心爱心与同色数字，颜色沿用 `--new` |
 | `../site-metrics-contract.js` | 事件/分类枚举与 `parseSiteMetrics` / `validSiteMetric` | — | — | 前端与 Pages Function 共用；严格拒绝额外字段，不接收正文、路径、错误对象或身份 |
 
 ## 数据、路由、搜索与收藏
