@@ -257,7 +257,7 @@ let actorCookie;
   }
 }
 
-// 每设备 30/10min；第 31 次 429，重复 PUT 仍只产生一条 add 事件。
+// 每个浏览器 60/10min；第 61 次 429，重复 PUT 仍只产生一条 add 事件。
 {
   const rate = makeFixture();
   await seedRecord(rate.bucket, '30000001');
@@ -265,26 +265,29 @@ let actorCookie;
   const first = await likePut(likeContext(rate.env, 'PUT', '30000001', { ip: '198.51.100.30' }));
   await body(first);
   const cookie = cookiePair(first);
-  for (let count = 2; count <= 30; count += 1) {
+  for (let count = 2; count <= 60; count += 1) {
     await body(await likePut(likeContext(rate.env, 'PUT', '30000001', { cookie, ip: '198.51.100.30' })));
   }
   const limited = await likePut(likeContext(rate.env, 'PUT', '30000001', { cookie, ip: '198.51.100.30' }));
   assert.equal(limited.status, 429);
   assert.ok(Number(limited.headers.get('retry-after')) > 0);
+  const undo = await likeDelete(likeContext(rate.env, 'DELETE', '30000001', { cookie, ip: '198.51.100.30' }));
+  assert.equal(undo.status, 429, '取消点赞与点赞共用浏览器额度');
   assert.equal(rate.db.rows('SELECT COUNT(*) AS n FROM engagement_events')[0].n, 1);
 }
 
-// IP 120/10min：无 Cookie DELETE 也受保护，且永不创建 Cookie。
+// 同一 IP 90/10min；第 91 次 429，无 Cookie DELETE 也受保护，且永不创建 Cookie。
 {
   const rate = makeFixture();
   await seedRecord(rate.bucket, '40000001');
-  for (let count = 1; count <= 120; count += 1) {
+  for (let count = 1; count <= 90; count += 1) {
     const response = await likeDelete(likeContext(rate.env, 'DELETE', '40000001', { ip: '198.51.100.40' }));
     await body(response);
     assert.equal(response.headers.get('set-cookie'), null);
   }
   const limited = await likeDelete(likeContext(rate.env, 'DELETE', '40000001', { ip: '198.51.100.40' }));
   assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get('retry-after')) > 0);
 }
 
 // 永久 purge 先写无正文墓碑并撤下投影，再清 D1/媒体/旧副本；清理失败可用同 ID 重试。

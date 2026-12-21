@@ -129,6 +129,14 @@ ${actionsSource}`));
     ['public-a', false, 6], ['public-a', true, 7],
   ]);
 
+  click();
+  finishRequest(new Response('Too Many Requests', { status: 429 }));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(notices.at(-1)?.[0], '点赞频率太高啦，请稍后再试');
+  assert.equal(entries[0].liked, true, '取消点赞被限流后恢复已赞状态');
+  assert.equal(card.count.textContent, '7');
+  assert.equal(button.attributes.get('aria-disabled'), 'false');
+
   // 后台同步仅更新喜欢数时，经 community:updated(likesOnly) 就地同步已渲染按钮。
   document.dispatchEvent(new CustomEvent('community:updated', {
     detail: { likesOnly: true, updatedEntries: [{ id: 'public-a', communityId: 'public-a', liked: false, likeCount: 12 }] },
@@ -138,7 +146,7 @@ ${actionsSource}`));
 
   entries[0].communityFeatures = { likes: false };
   click();
-  assert.equal(requests, 2, '后台关闭喜欢后，已渲染按钮也不能再发请求');
+  assert.equal(requests, 3, '后台关闭喜欢后，已渲染按钮也不能再发请求');
 
   // 与浏览器共用同一份数据模型。Node 不依赖 npm 或 DOM 模拟框架。
   const legacy = [{ id: 'public-a', title: '我的作品' }, { id: 'local', title: '旧标题' }];

@@ -116,8 +116,9 @@ export async function toggleCommunityLike(entry, options = {}) {
   publishLikeState(entry, options);
 
   let confirmed = false;
+  let response;
   try {
-    const response = await fetch(`/api/community-likes/${encodeURIComponent(key)}`, {
+    response = await fetch(`/api/community-likes/${encodeURIComponent(key)}`, {
       method: nextLiked ? 'PUT' : 'DELETE',
       credentials: 'same-origin',
       headers: { Accept: 'application/json' },
@@ -133,8 +134,12 @@ export async function toggleCommunityLike(entry, options = {}) {
   } catch (error) {
     entry.liked = previous.liked;
     entry.likeCount = previous.likeCount;
-    console.warn('共创法典喜欢操作失败', error);
-    toast('喜欢操作未完成，稍后重试', '!');
+    if (response?.status === 429) {
+      toast('点赞频率太高啦，请稍后再试', '');
+    } else {
+      console.warn('共创法典喜欢操作失败', error);
+      toast('喜欢操作未完成，稍后重试', '!');
+    }
   } finally {
     pendingEntries.delete(key);
     publishLikeState(entry, options, confirmed);

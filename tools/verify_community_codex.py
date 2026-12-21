@@ -59,6 +59,7 @@ class Fixtures:
     requests = []
     submitted = None
     fail_api = False
+    limit_likes = False
 
 
 def svg_image(path):
@@ -158,6 +159,8 @@ class Handler(SimpleHTTPRequestHandler):
                                   'bytes': len(body)}
             return self.reply({'ok': True, 'id': 'qa-submitted-local'})
         if self.command in ['PUT', 'DELETE'] and path.startswith('/api/community-likes/'):
+            if Fixtures.limit_likes:
+                return self.reply({'ok': False, 'error': '操作太频繁，稍后再试'}, status=429)
             entry = next((entry for entry in Fixtures.entries if entry['id'] == path.rsplit('/', 1)[-1]), None)
             if not entry:
                 return self.reply({'error': 'not found'}, status=404)
@@ -507,12 +510,19 @@ def main():
 
         def likes_check():
             target = '#lightbox [data-like-entry="qa-community-001"]'
+            Fixtures.limit_likes = True
+            try:
+                click(target)
+                wait_for(cdp, "document.querySelector('#toast.show .toast-message')?.textContent === '点赞频率太高啦，请稍后再试'", 'like rate limit notice')
+                assert cdp.eval(f"document.querySelector({json.dumps(target)})?.getAttribute('aria-pressed')==='false'")
+            finally:
+                Fixtures.limit_likes = False
             click(target)
             wait_for(cdp, f"document.querySelector({json.dumps(target)})?.getAttribute('aria-pressed')==='true'", 'liked')
             assert Fixtures.entries[0]['liked']
             click(target)
             wait_for(cdp, f"document.querySelector({json.dumps(target)})?.getAttribute('aria-pressed')==='false'", 'unliked')
-            return {'putAndDelete': True, 'count': Fixtures.entries[0]['likeCount']}
+            return {'rateLimitNotice': True, 'putAndDelete': True, 'count': Fixtures.entries[0]['likeCount']}
 
         check('existing anonymous likes API', likes_check)
 
