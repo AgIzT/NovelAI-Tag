@@ -28,7 +28,12 @@ async page => {
     await mine.click();
     await sheet.locator('.my-submissions-empty').waitFor();
     const my = [...loads], fromList = await layers();
-    if (initial.length || composer.some(path => /submissions|generated/.test(path))) throw Error('首页或投稿表单提前加载了我的投稿');
+    const shared = '/assets/community/generated/vue-runtime.js';
+    const create = '/assets/community/generated/composer.js';
+    const manage = '/assets/community/generated/my-submissions.js';
+    if (initial.length || !composer.includes(create) || !composer.includes(shared) || composer.includes(manage) ||
+        composer.includes('/assets/community/submit-dialog.js')) throw Error('新投稿加载了多余的面板或旧模板');
+    if (!my.includes(manage) || my.filter(path => path === shared).length !== 1) throw Error('两个面板未复用 Vue');
     if (fromList.join() !== 'mySubmissionsPanel') throw Error('打开历史层异常');
     await sheet.locator('.msb-head [data-ms-new-submit]').click();
     await form.waitFor();
@@ -40,7 +45,7 @@ async page => {
     await tab.goto(url.origin + '/?c=community');
     await mine.click();
     await sheet.locator('.my-submissions-empty').waitFor();
-    if (!loads.includes('/assets/community/generated/my-submissions.js') || !loads.includes('/assets/community/submissions-host.js') ||
+    if (!loads.includes(manage) || !loads.includes(shared) || loads.includes(create) || !loads.includes('/assets/community/submissions-host.js') ||
         loads.includes('/assets/community/my-submissions.js') ||
         loads.some(path => /\/(submit(-dialog)?|compose-(core|display))\.js/.test(path))) throw Error('查看投稿应只加载自己的面板和共享样式');
     const direct = [...loads];
@@ -49,6 +54,8 @@ async page => {
     await mine.click();
     await sheet.waitFor();
     if (loads.length !== direct.length || (await layers()).length !== 1) throw Error('再次打开重复加载或重复压栈');
+    // 原生遮罩在两次 requestAnimationFrame 后才回焦，确认按键由该面板接收。
+    await sheet.locator(':focus').waitFor();
     await tab.keyboard.press('Escape');
     await sheet.waitFor({state:'hidden'});
     const afterEscape = await layers();

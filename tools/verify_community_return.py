@@ -187,7 +187,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     port = find_free_port()
     base = f'http://127.0.0.1:{port}'
-    server = subprocess.Popen(['node', str(ROOT / 'tools' / 'community_hub_preview.mjs'), '--port', str(port), *(['--atlas'] if args.atlas else [])],
+    server = subprocess.Popen(['node', str(ROOT / 'tools' / 'community_hub_preview.mjs'), '--port', str(port), *(['--atlas'] if args.atlas else ['--admin'])],
                               cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     chrome = cdp = None
     profile = TemporaryDirectory()
@@ -249,8 +249,8 @@ def main():
         click('#subConsent'); click('#subGo')
         wait("document.querySelector('#subSuccess')?.hidden===false", 'real submit')
         click('#subSuccess [data-my-submissions-open]')
-        wait("document.querySelector('.my-submissions-list')?.innerText.includes('待审核')", 'owner sees pending')
-        item_id = cdp.eval("document.querySelector('[data-my-submission-id]').dataset.mySubmissionId")
+        wait("Boolean(document.querySelector('.msb-card .state-pending'))", 'owner sees pending')
+        item_id = cdp.eval("document.querySelector('.msb-card[data-ms-drawer]').dataset.msDrawer")
         assert item_id
         def moderate(key):
             visit('/review.html')
@@ -262,7 +262,7 @@ def main():
             row = '[data-pick-id="' + item_id + '"]'
             click(row)
             wait("document.querySelector('.detail-heading h2')?.textContent === " + json.dumps(title), 'right pending item')
-            assert '已验证原图参数 2/2' in cdp.eval("document.querySelector('.review-signals').innerText")
+            assert '已验证原图参数 2/2' in cdp.eval("document.querySelector('#detail .review-signals').innerText")
             cdp.eval("document.activeElement.blur();document.dispatchEvent(new KeyboardEvent('keydown',{key:" + json.dumps(key) + ",bubbles:true}))")
             wait('!document.querySelector(' + json.dumps(row) + ')','approval removes pending row')
             check_no_errors(cdp)
@@ -281,7 +281,8 @@ def main():
         def open_mine():
             visit('/?c=community')
             click('#communityHubNav [data-my-submissions-open]')
-            wait("Boolean(document.querySelector('[data-owner-action=withdraw]'))",'current owner credential')
+            click(f'.msb-card[data-ms-drawer="{item_id}"]')
+            wait("Boolean(document.querySelector('.msb-drawer [data-owner-action=withdraw]'))", 'current owner credential')
         moderate('f')
         posts = cdp.eval("(async()=>await (await fetch('/api/community')).json())()")
         published = next(entry for entry in posts['entries'] if entry['id'] == item_id)
@@ -313,11 +314,21 @@ def main():
         screenshot(cdp, OUT, 'approved-item')
         open_mine()
         click('[data-owner-action=edit]')
-        fill('[data-owner-comment]', '修改说明，回到待审。')
-        click('[data-owner-action=confirm-edit]')
-        wait("document.querySelector('.my-submissions-list').innerText.includes('待审核')",'approved edit goes pending')
-        assert_return(False)
-        moderate('a')
+        wait("Boolean(document.querySelector('#ownerEditComment'))", 'open amendment form')
+        fill('#ownerEditComment', '修改说明，等待审核。')
+        click('[data-owner-action=save]')
+        wait("document.querySelector('.owner-revision')?.innerText.includes('修改待审核')", 'amendment goes pending')
+        # 修改待审时原版继续公开。由一次性预览库中的修改审核接口放行。
+        assert_return(True)
+        result = cdp.eval("""(async id => {
+            const base = '/api/admin/v2/amendments';
+            const headers = {'Content-Type':'application/json',Authorization:'Bearer community-demo'};
+            const data = await (await fetch(base, {headers})).json();
+            const work = data.items.find(item => item.id === id);
+            const body = JSON.stringify({id, amendmentId:work.amendment.id});
+            return (await fetch(base+'/approve', {method:'POST',headers,body})).status;
+        })(""" + json.dumps(item_id) + ")")
+        assert result == 200
         assert_return(True)
         open_mine()
         click('[data-owner-action=withdraw]'); click('[data-owner-action=confirm-withdraw]')

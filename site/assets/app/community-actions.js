@@ -55,10 +55,11 @@ function renderLightboxLike(entry) {
 export async function ensureDialogs() {
   if (!dialogsPromise) {
     dialogsPromise = Promise.all([
-      import('../community/submit-dialog.js'),
       import('../community/submit.js'),
-    ]).then(async ([fragment, submit]) => {
-      await fragment.mountSubmitDialog();
+      import('../community/dialog-shared.js').then(dialogs => dialogs.loadDialogStyles()),
+    ]).then(async ([submit]) => {
+      // 旧标签页可能仍拿到依赖 HTML 模板的旧版 submit.js。
+      if (!submit.mountSubmitDialog) await (await import('../community/submit-dialog.js')).mountSubmitDialog();
       submit.initSubmitDialog({
         onSubmitted: () => submissionsPromise?.then(panel => panel.refreshOpenMySubmissions()).catch(() => {}),
       });
@@ -134,6 +135,7 @@ async function openAction(button, kind) {
   try {
     if (kind === 'submit') {
       const { submit } = await ensureDialogs();
+      if (navigation !== getHistoryNavigationVersion()) return;
       submit.openSubmitDialog(button);
       return;
     }

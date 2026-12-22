@@ -21,7 +21,8 @@ async page => {
     const imagesInPanel = sheet.locator('img[src*="restricted"]');
     await tab.route('**/api/account/me', route => route.fulfill({json:{ok:true,user}}));
     await tab.route('**/api/account/submissions', route => route.fulfill({json:{ok:true,userId:user.id,submissions:[item]}}));
-    await tab.route('**/api/community', route => route.fulfill({json:{entries:[],features:{nsfwZone:true,likes:false}}}));
+    await tab.route('**/api/community?view=public', route => route.fulfill({json:{entries:[],features:{nsfwZone:true,likes:false}}}));
+    await tab.route('**/api/community?view=my-likes', route => route.fulfill({json:{available:false,ids:[]}}));
     await tab.route('**/api/community-owner', route => {
       if (route.request().postDataJSON().action !== 'draft') { errors.push('不应写入'); return route.abort(); }
       return route.fulfill({json:{ok:true,...item, scope:'full',fields:{title:item.title,category:'场景',comment:'',tags:[],coverIndex:0,anonymous:false},

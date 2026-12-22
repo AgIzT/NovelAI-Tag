@@ -51,7 +51,7 @@ async page => {
     writes.push(action);
     if (action === 'edit') {
       if (Object.keys(diff).sort().join() !== 'anonymous,category,coverIndex,title' || !diff.anonymous ||
-          diff.category !== '人物' || diff.coverIndex !== 1 || diff.title !== '修订版') errors.push('错误的修改字段 ' + JSON.stringify(diff));
+          diff.category !== '服装穿搭' || diff.coverIndex !== 1 || diff.title !== '修订版') errors.push('错误的修改字段 ' + JSON.stringify(diff));
       work.category = diff.category;
       work.anonymous = true;
       work.amendment = {state:'pending', stage:'manual', fields:['title'], draft:{title:diff.title}};
@@ -89,7 +89,7 @@ async page => {
     await panel.locator('#ownerEditTitle').fill('修订版');
     check(await panel.locator('#ownerEditPrompt').count() === 0, '公开稿提示词应只读');
     await panel.locator('[data-cover="1"]').click();
-    await panel.locator('[data-cat="人物"]').click();
+    await panel.locator('[data-cat="服装穿搭"]').click();
     await panel.locator('[data-anon="1"]').click();
     const note = await panel.locator('[data-edit-note]').innerText();
     check(note.includes('分类、封面、署名保存后立即生效') && note.includes('标题审核通过后更新'), '修改提示错误 ' + note);

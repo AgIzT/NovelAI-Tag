@@ -1,7 +1,7 @@
 // 投稿图片逐张上传、每日篇数：node tools/test_submission_upload.mjs
 // 25 张、单张 50 MB 边界、传坏和断点续传、重复提交、残留清理、流式认参数、账号和未登录的每日篇数、第 5 篇提醒。
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { dailyReminder } from '../site/assets/community/compose-send.js';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
 import { readMigrations } from './sqlite-d1-test-harness.mjs';
 import { storeDb } from './store-test-env.mjs';
@@ -278,10 +278,7 @@ const single = async n => [await image(png({ n }), jpg(n))];
 
 /* ---- 投稿页：第 5 篇提醒一次，其余不提醒 ---- */
 {
-  const source = (await readFile(new URL('../site/assets/community/submit.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
-  const from = source.indexOf('function dailyReminder()');
-  const reminder = (counts, limit = 8) => new Function('DAILY_SUBMISSIONS', 'todays', source.slice(from, source.indexOf('\n}\n', from) + 2) + 'return dailyReminder();')(
-    DAILY_SUBMISSIONS, counts.map(count => ({ count, limit, remaining: limit - count })));
+  const reminder = (counts, limit = 8) => dailyReminder(counts.map(count => ({ count, limit, remaining: limit - count })));
   assert.equal(reminder([5]), '今天已经投了 5 篇，谢谢分享！为了防止刷稿，目前每个账号每天最多投 8 篇，撤回的也算在内。今天还可以投 3 篇。');
   assert.match(reminder([4, 5, 6]), /^今天已经投了 6 篇.*还可以投 2 篇。$/, '逐张投稿跨过第 5 篇也提醒');
   assert.match(reminder([5, 6, 7, 8]), /明天 0 点后可以继续投。$/);

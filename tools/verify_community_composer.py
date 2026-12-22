@@ -1,6 +1,7 @@
 """Loopback-only browser regression for the community composer and review UI."""
 import argparse
 import base64
+import hashlib
 import json
 import struct
 import sys
@@ -20,6 +21,7 @@ OUT = ROOT / 'output' / 'playwright' / 'community-composer'
 TOPIC = {'title': '', 'tag': '', 'revision': ''}
 POSTS = []
 JOB = {}
+UPLOADS = {}
 PRIVATE = {}
 ACCOUNT = {'id': 'composer-account', 'emailMasked': 'dr***@example.org', 'uid': 1}
 account_signed_in = False
@@ -83,23 +85,39 @@ class Server(Handler):
             return self.reply({'ok': True, 'previewCatalog': True, 'items': rows})
         return super().do_GET()
 
+    def do_PUT(self):
+        assert urlparse(self.path).path == '/api/submit-upload'
+        key, part = self.headers['Idempotency-Key'], self.headers['X-Upload-Part']
+        raw = self.rfile.read(int(self.headers['content-length']))
+        meta = UPLOADS[key].pop(part)
+        assert len(raw) == meta['size'] and hashlib.sha256(raw).hexdigest() == meta['sha256']
+        if part.endswith('.preview'):
+            assert self.headers['content-type'] == 'image/webp'
+            assert raw.startswith(b'RIFF') and raw[8:12] == b'WEBP'
+        else:
+            assert part.endswith('.original') and raw.startswith(b'\x89PNG')
+        return self.reply({'ok': True})
+
     def do_POST(self):
         global TOPIC, account_signed_in
         path = urlparse(self.path).path
         body = self.rfile.read(int(self.headers.get('content-length', 0)))
+        if path == '/api/submit-upload':
+            key = self.headers['Idempotency-Key']
+            data = json.loads(body)
+            assert key not in JOB and data['images']
+            missing = {f'{i}.{kind}': image[kind] for i, image in enumerate(data['images'])
+                       for kind in ('preview', 'original')}
+            UPLOADS[key] = missing
+            return self.reply({'ok': True, 'missing': list(missing)})
         if path == '/api/submit':
             mail = BytesParser(policy=policy.default).parsebytes(
                 ('Content-Type: ' + self.headers['Content-Type'] + '\r\n\r\n').encode() + body)
-            previews = [part for part in mail.iter_parts()
-                        if part.get_param('name', header='content-disposition') == 'images']
-            assert previews
-            for index, preview in enumerate(previews, 1):
-                raw = preview.get_payload(decode=True)
-                assert preview.get_content_type() == 'image/webp' and preview.get_filename() == f'{index}.webp'
-                assert raw.startswith(b'RIFF') and raw[8:12] == b'WEBP'
+            assert not any(p.get_filename() for p in mail.iter_parts()), '图片在独立上传接口传送'
             fields = {p.get_param('name', header='content-disposition'): p.get_payload(decode=True).decode()
                       for p in mail.iter_parts() if not p.get_filename()}
             key = fields['requestKey']
+            assert fields['uploaded'] == '1' and key == self.headers['Idempotency-Key'] and not UPLOADS[key]
             POSTS.append(fields)
             if fields['prompt'] == 'fixture rejects this work':
                 return self.reply({'error': '这张图的参数无法保存'}, status=400)
@@ -144,10 +162,17 @@ class Server(Handler):
             else:
                 assert account_signed_in and data['id'] in ACCOUNT_WORKS
             status = PRIVATE[data['id']]
+            if data['action'] == 'draft':
+                approved = status['status'] == 'approved'
+                fields = dict(title=status['title'], comment=status['comment'], category='整图分享',
+                              tags=[], coverIndex=0, anonymous=True)
+                return self.reply(dict(ok=True, id=data['id'], status=status['status'], scope='amend' if approved else 'full',
+                                       fields=fields, published=fields if approved else None, images=[],
+                                       prompt='landscape', negative='', limits=dict(title=60, tags=8, comment=500, prompt=8000, negative=8000)))
             if data['action'] == 'withdraw':
                 status['status'] = 'withdrawn'
             if data['action'] == 'edit':
-                status.update(comment=data['comment'], status='pending')
+                status.update(comment=data['fields']['comment'], status='pending')
             return self.reply(dict(ok=True, id=data['id'], **status))
         if path.startswith('/api/admin/community/'):
             action = path.rsplit('/', 1)[-1]
@@ -296,14 +321,11 @@ def main(out=OUT):
         screenshot(cdp, out, 'set-editor')
         click('[data-mode="batch"]')
         assert cdp.eval("document.querySelectorAll('.compose-batch-row').length===2")
-        assert cdp.eval("document.querySelector('.compose-main').hidden && [...document.querySelectorAll('[data-batch-field=prompt]')].every(el=>el.offsetWidth>0)")
-        assert image_event('#submitMask', 'paste', 2)
-        wait_for(cdp, "document.querySelectorAll('.compose-batch-row').length===3", 'three images within guest hourly limit')
+        assert cdp.eval("!document.querySelector('.compose-main:not([hidden])') && [...document.querySelectorAll('[data-batch-field=prompt]')].every(el=>el.offsetWidth>0)")
         assert cdp.eval("document.querySelector('#subBatchLimit').hidden")
-        assert image_event('#submitMask', 'paste', 3)
-        wait_for(cdp, "document.querySelectorAll('.compose-batch-row').length===4", 'four images exceed guest hourly limit')
-        assert cdp.eval("!document.querySelector('#subBatchLimit').hidden && document.querySelector('#subBatchLimit').textContent.includes('3 篇')")
-        click('[data-batch-index="3"] [data-remove]')
+        assert image_event('#submitMask', 'paste', 2)
+        wait_for(cdp, "document.querySelectorAll('.compose-batch-row').length===3", 'three images exceed guest daily limit')
+        assert cdp.eval("!document.querySelector('#subBatchLimit').hidden && document.querySelector('#subBatchLimit').textContent.includes('2 篇')")
         click('[data-batch-index="2"] [data-remove]')
         assert cdp.eval("document.querySelector('#subBatchLimit').hidden")
         fill('[data-batch-index="1"] [data-batch-field=prompt]', 'landscape 2 edited')
@@ -325,7 +347,7 @@ def main(out=OUT):
         assert json.loads(POSTS[0]['imagesMeta'])[0]['characterPrompts'][1]['negative'] == 'second uc'
         assert POSTS[1]['prompt'] == 'landscape 2 edited' and POSTS[1]['category'] == '构图动作' and POSTS[0]['model'] == 'NAI v4.5'
         click('#subSuccess [data-my-submissions-open]')
-        wait_for(cdp, "document.querySelectorAll('[data-owner-action=edit]').length===2", 'private status')
+        wait_for(cdp, "document.querySelectorAll('.msb-card .state-pending').length===2", 'private status')
         assert cdp.eval("[...document.querySelectorAll('.compose-owner-thumb')].every(el=>el.tagName==='IMG' && el.src.startsWith('data:image/jpeg;base64,'))")
         click('[data-my-submissions-close]')
         navigate(cdp, base + '/?c=community')
@@ -352,20 +374,24 @@ def main(out=OUT):
         click('[data-close-submit]')
         wait_for(cdp, "!document.querySelector('#submitMask.show')", 'close pasted draft')
         click('#communityHubNav [data-my-submissions-open]')
-        wait_for(cdp, "document.querySelectorAll('[data-owner-action=edit]').length===2", 'reopen private status')
+        wait_for(cdp, "document.querySelectorAll('.msb-card .state-pending').length===2", 'reopen private status')
         PRIVATE['owned-1']['status'] = 'approved'
         Fixtures.entries.append(dict(fixture_entry(13, '刚公开的我的投稿'), id='owned-1'))
         cdp.eval("window.dispatchEvent(new Event('focus'))")
-        wait_for(cdp, "document.querySelector('[data-my-submission-id=owned-1]:not(:disabled) em')?.textContent==='已公开'", 'open private receipt refreshes on approval')
+        wait_for(cdp, "document.querySelector('[data-ms-drawer=owned-1] .msb-media-status')?.textContent==='已公开'", 'open private receipt refreshes on approval')
+        click('[data-ms-drawer=owned-2]')
         click('[data-owner-action=edit]')
-        fill('[data-owner-comment]', '改后的说明')
+        wait_for(cdp, "Boolean(document.querySelector('#ownerEditComment'))", 'pending edit form')
+        cdp.eval("document.querySelector('#ownerEditComment').focus()")
+        fill('#ownerEditComment', '改后的说明')
         Fixtures.entries.append(fixture_entry(11, '编辑期间获准的新作品'))
-        cdp.eval("window.dispatchEvent(new Event('focus'))")
+        # 紧邻的 focus 会被合并。模拟另一篇投稿刚更新，走主站的强制刷新入口。
+        cdp.eval("document.dispatchEvent(new CustomEvent('community:owner-changed'))")
         wait_for(cdp, "(async()=>{const {state}=await import('/assets/app/state.js');return state.codex?.entries.some(e=>e.id==='qa-community-011')})()", 'public refresh while typing')
-        assert cdp.eval("document.activeElement===document.querySelector('[data-owner-comment]') && document.activeElement.value==='改后的说明'"), 'public refresh must preserve the focused comment draft'
-        cdp.eval("document.querySelector('[data-owner-action=confirm-edit]').focus()")
-        click('[data-owner-action=confirm-edit]')
-        wait_for(cdp, "document.querySelector('[data-owner-message]').textContent.includes('已更新')", 'private edit')
+        assert cdp.eval("document.activeElement===document.querySelector('#ownerEditComment') && document.activeElement.value==='改后的说明'"), 'public refresh must preserve the focused comment draft'
+        cdp.eval("document.querySelector('[data-owner-action=save]').focus()")
+        click('[data-owner-action=save]')
+        wait_for(cdp, "document.querySelector('[data-owner-message]').textContent.includes('已保存修改')", 'private edit')
         assert cdp.eval("document.activeElement.matches('[data-owner-action=edit]')"), 'saving returns keyboard focus to the edited work'
         click('[data-owner-action=withdraw]')
         click('[data-owner-action=confirm-withdraw]')
@@ -390,7 +416,7 @@ def main(out=OUT):
         click('#subConsent')
         click('#subGo')
         wait_for(cdp, "document.querySelector('[data-bind-submission]')?.offsetWidth>0", 'explicit success claim button')
-        assert cdp.eval("document.querySelector('#subClaimNote')?.textContent.includes('公开页面沿用原署名') && !document.querySelector('#subClaimNote').hidden"), 'receipt explains what is public after claim'
+        assert cdp.eval("document.querySelector('#subClaimNote')?.textContent.includes('公开页面改用账号署名') && !document.querySelector('#subClaimNote').hidden"), 'receipt explains what is public after claim'
         click('[data-bind-submission]')
         fill('#accountEmailInput', 'draft@example.org')
         click('#accountDialog [data-send]')
@@ -401,13 +427,16 @@ def main(out=OUT):
         assert CLAIMS == [[{'id': 'owned-3', 'status': 'linked'}]], CLAIMS
         click('#subSuccess [data-my-submissions-open]')
         wait_for(cdp, "document.querySelector('[data-claim-action=claim]')?.offsetWidth>0", 'local and cross-device works')
-        assert cdp.eval("document.querySelector('[data-claim-card]').textContent.includes('公开页面沿用原署名')"), 'bulk claim explains what is public'
+        assert cdp.eval("document.querySelector('[data-claim-card]').textContent.includes('公开页面改用账号署名')"), 'bulk claim explains what is public'
         assert cdp.eval("document.querySelectorAll('.compose-owner-record').length===4")
         click('[data-owner-filter=rejected]')
-        assert cdp.eval("document.querySelectorAll('.compose-owner-record').length===1 && document.querySelector('.my-submissions-list').textContent.includes('缺少说明')")
+        assert cdp.eval("document.querySelectorAll('.compose-owner-record').length===1")
+        click('[data-ms-drawer=remote-only]')
+        assert cdp.eval("document.querySelector('.msb-drawer').textContent.includes('缺少说明')")
         click('[data-owner-action=withdraw][data-id=remote-only]')
         click('[data-owner-action=confirm-withdraw]')
         wait_for(cdp, "document.querySelector('[data-owner-message]').textContent.includes('已撤回')", 'session-only withdrawal')
+        click('[data-ms-drawer-close]')
         click('[data-owner-filter=""]')
         click('[data-claim-action=claim]')
         wait_for(cdp, "document.querySelector('[data-claim-report]').textContent.includes('已在另一个账号下') && !document.querySelector('[data-claim-action=claim]')", 'manual claim outcomes')
@@ -693,6 +722,11 @@ def main(out=OUT):
         }, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         print('PASS atlas and site search, local inspection, gallery drafts, batch retry, account login with draft, claim, filters, session withdrawal, topic, review hotkeys, mobile controls')
         return 0
+    except Exception:
+        if cdp:
+            screenshot(cdp, out, 'failure')
+            print('投稿状态', cdp.eval("document.querySelector('#subErr')?.textContent"), '已提交请求', len(POSTS))
+        raise
     finally:
         if cdp: cdp.close()
         chrome.terminate()

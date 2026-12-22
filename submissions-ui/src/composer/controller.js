@@ -1,0 +1,138 @@
+import { computed, nextTick, reactive, shallowRef, watch } from 'vue';
+import { submissionAccountState } from '@site/app/account-slots.js';
+import { createAccess } from './access.js';
+import { createDelivery } from './delivery.js';
+import { DEFAULT_COMMUNITY_CATEGORY } from '@site/community/constants.js';
+import { DAILY_SUBMISSIONS } from '@site/community/submission-limits.js';
+import { createImageQueue } from '@site/community/compose-files.js';
+import { toast } from '@site/app/feedback.js';
+import { batchLimitText, canRemove, emptyDraft, needsReplacement, removeImage, sourceOf } from './draft.js';
+
+export function createComposer(root, bridge) {
+  const p = reactive({
+    ...emptyDraft(DEFAULT_COMMUNITY_CATEGORY),
+    account: shallowRef(submissionAccountState()), context: shallowRef({}), pending: shallowRef(null), removing: shallowRef(null),
+    generation: 0, draftId: 0, busy: false, parsing: 0, busyNote: '', success: false,
+    successNote: '', reminder: '', unlinked: shallowRef([]), binding: false,
+    zone: 'sfw', zoneOpen: false, zoneRulesOpen: false,
+    current: computed(() => p.files[p.activeIndex]),
+    entry: computed(() => p.mode === 'batch' ? p.current : p.shared),
+    hasSource: computed(() => Boolean(p.context.prompt || p.context.negative || p.context.characterPrompts?.length)),
+    sealed: computed(() => p.busy || Boolean(p.frozenGroup) || p.files.some(item => item.frozen)),
+    fixed: computed(() => p.sealed || p.files.some(item => item.submitted)),
+    remaining: computed(() => p.files.filter(item => !item.submitted).length),
+    progress: computed(() => p.files.map((item, i) => {
+      const note = item.submitted ? '已提交' : item.error;
+      return note ? '图 ' + (i + 1) + ' · ' + note : '';
+    }).filter(Boolean).join('\n')),
+  });
+  const batchLimit = computed(() => batchLimitText(p, DAILY_SUBMISSIONS));
+  const addFiles = createImageQueue(p);
+  const access = createAccess(p, bridge);
+  const delivery = createDelivery(p, root, bridge, reset, focus);
+
+  async function focus(selector, preventScroll = true) {
+    const session = p.generation;
+    await nextTick();
+    if (p.generation !== session || !bridge.active()) return;
+    root.querySelector(selector)?.focus({ preventScroll });
+  }
+  // 首张图就绪时加图按钮更换位置，最后一个名额占满后它会禁用。
+  watch(() => [p.files.length, p.fixed], () => {
+    if (document.activeElement?.id !== 'subDrop') return;
+    void focus(p.fixed || p.files.length >= bridge.limit ? '[data-close-submit]' : '#subDrop');
+  });
+
+  function reset() {
+    for (const item of p.files) URL.revokeObjectURL(item.url);
+    Object.assign(p, emptyDraft(DEFAULT_COMMUNITY_CATEGORY));
+    p.removing = null;
+    p.draftId++;
+  }
+  function applySource(source) {
+    p.context = source || {};
+    p.tags = source?.topic || '';
+  }
+  function open(options = {}) {
+    access.openAccess();
+    delivery.showForm();
+    p.pending = null;
+    p.removing = null;
+    const source = sourceOf(options);
+    if (source && !p.fixed) {
+      if ((p.files.length || p.parsing) && needsReplacement(p.context, source)) {
+        p.pending = options;
+        void focus('[data-draft-keep]');
+        return;
+      }
+      if (!p.files.length) applySource(source);
+    } else if (!source && !p.files.length && !p.busy) applySource(null);
+    if (options.files?.length) void addFiles(options.files);
+  }
+  function close() {
+    p.generation++;
+    p.pending = null;
+    p.removing = null;
+    p.binding = false;
+  }
+  function decideSource(replace) {
+    const next = p.pending;
+    p.pending = null;
+    if (replace && next && !p.fixed) {
+      p.generation++;
+      reset();
+      applySource(sourceOf(next));
+      if (next.files?.length) void addFiles(next.files);
+    }
+    void focus('#subDrop');
+  }
+  function clearSource() {
+    if (p.sealed) return;
+    applySource(null);
+    void focus('#subDrop');
+  }
+
+  function setCover() {
+    if (p.fixed || p.mode !== 'set' || !p.current || p.activeIndex === 0) return;
+    const [next] = p.files.splice(p.activeIndex, 1);
+    p.files.unshift(next);
+    p.activeIndex = 0;
+    void focus('[data-pick="0"]');
+    toast('已设为封面');
+  }
+  function setMode(mode) {
+    if (p.fixed || p.mode === mode) return;
+    p.mode = mode;
+    p.invalid = null;
+    p.error = '';
+  }
+  function remove(index, trigger) {
+    if (p.pending || !canRemove(p, p.files[index])) return;
+    if (trigger && (trigger.matches('.compose-remove-current') || matchMedia('(pointer: coarse)').matches)) {
+      p.removing = { index, key: p.files[index].requestKey, trigger };
+      void focus('[data-remove-cancel]');
+      return;
+    }
+    removeImage(p, index);
+    if (p.files.length && p.files.every(image => image.submitted)) { delivery.finish(); return; }
+    if (!p.files.length) reset();
+    const next = Math.min(index, p.files.length - 1);
+    void focus(!p.files.length ? '#subDrop' : p.mode === 'batch'
+      ? `[data-batch-index="${next}"] [data-batch-field="title"]:enabled` : `[data-pick="${p.activeIndex}"]`, false);
+  }
+  async function decideRemoval(confirm) {
+    const choice = p.removing;
+    p.removing = null;
+    if (!choice) return;
+    if (confirm && p.files[choice.index]?.requestKey === choice.key) {
+      remove(choice.index);
+      return;
+    }
+    await nextTick();
+    if (bridge.active() && choice.trigger.isConnected) choice.trigger.focus({ preventScroll: true });
+  }
+  return {
+    p, bridge, open, close, ...access, ...delivery, decideSource, clearSource,
+    addFiles, remove, decideRemoval, setCover, setMode, batchLimit,
+  };
+}

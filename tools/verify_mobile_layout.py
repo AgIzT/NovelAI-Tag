@@ -377,9 +377,19 @@ def s_composer(sw: Sweep) -> None:
     wait_for(sw.cdp, "Boolean(document.querySelector('#subFile'))", 'composer opens')
     sw.cdp.eval(f"({ADD_DEMO_FILES})('#subFile', 3)")
     wait_for(sw.cdp, "Boolean(document.querySelector('#subWork') && !document.querySelector('#subWork').hidden)", 'composer files')
-    settle(sw.cdp, 900)
-    # 套图模式选中第 2 张，「设为封面」才会出现
-    sw.cdp.eval("document.querySelector('[data-mode=set]')?.click(); document.querySelectorAll('#subPreviews .sub-select')[1]?.click(); true")
+    wait_for(sw.cdp, "document.querySelectorAll('#subPreviews .sub-select').length === 3", 'three previews')
+    settle(sw.cdp, 300)
+    # 直接调 click() 检不出移除按钮盖住缩略图中心。点实际坐标，确认仍有三张且选中了第二张。
+    point = sw.cdp.eval("""(() => {
+      const el = document.querySelectorAll('#subPreviews .sub-select')[1];
+      const r = el.getBoundingClientRect();
+      return {x:r.left + r.width / 2, y:r.top + r.height / 2};
+    })()""")
+    sw.cdp.command('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [point]})
+    sw.cdp.command('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+    wait_for(sw.cdp, """document.querySelectorAll('#subPreviews .sub-select').length === 3 &&
+             document.querySelector('#subPreviews [data-pick="1"]')?.getAttribute('aria-pressed') === 'true' &&
+             document.querySelector('#subSetCover')?.offsetWidth > 0""", 'tap selects second thumbnail')
     settle(sw.cdp, 500)
     sw.measure('composer')
     sw.cdp.eval("document.querySelector('[data-mode=batch]')?.click(); true")

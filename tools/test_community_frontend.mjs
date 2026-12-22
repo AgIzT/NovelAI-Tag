@@ -1,9 +1,8 @@
 // 社区绘集与管理端前端中危修复回归：node tools/test_community_frontend.mjs
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-
-const asDataModule = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
-const stripImports = source => source.replace(/^import[\s\S]*?;\r?\n/gm, '');
+import { createImageQueue } from '../site/assets/community/compose-files.js';
+import { SUBMISSION_LIMITS } from '../site/assets/community/submission-limits.js';
+import { emptyDraft } from '../submissions-ui/src/composer/draft.js';
 
 // 线上先区分真实空广场和损坏的成功响应，恢复后应重新读实时列表。
 {
@@ -18,102 +17,38 @@ const stripImports = source => source.replace(/^import[\s\S]*?;\r?\n/gm, '');
   assert.equal((await source.load()).entries[0].id, 'recovered');
 }
 
-// addFiles 的所有入口共用 Promise 队列：第二批要等第一批完成，并且不能越过张数上限；超过单张上限的图当场说明、不收。
+// 拖放和选图共用同一队列。首批读取时第二批不能插队，大图拒绝后继续收图。
 {
-  const nativeURL = globalThis.URL;
-  const submitSource = await readFile(new URL('../site/assets/community/submit.js', import.meta.url), 'utf8');
   const started = [];
+  const p = { ...emptyDraft('整图分享'), parsing: 0, generation: 1 };
   let releaseFirst;
   const firstGate = new Promise(resolve => { releaseFirst = resolve; });
-  const previews = {
-    children: [],
-    set innerHTML(_value) { this.children = []; },
-    appendChild(node) { this.children.push(node); },
-  };
-  const errorBox = { textContent: '' };
-  const promptSource = { className: '', textContent: '' };
-  const elements = new Map([
-    ['#subPreviews', previews],
-    ['#subMore', {open: false}],
-    ['#subErr', errorBox],
-    ['#subPromptSrc', promptSource],
-    ['#subPrompt', { value: '' }],
-    ['#subNegative', { value: '' }],
-  ]);
-  globalThis.__communitySubmitTest = {
-    readImageParams: async file => {
-      started.push(file.name);
-      if (file.name === '1.png') await firstGate;
-      return null;
-    },
-    $: selector => elements.get(selector) || null,
-  };
-  globalThis.URL = {
-    createObjectURL: blob => `blob:${blob.name}`,
-    revokeObjectURL: () => {},
-  };
-  globalThis.createImageBitmap = async file => ({ width: 20, height: 10, name: file.name, close: () => {} });
-  globalThis.document = {
-    activeElement: null,
-    createElement(tag) {
-      if (tag === 'canvas') {
-        return {
-          width: 0,
-          height: 0,
-          getContext() {
-            return { fillStyle: '', fillRect: () => {}, drawImage: bitmap => { this.bitmap = bitmap; } };
-          },
-          toBlob(callback) { callback({ size: 1, name: this.bitmap?.name || '' }); },
-        };
-      }
-      const listeners = {};
-      const button = { addEventListener: (type, listener) => { listeners[type] = listener; } };
-      return {
-        className: '',
-        innerHTML: '',
-        querySelector: selector => selector === 'button' ? button : null,
-      };
-    },
-  };
-  let source = stripImports(submitSource);
-  // This fixture isolates serialized file processing. The browser suite covers card rendering.
-  source = source.replace('function paint() {', 'function paint() { $("#subPreviews").children = files.slice(); return;');
-  source = `
-import {encodeSubmissionPreview, imageDraft} from '${new nativeURL('../site/assets/community/compose-core.js', import.meta.url).href}';
-const closeMask = () => {};
-const isMaskOpen = () => false;
-const openMask = () => {};
-const trapFocus = () => {};
-const toast = () => {};
-const DEFAULT_COMMUNITY_CATEGORY = '随手分享';
-const LIMITS = { imageBytes: 1e9, prompt: 1000, negative: 1000 };
-const SUBMISSION_LIMITS = { imageCount: 6 };
-const describeUpload = async () => ({});
-const oversizeMessage = file => file.size > 50 ? file.name + ' 太大' : '';
-const SUBMIT_CATEGORIES = ['随手分享'];
-const SUBMIT_DISABLED = false;
-const SUBMIT_DISABLED_MESSAGE = '';
-const readImageParams = globalThis.__communitySubmitTest.readImageParams;
-const $ = globalThis.__communitySubmitTest.$;
-const $$ = () => [];
-const escHtml = value => String(value == null ? '' : value);
-${source}
-`;
-  const { addFiles } = await import(asDataModule(source));
-  const makeFile = index => ({ name: `${index}.png`, type: 'image/png', size: 1 });
-  const firstBatch = addFiles([1, 2, { ...makeFile('big'), size: 51 }, 3, 4, 5, 6].map(one => typeof one === 'number' ? makeFile(one) : one));
-  const secondBatch = addFiles([makeFile(7)]);
+  const addFiles = createImageQueue(p, async file => {
+    started.push(file.name);
+    if (file.name === '1.png') await firstGate;
+    return { detected:null, blob:new Blob(['preview']) };
+  });
+  const makeFile = index => ({ name:`${index}.png`, type:'image/png', size:1 });
+  const limit = SUBMISSION_LIMITS.imageCount;
+  const large = { ...makeFile('big'), size:SUBMISSION_LIMITS.origBytes + 1 };
+  const first = addFiles([makeFile(1), large, makeFile(2)]);
   await Promise.resolve();
-  assert.deepEqual(started, ['1.png'], '第二个入口不能在第一批处理中插队');
+  assert.deepEqual(started, ['1.png']);
   releaseFirst();
-  await Promise.all([firstBatch, secondBatch]);
-  assert.deepEqual(started, ['1.png', '2.png', '3.png', '4.png', '5.png', '6.png']);
-  assert.equal(previews.children.length, 6);
-  assert.equal(errorBox.textContent, '图片最多 6 张');
-  await addFiles([{ ...makeFile('big'), size: 51 }]);
-  assert.equal(errorBox.textContent, '图片最多 6 张', '已满时先说已满');
-  globalThis.URL = nativeURL;
-  delete globalThis.__communitySubmitTest;
+  await first;
+  assert.match(p.error, /big\.png.*50 MB/, '同一批后续图片成功不掩盖超限原因');
+  const more = Array.from({length:limit - 2}, (_, i) => makeFile(i+3));
+  const second = addFiles(more);
+  const third = addFiles([makeFile(limit+1)]);
+  assert.equal(p.parsing, 2);
+  await Promise.all([second, third]);
+  assert.deepEqual(started, Array.from({length:limit}, (_,i) => (i+1)+'.png'));
+  assert.equal(p.files.length, limit);
+  assert.equal(p.parsing, 0);
+  assert.equal(p.error, '图片最多 ' + limit + ' 张');
+  await addFiles([large]);
+  assert.equal(p.error, '图片最多 ' + limit + ' 张', '已满时先说已满');
+  for (const item of p.files) URL.revokeObjectURL(item.url);
 }
 
 // 管理口令仅保留在当前浏览器会话；加载和退出都清掉旧版 localStorage 残留。

@@ -1,17 +1,14 @@
 // 社区绘集与管理端低风险回归：node tools/test_community_frontend_low_risk.mjs
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createImageQueue } from '../site/assets/community/compose-files.js';
+import { sendDraft } from '../site/assets/community/compose-send.js';
+import { effectiveDisplayName } from '../site/assets/app/account-profile.js';
+import { byline, emptyDraft, refreshZone, syncIdentity } from '../submissions-ui/src/composer/draft.js';
 
 const asDataModule = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 const stripImports = source => source.replace(/^import[\s\S]*?;\r?\n/gm, '');
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
-// submit.js 从 compose-display.js 引署名头像；测试里直接用真实实现。
-const bylineHelperSource = await readFile(new URL('../site/assets/community/compose-display.js', import.meta.url), 'utf8').then(raw => {
-  const src = raw.replace(/\r\n/g, '\n');
-  const start = src.indexOf('export function bylineAvatarHtml');
-  return src.match(/^const DEFAULT_AVATAR_ICON = .*$/m)[0] + '\n' + src.slice(start, src.indexOf('\n}\n', start) + 3).replace('export ', '');
-});
-
 // 当前终态和历史机审结果分别统计。人工翻案或重复上架保留历史记录。
 {
   const { matchesModerationFilter } = await import('../site/assets/admin/state.js');
@@ -60,186 +57,60 @@ const bylineHelperSource = await readFile(new URL('../site/assets/community/comp
   }
 }
 
-function submitModuleSource(testKey, { withFiles = false } = {}) {
-  return readFile(new URL('../site/assets/community/submit.js', import.meta.url), 'utf8').then(raw => {
-    let source = stripImports(raw)
-      .replace(/let submitMask;\r?\nlet submitForm;/, `
-let submitMask = globalThis.${testKey}.mask;
-let submitForm = globalThis.${testKey}.form;`);
-    if (withFiles) {
-      source = source.replace('let files = [];', `let files = [globalThis.${testKey}.fileItem];`);
-    }
-    // These fixtures exercise races with a panel that has been reopened. Rendering is covered in Chrome.
-    source = source.replace('function paint() {', 'function paint() { return;')
-      .replace('function paintBusy() {', 'function paintBusy() { return;');
-    source += '\nexport { submitCommunity };\n';
-    return `
-const closeMask = mask => { mask.open = false; };
-const isMaskOpen = mask => Boolean(mask?.open);
-const openMask = mask => { mask.open = true; };
-const trapFocus = () => {};
-const toast = (...args) => globalThis.${testKey}.toasts.push(args);
-const DEFAULT_COMMUNITY_CATEGORY = '随手分享';
-const LIMITS = { imageBytes: 1e9, prompt: 8000, negative: 8000 };
-const SUBMISSION_LIMITS = { imageCount: 25 };
-const DAILY_SUBMISSIONS = { account: 8, guest: 2, remindAt: 5 };
-const describeUpload = async () => ({});
-const oversizeMessage = () => '';
-const uploadImages = async () => {};
-const SUBMIT_CATEGORIES = ['随手分享'];
-const SUBMIT_DISABLED = false;
-const SUBMIT_DISABLED_MESSAGE = '';
-// 分区：这些用例都停在常规区，NSFW 区未开放，不触发加载。
-const NSFW_ZONE_LOGIN_REQUIRED = 'NSFW 区只收登录账号的投稿，登录后再投';
-const state = { communityZone: 'sfw', allowNsfw: false };
-const communitySource = {
-  peek: () => globalThis.${testKey}.communityPeek === undefined ? { communityFeatures: {} } : globalThis.${testKey}.communityPeek,
-  peekNsfwZone: () => globalThis.${testKey}.nsfwZone === true,
-  readMeta: async () => { globalThis.${testKey}.metaCalls = (globalThis.${testKey}.metaCalls || 0) + 1; return { nsfwZone: globalThis.${testKey}.nsfwZone === true }; },
-  load: async () => { globalThis.${testKey}.loadCalls = (globalThis.${testKey}.loadCalls || 0) + 1; return null; },
-};
-const readImageParams = (...args) => globalThis.${testKey}.readImageParams(...args);
-const safeStorageGet = key => globalThis.${testKey}.storage?.[key] ?? null;
-const safeStorageSet = () => true;
-const saveOwnerRecord = () => true;
-const submissionAccountState = () => globalThis.${testKey}.account || ({ available:false, user:null });
-const editProfileForSubmissions = () => true;
-const loginForSubmissions = async () => null;
-const AVATAR_PRESETS = [{ id: 'aurora', bg: 'linear-gradient(#fff,#000)', fg: '#111' }];
-const findAvatarPreset = id => AVATAR_PRESETS.find(p => p.id === id) || null;
-const avatarInitial = (name, uid) => (name ? [...name][0] : uid ? '用' : 'A');
-${bylineHelperSource}
-const effectiveDisplayName = (name, uid) => (name || (uid ? '用户 #' + uid : ''));
-const titleFor = item => item.title;
-const uploadedBody = () => new FormData();
-const $ = selector => globalThis.${testKey}.elements.get(selector) || null;
-const $$ = () => [];
-const escHtml = value => String(value ?? '');
-const rememberOwnedRecord = () => {};
-const COMMUNITY_SUBMISSIONS_KEY = 'test-community-submissions';
-${source}`;
-  });
-}
-
-// 旧上传完成时，不得清空或关闭已重新打开的新会话。
+// 关闭期间上传成功要存回执，不能重置或关闭重开的弹层。
 {
-  let resolveFetch;
-  let resets = 0;
-  const mask = { open: false };
-  const form = { reset: () => { resets += 1; } };
-  const prompt = { value: 'old prompt' };
-  const title = { value: 'old title' };
-  const submit = { disabled: false, textContent: '' };
-  const elements = new Map([
-    ['#subDraftGuard', { hidden: true }],
-    ['#subPrompt', prompt], ['#subTitle', title], ['#subNegative', { value: '' }],
-    ['#subComment', { value: '' }], ['#subCategory', { value: '随手分享' }],
-    ['#subTags', { value: '' }], ['#subAnonymous', { checked: false }], ['#subNsfw', { checked: false }],
-    ['#subGo', submit], ['#subErr', { textContent: '' }], ['#subPromptSrc', { className: '', textContent: '' }],
-    ['#subConsent', {checked:true}],
-    ['#subMore', { open: false }], ['#subPreviews', { set innerHTML(_value) {}, appendChild() {} }],
-  ]);
-  const fileItem = {
-    blob: new Blob(['compressed'], { type: 'image/jpeg' }),
-    noOriginal: true,
-    width: 10,
-    height: 10,
-    params: null,
-    title:'old title', prompt:'old prompt', negative:'', characterPrompts:[], submitted:false,
+  const p = { ...emptyDraft('整图分享'), parsing:0, generation:1, consent:true };
+  const image = { title:'old title', prompt:'old prompt', negative:'', characterPrompts:[], model:'',
+    width:10, height:10, upload:{}, url:URL.createObjectURL(new Blob(['preview'])) };
+  p.files.push(image);
+  const calls = [], receipts = [];
+  let release, resets = 0;
+  const gate = new Promise(resolve => { release = resolve; });
+  const fetch = globalThis.fetch;
+  globalThis.fetch = async (path, options) => {
+    calls.push(path);
+    if (path === '/api/submit-upload') return Response.json({ok:true,missing:[]});
+    assert.equal(options.body.get('prompt'), 'old prompt');
+    await gate;
+    return Response.json({ok:true, id:'old-post'});
   };
-  globalThis.__communitySubmitUploadRace = {
-    mask, form, elements, fileItem, toasts: [], readImageParams: async () => null,
-  };
-  const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
-  const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'fetch', {
-    configurable: true,
-    value: () => new Promise(resolve => { resolveFetch = resolve; }),
-  });
-  Object.defineProperty(globalThis, 'document', {
-    configurable: true,
-    value: { activeElement: null },
-  });
   try {
-    const submitModule = await import(asDataModule(await submitModuleSource('__communitySubmitUploadRace', { withFiles: true })));
-    submitModule.openSubmitDialog();
-    const pending = submitModule.submitCommunity({ preventDefault() {} });
-    submitModule.closeSubmitDialog();
-    prompt.value = 'new prompt';
-    title.value = 'new title';
-    submitModule.openSubmitDialog();
+    const pending = sendDraft(p, {account:{}, onSubmitted: row => receipts.push(row.id), finish:() => { resets++; }});
     await nextTurn();
-    resolveFetch({ ok: true, status: 200, json: async () => ({ ok: true, id: 'old-post' }) });
-    await pending;
-    assert.equal(resets, 0, '旧请求成功回调不得 reset 新会话');
-    assert.equal(mask.open, true, '旧请求成功回调不得关闭新会话');
-    assert.equal(prompt.value, 'new prompt');
-    assert.equal(title.value, 'new title');
-    assert.equal(globalThis.__communitySubmitUploadRace.toasts.at(-1)?.[0], '已提交投稿');
-  } finally {
-    if (fetchDescriptor) Object.defineProperty(globalThis, 'fetch', fetchDescriptor);
-    else delete globalThis.fetch;
-    if (documentDescriptor) Object.defineProperty(globalThis, 'document', documentDescriptor);
-    else delete globalThis.document;
-    delete globalThis.__communitySubmitUploadRace;
-  }
+    p.generation++;
+    p.comment = 'new prompt';
+    p.shared.title = 'new title';
+    release();
+    assert.equal(await pending, true);
+    assert.deepEqual(calls, ['/api/submit-upload', '/api/submit']);
+    assert.deepEqual(receipts, ['old-post']);
+    assert.equal(resets, 0);
+    assert.equal(p.shared.title, 'new title');
+    assert.equal(p.comment, 'new prompt');
+    assert.equal(p.files.length, 0);
+    assert.equal(p.busy, false);
+  } finally { release(); globalThis.fetch = fetch; }
 }
 
-// 重新打开后，旧会话尚在解析的图片不得追加到新表单。
+// 关闭后过期的图片处理结果不能生成预览地址或进入新草稿。
 {
-  let releaseMetadata;
-  let metadataStarted = false;
-  let objectUrls = 0;
-  const mask = { open: false };
-  const previews = { children: [], set innerHTML(_value) { this.children = []; }, appendChild(node) { this.children.push(node); } };
-  const elements = new Map([
-    ['#subDraftGuard', { hidden: true }],
-    ['#subPreviews', previews], ['#subErr', { textContent: '' }],
-    ['#subPromptSrc', { className: '', textContent: '' }], ['#subPrompt', { value: '' }],
-    ['#subNegative', { value: '' }],
-  ]);
-  globalThis.__communitySubmitCompressionRace = {
-    mask,
-    form: { reset() {} },
-    elements,
-    toasts: [],
-    readImageParams: async () => {
-      metadataStarted = true;
-      await new Promise(resolve => { releaseMetadata = resolve; });
-      return null;
-    },
-  };
-  const moduleSource = await submitModuleSource('__communitySubmitCompressionRace');
-  const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  const urlDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'URL');
-  // 打开空白投稿时按页面所在的区选默认分区，要读 body 的类名。
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null, body: { classList: { contains: () => false } } } });
-  Object.defineProperty(globalThis, 'URL', {
-    configurable: true,
-    value: {
-      createObjectURL: () => { objectUrls += 1; return 'blob:stale'; },
-      revokeObjectURL() {},
-    },
-  });
+  let release, started = false, urls = 0;
+  const gate = new Promise(resolve => { release = resolve; });
+  const p = { ...emptyDraft('整图分享'), parsing:0, generation:1 };
+  const addFiles = createImageQueue(p, async () => { started = true; await gate; return {blob:new Blob()}; });
+  const create = URL.createObjectURL;
+  URL.createObjectURL = () => { urls++; return 'blob:stale'; };
   try {
-    const submitModule = await import(asDataModule(moduleSource));
-    submitModule.openSubmitDialog();
-    const pending = submitModule.addFiles([{ name: 'stale.png', type: 'image/png', size: 1 }]);
+    const pending = addFiles([{name:'stale.png',type:'image/png',size:1}]);
     await Promise.resolve();
-    assert.equal(metadataStarted, true);
-    submitModule.closeSubmitDialog();
-    submitModule.openSubmitDialog();
-    releaseMetadata();
+    assert.equal(started, true);
+    p.generation++;
+    release();
     await pending;
-    assert.equal(objectUrls, 0, '旧压缩会话不得生成预览 URL');
-    assert.equal(previews.children.length, 0, '旧压缩会话不得污染新表单');
-  } finally {
-    if (documentDescriptor) Object.defineProperty(globalThis, 'document', documentDescriptor);
-    else delete globalThis.document;
-    if (urlDescriptor) Object.defineProperty(globalThis, 'URL', urlDescriptor);
-    else delete globalThis.URL;
-    delete globalThis.__communitySubmitCompressionRace;
-  }
+    assert.equal(urls, 0);
+    assert.equal(p.files.length, 0);
+    assert.equal(p.parsing, 0);
+  } finally { release(); URL.createObjectURL = create; }
 }
 
 // asset 401 与后续 mutate 401 都传到登录路径，且未重新登录前不空转。
@@ -349,88 +220,43 @@ ${editorSource}`;
   }
 }
 
-// 方案 A：投稿弹窗不再提供自由署名输入框；登录显示账号实时署名（含默认名 用户 #UID）与匿名勾选，游客固定匿名并引导登录。
+// 账号改名、匿名、退出和默认头像，和实际挂载的 Byline.vue 用同一份计算。
 {
-  const control = () => ({ hidden: false, disabled: false, textContent: '', innerHTML: '', checked: false });
-  const strip = { hidden: false, parts: { span: control(), '[data-submit-login]': control() }, querySelector(selector) { return this.parts[selector]; } };
-  const bylineName = control();
-  const bylineNote = control();
-  const bylineAvatar = control();
-  const editProfileBtn = control();
-  const anonWrap = control();
-  const anonCheck = control();
-  const elements = new Map([
-    ['#subAccount', strip], ['#subByline', control()], ['#subBylineName', bylineName], ['#subBylineNote', bylineNote],
-    ['#subBylineAvatar', bylineAvatar], ['[data-submit-edit-profile]', editProfileBtn], ['#subAnonymousWrap', anonWrap],
-    ['#subAnonymous', anonCheck], ['#subMore', { open: false }], ['#subErr', { textContent: '' }], ['[data-bind-submission]', control()],
-  ]);
-  const key = '__communitySubmitAccountName';
-  const fixture = globalThis[key] = {
-    mask: { open: false }, form: { reset() {} }, elements, toasts: [], storage: {},
-    account: { available: true, user: { id: 'u', uid: 1042, displayName: '' } },
-  };
-  const source = (await submitModuleSource(key)) + '\nexport { paintAccount, reset };\n';
-  try {
-    const { paintAccount, reset } = await import(asDataModule(source));
-    reset();
-    paintAccount();
-    assert.equal(strip.hidden, true);
-    assert.equal(bylineName.textContent, '用户 #1042', '未设昵称的账号默认显示 用户 #UID');
-    assert.equal(editProfileBtn.hidden, false);
-    assert.equal(anonWrap.hidden, false);
-
-    fixture.account = { available: true, user: { id: 'u', uid: 1042, displayName: '星尘', authorUrl: 'https://example.com' } };
-    paintAccount();
-    assert.equal(bylineName.textContent, '星尘', '改名后实时更新投稿署名卡');
-    assert.match(bylineNote.textContent, /创作者主页/);
-
-    anonCheck.checked = true;
-    paintAccount();
-    assert.equal(bylineName.textContent, '匿名投稿', '勾选本次匿名投稿后预览切回匿名');
-
-    fixture.account = { available: true, user: null };
-    paintAccount();
-    assert.equal(strip.hidden, false);
-    assert.equal(bylineName.textContent, '匿名投稿', '游客仅支持匿名投稿');
-    assert.equal(editProfileBtn.hidden, true);
-    assert.equal(anonWrap.hidden, true);
-    assert.equal(anonCheck.checked, false);
-  } finally {
-    delete globalThis[key];
-  }
+  const p = emptyDraft('整图分享');
+  const user = { id:'u', uid:1042, displayName:'' };
+  const author = () => byline(p, effectiveDisplayName);
+  syncIdentity(p, {available:true,user});
+  assert.equal(author().name, '用户 #1042');
+  assert.equal(author().signedIn, true);
+  assert.equal(author().login, false);
+  syncIdentity(p, {available:true,user:{...user,displayName:'星尘',authorUrl:'https://example.org'}});
+  assert.equal(author().name, '星尘');
+  assert.match(author().note, /创作者主页/);
+  p.anonymous = true;
+  assert.equal(author().name, '匿名投稿');
+  assert.deepEqual(author().avatar, {});
+  syncIdentity(p, {available:true,user:null});
+  assert.equal(author().login, true);
+  assert.equal(author().name, '匿名投稿');
+  assert.equal(author().signedIn, false);
+  assert.equal(p.anonymous, false);
 }
 
-// 未先加载社区绘集时，打开投稿弹窗仅调轻量 readMeta 检查 NSFW 区开关，不触发全量社区列表拉取。
+// 从普通法典打开投稿页只查轻量开关，不拉全量社区列表。
 {
-  const key = '__communitySubmitMetaProbe';
-  const elements = new Map([
-    ['#subDraftGuard', { hidden: true }],
-    ['#subTags', { value: '' }],
-    ['#subSuccess', { hidden: true }],
-    ['#submitTitle', { textContent: '' }],
-  ]);
-  const fixture = globalThis[key] = {
-    mask: { open: false }, form: { classList: { remove() {} } }, elements, toasts: [], storage: {},
-    communityPeek: null, nsfwZone: true, metaCalls: 0, loadCalls: 0,
+  let metaCalls = 0, loadCalls = 0, zone = false;
+  const source = {
+    peek: () => null,
+    readMeta: async () => { metaCalls++; },
+    load: async () => { loadCalls++; },
+    peekNsfwZone: () => metaCalls > 0,
   };
-  const docDesc = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', {
-    configurable: true,
-    value: { activeElement: null, body: { classList: { contains: () => false } } },
-  });
-  const source = (await submitModuleSource(key)) + '\nexport { zoneOpen };\n';
-  try {
-    const mod = await import(asDataModule(source));
-    mod.openSubmitDialog();
-    await nextTurn();
-    assert.equal(fixture.metaCalls, 1, '投稿弹窗应优先调用轻量 readMeta');
-    assert.equal(fixture.loadCalls, 0, '投稿弹窗不得为了读 NSFW 开关拉取全量列表');
-    assert.equal(mod.zoneOpen(), true);
-  } finally {
-    if (docDesc) Object.defineProperty(globalThis, 'document', docDesc);
-    else delete globalThis.document;
-    delete globalThis[key];
-  }
+  await refreshZone(source, () => { zone = source.peekNsfwZone(); });
+  assert.equal(metaCalls, 1);
+  assert.equal(loadCalls, 0);
+  assert.equal(zone, true);
+  await refreshZone({...source,peek:() => ({})}, () => {});
+  assert.equal(metaCalls, 1, '已有列表时不重复查询');
 }
 
 console.log('community/admin frontend low-risk regressions: PASS');

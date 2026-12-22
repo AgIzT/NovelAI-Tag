@@ -260,6 +260,8 @@
   box-shadow: 0 4px 14px color-mix(in srgb, var(--text) 6%, transparent);
 }
 .compose-card-media { position: relative; background: var(--tagbg); }
+.compose-card-tools { display: contents; }
+.compose-card-tools .compose-remove-current { display: none; }
 .compose-card-media > img { width: 100%; max-height: 224px; display: block; object-fit: cover; background: var(--tagbg); }
 .compose-card-caption { display: grid; gap: 2px; padding: 8px 10px; font-size: 12.5px; }
 .compose-card-caption b { font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -274,10 +276,10 @@
 .compose-card small, .compose-progress, .compose-check small { color: var(--muted); font-size: 11px; }
 .compose-card-caption small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* 缩略图 4 列网格（#subPreviews 用 display:contents 与 #subDrop 加图格自然混排） */
+/* 左栏变窄时减列，避免右上角移除按钮盖住缩略图中心。 */
 .compose-thumbs-wrap {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
   gap: 6px;
 }
 .compose-panel.is-batch .compose-thumbs-wrap { display: block; }
@@ -1364,9 +1366,20 @@ html.motion-off :is(.msb-card.is-flash, .owner-appeal-done.is-fresh, .owner-appe
   .compose-work { grid-template-columns: minmax(200px, 31%) minmax(0, 1fr); }
   .compose-char-grid { grid-template-columns: 1fr; }
 }
+@media (pointer:coarse), (max-width:600px) {
+  /* 小图中心要能点选。旧页面没有当前图操作栏，仍保留原来的移除入口。 */
+  .compose-panel:has(.compose-card-tools) .sub-preview .sub-remove { display: none; }
+  .compose-card-tools .compose-remove-current {
+    display: inline-flex; align-items: center; justify-content: center;
+    position: absolute; top: 7px; right: 7px; z-index: 2;
+    min-height: 32px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 999px;
+    color: var(--danger-text); background: var(--card); font: 700 11px/1.2 var(--font-ui);
+    white-space: nowrap; cursor: pointer;
+  }
+}
 @media (pointer:coarse) {
-  .compose-panel .sub-preview .sub-remove,
   .compose-batch-image .sub-remove { width: 28px; height: 28px; min-height: 28px; }
+  .compose-batch-image .sub-remove::before { content: ""; position: absolute; inset: -4px; }
   .compose-panel .sub-preview .sub-select,
   .compose-panel .compose-char-neg-toggle,
   .compose-panel .compose-card-cover,
@@ -1402,15 +1415,23 @@ html.motion-off :is(.msb-card.is-flash, .owner-appeal-done.is-fresh, .owner-appe
     padding: 10px 12px;
     gap: 8px;
   }
-  /* 首屏让给正向提示词：作品卡收成文字卡（标题、分类与署名），图只看左侧缩略图；
-     多图时缩略图条横向滑动，「设为封面」从图上挪进文字卡。署名卡与登录条各收成一行。 */
-  .compose-rail { flex-direction: row; align-items: stretch; gap: 8px; }
-  .compose-panel:not(.is-batch) .compose-thumbs-wrap {
-    display: flex; align-items: flex-start; flex: 0 1 auto; min-width: 0; gap: 6px; overflow-x: auto; scrollbar-width: none;
+  /* 只有缩略图横向滚动，保留加图入口。窄屏给文字卡 128px，行间距 8px，
+     两个缩略图和加图之间共 12px 间距，其余宽度三等分。 */
+  .compose-rail {
+    flex-direction: row; align-items: stretch; gap: 8px;
+    container-type: inline-size;
   }
-  .compose-panel:not(.is-batch) .compose-thumbs-wrap::-webkit-scrollbar { display: none; }
+  .compose-panel:not(.is-batch) .compose-thumbs-wrap {
+    display: flex; align-items: flex-start; flex: 0 1 auto; min-width: 0; gap: 6px;
+  }
+  .compose-panel:not(.is-batch) .sub-previews {
+    display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none;
+  }
+  .compose-panel:not(.is-batch) .sub-previews::-webkit-scrollbar { display: none; }
   .compose-panel .sub-preview,
-  .community-action-mask .compose-panel.has-files:not(.is-batch) #subDrop { flex: none; width: 52px; }
+  .community-action-mask .compose-panel.has-files:not(.is-batch) #subDrop {
+    flex: none; width: 52px; width: clamp(40px, (100cqi - 148px) / 3, 52px);
+  }
   .compose-panel.is-batch .compose-thumbs-wrap { flex: 1; }
   .compose-card {
     order: 1; flex: 1 0 128px; min-width: 0; display: flex; flex-direction: column; justify-content: center;
@@ -1424,6 +1445,17 @@ html.motion-off :is(.msb-card.is-flash, .owner-appeal-done.is-fresh, .owner-appe
     border: 1px solid var(--line); background: var(--card); color: var(--text);
     -webkit-backdrop-filter: none; backdrop-filter: none;
   }
+  .compose-card-tools { display: flex; order: 1; align-items: center; gap: 5px; padding: 0 7px 6px; }
+  .compose-card .compose-card-tools button {
+    position: static; margin: 0; order: 0; min-height: 32px; padding-inline: 7px;
+  }
+  .compose-card .compose-card-tools .compose-remove-current { margin-inline-start: auto; }
+  /* 已选封面或单图只需一个操作，放在标题旁，不再占一行。 */
+  .compose-card-tools:has(.compose-card-cover[hidden]) { display: contents; }
+  .compose-card .compose-card-cover[hidden] + .compose-remove-current {
+    position: absolute; top: 50%; right: 5px; translate: 0 -50%; padding-inline: 6px;
+  }
+  .compose-card:has(.compose-card-cover[hidden] + .compose-remove-current) .compose-card-caption { padding-right: 45px; }
   .compose-byline-card { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 8px 10px; }
   .compose-byline-lead { flex: 1 1 150px; }
   .compose-byline-tools { flex-wrap: nowrap; gap: 8px; padding-top: 0; border-top: 0; }

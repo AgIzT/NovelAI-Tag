@@ -14,6 +14,28 @@ async page => {
   const hold = new Promise(resolve => { release = resolve; });
   tab.setDefaultTimeout(5000);
   try {
+    // 各入口失败后，第二次点击要能补拉缺少的模块。同一次重试的双击只允许挂载一个表单。
+    const retries = [];
+    for (const path of ['submit.js', 'generated/composer.js', 'generated/vue-runtime.js']) {
+      const retry = await context.newPage();
+      retry.setDefaultTimeout(7000);
+      retry.on('pageerror', error => failures.push(error.message));
+      const target = '#communityCodexActions [data-open-submit]';
+      const button = retry.locator(target);
+      const settled = () => retry.waitForFunction(selector => !document.querySelector(selector)?.hasAttribute('aria-busy'), target);
+      let attempts = 0;
+      await retry.route('**/community/' + path, route => ++attempts === 1 ? route.abort('internetdisconnected') : route.continue());
+      await retry.goto(url.origin + '/?c=community');
+      await button.click();
+      await settled();
+      check(attempts === 1 && !await retry.locator('#submitMask').count(), path + ' 失败留下半开弹窗');
+      await button.evaluate(el => { el.click(); el.click(); });
+      await settled();
+      await retry.locator('#submitMask.show #subDrop').waitFor();
+      check(attempts === 2 && await retry.locator('#submitForm').count() === 1, path + ' 重试未合并');
+      retries.push(path);
+      await retry.close();
+    }
     await tab.route('**/community/generated/my-submissions.js*', route => {
       fetched++;
       if (fetched === 1) return route.abort('internetdisconnected');
@@ -42,6 +64,6 @@ async page => {
     await tab.goForward();
     await panel.locator('.my-submissions-empty').waitFor();
     check(!failures.length,failures.join(','));
-    return { fetched, delayed, failures, forwardRestored: true };
+    return { fetched, retries, delayed, failures, forwardRestored: true };
   } finally { release(); await context.close(); }
 }
