@@ -6,6 +6,8 @@ import { currentList, isFocus, cancelReject, loadList, switchTab, switchMode } f
 import Amendments from './Amendments.vue';
 import ReviewGrid from './ReviewGrid.vue';
 import ReviewFocus from './ReviewFocus.vue';
+import Icon from '../shared/Icon.vue';
+import { bus } from '../bus.js';
 
 const tabs = Object.entries(STATUS);
 tabs.splice(1, 0, ['amend', '修改']);
@@ -49,6 +51,7 @@ watch(() => focus.value && items.value.length > 0 && S.cursor >= items.value.len
     </div>
     <template v-if="!amending">
       <span class="grow"></span>
+      <button v-if="S.reviewTab === 'approved'" class="btn ui-press" @click="bus.go('plaza')"><Icon name="star" />精选管理</button>
       <select class="select" data-filter="cat" aria-label="分类" v-model="S.filter.cat" @change="switchTab(S.reviewTab)">
         <option value="">全部分类</option><option v-for="cat in CATS" :key="cat">{{ cat }}</option>
       </select>

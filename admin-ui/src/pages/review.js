@@ -71,6 +71,15 @@ function resetPosition() {
   cancelReject();
 }
 
+// 从总览按计数进入分组，清除上一次审核的筛选、选择和未提交的退回理由。
+export function openReviewTab(tab) {
+  S.filter = { cat: '', nsfw: '', mod: '' };
+  S.reviewTab = tab;
+  S.reviewMode = 'grid';
+  resetPosition();
+  bus.go('review');
+}
+
 export function switchTab(tab) {
   cancelOpen();
   S.reviewTab = tab;

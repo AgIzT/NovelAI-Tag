@@ -27,6 +27,8 @@ const initialState = () => ({
   filter: { cat: '', nsfw: '', mod: '' }, selected: new Set(), drawerId: null, drawerDraft: null,
   fbTab: 'pending', fbId: null, fbDraft: null, wishTab: 'pending', accountQ: '', accountUid: '', accountMiss: '',
   queue: [],
+  plaza: { flag: '', sort: 'published', nsfw: '', category: '', q: '', offset: 0 },
+  picks: new Map(),       // id → { featured, error }，保存前不改已公开的记录
   aiView: 'reject', aiRange: 'week',
 });
 
@@ -42,7 +44,7 @@ const initialData = () => ({
   accounts: null,         // 账号页的全部账号 { q, items, total, nextOffset, loading, error }
   account: null,          // 账号页正在看的 { account, submissions }
   birthday: null,
-  plaza: null,            // { topic, featured, nominate }
+  plaza: null,            // 当前一页作品、分组计数和征集话题
   settings: null,         // { moderation, ops }
 });
 

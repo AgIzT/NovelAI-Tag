@@ -33,6 +33,7 @@ async page => {
       return route.fulfill({ json: { ok: true, linked: body.ids, blocked: [], owners } });
     }
     if (path === 'topic') return route.fulfill({ json: { ok: true, topic: { ...body, revision: 'second' } } });
+    if (path === 'batch') return route.fulfill({ json: { ok: true, succeeded: body.ids.map(id => ({ id })), failed: [] } });
     if (body.edits?.adminNote === '第一次编辑') await pending;
     return route.fulfill({ json: { ok: true } });
   });
@@ -101,6 +102,7 @@ async page => {
     await drawer.locator('[data-act="open-account"]').click();
     await tab.getByText('UID 10088', {exact:true}).waitFor();
     await nav('plaza');
+    await tab.locator('[data-act="topic"]').click();
     const title = tab.locator('[name="title"]');
     await title.fill('测试话题');
     await button('保存').click();
@@ -110,8 +112,10 @@ async page => {
     await idle();
     check(writes.at(-1).body.tag === '话题' && writes.at(-1).path === 'topic', '话题标签');
     await tab.locator('[data-act="unfeature"]').first().click();
+    check(writes.at(-1).path === 'topic', '点击星标就写入了');
+    await tab.locator('[data-picks-save]').click();
     await idle();
-    check(writes.at(-1).body.edits.featured === false, '精选移除');
+    check(writes.at(-1).path === 'batch' && writes.at(-1).body.edits.featured === false, '精选移除');
     await nav('ai');
     await tab.locator('[data-ai-range="all"]').click();
     for (const type of ['approve', 'hold', 'zone', 'overturned', 'reject']) {

@@ -41,9 +41,9 @@ class PublishBatchTests(unittest.TestCase):
             'if "%~1"=="tools\\build_artist_styles.py" if defined STYLE_EXIT exit /b %STYLE_EXIT%\n'
             'exit /b 0\n', encoding="ascii")
 
-    def run_batch(self, name):
+    def run_batch(self, name, arg="--inner"):
         wrapper = self.root / "run.cmd"
-        wrapper.write_text('@echo off\nchcp 936 >nul\ncall "' + str(self.batch_dir / name) + '" --inner\n'
+        wrapper.write_text('@echo off\nchcp 936 >nul\ncall "' + str(self.batch_dir / name) + '" ' + arg + '\n'
                            'set "RESULT=%ERRORLEVEL%"\nchcp > codepage.txt\nexit /b %RESULT%\n', encoding="gbk")
         completed = subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"),
                                     "/d", "/c", str(wrapper)],
@@ -93,6 +93,15 @@ class PublishBatchTests(unittest.TestCase):
         self.assertEqual(calls.splitlines(), [
             r"node admin-ui\build.mjs",
             r"node tools\community_hub_preview.mjs --feedback --port 0 --open",
+        ])
+        self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
+
+    def test_gallery_preview_only_builds_and_opens_local_demo(self):
+        code, calls = self.run_batch("后台反馈预览.bat", "--picks-demo")
+        self.assertEqual(code, 0)
+        self.assertEqual(calls.splitlines(), [
+            r"node admin-ui\build.mjs",
+            r"node tools\community_hub_preview.mjs --picks-demo --port 0 --open",
         ])
         self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
 

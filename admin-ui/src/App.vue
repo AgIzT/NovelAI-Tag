@@ -21,6 +21,8 @@ import Navigation from './shell/Navigation.vue';
 import KeyHelp from './shell/KeyHelp.vue';
 import GlobalSearch from './shell/GlobalSearch.vue';
 import SaveStatus from './shell/SaveStatus.vue';
+import Icon from './shared/Icon.vue';
+import PickBar from './pages/PickBar.vue';
 import MergeDialog from './pages/MergeDialog.vue';
 import LinkDialog from './pages/LinkDialog.vue';
 import UidDialog from './pages/UidDialog.vue';
@@ -33,6 +35,9 @@ const message = ref('');
 const search = ref(null);
 const saves = ref(null);
 const help = ref(null);
+const nav = ref(null);
+const darkMode = ref(document.body.classList.contains('dark'));
+const navLabel = computed(() => nav.value?.mobile ? '打开导航' : nav.value?.expanded ? '收起侧栏' : '展开侧栏');
 
 function leave() {
   cancelOpen();
@@ -78,13 +83,14 @@ async function enter(password) {
 
 function logout() {
   const saving = pendingSaves();
-  if (saving && !confirm('还有 ' + saving + ' 项改动没保存完，退出后这些改动不会保存。仍然退出？')) return;
+  if ((saving || S.picks.size) && !confirm('还有未保存的改动' + (S.picks.size ? '，包括 ' + S.picks.size + ' 篇精选草稿' : '') + '。退出会丢失这些改动，仍然退出？')) return;
   clearToken();
   showLogin();
 }
 
 function go(name, options) {
   if (phase.value !== 'ready') return;
+  nav.value?.close();
   const next = knownPage(name);
   if (S.page !== next) {
     leave();
@@ -102,6 +108,7 @@ function onHash() {
 
 function toggleTheme() {
   const dark = document.body.classList.toggle('dark');
+  darkMode.value = dark;
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
   try {
     localStorage.setItem('fadian-dark-mode', dark ? 'dark' : 'light');
@@ -112,7 +119,10 @@ function toggleTheme() {
 function keydown(event) {
   if (phase.value !== 'ready' || event.isComposing || event.defaultPrevented || document.querySelector('dialog[open]')) return;
   const target = event.target;
-  if (event.key === 'Escape' && drawer.isOpen()) { drawer.close(); return; }
+  if (drawer.isOpen()) {
+    if (event.key === 'Escape') drawer.close();
+    return;
+  }
   if (target.closest('input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable]') || event.altKey) return;
   if (!event.ctrlKey && !event.metaKey) {
     if (event.key === '/') { event.preventDefault(); search.value?.focus(); return; }
@@ -147,16 +157,23 @@ onBeforeUnmount(() => {
 <template>
   <Login v-if="phase !== 'ready'" :phase="phase" :message="message" @enter="enter" />
   <template v-else>
-    <div class="shell" id="shell">
-      <Navigation @logout="logout" @theme="toggleTheme" @keys="help.open()" />
+    <div class="shell" id="shell" :data-page="S.page" :inert="!!S.drawerId">
+      <Navigation ref="nav" @logout="logout" />
       <main class="main">
         <header class="pagehead">
-          <div><h1 id="pageTitle">{{ page.title }}</h1><div class="sub" id="pageSub">{{ page.subtitle?.() }}</div></div>
+          <button class="tool ui-press nav-toggle" :aria-label="navLabel" :title="navLabel" aria-controls="adminNav"
+                  :aria-expanded="nav?.expanded" @click="nav.toggle()"><Icon :name="nav?.mobile ? 'menu' : 'panel'" /></button>
+          <h1 id="pageTitle">{{ page.title }}</h1>
+          <span v-if="page.subtitle" class="sub" id="pageSub">{{ page.subtitle() }}</span>
           <div class="grow"></div>
-          <GlobalSearch ref="search" />
           <SaveStatus ref="saves" />
+          <GlobalSearch ref="search" />
+          <button class="tool ui-press" data-act="keys" aria-label="快捷键" title="快捷键 (?)" @click="help.open()"><Icon name="keys" /></button>
+          <button class="tool ui-press" data-act="theme" aria-label="深浅色" :title="darkMode ? '切换到浅色' : '切换到深色'"
+                  @click="toggleTheme"><Icon :name="darkMode ? 'sun' : 'theme'" /></button>
         </header>
         <div id="page"><component :is="page.component" /></div>
+        <PickBar />
       </main>
     </div>
     <SubmissionDrawer />

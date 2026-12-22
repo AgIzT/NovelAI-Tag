@@ -34,6 +34,8 @@ function edits(s) {
   const draft = S.drawerDraft;
   const out = {};
   for (const key of FIELDS) {
+    // 精选草稿有单独的确认步骤，编辑其他字段时不能顺带提交它。
+    if (key === 'featured' && S.picks.has(s.id)) continue;
     const same = key === 'refEntry' ? sameRef : key === 'models' ? sameList : Object.is;
     if (!same(draft[key], base[key])) out[key] = draft[key];
   }

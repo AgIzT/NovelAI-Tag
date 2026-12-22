@@ -86,9 +86,10 @@ async function logMutation(env, action, body, data) {
   if (action === 'batch') {
     const ids = data.succeeded.map(item => item.id);
     if (!ids.length) return;
+    const edits = data.batchAction === 'update' ? editSummary(body.edits) : '';
     const name = data.batchAction === 'moveCategory' || data.batchAction === 'updateCategory'
       ? `移动 ${ids.length} 篇投稿到「${cleanLine(body.category, 60)}」`
-      : `${ACTION_NAMES[data.batchAction] || data.batchAction} ${ids.length} 篇投稿`;
+      : `${edits || ACTION_NAMES[data.batchAction] || data.batchAction} ${ids.length} 篇投稿`;
     const reason = data.batchAction === 'reject' ? cleanLine(body.publicReason, 200) : '';
     await logOp(env, { action: `batch:${data.batchAction}`, target: ids.length === 1 ? ids[0] : '',
       summary: name + (reason ? `：${reason}` : '') + (data.failed.length ? `（${data.failed.length} 篇未成功）` : ''),

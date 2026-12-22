@@ -11,7 +11,7 @@ import { normalizeEmail, emailHash, accountsReady, uidRange, readMailUsage } fro
 import { effectiveDisplayName, validateDisplayName } from '../site/assets/app/account-profile.js';
 import { wishWindow } from './_birthday_wishes.js';
 import { linkSubmissions, attachAdminAuthors } from './_account-submissions.js';
-import { getCommunityLikesStats } from './_engagements.js';
+import { communityLikesAvailable, getCommunityLikesStats } from './_engagements.js';
 import { moderationStatus } from './_community-moderation.js';
 import { readTopic, invalidateCommunityPublicCache } from './_community-hub.js';
 import { listAmendmentRecords } from './_store.js';
@@ -124,12 +124,14 @@ export function listFilters(params) {
   const nsfw = String(params.get('nsfw') || '');
   const moderation = String(params.get('moderation') || '');
   const flag = String(params.get('flag') || '');
+  const sort = params.get('sort');
   return {
     status,
     category: resolveCommunityCategory(category),
     nsfw: ['sfw', 'nsfw'].includes(nsfw) ? nsfw : '',
     moderation: MODERATION_FILTERS.has(moderation) ? moderation : '',
-    flag: ['featured', 'nominate'].includes(flag) ? flag : '',
+    flag: ['featured', 'unfeatured', 'nominate'].includes(flag) ? flag : '',
+    sort: status === 'approved' && ['published', 'oldest', 'likes'].includes(sort) ? sort : '',
     q: String(params.get('q') || '').trim().slice(0, 80),
     offset: Math.min(100000, num(params.get('offset'))),
     limit: Math.min(100, Math.max(1, num(params.get('limit')) || PAGE_SIZE)),
@@ -155,24 +157,46 @@ export async function listSubmissions(env, filters) {
   }
   if (filters.nsfw) { where.push('nsfw = ?'); binds.push(filters.nsfw === 'nsfw' ? 1 : 0); }
   if (filters.moderation) { where.push('moderation = ?'); binds.push(filters.moderation === 'none' ? '' : filters.moderation); }
-  if (filters.flag) where.push(`${filters.flag} = 1`);
+  // 精选页按公开时间翻页。点星会更新 updated_at，不能让刚选过的稿因此跑到第一页。
+  const gallery = !!filters.sort;
+  if (gallery) where.push('withdrawn_at = 0');
   const search = searchClause(filters.q);
+  const scope = where.join(' AND ') + search.sql;
+  if (filters.flag === 'unfeatured') where.push('featured = 0');
+  if (filters.flag === 'featured') where.push('featured = 1');
+  if (filters.flag === 'nominate') where.push('nominate = 1');
   const condition = where.join(' AND ') + search.sql;
-  const order = filters.status === 'pending'
+  const likes = gallery && communityLikesAvailable(env);
+  const likeField = likes ? `, COALESCE((SELECT like_count FROM engagement_stats
+    WHERE scope = 'community' AND kind = 'like' AND item_id = submissions.id), 0) AS likes` : '';
+  const published = 'COALESCE(NULLIF(published_at, 0), created_at)';
+  const order = gallery
+    ? `ORDER BY ${likes && filters.sort === 'likes' ? 'likes DESC, ' : ''}${published} ${filters.sort === 'oldest' ? 'ASC' : 'DESC'}, id`
+    : filters.status === 'pending'
     ? "ORDER BY (moderation = 'hold') DESC, created_at ASC, id"
     : 'ORDER BY updated_at DESC, id';
+  // 同一组搜索和筛选只统计一次，页签计数覆盖所有页。
+  const totals = gallery
+    ? `SELECT COUNT(*) AS n, SUM(featured) AS featured, SUM(nominate) AS nominate FROM submissions WHERE ${scope}`
+    : `SELECT COUNT(*) AS n FROM submissions WHERE ${condition}`;
   const [page, total, counts] = await db(env).batch([
-    db(env).prepare(`SELECT id, status, record FROM submissions WHERE ${condition} ${order} LIMIT ? OFFSET ?`)
+    db(env).prepare(`SELECT id, status, record${likeField} FROM submissions WHERE ${condition} ${order} LIMIT ? OFFSET ?`)
       .bind(...binds, ...search.binds, filters.limit, filters.offset),
-    db(env).prepare(`SELECT COUNT(*) AS n FROM submissions WHERE ${condition}`).bind(...binds, ...search.binds),
+    db(env).prepare(totals).bind(...binds, ...search.binds),
     db(env).prepare('SELECT status, COUNT(*) AS n FROM submissions WHERE purged_at = 0 GROUP BY status'),
   ]);
   const records = await withHints(env, page.results.map(rowRecord).filter(Boolean), filters.status);
   const items = records.map(rec => toItem(env, rec));
   const decorated = await decorate(env, items);
-  const n = num(total.results[0]?.n);
+  const row = total.results[0];
+  const all = num(row?.n);
+  const featured = num(row?.featured);
+  const groups = { all, featured, unfeatured: all - featured, nominate: num(row?.nominate) };
+  const n = gallery && filters.flag ? groups[filters.flag] : all;
   return {
     items: decorated,
+    ...(gallery && { groups }),
+    ...(likes && { likes: Object.fromEntries(page.results.map(item => [item.id, num(item.likes)])) }),
     total: n,
     offset: filters.offset,
     nextOffset: filters.offset + decorated.length < n ? filters.offset + filters.limit : null,

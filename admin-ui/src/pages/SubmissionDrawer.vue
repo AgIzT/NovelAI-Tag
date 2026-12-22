@@ -7,6 +7,7 @@ import { openOriginal } from '../media.js';
 import { drawerAct, saveEdits, close, actsFor, canSplit, split, splitting } from './drawer.js';
 import EntryPicker from './EntryPicker.vue';
 import Photo from '../shared/Photo.vue';
+import Icon from '../shared/Icon.vue';
 import OwnerRow from '../shared/OwnerRow.vue';
 import Parameters from '../shared/Parameters.vue';
 import ModerationNote from '../shared/ModerationNote.vue';
@@ -24,7 +25,7 @@ const locked = computed(() => {
 });
 const image = computed(() => s.value.images[draft.value.coverIndex] || cover(s.value));
 const suffix = computed(() => s.value.perImagePrompts && s.value.images.length > 1 ? '（第 1 张）' : '');
-const flags = { nsfw: 'NSFW', featured: '精选', nominate: '待入典' };
+const flags = { featured: '精选', nominate: '待入典', nsfw: 'NSFW' };
 let previous;
 watch(() => S.drawerId, (id, old) => {
   if (id) {
@@ -33,6 +34,10 @@ watch(() => S.drawerId, (id, old) => {
   } else if (previous?.isConnected) previous.focus({ preventScroll: true });
 });
 watch(s, item => { if (!item && S.drawerId) close(); });
+// 点下保存精选后立刻打开详情，失败回滚也要跟上。只同步未手动修改的勾选框。
+watch(() => !!s.value?.featured, (value, before) => {
+  if (draft.value?.featured === before) draft.value.featured = value;
+});
 </script>
 
 <template>
@@ -43,9 +48,30 @@ watch(s, item => { if (!item && S.drawerId) close(); });
         <button class="btn sm ghost" data-act="drawer-close" aria-label="关闭" @click="close">关闭 <kbd>Esc</kbd></button>
       </div>
       <div class="drawer-body" :key="s.id">
-        <div style="max-width:220px"><Photo :image="image" eager /></div>
-        <div class="meta" style="margin-top:8px"><span>{{ byline(s) }}</span><span>{{ day(s.createdAt) }}</span><span>{{ s.images.length }} 张</span>
-          <button class="btn sm ghost" data-act="drawer-original" @click="openOriginal(image, s.title)">原图</button>
+        <div class="drawer-summary">
+          <button type="button" class="drawer-photo" data-act="drawer-original" aria-label="查看原图" :disabled="!image?.file"
+                  @click="openOriginal(image, s.title)">
+            <Photo :image="image" eager />
+            <span v-if="image?.file"><Icon name="external" />原图</span>
+          </button>
+          <div>
+            <b>{{ byline(s) }}</b>
+            <div class="meta">{{ day(s.createdAt) }} · {{ s.images.length }} 张</div>
+            <div class="drawer-flags">
+              <label class="check" v-for="(label, field) in flags" :key="field">
+                <input type="checkbox" :data-draft="field" v-model="draft[field]" :disabled="field === 'featured' && S.picks.has(s.id)">{{ label }}
+              </label>
+            </div>
+            <small v-if="S.picks.has(s.id)" class="draft-note">待{{ S.picks.get(s.id).featured ? '加入' : '移出' }}精选，请在精选改动中保存。</small>
+          </div>
+        </div>
+        <div v-if="s.images.length > 1" class="block">
+          <h3>封面 · 第 {{ draft.coverIndex + 1 }} 张</h3>
+          <div class="cover-pick">
+            <button v-for="(one, index) in s.images" :key="index" class="ui-press" type="button" :data-cover="index"
+                    :class="{on:index === draft.coverIndex}" :aria-pressed="index === draft.coverIndex" :aria-label="'选第 ' + (index+1) + ' 张做封面'"
+                    @click="draft.coverIndex = index"><Photo :image="one" /></button>
+          </div>
         </div>
         <div v-if="s.merge" class="block">
           <div class="note plain"><b>由 {{ s.merge.sources.length + 1 }} 篇合并</b>：{{ when(s.merge.at) }}，并进了<template v-for="one in s.merge.sources" :key="one.id">「{{ one.title || one.id }}」</template></div>
@@ -67,7 +93,7 @@ watch(s, item => { if (!item && S.drawerId) close(); });
         </template>
         <div class="block"><h3>所属账号</h3><OwnerRow :item="s" /></div>
         <div class="block">
-          <h3>编辑</h3>
+          <h3>作品信息</h3>
           <div class="form-grid">
             <label class="field full">标题<input class="input" data-draft="title" v-model="draft.title"></label>
             <label class="field">投稿人<input class="input" data-draft="submitter" v-model="draft.submitter" :disabled="!!locked" :title="locked || undefined"></label>
@@ -79,16 +105,6 @@ watch(s, item => { if (!item && S.drawerId) close(); });
             <label class="field full">作品说明<textarea class="textarea" data-draft="comment" v-model="draft.comment"></textarea></label>
             <label class="field full">正向提示词{{ suffix }}<textarea class="textarea mono" data-draft="prompt" v-model="draft.prompt"></textarea></label>
             <label class="field full">负面提示词{{ suffix }}<textarea class="textarea mono" data-draft="negative" v-model="draft.negative"></textarea></label>
-            <div v-if="s.images.length > 1" class="field full">封面
-              <div class="cover-pick"><button v-for="(one, index) in s.images" :key="index" type="button" :data-cover="index"
-                   :class="{on:index === draft.coverIndex}" :aria-pressed="index === draft.coverIndex" :aria-label="'选第 ' + (index+1) + ' 张做封面'"
-                   @click="draft.coverIndex = index"><Photo :image="one" /></button></div>
-            </div>
-            <div class="field full" style="flex-direction:row;gap:18px;flex-wrap:wrap">
-              <label class="check" v-for="(label, field) in flags" :key="field">
-                <input type="checkbox" :data-draft="field" v-model="draft[field]">{{ label }}
-              </label>
-            </div>
             <EntryPicker v-model="draft.refEntry" />
             <label class="field full">管理备注<textarea class="textarea" data-draft="adminNote" v-model="draft.adminNote"></textarea></label>
           </div>

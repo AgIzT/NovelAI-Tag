@@ -11,8 +11,8 @@ const { src, failed } = useImage(() => props.image?.file);
 <template>
   <span class="ph" :class="{empty: !image}" :style="{aspectRatio: image ? width + '/' + height : '3/4'}"
         :data-size="image && (width + '×' + height)">
-    <img v-if="image?.file" :src="src || undefined" :loading="eager ? 'eager' : 'lazy'"
-         :data-protected-image="protectedKey(image.file) || undefined" alt="" @error="failed = true"
-         :title="failed ? '图片加载失败，刷新页面后重试' : undefined">
+    <span v-if="failed" class="ph-failed">图片加载失败</span>
+    <img v-else-if="image?.file" :src="src || undefined" :loading="eager ? 'eager' : 'lazy'"
+         :data-protected-image="protectedKey(image.file) || undefined" alt="" @error="failed = true">
   </span>
 </template>

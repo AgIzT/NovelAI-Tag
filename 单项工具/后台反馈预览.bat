@@ -4,7 +4,9 @@ chcp 65001 >nul
 cd /d "%~dp0.."
 call node admin-ui\build.mjs
 if errorlevel 1 goto :failed
-call node tools\community_hub_preview.mjs --feedback --port 0 --open
+set "DEMO=--feedback"
+if /i "%~1"=="--picks-demo" set "DEMO=--picks-demo"
+call node tools\community_hub_preview.mjs %DEMO% --port 0 --open
 if errorlevel 1 goto :failed
 chcp 936 >nul
 exit /b 0

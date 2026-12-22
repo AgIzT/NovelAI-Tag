@@ -5,6 +5,8 @@ import { localModels, suggestsNsfwZone } from './parts.js';
 import { openSub, batchDo } from './review.js';
 import { MERGE_LIMIT } from './merge-dialog.js';
 import Photo from '../shared/Photo.vue';
+import PickButton from './PickButton.vue';
+import { stageSelected } from './picks.js';
 
 defineProps({ items: Array });
 const BATCH = {
@@ -28,13 +30,18 @@ function move(event) {
       <input type="checkbox" class="tile-check" :data-check="s.id" :value="s.id" v-model="S.selected"
              :disabled="!!s.mergeLocked" :title="s.mergeLocked ? '到套图详情里拆回' : undefined"
              :aria-label="'选择「' + s.title + '」'" @click.stop>
-      <Photo :image="cover(s)" />
+      <div class="art-cover">
+        <Photo :image="cover(s)" />
+        <PickButton v-if="S.reviewTab === 'approved'" :item="s" />
+        <span v-if="s.images.length > 1" class="art-count">{{ s.images.length }} 张</span>
+      </div>
       <b>{{ s.title }}</b><small>{{ byline(s) }} · {{ when(s.createdAt) }}</small>
       <div class="chips">
         <span v-if="S.reviewTab === 'pending' && MOD[s.moderation?.decision]" class="chip" :class="MOD[s.moderation.decision][1]">{{ MOD[s.moderation.decision][0] }}</span>
         <span v-if="suggestsNsfwZone(s)" class="chip amber">建议改投 NSFW 区</span>
         <span v-if="S.reviewTab === 'pending' && s.appeal" class="chip accent">作者请求复审</span>
-        <span v-if="s.featured" class="chip accent">精选</span>
+        <span v-if="S.picks.has(s.id)" class="chip amber">{{ S.picks.get(s.id).featured ? '待加入精选' : '待移出精选' }}</span>
+        <span v-else-if="s.featured" class="chip accent">精选</span>
         <span v-if="s.merge" class="chip accent">套图 · {{ s.merge.sources.length + 1 }} 篇合并</span>
         <span v-else-if="s.mergedInto" class="chip">已合并</span>
         <span v-if="s.nsfw" class="chip red">NSFW</span>
@@ -46,6 +53,10 @@ function move(event) {
   </div>
   <div v-if="S.selected.size" class="batchbar">
     <b>已选 {{ S.selected.size }} 篇</b><span class="grow"></span>
+    <template v-if="S.reviewTab === 'approved'">
+      <button class="btn ui-press" data-batch="feature" @click="stageSelected(true)">加入精选</button>
+      <button class="btn ui-press" data-batch="unfeature" @click="stageSelected(false)">移出精选</button>
+    </template>
     <template v-for="[action, label] in BATCH[S.reviewTab]" :key="action">
       <select v-if="action === 'move'" class="select" data-batch-move aria-label="移动分类" @change="move">
         <option value="">移动分类</option><option v-for="cat in CATS" :key="cat">{{ cat }}</option>

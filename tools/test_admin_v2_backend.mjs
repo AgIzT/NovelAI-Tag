@@ -194,6 +194,24 @@ try {
   assert.deepEqual((await ok('GET', 'submissions', { query: 'status=approved' })).items.map(item => item.id), [id('library'), id('knight')]);
   assert.deepEqual((await ok('GET', 'submissions', { query: 'status=approved&flag=featured' })).items.map(item => item.id), [id('knight')]);
   assert.deepEqual((await ok('GET', 'submissions', { query: 'status=approved&flag=nominate' })).items.map(item => item.id), [id('library')]);
+  // 精选管理以公开时间为准，不随标题编辑或点星改序。筛选计数覆盖其他页签。
+  const gallery = (query = '', target = env) => ok('GET', 'submissions', { query: 'status=approved&' + query, target });
+  const picks = await gallery('sort=published&flag=unfeatured&limit=1');
+  assert.deepEqual(picks.items.map(item => item.id), [id('library')]);
+  assert.deepEqual(picks.groups, { all: 2, featured: 1, unfeatured: 1, nominate: 1 });
+  assert.equal(picks.total, 1);
+  assert.equal(picks.nextOffset, null);
+  assert.deepEqual((await gallery('sort=published&flag=featured&q=图书馆')).groups,
+    { all: 1, featured: 0, unfeatured: 1, nominate: 1 });
+  assert.deepEqual((await gallery('sort=published&category=服装穿搭&nsfw=sfw')).groups,
+    { all: 1, featured: 1, unfeatured: 0, nominate: 0 });
+  const popular = await gallery('sort=likes&limit=1');
+  assert.deepEqual(popular.likes, { [id('knight')]: 7 });
+  assert.equal(popular.nextOffset, 1);
+  assert.deepEqual((await gallery('sort=likes&offset=1')).likes, { [id('library')]: 0 });
+  assert.equal((await gallery('sort=published', { ...env, COMMUNITY_LIKES_ENABLED: 'false' })).likes, undefined);
+  assert.equal((await gallery('sort=unknown')).groups, undefined);
+  assert.equal((await ok('GET', 'submissions', { query: 'status=pending&sort=likes' })).groups, undefined);
   assert.equal((await call('GET', 'submissions', { query: 'status=nope' })).status, 400);
   assert.equal((await ok('GET', 'submission', { query: `id=${id('dup')}` })).item.duplicateImages[0].ids[0], id('knight'));
   assert.equal((await call('GET', 'submission', { query: `id=${id('purged')}` })).status, 404);
@@ -494,6 +512,32 @@ try {
     assert.equal((await call('POST', 'submissions/reject', { body: { id: id('ai-ok') }, target: aiEnv })).status, 409, '已退回的不能再退回');
   }
 
+  {
+    const target = { ...env, COMMUNITY_DB: storeDb('d1', EXTRA) };
+    for (let i = 0; i < 104; i++) {
+      const key = id('pick' + i);
+      const status = i === 103 ? 'hidden' : 'approved';
+      const record = { id: key, status, title: '作品' + i, prompt: 'rain', category: ['画风'],
+        createdAt: t - 50000, updatedAt: t - i, publishedAt: t - 10000 + i,
+        withdrawnAt: i === 102 ? t : 0, featured: i !== 0, nominate: true, images: [] };
+      await target.COMMUNITY_DB.batch(importStatements(target, 'community', { id: key, status, record, revision: 1 }));
+    }
+    const page = await gallery('sort=published&flag=featured&limit=100', target);
+    assert.equal(page.total, 101);
+    assert.equal(page.groups.nominate, 102);
+    assert.equal(page.nextOffset, 100);
+    assert.equal(page.items[0].id, id('pick101'));
+    assert.equal((await gallery('sort=published&flag=featured&offset=100', target)).items[0].id, id('pick1'));
+    const change = async (ids, featured) => ok('POST', 'submissions/batch', { target,
+      body: { action: 'update', ids, status: 'approved', edits: { featured } } });
+    const result = await change([id('pick0'), id('pick103')], true);
+    assert.deepEqual(result.failed.map(row => row.id), [id('pick103')]);
+    assert.equal(result.succeeded[0].item.featured, true);
+    assert.equal((await gallery('sort=oldest&flag=featured', target)).items[0].id, id('pick0'));
+    await change([id('pick0'), id('pick1')], false);
+    assert.deepEqual((await gallery('sort=published&flag=unfeatured', target)).items.map(s => s.id), [id('pick1'), id('pick0')]);
+    assert.match((await ok('GET', 'ops', { target })).items[0].summary, /取消精选 2 篇投稿/);
+  }
   console.log('admin v2 backend: PASS');
 } finally {
   restoreClock();

@@ -67,7 +67,8 @@ const siteFonts = process.argv.includes('--site-fonts');
 const nsfwZone = process.argv.includes('--nsfw-zone');
 // --admin：投稿和反馈改存 D1（和正式站一样），挂上新后台 /admin，机审拨到「自动处理」，
 // 再种一组机审结果演示稿：自动通过、各类自动退回、转人工、改投 NSFW 区、作者请求复审、已被改判。
-const feedbackPreview = process.argv.includes('--feedback');
+const picksDemo = process.argv.includes('--picks-demo');
+const feedbackPreview = picksDemo || process.argv.includes('--feedback');
 // --merge-demo：另种一位作者的三篇多图投稿（5 + 4 + 3 张，最早那篇没关联账号），图和提示词取自本机的「Enter 法典」，
 // 在新后台合成一张 12 张的套图看效果。
 const mergeDemo = process.argv.includes('--merge-demo');
@@ -474,6 +475,51 @@ async function seedMultiImageMergeDemo(now) {
   console.log('多图稿合并演示 3 篇（UID 10089，作者登录邮箱 merge@example.com，在「已公开」里）');
 }
 
+// 挑精选的独立演示。图片只用明确列出的本机常规缩图，缺少图包时仍可看内置样本。
+async function seedPicks(now) {
+  const book = 'nai5_community_pack';
+  const catalog = await readFile(resolve(site, 'data', book + '.json'), 'utf8').catch(() => null);
+  if (!catalog) return;
+  const entries = new Map(JSON.parse(catalog).entries.filter(e => e.rating === 'safe' && !e.nsfw)
+    .map(e => [e.id, e]));
+  const examples = [
+    ['korean_0003', 'korean_0294'], ['0006'], ['korean_0038'], ['korean_0320'], ['0242', '0243'],
+    ['korean_0295'], ['korean_0346'], ['korean_0019'], ['september_2026_0493'], ['korean_0299'],
+    ['korean_0244'], ['0157'], ['korean_0332'], ['korean_0293', 'korean_0314'], ['korean_0031'],
+    ['0354'], ['korean_0284'], ['september_2026_0443'], ['0368'], ['korean_0011'], ['0141', '0050'],
+    ['0235'], ['korean_0023'], ['0181'], ['korean_0504', 'korean_0505'], ['0183'], ['september_2026_0402'],
+    ['0191'], ['korean_0008'], ['0044'], ['korean_0010'], ['0228'], ['0188'], ['0071'],
+  ];
+  const categories = ['画风', '整图分享', '场景氛围', '服装穿搭', '构图动作'];
+  const authors = ['清禾', '松子', '一川', '白桃乌龙', '弥生', '雨点', '见月', '木南'];
+  const like = env.COMMUNITY_DB.prepare("INSERT INTO engagements (scope, item_id, kind, actor_id, created_at) VALUES ('community', ?, 'like', ?, ?)");
+  for (const [i, set] of examples.entries()) {
+    const id = 'c0de0007-0000-4000-8000-' + String(i + 1).padStart(12, '0');
+    const images = [];
+    let title = '';
+    for (const suffix of set) {
+      const entry = entries.get(book + '_mengshen_' + suffix);
+      if (!entry || entry.image !== entry.id + '.jpg') continue;
+      const bytes = await readFile(resolve(site, 'images', book, entry.image)).catch(() => null);
+      if (!bytes) continue;
+      title ||= entry.title;
+      const key = 'community/img/' + id + '/' + (images.length + 1) + '.jpg';
+      await env.STRINGS_BUCKET.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+      images.push({ key, width: entry.imageWidth, height: entry.imageHeight, rawTag: entry.tags, model: 'NAI v5' });
+    }
+    if (!images.length) continue;
+    const at = now - (i + 1) * 60000;
+    await writeRecord(env, 'community', id, null, { status: 'approved', record: {
+      id, title, images, prompt: images[0].rawTag, perImagePrompts: images.length > 1, model: 'NAI v5',
+      submitter: authors[i % authors.length], tags: ['本地演示'], category: [categories[i % categories.length]],
+      featured: [1, 4, 7, 16, 22].includes(i), nominate: i === 3,
+      createdAt: at, publishedAt: at, firstPublishedAt: at, updatedAt: at,
+    } });
+    const n = (i * 17 + 23) % 47 + 2;
+    await env.COMMUNITY_DB.batch(Array.from({ length: n }, (_, j) => like.bind(id, 'picks-actor-' + j, at + j)));
+  }
+}
+
 // 在演示库里写入各状态样本，不占用投稿或反馈的测试限额。
 async function seedBirthday(now) {
   const { year } = wishWindow(now);
@@ -530,6 +576,7 @@ if (nsfwZone) await writeNsfwZoneSettings(env.STRINGS_BUCKET, true);
 if (adminPreview) await seedAiResults(now);
 if (adminPreview) await seedMergeDemo(now);
 if (mergeDemo) await seedMultiImageMergeDemo(now);
+if (picksDemo) await seedPicks(now);
 if (feedbackPreview) {
   await seedFeedback(now);
   await seedBirthday(now);
@@ -664,8 +711,8 @@ server.listen(port,host,()=>{
   }
   if (adminPreview && !feedbackPreview) console.log('新后台 '+base+'/admin#ai    演示口令 '+adminToken);
   console.log('主站 '+base+'/    共创 '+base+'/?c=community\n审核 '+base+'/review.html    演示口令 '+adminToken+'\n两角色测试原图 '+base+'/demo/return.png\n登录可用 demo@example.com，验证码显示在本窗口。关闭窗口即清空本次账号、收藏与试投数据。');
-  const startUrl = base + (feedbackPreview ? '/admin#feedback' : '/?c=community');
-  if (feedbackPreview) console.log('\n管理后台（从反馈进入，仅本机演示，关闭窗口即清空） ' + startUrl + '\n演示口令：' + adminToken);
+  const startUrl = base + (picksDemo ? '/admin#plaza' : feedbackPreview ? '/admin#feedback' : '/?c=community');
+  if (feedbackPreview) console.log('\n管理后台（仅本机演示，关闭窗口即清空） ' + startUrl + '\n演示口令：' + adminToken);
   if (process.argv.includes('--open') && process.platform === 'win32') {
     const browser = spawn('explorer.exe', [startUrl], { detached: true, windowsHide: true, stdio: 'ignore' });
     browser.on('error', () => console.warn('请在浏览器打开上方共创地址。'));

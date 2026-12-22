@@ -92,5 +92,5 @@ export const pendingSaves = () => S.queue.filter(item => item.state === 'saving'
 
 // 有改动还没存完就关页面，浏览器先问一句。
 window.addEventListener('beforeunload', event => {
-  if (pendingSaves()) event.preventDefault();
+  if (pendingSaves() || S.picks.size) event.preventDefault();
 });
