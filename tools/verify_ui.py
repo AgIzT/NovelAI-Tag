@@ -96,7 +96,7 @@ def find_free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def start_preview(base_url: str, *, community: bool = False) -> subprocess.Popen | None:
+def start_preview(base_url: str, *, community: bool = False, dist: bool = False) -> subprocess.Popen | None:
     if url_ok(base_url):
         return None
     parsed = urllib.parse.urlparse(base_url)
@@ -104,6 +104,8 @@ def start_preview(base_url: str, *, community: bool = False) -> subprocess.Popen
     cmd = [sys.executable, str(ROOT / "tools" / "preview_server.py"), "--port", str(port)]
     if community:
         cmd = ["node", str(ROOT / "tools" / "community_hub_preview.mjs"), "--atlas", "--port", str(port)]
+    if dist:
+        cmd.append("--dist")
     proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if wait_url(base_url, timeout=12):
         return proc
@@ -4813,6 +4815,7 @@ def main() -> int:
     parser.add_argument("--base-url", help="Use an existing preview with the community API; default starts an isolated loopback preview")
     parser.add_argument("--data-dir", type=Path, help="Read-only atlas JSON directory used by the preview")
     parser.add_argument("--out-dir", default="", help="Output directory. Defaults to output/ui-regression/<timestamp>")
+    parser.add_argument("--dist", action="store_true", help="Check the bundled scripts that production serves instead of the source modules")
     parser.add_argument("--keep-browser", action="store_true", help="Keep Chrome running after checks")
     parser.add_argument("--only", default="", help="Run checks whose names contain this text; separate several with |")
     args = parser.parse_args()
@@ -4826,7 +4829,7 @@ def main() -> int:
     try:
         if args.base_url and not url_ok(base_url):
             raise CheckFailed(f"指定的预览服务未启动：{base_url}")
-        preview_proc = start_preview(base_url, community=True)
+        preview_proc = start_preview(base_url, community=True, dist=args.dist)
         port = find_free_port()
         chrome_proc = start_chrome(out_dir, port)
         ws_url = page_ws_url(port, chrome_proc=chrome_proc)

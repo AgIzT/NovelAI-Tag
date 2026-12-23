@@ -1,5 +1,5 @@
 import { isMaskOpen, topInteractionLayer } from '../app/modal.js';
-import { toast } from '../app/feedback.js';
+import { toastLoadFailure } from '../app/page-version.js';
 
 let initialized = false;
 let overlay = null;
@@ -13,7 +13,7 @@ async function dialogs() {
 
 function report(error) {
   console.warn('共创面板加载失败', error?.name || '');
-  toast('共创面板暂时无法打开，请稍后重试', '!');
+  void toastLoadFailure(error, '共创面板暂时无法打开，请稍后重试');
 }
 
 async function openComposer(options) {

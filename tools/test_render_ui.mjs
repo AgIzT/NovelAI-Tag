@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
+// 首屏脚本合并成几个文件后，模块在不在首屏看打包清单。
+const { modules: bundledModules } = JSON.parse(await readFile(new URL('../site/assets/dist.json', import.meta.url), 'utf8'));
+
 class FakeHTMLElement {
   constructor(tagName = 'DIV') {
     this.tagName = tagName;
@@ -1623,7 +1626,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(codexUiSource, /查看未解锁范围[\s\S]*access-hint/);
   assert.match(reportSource, /image && entryImageCanUseOriginal\(entry, image\)/);
   assert.match(lightboxSource, /return entryImageCanUseOriginal\(entry, item\);/);
-  assert.match(indexSource, /rel="modulepreload" href="assets\/app\/original-capability\.js"/);
+  assert.ok(bundledModules.includes('app/original-capability.js'));
   assert.match(indexSource, /id="searchFilterBtn"[\s\S]*aria-haspopup="dialog"[\s\S]*aria-controls="searchFilterPanel"/);
   assert.match(indexSource, /id="searchFilterPanel"[^>]*role="dialog"[^>]*aria-modal="false"[^>]*hidden/);
   assert.match(indexSource, /id="searchSyntaxHint"[\s\S]*path:[\s\S]*has:image[\s\S]*fav:true/);
@@ -1770,14 +1773,14 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   const uiGlowSource = await readFile(new URL('../site/assets/app/ui.js', import.meta.url), 'utf8');
   assert.match(uiGlowSource, /const applyPageGlow = on => \{\s*if \(!writePreference\(PAGE_GLOW_STORAGE_KEY, on \? '1' : '0'\)\)[\s\S]*?setPageGlowEnabled\(on\);/);
   assert.match(uiGlowSource, /const applySkin = [\s\S]*?syncPageGlow\(\);\s*return t;/);
-  assert.match(indexSource, /rel="modulepreload" href="assets\/app\/page-glow\.js"/);
+  assert.ok(bundledModules.includes('app/page-glow.js'));
   // 卡片悬停立体：倾斜只进位置模板末尾的空后备槽（静止卡 transform 不变）；大图飞入先摆正再量；入口与预载齐全。
   assert.match(masonrySource, /node\.style\.transform = 'translate3d\(var\(--card-x\), calc\(var\(--card-y\) \+ var\(--entry-offset, 0px\)\), 0\) var\(--card-tilt,\)'/);
   const lightboxDepthSource = await readFile(new URL('../site/assets/app/lightbox.js', import.meta.url), 'utf8');
   assert.match(lightboxDepthSource, /export function flyIn\(sourceEl\) \{[\s\S]*?flattenCardDepth\(sourceEl\);\s*const from = sourceImageRect\(sourceEl\);/);
   const appDepthSource = await readFile(new URL('../site/assets/app.js', import.meta.url), 'utf8');
   assert.match(appDepthSource, /setupPageGlow\(\{[^}]*\}\);[\s\S]{0,120}setupCardDepth\(\);/);
-  assert.match(indexSource, /rel="modulepreload" href="assets\/app\/card-depth\.js"/);
+  assert.ok(bundledModules.includes('app/card-depth.js'));
   assert.match(stylesSource, /\.masonry>\.card\.depth-live:not\(\.card-retiring\)\{\s*--card-tilt:perspective\(900px\) rotateX\(var\(--depth-rx,0deg\)\) rotateY\(var\(--depth-ry,0deg\)\) scale\(var\(--depth-s,1\)\);/);
   assert.ok(stylesSource.indexOf('.masonry.depth-hold>.card:hover{') < stylesSource.indexOf('.masonry>.card.depth-live:not(.card-retiring){'),
     '放手期间的压制规则必须排在 .depth-live 之前，同权重靠源序让活动卡赢');
@@ -1924,7 +1927,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(relayCss, /@media \(max-width:1240px\)/);
   assert.match(actionSource, /export function requestRelayAction/);
   assert.match(indexSource, /id="relayInlineAction"/);
-  assert.match(indexSource, /rel="modulepreload" href="assets\/app\/tag-relay-action\.js"/);
+  assert.ok(bundledModules.includes('app/tag-relay-action.js'));
   // 浮动入口保持全局圆钮材质；收入反馈仍落向“最近复制”。
   assert.ok(indexSource.indexOf('id="tagRelayBtn"') < indexSource.indexOf('id="randomBtn"'));
   assert.match(relayCss, /\.tag-relay-float-btn\{transform:translateY\(-52px\)\}/);

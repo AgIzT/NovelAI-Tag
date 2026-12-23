@@ -23,11 +23,13 @@ if __package__:
     from .verify_ui import find_chrome
     from .r2_data_protocol import json_bytes, make_manifest, object_key
     from .r2_data_snapshot import no_links
+    from .site_shell import source_index
 else:
     from verify_frontend_loading_recovery import asset_source
     from verify_ui import find_chrome
     from r2_data_protocol import json_bytes, make_manifest, object_key
     from r2_data_snapshot import no_links
+    from site_shell import source_index
 
 ROOT = Path(__file__).resolve().parents[1]
 V1 = 'r-0123456789abcdefabcd'
@@ -88,7 +90,7 @@ def main():
     blobs = {object_key(meta['sha256']): item['bodies'][key] for item in (old, new) for key, meta in item['manifest']['files'].items()}
     probe_key = object_key(old['manifest']['files']['probe.json']['sha256'])
     controls = {'protocol': 'v1', 'current': old['release'], 'fail_probe': False, 'corrupt_probe': False, 'slow_probe': False, 'slow_manifest': False}
-    index_bytes = (ROOT / 'site/index.html').read_bytes()
+    index_bytes = source_index((ROOT / 'site/index.html').read_bytes())
     sources = ('site/index.html', 'tools/verify_r2_reading_browser.py',
                'tools/verify_frontend_loading_recovery.py', 'tools/verify_ui.py',
                'tools/r2_data_protocol.py', 'tools/r2_data_snapshot.py')

@@ -36,6 +36,7 @@ from pathlib import Path
 
 from codex_note_pack import resolve_entry_note
 from sd_metadata_inspector import extract_image_metadata
+from site_shell import source_index
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 18769
@@ -1231,21 +1232,24 @@ def make_handler(store):
                 return self.send_error(404)  # 编辑时一律读整本，不用从整本切出来的开头
             if path.startswith("/share/"):
                 return self._serve_app_shell()
+            if path in ("/", "/index.html"):
+                return self._serve_app_shell(base=False)
             return super().do_GET()
 
-        def _serve_app_shell(self):
-            """详情地址原位交付首页，让前端继续读取路径/查询串，并从根目录加载资源。"""
+        def _serve_app_shell(self, base=True):
+            """首页读原始模块。详情地址原位交付首页，让前端继续读取路径/查询串，并从根目录加载资源。"""
             index = os.path.join(site_dir, "index.html")
             if not os.path.isfile(index):
                 self.send_error(404)
                 return
             with open(index, "r", encoding="utf-8") as fh:
-                html = fh.read()
-            # charset 保持在 head 最前，base 必须早于 app-base 脚本和所有相对资源。
-            html = re.sub(
-                r"(<head\b[^>]*>\s*(?:<meta\b[^>]*charset[^>]*>\s*)?)",
-                r'\1<base href="/">\n', html, count=1, flags=re.IGNORECASE,
-            )
+                html = source_index(fh.read())
+            if base:
+                # charset 保持在 head 最前，base 必须早于 app-base 脚本和所有相对资源。
+                html = re.sub(
+                    r"(<head\b[^>]*>\s*(?:<meta\b[^>]*charset[^>]*>\s*)?)",
+                    r'\1<base href="/">\n', html, count=1, flags=re.IGNORECASE,
+                )
             body = html.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")

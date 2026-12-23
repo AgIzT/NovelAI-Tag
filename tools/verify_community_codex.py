@@ -17,6 +17,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from site_shell import source_index
 from verify_ui import (CDP, ROOT, check_no_errors, disable_motion, find_free_port,
                        install_error_capture, navigate, page_ws_url, screenshot,
                        settle, start_chrome, wait_for)
@@ -143,8 +144,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply({})
         if path == '/strings':
             self.path = '/strings.html' + ('?' + urlparse(self.path).query if urlparse(self.path).query else '')
-        if path.startswith('/share/'):
-            self.path = '/index.html'
+        if path in ('/', '/index.html') or path.startswith('/share/'):
+            return self.reply(source_index((ROOT / 'site/index.html').read_bytes()), content_type='text/html; charset=utf-8')
         return super().do_GET()
 
     def mutate(self):

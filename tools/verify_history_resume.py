@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 from verify_ui import CDP, disable_motion, find_chrome, find_free_port, navigate, page_ws_url, reload, wait_for
 from verify_frontend_loading_recovery import asset_source
+from site_shell import source_index
 
 ROOT = Path(__file__).resolve().parents[1]
 CHANGED = {'site/assets/app.js', 'site/assets/app/history.js', 'site/assets/app/browser-history.js', 'site/assets/app/tag-relay-rail.js'}
@@ -65,7 +66,7 @@ def main():
     encoded = {key: json.dumps(value, ensure_ascii=False).encode() for key, value in fixtures.items()}
     hashes, requests, blocked = {}, [], set()
     baseline = {path: subprocess.check_output(['git', 'show', baseline_ref + ':' + path], cwd=ROOT) for path in CHANGED} if args.source == 'baseline' else {}
-    html = re.sub(rb'<link\b[^>]*https://[^>]*>', b'', (ROOT / 'site/index.html').read_bytes())
+    html = re.sub(rb'<link\b[^>]*https://[^>]*>', b'', source_index((ROOT / 'site/index.html').read_bytes()))
     html = html.replace(b'<head>', b'<head><base href="/">', 1)
 
     class Handler(BaseHTTPRequestHandler):

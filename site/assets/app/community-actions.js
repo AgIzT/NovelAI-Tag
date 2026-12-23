@@ -2,6 +2,7 @@ import { toast } from './feedback.js';
 import { closeMask } from './modal.js';
 import { getHistoryNavigationVersion, topHistoryLayerId } from './browser-history.js';
 import { setButtonBusy } from './ui-motion.js';
+import { toastLoadFailure } from './page-version.js';
 import { createLikeButton, patchLikeControls } from '../community/likes.js';
 
 let actions = { getEntries: () => [], openEntry: () => false, refreshEntries: null };
@@ -87,7 +88,7 @@ async function composeFromSubmissions(button) {
     submit.openSubmitDialog(trigger, { historyMode: 'replace' });
   } catch (error) {
     console.warn('投稿表单加载失败', error);
-    toast('暂时无法打开，稍后重试', '!');
+    await toastLoadFailure(error, '暂时无法打开，稍后重试');
   } finally {
     opening = false;
     setButtonBusy(button, false);
@@ -155,7 +156,7 @@ async function openAction(button, kind) {
     submissions.openMySubmissions(trigger, { historyMode: replacing || replaceMenu ? 'replace' : 'push' });
   } catch (error) {
     console.warn('共创法典入口加载失败', error);
-    toast('暂时无法打开，稍后重试', '!');
+    await toastLoadFailure(error, '暂时无法打开，稍后重试');
   } finally {
     opening = false;
     setButtonBusy(button, false);
