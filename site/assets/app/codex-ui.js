@@ -7,7 +7,8 @@ import { hasEntryImage, thumbUrl } from './media.js';
 import { toast } from './feedback.js';
 import { bindOutsideDismiss } from './modal.js';
 import { createSelectMenu } from './select-menu.js';
-import { animateUi, cancelUiMotion, setRollingNumber } from './ui-motion.js';
+import { animateUi, cancelUiMotion, createLoader, setRollingNumber } from './ui-motion.js';
+import { headAccessView, retryHead } from './codex-head.js';
 import { originalSectionsOf } from './original-capability.js';
 import { sortCategoryTree } from './category-order.js';
 import { artistOf, artistDivision, artistPickedView, inSingleSection, isSinglePath, styleTreeSkeleton, styleActive, supportsArtistStyles, treePathOf } from './artist-style.js';
@@ -1540,6 +1541,7 @@ function* collectAccessRows({ entries, locked, styleStamp }) {
 
 function* buildAccessView(context, previous) {
   const { codex, emptyPaths, categoryOrder, locked, allowR18g, styleStamp } = context;
+  if (codex?._head) return headAccessView(codex, locked);
   // 换分法只改画师的展示路径。目录仍重算，权限、书目、编辑或来源有变化就重选全部代表。
   const reuse = styleStamp && previous?.styleRows && matchesAccessContext(previous, { ...context, styleStamp: previous.styleStamp });
   const { counts, candidates, safeCount } = reuse ? previous.styleRows : yield* collectAccessRows(context);
@@ -1888,7 +1890,11 @@ const CRUMB_FOLD_MEDIA = '(max-width:600px)';
 export function updateResultBar() {
   syncSiteSearchHead();
   const searchHead = Boolean(state.siteSearchView);
-  const n = state.list.length;
+  // 整本还没到齐：总数是按整本算好的，照常显示；目录和更新批次里到底有几条要等到齐，不拿眼下几条充数
+  const head = !state.favoritesView && !state.siteSearchView && !artistPickedView() ? state.codex?._head : null;
+  const rootTotal = head && !hasActiveSearch() && !activeUpdateFilter() && !state.activePath.length;
+  const n = rootTotal ? visibleEntryCount() : state.list.length;
+  const number = head && !rootTotal ? '<b data-pending>…</b>' : `<b>${n}</b>`;
   const box = $('#resultInfo');
   const favoritesBackupButton = $('#favoritesViewBackupBtn');
   if (favoritesBackupButton) favoritesBackupButton.hidden = !state.favoritesView;
@@ -1974,15 +1980,17 @@ export function updateResultBar() {
     // 关键词和筛选都由条件胶囊呈现，这里不再写一遍
     count.innerHTML = searchHead
       ? (!n && state.codex?._siteSearchPendingSources ? '搜索中…' : `<b>${n}</b> 条图片结果${relatedLabel}`)
-      : `<b>${n}</b> <span class="result-count-unit">条图片结果</span><span class="result-count-meta"> · ${scope}搜索${relatedLabel}</span>`;
+      : (head && !n ? '搜索中…' : `<b>${n}</b> <span class="result-count-unit">条图片结果</span><span class="result-count-meta"> · ${scope}搜索${relatedLabel}</span>`);
   } else if (state.favoritesView) {
     count.innerHTML = `<b>${n}</b> <span class="result-count-unit">条</span><span class="result-count-meta"> · 收藏</span>`;
   } else if (activeUpdateFilter()) {
     const filter = activeUpdateFilter();
     const imaged = state.list.filter(hasEntryImage).length;
-    count.innerHTML = `<b>${n}</b> <span class="result-count-unit">条</span><span class="result-count-meta"> · ${esc(filter.label)} · ${imaged} 已配图</span>`;
+    count.innerHTML = head
+      ? `${number} <span class="result-count-unit">条</span><span class="result-count-meta"> · ${esc(filter.label)}</span>`
+      : `<b>${n}</b> <span class="result-count-unit">条</span><span class="result-count-meta"> · ${esc(filter.label)} · ${imaged} 已配图</span>`;
   } else if (state.activePath.length) {
-    count.innerHTML = `<b>${n}</b> <span class="result-count-unit">条</span>`;
+    count.innerHTML = `${number} <span class="result-count-unit">条</span>`;
   } else {
     count.classList.add('result-root-count');
     count.innerHTML = state.codex?.id === 'community'
@@ -1993,7 +2001,7 @@ export function updateResultBar() {
     box.appendChild(count);
   }
   if (!count.parentNode) {
-    const value = count.querySelector('b');
+    const value = count.querySelector('b:not([data-pending])');
     if (value) setRollingNumber(value, n, shownResultCount);
     shownResultCount = value ? n : null;
     box.appendChild(count);
@@ -2020,6 +2028,7 @@ export function updateResultBar() {
     hiddenHint.onclick = showAccessLockedHint;
     box.appendChild(hiddenHint);
   }
+  renderHeadStatus();
   // 受限提示排在搜索条件后面，不在 #resultInfo 里，上面清空 box 时清不到它
   document.querySelector('.search-head-locked')?.remove();
   const lockedBooks = state.siteSearchView ? lockedCodexCount() : 0;
@@ -2033,8 +2042,37 @@ export function updateResultBar() {
     $('#searchFilterSummary')?.after(lockedHint);
   }
 
-  updateEmptyState(n);
+  updateEmptyState(state.list.length);
   updateRailActive();
+}
+
+/* 整本还没到齐：屏幕底部和列表末尾都说明还在加载，失败时给重试。
+   两处都不占列表上方的位置，到齐后撤掉时卡片不会跟着动。 */
+function renderHeadStatus() {
+  const head = !state.favoritesView && !state.siteSearchView && !artistPickedView() ? state.codex?._head : null;
+  const failed = head?.status === 'failed';
+  const partial = head && hasActiveSearch() && state.list.length;
+  const key = head ? `${head.status}:${Boolean(partial)}` : '';
+  for (const node of [$('#bookRest'), $('#listTail')]) {
+    if (!node || node.dataset.state === key) continue;
+    node.dataset.state = key;
+    node.hidden = !head;
+    node.replaceChildren();
+    if (!head) continue;
+    node.classList.toggle('is-failed', failed);
+    const text = document.createElement('span');
+    text.className = 'book-pending-copy';
+    text.textContent = (partial && node.id === 'bookRest' ? '已显示部分结果，' : '') + (failed ? '其余词条加载失败' : '正在加载其余词条…');
+    if (!failed) node.append(createLoader());
+    node.append(text);
+    if (!failed) continue;
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'bar-btn';
+    retry.textContent = '重新加载';
+    retry.onclick = retryHead;
+    node.append(retry);
+  }
 }
 
 export function updateEmptyState(n) {
@@ -2044,8 +2082,9 @@ export function updateEmptyState(n) {
     empty.hidden = true;
     return;
   }
-  empty.hidden = n > 0;
-  if (n > 0) return;
+  // 整本还没到齐时没有结果不等于真的没有，列表末尾已经写着在加载
+  empty.hidden = n > 0 || Boolean(state.codex?._head && !state.favoritesView && !state.siteSearchView);
+  if (empty.hidden) return;
 
   if (state.codex?.id === 'community' && !state.favoritesView && !state.siteSearchView) {
     if (state.codex.communityStamp === 'unavailable' || !state.codex.entries?.length) {
@@ -2165,7 +2204,7 @@ export function handleEmptyAction(action) {
 export function randomExplore() {
   if (!state.codex) return;
   if (!state.list.length) {
-    toast('当前结果为空，换个筛选再试试', '!');
+    toast(state.codex._head && state.codex._head.status !== 'failed' ? '正在加载其余词条…' : '当前结果为空，换个筛选再试试', '!');
     return;
   }
   const candidates = state.list.filter(hasEntryImage);

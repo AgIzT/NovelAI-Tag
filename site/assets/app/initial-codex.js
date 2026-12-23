@@ -21,6 +21,22 @@ export function requestedCodexFromLocation(loc = globalThis.location) {
   return params.get('c') || params.get('codex') || '';
 }
 
+export const STYLE_BOOK_ID = 'artist_nai5_personal';
+
+/* 大书的「开头」数据（codex-head.js）。v5 画师词典按画风和按 post 排的顺序不同，各有一份。 */
+export function headDataPath(id, division = '') {
+  return `heads/${id}${id === STYLE_BOOK_ID && division === 'post' ? '.post' : ''}.json`;
+}
+
+/* 这次进站能不能先用开头：直接看整本书的才行。指名了词条、目录、搜索、收藏或更新批次，
+   或刷新前已经滚到下面（要按原位置恢复），都得等整本。 */
+export function headFitsVisit(loc = globalThis.location, historyState = null) {
+  if (String(loc?.pathname || '').startsWith('/share/') || /(^|[#&])entry=/.test(String(loc?.hash || ''))) return false;
+  const params = new URLSearchParams(String(loc?.search || ''));
+  if (['q', 'f', 'p', 'path', 'update', 'new', 'entry', 'scope', 'fav', 'view', 'fd'].some(key => params.has(key))) return false;
+  return !(Number(historyState?.scrollY) > 0);
+}
+
 /* 点名的书、生日书、书目标记的默认书依次优先；首选都不可用时沿用书目顺序。 */
 export function pickInitialCodex({ codexes, requested = '', birthdayId = '', isLocked = () => false }) {
   const list = Array.isArray(codexes) ? codexes : [];

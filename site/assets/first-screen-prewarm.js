@@ -4,20 +4,22 @@
    认领已经在飞的请求（data-source.js 的 prewarmDataFiles / loadObjectBytes），不重复下载、照常校验。
    拿不准的情况一律不预热，任何失败都静默放弃，应用照旧自己取。 */
 import { prewarmDataFiles } from './data-source.js';
-import { pickInitialCodex, requestedCodexFromLocation } from './app/initial-codex.js';
+import { STYLE_BOOK_ID, headDataPath, headFitsVisit, pickInitialCodex, requestedCodexFromLocation } from './app/initial-codex.js';
 import { isBirthday, BIRTHDAY_CODEX_ID } from './app/birthday.js';
 import { NSFW_STORAGE_KEY } from './app/state.js';
 
 // 关于资料可与书目同时下载，但不阻塞入口绑定和首张卡。
 const BOOTSTRAP_FILES = ['codexes.json', 'media.json', 'about.json'];
 
-function allowNsfw() {
+function stored(key) {
   try {
-    return globalThis.localStorage?.getItem(NSFW_STORAGE_KEY) === '1';
+    return globalThis.localStorage?.getItem(key) || '';
   } catch {
-    return false;
+    return '';
   }
 }
+
+const allowNsfw = () => stored(NSFW_STORAGE_KEY) === '1';
 
 async function prewarmFirstScreen() {
   // 内联启动脚本只在可直连公网 R2 的正式域写出 pointerPath；本地版、localhost、Pages 预览都不预热
@@ -41,6 +43,17 @@ async function prewarmFirstScreen() {
   });
   // 外部数据源的书走自己的地址，不在 release 里
   if (!meta?.id || meta.dataUrl) return;
+  // 大书先要开头那一小份，到手后马上接着下整本，低优先级，让路给脚本和首屏的图；
+  // 等出图后才开始的话，整本会比原来晚到一倍。没有开头的书和旧发布照旧预热整本
+  if (headFitsVisit(globalThis.location, globalThis.history?.state)) {
+    const path = headDataPath(meta.id, stored('fadian-artist-division'));
+    const head = (await prewarmDataFiles([path]))[path];
+    if (head) {
+      await head;
+      await prewarmDataFiles([`${meta.id}.json`, ...(meta.id === STYLE_BOOK_ID ? ['artist_styles.json'] : [])], { priority: 'low' });
+      return;
+    }
+  }
   await prewarmDataFiles([`${meta.id}.json`]);
 }
 

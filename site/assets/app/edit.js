@@ -177,7 +177,7 @@ function currentCodexId() {
 
 /* 当前上下文是否可编辑：开启 + 当前书在可编辑名单 + 不在虚拟视图（收藏/全站搜索） */
 function canEditContext() {
-  return enabled && !state.favoritesView && !state.siteSearchView
+  return enabled && !state.favoritesView && !state.siteSearchView && !state.codex?._head
     && caps?.editable?.includes(currentCodexId());
 }
 

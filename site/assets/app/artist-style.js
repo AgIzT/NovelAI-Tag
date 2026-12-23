@@ -20,6 +20,7 @@ const DATA_PATH = 'artist_styles.json';
 const NEAR_BASE = 'artist_styles_near';
 const REQUEST_TIMEOUT_MS = 6000;
 
+let stylesVersion = 0; // 画风资料每换一份加一，依赖画师身份的缓存据此作废
 let styles;          // undefined = 没加载；null = 不可用；对象 = 已规范化
 let loading = null;
 let styleBook = null;  // 挂上画风数据的那本法典（v5 画师词典的真实对象，不是收藏 / 全站搜索的拷贝）
@@ -37,6 +38,31 @@ function editing() {
 export function styleActive(codex = state.codex) {
   return Boolean(codex?.styleTree && styles && !editing());
 }
+
+function normalizeArtist(a, index, prefix) {
+  const otherIds = a.x || [];
+  const hasRank = Number.isInteger(a.r) && a.r > 0 && (a.s === a.e || otherIds.includes(a.s));
+  return {
+    index,
+    entryId: prefix + a.e,
+    canonicalEntryId: prefix + (a.c || a.e),
+    otherIds: otherIds.map(id => prefix + id),
+    post: Number.isFinite(a.p) ? a.p : null,
+    rank: hasRank ? a.r : null,
+    rankSampleId: hasRank ? prefix + a.s : '',
+    seenAs: hasRank ? a.t || '' : '',
+    group: a.g,
+  };
+}
+
+const normalizeGroup = (g, index) => ({
+  index, name: g.name, desc: g.desc || '', tags: g.tags || [], parent: g.parent, size: g.size || 0,
+  reps: g.reps || [], famous: g.famous || [],
+});
+
+const normalizeParent = (p, index) => ({
+  index, name: p.name, desc: p.desc || '', groups: p.groups || [], size: p.size || 0, showcase: p.showcase || [],
+});
 
 function normalize(raw) {
   if (!raw || raw.schema !== 3 || !Array.isArray(raw.artists) || !Array.isArray(raw.groups) || !Array.isArray(raw.parents)) return null;
@@ -69,28 +95,9 @@ function normalize(raw) {
     }
   }
   const prefix = String(raw.idPrefix || '');
-  const artists = raw.artists.map((a, index) => {
-    const otherIds = a.x || [];
-    const hasRank = Number.isInteger(a.r) && a.r > 0 && (a.s === a.e || otherIds.includes(a.s));
-    return {
-      index,
-      entryId: prefix + a.e,
-      canonicalEntryId: prefix + (a.c || a.e),
-      otherIds: otherIds.map(id => prefix + id),
-      post: Number.isFinite(a.p) ? a.p : null,
-      rank: hasRank ? a.r : null,
-      rankSampleId: hasRank ? prefix + a.s : '',
-      seenAs: hasRank ? a.t || '' : '',
-      group: a.g,
-    };
-  });
-  const groups = raw.groups.map((g, index) => ({
-    index, name: g.name, desc: g.desc || '', tags: g.tags || [], parent: g.parent, size: g.size || 0,
-    reps: g.reps || [], famous: g.famous || [],
-  }));
-  const parents = raw.parents.map((p, index) => ({
-    index, name: p.name, desc: p.desc || '', groups: p.groups || [], size: p.size || 0, showcase: p.showcase || [],
-  }));
+  const artists = raw.artists.map((a, index) => normalizeArtist(a, index, prefix));
+  const groups = raw.groups.map(normalizeGroup);
+  const parents = raw.parents.map(normalizeParent);
   // 词条 ID → 画师：收藏、全站搜索里的词条是拷贝，可能早于挂数据，不一定带 styleArtist
   const byEntry = new Map();
   for (const artist of artists) {
@@ -112,7 +119,7 @@ async function fetchStyleData(path, timeoutMs = REQUEST_TIMEOUT_MS, controller =
 
 export function loadArtistStyles({ timeoutMs = REQUEST_TIMEOUT_MS, signal } = {}) {
   if (signal?.aborted) return Promise.resolve(null);
-  if (styles) return Promise.resolve(styles);
+  if (styles && !styles.partial) return Promise.resolve(styles);
   if (!loading) {
     const request = { controller: new AbortController(), consumers: 0, settled: false };
     loading = request;
@@ -120,7 +127,7 @@ export function loadArtistStyles({ timeoutMs = REQUEST_TIMEOUT_MS, signal } = {}
       .then(raw => {
         if (request.controller.signal.aborted) return null;
         const result = normalize(raw);
-        if (result) styles = result;
+        if (result) setStyles(result);
         return result;
       }).catch(error => {
         if (!request.controller.signal.aborted) console.warn('画风数据不可用，单画师词典按来源显示。', error);
@@ -136,9 +143,19 @@ export function loadArtistStyles({ timeoutMs = REQUEST_TIMEOUT_MS, signal } = {}
   }).catch(() => null);
 }
 
-/* 画师身份表是否已加载：屏蔽清单据此决定能不能把例图认到画师 */
+function setStyles(next) {
+  styles = next;
+  stylesVersion += 1;
+}
+
+/* 整份画师身份表是否已加载；只有开头那几十位时为假 */
 export function artistStylesLoaded() {
-  return Boolean(styles);
+  return Boolean(styles && !styles.partial);
+}
+
+/* 手上这份画师身份表的版本，没有时为 0。屏蔽清单据此重认画师 */
+export function artistStylesVersion() {
+  return styles ? stylesVersion : 0;
 }
 
 async function sourceFingerprint(codex) {
@@ -243,6 +260,61 @@ export async function attachArtistStyles(codex, { signal } = {}) {
   return true;
 }
 
+/* 整本还没到齐时（codex-head.js）：只有开头几十位画师的资料，目录与人数是生成时按整本算好的。
+   画师下标与整份资料一致，整份到了直接替换，已显示的卡片不受影响。 */
+export function attachHeadStyles(codex, head) {
+  const raw = head.style;
+  if (!raw?.artists || !Array.isArray(raw.tree) || !ARTIST_DIVISIONS.includes(head.division)) return false;
+  if (!styles || styles.partial) {
+    const artists = new Array(raw.total);
+    const byEntry = new Map();
+    for (const [index, artist] of raw.artists) {
+      artists[index] = normalizeArtist(artist, index, raw.idPrefix);
+      for (const id of [artists[index].entryId, ...artists[index].otherIds]) byEntry.set(id, index);
+    }
+    setStyles({
+      partial: true, artists, byEntry, nearShard: raw.nearShard, revision: raw.nearRevision, pathAliases: [],
+      groups: raw.groups.map(normalizeGroup), parents: raw.parents.map(normalizeParent),
+    });
+  }
+  const byId = new Map(codex.entries.map(entry => [entry.id, entry]));
+  const paths = new Map();
+  for (const entry of codex.entries) {
+    if (entry.path?.[0] !== SINGLE_ROOT) continue;
+    const artist = styles.artists[styles.byEntry.get(entry.id)];
+    if (!artist) {
+      entry.stylePath = [SINGLE_ROOT, UNSORTED];
+      continue;
+    }
+    const key = head.division === 'post' ? postBand(artist) : artist.group;
+    if (!paths.has(key)) paths.set(key, head.division === 'post' ? [SINGLE_ROOT, key] : groupPath(key));
+    entry.stylePath = paths.get(key);
+    entry.styleArtist = artist.index;
+    entry.styleRep = artist.entryId === entry.id;
+    entry.styleArtistTitle = byId.get(artist.canonicalEntryId)?.title || entry.title;
+  }
+  styleBook = codex;
+  codex.styleEntryById = byId;
+  codex.styleSources = ((codex.tree || []).find(node => node.name === SINGLE_ROOT)?.children || []).map(node => node.name);
+  codex.styleTree = raw.tree;
+  codex.styleDivision = head.division;
+  Object.defineProperty(codex, 'displayTree', {
+    configurable: true,
+    get() { return styleActive(this) ? this.styleTree : this.tree; },
+  });
+  Object.defineProperty(codex, 'styleRouteFallback', {
+    configurable: true,
+    value: path => (styleActive(codex) && path?.[0] === SINGLE_ROOT ? [SINGLE_ROOT] : null),
+  });
+  return true;
+}
+
+/* 整本接上开头时，按 ID 找词条的表也要指向仍在使用的那几个对象 */
+export function replaceStyleEntries(codex, kept) {
+  if (!codex.styleEntryById) return;
+  for (const [id, entry] of kept) if (codex.styleEntryById.has(id)) codex.styleEntryById.set(id, entry);
+}
+
 /* ---------- 挑画师：分法 ----------
    「单画师词典」下面的目录可以换一种分法：画风（大类 › 小组）、post 档位。以后的收藏量、热门也照这个做。
    分法只决定两件事：目录有哪些节点、每位画师算到哪个节点。排序、目录计数、阅读位置和地址栏短码
@@ -257,7 +329,7 @@ const POST_BANDS = Object.freeze([
 ]);
 const POST_UNKNOWN = 'post 未知';
 
-function storedDivision() {
+export function storedDivision() {
   try {
     const value = globalThis.localStorage?.getItem(DIVISION_KEY);
     return ARTIST_DIVISIONS.includes(value) ? value : 'style';
@@ -324,7 +396,7 @@ function applyDivision(codex, mode) {
 
 /* 换分法：目录和每位画师的归属一起换。persist 为假时只在本次打开有效（比如跟着分享链接切过去）。 */
 export function setArtistDivision(codex, mode, { persist = true } = {}) {
-  if (!codex?.styleTree || !styles || !ARTIST_DIVISIONS.includes(mode)) return false;
+  if (codex?._head || !codex?.styleTree || !styles || !ARTIST_DIVISIONS.includes(mode)) return false;
   if (artistDivision(codex) !== mode) applyDivision(codex, mode);
   if (persist) {
     try { globalThis.localStorage?.setItem(DIVISION_KEY, mode); } catch { /* 记不住就只管本次 */ }

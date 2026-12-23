@@ -136,7 +136,7 @@ assert.equal(accessHiddenCount(), entries.length);
     let rendered;
     const deps = {
       state: model, accessibleEntries: () => model.codex.entries, compileSearchState: () => parseSearchQuery(query), prepareSearchZh,
-      cancelSiteSearchObservation() {}, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
+      cancelSiteSearchObservation() {}, isHeadCodex: () => false, hurryHead() {}, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
       listSearchDirectories: () => [], searchDirectoryOptions: () => [], virtualView: () => favorites || site,
       matchSearchPlan: () => true, codexUpdateFilters: () => [], entryMatchesUpdateFilter: () => true,
       filterFavoritesScope: list => list, isContentBlocked: () => false, filterFavoritesEntries: list => list,

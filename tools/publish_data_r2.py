@@ -190,6 +190,18 @@ def collect_release_files(data_dir=DATA_DIR):
             raise ValueError("artist style neighbor shard is missing")
         validate_style_data(styles, book, [relative[name].read_bytes() for name in shard_names])
 
+    # heads/ 是从整本切出来的首屏开头。整本或画风资料改过而没重新生成时不能发：会先显示旧内容（含已下架的词条）。
+    # 少了它页面照旧读整本，所以只提示、不拦发布。
+    current = {item.relative_path: item.sha256 for item in files}
+    for name in [name for name in relative if name.startswith("heads/")]:
+        head = parsed[name]
+        source = head.get("source") if isinstance(head, dict) else None
+        if (isinstance(source, dict) and head.get("id") in seen and f"{head['id']}.json" in source
+                and all(current.get(path) == digest for path, digest in source.items())):
+            continue
+        print(f"WARNING: {name} 与本次数据对不上，这次不发布；运行 node tools/build_codex_heads.mjs 可重新生成", file=sys.stderr)
+        files = [item for item in files if item.relative_path != name]
+
     share_index = parsed.get("share-index.json")
     share_codexes = share_index.get("codexes") if isinstance(share_index, dict) else None
     if not isinstance(share_codexes, dict):

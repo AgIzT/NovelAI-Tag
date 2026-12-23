@@ -340,6 +340,10 @@ export function resolveDeepLinkEntry(codex, entryId) {
 export function openEntryDeepLink(entryId, { imageIndex = 0, historyMode = 'none', consumeLayer = false } = {}) {
   if (!state.codex || !entryId) return false;
   const entry = resolveDeepLinkEntry(state.codex, entryId);
+  if (!entry && state.codex._head && state.codex._head.status !== 'failed') {
+    routerActions.openWhenWhole?.(() => openEntryDeepLink(entryId, { imageIndex, historyMode, consumeLayer }));
+    return false;
+  }
   if (!entry) {
     syncUrlState({ historyMode: 'replace', entry: '' });
     return false;

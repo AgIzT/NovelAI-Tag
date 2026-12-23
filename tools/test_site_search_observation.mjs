@@ -117,7 +117,7 @@ function filterDependencies(state, plan, analytics) {
   return {
     state, accessibleEntries: () => state.codex.entries, cancelSiteSearchObservation: () => analytics.cancelSearch(), compileSearchState: () => plan,
     prepareSearchZh,
-    isCodexLocked: () => false, isEntryAccessBlocked: () => false,
+    isHeadCodex: () => false, hurryHead() {}, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
     listSearchDirectories: () => [], searchDirectoryOptions: () => [], virtualView: () => state.siteSearchView || state.favoritesView,
     matchSearchPlan: () => true, codexUpdateFilters: () => [], entryMatchesUpdateFilter: () => true,
     filterFavoritesScope: value => value, isContentBlocked: () => false, filterFavoritesEntries: value => value,

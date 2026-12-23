@@ -1227,6 +1227,8 @@ def make_handler(store):
                     return self._json({"ok": False, "error": str(ex), "code": "internal"}, 500)
             if path.startswith("/originals/"):
                 return self._serve_original()
+            if path.startswith("/data/heads/"):
+                return self.send_error(404)  # 编辑时一律读整本，不用从整本切出来的开头
             if path.startswith("/share/"):
                 return self._serve_app_shell()
             return super().do_GET()

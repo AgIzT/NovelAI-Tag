@@ -1010,7 +1010,7 @@ async function updateReturns(context, force = false) {
     return;
   }
   let book = styleBookCodex() || (state.codex?.id === codexId ? state.codex : state.browseCodex);
-  const needsFullBook = artistEntry && book?.id !== codexId;
+  const needsFullBook = artistEntry && (book?.id !== codexId || Boolean(book._head && !artistOf(entry)));
   if (needsFullBook && lightboxContext?.entry !== entry) clearReturns();
   lightboxContext = context;
   $('lightbox')?.classList.toggle('is-community-detail', Boolean(entry.communityId));

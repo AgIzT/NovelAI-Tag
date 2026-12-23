@@ -81,6 +81,10 @@ echo == Building artist sample index ==
 call %PY% "tools\build_artist_index.py"
 if errorlevel 1 exit /b 1
 
+echo == Building first screen heads for large codexes ==
+call node "tools\build_codex_heads.mjs"
+if errorlevel 1 echo [WARN] First screen heads were not rebuilt. Outdated ones are left out and pages load the whole codex first.
+
 echo == Publishing immutable JSON release to Cloudflare R2 ==
 call %PY% "tools\publish_data_r2.py" --publish
 if errorlevel 1 exit /b 1

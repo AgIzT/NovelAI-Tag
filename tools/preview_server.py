@@ -3,7 +3,9 @@
 import argparse
 import http.server
 import os
+import re
 import socketserver
+import time
 import urllib.parse
 
 
@@ -11,6 +13,28 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = os.path.join(ROOT, "site")
 ORIG = os.path.join(ROOT, "originals")
 PORT = 8766
+
+
+SLOW_BOOK = 0   # --slow-book：有开头的整本晚几秒才给，用来看「其余还在加载」那一段
+
+
+def is_whole_book(request_path, site=SITE):
+    match = re.fullmatch(r"/data/([\w-]+)\.json", request_path)
+    return bool(match) and os.path.exists(os.path.join(site, "data", "heads", match[1] + ".json"))
+
+
+def stale_head(request_path, site=SITE):
+    """heads/ 是从整本切出来的。本机改过数据还没重新生成时当它不存在，页面会改读整本。"""
+    if not request_path.startswith("/data/heads/"):
+        return False
+    head = os.path.join(site, "data", "heads", os.path.basename(request_path))
+    book = os.path.basename(request_path).split(".")[0]
+    sources = [os.path.join(site, "data", book + ".json"), os.path.join(site, "data", "artist_styles.json")]
+    try:
+        made = os.path.getmtime(head)
+        return any(os.path.getmtime(path) > made for path in sources if os.path.exists(path))
+    except OSError:
+        return True
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -29,6 +53,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         request_path = self.path.split("?")[0]
         if request_path.startswith("/originals/"):
             return self._serve_original()
+        if SLOW_BOOK and is_whole_book(request_path):
+            time.sleep(SLOW_BOOK)
+        if stale_head(request_path):
+            return self.send_error(404)
         if request_path.startswith("/share/"):
             return self._serve_app_shell()
         return super().do_GET()
@@ -85,7 +113,9 @@ class Server(socketserver.ThreadingTCPServer):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument("--slow-book", type=float, default=0, metavar="秒")
     args = parser.parse_args()
+    SLOW_BOOK = args.slow_book
     with Server(("127.0.0.1", args.port), Handler) as server:
         print(f"Preview -> http://localhost:{args.port}")
         server.serve_forever()

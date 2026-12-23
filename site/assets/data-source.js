@@ -58,8 +58,8 @@ function joinBase(baseUrl, path) {
   return absoluteSiteUrl(`${stripTrailingSlash(baseUrl)}/${encoded}`);
 }
 
-async function fetchResponse(url, cache, signal) {
-  const response = await fetch(url, { cache, ...(signal ? { signal } : {}) });
+async function fetchResponse(url, cache, signal, priority) {
+  const response = await fetch(url, { cache, ...(signal ? { signal } : {}), ...(priority ? { priority } : {}) });
   if (!response.ok) {
     const error = new Error(`HTTP ${response.status}: ${url}`);
     error.status = response.status;
@@ -72,8 +72,8 @@ async function fetchJsonUrl(url, cache, signal) {
   return (await fetchResponse(url, cache, signal)).json();
 }
 
-async function fetchBytesUrl(url, cache, signal) {
-  return new Uint8Array(await (await fetchResponse(url, cache, signal)).arrayBuffer());
+async function fetchBytesUrl(url, cache, signal, priority) {
+  return new Uint8Array(await (await fetchResponse(url, cache, signal, priority)).arrayBuffer());
 }
 
 function remoteHostAllowed(config) {
@@ -247,11 +247,14 @@ function awaitShared(promise, signal) {
     Promise.resolve(promise).then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
   });
 }
-async function readSource(path, source, cache, signal) {
+/* ready：字节到手后先等它，再占主线程校验和解析。 */
+async function readSource(path, source, cache, signal, { ready } = {}) {
   signal?.throwIfAborted();
   if (!source.v2) {
     const url = joinBase(source.baseUrl, path);
-    return { data: await fetchJsonUrl(url, cache, signal), url };
+    const response = await fetchResponse(url, cache, signal);
+    await ready?.();
+    return { data: await response.json(), url };
   }
   const manifest = await loadManifest(source, signal);
   signal?.throwIfAborted();
@@ -261,7 +264,11 @@ async function readSource(path, source, cache, signal) {
   const url = source.mode === 'r2' && meta
     ? joinBase(source.dataBaseUrl, objectPath(meta.sha256))
     : joinBase(source.baseUrl, logical);
-  const data = await readV2Json(manifest, logical, () => loadObjectBytes(url, source, cache, signal));
+  const data = await readV2Json(manifest, logical, async () => {
+    const bytes = await loadObjectBytes(url, source, cache, signal);
+    await ready?.();
+    return bytes;
+  });
   signal?.throwIfAborted();
   return { data, url };
 }
@@ -282,7 +289,7 @@ function loadObjectBytes(url, source, cache, signal) {
 
 /* 只给首屏数据预热用：在公网 R2 的 v2 release 上提前发出这些逻辑文件的对象请求，不解析、不校验。
    返回 { 逻辑路径: Promise<Uint8Array> }，本地、代理、降级和旧格式 release 一律返回空对象。 */
-export async function prewarmDataFiles(paths) {
+export async function prewarmDataFiles(paths, { priority } = {}) {
   const source = await initializeDataSource();
   if (source.mode !== 'r2' || !source.v2 || source.degraded) return {};
   const manifest = await loadManifest(source);
@@ -293,7 +300,7 @@ export async function prewarmDataFiles(paths) {
     if (!meta) continue;
     const url = joinBase(source.dataBaseUrl, objectPath(meta.sha256));
     if (!prewarmedObjects.has(url)) {
-      const pending = fetchBytesUrl(url, 'default');
+      const pending = fetchBytesUrl(url, 'default', undefined, priority);
       pending.catch(() => {});
       prewarmedObjects.set(url, pending);
       setTimeout(() => {
@@ -349,18 +356,26 @@ export async function fetchDataJsonBatch(requests, { signal } = {}) {
   }));
 }
 
-export async function fetchDataJsonResult(path, { cache = 'default', allowFallback = true, signal } = {}) {
+/* 这一版发布里有没有某个文件：true / false；本地和旧格式发布没有清单，返回 null（不知道）。 */
+export async function hasReleaseFile(path, { signal } = {}) {
+  const source = await awaitShared(initializeDataSource(), signal);
+  if (!source.v2) return null;
+  const manifest = await loadManifest(source, signal);
+  return Object.hasOwn(manifest.files, normalizeKey(path));
+}
+
+export async function fetchDataJsonResult(path, { cache = 'default', allowFallback = true, signal, ready } = {}) {
   signal?.throwIfAborted();
   const source = await awaitShared(initializeDataSource(), signal);
   signal?.throwIfAborted();
   try {
-    return { ...await readSource(path, source, cache, signal), source: sourceLabel(source), release: source.release };
+    return { ...await readSource(path, source, cache, signal, { ready }), source: sourceLabel(source), release: source.release };
   } catch (error) {
     signal?.throwIfAborted();
     if (source.mode !== 'r2' || !allowFallback || error.code === 'missing_logical_file') throw error;
     const proxy = DEMOTING_PATHS.has(normalizeKey(path)) ? proxySourceForRelease(source, error) : sameReleaseProxy(source, error);
     console.warn(`R2 data file unavailable; using the Pages proxy: ${path}`, error);
-    return { ...await readSource(path, proxy, 'no-store', signal), source: 'proxy-fallback', release: source.release, error };
+    return { ...await readSource(path, proxy, 'no-store', signal, { ready }), source: 'proxy-fallback', release: source.release, error };
   }
 }
 

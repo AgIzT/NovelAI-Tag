@@ -438,6 +438,10 @@ CHECKS = (
           ("tools/test_build_artist_styles.py", "tools/build_artist_styles.py", "tools/artist_style_labels.py",
            "tools/nai_default_tags.py", "tools/fixtures/artist_specimen_order.json"), parser="unittest",
           write="Synthetic local books, style roots and immutable neighbor shards in temporary directories only"),
+    Check("codex_head", "node", ("tools/test_codex_head.mjs",),
+          ("tools/test_codex_head.mjs", "site/assets/app/codex-head.js", "site/assets/app/initial-codex.js",
+           "site/assets/app/artist-style.js", "site/assets/app/data.js"), r"^codex head: PASS$",
+          read="Synthetic codex entries only; no real data files or network"),
     Check("artist_style", "node", ("tools/test_artist_style.mjs",),
           ("tools/test_artist_style.mjs", "site/assets/app/artist-style.js", "site/assets/app.js",
            "site/assets/app/codex-ui.js", "site/assets/app/featured.js", "tools/fixtures/artist_specimen_order.json",
@@ -659,7 +663,7 @@ CHECKS = (
           blocked_marker=r"^search V1 benchmark: BLOCKED \(.+\)$"),
 )
 PROFILES = {
-    "artist_styles": ("artist_styles", "artist_style", "artist_style_counts", "artist_style_loading", "related_directory_route",
+    "artist_styles": ("artist_styles", "codex_head", "artist_style", "artist_style_counts", "artist_style_loading", "related_directory_route",
                       "codex_view_restore", "publish_safety", "publish_entrypoints", "data_source", "share_backend",
                       "module_preload", "cache_buster", "runner"),
     "p2": ("record_store_edges", "stable_entry_ids", "edit_server", "params_inflate_budget", "feedback_pagination", "feedback_pagination_ui",
@@ -681,7 +685,7 @@ PROFILES = {
               "masonry_viewport", "community_codex", "tag_relay_access", "admin_ui_bundle", "submissions_ui_bundle", "community_actions", "runner"),
     "ci": ("record_store_edges", "cache_buster", "motion_tokens", "mobile_css", "data_source", "initial_codex", "module_preload", "image_queue",
            "card_tier", "card_images",
-           "artist_styles", "artist_style", "artist_style_counts", "artist_style_loading", "related_directory_route", "codex_view_restore",
+           "artist_styles", "codex_head", "artist_style", "artist_style_counts", "artist_style_loading", "related_directory_route", "codex_view_restore",
            "search_data", "search_directories", "masonry_viewport", "runner",
            "stable_entry_ids", "params_inflate_budget", "feedback_pagination", "feedback_pagination_ui", "history_resume", "tag_relay_rail",
            "local_tool_transactions", "strings_editor_state", "pei_editor_state", "moderation_concurrency",

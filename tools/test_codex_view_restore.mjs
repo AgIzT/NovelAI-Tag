@@ -30,6 +30,7 @@ function harness() {
       if (!nodes.has(key)) nodes.set(key, {});
       return nodes.get(key);
     },
+    isHeadCodex: () => false, hurryHead() {}, followHead() {}, virtualView: () => false,
     isCodexLocked: () => false,
     closeLightbox: ({ immediate }) => { assert.equal(immediate, true); state.lightbox.entry = null; },
     isContentBlocked: () => false, isEntryAccessBlocked: entry => Boolean(entry.nsfw),

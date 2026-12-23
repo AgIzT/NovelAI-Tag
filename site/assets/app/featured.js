@@ -58,6 +58,8 @@ export function todayFeatured(codex) {
   const now = new Date();
   const day = localDay(now);
   if (memo.entries === codex.entries && memo.day === day) return memo.entry;
+  // 整本还没到齐时不能在几十条里排名单，用生成时按整本排好的当天那位
+  if (codex._head) return codex.entries.find(item => item.id === codex._head.featured) || null;
   let entry = null;
   const order = featuredOrder(codex.entries);
   if (order.length) {

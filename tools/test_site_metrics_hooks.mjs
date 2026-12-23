@@ -178,7 +178,7 @@ for (const [hasErrors, entries] of [[false, [{}]], [false, []], [true, []]]) {
   const plan = { hasActiveSearch: true, hasErrors, filters: [], positiveTerms: [] };
   const state = { codex: { entries }, favoritesView: false, siteSearchView: false, activePath: [], updateFilter: '' };
   const applyFilter = bindFunction(filterBody, {
-    state, accessibleEntries: () => state.codex.entries, compileSearchState: () => plan, prepareSearchZh, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
+    state, accessibleEntries: () => state.codex.entries, compileSearchState: () => plan, prepareSearchZh, isHeadCodex: () => false, hurryHead() {}, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
     listSearchDirectories: () => [], searchDirectoryOptions: () => [], virtualView: () => false,
     matchSearchPlan: () => true, codexUpdateFilters: () => [], entryMatchesUpdateFilter: () => true,
     filterFavoritesScope: value => value, isContentBlocked: () => false, filterFavoritesEntries: value => value,

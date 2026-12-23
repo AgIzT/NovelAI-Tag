@@ -285,7 +285,7 @@ function retireCard(entry, node, animate) {
 
 // 屏蔽只改变当前结果的成员：保留未变卡片的 DOM、图片与实测高度。
 // 业务列表当场更新，离场节点仅作短暂视觉残影，不再参与交互或虚拟列表索引。
-function renderBlockingList(m, anchor) {
+function renderBlockingList(m, anchor, keepPlaced) {
   const previous = new Map(state.placements.map(p => [p.entry, p]));
   // 大多数位置没有 DOM，只为当前缓冲区的卡登记节点。
   const nodes = new Map();
@@ -303,7 +303,7 @@ function renderBlockingList(m, anchor) {
   m.classList.remove('is-relayouting');
   m.classList.toggle('is-blocking-update', animate);
   if (animate) void m.offsetWidth;
-  computeLayout({ previous });
+  computeLayout({ previous, keepPlaced });
   const remaining = new Set(state.list);
   for (const [entry, node] of nodes) {
     if (node && !remaining.has(entry)) retireCard(entry, node, animate);
@@ -484,7 +484,7 @@ export function clearMasonry({ keepHeight = false } = {}) {
   }
 }
 
-export function renderList({ resetScroll = false, initialEntry = '', transition = 'none', preserveAnchor = false, anchor = null } = {}) {
+export function renderList({ resetScroll = false, initialEntry = '', transition = 'none', preserveAnchor = false, anchor = null, keepPlaced = false } = {}) {
   const m = $('#masonry');
   const shouldTransition = canRunFilterTransition(m, transition);
   const seq = ++filterTransitionSeq;
@@ -493,7 +493,7 @@ export function renderList({ resetScroll = false, initialEntry = '', transition 
 
   // 搜索退场中仍是旧高亮/命中提示；此时不能把旧 DOM 当作当前结果复用。
   if (transition === 'blocking' && !interruptedFilter && m && state.placements.length && !resetScroll) {
-    renderBlockingList(m, anchor);
+    renderBlockingList(m, anchor, keepPlaced);
     return;
   }
 
@@ -675,7 +675,7 @@ function placementsInRange(rangeTop, rangeBottom) {
   return visible.sort((a, b) => a.index - b.index);
 }
 
-export function computeLayout({ previous, preserveColumns = false, resizeInPlace = false } = {}) {
+export function computeLayout({ previous, preserveColumns = false, keepPlaced = false, resizeInPlace = false } = {}) {
   if (!resizeInPlace) stopColumnMotions();
   discardResizePreview();
   const { m, cfg, n, itemWidth } = layoutMetrics();
@@ -774,7 +774,17 @@ export function computeLayout({ previous, preserveColumns = false, resizeInPlace
         }
       }
     };
-    for (const item of sized) {
+    // 后面接上新词条：开头没变的那一段留在原来的列，不按实测高度重新分列
+    let placed = 0;
+    if (keepPlaced && previous && state.colN === n && state.itemWidth === itemWidth) {
+      while (previous.get(sized[placed]?.entry)?.index === placed) placed++;
+      const was = item => previous.get(item.entry);
+      for (const item of sized.slice(0, placed).sort((a, b) => was(a).seq - was(b).seq)) {
+        const { span, col } = was(item);
+        place(item.span === span ? item : sizeFor(item.entry, item.index, span, was(item)), col);
+      }
+    }
+    for (const item of placed ? sized.slice(placed) : sized) {
       step = item.index;
       if (item.span > 1) pending.push({ item });
       else place(item, shortestIndex(colHeights));

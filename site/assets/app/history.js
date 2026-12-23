@@ -303,7 +303,7 @@ function historyContentVisibility(item, preferences) {
   const meta = findCodexMeta(identity.codexId);
   if (!meta) return 'hidden';
   const cached = historyBlockingCodexes.get(meta.id);
-  const codex = state.codex?.id === meta.id ? state.codex : cached?.codex;
+  const codex = state.codex?.id === meta.id && !state.codex._head ? state.codex : cached?.codex;
   if (codex) {
     const entry = codex.entries.find(entry => entry.id === identity.entryId);
     return !entry || isContentBlocked({ ...entry, _srcCodexId: meta.id }) ? 'hidden' : 'visible';

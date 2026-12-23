@@ -4,7 +4,7 @@ import { findCodexMeta } from './data.js';
 import { atlasFavoriteStorageKeys, canonicalizeAtlasStorageKey, createCodexLookup, ATLAS_FAVORITE_OWNER_MIGRATIONS } from './favorites-backup-core.js';
 import { createStorageCoordinator, writeStorageTransaction } from './storage-coordinator.js';
 import {
-  STYLE_CODEX_ID, artistOf, artistNameOf, artistStylesLoaded, loadArtistStyles, mayHaveStyle, styleBookEntry,
+  STYLE_CODEX_ID, artistOf, artistNameOf, artistStylesVersion, loadArtistStyles, mayHaveStyle, styleBookEntry,
 } from './artist-style.js';
 import {
   BLOCKING_STORAGE_KEY, BLOCKING_WORD_LIMIT, BLOCKING_ENTRY_LIMIT,
@@ -20,6 +20,7 @@ let compiled = [];
 let hiddenKeys = new Set();
 const migratingSources = new Set(ATLAS_FAVORITE_OWNER_MIGRATIONS.map(rule => rule.sourceCodexId));
 let hiddenEntryIds = null;
+let hiddenArtistsVersion = 0;
 let hiddenArtists = null;   // null = 待算；画风数据加载后才能把清单里的例图认到画师
 let entryMatches = new WeakMap();
 let revision = 0;
@@ -48,7 +49,7 @@ function install(value, prepared) {
 
 // 画风资料迟到时，一条隐藏记录可能开始覆盖整位画师的其它例图。
 export function blockingRevision() {
-  return revision * 2 + Number(artistStylesLoaded());
+  return revision + artistStylesVersion();   // 两个数都只增不减，和不会重复
 }
 
 /* v5 画师词典一位画师只出一张卡，屏蔽也按画师算：清单里记着这位画师的任意一张例图，
@@ -67,7 +68,10 @@ function recordArtist(record) {
 }
 
 function isArtistHidden(entry) {
-  if (!artistStylesLoaded()) return false;
+  const version = artistStylesVersion();
+  if (!version) return false;
+  if (hiddenArtistsVersion !== version) hiddenArtists = null;
+  hiddenArtistsVersion = version;
   hiddenArtists ??= new Set(preferences.entries.map(recordArtist).filter(Boolean));
   return hiddenArtists.size > 0 && hiddenArtists.has(artistOf(entry));
 }
@@ -246,7 +250,7 @@ export async function hideContentEntry(entry) {
   const source = findCodexMeta(entry._srcCodexId || state.codex?.id) || state.codex;
   const record = { key: keys[0], codexId: source?.id || '', title: entry.title,
     codexTitle: source?.title || '', rating: entry.rating || entry.level || '', path: entry._srcPath || entry.path || [] };
-  if (mayHaveStyle(entry) && !artistStylesLoaded()) await loadArtistStyles();
+  if (mayHaveStyle(entry) && !artistOf(entry)) await loadArtistStyles();
   const artist = artistOf(entry);
   if (artist) {
     // 记规范姓名那条的键：它不随首图来源替换而变，过渡来源的例图以后删掉，清单仍认得这位画师。

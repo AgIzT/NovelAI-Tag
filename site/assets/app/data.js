@@ -66,7 +66,22 @@ export function syncCommunityAliases(aliases) {
   communityAliasesChanged();
 }
 
-export async function fetchCodex(meta, { signal, force = false, afterCurrent = false, checkMeta = false } = {}) {
+/* 书目项加上这次实际读到的来源和发布版本，状态签与提示据此显示 */
+export function releaseMeta(meta, result) {
+  if (result.source === 'r2') return { ...meta, dataStatus: 'R2 数据', dataRelease: result.release };
+  if (result.source !== 'proxy' && result.source !== 'proxy-fallback') return meta;
+  return {
+    ...meta,
+    dataStatus: result.source === 'proxy-fallback' ? 'R2 代理回退' : 'R2 数据（Pages 代理）',
+    dataRelease: result.release,
+    dataNotice: result.source === 'proxy-fallback'
+      ? 'R2 公网直连失败，已通过 Pages Functions 读取同一发布版本'
+      : '',
+    dataError: result.error?.message || String(result.error || ''),
+  };
+}
+
+export async function fetchCodex(meta, { signal, force = false, afterCurrent = false, checkMeta = false, ready } = {}) {
   signal?.throwIfAborted();
   if (meta.id === COMMUNITY_CODEX_ID) {
     const snapshot = await communitySource.load({ signal, force, afterCurrent, checkMeta });
@@ -88,21 +103,9 @@ export async function fetchCodex(meta, { signal, force = false, afterCurrent = f
       } else {
         // 即使上游误给 503 附上长缓存，用户重试也要真的发请求。成功书仍共享原请求与缓存。
         const cache = failedCodexReads.has(key) ? 'reload' : 'default';
-        const result = await fetchDataJsonResult(`${meta.id}.json`, { signal: requestSignal, cache });
+        const result = await fetchDataJsonResult(`${meta.id}.json`, { signal: requestSignal, cache, ready });
         data = result.data;
-        if (result.source === 'r2') {
-          sourceMeta = { ...meta, dataStatus: 'R2 数据', dataRelease: result.release };
-        } else if (result.source === 'proxy' || result.source === 'proxy-fallback') {
-          sourceMeta = {
-            ...meta,
-            dataStatus: result.source === 'proxy-fallback' ? 'R2 代理回退' : 'R2 数据（Pages 代理）',
-            dataRelease: result.release,
-            dataNotice: result.source === 'proxy-fallback'
-              ? 'R2 公网直连失败，已通过 Pages Functions 读取同一发布版本'
-              : '',
-            dataError: result.error?.message || String(result.error || ''),
-          };
-        }
+        sourceMeta = releaseMeta(meta, result);
       }
     } catch (ex) {
       requestSignal.throwIfAborted();
@@ -231,6 +234,10 @@ export function codexUpdateFilters(codex) {
   const meta = findCodexMeta(codex.id) || codex;
   const definitions = updateFilterDefinitions(meta, codex);
   if (!definitions.length) return [];
+  // 整本还没到齐：条数用生成时按整本数好的
+  if (codex._head) {
+    return definitions.map(filter => ({ ...filter, count: codex._head.updates[filter.id] || 0 })).filter(filter => filter.count > 0);
+  }
   const entries = codex.entries || [];
   const previous = updateCounts.get(codex);
   if (previous?.entries === entries && previous.length === entries.length

@@ -104,6 +104,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 <link rel="modulepreload" href="assets/app/feedback-progress.js">
 <link rel="modulepreload" href="assets/app/access.js">
 <link rel="modulepreload" href="assets/app/data.js">
+<link rel="modulepreload" href="assets/app/codex-head.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/account-profile.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/community-actions.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/community-codex.js">
@@ -534,6 +535,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <div class="skeleton-card"><i class="skeleton-thumb"></i><i class="skeleton-line title"></i><i class="skeleton-line"></i><i class="skeleton-line short"></i></div>
     </div>
     <div id="masonry" class="masonry"></div>
+    <div id="listTail" class="list-tail" hidden></div>
     <div id="sentinel" class="sentinel"></div>
     <div id="empty" class="empty" hidden></div>
   </main>
@@ -1363,6 +1365,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   </span>
   <button type="button" class="bar-btn" id="bookPendingCancel">取消</button>
 </div>
+<div id="bookRest" class="book-pending book-rest" role="status" aria-live="polite" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="词条详情" hidden>

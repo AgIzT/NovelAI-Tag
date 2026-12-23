@@ -72,8 +72,11 @@ function showable(entry) {
 
 let bookLoad = null;
 /* 从收藏、全站搜索或别的书打开 v5 画师词条时，画风数据可能还没挂上：先挂上那本书 */
+/* 只有开头那几十位画师时，别处打开的画师多半不在里面，同样要等整本。 */
+const styleBookKnows = entry => Boolean(styleBookCodex() && (!styleBookCodex()._head || styleBookEntry(entry?.id)));
+
 function ensureStyleBook() {
-  if (styleBookCodex()) return Promise.resolve(true);
+  if (styleBookCodex() && !styleBookCodex()._head) return Promise.resolve(true);
   const meta = findCodexMeta(STYLE_CODEX_ID);
   if (!meta) return Promise.resolve(false);
   bookLoad ??= fetchCodex(meta)
@@ -477,7 +480,7 @@ export function renderArtistProfile(entry) {
     return false;
   };
   if (!box || !lb) return off();
-  if (mayHaveStyle(entry) && !styleBookCodex()) {
+  if (mayHaveStyle(entry) && !styleBookKnows(entry)) {
     ensureStyleBook().then(ok => {
       if (ok && seq === profileSeq && state.lightbox?.entry === entry) renderArtistProfile(entry);
     });

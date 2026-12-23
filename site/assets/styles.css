@@ -3112,6 +3112,14 @@ body.dark .archive-contrib.is-bilibili:hover{background:rgba(251,114,153,.14)}
 #bookPendingText{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #bookPendingStep{font:11px/1.3 var(--font-prompt);color:var(--muted);letter-spacing:.4px}
 .book-pending .bar-btn{flex:none;min-height:44px;min-width:44px}
+/* 图已经出来、整本还在后台加载：同一个位置的小提示。加载得快就不闪这一下；正在换书时让给换书提示。 */
+.book-rest:not([hidden]){animation:book-rest-in var(--dur-short) .4s backwards}
+.book-rest:not(.is-failed){padding:9px 16px;pointer-events:none}
+.book-pending:not([hidden]) ~ .book-rest{display:none}
+@keyframes book-rest-in{from{opacity:0}}
+/* 复制、收藏的提示条让到它上面，不互相压住 */
+html:not(.lightbox-open) .book-rest:not([hidden]) ~ .toast{bottom:64px}
+html:not(.lightbox-open) .book-rest.is-failed:not([hidden]) ~ .toast{bottom:84px}
 /* 最后一张书卡也要能改选，给底部提示和安全区留位置。短横屏仍可滚动。 */
 .codex-menu.awaiting-book{
   max-height:calc(100vh - var(--topbar-h) - 80px - max(16px,env(safe-area-inset-bottom)));
@@ -4074,6 +4082,9 @@ a.lightbox-credit:hover{text-decoration:underline}
 }
 .empty-actions button:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
 .sentinel{height:1px}
+/* 整本还没到齐时的列表末尾 */
+.list-tail:not([hidden]){display:flex;align-items:center;justify-content:center;gap:10px;padding:26px 0 40px;color:var(--muted);font-size:13px}
+.list-tail .ui-loader{flex:none;color:var(--accent)}
 
 /* ---------- 响应式 ---------- */
 /* 搜索需留出真实输入区；空间不足时将次要快捷动作收进已有的更多菜单。 */

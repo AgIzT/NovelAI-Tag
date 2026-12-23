@@ -155,7 +155,8 @@ export function lightboxNavigationContext(entry = state.lightbox.entry, list = s
   // 查看同一画师的另一张例图时，翻页仍接着画师卡走。
   if (index < 0) index = entries.findIndex(candidate => sameStyleArtist(candidate, entry));
   if (index < 0) return { entries: [], index: -1, position: 0, total: 0 };
-  return { entries, index, position: index + 1, total: entries.length };
+  // 整本还没到齐：后面还有多少条不知道，也不能从最后一张绕回第一张
+  return { entries, index, position: index + 1, total: entries.length, ...(list === state.list && state.codex?._head && { partial: true }) };
 }
 
 export function getLightboxStepTarget(
@@ -193,6 +194,7 @@ export function getLightboxStepTarget(
       crossEntry: false,
     };
   }
+  if (nav.partial && !nav.entries[nav.index + direction]) return null;
   const nextIndex = (nav.index + direction + nav.entries.length) % nav.entries.length;
   const nextEntry = nav.entries[nextIndex];
   const nextImages = entryImages(nextEntry);
@@ -661,7 +663,7 @@ export function refreshLightboxNavigation(navigation = null) {
   // 序号轻缀标题右侧，普通法典目录路径放进顶栏左侧身份行；单图不显示图号，只剩这一条时不显示条数
   const position = emptyImage ? '暂无图片' : [
     lb.images.length > 1 ? `第 ${lb.index + 1} / ${lb.images.length} 张` : '',
-    nav.index >= 0 && nav.total > 1 ? `第 ${nav.position} / ${nav.total} 条` : '',
+    nav.index >= 0 && nav.total > 1 ? (nav.partial ? `第 ${nav.position} 条` : `第 ${nav.position} / ${nav.total} 条`) : '',
   ].filter(Boolean).join(' · ');
   $('#lightboxMeta').textContent = position;
   const pathLine = $('#lightboxPathLine');

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import io
 import tempfile
@@ -10,6 +11,7 @@ from unittest.mock import Mock, patch
 
 from tools.publish_data_r2 import (
     POINTER_CACHE_CONTROL,
+    collect_release_files,
     RELEASE_CACHE_CONTROL,
     R2DataClient,
     activate_release,
@@ -132,6 +134,16 @@ def make_artist_styles(root):
 
 
 class PublishDataR2Tests(unittest.TestCase):
+    def test_outdated_heads_are_left_out_of_the_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_data(root)
+            digest = hashlib.sha256((root / "demo.json").read_bytes()).hexdigest()
+            write_json(root / "heads" / "demo.json", {"headSchema": 1, "id": "demo", "source": {"demo.json": digest}})
+            self.assertIn("heads/demo.json", [item.relative_path for item in collect_release_files(root)])
+            write_json(root / "demo.json", {"id": "demo", "entries": [], "title": "changed"})
+            self.assertNotIn("heads/demo.json", [item.relative_path for item in collect_release_files(root)])
+
     def test_artist_styles_and_neighbors_share_the_release(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

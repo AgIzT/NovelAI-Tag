@@ -316,7 +316,7 @@ const blockedIds = new Set();
 let featuredPinCalls = 0;
 const deps = {
   state, accessibleEntries: () => state.codex.entries, compileSearchState: () => parseSearchQuery(state.query),
-  cancelSiteSearchObservation() {}, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
+  cancelSiteSearchObservation() {}, isHeadCodex: () => false, hurryHead() {}, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
   listSearchDirectories: () => [], searchDirectoryOptions: () => [], prepareSearchZh: () => null,
   virtualView: () => false,
   matchSearchPlan: () => true, codexUpdateFilters, entryMatchesUpdateFilter,
