@@ -468,13 +468,37 @@ try {
       [`https://${host}/data-source.json`]: v2Config(),
       [root + 'v2/current.json']: jsonResponse(lab.pointer),
       [root + lab.manifestPath]: () => new Response(lab.manifestBody),
-      [root + `v2/releases/${lab.release}/demo.json`]: () => new Response(lab.objects['demo.json'].body),
+      [root + lab.objects['demo.json'].key]: () => new Response(lab.objects['demo.json'].body),
     };
     const { mod, calls } = await loadCase({ hostname: host, responses });
     const result = await mod.fetchDataJsonResult('demo.json');
     assert.equal(result.data.id, 'preview-v2');
     assert.equal(result.source, 'proxy');
     assert.equal(calls.some(item => item.url.startsWith(direct)), false);
+  }
+  /* 同源代理：发布新数据后，没变的书地址不变，浏览器缓存还能用；变了的书才换地址 */
+  {
+    const root = 'https://naitag.com/data/';
+    const before = v2Fixture({ 'same.json': { id: 'same' }, 'book.json': { id: 'old' } });
+    const after = v2Fixture({ 'same.json': { id: 'same' }, 'book.json': { id: 'new' }, 'heads/book.json': { id: 'head' } });
+    assert.notEqual(before.release, after.release);
+    const read = async lab => {
+      const { mod, calls } = await loadCase({ hostname: 'naitag.com', responses: {
+        'https://naitag.com/data-source.json': v2Config(),
+        [root + 'v2/current.json']: jsonResponse(lab.pointer),
+        [root + lab.manifestPath]: () => new Response(lab.manifestBody),
+        ...Object.fromEntries(Object.values(lab.objects).map(item => [root + item.key, () => new Response(item.body)])),
+      } });
+      const results = await mod.fetchDataJsonBatch(['same.json', 'book.json']);
+      assert.equal(results.every(item => item.source === 'proxy' && item.release === lab.release), true);
+      assert.equal(calls.filter(item => item.url.includes('/objects/')).every(item => item.cache === 'default'), true);
+      return results;
+    };
+    const [sameBefore, bookBefore] = await read(before);
+    const [sameAfter, bookAfter] = await read(after);
+    assert.equal(sameAfter.url, sameBefore.url);
+    assert.notEqual(bookAfter.url, bookBefore.url);
+    assert.equal(bookAfter.data.id, 'new');
   }
   {
     const lab = v2Fixture({ 'demo.json': { id: 'v2-boot' } });

@@ -261,7 +261,9 @@ async function readSource(path, source, cache, signal, { ready } = {}) {
   const logical = normalizeKey(path);
   const meta = manifest.files[logical];
   // readV2Json checks path grammar, membership and actual bytes before returning data.
-  const url = source.mode === 'r2' && meta
+  /* 同源代理也按内容取对象：地址只随内容变，发布新数据后没变的书继续用浏览器缓存。
+     降级重读走 no-store，仍按 release 路径取。 */
+  const url = meta && !source.degraded
     ? joinBase(source.dataBaseUrl, objectPath(meta.sha256))
     : joinBase(source.baseUrl, logical);
   const data = await readV2Json(manifest, logical, async () => {

@@ -96,6 +96,12 @@ def main():
     source_hashes = {name: hashlib.sha256(index_bytes if name == 'site/index.html' else (ROOT / name).read_bytes()).hexdigest() for name in sources}
     evidence = {'scope': 'actual site/index.html + actual ESM, synthetic loopback JSON; no production, credentials or user profile', 'checks': [], 'release': old['release'], 'scriptSha256': source_hashes['tools/verify_r2_reading_browser.py']}
 
+    def source_config():
+        config = {'schemaVersion': 1, 'baseUrl': 'https://' + DIRECT + '/data', 'remoteHosts': [HOST] if controls['protocol'] == 'direct' else []}
+        if controls['protocol'] != 'v1':
+            config['v2Pointer'] = 'v2/current.json'
+        return json.dumps(config).encode()
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
@@ -109,15 +115,15 @@ def main():
                 body = index_bytes
                 # Preserve real app DOM, bootstrap and modules; remove external hints/fonts.
                 body = re.sub(rb'<link\b[^>]*https://[^>]*>', b'', body)
+                # The page reads this inline copy first, so it must follow the protocol under test.
+                body = re.sub(rb'(<script type="application/json" id="data-source-config">).*?(</script>)',
+                              lambda match: match.group(1) + source_config() + match.group(2), body, count=1, flags=re.S)
                 content_type = 'text/html; charset=utf-8'
             elif route == '/harness':
                 body = b'<!doctype html><meta charset=utf-8><h1>CAS reading harness</h1><script type=module>window.source=await import("/assets/data-source.js");window.ready=true;</script>'
                 content_type = 'text/html; charset=utf-8'
             elif route == '/data-source.json':
-                config = {'schemaVersion': 1, 'baseUrl': 'https://' + DIRECT + '/data', 'remoteHosts': [HOST] if controls['protocol'] == 'direct' else []}
-                if controls['protocol'] != 'v1':
-                    config['v2Pointer'] = 'v2/current.json'
-                body = json.dumps(config).encode()
+                body = source_config()
             elif route == '/data/current.json':
                 body = json.dumps({'release': V1}).encode()
             elif route == '/data/v2/current.json':
