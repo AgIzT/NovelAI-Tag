@@ -7,6 +7,7 @@
    本模块不碰 DOM。 */
 
 import { state } from './state.js';
+import { waitForConsumer, yieldToInput } from './view-work.js';
 import { normalizeRoutePath } from './codex-route-compat.js';
 import { encodePathCode } from './path-code.js';
 import { fetchDataJson } from '../data-source.js';
@@ -100,8 +101,7 @@ function normalize(raw) {
   return { nearShard: raw.nearShard, revision, sourceFingerprint: raw.sourceFingerprint, artists, groups, parents, byEntry, pathAliases };
 }
 
-async function fetchStyleData(path, timeoutMs = REQUEST_TIMEOUT_MS) {
-  const controller = new AbortController();
+async function fetchStyleData(path, timeoutMs = REQUEST_TIMEOUT_MS, controller = new AbortController()) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetchDataJson(path, { cache: 'default', signal: controller.signal });
@@ -110,19 +110,30 @@ async function fetchStyleData(path, timeoutMs = REQUEST_TIMEOUT_MS) {
   }
 }
 
-export function loadArtistStyles({ timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+export function loadArtistStyles({ timeoutMs = REQUEST_TIMEOUT_MS, signal } = {}) {
+  if (signal?.aborted) return Promise.resolve(null);
   if (styles) return Promise.resolve(styles);
-  loading ??= fetchStyleData(DATA_PATH, timeoutMs)
-    .then(normalize)
-    .catch(error => {
-      console.warn('画风数据不可用，单画师词典按来源显示。', error);
-      return null;
-    })
-    .then(result => {
-      if (result) styles = result;
-      return result;
-    }).finally(() => { loading = null; });
-  return loading;
+  if (!loading) {
+    const request = { controller: new AbortController(), consumers: 0, settled: false };
+    loading = request;
+    request.promise = fetchStyleData(DATA_PATH, timeoutMs, request.controller)
+      .then(raw => {
+        if (request.controller.signal.aborted) return null;
+        const result = normalize(raw);
+        if (result) styles = result;
+        return result;
+      }).catch(error => {
+        if (!request.controller.signal.aborted) console.warn('画风数据不可用，单画师词典按来源显示。', error);
+        return null;
+      }).finally(() => {
+        request.settled = true;
+        if (loading === request) loading = null;
+      });
+  }
+  const request = loading;
+  return waitForConsumer(request.promise, request, signal, () => {
+    if (loading === request) loading = null;
+  }).catch(() => null);
 }
 
 /* 画师身份表是否已加载：屏蔽清单据此决定能不能把例图认到画师 */
@@ -153,10 +164,14 @@ function validStyleAliasPath(path) {
 }
 
 /* 把画风数据挂到法典上；同一本书只挂一次。返回是否挂上。 */
-export async function attachArtistStyles(codex) {
+export async function attachArtistStyles(codex, { signal } = {}) {
   if (!supportsArtistStyles(codex)) return false;
-  const data = await loadArtistStyles();
+  signal?.throwIfAborted();
+  if (styleBook === codex && codex.styleTree && !editing()) return true;
+  const data = await loadArtistStyles({ signal });
+  signal?.throwIfAborted();
   if (!data) return false;
+  if (codex.entries.length >= 1000) await yieldToInput(signal);
   try {
     const sourceIds = new Set(codex.entries.filter(entry => entry.path?.[0] === SINGLE_ROOT).map(entry => entry.id));
     if (await sourceFingerprint(codex) !== data.sourceFingerprint
@@ -165,6 +180,7 @@ export async function attachArtistStyles(codex) {
     console.warn('画风数据与当前词典无法核对，按来源显示。', error);
     return false;
   }
+  if (codex.entries.length >= 1000) await yieldToInput(signal);
   styleBook = codex;
   if (codex.styleTree) return true;
   const byId = new Map(codex.entries.map(entry => [entry.id, entry]));
@@ -439,8 +455,8 @@ function specimenPosition(entry, artist) {
   return index < 0 ? artist.otherIds.length + 1 : index + 1;
 }
 
-function compareSpecimens(left, right, artist) {
-  return specimenSourceRank(left) - specimenSourceRank(right)
+function compareSpecimens(left, right, artist, rank = specimenSourceRank) {
+  return rank(left) - rank(right)
     || specimenPosition(left, artist) - specimenPosition(right, artist);
 }
 
@@ -490,22 +506,27 @@ export function specimenSource(entry) {
    不删原词条，详情、收藏与具体图深链仍使用各自的原 ID。 */
 export function deduplicateStyleEntries(entries, codex = state.codex) {
   if (!supportsArtistStyles(codex) || !styleActive(codex)) return entries;
-  const identity = entry => entry.path?.[0] === SINGLE_ROOT ? artistOf(entry) : null;
-  const picked = new Map();
-  for (const entry of entries) {
-    const artist = identity(entry);
-    if (!artist) continue;
-    const current = picked.get(artist.index);
-    if (!current || compareSpecimens(entry, current, artist) < 0) picked.set(artist.index, entry);
-  }
-  const seen = new Set();
+  const positions = new Map();
+  const ranks = new Map();
+  const rank = entry => {
+    const source = sourceOf(entry);
+    if (!ranks.has(source)) ranks.set(source, specimenSourceRank(entry));
+    return ranks.get(source);
+  };
   const result = [];
   for (const entry of entries) {
-    const artist = identity(entry);
-    if (!artist) result.push(entry);
-    else if (!seen.has(artist.index)) {
-      seen.add(artist.index);
-      result.push(picked.get(artist.index));
+    const artist = entry.path?.[0] === SINGLE_ROOT ? artistOf(entry) : null;
+    if (!artist) {
+      result.push(entry);
+      continue;
+    }
+    // 第一次出现决定位置，更合适的例图只替换内容。无需再扫一遍并重建去重表。
+    const index = positions.get(artist.index);
+    if (index === undefined) {
+      positions.set(artist.index, result.length);
+      result.push(entry);
+    } else if (compareSpecimens(entry, result[index], artist, rank) < 0) {
+      result[index] = entry;
     }
   }
   return result;
@@ -602,6 +623,25 @@ export function sortStyleEntries(list, codex = state.codex) {
   }).sort((a, b) => (a.rank - b.rank)
     || (a.artist && b.artist ? (b.artist.post ?? -1) - (a.artist.post ?? -1) : 0)
     || a.index - b.index).map(item => item.entry);
+}
+
+// 可见列表由权限缓存持有，换分法或编辑后会换引用。仅复用未被额外筛选的整本顺序。
+const browseOrder = new WeakMap();
+
+export function preparedArtistOrder(entries, codex = state.codex) {
+  const saved = browseOrder.get(entries);
+  return saved && saved.tree === codex.styleTree && styleActive(codex) ? saved.ordered : null;
+}
+
+export async function prepareArtistOrder(entries, codex, signal) {
+  if (!entries || !styleActive(codex) || preparedArtistOrder(entries, codex)) return;
+  const tree = codex.styleTree;
+  await yieldToInput(signal);
+  const chosen = deduplicateStyleEntries(entries, codex);
+  await yieldToInput(signal);
+  if (tree !== codex.styleTree || !styleActive(codex)) return;
+  browseOrder.set(entries, { tree, ordered: sortStyleEntries(chosen, codex) });
+  await yieldToInput(signal);
 }
 
 /* 画风接近的画师（下标），按需取所在分片 */

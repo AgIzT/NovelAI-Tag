@@ -151,6 +151,13 @@ export function trapFocus(ev, root) {
   }
 }
 
+// 弹窗可以叠放，关掉最上层时，下面仍显示的面板也需要提示条让位。
+function syncBottomDialog(mask) {
+  if (!mask.matches?.('.acct-modal-mask,.community-action-mask,.favorites-backup-mask')) return;
+  const open = document.querySelector('.acct-modal-mask.show,.community-action-mask.show,.favorites-backup-mask.show');
+  document.body.classList.toggle('bottom-dialog-open', Boolean(open));
+}
+
 function openMaskDirect(mask, trigger = document.activeElement) {
   if (!mask) return;
   clearTimeout(maskTimers.get(mask));
@@ -162,6 +169,7 @@ function openMaskDirect(mask, trigger = document.activeElement) {
   maskOrder.set(mask, ++openOrder);
   void mask.offsetWidth;
   mask.classList.add('show');
+  syncBottomDialog(mask);
   maskOptions.get(mask)?.onOpen?.(mask, maskOpeners.get(mask));
   focusFirstIn(mask);
 }
@@ -171,6 +179,7 @@ function closeMaskDirect(mask) {
   clearTimeout(maskTimers.get(mask));
   maskTimers.delete(mask);
   mask.classList.remove('show');
+  syncBottomDialog(mask);
   mask.inert = true;
   maskOptions.get(mask)?.onClose?.(mask, maskOpeners.get(mask));
   const restoreFocus = () => {

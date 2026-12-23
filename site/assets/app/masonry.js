@@ -285,12 +285,18 @@ function retireCard(entry, node, animate) {
 
 // 屏蔽只改变当前结果的成员：保留未变卡片的 DOM、图片与实测高度。
 // 业务列表当场更新，离场节点仅作短暂视觉残影，不再参与交互或虚拟列表索引。
-function renderBlockingList(m) {
+function renderBlockingList(m, anchor) {
   const previous = new Map(state.placements.map(p => [p.entry, p]));
-  const nodes = new Map(state.placements.map(p => [p.entry, state.nodes.get(p.index)]));
+  // 大多数位置没有 DOM，只为当前缓冲区的卡登记节点。
+  const nodes = new Map();
+  for (const [index, node] of state.nodes) {
+    const entry = state.placements[index]?.entry;
+    if (entry) nodes.set(entry, node);
+  }
   const active = document.activeElement;
   const lostFocusIndex = [...state.nodes].find(([, node]) => node.contains(active))?.[0];
-  const animate = !prefersReducedMotion() && !document.documentElement.classList.contains('motion-off');
+  // 补书可能让阅读卡前面插入数屏内容。先随锚点移视口，再回收节点，避免同一张图闪掉重载。
+  const animate = !anchor && !prefersReducedMotion() && !document.documentElement.classList.contains('motion-off');
   clearTimeout(blockingMotionTimer);
   clearTimeout(relayoutAnimTimer);
   relayoutAnimating = false;
@@ -320,6 +326,7 @@ function renderBlockingList(m) {
     state.nodes.set(placement.index, node);
   }
   if (!retiringCards.size) m.classList.remove('has-retiring-cards');
+  if (anchor) restoreMasonryAnchor(anchor);
   updateVirtualCards(true);
   // 恢复/撤销可能把卡插回中间；只移动顺序真正变化的节点，不重插整屏图片。
   const nextLive = node => {
@@ -420,6 +427,7 @@ export function captureMasonryAnchor() {
   if (!placement) return null;
   return {
     entryId: placement.entry.id,
+    ...(placement.entry._srcCodexId ? { source: placement.entry._srcCodexId } : {}),
     offset: clamp(anchorY - placement.top, 0, Math.max(0, placement.height - 1)),
     viewportOffset,
   };
@@ -428,7 +436,8 @@ export function captureMasonryAnchor() {
 export function restoreMasonryAnchor(anchor) {
   if (!anchor) return false;
   const m = $('#masonry');
-  const placement = state.placements.find(p => p.entry.id === anchor.entryId);
+  const placement = state.placements.find(p => p.entry.id === anchor.entryId
+    && (!anchor.source || anchor.source === p.entry._srcCodexId));
   if (!m || !placement) return false;
   const mTop = m.getBoundingClientRect().top + window.scrollY;
   const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
@@ -470,7 +479,7 @@ export function clearMasonry({ keepHeight = false } = {}) {
   }
 }
 
-export function renderList({ resetScroll = false, transition = 'none', preserveAnchor = false } = {}) {
+export function renderList({ resetScroll = false, transition = 'none', preserveAnchor = false, anchor = null } = {}) {
   const m = $('#masonry');
   const shouldTransition = canRunFilterTransition(m, transition);
   const seq = ++filterTransitionSeq;
@@ -479,7 +488,7 @@ export function renderList({ resetScroll = false, transition = 'none', preserveA
 
   // 搜索退场中仍是旧高亮/命中提示；此时不能把旧 DOM 当作当前结果复用。
   if (transition === 'blocking' && !interruptedFilter && m && state.placements.length && !resetScroll) {
-    renderBlockingList(m);
+    renderBlockingList(m, anchor);
     return;
   }
 
@@ -644,9 +653,11 @@ export function bestSpanColumn(colHeights, span) {
 // 保留 placement 本身的引用，实测改动 top / height 后索引读到的就是新坐标。
 const columnsByLayout = new WeakMap();
 
-function placementsInPreviewRange(rangeTop, rangeBottom) {
+function placementsInRange(rangeTop, rangeBottom) {
+  const columns = columnsByLayout.get(state.placements);
+  if (!columns) return state.placements;
   const visible = [];
-  for (const column of columnsByLayout.get(state.placements) || []) {
+  for (const column of columns) {
     let low = 0, high = column.length;
     while (low < high) {
       const mid = (low + high) >>> 1;
@@ -677,22 +688,23 @@ export function computeLayout({ previous, preserveColumns = false, resizeInPlace
   // 估高缓存身份同时覆盖宽度、密度、复制模式、徽章与内容失效，不能只按同宽复用。
   const sizeFor = (entry, index, span, measured) => {
     const cardWidth = spanWidth(span, itemWidth, cfg.gap);
-    const body = estimateBodyMetrics(entry, cardWidth);
+    const badgeHeight = masonryActions.favoriteBadgeHeight(entry);
+    const body = estimateBodyMetrics(entry, cardWidth, cfg, badgeHeight);
     const stripHeight = estimateCommunityMultiStripHeight(entry, span, cfg);
     const retained = measured?.width === cardWidth && measured.bodyMetrics === body
       && (measured.span || 1) === span && (measured.stripHeight || 0) === stripHeight ? measured : null;
-    const imageHeight = retained?.imageHeight ?? estimateImageHeight(entry, cardWidth, span);
+    const imageHeight = retained?.imageHeight ?? estimateImageHeight(entry, cardWidth, span, cfg);
     return {
       index,
       entry,
-      measured,
       span,
+      col: 0, left: 0, top: 0, seq: 0,
       width: cardWidth,
       height: retained?.height ?? Math.ceil(imageHeight + stripHeight + body.height),
       imageHeight,
       stripHeight,
       tagsHeight: retained?.tagsHeight ?? body.tagsHeight,
-      badgeHeight: masonryActions.favoriteBadgeHeight(entry),
+      badgeHeight,
       bodyMetrics: body,
     };
   };
@@ -709,9 +721,13 @@ export function computeLayout({ previous, preserveColumns = false, resizeInPlace
   const place = (item, col) => {
     let top = 0;
     for (let k = col; k < col + item.span; k++) top = Math.max(top, colHeights[k]);
-    const { measured, ...rest } = item;
-    placements[item.index] = { ...rest, col, left: col * (itemWidth + cfg.gap), top, seq: order.length };
-    columns[col].push(placements[item.index]);
+    // 大列表上避免为每张卡再做两次对象复制，也不能把上一轮的 placement 链挂进新布局。
+    item.col = col;
+    item.left = col * (itemWidth + cfg.gap);
+    item.top = top;
+    item.seq = order.length;
+    placements[item.index] = item;
+    columns[col].push(item);
     order.push(item.index);
     if (item.span > 1) hasSpans = true;
     for (let k = col; k < col + item.span; k++) colHeights[k] = top + item.height + cfg.gap;
@@ -726,11 +742,12 @@ export function computeLayout({ previous, preserveColumns = false, resizeInPlace
   } else if (retainColumns) {
     // 同宽重排沿用原列与原放置顺序，只换高度；原列放不下这张卡才重新挑。
     // 没有横图卡时放置顺序就是列表顺序，免排序（全站搜索可达数万条）。
-    const rank = item => (item.measured && Number.isFinite(item.measured.seq) ? item.measured.seq : item.index);
+    const rank = item => previous?.get(item.entry)?.seq ?? item.index;
     const ordered = mayReorder ? [...sized].sort((a, b) => rank(a) - rank(b) || a.index - b.index) : sized;
     for (const item of ordered) {
-      const kept = item.measured && (item.measured.span || 1) === item.span && item.measured.col + item.span <= n;
-      place(item, kept ? item.measured.col : bestSpanColumn(colHeights, item.span).col);
+      const measured = previous?.get(item.entry);
+      const kept = measured && (measured.span || 1) === item.span && measured.col + item.span <= n;
+      place(item, kept ? measured.col : bestSpanColumn(colHeights, item.span).col);
     }
   } else {
     const tolerance = itemWidth * SPAN_LEVEL_TOLERANCE;
@@ -745,7 +762,7 @@ export function computeLayout({ previous, preserveColumns = false, resizeInPlace
         if (spot.gap > tolerance && !expired) return;
         pending.shift();
         if (spot.gap > fallbackGap) {
-          const narrow = sizeFor(head.item.entry, head.item.index, 1, head.item.measured);
+          const narrow = sizeFor(head.item.entry, head.item.index, 1, previous?.get(head.item.entry));
           place(narrow, shortestIndex(colHeights));
         } else {
           place(head.item, spot.col);
@@ -785,7 +802,7 @@ export function shortestIndex(values) {
    下限放到 0.36，超宽横图完整显示。 */
 const SPAN_IMAGE_MIN_RATIO = 0.36;
 
-export function estimateImageHeight(e, width, span = 1) {
+export function estimateImageHeight(e, width, span = 1, cfg = densityConfig()) {
   if (!hasEntryImage(e)) return 0;
   if (isCommunityHeroPlacement(e, span)) {
     return Math.round(clamp(width * 0.56, 250, 345));
@@ -793,7 +810,6 @@ export function estimateImageHeight(e, width, span = 1) {
   const iw = Number(e.imageWidth || e.width || e.thumbWidth);
   const ih = Number(e.imageHeight || e.height || e.thumbHeight);
   const ratio = iw > 0 && ih > 0 ? ih / iw : DEFAULT_IMAGE_RATIO;
-  const cfg = densityConfig();
   const minRatio = span > 1 ? SPAN_IMAGE_MIN_RATIO : 0.55;
   return Math.round(Math.min(width * clamp(ratio, minRatio, cfg.imageMaxRatio || 1.9), cfg.imageMaxHeight || Infinity));
 }
@@ -849,9 +865,7 @@ function estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideT
   };
 }
 
-export function estimateBodyMetrics(e, width) {
-  const badgeHeight = masonryActions.favoriteBadgeHeight(e);
-  const cfg = densityConfig();
+export function estimateBodyMetrics(e, width, cfg = densityConfig(), badgeHeight = masonryActions.favoriteBadgeHeight(e)) {
   const title = cardTitleOf(e);
   const hideImageTags = e.communityId
     ? state.density === 'compact' && !currentPromptHighlightTerms().length
@@ -1019,7 +1033,7 @@ export function updateVirtualCards(force = false) {
   const next = new Set();
   const calibrations = [];
 
-  const candidates = resizePreview ? placementsInPreviewRange(rangeTop, rangeBottom) : state.placements;
+  const candidates = placementsInRange(rangeTop, rangeBottom);
   for (const placement of candidates) {
     if (placement.top + placement.height < rangeTop || placement.top > rangeBottom) continue;
     next.add(placement.index);
@@ -2033,8 +2047,14 @@ export function syncMasonryHeight() {
   const m = $('#masonry');
   if (!m || !state.placements.length) return;
   let totalHeight = 0;
-  for (const placement of state.placements) {
-    totalHeight = Math.max(totalHeight, placement.top + placement.height);
+  const columns = columnsByLayout.get(state.placements);
+  if (columns) {
+    for (const column of columns) {
+      const last = column.at(-1);
+      if (last) totalHeight = Math.max(totalHeight, last.top + last.height);
+    }
+  } else {
+    for (const placement of state.placements) totalHeight = Math.max(totalHeight, placement.top + placement.height);
   }
   m.style.height = `${Math.max(0, Math.ceil(totalHeight))}px`;
 }

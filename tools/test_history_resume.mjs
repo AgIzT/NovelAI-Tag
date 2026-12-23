@@ -141,7 +141,7 @@ for (const mode of ['favorites', 'site']) {
     const pending = new Promise(resolve => { release = resolve; });
     const virtual = async value => { options = value; entered(); await pending; };
     const deps = { state, isHistoryRestoreToken: () => true, findCodexMeta: id => [a, b].find(book => book.id === id),
-      codexLoadSeq: 1, pendingCodexLoad: null, cancelCodexSwitch() {}, replaceSkeleton() {},
+      codexLoadSeq: 1, pendingCodexLoad: null, cancelInteractiveSearch() {}, cancelCodexSwitch() {}, replaceSkeleton() {},
       isCodexLocked: () => false, firstUnlockedCodex: () => a, searchFilterValues: () => [], requestedUpdateFilter: () => '',
       suppressBrowseStateSave() {}, loadCodex: async () => { state.codex = b; state.browseCodex = b; state.favoritesView = false; },
       openFavoritesView: virtual, openSiteSearchView: virtual, $: () => null, captureAtlasRoute: () => ({ path: [], entry: '' }),
@@ -169,7 +169,7 @@ await test('browser replay invalidates the existing ordinary UI load generation'
     COMMUNITY_CODEX_ID: 'community', applyCommunityRouteState: route => communityRoutes.push(route),
     isHistoryRestoreToken: () => true, findCodexMeta: id => [a, b].find(book => book.id === id), isCodexLocked: () => false,
     firstUnlockedCodex: () => a, searchFilterValues: () => [], requestedUpdateFilter: () => '', suppressBrowseStateSave() {},
-    cancelCodexSwitch() {}, replaceSkeleton() {}, resolveUpdateFilter: (_, value) => value, updateSearchScopeControl() {},
+    cancelInteractiveSearch() {}, cancelCodexSwitch() {}, replaceSkeleton() {}, resolveUpdateFilter: (_, value) => value, updateSearchScopeControl() {},
     normalizeCodexRoutePath: (_, path) => path, isR18gPath: () => false, compileSearchState() {}, $: () => null,
     updateSearchClear() {}, renderTree() {}, applyFilter() {}, captureAtlasRoute: () => ({ path: [], entry: '', q: state.query }),
     historyRouteNeedsCanonicalization: () => false };

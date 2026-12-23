@@ -94,6 +94,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 <link rel="modulepreload" href="assets/data-release.js">
 <link rel="modulepreload" href="assets/app/state.js">
 <link rel="modulepreload" href="assets/app/utils.js">
+<link rel="modulepreload" href="assets/app/view-work.js">
 <link rel="modulepreload" href="assets/app/icons.js">
 <link rel="modulepreload" href="assets/app/ui-motion.js">
 <link rel="modulepreload" href="assets/app/modal.js">
@@ -1354,6 +1355,14 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   </div>
 </div>
 
+<div id="bookPending" class="book-pending" hidden>
+  <span class="ui-loader" aria-hidden="true"></span>
+  <span class="book-pending-copy">
+    <span id="bookPendingText" role="status" aria-live="polite"></span>
+    <span id="bookPendingStep" aria-hidden="true" hidden></span>
+  </span>
+  <button type="button" class="bar-btn" id="bookPendingCancel">取消</button>
+</div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="词条详情" hidden>

@@ -55,7 +55,7 @@ def main():
     profile.mkdir(exist_ok=True)
     stop = threading.Event()
     shard_release = threading.Event()
-    controls = {"tag_ok": False, "slow_ok": False, "full_app": False,
+    controls = {"tag_ok": False, "slow_ok": False, "full_app": False, "community_ok": True,
                 "relay": False, "relay_shard_ok": False, "tag_missing": False, "tag_empty": False}
     requests = []
     hashes = {}
@@ -105,6 +105,17 @@ window.ready=true;
             elif request_path == "/data/codexes.json":
                 payload = json.dumps([{"id": "ok", "title": "Fixture OK", "entryCount": 1},
                                       {"id": "slow", "title": "Fixture Slow", "entryCount": 1}]).encode()
+            elif request_path == "/api/community":
+                # The full app adds this source even when the fixture catalog only lists two static books.
+                view = urllib.parse.parse_qs(parsed.query).get("view", [""])[0]
+                if view == "my-likes":
+                    payload = b'{"available":true,"hasActor":false,"ids":[]}'
+                elif view == "public":
+                    status = 200 if controls["community_ok"] else 503
+                    payload = b'{"available":true,"entries":[]}'
+                else:
+                    self.send_error(404)
+                    return
             elif request_path == "/data/media.json":
                 payload = b"{}"
             elif request_path == "/data/about.json":
@@ -330,6 +341,62 @@ window.ready=true;
             cdp.eval("lightbox.openLightbox(appState.codex.entries[0],0,null,{allowEmpty:true,recordRecent:false,historyMode:'none'});true")
             value = cdp.eval("({text:document.querySelector('#lightboxTags').textContent,hidden:document.querySelector('#lightbox').hidden})")
             record("AUD-003 reopened lightbox uses completed shared shard", value, "\u732b" in value["text"] and not value["hidden"])
+
+            # Real input path. Hold one response independently of the existing 10s route snapshot test.
+            cdp.command("Page.navigate", {"url": url.replace("/harness", "/full-app?progressive=1")})
+            wait_for(cdp, "document.querySelector('#codexTitle')?.textContent==='Fixture OK'", "progressive search bootstrap")
+            cdp.eval("""(async()=>{
+              window.live=(await import('/assets/app/state.js')).state;
+              live.searchScope='site';
+              const original=fetch;
+              window.slowReads=0;
+              window.fetch=async(...args)=>{
+                if(String(args[0]).endsWith('/slow.json')){
+                  slowReads++;
+                  await new Promise(resolve=>{window.finishSlow=resolve});
+                }
+                return original(...args);
+              };
+              window.enterTerm=q=>{
+                const input=document.querySelector('#search');
+                input.value=q;input.dispatchEvent(new Event('input',{bubbles:true}));
+              };
+              enterTerm('cat');return true;
+            })()""")
+            wait_for(cdp, "window.live?.siteSearchView && live.codex._siteSearchPendingSources===1 && live.list.length===1 && live.nodes.size>0 && history.state.route.q==='cat'", "early interactive card")
+            first = cdp.eval("""({id:live.list[0].id,length:history.length,reads:slowReads,
+              loading:!document.querySelector('#searchStatus').hidden,inert:document.querySelector('#masonry').inert})""")
+            record("interactive search exposes a usable partial result", first,
+                   first["id"] == "ok-entry" and first["reads"] == 1 and first["loading"] and not first["inert"])
+            cdp.eval("enterTerm('slow');true")
+            wait_for(cdp, "history.state.route.q==='slow' && live.list.length===0 && live.codex._siteSearchPendingSources===1", "new term while source pending")
+            cdp.eval("finishSlow();true")
+            wait_for(cdp, "live.codex._siteSearchComplete && live.nodes.size>0", "late matches for the current query")
+            value = cdp.eval("""({ids:live.list.map(e=>e.id),length:history.length,reads:slowReads,
+              input:document.querySelector('#search').value,query:history.state.route.q})""")
+            record("interactive edits reuse the same request and history record", value,
+                   value["ids"] == ["slow-entry"] and value["query"] == value["input"] == "slow"
+                   and value["reads"] == 1 and value["length"] == first["length"])
+
+            controls["community_ok"] = False
+            cdp.command("Page.navigate", {"url": url.replace("/harness", "/full-app?community=unavailable")})
+            wait_for(cdp, "document.querySelector('#codexTitle')?.textContent==='Fixture OK'", "community recovery bootstrap")
+            value = cdp.eval("""(async()=>{
+              const {state}=await import('/assets/app/state.js');
+              state.query='cat';state.searchScope='site';
+              await (await import('/assets/app.js')).applySearch({transition:'none'});
+              return {complete:state.codex._siteSearchComplete,failed:state.codex._siteSearchFailedSources,
+                ids:state.list.map(e=>e.id),retry:!!document.querySelector('#searchStatusActions button')};
+            })()""")
+            record("offline community keeps static matches and retry notice", value,
+                   value["complete"] is False and value["failed"] == 1 and value["retry"]
+                   and value["ids"] == ["ok-entry", "slow-entry"])
+            controls["community_ok"] = True
+            cdp.eval("document.querySelector('#searchStatusActions button').click();true")
+            wait_for(cdp, "document.querySelector('#searchStatus').hidden", "community retry from active search")
+            value = cdp.eval("""(async()=>{const {state}=await import('/assets/app/state.js');
+              return {complete:state.codex._siteSearchComplete,failed:state.codex._siteSearchFailedSources}})()""")
+            record("community retry restores completeness", value, value["complete"] and value["failed"] == 0)
 
         network = [event["params"]["request"]["url"] for event in cdp.events if event.get("method") == "Network.requestWillBeSent"]
         record("all page network requests are loopback or embedded data", network,

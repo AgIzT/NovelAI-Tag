@@ -114,7 +114,7 @@ const filterBody = between(app, 'export function applyFilter(', '\n/* 取消、�
 const observedBody = between(app, 'async function applyObservedSearch(', '\nexport async function applySearch(');
 function filterDependencies(state, plan, analytics) {
   return {
-    state, cancelSiteSearchObservation: () => analytics.cancelSearch(), compileSearchState: () => plan,
+    state, accessibleEntries: () => state.codex.entries, cancelSiteSearchObservation: () => analytics.cancelSearch(), compileSearchState: () => plan,
     prepareSearchZh,
     isCodexLocked: () => false, isEntryAccessBlocked: () => false,
     listSearchDirectories: () => [], searchDirectoryOptions: () => [], virtualView: () => state.siteSearchView || state.favoritesView,
@@ -128,6 +128,61 @@ function filterDependencies(state, plan, analytics) {
     renderSearchExperience() {}, updateResultBar() {}, syncFavoritesView() {}, renderFavoritesRail() {},
     renderFavoritesHeader() {}, refreshFavoriteBadges() {}, renderList() {}, updateBlockingSummary() {},
   };
+}
+
+// The search box can change before the older request has even entered the site view.
+// A later book choice wins. Cancelling that choice must leave the original query usable.
+for (const keepBook of [true, false]) {
+  const state = { query: 'cat', searchScope: 'site', searchFilterValues: [], siteSearchView: false };
+  let publish, finish, rendered = 0, stopped = false;
+  const feed = {
+    current: () => !stopped, stop() { stopped = true; },
+    ready: new Promise(resolve => { publish = resolve; }),
+  };
+  const deps = {
+    state, parseSearchQuery, prepareSearchZh: () => null, hasActiveSearchState: () => true,
+    $: () => ({ value: state.query }), prepareAccessView: async () => null,
+    reconcileCommunityView: view => view, startSiteSearchFeed: () => feed,
+    openSiteSearchView: async ({ snapshot }) => {
+      rendered++;
+      assert.strictEqual(snapshot, feed.latest);
+      state.siteSearchView = true;
+    },
+    recordSiteEvent() { assert.fail('unexpected search error'); },
+  };
+  const actions = new Function(...Object.keys(deps), `
+    let codexLoadSeq = 1, pendingCodexLoad = null;
+    ${between(app, 'let searchFeed = null;', '\nexport function applyFilter(')}
+    return { run: applyInteractiveSearch, choose(settled) { pendingCodexLoad = { seq: ++codexLoadSeq, settled }; },
+      complete(changed) { if (changed) cancelInteractiveSearch(); pendingCodexLoad = null; } };
+  `)(...Object.values(deps));
+  const work = actions.run({});
+  actions.choose(new Promise(resolve => { finish = resolve; }));
+  feed.latest = { view: 'site-search', entries: [], _siteSearchComplete: true };
+  publish(feed.latest);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(rendered, 0);
+  actions.complete(keepBook);
+  finish();
+  await work;
+  assert.equal(rendered, keepBook ? 0 : 1);
+  assert.equal(stopped, keepBook);
+}
+
+{
+  const f = fixture(); await f.analytics.start();
+  const state = { codex: { entries: [], _siteSearchPendingSources: 1 }, siteSearchView: true,
+    activePath: [], updateFilter: '', searchScope: 'site' };
+  const filter = bindFunction(filterBody, filterDependencies(state, parseSearchQuery('cat'), f.analytics));
+  const onSearchSettled = f.analytics.beginSearch();
+  filter({ onSearchSettled });
+  await f.tick(900); await f.analytics.flush();
+  assert.deepEqual(f.events(), [], 'no zero-result event while a source is still pending');
+  state.codex = { entries: [{}], _siteSearchComplete: true };
+  filter({ onSearchSettled });
+  await f.tick(900); await f.analytics.flush();
+  assert.deepEqual(f.events(), [{ name: 'search_success', detail: 'site' }]);
+  f.analytics.stop();
 }
 
 for (const scope of ['codex', 'site', 'favorites']) {
@@ -154,7 +209,7 @@ for (const scope of ['codex', 'site', 'favorites']) {
   let renders = 0;
   const deps = {
     state, window: { scrollY: 0 }, cancelSiteSearchObservation: () => f.analytics.cancelSearch(),
-    cancelCodexSwitch() {}, virtualView: () => state.siteSearchView, invalidateOrganizeRequest() {},
+    pendingCodexLoad: null, cancelInteractiveSearch() {}, cancelCodexSwitch() {}, virtualView: () => state.siteSearchView, invalidateOrganizeRequest() {},
     parseSearchQuery, prepareSearchZh, prepareViewBaseCodex: async () => state.codex,
     syncCommunityBrowseCodex() {}, reconcileCommunityView: codex => codex,
     normalizeCodexRoutePath: () => [], commitCodexView: (_seq, _options, render) => render(),
@@ -242,7 +297,7 @@ for (const operation of ['raw-search', 'raw-results', 'invalid-results']) {
     searchHistoryIntent: { begin: () => ({ needsInitialHistory: false, layered: false, historyMode: 'replace' }) },
     mobileQuery: { matches: false }, topHistoryLayerId: () => '',
     goBackFromSearch() { returnedByHistory = true; return true; },
-    uiActions: { cancelSearchObservation: () => f.analytics.cancelSearch(), applySearch() { assert.fail('history early return must remain unchanged'); } },
+    uiActions: { cancelSearchWork() {}, cancelSearchObservation: () => f.analytics.cancelSearch(), applySearch() { assert.fail('history early return must remain unchanged'); } },
   });
   await clear({ query: '' });
   assert.equal(returnedByHistory, true);
@@ -283,5 +338,5 @@ for (const [start, end] of [
 }
 
 assert.ok(app.includes('cancelSearchObservation: cancelSiteSearchObservation'));
-assert.ok(app.includes('applyFilter({ resetScroll: true, onSearchSettled: options.onSearchSettled })'));
+assert.ok(app.includes('applyFilter({ resetScroll: true, onSearchSettled: options.onSearchSettled, prepared: options.prepared })'));
 console.log('PASS search observation cancellation: 800 ms clear/history, raw search/results, invalid callbacks, navigation, scopes, latest-only completion');

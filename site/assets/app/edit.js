@@ -9,6 +9,7 @@ import { setCodexUiActions, closeCodexPicker, invalidateAccessViewMemo, syncCode
 import { openMask, closeMask, trapFocus, bindBackdropDismiss } from './modal.js';
 import { fetchDataJson } from '../data-source.js';
 import { invalidateSearchableText } from './search.js';
+import { invalidateCodexUpdateFilters } from './data.js';
 import { invalidateBlockingEntry } from './content-blocking.js';
 import { invalidateSearchDirectories } from './search-directories.js';
 import { invalidateBodyMetrics } from './masonry.js';
@@ -381,6 +382,7 @@ async function saveEntry(entry) {
   } else {
     mergeEntryInPlace(entry, res.entry);
     invalidateAccessViewMemo();
+    invalidateCodexUpdateFilters(state.codex);
     invalidateSearchableText(entry);
     invalidateBlockingEntry(entry);
     invalidateSearchDirectories(state.codex?.entries);

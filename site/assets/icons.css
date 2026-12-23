@@ -94,10 +94,10 @@ body.density-compact .hide-card-btn .ai-ico{width:14px;height:14px}
 .menu-btn.is-drawer-open .ic-menu-mid{transform:scaleX(0);opacity:0}
 .menu-btn.is-drawer-open .ic-menu-bot{transform:translateY(-6px) rotate(-45deg)}
 @media (max-width:600px){
-  body:has(#sidebar:not(.closed)) .menu-btn .ic-menu-top{transform:translateY(6px) rotate(45deg)}
-  body:has(#sidebar:not(.closed)) .menu-btn .ic-menu-mid{transform:scaleX(0);opacity:0}
-  body:has(#sidebar:not(.closed)) .menu-btn .ic-menu-bot{transform:translateY(-6px) rotate(-45deg)}
-  body:has(#sidebar:not(.closed)) .menu-btn .ai-ico .ic-tint{opacity:var(--ic-tint-hover,.25)}
+  body.sidebar-open #menuBtn .ic-menu-top{transform:translateY(6px) rotate(45deg)}
+  body.sidebar-open #menuBtn .ic-menu-mid{transform:scaleX(0);opacity:0}
+  body.sidebar-open #menuBtn .ic-menu-bot{transform:translateY(-6px) rotate(-45deg)}
+  body.sidebar-open #menuBtn .ai-ico .ic-tint{opacity:var(--ic-tint-hover,.25)}
 }
 
 /* 2. star：顶栏收藏星标（金色点亮 + 弹性轻旋） */
@@ -144,10 +144,10 @@ body.density-compact .hide-card-btn .ai-ico{width:14px;height:14px}
 .ic-gear{transition:transform var(--dur-long) var(--ease-spring)}
 :is(#settingsBtn,#settingsMenuBtn):is(:hover,:focus-visible) .ic-gear{transform:rotate(45deg)}
 #settingsBtn.is-active .ic-gear,
-body:has(#settings.show) #settingsBtn .ic-gear{transform:rotate(90deg)}
+body.settings-open #settingsBtn .ic-gear{transform:rotate(90deg)}
 #settingsBtn.is-active,
-body:has(#settings.show) #settingsBtn{background:var(--accent-soft);color:var(--accent)}
-body:has(#settings.show) #settingsBtn .ai-ico .ic-tint{opacity:var(--ic-tint-hover,.25)}
+body.settings-open #settingsBtn{background:var(--accent-soft);color:var(--accent)}
+body.settings-open #settingsBtn .ai-ico .ic-tint{opacity:var(--ic-tint-hover,.25)}
 
 /* 5. search：镜片微放大 + 手柄轻缩 */
 .ic-lens,.ic-handle{transition:transform var(--dur-medium) var(--ease-spring)}

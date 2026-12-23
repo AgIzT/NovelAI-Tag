@@ -225,8 +225,12 @@ for (const animated of [false, true]) {
     cancelSiteSearchObservation,
     FAVORITES_CODEX_ID: 'favorites', SITE_SEARCH_CODEX_ID: 'search', COMMUNITY_CODEX_ID: 'community',
     firstUnlockedCodex: () => safeBook, showNsfwLockedHint() {},
-    invalidateOrganizeRequest() {}, canAnimateSwitch: () => animated,
-    $, fetchCodexToShow: () => response.promise, showSkeleton: seq => events.push(['skeleton', seq]),
+    invalidateOrganizeRequest() {}, invalidateAccessViewMemo() {}, cancelInteractiveSearch() {}, canAnimateSwitch: () => animated,
+    showBookPending: () => () => {},
+    $, fetchCodexToShow: (_meta, signal) => {
+      signal.addEventListener('abort', () => events.push(['abort-read']));
+      return response.promise;
+    }, showSkeleton: seq => events.push(['skeleton', seq]),
     suppressBrowseStateSave() {}, renderArtistProfile() {},
     commitCodexView: (_seq, _options, render) => render(), renderBannerIdentity() {}, showCodexIdentity() {},
     hideSkeleton() {}, replaceSkeleton: (_seq, render) => { events.push(['replace-skeleton']); render(); },
@@ -245,6 +249,7 @@ for (const animated of [false, true]) {
   const loading = runtime.loadCodex('adult');
   state.allowNsfw = false;
   runtime.refreshAccessView({ revoked: true });
+  assert.ok(events.some(([name]) => name === 'abort-read'), '撤权必须停止仍在读取的目标书');
   assert.ok(events.some(([name]) => name === 'replace-skeleton'));
   assert.ok(events.some(([name]) => name === 'filter'), '撤权当帧恢复安全列表');
   response.resolve(adultBook);

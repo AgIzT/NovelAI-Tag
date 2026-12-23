@@ -224,8 +224,14 @@ editMode = false;
 const singleNodes = () => codex.styleTree.find(node => node.name === '单画师词典').children.map(node => `${node.name}:${node.count}`);
 const styleTreeBefore = JSON.stringify(codex.styleTree);
 assert.equal(style.artistDivision(codex), 'style');
+const visibleArtists = [...entries];
+await style.prepareArtistOrder(visibleArtists, codex);
+assert.deepEqual(style.preparedArtistOrder(visibleArtists, codex),
+  style.sortStyleEntries(style.deduplicateStyleEntries(visibleArtists, codex), codex));
+assert.equal(style.preparedArtistOrder([...visibleArtists], codex), null, '权限过滤得到新候选后不可复用旧排序');
 assert.equal(style.setArtistDivision(codex, 'nope', { persist: false }), false, '不认识的分法不动');
 assert.equal(style.setArtistDivision(codex, 'post', { persist: false }), true);
+assert.equal(style.preparedArtistOrder(visibleArtists, codex), null, '更换分法后不可复用画风顺序');
 assert.equal(style.artistDivision(codex), 'post');
 assert.deepEqual(singleNodes(), ['2000 以上:1', '500–999:1', '50–99:1', 'post 未知:1', '未归类:1'],
   '按 post：档位从高到低，空档不建，未知和未归类垫底');
@@ -309,7 +315,7 @@ const body = source.slice(start, end).replace('export function', 'function');
 const blockedIds = new Set();
 let featuredPinCalls = 0;
 const deps = {
-  state, compileSearchState: () => parseSearchQuery(state.query),
+  state, accessibleEntries: () => state.codex.entries, compileSearchState: () => parseSearchQuery(state.query),
   cancelSiteSearchObservation() {}, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
   listSearchDirectories: () => [], searchDirectoryOptions: () => [], prepareSearchZh: () => null,
   virtualView: () => false,

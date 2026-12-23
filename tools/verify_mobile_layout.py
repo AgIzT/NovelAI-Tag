@@ -175,8 +175,20 @@ PROBE = r"""
     if (tall.length) add('card-foot-tall', feet[0], Math.round(Math.max(...tall)) + 'px');
   }
   if (opts.titles) {
-    const widths = [...document.querySelectorAll(opts.titles)].filter(shown).map(t => t.clientWidth).filter(Boolean);
-    if (widths.length && Math.min(...widths) < 60) add('title-narrow', document.querySelector(opts.titles), Math.min(...widths) + 'px');
+    // 平板沿用桌面 flex 布局，短画师名的自然宽度可能不足 60px，右侧却有大段空白。
+    // 只在有疑问时临时追加长标题量可用宽度，保持原节点和绑定，截屏前原样恢复。
+    let narrow = null;
+    for (const el of [...document.querySelectorAll(opts.titles)].filter(shown)) {
+      let width = el.clientWidth;
+      if (!width || width >= 60) continue;
+      if (el.scrollWidth <= width && el.scrollHeight <= el.clientHeight) {
+        const sample = document.createTextNode('标题宽度测试'.repeat(3));
+        try { el.append(sample); width = el.clientWidth; }
+        finally { sample.remove(); }
+      }
+      if (width < 60 && (!narrow || width < narrow.width)) narrow = { el, width };
+    }
+    if (narrow) add('title-narrow', narrow.el, narrow.width + 'px');
   }
   if (opts.firstCard) {
     const card = [...document.querySelectorAll(opts.firstCard)].find(c => c.getBoundingClientRect().height > 0);

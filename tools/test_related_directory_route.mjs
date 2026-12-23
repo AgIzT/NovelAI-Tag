@@ -11,27 +11,45 @@ const actionStart = source.indexOf('export async function openRelatedDirectory('
 const actionEnd = source.indexOf('\nasync function applyObservedSearch(', actionStart);
 const compileStart = source.indexOf('const compileSearchState = ');
 const compileEnd = source.indexOf('\nconst requestedUpdateFilter', compileStart);
-assert.ok(actionStart >= 0 && actionEnd > actionStart && compileStart >= 0 && compileEnd > compileStart);
+const argsStart = source.indexOf('const codexViewArgs = ');
+const argsEnd = source.indexOf('\n/* 侧栏标题', argsStart);
+assert.ok(actionStart >= 0 && actionEnd > actionStart && compileStart >= 0 && compileEnd > compileStart
+  && argsStart >= 0 && argsEnd > argsStart);
 
-function harness({ canSave = true } = {}) {
+function harness({ canSave = true, cancel = false } = {}) {
   const calls = [];
+  const writes = [];
   const state = { query: 'old query', searchDraft: 'old query', searchFilterValues: ['title:old'], onlyFav: true };
   const deps = {
     state, parseSearchQuery, encodePathCode, SINGLE_ROOT, STYLE_CODEX_ID,
-    writePreference: () => canSave,
+    writePreference: (...args) => { writes.push(args); return canSave; },
     SEARCH_SCOPE_STORAGE_KEY: 'test-scope',
     setOnlyFavControl: value => { state.onlyFav = value; },
-    updateSearchScopeControl: () => {},
-    loadCodex: async (id, options) => { calls.push({ id, ...options }); },
+    calls, cancel, COMMUNITY_CODEX_ID: 'community',
+    resolveUpdateFilter: () => '', requestedUpdateFilter: () => '',
+    applyUrlSearchScope: route => { state.searchScope = route.scope; },
+    virtualView: () => state.siteSearchView || state.favoritesView,
     window: { scrollY: 120 },
     requestAnimationFrame: callback => callback(),
     $: () => ({ focus() {} }),
   };
   const open = new Function(...Object.keys(deps), `
     ${source.slice(compileStart, compileEnd)}
+    ${source.slice(argsStart, argsEnd)}
+    async function loadCodex(id, options) {
+      if (cancel || options.activate?.() === false) return;
+      calls.push({ id, ...options });
+      const args = codexViewArgs(options, options.parentScrollY);
+      const codex = state.codex = { id };
+      args.enterView(codex);
+      const route = args.resolveUrlState(codex);
+      args.applyViewUrlState(route, codex);
+      compileSearchState(args.resolveQuery(route), route.searchFilters);
+      options.onViewRendered?.();
+    }
     return (${source.slice(actionStart, actionEnd).replace(/^export /, '')});
   `)(...Object.values(deps));
-  return { state, calls, open };
+  return { state, calls, writes, open };
 }
 
 const artistBook = {
@@ -64,6 +82,7 @@ const artistBook = {
   assert.deepEqual(test.state.searchFilterValues, route.searchFilters);
   assert.equal(test.state.searchPlan.hasErrors, false);
   assert.equal(test.state.searchScope, 'codex');
+  assert.deepEqual(test.writes, [['test-scope', 'codex']]);
   assert.equal(test.state.onlyFav, false);
   assert.equal(test.calls[0].parentScrollY, 120);
   // 旧来源书签仍沿用已定的单画师根回退，只有当前主动点选建议携带筛选。
@@ -81,6 +100,14 @@ for (const [codexId, path] of [
 }
 
 {
+  const test = harness({ cancel: true });
+  const before = structuredClone(test.state);
+  await test.open({ codexId: STYLE_CODEX_ID, path: [SINGLE_ROOT, 'MayRain'] });
+  assert.deepEqual(test.state, before, '取消过程中不能改词、筛选范围或收藏开关');
+  assert.deepEqual(test.writes, [], '被取消的相关目录不修改持久化偏好');
+}
+
+{
   const test = harness({ canSave: false });
   const before = structuredClone(test.state);
   await test.open({ codexId: STYLE_CODEX_ID, path: [SINGLE_ROOT, 'MayRain'] });
@@ -94,4 +121,4 @@ for (const item of [null, { codexId: STYLE_CODEX_ID, path: [] }]) {
   assert.deepEqual(test.calls, []);
 }
 
-console.log('related directory route: PASS (7 cases)');
+console.log('related directory route: PASS (8 cases)');

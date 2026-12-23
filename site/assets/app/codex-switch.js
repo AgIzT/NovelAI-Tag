@@ -1,10 +1,10 @@
 /* 换法典过渡：封面接力 + 显影落地。
 
-   点下的那一帧就起飞：按下那本书的封面换成一个替身，从书卡飞进横幅封面位；旧内容同时淡成潜影、撒一层颗粒
+   新书就绪时才起飞：按下那本书的封面换成一个替身，从书卡飞进横幅封面位；旧内容同时淡成潜影、撒一层颗粒
    （加噪），菜单照常退场。JUMP_MS 后旧内容基本淡尽，页面回顶，横幅、侧栏标题与顶栏按钮换成新书——身份只用
-   codexes.json 的 meta，不等数据。数据到了才落地：新书首屏卡片先停在潜影，等首排焦点图 load + decode，
+   codexes.json 的 meta，随后提交已准备好的列表。新书首屏卡片先停在潜影，等首排焦点图 load + decode，
    再一起显影、对角浮入，颗粒退场，进度条揭开并从 0 数到配图数（开场同款）。
-   慢的时候（点击后 SAMPLE_SHOW_MS 数据还没到）进度行计步 step N/28，按时间渐近、封顶 27——
+   慢的时候（点击后 SAMPLE_SHOW_MS 数据还没到）在可取消的提示中计步 step N/28，按时间渐近、封顶 27——
    跟开场同一条规矩：数据没到绝不谎报采样完成，28 这一格留给落地。
 
    ⚠ 不用 View Transition：它要等新画面整页画好才开播，渲染整本书（大书约 80ms）的这段时间旧画面是冻住的，
@@ -37,7 +37,51 @@ let current = null;   // 正在进行的那次换书；被新的一次顶掉时�
    撤销（失败、被收藏墙 / 全站搜索 / 原路接管）时用它退回真正还在显示的那本。 */
 let pendingRestore = null;
 
-/* 等数据这段时间页面上还是旧书的内容：鼠标靠 CSS 的 pointer-events 挡住，键盘、读屏和「随机」要靠 inert——
+// 大书读取期间不盖住原列表，不提前改书名。取消与网络超时都由本次读取负责收尾。
+export function showBookPending(meta, controller) {
+  const bar = $('#bookPending');
+  const cancel = $('#bookPendingCancel');
+  if (!bar || !cancel) return () => {};
+  const menu = $('#codexMenu');
+  const stop = () => controller.abort();
+  const step = $('#bookPendingStep');
+  const startedAt = performance.now();
+  let stepTimer;
+  const timer = setTimeout(() => {
+    if (controller.signal.aborted) return;
+    $('#bookPendingText').textContent = '正在打开 ' + (meta.selectorTitle || meta.title || meta.id);
+    cancel.onclick = stop;
+    bar.hidden = false;
+    menu?.classList.add('awaiting-book');
+    if (!step) return;
+    step.hidden = !canAnimateSwitch();
+    if (step.hidden) return;
+    const tick = () => {
+      const t = performance.now() - startedAt;
+      const value = Math.max(1, Math.floor((STEP_TOTAL - 1) * (1 - Math.exp(-t / STEP_TAU_MS))));
+      step.textContent = `step ${value}/${STEP_TOTAL}`;
+      stepTimer = setTimeout(tick, STEP_TICK_MS);
+    };
+    tick();
+  }, SAMPLE_SHOW_MS);
+  const dismiss = () => {
+    clearTimeout(timer);
+    clearTimeout(stepTimer);
+    if (cancel.onclick !== stop) return false;
+    if (document.activeElement === cancel) {
+      const target = menu && !menu.hidden && menu.querySelector('.is-selecting');
+      (target || $('#codexBtn'))?.focus({ preventScroll: true });
+    }
+    menu?.classList.remove('awaiting-book');
+    cancel.onclick = null;
+    bar.hidden = true;
+    return Boolean(stepTimer);
+  };
+  controller.signal.addEventListener('abort', dismiss, { once: true });
+  return dismiss;
+}
+
+/* 交接的短时间内页面上还是旧书的内容：鼠标靠 CSS 的 pointer-events 挡住，键盘、读屏和「随机」要靠 inert——
    否则能 Tab 进旧卡片、在旧书灯箱里点收藏，落地后收藏键会记到新书名下（PR #37 审查）。 */
 const STALE_REGIONS = '#masonry, #tree, #chipRail, .result-bar, #randomBtn';
 
@@ -56,18 +100,15 @@ export function cancelCodexSwitch() {
   current?.abort();
 }
 
-/** 换书：点下这一帧起飞、开始加噪；JUMP_MS 后由 arrive 回顶并把横幅换成新书。
+/** 换书：数据准备好才起飞、开始加噪；JUMP_MS 后由 arrive 回顶并把横幅换成新书。
  *  origin 是按下那本书的封面（codex-ui.js chooseCodex 给），没有就不飞。
  *  snapshotIdentity 在换身份之前调，返回把横幅、标题、按钮退回当前所示那本的函数。
- *  返回控制器：land(render, codex) 在数据到了时调；abort() 在失败或被原路接管时撤掉加噪并退回身份。 */
-export function beginCodexSwitch({ origin = null, arrive, snapshotIdentity, isCurrent }) {
+ *  返回控制器：land(render, codex) 在回顶时提交准备好的数据；abort() 在失败或被原路接管时撤掉加噪并退回身份。 */
+export function beginCodexSwitch({ origin = null, arrive, snapshotIdentity, isCurrent, sampled = false }) {
   current?.cancel();
   const html = document.documentElement;
   const ctl = {
     alive: true,
-    startedAt: performance.now(),
-    sampled: false,
-    dataIn: false,
     progressRaf: 0,
     timers: new Set(),
     flight: null,
@@ -102,9 +143,11 @@ export function beginCodexSwitch({ origin = null, arrive, snapshotIdentity, isCu
        同一个任务里做的话，大书约 80ms 的渲染会把回顶这一帧也拖后，封面已经飞到了、横幅却还没出现。 */
     if (performance.now() - ctl.arrivedAt < 50) await afterPaint();
     if (!ctl.alive || !isCurrent()) return;
-    ctl.dataIn = true;
     const text = $('#codexBanner .bp-text');
-    if (ctl.sampled && text) text.textContent = `step ${STEP_TOTAL}/${STEP_TOTAL}`;
+    if (sampled && text) {
+      text.classList.add('is-sampling');
+      text.textContent = `step ${STEP_TOTAL}/${STEP_TOTAL}`;
+    }
     holdSwitchEntries();
     try {
       render();
@@ -114,7 +157,7 @@ export function beginCodexSwitch({ origin = null, arrive, snapshotIdentity, isCu
     }
     // 新书已经真正渲染上去，身份不再是「提前换的」
     pendingRestore = null;
-    await waitForImages(switchFocusImages(), ctl.sampled ? SLOW_IMAGE_WAIT_MS : FAST_IMAGE_WAIT_MS);
+    await waitForImages(switchFocusImages(), sampled ? SLOW_IMAGE_WAIT_MS : FAST_IMAGE_WAIT_MS);
     // 等图期间被新的一次换书顶掉：那一次的 hold 会把这批卡落终态，这里什么都不做
     if (ctl.alive) develop(ctl, codex);
   };
@@ -137,7 +180,6 @@ export function beginCodexSwitch({ origin = null, arrive, snapshotIdentity, isCu
     ctl.arrivedAt = performance.now();
     resolveReady();
   }, JUMP_MS);
-  ctl.later(() => startSampling(ctl), SAMPLE_SHOW_MS);
   ctl.flight?.finished.then(() => { if (ctl.alive) ctl.flight.land(); });
   return ctl;
 }
@@ -275,22 +317,6 @@ function cubicBezier(x1, y1, x2, y2) {
     }
     return ((ay * t + by) * t + cy) * t;
   };
-}
-
-function startSampling(ctl) {
-  if (!ctl.alive || ctl.dataIn) return;
-  const text = $('#codexBanner .bp-text');
-  if (!text) return;
-  ctl.sampled = true;
-  text.classList.add('is-sampling');
-  const tick = () => {
-    if (!ctl.alive || ctl.dataIn) return;
-    const t = performance.now() - ctl.startedAt;
-    const step = Math.max(1, Math.min(STEP_TOTAL - 1, Math.floor((STEP_TOTAL - 1) * (1 - Math.exp(-t / STEP_TAU_MS)))));
-    text.textContent = `step ${step}/${STEP_TOTAL}`;
-    ctl.later(tick, STEP_TICK_MS);
-  };
-  tick();
 }
 
 function develop(ctl, codex) {

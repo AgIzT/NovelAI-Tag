@@ -8,12 +8,33 @@ const {
   findRelatedDirectories,
   invalidateSearchDirectories,
   listSearchDirectories,
+  prepareSearchDirectories,
 } = await import(moduleUrl('search-directories.js'));
 const { state } = await import(moduleUrl('state.js'));
 const { isEntryAccessBlocked } = await import(moduleUrl('access.js'));
 
 state.allowNsfw = false;
 state.allowR18g = false;
+
+// 同名连续路径能复用前缀，切来源、空段、受限行和撤权都不能把另一条计进来。
+{
+  const entries = Array.from({ length: 2048 }, (_, i) => ({
+    path: ['分组', '同名', '子目录'], _srcPath: [' 同名 ', '', '子目录'],
+    _srcCodexId: i < 1024 ? 'one' : 'two', rating: i % 2 ? 'restricted' : 'safe',
+  }));
+  const codex = { id: 'site-search', entries };
+  const visible = entries.filter(item => !isEntryAccessBlocked(item));
+  const prepared = await prepareSearchDirectories(codex, true, visible);
+  assert.strictEqual(listSearchDirectories({ entries, codex, sourceView: true }), prepared);
+  assert.deepEqual(prepared.map(item => [item.codexId, item.name, item.count]), [
+    ['one', '同名', 512], ['one', '子目录', 512], ['two', '同名', 512], ['two', '子目录', 512],
+  ]);
+  state.allowNsfw = true;
+  assert.deepEqual(listSearchDirectories({ entries, codex, sourceView: true }).map(item => item.count), [1024, 1024, 1024, 1024]);
+  state.allowNsfw = false;
+  invalidateSearchDirectories(entries);
+  assert.deepEqual(listSearchDirectories({ entries, codex, sourceView: true }), prepared);
+}
 
 // 目录建议也按完整短语和英文边界匹配，不能从多层路径拼出短语。
 {

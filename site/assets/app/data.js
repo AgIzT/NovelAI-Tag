@@ -1,4 +1,5 @@
 import { state } from './state.js';
+import { inBatches, waitForConsumer, yieldToInput } from './view-work.js';
 import { stripTrailingSlash } from './utils.js';
 import { hasEntryImage } from './media.js';
 import { toast } from './feedback.js';
@@ -30,24 +31,8 @@ export async function loadBootstrapData() {
 }
 
 function waitForCodex(promise, key, signal) {
-  const load = codexLoads.get(promise);
-  if (load) load.consumers += 1;
-  return new Promise((resolve, reject) => {
-    let finished = false;
-    const finish = (callback, value) => {
-      if (finished) return;
-      finished = true;
-      signal?.removeEventListener('abort', abort);
-      if (load && --load.consumers === 0 && !load.settled) {
-        if (state.codexCache.get(key) === promise) state.codexCache.delete(key);
-        load.controller.abort();
-      }
-      callback(value);
-    };
-    const abort = () => finish(reject, signal.reason);
-    signal?.addEventListener('abort', abort, { once: true });
-    promise.then(value => finish(resolve, value), error => finish(reject, error));
-    if (signal?.aborted) abort();
+  return waitForConsumer(promise, codexLoads.get(promise), signal, () => {
+    if (state.codexCache.get(key) === promise) state.codexCache.delete(key);
   });
 }
 
@@ -124,7 +109,10 @@ export async function fetchCodex(meta, { signal, force = false, afterCurrent = f
       };
     }
     requestSignal.throwIfAborted();
-    return { codex: normalizeCodex(data, sourceMeta), shouldCache };
+    // JSON 解析、逐条整理和构造视图分开做。最后一个消费者离开后不再继续整理旧书。
+    const codex = await normalizeLoadedCodex(data, sourceMeta, requestSignal);
+    requestSignal.throwIfAborted();
+    return { codex, shouldCache };
   })();
   const cached = load.then(
     ({ codex, shouldCache }) => {
@@ -209,15 +197,45 @@ export function entryMatchesUpdateFilter(entry, filter) {
   return batches.some(value => String(value) === filter.id) || (filter.latest && entry.isNew === true);
 }
 
+const updateCounts = new WeakMap();
+
+export function invalidateCodexUpdateFilters(codex) {
+  if (codex) updateCounts.delete(codex);
+}
+
 export function codexUpdateFilters(codex) {
   if (!codex) return [];
   const meta = findCodexMeta(codex.id) || codex;
-  return updateFilterDefinitions(meta, codex)
-    .map(filter => ({
-      ...filter,
-      count: (codex.entries || []).filter(entry => entryMatchesUpdateFilter(entry, filter)).length,
-    }))
-    .filter(filter => filter.count > 0);
+  const definitions = updateFilterDefinitions(meta, codex);
+  if (!definitions.length) return [];
+  const entries = codex.entries || [];
+  const previous = updateCounts.get(codex);
+  if (previous?.entries === entries && previous.length === entries.length
+    && previous.definitions.length === definitions.length
+    && definitions.every((filter, i) => filter.id === previous.definitions[i].id
+      && filter.label === previous.definitions[i].label && filter.latest === previous.definitions[i].latest)) {
+    return previous.filters;
+  }
+  // 每条只看一遍。最新批次是批号与 isNew 的并集，同一条不能重复计数。
+  const counts = new Map(definitions.map(filter => [filter.id, { ...filter, count: 0 }]));
+  let newCount = 0;
+  for (const entry of entries) {
+    if (!entry) continue;
+    const latest = entry.isNew === true;
+    if (latest) newCount++;
+    const ids = entry.updateBatches;
+    if (!Array.isArray(ids)) continue;
+    for (const id of ids.length > 1 ? new Set(ids.map(String)) : ids) {
+      const filter = counts.get(String(id));
+      if (filter && !(latest && filter.latest)) filter.count++;
+    }
+  }
+  const filters = [...counts.values()].filter(filter => {
+    if (filter.latest) filter.count += newCount;
+    return filter.count > 0;
+  });
+  updateCounts.set(codex, { entries, length: entries.length, definitions, filters });
+  return filters;
 }
 
 export function resolveUpdateFilter(codex, requested) {
@@ -253,8 +271,7 @@ export function resolveEntryNote(rawNote, templates) {
   return '';
 }
 
-export function normalizeCodex(data, meta = {}) {
-  const noteTemplates = Array.isArray(data.noteTemplates) ? data.noteTemplates : null;
+function codexFields(data, meta) {
   const codex = {
     ...data,
     id: meta.id || data.id,
@@ -285,7 +302,29 @@ export function normalizeCodex(data, meta = {}) {
     coverFraming: meta.coverFraming ?? data.coverFraming ?? null,
   };
   delete codex.noteTemplates;
+  return codex;
+}
+
+export function normalizeCodex(data, meta = {}) {
+  const codex = codexFields(data, meta);
+  const noteTemplates = Array.isArray(data.noteTemplates) ? data.noteTemplates : null;
   codex.entries = (data.entries || []).map((entry, i) => normalizeEntry(entry, codex, i, noteTemplates));
+  return finishCodex(codex, data);
+}
+
+async function normalizeLoadedCodex(data, meta, signal) {
+  if (!(data.entries?.length >= 1000)) return normalizeCodex(data, meta);
+  await yieldToInput(signal);
+  const codex = codexFields(data, meta);
+  const templates = Array.isArray(data.noteTemplates) ? data.noteTemplates : null;
+  codex.entries = new Array(data.entries.length);
+  await inBatches(data.entries, (entry, i) => {
+    codex.entries[i] = normalizeEntry(entry, codex, i, templates);
+  }, signal);
+  return finishCodex(codex, data);
+}
+
+function finishCodex(codex, data) {
   codex.entryCount = Number(codex.entryCount || codex.entries.length);
   codex.imagedCount = Number(codex.imagedCount || codex.entries.filter(hasEntryImage).length);
   if (Array.isArray(data.categoryOrder)) codex.categoryOrder = normalizeCategoryOrder(data.categoryOrder);
@@ -340,11 +379,24 @@ export function normalizeCharacterPrompts(value) {
 }
 
 export function normalizeImageList(entry) {
+  // 单图法典大多已写好封面路径，不必给每条单独建 Set、查重及重排。
+  const only = entry.images?.[0];
+  if (!entry.communityId && entry.image && (!entry.images?.length
+    || (entry.images.length === 1 && only?.path === entry.image
+      && only.negative == null && !('characterPrompts' in only)))) {
+    const original = entry.original || only?.original;
+    const explicit = only?._hasOriginal;
+    return [{
+      ...only, path: entry.image, original: original || entry.image,
+      _hasOriginal: entry.original ? explicit !== false : Boolean(explicit === undefined ? original : explicit),
+      rawTag: stripNaiDefaultTags(only?.rawTag || only?.rawTags || ''),
+    }];
+  }
   const out = [];
   const seen = new Set();
   const add = (image, toFront = false) => {
     if (!image) return;
-    const item = typeof image === 'string' ? { path: image } : { ...image };
+    const item = typeof image === 'string' ? { path: image } : image;
     const path = item.path || item.image || item.url || item.src;
     if (!path || (!entry.communityId && seen.has(path))) return;
     seen.add(path);

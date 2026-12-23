@@ -178,7 +178,7 @@ for (const [hasErrors, entries] of [[false, [{}]], [false, []], [true, []]]) {
   const plan = { hasActiveSearch: true, hasErrors, filters: [], positiveTerms: [] };
   const state = { codex: { entries }, favoritesView: false, siteSearchView: false, activePath: [], updateFilter: '' };
   const applyFilter = bindFunction(filterBody, {
-    state, compileSearchState: () => plan, prepareSearchZh, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
+    state, accessibleEntries: () => state.codex.entries, compileSearchState: () => plan, prepareSearchZh, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
     listSearchDirectories: () => [], searchDirectoryOptions: () => [], virtualView: () => false,
     matchSearchPlan: () => true, codexUpdateFilters: () => [], entryMatchesUpdateFilter: () => true,
     filterFavoritesScope: value => value, isContentBlocked: () => false, filterFavoritesEntries: value => value,
@@ -195,6 +195,6 @@ for (const [hasErrors, entries] of [[false, [{}]], [false, []], [true, []]]) {
   assert.deepEqual(observation, { active: true, valid: !hasErrors, hasResults: entries.length > 0, scope: 'codex' });
 }
 assert.ok(appSource.includes('applySearch: applyObservedSearch'));
-assert.ok(appSource.includes('applyFilter({ resetScroll: true, onSearchSettled: options.onSearchSettled })'));
+assert.ok(appSource.includes('applyFilter({ resetScroll: true, onSearchSettled: options.onSearchSettled, prepared: options.prepared })'));
 assert.ok(favoritesSource.indexOf("recordSiteEvent('export_success', 'favorites_text')") > favoritesSource.indexOf('if (!result.ok)', favoritesSource.indexOf("exportTextButton?.addEventListener")));
 console.log('PASS anonymous metrics hooks: real copy/share/export/filter action bodies, success ordering, cancellation, manual/blocked/failure exclusion');

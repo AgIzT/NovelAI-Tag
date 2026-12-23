@@ -51,6 +51,8 @@ let renderedFilters = [];
 let renderedDirectories = [];
 let renderedFieldsSource = null;
 let renderedDirectoryOptions = null;
+let pendingDirectories = null;
+const NO_DIRECTORIES = Object.freeze([]);
 let renderedStatusActions = [];
 let builderComposing = false;
 let pendingFilterFocusIndex = null;
@@ -171,6 +173,7 @@ export function openSearchFilterPanel({ focus = true } = {}) {
   const panel = el('searchFilterPanel');
   const trigger = el('searchFilterBtn');
   if (!panel || !trigger) return;
+  if (pendingDirectories) updateBuilderChoices(null, pendingDirectories());
   panel.hidden = false;
   panel.inert = false;
   trigger.setAttribute('aria-expanded', 'true');
@@ -415,15 +418,9 @@ function renderFilterIssues(issues) {
     .join('；'));
 }
 
-export function renderSearchFilters({
-  filters = [],
-  queryConditions = [],
-  issues = [],
-  activeCount,
-  hasActiveSearch,
-  fields,
-  directoryOptions,
-} = {}) {
+function updateBuilderChoices(fields, directoryOptions) {
+  pendingDirectories = typeof directoryOptions === 'function' ? directoryOptions : null;
+  if (pendingDirectories) directoryOptions = panelIsOpen() ? pendingDirectories() : NO_DIRECTORIES;
   const fieldsChanged = Boolean(fields && fields !== renderedFieldsSource);
   const directoriesChanged = Boolean(directoryOptions && directoryOptions !== renderedDirectoryOptions);
   if (fieldsChanged || directoriesChanged) {
@@ -436,6 +433,18 @@ export function renderSearchFilters({
     if (directoryOptions) renderedDirectoryOptions = directoryOptions;
     renderBuilderFields();
   }
+}
+
+export function renderSearchFilters({
+  filters = [],
+  queryConditions = [],
+  issues = [],
+  activeCount,
+  hasActiveSearch,
+  fields,
+  directoryOptions,
+} = {}) {
+  updateBuilderChoices(fields, directoryOptions);
   const terms = (Array.isArray(queryConditions) ? queryConditions : []).map(condition => ({
     queryValue: condition.value,
     label: `${condition.quoted ? '完整短语' : '关键词'} ${condition.label}`,

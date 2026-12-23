@@ -54,6 +54,7 @@ const {
   invalidateBodyMetrics,
   makeCard,
   masonryViewport,
+  updateVirtualCards,
   refreshCopyHints,
   relayoutForPanelChange,
   renderList,
@@ -68,7 +69,7 @@ const {
   isCommunityHeroPlacement,
   SPAN_MAX_DEFER,
 } = await import('../site/assets/app/masonry.js');
-const { state, densityConfig, DEFAULT_DENSITY } = await import('../site/assets/app/state.js');
+const { state, densityConfig, DEFAULT_DENSITY, VIRTUAL_BUFFER_UP, VIRTUAL_BUFFER_DOWN } = await import('../site/assets/app/state.js');
 
 function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) {
   window.innerHeight = viewportHeight;
@@ -1142,6 +1143,29 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     renderList({ preserveAnchor: true });
     assert.ok(state.placements.find(p => p.entry.id === topAnchor.entryId).top > oldTop, '新增首排必须把旧锚点卡片推低');
     assert.equal(window.scrollY, 0, '页首刷新后必须停在顶部，展示新增首排');
+
+    // 按列二分的挂载范围必须等于逐条扫描。包含跨列等位、反向滚动和滚动中校高。
+    for (const wide of [false, true]) {
+      clearMasonry();
+      state.list = Array.from({ length: 1600 }, (_, i) => ({
+        id: `range-${i}`, title: `作品 ${i}`, path: ['插画'], image: `r${i}.webp`,
+        imageWidth: wide && i % 5 === 1 ? 1800 : 800, imageHeight: i % 3 ? 1100 : 850, tags: '1girl',
+      }));
+      computeLayout();
+      assert.equal(state.layoutSpans, wide);
+      for (const depth of [0, .15, .56, .98, 1, .64, .001, .32, 0]) {
+        const p = state.placements[Math.floor(depth * (state.list.length - 1))];
+        applyCardHeightChanges([{ placement: p, nextHeight: p.height + 63 }]);
+        window.scrollTo({ top: depth * heightPx });
+        const view = masonryViewport(masonry);
+        const start = Math.max(0, view.top - view.viewportHeight * VIRTUAL_BUFFER_UP);
+        const end = view.top + view.viewportHeight * (1 + VIRTUAL_BUFFER_DOWN);
+        const expected = state.placements.filter(item => item.top + item.height >= start && item.top <= end);
+        updateVirtualCards();
+        assert.deepEqual([...state.nodes.keys()].sort((a, b) => a - b), expected.map(item => item.index));
+        assert.equal(heightPx, Math.ceil(Math.max(...state.placements.map(item => item.top + item.height))));
+      }
+    }
   } finally {
     clearMasonry();
     cardImageQueue.clear();

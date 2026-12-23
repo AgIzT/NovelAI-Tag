@@ -1,13 +1,17 @@
 import { COMMUNITY_CODEX_ID } from './community-codex.js';
 
+// 同一轮全站加载可能多次补入静态书，复用这次社区快照上的卡片；新快照重新投影。
+const searchGroups = new WeakMap();
+
 // 虚拟视图只替换在线来源；其它书保留对象身份，收藏归类仍由主站现有逻辑处理。
 export function replaceCommunityEntries(view, community, { isFavorite = () => true } = {}) {
   if (view.id === COMMUNITY_CODEX_ID) return community;
-  const entries = community.entries.map(entry => ({
+  const entries = (view.view === 'site-search' && searchGroups.get(community)) || community.entries.map(entry => ({
     ...entry, path: [community.title, ...entry.path],
     _srcCodexId: COMMUNITY_CODEX_ID, _srcCodexTitle: community.title, _srcType: 'pack',
     _srcPath: entry.path, _srcAuthor: community.author,
   })).filter(entry => view.view !== 'favorites' || isFavorite(entry));
+  if (view.view === 'site-search') searchGroups.set(community, entries);
   const notice = community.communityStamp === 'unavailable' ? '社区绘集暂不可用，重新搜索可重试' : community.dataNotice || '';
   const staticComplete = view._staticSearchComplete ?? view._siteSearchComplete ?? true;
   const staticFailures = view._staticFailedSources ?? view._siteSearchFailedSources ?? 0;
@@ -25,7 +29,7 @@ export function replaceCommunityEntries(view, community, { isFavorite = () => tr
     entries: [...view.entries.filter(entry => entry._srcCodexId !== COMMUNITY_CODEX_ID), ...entries],
     _sourceDirectoryTrees: [
       ...(view._sourceDirectoryTrees || []).filter(source => source.codexId !== COMMUNITY_CODEX_ID),
-      { codexId: COMMUNITY_CODEX_ID, tree: community.tree },
+      { codexId: COMMUNITY_CODEX_ID, tree: community.tree, ...(view.view === 'site-search' && { entries }) },
     ],
   };
 }

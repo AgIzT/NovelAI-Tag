@@ -1,7 +1,8 @@
 import { state } from './state.js';
 import { entryImages, hasEntryImage } from './media.js';
-import { isFav } from './favorites.js';
+import { favKeys, isFav } from './favorites.js';
 import { encodePathCode } from './path-code.js';
+import { inBatches } from './view-work.js';
 
 export const SEARCH_TEXT_CONDITION_LIMIT = 10;
 
@@ -682,10 +683,10 @@ export function splitSearchPhrases(plan) {
   return parseSearchQuery(query, plan.filterValues).hasErrors ? '' : query;
 }
 
-function fieldText(entry, field) {
-  if (field === 'author') return normalizeSearchText(entryAuthorText(entry));
-  if (field === 'codex') return normalizeSearchText(entryCodexText(entry));
-  if (field === 'type') return normalizeSearchText(entryTypeText(entry));
+function fieldText(entry, field, codex) {
+  if (field === 'author') return normalizeSearchText(entryAuthorText(entry, codex));
+  if (field === 'codex') return normalizeSearchText(entryCodexText(entry, codex));
+  if (field === 'type') return normalizeSearchText(entryTypeText(entry, codex));
   return cachedSearchField(entry, field);
 }
 
@@ -698,8 +699,8 @@ function filterNeedle(filter) {
   return value;
 }
 
-function matchesDirectoryFilter(entry, filter) {
-  const codexId = String(entry?._srcCodexId || state.codex?.id || '').trim().toLowerCase();
+function matchesDirectoryFilter(entry, filter, codex = state.codex) {
+  const codexId = String(entry?._srcCodexId || codex?.id || '').trim().toLowerCase();
   if (codexId !== String(filter.codexId || '').trim().toLowerCase()) return false;
   let codes = entryDirectoryCodesCache.get(entry);
   if (!codes) {
@@ -710,17 +711,22 @@ function matchesDirectoryFilter(entry, filter) {
   return codes.has(normalizeSearchText(filter.pathCode));
 }
 
-function matchesFilter(entry, filter) {
+function matchesFilter(entry, filter, context) {
   if (filter.field === 'has') return hasEntryImage(entry) === filter.value;
-  if (filter.field === 'fav') return isFav(entry) === filter.value;
-  if (filter.field === 'directory') return matchesDirectoryFilter(entry, filter);
-  const text = fieldText(entry, filter.field);
+  if (filter.field === 'fav') {
+    const saved = context?.favorites;
+    if (!saved) return isFav(entry) === filter.value;
+    const owner = entry._srcCodexId ? undefined : context.codex;
+    return (saved.size > 0 && favKeys(entry, owner).some(key => saved.has(key))) === filter.value;
+  }
+  if (filter.field === 'directory') return matchesDirectoryFilter(entry, filter, context?.codex);
+  const text = fieldText(entry, filter.field, context?.codex);
   const needle = filterNeedle(filter);
   const includes = PHRASE_FIELDS.has(filter.field) ? searchTextIncludes(text, needle) : text.includes(needle);
   return filter.op === 'exclude' ? !includes : includes;
 }
 
-export function matchSearchPlan(entry, plan) {
+export function matchSearchPlan(entry, plan, context) {
   if (!plan) return true;
   if (plan.hasErrors || plan.issues?.length) return false;
   const positiveTerms = plan.positiveTerms?.length
@@ -739,7 +745,7 @@ export function matchSearchPlan(entry, plan) {
       return originals.some(original => searchTextIncludes(prompt, original));
     })) return false;
   }
-  if (Array.isArray(plan.filters)) return !plan.filters.length || plan.filters.every(filter => matchesFilter(entry, filter));
+  if (Array.isArray(plan.filters)) return !plan.filters.length || plan.filters.every(filter => matchesFilter(entry, filter, context));
   // 兼容尚未接入 filters 的旧调用者手工构造的 plan。
   if (!plan.isSyntax) return true;
   if (plan.path && !pathMatchesQuery(entryActualPath(entry), plan.path)) return false;
@@ -771,10 +777,30 @@ export function searchRelevanceTier(entry, plan) {
 /** 返回新数组；同一相关性层级严格保持输入顺序。 */
 export function rankSearchResults(entries, plan) {
   if (!plan?.positiveTerms?.length) return [...entries];
-  return entries
-    .map((entry, index) => ({ entry, index, tier: searchRelevanceTier(entry, plan) }))
-    .sort((left, right) => left.tier - right.tier || left.index - right.index)
-    .map(item => item.entry);
+  const tiers = Array.from({ length: 7 }, () => []);
+  for (const entry of entries) tiers[searchRelevanceTier(entry, plan)].push(entry);
+  return [].concat(...tiers);
+}
+
+// 预处理时页面可能还在显示上一本书。匹配使用目标书和收藏快照，提交时核对可见集合与条件。
+// 全站只剩按路径和屏蔽做减法，可提前按相关性分组；本书必须先选画师、排目录再排序。
+export async function prepareSearchMatches(entries, plan, codex, signal) {
+  if (!plan.hasActiveSearch || plan.hasErrors) return;
+  const favorites = plan.fav == null ? null : new Set(state.favs);
+  const context = { codex, favorites };
+  const signature = value => JSON.stringify([value.positiveTerms, value.filterValues, [...(value.translatedTerms || [])]]);
+  const expected = signature(plan);
+  const ranked = codex.view === 'site-search' && plan.positiveTerms.length > 0;
+  const buckets = Array.from({ length: ranked ? 7 : 1 }, () => []);
+  await inBatches(entries, entry => {
+    if (matchSearchPlan(entry, plan, context)) buckets[ranked ? searchRelevanceTier(entry, plan) : 0].push(entry);
+  }, signal);
+  const result = { list: ranked ? [].concat(...buckets) : buckets[0], ranked };
+  return (visible, next) => {
+    if (visible !== entries || next.hasErrors || signature(next) !== expected) return null;
+    if (favorites && (favorites.size !== state.favs.size || [...favorites].some(key => !state.favs.has(key)))) return null;
+    return result;
+  };
 }
 
 export function pathMatchesQuery(path, queryPath) {
@@ -785,27 +811,27 @@ export function pathMatchesQuery(path, queryPath) {
   return queryPath.every(seg => path.some(part => String(part).toLowerCase().includes(seg.toLowerCase())));
 }
 
-export function entryAuthorText(entry) {
+export function entryAuthorText(entry, codex = state.codex) {
   const imageAuthors = entryImages(entry).flatMap(image => [image.author, image.credit]);
   const contributors = Array.isArray(entry._srcContributors)
     ? entry._srcContributors.map(person => typeof person === 'string' ? person : `${person.name || ''} ${person.role || ''}`)
-    : (Array.isArray(state.codex?.contributors)
-      ? state.codex.contributors.map(person => typeof person === 'string' ? person : `${person.name || ''} ${person.role || ''}`)
+    : (Array.isArray(codex?.contributors)
+      ? codex.contributors.map(person => typeof person === 'string' ? person : `${person.name || ''} ${person.role || ''}`)
       : []);
-  return [entry._srcAuthor, entry._srcSource, state.codex?.author, state.codex?.source, entry.author, entry.credit, ...imageAuthors, ...contributors]
+  return [entry._srcAuthor, entry._srcSource, codex?.author, codex?.source, entry.author, entry.credit, ...imageAuthors, ...contributors]
     .join('\n')
     .toLowerCase();
 }
 
-export function entryCodexText(entry) {
+export function entryCodexText(entry, codex = state.codex) {
   const source = [entry._srcCodexId, entry._srcCodexTitle].filter(Boolean);
-  return (source.length ? source : [state.codex?.id, state.codex?.title])
+  return (source.length ? source : [codex?.id, codex?.title])
     .join('\n')
     .toLowerCase();
 }
 
-export function entryTypeText(entry) {
-  const type = entry._srcType || state.codex?.type || '';
+export function entryTypeText(entry, codex = state.codex) {
+  const type = entry._srcType || codex?.type || '';
   const labels = {
     codex: 'codex 法典',
     // 旧类型名保留为搜索别名，兼容用户已有习惯。

@@ -1,4 +1,5 @@
 import { isEntryAccessBlocked } from './access.js';
+import { finishInSlices } from './view-work.js';
 import { encodePathCode } from './path-code.js';
 import { state } from './state.js';
 import { normalizeSearchMatchText, searchTextIncludes } from './search.js';
@@ -141,7 +142,20 @@ function relatedResult(items, totalCount) {
  * 返回当前可见词条实际覆盖的全部目录，供精确目录筛选器使用。
  * 结果按 entries 对象引用、法典/来源视图和当前访问权限组合缓存。
  */
-export function listSearchDirectories({ entries = [], codex = null, sourceView = false } = {}) {
+export function listSearchDirectories(options) {
+  const steps = collectDirectories(options);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+// 搜索输入时可在渲染前分批填充同一份目录缓存。visible 只来自已核对权限的可见列表。
+export async function prepareSearchDirectories(codex, sourceView, visible, signal) {
+  const options = { entries: codex.entries, codex, sourceView };
+  return finishInSlices(collectDirectories(options, visible), signal);
+}
+
+function* collectDirectories({ entries = [], codex = null, sourceView = false } = {}, visible = null) {
   const cacheable = entries && (typeof entries === 'object' || typeof entries === 'function');
   const cacheKey = `${sourceView ? 'source' : 'codex'}${PATH_SEP}${stateKey()}`;
   if (cacheable) {
@@ -150,11 +164,21 @@ export function listSearchDirectories({ entries = [], codex = null, sourceView =
   }
   const ordering = treeOrdering(codex, sourceView);
   const nodes = new Map();
-  for (const entry of entries || []) {
-    if (!entry || isEntryAccessBlocked(entry)) continue;
+  let prefix = null, previousId, previousNodes;
+  let index = 0;
+  for (const entry of visible || entries || []) {
+    if (++index % 512 === 0) yield;
+    if (!entry || (!visible && isEntryAccessBlocked(entry))) continue;
     const sourcePath = sourceView
       ? (Array.isArray(entry._srcPath) ? entry._srcPath : [])
       : (Array.isArray(entry.path) ? entry.path : []);
+    // 数据按目录连续排列，绝大多数项只需要给上一条路径各级加一。
+    const sourceId = sourceView ? entry._srcCodexId : codex?.id;
+    if (prefix && sourceId === previousId && prefix.length === sourcePath.length
+      && prefix.every((name, i) => name === sourcePath[i])) {
+      for (const node of previousNodes) node.count++;
+      continue;
+    }
     const path = cleanPath(sourcePath);
     if (!path.length) continue;
     const codexId = String(sourceView ? entry._srcCodexId : codex?.id || '').trim();
@@ -163,11 +187,15 @@ export function listSearchDirectories({ entries = [], codex = null, sourceView =
       ? (entry._srcCodexTitle || entry._srcCodexId)
       : (codex?.title || codexId));
 
+    prefix = sourcePath;
+    previousId = sourceId;
+    previousNodes = [];
     for (let depth = 1; depth <= path.length; depth += 1) {
       const nodePath = path.slice(0, depth);
       const key = directoryKey(codexId, nodePath);
       const old = nodes.get(key);
       if (old) {
+        previousNodes.push(old);
         old.count += 1;
         continue;
       }
@@ -181,6 +209,7 @@ export function listSearchDirectories({ entries = [], codex = null, sourceView =
         breadcrumb: nodePath.join(' › '),
         count: 1,
       });
+      previousNodes.push(nodes.get(key));
     }
   }
   const result = [...nodes.values()]

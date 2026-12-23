@@ -808,6 +808,10 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     images: [{ path: 'same.jpg' }],
   })[0];
   assert.equal(imageItemHasOriginal(normalizedFallback), false, '归一化补出的同路径 fallback 不能冒充原图');
+  const noOriginalFlag = normalizeImageList({
+    image: 'thumb.webp', images: [{ path: 'thumb.webp', original: 'source.png', _hasOriginal: null }],
+  })[0];
+  assert.equal(noOriginalFlag._hasOriginal, false, '单图快捷路径沿用多图逻辑，显式空标记不能恢复原图能力');
   const sameNamePhysicalOriginal = normalizeImageList({
     image: 'same.jpg',
     original: 'same.jpg',
@@ -1624,7 +1628,8 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(uiSource, /const closeMobileSidebar = [\s\S]*?writePreference\('fadian-sidebar', 'closed'\)[\s\S]*?closeHistoryLayer\('mobile-sidebar'\)/);
   assert.match(codexUiSource, /if \(isMobile\) codexUiActions\.closeMobileSidebar\(\{ consumeLayer: routeChanged \}\)/);
   assert.doesNotMatch(indexSource, /densityQuickBtn/);
-  const railActiveSource = codexUiSource.match(/export function updateRailActive\(\) \{[\s\S]*?\n\}/)?.[0] || '';
+  const railActiveSource = codexUiSource.match(/export function updateRailActive\([^)]*\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(railActiveSource, /if \(!activeChip \|\| !reveal\) return;/, '补齐搜索来源时不能把用户横滑到一半的分类轨拉回起点');
   assert.match(railActiveSource, /rail\.scrollTo\(\{[\s\S]*left,[\s\S]*top: rail\.scrollTop/);
   assert.doesNotMatch(railActiveSource, /window\.scroll|scrollIntoView/);
   assert.match(indexSource, /id="updateFilterControls"[^>]*hidden/);

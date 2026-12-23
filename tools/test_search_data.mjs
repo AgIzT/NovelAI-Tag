@@ -11,6 +11,7 @@ const {
   parseSearchFilter,
   parseSearchFilters,
   parseSearchQuery,
+  prepareSearchMatches,
   rankSearchResults,
   removeSearchQueryTerm,
   renderHighlightedText,
@@ -40,6 +41,48 @@ const { renderSearchFilters, setSearchUiActions, setupSearchUi } = await import(
   assert.equal(matchSearchPlan(translated, plan), true);
   assert.equal(matchSearchPlan(another, plan), true);
   assert.deepEqual(rankSearchResults([translated, direct, another], plan), [direct, translated, another]);
+  const visible = [translated, direct, { title: 'long hairpin, cat ears' }, another];
+  const site = { id: 'site-search', view: 'site-search' };
+  const prepared = await prepareSearchMatches(visible, plan, site);
+  assert.deepEqual(prepared(visible, plan), { list: [direct, translated, another], ranked: true });
+  assert.equal(prepared(visible.slice(), plan), null, '权限或词条集合变化后不能复用旧候选');
+  assert.equal(prepared(visible, parseSearchQuery('长发、cat ears')), null, '中文对照变化后不能复用');
+  assert.equal(prepared(visible, { ...plan, hasErrors: true }), null);
+  assert.equal(prepared(visible, { ...plan, filterValues: ['has:image'] }), null);
+  const bookMatches = await prepareSearchMatches(visible, plan, { id: 'book' });
+  assert.deepEqual(bookMatches(visible, plan), { list: [translated, direct, another], ranked: false },
+    '本书先保留原顺序，画师去重与目录排序仍在筛选后执行');
+  const cancelled = new AbortController();
+  cancelled.abort();
+  await assert.rejects(prepareSearchMatches(visible, plan, site, cancelled.signal), { name: 'AbortError' });
+  const saved = { codex: state.codex, codexes: state.codexes, favs: state.favs };
+  try {
+    const firstBook = { id: 'book-a', author: 'Alice' };
+    const secondBook = { id: 'book-b', title: 'Book B', author: 'Bob', type: 'pack' };
+    state.codexes = [firstBook, secondBook];
+    state.codex = firstBook;
+    const byAuthor = parseSearchQuery('', ['author:alice']);
+    const sources = [
+      { id: 'e1', _srcCodexId: 'book-a', _srcAuthor: 'Alice' },
+      { id: 'e2', _srcCodexId: 'book-b', _srcAuthor: 'Bob' },
+    ];
+    const authors = await prepareSearchMatches(sources, byAuthor, site);
+    state.codex = site;
+    assert.deepEqual(authors(sources, byAuthor).list, [sources[0]], '提前匹配全站作者不能混入仍显示的底书作者');
+    const path = ['same'];
+    const local = [{ id: 'e2', path, tags: 'cat ears' }];
+    state.favs = new Set(['book-b:e2']);
+    const backToBook = parseSearchQuery('cat ears', ['fav:true', 'codex:book-b', 'author:bob', 'type:pack',
+      'dir:book-b:' + encodePathCode(path)]);
+    assert.equal(backToBook.hasErrors, false);
+    const checked = await prepareSearchMatches(local, backToBook, secondBook);
+    state.codex = secondBook;
+    assert.deepEqual(checked(local, backToBook).list, local, '切回本书时目录、书名、类型和收藏均用目标书');
+    state.favs.clear();
+    assert.equal(checked(local, backToBook), null, '收藏改变后重新核对匹配结果');
+  } finally {
+    Object.assign(state, saved);
+  }
   for (const entry of [{ tags: 'long hair' }, { title: 'long hair', tags: 'cat ears' },
     { tags: 'cat ears', negative: 'long hair' }, { tags: 'long hairpin, cat ears' }]) {
     assert.equal(matchSearchPlan(entry, plan), false);

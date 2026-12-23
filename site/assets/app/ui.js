@@ -52,6 +52,7 @@ const uiActions = {
   applyFilter: () => {},
   applySearch: async () => {},
   cancelSearchObservation: () => {},
+  cancelSearchWork: () => {},
   openRelatedDirectory: async () => {},
   refreshAccessView: () => {},
 };
@@ -139,6 +140,29 @@ export function applyDensity(value, { render = true, announce = false, persist =
 // 动态加载的账号界面从更多菜单里打开弹窗前，先用它收起菜单（与动态气泡的做法一致）。
 let closeMoreMenuRef = () => {};
 export function closeMoreMenu(options = { historyMode: 'none' }) { closeMoreMenuRef(options); }
+
+// 这些面板可能由点击、快捷键或历史回放开合。只观察面板自己，避免瀑布流每换一张卡
+// 都要重新判断 body:has(...)。动态挂载的底部弹窗由 modal.js 统一同步。
+function bindPanelStyles() {
+  const menus = [$('#codexMenu'), $('#moreMenu'), $('#searchFilterPanel')].filter(Boolean);
+  const sidebar = $('#sidebar');
+  const settings = $('#settings');
+  const peek = $('#artistPeek');
+  const lightbox = $('#lightbox');
+  const sync = () => {
+    const body = document.body.classList;
+    body.toggle('top-menu-open', menus.some(menu => !menu.hidden));
+    body.toggle('sidebar-open', Boolean(sidebar && !sidebar.classList.contains('closed')));
+    body.toggle('settings-open', Boolean(settings?.classList.contains('show')));
+    body.toggle('artist-sheet-open', Boolean(peek?.classList.contains('is-sheet') && lightbox?.classList.contains('artist-peeking')));
+  };
+  sync();
+  const observer = new MutationObserver(sync);
+  for (const node of menus) observer.observe(node, { attributeFilter: ['hidden'] });
+  for (const node of [sidebar, settings, peek, lightbox]) {
+    if (node) observer.observe(node, { attributeFilter: ['class'] });
+  }
+}
 
 export function bindUI() {
   setRelayRailLayoutActions({ change: relayoutForPanelChange });
@@ -231,9 +255,11 @@ export function bindUI() {
       mobileLayered: mobileQuery.matches && topHistoryLayerId() === 'mobile-search',
     });
     const { needsInitialHistory, layered, historyMode } = historyIntent;
+    if (!next) uiActions.cancelSearchWork();
     if (!next && previous && !mobileQuery.matches && goBackFromSearch()) return plan;
     const sessionId = state.searchHistorySessionId || getManagedHistoryEntry()?.sessionId || undefined;
     await uiActions.applySearch({
+      interactive: true,
       resetScroll: true,
       transition: next ? 'search' : 'route',
       historyMode,
@@ -297,6 +323,7 @@ export function bindUI() {
   const scheduleSearchInput = (value, { commitSyntax = /\s$/.test(String(value || '')) } = {}) => {
     clearTimeout(st);
     st = setTimeout(() => {
+      if (searchComposing || searchInput.value !== value) return;
       if (!commitSyntax && pendingSyntax(value)) {
         state.searchDraft = String(value || '');
         renderSearchStatus({ kind: 'info', message: '继续输入，或按 Enter 添加筛选条件' });
@@ -312,6 +339,8 @@ export function bindUI() {
   };
   searchInput.addEventListener('compositionstart', () => {
     searchComposing = true;
+    uiActions.cancelSearchObservation();
+    uiActions.cancelSearchWork(true);
     clearTimeout(st);
   });
   searchInput.addEventListener('compositionend', e => {
@@ -320,6 +349,8 @@ export function bindUI() {
     scheduleSearchInput(e.currentTarget.value);
   });
   searchInput.oninput = e => {
+    uiActions.cancelSearchObservation();
+    uiActions.cancelSearchWork(true);
     updateSearchClear();
     if (searchComposing || e.isComposing) {
       clearTimeout(st);
@@ -436,7 +467,8 @@ export function bindUI() {
         updateSearchScopeControl();
         await applySearchConditions();
       } else if (action?.id === 'reload-site-search') {
-        // 索引不完整时 applySearch 会重建，已加载的书走缓存，只重新下载没加载完的
+        // 结束本轮后再试缺失来源，已投影的静态书走缓存。
+        uiActions.cancelSearchWork();
         await applySearchConditions();
       } else if (action?.id === 'retry-search-zh' && !searchComposing && searchInput.value === state.query) {
         uiActions.applyFilter({ retrySearchZh: true });
@@ -680,6 +712,7 @@ export function bindUI() {
   const menuBtn = $('#menuBtn');
   const savedSidebar = readPreference('fadian-sidebar');
   setPanelOpen(sidebar, savedSidebar === 'open' || (savedSidebar !== 'closed' && !drawerQuery.matches), { animate: false });
+  bindPanelStyles();
   const isMobileSidebarOpen = () => drawerQuery.matches && !state.favoritesView && !sidebar.classList.contains('closed');
   const setSidebarOpenDirect = (open, { animate = true } = {}) => {
     if (sidebar.classList.contains('closed') === !open) return;

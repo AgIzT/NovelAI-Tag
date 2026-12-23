@@ -5,6 +5,7 @@ import { hasEntryImage, entryImages, assetUrl } from './media.js';
 import { getDataSource } from '../data-source.js';
 import { COMMUNITY_CODEX_ID } from './community-codex.js';
 import { replaceCommunityEntries } from './community-refresh.js';
+import { inBatches } from './view-work.js';
 
 export const SITE_SEARCH_CODEX_ID = 'site-search';
 const BUILD_TIMEOUT_MS = 10000;
@@ -13,6 +14,8 @@ let siteSearchMemo = null;
 let siteSearchInFlight = null;
 let siteSearchGeneration = 0;
 let liveResult = null;
+let projectedSources = new WeakMap();
+let activeFeed = null;
 
 function currentBuildKey() {
   return {
@@ -33,6 +36,8 @@ function sameBuildKey(a, b) {
 
 export function invalidateSiteSearchCodex() {
   liveResult = null;
+  projectedSources = new WeakMap();
+  activeFeed?.stop();
   siteSearchGeneration += 1;
   siteSearchMemo = null;
   siteSearchInFlight?.controller.abort();
@@ -90,6 +95,10 @@ export async function buildSiteSearchCodex() {
   const key = currentBuildKey();
   const [base, live] = await Promise.all([buildStaticSearch(), fetchCodex(meta).catch(() => null)]);
   if (!sameBuildKey(key, currentBuildKey())) return buildSiteSearchCodex();
+  return withCommunity(base, live);
+}
+
+function withCommunity(base, live) {
   if (!live) {
     liveResult = null;
     return { ...base, _siteSearchComplete: false, _siteSearchFailedSources: base._siteSearchFailedSources + 1,
@@ -101,9 +110,11 @@ export async function buildSiteSearchCodex() {
   const view = replaceCommunityEntries(base, live);
   view.entryCount = view.entries.length;
   view.imagedCount = base.imagedCount + live.imagedCount;
-  view.tree = buildTreeFromEntries(view.entries);
+  view.tree = base.tree.some(node => node.name === live.title)
+    ? buildTreeFromEntries(view.entries)
+    : [...base.tree, ...buildTreeFromEntries(view.entries.slice(base.entries.length))];
   view.hasOriginal ||= live.hasOriginal;
-  liveResult = { base, view };
+  if (base._siteSearchComplete) liveResult = { base, view };
   return view;
 }
 
@@ -137,14 +148,36 @@ async function buildSiteSearchCodexFresh(signal) {
   const openMetas = state.codexes.filter(meta => meta.id !== COMMUNITY_CODEX_ID && !isCodexLocked(meta));
   const sources = await Promise.all(openMetas.map(async meta => {
     try {
-      return { meta, codex: await fetchCodex(meta, { signal }) };
+      const codex = await fetchCodex(meta, { signal });
+      return await projectSource(meta, codex);
     } catch (ex) {
       console.warn(ex);
       return { meta, codex: null };
     }
   }));
 
+  return assembleStaticSearch(lockedMetas, sources);
+}
+
+// 每本静态书只投影一次。增量合并按书目原顺序取同一批对象，保住高亮索引和已挂载图片。
+async function projectSource(meta, codex, signal) {
+  const groupName = sourceLabel(meta, codex);
+  const memo = projectedSources;
+  const cached = memo.get(codex);
+  if (cached && cached.groupName === groupName && cached.source === codex.entries) return cached;
   const entries = [];
+  let imaged = 0;
+  await inBatches(codex.entries || [], entry => {
+    const clone = cloneSearchEntry(entry, codex, groupName);
+    entries.push(clone);
+    if (hasEntryImage(clone)) imaged++;
+  }, signal);
+  const part = { meta, codex, groupName, source: codex.entries, entries, imaged, tree: buildTreeFromEntries(entries) };
+  memo.set(codex, part);
+  return part;
+}
+
+function assembleStaticSearch(lockedMetas, sources, pending = 0) {
   let failedCount = 0;
   let failedSources = 0;
   for (const { meta, codex } of sources) {
@@ -153,17 +186,16 @@ async function buildSiteSearchCodexFresh(signal) {
       failedCount += Number(meta.entryCount || 0);
       continue;
     }
-    const groupName = sourceLabel(meta, codex);
-    for (const e of codex.entries || []) {
-      entries.push(cloneSearchEntry(e, codex, groupName));
-    }
   }
+  const available = sources.filter(source => source.codex);
+  const entries = [].concat(...available.map(source => source.entries));
+  const uniqueNames = new Set(available.map(source => source.groupName)).size === available.length;
 
   const lockedCount = lockedMetas.reduce((n, meta) => n + Number(meta.entryCount || 0), 0);
   const notices = [];
   if (lockedCount) notices.push(`另有 ${lockedCount} 条在 NSFW 法典中，开启 NSFW 后可搜索`);
   if (failedSources) notices.push(`${failedSources} 本法典加载失败${failedCount ? `（约 ${failedCount} 条）` : ''}，重新搜索可重试`);
-  const complete = failedSources === 0
+  const complete = pending === 0 && failedSources === 0
     && sources.every(({ codex }) => codex?.dataStatus !== '发布回退数据');
 
   return {
@@ -187,13 +219,117 @@ async function buildSiteSearchCodexFresh(signal) {
       links: [],
       hasOriginal: sources.some(s => s.codex?.hasOriginal),
       // 相关目录排序必须沿用每本真实法典的 preorder；合成 tree 含书名虚拟分组，不能用于此处。
-      _sourceDirectoryTrees: sources
-        .filter(source => source.codex)
-        .map(source => ({ codexId: source.codex.id, tree: source.codex.tree })),
+      _sourceDirectoryTrees: available.map(({ codex, entries }) => ({ codexId: codex.id, tree: codex.tree, entries })),
       entries,
       entryCount: entries.length,
-      imagedCount: entries.filter(hasEntryImage).length,
-      tree: buildTreeFromEntries(entries),
+      imagedCount: sources.reduce((n, source) => n + (source.imaged || 0), 0),
+      tree: uniqueNames ? available.flatMap(source => source.tree) : buildTreeFromEntries(entries),
     },
   };
+}
+
+// 交互搜索与关键字解耦。用户改词只替换筛选任务，不重下书；离开时取消本轮的等待者。
+// 路由回放和深链仍用上面的原子快照，避免在来源未到时误判目录、词条不存在。
+export function startSiteSearchFeed(onUpdate) {
+  activeFeed?.stop();
+  const key = currentBuildKey();
+  const generation = siteSearchGeneration;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const locked = key.codexes.filter(isCodexLocked);
+  const books = key.codexes.filter(meta => meta.id !== COMMUNITY_CODEX_ID && !isCodexLocked(meta));
+  const community = key.codexes.find(meta => meta.id === COMMUNITY_CODEX_ID && !isCodexLocked(meta));
+  const parts = new Map();
+  let base = sameBuildKey(siteSearchMemo?.key, key) ? siteSearchMemo.codex : null;
+  let live, firstReady, timer;
+  const current = () => !signal.aborted && generation === siteSearchGeneration && sameBuildKey(key, currentBuildKey());
+  const feed = {
+    ready: new Promise(resolve => { firstReady = resolve; }),
+    latest: null,
+    current,
+    stop() {
+      if (activeFeed === feed) activeFeed = null;
+      clearTimeout(timer);
+      controller.abort();
+      firstReady(null);
+    },
+  };
+  activeFeed = feed;
+
+  const missing = () => base ? 0 : books.length - parts.size;
+  const pending = () => missing() + Number(Boolean(community && live === undefined));
+  function publish() {
+    clearTimeout(timer);
+    timer = null;
+    if (!current()) return feed.stop();
+    let snapshot = base;
+    if (!snapshot) {
+      const ordered = books.filter(meta => parts.has(meta)).map(meta => parts.get(meta));
+      snapshot = assembleStaticSearch(locked, ordered, missing()).codex;
+      if (!missing()) {
+        base = snapshot;
+        if (base._siteSearchComplete) siteSearchMemo = { key, codex: base };
+      }
+    }
+    const count = pending();
+    if (live !== undefined) snapshot = withCommunity(snapshot, live);
+    if (count) {
+      const communityPending = Boolean(community && live === undefined);
+      const last = count === 1 && (communityPending ? community : books.find(meta => !parts.has(meta)));
+      snapshot = {
+        ...snapshot, _siteSearchPendingSources: count, _siteSearchComplete: false,
+        _communityPending: communityPending,
+        _siteSearchLastTitle: last?.selectorTitle || last?.title || '',
+      };
+    }
+    const first = !feed.latest;
+    feed.latest = snapshot;
+    if (first) firstReady(snapshot);
+    else onUpdate(snapshot);
+    if (!count && activeFeed === feed) activeFeed = null;
+  }
+
+  // 头几本很小，合并同一波下载；之后限制刷新频率，最后一本到达后立即收尾。
+  function changed() {
+    if (!current()) return feed.stop();
+    if (!pending()) publish();
+    else if (!timer) timer = setTimeout(publish, feed.latest ? 700 : 90);
+  }
+  async function read(meta) {
+    const deadline = new AbortController();
+    const abort = () => deadline.abort();
+    signal.addEventListener('abort', abort, { once: true });
+    const timeout = setTimeout(abort, 60000);
+    try {
+      const codex = await fetchCodex(meta, { signal: deadline.signal });
+      if (!current()) return;
+      if (meta === community) live = codex;
+      else parts.set(meta, await projectSource(meta, codex, signal));
+    } catch (error) {
+      if (!current()) return;
+      console.warn(error);
+      if (meta === community) live = null;
+      else parts.set(meta, { meta, codex: null });
+    } finally {
+      signal.removeEventListener('abort', abort);
+      clearTimeout(timeout);
+      changed();
+    }
+  }
+  // 缓存命中无需占用下载位。优先读小书，避免弱网下所有连接都被大包占满。
+  if (community) void read(community);
+  if (!base) {
+    const queue = [];
+    for (const meta of books) {
+      if (state.codexCache.has(meta.id)) void read(meta);
+      else queue.push(meta);
+    }
+    queue.sort((a, b) => Number(a.type === 'pack') - Number(b.type === 'pack') || a.entryCount - b.entryCount);
+    const worker = async () => {
+      while (queue.length && current()) await read(queue.shift());
+    };
+    for (let i = 0; i < 3; i++) void worker();
+  }
+  changed();
+  return feed;
 }

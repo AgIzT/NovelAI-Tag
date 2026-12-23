@@ -1,4 +1,5 @@
 import { state, RANDOM_RECENT_LIMIT, NSFW_LOCKED_MESSAGE, SIDEBAR_DRAWER_MEDIA } from './state.js';
+import { finishInSlices } from './view-work.js';
 import { $, esc, samePath, pathStartsWith, relativeDay, updateSearchClear, prefersReducedMotion, safeHttpUrl } from './utils.js';
 import { isCodexLocked, showNsfwLockedHint, showR18gLockedHint, isEntryAccessBlocked, isEntryNsfw, isNsfwPathSegment, isR18gEntry, isR18gName } from './access.js';
 import { codexStatusLabel, codexStatusClass, codexStatusTitle, codexUpdateFilters, updateFilterDefinitions } from './data.js';
@@ -9,7 +10,7 @@ import { createSelectMenu } from './select-menu.js';
 import { animateUi, cancelUiMotion, setRollingNumber } from './ui-motion.js';
 import { originalSectionsOf } from './original-capability.js';
 import { sortCategoryTree } from './category-order.js';
-import { artistOf, artistDivision, artistPickedView, deduplicateStyleEntries, inSingleSection, styleTreeSkeleton, styleActive, supportsArtistStyles, treePathOf } from './artist-style.js';
+import { artistOf, artistDivision, artistPickedView, inSingleSection, isSinglePath, styleTreeSkeleton, styleActive, supportsArtistStyles, treePathOf } from './artist-style.js';
 import { renderArtistPickControls, renderArtistDivisionSwitch } from './artist-pick.js';
 import { isFeaturedEntry } from './featured.js';
 import { isBirthdayCodex } from './birthday.js';
@@ -188,7 +189,8 @@ const pickerActiveCodexId = () => pickerActiveCodex()?.id || '';
 const hasActiveSearch = () => Boolean(state.searchPlan?.hasActiveSearch || state.query.trim() || state.searchFilterValues?.length);
 const EMPTY_ACCESS_ENTRIES = Object.freeze([]);
 const EMPTY_ACCESS_PATHS = Object.freeze([]);
-let accessViewMemo = null;
+let accessViews = new WeakMap();
+let searchGroupViews = new WeakMap();
 let refreshPickerContent = () => {};
 
 const codexUiActions = {
@@ -210,7 +212,8 @@ export function setCodexUiActions(actions = {}) {
 }
 
 export function invalidateAccessViewMemo() {
-  accessViewMemo = null;
+  accessViews = new WeakMap();
+  searchGroupViews = new WeakMap();
 }
 
 /* 自绘法典选择器：PC = 四卷（每类一卷并排，打开的那卷占满，其余收成书脊）；
@@ -224,6 +227,11 @@ export function setupCodexPicker() {
   if (!btn || !menu) return;
 
   let activeType = null;  // 四卷里当前打开的那一卷
+  let picking = null;
+  const cancelPick = () => {
+    picking?.controller.abort();
+    picking = null;
+  };
   let dismissN5LaunchNotice = () => {};
   let updateBatches = null;  // updates.json 的批次；卷头「最近新增」读它，载入前为 null
   const n5Launch = n5LaunchMode();
@@ -341,6 +349,7 @@ export function setupCodexPicker() {
     if (focus) requestAnimationFrame(() => { focusPreferredItem(); rememberPickerScroll(); });
   };
   const closeDirect = ({ focusButton = false } = {}) => {
+    cancelPick();
     menu.inert = true;
     menu.hidden = true;
     btn.classList.remove('open');
@@ -361,6 +370,7 @@ export function setupCodexPicker() {
     }
   };
   const close = ({ focusButton = false, historyMode = 'back' } = {}) => {
+    cancelPick();
     // 手机登记过的层随本次打开会话保留到真正关闭，跨回桌面也要消费。
     if (historyMode !== 'none' && topHistoryLayerId() === 'codex-menu' && closeHistoryLayer('codex-menu')) return;
     closeDirect({ focusButton });
@@ -385,6 +395,7 @@ export function setupCodexPicker() {
   const chooseCodex = (c, source) => {
     if (!c) return;
     if (isCodexLocked(c)) { showNsfwLockedHint(); return; }
+    if (picking?.id === c.id) return;
     dismissN5LaunchNotice();
     menu.querySelectorAll('.is-selecting').forEach(el => el.classList.remove('is-selecting'));
     source?.classList.add('is-selecting');
@@ -393,13 +404,42 @@ export function setupCodexPicker() {
       close({ focusButton: true });
       return;
     }
-    const consumeLayer = topHistoryLayerId() === 'codex-menu';
-    // 起点要在菜单开始退场前量：关菜单只是挂上退场过渡，同一帧里位置还准
-    const origin = switchOrigin(c, source);
-    menu.classList.add('is-choosing');
-    close({ focusButton: true, historyMode: 'none' });
-    sel.value = c.id;
-    codexUiActions.loadCodex(c.id, { historyMode: 'push', transition: 'route', consumeLayer, origin });
+    // 等正文时仍可直接改选，关闭菜单或系统返回即取消。落地前才量封面，
+    // 这样滚过菜单、跨过断点也能从真正按下的书卡起飞，不必提前锁住旧书。
+    cancelPick();
+    const request = { id: c.id, controller: new AbortController(), source };
+    picking = request;
+    source?.setAttribute('aria-busy', 'true');
+    const activate = () => {
+      const consumeLayer = topHistoryLayerId() === 'codex-menu';
+      const item = request.source?.isConnected ? request.source
+        : [...menu.querySelectorAll('[data-id]')].find(el => el.dataset.id === c.id);
+      const origin = switchOrigin(c, item);
+      picking = null;
+      menu.classList.add('is-choosing');
+      close({ focusButton: true, historyMode: 'none' });
+      sel.value = c.id;
+      return { consumeLayer, origin };
+    };
+    void codexUiActions.loadCodex(c.id, {
+      historyMode: 'push', transition: 'route', signal: request.controller.signal, activate,
+    }).finally(() => {
+      if (picking === request) picking = null;
+      if (picking?.source === request.source) return;
+      request.source?.removeAttribute('aria-busy');
+      request.source?.classList.remove('is-selecting');
+    });
+  };
+
+  // 旋转屏幕、切换卷或刷新权限都会重建按钮。把等待状态和回焦目标交给新节点。
+  const bindBookChoice = (c, item) => {
+    item.onclick = () => chooseCodex(c, item);
+    if (!picking || picking.id !== c?.id) return;
+    // 活动推荐与普通书卡可能同时展示同一本，只跟随原入口。
+    if (item.classList.contains('n5-launch-book') !== picking.source?.classList.contains('n5-launch-book')) return;
+    picking.source = item;
+    item.classList.add('is-selecting');
+    item.setAttribute('aria-busy', 'true');
   };
 
   /* 卷头「最近新增」的点击：进那本书并落到那一批，和顶栏「最近更新」的行点击同一条路 */
@@ -410,7 +450,7 @@ export function setupCodexPicker() {
     dismissN5LaunchNotice();
     const consumeLayer = topHistoryLayerId() === 'codex-menu';
     close({ focusButton: true, historyMode: 'none' });
-    sel.value = c.id;
+    // 更新批次也可能取消。原生选中值随 renderCodexView 一起提交。
     void codexUiActions.openUpdateBatch({ codexId: c.id, batchId, consumeLayer });
   };
 
@@ -628,7 +668,7 @@ export function setupCodexPicker() {
         (isRecentlyUpdated(c) ? '<span class="stn-fresh" aria-hidden="true"></span>' : '')
       : coverSlot(typeIconOf(c), cover, c, `<span class="vb-stat">${stat}</span>`) + main;
     bindCoverReveal(item);
-    item.onclick = () => chooseCodex(c, item);
+    bindBookChoice(c, item);
     return item;
   };
 
@@ -694,7 +734,7 @@ export function setupCodexPicker() {
       `<span class="n5-stamp n5-stamp-foot">${esc(stamp)}</span>` +
       `<span class="n5-wm" aria-hidden="true">V5</span>`;
     panel.querySelectorAll('.n5-launch-book').forEach(book => {
-      book.onclick = () => chooseCodex(featured.find(c => c.id === book.dataset.id), book);
+      bindBookChoice(featured.find(c => c.id === book.dataset.id), book);
     });
     return panel;
   };
@@ -1034,7 +1074,7 @@ export function setupCodexPicker() {
       focusItem(list.length - 1);
     }
   };
-  bindOutsideDismiss([menu, btn], () => {
+  bindOutsideDismiss([menu, btn, $('#bookPending')], () => {
     if (!menu.hidden) close();
   });
   window.addEventListener('keydown', ev => {
@@ -1204,7 +1244,32 @@ function bindTreeSelection(row, action) {
   };
 }
 
-export function renderTree() {
+// 增量补书不应收起用户正在看的目录，或把焦点拉回搜索框。
+export function refreshSearchNavigation() {
+  const nav = $('#tree');
+  const rail = $('#chipRail');
+  const active = document.activeElement;
+  const focusRow = nav.contains(active) && active.closest('.tree-row');
+  const focusChip = rail.contains(active) && active.closest('.rail-chip');
+  const branches = new Map();
+  for (const arrow of nav.querySelectorAll('.tw-arrow[aria-expanded]')) {
+    branches.set(arrow.closest('.tree-row').dataset.path, arrow.getAttribute('aria-expanded') === 'true');
+  }
+  const top = nav.scrollTop;
+  const left = rail.scrollLeft;
+  renderTree({ branches });
+  renderCategoryRail({ animate: false, reveal: false });
+  nav.scrollTop = top;
+  rail.scrollLeft = left;
+  if (focusRow) {
+    const row = [...nav.querySelectorAll('.tree-row')].find(el => el.dataset.path === focusRow.dataset.path);
+    row?.querySelector(active.classList.contains('tw-arrow') ? '.tw-arrow' : '.tw-name')?.focus({ preventScroll: true });
+  } else if (focusChip) {
+    [...rail.children].find(el => el.dataset.path === focusChip.dataset.path)?.focus({ preventScroll: true });
+  }
+}
+
+export function renderTree({ branches } = {}) {
   if (state.favoritesView) return;
   const nav = $('#tree');
   const shouldAnimate = nav.dataset.codexId !== (state.codex?.id || '');
@@ -1222,7 +1287,7 @@ export function renderTree() {
   all.innerHTML = `<span class="tw-arrow"></span><span class="tw-name">全部</span><span class="tw-count">${visibleEntryCount()}</span>`;
   bindTreeSelection(all, () => selectPath([], all));
   nav.appendChild(all);
-  buildNodes(visibleTree(), nav, [], 0);
+  buildNodes(visibleTree(), nav, [], 0, branches);
   renderArtistDivisionSwitch(nav);
   if (shouldAnimate) {
     /* 只给可见行编错峰序号——折叠子树里的行不占号，否则可见行延迟带空洞、节奏乱掉 */
@@ -1358,54 +1423,120 @@ export function visibleTree() {
   return accessViewSnapshot().tree;
 }
 
-function accessViewSnapshot() {
-  const entries = state.codex?.entries || EMPTY_ACCESS_ENTRIES;
-  const emptyPaths = state.codex?.emptyCategories || EMPTY_ACCESS_PATHS;
-  const categoryOrder = state.codex?.categoryOrder || EMPTY_ACCESS_PATHS;
-  const locked = isCodexLocked(state.codex);
-  const allowNsfw = state.allowNsfw;
-  const allowR18g = state.allowR18g;
-  // 按画风展示与否会随数据挂上、本地编辑模式开关而变，entries 引用不变，记忆键要带上它
-  // 换分法（画风 / post / 上新）时目录节点整个换掉，记忆键带上当前分法
-  const styleStamp = !state.favoritesView && !state.siteSearchView
-    && supportsArtistStyles(state.codex) && styleActive(state.codex) && artistDivision(state.codex);
-  if (
-    accessViewMemo?.styleStamp === styleStamp &&
-    accessViewMemo?.entries === entries &&
-    accessViewMemo.emptyPaths === emptyPaths &&
-    accessViewMemo.categoryOrder === categoryOrder &&
-    accessViewMemo.locked === locked &&
-    accessViewMemo.allowNsfw === allowNsfw &&
-    accessViewMemo.allowR18g === allowR18g
-  ) return accessViewMemo;
-
-  const displayCount = styleStamp ? deduplicateStyleEntries(entries, state.codex).length : null;
-  accessViewMemo = {
-    styleStamp,
-    entries,
-    emptyPaths,
-    categoryOrder,
-    locked,
-    allowNsfw,
-    allowR18g,
-    ...(locked
-      ? { tree: [], hiddenCount: displayCount ?? entries.length, ...(styleStamp ? { visibleCount: 0 } : {}) }
-      : buildAccessView(entries, emptyPaths, categoryOrder, displayCount)),
+// 只缓存分级可见的候选，个人屏蔽、条件和收藏每次仍按实时状态过滤。
+// 每本书保留最近一种权限和分法；离开已释放的虚拟法典不会把词条留在内存中。
+function accessContext(codex, realBook) {
+  const entries = codex?.entries || EMPTY_ACCESS_ENTRIES;
+  return {
+    codex, entries, length: entries.length, catalog: state.codexes,
+    emptyPaths: codex?.emptyCategories || EMPTY_ACCESS_PATHS,
+    categoryOrder: codex?.categoryOrder || EMPTY_ACCESS_PATHS,
+    locked: isCodexLocked(codex), allowNsfw: state.allowNsfw, allowR18g: state.allowR18g,
+    styleStamp: realBook && supportsArtistStyles(codex) && styleActive(codex) && artistDivision(codex),
   };
-  return accessViewMemo;
 }
 
-function buildAccessView(entries, emptyPaths, categoryOrder, displayCount = null) {
+function matchesAccessContext(previous, next) {
+  return previous && Object.keys(next).every(key => previous[key] === next[key]);
+}
+
+// 换书时在旧视图之外整理目录，落地时再核对权限。编辑或撤权期间的半成品不能复用。
+export async function prepareAccessView(codex, signal) {
+  if (!(codex?.entries?.length >= 1000)) return;
+  const views = accessViews;
+  const realBook = codex.view !== 'site-search' && codex.view !== 'favorites';
+  const context = accessContext(codex, realBook);
+  if (context.locked) return;
+  const cached = views.get(context.entries);
+  if (matchesAccessContext(cached, context)) return cached.visible;
+  const groups = codex.view === 'site-search' && codex._sourceDirectoryTrees;
+  const view = groups?.length && groups.every(group => group.entries)
+    && groups.reduce((n, group) => n + group.entries.length, 0) === context.length
+    && new Set(groups.map(group => group.entries[0]?.path?.[0])).size === groups.length
+    ? await prepareSearchGroups(context, groups, signal)
+    : await finishInSlices(buildAccessView(context), signal);
+  if (views === accessViews && matchesAccessContext(context, accessContext(codex, realBook))) {
+    views.set(context.entries, { ...context, ...view });
+    return view.visible;
+  }
+}
+
+// 各书的展示分组互不重叠时，权限过滤、目录与锁定计数可以按书复用。
+// 同名分组仍走完整合并。权限切换和编辑与整本缓存一起失效。
+async function prepareSearchGroups(context, groups, signal) {
+  const memo = searchGroupViews;
+  const { catalog, allowNsfw, allowR18g } = context;
+  const parts = [];
+  for (const { entries } of groups) {
+    let part = memo.get(entries);
+    if (!part || part.catalog !== catalog || part.allowNsfw !== allowNsfw || part.allowR18g !== allowR18g) {
+      const view = await finishInSlices(buildAccessView({ ...context, entries }), signal);
+      part = { ...view, catalog, allowNsfw, allowR18g };
+      memo.set(entries, part);
+    }
+    parts.push(part);
+  }
+  return {
+    visible: [].concat(...parts.map(part => part.visible)),
+    hiddenCount: parts.reduce((n, part) => n + part.hiddenCount, 0),
+    tree: parts.flatMap(part => part.tree),
+  };
+}
+
+function accessViewSnapshot() {
+  const context = accessContext(state.codex, !state.favoritesView && !state.siteSearchView);
+  const cached = accessViews.get(context.entries);
+  if (matchesAccessContext(cached, context)) return cached;
+  // 同步入口（特别是撤权）必须当帧完成，不能留下过期卡片。
+  const steps = buildAccessView(context);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  const snapshot = { ...context, ...step.value };
+  accessViews.set(context.entries, snapshot);
+  return snapshot;
+}
+
+export function accessibleEntries() {
+  return accessViewSnapshot().visible;
+}
+
+function* buildAccessView({ codex, entries, emptyPaths, categoryOrder, locked, allowR18g, styleStamp }) {
   const root = new Map();
-  let hiddenCount = 0;
-  const accessibleEntries = displayCount === null ? null : [];
+  const visible = [];
+  const safeFirst = [], remaining = [];
+  const allArtists = new Set();
+  const visibleArtists = new Set();
+  let others = 0, visibleOthers = 0;
+  for (let i = 0; i < entries.length; i++) {
+    if (i && !(i % 512)) yield;
+    const entry = entries[i];
+    const artist = styleStamp && isSinglePath(entry.path) ? artistOf(entry) : null;
+    if (artist) allArtists.add(artist);
+    else others++;
+    if (locked || isEntryAccessBlocked(entry)) {
+      if (styleStamp) remaining.push(entry);
+      continue;
+    }
+    visible.push(entry);
+    if (artist) visibleArtists.add(artist);
+    else visibleOthers++;
+    if (styleStamp) {
+      const safe = !state.allowNsfw || (!isEntryNsfw(entry) && !entry.path?.some(isNsfwPathSegment));
+      if (safe) safeFirst.push(entry);
+      else remaining.push(entry);
+    }
+  }
+  const visibleCount = visibleArtists.size + visibleOthers;
+  const counts = { visible, hiddenCount: allArtists.size + others - visibleCount };
+  if (styleStamp) counts.visibleCount = visibleCount;
+  if (locked) return { ...counts, tree: [] };
   const treeNode = (map, name) => {
     if (!map.has(name)) map.set(name, { name, count: 0, nsfwCount: 0, explicitNsfw: false, children: new Map() });
     return map.get(name);
   };
   // v5 画师词典按画风重排（原型）：单画师词典下的大类、小组按数据顺序先占位，「未归类」垫底；
   // 每位画师只计一次，有常规级备用图时不因首选来源受限而锁住整个小组。
-  const skeleton = styleTreeSkeleton(state.codex);
+  const skeleton = styleTreeSkeleton(codex);
   if (skeleton) {
     const top = treeNode(root, skeleton.name);
     for (const parent of skeleton.children) {
@@ -1413,23 +1544,19 @@ function buildAccessView(entries, emptyPaths, categoryOrder, displayCount = null
       for (const group of parent.children) treeNode(branch.children, group);
     }
   }
-  for (const entry of entries) {
-    if (isEntryAccessBlocked(entry)) hiddenCount += 1;
-    else accessibleEntries?.push(entry);
-  }
   const counted = new Set();
-  const treeEntries = accessibleEntries
-    ? [...accessibleEntries.filter(entry => !isEntryNsfw(entry) && !entry.path?.some(isNsfwPathSegment)), ...entries]
-    : entries;
-  for (const entry of treeEntries) {
-    if (!state.allowR18g && isR18gEntry(entry)) continue;
-    if (accessibleEntries) {
+  const treeEntries = styleStamp ? safeFirst.concat(remaining) : entries;
+  for (let i = 0; i < treeEntries.length; i++) {
+    if (i && !(i % 512)) yield;
+    const entry = treeEntries[i];
+    if (!allowR18g && i >= safeFirst.length && isR18gEntry(entry)) continue;
+    if (styleStamp) {
       const key = artistOf(entry)?.canonicalEntryId || entry.id;
       if (counted.has(key)) continue;
       counted.add(key);
     }
     const entryNsfw = isEntryNsfw(entry);
-    const path = accessibleEntries ? entry.stylePath || entry.path : skeleton ? treePathOf(entry, state.codex) : entry.path;
+    const path = styleStamp ? entry.stylePath || entry.path : skeleton ? treePathOf(entry, codex) : entry.path;
     if (!Array.isArray(path)) continue;
     const explicitNsfwFrom = path.findIndex(isNsfwPathSegment);
     let level = root;
@@ -1458,12 +1585,7 @@ function buildAccessView(entries, emptyPaths, categoryOrder, displayCount = null
     locked: Boolean(n.explicitNsfw || (n.count > 0 && n.nsfwCount === n.count)),
     children: toList(n.children),
   }));
-  const view = { tree: sortCategoryTree(toList(root), categoryOrder), hiddenCount };
-  if (accessibleEntries) {
-    view.visibleCount = deduplicateStyleEntries(accessibleEntries, state.codex).length;
-    view.hiddenCount = displayCount - view.visibleCount;
-  }
-  return view;
+  return { ...counts, tree: sortCategoryTree(toList(root), categoryOrder) };
 }
 
 /* 整本无原图、但书目声明了 originalSections 的一级目录，在目录行上标「含原图」。 */
@@ -1471,7 +1593,7 @@ function treeOriginalSections() {
   return state.codex?.hasOriginal ? [] : originalSectionsOf(state.codex);
 }
 
-export function buildNodes(nodes, parent, prefix, depth) {
+export function buildNodes(nodes, parent, prefix, depth, branches) {
   const originalSections = depth === 0 ? treeOriginalSections() : [];
   for (const nd of nodes) {
     if (!state.allowR18g && isR18gName(nd.name)) continue;  // 隐藏 R18G/重口 分类
@@ -1521,9 +1643,9 @@ export function buildNodes(nodes, parent, prefix, depth) {
     if (hasKids) {
       const kids = document.createElement('div');
       kids.className = 'tree-children';
-      buildNodes(nd.children, kids, path, depth + 1);
+      buildNodes(nd.children, kids, path, depth + 1, branches);
       item.appendChild(kids);
-      syncTreeBranchState(item, !item.classList.contains('collapsed'));
+      syncTreeBranchState(item, branches?.get(row.dataset.path) ?? !item.classList.contains('collapsed'));
     }
     parent.appendChild(item);
   }
@@ -1832,7 +1954,7 @@ export function updateResultBar() {
     const relatedLabel = state.relatedDirectoryCount ? ` · ${state.relatedDirectoryCount} 个相关目录` : '';
     // 关键词和筛选都由条件胶囊呈现，这里不再写一遍
     count.innerHTML = searchHead
-      ? `<b>${n}</b> 条图片结果${relatedLabel}`
+      ? (!n && state.codex?._siteSearchPendingSources ? '搜索中…' : `<b>${n}</b> 条图片结果${relatedLabel}`)
       : `<b>${n}</b> <span class="result-count-unit">条图片结果</span><span class="result-count-meta"> · ${scope}搜索${relatedLabel}</span>`;
   } else if (state.favoritesView) {
     count.innerHTML = `<b>${n}</b> <span class="result-count-unit">条</span><span class="result-count-meta"> · 收藏</span>`;
@@ -1852,8 +1974,9 @@ export function updateResultBar() {
     box.appendChild(count);
   }
   if (!count.parentNode) {
-    setRollingNumber(count.querySelector('b'), n, shownResultCount);
-    shownResultCount = n;
+    const value = count.querySelector('b');
+    if (value) setRollingNumber(value, n, shownResultCount);
+    shownResultCount = value ? n : null;
     box.appendChild(count);
   }
   if (showCrumbs) {
@@ -2251,7 +2374,7 @@ export function renderCodexHeader({ keepIdentity = false } = {}) {
 
 /* 顶部横向分类轨道（chip rail）。animate=false 用于就地刷新（如收藏视图内取消收藏后重算计数），
    避免 chipIn 入场错峰在每次删收藏时重放。 */
-export function renderCategoryRail({ animate = true } = {}) {
+export function renderCategoryRail({ animate = true, reveal = true } = {}) {
   if (state.favoritesView) return;
   const rail = $('#chipRail');
   if (!rail) return;
@@ -2276,10 +2399,10 @@ export function renderCategoryRail({ animate = true } = {}) {
     for (const ch of nd.name) h = (h * 31 + ch.codePointAt(0)) % 360;
     mkChip(nd.name, [nd.name], nd.count, `hsl(${h},58%,52%)`, { locked: Boolean(nd.locked && !state.allowNsfw) });
   }
-  updateRailActive();
+  updateRailActive({ reveal });
 }
 
-export function updateRailActive() {
+export function updateRailActive({ reveal = true } = {}) {
   const rail = $('#chipRail');
   if (!rail) return;
   const head = (hasActiveSearch() && !state.siteSearchView) ? null : (state.activePath[0] || '');
@@ -2289,7 +2412,7 @@ export function updateRailActive() {
     ch.classList.toggle('active', active);
     if (active) activeChip = ch;
   });
-  if (!activeChip) return;
+  if (!activeChip || !reveal) return;
   const delta = railRevealDelta(rail.getBoundingClientRect(), activeChip.getBoundingClientRect());
   if (Math.abs(delta) < 0.5) return;
   const maxLeft = Math.max(0, rail.scrollWidth - rail.clientWidth);

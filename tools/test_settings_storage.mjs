@@ -61,7 +61,8 @@ const mediaListeners = new Map();
 globalThis.window = {
   innerWidth: 1100, innerHeight: 800, scrollY: 0,
   matchMedia: query => ({
-    get matches() { return query === '(max-width:600px)' && window.innerWidth <= 600; },
+    get matches() { return query === states.SIDEBAR_DRAWER_MEDIA ? window.innerWidth <= 799
+      : query === '(max-width:600px)' && window.innerWidth <= 600; },
     addEventListener: (name, fn) => {
       const key = query + name;
       const listeners = mediaListeners.get(key) || [];
@@ -80,6 +81,14 @@ globalThis.document = {
 };
 globalThis.requestAnimationFrame = () => 0;
 globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
+const panelObservers = new Map();
+globalThis.MutationObserver = class {
+  constructor(callback) { this.callback = callback; }
+  observe(element, options) {
+    assert.equal(Boolean(options.subtree), false, '浮动控件不应跟踪瀑布流子树');
+    panelObservers.set(element, this.callback);
+  }
+};
 globalThis.getComputedStyle = () => ({ getPropertyValue: () => '', marginTop: '0px', marginBottom: '0px' });
 const disk = new Map([
   ['fadian-density', 'standard'], ['fadian-dark-mode', 'light'], ['fadian-dark', '0'],
@@ -160,6 +169,16 @@ const ui = await load('app/ui.js', { ...deps, ...preferences, ...zh, ...uiMotion
 ui.setUiActions({ refreshAccessView: ({ revoked: on }) => { if (on) revoked += 1; } });
 disk.set('fadian-sdmode', '1');
 ui.bindUI();
+for (const id of ['codexMenu', 'moreMenu', 'searchFilterPanel']) {
+  const menu = $('#' + id);
+  menu.hidden = false;
+  panelObservers.get(menu)();
+  assert.ok(document.body.classList.contains('top-menu-open'));
+  menu.hidden = true;
+  panelObservers.get(menu)();
+  assert.ok(!document.body.classList.contains('top-menu-open'));
+}
+assert.equal(panelObservers.has($('#masonry')), false);
 assert.equal(states.state.sdMode, true, '主站和共创共用的 SD 模式应恢复上次选择');
 assert.equal($('#sdModeToggle').checked, true);
 $('#sdModeToggle').checked = false;
@@ -263,14 +282,16 @@ assert.equal(states.state.allowR18g, false);
 // 跨到手机时为已展开目录登记历史；切回宽屏消化该记录，保留停靠栏。
 const switchSidebarWidth = width => {
   window.innerWidth = width;
-  for (const listener of mediaListeners.get('(max-width:600px)change') || []) {
-    listener({ matches: width <= 600 });
+  for (const listener of mediaListeners.get(states.SIDEBAR_DRAWER_MEDIA + 'change') || []) {
+    listener({ matches: width <= 799 });
   }
+  panelObservers.get($('#sidebar'))();
+  assert.equal(document.body.classList.contains('sidebar-open'), !$('#sidebar').classList.contains('closed'));
 };
 $('#menuBtn').onclick();
-switchSidebarWidth(600);
+switchSidebarWidth(799);
 assert.equal(sidebarHistoryOpen, true);
-switchSidebarWidth(601);
+switchSidebarWidth(800);
 assert.equal(sidebarHistoryOpen, false);
 assert.equal($('#sidebar').classList.contains('closed'), false);
 assert.equal(disk.get('fadian-sidebar'), 'open');

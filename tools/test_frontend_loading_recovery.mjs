@@ -456,6 +456,92 @@ test('AUD-003 a missing book shard is cached without disabling core or another b
   assert.equal(env.calls.length, 3);
 });
 
+test('interactive search publishes early, retains entry identity and restores catalog order after a slow book', async () => {
+  let release;
+  const env = await environment(call => call.url.endsWith('/slow.json')
+    ? new Promise(resolve => { release = () => resolve(response(book('slow'))); }) : response(book('fast')));
+  const { state } = await env.load('app/state.js');
+  const search = await env.load('app/site-search.js');
+  state.codexes = [{ id: 'slow', entryCount: 100 }, { id: 'fast', entryCount: 1 }, { id: 'locked', nsfw: true }];
+  const updates = [];
+  const feed = search.startSiteSearchFeed(view => updates.push(view));
+  await flush();
+  await env.advance(100);
+  const partial = await feed.ready;
+  assert.deepEqual(Array.from(partial.entries, entry => entry.id), ['fast-entry']);
+  assert.equal(partial._siteSearchPendingSources, 1);
+  assert.equal(partial._siteSearchComplete, false);
+  assert.equal(partial._siteSearchFailedSources, 0);
+  await env.advance(11000);
+  assert.equal(env.calls.length, 2);
+  assert.equal(env.calls[0].url.endsWith('/fast.json'), true);
+  assert.ok(env.calls.every(call => !call.aborted && !call.url.endsWith('/locked.json')));
+  release();
+  await flush();
+  assert.equal(updates.length, 1);
+  const final = feed.latest;
+  assert.deepEqual(Array.from(final.entries, entry => entry.id), ['slow-entry', 'fast-entry']);
+  assert.equal(final._siteSearchComplete, true);
+  assert.strictEqual(final.entries[1], partial.entries[0]);
+  assert.strictEqual(await search.buildSiteSearchCodex(), final);
+  assert.equal(env.timers.size, 0);
+});
+
+test('interactive search leaves an overdue book retryable without reloading good sources', async () => {
+  let hangingBook = true;
+  const env = await environment(call => call.url.endsWith('/ok.json') ? response(book('ok'))
+    : hangingBook ? hanging(call) : response(book('slow')));
+  const { state } = await env.load('app/state.js');
+  const search = await env.load('app/site-search.js');
+  state.codexes = [{ id: 'ok' }, { id: 'slow' }];
+  const feed = search.startSiteSearchFeed(() => {});
+  await flush();
+  await env.advance(100);
+  const good = feed.latest.entries[0];
+  await env.advance(60000);
+  assert.equal(feed.latest._siteSearchFailedSources, 1);
+  assert.equal(feed.latest._siteSearchComplete, false);
+  assert.equal(state.codexCache.has('slow'), false);
+  assert.ok(env.calls.find(call => call.url.endsWith('/slow.json')).aborted);
+  hangingBook = false;
+  const recovered = await search.startSiteSearchFeed(() => {}).ready;
+  assert.equal(recovered._siteSearchComplete, true);
+  assert.strictEqual(recovered.entries[0], good);
+  assert.equal(recovered.entryCount, 2);
+  assert.equal(env.calls.length, 3);
+  assert.equal(env.timers.size, 0);
+});
+
+test('interactive search stops queued work, never cancels a shared reader and rejects stale permissions', async () => {
+  let release;
+  const env = await environment(call => call.url.endsWith('/a.json')
+    ? new Promise(resolve => { release = () => resolve(response(book('a'))); }) : hanging(call));
+  const { state } = await env.load('app/state.js');
+  const search = await env.load('app/site-search.js');
+  const { fetchCodex } = await env.load('app/data.js');
+  state.codexes = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id }));
+  const feed = search.startSiteSearchFeed(() => assert.fail('abandoned snapshot published'));
+  const shared = fetchCodex(state.codexes[0]);
+  await flush();
+  assert.equal(env.calls.length, 3);
+  feed.stop();
+  release();
+  assert.equal((await shared).id, 'a');
+  assert.equal(await feed.ready, null);
+  assert.equal(env.calls.filter(call => call.aborted).length, 2);
+  assert.equal(env.calls.length, 3);
+  state.allowNsfw = true;
+  state.codexes = [{ id: 'a' }, { id: 'adult', nsfw: true }];
+  const old = search.startSiteSearchFeed(() => assert.fail('stale snapshot published'));
+  await flush();
+  state.allowNsfw = false;
+  await env.advance(100);
+  assert.equal(await old.ready, null);
+  assert.equal(old.current(), false);
+  assert.ok(env.calls.find(call => call.url.endsWith('/adult.json')).aborted);
+  assert.equal(env.timers.size, 0);
+});
+
 test('AUD-011 permanent source hang ends at 10 seconds and retry recovers', async () => {
   let broken = true;
   const env = await environment(call => call.url.endsWith('/slow.json') && broken ? hanging(call) : response(book(call.url.endsWith('/slow.json') ? 'slow' : 'ok')));
