@@ -6,7 +6,7 @@ globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (
 globalThis.document ??= { addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], documentElement: { classList: { contains: () => false } }, body: { classList: { contains: () => false } } };
 
 const { state } = await import('../site/assets/app/state.js');
-const { codexFromHead, graftHead, headAccessView } = await import('../site/assets/app/codex-head.js');
+const { codexFromHead, fetchCodexHead, graftHead, headAccessView } = await import('../site/assets/app/codex-head.js');
 const { headDataPath, headFitsVisit } = await import('../site/assets/app/initial-codex.js');
 const { normalizeCodex } = await import('../site/assets/app/data.js');
 const { FEATURED_CODEX_ID, featuredDayIndex } = await import('../site/assets/app/featured.js');
@@ -53,4 +53,44 @@ assert.equal(headFitsVisit(at('?c=suozhang')), true);
 for (const search of ['?q=1girl', '?entry=x', '?c=a&p=1', '?update=latest', '?new=1', '?fav=1', '?scope=site&q=a']) assert.equal(headFitsVisit(at(search)), false, search);
 assert.equal(headFitsVisit(at(''), { scrollY: 1200 }), false, '要恢复到下面的位置就读整本');
 assert.equal(headFitsVisit(at('', '', '/share/a/b')), false);
+// 把独占等待缩为一个计时器回合，仍使用实际 data-source 与取消信号。
+const originalFetch = globalThis.fetch;
+const originalTimer = globalThis.setTimeout;
+try {
+  globalThis.setTimeout = callback => originalTimer(callback, 0);
+  const response = () => ({ ok: true, json: async () => head() });
+  const meta = { id: 'demo' };
+  globalThis.fetch = async () => response();
+  let starts = 0;
+  const quick = await fetchCodexHead(meta, { startWhole: async () => { starts++; } });
+  assert.ok(quick._head);
+  assert.equal(starts, 0, '开头正常时不抢跑整本');
+
+  let release, request;
+  globalThis.fetch = (_url, { signal }) => new Promise((resolve, reject) => {
+    release = () => resolve(response());
+    request = signal;
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  assert.equal(await fetchCodexHead(meta, { startWhole: async () => { starts++; } }), null);
+  assert.equal(starts, 1);
+  assert.ok(request.aborted, '整本先到，释放卡住的开头');
+  const slow = await fetchCodexHead(meta, { startWhole: () => {
+    release();
+    return new Promise(() => {});
+  } });
+  assert.ok(slow._head, '整本在路上，稍迟的开头仍然先显示');
+  const controller = new AbortController();
+  const canceled = fetchCodexHead(meta, { signal: controller.signal, startWhole: async () => {
+    controller.abort();
+    controller.signal.throwIfAborted();
+  } });
+  await assert.rejects(canceled, { name: 'AbortError' });
+  assert.ok(request.aborted);
+  await assert.rejects(fetchCodexHead(meta, { startWhole: async () => { throw new Error('offline'); } }), /offline/);
+  assert.ok(request.aborted, '整本失败后不一直等开头');
+} finally {
+  globalThis.fetch = originalFetch;
+  globalThis.setTimeout = originalTimer;
+}
 console.log('codex head: PASS');

@@ -4,7 +4,7 @@
    认领已经在飞的请求（data-source.js 的 prewarmDataFiles / loadObjectBytes），不重复下载、照常校验。
    拿不准的情况一律不预热，任何失败都静默放弃，应用照旧自己取。 */
 import { prewarmDataFiles } from './data-source.js';
-import { STYLE_BOOK_ID, headDataPath, headFitsVisit, pickInitialCodex, requestedCodexFromLocation } from './app/initial-codex.js';
+import { STYLE_BOOK_ID, headDataPath, headFitsVisit, pickInitialCodex, requestedCodexFromLocation, waitForHead } from './app/initial-codex.js';
 import { isBirthday, BIRTHDAY_CODEX_ID } from './app/birthday.js';
 import { NSFW_STORAGE_KEY } from './app/state.js';
 
@@ -43,13 +43,17 @@ async function prewarmFirstScreen() {
   });
   // 外部数据源的书走自己的地址，不在 release 里
   if (!meta?.id || meta.dataUrl) return;
-  // 大书先要开头那一小份，到手后马上接着下整本，低优先级，让路给脚本和首屏的图；
+  // 大书先要开头那一小份，到手或等到上限就接着下整本，低优先级，让路给脚本和首屏的图；
   // 等出图后才开始的话，整本会比原来晚到一倍。没有开头的书和旧发布照旧预热整本
   if (headFitsVisit(globalThis.location, globalThis.history?.state)) {
     const path = headDataPath(meta.id, stored('fadian-artist-division'));
     const head = (await prewarmDataFiles([path]))[path];
     if (head) {
-      await head;
+      // 普通错误仍预热整本。用户已切书取消了开头，就不用预热旧书。
+      await waitForHead(head.catch(error => {
+        if (error?.name === 'AbortError') throw error;
+        return null;
+      }));
       await prewarmDataFiles([`${meta.id}.json`, ...(meta.id === STYLE_BOOK_ID ? ['artist_styles.json'] : [])], { priority: 'low' });
       return;
     }

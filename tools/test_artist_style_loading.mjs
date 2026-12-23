@@ -54,6 +54,25 @@ try {
     assert.equal(codex.entries[0].stylePath, undefined, `${name}: no partial mutation`);
   }
 
+  // 跨过两个序列化边界，包含引号、换行和多字节字符。哈希仍须与整份 JSON 一次编码完全一致。
+  {
+    const codex = book();
+    const data = raw();
+    for (let i = 1030; i >= 0; i--) {
+      codex.entries.push({ ...codex.entries[0], id: data.idPrefix + i, tags: '字"\n🌤' + i });
+      data.artists.push({ e: String(i), g: 0, p: i });
+    }
+    data.sourceFingerprint = createHash('sha256').update(JSON.stringify(codex.entries.slice()
+      .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      .map(e => [e.id, e.path, e.image, 'safe', e.tags || '']))).digest('hex');
+    globalThis.fetch = async () => ({ ok: true, json: async () => data });
+    const style = await fresh();
+    assert.equal(await style.attachArtistStyles(codex), true);
+    await style.prepareArtistOrder(codex.entries, codex);
+    const ordered = style.sortStyleEntries(style.deduplicateStyleEntries(codex.entries, codex), codex);
+    assert.deepEqual(style.preparedArtistOrder(codex.entries, codex), ordered);
+  }
+
   let nearCalls = 0;
   globalThis.fetch = async url => ({ ok: true, json: async () => {
     if (String(url).includes('artist_styles_near')) {
@@ -86,4 +105,4 @@ try {
 } finally {
   console.warn = originalWarn;
 }
-console.log('artist style loading: PASS (11 cases)');
+console.log('artist style loading: PASS (12 cases)');

@@ -1,5 +1,6 @@
 import { state, VIRTUAL_BUFFER_UP, VIRTUAL_BUFFER_DOWN, RESIZE_SETTLE_MS, RELAYOUT_ANIM_MS, DEFAULT_IMAGE_RATIO } from './state.js';
 import { createImageQueue } from './image-queue.js';
+import { inBatches } from './view-work.js';
 import { densityConfig } from './state.js';
 import { $, clamp, isTouchPrimaryInput, prefersReducedMotion, safeHttpUrl, updateScrollProgress } from './utils.js';
 import { toast } from './feedback.js';
@@ -285,7 +286,7 @@ function retireCard(entry, node, animate) {
 
 // 屏蔽只改变当前结果的成员：保留未变卡片的 DOM、图片与实测高度。
 // 业务列表当场更新，离场节点仅作短暂视觉残影，不再参与交互或虚拟列表索引。
-function renderBlockingList(m, anchor, keepPlaced) {
+function renderBlockingList(m, anchor, keepPlaced, preparedSizes) {
   const previous = new Map(state.placements.map(p => [p.entry, p]));
   // 大多数位置没有 DOM，只为当前缓冲区的卡登记节点。
   const nodes = new Map();
@@ -303,13 +304,15 @@ function renderBlockingList(m, anchor, keepPlaced) {
   m.classList.remove('is-relayouting');
   m.classList.toggle('is-blocking-update', animate);
   if (animate) void m.offsetWidth;
-  computeLayout({ previous, keepPlaced });
+  computeLayout({ previous, keepPlaced, preparedSizes });
   const remaining = new Set(state.list);
   for (const [entry, node] of nodes) {
     if (node && !remaining.has(entry)) retireCard(entry, node, animate);
   }
   state.nodes.clear();
+  const reusableCount = nodes.size + retiringCards.size;
   for (const placement of state.placements) {
+    if (state.nodes.size === reusableCount) break;
     const retirement = retiringCards.get(placement.entry);
     const node = nodes.get(placement.entry) || retirement?.node;
     if (!node) continue;
@@ -484,7 +487,7 @@ export function clearMasonry({ keepHeight = false } = {}) {
   }
 }
 
-export function renderList({ resetScroll = false, initialEntry = '', transition = 'none', preserveAnchor = false, anchor = null, keepPlaced = false } = {}) {
+export function renderList({ resetScroll = false, initialEntry = '', transition = 'none', preserveAnchor = false, anchor = null, keepPlaced = false, preparedSizes = null } = {}) {
   const m = $('#masonry');
   const shouldTransition = canRunFilterTransition(m, transition);
   const seq = ++filterTransitionSeq;
@@ -493,7 +496,7 @@ export function renderList({ resetScroll = false, initialEntry = '', transition 
 
   // 搜索退场中仍是旧高亮/命中提示；此时不能把旧 DOM 当作当前结果复用。
   if (transition === 'blocking' && !interruptedFilter && m && state.placements.length && !resetScroll) {
-    renderBlockingList(m, anchor, keepPlaced);
+    renderBlockingList(m, anchor, keepPlaced, preparedSizes);
     return;
   }
 
@@ -675,23 +678,26 @@ function placementsInRange(rangeTop, rangeBottom) {
   return visible.sort((a, b) => a.index - b.index);
 }
 
-export function computeLayout({ previous, preserveColumns = false, keepPlaced = false, resizeInPlace = false } = {}) {
-  if (!resizeInPlace) stopColumnMotions();
-  discardResizePreview();
-  const { m, cfg, n, itemWidth } = layoutMetrics();
-  const retainColumns = preserveColumns && state.colN === n && state.itemWidth === itemWidth;
-  const replayOrder = resizeInPlace && state.colN === n && lastLayoutConfig === cfg
-    && state.placementOrder.length === state.list.length && state.placements.length === state.list.length
-    && state.placements.every(p => p.entry === state.list[p.index]);
-  const colHeights = Array.from({ length: n }, () => 0);
-  const columns = Array.from({ length: n }, () => []);
-  const placements = new Array(state.list.length);
-  const order = [];
-  let hasSpans = false;
-  let mayReorder = false;
+/* 接上整本前分批估高，先不动屏幕上的卡和排位。输入或布局改变时放弃未用的估算，
+   已有实测高度的旧卡仍走原来的尺寸判定。 */
+export async function prepareBookSizes(entries, signal) {
+  if (!(entries?.length >= 1000) || state.favoritesView || state.siteSearchView) return null;
+  const { cfg, n, itemWidth } = layoutMetrics();
+  const codex = state.codex;
+  const sdMode = state.sdMode;
+  const styled = styleActive(codex);
+  const sizeFor = cardSizer(cfg, itemWidth);
+  const sizes = new Array(entries.length);
+  await inBatches(entries, (entry, i) => {
+    if (state.codex !== codex || state.sdMode !== sdMode || state.searchPlan?.hasActiveSearch) return;
+    sizes[i] = sizeFor(entry, i, Math.min(cardSpan(entry, n), n));
+  }, signal);
+  return { cfg, n, itemWidth, sdMode, styled, sizes };
+}
 
+function cardSizer(cfg, itemWidth) {
   // 估高缓存身份同时覆盖宽度、密度、复制模式、徽章与内容失效，不能只按同宽复用。
-  const sizeFor = (entry, index, span, measured) => {
+  return (entry, index, span, measured) => {
     const cardWidth = spanWidth(span, itemWidth, cfg.gap);
     const badgeHeight = masonryActions.favoriteBadgeHeight(entry);
     const body = estimateBodyMetrics(entry, cardWidth, cfg, badgeHeight);
@@ -713,9 +719,33 @@ export function computeLayout({ previous, preserveColumns = false, keepPlaced = 
       bodyMetrics: body,
     };
   };
+}
+
+export function computeLayout({ previous, preserveColumns = false, keepPlaced = false, resizeInPlace = false, preparedSizes = null } = {}) {
+  if (!resizeInPlace) stopColumnMotions();
+  discardResizePreview();
+  const { m, cfg, n, itemWidth } = layoutMetrics();
+  const retainColumns = preserveColumns && state.colN === n && state.itemWidth === itemWidth;
+  const replayOrder = resizeInPlace && state.colN === n && lastLayoutConfig === cfg
+    && state.placementOrder.length === state.list.length && state.placements.length === state.list.length
+    && state.placements.every(p => p.entry === state.list[p.index]);
+  const colHeights = Array.from({ length: n }, () => 0);
+  const columns = Array.from({ length: n }, () => []);
+  const placements = new Array(state.list.length);
+  const order = [];
+  let hasSpans = false;
+  let mayReorder = false;
+
+  const sizeFor = cardSizer(cfg, itemWidth);
+  const ready = keepPlaced && !retainColumns && preparedSizes?.cfg === cfg && preparedSizes.n === n
+    && preparedSizes.itemWidth === itemWidth && preparedSizes.sdMode === state.sdMode
+    && preparedSizes.styled === styleActive() && !state.favoritesView && !state.siteSearchView
+    ? preparedSizes.sizes : null;
 
   const sized = replayOrder ? null : state.list.map((entry, i) => {
     const measured = previous?.get(entry);
+    const saved = ready?.[i];
+    if (!measured && saved?.entry === entry && bodyMetricsCache.get(entry)?.value === saved.bodyMetrics) return saved;
     const wanted = Math.min(cardSpan(entry, n), n);
     // 同宽重排沿用上次的跨列数（含退回单列的横图），换了宽度再按规则重算。
     const span = retainColumns && measured && (measured.span || 1) <= wanted ? (measured.span || 1) : wanted;
@@ -943,7 +973,12 @@ export const cardImageQueue = createImageQueue({
   band: () => visibleBand,
   // 标准两列的一屏本来就不多，压低并发反而可能推迟最后一排。
   limitWhileScrolling: () => state.colN === 3 && lastLayoutConfig?.mobile && state.density === 'compact',
-  canPrefetch: () => typeof document === 'undefined' || document.readyState === 'complete',
+  canPrefetch: (distance, band) => {
+    if (typeof document !== 'undefined' && document.readyState !== 'complete') return false;
+    // 整本还在路上时预留接近一屏，翻一页能接上，不把整个虚拟缓冲区的图都下完。
+    if (state.codex?._head?.status !== 'loading') return true;
+    return distance <= (band.bottom - band.top) * 0.85;
+  },
 });
 if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.readyState !== 'complete') {
   window.addEventListener('load', () => cardImageQueue.pump(), { once: true });

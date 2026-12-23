@@ -3,7 +3,7 @@ import { finishInSlices } from './view-work.js';
 import { $, esc, samePath, pathStartsWith, relativeDay, updateSearchClear, prefersReducedMotion, safeHttpUrl } from './utils.js';
 import { isCodexLocked, showNsfwLockedHint, showR18gLockedHint, isEntryAccessBlocked, isEntryNsfw, isNsfwPathSegment, isR18gEntry, isR18gName } from './access.js';
 import { codexStatusLabel, codexStatusClass, codexStatusTitle, codexUpdateFilters, updateFilterDefinitions } from './data.js';
-import { hasEntryImage, thumbUrl } from './media.js';
+import { bannerCardUrl, hasEntryImage, thumbUrl } from './media.js';
 import { toast } from './feedback.js';
 import { bindOutsideDismiss } from './modal.js';
 import { createSelectMenu } from './select-menu.js';
@@ -2364,7 +2364,7 @@ function fillBanner(banner, c, { pending = false } = {}) {
     `<div class="banner-meta">${c.version ? `<span class="banner-version"><small>版本</small>${esc(c.version)}</span>` : ''}` +
     `${originalPill}${home ? renderAuthorHomepage(home) : ''}</div>`;
   banner.innerHTML =
-    `<div class="banner-cover${pending ? ' no-enter' : ''}">${cover ? `<img src="${esc(thumbUrl(cover, c))}" alt=""${codexCoverStyle(c)}>` : ''}</div>` +
+    `<div class="banner-cover${pending ? ' no-enter' : ''}">${cover ? `<img alt=""${codexCoverStyle(c)}>` : ''}</div>` +
     `<div class="banner-info">${head}</div>` +
     (birthday ? buntingSVG() : '') +
     // 进度行直接挂在横幅下（不进 .banner-info）：字栏入场动画带位移，会临时成为绝对定位的参照，沉底的进度线会跟着跳
@@ -2377,12 +2377,19 @@ function fillBanner(banner, c, { pending = false } = {}) {
     banner.querySelector('.banner-wall').onclick = ev => { void openBirthdayWall(ev.currentTarget, birthdayBookStats()); };
     if (previousIdentity !== c.id) scheduleBannerCelebration(banner, c.id);
   }
-  /* 封面图 onload 渐显（同卡片图 is-loaded 模式）；缓存命中时 complete 已为真，直接显示 */
+  /* 先绑事件再赋 src，避免缓存命中或小图缺失时漏掉渐显和回退。 */
   const coverImg = banner.querySelector('.banner-cover img');
   if (coverImg) {
+    const small = bannerCardUrl(cover, c, coverFraming(c)?.scale);
+    const thumb = thumbUrl(cover, c);
     const reveal = () => coverImg.classList.add('is-loaded');
+    coverImg.onload = reveal;
+    coverImg.onerror = small ? () => {
+      coverImg.onerror = reveal;
+      if (coverImg.isConnected) coverImg.src = thumb;
+    } : reveal;
+    coverImg.src = small || thumb;
     if (coverImg.complete && coverImg.naturalWidth) reveal();
-    else { coverImg.onload = reveal; coverImg.onerror = reveal; }
   }
 }
 

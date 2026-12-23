@@ -245,4 +245,25 @@ function harness({ visibleLimit = 2, prefetchLimit = 1, stalledMs = 1000, canPre
   assert.deepEqual(h.started, ['vis', 'off'], 'window.load 后放行屏外预取');
 }
 
+// 补齐整本时只下临近的屏外图。远图不拦住上方近图，滑到眼前即时发，补齐后恢复预取。
+{
+  let waiting = true;
+  const h = harness({ canPrefetch: (d, band) => !waiting || d <= (band.bottom - band.top) * 0.85 });
+  const prev = h.job('prev', -120);
+  const next = h.job('next', 1900);
+  const far = h.job('far', 3100);
+  for (const job of [next, far, prev]) h.queue.request(job);
+  h.flush();
+  assert.deepEqual(h.started, ['prev']);
+  h.queue.finish(prev);
+  assert.equal(h.queue.stats().waiting, 2);
+  h.band.top = 1000;
+  h.band.bottom = 2000;
+  h.queue.pump();
+  assert.deepEqual(h.started, ['prev', 'next']);
+  h.queue.finish(next);
+  waiting = false;
+  h.queue.pump();
+  assert.deepEqual(h.started, ['prev', 'next', 'far']);
+}
 console.log('image queue scheduling: PASS');

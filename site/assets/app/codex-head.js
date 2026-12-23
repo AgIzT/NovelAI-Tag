@@ -7,7 +7,7 @@
 
 import { state } from './state.js';
 import { hasReleaseFile, fetchDataJsonResult } from '../data-source.js';
-import { headDataPath } from './initial-codex.js';
+import { headDataPath, waitForHead } from './initial-codex.js';
 import { findCodexMeta, normalizeCodex, releaseMeta } from './data.js';
 import { attachHeadStyles, replaceStyleEntries, storedDivision, supportsArtistStyles } from './artist-style.js';
 import { FEATURED_CODEX_ID, featuredDayIndex } from './featured.js';
@@ -19,12 +19,40 @@ const FIRST_SCREEN_WAIT_MS = 2000;
 
 export const isHeadCodex = codex => Boolean(codex?._head);
 
+/* 开头挂起时让整本也开始读。只比赛读取，不让两条路径同时改画风、目录或页面。
+   整本先到就取消开头；开头先到，followHead 接手共享的整本请求。 */
+export async function fetchCodexHead(meta, { signal, startWhole } = {}) {
+  signal?.throwIfAborted();
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal.reason);
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    const head = readHead(meta, controller.signal);
+    const first = await waitForHead(head);
+    if (first !== undefined) return first;
+    signal?.throwIfAborted();
+    if (!startWhole) return null;
+    const whole = startWhole().then(() => null, async error => {
+      // 整本失败也给已经发出的开头一次机会，不要一直等到外层 45 秒超时。
+      signal?.throwIfAborted();
+      const partial = await waitForHead(head);
+      if (partial) return partial;
+      throw error;
+    });
+    return await Promise.race([head, whole]);
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+    controller.abort();
+  }
+}
+
 /* 读不到、版本不认识或今日画师排期过期时返回 null，照旧读整本。 */
-export async function fetchCodexHead(meta, { signal } = {}) {
+async function readHead(meta, signal) {
   const path = headDataPath(meta.id, storedDivision());
   try {
     if (await hasReleaseFile(path, { signal }) === false) return null;
     const result = await fetchDataJsonResult(path, { signal });
+    signal.throwIfAborted();
     return codexFromHead(result.data, releaseMeta(meta, result));
   } catch (error) {
     signal?.throwIfAborted();
@@ -109,6 +137,11 @@ export function followHead(codex) {
   const whole = new Promise(done => { resolve = done; });
   const next = { head, whole, resolve, controller: null, timer: 0, running: false, retries: 0 };
   task = next;
+  // 开头略慢时整本已开始，须在打开法典的 signal 释放前接手，避免取消后再下第二次。
+  if (state.codexCache.has(head.id)) {
+    run(next);
+    return;
+  }
   // 进站时整本已由首屏预热在下（first-screen-prewarm.js），这里等首屏的图出来再接手；站内换书则从这时开始下。
   void firstScreenLoaded(() => task !== next || next.running).then(() => { if (task === next) run(next); });
 }
@@ -150,7 +183,7 @@ async function run(current) {
     const full = await actions.load(meta, { head: current.head, signal: controller.signal });
     clearTimeout(timeout);
     if (task !== current) return;
-    const landed = await actions.land(current.head, full, () => task === current);
+    const landed = await actions.land(current.head, full, () => task === current, controller.signal);
     if (task === current) finish(current, landed);
   } catch (error) {
     if (task !== current) return;
@@ -172,6 +205,9 @@ async function firstScreenLoaded(stopped) {
   const deadline = Date.now() + FIRST_SCREEN_WAIT_MS;
   while (Date.now() < deadline && !stopped()) {
     await new Promise(resolve => setTimeout(resolve, 100));
+    // 缓存命中时 img.complete 会早于开卷。先让双页让出交互，避免大书回传挤在第一帧。
+    const classes = document.documentElement.classList;
+    if (classes.contains('intro-run') && !classes.contains('intro-reveal')) continue;
     const waiting = [...document.querySelectorAll('#masonry .card-img')].some(img => {
       if (img.getAttribute('src') && img.complete) return false;
       const box = img.getBoundingClientRect();

@@ -2,7 +2,7 @@ import { state, ADULT_CONFIRMATION_STORAGE_KEY, RECENT_STORAGE_KEY, LAST_BROWSE_
 import { $, esc, safeJsonParse, updateSearchClear, prefersReducedMotion } from './app/utils.js';
 import { setupSiteAnalytics, recordSiteEvent, beginSiteSearchObservation, cancelSiteSearchObservation } from './app/site-analytics.js';
 import { setLoading, showSkeleton, hideSkeleton, replaceSkeleton, toast } from './app/feedback.js';
-import { waitForConsumer } from './app/view-work.js';
+import { waitForConsumer, yieldToInput } from './app/view-work.js';
 import { isCodexLocked, firstUnlockedCodex, showNsfwLockedHint, isEntryAccessBlocked, isR18gPath } from './app/access.js';
 import { setButtonBusy } from './app/ui-motion.js';
 import { fetchCodexHead, followHead, graftHead, hurryHead, isHeadCodex, setHeadActions, wholeBook } from './app/codex-head.js';
@@ -25,7 +25,7 @@ import { ensureLibrary, librarySnapshot, refreshLibraryCodexes, setLibraryStoreA
 import { setupFavoritesView, setFavoritesViewActions, syncFavoritesView, renderFavoritesRail, renderFavoritesHeader, filterFavoritesScope, filterFavoritesEntries, decorateFavoriteCard, refreshFavoriteBadges, folderBadges, openOrganize, invalidateOrganizeRequest, restoreFavoriteObjects, refreshOpenOrganize, toggleFavoritesFolders } from './app/favorites-view.js';
 import { buildFavoritesCodex, FAVORITES_CODEX_ID, syncFavoriteSourceStatus } from './app/fav-codex.js';
 import { buildSiteSearchCodex, startSiteSearchFeed, SITE_SEARCH_CODEX_ID } from './app/site-search.js';
-import { renderList, clearMasonry, updateVirtualCards, setMasonryActions, settleCardEntry, captureMasonryAnchor, restoreMasonryAnchor } from './app/masonry.js';
+import { renderList, clearMasonry, updateVirtualCards, setMasonryActions, settleCardEntry, captureMasonryAnchor, restoreMasonryAnchor, prepareBookSizes } from './app/masonry.js';
 import { openLightbox, closeLightbox, switchLightboxEntry, renderLightbox, refreshLightboxNavigation } from './app/lightbox.js';
 import { copyEntry } from './app/copy.js';
 import { openReportDialog } from './app/report.js';
@@ -811,26 +811,39 @@ async function fetchCodexToShow(meta, signal, options = {}) {
     await prepareCommunityArtists(visible, signal);
     return codex;
   }
+  let styles;
   if (canOpenWithHead(meta, options)) {
-    const head = await fetchCodexHead(meta, { signal });
+    const head = await fetchCodexHead(meta, {
+      signal,
+      startWhole: () => {
+        styles = startBookStyles(meta, signal);
+        return fetchCodex(meta, { signal });
+      },
+    });
     if (head) return head;
   }
-  return fetchCodexForView(meta, { signal });
+  return fetchCodexForView(meta, { signal, styles });
 }
 
 /* 单画师按画风重排（原型）：v5 画师词典要挂画风数据。画风数据（压缩后约 413 KB）和法典数据同时下载，
    两者到齐再渲染，目录不会先出来源再闪成画风；慢线路给足 25 秒超时，避免 6 秒误杀后从画风退回来源。 */
-async function fetchCodexForView(meta, { styleTimeoutMs = 25000, signal, head = null } = {}) {
-  const styles = supportsArtistStyles(meta) ? loadArtistStyles({ timeoutMs: styleTimeoutMs, signal }) : null;
-  // 补齐整本时解析几兆数据会占住主线程，等开场落幕再做
+function startBookStyles(meta, signal) {
+  return supportsArtistStyles(meta) ? loadArtistStyles({ timeoutMs: 25000, signal }) : null;
+}
+
+async function fetchCodexForView(meta, { signal, head = null, styles = startBookStyles(meta, signal) } = {}) {
+  // 缓存整本命中时只让后台线程先处理，页面整理等开场落幕再做。
   const codex = await fetchCodex(meta, { signal, ready: head ? introSettled : undefined });
-  if (head) {
-    // 少了画风资料会退回按来源排，已显示的卡就全换了；当作没读完，稍后重试
-    if (styles && !await styles) throw new Error('画风资料没有读到');
-    graftHead(head, codex);
-  }
-  if (styles && await styles) await attachArtistStyles(codex, { signal });
+  const styleData = await styles;
+  // 少了画风资料会退回按来源排，已显示的卡就全换了；当作没读完，稍后重试
+  if (head && styles && !styleData) throw new Error('画风资料没有读到');
+  if (styleData) await attachArtistStyles(codex, { signal });
   signal?.throwIfAborted();
+  if (head) {
+    await yieldToInput(signal);
+    graftHead(head, codex);
+    await yieldToInput(signal);
+  }
   const visible = await prepareAccessView(codex, signal);
   if (visible) {
     await prepareBlocking(visible, codex, signal);
@@ -842,7 +855,16 @@ async function fetchCodexForView(meta, { styleTimeoutMs = 25000, signal, head = 
 
 /* 整本到齐：接在开头后面。目录、条数、已显示的卡片和打开着的大图都不动，搜索和目录补上后来的结果。 */
 let headSearchSettle = null;   // 只查了开头的搜索不算数，等整本查过再记
-async function landWholeBook(head, full, isCurrent) {
+async function landWholeBook(head, full, isCurrent, signal) {
+  let preparedSizes = null;
+  if (state.codex === head && !hasActiveSearchState() && !state.activePath.length && !state.updateFilter) {
+    const visible = await prepareAccessView(full, signal);
+    if (visible && state.codex === head) {
+      const order = preparedArtistOrder(visible, full) || visible;
+      preparedSizes = await prepareBookSizes(pinFeatured(order, full), signal);
+      await yieldToInput(signal);
+    }
+  }
   // 正在换书时等它落地：换成了就不用补，取消了再接着补
   while (pendingCodexLoad) await pendingCodexLoad.settled;
   let prepared;
@@ -864,7 +886,7 @@ async function landWholeBook(head, full, isCurrent) {
   }
   const onSearchSettled = headSearchSettle;
   headSearchSettle = null;
-  applyFilter({ transition: 'blocking', preserveAnchor: true, keepPlaced: true, anchor, prepared, ...(onSearchSettled && { onSearchSettled }) });
+  applyFilter({ transition: 'blocking', preserveAnchor: true, keepPlaced: true, anchor, prepared, preparedSizes, ...(onSearchSettled && { onSearchSettled }) });
   if (anchor) restoreMasonryAnchor(anchor);
   if (state.lightbox?.entry) {
     refreshLightboxNavigation();

@@ -1,5 +1,5 @@
 /* 进站时首屏落在哪本法典。init()（app.js）与首屏数据预热（first-screen-prewarm.js）共用这一份规则：
-   两边不一致时预热会白下一本书，所以只在这里写一次。纯函数，不读全局状态，也不引入其它模块，
+   两边不一致时预热会白下一本书，所以只在这里写一次。不读应用状态，也不引入其它模块，
    预热模块在主模块图下完之前就要用它。 */
 
 export function codexMatches(codex, id) {
@@ -22,6 +22,17 @@ export function requestedCodexFromLocation(loc = globalThis.location) {
 }
 
 export const STYLE_BOOK_ID = 'artist_nai5_personal';
+
+/* 开头有短暂的独占时间，之后整本也能开始。超时只结束等待，慢到的开头仍有机会先出图。
+   文件缺失 / 不可用用 null 表示，只有到期返回 undefined。 */
+export async function waitForHead(head, ms = 1800) {
+  let timer;
+  try {
+    return await Promise.race([head, new Promise(resolve => { timer = setTimeout(resolve, ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /* 大书的「开头」数据（codex-head.js）。v5 画师词典按画风和按 post 排的顺序不同，各有一份。 */
 export function headDataPath(id, division = '') {

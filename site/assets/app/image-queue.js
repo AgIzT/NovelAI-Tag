@@ -148,9 +148,10 @@ export function createImageQueue({
       }
       // 屏外：可见带里还有排队或在飞的图时一张都不发，让可见的独占带宽；
       // window.load 之前不链式预取屏外图，避免 eager 预取把整页 load 拖长数十秒。
-      if (!canPrefetch()) break;
       if (active.visible > 0 || ranked.some(item => item.rank.tier === VISIBLE && waiting.has(item.job))) break;
       if (active.offscreen >= prefetchLimit) break;
+      // 下方远图可能被暂缓，仍要检查上方近图。进入视口后直接走可见分支。
+      if (!canPrefetch(rank.distance, currentBand)) continue;
       active.offscreen += 1;
       launch(job);
     }

@@ -627,6 +627,89 @@ try {
     [direct + lab.manifestPath]: () => new Response(lab.manifestBody),
     ...Object.fromEntries(Object.values(lab.objects).map(item => [direct + item.key, () => new Response(item.body)])),
   });
+  // 大书仍用真实 worker 入口与 release 校验。只替换线程之间的消息传递，覆盖跨批次、取消和降级。
+  {
+    const originalWorker = globalThis.Worker;
+    const originalSelf = globalThis.self;
+    const book = { id: 'large', other: ['元数据'], entries: Array.from({ length: 600 }, (_, i) => ({
+      id: String(i), title: '书'.repeat(1800), path: [String(i % 3)],
+    })) };
+    const lab = v2Fixture({ 'large.json': book });
+    const key = direct + lab.objects['large.json'].key;
+    let mode = 'normal', stopped = 0, sends = 0, cancel;
+    try {
+      globalThis.self = {};
+      await import('../site/assets/book-json-worker.js');
+      globalThis.Worker = class {
+        constructor() { if (mode === 'blocked') throw new Error('blocked'); }
+        postMessage(message) {
+          if (message === 'next') {
+            if (mode === 'normal') queueMicrotask(() => self.onmessage({ data: message }));
+            return;
+          }
+          sends++;
+          if (mode === 'abort') return cancel.abort();
+          if (mode === 'partial') {
+            this.onmessage({ data: [{ id: 'incomplete' }] });
+            this.onmessage({ data: { book: {}, total: 10 } });
+            return;
+          }
+          self.postMessage = data => this.onmessage({ data: structuredClone(data) });
+          void self.onmessage({ data: structuredClone(message) });
+        }
+        terminate() { stopped++; }
+      };
+      for (mode of ['normal', 'blocked', 'partial', 'abort', 'invalid']) {
+        const responses = v2Responses(lab);
+        if (mode === 'invalid') {
+          const wrong = Buffer.from(lab.objects['large.json'].body);
+          wrong[wrong.indexOf('large')] = 120;
+          responses[key] = () => new Response(wrong);
+        }
+        const { mod, calls } = await loadCase({ hostname: 'novelai.quicktagcloud.com', responses });
+        cancel = new AbortController();
+        let ready = 0;
+        const pending = mod.fetchDataJsonResult('large.json', {
+          allowFallback: false, signal: cancel.signal, ready: () => { ready++; },
+        });
+        if (mode === 'abort') await assert.rejects(pending, { name: 'AbortError' });
+        else if (mode === 'invalid') await assert.rejects(pending, /SHA-256/);
+        else {
+          const result = await pending;
+          assert.deepEqual(result.data, book);
+          assert.equal(ready, 1, 'wait for the intro once, including fallback');
+        }
+        assert.equal(calls.filter(call => call.url === key).length, 1, 'keep bytes when the worker fails');
+      }
+      assert.equal(sends, 4);
+      assert.equal(stopped, 4);
+    } finally {
+      if (originalWorker === undefined) delete globalThis.Worker;
+      else globalThis.Worker = originalWorker;
+      if (originalSelf === undefined) delete globalThis.self;
+      else globalThis.self = originalSelf;
+    }
+  }
+  {
+    const lab = v2Fixture({ 'heads/slow.json': { id: 'slow' } });
+    const key = direct + lab.objects['heads/slow.json'].key;
+    const responses = v2Responses(lab);
+    let upstream;
+    responses[key] = ({ signal }) => new Promise((_, reject) => {
+      upstream = signal;
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    const { mod, calls } = await loadCase({ hostname: 'novelai.quicktagcloud.com', responses });
+    const started = await mod.prewarmDataFiles(['heads/slow.json']);
+    const cancel = new AbortController();
+    const claimed = mod.fetchDataJsonResult('heads/slow.json', { signal: cancel.signal });
+    await new Promise(resolve => setImmediate(resolve));
+    cancel.abort();
+    await assert.rejects(claimed, { name: 'AbortError' });
+    assert.equal(upstream.aborted, true, 'release a stalled prewarm after its only owner cancels');
+    await assert.rejects(started['heads/slow.json'], { name: 'AbortError' });
+    assert.equal(calls.filter(call => call.url === key).length, 1);
+  }
   {
     const lab = v2Fixture({ 'codexes.json': [{ id: 'book' }], 'media.json': { baseUrl: 'm' }, 'book.json': { id: 'book-data' } });
     const { mod, calls } = await loadCase({ hostname: 'novelai.quicktagcloud.com', responses: v2Responses(lab) });
@@ -671,6 +754,7 @@ try {
     const controller = new AbortController();
     controller.abort();
     await assert.rejects(mod.fetchDataJsonResult('book.json', { signal: controller.signal }), { name: 'AbortError' });
+    assert.equal((await mod.fetchDataJsonResult('book.json')).data.id, 'abort-claim', 'a canceled caller did not consume the prewarm');
   }
   for (const runtime of [
     { hostname: 'localhost', protocol: 'http:', responses: {} },

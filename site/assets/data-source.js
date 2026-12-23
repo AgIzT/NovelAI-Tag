@@ -266,21 +266,87 @@ async function readSource(path, source, cache, signal, { ready } = {}) {
   const url = meta && !source.degraded
     ? joinBase(source.dataBaseUrl, objectPath(meta.sha256))
     : joinBase(source.baseUrl, logical);
-  const data = await readV2Json(manifest, logical, async () => {
-    const bytes = await loadObjectBytes(url, source, cache, signal);
+  const load = () => loadObjectBytes(url, source, cache, signal);
+  const whenReady = async value => {
     await ready?.();
-    return bytes;
-  });
+    signal?.throwIfAborted();
+    return value;
+  };
+  const data = meta?.size >= 3 * 1024 * 1024 && Object.hasOwn(manifest.files, logical) && typeof Worker === 'function'
+    ? await readLargeBook(manifest, logical, load, whenReady, signal)
+    : await readV2Json(manifest, logical, () => load().then(whenReady));
   signal?.throwIfAborted();
   return { data, url };
 }
 
+/* 大书在下载期间启动后台线程。两条路径都用同一个 readV2Json 校验清单和正文。
+   保留原字节，线程加载失败或被浏览器拦截时不重新下载。 */
+async function readLargeBook(manifest, logical, load, whenReady, signal) {
+  let worker;
+  try {
+    worker = new Worker(new URL('./book-json-worker.js', import.meta.url), { type: 'module' });
+    worker.onerror = event => { event.preventDefault(); worker?.terminate(); worker = null; };
+  } catch {
+    return readV2Json(manifest, logical, () => load().then(whenReady));
+  }
+  let bytes;
+  try {
+    bytes = await load();
+    signal?.throwIfAborted();
+    if (worker) {
+      try {
+        // 缓存命中时可在开场期间做后台计算，交给页面整理与渲染仍要等开场结束。
+        const book = await readInWorker(worker, manifest, logical, bytes, signal);
+        return whenReady(book);
+      } catch (error) {
+        signal?.throwIfAborted();
+        console.warn('改用页面校验和解析法典', error);
+      }
+    }
+  } finally {
+    worker?.terminate();
+  }
+  return readV2Json(manifest, logical, () => whenReady(bytes));
+}
+
+/* 只在这里拼接批次，收到结束标记且条数齐全后才交给调用方。 */
+async function readInWorker(worker, manifest, logical, bytes, signal) {
+  let timer, cancel;
+  try {
+    return await new Promise((resolve, reject) => {
+      const entries = [];
+      cancel = () => reject(signal.reason);
+      signal?.addEventListener('abort', cancel, { once: true });
+      timer = setTimeout(() => reject(new Error('法典后台解析超时')), 4000);
+      worker.onerror = event => { event.preventDefault(); reject(new Error(event.message)); };
+      worker.onmessageerror = reject;
+      worker.onmessage = ({ data }) => {
+        if (Array.isArray(data)) {
+          entries.push(...data);
+          worker.postMessage('next');
+        } else if (data?.total === entries.length) {
+          if (entries.length) data.book.entries = entries;
+          resolve(data.book);
+        } else reject(new Error('法典后台解析未完成'));
+      };
+      worker.postMessage({ manifest, logical, bytes });
+    });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+
 function loadObjectBytes(url, source, cache, signal) {
+  signal?.throwIfAborted();
   if (source.mode === 'r2' && cache === 'default') {
-    const pending = prewarmedObjects.get(url);
-    if (pending) {
+    const warm = prewarmedObjects.get(url);
+    if (warm) {
       prewarmedObjects.delete(url);
-      return awaitShared(pending, signal).catch(() => {
+      clearTimeout(warm.timer);
+      // 已经归唯一认领者管理，切书、放弃迟到的开头时也要释放它占用的连接。
+      return awaitShared(warm.promise, signal).catch(() => {
+        if (signal?.aborted) warm.controller.abort();
         signal?.throwIfAborted();
         return fetchBytesUrl(url, cache, signal);
       });
@@ -302,14 +368,18 @@ export async function prewarmDataFiles(paths, { priority } = {}) {
     if (!meta) continue;
     const url = joinBase(source.dataBaseUrl, objectPath(meta.sha256));
     if (!prewarmedObjects.has(url)) {
-      const pending = fetchBytesUrl(url, 'default', undefined, priority);
-      pending.catch(() => {});
-      prewarmedObjects.set(url, pending);
-      setTimeout(() => {
-        if (prewarmedObjects.get(url) === pending) prewarmedObjects.delete(url);
+      const controller = new AbortController();
+      const promise = fetchBytesUrl(url, 'default', controller.signal, priority);
+      promise.catch(() => {});
+      const warm = { promise, controller, timer: 0 };
+      prewarmedObjects.set(url, warm);
+      warm.timer = setTimeout(() => {
+        if (prewarmedObjects.get(url) !== warm) return;
+        prewarmedObjects.delete(url);
+        controller.abort();
       }, PREWARM_TTL_MS);
     }
-    started[logical] = prewarmedObjects.get(url);
+    started[logical] = prewarmedObjects.get(url).promise;
   }
   return started;
 }

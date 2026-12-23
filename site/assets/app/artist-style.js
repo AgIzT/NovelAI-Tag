@@ -7,7 +7,7 @@
    本模块不碰 DOM。 */
 
 import { state } from './state.js';
-import { waitForConsumer, yieldToInput } from './view-work.js';
+import { finishInSlices, inBatches, waitForConsumer, yieldToInput } from './view-work.js';
 import { normalizeRoutePath } from './codex-route-compat.js';
 import { encodePathCode } from './path-code.js';
 import { fetchDataJson } from '../data-source.js';
@@ -64,7 +64,7 @@ const normalizeParent = (p, index) => ({
   index, name: p.name, desc: p.desc || '', groups: p.groups || [], size: p.size || 0, showcase: p.showcase || [],
 });
 
-function normalize(raw) {
+function* normalize(raw) {
   if (!raw || raw.schema !== 3 || !Array.isArray(raw.artists) || !Array.isArray(raw.groups) || !Array.isArray(raw.parents)) return null;
   const revision = /^[0-9a-f]{16}$/.test(raw.nearRevision) ? raw.nearRevision : '';
   if (!revision || raw.codexId !== STYLE_CODEX_ID || raw.idPrefix !== STYLE_CODEX_ID + '_'
@@ -85,25 +85,23 @@ function normalize(raw) {
     || grouped.some(([g, p]) => raw.groups[g].parent !== p)
     || new Set(raw.parents.map(p => p.name)).size !== raw.parents.length
     || new Set(raw.groups.map(g => g.name)).size !== raw.groups.length) return null;
-  const ids = new Set();
+  const prefix = String(raw.idPrefix || '');
+  const artists = [];
+  // 词条 ID → 画师：收藏、全站搜索里的词条可能早于挂数据，不一定带 styleArtist。
+  // 同一次遍历完成校验和建表，只在整份通过后对外发布。
+  const byEntry = new Map();
   for (const a of raw.artists) {
     if (!a || !within(a.g, raw.groups) || !label(a.e) || (a.x !== undefined && !Array.isArray(a.x))) return null;
     if (a.c !== undefined && ![a.e, ...(a.x || [])].includes(a.c)) return null;
     for (const id of [a.e, ...(a.x || [])]) {
-      if (!label(id) || ids.has(id)) return null;
-      ids.add(id);
+      if (!label(id) || byEntry.has(prefix + id)) return null;
+      byEntry.set(prefix + id, artists.length);
     }
+    artists.push(normalizeArtist(a, artists.length, prefix));
+    if (artists.length % 256 === 0) yield;
   }
-  const prefix = String(raw.idPrefix || '');
-  const artists = raw.artists.map((a, index) => normalizeArtist(a, index, prefix));
   const groups = raw.groups.map(normalizeGroup);
   const parents = raw.parents.map(normalizeParent);
-  // 词条 ID → 画师：收藏、全站搜索里的词条是拷贝，可能早于挂数据，不一定带 styleArtist
-  const byEntry = new Map();
-  for (const artist of artists) {
-    byEntry.set(artist.entryId, artist.index);
-    for (const id of artist.otherIds) byEntry.set(id, artist.index);
-  }
   const pathAliases = Array.isArray(raw.pathAliases) ? raw.pathAliases : [];
   return { nearShard: raw.nearShard, revision, sourceFingerprint: raw.sourceFingerprint, artists, groups, parents, byEntry, pathAliases };
 }
@@ -124,9 +122,11 @@ export function loadArtistStyles({ timeoutMs = REQUEST_TIMEOUT_MS, signal } = {}
     const request = { controller: new AbortController(), consumers: 0, settled: false };
     loading = request;
     request.promise = fetchStyleData(DATA_PATH, timeoutMs, request.controller)
-      .then(raw => {
+      .then(async raw => {
         if (request.controller.signal.aborted) return null;
-        const result = normalize(raw);
+        if (raw?.artists?.length >= 1000) await yieldToInput(request.controller.signal);
+        const result = await finishInSlices(normalize(raw), request.controller.signal);
+        request.controller.signal.throwIfAborted();
         if (result) setStyles(result);
         return result;
       }).catch(error => {
@@ -158,11 +158,28 @@ export function artistStylesVersion() {
   return styles ? stylesVersion : 0;
 }
 
-async function sourceFingerprint(codex) {
-  const rows = codex.entries.filter(entry => entry.path?.[0] === SINGLE_ROOT)
-    .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-    .map(entry => [entry.id, entry.path, entry.image || '', entry.rating || 'safe', entry.tags || '']);
-  const hash = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(rows)));
+// 指纹仍用按 ID 排序的完整 JSON 数组。分块序列化、编码，避免一次分配数兆的长字符串。
+function* fingerprintBytes(entries) {
+  const encoder = new TextEncoder();
+  const parts = ['['];
+  entries.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  yield;
+  for (let i = 0; i < entries.length; i += 512) {
+    const rows = entries.slice(i, i + 512)
+      .map(entry => [entry.id, entry.path, entry.image || '', entry.rating || 'safe', entry.tags || '']);
+    if (i) parts.push(',');
+    parts.push(encoder.encode(JSON.stringify(rows).slice(1, -1)));
+    yield;
+  }
+  parts.push(']');
+  return new Blob(parts);
+}
+
+async function sourceFingerprint(entries, signal) {
+  const blob = await finishInSlices(fingerprintBytes(entries), signal);
+  const bytes = await blob.arrayBuffer();
+  signal?.throwIfAborted();
+  const hash = await globalThis.crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
@@ -189,30 +206,42 @@ export async function attachArtistStyles(codex, { signal } = {}) {
   signal?.throwIfAborted();
   if (!data) return false;
   if (codex.entries.length >= 1000) await yieldToInput(signal);
+  const byId = new Map();
+  const singles = [];
   try {
-    const sourceIds = new Set(codex.entries.filter(entry => entry.path?.[0] === SINGLE_ROOT).map(entry => entry.id));
-    if (await sourceFingerprint(codex) !== data.sourceFingerprint
-      || [...data.byEntry.keys()].some(id => !sourceIds.has(id))) return false;
+    await inBatches(codex.entries, entry => {
+      byId.set(entry.id, entry);
+      if (entry.path?.[0] === SINGLE_ROOT) singles.push(entry);
+    }, signal);
+    if (await sourceFingerprint(singles, signal) !== data.sourceFingerprint) return false;
+    for (const id of data.byEntry.keys()) {
+      if (byId.get(id)?.path?.[0] !== SINGLE_ROOT) return false;
+    }
   } catch (error) {
+    signal?.throwIfAborted();
     console.warn('画风数据与当前词典无法核对，按来源显示。', error);
     return false;
   }
   if (codex.entries.length >= 1000) await yieldToInput(signal);
-  styleBook = codex;
-  if (codex.styleTree) return true;
-  const byId = new Map(codex.entries.map(entry => [entry.id, entry]));
-  for (const entry of codex.entries) {
-    if (entry.path?.[0] !== SINGLE_ROOT) continue;
+  signal?.throwIfAborted();
+  if (codex.styleTree) {
+    styleBook = codex;
+    return true;
+  }
+  await inBatches(singles, entry => {
     const index = data.byEntry.get(entry.id);
     if (index == null) {
       entry.stylePath = [SINGLE_ROOT, UNSORTED];
-      continue;
+      return;
     }
     const artist = data.artists[index];
     entry.styleArtist = index;
     entry.styleRep = artist.entryId === entry.id;
     entry.styleArtistTitle = byId.get(artist.canonicalEntryId)?.title || entry.title;
-  }
+  }, signal);
+  signal?.throwIfAborted();
+  styleBook = codex;
+  if (codex.styleTree) return true;
   const singleNode = (codex.tree || []).find(node => node.name === SINGLE_ROOT);
   codex.styleEntryById = byId;
   codex.styleSources = (singleNode?.children || []).map(node => node.name);
@@ -584,6 +613,12 @@ export function specimenSource(entry) {
    不删原词条，详情、收藏与具体图深链仍使用各自的原 ID。 */
 export function deduplicateStyleEntries(entries, codex = state.codex) {
   if (!supportsArtistStyles(codex) || !styleActive(codex)) return entries;
+  const { add, result } = representativePicker();
+  for (const entry of entries) add(entry);
+  return result;
+}
+
+function representativePicker() {
   const positions = new Map();
   const ranks = new Map();
   const rank = entry => {
@@ -592,11 +627,11 @@ export function deduplicateStyleEntries(entries, codex = state.codex) {
     return ranks.get(source);
   };
   const result = [];
-  for (const entry of entries) {
+  const add = entry => {
     const artist = entry.path?.[0] === SINGLE_ROOT ? artistOf(entry) : null;
     if (!artist) {
       result.push(entry);
-      continue;
+      return;
     }
     // 第一次出现决定位置，更合适的例图只替换内容。无需再扫一遍并重建去重表。
     const index = positions.get(artist.index);
@@ -606,8 +641,8 @@ export function deduplicateStyleEntries(entries, codex = state.codex) {
     } else if (compareSpecimens(entry, result[index], artist, rank) < 0) {
       result[index] = entry;
     }
-  }
-  return result;
+  };
+  return { add, result };
 }
 
 /* 单画师各层先筛分级、批次和屏蔽，再按来源优先级每人选一张；同来源按 e/x 稳定取图。 */
@@ -686,6 +721,10 @@ export function stylePathText(entry) {
    排序使用所有例图的展示路径，不能用只给代表图计数的 treePathOf。 */
 export function sortStyleEntries(list, codex = state.codex) {
   if (!styleActive(codex)) return list;
+  return orderByStyle(list.map(styleRanker(codex)));
+}
+
+function styleRanker(codex) {
   const ranks = new Map();
   const walk = (nodes, prefix = []) => {
     for (const node of nodes || []) {
@@ -696,7 +735,7 @@ export function sortStyleEntries(list, codex = state.codex) {
   };
   walk(codex.displayTree || codex.styleTree);
   const pathRanks = new Map();
-  return list.map((entry, index) => {
+  return (entry, index) => {
     const path = entry.path?.[0] === SINGLE_ROOT && entry.stylePath ? entry.stylePath : entry.path || [];
     let rank = pathRanks.get(path);
     if (rank === undefined) {
@@ -704,7 +743,11 @@ export function sortStyleEntries(list, codex = state.codex) {
       pathRanks.set(path, rank);
     }
     return { entry, index, rank, artist: artistOf(entry) };
-  }).sort((a, b) => (a.rank - b.rank)
+  };
+}
+
+function orderByStyle(ranked) {
+  return ranked.sort((a, b) => (a.rank - b.rank)
     || (a.artist && b.artist ? (b.artist.post ?? -1) - (a.artist.post ?? -1) : 0)
     || a.index - b.index).map(item => item.entry);
 }
@@ -721,10 +764,15 @@ export async function prepareArtistOrder(entries, codex, signal) {
   if (!entries || !styleActive(codex) || preparedArtistOrder(entries, codex)) return;
   const tree = codex.styleTree;
   await yieldToInput(signal);
-  const chosen = deduplicateStyleEntries(entries, codex);
+  const { add, result } = representativePicker();
+  await inBatches(entries, add, signal);
+  if (tree !== codex.styleTree || !styleActive(codex)) return;
+  const rank = styleRanker(codex);
+  const ranked = new Array(result.length);
+  await inBatches(result, (entry, index) => { ranked[index] = rank(entry, index); }, signal);
   await yieldToInput(signal);
   if (tree !== codex.styleTree || !styleActive(codex)) return;
-  browseOrder.set(entries, { tree, ordered: sortStyleEntries(chosen, codex) });
+  browseOrder.set(entries, { tree, ordered: orderByStyle(ranked) });
   await yieldToInput(signal);
 }
 

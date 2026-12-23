@@ -48,6 +48,7 @@ const {
   cleanupCard,
   clearMasonry,
   computeLayout,
+  prepareBookSizes,
   dismissCardDblclickHint,
   estimateBodyMetrics,
   estimateImageHeight,
@@ -263,6 +264,56 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   document.querySelector = originalQuery;
   state.density = saved.density;
   state.sdMode = saved.sdMode;
+  if (saved.innerWidth === undefined) delete window.innerWidth;
+  else window.innerWidth = saved.innerWidth;
+}
+
+// 补齐大书时沿用首批实测值。分批估高遇到转屏、密度切换、改内容或列表变动必须等价于当场计算。
+{
+  const query = document.querySelector;
+  const saved = { density: state.density, list: state.list, innerWidth: window.innerWidth };
+  const m = { clientWidth: 360, style: {} };
+  document.querySelector = selector => selector === '#masonry' ? m : null;
+  window.innerWidth = 390;
+  const book = Array.from({ length: 1040 }, (_, i) => ({
+    id: `append-${i}`, title: '卡片', tags: 'tag, '.repeat(i % 50),
+    image: `${i}.jpg`, imageWidth: i % 11 === 0 ? 1024 : 512, imageHeight: 768,
+  }));
+  const geometry = () => state.placements.map(p => [p.entry.id, p.col, p.top, p.width, p.height, p.span, p.seq]);
+  for (const mode of ['normal', 'density', 'width', 'edit', 'search']) {
+    state.density = 'standard';
+    m.clientWidth = 360;
+    state.list = book.slice(0, 30);
+    computeLayout();
+    applyCardHeightChanges([{ placement: state.placements[1], nextHeight: state.placements[1].height + 19 }]);
+    const previous = new Map(state.placements.map(p => [p.entry, p]));
+    const priorGrid = { colN: state.colN, itemWidth: state.itemWidth };
+    const preparedSizes = await prepareBookSizes(book);
+    assert.ok(preparedSizes?.sizes[400]);
+    if (mode === 'density') state.density = 'compact';
+    if (mode === 'width') m.clientWidth = 470;
+    if (mode === 'edit') {
+      book[400].imageHeight = 310;
+      invalidateBodyMetrics(book[400]);
+    }
+    state.list = mode === 'search' ? book.slice(12) : book;
+    computeLayout({ previous, keepPlaced: true, preparedSizes });
+    const result = geometry();
+    if (mode === 'normal') {
+      assert.equal(state.placements[1].height, previous.get(book[1]).height);
+      assert.equal(state.placements[400], preparedSizes.sizes[400], '新卡用上分批估算');
+    }
+    // 上一次计算已写回新列数；对照组应从同一个旧网格开始。
+    Object.assign(state, priorGrid);
+    computeLayout({ previous, keepPlaced: true });
+    assert.deepEqual(geometry(), result, mode);
+  }
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(prepareBookSizes(book, controller.signal), { name: 'AbortError' });
+  document.querySelector = query;
+  state.list = saved.list;
+  state.density = saved.density;
   if (saved.innerWidth === undefined) delete window.innerWidth;
   else window.innerWidth = saved.innerWidth;
 }

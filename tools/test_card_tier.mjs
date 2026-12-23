@@ -8,7 +8,7 @@ globalThis.document = { body: { classList: { contains: name => bodyClasses.has(n
 globalThis.devicePixelRatio = 1;
 
 const { state } = await import('../site/assets/app/state.js');
-const { cardTierWidth, cardUrl } = await import('../site/assets/app/media.js');
+const { bannerCardUrl, cardTierWidth, cardUrl } = await import('../site/assets/app/media.js');
 
 state.media = {
   baseUrl: 'https://assets.quicktagcloud.com',
@@ -46,8 +46,19 @@ assert.equal(at(2, () => cardUrl(landscape, 516, codex)),
 // 收藏、全站搜索里的跨书词条按来源书拼路径
 assert.match(cardUrl({ ...portrait, assetCodexId: 'other' }, 250, codex), /\/cards\/other\/demo-0001\.webp\?v=abc123$/);
 
+const book = { ...codex, cover: portrait.image };
+const cover = { image: portrait.image, assetRev: portrait.assetRev };
+assert.equal(bannerCardUrl(cover, book), cardUrl(portrait, 84, codex));
+assert.equal(bannerCardUrl({ ...cover, image: 'cover-front-20261027.jpg' }, book), '', '独立封面不猜测小图');
+assert.equal(bannerCardUrl(cover, { ...book, dataUrl: 'https://example.org/book.json' }), '');
+assert.equal(bannerCardUrl(cover, { ...book, assetPathMode: 'relative' }), '');
+assert.equal(bannerCardUrl(cover, codex), '', '虚拟书的首条有图词条仍沿用原图源');
+assert.equal(at(3, () => bannerCardUrl(cover, book, 2)), '', '高分屏放大构图保留缩略图');
+assert.equal(bannerCardUrl({ ...cover, assetCodexId: 'demo' }, { ...book, id: 'merged' }), cardUrl(portrait, 84, codex));
+
 // 这些情况一律用缩略图
 state.media.cardPrefix = '';
+assert.equal(bannerCardUrl(cover, book), '');
 assert.equal(cardUrl(portrait, 250, codex), '', '没开小图档');
 state.media.cardPrefix = 'cards';
 assert.equal(cardUrl(portrait, 250, { id: 'ext', assetPathMode: 'relative' }), '', '外部书');
@@ -55,6 +66,7 @@ assert.equal(cardUrl({ ...portrait, image: 'https://example.com/a.jpg' }, 250, c
 assert.equal(cardUrl({ ...portrait, imageWidth: 0 }, 250, codex), '', '没有宽高');
 assert.equal(cardUrl(portrait, 0, codex), '', '卡片宽度未知');
 bodyClasses.add('local-edition');
+assert.equal(bannerCardUrl(cover, book), '');
 assert.equal(cardUrl(portrait, 250, codex), '', '本地版');
 bodyClasses.delete('local-edition');
 

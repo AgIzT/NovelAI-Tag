@@ -201,13 +201,29 @@ export function cardTierWidth(e) {
 
 /* 卡片按 cssWidth 显示时该用的小图网址；不该用（没开小图档、外部书、本地版、小图不够大）时返回空串 */
 export function cardUrl(e, cssWidth, codex = state.codex) {
+  const width = cardTierWidth(e);
+  const ratio = Number(globalThis.devicePixelRatio) || 1;
+  if (!width || !(cssWidth > 0) || width < cssWidth * ratio * CARD_MIN_COVERAGE) return '';
+  return cardAssetUrl(e, codex);
+}
+
+/* 横幅最大 84 × 112，借用词条主图的封面优先试它已有的小图档。
+   只认带书名前缀和编号的主图文件名，独立封面、外部图源照旧。调用处在缺图时回退。 */
+export function bannerCardUrl(cover, codex, scale = 1) {
+  const id = cover?.assetCodexId || codex?.id;
+  const file = cover?.image;
+  if (!id || !codex.cover || !cover?.assetRev || codex.dataUrl || codex.assetBaseUrl) return '';
+  if (typeof file !== 'string' || !(file.startsWith(id + '_') || file.startsWith(id + '-'))
+    || !/\d+\.(?:png|jpe?g|webp)$/i.test(file)) return '';
+  if (112 * (globalThis.devicePixelRatio || 1) * scale > CARD_PORTRAIT_WIDTH) return '';
+  return cardAssetUrl(cover, codex);
+}
+
+function cardAssetUrl(e, codex) {
   const prefix = String(state.media?.cardPrefix || '').replace(/^\/+|\/+$/g, '');
   const file = e?.image;
   if (!prefix || !file || isAbsoluteUrl(file) || codex?.assetPathMode === 'relative') return '';
   if (globalThis.document?.body?.classList.contains('local-edition')) return '';
-  const width = cardTierWidth(e);
-  const ratio = Number(globalThis.devicePixelRatio) || 1;
-  if (!width || !(cssWidth > 0) || width < cssWidth * ratio * CARD_MIN_COVERAGE) return '';
   const name = String(file).replace(/\.[^./]+$/, '') + '.webp';
   const path = [prefix, e.assetCodexId || codex.id, name]
     .map(part => encodeURIComponent(part).replace(/%2F/g, '/'))
