@@ -146,13 +146,13 @@ function hasCardDblclickCandidate() {
   return dblclickHintAnchorIndex >= 0;
 }
 
-export function syncCardDblclickHint() {
+export function syncCardDblclickHint(cfg = densityConfig()) {
   if (isCardDblclickHintDone()) {
     if (!dblclickHintLeaveTimer) detachCardDblclickHint();
     return;
   }
   if (
-    densityConfig().mobile
+    cfg.mobile
     || state.cardZoom
     || state.siteSearchView
     || state.artistPicking
@@ -399,7 +399,7 @@ function restoreScrollY(savedScrollY) {
   }
 }
 
-function renderListNow({ resetScroll = false, forceEntry = false, preserveAnchor = false } = {}) {
+function renderListNow({ resetScroll = false, forceEntry = false, preserveAnchor = false, initialEntry = '' } = {}) {
   const savedScrollY = resetScroll ? 0 : Math.max(0, window.scrollY || 0);
   // 页首刷新应露出新增首排，只有已经向下滚动时才跟随旧卡片。
   const anchor = preserveAnchor && savedScrollY > 0 ? captureMasonryAnchor() : null;
@@ -407,6 +407,9 @@ function renderListNow({ resetScroll = false, forceEntry = false, preserveAnchor
   clearMasonry({ keepHeight: !resetScroll });
   if (resetScroll) window.scrollTo?.({ top: 0, left: 0, behavior: 'auto' });
   computeLayout();
+  if (resetScroll && initialEntry) {
+    restoreMasonryAnchor({ entryId: initialEntry, offset: 0, viewportOffset: 120 });
+  }
   if (!resetScroll && !restoreMasonryAnchor(anchor)) restoreScrollY(savedScrollY);
   forceEntryAnim = Boolean(forceEntry);
   updateVirtualCards(true);
@@ -463,6 +466,8 @@ export function clearMasonry({ keepHeight = false } = {}) {
   dblclickHintAnchorIndex = -1;
   finishBlockingMotion();
   cleanupFilterTransition();
+  // 先清空旧队列，逐卡回收时就不会把空出的名额再分给即将移除的卡。
+  cardImageQueue.clear();
   for (const node of state.nodes.values()) cleanupCard(node);
   state.nodes.clear();
   state.placements = [];
@@ -479,7 +484,7 @@ export function clearMasonry({ keepHeight = false } = {}) {
   }
 }
 
-export function renderList({ resetScroll = false, transition = 'none', preserveAnchor = false, anchor = null } = {}) {
+export function renderList({ resetScroll = false, initialEntry = '', transition = 'none', preserveAnchor = false, anchor = null } = {}) {
   const m = $('#masonry');
   const shouldTransition = canRunFilterTransition(m, transition);
   const seq = ++filterTransitionSeq;
@@ -493,18 +498,18 @@ export function renderList({ resetScroll = false, transition = 'none', preserveA
   }
 
   if (!shouldTransition) {
-    renderListNow({ resetScroll, forceEntry: canForceFilterEntry(transition), preserveAnchor });
+    renderListNow({ resetScroll, initialEntry, forceEntry: canForceFilterEntry(transition), preserveAnchor });
     return;
   }
 
   if (!isNearFilterTop()) {
-    renderListNow({ resetScroll, forceEntry: true, preserveAnchor });
+    renderListNow({ resetScroll, initialEntry, forceEntry: true, preserveAnchor });
     return;
   }
 
   const nodes = [...state.nodes.values()].filter(node => node.isConnected);
   if (!nodes.length) {
-    renderListNow({ resetScroll, forceEntry: true, preserveAnchor });
+    renderListNow({ resetScroll, initialEntry, forceEntry: true, preserveAnchor });
     return;
   }
 
@@ -524,7 +529,7 @@ export function renderList({ resetScroll = false, transition = 'none', preserveA
     filterTransitionTimer = 0;
     if (seq !== filterTransitionSeq) return;
     m.classList.remove('is-filtering');
-    renderListNow({ resetScroll, forceEntry: true, preserveAnchor });
+    renderListNow({ resetScroll, initialEntry, forceEntry: true, preserveAnchor });
   }, maxDelay + FILTER_EXIT_MS + FILTER_EXIT_PAD_MS);
 }
 
@@ -926,6 +931,8 @@ const visibleBand = { top: 0, bottom: 0 };
 /* 卡片图片何时发出由队列决定：可见的先下、限并发，屏外的等 window.load 后再预取（image-queue.js）。 */
 export const cardImageQueue = createImageQueue({
   band: () => visibleBand,
+  // 标准两列的一屏本来就不多，压低并发反而可能推迟最后一排。
+  limitWhileScrolling: () => state.colN === 3 && lastLayoutConfig?.mobile && state.density === 'compact',
   canPrefetch: () => typeof document === 'undefined' || document.readyState === 'complete',
 });
 if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.readyState !== 'complete') {
@@ -937,6 +944,7 @@ let relayoutAnimTimer = 0;
 let relayoutQueuedAnimate = false;
 let relayoutAnimating = false;
 let lastLayoutConfig = null;
+const lastViewportByLayout = new WeakMap();
 let resizeFrame = 0;
 let resizePreview = null;
 const columnMotions = new Map();
@@ -1016,6 +1024,10 @@ export function updateVirtualCards(force = false) {
   }
 
   const view = masonryViewport(m);
+  const width = window.innerWidth;
+  const cfg = densityConfig(width);
+  const scrollY = window.scrollY;
+  lastViewportByLayout.set(state.placements, { width, scrollY, rawTop: view.rawTop, height: view.viewportHeight });
   const viewportTop = view.top;
   const viewportHeight = view.viewportHeight;
   const rangeTop = Math.max(0, viewportTop - viewportHeight * VIRTUAL_BUFFER_UP);
@@ -1032,6 +1044,7 @@ export function updateVirtualCards(force = false) {
   const suppressThisBatch = suppressNextInitialEntryBatch;
   const next = new Set();
   const calibrations = [];
+  const additions = [];
 
   const candidates = placementsInRange(rangeTop, rangeBottom);
   for (const placement of candidates) {
@@ -1042,9 +1055,9 @@ export function updateVirtualCards(force = false) {
       node = makeCard(placement);
       node.dataset.entryPending = '1';
       state.nodes.set(placement.index, node);
-      m.appendChild(node);
+      additions.push(node);
       // 新节点还没有尺寸过渡，首次测高须在这一帧完成，不能留到重排收尾。
-      calibrations.push({ node, placement });
+      if (force || resizePreview || !observeCompactBody(node, placement, cfg)) calibrations.push({ node, placement });
     } else if (force) {
       updateCardPosition(node, placement);
       if (!relayoutAnimating) calibrations.push({ node, placement });
@@ -1061,17 +1074,19 @@ export function updateVirtualCards(force = false) {
         state.seenAnimated.add(`${state.codex.id}:${placement.entry.id}`);
         settleCardEntry(node, { immediate: true });
       } else {
-        maybeAnimateCardEntry(node, placement);
+        maybeAnimateCardEntry(node, placement, scrollY);
       }
     }
   }
   if (suppressThisBatch && next.size) suppressNextInitialEntryBatch = false;
 
+  // 先在文档外把整批卡片建好。下一张卡读取宽度/动效偏好时不会强制结算前一张。
+  for (const node of additions) m.appendChild(node);
   /* 新卡先全部入 DOM，再统一写开标签高度、统一读取真实尺寸。这样一批卡
      只触发一次布局结算，后续位置修正也只需按列累计一次。 */
   // 拖动中新挂载的卡也先用已有位置，停稳时统一量，避免边滚边拖时把估高回写整本书。
   if (resizePreview && calibrations.length) resizePreview.needsMeasurement = true;
-  const layoutChanged = !resizePreview && calibrations.length && calibrateCardHeights(calibrations);
+  const layoutChanged = !resizePreview && calibrations.length && calibrateCardHeights(calibrations, cfg);
 
   for (const [index, node] of state.nodes) {
     if (next.has(index)) continue;
@@ -1090,8 +1105,8 @@ export function updateVirtualCards(force = false) {
   if (resizePreview) paintResizePreview(true);
   // 批量校准可能让缓冲区边缘的 placement 进出范围；下一帧按新位置收敛虚拟节点。
   if (layoutChanged) scheduleVirtualUpdate();
-  syncCardDblclickHint();
-  updateReadingSpy();   // 借这里现成的 rAF 滚动节流驱动目录浏览指示条
+  syncCardDblclickHint(cfg);
+  updateReadingSpy(view);   // 借用这一帧已读的瀑布流位置，写完卡片不再强制布局
 }
 
 const compactWorkCount = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
@@ -1664,11 +1679,11 @@ function introFocusCount() {
   return Math.min(3, Math.max(1, state.colN));
 }
 
-export function maybeAnimateCardEntry(node, placement) {
+export function maybeAnimateCardEntry(node, placement, scrollY) {
   if (prefersReducedMotion() || relayoutAnimating || !state.codex) return;
   /* 急滑门控：滚得比阈值快时直接落终态。快速掠过的卡还去演一遍显影，只会糊成一片拖影。
      换书落地时不看它：接力那一下 scrollTo(0) 会被采样成「瞬移」，整批首屏卡就丢了进场。 */
-  if (!switchHold && isFlinging()) return;
+  if (!switchHold && isFlinging(scrollY)) return;
   const key = `${state.codex.id}:${placement.entry.id}`;
   if (!forceEntryAnim && state.seenAnimated.has(key)) return;
   state.seenAnimated.add(key);
@@ -1719,8 +1734,7 @@ export function maybeAnimateCardEntry(node, placement) {
        placement.index 比 nth-child 稳定，虚拟列表重插时不会把滤镜错给屏外卡。 */
     const focusCount = introFocusCount();
     const imageRank = hasEntryImage(placement.entry)
-      ? state.placements.slice(0, placement.index)
-        .filter(candidate => hasEntryImage(candidate.entry)).length
+      ? imageRankOf(placement, focusCount)
       : focusCount;
     if (imageRank < focusCount) {
       node.classList.add('intro-focus');
@@ -1751,8 +1765,12 @@ export function maybeAnimateCardEntry(node, placement) {
   releaseCardEntry(node, cleanupMsFor(wave, delay));
 }
 
-function imageRankOf(placement) {
-  return state.placements.slice(0, placement.index).filter(candidate => hasEntryImage(candidate.entry)).length;
+function imageRankOf(placement, limit = introFocusCount()) {
+  let rank = 0;
+  for (let i = 0; i < placement.index && rank < limit; i++) {
+    if (hasEntryImage(state.placements[i].entry)) rank++;
+  }
+  return rank;
 }
 
 /* 换书落地的 hold-and-release，与开场的 introHeld 同一套写法：新书首屏卡片在数据到位时就建好、摆在起始态，
@@ -1856,11 +1874,11 @@ let flingOn = false;
 let flingSampledAt = -1;
 const FLING_PX_PER_MS = 3.5;
 
-function isFlinging() {
+function isFlinging(scrollY) {
   const now = performance.now();
   if (now - flingSampledAt < 16) return flingOn;
   flingSampledAt = now;
-  const y = window.scrollY;
+  const y = scrollY ?? window.scrollY;
   const dt = now - flingLastT;
   flingOn = dt > 0 && dt < 260 && Math.abs(y - flingLastY) / dt > FLING_PX_PER_MS;
   flingLastY = y;
@@ -1868,12 +1886,49 @@ function isFlinging() {
   return flingOn;
 }
 
+// 手机紧凑图卡只有单行标题和底栏，图高已由 placement 指定，隐藏标签不必先展开测量。
+// 滚动时在浏览器布局之后读取真实正文高度。首屏、变宽、无图卡及共创仍走完整校准。
+let compactObserver;
+const compactBodies = new WeakMap();
+
+function observeCompactBody(node, placement, cfg) {
+  if (!cfg.mobile || !cfg.hideImageTags || !placement.imageHeight || placement.tagsHeight
+      || placement.entry.communityId || typeof ResizeObserver === 'undefined') return false;
+  const body = node.querySelector('.card-body');
+  if (!body) return false;
+  compactObserver ??= new ResizeObserver(records => {
+    const changes = [];
+    for (const { target, borderBoxSize } of records) {
+      const pending = compactBodies.get(target);
+      if (!pending) continue;
+      const { node, placement } = pending;
+      stopCompactMeasurement(node);
+      if (state.placements[placement.index] !== placement || state.nodes.get(placement.index) !== node) continue;
+      if (resizePreview) { resizePreview.needsMeasurement = true; continue; }
+      const height = borderBoxSize?.[0]?.blockSize ?? layoutHeight(target);
+      const nextHeight = Math.ceil(placement.imageHeight + height);
+      if (height > 0 && Math.abs(nextHeight - placement.height) > 2) changes.push({ placement, nextHeight });
+    }
+    if (applyCardHeightChanges(changes)) scheduleVirtualUpdate();
+  });
+  node._measuredBody = body;
+  compactBodies.set(body, { node, placement });
+  compactObserver.observe(body, { box: 'border-box' });
+  return true;
+}
+
+function stopCompactMeasurement(node) {
+  if (!node._measuredBody) return;
+  compactObserver.unobserve(node._measuredBody);
+  compactBodies.delete(node._measuredBody);
+  node._measuredBody = null;
+}
+
 export function calibrateCardHeight(node, placement) {
   calibrateCardHeights([{ node, placement }]);
 }
 
-function measureCardHeights(cards) {
-  const cfg = densityConfig();
+function measureCardHeights(cards, cfg = densityConfig()) {
   const prepared = [];
   for (const card of cards || []) {
     if (!card?.node || !card?.placement) continue;
@@ -1948,8 +2003,8 @@ function targetLayoutHeight(el) {
   return layoutHeight(el);
 }
 
-export function calibrateCardHeights(cards) {
-  const measurements = measureCardHeights(cards);
+export function calibrateCardHeights(cards, cfg) {
+  const measurements = measureCardHeights(cards, cfg);
   // 写阶段 2：统一落标签高度，再一次性修正各列后续 placement。
   const heightChanges = [];
   for (const measurement of measurements) {
@@ -2221,6 +2276,7 @@ export function notifyImageLoadError(e) {
 }
 
 export function cleanupCard(node) {
+  stopCompactMeasurement(node);
   stopColumnMotion(node);
   cancelPendingCardCopy(node);
   detachCardDblclickHint(node);
@@ -2257,9 +2313,9 @@ export function imageKey(e, url) {
 }
 
 // 只从已挂载的卡里挑阅读线上的一张。页首留给工具栏与封面自然伸缩。
-function resizeReadingCard(gridTop) {
+function resizeReadingCard(gridTop, height = window.innerHeight) {
   if (gridTop >= 0) return null;
-  const line = Math.min(window.innerHeight * .32, 240) - gridTop;
+  const line = Math.min(height * .32, 240) - gridTop;
   let best = null, distance = Infinity;
   for (const [index] of state.nodes) {
     const p = state.placements[index];
@@ -2270,7 +2326,7 @@ function resizeReadingCard(gridTop) {
       distance = d;
     }
   }
-  return best && best.top + gridTop < window.innerHeight && best.top + best.height + gridTop > 0 ? best : null;
+  return best && best.top + gridTop < height && best.top + best.height + gridTop > 0 ? best : null;
 }
 
 function beginResizePreview(m, anchor) {
@@ -2382,7 +2438,20 @@ function renderResizeFrame() {
   }
 }
 
+// 移动浏览器可能在派发 resize 前把深滚动重置到横幅中间。此时旧卡还在 DOM，
+// 先恢复网格相对视口的位置，让正常的跨列流程选卡。换列表、键盘伸缩和主动回顶不接管。
+function recoverResizeViewport() {
+  const previous = lastViewportByLayout.get(state.placements);
+  if (!previous || previous.width === window.innerWidth || previous.rawTop < previous.height) return;
+  const y = window.scrollY;
+  if (y <= 0 || previous.scrollY - y < previous.height) return;
+  const gridTop = $('#masonry').getBoundingClientRect().top;
+  if (gridTop < 0 || !resizeReadingCard(-previous.rawTop, previous.height)) return;
+  window.scrollTo({ top: y + gridTop + previous.rawTop, behavior: 'instant' });
+}
+
 export function scheduleRelayout(animate = true) {
+  recoverResizeViewport();
   // 每次宽度变化都重新计时；拖回原宽只收起预览。
   clearTimeout(relayoutTimer);
   if (!resizePreview && isCommittedGrid(layoutMetrics())) {

@@ -243,7 +243,8 @@ export function configureAtlasHistory() {
   configureBrowserHistory({
     page: 'atlas',
     captureRoute: captureAtlasRoute,
-    urlForRoute: atlasUrlForRoute,
+    // 首次加载还没有落地或读取失败时，保留原链接的词条、目录短码和查询供重试。
+    urlForRoute: route => state.codex ? atlasUrlForRoute(route) : undefined,
     applyRoute: (route, context) => routerActions.applyHistoryRoute(route, context),
     restoreScroll: (top, context) => routerActions.restoreHistoryScroll(top, context),
     isEmptySearchRoute: route => !hasActiveSearchRoute(route),
@@ -374,7 +375,8 @@ export function openEntryDeepLink(entryId, { imageIndex = 0, historyMode = 'none
   if (placement) {
     const top = Math.max(0, placement.top + $('#masonry').getBoundingClientRect().top + window.scrollY - 120);
     window.scrollTo({ top, left: 0, behavior: 'auto' });
-    routerActions.updateVirtualCards(true);
+    // 已在目标附近渲染过的卡片无需再全部测高，仅校准本次滚动新挂的卡。
+    routerActions.updateVirtualCards();
   }
   const node = index >= 0 ? state.nodes.get(index) : null;
   const img = node?.querySelector('.card-img');

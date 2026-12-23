@@ -8,7 +8,7 @@ import { pickInitialCodex, requestedCodexFromLocation } from './app/initial-code
 import { isBirthday, BIRTHDAY_CODEX_ID } from './app/birthday.js';
 import { NSFW_STORAGE_KEY } from './app/state.js';
 
-// 与 data.js 的 loadBootstrapData 同一批
+// 关于资料可与书目同时下载，但不阻塞入口绑定和首张卡。
 const BOOTSTRAP_FILES = ['codexes.json', 'media.json', 'about.json'];
 
 function allowNsfw() {

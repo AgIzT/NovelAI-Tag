@@ -228,6 +228,11 @@ export function canonicalizeAtlasFavorite(favorite, codexesOrLookup = []) {
   return { codexId: meta.id, entryId: resolveAtlasEntryId(entryId, meta.entryAliases) };
 }
 
+/** 只取写入键时无需列举历史别名和迁移前的兼容键。 */
+export function atlasFavoriteKey(favorite, codexesOrLookup = []) {
+  return atlasStorageKey(canonicalizeAtlasFavorite(favorite, codexesOrLookup));
+}
+
 export function atlasFavoriteStorageKeys(favorite, codexesOrLookup = []) {
   const lookup = toCodexLookup(codexesOrLookup);
   const canonical = canonicalizeAtlasFavorite(favorite, lookup);

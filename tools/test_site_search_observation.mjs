@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createSiteAnalytics } from '../site/assets/app/site-analytics.js';
 import { prepareSearchZh } from '../site/assets/app/search-zh.js';
 import { parseSearchQuery } from '../site/assets/app/search.js';
+import { waitForConsumer } from '../site/assets/app/view-work.js';
 
 function fixture() {
   let now = 0;
@@ -130,19 +131,55 @@ function filterDependencies(state, plan, analytics) {
   };
 }
 
+// 收藏中的慢书可能含有唯一命中。慢于统计窗口也不能显示或记录假零结果。
+for (const delay of [500, 900]) {
+  const f = fixture(); await f.analytics.start();
+  const state = { codex: { entries: [], _favoritesPendingSources: 1 }, favoritesView: true,
+    siteSearchView: false, activePath: [], query: 'cat', searchScope: 'codex', searchFilterValues: [], updateFilter: '' };
+  const plan = parseSearchQuery('cat');
+  const statuses = [];
+  const deps = { ...filterDependencies(state, plan, f.analytics), window: { scrollY: 0 },
+    renderSearchFilters() {}, renderRelatedDirectories() {}, searchFilterViewModels: () => [],
+    renderSearchStatus: v => statuses.push(v), splitSearchPhrases: () => '', COMMUNITY_CODEX_ID: 'community',
+    installRefreshedCodex: next => { state.codex = next; },
+    notifyCodexDataStatus() {}, reconcileCommunityView: view => view };
+  deps.renderSearchExperience = bindFunction(between(app, 'function renderSearchExperience(', '\nlet searchFeed ='), deps);
+  const applyFilter = bindFunction(filterBody, deps);
+  const update = bindFunction(between(app, 'function updateFavoriteSources(', '\nexport async function openFavoritesView('),
+    { ...deps, applyFilter });
+  applyFilter({ onSearchSettled: f.analytics.beginSearch() });
+  assert.equal(statuses.at(-1)?.pending, true);
+  await f.tick(delay); await f.analytics.flush();
+  assert.deepEqual(f.events(), []);
+  update({ entries: [{ id: 'cat', title: 'cat' }], _favoritesPendingSources: 0 });
+  await f.tick(900); await f.analytics.flush();
+  assert.equal(statuses.at(-1), null);
+  assert.deepEqual(f.events(), [{ name: 'search_success', detail: 'favorites' }]);
+  f.analytics.stop();
+}
+
 // The search box can change before the older request has even entered the site view.
 // A later book choice wins. Cancelling that choice must leave the original query usable.
 for (const keepBook of [true, false]) {
   const state = { query: 'cat', searchScope: 'site', searchFilterValues: [], siteSearchView: false };
   let publish, finish, rendered = 0, stopped = false;
+  let skeleton, message;
+  const classes = new Set();
   const feed = {
     current: () => !stopped, stop() { stopped = true; },
     ready: new Promise(resolve => { publish = resolve; }),
+    complete: new Promise(() => {}),
   };
   const deps = {
     state, parseSearchQuery, prepareSearchZh: () => null, hasActiveSearchState: () => true,
-    $: () => ({ value: state.query }), prepareAccessView: async () => null,
-    reconcileCommunityView: view => view, startSiteSearchFeed: () => feed,
+    $: () => ({ value: state.query, textContent: message, classList: {
+      add: value => classes.add(value), remove: value => classes.delete(value),
+    } }),
+    showSkeleton: token => { skeleton = token; },
+    replaceSkeleton: (token, fn) => { if (skeleton === token) { skeleton = null; fn(); } },
+    renderSearchStatus: status => { message = status?.message; },
+    prepareAccessView: async () => null, stopFavoritesLoad() {},
+    waitForConsumer, reconcileCommunityView: view => view, startSiteSearchFeed: () => feed,
     openSiteSearchView: async ({ snapshot }) => {
       rendered++;
       assert.strictEqual(snapshot, feed.latest);
@@ -156,7 +193,15 @@ for (const keepBook of [true, false]) {
     return { run: applyInteractiveSearch, choose(settled) { pendingCodexLoad = { seq: ++codexLoadSeq, settled }; },
       complete(changed) { if (changed) cancelInteractiveSearch(); pendingCodexLoad = null; } };
   `)(...Object.values(deps));
+  let cancelled = false;
+  actions.run({ waitForSources: true }).then(() => { cancelled = true; });
+  assert.ok(skeleton && classes.has('is-restoring-search') && message);
+  state.query = 'dog';
   const work = actions.run({});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(!skeleton && !classes.size && !message, '取消后退出等待态');
+  assert.ok(cancelled, '改词不必等旧链接的全部来源，且保留共享下载');
+  assert.equal(stopped, false);
   actions.choose(new Promise(resolve => { finish = resolve; }));
   feed.latest = { view: 'site-search', entries: [], _siteSearchComplete: true };
   publish(feed.latest);
@@ -209,7 +254,7 @@ for (const scope of ['codex', 'site', 'favorites']) {
   let renders = 0;
   const deps = {
     state, window: { scrollY: 0 }, cancelSiteSearchObservation: () => f.analytics.cancelSearch(),
-    pendingCodexLoad: null, cancelInteractiveSearch() {}, cancelCodexSwitch() {}, virtualView: () => state.siteSearchView, invalidateOrganizeRequest() {},
+    pendingCodexLoad: null, stopFavoritesLoad() {}, cancelInteractiveSearch() {}, cancelCodexSwitch() {}, virtualView: () => state.siteSearchView, invalidateOrganizeRequest() {},
     parseSearchQuery, prepareSearchZh, prepareViewBaseCodex: async () => state.codex,
     syncCommunityBrowseCodex() {}, reconcileCommunityView: codex => codex,
     normalizeCodexRoutePath: () => [], commitCodexView: (_seq, _options, render) => render(),
@@ -291,6 +336,7 @@ for (const operation of ['raw-search', 'raw-results', 'invalid-results']) {
   const text = between(ui, '  const applySearchConditions = async ', '\n  const pendingSyntax');
   const body = text.trim().replace(/^const applySearchConditions = /, '').replace(/;$/, '');
   const clear = bindFunction(body, {
+    awaitingBook: false,
     state, window: { scrollY: 0 }, searchIsActive: () => Boolean(state.query),
     compileSearchState(query) { state.query = query; return { hasActiveSearch: Boolean(query) }; },
     searchInput: { value: state.query }, updateSearchClear() {},
@@ -338,5 +384,5 @@ for (const [start, end] of [
 }
 
 assert.ok(app.includes('cancelSearchObservation: cancelSiteSearchObservation'));
-assert.ok(app.includes('applyFilter({ resetScroll: true, onSearchSettled: options.onSearchSettled, prepared: options.prepared })'));
+assert.ok(app.includes('applyFilter({ resetScroll: true, initialEntry, onSearchSettled: options.onSearchSettled, prepared: options.prepared })'));
 console.log('PASS search observation cancellation: 800 ms clear/history, raw search/results, invalid callbacks, navigation, scopes, latest-only completion');

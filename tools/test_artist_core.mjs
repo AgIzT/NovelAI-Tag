@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   artistKey,
+  collectArtistNames,
   formatArtistWeight,
   normalizeArtistIndex,
   promptArtists,
@@ -12,6 +13,13 @@ import {
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/artist_keys.json', import.meta.url), 'utf8'));
 for (const [input, expected] of fixture.cases) {
   assert.equal(artistKey(input), expected, `artistKey(${JSON.stringify(input)})`);
+}
+
+for (const input of [...fixture.cases.map(([text]) => text), '1girl，{{artist:a}}{{artist:382}}\nartist:b',
+  'artist:[ [a]]{{artist:b}}, artist:A, 1.3::ARTIST : c::', '0.4::year [2025::][[artist:a]][[artist:b]]']) {
+  const names = new Set();
+  collectArtistNames(input, names);
+  assert.deepEqual([...names], promptArtists(input).map(item => item.name), input);
 }
 
 /* 按出现顺序去重；倍率 = 数字权重组 × 1.05^花括号 ÷ 1.05^方括号，括号跨逗号按所在层算 */

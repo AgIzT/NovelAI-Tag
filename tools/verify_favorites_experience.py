@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import subprocess
+import time
 import traceback
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -70,15 +71,17 @@ def run(base, out, cdp):
             raise ui.CheckFailed(message + ': ' + str(focus))
 
     def test(name, callback):
+        started = time.monotonic()
         try:
             evidence = callback()
             ui.check_no_errors(cdp)
-            results.append({'name': name, 'ok': True, 'evidence': evidence})
+            results.append({'name': name, 'status': 'PASS', 'ok': True, 'detail': evidence})
         except Exception:
-            results.append({'name': name, 'ok': False, 'error': traceback.format_exc()})
+            results.append({'name': name, 'status': 'FAIL', 'ok': False, 'error': traceback.format_exc()})
             ui.screenshot(cdp, out, 'failure-' + str(len(results)))
             raise
         finally:
+            results[-1].update(required=True, seconds=round(time.monotonic() - started, 2))
             (out / 'results.json').write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding='utf-8')
             print(('PASS ' if results[-1]['ok'] else 'FAIL ') + name, flush=True)
 
@@ -329,11 +332,21 @@ def run(base, out, cdp):
     def late_open():
         js("qa.view.setFavoritesViewActions({prepareEntries:()=>new Promise(resolve=>qa.releasePrepare=resolve)});")
         click('.favorite-organize-button', 0)
+        wait("document.querySelector('#favoritesOrganize').classList.contains('show')")
+        check("!qa.releasePrepare", 'visible card does not wait for other sources')
+        key('Escape')
+        ui.settle(cdp, 350)
+        # In a regular book the toast action still waits for source data. Provide a valid
+        # resolved entry so a missing navigation guard would really reopen the dialog.
+        js("""qa.snapshot=qa.s.codex.entries;const entry=qa.s.list[0];
+          await qa.app.loadCodex('enter_codex',{transition:'none'});
+          qa.view.setFavoritesViewActions({getEntries:()=>qa.s.favoritesView?qa.s.codex.entries:qa.snapshot});
+          qa.lateOrganize=qa.fav.openFavoriteOrganize(entry,document.getElementById('codexBtn'));""")
         wait('typeof qa.releasePrepare==="function"')
-        js("await qa.app.loadCodex('suozhang',{transition:'none'});qa.releasePrepare();")
+        js("await qa.app.loadCodex('suozhang',{transition:'none'});qa.releasePrepare();await qa.lateOrganize;")
         ui.settle(cdp, 400)
         check("!qa.s.favoritesView && !document.querySelector('#favoritesOrganize').classList.contains('show')", 'late request cannot reopen after navigation')
-        return {'injection': 'controlled prepareEntries delay', 'reopened': False}
+        return {'injection': 'controlled prepareEntries delay', 'immediateInLibrary': True, 'reopened': False}
     test('navigation invalidates pending organize request', late_open)
 
     def no_image_item():

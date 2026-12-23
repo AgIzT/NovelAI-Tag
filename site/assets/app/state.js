@@ -137,6 +137,7 @@ export const state = {
   codex: null,        // 当前法典数据
   browseCodex: null,  // 临时视图背后的真实当前法典
   favoritesView: false,
+  pendingFavoriteSearch: null, // 收藏仍在补书时，留到完整列表再结算当前搜索
   favFolder: '',      // '' 全部、_unsorted 未分类，其余为收藏夹 id
   favSource: '',
   favSort: 'recent',
@@ -150,6 +151,7 @@ export const state = {
   codexes: [],
   codexCache: new Map(),
   list: [],           // 当前过滤后的词条
+  blockingCandidates: null, // 当前范围未应用屏蔽前的候选，供修改规则时分批预匹配
   rendered: 0,        // 当前虚拟渲染数量
   placements: [],     // 虚拟瀑布流布局
   placementOrder: [], // 放置顺序（横图卡跨两列时与列表顺序最多错几位）

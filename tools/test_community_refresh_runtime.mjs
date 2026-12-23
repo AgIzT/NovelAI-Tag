@@ -6,6 +6,7 @@ import { isEntryAccessBlocked } from '../site/assets/app/access.js';
 import { normalizeCodex, buildTreeFromEntries } from '../site/assets/app/data.js';
 import { hasEntryImage } from '../site/assets/app/media.js';
 import { adaptCommunityCodex, COMMUNITY_META, COMMUNITY_CODEX_ID } from '../site/assets/app/community-codex.js';
+import { FAVORITES_CODEX_ID, syncFavoriteSourceStatus } from '../site/assets/app/fav-codex.js';
 import { replaceCommunityEntries } from '../site/assets/app/community-refresh.js';
 
 const source = await readFile(new URL('../site/assets/app.js', import.meta.url), 'utf8');
@@ -13,7 +14,7 @@ const start = source.indexOf('let communityRefreshPending = null;');
 const end = source.indexOf('function setupCommunityIntegration()', start);
 assert.ok(start >= 0 && end > start, '应提取实际 app.js 刷新实现');
 const refreshSource = source.slice(start, end);
-const virtualStart = source.indexOf('export async function openFavoritesView(');
+const virtualStart = source.indexOf('let favoritesLoad = null;');
 const virtualEnd = source.indexOf('export async function openRelatedDirectory(', virtualStart);
 assert.ok(virtualStart >= 0 && virtualEnd > virtualStart);
 const virtualSource = source.slice(virtualStart, virtualEnd).replace(/^export /gm, '');
@@ -52,7 +53,7 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     state, COMMUNITY_META, COMMUNITY_CODEX_ID, isEntryAccessBlocked, buildTreeFromEntries, normalizeCodex,
     communitySource: { peek: () => currentSnapshot },
-    hasEntryImage, replaceCommunityEntries, isContentBlocked: () => false,
+    hasEntryImage, replaceCommunityEntries, syncFavoriteSourceStatus, FAVORITES_CODEX_ID, isContentBlocked: () => false,
     findCodexMeta: () => COMMUNITY_META,
     fetchCodex: async (_meta, options) => {
       events.push(['fetch', options]);
@@ -78,20 +79,21 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
     parseSearchQuery: () => ({ filters: [] }), prepareSearchZh() {}, recordSiteEvent() {},
     commitCodexView: (_seq, _options, render) => render(),
     showSkeleton() {}, hideSkeleton() {}, clearMasonry() {},
+    showBookPending: () => () => {},
     replaceSkeleton: (_seq, render) => render(),
     runCodexViewTransition: async (_seq, render) => {
       onTransition();
       if (transitionGate) await transitionGate;
       return render();
     },
-    buildFavoritesCodex: async () => currentVirtual,
+    buildFavoritesCodex: async options => typeof currentVirtual === 'function' ? currentVirtual(options) : currentVirtual,
     buildSiteSearchCodex: async () => currentVirtual,
     siteSearchStillWanted: () => true,
     renderCodexView: (codex, _seq, options) => { options.enterView(); state.codex = codex; },
     setOnlyFavControl() {}, firstUnlockedCodex: () => COMMUNITY_META,
     normalizeCodexRoutePath: (_codex, path) => path || [], codexPickerTitle: () => '',
     historyModeFor: () => 'replace', syncUrlState() {},
-    syncFavoritesView() {},
+    syncFavoritesView() {}, refreshLightboxNavigation() {}, notifyCodexDataStatus() {},
     initialBuilt,
   };
   const api = new Function(...Object.keys(dependencies), `
@@ -103,7 +105,7 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
     return {
       refresh: refreshCommunityView,
       enterSearch: openSiteSearchView, enterFavorites: openFavoritesView, exitSearch: exitSiteSearchView,
-      refreshFavorites: refreshFavoritesView,
+      refreshFavorites: refreshFavoritesView, stopFavorites: stopFavoritesLoad,
       switchView: view => { codexLoadSeq += 1; state.codex = view; },
       builtKeys: () => [...favoritesBuiltKeys],
       previews: () => ({ stamp: favoritesPreviewStamp, entries: favoritesPreviewEntries }),
@@ -154,6 +156,8 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
   await test.refresh();
   assert.equal(state.codex.entries[0].title, '审核后标题');
   assert.equal(state.lightbox.entry.note, '审核后说明');
+  const order = test.events.map(([name]) => name);
+  assert.ok(order.indexOf('lightbox') > order.indexOf('filter'), '邻图预取必须使用最新审核结果筛选后的列表');
   assert.equal(state.lightbox.index, 1, '刷新不能回到第一张');
   assert.equal(state.lightbox.images[1].original, 'https://images.example.test/1.png');
   assert.equal(test.events.filter(([name]) => name === 'filter').length, 1);
@@ -307,7 +311,7 @@ for (const fresh of [book([]), null]) {
 
 // 社区先返回 F0、外部书迟迟未完成：构建结束不能盖回期间已重验的 F1。
 const virtualBook = (kind, community = oldBook()) => ({
-  id: kind, view: kind, communityStamp: community.communityStamp,
+  id: kind, view: kind, communityStamp: community.communityStamp, communityContentStamp: community.communityContentStamp,
   entries: [{ id: 'other-entry', _srcCodexId: 'other', images: [], path: ['其它书'] },
     ...community.entries.map(entry => ({ ...entry, _srcCodexId: COMMUNITY_CODEX_ID }))],
 });
@@ -375,6 +379,135 @@ for (const kind of ['site-search', 'favorites']) {
   waitingBook.resolve(previous);
   await refreshing;
   assert.deepEqual(state.codex.entries.map(entry => entry.id), ['other-entry']);
+}
+
+// 首批等待期间旧书仍可操作。点亮的新星要被纳入，用户取消则禁止迟到的来源接管。
+{
+  const arrived = deferred(), gate = deferred();
+  const target = virtualBook('favorites');
+  const test = runtime({ favorites: ['community:1234abcd'], virtualResult: target,
+    onTransition: () => arrived.resolve(), transitionGate: gate.promise });
+  const entering = test.enterFavorites();
+  await arrived.promise;
+  state.favs = new Set([...state.favs, 'other:other-entry']);
+  gate.resolve();
+  await entering;
+  assert.deepEqual(test.builtKeys(), [...state.favs]);
+}
+{
+  const arrived = deferred(), gate = deferred();
+  const test = runtime({ favorites: ['community:1234abcd'], virtualResult: ({ signal }) => {
+    arrived.resolve(signal);
+    return gate.promise;
+  } });
+  const original = state.codex;
+  const entering = test.enterFavorites();
+  const signal = await arrived.promise;
+  assert.equal(test.stopFavorites(), true);
+  assert.equal(signal.aborted, true);
+  gate.resolve(virtualBook('favorites'));
+  await entering;
+  assert.equal(state.codex, original);
+  assert.equal(state.favoritesView, false);
+}
+
+// 重试或跨页增量会绕开轮询。重建时灯箱仍可打开，必须按落地时的新审核状态重验。
+for (const retrySources of [true, false]) {
+  for (const changed of [book([]), book([post({ nsfw: true })]),
+    book([post({ title: '修订', images: post().images.slice(0, 1) })])]) {
+    const view = virtualBook('favorites');
+    const gate = deferred();
+    const test = runtime({ view, cached: oldBook(), virtualResult: gate.promise,
+      favorites: ['community:1234abcd', 'other:other-entry'], initialBuilt: [] });
+    const applying = test.refreshFavorites({ retrySources });
+    const active = view.entries.find(entry => entry.communityId);
+    state.lightbox = { entry: active, images: active.images, index: 1 };
+    test.setSnapshot(changed);
+    gate.resolve(virtualBook('favorites', changed));
+    await applying;
+    if (changed.entries[0]?.title === '修订') {
+      assert.equal(state.lightbox.entry.title, '修订');
+      assert.equal(state.lightbox.index, 0);
+      assert.equal(state.lightbox.images.length, 1);
+      assert.ok(test.events.some(([key]) => key === 'lightbox'));
+    } else {
+      assert.equal(state.lightbox.entry, null, '收藏来源变化时立即清除下架或刚被限制的旧详情');
+      assert.ok(test.events.some(([key, action]) => key === 'close' && action.immediate));
+    }
+  }
+}
+
+// 跨标签页增星又撤销时，必须保留负责补齐剩余书的重建，不能让局部结果永远挂起。
+{
+  const partial = { ...virtualBook('favorites'), _favoritesPendingSources: 1 };
+  partial.entries = partial.entries.filter(entry => entry.communityId);
+  const gate = deferred();
+  const test = runtime({ view: partial, favorites: ['community:1234abcd', 'other:other-entry'], virtualResult: gate.promise });
+  state.favs.add('more:new');
+  const adding = test.refreshFavorites();
+  state.favs.delete('more:new');
+  const undoing = test.refreshFavorites();
+  gate.resolve(virtualBook('favorites'));
+  await Promise.all([adding, undoing]);
+  assert.ok(!state.codex._favoritesPendingSources);
+  assert.ok(state.codex.entries.some(entry => entry.id === 'other-entry'));
+}
+
+// 只改变互动统计时，不重置正在进行的缩放、原图请求和标签选择。
+{
+  const view = virtualBook('favorites');
+  const next = book([post({ likeCount: 6, liked: true })]);
+  const test = runtime({ view, favorites: ['community:1234abcd'], cached: next, virtualResult: virtualBook('favorites', next) });
+  const active = view.entries.find(entry => entry.communityId);
+  state.lightbox = { entry: active, images: active.images, index: 1 };
+  await test.refreshFavorites({ retrySources: true });
+  assert.equal(state.lightbox.entry, active);
+  assert.equal(state.lightbox.images, active.images);
+  assert.equal(active.likeCount, 6);
+  assert.equal(active.liked, true);
+  assert.ok(!test.events.some(([name]) => name === 'lightbox'));
+  assert.ok(test.events.some(([name, type, detail]) => name === 'event' && type === 'community:updated' && detail?.likesOnly));
+}
+
+// 初次成功，聚焦时社区失败，再恢复。其它来源的失败不能被吞掉。
+for (const staticFailure of [false, true]) {
+  const view = virtualBook('favorites');
+  if (staticFailure) view._favoriteFailures = { items: [{ source: 'B', keys: ['B:1'] }] };
+  const test = runtime({ view, favorites: ['community:1234abcd', 'B:1'],
+    next: () => { throw new Error('offline'); } });
+  await test.refresh();
+  assert.equal(state.codex._favoritesFailedCount, 1 + Number(staticFailure));
+  assert.match(state.codex.dataNotice, /加载失败/);
+  assert.ok(!state.codex.entries.some(entry => entry.communityId));
+  test.setResult(oldBook());
+  await test.refresh();
+  assert.ok(state.codex.entries.some(entry => entry.communityId));
+  assert.equal(state.codex._favoritesFailedCount, Number(staticFailure));
+}
+
+// 多来源失败后，重取社区只清除社区提示。别页删除、撤销、别名归并都按实时库重算。
+{
+  const view = { ...virtualBook('favorites'), communityStamp: 'unavailable', communityContentStamp: '',
+    _favoriteFailures: { lockedCount: 1, missingCount: 2, items: [
+      { source: 'community', keys: ['community:1234abcd'] }, { source: 'B', keys: ['B:1', 'B:old'] },
+    ] }, _favoritesFailedCount: 2 };
+  view.entries = view.entries.filter(entry => !entry.communityId);
+  const test = runtime({ view, next: oldBook(), favorites: ['community:1234abcd', 'B:1', 'B:old'] });
+  await test.refresh();
+  assert.ok(state.codex.entries.some(entry => entry.communityId));
+  assert.equal(state.codex._favoritesFailedCount, 1);
+  assert.match(state.codex.dataNotice, /1 条收藏所在的法典加载失败/);
+  state.favs.delete('B:1');
+  await test.refreshFavorites();
+  assert.equal(state.codex._favoritesFailedCount, 1);
+  state.favs.delete('B:old');
+  await test.refreshFavorites();
+  assert.equal(state.codex._favoritesFailedCount, 0);
+  assert.doesNotMatch(state.codex.dataNotice, /加载失败/);
+  assert.match(state.codex.dataNotice, /另有 1 条.+2 条收藏的源词条/);
+  state.favs.add('B:1');
+  await test.refreshFavorites();
+  assert.equal(state.codex._favoritesFailedCount, 1);
 }
 
 // 没有社区来源的收藏视图保持完整原对象；不得因后台已加载社区而注入另一份条目。

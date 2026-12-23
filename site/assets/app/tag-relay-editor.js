@@ -223,9 +223,8 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     paint();
   }
 
-  function currentToken() {
+  function currentToken(list = tokens(here().text)) {
     const input = view().input, a = input.selectionStart, b = input.selectionEnd;
-    const list = tokens(here().text);
     return list.find(t => a >= t.start && b <= t.end) || list.find(t => a >= t.start && a <= t.end) || null;
   }
 
@@ -234,11 +233,11 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     return Boolean(folds.get(t.fold)) || foldRanges(t.core).some(range => folds.has(range.name));
   }
 
-  function syncChannelBadges() {
+  function syncChannelBadges(activeTokens) {
     for (const channel of ['positive', 'negative']) {
       const pair = channelBadges.get(channel);
       if (!pair) continue;
-      const list = tokens(session[channel].text);
+      const list = channel === session.channel && activeTokens ? activeTokens : tokens(session[channel].text);
       const total = list.length;
       const active = list.filter(t => !t.off).length;
       pair.badge.textContent = total ? String(active) : '';
@@ -272,46 +271,58 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   function paint() {
     const v = view();
     if (v.surface.classList.contains('is-composing')) return;
-    const { text, folds } = here(), cur = currentToken();
-    const duplicates = analyzeOutput(text, folds, { dedupe: session.dedupe, isLocked }).duplicateDetails;
+    const { text, folds } = here(), list = tokens(text), cur = currentToken(list);
+    const duplicates = analyzeOutput(text, folds, { dedupe: session.dedupe, isLocked, parsed: list }).duplicateDetails;
     v.duplicates = duplicates;
-    const fragment = document.createDocumentFragment(), list = tokens(text);
+    const fragment = document.createDocumentFragment();
+    // 只保留内容、位置、译名和标注都相同的连续前缀。不能只看文本：去重、权限和译名可独立变化。
+    const previous = v.painted || [];
+    const painted = [];
+    let kept = 0;
     let at = 0, hasNote = false;
     for (const t of list) {
+      const gap = text.slice(at, t.start);
+      at = t.end;
+      const fold = folds.get(t.fold), locked = Boolean(fold && isLocked(fold));
+      const isFold = containsFold(t, folds);
+      const duplicate = duplicates.get(t.start);
+      const foldCount = fold && !locked ? tokens(fold.body).length : 0;
+      const label = locked ? '内容已锁定' : fold ? duplicate?.kind === 'group'
+        ? `合并${duplicate.count}项` : duplicate ? '整组重复' : foldCount > 1 ? `${foldCount} 项` : '' : translate(t);
+      if (label) hasNote = true;
+      const old = previous[kept];
+      if (kept === painted.length && old && old.gap === gap && old.core === t.core && old.label === label
+          && old.isFold === isFold && old.locked === locked && old.duplicate === duplicate?.kind
+          && old.last?.parentNode === v.mirror) {
+        painted.push(old);
+        kept++;
+        continue;
+      }
       /* 首尾零宽守卫放在 span 外：「​~tag~​」「​#词组​」折行时零宽字符会单独留在上一行行尾，
          留在 span 里注音就挂到上一行，块和药丸还会在行尾多画一个空框。文字顺序不变，落点计数不受影响。 */
       const lead = t.core.match(/^​*/)[0], rest = t.core.slice(lead.length);
       const trail = rest.match(/​*$/)[0], body = rest.slice(0, rest.length - trail.length);
       const guarded = Boolean(body);
-      const gap = text.slice(at, t.start);
       if (gap) {
         if (/[,，]/.test(gap)) fragment.append(element('span', 'relay-sep', gap));
         else fragment.append(gap);
       }
       if (guarded && lead) fragment.append(lead);
-      const fold = folds.get(t.fold), locked = fold && isLocked(fold);
       const span = element('span', 'relay-token');
       appendTokenText(span, guarded ? body : t.core);
       span.dataset.start = String(t.start);
-      span.classList.toggle('is-fold', containsFold(t, folds));
+      span.classList.toggle('is-fold', isFold);
       if (fold && !locked) span.dataset.fold = t.fold;
       span.classList.toggle('is-locked', Boolean(locked));
       span.classList.toggle('is-off', t.off);
       span.classList.toggle('is-up', t.mult > 1.001);
       span.classList.toggle('is-down', t.mult < .999);
-      const duplicate = duplicates.get(t.start);
       span.classList.toggle('is-duplicate', duplicate?.kind === 'token');
       span.classList.toggle('is-partial-duplicate', duplicate?.kind === 'group');
-      const foldCount = fold && !locked ? tokens(fold.body).length : 0;
-      const label = locked ? '内容已锁定' : fold ? duplicate?.kind === 'group'
-        ? `合并${duplicate.count}项` : duplicate ? '整组重复' : foldCount > 1 ? `${foldCount} 项` : '' : translate(t);
-      if (label) {
-        hasNote = true;
-        span.append(element('span', 'zh', label));
-      }
+      if (label) span.append(element('span', 'zh', label));
       fragment.append(span);
       if (guarded && trail) fragment.append(trail);
-      at = t.end;
+      painted.push({ gap, core: t.core, label, isFold, locked, duplicate: duplicate?.kind, last: fragment.lastChild });
     }
     const tailGap = text.slice(at);
     if (tailGap) {
@@ -322,10 +333,15 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     if (!text || text.endsWith('\n')) {
       const end = element('span', '', ZW); end.dataset.decoration = 'true'; fragment.append(end);
     }
-    v.mirror.replaceChildren(fragment);
+    if (kept) {
+      const last = previous[kept - 1].last;
+      while (last.nextSibling) last.nextSibling.remove();
+      v.mirror.append(fragment);
+    } else v.mirror.replaceChildren(fragment);
+    v.painted = painted;
     v.surface.classList.toggle('is-empty', !text);
     v.surface.classList.toggle('is-compact', !hasNote);
-    syncChannelBadges();
+    syncChannelBadges(list);
     paintPics(list);
     paintPanel(cur, duplicates);
     syncHeight(v);
@@ -1256,6 +1272,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       session[channel] = { text, folds }; v.aliases = aliases;
       v.input.value = text; v.fallback = null; v.before = null; v.selecting = false;
       v.surface.classList.remove('is-composing');
+      v.painted = null;
       v.mirror.replaceChildren();
     }
     switchChannel(preserveChannel ? currentChannel : 'positive');

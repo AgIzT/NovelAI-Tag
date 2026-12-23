@@ -32,6 +32,7 @@ const favorite = { codexId, entryId: ids[0] };
 const keys = ids.map(id => `${codexId}:${id}`);
 for (const id of ids) {
   assert.deepEqual(core.canonicalizeAtlasFavorite({ codexId, entryId: id }, codexes), favorite);
+  assert.equal(core.atlasFavoriteKey({ codexId, entryId: id }, codexes), keys[0]);
 }
 assert.deepEqual(core.atlasFavoriteStorageKeys(favorite, codexes), keys);
 for (const key of core.atlasFavoriteStorageKeys(favorite, codexes)) {
@@ -165,5 +166,34 @@ for (const id of ids.slice(1)) {
   assert.ok(html.includes(`<link rel="canonical" href="https://novelai.quicktagcloud.com/share/${codexId}/${ids[0]}">`));
   assert.ok(html.includes('<title>DC 001 | 法典图鉴</title>'));
   assert.doesNotMatch(html, /private book|cover\.webp|image-\d|author|property="og:image"/);
+}
+// 旧社区作品第一次读取时才获知合图映射。首批收藏必须按新键投影，不能等下次重建。
+{
+  const { COMMUNITY_META, communitySource } = await import('../site/assets/app/community-codex.js');
+  const { onCommunityAliasesChange } = await import('../site/assets/app/data.js');
+  const raw = { entries: [{ id: 'bb222222', title: '合图', images: [{ file: 'https://stub.invalid/b.webp' }] }],
+    entryAliases: { dd444444: 'bb222222', ee555555: 'bb222222' } };
+  let reads = 0;
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async url => ({ ok: true, status: 200, json: async () => {
+    if (new URL(url).searchParams.get('view') === 'public') { reads++; return raw; }
+    return { available: true, hasActor: false, ids: [] };
+  } });
+  try {
+    state.codexes = [{ ...COMMUNITY_META }];
+    state.favs = new Set(['community:dd444444', 'community:ee555555']);
+    onCommunityAliasesChange(() => { state.favs = new Set(['community:bb222222']); });
+    const first = await buildFavoritesCodex();
+    assert.deepEqual(first.entries.map(item => item.id), ['bb222222']);
+    assert.equal(first.dataNotice, '');
+    assert.equal(reads, 1, '本地归并不重复读取社区');
+    raw.entryAliases = {};
+    raw.entries.push({ id: 'dd444444', title: '拆分', images: [{ file: 'https://stub.invalid/d.webp' }] });
+    await communitySource.load({ force: true });
+    onCommunityAliasesChange(() => { state.favs = new Set(['community:dd444444']); });
+    const restored = await buildFavoritesCodex();
+    assert.deepEqual(restored.entries.map(item => item.id), ['dd444444'], '拆图后使用库恢复出的原始键');
+    assert.equal(reads, 2);
+  } finally { globalThis.fetch = oldFetch; }
 }
 console.log('entry aliases: six legacy favorites merge, wall/unfavorite, five deep links and gated share canonicals passed');

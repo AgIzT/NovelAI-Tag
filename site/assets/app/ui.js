@@ -8,7 +8,7 @@ import { ATLAS_ICONS, pulseIcon } from './icons.js';
 import { bindRecentClearConfirm } from './recent-clear-confirm.js';
 import { setPageGlowEnabled, syncPageGlow } from './page-glow.js';
 import { firstUnlockedCodex, isNsfwPathSegment, isR18gName } from './access.js';
-import { closeBannerAbout, normalizeAboutGroup, renderCodexArchive, renderTree, randomExplore, setCodexUiActions, setUpdateFilter, updateCodexPickerState } from './codex-ui.js';
+import { closeBannerAbout, normalizeAboutGroup, renderCodexArchive, renderTree, randomExplore, setCodexUiActions, setUpdateFilter, updateCodexPickerState, updateReadingSpy } from './codex-ui.js';
 import { openBlockingManager } from './content-blocking-ui.js';
 import { beginAtlasLayeredSearch, syncUrlState } from './router.js';
 import { parseSearchFilter, parseSearchQuery, removeSearchQueryTerm, serializeSearchFilter, splitSearchPhrases } from './search.js';
@@ -47,6 +47,8 @@ const uiActions = {
   loadCodex: async () => {},
   toggleFavoritesFolders: () => false,
   openFavoritesView: async () => {},
+  resumeInitialView: async () => {},
+  stopFavoritesLoad: () => false,
   openSiteSearchView: async () => {},
   exitSiteSearchView: () => {},
   applyFilter: () => {},
@@ -170,6 +172,13 @@ export function bindUI() {
     .forEach(registerMaskHistory);
   let st;
   const searchInput = $('#search');
+  // 首书还没落地时用户就可以输入。保留草稿和输入法状态，只延后已经提交的搜索。
+  let awaitingBook = true;
+  let earlySearch = document.activeElement === searchInput && searchInput.value
+    ? () => scheduleSearchInput(searchInput.value) : null;
+  const keepDraft = () => {
+    if (awaitingBook && !state.codex) earlySearch = () => {}; // 防抖或组字仍由原事件接手
+  };
   const searchClear = $('#searchClear');
   const searchExit = $('#searchExit');
   const searchScopeBtn = $('#searchScopeBtn');
@@ -237,6 +246,10 @@ export function bindUI() {
   };
   const applySearchConditions = async ({ query = state.query, filterValues = state.searchFilterValues } = {}, { canonicalize = true } = {}) => {
     uiActions.cancelSearchObservation();
+    if (awaitingBook && !state.codex) {
+      earlySearch = () => applySearchConditions({ query, filterValues }, { canonicalize });
+      return parseSearchQuery(query, filterValues);
+    }
     const parentScrollY = Math.max(0, window.scrollY || 0);
     const previous = searchIsActive();
     const plan = compileSearchState(query, filterValues, { canonicalize });
@@ -339,6 +352,7 @@ export function bindUI() {
   };
   searchInput.addEventListener('compositionstart', () => {
     searchComposing = true;
+    keepDraft();
     uiActions.cancelSearchObservation();
     uiActions.cancelSearchWork(true);
     clearTimeout(st);
@@ -349,6 +363,7 @@ export function bindUI() {
     scheduleSearchInput(e.currentTarget.value);
   });
   searchInput.oninput = e => {
+    keepDraft();
     uiActions.cancelSearchObservation();
     uiActions.cancelSearchWork(true);
     updateSearchClear();
@@ -490,7 +505,12 @@ export function bindUI() {
       pulseIcon(e.target.closest?.('.filter-btn'), 'is-popping', 460);
       uiActions.openFavoritesView();
     } else {
-      const target = state.browseCodex?.id || firstUnlockedCodex()?.id || state.codex?.id;
+      if (!state.favoritesView && uiActions.stopFavoritesLoad() && state.codex) return;
+      if (!state.codex) {
+        uiActions.resumeInitialView();
+        return;
+      }
+      const target = state.browseCodex?.id || firstUnlockedCodex()?.id || state.codex.id;
       if (target) uiActions.loadCodex(target, { historyMode: 'push', transition: 'route' });
     }
   };
@@ -719,6 +739,8 @@ export function bindUI() {
     const heldFocus = !open && sidebar.contains(document.activeElement);
     const updatePanel = () => {
       setPanelOpen(sidebar, open, { direction: 'left', animate });
+      // 收起期间不读目录行的尺寸；展开时按当下阅读位置重新定位。
+      if (open) requestAnimationFrame(() => updateReadingSpy());
       if (document.body.classList.contains('community-view')) {
         document.querySelector('[data-hub-drawer]')?.setAttribute('aria-expanded', String(open));
       }
@@ -1424,4 +1446,10 @@ export function bindUI() {
     });
     ro.observe($('#main'));
   }
+  return () => {
+    awaitingBook = false;
+    const apply = earlySearch;
+    earlySearch = null;
+    return apply;
+  };
 }

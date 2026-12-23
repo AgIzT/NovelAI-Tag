@@ -567,6 +567,36 @@ const { renderSearchFilters, setSearchUiActions, setupSearchUi } = await import(
   assert.equal(parseSearchQuery('一, 二, 三, 四, 五, 六, 七, 八, 九, 十, 十一').issues[0].code, 'too_many_text_conditions');
 }
 
+// 单个短语的分批筛选与同期的“先匹配再排序”必须等价，尤其是译名、同层稳定性、共创与排除条件。
+{
+  const site = { view: 'site-search' };
+  const rows = [
+    { title: 'Translation', tags: 'long_hair' },
+    { title: 'Other title', communityId: 'one', author: '长发', tags: 'long hair' },
+    { title: '长发画像', tags: 'hat' },
+    { title: '角色', characterPrompts: [{ prompt: '长发' }] },
+    { title: '长发' },
+    { title: '画像中的长发', tags: '长发' },
+    { title: '长发' },
+    { title: 'blue', tags: 'hair' },
+    { title: 'blue_hair' },
+    { title: 'blue_hairstyle' },
+    { tags: 'long hairpin', negative: '长发' },
+    { title: 'short', tags: 'blue hair, hat' },
+  ];
+  for (const q of ['长发', '长发, -hat', '长发, -title:画像', 'blue hair', 'blue hair, -hat', 'hair']) {
+    const plan = parseSearchQuery(q);
+    if (q.includes('长发')) plan.translatedTerms = new Map([['长发', ['long hair']]]);
+    const matched = rows.filter(entry => matchSearchPlan(entry, plan, { codex: site }));
+    const expected = rankSearchResults(matched, plan);
+    const prepared = await prepareSearchMatches(rows, plan, site);
+    const actual = prepared(rows, plan).list;
+    assert.deepEqual(actual.map(row => rows.indexOf(row)), expected.map(row => rows.indexOf(row)), q);
+    if (q === '长发') assert.deepEqual(actual.map(row => rows.indexOf(row)), [4, 6, 2, 5, 3, 1, 0]);
+    if (q === 'blue hair') assert.deepEqual(actual.map(row => rows.indexOf(row)), [8, 11]);
+  }
+}
+
 // 相关性分层固定，同层保持输入顺序；纯结构筛选不改变顺序。
 {
   const plan = parseSearchQuery('blue, eyes');
@@ -595,6 +625,26 @@ const { renderSearchFilters, setSearchUiActions, setupSearchUi } = await import(
   assert.match(searchableText(entry), /旧标题/, '失效前应命中同一对象的缓存');
   assert.equal(invalidateSearchableText(entry), true);
   assert.match(searchableText(entry), /新标题/);
+}
+
+// 字段检索与普通检索共用归一后的值，同时保留换行、英文边界和共创字段。
+{
+  let reads = 0;
+  const entry = {
+    title: 'Blue', communityId: 8, author: 'Alice', note: 'Sketch',
+    get tags() { reads++; return 'hair, artist_name'; },
+    characterPrompts: [{ prompt: 'stripes' }],
+  };
+  assert.equal(matchSearchPlan(entry, parseSearchQuery('prompt:hair')), true);
+  assert.equal(matchSearchPlan(entry, parseSearchQuery('blue hair')), false);
+  assert.equal(matchSearchPlan(entry, parseSearchQuery('blue, hair, alice, stripes')), true);
+  assert.equal(matchSearchPlan(entry, parseSearchQuery('blue, -sketch')), false);
+  assert.equal(matchSearchPlan(entry, { terms: ['blue\nhair'] }), true);
+  assert.equal(searchableText(entry), 'blue\nhair, artist name\nstripes\nalice\nsketch');
+  assert.equal(reads, 1);
+  invalidateSearchableText(entry);
+  assert.equal(matchSearchPlan(entry, parseSearchQuery('artist')), true);
+  assert.equal(reads, 2);
 }
 
 // 纯语法查询不应触碰 searchableText 的字段 getter。
@@ -664,6 +714,25 @@ try {
     assert.equal(state.codexCache.has('retry'), false);
     await assert.rejects(fetchCodex(meta), /offline/);
     assert.equal(calls, 2);
+  }
+
+  // 反向代理可能给 503 也带上 immutable；移除在途 Promise 并不能绕过浏览器的错误响应。
+  {
+    state.codexCache.clear();
+    const caches = [];
+    globalThis.fetch = async (url, options) => {
+      caches.push(options.cache);
+      return caches.length === 1
+        ? { ok: false, status: 503 }
+        : { ok: true, json: async () => ({ id: 'retry-site', title: 'Retry', entries: [] }) };
+    };
+    const meta = { id: 'retry-site' };
+    await assert.rejects(fetchCodex(meta), /503/);
+    const book = await fetchCodex(meta);
+    assert.strictEqual(await fetchCodex(meta), book);
+    state.codexCache.clear();
+    await fetchCodex(meta);
+    assert.deepEqual(caches, ['default', 'reload', 'default']);
   }
 
   // 外部源降级成功也不留缓存，下一次仍会优先重试外部源。

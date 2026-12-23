@@ -47,6 +47,12 @@ assert.equal(isContentBlocked({ ...entry, id: 'book-2' }), true, '旧 ID 合并�
 assert.equal(isContentBlocked({ ...entry, _srcCodexId: 'book' }), true, '跨书搜索和收藏回溯真实来源');
 assert.equal(isContentBlocked({ ...entry, _srcCodexId: 'other' }), false, '不同书同名 ID 不误伤');
 assert.equal(isContentBlocked({ ...entry, id: 'old-1', _srcCodexId: 'old' }), true, '旧法典别名兼容');
+const lateAlias = { ...entry, id: 'book-9' };
+assert.equal(isContentBlocked(lateAlias), false);
+state.codex.entryAliases = { ...state.codex.entryAliases, 'book-9': 'book-1' };
+assert.equal(isContentBlocked(lateAlias), true, '社区更新原位替换了词条别名时不可沿用旧阴性缓存');
+delete state.codex.entryAliases['book-9'];
+assert.equal(isContentBlocked(lateAlias), false);
 loadContentBlocking();
 assert.equal(isContentBlocked(entry), true, '刷新后保留');
 await setContentBlockingEnabled(false);

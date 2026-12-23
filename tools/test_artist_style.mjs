@@ -393,7 +393,7 @@ assert.equal(await invalidStyle.loadArtistStyles(), null);
 
 // 独立置顶的今日画师不应把目录提前滚到它原来的画风组。
 const codexUiSource = await readFile(new URL('../site/assets/app/codex-ui.js', import.meta.url), 'utf8');
-const spyStart = codexUiSource.indexOf('export function updateReadingSpy()');
+const spyStart = codexUiSource.indexOf('export function updateReadingSpy(');
 const spyEnd = codexUiSource.indexOf('\n/* 法典选择器的收起入口', spyStart);
 assert.ok(spyStart >= 0 && spyEnd > spyStart);
 const readingSpyBody = codexUiSource.slice(spyStart, spyEnd).replace('export function', 'function');
@@ -429,6 +429,30 @@ spyDeps.$ = selector => selector === '#tree' ? {
 new Function(...Object.keys(spyDeps), readingSpyBody + '\nupdateReadingSpy();')(...Object.values(spyDeps));
 assert.equal(spyResets, 1, '有搜索词或筛选时不套独立今日卡的阅读例外');
 assert.ok(searchRowQueries > 0, '搜索仍按结果的实际目录定位');
+
+// 目录收起期间跨过移动断点。重开后同一折叠父行的尺寸和位置也要重新读取。
+{
+  let closed = false, top = 420;
+  const marker = { hidden: true, style: { removeProperty(key) { delete this[key]; } } };
+  const row = { dataset: { path: 'parent' }, offsetParent: {}, closest: () => null,
+    getBoundingClientRect: () => ({ top, left: 0, width: 220, height: 36 }) };
+  const nav = { clientHeight: 700, scrollTop: 0, contains: () => false, closest: () => closed ? nav : null,
+    querySelector: selector => selector === '.tree-spy' ? marker : selector.includes('"parent"') ? row : null,
+    getBoundingClientRect: () => ({ top: 0, left: 0 }) };
+  const deps = { ...spyDeps, $: selector => selector === '#tree' ? nav : {},
+    state: { ...spyDeps.state, placements: [{ entry: { path: ['parent', 'leaf'] }, top: 0, height: 1200 }] },
+    document: {}, styleActive: () => false, isFeaturedEntry: () => false };
+  const update = new Function(...Object.keys(deps), readingSpyBody + '\nreturn updateReadingSpy;')(...Object.values(deps));
+  const viewport = { rawTop: 0, viewportHeight: 800 };
+  update(viewport);
+  assert.equal(marker.style.translate, '0px 420px');
+  closed = true;
+  top = 320;
+  update(viewport);
+  closed = false;
+  update(viewport);
+  assert.equal(marker.style.translate, '0px 320px');
+}
 
 // 画风接近预览摘要：纯内存格式化 post / 常用权重 / v5 像不像
 assert.deepEqual(

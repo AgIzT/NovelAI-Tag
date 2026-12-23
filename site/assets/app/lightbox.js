@@ -25,7 +25,7 @@ import {
 } from './original-capability.js';
 import { isEntryAccessBlocked, isR18gBlocked, showNsfwLockedHint, showR18gLockedHint } from './access.js';
 import { openReportDialog } from './report.js';
-import { isContentBlocked } from './content-blocking.js';
+import { blockingRevision, isContentBlocked } from './content-blocking.js';
 import { hideCard, promptBlockedEntry } from './content-blocking-ui.js';
 import { goBackFrom } from './browser-history.js';
 import { bindBackdropDismiss, isGlobalShortcutBlocked, trapFocus } from './modal.js';
@@ -126,24 +126,34 @@ function sameLightboxEntry(a, b) {
   return Boolean(a && b && a.id === b.id && lightboxEntrySourceId(a) === lightboxEntrySourceId(b));
 }
 
+// applyFilter 生成新列表，编辑器原地修改时会显式作废屏蔽缓存。
+// 只缓存当前浏览列表，调用者传入的临时数组可能还会被原地改写。
+const navigationLists = new WeakMap();
+function navigableEntries(list) {
+  const saved = navigationLists.get(list);
+  const { codex, codexes, allowNsfw, allowR18g } = state;
+  const revision = blockingRevision();
+  // 社区合图会原地更新书目的别名，可能令另一条记录也命中同一屏蔽键。
+  const communityAliases = codexes?.find(meta => meta.id === 'community')?.entryAliases;
+  if (list === state.list && saved && saved.codex === codex && saved.codexes === codexes
+      && saved.allowNsfw === allowNsfw && saved.allowR18g === allowR18g && saved.revision === revision && saved.communityAliases === communityAliases) {
+    return saved.entries;
+  }
+  const entries = list.filter(candidate =>
+    hasEntryImage(candidate) && !isEntryAccessBlocked(candidate) && !isContentBlocked(candidate));
+  if (list === state.list) navigationLists.set(list, { codex, codexes, allowNsfw, allowR18g, revision, communityAliases, entries });
+  return entries;
+}
+
 export function lightboxNavigationContext(entry = state.lightbox.entry, list = state.list) {
   if (!entry || !Array.isArray(list)) {
     return { entries: [], index: -1, position: 0, total: 0 };
   }
-  const entries = [];
-  let exactIndex = -1;
-  let equivalentIndex = -1;
-  // v5 画师词典一位画师只出一张卡；看的是这位的另一张例图时，翻页接着那张卡走
-  let artistIndex = -1;
-  for (const candidate of list) {
-    if (!hasEntryImage(candidate) || isEntryAccessBlocked(candidate) || isContentBlocked(candidate)) continue;
-    const index = entries.length;
-    entries.push(candidate);
-    if (candidate === entry) exactIndex = index;
-    else if (equivalentIndex < 0 && sameLightboxEntry(candidate, entry)) equivalentIndex = index;
-    else if (artistIndex < 0 && exactIndex < 0 && equivalentIndex < 0 && sameStyleArtist(candidate, entry)) artistIndex = index;
-  }
-  const index = exactIndex >= 0 ? exactIndex : equivalentIndex >= 0 ? equivalentIndex : artistIndex;
+  const entries = navigableEntries(list);
+  let index = entries.indexOf(entry);
+  if (index < 0) index = entries.findIndex(candidate => sameLightboxEntry(candidate, entry));
+  // 查看同一画师的另一张例图时，翻页仍接着画师卡走。
+  if (index < 0) index = entries.findIndex(candidate => sameStyleArtist(candidate, entry));
   if (index < 0) return { entries: [], index: -1, position: 0, total: 0 };
   return { entries, index, position: index + 1, total: entries.length };
 }
@@ -855,6 +865,7 @@ export function stepLightbox(delta) {
   const previousIndex = previous.index;
   const target = getLightboxStepTarget(delta, previous, state.list);
   if (!target) return false;
+  if (target.crossEntry && (isEntryAccessBlocked(target.entry) || isContentBlocked(target.entry))) return false;
   const previousSource = lbSourceImg;
   if (target.crossEntry) {
     clearTimeout(lbRecentTimer);

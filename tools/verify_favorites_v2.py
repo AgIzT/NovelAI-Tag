@@ -88,7 +88,11 @@ def run(base, out, cdp):
       d=qa.store.librarySnapshot();
       assert(d.items.length===12&&d.memberships.length===2,'multiple folders one item');
       assert(qa.view.countVisible(d.items.map(i=>i.key))===12,'all count');
-      assert([...document.querySelectorAll('.favorites-organize-row')].every(r=>r.getAttribute('aria-checked')==='true'),'both selected');
+      const rows=[...document.querySelectorAll('.favorites-organize-row')];
+      assert(rows.length===d.folders.length,'all preset and user folders present');
+      const selected=rows.filter(r=>r.getAttribute('aria-checked')==='true').map(r=>r.dataset.folderCheck);
+      assert(selected.length===2 && selected.includes(qa.folderA) && selected.includes(qa.folderB),'both new folders selected');
+      assert(rows.every(r=>r.getAttribute('aria-checked')===String(selected.includes(r.dataset.folderCheck))),'presets remain unchecked');
       await qa.closeOrganize();
       return {folders:d.folders.length,memberships:d.memberships.length};
     """)
@@ -145,11 +149,15 @@ def run(base, out, cdp):
     """)
     test('personal blocking and all count agree', """
       const e=qa.s.list[0],key=qa.fav.favKey(e);
-      qa.blocking.hideContentEntry(e); qa.app.applyFilter({transition:'none'});
+      assert((await qa.blocking.hideContentEntry(e)).ok,'hide committed');
+      qa.app.applyFilter({transition:'none'});
       assert(!qa.s.list.some(i=>qa.fav.favKey(i)===key),'blocked absent');
       assert(qa.view.countVisible(qa.store.librarySnapshot().items.map(i=>i.key))===11,'blocked count');
       assert(document.querySelector('[data-folder-id=""] .favorites-count').textContent==='11','rail count');
-      qa.blocking.restoreContentEntry(key);qa.app.applyFilter({transition:'none'});return true;
+      assert((await qa.blocking.restoreContentEntry(key)).ok,'restore committed');
+      qa.app.applyFilter({transition:'none'});
+      assert(qa.view.countVisible(qa.store.librarySnapshot().items.map(i=>i.key))===12,'restored count');
+      return true;
     """)
     ui.screenshot(cdp, out, 'desktop-folders')
 

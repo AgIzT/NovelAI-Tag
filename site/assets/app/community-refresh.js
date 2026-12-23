@@ -24,6 +24,7 @@ export function replaceCommunityEntries(view, community, { isFavorite = () => tr
       _siteSearchFailedSources: staticFailures + Number(Boolean(notice)),
       dataNotice: [staticNotice, notice].filter(Boolean).join('；'),
     }),
+    _communityPending: false,
     communityStamp: community.communityStamp,
     communityContentStamp: community.communityContentStamp || '',
     entries: [...view.entries.filter(entry => entry._srcCodexId !== COMMUNITY_CODEX_ID), ...entries],

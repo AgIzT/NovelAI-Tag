@@ -15,6 +15,7 @@ import { hasEntryImage, thumbUrl } from './media.js';
 import { requestRelayAction } from './tag-relay-action.js';
 import { clearInbox, normalizeRelayEntry, removeInboxEntry } from './tag-relay-core.js';
 import {
+  isRelayRailOpen,
   markRailDirty,
   railPaneRoot,
   setRailPaneRenderers,
@@ -41,11 +42,12 @@ let relayBound = false;
 let warehouseRoot = null;
 let sourceMode = 'inbox';
 let favorites = null;
-let favoritesLoading = false;
+let favoritesRequest = null;
 let favoritesFailed = false;   // 加载失败时空态要说失败，不能说「还没有收藏」
-let favoritesGeneration = 0;
-let favoritesReloadPending = false;
 let favoritesReloadQueued = false;
+let renderedFavorites = null;
+const SHELF_BATCH = 36;
+let appendFrame = 0;
 let shelfFrame = 0;
 let shelfMotion = null;
 let mobileShelfQuery;
@@ -151,30 +153,38 @@ function measureShelf() {
   const toggle = relayScope().querySelector('#relayShelfToggle');
   if (!list || !panel || !toggle) return;
   if (mobileShelfQuery?.matches) {
-    for (const node of list.children) { node.inert = false; node.removeAttribute('aria-hidden'); }
+    for (const node of list.querySelectorAll('[aria-hidden="true"][inert]')) {
+      node.inert = false;
+      node.removeAttribute('aria-hidden');
+    }
     toggle.hidden = true;
+    scheduleMoreFavorites();
     return;
   }
   if (!list.hidden && !list.clientWidth) return;
   const items = list.hidden ? [] : [...list.children];
-  const rows = [...new Set(items.map(node => node.offsetTop))].sort((a, b) => a - b);
+  // 先读后写。逐个交错写 inert 再读 offsetTop 会强制重复重算样式。
+  const tops = items.map(node => node.offsetTop);
+  const rows = [...new Set(tops)].sort((a, b) => a - b);
   const cutoff = rows[1] ?? rows[0] ?? 0;
   if (rows.length <= 2) warehouseRoot.classList.add('is-peek');
   const peek = warehouseRoot.classList.contains('is-peek');
   let bottom = 0;
-  for (const node of items) {
-    const clipped = peek && node.offsetTop > cutoff;
+  for (let i = 0; i < items.length && tops[i] <= cutoff; i++) bottom = Math.max(bottom, tops[i] + items[i].offsetHeight);
+  items.forEach((node, i) => {
+    const clipped = peek && tops[i] > cutoff;
+    if (node.inert === clipped) return;
     node.inert = clipped;
     if (clipped) node.setAttribute('aria-hidden', 'true');
     else node.removeAttribute('aria-hidden');
-    if (node.offsetTop <= cutoff) bottom = Math.max(bottom, node.offsetTop + node.offsetHeight);
-  }
+  });
   panel.style.setProperty('--relay-shelf-peek-height', `${bottom + 2}px`);
   toggle.hidden = rows.length <= 2;
   toggle.setAttribute('aria-expanded', String(!peek));
   const label = peek ? '展开素材' : '收起素材';
   toggle.setAttribute('aria-label', label); toggle.title = label;
   if (peek) { list.scrollTop = 0; panel.scrollTop = 0; }
+  else scheduleMoreFavorites();
 }
 function scheduleShelfMeasure() {
   cancelAnimationFrame(shelfFrame);
@@ -319,61 +329,77 @@ function sourceItem(entry, { removable = true, activeKeys = activeChannelSourceK
    那是因为独立页的 state 是空壳。并进主站后这些全是活的，照搬会在用户点一下
    「收藏」页签的瞬间冲掉正在跑的法典索引和收藏集。所以引导那半段整段删掉，
    只留下「收藏词条 → 中转站快照」的映射。 */
+function favoriteChip(entry, codex, activeKeys) {
+  const sourceId = String(entry._srcCodexId || '').trim();
+  const meta = findCodexMeta(sourceId);
+  let image = '';
+  try {
+    if (hasEntryImage(entry)) image = thumbUrl(entry, codex);
+  } catch { /* 图片不可用时仍可使用素材 */ }
+  const path = Array.isArray(entry._srcPath) ? entry._srcPath : (entry.path || []);
+  const snapshot = normalizeRelayEntry({
+    ...entry, codexId: sourceId, entryId: entry.id,
+    book: entry._srcCodexTitle || meta?.selectorTitle || meta?.title || '',
+    path, image,
+    access: { nsfw: meta?.nsfw === true || isEntryNsfw(entry), r18g: isR18gEntry({ ...entry, path }) },
+  });
+  return sourceItem(snapshot, { removable: false, activeKeys });
+}
+
+// 标题长短决定真实换行，不能按固定列数估高。滚动和键盘焦点靠近末尾时才追加下一段，
+// 不替换已有芯片，保留焦点、参与拖放的节点与当前滚动位置。
+function scheduleMoreFavorites() {
+  if (appendFrame || !renderedFavorites || renderedFavorites !== favorites) return;
+  appendFrame = requestAnimationFrame(() => {
+    appendFrame = 0;
+    if (sourceMode !== 'favorites' || !favorites || renderedFavorites !== favorites || !isRelayRailOpen()) return;
+    if (!mobileShelfQuery.matches && warehouseRoot.classList.contains('is-peek')) return;
+    const list = warehouseRoot.querySelector('#relaySourceList');
+    const viewport = mobileShelfQuery.matches ? warehouseRoot.querySelector('#relaySourcePanel') : list;
+    const start = list.children.length;
+    if (start >= favorites.entries.length || !viewport.clientHeight) return;
+    if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 280) return;
+    const active = activeChannelSourceKeys();
+    list.append(...favorites.entries.slice(start, start + SHELF_BATCH).map(entry => favoriteChip(entry, favorites, active)));
+    scheduleMoreFavorites();
+  });
+}
+
 async function loadFavorites() {
-  if (favorites !== null) return;
-  if (favoritesLoading) {
-    favoritesReloadPending = true;
-    return;
-  }
-  const generation = favoritesGeneration;
-  favoritesLoading = true;
+  if (favorites || favoritesRequest || !isRelayRailOpen() || sourceMode !== 'favorites') return;
+  const controller = new AbortController();
+  favoritesRequest = controller;
   renderWarehouse();
   try {
-    const codex = await buildFavoritesCodex();
-    const loaded = codex.entries.map(entry => {
-      const sourceId = String(entry._srcCodexId || '').trim();
-      const meta = findCodexMeta(sourceId);
-      let image = '';
-      try {
-        if (hasEntryImage(entry)) image = thumbUrl(entry, codex);
-      } catch {
-        image = '';
-      }
-      const path = Array.isArray(entry._srcPath) ? entry._srcPath : (entry.path || []);
-      return normalizeRelayEntry({
-        ...entry,
-        codexId: sourceId,
-        entryId: entry.id,
-        book: entry._srcCodexTitle || meta?.selectorTitle || meta?.title || '',
-        path,
-        image,
-        access: { nsfw: meta?.nsfw === true || isEntryNsfw(entry), r18g: isR18gEntry({ ...entry, path }) },
-      });
-    });
-    if (generation === favoritesGeneration) { favorites = loaded; favoritesFailed = false; }
-  } catch (error) {
-    console.warn('[tag-relay] 收藏素材加载失败', error);
-    if (generation === favoritesGeneration) {
-      favorites = [];
-      favoritesFailed = true;
-      toast('收藏加载失败，刷新页面重试', '!');
+    const codex = await buildFavoritesCodex({ signal: controller.signal });
+    if (!controller.signal.aborted) {
+      favorites = codex;
+      favoritesFailed = Boolean(codex._favoritesFailedCount);
     }
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    console.warn('[tag-relay] 收藏素材加载失败', error);
+    favoritesFailed = true;
+    toast('收藏加载失败，重新进入收藏可重试', '!');
   } finally {
-    favoritesLoading = false;
-    renderWarehouse();
-    if (favoritesReloadPending || generation !== favoritesGeneration) {
-      favoritesReloadPending = false;
-      favorites = null;
-      void loadFavorites();
+    if (favoritesRequest === controller) {
+      favoritesRequest = null;
+      renderWarehouse();
     }
   }
 }
 
-function invalidateFavorites() {
+function resetFavorites() {
+  favoritesRequest?.abort();
+  favoritesRequest = null;
+  favoritesFailed = false;
   favorites = null;
-  favoritesGeneration += 1;
-  if (favoritesLoading) favoritesReloadPending = true;
-  if (sourceMode !== 'favorites' || favoritesLoading || favoritesReloadQueued) return;
+  renderedFavorites = null;
+}
+
+function invalidateFavorites() {
+  resetFavorites();
+  if (sourceMode !== 'favorites' || favoritesReloadQueued) return;
   /* storage / CustomEvent listeners run in registration order.主站更新 state.favs
      的监听可能排在本模块之后；延到当前事件派发结束，避免用旧集合构建收藏列。 */
   favoritesReloadQueued = true;
@@ -400,12 +426,8 @@ function setSourceMode(next) {
   if (panel && activeTab) panel.setAttribute('aria-label', activeTab.dataset.sourceLabel || activeTab.textContent.trim());
   /* 每次切过来都重建：favorites.js 的 emitFavoritesChanged 只覆盖得到订阅的场景，
      缓存着仍可能显示上一次的收藏。buildFavoritesCodex 用的是已缓存的法典，重建很便宜。 */
-  if (next === 'favorites') {
-    favorites = null;
-    favoritesGeneration += 1;
-  }
+  resetFavorites();
   renderWarehouse();
-  if (next === 'favorites') void loadFavorites();
   animateUi(panel, [{ opacity: .35, translate: `${direction * 12}px 0` }, { opacity: 1, translate: '0 0' }]);
 }
 
@@ -417,10 +439,23 @@ function renderWarehouse({ motion = true } = {}) {
   const status = warehouseRoot.querySelector('#relaySourceStatus');
   if (!list || !empty) return;
   const fav = sourceMode === 'favorites';
+  if (fav && !favorites && !favoritesRequest && !favoritesFailed && isRelayRailOpen()) {
+    void loadFavorites();
+    return;
+  }
+  const favoritesLoading = Boolean(favoritesRequest);
   /* inbox 的规范顺序已是新的在前（schema v2），这里不再反转 */
-  const items = fav ? (favorites || []) : relayInbox();
-  const activeKeys = activeChannelSourceKeys();
-  renderRelayList(list, items.map(entry => sourceItem(entry, { removable: !fav, activeKeys })), { group: sourceMode, motion });
+  const items = fav ? (favorites?.entries || []) : relayInbox();
+  list.dataset.total = String(items.length);
+  if (fav && favorites && favorites === renderedFavorites) {
+    syncShelfInPlanMarks();
+  } else {
+    const activeKeys = activeChannelSourceKeys();
+    const nodes = fav ? items.slice(0, SHELF_BATCH).map(entry => favoriteChip(entry, favorites, activeKeys))
+      : items.map(entry => sourceItem(entry, { activeKeys }));
+    renderRelayList(list, nodes, { group: sourceMode, motion });
+    renderedFavorites = fav ? favorites : null;
+  }
   empty.hidden = items.length !== 0 || (fav && favoritesLoading);
   /* 空态一屏化后压成一行纯文本（原先是 b + small 两行，占地方）。 */
   empty.textContent = fav
@@ -428,7 +463,8 @@ function renderWarehouse({ motion = true } = {}) {
     : '还没有复制过词条。复制的提示词会自动出现在这里。';
   /* 条数长在页签徽标上（说的就是那一格里有多少条）；这行只留"正在读取"这类真状态，
      空着就不占位（CSS :empty）。原先它和栏头那份「N 条」是同一个数字的第二遍。 */
-  if (status) status.textContent = fav && favoritesLoading ? '正在读取跨法典收藏…' : '';
+  if (status) status.textContent = fav && favoritesLoading ? '正在读取跨法典收藏…'
+    : fav && favoritesFailed && items.length ? '部分来源未加载，重新进入收藏可重试' : '';
   const inboxCount = relayScope().querySelector('#relayInboxCount');
   if (inboxCount) {
     const total = relayInbox().length;
@@ -486,7 +522,14 @@ function bindWarehouse() {
   document.addEventListener('pointerdown', event => {
     if (mobileShelfQuery.matches && warehouseRoot.classList.contains('is-mobile-open') && !warehouseRoot.contains(event.target)) setMobileShelf(false);
   });
-  relayScope().addEventListener('relayclose', () => setMobileShelf(false));
+  relayScope().addEventListener('relayclose', () => {
+    setMobileShelf(false);
+    if (favoritesRequest) resetFavorites();
+  });
+  for (const id of ['#relaySourceList', '#relaySourcePanel']) {
+    warehouseRoot.querySelector(id).addEventListener('scroll', scheduleMoreFavorites, { passive: true });
+  }
+  warehouseRoot.querySelector('#relaySourceList').addEventListener('focusin', scheduleMoreFavorites);
   setMobileShelf(false);
   /* 货架默认收起（is-peek），只露前两行；这颗钮来回切。 */
   const zone = warehouseRoot;

@@ -144,7 +144,8 @@ export function normalizeLibrary(value, { codexes = [], now = new Date() } = {})
     }
     const item = { key, addedAt: iso(raw.addedAt), note: '' };
     mergeItemNotes(item, raw);
-    if (iso(raw.importedAt)) item.importedAt = iso(raw.importedAt);
+    const importedAt = iso(raw.importedAt);
+    if (importedAt) item.importedAt = importedAt;
     const snap = normalizeSnapshot(raw.snap);
     if (snap) item.snap = snap;
     if (!itemMap.has(key)) itemMap.set(key, item);
@@ -218,9 +219,10 @@ export function parseStoredLibraryDocument(raw, codexes = []) {
     fail('CORRUPT', '收藏数据无法读取，先导出备份再恢复。');
   }
   // 身份错误不能由 normalize 的容错悄悄删掉后写回。脏字段可修复，收藏本身必须保留。
+  const lookup = createCodexLookup(codexes);
   for (const item of value.items) {
     if (!item || typeof item !== 'object') fail('CORRUPT', '收藏数据无法读取，先导出备份再恢复。');
-    try { canonicalLibraryKey(item.key, codexes); } catch {
+    try { canonicalLibraryKey(item.key, lookup); } catch {
       fail('CORRUPT', '收藏数据无法读取，先导出备份再恢复。');
     }
   }
@@ -404,17 +406,20 @@ export function parseLibraryBackup(value, codexes = []) {
   const sourceItems = raw.favorites.atlas.map(item => ({
     ...item, key: item.codexId + ':' + item.entryId,
   }));
-  const originalKeys = new Set(sourceItems.map(item => canonicalLibraryKey(item.key, codexes)));
+  const lookup = createCodexLookup(codexes);
+  const rawKeys = new Set(sourceItems.map(item => canonicalLibraryKey(item.key, lookup)));
   for (const ref of base.favorites.atlas) {
     const key = ref.codexId + ':' + ref.entryId;
-    if (!originalKeys.has(key)) sourceItems.push({ key, addedAt: null, note: '' });
+    if (!rawKeys.has(key)) {
+      sourceItems.push({ key, addedAt: null, note: '' });
+      rawKeys.add(canonicalLibraryKey(key, lookup));
+    }
   }
-  const rawKeys = new Set(sourceItems.map(item => canonicalLibraryKey(item.key, codexes)));
   const rawFolderIds = new Set(raw.folders.map(folder => folder.id));
   if (rawFolderIds.size !== raw.folders.length) throw new FavoritesBackupError('INVALID_FOLDER', '备份中的收藏夹标识重复');
   for (const relation of raw.memberships) {
     if (!isRecord(relation) || !rawFolderIds.has(relation.folderId)
-        || !rawKeys.has(canonicalLibraryKey(relation.itemKey, codexes))) {
+        || !rawKeys.has(canonicalLibraryKey(relation.itemKey, lookup))) {
       throw new FavoritesBackupError('INVALID_MEMBERSHIP', '备份中的收藏夹归属无效');
     }
   }
@@ -453,25 +458,25 @@ export function createLibraryRestorePlan({
   if (mode === 'replace') {
     nextLibrary = { ...incoming, libraryId: current.libraryId, updatedAt: current.updatedAt };
     // V1 没有时间与备注；重复恢复同一旧备份保留已导入条目的元数据。
-    if (backup.version === 1) nextLibrary.items = incoming.items.map(item => {
-      const existing = current.items.find(candidate => candidate.key === item.key);
-      return existing ? { ...existing } : item;
-    });
+    if (backup.version === 1) {
+      const existing = new Map(current.items.map(item => [item.key, item]));
+      nextLibrary.items = incoming.items.map(item => existing.has(item.key) ? { ...existing.get(item.key) } : item);
+    }
     if (current.migratedFrom) nextLibrary.migratedFrom = current.migratedFrom;
     if (current.presetsSeeded) nextLibrary.presetsSeeded = current.presetsSeeded;
     else delete nextLibrary.presetsSeeded;
   } else {
     nextLibrary = normalizeLibrary(current, { codexes });
-    const items = new Set(libraryKeys(nextLibrary));
+    const items = new Map(nextLibrary.items.map(item => [item.key, item]));
     for (const item of incoming.items) {
-      if (items.has(item.key)) {
-        const existing = nextLibrary.items.find(candidate => candidate.key === item.key);
+      const existing = items.get(item.key);
+      if (existing) {
         mergeItemNotes(existing, item);
         if (!existing.snap && item.snap) existing.snap = item.snap;
         continue;
       }
       nextLibrary.items.push(item);
-      items.add(item.key);
+      items.set(item.key, item);
     }
     const folderIds = new Map();
     for (const folder of incoming.folders) {
@@ -482,9 +487,17 @@ export function createLibraryRestorePlan({
       const created = createFolder(nextLibrary, folder.name, { id, now: folder.createdAt });
       folderIds.set(folder.id, created.id);
     }
-    for (const membership of incoming.memberships) {
-      setFolderMembership(nextLibrary, [membership.itemKey], folderIds.get(membership.folderId), true,
-        { now: membership.addedAt });
+    // 两个输入都已规范化。按重映射后的夹 ID 去重，不为每条归属重扫整库。
+    const members = new Map(nextLibrary.folders.map(folder => [folder.id, new Set()]));
+    for (const row of nextLibrary.memberships) members.get(row.folderId).add(row.itemKey);
+    for (const { itemKey, folderId: originalId, addedAt } of incoming.memberships) {
+      const folderId = folderIds.get(originalId);
+      const group = members.get(folderId);
+      if (!group) fail('FOLDER_MISSING', '这个收藏夹已删除，选择另一个收藏夹。');
+      if (!items.has(itemKey)) fail('ITEM_MISSING', '部分收藏已移除，重新选择后再整理。');
+      if (group.has(itemKey)) continue;
+      group.add(itemKey);
+      nextLibrary.memberships.push({ itemKey, folderId, addedAt });
     }
     nextLibrary = normalizeLibrary(nextLibrary, { codexes });
   }
@@ -505,4 +518,44 @@ export function createLibraryRestorePlan({
     hasChanges: JSON.stringify(current) !== JSON.stringify(nextLibrary)
       || JSON.stringify(base.current.community) !== JSON.stringify(base.next.community),
   };
+}
+
+function stableJson(value) {
+  return JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
+}
+
+// 只比较覆盖会删除或替换的旧对象；同数量换身份、改备注和改归类都需要重新确认。
+// 顶层更新时间不属于损失对象，保留下来的相同对象也不使确认过期。
+export function createReplaceReview({ plan, currentLibrary } = {}) {
+  const replaced = (current, next, identity) => {
+    const retained = new Map(next.map(item => [identity(item), stableJson(item)]));
+    return current.filter(item => retained.get(identity(item)) !== stableJson(item))
+      .sort((a, b) => identity(a) < identity(b) ? -1 : identity(a) > identity(b) ? 1 : 0);
+  };
+  const nextCommunity = new Set(plan.next.community);
+  return stableJson({
+    items: replaced(currentLibrary.items, plan.nextLibrary.items, item => item.key),
+    folders: replaced(currentLibrary.folders, plan.nextLibrary.folders, folder => folder.id),
+    memberships: replaced(currentLibrary.memberships, plan.nextLibrary.memberships,
+      member => JSON.stringify([member.itemKey, member.folderId])),
+    community: plan.current.community.filter(id => !nextCommunity.has(id)).sort(),
+  });
+}
+
+// 预览只交付界面需要的摘要，不让两份完整的候选库驻留在主线程。
+// 真正恢复时，store 在写锁内重新建计划、验证覆盖损失，不能直接提交预览。
+export function previewLibraryRestore({ backup, currentLibrary, currentCommunityIds, codexes, preserveCommunity }) {
+  const plans = {}, errors = {};
+  for (const mode of ['merge', 'replace']) {
+    try {
+      const plan = createLibraryRestorePlan({ backup, currentLibrary, currentCommunityIds, codexes, preserveCommunity, mode });
+      const { stats, hasChanges } = plan;
+      plans[mode] = { mode, stats, hasChanges };
+      if (mode === 'replace') plans[mode].replaceReview = createReplaceReview({ plan, currentLibrary });
+    } catch (error) {
+      errors[mode] = { code: error.code, message: error.message };
+    }
+  }
+  return { plans, errors };
 }

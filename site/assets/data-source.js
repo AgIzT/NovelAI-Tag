@@ -313,38 +313,39 @@ function normalizeBatchRequest(request) {
   };
 }
 
-async function fetchSourceResult(spec, source, primaryError = null) {
+async function fetchSourceResult(spec, source, primaryError = null, signal) {
   try {
     return {
-      ...await readSource(spec.path, source, primaryError || source.degraded ? 'no-store' : spec.cache),
+      ...await readSource(spec.path, source, primaryError || source.degraded ? 'no-store' : spec.cache, signal),
       source: primaryError ? 'proxy-fallback' : sourceLabel(source), release: source.release,
       ...(primaryError ? { error: primaryError } : {}),
     };
   } catch (error) {
-    if (!spec.hasFallbackValue) throw error;
+    if (signal?.aborted || !spec.hasFallbackValue) throw error;
     return { data: spec.fallbackValue, source: sourceLabel(source), url: joinBase(source.baseUrl, spec.path), release: source.release, error };
   }
 }
 
 /* 启动数据按批次决定通道：公网 codexes/media 失败时丢弃本批结果，
    再从同 release 的 Pages 代理完整重读，不能切回其它 current。 */
-export async function fetchDataJsonBatch(requests) {
+export async function fetchDataJsonBatch(requests, { signal } = {}) {
   const specs = Array.from(requests || [], normalizeBatchRequest);
-  const source = await initializeDataSource();
-  if (source.mode !== 'r2') return Promise.all(specs.map(spec => fetchSourceResult(spec, source)));
-  const primary = await Promise.allSettled(specs.map(spec => readSource(spec.path, source, spec.cache)));
+  const source = await awaitShared(initializeDataSource(), signal);
+  if (source.mode !== 'r2') return Promise.all(specs.map(spec => fetchSourceResult(spec, source, null, signal)));
+  const primary = await Promise.allSettled(specs.map(spec => readSource(spec.path, source, spec.cache, signal)));
+  signal?.throwIfAborted();
   const demotingFailure = primary.findIndex((result, index) => result.status === 'rejected' && DEMOTING_PATHS.has(specs[index].path));
   if (demotingFailure >= 0 || activeSource !== source) {
     const error = demotingFailure >= 0 ? primary[demotingFailure].reason : activeSource.error || new Error('R2 data source changed during batch loading');
     console.warn('R2 bootstrap data unavailable; reloading the same release through Pages.', error);
     const proxy = activeSource === source ? proxySourceForRelease(source, error) : activeSource;
-    return Promise.all(specs.map(spec => fetchSourceResult(spec, proxy, error)));
+    return Promise.all(specs.map(spec => fetchSourceResult(spec, proxy, error, signal)));
   }
   const proxy = sameReleaseProxy(source);
   return Promise.all(primary.map((result, index) => {
     if (result.status === 'fulfilled') return { ...result.value, source: 'r2', release: source.release };
     console.warn(`R2 data file unavailable; using the Pages proxy: ${specs[index].path}`, result.reason);
-    return fetchSourceResult(specs[index], proxy, result.reason);
+    return fetchSourceResult(specs[index], proxy, result.reason, signal);
   }));
 }
 

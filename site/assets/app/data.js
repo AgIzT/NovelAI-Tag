@@ -10,24 +10,39 @@ import { codexMatches } from './initial-codex.js';
 import { COMMUNITY_CODEX_ID, communityImagePrompts, communitySource, withCommunityCodex } from './community-codex.js';
 
 const EMPTY_ABOUT = { links: [], tips: [], credits: [] };
+const failedCodexReads = new Set();
 const codexLoads = new WeakMap(); // 共享 Promise → 请求与消费者；取消一个视图不打断其它视图
 
-/* 这三个 JSON 走的是 release 锁定地址（data-source.js 把 baseUrl 拼成 .../releases/<release>/，
+/* 书目、媒体配置与关于资料走的是 release 锁定地址（data-source.js 把 baseUrl 拼成 .../releases/<release>/，
    服务端对 release 路径发 immutable），内容不可能就地变——发布新数据 = 指针换 release = 换 URL。
    所以这里**不能再压 no-store**：那等于每次进站都重下一遍恒定不变的内容，纯浪费首屏时间。
    新鲜度由 current.json 指针保证（initializeDataSource 对它固定 no-store），
    且 fetchSourceResult 在回退/降级链路上仍会强制 no-store，安全网没动。 */
-export async function loadBootstrapData() {
-  const [indexResult, mediaResult, aboutResult] = await fetchDataJsonBatch([
+export async function loadBootstrapData(signal) {
+  const [indexResult, mediaResult] = await fetchDataJsonBatch([
     { path: 'codexes.json' },
     { path: 'media.json', fallbackValue: {} },
-    { path: 'about.json', fallbackValue: EMPTY_ABOUT },
-  ]);
+  ], { signal });
   return {
     codexes: withCommunityCodex(indexResult.data, { localEdition: globalThis.document?.body?.classList.contains('local-edition') }),
     media: mediaResult.data || {},
-    about: aboutResult.data || EMPTY_ABOUT,
   };
+}
+
+// 核心批次选好通道后再认领预热的关于资料。即使它不返回，选书和收藏也可用。
+export async function loadAboutData() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    // 这份资料已拆出核心批次，仍须沿用同一 release 和降级后的强制重读策略。
+    const cache = getDataSource().degraded ? 'no-store' : 'default';
+    return await fetchDataJson('about.json', { signal: controller.signal, cache }) || EMPTY_ABOUT;
+  } catch (error) {
+    console.warn('关于资料暂时不可用', error);
+    return EMPTY_ABOUT;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function waitForCodex(promise, key, signal) {
@@ -71,7 +86,9 @@ export async function fetchCodex(meta, { signal, force = false, afterCurrent = f
       if (meta.dataUrl) {
         data = await fetchJson(meta.dataUrl, 'no-store', requestSignal);
       } else {
-        const result = await fetchDataJsonResult(`${meta.id}.json`, { signal: requestSignal });
+        // 即使上游误给 503 附上长缓存，用户重试也要真的发请求。成功书仍共享原请求与缓存。
+        const cache = failedCodexReads.has(key) ? 'reload' : 'default';
+        const result = await fetchDataJsonResult(`${meta.id}.json`, { signal: requestSignal, cache });
         data = result.data;
         if (result.source === 'r2') {
           sourceMeta = { ...meta, dataStatus: 'R2 数据', dataRelease: result.release };
@@ -117,12 +134,18 @@ export async function fetchCodex(meta, { signal, force = false, afterCurrent = f
   const cached = load.then(
     ({ codex, shouldCache }) => {
       request.settled = true;
-      if (!shouldCache && state.codexCache.get(key) === cached) state.codexCache.delete(key);
+      if (state.codexCache.get(key) === cached) {
+        failedCodexReads.delete(key);
+        if (!shouldCache) state.codexCache.delete(key);
+      }
       return codex;
     },
     error => {
       request.settled = true;
-      if (state.codexCache.get(key) === cached) state.codexCache.delete(key);
+      if (state.codexCache.get(key) === cached) {
+        if (!requestSignal.aborted && !meta.dataUrl) failedCodexReads.add(key);
+        state.codexCache.delete(key);
+      }
       throw error;
     },
   );

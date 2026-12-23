@@ -30,7 +30,7 @@ await store.ensureLibrary();
 const animations = [];
 globalThis.__favoritesRuntimeTest = { state, lookupSources, lookupArguments, emittedChanges, messages, library, store, stores, animations };
 
-const coreImport = /import \{\s*atlasFavoriteStorageKeys,\s*createCodexLookup,\s*\} from '\.\/favorites-backup-core\.js';/;
+const coreImport = /import \{\s*atlasFavoriteKey,\s*atlasFavoriteStorageKeys,\s*createCodexLookup,\s*\} from '\.\/favorites-backup-core\.js';/;
 const favoritesSource = (await readFile(favoritesUrl, 'utf8'))
   .replace("import { state } from './state.js';", 'const state = globalThis.__favoritesRuntimeTest.state;')
   .replace("import { toast } from './feedback.js';", 'const toast = (...args) => globalThis.__favoritesRuntimeTest.messages.push(args);')
@@ -57,6 +57,7 @@ const createCodexLookup = codexes => {
   globalThis.__favoritesRuntimeTest.lookupSources.push(codexes);
   return lookup;
 };
+const atlasFavoriteKey = (favorite, lookup) => favorite.codexId + ':' + favorite.entryId;
 const atlasFavoriteStorageKeys = (favorite, lookup) => {
   globalThis.__favoritesRuntimeTest.lookupArguments.push(lookup);
   return [favorite.codexId + ':' + favorite.entryId];

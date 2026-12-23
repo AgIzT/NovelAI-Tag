@@ -9,7 +9,7 @@ const unloadRegistration = source.split('\n').find(line => line.includes("window
 assert.ok(unloadRegistration, '测试必须执行生产 beforeunload 的真实注册语句');
 const node = (tag = 'div') => ({
   tag, children: [], hidden: false, textContent: '', value: '', disabled: false,
-  classList: { add() {} }, setAttribute() {},
+  classList: { add() {}, toggle() {} }, setAttribute() {},
   append(...items) { this.children.push(...items); },
   replaceChildren(...items) { this.children = items; },
 });
@@ -31,7 +31,7 @@ function fixture({ issue = 'conflict', globalIssue = null, localRevision = 0 } =
   const editor = {
     loadPlan(plan) { session = structuredClone(plan); },
     getSnapshot() { return structuredClone(session); },
-    getSession() { return session; },
+    getSession() { return { channel: 'positive', ...session }; },
   };
   const deps = {
     ...v4, state: { codex: null }, toast() {}, getRelayStorageIssue: () => storageIssue,

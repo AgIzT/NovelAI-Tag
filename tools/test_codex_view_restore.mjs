@@ -7,6 +7,8 @@ const start = source.indexOf('function renderCodexView(');
 const end = source.indexOf('\nfunction commitCodexView(', start);
 assert.ok(start >= 0 && end > start);
 const renderSource = source.slice(start, end);
+const installStart = source.indexOf('function installRefreshedCodex(');
+const installSource = installStart < 0 ? '' : source.slice(installStart, source.indexOf('async function refreshCommunityView(', installStart));
 const communityStart = source.indexOf('function unavailableCommunityCodex(');
 const communityEnd = source.indexOf('function reconcileCommunityView(', communityStart);
 assert.ok(communityStart >= 0 && communityEnd > communityStart);
@@ -18,6 +20,7 @@ function harness() {
   const opened = [];
   let urlEntry = '';
   let snapshot = null;
+  let renderedRoute = null, cancellations = 0;
   const nodes = new Map();
   const noop = () => {};
   const deps = {
@@ -28,7 +31,10 @@ function harness() {
       return nodes.get(key);
     },
     isCodexLocked: () => false,
-    closeLightbox: noop,
+    closeLightbox: ({ immediate }) => { assert.equal(immediate, true); state.lightbox.entry = null; },
+    isContentBlocked: () => false, isEntryAccessBlocked: entry => Boolean(entry.nsfw),
+    renderLightbox: noop, refreshLightboxNavigation: noop,
+    stopFavoritesLoad: () => { cancellations++; },
     primeResourceHints: noop,
     COMMUNITY_CODEX_ID: 'community', COMMUNITY_META: { id: 'community' }, syncCommunityActions: noop, syncCodexPickerCounts: noop,
     communitySource: { peek: () => snapshot },
@@ -59,12 +65,13 @@ function harness() {
     let communityDeferredDeepLink = null;
     let favoritesFolderHistoryActive = false;
     ${communitySource}
+    ${installSource}
     ${renderSource}
     return { renderCodexView, nextLoad: () => ++codexLoadSeq };
   `)(...Object.values(deps));
   const codex = { id: 'site-search', title: 'search', tree: [] };
   const render = (autoOpenEntry = true, book = codex) => api.renderCodexView(book, 1, {
-    options: { autoOpenEntry },
+    options: { autoOpenEntry, onViewRendered: value => { renderedRoute = value; } },
     parentScrollY: 0,
     enterView: noop,
     selectedCodexId: book => book.id,
@@ -75,15 +82,25 @@ function harness() {
     resolveQuery: () => '',
     resolveFilters: () => [],
   });
-  return { state, opened, timers, render, nextLoad: api.nextLoad, setEntry: entry => { urlEntry = entry; },
+  return { state, opened, timers, render, renderedRoute: () => renderedRoute, cancellations: () => cancellations, nextLoad: api.nextLoad, setEntry: entry => { urlEntry = entry; },
     setSnapshot: book => { snapshot = book; } };
 }
 
+for (const id of ['favorites', 'site-search']) {
+  const test = harness();
+  const entry = { communityId: '1234abcd', images: [{}] };
+  test.state.codex = { id, communityStamp: 'old', entries: [entry] };
+  test.state.lightbox.entry = entry;
+  test.render(false, { id, view: id, communityStamp: 'new', entries: [{ ...entry, nsfw: true }] });
+  assert.equal(test.state.lightbox.entry, null, '重开同一聚合视图时同步撤下已失权的社区详情');
+}
 {
   const test = harness();
   test.render();
   test.timers[0]();
   assert.deepEqual(test.opened, ['old-example'], '当前深链正常打开');
+  assert.deepEqual(test.renderedRoute(), { entry: 'old-example' }, '只向启动入口回报已实际渲染的路由');
+  assert.equal(test.cancellations(), 1, '切出收藏后停止增量来源');
 }
 {
   const test = harness();

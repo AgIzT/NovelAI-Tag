@@ -5,6 +5,7 @@ import { captureAtlasRoute, syncUrlState } from './router.js';
 import { normalizeCodexRoutePath } from './codex-route-compat.js';
 import { firstUnlockedCodex, isCodexLocked, isEntryNsfw, isNsfwPathSegment, isR18gEntry, showNsfwLockedHint, showR18gLockedHint } from './access.js';
 import { toast } from './feedback.js';
+import { yieldToInput } from './view-work.js';
 import { findCodexMeta, fetchCodex, resolveUpdateFilter, updateFilterDefinitions } from './data.js';
 import { canonicalizeAtlasFavorite } from './favorites-backup-core.js';
 import { getBlockingPreferences, isContentBlocked } from './content-blocking.js';
@@ -489,6 +490,8 @@ async function renderBrowseIntent(current, action, options = {}) {
   await action({ ...options, autoOpenEntry: false, isCurrent, onViewRendered: () => {
     rendered = { version: getHistoryNavigationVersion(), route: JSON.stringify(captureAtlasRoute()) };
   } });
+  // 跨书已提交目录和卡片，先交还一轮输入，再定位目标卡并开灯箱。后退/换路后不补开。
+  if (current() && rendered && options.transition === 'detail') await yieldToInput();
   return Boolean(current() && rendered && rendered.version === getHistoryNavigationVersion()
     && rendered.route === JSON.stringify(captureAtlasRoute()));
 }

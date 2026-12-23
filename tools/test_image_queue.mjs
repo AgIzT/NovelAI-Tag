@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 const { createImageQueue } = await import('../site/assets/app/image-queue.js');
 
-function harness({ visibleLimit = 2, prefetchLimit = 1, stalledMs = 1000, canPrefetch } = {}) {
+function harness({ visibleLimit = 2, prefetchLimit = 1, stalledMs = 1000, canPrefetch, dense = false } = {}) {
   const band = { top: 0, bottom: 1000 };
   let clock = 0;
   const timers = new Map();
@@ -18,6 +18,7 @@ function harness({ visibleLimit = 2, prefetchLimit = 1, stalledMs = 1000, canPre
     prefetchLimit,
     stalledMs,
     ...(canPrefetch ? { canPrefetch } : {}),
+    limitWhileScrolling: () => dense,
     now: () => clock,
     setTimer: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, at: clock + ms }); return id; },
     clearTimer: id => timers.delete(id),
@@ -110,6 +111,43 @@ function harness({ visibleLimit = 2, prefetchLimit = 1, stalledMs = 1000, canPre
   h.queue.pump();
   assert.deepEqual(h.started, ['old1', 'old2', 'next1', 'next2'], '新可见图立刻拿到名额，旧图继续下完不被取消');
   assert.deepEqual(h.stopped, []);
+}
+
+// 低带宽连续滑动时，已发出的图没有跟上滚动。只短暂收紧新任务，停下自动按最终可见带补齐。
+{
+  const h = harness({ visibleLimit: 12, prefetchLimit: 2, dense: true });
+  const list = Array.from({ length: 36 }, (_, i) => h.job(String(i), Math.floor(i / 3) * 250, 200, i));
+  for (const job of list) h.queue.request(job);
+  h.flush();
+  assert.equal(h.started.length, 12);
+  h.advance(140);
+  for (let i = 1; i <= 6; i++) {
+    h.band.top += 125;
+    h.band.bottom += 125;
+    h.queue.pump();
+    h.advance(30);
+  }
+  assert.ok(h.started.length < 21, '连续滑过的每一排都补满并发会挤掉落点的带宽');
+  assert.deepEqual(h.stopped, []);
+  h.advance(230);
+  for (const item of list.slice(9, 21)) assert.ok(h.started.includes(item.name));
+  h.queue.clear();
+  h.advance(1500);
+  assert.equal(h.queue.stats().running, 0);
+}
+
+// 标准布局保留原上限，即使连续换行也不能让后半屏等待紧凑档的停稳计时器。
+{
+  const h = harness({ visibleLimit: 12 });
+  for (let i = 0; i < 16; i++) h.queue.request(h.job(String(i), i * 100));
+  h.flush();
+  for (let i = 0; i < 3; i++) {
+    h.advance(40);
+    h.band.top += 200;
+    h.band.bottom += 200;
+    h.queue.pump();
+  }
+  assert.equal(h.started.length, 16);
 }
 
 // 命中缓存与重试：不排队直接发，也不挤掉排队顺序

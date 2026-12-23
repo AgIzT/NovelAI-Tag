@@ -2,6 +2,7 @@ import { state } from './state.js';
 import { toast } from './feedback.js';
 import { findCodexMeta } from './data.js';
 import {
+  atlasFavoriteKey,
   atlasFavoriteStorageKeys,
   createCodexLookup,
 } from './favorites-backup-core.js';
@@ -43,7 +44,9 @@ export function favKeys(e, codex = ownerCodex(e)) {
   );
 }
 
-export function favKey(e) { return favKeys(e)[0]; }
+export function favKey(e) {
+  return atlasFavoriteKey({ codexId: ownerCodex(e).id, entryId: e.id }, favoriteCodexLookup());
+}
 export function isFav(e) { return favKeys(e).some(key => state.favs.has(key)); }
 
 export function openFavoriteOrganize(entry, trigger) {

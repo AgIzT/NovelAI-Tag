@@ -67,8 +67,12 @@ const WEIGHT_OPEN = /(-?\d+(?:\.\d+)?)::/g;
    sep 是紧跟的分隔符。拼回 lead + text + sep 就是原文，一个字符都不丢。
    weight 是作用在这个 tag 上的 NAI 数字权重（1.5::a, b:: 这种跨逗号的组也算进去），没有为 null；
    只有段首的「数字::」算开组，段内其余的 :: 一律当收组，免得把 year 2025:: 认成 2025 倍。 */
+export function splitPromptSegments(value) {
+  return String(value ?? '').split(SEPARATOR);
+}
+
 export function splitPromptPieces(value) {
-  const parts = String(value ?? '').split(SEPARATOR);
+  const parts = splitPromptSegments(value);
   const pieces = [];
   let openWeight = null;
   for (let i = 0; i < parts.length; i += 2) {

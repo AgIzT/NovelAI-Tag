@@ -1,4 +1,4 @@
-import { openMask, closeMask, trapFocus, bindBackdropDismiss } from './modal.js';
+import { openMask, closeMask, configureMask, trapFocus, bindBackdropDismiss } from './modal.js';
 import { recordSiteEvent } from './site-analytics.js';
 import { toast } from './feedback.js';
 import {
@@ -12,8 +12,8 @@ import {
   FAVORITES_BACKUP_LIMITS,
   FavoritesBackupError,
 } from './favorites-backup-core.js';
-import { createReplaceReview, readLibraryFavorites, readFavoritesRecovery, restoreLibraryFavorites, serializeLibraryFavorites } from './favorites-backup-store.js';
-import { FAVORITES_LIBRARY_STORAGE_KEY, createLibraryRestorePlan, normalizeLibrary, parseLibraryBackup } from './favorites-library-core.js';
+import { readLibraryFavorites, readFavoritesRecovery, restoreLibraryFavorites, serializeLibraryFavorites } from './favorites-backup-store.js';
+import { FAVORITES_LIBRARY_STORAGE_KEY, previewLibraryRestore, normalizeLibrary, parseLibraryBackup } from './favorites-library-core.js';
 import { setupFavoritesOriginMigration } from './favorites-origin-migration.js';
 import { fetchDataJson } from '../data-source.js';
 import { decodeFavoritesTransfer, encodeFavoritesTransfer } from './favorites-transfer.js';
@@ -177,6 +177,8 @@ export function setupFavoritesBackup(options = {}) {
   let parsedBackup = null;
   let plans = null;
   let planErrors = {};
+  let previewController = null;
+  let libraryRevision = 0;
   let busy = false;
   let corruptRecovery = null;
   let exportedCorruptRaw;
@@ -253,7 +255,9 @@ export function setupFavoritesBackup(options = {}) {
   }) : library;
 
   const refreshCounts = async () => {
+    const revision = ++libraryRevision;
     const current = await readCurrent();
+    if (revision !== libraryRevision) return;
     if (currentAtlas) currentAtlas.textContent = corruptRecovery ? '无法读取' : String(current.atlasKeys.length);
     const visibleCount = current.atlasKeys.length;
     const empty = !corruptRecovery && visibleCount === 0 && current.library.folders.length === 0;
@@ -366,18 +370,14 @@ export function setupFavoritesBackup(options = {}) {
     setError('');
   };
 
-  const buildPlans = (current, codexes) => {
-    const common = { backup: parsedBackup, currentLibrary: current.library, currentCommunityIds: current.communityIds, codexes, preserveCommunity: localEdition };
-    plans = {};
-    planErrors = {};
-    for (const mode of ['merge', 'replace']) {
-      try {
-        const plan = createLibraryRestorePlan({ ...common, mode });
-        if (mode === 'replace') plan.replaceReview = createReplaceReview({ plan, currentLibrary: current.library });
-        plans[mode] = plan;
-      }
-      catch (error) { planErrors[mode] = error; }
-    }
+  const previewInput = (current, codexes) => ({
+    currentLibrary: current.library, currentCommunityIds: current.communityIds, codexes, preserveCommunity: localEdition,
+  });
+
+  const buildPlans = (current, codexes, prepared) => {
+    const result = prepared || previewLibraryRestore({ ...previewInput(current, codexes), backup: parsedBackup });
+    plans = result.plans;
+    planErrors = result.errors;
     if (corruptRecovery) {
       modeInputs.forEach(input => { input.checked = input.value === 'replace'; });
     }
@@ -406,18 +406,57 @@ export function setupFavoritesBackup(options = {}) {
     replaceBack?.focus();
   };
 
-  const prepareImportText = async (text, label) => {
+  const backgroundPreview = async (payload, signal) => {
+    let worker, timer, cancel;
+    try {
+      worker = new Worker(new URL('./favorites-preview-worker.js', import.meta.url), { type: 'module' });
+      return await new Promise(resolve => {
+        // 加载模块失败或浏览器不支持时回到相同的本机算法。数据校验失败则原样报告。
+        worker.onerror = event => { event.preventDefault(); resolve(null); };
+        worker.onmessageerror = () => resolve(null);
+        worker.onmessage = event => resolve(event.data);
+        timer = setTimeout(() => resolve(null), 12000);
+        cancel = () => resolve(null);
+        signal?.addEventListener('abort', cancel, { once: true });
+        worker.postMessage(payload);
+      });
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      worker?.terminate();
+      if (cancel) signal?.removeEventListener('abort', cancel);
+    }
+  };
+
+  const prepareImportText = async (text, label, signal) => {
     const bytes = new TextEncoder().encode(String(text || '')).byteLength;
     if (bytes > FAVORITES_BACKUP_LIMITS.maxFileBytes) {
       throw new FavoritesBackupError('FILE_TOO_LARGE', '备份文本超过 2 MB，无法处理');
     }
     selectedFileName = label;
     const codexes = await resolveCodexes();
-    parsedBackup = parseLibraryBackup(text, codexes);
-    const current = await readCurrent();
-    buildPlans(current, codexes);
+    signal?.throwIfAborted();
+    // 跨页写入会刷新计数。旧库算出的摘要和按钮状态不能覆盖新库，重新取一次快照；
+    // 若另一页持续写入，第二次冲突后用当前快照同步计算，避免无限重启 Worker。
+    let current, prepared;
+    for (let attempt = 0; ; attempt++) {
+      const revision = libraryRevision;
+      current = await readCurrent();
+      signal?.throwIfAborted();
+      if (attempt >= 2 || typeof Worker !== 'function' || (bytes < 65536 && current.library.items.length < 500)) break;
+      setStatus('正在核对收藏和收藏夹…');
+      const result = await backgroundPreview({ ...previewInput(current, codexes), text }, signal);
+      signal?.throwIfAborted();
+      setStatus('');
+      if (result?.error) throw new FavoritesBackupError(result.error.code, result.error.message);
+      if (revision !== libraryRevision) continue;
+      prepared = result;
+      break;
+    }
+    parsedBackup = prepared?.backup || parseLibraryBackup(text, codexes);
+    buildPlans(current, codexes, prepared);
     if (preview) preview.hidden = false;
-    renderPlan(selectedMode());
     if (current.skippedCount) {
       const currentStatus = status?.textContent || '';
       setStatus(`${currentStatus}${currentStatus ? ' ' : ''}${skippedStatus(current.skippedCount)}`);
@@ -425,8 +464,38 @@ export function setupFavoritesBackup(options = {}) {
     restoreButton?.focus();
   };
 
-  const close = () => {
+  // 仅文件/粘贴预览可被关闭中断。取件码可能已被消费，确认写入也必须走完原有事务。
+  const localPreview = async (read, label) => {
     if (busy) return;
+    const controller = new AbortController();
+    previewController = controller;
+    const { signal } = controller;
+    setBusy(true);
+    try {
+      const text = await read();
+      if (!signal.aborted) await prepareImportText(text, label, signal);
+    } catch (error) {
+      if (!signal.aborted) setError(friendlyError(error));
+    } finally {
+      if (previewController === controller) {
+        previewController = null;
+        setBusy(false);
+      }
+    }
+  };
+
+  const cancelPreview = () => {
+    if (!previewController) return;
+    previewController.abort();
+    previewController = null;
+    setStatus('');
+    setBusy(false);
+  };
+  configureMask(panel, { onClose: cancelPreview });
+
+  const close = () => {
+    if (busy && !previewController) return;
+    cancelPreview();
     if (replaceConfirm && !replaceConfirm.hidden) {
       showReplaceConfirm(false);
       restoreButton?.focus();
@@ -676,14 +745,7 @@ export function setupFavoritesBackup(options = {}) {
       setError('文件超过 2 MB，无法作为收藏备份读取。');
       return;
     }
-    setBusy(true);
-    try {
-      await prepareImportText(await file.text(), file.name);
-    } catch (error) {
-      setError(friendlyError(error));
-    } finally {
-      setBusy(false);
-    }
+    await localPreview(() => file.text(), file.name);
   });
 
   importTextButton?.addEventListener('click', async () => {
@@ -693,15 +755,7 @@ export function setupFavoritesBackup(options = {}) {
       setError('粘贴迁移文本或 JSON 后再恢复。');
       return;
     }
-    setBusy(true);
-    try {
-      const decoded = await decodeFavoritesTransfer(source);
-      await prepareImportText(decoded, '粘贴的迁移文本');
-    } catch (error) {
-      setError(friendlyError(error));
-    } finally {
-      setBusy(false);
-    }
+    await localPreview(() => decodeFavoritesTransfer(source), '粘贴的迁移文本');
   });
 
   modeInputs.forEach(input => input.addEventListener('change', () => {

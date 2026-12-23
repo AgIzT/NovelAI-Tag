@@ -71,6 +71,11 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   boot.pointer=pointer;window.__atlasBoot=boot;
 }catch(e){}})();</script>
 <!-- 首屏数据预热：独立的小模块，不等主模块图，接着上面的指针把 manifest、启动 JSON 和首屏法典先拉下来。 -->
+<link rel="modulepreload" fetchpriority="high" href="assets/data-source.js">
+<link rel="modulepreload" fetchpriority="high" href="assets/data-release.js">
+<link rel="modulepreload" fetchpriority="high" href="assets/app/state.js">
+<link rel="modulepreload" fetchpriority="high" href="assets/app/initial-codex.js">
+<link rel="modulepreload" fetchpriority="high" href="assets/app/birthday.js">
 <script type="module" async src="assets/first-screen-prewarm.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -90,9 +95,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 <link rel="stylesheet" href="assets/artist-pick.css">
 <link rel="stylesheet" href="assets/account.css">
 <link rel="stylesheet" href="assets/icons.css">
-<link rel="modulepreload" href="assets/data-source.js">
-<link rel="modulepreload" href="assets/data-release.js">
-<link rel="modulepreload" href="assets/app/state.js">
 <link rel="modulepreload" href="assets/app/utils.js">
 <link rel="modulepreload" href="assets/app/view-work.js">
 <link rel="modulepreload" href="assets/app/icons.js">
@@ -152,7 +154,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 <link rel="modulepreload" fetchpriority="low" href="assets/app/artist-strip.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/artist-style.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/artist-style-ui.js">
-<link rel="modulepreload" fetchpriority="low" href="assets/app/birthday.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/birthday-fx.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/birthday-wall.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/birthday-wishes.js">
@@ -178,7 +179,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 <link rel="modulepreload" fetchpriority="low" href="assets/app/featured.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/recent-clear-confirm.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/image-queue.js">
-<link rel="modulepreload" fetchpriority="low" href="assets/app/initial-codex.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/local-ownership.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/nai-default-tags.js">
 <link rel="modulepreload" fetchpriority="low" href="assets/app/nai-sd.js">
@@ -1590,6 +1590,64 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   </article>
 </template>
 
+<!-- 主模块仍在下载时也给顶栏点击反馈；绑定实际控件或启动失败后立即交还提示条。 -->
+<script>
+(() => {
+  const bar = document.getElementById('bookPending');
+  const retry = document.getElementById('bookPendingCancel');
+  const label = retry.textContent;
+  const browser = document.defaultView;
+  let failed = false;
+  const controls = ['codexBtn', 'onlyFav', 'mobileSearchBtn', 'moreBtn', 'search']
+    .map(id => document.getElementById(id)).filter(Boolean);
+  const show = event => {
+    event?.preventDefault();
+    document.getElementById('bookPendingText').textContent = failed ? '页面资源加载失败，请重试' : '正在加载法典，请稍候';
+    retry.textContent = '重新加载';
+    retry.onclick = () => location.reload();
+    bar.hidden = false;
+  };
+  // 主模块还没下载完时也允许跳过封面。正式开场的捕获监听先执行，会自行摘掉 intro-arm。
+  const skipEarly = () => {
+    const root = document.documentElement;
+    if (!root.classList.contains('intro-arm')) return;
+    root.classList.remove('intro-arm');
+    root.classList.add('intro-done');
+    show();
+  };
+  const skipEvents = ['pointerdown', 'keydown', 'touchstart', 'wheel'];
+  for (const type of skipEvents) document.addEventListener(type, skipEarly, { once: true, passive: true });
+  const timer = setTimeout(show, 6500);
+  for (const el of controls) el.addEventListener('click', show);
+  // 发布交界时，旧依赖可能缺少新入口需要的导出。只在首次导航、尚无输入时自动重验一次。
+  // 断网、持续混版或浏览器无法识别的模块错误均留下手动重试入口，避免循环刷新。
+  const onModuleError = event => {
+    const mismatch = event.filename?.includes('/assets/') && /does not provide an export named/.test(event.message);
+    if (failed || (!mismatch && !event.target?.matches?.('script[type="module"][src="assets/app.js"]'))) return;
+    failed = true;
+    clearTimeout(timer);
+    skipEarly();
+    show();
+    if (mismatch && !document.getElementById('search')?.value
+        && browser.performance?.getEntriesByType?.('navigation')[0]?.type === 'navigate') browser.location.reload();
+  };
+  browser?.addEventListener('error', onModuleError, true);
+  // 旧入口只派发 codex:loaded。任一版本准备好后立刻交还控件，不能影响后续换书。
+  const release = () => {
+    clearTimeout(timer);
+    browser?.removeEventListener('error', onModuleError, true);
+    document.removeEventListener('atlas:controls-ready', release);
+    document.removeEventListener('codex:loaded', release);
+    for (const type of skipEvents) document.removeEventListener(type, skipEarly);
+    for (const el of controls) el.removeEventListener('click', show);
+    bar.hidden = true;
+    retry.onclick = null;
+    retry.textContent = label;
+  };
+  document.addEventListener('atlas:controls-ready', release);
+  document.addEventListener('codex:loaded', release);
+})();
+</script>
 <script type="module" src="assets/app.js"></script>
 </body>
 </html>

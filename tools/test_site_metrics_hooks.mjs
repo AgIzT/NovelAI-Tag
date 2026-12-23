@@ -195,6 +195,6 @@ for (const [hasErrors, entries] of [[false, [{}]], [false, []], [true, []]]) {
   assert.deepEqual(observation, { active: true, valid: !hasErrors, hasResults: entries.length > 0, scope: 'codex' });
 }
 assert.ok(appSource.includes('applySearch: applyObservedSearch'));
-assert.ok(appSource.includes('applyFilter({ resetScroll: true, onSearchSettled: options.onSearchSettled, prepared: options.prepared })'));
+assert.ok(appSource.includes('applyFilter({ resetScroll: true, initialEntry, onSearchSettled: options.onSearchSettled, prepared: options.prepared })'));
 assert.ok(favoritesSource.indexOf("recordSiteEvent('export_success', 'favorites_text')") > favoritesSource.indexOf('if (!result.ok)', favoritesSource.indexOf("exportTextButton?.addEventListener")));
 console.log('PASS anonymous metrics hooks: real copy/share/export/filter action bodies, success ordering, cancellation, manual/blocked/failure exclusion');

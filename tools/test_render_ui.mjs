@@ -687,6 +687,19 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     readsAfterContext,
     '同一轮 render 的前后目标必须复用 nav context，不再重复扫描访问状态',
   );
+  const originalList = state.list;
+  state.list = counted;
+  const visible = lightboxNavigationContext(countedEntry);
+  const readsAtOpen = accessReads;
+  const previousItem = getLightboxStepTarget(-1, countedBox);
+  assert.equal(previousItem.entry, counted[0]);
+  assert.equal(lightboxNavigationContext(previousItem.entry).position, 1);
+  assert.equal(accessReads, readsAtOpen, '连续翻页不应为每个候选重复读分级');
+  state.allowNsfw = true;
+  assert.equal(lightboxNavigationContext(countedEntry).total, visible.total + 1);
+  state.allowNsfw = false;
+  assert.equal(lightboxNavigationContext(countedEntry).total, visible.total, '收回权限后不能复用旧可见集');
+  state.list = originalList;
 
   const deep = { id: 'deep', images: [{ path: 'deep-1.jpg' }, { path: 'deep-2.jpg' }] };
   const deepBox = { entry: deep, images: entryImages(deep), index: 1 };
@@ -695,6 +708,37 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.equal(deepNext.index, 0);
   assert.equal(deepNext.crossEntry, false);
   assert.equal(getLightboxStepTarget(1, { entry: { id: 'single', image: 'one.jpg' }, images: [{ path: 'one.jpg' }], index: 0 }), null);
+}
+
+// 中转站、最近浏览等可在不换当前列表时拿到新的社区合图关系。
+{
+  const { syncCommunityAliases } = await import('../site/assets/app/data.js');
+  const { loadContentBlocking, isContentBlocked } = await import('../site/assets/app/content-blocking.js');
+  const previous = { list: state.list, codex: state.codex, codexes: state.codexes };
+  const oldGet = localStorage.getItem;
+  try {
+    state.codex = { id: 'community' };
+    state.codexes = [state.codex];
+    const [a,b,c] = state.list = ['aa111111','bb222222','cc333333'].map(id => ({
+      id, communityId: id, title: id, image: id + '.webp', path: ['g'],
+    }));
+    localStorage.getItem = key => key === 'fadian-content-blocking-v1'
+      ? JSON.stringify({ version: 1, words: [], entries: [{ key: 'community:dd444444' }] }) : oldGet(key);
+    assert.equal(loadContentBlocking().ok, true);
+    const next = () => getLightboxStepTarget(1, { entry: a, images: entryImages(a), index: 0 }).entry;
+    assert.equal(next(), b);
+    syncCommunityAliases({ dd444444: b.id });
+    assert.equal(isContentBlocked(b), true);
+    assert.equal(next(), c, '被屏蔽的旧图合并到下一条后直接跳过');
+    syncCommunityAliases({ dd444444: c.id });
+    assert.deepEqual(lightboxNavigationContext(a).entries, [a,b]);
+    syncCommunityAliases(null);
+    assert.deepEqual(lightboxNavigationContext(a).entries, [a,b,c]);
+  } finally {
+    Object.assign(state, previous);
+    localStorage.getItem = oldGet;
+    loadContentBlocking();
+  }
 }
 
 // 套图非封面图的 rawTag 与封面不同才换正向；封面、只差换行空白、没有 rawTag 的都显示顶层 tags。

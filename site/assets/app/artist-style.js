@@ -277,7 +277,13 @@ function postBand(artist) {
 /* 某种分法下：每位画师的目录路径，以及单画师词典下面的节点（带人数，空节点不建）。不改任何东西。 */
 function divisionLayout(codex, mode) {
   const data = styles;
-  const paths = data.artists.map(artist => (mode === 'post' ? [SINGLE_ROOT, postBand(artist)] : groupPath(artist.group)));
+  // 同一档或同一组内路径只读且相同，避免每次切换复制上万份中文路径。
+  const sharedPaths = new Map();
+  const paths = data.artists.map(artist => {
+    const key = mode === 'post' ? postBand(artist) : artist.group;
+    if (!sharedPaths.has(key)) sharedPaths.set(key, mode === 'post' ? [SINGLE_ROOT, key] : groupPath(key));
+    return sharedPaths.get(key);
+  });
   const present = new Set();
   let unsorted = 0;
   for (const entry of codex.entries) {
@@ -617,9 +623,15 @@ export function sortStyleEntries(list, codex = state.codex) {
     }
   };
   walk(codex.displayTree || codex.styleTree);
+  const pathRanks = new Map();
   return list.map((entry, index) => {
     const path = entry.path?.[0] === SINGLE_ROOT && entry.stylePath ? entry.stylePath : entry.path || [];
-    return { entry, index, rank: ranks.get(JSON.stringify(path)) ?? Infinity, artist: artistOf(entry) };
+    let rank = pathRanks.get(path);
+    if (rank === undefined) {
+      rank = ranks.get(JSON.stringify(path)) ?? Infinity;
+      pathRanks.set(path, rank);
+    }
+    return { entry, index, rank, artist: artistOf(entry) };
   }).sort((a, b) => (a.rank - b.rank)
     || (a.artist && b.artist ? (b.artist.post ?? -1) - (a.artist.post ?? -1) : 0)
     || a.index - b.index).map(item => item.entry);

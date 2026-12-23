@@ -964,6 +964,9 @@ body.dark .codex-door-wrap{border-color:rgba(255,255,255,.1)}
   position:absolute;width:1px;height:1px;padding:0;margin:0;border:0;box-shadow:none;
   overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;
 }
+.main.skeleton-visible.is-restoring-search :is(.masonry,.result-bar,.empty){
+  visibility:hidden;max-height:0;overflow:hidden;
+}
 .main.skeleton-visible .codex-banner:not(:empty),
 .main.skeleton-visible .chip-rail:not(:empty),
 .main.skeleton-visible .result-bar{
@@ -3125,6 +3128,8 @@ body.dark .archive-contrib.is-bilibili:hover{background:rgba(251,114,153,.14)}
   box-shadow:0 8px 24px rgba(0,0,0,.2);opacity:0;pointer-events:none;
   transition:opacity var(--dur-short),transform var(--dur-medium) var(--ease-spring);z-index:1400;
 }
+/* 批量栏和撤销提示之间只留了 12px。透明的首帧已经能接收点击，起点也必须避开批量栏。 */
+.favorites-selecting .toast:not(.show){transform:translateX(-50%) translateY(8px)}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .toast.has-action{
   display:flex;align-items:center;gap:8px;min-height:44px;padding:4px 6px 4px 14px;

@@ -142,23 +142,26 @@ function viewIndex() {
   const entries = actions.getEntries() || [];
   if (memo?.doc === doc && memo.entries === entries && memo.codexes === state.codexes
       && memo.nsfw === state.allowNsfw && memo.r18g === state.allowR18g) return memo;
-  const itemKeys = new Set(doc.items.map(item => item.key));
+  const dates = new Map(doc.items.map(item => [item.key, item.addedAt]));
+  const keys = new Map();
   const visible = new Map();
   for (const entry of entries) {
     const key = entryKey(entry);
-    if (itemKeys.has(key) && !isEntryAccessBlocked(entry) && !isContentBlocked(entry)) visible.set(key, entry);
+    keys.set(entry, key);
+    if (dates.has(key) && !isEntryAccessBlocked(entry) && !isContentBlocked(entry)) visible.set(key, entry);
   }
   const members = new Map(doc.folders.map(folder => [folder.id, new Set()]));
   const assigned = new Set();
   const itemFolders = new Map();
   for (const relation of doc.memberships) {
-    if (!members.has(relation.folderId) || !itemKeys.has(relation.itemKey)) continue;
+    if (!members.has(relation.folderId) || !dates.has(relation.itemKey)) continue;
     members.get(relation.folderId).add(relation.itemKey);
     assigned.add(relation.itemKey);
     if (!itemFolders.has(relation.itemKey)) itemFolders.set(relation.itemKey, []);
     itemFolders.get(relation.itemKey).push(relation.folderId);
   }
-  memo = { doc, entries, codexes: state.codexes, nsfw: state.allowNsfw, r18g: state.allowR18g, visible, members, assigned, itemFolders };
+  memo = { doc, entries, codexes: state.codexes, nsfw: state.allowNsfw, r18g: state.allowR18g,
+    visible, members, assigned, itemFolders, dates, keys };
   return memo;
 }
 function visibleIndex() { return viewIndex().visible; }
@@ -180,28 +183,30 @@ function folderTitle() {
 export function filterFavoritesEntries(list) {
   if (!state.favoritesView) return list;
   const keys = new Set(folderKeys());
-  const dates = new Map(library().items.map(item => [item.key, item.addedAt]));
-  const visible = visibleIndex();
-  const filtered = list.filter(entry => visible.has(entryKey(entry)) && keys.has(entryKey(entry))
-    && (!state.favSource || entry._srcCodexId === state.favSource));
+  const { dates, visible, keys: resolved } = viewIndex();
+  // 一次索引只解析一次历史别名和迁移键，排序比较器内不再反复创建键集合。
+  const keyOf = entry => resolved.get(entry) ?? entryKey(entry);
+  const filtered = list.filter(entry => {
+    const key = keyOf(entry);
+    return visible.has(key) && keys.has(key) && (!state.favSource || entry._srcCodexId === state.favSource);
+  });
   return filtered.sort((a, b) => {
-    if (state.favSort === 'title') return String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN') || compareText(entryKey(a), entryKey(b));
-    const left = dates.get(entryKey(a));
-    const right = dates.get(entryKey(b));
-    if (!left || !right) return left ? -1 : right ? 1 : compareText(entryKey(a), entryKey(b));
-    return (state.favSort === 'oldest' ? compareText(left, right) : compareText(right, left)) || compareText(entryKey(a), entryKey(b));
+    if (state.favSort === 'title') return String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN') || compareText(keyOf(a), keyOf(b));
+    const left = dates.get(keyOf(a));
+    const right = dates.get(keyOf(b));
+    if (!left || !right) return left ? -1 : right ? 1 : compareText(keyOf(a), keyOf(b));
+    return (state.favSort === 'oldest' ? compareText(left, right) : compareText(right, left)) || compareText(keyOf(a), keyOf(b));
   });
 }
 /* 屏蔽前的业务范围，不借可见索引提前丢掉待统计的屏蔽项。 */
 export function filterFavoritesScope(list) {
   if (!state.favoritesView) return list;
   const index = viewIndex();
-  const saved = new Set(index.doc.items.map(item => item.key));
   const folder = state.favFolder || '';
   const members = index.members.get(folder) || new Set();
   return list.filter(entry => {
-    const key = entryKey(entry);
-    return saved.has(key) && (!state.favSource || entry._srcCodexId === state.favSource)
+    const key = index.keys.get(entry) ?? entryKey(entry);
+    return index.dates.has(key) && (!state.favSource || entry._srcCodexId === state.favSource)
       && (!folder || (folder === '_unsorted' ? !index.assigned.has(key) : members.has(key)));
   });
 }
@@ -305,12 +310,25 @@ function folderRow(id, title, system = false) {
   }
   return row;
 }
-export function renderFavoritesRail() {
+export function renderFavoritesRail({ updatingSources = false } = {}) {
   if (!bound) setupFavoritesView();
   syncFavoritesView();
   if (!state.favoritesView) return;
   const rail = byId('favoritesRail');
   if (!rail) return;
+  // 只补来源时，收藏夹本身没有变化。保留原按钮、菜单和焦点，避免打断当前操作。
+  if (updatingSources && rail.firstElementChild) {
+    for (const row of rail.querySelectorAll('.favorites-folder-row')) {
+      const id = row.dataset.folderId;
+      row.querySelector('.favorites-count').textContent = String(countVisible(folderKeys(id)));
+      if (id && id !== '_unsorted') {
+        const current = row.querySelector('.favorites-folder-cover');
+        const next = cover(id);
+        if (current.src !== next.src) current.replaceWith(next);
+      }
+    }
+    return;
+  }
   const scroll = rail.scrollTop;
   const active = byId('favoritesMenu')?.contains(document.activeElement) && rail.contains(menuTrigger) ? menuTrigger : document.activeElement;
   const activeRow = rail.contains(active) ? active.closest('[data-folder-id]')?.dataset.folderId : undefined;
@@ -340,18 +358,18 @@ function sortSelect() {
   return sortMenu.element;
 }
 function toggleSelection() { state.favSelecting ? endSelection() : beginSelection(); }
-export function renderFavoritesHeader() {
+export function renderFavoritesHeader({ updatingSources = false } = {}) {
   if (!bound) return;
   if (!state.favoritesView) return;
   const header = byId('favoritesHeader');
   const sourceRail = byId('favoritesSources');
-  const menuFocused = byId('favoritesMenu')?.contains(document.activeElement) && header.contains(menuTrigger);
-  if (!byId('favoritesMenu').hidden && header.contains(menuTrigger)) closeMenu();
+  const menuFocused = !updatingSources && byId('favoritesMenu')?.contains(document.activeElement) && header.contains(menuTrigger);
+  if (!updatingSources && !byId('favoritesMenu').hidden && header.contains(menuTrigger)) closeMenu();
   const focusedSource = sourceRail.contains(document.activeElement) ? document.activeElement.dataset.sourceId : undefined;
   const sourceScroll = sourceRail.scrollLeft;
   const all = countVisible(folderKeys());
-  const shown = countVisible((state.list || []).map(entryKey));
   const hasFilter = Boolean(state.query || state.favSource || state.searchFilterValues?.length);
+  const shown = hasFilter ? countVisible((state.list || []).map(entryKey)) : all;
   // 头部控件只创建一次；来源、排序与归属更新不会重播入场或丢失键盘焦点。
   if (!header.firstElementChild) {
     const head = element('div', 'favorites-content-head');
@@ -389,7 +407,31 @@ export function renderFavoritesHeader() {
   }
   if (moveBar) moveBar.hidden = !moveInHeader;
   header.querySelector('h1').textContent = folderTitle();
-  header.querySelector('.favorites-heading .favorites-count').textContent = (hasFilter ? shown + ' / ' + all : all) + ' 项';
+  const pending = state.codex?._favoritesPendingSources;
+  const count = header.querySelector('.favorites-heading .favorites-count');
+  count.textContent = (hasFilter ? shown + ' / ' + all : all) + ' 项' + (pending ? ' · 另有 ' + pending + ' 本加载中' : '');
+  count.setAttribute('role', 'status');
+  const failed = state.codex?._favoritesFailedCount;
+  let retry = header.querySelector('.favorites-retry-sources');
+  if (failed && !pending) {
+    if (!retry) {
+      retry = button('', 'panel-action favorites-retry-sources', async () => {
+        retry.disabled = true;
+        retry.textContent = '正在重新加载…';
+        try {
+          await actions.refreshFavoritesView({ retrySources: true });
+        } catch (error) {
+          console.warn('重试收藏来源失败', error);
+          toast('收藏来源暂时无法读取，请稍后重试', '!');
+        } finally {
+          retry.disabled = false;
+          if (state.favoritesView) renderFavoritesHeader({ updatingSources: true });
+        }
+      });
+      header.append(retry);
+    }
+    if (!retry.disabled) retry.textContent = failed + ' 条收藏加载失败，重试';
+  } else retry?.remove();
   const selection = header.querySelector('.favorites-selection-toggle');
   selection.textContent = state.favSelecting ? '完成整理' : '批量整理';
   selection.setAttribute('aria-pressed', String(Boolean(state.favSelecting)));
@@ -438,7 +480,8 @@ export function renderFavoritesHeader() {
   }
   for (const chip of previous.values()) chip.remove();
   const empty = byId('empty');
-  const emptyMessage = !library().items.length ? '还没有收藏。点卡片标题旁的 ☆ 收藏词条。'
+  const emptyMessage = pending ? '正在加载其余收藏…' : failed ? '部分来源加载失败，可在上方重试。'
+    : !library().items.length ? '还没有收藏。点卡片标题旁的 ☆ 收藏词条。'
     : hasFilter ? '没有匹配的收藏。' : state.favFolder === '_unsorted' ? '收藏都已归类。' : '这个收藏夹还没有内容。';
   const moveInEmpty = !library().items.length ? move : null;
   const emptyKey = moveInEmpty ? emptyMessage + '\n' + moveInEmpty.id : emptyMessage;
@@ -483,6 +526,8 @@ export function renderFavoritesHeader() {
     }
   }
   sourceRail.scrollLeft = sourceScroll;
+  const menu = byId('favoritesMenu');
+  if (updatingSources && !menu.hidden && menuTrigger?.isConnected) positionMenu(menu, menuTrigger);
   if (menuFocused) menuTrigger?.focus({ preventScroll: true });
   else if (focusedSource !== undefined && !sourceRail.contains(document.activeElement)) {
     ([...sourceRail.children].find(node => node.dataset.sourceId === focusedSource) || sourceRail.firstElementChild)?.focus({ preventScroll: true });
@@ -583,6 +628,11 @@ function menuItem(label, className, handler) {
   item.append(copy);
   return item;
 }
+function positionMenu(menu, trigger) {
+  const rect = trigger.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+  menu.style.top = Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - menu.offsetHeight - 8)) + 'px';
+}
 function openMenu(id, trigger, fromHeader = false) {
   const menu = byId('favoritesMenu');
   if (!menu) return;
@@ -610,9 +660,7 @@ function openMenu(id, trigger, fromHeader = false) {
     menu.append(backup);
   }
   menu.hidden = false;
-  const rect = trigger.getBoundingClientRect();
-  menu.style.left = Math.max(8, Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8)) + 'px';
-  menu.style.top = Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - menu.offsetHeight - 8)) + 'px';
+  positionMenu(menu, trigger);
   for (const item of menu.querySelectorAll('button')) item.setAttribute('role', 'menuitem');
   focusFirstIn(menu);
 }
@@ -725,7 +773,10 @@ async function joinFolder(keys, folderId, on) {
 export async function openOrganize(keys, trigger = document.activeElement) {
   setupFavoritesView();
   const request = ++organizeRequestSeq;
-  try { await actions.prepareEntries(); } catch (error) {
+  // 收藏页只操作已显示的条目。可见性仍在下方按当前权限、库和屏蔽设置校验。
+  try {
+    if (!state.favoritesView) await actions.prepareEntries();
+  } catch (error) {
     if (request !== organizeRequestSeq) return;
     console.warn('[favorites] 整理所需来源暂未读到', error);
     toast('收藏来源加载失败，重新点「整理」重试', '!');

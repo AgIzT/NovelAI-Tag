@@ -197,6 +197,7 @@ const codexUiActions = {
   loadCodex: async () => {},
   applyFilter: () => {},
   applySearch: async () => {},
+  cancelSearchWork: () => {},
   syncUrlState: () => {},
   closeMobileSidebar: () => {},
   openLightbox: () => {},
@@ -1330,10 +1331,16 @@ function refreshTreeSpy() {
 /* 阅读线（视口上沿下约 1/3，与 captureMasonryAnchor 同口径）落在哪张卡上，
    指示条就滑到目录里对应的分类行；由 masonry 的 rAF 虚拟滚动更新顺带驱动。
    命中折叠的子分类时不强行展开，退而指到其最深的可见祖先 */
-export function updateReadingSpy() {
+export function updateReadingSpy(view) {
   const nav = $('#tree');
   const m = $('#masonry');
   if (!nav || !m) return;
+  if (nav.closest?.('#sidebar.closed')) {
+    // 闭栏期间字号、缩进、行高可能随断点改变。保留阅读索引，重开时重测当前行。
+    spyLastPathKey = '';
+    spyLastRowKey = '';
+    return;
+  }
   const spy = nav.querySelector('.tree-spy');
   // 分支高度过渡时先暂隐指示条，末轮结束按终态定位，避免逐帧重启其位移过渡。
   if (treeBranchAnimations.size) {
@@ -1347,8 +1354,8 @@ export function updateReadingSpy() {
     resetTreeSpy();
     return;
   }
-  const mTop = m.getBoundingClientRect().top + window.scrollY;
-  const anchorY = Math.max(0, window.scrollY + Math.min(window.innerHeight * 0.32, 240) - mTop);
+  const rawTop = view?.rawTop ?? -m.getBoundingClientRect().top;
+  const anchorY = Math.max(0, rawTop + Math.min((view?.viewportHeight ?? window.innerHeight) * 0.32, 240));
   const P = state.placements;
   let i = Math.min(Math.max(spyLastIndex, 0), P.length - 1);
   const below = p => anchorY < p.top + p.height;
@@ -1454,7 +1461,7 @@ export async function prepareAccessView(codex, signal) {
     && groups.reduce((n, group) => n + group.entries.length, 0) === context.length
     && new Set(groups.map(group => group.entries[0]?.path?.[0])).size === groups.length
     ? await prepareSearchGroups(context, groups, signal)
-    : await finishInSlices(buildAccessView(context), signal);
+    : await finishInSlices(buildAccessView(context, cached), signal);
   if (views === accessViews && matchesAccessContext(context, accessContext(codex, realBook))) {
     views.set(context.entries, { ...context, ...view });
     return view.visible;
@@ -1488,7 +1495,7 @@ function accessViewSnapshot() {
   const cached = accessViews.get(context.entries);
   if (matchesAccessContext(cached, context)) return cached;
   // 同步入口（特别是撤权）必须当帧完成，不能留下过期卡片。
-  const steps = buildAccessView(context);
+  const steps = buildAccessView(context, cached);
   let step = steps.next();
   while (!step.done) step = steps.next();
   const snapshot = { ...context, ...step.value };
@@ -1500,8 +1507,7 @@ export function accessibleEntries() {
   return accessViewSnapshot().visible;
 }
 
-function* buildAccessView({ codex, entries, emptyPaths, categoryOrder, locked, allowR18g, styleStamp }) {
-  const root = new Map();
+function* collectAccessRows({ entries, locked, styleStamp }) {
   const visible = [];
   const safeFirst = [], remaining = [];
   const allArtists = new Set();
@@ -1529,7 +1535,16 @@ function* buildAccessView({ codex, entries, emptyPaths, categoryOrder, locked, a
   const visibleCount = visibleArtists.size + visibleOthers;
   const counts = { visible, hiddenCount: allArtists.size + others - visibleCount };
   if (styleStamp) counts.visibleCount = visibleCount;
+  return { counts, candidates: styleStamp ? safeFirst.concat(remaining) : entries, safeCount: safeFirst.length };
+}
+
+function* buildAccessView(context, previous) {
+  const { codex, emptyPaths, categoryOrder, locked, allowR18g, styleStamp } = context;
+  // 换分法只改画师的展示路径。目录仍重算，权限、书目、编辑或来源有变化就重选全部代表。
+  const reuse = styleStamp && previous?.styleRows && matchesAccessContext(previous, { ...context, styleStamp: previous.styleStamp });
+  const { counts, candidates, safeCount } = reuse ? previous.styleRows : yield* collectAccessRows(context);
   if (locked) return { ...counts, tree: [] };
+  const root = new Map();
   const treeNode = (map, name) => {
     if (!map.has(name)) map.set(name, { name, count: 0, nsfwCount: 0, explicitNsfw: false, children: new Map() });
     return map.get(name);
@@ -1545,15 +1560,18 @@ function* buildAccessView({ codex, entries, emptyPaths, categoryOrder, locked, a
     }
   }
   const counted = new Set();
-  const treeEntries = styleStamp ? safeFirst.concat(remaining) : entries;
-  for (let i = 0; i < treeEntries.length; i++) {
+  const styleRows = reuse ? previous.styleRows : styleStamp ? { counts, candidates: [] } : null;
+  for (let i = 0; i < candidates.length; i++) {
     if (i && !(i % 512)) yield;
-    const entry = treeEntries[i];
-    if (!allowR18g && i >= safeFirst.length && isR18gEntry(entry)) continue;
-    if (styleStamp) {
-      const key = artistOf(entry)?.canonicalEntryId || entry.id;
-      if (counted.has(key)) continue;
-      counted.add(key);
+    const entry = candidates[i];
+    if (!reuse) {
+      if (!allowR18g && i >= safeCount && isR18gEntry(entry)) continue;
+      if (styleStamp) {
+        const key = artistOf(entry)?.canonicalEntryId || entry.id;
+        if (counted.has(key)) continue;
+        counted.add(key);
+        styleRows.candidates.push(entry);
+      }
     }
     const entryNsfw = isEntryNsfw(entry);
     const path = styleStamp ? entry.stylePath || entry.path : skeleton ? treePathOf(entry, codex) : entry.path;
@@ -1585,7 +1603,7 @@ function* buildAccessView({ codex, entries, emptyPaths, categoryOrder, locked, a
     locked: Boolean(n.explicitNsfw || (n.count > 0 && n.nsfwCount === n.count)),
     children: toList(n.children),
   }));
-  return { ...counts, tree: sortCategoryTree(toList(root), categoryOrder) };
+  return { ...counts, styleRows, tree: sortCategoryTree(toList(root), categoryOrder) };
 }
 
 /* 整本无原图、但书目声明了 originalSections 的一级目录，在目录行上标「含原图」。 */
@@ -1666,6 +1684,7 @@ export function selectPath(path, rowEl) {
     codexUiActions.syncUrlState({ historyMode: 'push', transition: 'route', consumeLayer: true, parentScrollY });
     return;
   }
+  codexUiActions.cancelSearchWork();
   state.activePath = path;
   state.query = '';
   state.searchDraft = '';

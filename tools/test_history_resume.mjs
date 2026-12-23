@@ -8,7 +8,7 @@ async function test(name, action) {
   try { await action(); cases.push({ name, status: 'PASS' }); }
   catch (error) { cases.push({ name, status: 'FAIL', error: error.message }); }
 }
-function fixture() {
+function fixture({ yieldToInput = async () => {} } = {}) {
   const books = ['a', 'b'].map(id => ({ id, title: id, tree: [] }));
   const state = { codex: books[0], browseCodex: books[0], codexes: books, favoritesView: false,
     siteSearchView: false, onlyFav: false, favFolder: '', favSource: '', favSort: 'recent',
@@ -23,7 +23,7 @@ function fixture() {
     addEventListener(type, fn) { const set = listeners.get(type) || new Set(); set.add(fn); listeners.set(type, set); },
     removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
     scrollTo({ top }) { this.scrollY = top; } };
-  const deps = { state, window, document: {}, localStorage: { setItem() {} },
+  const deps = { state, window, yieldToInput, document: {}, localStorage: { setItem() {} },
     RECENT_ENTRY_LIMIT: 18, RECENT_STORAGE_KEY: 'recent', LAST_BROWSE_STORAGE_KEY: 'last',
     $: selector => controls[selector] || null, esc: text => text, updateSearchClear() {}, updateScrollProgress() {},
     hasEntryImage: () => false, thumbUrl: () => '', captureAtlasRoute: route,
@@ -141,7 +141,7 @@ for (const mode of ['favorites', 'site']) {
     const pending = new Promise(resolve => { release = resolve; });
     const virtual = async value => { options = value; entered(); await pending; };
     const deps = { state, isHistoryRestoreToken: () => true, findCodexMeta: id => [a, b].find(book => book.id === id),
-      codexLoadSeq: 1, pendingCodexLoad: null, cancelInteractiveSearch() {}, cancelCodexSwitch() {}, replaceSkeleton() {},
+      codexLoadSeq: 1, pendingCodexLoad: null, stopFavoritesLoad() {}, cancelInteractiveSearch() {}, cancelCodexSwitch() {}, replaceSkeleton() {},
       isCodexLocked: () => false, firstUnlockedCodex: () => a, searchFilterValues: () => [], requestedUpdateFilter: () => '',
       suppressBrowseStateSave() {}, loadCodex: async () => { state.codex = b; state.browseCodex = b; state.favoritesView = false; },
       openFavoritesView: virtual, openSiteSearchView: virtual, $: () => null, captureAtlasRoute: () => ({ path: [], entry: '' }),
@@ -169,7 +169,7 @@ await test('browser replay invalidates the existing ordinary UI load generation'
     COMMUNITY_CODEX_ID: 'community', applyCommunityRouteState: route => communityRoutes.push(route),
     isHistoryRestoreToken: () => true, findCodexMeta: id => [a, b].find(book => book.id === id), isCodexLocked: () => false,
     firstUnlockedCodex: () => a, searchFilterValues: () => [], requestedUpdateFilter: () => '', suppressBrowseStateSave() {},
-    cancelInteractiveSearch() {}, cancelCodexSwitch() {}, replaceSkeleton() {}, resolveUpdateFilter: (_, value) => value, updateSearchScopeControl() {},
+    stopFavoritesLoad() {}, cancelInteractiveSearch() {}, cancelCodexSwitch() {}, replaceSkeleton() {}, resolveUpdateFilter: (_, value) => value, updateSearchScopeControl() {},
     normalizeCodexRoutePath: (_, path) => path, isR18gPath: () => false, compileSearchState() {}, $: () => null,
     updateSearchClear() {}, renderTree() {}, applyFilter() {}, captureAtlasRoute: () => ({ path: [], entry: '', q: state.query }),
     historyRouteNeedsCanonicalization: () => false };
@@ -189,6 +189,12 @@ await test('pack image index survives normalization and restore', async () => {
   const f = fixture(); f.state.lightbox = { entry: { id: 'pack', path: [] }, index: 3 };
   f.state.lastBrowse = f.api.normalizeLastBrowse(f.api.currentBrowseSnapshot()); await f.api.resumeLastBrowse(); f.drain();
   assert.equal(f.calls.find(call => call.action === 'detail').options?.imageIndex, 3);
+});
+await test('a navigation during the pause after a cross-book render supersedes the detail', async () => {
+  const f = fixture({ yieldToInput: async () => { f.navigate(); f.navigate(); } });
+  await f.api.openRecentEntry({ codexId: 'b', entryId: 'b-1' });
+  assert.ok(f.calls.some(call => call.action === 'load'));
+  assert.equal(f.calls.some(call => call.action === 'detail'), false);
 });
 await test('Back and same-route Forward cannot revive a recent detail callback', async () => {
   const f = fixture(); await f.api.openRecentEntry({ codexId: 'a', entryId: 'old', path: [] }, { landOnCard: true });

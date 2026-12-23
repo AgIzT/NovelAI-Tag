@@ -1,7 +1,7 @@
 /* 画师串拆解的纯计算：从提示词里认出 artist:xxx、算出各自的倍率、对到样张索引。零 DOM，node 直测。
    画师名归一建立在 tag-zh-core.js 的 bareTag 上，与 tools/build_artist_index.py 的 artist_key 一致。 */
 
-import { bareTag, splitPromptPieces } from './tag-zh-core.js';
+import { bareTag, splitPromptPieces, splitPromptSegments } from './tag-zh-core.js';
 
 export const ARTIST_INDEX_SCHEMA = 1;
 export const ARTIST_VERSIONS = ['n45', 'n5'];
@@ -33,14 +33,30 @@ export function compactArtistKey(name) {
 const LEADING_MARKS = /^[\s{}[\]()]*(?:-?\d+(?:\.\d+)?::[\s{}[\]()]*)*/;
 const WEIGHT_OPEN = /(-?\d+(?:\.\d+)?)::/g;
 
+function separateGroups(text) {
+  // artist:[[name]] 这类括号外前缀保留给 artistKey，避免拆开后漏掉画师。
+  return text.replace(/(artist\s*:\s*)?([{[](?:\s*[{[])*)/gi, (raw, prefix) => prefix ? raw : ',' + raw);
+}
+
+/* 广场的分类只用姓名，不需要计算跨段倍率和中文查表键。沿用同一套切段、拆组与姓名归一。 */
+export function collectArtistNames(text, names) {
+  if (!ARTIST_PREFIX.test(text)) return;
+  const parts = splitPromptSegments(text);
+  for (let i = 0; i < parts.length; i += 2) {
+    if (!ARTIST_PREFIX.test(parts[i])) continue;
+    for (const raw of separateGroups(parts[i].trimStart()).split(',')) {
+      const name = artistKey(raw);
+      if (name) names.add(name);
+    }
+  }
+}
+
 /* 仅画师提取拆开 NAI 开括号组；原始段的数字权重资格和跨逗号状态仍由共享切段决定。
    新画师组可带自己的数字前缀，普通段内的 year {2025::} 仍只收组；tag 中文对照不改原文。 */
 function splitArtistPieces(text) {
   const pieces = [];
   for (const source of splitPromptPieces(text)) {
-    // artist:[[name]] 这类括号外前缀保留给 artistKey，避免拆开后漏掉画师。
-    const separated = source.text
-      .replace(/(artist\s*:\s*)?([{[](?:\s*[{[])*)/gi, (raw, prefix) => prefix ? raw : `,${raw}`);
+    const separated = separateGroups(source.text);
     const prefixEnd = source.text.match(LEADING_MARKS)[0].length;
     let weight = source.weight;
     let offset = 0;

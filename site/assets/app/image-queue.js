@@ -25,6 +25,8 @@ export const STALLED_IMAGE_MS = 15000;
 const VISIBLE = 0;
 const BELOW = 1;
 const ABOVE = 2;
+const SCROLL_SETTLE_MS = 235;
+const MOVING_IMAGE_CONCURRENCY = 4;
 
 function classify(job, band) {
   const top = Number(job.placement?.top) || 0;
@@ -46,6 +48,7 @@ export function createImageQueue({
   prefetchLimit = PREFETCH_IMAGE_CONCURRENCY,
   stalledMs = STALLED_IMAGE_MS,
   canPrefetch = () => true,
+  limitWhileScrolling = () => false,
   now = () => globalThis.performance?.now?.() ?? Date.now(),
   setTimer = (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimer = id => globalThis.clearTimeout(id),
@@ -54,6 +57,11 @@ export function createImageQueue({
   const waiting = new Set();
   const running = new Map(); // job -> { startedAt, timer }
   let pumpScheduled = false;
+  let previousTop = null;
+  let direction = 0;
+  let movedAt = -Infinity;
+  let movingUntil = 0;
+  let resumeTimer = null;
 
   function schedulePump() {
     if (pumpScheduled) return;
@@ -88,15 +96,52 @@ export function createImageQueue({
     job.start();
   }
 
+  // 连续滑过多排时限制新发图，避免每个途经位置都占满一屏带宽。
+  // 不抢占在飞的图，始终给当前屏留名额；单次跳转、缓存命中和手动重试不等。
+  function moving(currentBand) {
+    const t = now();
+    if (currentBand.top !== previousTop) {
+      if (previousTop !== null && Math.abs(currentBand.top - previousTop) < currentBand.bottom - currentBand.top) {
+        const delta = currentBand.top - previousTop;
+        const dt = t - movedAt;
+        movingUntil = dt < SCROLL_SETTLE_MS ? t + SCROLL_SETTLE_MS : 0;
+        direction = Math.sign(delta);
+        movedAt = t;
+      } else {
+        movingUntil = 0;
+        movedAt = -Infinity;
+      }
+      previousTop = currentBand.top;
+    }
+    return t < movingUntil;
+  }
+
   function pump() {
-    if (!waiting.size) return;
     const currentBand = band();
-    const ranked = [...waiting].map(job => ({ job, rank: classify(job, currentBand) })).sort(compareJobs);
+    const scrolling = limitWhileScrolling() && moving(currentBand);
+    if (!waiting.size) return;
     const active = counts(currentBand);
+    const busy = scrolling && visibleLimit > MOVING_IMAGE_CONCURRENCY;
+    let limit = visibleLimit;
+    if (busy) {
+      limit = Math.min(limit, Math.max(2, MOVING_IMAGE_CONCURRENCY - active.offscreen));
+      if (resumeTimer === null) {
+        resumeTimer = setTimer(() => {
+          resumeTimer = null;
+          pump();
+        }, Math.max(1, movingUntil - now()));
+      }
+    }
+    const ranked = [...waiting].map(job => {
+      const rank = classify(job, currentBand);
+      // 慢线路下优先下刚滑入屏幕、预计还能看一会的图。
+      if (busy && direction > 0 && rank.tier === VISIBLE) rank.distance = -rank.distance;
+      return { job, rank };
+    }).sort(compareJobs);
     for (const { job, rank } of ranked) {
       if (!waiting.has(job)) continue;
       if (rank.tier === VISIBLE) {
-        if (active.visible >= visibleLimit) continue;
+        if (active.visible >= limit) continue;
         active.visible += 1;
         launch(job);
         continue;
@@ -146,6 +191,10 @@ export function createImageQueue({
     /* 可见带或排版变了之后调用，按新位置重新分配名额。 */
     pump,
     clear() {
+      if (resumeTimer !== null) clearTimer(resumeTimer);
+      resumeTimer = previousTop = null;
+      movedAt = -Infinity;
+      movingUntil = 0;
       for (const job of [...running.keys()]) {
         settle(job);
         job.stop?.();

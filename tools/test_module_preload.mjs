@@ -57,4 +57,60 @@ const sample = `import {\n  a,\n  b,\n} from './x.js';\nexport * from "../y.js";
 const found = [...stripComments(sample).matchAll(STATIC_IMPORT)].map(m => m[1]);
 assert.deepEqual(found, ['./x.js', '../y.js', './side.js']);
 
+// 主模块没到时，首个真实输入应能离开开场幕；正式接线后不能再拦截顶栏、覆盖换书提示。
+for (const readyEvent of ['atlas:controls-ready', 'codex:loaded']) {
+  const code = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    .find(match => match[1].includes('atlas:controls-ready'));
+  assert.ok(code && code.index < html.indexOf('src="assets/app.js"'));
+  const document = new EventTarget();
+  let reloads = 0;
+  const navType = readyEvent === 'atlas:controls-ready' ? 'navigate' : 'reload';
+  const mismatch = () => Object.assign(new Event('error'), {
+    filename: 'https://example.invalid/assets/app.js',
+    message: "Uncaught SyntaxError: The requested module './app/data.js' does not provide an export named 'loadAboutData'",
+  });
+  document.defaultView = Object.assign(new EventTarget(), {
+    location: { reload() { reloads++; } },
+    performance: { getEntriesByType: () => [{ type: navType }] },
+  });
+  const classes = new Set(['intro-arm']);
+  document.documentElement = { classList: {
+    contains: key => classes.has(key), remove: key => classes.delete(key), add: key => classes.add(key),
+  } };
+  const nodes = new Map();
+  document.getElementById = id => {
+    if (!nodes.has(id)) nodes.set(id, Object.assign(new EventTarget(), { hidden: true, textContent: '' }));
+    return nodes.get(id);
+  };
+  const pending = document.getElementById('bookPending');
+  const cancel = document.getElementById('bookPendingCancel');
+  cancel.textContent = '取消';
+  let timer;
+  new Function('document', 'setTimeout', 'clearTimeout', code[1])(
+    document, fn => (timer = fn), fn => { if (timer === fn) timer = null; });
+  document.dispatchEvent(new Event('pointerdown'));
+  assert.equal(classes.has('intro-arm'), false);
+  assert.equal(pending.hidden, false);
+  assert.equal(typeof cancel.onclick, 'function');
+  const button = document.getElementById('codexBtn');
+  assert.equal(button.dispatchEvent(new Event('click', { cancelable: true })), false);
+  document.defaultView.dispatchEvent(new Event('error'));
+  assert.equal(reloads, 0, '其它资源失败不能刷新');
+  document.defaultView.dispatchEvent(mismatch());
+  document.defaultView.dispatchEvent(mismatch());
+  assert.equal(reloads, navType === 'navigate' ? 1 : 0, '仅首次导航检测到混版才自动重试一次');
+  assert.match(document.getElementById('bookPendingText').textContent, /失败/);
+  document.dispatchEvent(new Event(readyEvent));
+  assert.equal(button.dispatchEvent(new Event('click', { cancelable: true })), true);
+  assert.equal(pending.hidden, true);
+  assert.equal(cancel.textContent, '取消');
+  assert.equal(cancel.onclick, null);
+  assert.equal(timer, null);
+  // 后续正常换书仍需保留自己的提示条和取消按钮。
+  pending.hidden = false;
+  document.dispatchEvent(new Event('codex:loaded'));
+  document.dispatchEvent(new Event('atlas:controls-ready'));
+  assert.equal(pending.hidden, false);
+}
+
 console.log(`module preload completeness: PASS (${graph.size} modules, ${preloads.length} preloads)`);

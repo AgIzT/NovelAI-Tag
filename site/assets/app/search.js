@@ -6,7 +6,6 @@ import { inBatches } from './view-work.js';
 
 export const SEARCH_TEXT_CONDITION_LIMIT = 10;
 
-const searchableTextCache = new WeakMap();
 const searchFieldCache = new WeakMap();
 const filterNeedleCache = new WeakMap();
 const entryDirectoryCodesCache = new WeakMap();
@@ -106,7 +105,7 @@ function isEnglishWordCode(code) {
 }
 
 function searchTextIndex(text, term, from = 0) {
-  if (!term) return -1;
+  if (!term || term.length > text.length) return -1;
   let index = text.indexOf(term, from);
   if (index === -1) return -1;
   const leftBoundary = isEnglishWordCode(term.charCodeAt(0));
@@ -159,18 +158,28 @@ function entryActualPath(entry) {
   return Array.isArray(entry?._srcPath) ? entry._srcPath : (entry?.path || []);
 }
 
-function cachedSearchField(entry, field) {
-  if (field === 'default') return searchableText(entry);
+function searchFields(entry) {
   let cached = searchFieldCache.get(entry);
   if (!cached) {
-    cached = Object.create(null);
+    cached = { title: undefined, prompt: undefined, community: undefined };
     searchFieldCache.set(entry, cached);
   }
+  return cached;
+}
+
+function promptText(entry) {
+  const characters = entry?.characterPrompts?.length ? characterPromptText(entry) : '';
+  return normalizeSearchMatchText(characters ? [entry?.tags, characters].filter(Boolean).join('\n') : entry?.tags || '');
+}
+
+function cachedSearchField(entry, field) {
+  if (field === 'default') return searchableText(entry);
+  const cached = searchFields(entry);
+  if (field === 'title') return cached.title ??= normalizeSearchMatchText(entry?.title);
+  if (field === 'prompt') return cached.prompt ??= promptText(entry);
   if (Object.prototype.hasOwnProperty.call(cached, field)) return cached[field];
   let value = '';
-  if (field === 'title') value = normalizeSearchMatchText(entry?.title);
-  else if (field === 'prompt') value = normalizeSearchMatchText([entry?.tags, characterPromptText(entry)].filter(Boolean).join('\n'));
-  else if (field === 'negative') {
+  if (field === 'negative') {
     value = normalizeSearchMatchText([entry?.negative, characterNegativeText(entry)].filter(Boolean).join('\n'));
   } else if (field === 'note') value = normalizeSearchText(entry?.note);
   else if (field === 'raw') value = normalizeSearchText(rawTagText(entry));
@@ -179,32 +188,35 @@ function cachedSearchField(entry, field) {
   return value;
 }
 
-/** 默认召回文本：只含标题、tags 与角色正向 prompt。 */
-export function searchableText(entry) {
-  const cached = searchableTextCache.get(entry);
-  if (cached !== undefined) return cached;
-  const title = normalizeSearchMatchText(entry?.title);
-  const prompt = normalizeSearchMatchText([entry?.tags, characterPromptText(entry)].filter(Boolean).join('\n'));
-  const communityText = entry?.communityId
+// 全站检索只保留一份字段。普通搜索词不会跨过换行，避免为每条再常驻一份拼接全文。
+function defaultFields(entry) {
+  const fields = searchFields(entry);
+  fields.title ??= normalizeSearchMatchText(entry?.title);
+  fields.prompt ??= promptText(entry);
+  fields.community ??= entry?.communityId
     ? normalizeSearchMatchText([entry.author, entry.note, ...(entry.communityTags || [])].filter(Boolean).join('\n')) : '';
-  const text = [title, prompt, communityText].filter(Boolean).join('\n');
-  searchableTextCache.set(entry, text);
-  let fields = searchFieldCache.get(entry);
-  if (!fields) {
-    fields = Object.create(null);
-    searchFieldCache.set(entry, fields);
-  }
-  fields.title = title;
-  fields.prompt = prompt;
-  return text;
+  return fields;
+}
+
+function joinedText(fields) {
+  return [fields.title, fields.prompt, fields.community].filter(Boolean).join('\n');
+}
+
+function defaultIncludes(fields, term) {
+  if (term?.includes('\n')) return searchTextIncludes(joinedText(fields), term);
+  return searchTextIncludes(fields.title, term) || searchTextIncludes(fields.prompt, term)
+    || (fields.community !== '' && searchTextIncludes(fields.community, term));
+}
+
+export function searchableText(entry) {
+  return joinedText(defaultFields(entry));
 }
 
 export function invalidateSearchableText(entry) {
   if (!entry || (typeof entry !== 'object' && typeof entry !== 'function')) return false;
-  const deletedDefault = searchableTextCache.delete(entry);
   const deletedFields = searchFieldCache.delete(entry);
   const deletedDirectories = entryDirectoryCodesCache.delete(entry);
-  return deletedDefault || deletedFields || deletedDirectories;
+  return deletedFields || deletedDirectories;
 }
 
 function scanQuery(input) {
@@ -720,8 +732,12 @@ function matchesFilter(entry, filter, context) {
     return (saved.size > 0 && favKeys(entry, owner).some(key => saved.has(key))) === filter.value;
   }
   if (filter.field === 'directory') return matchesDirectoryFilter(entry, filter, context?.codex);
-  const text = fieldText(entry, filter.field, context?.codex);
   const needle = filterNeedle(filter);
+  if (filter.field === 'default') {
+    const hit = defaultIncludes(defaultFields(entry), needle);
+    return filter.op === 'exclude' ? !hit : hit;
+  }
+  const text = fieldText(entry, filter.field, context?.codex);
   const includes = PHRASE_FIELDS.has(filter.field) ? searchTextIncludes(text, needle) : text.includes(needle);
   return filter.op === 'exclude' ? !includes : includes;
 }
@@ -733,16 +749,15 @@ export function matchSearchPlan(entry, plan, context) {
     ? plan.positiveTerms
     : (plan.terms?.length ? plan.terms : (plan.text ? [normalizeSearchText(plan.text)] : []));
   if (positiveTerms.length) {
-    const text = searchableText(entry);
+    const fields = defaultFields(entry);
     const translated = plan.translatedTerms;
     if (!translated) {
-      if (!positiveTerms.every(term => searchTextIncludes(text, term))) return false;
+      if (!positiveTerms.every(term => defaultIncludes(fields, term))) return false;
     } else if (!positiveTerms.every(term => {
-      if (searchTextIncludes(text, term)) return true;
+      if (defaultIncludes(fields, term)) return true;
       const originals = translated.get(term);
       if (!originals?.length) return false;
-      const prompt = fieldText(entry, 'prompt');
-      return originals.some(original => searchTextIncludes(prompt, original));
+      return originals.some(original => searchTextIncludes(fields.prompt, original));
     })) return false;
   }
   if (Array.isArray(plan.filters)) return !plan.filters.length || plan.filters.every(filter => matchesFilter(entry, filter, context));
@@ -770,7 +785,7 @@ export function searchRelevanceTier(entry, plan) {
   const promptHits = terms.some(term => searchTextIncludes(prompt, term));
   if (titleHits && promptHits && terms.every(term => searchTextIncludes(title, term) || searchTextIncludes(prompt, term))) return 3;
   if (terms.every(term => searchTextIncludes(prompt, term))) return 4;
-  if (plan.translatedTerms?.size && !terms.every(term => searchTextIncludes(searchableText(entry), term))) return 6;
+  if (plan.translatedTerms?.size && !terms.every(term => defaultIncludes(defaultFields(entry), term))) return 6;
   return 5;
 }
 
@@ -780,6 +795,19 @@ export function rankSearchResults(entries, plan) {
   const tiers = Array.from({ length: 7 }, () => []);
   for (const entry of entries) tiers[searchRelevanceTier(entry, plan)].push(entry);
   return [].concat(...tiers);
+}
+
+// 全站只搜一个词时，首次命中的字段就决定了相关性。与多词排序共用英文边界，
+// 只有提示词可用中文对照补召回。单词不可能进入「标题和提示词各中一部分」的第 3 层。
+function singleTermTier(entry, term, originals) {
+  const { title, prompt, community } = defaultFields(entry);
+  if (title === term) return 0;
+  const at = searchTextIndex(title, term);
+  if (at >= 0) return at === 0 ? 1 : 2;
+  if (searchTextIncludes(prompt, term)) return 4;
+  if (community && searchTextIncludes(community, term)) return 5;
+  if (originals?.some(original => searchTextIncludes(prompt, original))) return 6;
+  return -1;
 }
 
 // 预处理时页面可能还在显示上一本书。匹配使用目标书和收藏快照，提交时核对可见集合与条件。
@@ -792,9 +820,20 @@ export async function prepareSearchMatches(entries, plan, codex, signal) {
   const expected = signature(plan);
   const ranked = codex.view === 'site-search' && plan.positiveTerms.length > 0;
   const buckets = Array.from({ length: ranked ? 7 : 1 }, () => []);
-  await inBatches(entries, entry => {
-    if (matchSearchPlan(entry, plan, context)) buckets[ranked ? searchRelevanceTier(entry, plan) : 0].push(entry);
-  }, signal);
+  const term = ranked && plan.positiveTerms.length === 1 && plan.text === plan.positiveTerms[0]
+    && Array.isArray(plan.filters) && !plan.issues?.length ? plan.text : '';
+  if (term && !term.includes('\n')) {
+    const originals = plan.translatedTerms?.get(term);
+    await inBatches(entries, entry => {
+      const tier = singleTermTier(entry, term, originals);
+      if (tier < 0 || plan.filters.some(filter => !matchesFilter(entry, filter, context))) return;
+      buckets[tier].push(entry);
+    }, signal);
+  } else {
+    await inBatches(entries, entry => {
+      if (matchSearchPlan(entry, plan, context)) buckets[ranked ? searchRelevanceTier(entry, plan) : 0].push(entry);
+    }, signal);
+  }
   const result = { list: ranked ? [].concat(...buckets) : buckets[0], ranked };
   return (visible, next) => {
     if (visible !== entries || next.hasErrors || signature(next) !== expected) return null;

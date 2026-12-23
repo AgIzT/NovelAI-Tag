@@ -1,6 +1,7 @@
 import { state, NSFW_LOCKED_MESSAGE } from './state.js';
 import { esc, safeHttpUrl } from './utils.js';
-import { promptArtists } from './artist-core.js';
+import { collectArtistNames, promptArtists } from './artist-core.js';
+import { finishInSlices } from './view-work.js';
 import { STYLE_CODEX_ID, SINGLE_ROOT, artistOf, specimensOf, styleBookCodex, styleBookEntry } from './artist-style.js';
 import { artistStripContents, setStyleUiActions } from './artist-style-ui.js';
 import { isCodexLocked, isEntryAccessBlocked, isEntryNsfw, isNsfwCodex, isNsfwPathSegment } from './access.js';
@@ -125,9 +126,21 @@ function popularAuthors(list) {
 function names(entry) {
   if (!artistNames.has(entry)) {
     const prompts = new Set([entry.tags, ...(entry.images || []).map(item => item.rawTag ?? entry.communityPromptDefaults?.tags)]);
-    artistNames.set(entry, new Set([...prompts].flatMap(text => promptArtists(text).map(artist => artist.name))));
+    const found = new Set();
+    for (const text of prompts) collectArtistNames(text, found);
+    artistNames.set(entry, found);
   }
   return artistNames.get(entry);
+}
+
+export async function prepareCommunityArtists(entries, signal) {
+  function* prepare() {
+    for (let i = 0; i < entries.length; i++) {
+      names(entries[i]);
+      if ((i & 15) === 15) yield;
+    }
+  }
+  await finishInSlices(prepare(), signal);
 }
 
 function models(entry) {
@@ -609,6 +622,7 @@ function returnBook() {
 }
 
 function showView(value) {
+  const modeChanged = active !== value;
   active = value;
   document.body.classList.toggle('community-view', active);
   $('communityHubEntry')?.setAttribute('aria-pressed', String(active));
@@ -628,8 +642,8 @@ function showView(value) {
     const compact = $('communityAtlasCompact');
     if (compact) compact.textContent = (title || '法典库').replace(/NovelAI\s*/ig, '').replace(/^v(?=\d)/, 'V').replace(/(画师)词典$/, '$1');
   }
-  // 组合根会在本次同步渲染的后半段更新书名；等最终宽度落定再移动高亮。
-  requestAnimationFrame(placeModeIndicator);
+  // 常规换书由 ResizeObserver 跟随最终宽度；同宽切换模式也要移动高亮。
+  if (modeChanged) requestAnimationFrame(placeModeIndicator);
   for (const id of ['communityHubLead', 'communityHubNav']) if ($(id)) $(id).hidden = !active;
   if (active) renderHub();
   else document.body.classList.remove('community-unavailable', 'community-empty-square', 'community-zone-nsfw');

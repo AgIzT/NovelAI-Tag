@@ -10,7 +10,8 @@ import * as siteAnalytics from '../site/assets/app/site-analytics.js';
 const modules = await loadFavoritesTestModules();
 const { core, library, store, backupStore } = modules;
 const codexes = [{ id: 'alpha' }];
-const source = await readFile(new URL('../site/assets/app/favorites-backup.js', import.meta.url), 'utf8');
+const backupUrl = new URL('../site/assets/app/favorites-backup.js', import.meta.url);
+const source = (await readFile(backupUrl, 'utf8')).replaceAll('import.meta.url', JSON.stringify(backupUrl.href));
 const html = await readFile(new URL('../site/index.html', import.meta.url), 'utf8');
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const documents = [];
@@ -73,7 +74,11 @@ async function setup(initialLibrary, localEdition = false) {
     './favorites-backup-core.js': core,
     './favorites-library-core.js': library,
     './favorites-backup-store.js': { ...backupStore, readLibraryFavorites: options => adapter.readCurrent({ ...options, storage }), restoreLibraryFavorites: options => adapter.restore({ ...options, storage }) },
-    './modal.js': { openMask: panel => { panel.hidden = false; }, closeMask: panel => { panel.hidden = true; }, trapFocus() {}, bindBackdropDismiss() {} },
+    './modal.js': {
+      configureMask: (panel, options) => { panel.onClose = options.onClose; },
+      openMask: panel => { panel.hidden = false; },
+      closeMask: panel => { panel.hidden = true; panel.onClose?.(); }, trapFocus() {}, bindBackdropDismiss() {},
+    },
     './browser-history.js': { closeHistoryLayer: () => false, forgetHistoryLayer() {}, openHistoryLayer() {}, registerHistoryLayer() {} },
     './favorites-origin-migration.js': { setupFavoritesOriginMigration() {} },
     '../data-source.js': { fetchDataJson: async () => codexes },
@@ -110,6 +115,68 @@ globalThis.fetch = async (url, init = {}) => {
   return handler({ env: pickupEnv, request });
 };
 const serialize = value => backupStore.serializeLibraryFavorites({ library: value, codexes, communityIds: ['community-before'] });
+
+// 在后台预览持有旧快照时，另一标签页删掉一条；返回的摘要和按钮都必须反映新状态。
+{
+  const current = { ...make(Array.from({ length: 500 }, (_, i) => 'alpha:item-' + i)),
+    communityMigrated: true, presetsSeeded: 1 };
+  const ctx = await setup(current);
+  const workerScript = await readFile(new URL('../site/assets/app/favorites-preview-worker.js', import.meta.url), 'utf8');
+  const start = new Function('self', 'parseLibraryBackup', 'previewLibraryRestore',
+    workerScript.replace(/^import .*$/m, ''));
+  let resume, opened = 0, closed = 0;
+  globalThis.Worker = class {
+    constructor(url, opts) {
+      assert.equal(opts.type, 'module');
+      assert.ok(url.href.endsWith('/favorites-preview-worker.js'));
+      const channel = { postMessage: data => this.onmessage({ data: structuredClone(data) }) };
+      start(channel, library.parseLibraryBackup, library.previewLibraryRestore);
+      this.run = channel.onmessage;
+    }
+    postMessage(payload) {
+      const message = { data: structuredClone(payload) };
+      if (++opened === 1) resume = () => this.run(message);
+      else queueMicrotask(() => this.run(message));
+    }
+    terminate() { closed++; }
+  };
+  try {
+    const importing = ctx.importText(backupStore.serializeLibraryFavorites({ library: current, codexes }));
+    await tick();
+    assert.equal(typeof resume, 'function');
+    const key = library.FAVORITES_LIBRARY_STORAGE_KEY;
+    ctx.storage.setItem(key, JSON.stringify({ ...current, items: current.items.slice(1) }));
+    for (const fn of window.handlers.get('storage')) fn({ key, storageArea: ctx.storage });
+    await tick();
+    assert.equal(ctx.doc.nodes.get('favoritesCurrentAtlas').textContent, '499');
+    resume();
+    await importing;
+    await ctx.waitIdle();
+    const restore = ctx.doc.nodes.get('favoritesRestoreBtn');
+    assert.equal(restore.disabled, false, '另一页删掉的条目需要允许合并恢复');
+    assert.equal(opened, closed);
+    await restore.fire('click');
+    await ctx.waitIdle();
+    assert.deepEqual(library.libraryKeys(ctx.libraryStore.librarySnapshot()).sort(), library.libraryKeys(current).sort());
+  } finally { delete globalThis.Worker; }
+}
+
+// Android 返回经对话框生命周期关闭；晚到的文件不能回写已关闭或重新打开的面板。
+{
+  const ctx = await setup(make(['alpha:a']));
+  const panel = ctx.doc.nodes.get('favoritesBackupPanel');
+  const file = ctx.doc.nodes.get('favoritesImportFile');
+  let done;
+  file.files = [{ name: 'slow.json', size: 420, text: () => new Promise(resolve => { done = resolve; }) }];
+  const pending = file.fire('change');
+  assert.equal(panel.getAttribute('aria-busy'), 'true');
+  panel.onClose();
+  assert.equal(panel.getAttribute('aria-busy'), 'false');
+  await ctx.doc.trigger.fire('click');
+  done(serialize(make(['alpha:b'])));
+  await pending;
+  assert.equal(ctx.doc.nodes.get('favoritesImportPreview').hidden, true);
+}
 
 // 空夹也可导出；真正的点击处理器生成 V2 文件。
 {

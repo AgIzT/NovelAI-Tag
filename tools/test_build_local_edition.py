@@ -89,9 +89,20 @@ class LocalEditionBuildTests(unittest.TestCase):
                     resolved = (path.parent / parts.path).resolve()
                     self.assertTrue(resolved.is_relative_to(site.resolve()), f"{path}: {target}")
                     self.assertTrue(resolved.is_file(), f"{path}: {target}")
-            # 三个显式离线模块可以独立载入，过滤书目且任何在线读取均拒绝，不能发请求。
+            # 实际链接入口与离线适配器，既查文件存在也查具名导出；不执行应用代码。
             check_offline = """
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { SourceTextModule } from 'node:vm';
+const modules = new Map();
+function load(url) {
+  const identifier = url.href;
+  if (!modules.has(identifier)) modules.set(identifier, new SourceTextModule(readFileSync(url, 'utf8'), { identifier }));
+  return modules.get(identifier);
+}
+const main = load(new URL('../app.js', process.argv[1]));
+await main.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
+assert.equal(main.status, 'linked');
 globalThis.fetch = () => { assert.fail('offline adapters must not request online content'); };
 const [codex, actions, refresh] = await Promise.all(process.argv.slice(1).map(url => import(url)));
 assert.equal(codex.COMMUNITY_CODEX_ID, 'community');
@@ -107,7 +118,7 @@ assert.equal(actions.createCommunityLikeButton({ communityId: 'example' }), null
 assert.equal(refresh.replaceCommunityEntries(demo, { entries: [] }), demo);
 """
             checked = subprocess.run(
-                ["node", "--input-type=module", "-e", check_offline,
+                ["node", "--experimental-vm-modules", "--input-type=module", "-e", check_offline,
                  *((site / "assets/app" / name).as_uri() for name in builder.LOCAL_COMMUNITY_MODULES)],
                 capture_output=True, text=True, encoding="utf-8",
             )

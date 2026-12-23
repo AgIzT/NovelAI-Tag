@@ -57,7 +57,8 @@ def main():
         {'id': key + '-' + str(i), 'title': ('Cat ' if i % 2 else 'Dog ') + str(i), 'tags': 'cat' if i % 2 else 'dog',
          'path': ['Group'], 'images': [{'path': '/fixture.svg'}] if i else [{'path': '/fixture.svg?v=' + str(n)} for n in range(4)]}
         for i in range(24)]} for key in ['a', 'b']}
-    fixtures = {'/data/codexes.json': [{'id': key, 'title': 'Fixture ' + key, 'entryCount': 24} for key in books],
+    fixtures = {'/data/codexes.json': [{'id': key, 'title': 'Fixture ' + key, 'entryCount': 24,
+                                          'aliases': ['old-b'] if key == 'b' else []} for key in books],
                 '/data/media.json': {}, '/data/about.json': {}, '/data/updates.json': [],
                 '/data/tag_zh/core.json': {'schema': 1, 'm': {}, 'shards': []},
                 **{'/data/' + key + '.json': value for key, value in books.items()}}
@@ -480,6 +481,261 @@ def main():
           title:document.querySelector('#codexTitle').textContent,list:s.list.map(e=>e.id),url:location.href,id:history.state.id,route:history.state.route});
           const before=snapshot();releaseUiLoad();await uiLoad;drain();return {before,after:snapshot()}})()""")
         record('Back to same-book search cancels an ordinary UI book load', value, value['before'] == value['after'])
+
+        # A short first batch cannot reach the saved position. Keep B under explicit control
+        # through the full history restore interval, even if both books are cached locally.
+        def hold_book_on_next_page():
+            return cdp.command('Page.addScriptToEvaluateOnNewDocument', {'source': """
+              const sourceFetch=window.fetch.bind(window);
+              window.released=new Promise(resolve=>{window.resumeBook=resolve});
+              window.requestedB=0;
+              window.fetch=async(...a)=>{
+                if(String(a[0]).endsWith('/b.json')){requestedB++;await released}
+                return sourceFetch(...a);
+              };
+            """})['identifier']
+
+        for kind in ('search', 'favorites'):
+            setup()
+            cdp.eval('window.setTimeout=nativeTimer;true')
+            if kind == 'search':
+                cdp.eval("""(async()=>{s.searchScope='site';s.query='cat';document.querySelector('#search').value='cat';
+                  await app.applySearch({transition:'none',historyMode:'replace'});return true})()""")
+            else:
+                cdp.eval("""(async()=>{await store.commitLibrary(doc=>{
+                  for(const book of ['a','b'])for(let i=0;i<24;i++)core.addLibraryItem(doc,book+':'+book+'-'+i,{codexes:s.codexes});
+                });await app.openFavoritesView({transition:'none',historyMode:'replace'});return true})()""")
+            count = 24 if kind == 'search' else 48
+            wait_for(cdp, 's.list.length===' + str(count) + ' && s.nodes.size>0', 'full ' + kind)
+            cdp.eval('scrollTo(0,document.documentElement.scrollHeight-innerHeight-70);true')
+            saved = cdp.eval("""(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+              (await import('/assets/app/browser-history.js')).checkpointHistoryScroll();
+              return {y:scrollY,stored:history.state.scrollY,id:history.state.id}})()""")
+            assert saved['y'] > 150 and saved['stored'] == saved['y'], saved
+            gate = hold_book_on_next_page()
+            reload(cdp)
+            cdp.command('Page.removeScriptToEvaluateOnNewDocument', {'identifier': gate})
+            wait_for(cdp, "window.requestedB>0", 'delayed book on reload')
+            cdp.eval("""(async()=>{window.s=(await import('/assets/app/state.js')).state;
+              await new Promise(r=>setTimeout(r,1800));window.resumeBook();return true})()""")
+            wait_for(cdp, 's.list.length===' + str(count) + ' && s.nodes.size>0', 'full view after reload')
+            value = cdp.eval("""(async()=>{await new Promise(r=>setTimeout(r,450));return {y:scrollY,
+              id:history.state.id,rows:s.list.length,max:document.documentElement.scrollHeight-innerHeight}})()""")
+            record('slow ' + kind + ' reload keeps deep scroll', {'before': saved, 'after': value},
+                   value['id'] == saved['id'] and abs(value['y'] - saved['y']) <= 3)
+
+        # The first book may arrive before or after debounce. Neither may clobber the field
+        # or make a site search return to the first book in the catalogue instead of B.
+        for scope, action in [('site', 'quick'), ('site', 'wait'), ('codex', 'quick'), ('codex', 'wait'),
+                              ('site', 'composition'), ('site', 'clear')]:
+            gate = hold_book_on_next_page()
+            navigate(cdp, base + '?c=b')
+            cdp.command('Page.removeScriptToEvaluateOnNewDocument', {'identifier': gate})
+            wait_for(cdp, "window.requestedB>0 && !!document.querySelector('#search').oninput", 'early input')
+            cdp.eval("""(async()=>{
+              window.s=(await import('/assets/app/state.js')).state;
+              const [scope, action]=""" + json.dumps([scope, action]) + """;
+              s.searchScope=scope;
+              window.field=document.getElementById('search');
+              field.focus();
+              if(action==='composition')field.dispatchEvent(new CompositionEvent('compositionstart'));
+              field.value=action==='composition'?'输入':'cat';
+              field.dispatchEvent(new Event('input',{bubbles:true}));
+              if(action==='clear')document.getElementById('searchClear').click();
+              await new Promise(r=>setTimeout(r,action==='quick'?30:430));
+              resumeBook();return true})()""")
+            draft = None
+            if action == 'composition':
+                wait_for(cdp, "s.codex?.id==='b' && s.nodes.size>0", 'first book during IME composition')
+                draft = cdp.eval("({value:field.value,query:s.query,active:document.activeElement===field})")
+                cdp.eval("field.value='cat';field.dispatchEvent(new CompositionEvent('compositionend'));true")
+            expected = '' if action == 'clear' else 'cat'
+            rows = 24 if scope == 'site' else 12
+            wait_for(cdp, "history.state?.route?.codex==='b' && s.nodes.size>0 && !s.codex._siteSearchPendingSources", 'initial history settled')
+            value = cdp.eval("""(async()=>{const end=performance.now()+2500;
+              while(history.state.route.q!==""" + json.dumps(expected) + """ && performance.now()<end)
+                await new Promise(requestAnimationFrame);
+              await new Promise(r=>setTimeout(r,300));
+              return {field:field.value,query:s.query,route:history.state?.route?.q,
+                codex:history.state?.route?.codex,rows:s.list.length,site:s.siteSearchView}})()""")
+            record('early search ' + scope + ' ' + action, {'snapshot':value,'draft':draft},
+                   (draft is None or draft == {'value':'输入','query':'','active':True})
+                   and value == {'field':expected,'query':expected,'route':expected,'codex':'b','rows':rows,
+                                 'site':scope=='site' and action!='clear'})
+
+        # A deep link must signal that it is waiting without presenting the wrong cards.
+        for action in ('open', 'change', 'directory', 'onlyFav', 'bookPendingCancel'):
+            change = action == 'change'
+            gate = hold_book_on_next_page()
+            navigate(cdp, base + '?c=a&scope=site&q=cat&entry=b-1')
+            cdp.command('Page.removeScriptToEvaluateOnNewDocument', {'identifier': gate})
+            wait_for(cdp, "window.requestedB>0 && document.querySelector('#search').value==='cat'", 'waiting for exact result')
+            before = cdp.eval("""(async()=>{
+              window.s=(await import('/assets/app/state.js')).state;
+              await new Promise(r=>setTimeout(r,420));
+              const visible=node=>node.checkVisibility({visibilityProperty:true}) && node.getBoundingClientRect().width>0;
+              return {busy:visible(document.querySelector('#skeletonGrid'))||visible(document.querySelector('#searchStatus')),
+                cards:[...document.querySelectorAll('#masonry .card')].filter(visible).length,
+                enabled:!document.querySelector('#search').disabled}})()""")
+            if action == 'directory':
+                cdp.eval("document.querySelector('#sidebar .tree-row').click();true")
+                wait_for(cdp, "document.getElementById('skeletonGrid').hidden && !s.query && history.state?.route", 'directory abandons exact search')
+                cdp.eval("resumeBook();true")
+                value = cdp.eval("""(async()=>{await new Promise(r=>setTimeout(r,600));return {
+                  book:s.codex.id,query:s.query,site:s.siteSearchView,lightbox:!!s.lightbox.entry,
+                  visible:document.querySelector('#masonry .card')?.checkVisibility({visibilityProperty:true})}})()""")
+                record('selecting a directory cancels pending deep search', value,
+                       value == {'book':'a','query':'','site':False,'lightbox':False,'visible':True})
+                continue
+            if action in ('onlyFav', 'bookPendingCancel'):
+                cdp.eval("s.favs=new Set(['b:b-1']);document.getElementById('onlyFav').click();true")
+                wait_for(cdp, "!document.getElementById('bookPending').hidden", 'pending favorites before first results')
+                cdp.eval("document.getElementById(" + json.dumps(action) + ").click();true")
+                wait_for(cdp, "document.getElementById('bookPending').hidden", 'cancelled pending favorites')
+            if change:
+                cdp.eval("const field=document.getElementById('search');field.value='dog';field.dispatchEvent(new Event('input',{bubbles:true}));true")
+                wait_for(cdp, "s.siteSearchView && s.query==='dog' && s.list.length===12", 'new query did not wait for B')
+            cdp.eval("resumeBook();true")
+            wait_for(cdp, "s.siteSearchView && !s.codex._siteSearchPendingSources && s.list.length===24", 'complete site results')
+            after = cdp.eval("""(async()=>{await new Promise(r=>setTimeout(r,600));
+              return {entry:s.lightbox.entry?.id||'',hidden:document.querySelector('#skeletonGrid').hidden,
+                rows:s.list.length,query:s.query,cards:document.querySelector('#masonry .card')?.checkVisibility({visibilityProperty:true})}})()""")
+            record('deep search waiting ' + action, {'before':before,'after':after},
+                   before == {'busy':True,'cards':0,'enabled':True} and after['hidden'] and after['cards']
+                   and after['query'] == ('dog' if change else 'cat') and after['entry'] == ('' if change else 'b-1'))
+
+        # A transient first request must not discard the original search, favorites or share link.
+        for suffix, mode in [('?c=a&scope=site&q=cat','site'), ('?c=a&fav=1','favorites'), ('share/a/a-1','detail')]:
+            gate = cdp.command('Page.addScriptToEvaluateOnNewDocument', {'source': """
+              const originalFetch=window.fetch.bind(window);
+              window.failCount=0;
+              window.fetch=async(...args)=>{
+                if(String(args[0]).endsWith('/a.json') && !window.failCount++)return new Response('temporary',{status:503});
+                return originalFetch(...args);
+              }
+            """})['identifier']
+            navigate(cdp, base + suffix)
+            cdp.command('Page.removeScriptToEvaluateOnNewDocument', {'identifier':gate})
+            wait_for(cdp, "window.failCount>0 && !!history.state?.route", 'injected first failure')
+            value = cdp.eval("""(async()=>{window.s=(await import('/assets/app/state.js')).state;
+              return {search:s.siteSearchView,star:s.favoritesView,url:location.href,attempts:failCount}})()""")
+            if mode == 'detail':
+                reload(cdp)
+                wait_for(cdp, "document.querySelectorAll('.card').length>0", 'cards after retry')
+                value['detail'] = cdp.eval("""(async()=>{const s=(await import('/assets/app/state.js')).state;
+                  await new Promise(r=>setTimeout(r,600));return s.lightbox.entry?.id||''})()""")
+            record('first request failed ' + mode, value,
+                   (value['search'] and 'q=cat' in value['url']) if mode=='site' else
+                   (value['star'] and 'fav=1' in value['url']) if mode=='favorites' else
+                   (value['url']==base+suffix and value['detail']=='a-1'))
+
+        # Cancelling an attempted switch must not cancel the very first book too.
+        gate = hold_book_on_next_page()
+        navigate(cdp, base + '?c=b')
+        cdp.command('Page.removeScriptToEvaluateOnNewDocument', {'identifier': gate})
+        wait_for(cdp, "window.requestedB>0 && !!document.querySelector('#onlyFav').onchange", 'first book gate')
+        value = cdp.eval("""(async()=>{const state=(await import('/assets/app/state.js')).state;
+          const control=document.querySelector('#onlyFav');
+          control.click();await new Promise(r=>setTimeout(r,25));control.click();resumeBook();
+          const end=performance.now()+2500;
+          while(!state.nodes.size && performance.now()<end)await new Promise(requestAnimationFrame);
+          return {id:state.codex?.id || '',count:state.list.length,checked:control.checked,
+            route:history.state?.route?.codex||'',favorites:state.favoritesView}})()""")
+        record('cancel favorites before first book arrives restores requested book',value,
+               value['id'] == 'b' and value['count'] == 24 and not value['checked'] and not value['favorites']
+               and value['route']=='b')
+
+        for suffix in ['?c=old-b', '?c=b&scope=site&q=cat', '?c=old-b&scope=site&q=cat&entry=a-1']:
+            gate = hold_book_on_next_page()
+            navigate(cdp, base + suffix)
+            cdp.command('Page.removeScriptToEvaluateOnNewDocument', {'identifier': gate})
+            wait_for(cdp, "window.requestedB>0 && !!document.querySelector('#onlyFav').onchange", 'cancellable first visit')
+            value = cdp.eval("""(async()=>{const s=(await import('/assets/app/state.js')).state;
+              const control=document.querySelector('#onlyFav');control.click();
+              await new Promise(r=>setTimeout(r,25));control.click();resumeBook();
+              const end=performance.now()+2500;
+              while(!s.nodes.size && performance.now()<end)await new Promise(requestAnimationFrame);
+              await new Promise(r=>setTimeout(r,650));
+              return {id:s.browseCodex?.id,rows:s.list.length,site:s.siteSearchView,entry:s.lightbox.entry?.id||'',
+                query:s.query,url:location.href,route:history.state?.route?.codex}})()""")
+            is_site = 'scope=site' in suffix
+            record('cancel favorites restores ' + suffix, value,
+                   value.get('id') == value.get('route') == 'b' and value.get('site') == is_site
+                   and value['query'] == ('cat' if is_site else '') and value['rows'] == 24
+                   and value['entry'] == ('a-1' if 'entry=' in suffix else ''))
+
+        # A second action while a cancelled favorite switch is returning to the startup book.
+        for scope in ('site', 'codex'):
+            gate = hold_book_on_next_page()
+            navigate(cdp, base + '?c=old-b&scope=site&q=cat&entry=a-1')
+            cdp.command('Page.removeScriptToEvaluateOnNewDocument', {'identifier': gate})
+            wait_for(cdp, "window.requestedB>0 && !!document.querySelector('#onlyFav').onchange", 'first request')
+            value = cdp.eval("""(async()=>{const s=(await import('/assets/app/state.js')).state;
+              const sleep=ms=>new Promise(r=>setTimeout(r,ms)), control=document.getElementById('onlyFav');
+              s.favs=new Set(['b:b-1']);
+              control.click();await sleep(25);control.click();await sleep(40);
+              const field=document.getElementById('search');s.searchScope=""" + json.dumps(scope) + """;
+              field.value='dog';field.dispatchEvent(new Event('input',{bubbles:true}));await sleep(360);
+              resumeBook();await sleep(1600);
+              return {active:s.siteSearchView,query:s.query,field:field.value,entry:s.lightbox.entry?.id||'',
+                count:s.list.length,route:history.state?.route?.codex,base:s.browseCodex?.id}})()""")
+            record('early input after cancelled favorites ' + scope, value,
+                   value == {'active':scope=='site','query':'dog','field':'dog','entry':'',
+                             'count':24 if scope=='site' else 12,'route':'b','base':'b'})
+
+        # The filter builder stays open until the first query commits. The user can still
+        # request another view during the 280 ms panel exit interval.
+        for cancel in ('onlyFav', 'bookPendingCancel'):
+            setup()
+            cdp.command('Emulation.setEmulatedMedia', {'features': [{'name':'prefers-reduced-motion','value':'no-preference'}]})
+            cdp.eval("""(async()=>{
+              s.favs=new Set(['b:b-1']);s.searchScope='site';window.gated=false;
+              const raw=fetch, held=new Promise(resolve=>{window.continueB=resolve});
+              window.fetch=async(...a)=>{if(String(a[0]).endsWith('/b.json'))await held;return raw(...a)};
+              const el=id=>document.getElementById(id);
+              window.setTimeout=nativeTimer;
+              el('searchFilterBtn').click();await new Promise(r=>nativeTimer(r,350));
+              const field=el('searchFilterField');field.value='title';field.dispatchEvent(new Event('change',{bubbles:true}));
+              el('searchFilterValue').value='cat';
+              window.setTimeout=(fn,ms,...args)=>{
+                if(!gated && ms===280 && s.searchFilterValues?.length && el('searchFilterPanel').getClientRects().length){
+                  window.gated=true;
+                  nativeTimer(()=>{el('searchFilterClose').click();el('onlyFav').click();},20);
+                }
+                return nativeTimer(fn,ms,...args);
+              };
+              el('searchFilterForm').requestSubmit();return true})()""")
+            wait_for(cdp, "window.gated && document.getElementById('onlyFav').checked", 'search panel transition')
+            if cancel == 'bookPendingCancel':
+                wait_for(cdp, "!document.getElementById('bookPending').hidden", 'cancel during first commit')
+            cdp.eval("document.getElementById(" + json.dumps(cancel) + ").click();continueB();true")
+            value = cdp.eval("""(async()=>{const end=performance.now()+2400;
+              while(!(s.siteSearchView && s.list.length===24) && performance.now()<end)
+                await new Promise(requestAnimationFrame);
+              return {site:s.siteSearchView,rows:s.list.length,filters:s.searchFilterValues,
+                checked:document.getElementById('onlyFav').checked}})()""")
+            record('cancel during first search transition via ' + cancel, value,
+                   value == {'site':True,'rows':24,'filters':['title:cat'],'checked':False})
+
+        # The current search owns an outstanding book. Entering favorites should share it.
+        for cancel in ('onlyFav', 'bookPendingCancel'):
+            setup()
+            cdp.eval("""(async()=>{
+              window.setTimeout=nativeTimer;s.favs=new Set(['b:b-1']);s.searchScope='site';
+              s.query='cat';document.querySelector('#search').value='cat';
+              const raw=fetch;window.reads=0;const held=new Promise(r=>{window.release=r});
+              window.fetch=async(...a)=>{if(String(a[0]).endsWith('/b.json')){reads++;await held}return raw(...a)};
+              await app.applySearch({interactive:true,transition:'none',historyMode:'replace'});return true})()""")
+            wait_for(cdp, 's.siteSearchView && s.codex._siteSearchPendingSources && s.list.length===12 && reads===1', 'partial search')
+            cdp.eval("window.keepSearchId=history.state.id;document.querySelector('#onlyFav').click();true")
+            wait_for(cdp, "!document.querySelector('#bookPending').hidden", 'shared read awaiting favorites')
+            cdp.eval("document.getElementById(" + json.dumps(cancel) + ").click();release();true")
+            value = cdp.eval("""(async()=>{const end=performance.now()+2400;
+              while(s.codex._siteSearchPendingSources && performance.now()<end)await new Promise(requestAnimationFrame);
+              return {rows:s.list.length,view:s.siteSearchView,pending:s.codex._siteSearchPendingSources||0,
+                reads,same:history.state.id===keepSearchId,checked:document.querySelector('#onlyFav').checked}})()""")
+            record('cancelling favorites keeps partial search alive via ' + cancel, value,
+                   value=={'rows':24,'view':True,'pending':0,'reads':1,'same':True,'checked':False})
     except Exception:
         (out / 'fatal.txt').write_text(traceback.format_exc(), encoding='utf-8')
         raise

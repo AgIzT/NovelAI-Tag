@@ -39,15 +39,22 @@ export function normalizeBlockingPreferences(value) {
   };
 }
 
+const literalChecks = new WeakMap();
+
 export function compileBlockedWords(words) {
-  return words.map(word => {
+  const literals = [];
+  const compiled = words.map(word => {
     const normalized = normalizeBlockedWord(word);
     const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    literals.push(escaped);
     // 英文整词匹配；中文按短语匹配。下划线与空格等价，权重符号保持为边界。
     const start = /^[\p{Script=Latin}\p{N}]/u.test(normalized) ? '(^|[^\\p{Script=Latin}\\p{N}])' : '';
     const end = /[\p{Script=Latin}\p{N}]$/u.test(normalized) ? '(?=$|[^\\p{Script=Latin}\\p{N}])' : '';
     return { word: normalized, pattern: new RegExp(start + escaped + end, 'u') };
   });
+  // 绝大部分卡片无命中。先扫一次字面量，命中后再按用户顺序逐词核对边界。
+  if (literals.length > 1) literalChecks.set(compiled, new RegExp(literals.join('|'), 'u'));
+  return compiled;
 }
 
 export function positiveBlockingFields(entry) {
@@ -63,5 +70,7 @@ export function positiveBlockingFields(entry) {
 }
 
 export function matchBlockedWord(fields, compiled) {
-  return compiled.find(({ pattern }) => fields.some(text => pattern.test(text)))?.word || '';
+  const check = literalChecks.get(compiled);
+  if (check && !fields.some(text => check.test(text))) return '';
+  return compiled.find(({ pattern, word }) => fields.some(text => text.includes(word) && pattern.test(text)))?.word || '';
 }

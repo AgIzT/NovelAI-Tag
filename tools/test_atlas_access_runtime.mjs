@@ -96,7 +96,7 @@ const findCodexMeta = id => state.codexes.find(book => book.id === id);
 const lightbox = await loadModule('app/lightbox.js', {
   state, $, findCodexMeta, isEntryAccessBlocked,
   entrySourceCodexId: entry => entry?._srcCodexId || state.codex?.id,
-  isContentBlocked: () => false, isTouchPrimaryInput: () => true,
+  isContentBlocked: () => false, blockingRevision: () => 0, isTouchPrimaryInput: () => true,
   entryImages: entry => entry.images || [], hasEntryImage: entry => Boolean(entry.images?.length),
   imageItemUrl: (_kind, _entry, item) => item.path,
   resetArtistStrip: () => $('#artistPeekImg').removeAttribute('src'),
@@ -226,7 +226,7 @@ for (const animated of [false, true]) {
     FAVORITES_CODEX_ID: 'favorites', SITE_SEARCH_CODEX_ID: 'search', COMMUNITY_CODEX_ID: 'community',
     firstUnlockedCodex: () => safeBook, showNsfwLockedHint() {},
     invalidateOrganizeRequest() {}, invalidateAccessViewMemo() {}, cancelInteractiveSearch() {}, canAnimateSwitch: () => animated,
-    showBookPending: () => () => {},
+    showBookPending: () => () => {}, stopFavoritesLoad() {},
     $, fetchCodexToShow: (_meta, signal) => {
       signal.addEventListener('abort', () => events.push(['abort-read']));
       return response.promise;

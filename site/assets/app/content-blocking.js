@@ -1,6 +1,7 @@
 import { state } from './state.js';
+import { inBatches, yieldToInput } from './view-work.js';
 import { findCodexMeta } from './data.js';
-import { atlasFavoriteStorageKeys, createCodexLookup } from './favorites-backup-core.js';
+import { atlasFavoriteStorageKeys, canonicalizeAtlasStorageKey, createCodexLookup, ATLAS_FAVORITE_OWNER_MIGRATIONS } from './favorites-backup-core.js';
 import { createStorageCoordinator, writeStorageTransaction } from './storage-coordinator.js';
 import {
   STYLE_CODEX_ID, artistOf, artistNameOf, artistStylesLoaded, loadArtistStyles, mayHaveStyle, styleBookEntry,
@@ -17,19 +18,37 @@ const coordinator = createStorageCoordinator({ lockKey: BLOCKING_LOCK_KEY, signa
 let preferences = normalizeBlockingPreferences(null);
 let compiled = [];
 let hiddenKeys = new Set();
+const migratingSources = new Set(ATLAS_FAVORITE_OWNER_MIGRATIONS.map(rule => rule.sourceCodexId));
+let hiddenEntryIds = null;
 let hiddenArtists = null;   // null = 待算；画风数据加载后才能把清单里的例图认到画师
 let entryMatches = new WeakMap();
+let revision = 0;
 let lookupSource = null;
 let lookup = null;
 const listeners = new Set();
 let sequence = 0;
 
-function install(value) {
-  preferences = normalizeBlockingPreferences(value);
-  compiled = compileBlockedWords(preferences.words);
+function sameWords(a, b) {
+  return a.length === b.length && a.every((word, i) => word === b[i]);
+}
+
+function install(value, prepared) {
+  const next = normalizeBlockingPreferences(value);
+  if (!sameWords(preferences.words, next.words)) {
+    const reusable = prepared?.revision === revision && sameWords(prepared.words, next.words);
+    compiled = reusable ? prepared.rules : compileBlockedWords(next.words);
+    entryMatches = reusable ? prepared.matches : new WeakMap();
+  }
+  preferences = next;
   hiddenKeys = new Set(preferences.entries.flatMap(recordKeys));
+  hiddenEntryIds = null;
   hiddenArtists = null;
-  entryMatches = new WeakMap();
+  revision++;
+}
+
+// 画风资料迟到时，一条隐藏记录可能开始覆盖整位画师的其它例图。
+export function blockingRevision() {
+  return revision * 2 + Number(artistStylesLoaded());
 }
 
 /* v5 画师词典一位画师只出一张卡，屏蔽也按画师算：清单里记着这位画师的任意一张例图，
@@ -112,7 +131,28 @@ export function receiveBlockingStorage(event) {
   if (loadContentBlocking().ok) listeners.forEach(listener => listener());
 }
 
+function matchWord(entry, rules, matches) {
+  if (!matches.has(entry)) matches.set(entry, matchBlockedWord(positiveBlockingFields(entry), rules));
+  return matches.get(entry);
+}
+
+// 页面和本机清单仍对应原规则时，先在锁外准备下一份缓存。提交必须以锁内读到的清单为准。
+async function prepareWords(next) {
+  const scope = state.blockingCandidates;
+  const entries = scope && scope.codex === state.codex ? scope.entries : state.codex?.entries;
+  if (!next?.enabled || !next.words.length || !entries || entries.length < 256) return;
+  const reuse = sameWords(next.words, preferences.words);
+  if (reuse && preferences.enabled) return;
+  const rules = reuse ? compiled : compileBlockedWords(next.words);
+  const matches = reuse ? entryMatches : new WeakMap();
+  const snapshot = { rules, matches, words: next.words, revision };
+  await inBatches(entries, entry => matchWord(entry, rules, matches));
+  await yieldToInput();
+  return snapshot;
+}
+
 async function save(apply) {
+  const prepared = await prepareWords(apply(preferences).next);
   const result = await coordinator.run((storage, fence) => {
     const read = readPreferences(storage);
     if (!read.ok) return { ok: false, ...read };
@@ -126,7 +166,7 @@ async function save(apply) {
       }) },
     ]);
     if (!saved.ok) return saved;
-    install(next);
+    install(next, prepared);
     for (const listener of listeners) {
       try { listener(); } catch (error) { console.warn('[content-blocking] 订阅者出错', error); }
     }
@@ -143,29 +183,58 @@ async function save(apply) {
   return { ok: true, ...(result.key ? { key: result.key } : {}), ...(result.artist ? { artist: result.artist } : {}) };
 }
 
-export function contentBlockingKeys(entry) {
-  const sourceId = entry?._srcCodexId || state.codex?.id;
-  if (!sourceId || !entry?.id) return [];
-  if (lookupSource !== state.codexes) {
+function catalog() {
+  if (!lookup || lookupSource !== state.codexes) {
     lookupSource = state.codexes;
     lookup = createCodexLookup(state.codexes || []);
+    hiddenEntryIds = null;
   }
-  return atlasFavoriteStorageKeys({ codexId: sourceId, entryId: entry.id }, lookup);
+  return lookup;
+}
+
+export function contentBlockingKeys(entry, sourceId = entry?._srcCodexId || state.codex?.id) {
+  if (!sourceId || !entry?.id) return [];
+  return atlasFavoriteStorageKeys({ codexId: sourceId, entryId: entry.id }, catalog());
 }
 
 export function invalidateBlockingEntry(entry) {
   if (entry) entryMatches.delete(entry);
+  revision++;
+}
+
+function explicitlyHidden(entry, sourceId) {
+  const books = catalog();
+  const meta = books.byAnyId.get(sourceId);
+  // 只按清单规模建索引。原册中不改 ID 的条目先排除不可能命中的，仍以完整兼容键判断。
+  // 路由别名、跨册迁移和动态合图都走原路径，不能缓存社区更新之前的结论。
+  if (meta && meta.id === sourceId && !meta.entryAliases && !migratingSources.has(sourceId)) {
+    if (!hiddenEntryIds) {
+      hiddenEntryIds = new Set();
+      for (const key of hiddenKeys) {
+        hiddenEntryIds.add(key.slice(key.indexOf(':') + 1));
+        try { hiddenEntryIds.add(canonicalizeAtlasStorageKey(key, books).entryId); }
+        catch { /* 旧清单中不规范的键只能按原值核对。 */ }
+      }
+    }
+    if (!hiddenEntryIds.has(entry.id)) return false;
+  }
+  return contentBlockingKeys(entry, sourceId).some(key => hiddenKeys.has(key));
+}
+
+export async function prepareBlocking(entries, codex, signal) {
+  if (!entries || !preferences.enabled || !compiled.length) return;
+  await inBatches(entries, entry => matchWord(entry, compiled, entryMatches), signal);
+  await yieldToInput(signal);
 }
 
 export function contentBlockReason(entry) {
   if (!entry || !preferences.enabled) return null;
   if (hiddenKeys.size) {
     if (isArtistHidden(entry)) return { type: 'artist' };
-    if (contentBlockingKeys(entry).some(key => hiddenKeys.has(key))) return { type: 'entry' };
+    if (explicitlyHidden(entry, entry._srcCodexId || state.codex?.id)) return { type: 'entry' };
   }
   if (!compiled.length) return null;
-  if (!entryMatches.has(entry)) entryMatches.set(entry, matchBlockedWord(positiveBlockingFields(entry), compiled));
-  const word = entryMatches.get(entry);
+  const word = matchWord(entry, compiled, entryMatches);
   return word ? { type: 'word', word } : null;
 }
 

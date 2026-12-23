@@ -1108,6 +1108,22 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     assert.equal(window.scrollY, 2200, '非回顶重建应保持原滚动位置，不得跳回顶部');
     assert.ok([...state.nodes.keys()].some(index => index >= 20), '重建后仍应挂载当前滚动深度附近的卡片');
 
+    // Chrome 触屏几次跨宽度后可能在派发 resize 之前把滚动位置挪到横幅。
+    window.scrollY = 156;
+    window.innerWidth = 1290;
+    scheduleRelayout();
+    assert.equal(window.scrollY, 2200, '宽度变化失去阅读卡时先找回上一帧的瀑布流位置');
+    updateVirtualCards();
+    window.scrollY = 150;
+    scheduleRelayout();
+    assert.equal(window.scrollY, 150, '同宽滚动不得被拦截');
+    window.scrollY = 0;
+    window.innerWidth = 1280;
+    scheduleRelayout();
+    assert.equal(window.scrollY, 0, '显式回到顶部后改宽不得翻回旧卡');
+    window.scrollY = 2200;
+    updateVirtualCards();
+
     // 新作品插到顶部并带 preserveAnchor：滚动位置跟随原先正在看的作品向下平移。
     const anchorBefore = captureMasonryAnchor();
     assert.ok(anchorBefore);

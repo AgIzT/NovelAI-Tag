@@ -229,7 +229,7 @@ function assembleStaticSearch(lockedMetas, sources, pending = 0) {
 }
 
 // 交互搜索与关键字解耦。用户改词只替换筛选任务，不重下书；离开时取消本轮的等待者。
-// 路由回放和深链仍用上面的原子快照，避免在来源未到时误判目录、词条不存在。
+// 普通搜索链接也可先出首批；必须精确定位的入口等 complete，避免过早判定目标不存在。
 export function startSiteSearchFeed(onUpdate) {
   activeFeed?.stop();
   const key = currentBuildKey();
@@ -241,10 +241,11 @@ export function startSiteSearchFeed(onUpdate) {
   const community = key.codexes.find(meta => meta.id === COMMUNITY_CODEX_ID && !isCodexLocked(meta));
   const parts = new Map();
   let base = sameBuildKey(siteSearchMemo?.key, key) ? siteSearchMemo.codex : null;
-  let live, firstReady, timer;
+  let live, firstReady, allReady, timer;
   const current = () => !signal.aborted && generation === siteSearchGeneration && sameBuildKey(key, currentBuildKey());
   const feed = {
     ready: new Promise(resolve => { firstReady = resolve; }),
+    complete: new Promise(resolve => { allReady = resolve; }),
     latest: null,
     current,
     stop() {
@@ -252,6 +253,7 @@ export function startSiteSearchFeed(onUpdate) {
       clearTimeout(timer);
       controller.abort();
       firstReady(null);
+      allReady(null);
     },
   };
   activeFeed = feed;
@@ -286,7 +288,10 @@ export function startSiteSearchFeed(onUpdate) {
     feed.latest = snapshot;
     if (first) firstReady(snapshot);
     else onUpdate(snapshot);
-    if (!count && activeFeed === feed) activeFeed = null;
+    if (!count) {
+      allReady(snapshot);
+      if (activeFeed === feed) activeFeed = null;
+    }
   }
 
   // 头几本很小，合并同一波下载；之后限制刷新频率，最后一本到达后立即收尾。

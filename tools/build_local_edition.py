@@ -108,6 +108,16 @@ LOCAL_COMMUNITY_MODULES = {
 export const isLocalModel = () => false;
 export const COMMUNITY_META = Object.freeze({ id: COMMUNITY_CODEX_ID });
 export const COMMUNITY_REFRESH_MS = 30_000;
+export const COMMUNITY_META_POLL_MS = 60_000;
+export const COMMUNITY_VISIBLE_COOLDOWN_MS = 30_000;
+export const communityAuthorKey = () => '';
+export function communityImagePrompts(defaults = {}, image) {
+  return {
+    tags: image?.rawTag ?? defaults.tags,
+    negative: image?.negative ?? defaults.negative,
+    characterPrompts: image?.characterPrompts ?? defaults.characterPrompts,
+  };
+}
 export function withCommunityCodex(codexes) {
   return (Array.isArray(codexes) ? codexes : []).filter(book => book.id !== COMMUNITY_CODEX_ID);
 }
@@ -123,6 +133,9 @@ export async function ensureDialogs() { throw new Error('本地版不提供投�
     "community-refresh.js": """export function replaceCommunityEntries(view) { return view; }
 """,
     "community-hub.js": """export function initCommunityHub() {}
+export async function prepareCommunityArtists() {}
+export function captureCommunityRouteState() { return {}; }
+export function applyCommunityRouteState() {}
 export function filterCommunityEntries(entries) { return entries; }
 """,
 }

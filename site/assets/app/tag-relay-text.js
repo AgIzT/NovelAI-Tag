@@ -28,7 +28,7 @@ function disabledEnd(text, start) {
 
 export function foldRanges(value) {
   const text = String(value ?? ''), ranges = [];
-  for (let at = 0; at < text.length; at += 1) {
+  for (let at = text.indexOf(ZW + '#'); at >= 0; at = text.indexOf(ZW + '#', at + 1)) {
     const fold = foldAt(text, at);
     if (fold) { ranges.push(fold); at = fold.end - 1; }
   }
@@ -77,7 +77,19 @@ function scan(text) {
   return { pieces, outerEnd, valid: !invalid && !stack.length && !quote };
 }
 
-export function segments(value) { return scan(String(value ?? '')).pieces; }
+export function segments(value) {
+  const text = String(value ?? '');
+  if (/[\\"{}[\]()\u200b]/.test(text) || text.includes('::')) return scan(text).pieces;
+  // 普通的长标签串没有转义、权重或折叠组，直接按分隔符取范围，仍保留空段与原文偏移。
+  const pieces = [];
+  let start = 0;
+  for (const end of text.matchAll(/[,，\r\n]/g)) {
+    pieces.push([start, end.index]);
+    start = end.index + 1;
+  }
+  pieces.push([start, text.length]);
+  return pieces;
+}
 
 export function analyze(value) {
   let body = String(value ?? ''), off = false, mult = 1, brace = 0;
@@ -179,7 +191,7 @@ const tokenKey = value => value.trim().replace(/\s+/g, ' ').toLowerCase();
 /* 编辑真相永不去重；这里仅构造成品和镜像层的重复提示。序号指编辑区
    顶层 token（从 1 开始），组内重复归到该组，方便光标面板解释。 */
 export function analyzeOutput(value, folds = new Map(), {
-  dedupe = true, isLocked = () => false, target = 'nai',
+  dedupe = true, isLocked = () => false, target = 'nai', parsed = tokens(value),
 } = {}) {
   const output = [], seen = new Map(), mergedByKey = new Map(), duplicates = new Map(), duplicateDetails = new Map();
   function duplicate(token, first, source, inner) {
@@ -198,7 +210,7 @@ export function analyzeOutput(value, folds = new Map(), {
     if (!first) table.set(key, { token, ordinal });
     into.push(token);
   }
-  tokens(value).forEach((token, index) => {
+  parsed.forEach((token, index) => {
     const ordinal = index + 1;
     if (token.off) return;
     const fold = token.fold && folds.get(token.fold);

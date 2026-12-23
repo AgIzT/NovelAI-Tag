@@ -9,6 +9,7 @@ import {
   FavoritesLibraryError,
   createLibraryBackup,
   createLibraryRestorePlan,
+  createReplaceReview,
   normalizeLibrary,
   trimLibraryToBudget,
   libraryKeys,
@@ -29,28 +30,7 @@ function restoreError(result) {
   return new FavoritesBackupError(code, messages[result.reason] || '收藏未保存，重新打开「收藏备份与恢复」后重试。', { cause: result.error, reason: result.reason });
 }
 
-function stableJson(value) {
-  return JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
-    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
-}
-
-// 只比较覆盖会删除或替换的旧对象；同数量换身份、改备注和改归类都需要重新确认。
-// 顶层更新时间不属于损失对象，保留下来的相同对象也不使确认过期。
-export function createReplaceReview({ plan, currentLibrary } = {}) {
-  const replaced = (current, next, identity) => {
-    const retained = new Map(next.map(item => [identity(item), stableJson(item)]));
-    return current.filter(item => retained.get(identity(item)) !== stableJson(item))
-      .sort((a, b) => identity(a) < identity(b) ? -1 : identity(a) > identity(b) ? 1 : 0);
-  };
-  const nextCommunity = new Set(plan.next.community);
-  return stableJson({
-    items: replaced(currentLibrary.items, plan.nextLibrary.items, item => item.key),
-    folders: replaced(currentLibrary.folders, plan.nextLibrary.folders, folder => folder.id),
-    memberships: replaced(currentLibrary.memberships, plan.nextLibrary.memberships,
-      member => JSON.stringify([member.itemKey, member.folderId])),
-    community: plan.current.community.filter(id => !nextCommunity.has(id)).sort(),
-  });
-}
+export { createReplaceReview };
 
 export function createFavoritesBackupStore(store = defaultStore) {
   const readCurrent = async ({ storage, codexes = [] } = {}) => {
