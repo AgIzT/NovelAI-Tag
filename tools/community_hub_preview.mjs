@@ -53,6 +53,7 @@ import * as snapshots from '../functions/api/sync/snapshots/index.js';
 import * as snapshotDay from '../functions/api/sync/snapshots/[day].js';
 import { onRequestGet as r2 } from '../functions/r2/[[key]].js';
 import { onRequest as share } from '../functions/share/[[path]].js';
+import { sourceIndex } from './site-shell.mjs';
 
 const site = fileURLToPath(new URL('../site/', import.meta.url));
 const adminToken = 'community-demo';
@@ -63,6 +64,8 @@ const portArg = process.argv.indexOf('--port');
 const port = portArg < 0 ? 8779 : Number(process.argv[portArg + 1]);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('请输入 0 到 65535 的端口');
 const siteFonts = process.argv.includes('--site-fonts');
+// 默认读原始模块，改完刷新就生效。--dist 按线上写法用合并后的脚本。
+const useDist = process.argv.includes('--dist');
 // --nsfw-zone：打开社区绘集的 NSFW 区，并把几篇演示作品和返图标成 NSFW（图仍是常规演示图），用来看分区切换和返图折叠。
 const nsfwZone = process.argv.includes('--nsfw-zone');
 // --admin：投稿和反馈改存 D1（和正式站一样），挂上新后台 /admin，机审拨到「自动处理」，
@@ -619,6 +622,7 @@ async function staticResponse(path, method = 'GET') {
   if (!local || !local.startsWith(resolve(site)+sep)) return new Response('missing',{status:404});
   let body = await readFile(local);
   if (path.endsWith('.html')) body = body.toString('utf8').replace(/<link\b[^>]+(?:preconnect|dns-prefetch)[^>]*>/gi,'');
+  if (path === '/index.html' && !useDist) body = sourceIndex(body);
   if (path === '/admin.html' && !siteFonts) body = body.replace(/<link\b[^>]+fonts\.googleapis\.com[^>]*>/gi, '');
   return new Response(body,{headers:{'content-type':types[extname(path)]}});
 }

@@ -25,6 +25,11 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 if __package__:
+    from .site_shell import source_index
+else:
+    from site_shell import source_index
+
+if __package__:
     from .local_edition_version import VERSION
 else:
     from local_edition_version import VERSION
@@ -99,6 +104,7 @@ LOCAL_ASSET_IGNORE = shutil.ignore_patterns(
     "account-ui*.js",
     "account-client.js",
     "favorites-sync.js",
+    "dist", "dist.json",  # 线上用的合并脚本，本地版读原始模块
 )
 
 
@@ -380,7 +386,7 @@ def create_local_site(product: Path):
     composer.write_text("export function initCommunityComposer() {}\n", encoding="utf-8")
     # index.html 用 /favicon.ico 给不认 SVG 图标的浏览器兜底。
     shutil.copy2(ROOT / "site" / "favicon.ico", site / "favicon.ico")
-    html = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
+    html = source_index((ROOT / "site" / "index.html").read_text(encoding="utf-8"))
     html = html.replace(
         "<title>法典图鉴 · NovelAI 提示词</title>",
         f"<title>法典图鉴本地版 v{VERSION}</title>",

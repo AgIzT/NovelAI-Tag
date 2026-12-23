@@ -1,6 +1,6 @@
 // 首屏模块预加载完整性：node tools/test_module_preload.mjs
-// 主入口的整张静态 import 图必须都在 index.html 的 modulepreload 里，否则漏掉的模块要等上一层下完、
-// 解析完才被发现，慢线路上多等一整轮（2026-11-08 实测第二波晚了约 2 秒）。动态 import 不算首屏，不要求预加载。
+// 首屏静态依赖必须都在 index.html 的 modulepreload 里，否则漏掉的要等上一层下完、解析完才被发现，
+// 慢线路上多等一整轮（2026-11-08 实测第二波晚了约 2 秒）。动态 import 不算首屏，不要求预加载。
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
@@ -40,17 +40,27 @@ export function moduleEntries(html) {
 const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
 const preloads = modulePreloads(html);
 const entries = moduleEntries(html);
-assert.ok(entries.includes('assets/app.js'), 'index.html 必须以 assets/app.js 为模块入口');
+const bundle = JSON.parse(readFileSync(join(ROOT, 'assets/dist.json'), 'utf8'));
 
-const graph = staticGraph(entries);
-const entrySet = new Set(entries);
-const preloadSet = new Set(preloads);
+// 线上首页：合并后的首屏文件一次列全，浏览器不用等上一个解析完才发现下一个。
+assert.deepEqual(entries, [bundle.core, bundle.main].map(name => 'assets/dist/' + name), 'index.html 的模块入口必须是合并脚本');
+assert.deepEqual([...preloads].sort(), bundle.first.map(name => 'assets/dist/' + name).sort(), 'modulepreload 必须正好是首屏那几个文件');
+const chunkImports = name => [...readFileSync(join(ROOT, 'assets/dist', name), 'utf8')
+  .matchAll(/(?:\bfrom|\bimport)\s*["']\.\/([\w-]+\.js)["']/g)].map(match => match[1]).filter(file => bundle.files[file]);
+const firstScreen = new Set();
+for (const stack = [bundle.core, bundle.main]; stack.length;) {
+  const name = stack.pop();
+  if (!firstScreen.has(name)) { firstScreen.add(name); stack.push(...chunkImports(name)); }
+}
+assert.deepEqual([...firstScreen].sort(), [...bundle.first].sort(), '首屏静态依赖和预加载清单不一致');
 
-assert.equal(preloads.length, preloadSet.size, 'modulepreload 不应重复');
-const missing = [...graph].filter(rel => !entrySet.has(rel) && !preloadSet.has(rel)).sort();
-assert.deepEqual(missing, [], `这些模块在首屏静态 import 图里，但 index.html 没有 modulepreload：\n${missing.join('\n')}`);
-const stale = preloads.filter(rel => !graph.has(rel)).sort();
-assert.deepEqual(stale, [], `这些 modulepreload 已不在首屏静态 import 图里，删掉或改成动态加载：\n${stale.join('\n')}`);
+// 首屏要用的源码模块都打进去了，按需加载的面板没有混进首屏。
+const graph = staticGraph(['assets/first-screen-prewarm.js', 'assets/app.js']);
+const missing = [...graph].filter(rel => !bundle.modules.includes(rel.replace(/^assets\//, ''))).sort();
+assert.deepEqual(missing, [], `这些首屏模块没有打进合并脚本：\n${missing.join('\n')}`);
+for (const lazy of ['assets/community/submit.js', 'assets/community/generated/vue-runtime.js', 'assets/app/account-ui.js', 'assets/app/edit.js']) {
+  assert.ok(!graph.has(lazy), `${lazy} 应当按需加载`);
+}
 
 // 解析器自检：多行 import、re-export 与注释里的 import 字样
 const sample = `import {\n  a,\n  b,\n} from './x.js';\nexport * from "../y.js";\n/* import z from './no.js' */\n// import w from './no2.js'\nconst lazy = () => import('./dyn.js');\nimport './side.js';`;
@@ -61,7 +71,7 @@ assert.deepEqual(found, ['./x.js', '../y.js', './side.js']);
 for (const readyEvent of ['atlas:controls-ready', 'codex:loaded']) {
   const code = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
     .find(match => match[1].includes('atlas:controls-ready'));
-  assert.ok(code && code.index < html.indexOf('src="assets/app.js"'));
+  assert.ok(code && code.index < html.indexOf(`src="assets/dist/${bundle.main}"`));
   const document = new EventTarget();
   let reloads = 0;
   const navType = readyEvent === 'atlas:controls-ready' ? 'navigate' : 'reload';

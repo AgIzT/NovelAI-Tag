@@ -15,6 +15,10 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+if __package__:
+    from .site_shell import source_index
+else:
+    from site_shell import source_index
 from verify_ui import CDP, find_chrome, find_free_port, page_ws_url, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,7 +101,7 @@ window.ready=true;
                 payload = b"{}"
             elif request_path == "/full-app":
                 controls["full_app"] = True
-                payload = (ROOT / "site/index.html").read_bytes()
+                payload = source_index((ROOT / "site/index.html").read_bytes())
                 # Keep the real DOM and module entry, but remove remote font requests.
                 import re
                 payload = re.sub(rb'<link\b[^>]*https://[^>]*>', b'', payload)

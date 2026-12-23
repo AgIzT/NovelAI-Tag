@@ -31,6 +31,7 @@ class PublishBatchTests(unittest.TestCase):
         (self.bin / "git.cmd").write_text('@echo off\necho git %*>>"%CALL_LOG%"\nexit /b 0\n', encoding="ascii")
         (self.bin / "node.cmd").write_text(
             '@echo off\necho node %*>>"%CALL_LOG%"\n'
+            'if "%~1"=="admin-ui\\build-site.mjs" if defined SITE_BUILD_EXIT exit /b %SITE_BUILD_EXIT%\n'
             'if "%~2"=="--submissions" if defined SUBMISSIONS_BUILD_EXIT exit /b %SUBMISSIONS_BUILD_EXIT%\n'
             'if defined ADMIN_BUILD_EXIT exit /b %ADMIN_BUILD_EXIT%\n'
             'exit /b 0\n', encoding="ascii")
@@ -54,7 +55,9 @@ class PublishBatchTests(unittest.TestCase):
         code, calls = self.run_batch("发布.bat")
         self.assertEqual(code, 0)
         self.assertLess(calls.index("node admin-ui\\build.mjs"), calls.index("git add -A"))
-        self.assertLess(calls.index(r"node admin-ui\build.mjs --submissions"), calls.index("git add -A"))
+        # 合并主站脚本要用到刚生成的投稿面板，排在它后面。
+        self.assertLess(calls.index(r"node admin-ui\build.mjs --submissions"), calls.index(r"node admin-ui\build-site.mjs"))
+        self.assertLess(calls.index(r"node admin-ui\build-site.mjs"), calls.index("git add -A"))
         self.assertIn("git push", calls)
         self.assertNotIn("python", calls)
         self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
@@ -77,6 +80,14 @@ class PublishBatchTests(unittest.TestCase):
                 self.assertNotIn("git", calls)
                 self.assertNotIn("community_hub_preview", calls)
                 self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
+
+    def test_failed_site_bundle_stops_before_staging(self):
+        self.env["SITE_BUILD_EXIT"] = "1"
+        code, calls = self.run_batch("发布.bat")
+        self.assertEqual(code, 1)
+        self.assertIn(r"node admin-ui\build-site.mjs", calls)
+        self.assertNotIn("git", calls)
+        self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
 
     def test_community_preview_checks_only_submissions_then_opens(self):
         code, calls = self.run_batch("共创联调预览.bat")

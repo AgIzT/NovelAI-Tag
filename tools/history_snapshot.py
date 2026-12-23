@@ -19,6 +19,7 @@ import subprocess
 import zipfile
 
 import r2_data_protocol as protocol
+from site_shell import source_index
 from sync_r2 import DEFAULT_BUCKET, R2Client, load_config, rev_from_hashes
 
 
@@ -375,7 +376,8 @@ def complete_missing(directory, snapshot, root, fetch):
 
 def configure_site(site, slug):
     index = site / "index.html"
-    html = index.read_text(encoding="utf-8-sig")
+    # 合并脚本里没法改下面的数据读取入口，归档一律读原始模块。
+    html = source_index(index.read_text(encoding="utf-8-sig"))
     base = f'/versions/{slug}/'
     html = re.sub(r"<base\b[^>]*>", "", html, flags=re.IGNORECASE)
     html, count = re.subn(r"<head\b[^>]*>", lambda match: match.group() + f'\n<base href="{base}">', html, count=1, flags=re.IGNORECASE)

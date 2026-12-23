@@ -30,6 +30,14 @@ echo  (close this window to stop)
 echo ============================================================
 start "" http://localhost:8788/?c=community
 echo.
+echo Bundling site scripts...
+call node admin-ui\build-site.mjs
+if errorlevel 1 (
+  echo [ERROR] Bundling site scripts failed.
+  pause
+  exit /b 1
+)
+echo.
 echo Applying local D1 migrations...
 call npx --yes wrangler@4 d1 migrations apply COMMUNITY_DB --local --config wrangler.likes.jsonc --persist-to .wrangler/state
 if errorlevel 1 (
