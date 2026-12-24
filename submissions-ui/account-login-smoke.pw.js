@@ -1,0 +1,86 @@
+// 隔离的本机共创预览。拦截账号接口，不发信。原始模块和 --dist 两种首页都要能打开。
+async page => {
+  const url = new URL(page.url());
+  if (url.hostname !== '127.0.0.1') throw Error('请先打开本机共创联调预览');
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const results = [];
+  for (const mobile of [false, true]) {
+    const context = await page.context().browser().newContext({
+      viewport: mobile ? { width: 375, height: 812 } : { width: 1366, height: 900 },
+      hasTouch: mobile, isMobile: mobile, reducedMotion: 'reduce',
+    });
+    const tab = await context.newPage();
+    tab.setDefaultTimeout(7000);
+    const errors = [], loads = [], attempts = [];
+    const panel = tab.locator('#accountDialog.show');
+    const input = panel.locator('#accountEmailInput');
+    const otp = panel.locator('.otp-cell');
+    const touch = el => mobile ? el.tap() : el.click();
+    const layers = () => tab.evaluate(() => history.state?.layers?.map(layer => layer.id) || []);
+    const open = async () => {
+      if (mobile) await touch(tab.locator('#moreBtn'));
+      await touch(tab.locator(mobile ? '[data-more="login"]' : '[data-login-pill]'));
+      await input.waitFor();
+    };
+    const user = { id: 'local-login', uid: 102, emailMasked: 'd***@example.com', profileRevision: 1 };
+    let codes = 0;
+    tab.on('pageerror', err => errors.push(err.message));
+    tab.on('request', r => {
+      const path = new URL(r.url()).pathname;
+      if (/\/(generated|dist)\/(account|vue-runtime|composer|my-submissions)(-[a-f0-9]{8})?\.js$/.test(path)) loads.push(path);
+    });
+    await tab.route('**/api/account/me', r => r.fulfill({ status: 401, json: { code: 'SIGNED_OUT' } }));
+    await tab.route('**/api/account/code', r => {
+      codes++;
+      const { email, purpose } = r.request().postDataJSON();
+      if (email !== 'demo@example.com' || purpose !== 'login') errors.push('验证码请求参数错误');
+      return r.fulfill({ json: { ok: true, resendAfter: 1 } });
+    });
+    await tab.route('**/api/account/login', r => {
+      const { code } = r.request().postDataJSON();
+      attempts.push(code);
+      return code === '654321' ? r.fulfill({ json: { ok: true, user } })
+        : r.fulfill({ status: 400, json: { code: 'BAD_CODE', error: '验证码错误' } });
+    });
+    await tab.route('**/api/sync/**', r => r.fulfill({ json: { ok: true, rows: [], entries: [], seq: 0, hasMore: false } }));
+    try {
+      await tab.goto(url.origin + '/?c=community');
+      await tab.locator('[data-more="login"]').waitFor({ state: 'attached' });
+      check(!loads.length, '打开绘集提前加载 Vue 或业务面板');
+      await open();
+      check(loads.length === 2 && loads.some(p => p.includes('vue-runtime')), '登录应只加载账号面板与 Vue ' + loads);
+      check((await layers()).join() === 'accountDialog', '登录不应叠加更多菜单历史');
+      await input.fill('abc');
+      await touch(panel.locator('[data-send]'));
+      await panel.locator('[data-error]:visible').waitFor();
+      check(!codes, '无效邮箱发了请求');
+      await input.fill('demo@example.com');
+      await touch(panel.locator('[data-privacy]'));
+      await panel.locator('#accountPrivacyTitle').waitFor();
+      await tab.keyboard.press('Escape');
+      check(await input.inputValue() === 'demo@example.com', '隐私说明返回时邮箱丢失');
+      await touch(panel.locator('[data-send]'));
+      await otp.first().waitFor();
+      await touch(panel.locator('[data-resend]:enabled'));
+      await tab.waitForFunction(() => document.querySelector('.otp-cell') === document.activeElement);
+      check(codes === 2, '重发次数错误');
+      await otp.first().fill('123456');
+      await panel.locator('.otp-cell.is-error').first().waitFor();
+      check(await otp.evaluateAll(cells => cells.map(x => x.value).join('')) === '123456', '输错时应保留验证码');
+      await otp.nth(2).fill('8');
+      await tab.keyboard.press('ArrowLeft');
+      check(attempts.join() === '123456', '修正中间一格时提前提交了');
+      await otp.nth(4).evaluate(el => {
+        const data = new DataTransfer();
+        data.setData('text/plain', '654 321');
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      });
+      await panel.waitFor({ state: 'hidden' });
+      check(attempts.join() === '123456,654321' && !(await layers()).length, '粘贴验证码应只提交一次并收起');
+      await tab.locator('[data-more="account"]').waitFor({ state: 'attached' });
+      check(!errors.length, errors.join());
+      results.push({ mobile, codes, attempts: attempts.length, loads });
+    } finally { await context.close(); }
+  }
+  return results;
+}

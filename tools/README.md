@@ -162,9 +162,10 @@
   - 已推送版本的文件换下来后再留 7 天，给还开着旧页面的人按需加载用，过期的在下次生成时清掉。
   - 首页 `<meta name="site-version">` 是网页版本号（日期加指纹），显示在「关于本站」底部。
   - 合并分支时 `dist/`、`dist.json` 或首页引用冲突，任选一边后重新运行即可。
-  - 改到后台投稿面板源码时，先跑下面的 `--submissions`，再跑它。
-- 从仓库根运行 `node admin-ui/build.mjs` 构建后台，追加 `--submissions` 则一起构建 `submissions-ui/src/` 的「我要投稿」和「我的投稿」。过期时在 `admin-ui/` 执行 `npm ci`。后台输出 `site/assets/admin2/generated/admin.js`，主站输出 `site/assets/community/generated/` 下的 `composer.js`、`my-submissions.js` 和两者共享的 `vue-runtime.js`。每个文件都要和源码同时提交。`--check` 只读离线核验（quick / ci），`--force` 用已装依赖重新构建。Windows 的 `test_publish_entrypoints.py` 用模拟命令核对两种双击预览、程序发布及构建失败路径。
+  - 改到主站账号或投稿面板源码时，先跑下面的 `--submissions`，再合并主站脚本。
+- 从仓库根运行 `node admin-ui/build.mjs` 构建后台，追加 `--submissions` 则一起构建 `submissions-ui/src/` 的账号中心、「我要投稿」和「我的投稿」。过期时在 `admin-ui/` 执行 `npm ci`。后台输出 `site/assets/admin2/generated/admin.js`，主站输出 `site/assets/community/generated/` 下的 `account.js`、`composer.js`、`my-submissions.js` 和三者共享的 `vue-runtime.js`。每个文件都要和源码同时提交。`--check` 只读离线核验（quick / ci），`--force` 用已装依赖重新构建。Windows 的 `test_publish_entrypoints.py` 用模拟命令核对两种双击预览、程序发布及构建失败路径。
 - 两个投稿面板的浏览器回归单独运行。以 `node tools/community_hub_preview.mjs --admin --nsfw-zone --port 0` 启动一次性本机内存库，Playwright CLI 打开终端给出的共创 URL，再从仓库根执行 `playwright-cli run-code --filename=submissions-ui/entry-smoke.pw.js`。同目录的 `composer-fields` 验草稿、选区和输入法，`composer-touch` 验缩略图点选、移除和图片上限，`composer-delivery` 验限额、逐张重试和游客认领。`loading`、`list`、`editor`、`account`、`access`、`layout`、`recovery`、`lifecycle` 各有同后缀脚本，覆盖打开时的加载顺序、整卡操作和预读、编辑与慢请求、切号与修改审、分级和历史、触屏下的卡片留白与复审按钮大小、断网重试、试投全流程。脚本只接受回环地址并使用独立浏览器上下文。最后一项实际写入本机临时库，退出预览即清空。布局截图在 `output/playwright/my-submissions/`。
+- 账号中心沿用上面的本机预览。运行 `playwright-cli run-code --filename=submissions-ui/account-login-smoke.pw.js`，依次把 `login` 换成 `recovery`、`sync`、`profile`、`security`、`layout` 和 `bridge`，验证加载重试、快照覆盖复核、头像裁剪、换邮箱与注销确认、手机按钮和跨面板返回。脚本用独立浏览器上下文拦截账号请求。给预览命令加 `--dist` 可复测合并脚本。`account-smoke.pw.js` 仍是投稿管理的跨账号检查。
 - `community_hub_preview.mjs --merge-demo --port 0` 在 `--admin` 的样本外，另种一位作者的三篇多图投稿（5 + 4 + 3 张，最早那篇没关联账号），在新后台合成 12 张套图看效果。图和提示词读本机 `enter_codex` 的数据、缩图与原图，缺文件时启动报错。
 - `node tools/test_community_merge_backend.mjs` 用内存 R2 和 SQLite 验证合并与拆回、旧链接、喜欢去重、来源锁和冲突回滚，不联网、不写生产。
 - `community_hub_preview.mjs --feedback --port 0` 在下文共创预览的内存 D1 与 R2 里补入反馈、生日留言、修改审、受保护的待复检图和待入典样本。双击 `单项工具/后台反馈预览.bat` 或选菜单 22 会先检查构建，再打开反馈页。八页共用演示口令，退出进程后清空。

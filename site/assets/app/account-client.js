@@ -187,9 +187,25 @@ export async function signOut({ all = false, expectedUserId } = {}, options = {}
 }
 
 export async function changeEmail(email, code, options = {}) {
-  const account = mergeUserProfile(user(await send(URLS.email, { ...options, body: checkedPair(email, code) })), options.storage);
-  writeHint(options.storage, account);
-  return account;
+  const body = checkedPair(email, code);
+  const initialId = readAccountHint(options.storage)?.id;
+  const accountId = options.expectedUserId ?? initialId;
+  const check = () => {
+    const latest = readAccountHint(options.storage)?.id;
+    if ((initialId && !latest) || (options.stillCurrent && !options.stillCurrent())) {
+      throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+    }
+    assertExpectedAccount(options.storage, accountId);
+  };
+  return withSessionLock(async () => {
+    check();
+    const data = await send(URLS.email, { ...options, body });
+    check();
+    const account = mergeUserProfile(user(data), options.storage);
+    if (accountId && account.id !== accountId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+    writeHint(options.storage, account);
+    return account;
+  }, options.getLocks);
 }
 
 function cloudProfileBody(data) {

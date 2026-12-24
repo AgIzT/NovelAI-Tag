@@ -1,0 +1,120 @@
+<script setup>
+import { nextTick, onMounted, ref } from 'vue';
+import { normalizeEmail, signIn } from '@site/app/account-client.js';
+import { toast } from '@site/app/feedback.js';
+import { shakeInvalid } from '@site/app/ui-motion.js';
+import { prepareVerification, sendLoginCode } from './login-code.js';
+import { useAccount, useCountdown } from './context.js';
+import ActionButton from './ActionButton.vue';
+import DialogHead from './DialogHead.vue';
+import OtpInput from './OtpInput.vue';
+
+const props = defineProps({ email: String });
+const host = useAccount();
+const email = ref(props.email || '');
+const input = ref(null), human = ref(null), otp = ref(null);
+const receiving = ref(false), sending = ref(false), verifying = ref(false);
+const error = ref(''), code = ref('');
+const { left, start } = useCountdown();
+
+onMounted(() => {
+  prepareVerification();
+  requestAnimationFrame(() => {
+    if (host.current()) { input.value?.focus(); input.value?.select(); }
+  });
+});
+
+function changeEmail() { host.login({ email: email.value }); }
+
+async function send() {
+  if (sending.value || verifying.value || left.value) return;
+  const address = normalizeEmail(email.value);
+  if (!address) {
+    error.value = '邮箱格式看起来不对，请检查后重填哦';
+    shakeInvalid(input.value);
+    input.value.focus();
+    return;
+  }
+  sending.value = true;
+  error.value = '';
+  let seconds;
+  try {
+    const sent = await sendLoginCode(address, human.value, host.signal);
+    if (!host.current()) return;
+    seconds = sent.resendAfter;
+    if (receiving.value) { toast('已发送新验证码'); otp.value.clear(); }
+  } catch (failure) {
+    if (!host.current()) return;
+    if (!receiving.value && failure.code === 'RESEND_WAIT') seconds = failure.retryAfter || 60;
+    else {
+      error.value = failure.message;
+      if (receiving.value) start(failure.retryAfter || 1);
+      else shakeInvalid(input.value);
+      return;
+    }
+  } finally { sending.value = false; }
+  email.value = address;
+  receiving.value = true;
+  host.label('accountCodeTitle');
+  start(seconds);
+  await nextTick();
+  if (host.current()) otp.value?.focus();
+}
+
+async function verify(digits) {
+  if (digits.length !== 6 || verifying.value || sending.value) return;
+  verifying.value = true;
+  error.value = '';
+  try {
+    const result = await signIn(email.value, digits);
+    // 登录成功会改变会话。关闭弹窗后仍接上同步，但不再打开合并预览。
+    await host.afterLogin(result, host.current());
+  } catch (failure) {
+    if (!host.current()) return;
+    verifying.value = false;
+    error.value = failure.message;
+    code.value = '';
+    otp.value.markError();
+  }
+}
+</script>
+
+<template>
+  <template v-if="!receiving">
+    <DialogHead id="accountLoginTitle" title="登录账号">跨设备同步收藏与管理共创投稿。</DialogHead>
+    <div class="acct-modal-body">
+      <form data-login-form novalidate @submit.prevent="send">
+        <label class="acct-field-label" for="accountEmailInput">邮箱地址</label>
+        <input id="accountEmailInput" ref="input" v-model="email" class="panel-input" type="email"
+          autocomplete="email" inputmode="email" placeholder="name@example.com" :readonly="sending" />
+        <p class="inline-error" role="alert" data-error :hidden="!error">{{ error }}</p>
+        <p class="inline-hint">首次登录会自动注册。<button class="text-link" type="button" data-privacy @click="host.privacy(changeEmail)">隐私说明</button></p>
+        <div ref="human" class="acct-human" data-human hidden></div>
+        <div class="acct-actions-top">
+          <ActionButton class="panel-action is-primary acct-full" type="submit" data-send :busy="sending">
+            {{ sending ? '正在发送验证码…' : '发送 6 位验证码' }}
+          </ActionButton>
+        </div>
+      </form>
+    </div>
+  </template>
+  <template v-else>
+    <DialogHead id="accountCodeTitle" title="请输入验证码">已发往 <b>{{ email }}</b> · <button class="text-link"
+      type="button" data-change :disabled="verifying" @click="changeEmail">换个邮箱</button></DialogHead>
+    <div class="acct-modal-body">
+      <OtpInput ref="otp" :disabled="verifying || sending" @change="code = $event" @complete="verify" />
+      <p class="inline-error" role="alert" data-error :hidden="!error">{{ error }}</p>
+      <div class="acct-row">
+        <span class="inline-hint">验证码在邮件标题里，10 分钟内有效。</span>
+        <button class="text-link" type="button" data-resend :disabled="!!left || sending || verifying" @click="send">
+          {{ left ? left + ' 秒后重发' : '重新发送' }}
+        </button>
+      </div>
+      <div ref="human" class="acct-human" data-human hidden></div>
+      <div class="acct-actions-mid">
+        <ActionButton class="panel-action is-primary acct-full" data-verify :disabled="code.length < 6 || sending"
+          :busy="verifying" @click="verify(code)">{{ verifying ? '验证中…' : '验证并登录' }}</ActionButton>
+      </div>
+    </div>
+  </template>
+</template>

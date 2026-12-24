@@ -427,6 +427,8 @@ body.dark .account-login-pill{background:rgba(255,255,255,.05);border-color:var(
 .acct-modal-head h2{margin:0;font-size:17px;font-weight:800;line-height:1.3;letter-spacing:-.01em}
 .acct-modal-head p{margin:4px 0 0;font-size:12px;color:var(--muted);line-height:1.5;font-variant-numeric:tabular-nums}
 .acct-modal-head p b{font-family:var(--font-prompt);color:var(--text);font-weight:700}
+/* 登录验证码和账号资料都可能显示没有断点的长邮箱域名。 */
+.acct-modal-head p,.acct-section-head p{overflow-wrap:anywhere}
 .acct-modal-close{
   flex:none; width:32px; height:32px; border:1px solid transparent; border-radius:var(--acct-r-ctrl);
   background:transparent; color:var(--muted); font-size:20px; line-height:1;
@@ -748,6 +750,9 @@ body.dark .account-login-pill{background:rgba(255,255,255,.05);border-color:var(
   .merge-stats,.scope-grid{grid-template-columns:1fr}
   .merge-stat + .merge-stat,.scope-box + .scope-box{border-inline-start:0;border-top:1px solid var(--line)}
   .acct-section-head,.acct-section-head:not(:has(p)){flex-direction:column;align-items:stretch;gap:8px}
+  /* 更换邮箱、恢复默认是标题旁的辅助操作，保留原触控高度。 */
+  .acct-section-head:has(> .panel-action){flex-direction:row;align-items:center}
+  .acct-section-head > .panel-action{flex:none;white-space:nowrap}
 }
 @media (max-width:360px){
   .acct-sync-console-main{flex-direction:column;align-items:stretch}
