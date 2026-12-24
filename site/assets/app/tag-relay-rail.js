@@ -159,6 +159,9 @@ export function showRailTab(name) {
 export function relayTossTarget() {
   const button = document.querySelector('#tagRelayBtn');
   if (!rail || isClosed()) return button;
+  if (rail.querySelector('.tag-relay-source-tabs')?.hidden) {
+    return rail.querySelector('#tagRelayPaneWarehouse .tag-relay-band') || button;
+  }
   return rail.querySelector('#relaySourceTabInbox')
     || rail.querySelector('#tagRelayPaneWarehouse')
     || button;

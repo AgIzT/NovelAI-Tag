@@ -74,7 +74,9 @@ input:not([type]):focus-visible,textarea:focus-visible,select:focus-visible{outl
 *{box-sizing:border-box}
 html,body{margin:0}
 html{scrollbar-gutter:stable}
-body.tb-hidden{--topbar-h:12px}
+/* 只让实际跟随顶栏的容器响应收起。改 body 上的继承值会使整页卡片重新计算样式。 */
+@property --collapsed-topbar-h{syntax:"*";inherits:false}
+body.tb-hidden :is(.layout,.sidebar,.codex-menu,.chip-rail,.tag-relay-rail){--collapsed-topbar-h:12px}
 [hidden]{display:none!important}
 body{
   background:var(--bg);color:var(--text);
@@ -891,14 +893,14 @@ body.dark .codex-door-wrap{border-color:rgba(255,255,255,.1)}
 /* ---------- 布局 ---------- */
 .layout{
   display:flex;align-items:flex-start;gap:14px;padding:0 14px;
-  min-height:calc(100vh - var(--topbar-h) + 2px);
+  min-height:calc(100vh - var(--collapsed-topbar-h,var(--topbar-h)) + 2px);
   /* 允许侧栏向视口外滑动，同时保留目录与中转站的 sticky 坐标系。 */
   overflow-x:clip;
 }
 .sidebar-backdrop{display:none}
 .sidebar{
-  position:sticky;top:var(--topbar-h);align-self:flex-start;flex:0 0 248px;width:248px;
-  height:calc(100vh - var(--topbar-h) - 12px);overflow:hidden;
+  position:sticky;top:var(--collapsed-topbar-h,var(--topbar-h));align-self:flex-start;flex:0 0 248px;width:248px;
+  height:calc(100vh - var(--collapsed-topbar-h,var(--topbar-h)) - 12px);overflow:hidden;
   display:flex;flex-direction:column;
   border:1px solid var(--mat-frost-line);border-radius:18px;
   padding:14px 10px;
@@ -1637,6 +1639,15 @@ button.crumb{max-width:11em;overflow:hidden;text-overflow:ellipsis;white-space:n
 /* ---------- 瀑布流 ---------- */
 .masonry{position:relative;min-height:1px;contain:layout paint}
 .masonry.is-filtering{pointer-events:none}
+/* 瀑布流坐标和进场参数只给卡片外壳用。让浏览器在它移动时跳过整棵卡片子树。
+   不支持 @property 的浏览器沿用原本的变量与回退值。 */
+@property --card-x{syntax:"*";inherits:false}
+@property --card-y{syntax:"*";inherits:false}
+@property --entry-x{syntax:"*";inherits:false}
+@property --entry-offset{syntax:"*";inherits:false}
+@property --entry-delay{syntax:"*";inherits:false}
+@property --entry-dur{syntax:"*";inherits:false}
+@property --entry-ease{syntax:"*";inherits:false}
 .card{
   background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;
   box-shadow:var(--shadow);cursor:pointer;transition:opacity var(--dur-fast),box-shadow var(--dur-fast),border-color var(--dur-fast),transform var(--dur-medium) var(--ease-out);
@@ -3122,8 +3133,8 @@ html:not(.lightbox-open) .book-rest:not([hidden]) ~ .toast{bottom:64px}
 html:not(.lightbox-open) .book-rest.is-failed:not([hidden]) ~ .toast{bottom:84px}
 /* 最后一张书卡也要能改选，给底部提示和安全区留位置。短横屏仍可滚动。 */
 .codex-menu.awaiting-book{
-  max-height:calc(100vh - var(--topbar-h) - 80px - max(16px,env(safe-area-inset-bottom)));
-  max-height:calc(100dvh - var(--topbar-h) - 80px - max(16px,env(safe-area-inset-bottom)));
+  max-height:calc(100vh - var(--collapsed-topbar-h,var(--topbar-h)) - 80px - max(16px,env(safe-area-inset-bottom)));
+  max-height:calc(100dvh - var(--collapsed-topbar-h,var(--topbar-h)) - 80px - max(16px,env(safe-area-inset-bottom)));
   overflow:auto;
 }
 .codex-menu.volumes.awaiting-book > *{flex:none}
@@ -4145,10 +4156,10 @@ a.lightbox-credit:hover{text-decoration:underline}
   }
   /* 高度跟随浏览器工具栏伸缩（dvh），底部内边距让出手势条；磨砂层外扩画在 ::before 上由 overflow:hidden 裁齐。 */
   .sidebar{
-    position:fixed;z-index:25;top:var(--topbar-h);left:8px;
+    position:fixed;z-index:25;top:var(--collapsed-topbar-h,var(--topbar-h));left:8px;
     flex-basis:auto;width:min(244px,calc(100vw - 88px));
-    height:calc(100vh - var(--topbar-h) - 8px);
-    height:calc(100dvh - var(--topbar-h) - 8px);
+    height:calc(100vh - var(--collapsed-topbar-h,var(--topbar-h)) - 8px);
+    height:calc(100dvh - var(--collapsed-topbar-h,var(--topbar-h)) - 8px);
     padding:10px 8px max(10px,env(safe-area-inset-bottom));
     border:1px solid color-mix(in srgb,var(--line) 85%,transparent);border-radius:16px;
     background:none;-webkit-backdrop-filter:none;backdrop-filter:none;isolation:isolate;
@@ -4242,9 +4253,9 @@ a.lightbox-credit:hover{text-decoration:underline}
   .codex-btn{width:100%;max-width:none;padding:0 10px}
   .codex-btn span{flex:1}
   .codex-menu{
-    position:fixed;left:12px;right:12px;top:calc(var(--topbar-h) + 6px);width:auto;max-width:none;
-    max-height:calc(100vh - var(--topbar-h) - 20px);
-    max-height:calc(100dvh - var(--topbar-h) - 20px);overflow:auto;
+    position:fixed;left:12px;right:12px;top:calc(var(--collapsed-topbar-h,var(--topbar-h)) + 6px);width:auto;max-width:none;
+    max-height:calc(100vh - var(--collapsed-topbar-h,var(--topbar-h)) - 20px);
+    max-height:calc(100dvh - var(--collapsed-topbar-h,var(--topbar-h)) - 20px);overflow:auto;
   }
   /* 线路图是会滚动的 flex 列：子项不写 flex:none 会被当成可压缩项压扁、互相盖住（V5 版面踩过同一个坑） */
   .codex-menu.metro > *{flex:none}
@@ -4328,7 +4339,7 @@ a.lightbox-credit:hover{text-decoration:underline}
   .banner-home{gap:2px;padding:1px 6px 1px 4px}
   .banner-pop{width:min(280px,calc(100vw - 16px))}
   .chip-rail{
-    position:sticky;top:calc(var(--topbar-h) + 2px);z-index:18;
+    position:sticky;top:calc(var(--collapsed-topbar-h,var(--topbar-h)) + 2px);z-index:18;
     margin:0 -8px 4px;padding:6px 10px 7px;
     border-bottom:1px solid var(--mat-frost-line);
     background:var(--mat-frost-bg);-webkit-backdrop-filter:var(--mat-frost-filter);backdrop-filter:var(--mat-frost-filter);

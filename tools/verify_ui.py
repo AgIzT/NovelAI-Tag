@@ -4714,6 +4714,67 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         check_no_errors(cdp)
         return {"legacy": "strings.html", "page": "atlas", "reloadedEntry": entry, "backTo": "suozhang"}
 
+    def relay_favorite_find():
+        # 仅在本次回归的独立 Chrome 资料里构造收藏。真实书目的尾部标题首批没有挂载。
+        cdp.command("Emulation.setDeviceMetricsOverride", {
+            "width": 320, "height": 568, "deviceScaleFactor": 2, "mobile": True,
+        })
+        navigate(cdp, base + "?codex=suozhang")
+        wait_for(cdp, "!!document.querySelector('#masonry .card')", "favorite lookup fixture")
+        source = json.loads((data_dir / "suozhang.json").read_text(encoding="utf-8"))
+        chosen = {}
+        for entry in source["entries"]:
+            title = str(entry.get("title") or "").strip()
+            if (not title or len(title) > 100 or not entry.get("id")
+                    or entry.get("rating") not in (None, "", "general", "safe")
+                    or any(str(s).lower() == "nsfw" for s in entry.get("path", []))):
+                continue
+            chosen.setdefault(title, "suozhang:" + entry["id"])
+            if len(chosen) == 100:
+                break
+        if len(chosen) != 100:
+            raise CheckFailed("Not enough distinct safe titles for the relay search fixture")
+        cdp.eval("localStorage.setItem('fadian-onboarding-v1-done', '1'); "
+                 "localStorage.setItem('fadian-tag-relay-rail','closed'); "
+                 "localStorage.setItem('fadian-nsfw-ok','0'); "
+                 "localStorage.removeItem('fadian-favs-v2'); localStorage.removeItem('fadian-favs-v2:signal'); "
+                 "localStorage.setItem('fadian-favs'," + js_string(json.dumps(list(chosen.values()))) + ")")
+        reload(cdp)
+        wait_for(cdp, "!!document.querySelector('#masonry .card')", "favorite lookup ready")
+        cdp.eval("document.querySelector('#tagRelayBtn').click()")
+        wait_for(cdp, "!document.querySelector('#tagRelayRail').inert", "favorite lookup rail")
+        cdp.eval("document.querySelector('#relayMobileSources').click(); document.querySelector('#relaySourceTabFavorites').click()")
+        shelf = "document.querySelector('#relaySourceList')"
+        wait_for(cdp, f"{shelf}.dataset.total==='100' && {shelf}.children.length>0", "favorite shelf loaded", timeout=18)
+        title = next(reversed(chosen))
+        visible = "Array.from(document.querySelectorAll('#relaySourceList .tag-relay-chip-name'), n=>n.textContent)"
+        mounted = cdp.eval(visible)
+        if not 0 < len(mounted) < len(chosen) or title in mounted:
+            raise CheckFailed("Expected a title outside the shelf's initial DOM batch")
+        cdp.eval("document.querySelector('#relayFavoriteFindBtn').click()")
+        wait_for(cdp, "document.activeElement.id==='relayFavoriteQuery'", "favorite lookup focus")
+        cdp.command("Input.insertText", {"text": title})
+        wait_for(cdp, f"{visible}.includes({js_string(title)})", "unmounted favorite found")
+        retained = cdp.eval("""(() => {
+          const field = document.querySelector('#relayFavoriteQuery');
+          field.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
+          const keep = field.dispatchEvent(new KeyboardEvent('keydown', {
+            key:'Escape', bubbles:true, cancelable:true, isComposing:true
+          }));
+          field.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true}));
+          return keep && document.activeElement === field && !document.querySelector('#relaySourceDrawer').hidden;
+        })()""")
+        if not retained:
+            raise CheckFailed("Canceling text composition must not dismiss the favorites lookup or the drawer")
+        if cdp.eval("document.documentElement.scrollWidth>innerWidth+1"):
+            raise CheckFailed("Favorite lookup overflows the mobile viewport")
+        for kind in ("keyDown", "keyUp"):
+            cdp.command("Input.dispatchKeyEvent", {"type": kind, "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
+        wait_for(cdp, "document.querySelector('#relayFavoriteFind').hidden && !document.querySelector('#relaySourceDrawer').hidden"
+                 " && document.activeElement.id==='relayFavoriteFindBtn' && " + shelf + ".dataset.total==='100'", "exit lookup only")
+        check_no_errors(cdp)
+        return {"favorites": len(chosen), "initiallyMounted": len(mounted), "tailFound": True}
+
     checks = [
         ("desktop home renders", desktop_load),
         ("Tag relay responsive layout", tag_relay_responsive),
@@ -4754,6 +4815,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         ("mobile persistent negative copy and organize", mobile_copy_and_organize),
         ("mobile atlas back stack", mobile_atlas_history),
         ("community internal back stack", community_history),
+        ("Tag relay finds unmounted favorite", relay_favorite_find),
     ]
     if only:
         needles = only.casefold().split('|')

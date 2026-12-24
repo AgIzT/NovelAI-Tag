@@ -300,6 +300,26 @@ def run(base, out, cdp):
         return {fillerCodeUnits:low,reason:outcome.reason};
       } finally { localStorage.removeItem(filler); }
     """)
+    test('permission removal clears an atlas organizer and a pending folder creation', """
+      const target=qa.store.librarySnapshot().items.find(item=>item.key.startsWith('suozhang_r18:'));
+      assert(target&&!qa.s.favoritesView,'ordinary book and a restricted favorite required');
+      qa.s.allowNsfw=true;
+      await qa.view.openOrganize([target.key]);
+      const layer=document.querySelector('#favoritesOrganize');
+      const name=document.querySelector('#favoritesOrganizeSubtitle');
+      assert(layer.classList.contains('show')&&name.textContent,'organizer fixture is visible');
+      document.querySelector('#favoritesOrganizeCreate').click();
+      const dialog=document.querySelector('#favoritesDialog');
+      const form=dialog.querySelector('form');
+      assert(!!form&&dialog.classList.contains('show'),'new folder is open');
+      const stored=localStorage.getItem('fadian-favs-v2');
+      window.dispatchEvent(new StorageEvent('storage',{key:'fadian-nsfw-ok',newValue:'0',storageArea:localStorage}));
+      assert(!qa.s.allowNsfw&&!name.textContent&&!layer.querySelector('img[src]'),'revoke clears sensitive DOM synchronously');
+      assert(!layer.classList.contains('show')&&!dialog.classList.contains('show')&&!form.isConnected,'stale controls removed');
+      await qa.waitFor(()=>!['favoritesDialog','favoritesOrganize'].includes(qa.history.topHistoryLayerId()),'expired layers discarded');
+      assert(localStorage.getItem('fadian-favs-v2')===stored,'permission change must not change the library');
+      return true;
+    """)
     return results
 
 

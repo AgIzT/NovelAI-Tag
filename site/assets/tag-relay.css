@@ -34,8 +34,8 @@
    开合立即切换占位，面板视觉过渡由 ui-motion.js 播放），窄屏转浮层抽屉 + 遮罩，
    手机再转底部 sheet。这样它不像外挂上去的东西——站里本来就有一个长得一样的。 */
 .tag-relay-rail{
-  --relay-rail-height:calc(100dvh - var(--topbar-h) - 12px);
-  position:sticky;top:var(--topbar-h);align-self:flex-start;flex:0 0 440px;width:440px;
+  --relay-rail-height:calc(100dvh - var(--collapsed-topbar-h,var(--topbar-h)) - 12px);
+  position:sticky;top:var(--collapsed-topbar-h,var(--topbar-h));align-self:flex-start;flex:0 0 440px;width:440px;
   height:var(--relay-rail-height);max-height:var(--relay-rail-height);overflow:hidden;min-height:0;
   display:flex;flex-direction:column;
   border:1px solid var(--mat-frost-line);border-radius:18px;
@@ -112,8 +112,8 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
      68/67 仍高于要压住的一切：瀑布流(.masonry 无 z-index)、.float-actions(40)、左目录栏(25/24)、
      移动搜索条(55)；而设置类浮层(.settings-mask=70)、飞图(.lb-fly=90)、收入芯片(95)、toast(1400) 继续在它之上。 */
   .tag-relay-rail{
-    --relay-rail-height:calc(100dvh - var(--topbar-h) - 8px);
-    position:fixed;z-index:68;top:var(--topbar-h);right:8px;left:auto;
+    --relay-rail-height:calc(100dvh - var(--collapsed-topbar-h,var(--topbar-h)) - 8px);
+    position:fixed;z-index:68;top:var(--collapsed-topbar-h,var(--topbar-h));right:8px;left:auto;
     width:min(440px,calc(100vw - 16px));flex-basis:auto;
     box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);
   }
@@ -542,6 +542,20 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
 .tag-relay-source-count:empty{display:none}
 .tag-relay-source-tabs button[aria-selected="true"] .tag-relay-source-count{background:var(--accent-soft)}
 .tag-relay-source-menu-wrap{position:relative;flex:none}
+/* 查找只替换货架页签这行，展开时不挤压上方编辑器或下方素材。 */
+.relay-favorite-find{
+  display:flex;align-items:center;flex:1;min-width:0;height:32px;gap:4px;
+  border:1px solid var(--line);border-radius:999px;padding:0 9px;background:var(--tagbg);
+}
+.relay-favorite-find:focus-within{border-color:var(--accent)}
+.relay-favorite-find input{
+  flex:1;min-width:0;width:100%;border:0;background:transparent;color:var(--text);font:inherit;font-size:13px;
+}
+.relay-favorite-find span{flex:none;color:var(--muted);font-size:11px}
+#relayFavoriteFindBtn{display:grid;place-items:center;flex:none;padding:0}
+#relayFavoriteFindBtn[aria-expanded="true"]{color:var(--accent);font-size:13px;font-weight:700}
+#relayFavoriteFindBtn svg{width:18px;height:18px}
+@media(max-width:600px){.relay-favorite-find input{font-size:16px}}
 /* 素材分区永远贴着栏底，菜单只能向上开——向下会被栏的 overflow:hidden 裁掉。 */
 .tag-relay-source-menu-wrap .tag-relay-plan-menu{top:auto;bottom:calc(100% + 6px)}
 .tag-relay-source-menu-wrap .tag-relay-plan-menu{transform-origin:bottom right}

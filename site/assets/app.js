@@ -22,7 +22,7 @@ import { favKey, isFav, setFavoritesActions, toggleFav } from './app/favorites.j
 import { setupFavoritesBackup, subscribeFavoritesChanges, emitFavoritesChanged } from './app/favorites-backup.js';
 import { libraryKeys } from './app/favorites-library-core.js';
 import { ensureLibrary, librarySnapshot, refreshLibraryCodexes, setLibraryStoreActions, setupLibraryStore, subscribeLibrary } from './app/favorites-library-store.js';
-import { setupFavoritesView, setFavoritesViewActions, syncFavoritesView, renderFavoritesRail, renderFavoritesHeader, filterFavoritesScope, filterFavoritesEntries, decorateFavoriteCard, refreshFavoriteBadges, folderBadges, openOrganize, invalidateOrganizeRequest, restoreFavoriteObjects, refreshOpenOrganize, toggleFavoritesFolders } from './app/favorites-view.js';
+import { setupFavoritesView, setFavoritesViewActions, syncFavoritesView, renderFavoritesRail, renderFavoritesHeader, filterFavoritesScope, filterFavoritesEntries, decorateFavoriteCard, refreshFavoriteBadges, hasFolderBadge, openOrganize, invalidateOrganizeRequest, restoreFavoriteObjects, refreshOpenOrganize, toggleFavoritesFolders } from './app/favorites-view.js';
 import { buildFavoritesCodex, FAVORITES_CODEX_ID, syncFavoriteSourceStatus } from './app/fav-codex.js';
 import { buildSiteSearchCodex, startSiteSearchFeed, SITE_SEARCH_CODEX_ID } from './app/site-search.js';
 import { renderList, clearMasonry, updateVirtualCards, setMasonryActions, settleCardEntry, captureMasonryAnchor, restoreMasonryAnchor, prepareBookSizes } from './app/masonry.js';
@@ -65,9 +65,15 @@ let communityDeferredDeepLink = null;
 const favoriteItemsStamp = () => libraryKeys(librarySnapshot()).join('\n');
 async function prepareFavoritesEntries() {
   const stamp = favoriteItemsStamp();
-  const entries = (await buildFavoritesCodex()).entries;
+  const preview = await buildFavoritesCodex();
   if (stamp !== favoriteItemsStamp()) return prepareFavoritesEntries();
-  favoritesPreviewEntries = entries;
+  // 慢书到齐时，共创来源可能已经换版或不可用。只校准预览，不能动收藏墙的构建状态。
+  const snapshot = preview.communityStamp && communitySource.peek();
+  if (preview.communityStamp && preview.communityStamp !== snapshot?.communityStamp) {
+    const fresh = snapshot ? normalizeCodex(snapshot, findCodexMeta(COMMUNITY_CODEX_ID) || COMMUNITY_META)
+      : unavailableCommunityCodex();
+    favoritesPreviewEntries = replaceCommunityEntries(preview, fresh, { isFavorite: isFav }).entries;
+  } else favoritesPreviewEntries = preview.entries;
   favoritesPreviewStamp = stamp;
 }
 const favoritesFolderCode = (folder = state.favFolder) => folder === '_unsorted' ? '_unsorted'
@@ -421,9 +427,14 @@ export async function init() {
       initializeAtlasHistory(state.codex ? landedRoute : { ...route, siteSearch: wantsSiteSearch });
       // 先记住实际请求的底书。后来的搜索沿用正常历史、取消和输入法逻辑。
       if (earlySearch) await earlySearch();
-      await introSettled();   // 开场落幕再弹引导；没播开场时立即 resolve
-      const onboardingShown = maybeShowOnboarding();
-      setupResumePrompt({ route: state.pendingUrlState, onboardingShown });
+      const intro = await introSettled();   // 开场落幕再弹引导；没播开场时立即 resolve
+      // 首批数据可操作后，用户可能已经聚焦、在组词或提交了搜索。迟到的引导不应抢焦点或多压一层返回记录。
+      const input = $('#search');
+      if (!intro?.searchIntent && !hasActiveSearchState() && !input?.value && document.activeElement !== input
+          && !document.body.matches('.search-mode, .search-filters-open')) {
+        const onboardingShown = maybeShowOnboarding();
+        setupResumePrompt({ route: state.pendingUrlState, onboardingShown });
+      }
     } else {
       bootTiming?.('cancel');
       markIntroDataReady();
@@ -630,7 +641,13 @@ async function refreshCommunityView({ force = true, afterCurrent = false, checkM
     }
     syncCodexPickerCounts(fresh);
     favoritesPreviewStamp = '';
-    favoritesPreviewEntries = [];
+    // 整理层可能正在等写锁。只替换已经读到的社区来源，不能让普通书的目标也失效。
+    if (favoritesPreviewEntries.some(entry => entry._srcCodexId === COMMUNITY_CODEX_ID)) {
+      favoritesPreviewEntries = replaceCommunityEntries(
+        { view: 'favorites', entries: favoritesPreviewEntries }, fresh, { isFavorite: isFav },
+      ).entries;
+      if (!state.favoritesView) refreshOpenOrganize({ sourcesChanged: true });
+    }
     document.dispatchEvent(new CustomEvent('community:updated'));
     // 写后快照也适用于期间已落地的社区视图。尚在切换的视图会在落地时读取共享快照。
     if (!state.codex || (seq !== codexLoadSeq && (!afterCurrent || state.codex === startingView))) return fresh.entries;
@@ -642,6 +659,7 @@ async function refreshCommunityView({ force = true, afterCurrent = false, checkM
     const refreshDetail = installRefreshedCodex(updated);
     if (state.favoritesView) {
       syncFavoriteSourceStatus(updated);
+      refreshOpenOrganize({ sourcesChanged: true });
       const isCommunityKey = key => key.startsWith(`${COMMUNITY_CODEX_ID}:`);
       favoritesBuiltKeys = new Set([
         ...[...favoritesBuiltKeys].filter(key => !isCommunityKey(key)), ...[...state.favs].filter(isCommunityKey),
@@ -1040,6 +1058,8 @@ async function switchCodexAnimated(meta, codex, seq, options, parentScrollY, sam
 function refreshAccessView({ revoked = false } = {}) {
   cancelInteractiveSearch();
   invalidateAccessViewMemo();
+  // 普通法典里也能打开整理层，不能只随收藏墙刷新封面和目标。
+  refreshOpenOrganize({ revoked });
   if (revoked && pendingCodexLoad?.seq === codexLoadSeq && isCodexLocked(pendingCodexLoad.meta)) {
     const seq = pendingCodexLoad.seq;
     pendingCodexLoad.controller?.abort();
@@ -1612,7 +1632,9 @@ async function applyInteractiveSearch(options) {
     // 中文对照有独立截止，先发起，避免排在大书后面耗尽等待时间。
     const plan = parseSearchQuery(state.query, state.searchFilterValues);
     if (!plan.filters.some(filter => filter.field === 'directory')) prepareSearchZh(plan);
-    searchFeed ??= startSiteSearchFeed(() => searchTask?.refresh?.());
+    searchFeed ??= startSiteSearchFeed(() => searchTask?.refresh?.(), {
+      preferCached: !options.waitForSources && !plan.filters.some(filter => filter.field === 'directory'),
+    });
     feed = searchFeed;
     // 定位到指定词条、目录或原滚动位置前不能显示底书卡片。保留底书节点，取消后可立即恢复。
     if (options.waitForSources) {
@@ -1628,6 +1650,7 @@ async function applyInteractiveSearch(options) {
     if (!snapshot || !current()) return;
     const codex = reconcileCommunityView(snapshot);
     const prepared = await prepareFilter(codex, true, signal);
+    feed.release?.();
     // 点选新书或收藏会暂缓首批提交。等面板退出时也可能发生改选。
     // 新选择落地会取消任务；改选撤销时沿用已准备的结果，不再重新下载或匹配。
     while (current()) {
@@ -2147,7 +2170,7 @@ setMasonryActions({
   decorateFavoriteCard,
   decorateArtistPickCard,
   leanCard: leanArtistCard,
-  favoriteBadgeHeight: entry => state.favoritesView && folderBadges(entry).length ? 24 : 0,
+  favoriteBadgeHeight: entry => state.favoritesView && hasFolderBadge(entry) ? 24 : 0,
   reportEntry: (entry, opts = {}) => openReportDialog({ entry, ...opts }),
 });
 

@@ -36,12 +36,18 @@ globalThis.__favoritesViewTest = {
 };
 const source = (await readFile(new URL('../site/assets/app/favorites-view.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '');
 const shim = 'class FavoritesLibraryError extends Error { constructor(code, message) { super(message); this.code = code; } }\nconst createFolder = (doc, name, options) => doc.folders.push({ id: options.id, name });\nconst { state, librarySnapshot, subscribeContentBlocking, isContentBlocked, isEntryAccessBlocked } = globalThis.__favoritesViewTest;\n';
-const view = await import('data:text/javascript;base64,' + Buffer.from(shim + source).toString('base64'));
+const view = await import('data:text/javascript;base64,' + Buffer.from(shim + source + '\nexport { folderCount, viewIndex };').toString('base64'));
 const keys = doc.items.map(item => item.key);
+const counts = () => ['', '_unsorted', 'f1', 'f2', 'deleted'].map(id => view.folderCount(id));
+assert.deepEqual(counts(), [4, 3, 1, 1, 0], '同条多夹只在全部里计一次，未分类排除已分配的条目');
+assert.equal(view.viewIndex().covers.get('f1'), entries[0]);
 assert.equal(view.countVisible(keys), 4, '全部计数同时经过分级和个人屏蔽');
 assert.equal(view.countVisible(['a:safe', 'a:safe', 'a:adult', 'a:blocked', 'missing:key']), 1, '重复和缺失身份不计入');
 assert.deepEqual(view.folderBadges(entries[0]), [{ id: 'f1', name: '画风' }, { id: 'f2', name: '角色' }]);
 assert.deepEqual(view.filterFavoritesEntries(entries).map(entry => entry.id), ['newest', 'safe', 'legacy-a', 'legacy-b']);
+state.favSort = 'title';
+assert.deepEqual(view.filterFavoritesEntries(entries), [entries[0], ...entries.slice(3)].sort(
+  (a, b) => a.title.localeCompare(b.title, 'zh-CN')), '标题沿用中文排序');
 state.favSort = 'oldest';
 assert.deepEqual(view.filterFavoritesEntries(entries).map(entry => entry.id), ['safe', 'newest', 'legacy-a', 'legacy-b'], '旧收藏在两种时间排序都成块位于末尾');
 state.favFolder = 'f1';
@@ -56,10 +62,26 @@ state.favFolder = '';
 state.favSource = '';
 state.allowNsfw = true;
 assert.equal(view.countVisible(keys), 5, '分级开关变化使可见索引失效');
+assert.deepEqual(counts(), [5, 3, 2, 1, 0]);
+blocking = { blocked: new Set(['a:safe', 'a:blocked']) };
+blockingListener();
+assert.deepEqual(counts(), [4, 3, 1, 0, 0]);
+assert.equal(view.viewIndex().covers.get('f1'), entries[1]);
+assert.equal(view.viewIndex().covers.has('f2'), false);
+state.allowNsfw = false;
+assert.equal(view.viewIndex().covers.has('f1'), false, '撤权不能保留原夹封面');
+state.allowNsfw = true;
 blocking = { blocked: new Set() };
 blockingListener();
 assert.equal(view.countVisible(keys), 6, '个人屏蔽变更使可见索引失效');
+assert.deepEqual(counts(), [6, 3, 3, 1, 0]);
+assert.equal(view.viewIndex().covers.get('f1'), entries[0], '重新可见时仍取原书顺序的第一条');
+assert.equal(view.hasFolderBadge(entries[5]), false);
 doc = { ...doc, memberships: [...doc.memberships, { itemKey: 'b:newest', folderId: 'f2' }] };
+assert.deepEqual(counts(), [6, 2, 3, 2, 0]);
+for (const entry of entries) {
+  assert.equal(view.hasFolderBadge(entry), view.folderBadges(entry).length > 0, '估高与实际徽章一致');
+}
 assert.deepEqual(view.folderBadges(entries[5]), [{ id: 'f2', name: '角色' }], '远端库引用变化刷新关系索引');
 state.favoritesView = false;
 const original = entries.slice();

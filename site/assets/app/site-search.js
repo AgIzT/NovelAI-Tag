@@ -1,11 +1,12 @@
 import { state } from './state.js';
-import { fetchCodex, buildTreeFromEntries } from './data.js';
+import { fetchCodex, buildTreeFromEntries, isCodexReady } from './data.js';
 import { isCodexLocked } from './access.js';
 import { hasEntryImage, entryImages, assetUrl } from './media.js';
 import { getDataSource } from '../data-source.js';
 import { COMMUNITY_CODEX_ID } from './community-codex.js';
 import { replaceCommunityEntries } from './community-refresh.js';
 import { inBatches } from './view-work.js';
+import { samePath } from './utils.js';
 
 export const SITE_SEARCH_CODEX_ID = 'site-search';
 const BUILD_TIMEOUT_MS = 10000;
@@ -61,10 +62,10 @@ function sourceLabel(meta, codex) {
   return meta.selectorTitle || codex.selectorTitle || codex.title || meta.title || meta.id;
 }
 
-function cloneSearchEntry(e, codex, groupName) {
+function cloneSearchEntry(e, codex, path) {
   const clone = {
     ...e,
-    path: [groupName, ...(e.path || [])],
+    path,
     _srcCodexId: codex.id,
     _srcCodexTitle: codex.title,
     _srcType: codex.type,
@@ -167,8 +168,15 @@ async function projectSource(meta, codex, signal) {
   if (cached && cached.groupName === groupName && cached.source === codex.entries) return cached;
   const entries = [];
   let imaged = 0;
+  // 虚拟目录不会编辑。连续同路径只存一份带书名的只读数组，保留每条自己的原始 _srcPath。
+  let previous, grouped;
   await inBatches(codex.entries || [], entry => {
-    const clone = cloneSearchEntry(entry, codex, groupName);
+    const path = entry.path || [];
+    if (!previous || !samePath(previous, path)) {
+      previous = path;
+      grouped = Object.freeze([groupName, ...path]);
+    }
+    const clone = cloneSearchEntry(entry, codex, grouped);
     entries.push(clone);
     if (hasEntryImage(clone)) imaged++;
   }, signal);
@@ -230,7 +238,7 @@ function assembleStaticSearch(lockedMetas, sources, pending = 0) {
 
 // 交互搜索与关键字解耦。用户改词只替换筛选任务，不重下书；离开时取消本轮的等待者。
 // 普通搜索链接也可先出首批；必须精确定位的入口等 complete，避免过早判定目标不存在。
-export function startSiteSearchFeed(onUpdate) {
+export function startSiteSearchFeed(onUpdate, { preferCached = false } = {}) {
   activeFeed?.stop();
   const key = currentBuildKey();
   const generation = siteSearchGeneration;
@@ -242,13 +250,29 @@ export function startSiteSearchFeed(onUpdate) {
   const parts = new Map();
   let base = sameBuildKey(siteSearchMemo?.key, key) ? siteSearchMemo.codex : null;
   let live, firstReady, allReady, timer;
+  const cachedWaiting = new Set(preferCached && !base ? books.filter(isCodexReady) : []);
+  let firstDownload = cachedWaiting.size > 0;
+  // 先让手头的书算出首批。新书照常下载，但不要三本同时解析、抢占这次输入。
+  // 只在缓存里有普通书时短暂让路，改词、切走或首批意外卡住也不会拖住共享请求。
+  let resume, grace;
+  const initial = cachedWaiting.size
+    ? new Promise(resolve => { resume = resolve; }) : null;
+  const release = () => {
+    if (!resume) return;
+    clearTimeout(grace);
+    resume();
+    resume = null;
+  };
+  if (initial) grace = setTimeout(release, 800);
   const current = () => !signal.aborted && generation === siteSearchGeneration && sameBuildKey(key, currentBuildKey());
   const feed = {
     ready: new Promise(resolve => { firstReady = resolve; }),
+    release,
     complete: new Promise(resolve => { allReady = resolve; }),
     latest: null,
     current,
     stop() {
+      release();
       if (activeFeed === feed) activeFeed = null;
       clearTimeout(timer);
       controller.abort();
@@ -289,6 +313,7 @@ export function startSiteSearchFeed(onUpdate) {
     if (first) firstReady(snapshot);
     else onUpdate(snapshot);
     if (!count) {
+      release();
       allReady(snapshot);
       if (activeFeed === feed) activeFeed = null;
     }
@@ -298,15 +323,22 @@ export function startSiteSearchFeed(onUpdate) {
   function changed() {
     if (!current()) return feed.stop();
     if (!pending()) publish();
-    else if (!timer) timer = setTimeout(publish, feed.latest ? 700 : 90);
+    // 同一轮已缓存的书一起进首批。否则只命中第二本的查询会平白等下一次 700ms 刷新。
+    // 大书投影时间过长时，仍由原来的 90ms 计时器兜底。
+    else if (resume && !feed.latest && parts.size && !cachedWaiting.size) publish();
+    else if (!timer) {
+      // 缓存里可能没有命中，第一批下载仍用原来的短窗口，之后再合并慢书的刷新。
+      timer = setTimeout(publish, feed.latest && !firstDownload ? 700 : 90);
+    }
   }
-  async function read(meta) {
+  async function read(meta, wait = false) {
     const deadline = new AbortController();
     const abort = () => deadline.abort();
     signal.addEventListener('abort', abort, { once: true });
     const timeout = setTimeout(abort, 60000);
     try {
-      const codex = await fetchCodex(meta, { signal: deadline.signal });
+      const codex = await fetchCodex(meta, { signal: deadline.signal,
+        ...(wait && resume && { ready: () => initial }) });
       if (!current()) return;
       if (meta === community) live = codex;
       else parts.set(meta, await projectSource(meta, codex, signal));
@@ -316,9 +348,12 @@ export function startSiteSearchFeed(onUpdate) {
       if (meta === community) live = null;
       else parts.set(meta, { meta, codex: null });
     } finally {
+      cachedWaiting.delete(meta);
       signal.removeEventListener('abort', abort);
       clearTimeout(timeout);
       changed();
+      // 社区先回或空来源不能用掉第一本新书的短刷新窗口。
+      if (wait && parts.get(meta)?.codex) firstDownload = false;
     }
   }
   // 缓存命中无需占用下载位。优先读小书，避免弱网下所有连接都被大包占满。
@@ -331,7 +366,7 @@ export function startSiteSearchFeed(onUpdate) {
     }
     queue.sort((a, b) => Number(a.type === 'pack') - Number(b.type === 'pack') || a.entryCount - b.entryCount);
     const worker = async () => {
-      while (queue.length && current()) await read(queue.shift());
+      while (queue.length && current()) await read(queue.shift(), true);
     };
     for (let i = 0; i < 3; i++) void worker();
   }

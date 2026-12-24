@@ -404,6 +404,11 @@ try {
     assert.equal(results[0].data[0].id, 'v2');
     assert.equal(results.every(item => item.source === 'r2' && item.release === lab.release), true);
     assert.equal(results[0].url, direct + lab.objects['codexes.json'].key);
+    const info = await mod.releaseFileInfo('codexes.json');
+    assert.equal(info.size, lab.objects['codexes.json'].body.length);
+    info.size = 0;
+    assert.ok((await mod.releaseFileInfo('codexes.json')).size > 0, '不能通过分片查询改写同版清单');
+    assert.equal(await mod.hasReleaseFile('not-here.json'), false);
     assert.equal(calls.filter(item => item.url === direct + lab.manifestPath).length, 1);
     assert.equal(calls.some(item => item.url === direct + 'current.json'), false);
   }
@@ -691,6 +696,19 @@ try {
     }
   }
   {
+    const lab = v2Fixture({ 'heads/demo.json': { id: 'demo' }, 'normal.json': { id: 'normal' } });
+    const responses = v2Responses(lab);
+    const priorities = [];
+    for (const name of ['heads/demo.json', 'normal.json']) {
+      const key = direct + lab.objects[name].key;
+      responses[key] = options => { priorities.push(options.priority); return new Response(lab.objects[name].body); };
+    }
+    const { mod } = await loadCase({ hostname: 'novelai.quicktagcloud.com', responses });
+    assert.equal((await mod.fetchDataJsonResult('heads/demo.json', { priority: 'high' })).data.id, 'demo');
+    assert.equal((await mod.fetchDataJsonResult('normal.json')).data.id, 'normal');
+    assert.deepEqual(priorities, ['high', undefined], '优先级只随本次请求透传到 v2 对象');
+  }
+  {
     const lab = v2Fixture({ 'heads/slow.json': { id: 'slow' } });
     const key = direct + lab.objects['heads/slow.json'].key;
     const responses = v2Responses(lab);
@@ -776,7 +794,28 @@ try {
 
   /* 预热模块端到端：选中与 init() 同一本书（别名、成人书锁定），只预热这一本，应用随后认领 */
   {
+    const { bookPart, bookPartCount, bookPartPath, readBookSelection } = await import('../site/assets/app/codex-parts.js');
+    assert.equal(bookPartCount(12 * 1024 * 1024), 32);
+    const partFixture = {};
+    const small = bookPartCount(1000);
+    const rows = [{ id: 'first', path: ['A'], tags: 'one' }, { id: 'last', path: ['B'], tags: 'two', rating: 'r18' }];
+    assert.notEqual(bookPart(rows[0].id, small), bookPart(rows[1].id, small));
+    for (const id of ['parts', 'old', 'stale', 'missing', 'abort', 'broken', 'shared', 'orphan', 'proxy-parts']) {
+      const header = { id, title: id, tree: [{ name: 'A' }, { name: 'B' }] };
+      const path = id + '.json';
+      partFixture[path] = { ...header, entries: rows };
+      if (id === 'old') continue;
+      const hash = createHash('sha256').update(JSON.stringify(partFixture[path])).digest('hex');
+      rows.forEach((entry, i) => {
+        const part = bookPart(entry.id, small);
+        partFixture[bookPartPath(id, part)] = {
+          partSchema: 1, id, part, book: header, source: { [path]: id === 'stale' ? '0'.repeat(64) : hash },
+          rows: id === 'missing' && i === 0 ? [] : [[i, entry]],
+        };
+      });
+    }
     const lab = v2Fixture({
+      ...partFixture,
       'codexes.json': [{ id: 'adult', nsfw: true }, { id: 'b', aliases: ['alias-b'] }, { id: 'c' }],
       'media.json': { baseUrl: 'media' },
       'about.json': { intro: 'about' },
@@ -820,6 +859,94 @@ try {
     assert.equal(about.data.intro, 'about');
     assert.equal(book.data.id, 'b-data');
     assert.equal(calls.length, before, 'the app claims every prewarmed object without new requests');
+
+    const { state } = await import('../site/assets/app/state.js');
+    const { buildFavoritesCodex } = await import('../site/assets/app/fav-codex.js');
+    const { isEntryAccessBlocked } = await import('../site/assets/app/access.js');
+    const wanted = new Set(['last', 'first']);
+    const pathOf = (id, key) => bookPartPath(id, bookPart(key, small));
+    const meta = { id: 'parts' };
+    state.codexes = [meta, { id: 'adult', nsfw: true }];
+    state.allowNsfw = false;
+    state.favs = new Set(['parts:last', 'parts:first', 'adult:first']);
+    const view = await buildFavoritesCodex();
+    assert.deepEqual(view.entries.map(e => e.id), ['first', 'last'], '分片并行，返回顺序仍按原书');
+    assert.equal(view._favoriteFailures.lockedCount, 1);
+    assert.equal(isEntryAccessBlocked(view.entries[1]), true, '分片保留原分级');
+    assert.equal(state.codexCache.size, 0, '零散词条不得冒充整本');
+    assert.equal(calls.length, before + 2);
+    assert.ok(calls.slice(before).every(({ url }) => [...wanted].some(k => url === objectUrl(pathOf('parts', k)))));
+    await buildFavoritesCodex();
+    assert.equal(calls.length, before + 2, '重试其它来源时不重下成功的同批词条');
+    assert.equal(await readBookSelection({ id: 'parts', dataUrl: 'external' }, wanted), null);
+    assert.equal(await readBookSelection(meta, new Set(Array.from({ length: 9 }, (_, i) => String(i)))), null);
+    assert.equal(await readBookSelection({ id: 'old' }, wanted), null);
+    assert.equal(calls.length, before + 2, '外部源、大收藏、旧发布都不探测分片 URL');
+    for (const id of ['stale', 'missing', 'broken']) {
+      if (id === 'broken') responses[objectUrl(pathOf(id, 'first'))] = () => new Response('{}');
+      state.codexes = [{ id }];
+      state.favs = new Set([id + ':last', id + ':first']);
+      const result = await buildFavoritesCodex();
+      assert.deepEqual(result.entries.map(e => e.id), ['first', 'last']);
+      assert.ok(state.codexCache.has(id), id + ' 必须回退同版整本');
+    }
+    const abort = new AbortController();
+    responses[objectUrl(pathOf('abort', 'first'))] = () => {
+      abort.abort();
+      throw abort.signal.reason;
+    };
+    await assert.rejects(readBookSelection({ id: 'abort' }, wanted, abort.signal), e => e.name === 'AbortError');
+    assert.equal(calls.some(item => item.url === objectUrl('abort.json')), false, '取消后不再回退');
+    const sharedBook = { id: 'shared' };
+    const leave = new AbortController();
+    const sharedA = readBookSelection(sharedBook, wanted, leave.signal);
+    const sharedB = readBookSelection(sharedBook, new Set(['first', 'last']));
+    const stopped = assert.rejects(sharedA, { name: 'AbortError' });
+    leave.abort();
+    await stopped;
+    assert.deepEqual((await sharedB).entries.map(e => e.id), ['first', 'last']);
+    for (const id of wanted) assert.equal(calls.filter(r => r.url === objectUrl(pathOf('shared', id))).length, 1);
+
+    const orphan = { id: 'orphan' };
+    const start = objectUrl(pathOf('orphan', 'first'));
+    const restore = responses[start];
+    let held;
+    const opening = new Promise(resolve => {
+      responses[start] = options => new Promise((_, reject) => {
+        held = options.signal;
+        held.addEventListener('abort', () => reject(held.reason), { once: true });
+        resolve();
+      });
+    });
+    const exits = [new AbortController(), new AbortController()];
+    const left = exits.map(c => assert.rejects(readBookSelection(orphan, wanted, c.signal), { name: 'AbortError' }));
+    await opening;
+    exits[0].abort();
+    assert.equal(held.aborted, false);
+    exits[1].abort();
+    await Promise.all(left);
+    assert.equal(held.aborted, true);
+    responses[start] = restore;
+    assert.equal((await readBookSelection(orphan, wanted)).entries.length, 2);
+    assert.equal(calls.filter(r => r.url === start).length, 2, '已取消的请求可重新发起');
+
+    responses[proxy + lab.manifestPath] = () => new Response(lab.manifestBody);
+    for (const id of wanted) {
+      const path = pathOf('proxy-parts', id);
+      responses[objectUrl(path)] = () => new Response('', { status: 503 });
+      responses[proxy + 'v2/releases/' + lab.release + '/' + path] = () => new Response(lab.objects[path].body);
+    }
+    const proxyBefore = calls.filter(row => row.url === proxy + lab.manifestPath).length;
+    assert.equal(proxyBefore, 1, '之前的损坏对象回退尝试过代理清单，但失败不能阻止下次重试');
+    const fromProxy = await readBookSelection({ id: 'proxy-parts' }, wanted);
+    assert.equal(fromProxy.entries.length, 2);
+    assert.equal(calls.filter(row => row.url === proxy + lab.manifestPath).length, proxyBefore + 1);
+    for (const id of wanted) {
+      const path = pathOf('proxy-parts', id);
+      const url = proxy + 'v2/releases/' + lab.release + '/' + path;
+      assert.equal(calls.filter(row => row.url === url && row.cache === 'no-store').length, 1);
+    }
+    assert.equal(shared.getDataSource().mode, 'r2', '分片降级不应切换其它请求的通道');
     delete globalThis.__atlasBoot;
     delete globalThis.localStorage;
   }

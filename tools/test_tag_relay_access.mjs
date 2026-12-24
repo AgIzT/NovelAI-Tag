@@ -11,6 +11,7 @@ import {
   TAG_RELAY_STORAGE_KEY,
   createRelayState,
   normalizeRelayEntry,
+  relayEntryAccess,
   normalizeRelayState,
   restoreHistoryAsPlan,
   serializeRelayState,
@@ -54,6 +55,13 @@ await withAccess({}, () => {
   assert.equal(snapshotEntry({ ...base, level: 'R18G' }).access.r18g, true);
   assert.equal(snapshotEntry({ ...base, path: ['r18g'] }).access.r18g, true);
   assert.equal(snapshotEntry(base).access.r18g, false);
+  for (const name of ['normal', 'under_R18', '限制级', '重口', 'NSFW', 'R18G']) {
+    const row = { ...base, path: ['虚拟组', name], _srcPath: [name] };
+    const hit = { access: relayEntryAccess(row, row._srcPath) };
+    const chip = normalizeRelayEntry({ ...row, path: row._srcPath });
+    assert.equal(snapshotLocked(hit), snapshotLocked(chip), '搜索命中数遵循芯片的原始目录分级');
+    assert.equal(snapshotLocked(hit), name !== 'normal');
+  }
 });
 
 /* 冻结的意义全在这里：入库时开关是开着的，之后用户关掉开关，这条**必须**被锁住。

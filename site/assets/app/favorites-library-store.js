@@ -164,7 +164,8 @@ export function createLibraryStore({
     if (budget.overBudget) return { ok: false, reason: 'quota' };
     const previous = [];
     try {
-      const writes = typeof companionWrites === 'function' ? companionWrites(normalized) : companionWrites || [];
+      // 与预算核对共用同一份最终字节，副写回调只读，不能在检查后改掉内存文档。
+      const writes = typeof companionWrites === 'function' ? companionWrites(freeze(normalized)) : companionWrites || [];
       if (!Array.isArray(writes)) throw new FavoritesLibraryError('COMPANION_WRITES', '收藏恢复没能完成，重试一次。');
       for (const write of writes) {
         if (write?.key !== COMMUNITY_FAVORITES_STORAGE_KEY || typeof write.value !== 'string') {
@@ -174,7 +175,7 @@ export function createLibraryStore({
         writeVerified(storage, write.key, write.value);
       }
       previous.push([FAVORITES_LIBRARY_STORAGE_KEY, storage.getItem(FAVORITES_LIBRARY_STORAGE_KEY)]);
-      writeVerified(storage, FAVORITES_LIBRARY_STORAGE_KEY, JSON.stringify(normalized));
+      writeVerified(storage, FAVORITES_LIBRARY_STORAGE_KEY, budget.json);
       // 先写含记账的完整库，再补跨版本记账；任一步失败都和主键、信号一起补偿。
       // 崩溃若停在两次写之间，完整库内的标记仍能阻止重迁。
       if (normalized.communityMigrated && storage.getItem(COMMUNITY_MIGRATION_STORAGE_KEY) !== '1') {

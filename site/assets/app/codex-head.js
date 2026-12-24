@@ -51,7 +51,7 @@ async function readHead(meta, signal) {
   const path = headDataPath(meta.id, storedDivision());
   try {
     if (await hasReleaseFile(path, { signal }) === false) return null;
-    const result = await fetchDataJsonResult(path, { signal });
+    const result = await fetchDataJsonResult(path, { signal, priority: 'high' });
     signal.throwIfAborted();
     return codexFromHead(result.data, releaseMeta(meta, result));
   } catch (error) {

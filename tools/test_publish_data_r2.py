@@ -134,6 +134,43 @@ def make_artist_styles(root):
 
 
 class PublishDataR2Tests(unittest.TestCase):
+    def test_book_parts_must_match_the_exact_source_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_data(root)
+            book = {"id": "demo", "tree": []}
+            entry = {"id": "a", "rating": "r18"}
+            write_json(root / "demo.json", {**book, "entries": [entry]})
+            digest = hashlib.sha256((root / "demo.json").read_bytes()).hexdigest()
+            part = {"partSchema": 1, "part": 1, "id": "demo", "source": {"demo.json": digest},
+                    "book": book, "rows": [[0, entry]]}
+            name = "heads/demo.p1-1.json"
+            def included(**updates):
+                write_json(root / name, {**part, **updates})
+                return name in [item.relative_path for item in collect_release_files(root)]
+            self.assertTrue(included())
+            self.assertFalse(included(rows=[[0, {"id": "a", "rating": "safe"}]]))
+            self.assertFalse(included(rows=[[1, entry]]))
+            self.assertFalse(included(rows=[[0, entry], [0, entry]]))
+            self.assertFalse(included(book={**book, "title": "old"}))
+            self.assertFalse(included(part=3))
+            # Python treats 0 and False as equal, but only the number indexes noteTemplates.
+            entry["note"] = 0
+            book["hasOriginal"] = False
+            write_json(root / "demo.json", {**book, "entries": [entry]})
+            part["source"]["demo.json"] = hashlib.sha256((root / "demo.json").read_bytes()).hexdigest()
+            self.assertTrue(included())
+            self.assertFalse(included(rows=[[0, {**entry, "note": False}]]))
+            self.assertFalse(included(book={**book, "hasOriginal": 0}))
+            self.assertFalse(included(partSchema=True))
+            entry["images"] = [{"_hasOriginal": False, "scale": 1.0}]
+            write_json(root / "demo.json", {**book, "entries": [entry]})
+            part["source"]["demo.json"] = hashlib.sha256((root / "demo.json").read_bytes()).hexdigest()
+            self.assertFalse(included(rows=[[0, {**entry, "images": [{"_hasOriginal": 0, "scale": 1}]}]]))
+            self.assertTrue(included(rows=[[0, {**entry, "images": [{"_hasOriginal": False, "scale": 1}]}]]))
+            write_json(root / "demo.json", {**book, "entries": []})
+            self.assertFalse(included())
+
     def test_outdated_heads_are_left_out_of_the_release(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

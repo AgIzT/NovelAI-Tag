@@ -93,6 +93,11 @@ function normalizeSearchText(value) {
 
 /** 保留换行边界；tag 下划线与空格等价。身份与 URL 值仍用原归一规则。 */
 export function normalizeSearchMatchText(value) {
+  // 多数提示词只有 ASCII，不涉及兼容字形和弯引号。保留换行作为标题、主提示词与角色的分界。
+  if (typeof value === 'string' && !/[^\x00-\x7f]/.test(value)) {
+    const text = /[_\t\f\v]|  /.test(value) ? value.replace(/[_ \t\f\v]+/g, ' ') : value;
+    return text.trim().toLowerCase();
+  }
   return normalizeInput(value).replace(/[_\t\f\v\p{Zs}]+/gu, ' ').trim().toLowerCase();
 }
 

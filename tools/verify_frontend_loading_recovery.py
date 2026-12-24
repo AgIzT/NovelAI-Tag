@@ -381,6 +381,14 @@ window.ready=true;
             record("interactive edits reuse the same request and history record", value,
                    value["ids"] == ["slow-entry"] and value["query"] == value["input"] == "slow"
                    and value["reads"] == 1 and value["length"] == first["length"])
+            # 首次访问时，开场可能晚于第一次搜索。落幕后也不能追加一层引导或挪走输入。
+            value = cdp.eval("""(async()=>{
+              await (await import('/assets/app/intro.js')).introSettled();
+              return {length:history.length,query:history.state.route.q,
+                prompt:document.querySelector('#onboarding').classList.contains('show')};
+            })()""")
+            record("intro completion leaves an active search intact", value,
+                   value["length"] == first["length"] and value["query"] == "slow" and not value["prompt"])
 
             controls["community_ok"] = False
             cdp.command("Page.navigate", {"url": url.replace("/harness", "/full-app?community=unavailable")})

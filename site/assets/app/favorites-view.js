@@ -7,7 +7,7 @@ import { toast } from './feedback.js';
 import { animateUi, cancelUiMotion } from './ui-motion.js';
 import { bindBackdropDismiss, bindOutsideDismiss, focusFirstIn, trapFocus, configureMask, openMask, closeMask, isGlobalShortcutBlocked, topInteractionLayer } from './modal.js';
 import { createSelectMenu } from './select-menu.js';
-import { registerHistoryLayer, openHistoryLayer, closeHistoryLayer, forgetHistoryLayer, topHistoryLayerId } from './browser-history.js';
+import { registerHistoryLayer, openHistoryLayer, closeHistoryLayer, forgetHistoryLayer, discardHistoryLayer, topHistoryLayerId } from './browser-history.js';
 import { librarySnapshot, commitLibrary, subscribeLibrary, undoFailureMessage } from './favorites-library-store.js';
 import { createFolder, renameFolder, deleteFolder, removeLibraryItems, setFolderMembership, FavoritesLibraryError } from './favorites-library-core.js';
 import { favoritesMigrationOffer } from './favorites-origin-migration.js';
@@ -46,6 +46,7 @@ let menuTrigger = null;
 let backupButton = null;
 let menuFolder = '';
 let dialogFolder = '';
+let dialogItemKeys = [];
 let mutationBusy = false;
 let batchBusy = false;
 let folderNavigationSeq = 0;
@@ -154,14 +155,31 @@ function viewIndex() {
   const assigned = new Set();
   const itemFolders = new Map();
   for (const relation of doc.memberships) {
-    if (!members.has(relation.folderId) || !dates.has(relation.itemKey)) continue;
-    members.get(relation.folderId).add(relation.itemKey);
+    const group = members.get(relation.folderId);
+    if (!group || !dates.has(relation.itemKey) || group.has(relation.itemKey)) continue;
+    group.add(relation.itemKey);
     assigned.add(relation.itemKey);
     if (!itemFolders.has(relation.itemKey)) itemFolders.set(relation.itemKey, []);
     itemFolders.get(relation.itemKey).push(relation.folderId);
   }
+  // 夹子多时，逐夹展开整张可见表会反复复制数十万对键值。沿可见顺序一次选定封面和条数。
+  const counts = new Map([['', visible.size]]);
+  const covers = new Map();
+  let unsorted = visible.size;
+  if (itemFolders.size) {
+    for (const [key, entry] of visible) {
+      const ids = itemFolders.get(key);
+      if (!ids) continue;
+      unsorted--;
+      for (const id of ids) {
+        if (!covers.has(id)) covers.set(id, entry);
+        counts.set(id, (counts.get(id) || 0) + 1);
+      }
+    }
+  }
+  counts.set('_unsorted', unsorted);
   memo = { doc, entries, codexes: state.codexes, nsfw: state.allowNsfw, r18g: state.allowR18g,
-    visible, members, assigned, itemFolders, dates, keys };
+    visible, members, assigned, itemFolders, dates, keys, counts, covers };
   return memo;
 }
 function visibleIndex() { return viewIndex().visible; }
@@ -169,11 +187,12 @@ export function countVisible(keys) {
   const visible = visibleIndex();
   return [...new Set(keys || [])].reduce((total, key) => total + Number(visible.has(key)), 0);
 }
-function folderKeys(id = state.favFolder || '') {
-  const index = viewIndex();
-  if (!id) return [...index.visible.keys()];
-  if (id === '_unsorted') return [...index.visible.keys()].filter(key => !index.assigned.has(key));
-  return [...(index.members.get(id) || [])];
+function inCurrentFolder(index, key) {
+  const id = state.favFolder;
+  return !id || (id === '_unsorted' ? !index.assigned.has(key) : index.members.get(id)?.has(key));
+}
+function folderCount(id) {
+  return viewIndex().counts.get(id || '') || 0;
 }
 function folderTitle() {
   if (!state.favFolder) return '全部';
@@ -182,41 +201,42 @@ function folderTitle() {
 }
 export function filterFavoritesEntries(list) {
   if (!state.favoritesView) return list;
-  const keys = new Set(folderKeys());
-  const { dates, visible, keys: resolved } = viewIndex();
-  // 一次索引只解析一次历史别名和迁移键，排序比较器内不再反复创建键集合。
-  const keyOf = entry => resolved.get(entry) ?? entryKey(entry);
-  const filtered = list.filter(entry => {
-    const key = keyOf(entry);
-    return visible.has(key) && keys.has(key) && (!state.favSource || entry._srcCodexId === state.favSource);
+  const index = viewIndex();
+  // 排序可比较同一卡片数十次，只为本轮候选各取一次键和时间，旧收藏仍放在有时间的条目之后。
+  const rows = [];
+  const sort = state.favSort;
+  for (const entry of list) {
+    const key = index.keys.get(entry) ?? entryKey(entry);
+    if (!index.visible.has(key) || !inCurrentFolder(index, key) || (state.favSource && entry._srcCodexId !== state.favSource)) continue;
+    rows.push({ entry, key, value: sort === 'title' ? String(entry.title || '') : index.dates.get(key) });
+  }
+  rows.sort(({ key: a, value: left }, { key: b, value: right }) => {
+    if (sort === 'title') return left.localeCompare(right, 'zh-CN') || compareText(a, b);
+    if (!left || !right) return left ? -1 : right ? 1 : compareText(a, b);
+    return (sort === 'oldest' ? compareText(left, right) : compareText(right, left)) || compareText(a, b);
   });
-  return filtered.sort((a, b) => {
-    if (state.favSort === 'title') return String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN') || compareText(keyOf(a), keyOf(b));
-    const left = dates.get(keyOf(a));
-    const right = dates.get(keyOf(b));
-    if (!left || !right) return left ? -1 : right ? 1 : compareText(keyOf(a), keyOf(b));
-    return (state.favSort === 'oldest' ? compareText(left, right) : compareText(right, left)) || compareText(keyOf(a), keyOf(b));
-  });
+  return rows.map(row => row.entry);
 }
 /* 屏蔽前的业务范围，不借可见索引提前丢掉待统计的屏蔽项。 */
 export function filterFavoritesScope(list) {
   if (!state.favoritesView) return list;
   const index = viewIndex();
-  const folder = state.favFolder || '';
-  const members = index.members.get(folder) || new Set();
   return list.filter(entry => {
     const key = index.keys.get(entry) ?? entryKey(entry);
-    return index.dates.has(key) && (!state.favSource || entry._srcCodexId === state.favSource)
-      && (!folder || (folder === '_unsorted' ? !index.assigned.has(key) : members.has(key)));
+    return index.dates.has(key) && inCurrentFolder(index, key) && (!state.favSource || entry._srcCodexId === state.favSource);
   });
+}
+// 估高对整份列表执行，只查关系是否存在。实际挂载的少量卡片再按夹栏顺序取名称。
+export function hasFolderBadge(entry) {
+  const index = viewIndex();
+  return index.assigned.has(index.keys.get(entry) ?? entryKey(entry));
 }
 export function folderBadges(entry) {
   const ids = new Set(viewIndex().itemFolders.get(entryKey(entry)) || []);
   return folders().filter(folder => ids.has(folder.id)).map(folder => ({ id: folder.id, name: folder.name }));
 }
 function cover(id) {
-  const keys = new Set(folderKeys(id));
-  const entry = [...visibleIndex()].find(([key]) => keys.has(key))?.[1];
+  const entry = viewIndex().covers.get(id);
   if (!entry?.image && !entry?.images?.length) return element('span', 'favorites-folder-cover is-empty', '▢');
   const img = element('img', 'favorites-folder-cover');
   img.alt = '';
@@ -280,7 +300,7 @@ function folderRow(id, title, system = false) {
   open.title = title;
   open.setAttribute('aria-current', (state.favFolder || '') === id ? 'page' : 'false');
   open.append(system ? element('span', 'favorites-folder-cover is-empty', id ? '◇' : '▦') : cover(id));
-  open.append(element('span', 'favorites-folder-name', title), element('span', 'favorites-count', String(countVisible(folderKeys(id)))));
+  open.append(element('span', 'favorites-folder-name', title), element('span', 'favorites-count', String(folderCount(id))));
   row.append(open);
   if (!system) {
     const more = button('⋯', 'favorites-folder-more ui-press', () => openMenu(id, more));
@@ -320,7 +340,7 @@ export function renderFavoritesRail({ updatingSources = false } = {}) {
   if (updatingSources && rail.firstElementChild) {
     for (const row of rail.querySelectorAll('.favorites-folder-row')) {
       const id = row.dataset.folderId;
-      row.querySelector('.favorites-count').textContent = String(countVisible(folderKeys(id)));
+      row.querySelector('.favorites-count').textContent = String(folderCount(id));
       if (id && id !== '_unsorted') {
         const current = row.querySelector('.favorites-folder-cover');
         const next = cover(id);
@@ -367,9 +387,10 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
   if (!updatingSources && !byId('favoritesMenu').hidden && header.contains(menuTrigger)) closeMenu();
   const focusedSource = sourceRail.contains(document.activeElement) ? document.activeElement.dataset.sourceId : undefined;
   const sourceScroll = sourceRail.scrollLeft;
-  const all = countVisible(folderKeys());
+  const index = viewIndex();
+  const all = folderCount(state.favFolder);
   const hasFilter = Boolean(state.query || state.favSource || state.searchFilterValues?.length);
-  const shown = hasFilter ? countVisible((state.list || []).map(entryKey)) : all;
+  const shown = hasFilter ? countVisible((state.list || []).map(entry => index.keys.get(entry) ?? entryKey(entry))) : all;
   // 头部控件只创建一次；来源、排序与归属更新不会重播入场或丢失键盘焦点。
   if (!header.firstElementChild) {
     const head = element('div', 'favorites-content-head');
@@ -441,14 +462,13 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
   sourceRail.classList.toggle('is-library-empty', nothingYet);
   header.querySelector('.favorites-head-more').classList.toggle('is-system', !state.favFolder || state.favFolder === '_unsorted');
   sortMenu?.setValue(state.favSort || 'recent');
-  const currentKeys = new Set(folderKeys());
-  const sources = new Map([['', { name: '全部来源', keys: [...currentKeys] }]]);
-  for (const [key, entry] of visibleIndex()) {
-    if (!currentKeys.has(key)) continue;
+  const sources = new Map([['', { name: '全部来源', count: all }]]);
+  for (const [key, entry] of index.visible) {
+    if (!inCurrentFolder(index, key)) continue;
     const id = entry._srcCodexId || '';
     if (!id) continue;
-    if (!sources.has(id)) sources.set(id, { name: entry._srcCodexTitle || id, keys: [] });
-    sources.get(id).keys.push(key);
+    if (!sources.has(id)) sources.set(id, { name: entry._srcCodexTitle || id, count: 0 });
+    sources.get(id).count++;
   }
   const previous = new Map([...sourceRail.children].map(chip => [chip.dataset.sourceId, chip]));
   let position = 0;
@@ -467,7 +487,7 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
     chip.classList.toggle('active', (state.favSource || '') === id);
     chip.setAttribute('aria-pressed', String((state.favSource || '') === id));
     chip.querySelector('.favorites-source-label').textContent = source.name;
-    chip.querySelector('.rc-n').textContent = String(countVisible(source.keys));
+    chip.querySelector('.rc-n').textContent = String(source.count);
     if (id) {
       let hash = 0;
       for (const character of source.name) hash = (hash * 31 + character.codePointAt(0)) % 360;
@@ -612,7 +632,19 @@ function makeMask(id, className, label) {
     },
     restoreFocus: () => restoreLayerFocus(id),
   });
-  registerHistoryLayer(id, { isOpen: () => layerOpen(id), open: () => showLayerDirect(id), close: () => closeLayerDirect(id) });
+  registerHistoryLayer(id, {
+    isOpen: () => layerOpen(id),
+    open: () => {
+      // 前进到旧记录时，不能重新打开已撤销的整理目标或失效的新建表单。
+      if (id === IDS.organize) renderOrganizeList();
+      if ((id === IDS.organize && !organizeKeys.length) || (id === IDS.dialog && !mask.querySelector('form'))) {
+        discardHistoryLayer(id);
+        return;
+      }
+      showLayerDirect(id);
+    },
+    close: () => closeLayerDirect(id),
+  });
   bindBackdropDismiss(mask, () => { if (!mutationBusy) closeLayer(id); });
   return dialog;
 }
@@ -710,6 +742,7 @@ function openFolderDialog(id, mode, trigger, itemKeys = []) {
   const folder = library().folders.find(item => item.id === id);
   if (mode !== 'create' && !folder) return;
   dialogFolder = id;
+  dialogItemKeys = itemKeys;
   const root = byId(IDS.dialog).firstElementChild;
   root.replaceChildren();
   const title = element('h2', 'settings-title', mode === 'create' ? '新建收藏夹' : mode === 'delete' ? '删除「' + folder.name + '」？' : '重命名收藏夹');
@@ -737,6 +770,7 @@ function openFolderDialog(id, mode, trigger, itemKeys = []) {
     const result = await commitLibrary(doc => {
       if (mode === 'delete') return deleteFolder(doc, id);
       if (mode === 'rename') return renameFolder(doc, id, name);
+      if (itemKeys.length) requireVisibleTargets(itemKeys, itemKeys === dialogItemKeys);
       const created = createFolder(doc, name);
       if (itemKeys.length) setFolderMembership(doc, itemKeys, created.id, true);
       return created;
@@ -760,10 +794,20 @@ function openFolderDialog(id, mode, trigger, itemKeys = []) {
   field?.focus({ preventScroll: true });
   if (mode === 'rename') field?.select();
 }
+// 等待跨标签页写锁期间也可能撤权。持锁后再核验，目标变化时整次拒绝。
+function requireVisibleTargets(keys, current = true) {
+  const visible = visibleIndex();
+  if (!current || keys.some(key => !visible.has(key))) {
+    throw new FavoritesLibraryError('ITEM_MISSING', '部分收藏当前不可用，请重新选择。');
+  }
+}
 async function joinFolder(keys, folderId, on) {
   const name = library().folders.find(folder => folder.id === folderId)?.name;
   if (!name) return false;
-  const result = await commitLibrary(doc => setFolderMembership(doc, keys, folderId, on), { changed: 'memberships' });
+  const result = await commitLibrary(doc => {
+    requireVisibleTargets(keys);
+    return setFolderMembership(doc, keys, folderId, on);
+  }, { changed: 'memberships' });
   if (!result.ok) { renderOrganizeList(); return false; }
   refreshContent();
   renderOrganizeList();
@@ -794,16 +838,17 @@ export async function openOrganize(keys, trigger = document.activeElement) {
   renderOrganizeList();
   showLayer(IDS.organize, trigger);
 }
-function organizeEntries() {
-  const all = [...(actions.getEntries() || []), ...(state.codex?.entries || []), ...(state.list || [])];
-  return new Map(all.map(entry => [entryKey(entry), entry]));
-}
 function renderOrganizeList() {
   const list = byId('favoritesOrganizeList');
   if (!list) return;
-  const existing = new Set(library().items.map(item => item.key));
-  organizeKeys = organizeKeys.filter(key => existing.has(key));
-  const entry = organizeEntries().get(organizeKeys[0]);
+  const visible = visibleIndex();
+  organizeKeys = organizeKeys.filter(key => visible.has(key));
+  if (!organizeKeys.length) {
+    list.replaceChildren();
+    byId('favoritesOrganizeSubtitle').textContent = '';
+    return;
+  }
+  const entry = visible.get(organizeKeys[0]);
   byId('favoritesOrganizeSubtitle').textContent = organizeKeys.length === 1 ? entry?.title || '' : '已选 ' + organizeKeys.length + ' 项';
   const scroll = list.scrollTop;
   const focused = list.contains(document.activeElement) ? document.activeElement?.dataset.folderCheck : '';
@@ -835,7 +880,7 @@ function renderOrganizeList() {
     const check = row.querySelector('.favorites-check') || element('span', 'favorites-check');
     check.textContent = status === 'true' ? '✓' : status === 'mixed' ? '−' : '';
     row.replaceChildren(check, cover(folder.id), element('span', 'favorites-folder-name', folder.name),
-      element('span', 'favorites-count', String(countVisible(folderKeys(folder.id)))));
+      element('span', 'favorites-count', String(folderCount(folder.id))));
     if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
     if (oldStatus && oldStatus !== status) favoriteMotion(check,
       [{ scale: .9, opacity: .6 }, { scale: 1, opacity: 1 }], { duration: 120 });
@@ -1279,6 +1324,24 @@ export function setupFavoritesView() {
   syncFavoritesView();
 }
 
-export function refreshOpenOrganize() {
-  if (bound && byId(IDS.organize) && layerOpen(IDS.organize)) renderOrganizeList();
+export function refreshOpenOrganize({ revoked = false, sourcesChanged = false } = {}) {
+  if (!bound || !byId(IDS.organize)) return;
+  if (!revoked && !sourcesChanged) {
+    if (layerOpen(IDS.organize)) renderOrganizeList();
+    return;
+  }
+  if (revoked) invalidateOrganizeRequest();
+  // 已关掉的弹层也可能被历史前进重新打开。立即清掉旧图和标题，取消抓住旧目标的表单。
+  const discardDialog = dialogItemKeys.some(key => !visibleIndex().has(key));
+  if (discardDialog) {
+    dialogItemKeys = [];
+    byId(IDS.dialog).firstElementChild.replaceChildren();
+    closeLayerDirect(IDS.dialog);
+  }
+  renderOrganizeList();
+  if (!organizeKeys.length && layerOpen(IDS.organize)) {
+    closeLayerDirect(IDS.organize);
+    discardHistoryLayer(IDS.organize);
+  }
+  if (discardDialog) discardHistoryLayer(IDS.dialog);
 }

@@ -351,7 +351,7 @@ async function waitForIntroAssets() {
 }
 
 /** 立刻落到终态：结束所有 intro 动画、数字给终值、摘类换 intro-done。可重复调用。 */
-export function finishIntro({ skipped = false } = {}) {
+export function finishIntro({ skipped = false, searchIntent = false } = {}) {
   if (finished) return;
   finished = true;
   for (const id of timers) { window.clearTimeout(id); window.clearInterval(id); }
@@ -385,7 +385,7 @@ export function finishIntro({ skipped = false } = {}) {
   html.classList.remove('intro-arm', 'intro-run', 'intro-reveal');
   /* ⚠ intro-done 必须留下：它压掉静态骨架与当前首批节点的常规入场动画。 */
   html.classList.add('intro-done');
-  if (settleNow) { settleNow(); settleNow = null; }
+  if (settleNow) { settleNow({ searchIntent }); settleNow = null; }
   if (dataReadyNow) { dataReadyNow(); dataReadyNow = null; }
 }
 
@@ -442,7 +442,13 @@ function settleCounter() {
 /* ---------- 跳过：任何输入都算「我不想看」 ---------- */
 
 const SKIP_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'];
-const onSkip = () => finishIntro({ skipped: true });
+// 捕获阶段结束开场时，pointerdown 还没让输入框聚焦，手机搜索按钮的 click 也还没发生。
+const onSkip = event => finishIntro({
+  skipped: true,
+  searchIntent: ((event.type === 'touchstart' || (event.type === 'pointerdown' && event.button === 0))
+      && Boolean(event.target?.closest?.('.search-wrap, #mobileSearchBtn')))
+    || (event.key === '/' && !event.ctrlKey && !event.altKey && !event.metaKey),
+});
 
 function bindSkip() {
   if (skipBound) return;

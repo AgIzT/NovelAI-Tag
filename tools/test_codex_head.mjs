@@ -60,10 +60,12 @@ try {
   globalThis.setTimeout = callback => originalTimer(callback, 0);
   const response = () => ({ ok: true, json: async () => head() });
   const meta = { id: 'demo' };
-  globalThis.fetch = async () => response();
+  let priority;
+  globalThis.fetch = async (_url, options) => { priority = options.priority; return response(); };
   let starts = 0;
   const quick = await fetchCodexHead(meta, { startWhole: async () => { starts++; } });
   assert.ok(quick._head);
+  assert.equal(priority, 'high', '选择新书后优先取开头，不排在屏外封面后面');
   assert.equal(starts, 0, '开头正常时不抢跑整本');
 
   let release, request;

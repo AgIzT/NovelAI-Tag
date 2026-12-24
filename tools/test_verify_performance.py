@@ -1,8 +1,9 @@
 """Validate benchmark comparisons with synthetic numbers only, no browser or site data."""
 from copy import deepcopy
+import errno
 import unittest
 from unittest.mock import Mock, patch
-from tools.verify_performance import compare, environment, readable_result, summarize, SCENARIOS, DELTA
+from tools.verify_performance import compare, environment, local_server, readable_result, summarize, SCENARIOS, DELTA
 
 
 def example():
@@ -12,6 +13,22 @@ def example():
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_local_port_collision_is_handled_before_the_browser_starts(self):
+        server = Mock()
+        with patch('tools.verify_performance.http.server.ThreadingHTTPServer',
+                   side_effect=[OSError(errno.EADDRINUSE, 'busy'), server]) as bind:
+            self.assertIs(local_server(), server)
+            self.assertEqual(bind.call_count, 2)
+            for call in bind.call_args_list:
+                host, port = call.args[0]
+                self.assertEqual(host, '127.0.0.1')
+                self.assertTrue(20000 <= port < 60000)
+        with patch('tools.verify_performance.http.server.ThreadingHTTPServer',
+                   side_effect=OSError(errno.EMFILE, 'unrelated')) as bind:
+            with self.assertRaises(OSError):
+                local_server()
+            self.assertEqual(bind.call_count, 1)
+
     def setUp(self):
         self.before = example()
         self.current = deepcopy(self.before)

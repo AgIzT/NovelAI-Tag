@@ -355,6 +355,7 @@ export function setupCodexPicker() {
     cancelPick();
     menu.inert = true;
     menu.hidden = true;
+    releasePickerImages();
     btn.classList.remove('open');
     btn.setAttribute('aria-expanded', 'false');
     if (focusButton) btn.focus({ preventScroll: true });
@@ -412,6 +413,7 @@ export function setupCodexPicker() {
     cancelPick();
     const request = { id: c.id, controller: new AbortController(), source };
     picking = request;
+    prioritizeBookCover(request);
     source?.setAttribute('aria-busy', 'true');
     const activate = () => {
       const consumeLayer = topHistoryLayerId() === 'codex-menu';
@@ -427,7 +429,11 @@ export function setupCodexPicker() {
     void codexUiActions.loadCodex(c.id, {
       historyMode: 'push', transition: 'route', signal: request.controller.signal, activate, userSwitch: true,
     }).finally(() => {
-      if (picking === request) picking = null;
+      if (picking === request) {
+        picking = null;
+        resumeBookCovers(request);
+      }
+      clearTimeout(request.resume);
       if (picking?.source === request.source) return;
       request.source?.removeAttribute('aria-busy');
       request.source?.classList.remove('is-selecting');
@@ -621,19 +627,76 @@ export function setupCodexPicker() {
   }).filter(t => !document.body.classList.contains('local-edition') || t.real.length > 0);
 
   /* 封面槽：占位块永远在底下垫着，图加载成功才淡入盖上去；图挂了/没配封面都自然露出占位，不会有破图 */
-  const coverSlot = (iconKey, url = '', c = null, extra = '') =>
+  // 原生 lazy 的提前范围大于整个手机菜单。只在进入菜单可视区域前一行开始取图。
+  const nearbyCovers = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting || menu.hidden || !menu.contains(target) || !target.dataset.coverSrc) continue;
+      if (picking?.holdCovers && !picking.source?.contains(target)) continue;
+      nearbyCovers.unobserve(target);
+      target.src = target.dataset.coverSrc;
+      delete target.dataset.coverSrc;
+    }
+  }, { root: menu, rootMargin: '64px 0px' }) : null;
+
+  // 用户已选书时，先给开头数据留带宽。慢请求上限一秒半，之后菜单仍能正常浏览。
+  function prioritizeBookCover(request) {
+    if (!nearbyCovers || !isMobile()) return;
+    request.holdCovers = true;
+    for (const img of menu.querySelectorAll('.stn .ci-cover img')) {
+      if (request.source?.contains(img)) {
+        if (img.dataset.coverSrc) {
+          nearbyCovers.unobserve(img);
+          img.src = img.dataset.coverSrc;
+          delete img.dataset.coverSrc;
+        }
+      } else if (!img.complete && img.hasAttribute('src')) {
+        img.dataset.coverSrc = img.getAttribute('src');
+        img.removeAttribute('src');
+      }
+    }
+    request.resume = setTimeout(() => {
+      if (picking === request) resumeBookCovers(request);
+    }, 1500);
+  }
+
+  function resumeBookCovers(request) {
+    if (!request.holdCovers || menu.hidden) return;
+    request.holdCovers = false;
+    for (const img of menu.querySelectorAll('img[data-cover-src]')) {
+      nearbyCovers.unobserve(img);
+      nearbyCovers.observe(img);
+    }
+  }
+
+  // 关闭后书卡会在下次打开时重建。保留已显影的图供退场，释放没下完的图给新书。
+  function releasePickerImages() {
+    nearbyCovers?.disconnect();
+    for (const img of menu.querySelectorAll('img[src]')) {
+      if (img.complete) continue;
+      img.onerror = img.onload = null;
+      img.removeAttribute('src');
+    }
+  }
+
+  const coverSlot = (iconKey, url = '', c = null, extra = '', defer = false) =>
     `<span class="ci-cover">` +
     `<span class="ci-ph">${TYPE_ICONS[iconKey]}</span>` +
-    (url ? `<img src="${esc(url)}" alt="" loading="lazy" decoding="async"${codexCoverStyle(c)}>` : '') +
+    (url ? `<img ${defer && nearbyCovers ? 'data-cover-src' : 'src'}="${esc(url)}" alt="" loading="lazy" decoding="async" fetchpriority="low"${codexCoverStyle(c)}>` : '') +
     `<span class="ci-veil">${LOCK_ICON}</span>` + extra +
     `</span>`;
 
-  const bindCoverReveal = item => {
+  const bindCoverReveal = (item, fallback) => {
     const img = item.querySelector('.ci-cover img');
     if (!img) return;
+    if (fallback) img.onerror = () => {
+      if (!img.hasAttribute('src')) return;
+      img.onerror = null;
+      if (img.isConnected && !menu.hidden) img.src = fallback;
+    };
     const reveal = () => img.classList.add('is-loaded');
     if (img.complete && img.naturalWidth) reveal();
     else img.onload = reveal;   // 失败时保持透明，露出下面的占位块
+    if (img.dataset.coverSrc) nearbyCovers.observe(img);
   };
 
   /* 一本书一个按钮：variant = 'vbook'（四卷里的等大书卡）| 'stn'（线路图上的站）。
@@ -645,6 +708,9 @@ export function setupCodexPicker() {
     const pct = codexImagedPct(c);
     const count = Number(c.entryCount || 0);
     const cover = codexCoverUrl(c);
+    // 手机线路图同时列出全部书，44px 封面优先复用与横幅相同的小图。
+    const small = variant === 'stn' && cover
+      ? bannerCardUrl(codexBannerCoverEntry(c), c, coverFraming(c)?.scale) : '';
     const item = document.createElement('button');
     item.type = 'button';
     item.className = `codex-item ${variant}${locked ? ' locked' : ''}${active ? ' active' : ''}`;
@@ -667,10 +733,10 @@ export function setupCodexPicker() {
       `<span class="ci-tags">${renderCodexChips(c)}</span>` +
       `</span>`;
     item.innerHTML = variant === 'stn'
-      ? coverSlot(typeIconOf(c), cover, c) + main + `<span class="stn-stat">${stat}</span>` +
+      ? coverSlot(typeIconOf(c), small || cover, c, '', true) + main + `<span class="stn-stat">${stat}</span>` +
         (isRecentlyUpdated(c) ? '<span class="stn-fresh" aria-hidden="true"></span>' : '')
       : coverSlot(typeIconOf(c), cover, c, `<span class="vb-stat">${stat}</span>`) + main;
-    bindCoverReveal(item);
+    bindCoverReveal(item, small && cover);
     bindBookChoice(c, item);
     return item;
   };
@@ -930,6 +996,7 @@ export function setupCodexPicker() {
   };
 
   const renderMenu = () => {
+    releasePickerImages();
     renderedMobile = isMobile();
     renderingMenu = true;
     if (isMobile()) renderMetro(buildTypes());
@@ -1564,6 +1631,8 @@ function* buildAccessView(context, previous) {
   }
   const counted = new Set();
   const styleRows = reuse ? previous.styleRows : styleStamp ? { counts, candidates: [] } : null;
+  let lastPath;
+  const lastNodes = [];
   for (let i = 0; i < candidates.length; i++) {
     if (i && !(i % 512)) yield;
     const entry = candidates[i];
@@ -1579,15 +1648,22 @@ function* buildAccessView(context, previous) {
     const entryNsfw = isEntryNsfw(entry);
     const path = styleStamp ? entry.stylePath || entry.path : skeleton ? treePathOf(entry, codex) : entry.path;
     if (!Array.isArray(path)) continue;
-    const explicitNsfwFrom = path.findIndex(isNsfwPathSegment);
-    let level = root;
-    path.forEach((name, index) => {
-      const cur = treeNode(level, name);
+    if (!lastPath || !samePath(lastPath, path)) {
+      lastPath = path;
+      lastNodes.length = 0;
+      const explicitNsfwFrom = path.findIndex(isNsfwPathSegment);
+      let level = root;
+      path.forEach((name, index) => {
+        const cur = treeNode(level, name);
+        if (explicitNsfwFrom >= 0 && index >= explicitNsfwFrom) cur.explicitNsfw = true;
+        lastNodes.push(cur);
+        level = cur.children;
+      });
+    }
+    for (const cur of lastNodes) {
       cur.count += 1;
       if (entryNsfw) cur.nsfwCount += 1;
-      if (explicitNsfwFrom >= 0 && index >= explicitNsfwFrom) cur.explicitNsfw = true;
-      level = cur.children;
-    });
+    }
   }
   // 本地编辑器登记的空分类（还没有词条）：只保证节点存在，不计数。
   // 普通法典没有这个字段，行为完全不变。

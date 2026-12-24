@@ -9,6 +9,7 @@ const LOCAL_DATA_BASE = 'data';
 const CONFIG_URL = 'data-source.json';
 const DEMOTING_PATHS = new Set(['codexes.json', 'media.json']);
 const manifestPromises = new WeakMap();
+const fallbackSources = new WeakMap();
 /* 首屏数据预热（first-screen-prewarm.js）先发出的 v2 对象请求，键是 release 锁定、内容寻址的对象 URL。
    应用之后读同一对象时认领一次，省掉「等整张模块图下完才开始拉数据」那一段；认领后照常做大小与
    SHA-256 校验，预热失败就当没发过、回到普通请求。没人认领的条目到期清掉，只占一会儿内存。 */
@@ -140,12 +141,16 @@ function localSource(error = null) {
   return activeSource;
 }
 
-function sameReleaseProxy(source, error) {
-  return releaseSource('proxy', LOCAL_DATA_BASE, source, { degraded: true, error });
+function sameReleaseProxy(source) {
+  // 普通分片各自降级，共享同版代理清单，不切换整页通道。失败清单由 loadManifest 移除。
+  if (!fallbackSources.has(source)) {
+    fallbackSources.set(source, releaseSource('proxy', LOCAL_DATA_BASE, source, { degraded: true }));
+  }
+  return fallbackSources.get(source);
 }
 
 function proxySourceForRelease(source, error) {
-  activeSource = sameReleaseProxy(source, error);
+  activeSource = releaseSource('proxy', LOCAL_DATA_BASE, source, { degraded: true, error });
   return activeSource;
 }
 
@@ -248,11 +253,11 @@ function awaitShared(promise, signal) {
   });
 }
 /* ready：字节到手后先等它，再占主线程校验和解析。 */
-async function readSource(path, source, cache, signal, { ready } = {}) {
+async function readSource(path, source, cache, signal, { ready, priority } = {}) {
   signal?.throwIfAborted();
   if (!source.v2) {
     const url = joinBase(source.baseUrl, path);
-    const response = await fetchResponse(url, cache, signal);
+    const response = await fetchResponse(url, cache, signal, priority);
     await ready?.();
     return { data: await response.json(), url };
   }
@@ -266,7 +271,7 @@ async function readSource(path, source, cache, signal, { ready } = {}) {
   const url = meta && !source.degraded
     ? joinBase(source.dataBaseUrl, objectPath(meta.sha256))
     : joinBase(source.baseUrl, logical);
-  const load = () => loadObjectBytes(url, source, cache, signal);
+  const load = () => loadObjectBytes(url, source, cache, signal, priority);
   const whenReady = async value => {
     await ready?.();
     signal?.throwIfAborted();
@@ -337,7 +342,7 @@ async function readInWorker(worker, manifest, logical, bytes, signal) {
   }
 }
 
-function loadObjectBytes(url, source, cache, signal) {
+function loadObjectBytes(url, source, cache, signal, priority) {
   signal?.throwIfAborted();
   if (source.mode === 'r2' && cache === 'default') {
     const warm = prewarmedObjects.get(url);
@@ -348,11 +353,11 @@ function loadObjectBytes(url, source, cache, signal) {
       return awaitShared(warm.promise, signal).catch(() => {
         if (signal?.aborted) warm.controller.abort();
         signal?.throwIfAborted();
-        return fetchBytesUrl(url, cache, signal);
+        return fetchBytesUrl(url, cache, signal, priority);
       });
     }
   }
-  return fetchBytesUrl(url, cache, signal);
+  return fetchBytesUrl(url, cache, signal, priority);
 }
 
 /* 只给首屏数据预热用：在公网 R2 的 v2 release 上提前发出这些逻辑文件的对象请求，不解析、不校验。
@@ -428,26 +433,33 @@ export async function fetchDataJsonBatch(requests, { signal } = {}) {
   }));
 }
 
-/* 这一版发布里有没有某个文件：true / false；本地和旧格式发布没有清单，返回 null（不知道）。 */
-export async function hasReleaseFile(path, { signal } = {}) {
+/* 只给出当前版本的大小与指纹副本，不暴露校验过的清单本身。 */
+export async function releaseFileInfo(path, { signal } = {}) {
   const source = await awaitShared(initializeDataSource(), signal);
   if (!source.v2) return null;
   const manifest = await loadManifest(source, signal);
-  return Object.hasOwn(manifest.files, normalizeKey(path));
+  const key = normalizeKey(path);
+  return Object.hasOwn(manifest.files, key) ? { ...manifest.files[key] } : false;
 }
 
-export async function fetchDataJsonResult(path, { cache = 'default', allowFallback = true, signal, ready } = {}) {
+/* 这一版发布里有没有某个文件：true / false；本地和旧格式发布没有清单，返回 null（不知道）。 */
+export async function hasReleaseFile(path, options) {
+  const info = await releaseFileInfo(path, options);
+  return info === null ? null : Boolean(info);
+}
+
+export async function fetchDataJsonResult(path, { cache = 'default', allowFallback = true, signal, ready, priority } = {}) {
   signal?.throwIfAborted();
   const source = await awaitShared(initializeDataSource(), signal);
   signal?.throwIfAborted();
   try {
-    return { ...await readSource(path, source, cache, signal, { ready }), source: sourceLabel(source), release: source.release };
+    return { ...await readSource(path, source, cache, signal, { ready, priority }), source: sourceLabel(source), release: source.release };
   } catch (error) {
     signal?.throwIfAborted();
     if (source.mode !== 'r2' || !allowFallback || error.code === 'missing_logical_file') throw error;
-    const proxy = DEMOTING_PATHS.has(normalizeKey(path)) ? proxySourceForRelease(source, error) : sameReleaseProxy(source, error);
+    const proxy = DEMOTING_PATHS.has(normalizeKey(path)) ? proxySourceForRelease(source, error) : sameReleaseProxy(source);
     console.warn(`R2 data file unavailable; using the Pages proxy: ${path}`, error);
-    return { ...await readSource(path, proxy, 'no-store', signal, { ready }), source: 'proxy-fallback', release: source.release, error };
+    return { ...await readSource(path, proxy, 'no-store', signal, { ready, priority }), source: 'proxy-fallback', release: source.release, error };
   }
 }
 

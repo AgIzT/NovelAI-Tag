@@ -12,6 +12,26 @@ const codexes = [{ id: 'alpha', aliases: ['old_alpha'], entryAliases: { 'alpha-1
 const fresh = () => normalizeLibrary({ libraryId: 'test-library', updatedAt: now }, { now });
 const expectCode = (code, fn) => assert.throws(fn, error => error.code === code);
 
+// 本机 V2 的坏身份仍须阻止整次提交。容错导入和本地读盘只有错误策略不同。
+for (const item of [null, 1, [], {}, { key: 'no-separator' }, { key: 'alpha:a\u0000b' }, { key: 'alpha:' + 'a'.repeat(129) }]) {
+  const raw = { ...fresh(), items: [{ key: 'alpha:ok' }, item] };
+  expectCode('CORRUPT', () => core.parseStoredLibraryDocument(JSON.stringify(raw), codexes));
+  assert.deepEqual(libraryKeys(normalizeLibrary(raw, { codexes })), ['alpha:ok']);
+}
+for (const addedAt of [now, '2000-02-29T00:00:00.000Z', '2001-02-29T00:00:00.000Z',
+  '2026-12-31T24:00:00.000Z', '2026-04-25T10:10:11.200+09:00', '2026-99-01T00:00:00.000Z', 'bad']) {
+  const item = { key: 'old_alpha:old_alpha-1', addedAt, note: '原文', snap: { title: '😀'.repeat(513) } };
+  const parsed = core.parseStoredLibraryDocument(JSON.stringify({ ...fresh(), items: [item] }), codexes);
+  const expected = new Date(addedAt);
+  assert.equal(parsed.items[0].addedAt, Number.isFinite(expected.getTime()) ? expected.toISOString() : null);
+  assert.equal(parsed.items[0].key, 'alpha:alpha-set');
+  assert.equal(parsed.items[0].note, '原文');
+  assert.equal(parsed.items[0].snap.title, '😀'.repeat(512));
+  const budget = trimLibraryToBudget(parsed);
+  assert.equal(budget.json, JSON.stringify(parsed));
+  assert.equal(budget.bytes, Buffer.byteLength(budget.json));
+}
+
 const dirty = normalizeLibrary({
   libraryId: 'repair', updatedAt: now,
   folders: [
@@ -128,6 +148,8 @@ assert.equal(many.items.length, 805);
 assert.ok(!many.items[0].snap && many.items[5].snap);
 assert.equal(many.items.filter(item => item.snap).length, 800);
 const reduced = trimLibraryToBudget(many, 120000);
+assert.equal(reduced.json, JSON.stringify(many), '裁剪快照后预算与写盘共用最终文档');
+assert.equal(reduced.bytes, Buffer.byteLength(reduced.json));
 assert.ok(reduced.trimmed > 0);
 assert.ok(reduced.bytes <= 120000);
 assert.equal(many.items.length, 805);

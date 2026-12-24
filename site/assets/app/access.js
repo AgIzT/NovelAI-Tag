@@ -59,9 +59,28 @@ export function isR18gName(name) {
   return s.includes('r18g') || s.includes('重口');
 }
 
+// 同一目录下的相邻词条路径相同。只复用上一条路径的字面分类，不缓存权限、来源锁或词条等级。
+// 留一份字符串快照，编辑器即便原地改路径也不会沿用原判定。
+const ordinaryPath = { nsfw: false, r18g: false };
+let previousPath = [];
+let previousFlags = ordinaryPath;
+function pathFlags(path) {
+  if (!Array.isArray(path) || !path.length) return ordinaryPath;
+  let i = 0;
+  if (path.length === previousPath.length) {
+    while (i < path.length && path[i] === previousPath[i]) i++;
+    if (i === path.length) return previousFlags;
+  }
+  const flags = { nsfw: path.some(isNsfwPathSegment), r18g: path.some(isR18gName) };
+  if (path.every(name => typeof name === 'string')) {
+    previousPath = path.slice();
+    previousFlags = flags;
+  }
+  return flags;
+}
+
 export function isR18gEntry(e) {
-  const p = e?.path;
-  return entryRating(e) === 'r18g' || (Array.isArray(p) && p.some(isR18gName));
+  return entryRating(e) === 'r18g' || pathFlags(e?.path).r18g;
 }
 
 export function isR18gPath(path) {
@@ -77,9 +96,11 @@ export function isEntryAccessBlocked(e) {
      但重建前的同步过滤也必须立即挡住整本已锁来源，不能只依赖词条 rating/path。 */
   const sourceId = String(e?._srcCodexId || '').trim();
   if (sourceId && lockedSourceCodexIds().has(sourceId)) return true;
-  if (isR18gBlocked(e)) return true;
-  const nsfwPath = Array.isArray(e?.path) && e.path.some(isNsfwPathSegment);
-  return (isEntryNsfw(e) || nsfwPath) && !state.allowNsfw;
+  if (state.allowNsfw && state.allowR18g) return false;
+  const flags = pathFlags(e?.path);
+  const rating = entryRating(e);
+  return (!state.allowR18g && (rating === 'r18g' || flags.r18g))
+    || (!state.allowNsfw && (isNsfwRating(rating) || flags.nsfw));
 }
 
 export function showR18gLockedHint() {
