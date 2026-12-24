@@ -58,116 +58,38 @@ function previewUrl(entry) {
   return item?.path ? imageItemUrl('image', entry, item) : '';
 }
 
-export function createQuickReview(root, { index, folders, refresh, more, close, motion }) {
-  root.innerHTML =
-    '<header class="fq-head"><h2 class="settings-title" id="favoritesQuickTitle">快速整理</h2>' +
-    '<span class="fq-remaining"></span><span class="fq-status" role="status"></span><button class="bar-btn fq-close" type="button">退出</button></header>' +
-    '<div class="fq-progress"><i></i></div>' +
-    '<div class="fq-stage"><div class="fq-preview"></div>' +
-      '<div class="fq-finished" hidden><strong>本轮整理完成</strong><span></span>' +
-      '<button type="button" class="panel-action fq-again">继续整理跳过的收藏</button></div></div>' +
-    '<div class="fq-caption" aria-live="polite"><strong></strong><span></span></div>' +
-    '<section class="fq-destinations" aria-label="选择收藏夹，加入后自动切换下一张">' +
-      '<div class="fq-folders-head"><strong>我的收藏夹</strong><span></span></div>' +
-      '<div class="fq-folders"></div></section>' +
-    '<footer class="fq-foot"><button type="button" class="bar-btn fq-undo">撤销</button>' +
-    '<button type="button" class="bar-btn fq-skip">跳过 <kbd>空格</kbd></button>' +
-    '<button type="button" class="bar-btn fq-more">多选 / 新建</button></footer>';
-  const find = selector => root.querySelector(selector);
-  const preview = find('.fq-preview'), choices = find('.fq-folders');
-  const status = find('.fq-status');
-  const undo = find('.fq-undo'), skip = find('.fq-skip'), extra = find('.fq-more');
-  const again = find('.fq-again'), done = find('.fq-finished');
-  const preload = new Image();
-  preload.fetchPriority = 'low';
+// 只向面板提供当前可见的一张及下一张预加载地址。队列、写锁与撤销凭据始终留在原生层。
+export function createQuickReview({ index, folders, refresh, more, close, draw }) {
   let run = null;
-
-  function setPreview(entry, next) {
-    const url = entry && previewUrl(entry);
-    const nextUrl = next && previewUrl(next);
-    if (!nextUrl) preload.removeAttribute('src');
-    else if (preload.getAttribute('src') !== nextUrl) preload.src = nextUrl;
-    if (run.entry === entry && run.url === url) return;
-    const title = entry?.title || (entry ? '未命名收藏' : '');
-    find('.fq-caption strong').textContent = title;
-    find('.fq-caption span').textContent = entry?._srcCodexTitle || '';
-    run.entry = entry;
-    run.url = url;
-    preview.replaceChildren();
-    if (!entry) return;
-    const fallback = () => {
-      const p = document.createElement('p');
-      p.textContent = entryPromptText(entry) || title;
-      preview.replaceChildren(p);
-    };
-    if (url) {
-      const image = new Image();
-      image.alt = title;
-      image.onerror = () => { if (image.parentNode === preview) fallback(); };
-      image.src = url;
-      preview.append(image);
-    } else fallback();
-    motion(preview, [{ opacity: .35, translate: '8px 0' }, { opacity: 1, translate: '0 0' }], { duration: 160 });
-  }
-
-  function renderChoices(ordered) {
-    // 夹栏顺序就是键位顺序。保存后不重建按钮，连续归类时焦点和滚动位置都留在原处。
-    const signature = JSON.stringify(ordered.map(folder => [folder.id, folder.name]));
-    if (signature === run.signature) return;
-    const scroll = run.signature ? choices.scrollTop : 0;
-    const focus = document.activeElement?.dataset.quickFolder;
-    run.signature = signature;
-    run.ids = ordered.map(folder => folder.id);
-    root.classList.toggle('fq-split', ordered.length > 5);
-    root.classList.toggle('fq-dense', ordered.length > 10);
-    find('.fq-folders-head span').textContent = ordered.length + ' 个';
-    choices.replaceChildren();
-    ordered.forEach(({ id, name }, i) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'fq-folder ui-press';
-      btn.dataset.quickFolder = id;
-      const digit = i < 10 ? String((i + 1) % 10) : '';
-      if (digit) btn.setAttribute('aria-keyshortcuts', digit);
-      btn.innerHTML = FOLDER_ICON + '<span></span>' + (digit ? '<kbd>' + digit + '</kbd>' : '');
-      btn.querySelector('span').textContent = btn.title = name;
-      btn.addEventListener('click', () => assign(id));
-      choices.append(btn);
-      if (focus === id) btn.focus({ preventScroll: true });
-    });
-    choices.scrollTop = scroll;
-    extra.textContent = ordered.length ? '多选 / 新建' : '新建收藏夹';
-  }
-
   function render() {
     if (!run) return;
     const { visible, assigned } = index();
     // 写入订阅先于 Promise 返回。等本次写入或多选面板结束后再推进，避免跳过下一张。
-    const pending = run.busy || run.edit;
-    if (!pending) {
+    if (!run.busy && !run.edit) {
       run.queue = run.queue.filter(key => visible.has(key) && !assigned.has(key));
     }
     const [key, next] = run.queue;
-    setPreview(visible.get(key), visible.get(next));
-    if (pending) return;
-    const left = run.queue.length;
-    const skipped = run.steps.filter(step => !step.added.length).length;
-    find('.fq-remaining').textContent = '剩余 ' + left + ' 项';
-    find('.fq-progress i').style.transform = 'scaleX(' + (1 - left / run.total) + ')';
-    done.hidden = Boolean(left);
-    choices.parentElement.hidden = skip.hidden = extra.hidden = !left;
-    undo.disabled = !run.steps.length;
-    if (left) {
-      renderChoices(folders());
-    } else {
-      done.querySelector('span').textContent = '已归类 ' + (run.steps.length - skipped) + ' 项 · 跳过 ' + skipped + ' 项';
-      again.hidden = !skipped;
-    }
+    const entry = visible.get(key);
+    const nextEntry = visible.get(next);
+    const ordered = folders();
+    run.ids = ordered.map(folder => folder.id);
+    draw({
+      item: entry ? {
+        key, image: previewUrl(entry), title: entry.title || '未命名收藏',
+        source: entry._srcCodexTitle || '', prompt: () => entryPromptText(entry),
+      } : null,
+      nextImage: nextEntry ? previewUrl(nextEntry) : '',
+      folders: ordered, remaining: run.queue.length, total: run.total,
+      steps: run.steps.length, skipped: run.steps.filter(step => !step.added.length).length,
+      status: run.status, busy: Boolean(run.busy),
+      assign, skip, again, undo: stepBack, more: openMore,
+      close: () => { if (!run?.busy) close(); },
+    });
   }
 
   function advance(added = []) {
     const name = added.length === 1 && index().doc.folders.find(folder => folder.id === added[0].folderId)?.name;
-    status.textContent = !added.length ? '已跳过' : name ? '已加入「' + name + '」' : '已加入 ' + added.length + ' 个夹';
+    run.status = !added.length ? '已跳过' : name ? '已加入「' + name + '」' : '已加入 ' + added.length + ' 个夹';
     run.steps.push({ key: run.queue.shift(), added });
     render();
   }
@@ -176,7 +98,7 @@ export function createQuickReview(root, { index, folders, refresh, more, close, 
     const key = session?.queue[0];
     if (!key || session.busy || session.edit || !id) return;
     session.busy = true;
-    choices.setAttribute('aria-busy', 'true');
+    render();
     const result = await addQuickMembership(key, id, doc => {
       if (run !== session || !index().visible.has(key) || doc.memberships.some(row => row.itemKey === key)) {
         throw new FavoritesLibraryError('ITEM_MISSING', '收藏已变化，请重新选择');
@@ -184,7 +106,6 @@ export function createQuickReview(root, { index, folders, refresh, more, close, 
     });
     if (result.ok) refresh();
     session.busy = false;
-    choices.removeAttribute('aria-busy');
     if (run !== session) return;
     if (result.ok && result.result) advance([result.result]);
     else render();
@@ -193,35 +114,36 @@ export function createQuickReview(root, { index, folders, refresh, more, close, 
     const session = run, step = session?.steps.at(-1);
     if (!step || session.busy || session.edit) return;
     session.busy = true;
+    render();
     const restored = !step.added.length || await undoQuickMemberships(step.added, refresh);
     session.busy = false;
-    if (run !== session || !restored) return;
+    if (run !== session) return;
+    if (!restored) { render(); return; }
     session.steps.pop();
     session.queue.unshift(step.key);
-    status.textContent = '已撤销';
+    session.status = '已撤销';
     render();
   }
-  skip.onclick = () => { if (run?.queue.length && !run.busy && !run.edit) advance(); };
-  undo.onclick = stepBack;
-  again.onclick = () => {
-    if (!run || run.busy) return;
+  function skip() {
+    if (run?.queue.length && !run.busy && !run.edit) advance();
+  }
+  function again() {
+    if (!run || run.busy || run.edit) return;
     run.queue = run.steps.filter(step => !step.added.length).map(step => step.key);
     run.steps = run.steps.filter(step => step.added.length);
-    status.textContent = '';
+    run.status = '';
     render();
-  };
-  find('.fq-close').onclick = () => { if (!run?.busy) close(); };
-  extra.onclick = () => {
+  }
+  function openMore(trigger) {
     const key = run?.queue[0];
     if (!key || run.busy || run.edit) return;
     run.edit = { key, added: new Map() };
-    more([key], extra);
-  };
+    more([key], trigger);
+  }
   return {
     get busy() { return Boolean(run?.busy); },
     start(keys) {
-      run = { queue: keys, steps: [], total: keys.length, ids: [] };
-      render();
+      run = { queue: keys, steps: [], total: keys.length, ids: [], status: '' };
     },
     render,
     record(key, folderId) {
@@ -240,18 +162,14 @@ export function createQuickReview(root, { index, folders, refresh, more, close, 
     },
     stop() {
       run = null;
-      status.textContent = '';
-      preload.removeAttribute('src');
-      preview.replaceChildren();
-      find('.fq-caption strong').textContent = find('.fq-caption span').textContent = '';
-      choices.replaceChildren();
+      draw(null);
     },
     keydown(event) {
       if (!run || event.altKey || event.isComposing || event.defaultPrevented) return;
       const command = event.ctrlKey || event.metaKey;
       let action;
       if (command && event.key.toLowerCase() === 'z' && !event.shiftKey) action = stepBack;
-      if (!command && event.key === ' ') action = skip.onclick;
+      if (!command && event.key === ' ') action = skip;
       if (!command && /^[0-9]$/.test(event.key)) action = () => assign(run.ids[event.key === '0' ? 9 : Number(event.key) - 1]);
       if (action) {
         event.preventDefault();

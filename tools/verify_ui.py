@@ -2001,15 +2001,25 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             wait_for(cdp, ready, "book before favorites")
             cdp.eval("document.querySelector('#onlyFav').click(); true")
             wait_for(cdp, "Boolean(document.querySelector('#empty .empty-actions'))", "empty favorites actions", timeout=10)
-            shown = cdp.eval("""(() => {
+            # 「全部」没有夹子管理菜单。备份入口常驻，新增首条收藏后才显示排序、来源和批量整理。
+            controls = """(() => {
   const vis = sel => { const el = document.querySelector(sel); return Boolean(el && el.getClientRects().length); };
   const buttons = [...document.querySelectorAll('#empty .empty-actions button')];
-  return { buttons: buttons.filter(n => n.getClientRects().length).map(n => n.textContent), text: document.querySelector('#empty').textContent, sort: vis('.favorites-desktop-controls'), sources: vis('#favoritesSources'), more: vis('.favorites-head-more') };
-})()""")
+  return {
+    buttons: buttons.filter(n => n.getClientRects().length).map(n => n.textContent),
+    text: document.querySelector('#empty').textContent, actions: vis('#empty .empty-actions'),
+    sort: vis('.favorites-sort button'), sources: vis('#favoritesSources'),
+    batch: vis('.favorites-selection-toggle'), more: vis('.favorites-head-more'),
+    backup: vis('.favorites-storage #favoritesViewBackupBtn'),
+  };
+})()"""
+            shown = cdp.eval(controls)
             account_on = shown["buttons"][:1] == ["登录同步云端"]
             expected_buttons = (["登录同步云端"] if account_on else []) + ["返回法典", "恢复收藏"]
             expected_note = "登录账号可跨设备同步" if account_on else "本机浏览器"
-            if shown["buttons"] != expected_buttons or shown["sort"] or shown["sources"] or not shown["more"] or expected_note not in shown["text"]:
+            if (shown["buttons"] != expected_buttons or expected_note not in shown["text"]
+                    or not shown["backup"] or not shown["actions"]
+                    or any(shown[k] for k in ("sort", "sources", "batch", "more"))):
                 raise CheckFailed(f"Empty favorites state is wrong: {shown}")
             # 恢复收藏打开备份面板，关闭后焦点回到按钮。进入收藏页后还有一次异步重绘，等它过去
             settle(cdp, 800)
@@ -2027,8 +2037,9 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             cdp.eval("document.querySelector('#onlyFav').click(); true")
             wait_for(cdp, "document.querySelectorAll('#masonry .card').length > 0 && document.querySelector('#onlyFav').checked", "favorites with an item", timeout=10)
             settle(cdp, 400)
-            filled = cdp.eval("(() => { const vis = sel => { const el = document.querySelector(sel); return Boolean(el && el.getClientRects().length); }; return { sort: vis('.favorites-desktop-controls'), sources: vis('#favoritesSources'), actions: vis('#empty .empty-actions') }; })()")
-            if not filled["sort"] or not filled["sources"] or filled["actions"]:
+            filled = cdp.eval(controls)
+            if (not all(filled[k] for k in ("sort", "sources", "batch", "backup"))
+                    or filled["more"] or filled["actions"]):
                 raise CheckFailed(f"Favorites controls did not return: {filled}")
 
             # 中转站：手机素材条为空时有说明
@@ -4056,7 +4067,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             wait_for(cdp, "document.querySelector('#favoriteLightbox').getAttribute('aria-pressed')==='true'", "favorite source entry")
             mobile_tap('#lightboxMore')
             mobile_tap('#organizeLightbox')
-            wait_for(cdp, "document.querySelector('#favoritesOrganize')?.classList.contains('show')", "existing organize panel opens")
+            wait_for(cdp, "!!document.querySelector('#favoritesOrganize.show #favoritesOrganizeSubtitle')", "existing organize panel opens")
             if fixture['title'] not in cdp.eval("document.querySelector('#favoritesOrganizeSubtitle').textContent"):
                 raise CheckFailed("整理面板丢失当前词条上下文")
             mobile_tap('#favoritesOrganize .favorites-dialog-footer button:last-child')

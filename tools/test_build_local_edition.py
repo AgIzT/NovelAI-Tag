@@ -35,7 +35,8 @@ class LocalEditionBuildTests(unittest.TestCase):
             self.assertNotIn('data-my-submissions-open', html)
             self.assertFalse((site / 'assets/community/generated/my-submissions.js').exists())
             self.assertFalse((site / 'assets/community/generated/composer.js').exists())
-            self.assertFalse((site / 'assets/community/generated/vue-runtime.js').exists())
+            self.assertEqual({p.name for p in (site / 'assets/community/generated').iterdir()},
+                             {'vue-runtime.js', 'favorites.js'})
             self.assertFalse((site / 'assets/community/generated/account.js').exists())
             self.assertFalse((site / 'assets/app/account-ui-dialog.js').exists())
             self.assertFalse((site / 'assets/app/account-client.js').exists())
@@ -78,7 +79,7 @@ class LocalEditionBuildTests(unittest.TestCase):
                 self.assertEqual({p.name for p in directory.iterdir()}, {"demo"})
             for path in (site / "assets").rglob("*"):
                 if path == site / "assets/community":
-                    self.assertEqual([p.name for p in path.iterdir()], ["compose-entry.js"])
+                    self.assertEqual({p.name for p in path.iterdir()}, {"compose-entry.js", "generated"})
                     self.assertEqual((path / "compose-entry.js").read_text(encoding="utf-8"),
                                      "export function initCommunityComposer() {}\n")
                     continue
@@ -113,6 +114,10 @@ function load(url) {
 const main = load(new URL('../app.js', process.argv[1]));
 await main.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
 assert.equal(main.status, 'linked');
+const favorites = load(new URL('../community/generated/favorites.js', process.argv[1]));
+await favorites.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
+assert.equal(favorites.status, 'linked');
+assert.ok('mountFavorites' in favorites.namespace);
 globalThis.fetch = () => { assert.fail('offline adapters must not request online content'); };
 const [codex, actions, refresh] = await Promise.all(process.argv.slice(1).map(url => import(url)));
 assert.equal(codex.COMMUNITY_CODEX_ID, 'community');

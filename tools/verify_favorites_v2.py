@@ -81,6 +81,7 @@ def run(base, out, cdp):
       document.querySelector('.favorite-organize-button').click();
       await qa.waitFor(()=>document.querySelector('#favoritesOrganize').classList.contains('show'),'organize opens');
       assert(!document.querySelector('#favoritesOrganize').inert,'organize interactive');
+      await qa.waitFor(()=>document.querySelector('#favoritesOrganize.show #favoritesOrganizeList'),'lazy organizer mounted');
       assert(document.querySelectorAll('#favoritesOrganize [data-quick-pick]').length===5,'five folder shortcuts');
       document.querySelector('#favoritesOrganize .favorite-pick-more').click();
       qa.folderA=await qa.createFromOrganize('画风参考');
@@ -295,6 +296,7 @@ def run(base, out, cdp):
         document.querySelector('.card .fav-btn').click();
         assert(opened===1&&copied===0&&qa.s.favSelected.size===1,'selection stops star and open');
       }finally{qa.masonry.setMasonryActions({copyEntry:qa.copy.copyEntry,openLightbox:qa.lightbox.openLightbox});}
+      await qa.waitFor(()=>document.querySelector('#favoritesBatchBar [data-fav-batch="完成"]'),'lazy batch actions mounted');
       [...document.querySelectorAll('#favoritesBatchBar button')].find(b=>b.textContent==='完成').click();
       await new Promise(r=>setTimeout(r,200));qa.s.favSource='';qa.app.applyFilter({transition:'none'});return true;
     """)

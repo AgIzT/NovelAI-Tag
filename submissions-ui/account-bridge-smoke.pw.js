@@ -46,8 +46,9 @@ async page => {
       await panel.waitFor({ state: 'hidden' });
       await layers('');
       await tap('label[title="我的收藏"]');
-      await tap('.favorites-head-more');
-      await tap('#favoritesViewBackupBtn');
+      await first('.favorites-storage #favoritesViewBackupBtn').waitFor();
+      check(!await first('.favorites-head-more').isVisible(), '全部收藏不应显示单夹管理菜单');
+      await tap('.favorites-storage #favoritesViewBackupBtn');
       await tap('#favoritesBackupPanel[aria-busy="false"] [data-backup-login]');
       await layers('accountDialog');
       await first('#accountEmailInput').waitFor();

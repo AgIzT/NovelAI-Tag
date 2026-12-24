@@ -1,0 +1,41 @@
+<script setup>
+import { computed, ref } from 'vue';
+
+const props = defineProps({
+  mode: String, initial: String, joining: Boolean, save: Function, cancel: Function,
+});
+const field = ref(null);
+const busy = ref(false);
+const error = ref('');
+const title = computed(() => props.mode === 'create' ? '新建收藏夹'
+  : props.mode === 'delete' ? '删除「' + props.initial + '」？' : '重命名收藏夹');
+const submitLabel = computed(() => props.mode === 'create' ? (props.joining ? '新建并加入' : '新建')
+  : props.mode === 'delete' ? '删除收藏夹' : '保存');
+
+async function submit() {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    error.value = await props.save(field.value?.value) || '';
+    if (error.value) field.value?.focus({ preventScroll: true });
+  } finally { busy.value = false; }
+}
+</script>
+
+<template>
+  <h2 id="favoritesDialogTitle" class="settings-title">{{ title }}</h2>
+  <form class="favorites-name-form" :aria-busy="busy || undefined" @submit.prevent="submit">
+    <p v-if="mode === 'delete'" class="favorites-delete-copy">收藏的素材会保留。只属于这个夹子的素材会回到「未分类」。</p>
+    <template v-else>
+      <label class="favorites-field-label" for="favoritesFolderName">名称</label>
+      <input id="favoritesFolderName" ref="field" class="panel-input favorites-input" type="text"
+        placeholder="收藏夹名称" aria-label="收藏夹名称" autocomplete="off" :defaultValue="initial">
+    </template>
+    <p role="alert" class="favorites-error" :hidden="!error">{{ error }}</p>
+    <div class="favorites-dialog-footer">
+      <button type="button" class="panel-action" @click="cancel">取消</button>
+      <button type="submit" class="panel-action" :class="mode === 'delete' ? 'is-danger' : 'is-primary'"
+        :aria-disabled="busy || undefined">{{ submitLabel }}</button>
+    </div>
+  </form>
+</template>

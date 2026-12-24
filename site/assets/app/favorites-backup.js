@@ -504,12 +504,11 @@ export function setupFavoritesBackup(options = {}) {
     closeMask(panel);
   };
 
-  const open = async event => {
+  const open = async trigger => {
     resetImport();
     showPickup(null);
     if (pickupInput) pickupInput.value = '';
-    // 空状态和提示里的入口会代点收在菜单里的按钮，那枚按钮看不见，焦点要回到实际点的地方
-    const trigger = event?.currentTarget;
+    // 动态创建的「恢复收藏」直接传入真实入口，关闭后焦点仍留在空状态。
     openMask(panel, trigger && trigger.getClientRects?.().length !== 0 ? trigger : document.activeElement);
     setBusy(true);
     try {
@@ -569,7 +568,7 @@ export function setupFavoritesBackup(options = {}) {
     }
   };
 
-  triggers.forEach(trigger => trigger.addEventListener('click', open));
+  triggers.forEach(trigger => trigger.addEventListener('click', () => open(trigger)));
   closeButton?.addEventListener('click', close);
   bindBackdropDismiss(panel, () => close());
   panel.addEventListener('keydown', event => {
@@ -802,4 +801,5 @@ export function setupFavoritesBackup(options = {}) {
     });
   }
   refreshCounts().catch(error => console.error(error));
+  return open;
 }

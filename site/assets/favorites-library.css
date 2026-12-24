@@ -137,6 +137,8 @@ body.dark .favorites-quick-start svg { color: #ffc45b; }
 /* 通用壳、表面、标题和开合来自 settings 家族；这里只写收藏布局。 */
 .favorites-mask { z-index: 95; font-family: var(--font-ui); }
 .favorites-mask[hidden] { display: none !important; }
+.favorites-loading { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px; font-size: 13px; }
+.favorites-loading span { flex: 1; min-width: max-content; }
 .favorites-dialog { width: min(460px, 100%); max-height: min(640px, 88dvh); display: flex; flex-direction: column; gap: 12px; min-height: 0; color: var(--text); }
 .favorites-dialog .settings-title { margin: 0; overflow-wrap: anywhere; }
 .favorites-dialog p { margin: 0; }

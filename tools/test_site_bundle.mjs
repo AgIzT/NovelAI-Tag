@@ -14,10 +14,10 @@ const html = readFileSync(join(SITE, 'index.html'), 'utf8');
 const record = JSON.parse(readFileSync(join(SITE, 'assets/dist.json'), 'utf8'));
 
 // 常驻账号入口和按需面板分开。只核对在用版本，旧标签页保留的历史产物不计入。
-for (const name of ['account', 'composer', 'my-submissions', 'vue-runtime']) {
+for (const name of ['account', 'composer', 'my-submissions', 'favorites', 'vue-runtime']) {
   assert.ok(record.modules.includes('community/generated/' + name + '.js'), name + ' 缺少模块记录');
 }
-for (const name of ['account', 'vue-runtime']) {
+for (const name of ['account', 'favorites', 'vue-runtime']) {
   const matches = Object.keys(record.files).filter(file => new RegExp('^' + name + '-[0-9a-f]+\\.js$').test(file));
   assert.equal(matches.length, 1, name + ' 应为独立的按需脚本');
   assert.ok(!record.first.includes(matches[0]), name + ' 不应进入首屏预加载');

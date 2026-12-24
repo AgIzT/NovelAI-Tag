@@ -6,19 +6,19 @@ import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = import.meta.dirname;
-// 后台独立构建。主站投稿与账号一起编译，按需加载同一份 Vue。保留既有双击入口。
+// 后台独立构建。主站面板一起编译，按需加载同一份 Vue。保留既有双击入口。
 const submissions = process.argv.includes('--submissions');
-const name = submissions ? '投稿与账号面板' : '管理后台';
+const name = submissions ? '投稿、账号与收藏面板' : '管理后台';
 const source = submissions ? '../submissions-ui/src' : 'src';
 const command = 'node admin-ui/build.mjs' + (submissions ? ' --submissions' : '');
 const outputDir = resolve(root, '../site/assets/', submissions ? 'community/generated' : 'admin2/generated');
 const entries = submissions
   ? { 'my-submissions': join(root, source, 'entry.js'), composer: join(root, source, 'composer/entry.js'),
-      account: join(root, source, 'account/entry.js') }
+      account: join(root, source, 'account/entry.js'), favorites: join(root, source, 'favorites/entry.js') }
   : { admin: join(root, source, 'entry.js') };
 const products = submissions
   ? { 'vue-runtime.js': null, 'my-submissions.js': 'mountSubmissions', 'composer.js': 'mountComposer',
-      'account.js': 'mountAccount' }
+      'account.js': 'mountAccount', 'favorites.js': 'mountFavorites' }
   : { 'admin.js': 'mountAdmin' };
 const text = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const sha = data => createHash('sha256').update(data).digest('hex');
@@ -61,7 +61,7 @@ async function compile(hash) {
         output: {
           paths: id => id.replace(/^@site\//, '../../'),
           entryFileNames: '[name].js',
-          // 三个入口用到的公共代码（Vue、头像）仍然只发一份。
+          // 多个入口用到的公共代码（Vue、头像）只发一份。
           codeSplitting: submissions ? { groups: [
             { name: 'vue-runtime', minShareCount: 2 },
           ] } : undefined,

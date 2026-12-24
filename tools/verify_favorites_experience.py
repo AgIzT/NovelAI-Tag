@@ -101,6 +101,7 @@ def run(base, out, cdp):
     def create_name():
         click('.favorites-new-button', 0)
         timings = js("return document.querySelector('#favoritesDialog').getAnimations({subtree:true}).map(a=>a.effect.getTiming().duration);")
+        wait("!!document.querySelector('#favoritesDialog.show #favoritesFolderName')", 'lazy name dialog mounted')
         fill('#favoritesFolderName', '画风参考与角色服装收藏夹')
         width = js("return document.querySelector('#favoritesFolderName').getBoundingClientRect().width;")
         check("document.querySelector('#favoritesDialog .panel-action') && document.querySelector('#favoritesDialog .settings-panel')", 'shared components')

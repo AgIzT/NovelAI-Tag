@@ -13,11 +13,13 @@ import { librarySnapshot, commitLibrary, subscribeLibrary, undoFailureMessage } 
 import { createFolder, renameFolder, deleteFolder, removeLibraryItems, setFolderMembership, FavoritesLibraryError } from './favorites-library-core.js';
 import { favoritesMigrationOffer } from './favorites-origin-migration.js';
 import { accountSlot } from './account-slots.js';
+import { createFavoritesPanels } from './favorites-panels.js';
 import { FOLDER_ICON, quickFolders, addQuickMembership, undoQuickMemberships, createQuickReview } from './favorites-quick.js';
 
 const actions = {
   applyFilter: () => {},
   refreshFavoritesView: () => {},
+  openBackup: () => {},
   updateRoute: () => {},
   getEntries: () => state.codex?.entries || [],
   prepareEntries: async () => {},
@@ -42,14 +44,15 @@ let narrow = false;
 let railHome = null;
 let memo = null;
 subscribeContentBlocking(() => { memo = null; });
+let panels, folderDialog;
+let organizeSession = 0;
+let shortcut = false;
 let organizeKeys = [];
 let organizeFolder = '';
 let organizeRequestSeq = 0;
 let review;
 let sortMenu = null;
 let menuTrigger = null;
-let dialogFolder = '';
-let dialogItemKeys = [];
 let mutationBusy = false;
 let batchBusy = false;
 let folderNavigationSeq = 0;
@@ -118,24 +121,6 @@ function moveControls(className = 'panel-action is-primary') {
   feedback.setAttribute('aria-live', 'polite');
   feedback.hidden = true;
   return [start, feedback];
-}
-function input(placeholder) {
-  const node = element('input', 'panel-input favorites-input');
-  node.type = 'text';
-  node.placeholder = placeholder;
-  node.setAttribute('aria-label', placeholder);
-  node.autocomplete = 'off';
-  return node;
-}
-function errorLine() {
-  const node = element('p', 'favorites-error');
-  node.setAttribute('role', 'alert');
-  node.hidden = true;
-  return node;
-}
-function reportInline(node, result) {
-  node.textContent = result.error?.message || '';
-  node.hidden = !node.textContent;
 }
 function library() { return librarySnapshot(); }
 function folders() { return [...library().folders].sort((a, b) => a.order - b.order || compareText(a.id, b.id)); }
@@ -241,14 +226,18 @@ export function folderBadges(entry) {
   const ids = new Set(viewIndex().itemFolders.get(entryKey(entry)) || []);
   return folders().filter(folder => ids.has(folder.id)).map(folder => ({ id: folder.id, name: folder.name }));
 }
-function cover(id) {
+function coverUrl(id) {
   const entry = viewIndex().covers.get(id);
-  if (!entry?.image && !entry?.images?.length) return element('span', 'favorites-folder-cover is-empty', '▢');
+  return entry?.image || entry?.images?.length ? thumbUrl(entry) : '';
+}
+function cover(id) {
+  const url = coverUrl(id);
+  if (!url) return element('span', 'favorites-folder-cover is-empty', '▢');
   const img = element('img', 'favorites-folder-cover');
   img.alt = '';
   img.loading = 'lazy';
   img.decoding = 'async';
-  img.src = thumbUrl(entry);
+  img.src = url;
   return img;
 }
 function routeChanged({ historyMode = 'replace', consumeLayer = false } = {}) {
@@ -447,6 +436,7 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
       if (!keys.length) return;
       closeMenu(); sortMenu?.close();
       review.start(keys);
+      panels.show('quick', review.render, () => closeLayer(IDS.quick));
       showLayer(IDS.quick, quick);
     });
     quick.insertAdjacentHTML('afterbegin', '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M14.7 2a.85.85 0 0 1 .8 1.1L13.6 10h6.2a.85.85 0 0 1 .64 1.4L9.8 22a.85.85 0 0 1-1.43-.83L10.45 14H4.2a.85.85 0 0 1-.64-1.4L14 2.3a.85.85 0 0 1 .7-.3Z"/></svg>');
@@ -597,7 +587,7 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
       next.append(
         login,
         button('返回法典', '', () => byId('onlyFav')?.click()),
-        button('恢复收藏', '', () => document.querySelector('[data-favorites-backup-open]')?.click()),
+        button('恢复收藏', '', event => actions.openBackup(event.currentTarget)),
       );
       empty.append(next);
     }
@@ -694,9 +684,11 @@ function makeMask(id, className, label) {
   configureMask(mask, {
     onOpen: () => { syncModalState(); if (id === IDS.drawer) enterRail(); },
     onClose: () => {
-      if (id === IDS.quick) review.stop();
+      if (id === IDS.dialog) panels.cancel('dialog');
+      if (id === IDS.quick) { panels.cancel('quick'); review.stop(); }
       if (id === IDS.organize) {
-        if (layerOpen(IDS.quick) || mask.classList.contains('is-shortcut')) organizeKeys = [];
+        panels.cancel('organize');
+        if (layerOpen(IDS.quick) || shortcut) organizeKeys = [];
         review.finishMore();
       }
       if (id === IDS.drawer) {
@@ -711,11 +703,14 @@ function makeMask(id, className, label) {
     isOpen: () => layerOpen(id),
     open: () => {
       // 前进到旧记录时，不能重新打开已撤销的整理目标或失效的新建表单。
-      if (id === IDS.organize) renderOrganizeList();
-      if (id === IDS.quick || (id === IDS.organize && !organizeKeys.length) || (id === IDS.dialog && !mask.querySelector('form'))) {
+      if (id === IDS.organize) organizeKeys = organizeKeys.filter(key => visibleIndex().has(key));
+      if (id === IDS.quick || (id === IDS.organize && !organizeKeys.length)
+          || (id === IDS.dialog && (!folderDialog || (folderDialog.id && !library().folders.some(f => f.id === folderDialog.id))))) {
         discardHistoryLayer(id);
         return;
       }
+      if (id === IDS.organize) return presentOrganize(null, false, true);
+      if (id === IDS.dialog) return presentDialog(null, true);
       showLayerDirect(id);
     },
     close: () => closeLayerDirect(id),
@@ -725,15 +720,9 @@ function makeMask(id, className, label) {
 }
 function closeMenu() {
   const menu = byId('favoritesMenu');
+  panels?.cancel('menu');
   if (menu) { stopFavoriteMotion(menu); menu.hidden = true; }
   menuTrigger?.setAttribute('aria-expanded', 'false');
-}
-function menuItem(label, className, handler) {
-  const item = button('', className, handler);
-  const copy = element('span');
-  copy.append(element('b', '', label));
-  item.append(copy);
-  return item;
 }
 function positionMenu(menu, trigger) {
   const rect = trigger.getBoundingClientRect();
@@ -748,14 +737,19 @@ function openMenu(id, trigger) {
   if (same) return;
   menuTrigger = trigger;
   trigger.setAttribute('aria-expanded', 'true');
-  menu.replaceChildren(
-    menuItem('重命名收藏夹', 'more-item favorites-menu-item', () => { closeMenu(); openFolderDialog(id, 'rename', trigger); }),
-    menuItem('删除收藏夹', 'more-item favorites-menu-item is-danger', () => { closeMenu(); openFolderDialog(id, 'delete', trigger); }),
-  );
   menu.hidden = false;
-  positionMenu(menu, trigger);
-  for (const item of menu.querySelectorAll('button')) item.setAttribute('role', 'menuitem');
-  focusFirstIn(menu);
+  const loading = panels.show('menu', () => {
+    if (!trigger.isConnected || !library().folders.some(folder => folder.id === id)) { closeMenu(); return; }
+    panels.views.menu({
+      choose(mode) {
+        closeMenu();
+        openFolderDialog(id, mode, trigger);
+      },
+    });
+    positionMenu(menu, trigger);
+    focusFirstIn(menu);
+  }, closeMenu);
+  if (loading) { positionMenu(menu, trigger); focusFirstIn(menu); }
 }
 /* 只补回本次删掉的对象。取消后被另一页重新收藏的项已是新操作，
    它的内容和归属均保留，不把旧快照盖回去。 */
@@ -798,65 +792,64 @@ function undoToast(message, snapshot, kind) {
   } });
 }
 
-function openFolderDialog(id, mode, trigger, itemKeys = []) {
+function openFolderDialog(id, mode, trigger, itemKeys = [], query = '') {
   if (mutationBusy) return;
   const folder = library().folders.find(item => item.id === id);
   if (mode !== 'create' && !folder) return;
-  dialogFolder = id;
-  dialogItemKeys = itemKeys;
-  const root = byId(IDS.dialog).firstElementChild;
-  root.replaceChildren();
-  const title = element('h2', 'settings-title', mode === 'create' ? '新建收藏夹' : mode === 'delete' ? '删除「' + folder.name + '」？' : '重命名收藏夹');
-  title.id = IDS.dialog + 'Title';
-  const form = element('form', 'favorites-name-form');
-  const field = mode === 'delete' ? null : input('收藏夹名称');
-  if (field) {
-    field.id = 'favoritesFolderName';
-    field.value = mode === 'rename' ? folder.name : byId('favoritesOrganizeSearch')?.value || '';
-    if (!itemKeys.length && mode === 'create') field.value = '';
-    const label = element('label', 'favorites-field-label', '名称'); label.htmlFor = field.id;
-    form.append(label, field);
-  } else form.append(element('p', 'favorites-delete-copy', '收藏的素材会保留。只属于这个夹子的素材会回到「未分类」。'));
-  const error = errorLine();
-  const footer = element('div', 'favorites-dialog-footer');
-  const cancel = button('取消', 'panel-action', () => { if (!mutationBusy) closeLayer(IDS.dialog); });
-  const save = button(mode === 'delete' ? '删除收藏夹' : mode === 'create' ? (itemKeys.length ? '新建并加入' : '新建') : '保存',
-    'panel-action ' + (mode === 'delete' ? 'is-danger' : 'is-primary'));
-  save.type = 'submit';
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (mutationBusy) return;
-    mutationBusy = true; save.setAttribute('aria-disabled', 'true'); form.setAttribute('aria-busy', 'true');
-    const name = field?.value;
-    const result = await commitLibrary(doc => {
+  folderDialog = { id, mode, itemKeys, initial: folder?.name || query, key: Symbol() };
+  presentDialog(trigger);
+}
+function presentDialog(trigger, forward = false) {
+  const draw = () => {
+    const dialog = folderDialog;
+    if (!dialog) return;
+    panels.views.dialog({
+      key: dialog.key, mode: dialog.mode, initial: dialog.initial, joining: !!dialog.itemKeys.length,
+      cancel: cancelDialog, save: name => saveFolder(dialog, name),
+    });
+    if (layerOpen(IDS.dialog)) focusFolderName();
+  };
+  const cancelDialog = () => { if (!mutationBusy) closeLayer(IDS.dialog); };
+  panels.show('dialog', draw, cancelDialog);
+  if (forward) showLayerDirect(IDS.dialog);
+  else showLayer(IDS.dialog, trigger);
+  focusFolderName();
+}
+function focusFolderName() {
+  const field = byId('favoritesFolderName');
+  field?.focus({ preventScroll: true });
+  if (folderDialog?.mode === 'rename') field?.select();
+}
+async function saveFolder(dialog, name) {
+  if (mutationBusy || dialog !== folderDialog || !layerOpen(IDS.dialog)) return;
+  const { id, mode, itemKeys } = dialog;
+  mutationBusy = true;
+  let result;
+  try {
+    result = await commitLibrary(doc => {
       if (mode === 'delete') return deleteFolder(doc, id);
       if (mode === 'rename') return renameFolder(doc, id, name);
-      if (itemKeys.length) requireVisibleTargets(itemKeys, itemKeys === dialogItemKeys);
+      if (itemKeys.length) requireVisibleTargets(itemKeys, dialog === folderDialog);
       const created = createFolder(doc, name);
       if (itemKeys.length) setFolderMembership(doc, itemKeys, created.id, true);
       return created;
     }, { changed: itemKeys.length ? 'all' : 'folders' });
-    mutationBusy = false; save.removeAttribute('aria-disabled'); form.removeAttribute('aria-busy');
-    if (!result.ok) { reportInline(error, result); if (layerOpen(IDS.dialog)) field?.focus({ preventScroll: true }); return; }
-    if (mode === 'delete' && state.favFolder === id) { state.favFolder = ''; routeChanged(); }
-    if (mode === 'create' && itemKeys.length) {
-      byId('favoritesOrganizeSearch').value = '';
-      review.record(itemKeys[0], result.result.id);
-    }
-    refreshContent(); renderOrganizeList();
-    if (mode === 'create') {
-      const selector = itemKeys.length ? '[data-folder-check]' : '[data-folder-id]';
-      const createdRow = [...document.querySelectorAll(selector)].find(row => (row.dataset.folderCheck || row.dataset.folderId) === result.result.id);
-      if (createdRow) openers.set(IDS.dialog, itemKeys.length ? createdRow : createdRow.querySelector('.favorites-folder-open'));
-      if (!layerOpen(IDS.quick)) toast('已新建「' + result.result.name + '」' + (itemKeys.length ? '，加入 ' + itemKeys.length + ' 项' : ''));
-    } else if (mode === 'delete') undoToast('已删除「' + folder.name + '」', result.result, 'folder');
-    else { routeChanged(); toast('已重命名收藏夹'); }
-    if (layerOpen(IDS.dialog)) closeLayer(IDS.dialog);
-  });
-  footer.append(cancel, save); form.append(error, footer); root.append(title, form);
-  showLayer(IDS.dialog, trigger);
-  field?.focus({ preventScroll: true });
-  if (mode === 'rename') field?.select();
+  } finally { mutationBusy = false; }
+  if (!result.ok) return result.error?.message || '未能保存收藏夹';
+  if (mode === 'delete' && state.favFolder === id) { state.favFolder = ''; routeChanged(); }
+  if (mode === 'create' && itemKeys.length && dialog === folderDialog) {
+    organizeSession++;
+    review.record(itemKeys[0], result.result.id);
+  }
+  refreshContent(); renderOrganizeList();
+  if (mode === 'create') {
+    const selector = itemKeys.length ? '[data-folder-check]' : '[data-folder-id]';
+    const createdRow = [...document.querySelectorAll(selector)].find(row => (row.dataset.folderCheck || row.dataset.folderId) === result.result.id);
+    if (createdRow) openers.set(IDS.dialog, itemKeys.length ? createdRow : createdRow.querySelector('.favorites-folder-open'));
+    if (!layerOpen(IDS.quick)) toast('已新建「' + result.result.name + '」' + (itemKeys.length ? '，加入 ' + itemKeys.length + ' 项' : ''));
+  } else if (mode === 'delete') undoToast('已删除「' + dialog.initial + '」', result.result, 'folder');
+  else { routeChanged(); toast('已重命名收藏夹'); }
+  if (dialog === folderDialog && layerOpen(IDS.dialog)) closeLayer(IDS.dialog);
 }
 // 等待跨标签页写锁期间也可能撤权。持锁后再核验，目标变化时整次拒绝。
 function requireVisibleTargets(keys, current = true) {
@@ -906,14 +899,17 @@ export async function openOrganize(keys, trigger = document.activeElement, { sho
   organizeKeys = [...new Set(keys || [])].filter(key => existing.has(key) && visibleIndex().has(key));
   if (!organizeKeys.length) return;
   organizeFolder = state.favoritesView ? state.favFolder || '' : '';
-  const mask = byId(IDS.organize);
-  mask.classList.toggle('is-shortcut', shortcut && organizeKeys.length === 1 && library().folders.length > 0);
-  byId('favoritesOrganizeSearch').value = '';
-  byId('favoritesOrganizeError').hidden = true;
-  renderOrganizeList();
-  showLayer(IDS.organize, trigger);
-  byId('favoritesOrganizeList').scrollTop = 0;
+  organizeSession++;
+  return presentOrganize(trigger, shortcut && organizeKeys.length === 1 && library().folders.length > 0);
+}
+function presentOrganize(trigger, single, forward = false) {
+  shortcut = single;
+  byId(IDS.organize).classList.toggle('is-shortcut', shortcut);
+  const waiting = panels.show('organize', renderOrganizeList, closeOrganize);
+  if (forward) showLayerDirect(IDS.organize);
+  else showLayer(IDS.organize, trigger);
   positionShortcut();
+  return waiting;
 }
 
 function positionShortcut() {
@@ -928,92 +924,67 @@ function positionShortcut() {
   mask.style.setProperty('--pick-x', Math.max(8, Math.min(box.left, mask.clientWidth - panel.offsetWidth - 8)) + 'px');
   mask.style.setProperty('--pick-y', Math.max(8, Math.min(y, mask.clientHeight - height - 8)) + 'px');
 }
-function renderShortcuts(list, key) {
-  const index = viewIndex();
-  const focus = list.contains(document.activeElement) ? document.activeElement.dataset.quickPick : null;
-  const choices = quickFolders(index, folders());
-  list.replaceChildren();
-  for (const folder of choices) {
-    const row = button('', 'favorites-organize-row ui-press', async () => {
-      if (mutationBusy) return;
-      mutationBusy = true;
-      list.setAttribute('aria-busy', 'true');
-      const request = organizeRequestSeq;
-      const result = await addQuickMembership(key, folder.id, () => {
-        requireVisibleTargets([key], request === organizeRequestSeq && layerOpen(IDS.organize));
-      });
-      mutationBusy = false;
-      list.removeAttribute('aria-busy');
-      if (!result.ok) return;
-      refreshContent();
-      dismissOrganizeGuide();
-      if (request === organizeRequestSeq) closeLayer(IDS.organize);
-      if (result.result) toast('已加入「' + folder.name + '」', '✓', {
-        label: '撤销', onClick: () => undoQuickMemberships([result.result], refreshContent),
-      });
+async function toggleMembership(folderId, on) {
+  if (mutationBusy || !organizeKeys.length || !layerOpen(IDS.organize)) return;
+  const keys = organizeKeys.slice();
+  const request = organizeRequestSeq;
+  mutationBusy = true;
+  renderOrganizeList();
+  try {
+    if (!shortcut) return await joinFolder(keys, folderId, on);
+    const name = library().folders.find(folder => folder.id === folderId)?.name;
+    if (!name) return;
+    const result = await addQuickMembership(keys[0], folderId, () => {
+      requireVisibleTargets(keys, request === organizeRequestSeq && layerOpen(IDS.organize));
     });
-    row.dataset.quickPick = folder.id;
-    row.disabled = index.members.get(folder.id)?.has(key);
-    row.append(cover(folder.id), element('span', 'favorites-folder-name', folder.name));
-    if (row.disabled) row.append(element('span', 'favorites-count', '已加入'));
-    list.append(row);
-    if (focus === folder.id && !row.disabled) row.focus({ preventScroll: true });
+    if (!result.ok) return;
+    refreshContent();
+    dismissOrganizeGuide();
+    if (request === organizeRequestSeq) closeLayer(IDS.organize);
+    if (result.result) toast('已加入「' + name + '」', '✓', {
+      label: '撤销', onClick: () => undoQuickMemberships([result.result], refreshContent),
+    });
+  } finally {
+    mutationBusy = false;
+    renderOrganizeList();
   }
+}
+
+function renderOrganizeList() {
+  if (!organizeSession) return;
+  const index = viewIndex();
+  organizeKeys = organizeKeys.filter(key => index.visible.has(key));
+  if (!panels?.views) return;
+  const count = organizeKeys.length;
+  // 沿已选条目的实际归属统计，不对每个夹子重新扫描全部已选条目。
+  const selected = new Map();
+  for (const key of organizeKeys) {
+    for (const id of index.itemFolders.get(key) || []) selected.set(id, (selected.get(id) || 0) + 1);
+  }
+  const ordered = count ? folders() : [];
+  const rows = shortcut && count ? quickFolders(index, ordered) : ordered;
+  const mask = byId(IDS.organize);
+  panels.views.organize({
+    key: organizeSession, shortcut, count, busy: mutationBusy,
+    title: index.visible.get(organizeKeys[0])?.title || '',
+    folders: rows.map(({ id, name }) => ({
+      id, name, total: index.counts.get(id) || 0, selected: selected.get(id) || 0, cover: coverUrl(id),
+    })),
+    motion: favoriteMotion, toggle: toggleMembership,
+    create: (query, trigger) => openFolderDialog('', 'create', trigger, organizeKeys.slice(), query),
+    close: closeOrganize,
+    expand() {
+      if (mutationBusy) return;
+      shortcut = false;
+      mask.classList.remove('is-shortcut');
+      renderOrganizeList();
+      focusFirstIn(mask);
+    },
+  });
   positionShortcut();
 }
-function renderOrganizeList() {
-  const list = byId('favoritesOrganizeList');
-  if (!list) return;
-  const visible = visibleIndex();
-  organizeKeys = organizeKeys.filter(key => visible.has(key));
-  if (!organizeKeys.length) {
-    list.replaceChildren();
-    byId('favoritesOrganizeSubtitle').textContent = '';
-    return;
-  }
-  const entry = visible.get(organizeKeys[0]);
-  byId('favoritesOrganizeSubtitle').textContent = organizeKeys.length === 1 ? entry?.title || '' : '已选 ' + organizeKeys.length + ' 项';
-  if (byId(IDS.organize).classList.contains('is-shortcut')) return renderShortcuts(list, organizeKeys[0]);
-  const scroll = list.scrollTop;
-  const focused = list.contains(document.activeElement) ? document.activeElement?.dataset.folderCheck : '';
-  const previous = new Map([...list.querySelectorAll('[data-folder-check]')].map(row => [row.dataset.folderCheck, row]));
-  const query = byId('favoritesOrganizeSearch').value.trim();
-  const found = folders().filter(folder => folder.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
-  const keep = new Set(found.map(folder => folder.id));
-  for (const child of [...list.children]) if (!keep.has(child.dataset.folderCheck)) child.remove();
-  for (const [index, folder] of found.entries()) {
-    const members = viewIndex().members.get(folder.id) || new Set();
-    const selected = organizeKeys.filter(key => members.has(key)).length;
-    const status = selected === organizeKeys.length && selected > 0 ? 'true' : selected > 0 ? 'mixed' : 'false';
-    const row = previous.get(folder.id) || button('', 'favorites-organize-row ui-press');
-    const oldStatus = row.getAttribute('aria-checked');
-    row.onclick = async () => {
-      if (mutationBusy || !organizeKeys.length) return;
-      mutationBusy = true;
-      row.setAttribute('aria-disabled', 'true');
-      list.setAttribute('aria-busy', 'true');
-      try { await joinFolder(organizeKeys.slice(), folder.id, row.getAttribute('aria-checked') !== 'true'); }
-      finally {
-        mutationBusy = false; list.removeAttribute('aria-busy'); renderOrganizeList();
-      }
-    };
-    row.dataset.folderCheck = folder.id;
-    row.setAttribute('role', 'checkbox');
-    row.setAttribute('aria-checked', status);
-    row.setAttribute('aria-disabled', String(mutationBusy || !organizeKeys.length));
-    const check = row.querySelector('.favorites-check') || element('span', 'favorites-check');
-    check.textContent = status === 'true' ? '✓' : status === 'mixed' ? '−' : '';
-    row.replaceChildren(check, cover(folder.id), element('span', 'favorites-folder-name', folder.name),
-      element('span', 'favorites-count', String(folderCount(folder.id))));
-    if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
-    if (oldStatus && oldStatus !== status) favoriteMotion(check,
-      [{ scale: .9, opacity: .6 }, { scale: 1, opacity: 1 }], { duration: 120 });
-  }
-  if (!found.length) list.append(element('p', 'favorites-panel-empty', query ? '没有叫「' + query + '」的收藏夹' : '还没有收藏夹'));
-  list.scrollTop = scroll;
-  if (focused && !list.contains(document.activeElement) && layerOpen(IDS.organize) && !layerOpen(IDS.dialog)) {
-    ([...list.children].find(row => row.dataset.folderCheck === focused) || byId('favoritesOrganizeSearch'))?.focus({ preventScroll: true });
-  }
+function closeOrganize() {
+  if (!mutationBusy) closeLayer(IDS.organize);
 }
 function beginSelection() {
   if (!state.favoritesView || state.favSelecting) return;
@@ -1092,70 +1063,71 @@ function syncSelectionControls(card) {
     }
   }
 }
-function renderBatchBar() {
-  const bar = byId('favoritesBatchBar');
-  if (!bar) return;
-  const wasHidden = bar.hidden;
-  bar.hidden = !state.favoritesView || !state.favSelecting;
-  if (bar.hidden) stopFavoriteMotion(bar);
-  else if (wasHidden) favoriteMotion(bar, [{ opacity: 0, translate: '-50% 12px' }, { opacity: 1, translate: '-50% 0' }], { duration: 180 });
-  if (bar.hidden) return;
-  const keys = selectedKeys();
-  const focused = bar.contains(document.activeElement) ? document.activeElement.dataset.favBatch : null;
-  bar.replaceChildren(element('strong', '', '已选 ' + countVisible(keys) + ' 项'));
-  bar.append(button('全选', 'panel-action favorites-action', () => {
-    state.favSelected = new Set((state.list || []).map(entryKey).filter(key => visibleIndex().has(key)));
-    updateCardSelections();
-    renderBatchBar();
-  }));
-  bar.setAttribute('aria-busy', String(batchBusy));
-  const join = button('加入收藏夹', 'panel-action favorites-action is-primary', () => { if (!batchBusy) openOrganize(selectedKeys(), join); });
-  join.disabled = !keys.length;
-  join.setAttribute('aria-disabled', String(batchBusy || !keys.length));
-  bar.append(join);
-  if (state.favFolder && state.favFolder !== '_unsorted') {
-    const move = button('移出本夹', 'panel-action favorites-action', async () => {
-      if (batchBusy) return;
-      const folderId = state.favFolder;
-      const name = folderTitle();
-      const chosen = selectedKeys();
-      if (!chosen.length) return;
-      batchBusy = true; renderBatchBar();
-      try {
-        const result = await commitLibrary(doc => {
-          const snapshot = { memberships: doc.memberships.filter(item => item.folderId === folderId && chosen.includes(item.itemKey)).map(clone) };
-          setFolderMembership(doc, chosen, folderId, false);
-          return snapshot;
-        }, { changed: 'memberships' });
-        if (!result.ok) return;
-        refreshContent();
-        const count = result.result.memberships.length;
-        if (count) undoToast('已从「' + name + '」移出 ' + count + ' 项', result.result, 'memberships');
-      } finally { batchBusy = false; renderBatchBar(); }
-    });
-    move.disabled = !keys.length;
-    move.setAttribute('aria-disabled', String(batchBusy || !keys.length));
-    bar.append(move);
-  }
-  const remove = button('取消收藏', 'panel-action favorites-action is-danger', async () => {
-    if (batchBusy) return;
-    const chosen = selectedKeys();
-    if (!chosen.length) return;
-    batchBusy = true; renderBatchBar();
-    try {
+function selectAll() {
+  const visible = visibleIndex();
+  state.favSelected = new Set((state.list || []).map(entryKey).filter(key => visible.has(key)));
+  updateCardSelections();
+  renderBatchBar();
+}
+
+async function changeSelection(action) {
+  if (batchBusy || !state.favSelecting) return;
+  const chosen = selectedKeys();
+  if (!chosen.length) return;
+  const folderId = state.favFolder;
+  const name = folderTitle();
+  batchBusy = true;
+  renderBatchBar();
+  try {
+    if (action === 'move') {
+      const keys = new Set(chosen);
+      const result = await commitLibrary(doc => {
+        const memberships = doc.memberships.filter(item => item.folderId === folderId && keys.has(item.itemKey)).map(clone);
+        setFolderMembership(doc, chosen, folderId, false);
+        return { memberships };
+      }, { changed: 'memberships' });
+      if (!result.ok) return;
+      refreshContent();
+      const count = result.result.memberships.length;
+      if (count) undoToast('已从「' + name + '」移出 ' + count + ' 项', result.result, 'memberships');
+    } else {
       const result = await commitLibrary(doc => removeLibraryItems(doc, chosen), { changed: 'items' });
       if (!result.ok) return;
       await refreshItems();
       const count = result.result.items.length;
       if (count) undoToast('已取消收藏 ' + count + ' 项', result.result, 'items');
-    } finally { batchBusy = false; renderBatchBar(); }
-  });
-  remove.disabled = !keys.length;
-  remove.setAttribute('aria-disabled', String(batchBusy || !keys.length));
-  bar.append(remove, button('完成', 'panel-action favorites-action', () => endSelection()));
-  for (const control of bar.querySelectorAll('button')) control.dataset.favBatch = control.textContent;
-  document.body.style.setProperty('--favorites-batch-height', bar.offsetHeight + 'px');
-  if (focused) [...bar.querySelectorAll('button')].find(node => node.dataset.favBatch === focused)?.focus({ preventScroll: true });
+    }
+  } finally {
+    // 等锁期间可能已经退出又开始下一轮。只按此刻的选择刷新，不能复写旧选择。
+    batchBusy = false;
+    renderBatchBar();
+  }
+}
+
+function renderBatchBar() {
+  const bar = byId('favoritesBatchBar');
+  if (!bar) return;
+  const wasHidden = bar.hidden;
+  bar.hidden = !state.favoritesView || !state.favSelecting;
+  if (bar.hidden) {
+    panels.cancel('batch');
+    stopFavoriteMotion(bar);
+    return;
+  }
+  if (wasHidden) favoriteMotion(bar, [{ opacity: 0, translate: '-50% 12px' }, { opacity: 1, translate: '-50% 0' }], { duration: 180 });
+  panels.show('batch', () => {
+    bar.setAttribute('aria-busy', String(batchBusy));
+    panels.views.batch({
+      count: selectedKeys().length, busy: batchBusy,
+      folder: Boolean(state.favFolder && state.favFolder !== '_unsorted'),
+      all: selectAll,
+      join: trigger => { if (!batchBusy) openOrganize(selectedKeys(), trigger); },
+      move: () => changeSelection('move'),
+      remove: () => changeSelection('remove'),
+      finish: () => endSelection(),
+    });
+    document.body.style.setProperty('--favorites-batch-height', bar.offsetHeight + 'px');
+  }, () => endSelection());
 }
 function badgeSignature(badges) {
   return badges.map(folder => folder.id + '' + folder.name).join('');
@@ -1345,30 +1317,18 @@ export function setupFavoritesView() {
   const drawerRail = element('div', 'favorites-drawer-rail'); drawerRail.id = 'favoritesDrawerRail';
   drawer.append(drawerHead, drawerRail);
   const quick = makeMask(IDS.quick, 'favorites-quick-mask', '快速整理');
-  review = createQuickReview(quick, {
+  review = createQuickReview({
     index: viewIndex, folders, refresh: refreshContent, more: openOrganize,
-    close: () => closeLayer(IDS.quick), motion: favoriteMotion,
+    close: () => closeLayer(IDS.quick),
+    draw(model) {
+      if (!panels.views) return;
+      quick.classList.toggle('fq-split', model?.folders.length > 5);
+      quick.classList.toggle('fq-dense', model?.folders.length > 10);
+      panels.views.quick(model && { ...model, motion: favoriteMotion });
+    },
   });
   const organize = makeMask(IDS.organize, 'favorites-organize-mask', '整理到收藏夹');
-  const organizeTitle = element('h2', 'settings-title', '整理到收藏夹'); organizeTitle.id = IDS.organize + 'Title';
-  organize.append(organizeTitle);
-  const subtitle = element('p', 'favorites-organize-subtitle'); subtitle.id = 'favoritesOrganizeSubtitle';
-  const search = input('搜索收藏夹'); search.id = 'favoritesOrganizeSearch';
-  const list = element('div', 'favorites-organize-list'); list.id = 'favoritesOrganizeList';
-  const error = errorLine(); error.id = 'favoritesOrganizeError';
-  const create = button('＋ 新建收藏夹', 'panel-action', () => openFolderDialog('', 'create', create, organizeKeys.slice()));
-  create.id = 'favoritesOrganizeCreate';
-  search.addEventListener('input', renderOrganizeList);
-  const footer = element('div', 'favorites-dialog-footer');
-  footer.append(create, button('完成', 'panel-action', () => { if (!mutationBusy) closeLayer(IDS.organize); }));
-  const more = button('多选 / 新建', 'favorite-pick-more ui-press', () => {
-    if (mutationBusy) return;
-    byId(IDS.organize).classList.remove('is-shortcut');
-    renderOrganizeList();
-    focusFirstIn(organize);
-  });
-  organize.append(subtitle, search, list, error, footer, more);
-  makeMask(IDS.dialog, 'favorites-folder-dialog-mask', '收藏夹');
+  const dialog = makeMask(IDS.dialog, 'favorites-folder-dialog-mask', '收藏夹');
   const menu = element('div', 'more-menu favorites-menu'); menu.id = 'favoritesMenu'; menu.hidden = true; menu.setAttribute('role', 'menu');
   menu.setAttribute('data-modal-root', '');
   menu.addEventListener('keydown', event => {
@@ -1382,18 +1342,12 @@ export function setupFavoritesView() {
       closeMenu();
       return;
     }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault(); event.stopPropagation();
-    const items = [...menu.querySelectorAll('button:not(:disabled)')];
-    const index = items.indexOf(document.activeElement);
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
-      : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-    items[next]?.focus({ preventScroll: true });
   });
   document.body.append(menu);
   bindOutsideDismiss(() => menu.hidden ? [] : [menu, menuTrigger], closeMenu);
   const bar = element('div', 'favorites-batch-bar'); bar.id = 'favoritesBatchBar'; bar.hidden = true; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', '批量整理');
   document.body.append(bar);
+  panels = createFavoritesPanels({ organize, dialog, quick, menu, batch: bar });
   registerHistoryLayer(IDS.selection, {
     isOpen: () => Boolean(state.favSelecting),
     open: () => { state.favSelecting = true; state.favSelected = new Set(); updateCardSelections(); renderFavoritesHeader(); },
@@ -1408,7 +1362,7 @@ export function setupFavoritesView() {
         event.preventDefault(); event.stopPropagation();
         if (!mutationBusy && !review.busy) closeLayer(mask.id);
       } else {
-        if (mask.id === IDS.quick) review.keydown(event);
+        if (mask.id === IDS.quick && panels.views) review.keydown(event);
         trapFocus(event, mask.querySelector('.favorites-dialog'));
       }
       return;
@@ -1449,7 +1403,8 @@ export function setupFavoritesView() {
       closeLayer(IDS.organize);
       toast('收藏夹已删除', '!');
     }
-    if (dialogFolder && !library().folders.some(folder => folder.id === dialogFolder) && layerOpen(IDS.dialog) && !mutationBusy) closeLayer(IDS.dialog);
+    if (folderDialog?.id && !library().folders.some(folder => folder.id === folderDialog.id)
+        && layerOpen(IDS.dialog) && !mutationBusy) closeLayer(IDS.dialog);
     syncFavoritesView();
     // 云端写入由 app.js 在合并分页后按新列表统一重算，避免先画一次计数错位的旧列表。
     if (state.favoritesView && detail?.source !== 'cloud') { renderFavoritesRail(); renderFavoritesHeader(); }
@@ -1472,10 +1427,10 @@ export function refreshOpenOrganize({ revoked = false, sourcesChanged = false } 
   }
   if (revoked) invalidateOrganizeRequest();
   // 已关掉的弹层也可能被历史前进重新打开。立即清掉旧图和标题，取消抓住旧目标的表单。
-  const discardDialog = dialogItemKeys.some(key => !visibleIndex().has(key));
+  const discardDialog = folderDialog?.itemKeys.some(key => !visibleIndex().has(key));
   if (discardDialog) {
-    dialogItemKeys = [];
-    byId(IDS.dialog).firstElementChild.replaceChildren();
+    folderDialog = null;
+    panels.views?.dialog(null);
     closeLayerDirect(IDS.dialog);
   }
   renderOrganizeList();

@@ -472,7 +472,8 @@ function loadAccountUi() {
 }
 
 function bindFavoritesBackup() {
-  setupFavoritesBackup({ getCodexes: () => state.codexes });
+  const openBackup = setupFavoritesBackup({ getCodexes: () => state.codexes });
+  if (openBackup) setFavoritesViewActions({ openBackup });
   if (favoritesBackupBound) return;
   favoritesBackupBound = true;
   subscribeFavoritesChanges('atlas', syncAtlasFavoritesFromStorage);
