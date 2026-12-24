@@ -12,6 +12,7 @@ import {
   initializeBrowserHistory,
   isManagedHistoryEntry,
   isRestoringHistory,
+  managedHistoryReady,
   openHistoryLayer,
   registerHistoryLayer,
   replaceManagedHistoryEntry,
@@ -123,6 +124,152 @@ assert.equal(Object.hasOwn(malformedRetirement, 'retiredLayerOpening'), false, '
 const boundedRetirement = createManagedHistoryEntry({ page: 'atlas',
   retiredLayerIds: Array.from({ length: 100 }, (_, n) => 'layer-' + n) });
 assert.equal(boundedRetirement.retiredLayerIds.length, 32, 'retirement metadata has a fixed per-record bound');
+
+// A click during the first request must be reversible before and after the route lands.
+// The previous page is outside the app. A second Back must still reach it.
+for (const when of ['before', 'after', 'pending-back']) {
+  const calls = [];
+  const env = configure('atlas', () => { calls.push('replayed'); });
+  const win = env.window;
+  win.history.pushState(null, '', '/?c=community&q=sky');
+  let login = true;
+  registerHistoryLayer('accountDialog', {
+    isOpen: () => login, close: () => { login = false; }, open: () => { login = true; },
+  });
+  const landed = { codex: 'community', q: 'sky' };
+  assert.equal(openHistoryLayer('accountDialog'), true, 'opening before the first route must own a Back step');
+  assert.equal(managedHistoryReady(), false, 'normal route writes still wait for the first view');
+  assert.equal(commitHistoryRoute({ mode: 'push' }), false);
+  const child = win.history.state;
+  assert.equal(win.history.length, 3);
+  assert.equal(child.parentId, win.history.entries[1].state.id);
+  assert.deepEqual(child.layers, [{ id: 'accountDialog' }]);
+  assert.equal(win.history.entries[2].url, '/?c=community&q=sky');
+
+  if (when === 'before') {
+    win.history.back();
+    assert.equal(login, false);
+    win.history.forward();
+    assert.equal(login, true);
+    win.history.back();
+    assert.equal(login, false);
+  } else if (when === 'pending-back') {
+    win.history.back = () => { calls.push('back'); };
+    assert.equal(closeHistoryLayer('accountDialog'), true);
+    assert.equal(closeHistoryLayer('accountDialog'), true);
+    assert.deepEqual(calls.splice(0), ['back']);
+  }
+  env.route = landed;
+  const ready = initializeBrowserHistory({ route: landed });
+  await tick();
+  assert.equal(managedHistoryReady(), true);
+  assert.equal(win.history.length, 3, 'initialization cannot add another entry');
+  if (when !== 'before') {
+    assert.equal(ready.id, child.id);
+    assert.deepEqual(win.history.state.layers, child.layers);
+    assert.equal(login, true, 'keep the layer opened in this document');
+    win.history.go(-1);
+  }
+  assert.equal(login, false);
+  assert.equal(win.history.state.id, child.parentId);
+  assert.deepEqual(win.history.state.layers, []);
+  assert.deepEqual(win.history.state.route, landed);
+  win.history.forward();
+  await tick();
+  assert.equal(login, true);
+  assert.deepEqual(win.history.state.route, landed, 'Forward cannot restore an empty startup route');
+  assert.deepEqual(calls, [], 'Back and Forward through a startup layer must not interrupt loading');
+  win.history.go(-1);
+  win.history.go(-1);
+  assert.equal(win.history.index, 0);
+}
+
+// Mobile more → login replaces the menu, and a nested dialog keeps its own Back step.
+{
+  const win = new FakeWindow();
+  const active = new Set();
+  const url = '/share/sample/entry?image=2';
+  win.history.replaceState(null, '', url);
+  const route = { codex: 'sample', entry: 'entry', imageIndex: 1 };
+  configureBrowserHistory({
+    window: win, page: 'atlas', captureRoute: () => ({}),
+    urlForRoute: r => r.entry ? url : '/wrong',
+  });
+  for (const id of ['more-menu', 'accountDialog', 'confirm']) registerHistoryLayer(id, {
+    isOpen: () => active.has(id), open: () => active.add(id), close: () => active.delete(id),
+  });
+  active.add('more-menu');
+  openHistoryLayer('more-menu');
+  active.add('accountDialog');
+  openHistoryLayer('accountDialog', { mode: 'replace' });
+  openHistoryLayer('accountDialog');
+  assert.deepEqual([...active], ['accountDialog']);
+  assert.equal(win.history.length, 2);
+  active.add('confirm');
+  openHistoryLayer('confirm');
+  assert.ok(win.history.entries.every(e => e.url === url), 'no pre-landing URL rewrite');
+  initializeBrowserHistory({ route });
+  await tick();
+  assert.deepEqual(win.history.state.layers, [{ id: 'accountDialog' }, { id: 'confirm' }]);
+  win.history.back();
+  assert.deepEqual([...active], ['accountDialog']);
+  win.history.back();
+  assert.equal(active.size, 0);
+  assert.equal(win.history.index, 0);
+  assert.deepEqual(win.history.state.route, route);
+}
+
+// Refresh can leave a stale layer chain under the new login. It must not be
+// resurrected on Back, even if its top layer also had the name accountDialog.
+for (const closeFirst of [false, true]) {
+  const window = new FakeWindow();
+  const route = { codex: 'community', q: 'morning' };
+  const restores = [];
+  const options = {
+    page: 'atlas', window, captureRoute: () => route,
+    restoreScroll(top) { restores.push(top); window.scrollY = top; },
+    applyRoute() { assert.fail('closing the new login must not replay the underlying route'); },
+  };
+  const visible = new Set();
+  const configurePage = () => {
+    configureBrowserHistory(options);
+    for (const id of ['settings', 'accountDialog']) registerHistoryLayer(id, {
+      isOpen: () => visible.has(id), open: () => visible.add(id), close: () => visible.delete(id),
+    });
+  };
+  configurePage();
+  const root = initializeBrowserHistory();
+  window.scrollY = 345;
+  for (const id of ['settings', 'accountDialog']) {
+    visible.add(id);
+    openHistoryLayer(id);
+  }
+  const stale = getManagedHistoryEntry();
+  visible.clear();
+  window.scrollY = 0;
+  configurePage();
+  visible.add('accountDialog');
+  openHistoryLayer('accountDialog');
+  assert.notEqual(getManagedHistoryEntry().id, stale.id);
+  assert.equal(getManagedHistoryEntry().scrollY, 345);
+  if (closeFirst) {
+    window.history.back();
+    await tick();
+  }
+  initializeBrowserHistory({ route });
+  await tick();
+  if (!closeFirst) {
+    assert.deepEqual([...visible], ['accountDialog']);
+    window.history.back();
+    await tick();
+  }
+  assert.deepEqual(restores, [345]);
+  assert.equal(visible.size, 0);
+  assert.equal(window.history.index, 0);
+  assert.equal(getManagedHistoryEntry().id, root.id);
+  assert.deepEqual(getManagedHistoryEntry().layers, []);
+  assert.deepEqual(getManagedHistoryEntry().route, route);
+}
 
 // Only Back to a parent known to have no search conditions, including after reload.
 {
