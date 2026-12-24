@@ -28,6 +28,8 @@ class LocalEditionBuildTests(unittest.TestCase):
             self.assertNotIn('data-favorites-community-stat', html)
             self.assertNotIn('communityCodexActions', html)
             self.assertNotIn('community-actions.css', html)
+            self.assertEqual((site / 'assets/fonts/atlas-intro-v1.woff2').read_bytes()[:4], b'wOF2')
+            self.assertIn('Atlas Intro', (site / 'assets/fonts/OFL.txt').read_text(encoding='utf-8'))
             self.assertNotIn('data-open-submit', html)
             self.assertNotIn('data-my-submissions-open', html)
             self.assertFalse((site / 'assets/community/generated/my-submissions.js').exists())

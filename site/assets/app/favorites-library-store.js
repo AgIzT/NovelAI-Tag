@@ -2,6 +2,7 @@
 import { toast } from './feedback.js';
 import { createStorageCoordinator } from './storage-coordinator.js';
 import { ATLAS_FAVORITES_STORAGE_KEY, COMMUNITY_FAVORITES_STORAGE_KEY, readStoredFavorites, readLegacyCommunityFavorites } from './favorites-backup-core.js';
+import { yieldToInput } from './view-work.js';
 import {
   FAVORITES_LIBRARY_STORAGE_KEY, FAVORITES_LIBRARY_LIMITS,
   FavoritesLibraryError, libraryKeys,
@@ -207,11 +208,12 @@ export function createLibraryStore({
       console.warn('[favorites-library] 变更事件未发出', error);
     }
   }
-  function transactionRead(storage, codexes) {
+  function transactionRead(storage, codexes, prepared) {
     try {
       const raw = storage.getItem(FAVORITES_LIBRARY_STORAGE_KEY);
       if (raw !== null) {
-        const next = parseStoredLibraryDocument(raw, codexes);
+        const next = prepared && prepared.raw === raw && prepared.snapshot === current
+          ? prepared.next : parseStoredLibraryDocument(raw, codexes);
         // 兼容早期未标记 V2，只补标记，绝不重读旧镜像。
         return { ok: true, ...migrateCommunity(storage, next, codexes), migration: next.migratedFrom !== 'v1' };
       }
@@ -282,11 +284,21 @@ export function createLibraryStore({
   async function commitLibrary(mutator, options = {}) {
     const { changed = 'all', silent = false, companionWrites } = options;
     const codexes = codexIndex(options);
-    librarySnapshot();
+    const snapshot = librarySnapshot();
+    // 大库在锁外先完成只读解析，不做迁移、不调用 mutator。拿锁后仍重读原文，
+    // 等待期间有本页提交、书目刷新或别页写入，就丢弃预解析结果，按原流程重验。
+    let prepared;
+    if (options.source === 'cloud' && snapshot.items.length >= 1000) {
+      try {
+        const raw = storageAccess().storage?.getItem(FAVORITES_LIBRARY_STORAGE_KEY);
+        if (raw) prepared = { raw, snapshot, next: parseStoredLibraryDocument(raw, codexes) };
+      } catch { /* 存储不可用或损坏由锁内正式读取统一处理。 */ }
+      if (prepared) await yieldToInput();
+    }
     const transaction = await withLock((storage, fence) => {
       const read = options.replaceCorrupt
         ? readForCorruptReplacement(storage, codexes, options.expectedCorruptRaw)
-        : transactionRead(storage, codexes);
+        : transactionRead(storage, codexes, prepared);
       if (!read.ok) return read;
       let result;
       try {
@@ -299,6 +311,7 @@ export function createLibraryStore({
       } catch (error) {
         return { ok: false, reason: error instanceof FavoritesLibraryError ? 'validation' : 'mutator', error };
       }
+      if (options.source === 'cloud' && result === false) return { ok: true, result, written: false };
       let normalized;
       try {
         read.next.updatedAt = new Date().toISOString();
@@ -307,7 +320,10 @@ export function createLibraryStore({
       const saved = writeTransaction(storage, normalized, { companionWrites, migration: read.migration, fence, changed });
       if (saved.ok) {
         initialized = true;
-        adopt(saved.next, { changed, source: 'local' });
+        // 云端合入也是同一标签页写入，不会收到 storage 事件。来源只通知本页，不改持久化协议。
+        adopt(saved.next, options.source === 'cloud'
+          ? { changed, source: 'cloud', more: options.more === true }
+          : { changed, source: 'local' });
         mirrorAndAnnounce(storage, saved.next, changed);
       }
       return { ...saved, result, storage };

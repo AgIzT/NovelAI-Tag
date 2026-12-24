@@ -138,9 +138,8 @@ function library() { return librarySnapshot(); }
 function folders() { return [...library().folders].sort((a, b) => a.order - b.order || compareText(a.id, b.id)); }
 
 /* 一个索引服务全部计数；每次来源、权限、屏蔽或库变更后才重新计算。 */
-function viewIndex() {
+function viewIndex(entries = actions.getEntries() || []) {
   const doc = library();
-  const entries = actions.getEntries() || [];
   if (memo?.doc === doc && memo.entries === entries && memo.codexes === state.codexes
       && memo.nsfw === state.allowNsfw && memo.r18g === state.allowR18g) return memo;
   const dates = new Map(doc.items.map(item => [item.key, item.addedAt]));
@@ -181,6 +180,10 @@ function viewIndex() {
   memo = { doc, entries, codexes: state.codexes, nsfw: state.allowNsfw, r18g: state.allowR18g,
     visible, members, assigned, itemFolders, dates, keys, counts, covers };
   return memo;
+}
+// 大批同步时先计算新条目的可见范围。落地仍经 viewIndex 核对库、书目和权限。
+export function prepareFavoritesIndex(entries) {
+  viewIndex(entries);
 }
 function visibleIndex() { return viewIndex().visible; }
 export function countVisible(keys) {
@@ -1304,7 +1307,7 @@ export function setupFavoritesView() {
     const batchBar = byId('favoritesBatchBar');
     if (batchBar && !batchBar.hidden) document.body.style.setProperty('--favorites-batch-height', batchBar.offsetHeight + 'px');
   });
-  subscribeLibrary(() => {
+  subscribeLibrary((_, detail) => {
     memo = null;
     if (organizeFolder && organizeFolder !== '_unsorted' && !library().folders.some(folder => folder.id === organizeFolder)
         && layerOpen(IDS.organize)) {
@@ -1313,7 +1316,8 @@ export function setupFavoritesView() {
     }
     if (dialogFolder && !library().folders.some(folder => folder.id === dialogFolder) && layerOpen(IDS.dialog) && !mutationBusy) closeLayer(IDS.dialog);
     syncFavoritesView();
-    if (state.favoritesView) { renderFavoritesRail(); renderFavoritesHeader(); }
+    // 云端写入由 app.js 在合并分页后按新列表统一重算，避免先画一次计数错位的旧列表。
+    if (state.favoritesView && detail?.source !== 'cloud') { renderFavoritesRail(); renderFavoritesHeader(); }
     if (layerOpen(IDS.organize)) {
       if (!organizeKeys.some(key => library().items.some(item => item.key === key))) {
         closeLayer(IDS.organize);

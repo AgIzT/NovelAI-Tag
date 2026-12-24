@@ -39,6 +39,30 @@ const raw = (keys = ['alpha:original'], { presetsSeeded = 1 } = {}) => JSON.stri
   items: keys.map(key => ({ key, addedAt: null })), ...(presetsSeeded ? { presetsSeeded } : {}),
 }, { codexes }));
 const initial = new MemoryStorage({ [V1]: '["old_alpha:old_alpha-1","alpha:alpha-2"]' });
+// 大库云端合入在锁外预解析；等锁期间另一页完成写入，锁内必须丢弃旧副本，仅执行一次合入。
+{
+  const keys = Array.from({ length: 1200 }, (_, i) => 'alpha:item-' + i);
+  const storage = new MemoryStorage({ [KEY]: raw(keys) });
+  let changes = 0;
+  const locked = make(storage, { getLocks: () => ({ request: async (_name, _options, fn) => {
+    storage.values.set(KEY, raw([...keys, 'alpha:other-tab']));
+    return fn();
+  } }) });
+  const events = [];
+  locked.subscribeLibrary((_, detail) => events.push(detail));
+  const result = await locked.commitLibrary(doc => {
+    changes++;
+    addLibraryItem(doc, 'alpha:cloud');
+  }, { source: 'cloud', more: true });
+  assert.ok(result.ok);
+  assert.equal(changes, 1);
+  assert.deepEqual(libraryKeys(locked.librarySnapshot()).slice(-2), ['alpha:other-tab', 'alpha:cloud']);
+  assert.deepEqual(events, [{ changed: 'all', source: 'cloud', more: true }]);
+  const writes = storage.writes.length;
+  await locked.commitLibrary(() => false, { source: 'cloud' });
+  assert.equal(storage.writes.length, writes);
+  assert.equal(events.length, 1);
+}
 const migrated = make(initial);
 assert.equal((await migrated.ensureLibrary()).ok, true);
 assert.deepEqual(libraryKeys(migrated.librarySnapshot()), ['alpha:alpha-1', 'alpha:alpha-2']);

@@ -90,6 +90,28 @@ function cloneFavEntry(e, codex, groupName) {
   return clone;
 }
 
+// 收藏重组会给每个词条建立新对象。只对已挂载的静态卡片，核对全部字段后保留原对象，
+// 让瀑布流沿用图片、焦点和实测高度。共创内容与权限仍由实时来源重新核对。
+export function reuseMountedFavorites(entries) {
+  const mounted = new Map();
+  for (const index of state.nodes.keys()) {
+    const entry = state.placements[index]?.entry;
+    const source = entry?._srcCodexId;
+    if (!source || source === 'community' || entry.communityId) continue;
+    if (!mounted.has(source)) mounted.set(source, new Map());
+    mounted.get(source).set(entry.id, entry);
+  }
+  for (let i = 0; i < entries.length; i++) {
+    const next = entries[i];
+    const prev = mounted.get(next._srcCodexId)?.get(next.id);
+    if (!prev || prev._srcPath !== next._srcPath) continue;
+    const fields = Object.keys(next);
+    if (fields.length === Object.keys(prev).length && fields.every(field => field === 'path'
+      ? prev.path.length === next.path.length && prev.path.every((name, j) => name === next.path[j])
+      : Object.hasOwn(prev, field) && prev[field] === next[field])) entries[i] = prev;
+  }
+}
+
 function currentCommunityFavorites() {
   const lookup = createCodexLookup(state.codexes);
   const ids = new Set();

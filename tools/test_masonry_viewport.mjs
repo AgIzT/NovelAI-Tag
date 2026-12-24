@@ -1282,6 +1282,15 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
       assert.ok(assertVisible().every(p => state.nodes.has(p.index)), '深链不可分批');
       updateVirtualCards();
       assert.equal(state.nodes.size, assertVisible().length, '校高后移除多余的边缘卡');
+      window.scrollTo({ top: 0 });
+      renderList({ deferBuffer: true });
+      assert.ok(state.nodes.has(0) && state.nodes.size < 15, '大批云同步后先挂载首排');
+      window.scrollTo({ top: 7200 });
+      updateVirtualCards();
+      assertVisible();
+      for (let i = 0; i < 24; i++) updateVirtualCards();
+      assert.deepEqual([...state.nodes.keys()].sort((a, b) => a - b), assertVisible().map(p => p.index),
+        '补卡中滚动不能丢失新视口或留下旧缓冲');
     }
     // 不同列的高度可能交错，先进入视口的卡片不一定排在后补的屏外卡之前。
     window.innerHeight = 844;

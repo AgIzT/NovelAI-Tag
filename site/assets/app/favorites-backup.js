@@ -783,9 +783,11 @@ export function setupFavoritesBackup(options = {}) {
     if (pendingReplace) restore(pendingReplace.plan, pendingReplace.backup, pendingReplace.recoveryRaw);
   });
 
-  subscribeFavoritesChanges('atlas', refreshCounts);
+  // 打开面板时会重新核对。面板关闭时不为每一页云端变化和每一次点星再持锁读取整库。
+  const refreshOpenCounts = () => { if (!panel.hidden) return refreshCounts(); };
+  subscribeFavoritesChanges('atlas', refreshOpenCounts);
   if (!localEdition) {
-    subscribeFavoritesChanges('community', refreshCounts);
+    subscribeFavoritesChanges('community', refreshOpenCounts);
     setupFavoritesOriginMigration({
       getCodexes: resolveCodexes,
       onChanged: scopes => emitFavoritesChanged(scopes),
