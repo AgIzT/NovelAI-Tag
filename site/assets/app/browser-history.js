@@ -14,6 +14,8 @@ let navigationVersion = 0;
 let reloadCollapse = null;
 let deferredLayerOpens = [];
 const layerRegistry = new Map();
+// 只记录本次首屏加载期间新增的历史记录 ID。刷新后同名的旧浮层仍走正常折叠。
+const startupLayerEntries = new Set();
 let retiredLayerTraversal = null;
 
 const cloneValue = value => {
@@ -120,7 +122,7 @@ function historyUrl(route) {
   return typeof value === 'string' && value ? value : undefined;
 }
 
-function writeState(mode, entry, { updateUrl = true } = {}) {
+function writeState(mode, entry, { updateUrl = initialized } = {}) {
   const win = browserWindow();
   if (!win) return;
   const url = updateUrl ? historyUrl(entry.route) : undefined;
@@ -157,6 +159,7 @@ export function configureBrowserHistory(options = {}) {
   restoring = false;
   pendingBack = false;
   currentEntry = null;
+  startupLayerEntries.clear();
   reloadCollapse = null;
   deferredLayerOpens = [];
   retiredLayerTraversal = null;
@@ -175,10 +178,11 @@ export function initializeBrowserHistory({ transition = 'initial', route: routeO
   if (!config) throw new Error('Browser history is not configured');
   /* 刷新 / 跨文档返回时 history.state 里仍留着本页的托管记录（pagehide 已存过
      滚动位置）：沿用其身份、transition 与 scrollY，让返回链和滚动恢复跨重载
-     存活。浮层在重载后必然全部关闭，故 layers 一律清空。 */
+     存活。清掉上一页残留的浮层，保留本页等待首书时新开的浮层。 */
   const previous = persistedHistoryState();
   const route = routeOverride === undefined ? captureRoute() : cloneValue(routeOverride);
-  const shouldCollapse = discardedTransientOnReload(previous, route);
+  const liveLayer = !initialized && previous && previous.id === currentEntry?.id && startupLayerEntries.has(previous.id);
+  const shouldCollapse = !liveLayer && discardedTransientOnReload(previous, route);
   currentEntry = createManagedHistoryEntry({
     page: config.page,
     id: previous?.id,
@@ -187,7 +191,7 @@ export function initializeBrowserHistory({ transition = 'initial', route: routeO
     sessionId: previous?.sessionId ?? null,
     emptySearchParent: previous?.emptySearchParent,
     route,
-    layers: [],
+    layers: liveLayer ? previous.layers : [],
     retiredLayerIds: retiredLayerIds(previous),
     retiredLayerOpening: previous?.retiredLayerOpening === true,
     scrollY: previous ? previous.scrollY : currentScrollY(),
@@ -259,10 +263,9 @@ function reconcileLayers(targetLayers = [], preservedIds = []) {
   for (const id of targetIds) directOpenLayer(id);
 }
 
-/* 直接 Back 关闭 transient layer 时，页面路由本身没有变化。此时只关闭
-   departing history record 相比 parent 多出的 layer；注册在同一 modal
-   registry、但由 route 维持的详情框不属于 departingLayers，必须保留。 */
-function reconcileDirectLayerClose(departingIds = [], targetIds = []) {
+/* 只前进或后退一层时不重放页面。注册在同一 modal registry、但由 route
+   维持的详情框不属于这两条记录的浮层，必须保留。 */
+function reconcileDirectLayers(departingIds = [], targetIds = []) {
   const keepIds = new Set(targetIds);
   for (const id of [...departingIds].reverse()) {
     if (!keepIds.has(id)) directCloseLayer(id);
@@ -270,9 +273,22 @@ function reconcileDirectLayerClose(departingIds = [], targetIds = []) {
   for (const id of targetIds) directOpenLayer(id);
 }
 
+function layerPosition() {
+  return initialized
+    ? { route: captureRoute(), scrollY: currentScrollY() }
+    : { route: currentEntry.route, scrollY: currentEntry.scrollY };
+}
+
 export function openHistoryLayer(id, { mode = 'push' } = {}) {
   id = String(id || '');
-  if (!id || !initialized || !currentEntry) return false;
+  if (!id || !config) return false;
+  // 顶栏在首本书读取完成前就能点。先给浮层一个可返回的父记录，
+  // 保留原链接和待恢复的滚动位置，路由仍由 initializeBrowserHistory 落定。
+  if (!currentEntry) {
+    const previous = persistedHistoryState();
+    if (previous) currentEntry = replaceManagedHistoryEntry(previous, { layers: [] });
+    else writeState('replace', createManagedHistoryEntry({ page: config.page, scrollY: currentScrollY() }));
+  }
   if (restoring) {
     deferredLayerOpens = deferredLayerOpens.filter(item => item.token !== restoreToken || item.id !== id);
     deferredLayerOpens.push({ id, mode, token: restoreToken });
@@ -289,36 +305,34 @@ export function openHistoryLayer(id, { mode = 'push' } = {}) {
     const entry = replaceManagedHistoryEntry(currentEntry, {
       transition: 'layer',
       layers,
-      route: captureRoute(),
-      scrollY: currentScrollY(),
+      ...layerPosition(),
     });
     writeState('replace', entry);
     return true;
   }
-  const parent = checkpointCurrent();
+  const parent = checkpointCurrent() || currentEntry;
   const entry = createManagedHistoryEntry({
     page: config.page,
-    parentId: parent?.id || null,
+    parentId: parent.id,
     transition: 'layer',
-    emptySearchParent: parent && config.isEmptySearchRoute?.(parent.route),
-    route: captureRoute(),
+    emptySearchParent: config.isEmptySearchRoute?.(parent.route),
     layers: [...layers, { id }],
-    scrollY: currentScrollY(),
+    ...layerPosition(),
   });
+  if (!initialized) startupLayerEntries.add(entry.id);
   writeState('push', entry);
   return true;
 }
 
 export function forgetHistoryLayer(id) {
   id = String(id || '');
-  if (!id || !initialized || restoring || !currentEntry) return;
+  if (!id || restoring || !currentEntry) return;
   const ids = layerIds(currentEntry);
   if (!ids.includes(id)) return;
   navigationVersion += 1;
   const entry = replaceManagedHistoryEntry(currentEntry, {
     layers: ids.filter(layerId => layerId !== id).map(layerId => ({ id: layerId })),
-    route: captureRoute(),
-    scrollY: currentScrollY(),
+    ...layerPosition(),
   });
   writeState('replace', entry);
 }
@@ -338,7 +352,7 @@ export function retireHistoryLayer(id) {
 
 export function closeHistoryLayer(id) {
   id = String(id || '');
-  if (!id || !initialized || restoring || !currentEntry) return false;
+  if (!id || restoring || !currentEntry) return false;
   const ids = layerIds(currentEntry);
   if (ids[ids.length - 1] !== id) {
     forgetHistoryLayer(id);
@@ -549,6 +563,21 @@ async function handlePopState(event) {
   }
   const departingLayers = layerIds(departing);
   const targetLayers = layerIds(target);
+  // 首屏期间关闭再前进，浏览器里的子记录可能还没有最终路由。
+  // 只恢复浮层，不能让 applyRoute 中止仍在进行的首书请求。
+  if (startupLayerEntries.has(target.id) && target.transition === 'layer' && target.parentId === departing?.id) {
+    target = replaceManagedHistoryEntry(target, { route: departing.route, scrollY: departing.scrollY });
+    writeState('replace', target);
+    reconcileDirectLayers(departingLayers, targetLayers);
+    return;
+  }
+  // 刷新时若在旧弹层尚未折叠前又开了新层，关闭新层后继续折叠那条旧链。
+  if (startupLayerEntries.has(departing?.id) && departing.parentId === target.id && !startupLayerEntries.has(target.id)
+      && discardedTransientOnReload(target, departing.route)) {
+    reloadCollapse = {
+      departingId: departing.id, parentId: target.id, route: departing.route, scrollY: departing.scrollY,
+    };
+  }
   if (reloadCollapse) {
     const collapse = reloadCollapse;
     const collapsingExpectedParent = Boolean(
@@ -593,18 +622,18 @@ async function handlePopState(event) {
   if (closingDirectLayer) {
     target = replaceManagedHistoryEntry(target, {
       route: departing.route,
-      scrollY: currentScrollY(),
+      scrollY: initialized ? currentScrollY() : departing.scrollY,
     });
     writeState('replace', target);
     if (sameSearchSession && config.isEmptySearchRoute?.(target.route) && target.parentId) {
-      reconcileDirectLayerClose(departingLayers, targetLayers);
+      reconcileDirectLayers(departingLayers, targetLayers);
       browserWindow().queueMicrotask(() => requestHistoryBack());
       return;
     }
     /* 纯关浮层：route 已继承自离开记录，界面本来就与之一致。只收敛浮层，
        跳过路由重放与滚动恢复——否则列表会先被 resetScroll 跳到顶部、再被
        延迟的滚动恢复弹回原位，产生肉眼可见的闪屏。 */
-    reconcileDirectLayerClose(departingLayers, targetLayers);
+    reconcileDirectLayers(departingLayers, targetLayers);
     return;
   }
   currentEntry = target;
