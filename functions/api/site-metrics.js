@@ -1,9 +1,10 @@
 import { json } from '../_lib.js';
 import { isSameOriginWrite } from '../_engagements.js';
 import { defaultWorkerCache } from '../_community-hub.js';
+import { parseSiteMetrics } from '../../site/assets/site-metrics-contract.js';
 import {
   readSiteMetricBody, siteMetricBinding, siteMetricPrivacyBlocked,
-  siteMetricsAvailable, SITE_METRICS_CACHE_TTL_S, writeSiteMetrics,
+  siteMetricsAvailable, sitePerformanceEnabled, SITE_METRICS_CACHE_TTL_S, writeSiteMetrics,
 } from '../_site_metrics.js';
 
 const SITE_METRICS_ENABLED_CACHE_KEY = 'https://site-metrics-cache.internal/v1/enabled';
@@ -19,12 +20,11 @@ export async function onRequestGet(context = {}) {
     return json({ enabled: false });
   }
   const cache = defaultWorkerCache();
+  // 旧的能力缓存只代表基础表可用。性能开关每次从当前绑定读取，关停不等缓存过期。
+  const enabledResponse = () => json(sitePerformanceEnabled(env) ? { enabled: true, performance: 1 } : { enabled: true });
   const cached = cache ? await cache.match(SITE_METRICS_ENABLED_CACHE_KEY).catch(() => null) : null;
   if (cached) {
-    return new Response(cached.body, {
-      status: 200,
-      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-    });
+    return enabledResponse();
   }
   const enabled = await siteMetricsAvailable(env);
   if (!enabled) return json({ enabled: false });
@@ -39,7 +39,7 @@ export async function onRequestGet(context = {}) {
     if (typeof context.waitUntil === 'function') context.waitUntil(put);
     else await put;
   }
-  return json({ enabled: true });
+  return enabledResponse();
 }
 
 export async function onRequestPost({ request, env }) {
@@ -50,10 +50,11 @@ export async function onRequestPost({ request, env }) {
   if (siteMetricPrivacyBlocked(request) || !await siteMetricsAvailable(env)) return json({ enabled: false });
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || '')
     || request.headers.has('content-encoding')) return json({ enabled: true, accepted: false }, 415);
-  const body = await readSiteMetricBody(request);
+  const body = await readSiteMetricBody(request, value => parseSiteMetrics(value, { performance: true }));
   if (!body.events) return json({ enabled: true, accepted: false }, body.status);
   const result = await writeSiteMetrics(env, body.events);
   if (!result.enabled) return json({ enabled: false });
+  if (result.skipped) return json({ enabled: true, accepted: false });
   if (result.limited) return json({ enabled: true, accepted: false }, 429, { 'retry-after': String(result.retryAfter) });
   return json({ enabled: true, accepted: true });
 }

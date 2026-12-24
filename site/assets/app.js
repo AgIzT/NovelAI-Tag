@@ -1,6 +1,6 @@
 import { state, ADULT_CONFIRMATION_STORAGE_KEY, RECENT_STORAGE_KEY, LAST_BROWSE_STORAGE_KEY, NSFW_STORAGE_KEY, R18G_STORAGE_KEY, DENSITY_STORAGE_KEY, SEARCH_SCOPE_STORAGE_KEY, PAGE_GLOW_STORAGE_KEY, normalizeSearchScope } from './app/state.js';
 import { $, esc, safeJsonParse, updateSearchClear, prefersReducedMotion } from './app/utils.js';
-import { setupSiteAnalytics, recordSiteEvent, beginSiteSearchObservation, cancelSiteSearchObservation } from './app/site-analytics.js';
+import { setupSiteAnalytics, recordSiteEvent, beginSiteSearchObservation, cancelSiteSearchObservation, beginSiteViewTiming } from './app/site-analytics.js';
 import { setLoading, showSkeleton, hideSkeleton, replaceSkeleton, toast } from './app/feedback.js';
 import { waitForConsumer, yieldToInput } from './app/view-work.js';
 import { isCodexLocked, firstUnlockedCodex, showNsfwLockedHint, isEntryAccessBlocked, isR18gPath } from './app/access.js';
@@ -233,6 +233,10 @@ function renderCodexView(codex, seq, {
   followHead(virtualView() ? state.browseCodex : c);
   if (!c._siteSearchPendingSources) notifyCodexDataStatus(c);
   options.onViewRendered?.(urlState);
+  if (options.viewTiming) {
+    if (isHeadCodex(c)) headTimings.set(c, options.viewTiming);
+    options.viewTiming(isHeadCodex(c) ? 'partial' : 'full', state.list.length > 0);
+  }
   announceCodexLoaded(c);
 }
 
@@ -280,7 +284,8 @@ async function readInitialData() {
 }
 
 export async function init() {
-  setupSiteAnalytics();
+  setupSiteAnalytics(() => state.density === 'compact' && state.colN === 3 && window.innerWidth <= 768);
+  const bootTiming = beginSiteViewTiming('boot');
   const initSkeletonToken = 'init';
   try {
     /* 开场脚本先起跑，不等任何网络请求：典籍双页与书脊细线就是数据加载期的等待画面 */
@@ -323,7 +328,7 @@ export async function init() {
     const sel = $('#codexSelect');
     sel.innerHTML = codexes.filter(c => c.id !== COMMUNITY_CODEX_ID)
       .map(c => `<option value="${esc(c.id)}">${esc(codexPickerTitle(c))}</option>`).join('');
-    sel.onchange = () => loadCodex(sel.value);
+    sel.onchange = () => loadCodex(sel.value, { userSwitch: true });
     setupCodexPicker();
     const aboutIntro = $('#aboutIntro');
     if (aboutIntro) aboutIntro.textContent = '正在读取关于资料…';
@@ -344,6 +349,8 @@ export async function init() {
     state.pendingUrlState = readUrlState();
     const wantsFavorites = state.pendingUrlState.favorites || state.pendingUrlState.codex === FAVORITES_CODEX_ID;
     const wantsSiteSearch = !wantsFavorites && state.pendingUrlState.scope === 'site' && hasActiveSearchRoute(state.pendingUrlState);
+    // 深链打开虚拟视图时，底书还不是用户要看的列表。
+    if (wantsFavorites || wantsSiteSearch) bootTiming?.('cancel');
     const initialMeta = findCodexMeta(state.pendingUrlState.codex);
     // 所长生日那几天，没指定书的直接进站落到所长的书（birthday.js）；地址里写了书名的照旧。
     // 规则与首屏数据预热共用（initial-codex.js），两边必须选中同一本，否则预热白下一本书。
@@ -375,6 +382,7 @@ export async function init() {
           },
         };
         await loadCodex(initialId, { ...initialOptions, urlState: initialUrlState,
+          viewTiming: !resuming && !wantsFavorites && !wantsSiteSearch ? bootTiming : null,
           waitForWhole: restorePosition && !wantsFavorites && !wantsSiteSearch, activate: () => {
           earlySearch = takeEarlySearch?.();
           if (earlySearch) return { urlState: null, keepSearchInput: true };
@@ -417,6 +425,7 @@ export async function init() {
       const onboardingShown = maybeShowOnboarding();
       setupResumePrompt({ route: state.pendingUrlState, onboardingShown });
     } else {
+      bootTiming?.('cancel');
       markIntroDataReady();
       hideSkeleton(initSkeletonToken);
       setLoading('还没有可显示的法典数据');
@@ -427,6 +436,7 @@ export async function init() {
     // 本地编辑器的能力探测与是否已有法典无关：空仓库也必须能创建第一本。
     maybeLoadEditMode();
   } catch (ex) {
+    bootTiming?.(ex?.name === 'TimeoutError' ? 'timeout' : 'failed');
     console.error(ex);
     document.dispatchEvent(new Event('atlas:controls-ready'));
     markIntroDataReady();
@@ -854,6 +864,7 @@ async function fetchCodexForView(meta, { signal, head = null, styles = startBook
 }
 
 /* 整本到齐：接在开头后面。目录、条数、已显示的卡片和打开着的大图都不动，搜索和目录补上后来的结果。 */
+const headTimings = new WeakMap();
 let headSearchSettle = null;   // 只查了开头的搜索不算数，等整本查过再记
 async function landWholeBook(head, full, isCurrent, signal) {
   let preparedSizes = null;
@@ -893,6 +904,7 @@ async function landWholeBook(head, full, isCurrent, signal) {
     // 画风接近的画师要整份资料才列得出来
     if ($('#lightbox')?.classList.contains('is-artist')) renderArtistProfile(state.lightbox.entry);
   }
+  headTimings.get(head)?.('full', state.list.length > 0);
   announceCodexLoaded(full);
   return true;
 }
@@ -902,6 +914,7 @@ setHeadActions({
   land: landWholeBook,
   changed: head => {
     if (state.codex !== head) return;
+    if (head._head.status === 'failed') headTimings.get(head)?.('incomplete', state.list.length > 0);
     applyFilter({ transition: 'blocking', preserveAnchor: true, ...(headSearchSettle && { onSearchSettled: headSearchSettle }) });
   },
 });
@@ -943,6 +956,9 @@ export async function loadCodex(id, options = {}) {
   if (options.signal?.aborted) cancel();
   const wasSwitching = Boolean(state.codex);
   const interactive = wasSwitching && !options.isCurrent && options.transition !== 'none';
+  const timing = options.viewTiming || beginSiteViewTiming(options.userSwitch ? 'switch' : null);
+  let rendered = false;
+  if (timing) options = { ...options, viewTiming(status, rows) { rendered = true; timing(status, rows); } };
   const dismiss = interactive ? showBookPending(meta, controller) : () => {};
   const timeout = setTimeout(() => controller.abort(new DOMException('读取法典超时', 'TimeoutError')), 45000);
   setLoading('');
@@ -976,6 +992,7 @@ export async function loadCodex(id, options = {}) {
   } catch (ex) {
     if (seq === codexLoadSeq && options.isCurrent?.() !== false) {
       if (controller.signal.aborted && controller.signal.reason?.name !== 'TimeoutError') return;
+      timing?.(controller.signal.aborted || ex?.name === 'TimeoutError' ? 'timeout' : 'failed');
       if (!controller.signal.aborted) console.error(ex);
       const message = controller.signal.aborted ? '法典加载超时' : '法典加载失败';
       if (wasSwitching) {
@@ -986,6 +1003,7 @@ export async function loadCodex(id, options = {}) {
       } else setLoading(message + '，刷新页面重试');
     }
   } finally {
+    if (!rendered) timing?.('cancel');
     clearTimeout(timeout);
     dismiss();
     options.signal?.removeEventListener('abort', cancel);
@@ -1121,6 +1139,10 @@ export async function openFavoritesView(options = {}) {
   const controller = new AbortController();
   favoritesLoad = controller;
   const { signal } = controller;
+  const timing = beginSiteViewTiming(options.isCurrent ? null : 'fav');
+  const timeSnapshot = snapshot => timing?.(snapshot._favoritesPendingSources ? 'partial'
+    : snapshot._favoritesFailedCount ? 'incomplete' : 'full', state.list.length > 0);
+  if (timing) signal.addEventListener('abort', () => timing('cancel'), { once: true });
   const seq = ++codexLoadSeq;
   const current = () => !signal.aborted && seq === codexLoadSeq && options.isCurrent?.() !== false;
   // 与普通换书共用等待逻辑，旧搜索不能在等待中反过来取消收藏。
@@ -1146,7 +1168,10 @@ export async function openFavoritesView(options = {}) {
       if (signal.aborted) return;
       codex = snapshot;
       firstReady(snapshot);
-      if (landed && state.favoritesView) updateFavoriteSources(snapshot);
+      if (landed && state.favoritesView) {
+        updateFavoriteSources(snapshot);
+        timeSnapshot(snapshot);
+      }
     };
     const done = buildFavoritesCodex({ signal, onProgress: progressive ? publish : null });
     await Promise.race([first, done.then(publish)]);
@@ -1196,7 +1221,9 @@ export async function openFavoritesView(options = {}) {
       return commitCodexView(seq, options, render);
     }, { wasSwitching, transition: options.transition, isCurrent: current });
     if (landed) {
+      timeSnapshot(codex);
       void done.catch(error => {
+        if (!signal.aborted) timing?.('failed');
         if (!signal.aborted) console.warn('收藏来源加载中断', error);
       }).finally(() => { if (favoritesLoad === controller) favoritesLoad = null; });
       // 首批等待时仍能在原列表点星。补齐期间新增的键，取消的键已由当前收藏库过滤。
@@ -1207,6 +1234,7 @@ export async function openFavoritesView(options = {}) {
     }
   } catch (ex) {
     if (current()) {
+      timing?.(ex?.name === 'TimeoutError' ? 'timeout' : 'failed');
       console.error(ex);
       setLoading('加载失败，刷新页面重试');
     }
@@ -1286,6 +1314,7 @@ export async function openSiteSearchView(options = {}) {
   } catch (ex) {
     if (seq === codexLoadSeq && options.isCurrent?.() !== false) {
       console.error(ex);
+      options.onSearchSettled?.({ failed: true, active: true, valid: true, scope: 'site' });
       recordSiteEvent('frontend_error', 'search_data');
       setLoading('全站搜索加载失败，刷新页面重试');
     }
@@ -1363,7 +1392,7 @@ export async function openRelatedDirectory(item, options = {}) {
 }
 
 async function applyObservedSearch(options = {}) {
-  const onSearchSettled = beginSiteSearchObservation();
+  const onSearchSettled = beginSiteSearchObservation(options.startedAt, options.clearTiming, options.timingScope);
   return applySearch({ ...options, onSearchSettled });
 }
 
@@ -1567,6 +1596,7 @@ async function applyInteractiveSearch(options) {
     && (!feed || feed.current());
   const failure = error => {
     if (signal.aborted || error?.name === 'AbortError') return;
+    options.onSearchSettled?.({ failed: true, active: true, valid: true, scope: options.timingScope });
     console.error(error);
     recordSiteEvent('frontend_error', 'search_data');
     renderSearchStatus({ kind: 'error', message: '搜索加载失败，请重试。',
@@ -1791,10 +1821,14 @@ export function applyFilter(options = {}) {
   renderList(options);
   updateBlockingSummary(blockedCount);
   if (isHeadCodex(state.codex)) headSearchSettle = plan.hasActiveSearch ? options.onSearchSettled || null : null;
-  if (!searchZh?.pending && !incomplete) options.onSearchSettled?.({
+  const failed = state.codex?._favoritesFailedCount || state.codex?._head?.status === 'failed';
+  options.onSearchSettled?.({
     active: plan.hasActiveSearch, valid: !plan.hasErrors,
     hasResults: state.list.length > 0,
     scope: state.favoritesView ? 'favorites' : state.siteSearchView ? 'site' : 'codex',
+    ...(searchZh?.pending || pendingSources || (incomplete && !failed) ? { pending: true }
+      : failed ? { failed: true }
+      : state.codex?._siteSearchComplete === false || searchZh?.failed ? { degraded: true } : {}),
   });
 }
 

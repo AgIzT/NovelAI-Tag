@@ -31,6 +31,7 @@ echo     11. 回归验证         17. 工程自检
 echo     18. 画师挑选         19. 共创精选入典
 echo     20. 共创联调预览     21. 历史版本
 echo     22. 管理后台预览（从反馈进入）
+echo     23. 手机性能回归
 echo.
 echo   数据维护
 echo     14. 生成中文对照     15. 补译中文对照 ^(付费^)
@@ -67,6 +68,7 @@ if "%c%"=="19" goto act_community_nominations
 if "%c%"=="20" goto act_community_preview
 if "%c%"=="21" goto act_history
 if "%c%"=="22" goto act_feedback_preview
+if "%c%"=="23" goto act_performance
 if "%c%"=="0" goto end
 goto menu
 
@@ -148,6 +150,10 @@ goto menu
 
 :act_history
 call :window "fadian-history" "历史版本.bat"
+goto menu
+
+:act_performance
+call :run "手机性能回归.bat"
 goto menu
 
 :act_feedback_preview

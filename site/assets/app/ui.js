@@ -244,10 +244,10 @@ export function bindUI() {
     state.searchPlan = plan;
     return plan;
   };
-  const applySearchConditions = async ({ query = state.query, filterValues = state.searchFilterValues } = {}, { canonicalize = true } = {}) => {
+  const applySearchConditions = async ({ query = state.query, filterValues = state.searchFilterValues } = {}, { canonicalize = true, startedAt = performance.now() } = {}) => {
     uiActions.cancelSearchObservation();
     if (awaitingBook && !state.codex) {
-      earlySearch = () => applySearchConditions({ query, filterValues }, { canonicalize });
+      earlySearch = () => applySearchConditions({ query, filterValues }, { canonicalize, startedAt });
       return parseSearchQuery(query, filterValues);
     }
     const parentScrollY = Math.max(0, window.scrollY || 0);
@@ -273,6 +273,8 @@ export function bindUI() {
     const sessionId = state.searchHistorySessionId || getManagedHistoryEntry()?.sessionId || undefined;
     await uiActions.applySearch({
       interactive: true,
+      startedAt, clearTiming: previous && !next,
+      timingScope: state.favoritesView ? 'favorites' : state.searchScope === 'site' ? 'site' : 'codex',
       resetScroll: true,
       transition: next ? 'search' : 'route',
       historyMode,
@@ -333,7 +335,7 @@ export function bindUI() {
     });
   }
   let searchComposing = false;
-  const scheduleSearchInput = (value, { commitSyntax = /\s$/.test(String(value || '')) } = {}) => {
+  const scheduleSearchInput = (value, { commitSyntax = /\s$/.test(String(value || '')), startedAt = performance.now() } = {}) => {
     clearTimeout(st);
     st = setTimeout(() => {
       if (searchComposing || searchInput.value !== value) return;
@@ -347,7 +349,7 @@ export function bindUI() {
       } else if (!state.siteSearchView) {
         renderTree();
       }
-      void applySearchConditions({ query: value }, { canonicalize: commitSyntax || !pendingSyntax(value) });
+      void applySearchConditions({ query: value }, { canonicalize: commitSyntax || !pendingSyntax(value), startedAt });
     }, 180);
   };
   searchInput.addEventListener('compositionstart', () => {
@@ -360,7 +362,7 @@ export function bindUI() {
   searchInput.addEventListener('compositionend', e => {
     searchComposing = false;
     updateSearchClear();
-    scheduleSearchInput(e.currentTarget.value);
+    scheduleSearchInput(e.currentTarget.value, { startedAt: e.timeStamp });
   });
   searchInput.oninput = e => {
     keepDraft();
@@ -371,7 +373,8 @@ export function bindUI() {
       clearTimeout(st);
       return;
     }
-    scheduleSearchInput(e.target.value);
+    // 从本次输入发生算起，包括主线程等待和防抖。输入法组合中、被替换的输入不参与。
+    scheduleSearchInput(e.target.value, { startedAt: e.timeStamp });
   };
   searchInput.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || searchComposing || event.isComposing) return;
