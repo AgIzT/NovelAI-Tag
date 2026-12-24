@@ -31,7 +31,7 @@ export function createImageQueue(p, prepare = prepareImage) {
           const item = { ...imageDraft(file, data.detected, p.context), ...data, file, url: URL.createObjectURL(data.blob) };
           if (!p.files.length) {
             p.shared = { title: item.title, category: item.category };
-            p.negativeOpen = !item.prompt || Boolean(p.context.prompt && p.context.prompt !== item.prompt);
+            p.negativeOpen = Boolean(p.context.prompt && p.context.prompt !== item.prompt);
           }
           p.files.push(item);
           p.error = problems.join('；');

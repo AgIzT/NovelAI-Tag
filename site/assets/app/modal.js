@@ -153,8 +153,8 @@ export function trapFocus(ev, root) {
 
 // 弹窗可以叠放，关掉最上层时，下面仍显示的面板也需要提示条让位。
 function syncBottomDialog(mask) {
-  if (!mask.matches?.('.acct-modal-mask,.community-action-mask,.favorites-backup-mask')) return;
-  const open = document.querySelector('.acct-modal-mask.show,.community-action-mask.show,.favorites-backup-mask.show');
+  if (!mask.matches?.('.acct-modal-mask,.community-action-mask,.favorites-backup-mask,.favorites-quick-mask,.favorites-organize-mask')) return;
+  const open = document.querySelector('.acct-modal-mask.show,.community-action-mask.show,.favorites-backup-mask.show,.favorites-quick-mask.show,.favorites-organize-mask.show');
   document.body.classList.toggle('bottom-dialog-open', Boolean(open));
 }
 

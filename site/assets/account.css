@@ -720,10 +720,9 @@ body.dark .account-login-pill{background:rgba(255,255,255,.05);border-color:var(
 .acct-check{display:flex;align-items:flex-start;gap:8px;margin-top:11px;font-size:12.5px;cursor:pointer}
 .acct-check input{margin-top:3px;accent-color:var(--acct-danger)}
 
-/* 结果栏的「云端历史」跟着「备份与恢复」一起出现（备份按钮只在全部收藏里显示） */
+/* 收藏页头的「云端历史」与备份按钮同组。 */
 .favorites-view-backup-btn[hidden] ~ .favorites-cloud-history-btn{display:none !important}
 .favorites-cloud-history-btn{gap:6px}
-@media(max-width:390px){.favorites-cloud-history-btn{width:100%}}
 
 /* 收藏备份弹窗顶部的云同步节、设置抽屉的账号摘要与说明（去紫渐变大卡片，改点阵遥测条） */
 .favorites-cloud-section{margin-bottom:12px}

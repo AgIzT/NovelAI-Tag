@@ -22,16 +22,18 @@ async function toggle(index, button) {
       <section v-for="(row, i) in characters" :key="i" class="compose-char">
         <div class="compose-char-head">
           <b class="compose-char-label">{{ roleName(row, i) }}</b>
-          <button type="button" class="compose-char-neg-toggle" data-char-neg-toggle
+        <button type="button" class="compose-char-neg-toggle ui-press" data-char-neg-toggle
             :aria-expanded="expanded[i]" @click="toggle(i, $event.currentTarget)">
             {{ row.negative?.trim() ? '负面 · 已填' : '＋ 负面' }}
           </button>
         </div>
-        <textarea rows="3" class="compose-char-prompt sleek-scroll" :aria-label="roleName(row, i) + ' 正向'"
+        <textarea rows="2" class="compose-text compose-char-prompt sleek-scroll" :aria-label="roleName(row, i) + ' 正向'"
           :data-char-index="i" data-char-field="prompt" :maxlength="LIMITS.prompt" :disabled="disabled" v-model="row.prompt"></textarea>
-        <textarea rows="2" class="compose-char-neg sleek-scroll" :aria-label="roleName(row, i) + ' 负面'"
-          :data-char-index="i" data-char-field="negative" :maxlength="LIMITS.negative" :disabled="disabled"
-          :placeholder="'可选：' + roleName(row, i) + ' 负面词'" :hidden="!expanded[i]" v-model="row.negative"></textarea>
+        <div class="compose-reveal" :inert="!expanded[i]"><div>
+          <textarea rows="2" class="compose-text compose-char-neg sleek-scroll" :aria-label="roleName(row, i) + ' 负面'"
+            :data-char-index="i" data-char-field="negative" :maxlength="LIMITS.negative" :disabled="disabled"
+            :placeholder="'可选：' + roleName(row, i) + ' 负面词'" v-model="row.negative"></textarea>
+        </div></div>
       </section>
     </div>
   </div>

@@ -45,7 +45,6 @@ LOCAL_CSS = """
 body.local-edition #globalReportBtn,
 body.local-edition #groupMenuBtn,
 body.local-edition #groupPanel,
-body.local-edition .more-item[href*="github.com/AgIzT/NovelAI-Tag"],
 body.local-edition #announcementsBtn,
 body.local-edition #announcementsFeedbackLink,
 body.local-edition #announcementsPanel,

@@ -144,6 +144,11 @@ export async function onRequestGet(context = {}) {
   const view = query?.get('view');
   const bucket = env.STRINGS_BUCKET;
   const key = 'community/community.json';
+  // 从法典返图时还没打开绘集，只取投稿表单用的两个设置。常规轮询仍只查版本。
+  if (bucket && view === 'meta' && query.get('topic') === '1') {
+    const [nsfwZone, topic] = await Promise.all([nsfwZoneEnabled(env), readTopic(bucket).catch(() => null)]);
+    return json({ available: true, nsfwZone, topic });
+  }
   if (usesProductionCatalog(env)) {
     if (view === 'meta') {
       return json({ available: true, metaStamp: '', revision: '', nsfwZone: await nsfwZoneEnabled(env) });

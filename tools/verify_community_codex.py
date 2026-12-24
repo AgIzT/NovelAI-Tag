@@ -59,6 +59,7 @@ class Fixtures:
     original = copy.deepcopy(entries)
     requests = []
     submitted = None
+    uploads = {}
     fail_api = False
     limit_likes = False
 
@@ -151,10 +152,22 @@ class Handler(SimpleHTTPRequestHandler):
     def mutate(self):
         path = urlparse(self.path).path
         Fixtures.requests.append((self.command, path))
+        if path == '/api/submit-upload' and self.command in ('POST', 'PUT'):
+            key = self.headers['Idempotency-Key']
+            body = self.rfile.read(int(self.headers['Content-Length']))
+            if self.command == 'POST':
+                image, = json.loads(body)['images']
+                Fixtures.uploads[key] = {'0.preview': image['preview'], '0.original': image['original']}
+                return self.reply({'ok': True, 'missing': list(Fixtures.uploads[key])})
+            part = self.headers['X-Upload-Part']
+            meta = Fixtures.uploads[key][part]
+            assert len(body) == meta['size'] and hashlib.sha256(body).hexdigest() == meta['sha256']
+            del Fixtures.uploads[key][part]
+            return self.reply({'ok': True})
         if self.command == 'POST' and path == '/api/submit':
             body = self.rfile.read(min(int(self.headers.get('Content-Length', 0)), 1024 * 1024))
-            Fixtures.submitted = {'hasImages': b'name="images"' in body,
-                                  'hasOriginals': b'name="originals"' in body,
+            assert not Fixtures.uploads[self.headers['Idempotency-Key']]
+            Fixtures.submitted = {'uploaded': b'name="uploaded"\r\n\r\n1' in body,
                                   'hasImagesMeta': b'name="imagesMeta"' in body,
                                   'hasNsfw': b'name="nsfw"' in body,
                                   'bytes': len(body)}
@@ -188,7 +201,10 @@ def main():
     results = []
     try:
         cdp = CDP(page_ws_url(port))
+        cdp.command('Page.bringToFront')
         cdp.command('Runtime.enable')
+        cdp.command('Network.enable')
+        cdp.command('Network.setBlockedURLs', {'urls': ['https://*']})
         disable_motion(cdp)
         install_error_capture(cdp)
         # 在数据源获取 Date.now 引用之前安装夹具时钟。只推进读缓存和聚焦冷却用的墙钟，
@@ -263,6 +279,9 @@ def main():
         def wait_state(expression, label):
             return wait_for(cdp, f"(async()=>{{const{{state}}=await import('/assets/app/state.js');return {expression};}})()", label)
 
+        params_toggle = '#communityHubNav [data-hub-filter="params"]'
+        category_arrow = '#hubCategoryTree [data-hub-expand]'
+
         def selector_check():
             viewport(1440, 1000)
             visit('?c=sample')
@@ -278,9 +297,27 @@ def main():
             assert cdp.eval("!document.querySelector('.hub-card :is(.zoom-btn,.copy-all,.copy-negative,.report-card-btn,.hide-card-btn)')")
             assert cdp.eval("Boolean(document.querySelector('.hub-card .card-foot .hub-card-like'))")
             screenshot(cdp, OUT, 'desktop-main')
-            click('#communityHubNav [data-hub-filter="category"][data-value="构图动作"]')
-            wait_state("state.list.length === 2 && state.list.every(entry=>entry.path[0] === '构图动作')", 'flat community category filter')
-            click('#communityHubNav [data-hub-filter="category"][data-value="构图动作"]')
+            assert cdp.eval("""(() => {
+                const list = document.querySelector('#hubCategoryChildren');
+                return document.querySelector('.hub-facet-sort + .hub-params + .hub-facet-categories')
+                  && document.querySelector('#hubCategoryTree [data-hub-expand]').ariaExpanded === 'false'
+                  && list.inert && !list.offsetHeight && list.children.length
+                  && !document.querySelector('#communityCodexActions [data-hub-filter="params"]');
+            })()""")
+            click(category_arrow)
+            assert cdp.eval("document.querySelector('#hubCategoryChildren').offsetHeight > 0")
+            click('#hubCategoryChildren [data-value="构图动作"]')
+            wait_state("state.list.length === 2 && state.list.every(entry=>entry.path[0] === '构图动作')", 'child category filter')
+            click(category_arrow)
+            assert cdp.eval("document.querySelector('#hubCategoryChildren').inert && new URL(location).searchParams.get('cat') === '构图动作'")
+            click('.hub-params')
+            wait_state("state.list.length === 0", 'params intersect category while folded')
+            assert cdp.eval("document.querySelector('#hubCategoryChildren').inert")
+            click('#hubCategoryTree [data-value=""]')
+            wait_state("state.list.length === 1 && state.list[0].id === 'qa-community-001'", 'all clears only category')
+            assert cdp.eval("!document.querySelector('#hubCategoryChildren').inert")
+            screenshot(cdp, OUT, 'desktop-categories')
+            click(params_toggle)
             click('#communityHubNav [data-hub-filter="sort"][data-value="featured"]')
             wait_state("state.list.length === 1 && state.list[0].id === 'qa-community-001'", 'featured respects access')
             click('#masonry .card .card-img')
@@ -427,6 +464,37 @@ def main():
 
         check('per-image original status and action on desktop and mobile', original_status_check)
 
+        def campaign_filter_check():
+            original = copy.deepcopy(Fixtures.entries)
+            try:
+                Fixtures.entries[0]['tags'].append('雾中街景')
+                Fixtures.entries[1]['tags'].append('雾中街景')
+                campaign = '#communityHubNav [data-hub-filter="topic"]'
+                visit('?c=community&tag=雾中街景&params=1')
+                wait_state("state.list.length === 1 && state.list[0].id === 'qa-community-001'", 'campaign and params intersect')
+                assert cdp.eval("""(() => {
+                    const topic = document.querySelector('#communityHubNav [data-hub-filter="topic"]');
+                    return topic?.matches(':first-child[aria-pressed="true"]')
+                      && topic.closest('section').querySelector('h3').textContent === '话题标签'
+                      && document.querySelectorAll('#communityHubNav [data-value="雾中街景"]').length === 1;
+                })()""")
+                assert cdp.eval(f"""document.querySelector('{params_toggle}').checked""")
+                click('.hub-active [data-hub-reset]')
+                wait_state("state.list.length === 5", 'reset clears both filters')
+                click(campaign)
+                wait_state("state.list.length === 2", 'campaign from sidebar')
+                assert cdp.eval("""document.querySelector('.hub-topic [data-hub-filter="topic"]').ariaPressed === 'true'""")
+                click(params_toggle)
+                wait_state("state.list.length === 1", 'params within campaign')
+                click('.hub-topic [data-hub-filter="topic"]')
+                assert cdp.eval(f"""document.querySelector('{campaign}').ariaPressed === 'false'""")
+                assert cdp.eval("document.querySelector('.hub-active').innerText.includes('含原图参数') && !document.querySelector('.hub-spotlight').hidden")
+                assert list_ids() == [ENTRY_ID]
+            finally:
+                Fixtures.entries = original
+
+        check('params toggle and campaign facet share state with URL, banner and reset', campaign_filter_check)
+
         def derived_params_check():
             original = copy.deepcopy(Fixtures.entries)
             try:
@@ -434,8 +502,9 @@ def main():
                 Fixtures.entries[2]['images'][0]['params'] = {'source': 'NovelAI', 'via': 'text', 'verified': True, 'derived': 'upscale'}
                 Fixtures.entries[3]['images'][0]['params'] = {'source': 'NovelAI', 'via': 'text', 'verified': False}
                 visit('?c=community&qa=derived-params')
-                click('#communityHubNav [data-hub-filter="params"]')
+                click(params_toggle)
                 wait_state("state.list.length === 3", 'params filter includes direct, inpaint and upscale')
+                assert cdp.eval(f"""document.querySelector('{params_toggle}').checked && new URL(location).searchParams.get('params') === '1'""")
                 assert set(list_ids()) == {'qa-community-001', 'qa-community-002', 'qa-community-003'}, list_ids()
                 card_badges = cdp.eval("""(() => {
                     const out = {};
@@ -449,8 +518,9 @@ def main():
                     'qa-community-002': '✦ 参数',
                     'qa-community-003': '✦ 参数',
                 }, card_badges
-                click('#communityHubNav [data-hub-filter="params"]')
+                click(params_toggle)
                 wait_state("state.list.length === 5", 'params filter cleared')
+                assert cdp.eval(f"""!document.querySelector('{params_toggle}').checked && !new URL(location).searchParams.has('params')""")
                 for entry_id, expected_badge, is_derived, expected_tip, expected_status, expected_action in [
                     ('qa-community-002', '原图 · 重绘', True, '经重绘/图生图，保留 NAI V5 生成参数（无法单图复刻）', '原图 ✓', '查看原图'),
                     ('qa-community-003', '原图 · 放大', True, '经放大处理，保留 NAI V5 生成参数', '原图 ✓', '查看原图'),
@@ -534,6 +604,40 @@ def main():
             assert ENTRY_ID in list_ids()
             assert '社区绘集' in cdp.eval('document.body.innerText')
             screenshot(cdp, OUT, 'desktop-favorites')
+            viewport(390, 844)
+            settle(cdp, 450)
+            assert cdp.eval("""(() => {
+                const wrap = document.querySelector('.hub-card.favorite-library-card .card-img-wrap');
+                const star = wrap.querySelector('.fav-btn'), pick = wrap.querySelector('.favorite-organize-button');
+                const hit = el => {
+                    const r = el.getBoundingClientRect();
+                    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+                };
+                return hit(star) && hit(pick) && pick.getBoundingClientRect().right <= star.getBoundingClientRect().left;
+            })()"""), 'mobile gallery shortcut and star must be separate hit targets'
+            screenshot(cdp, OUT, 'mobile-gallery-favorite')
+            click('.favorite-organize-button')
+            wait_for(cdp, "Boolean(document.querySelector('#favoritesOrganize.is-shortcut.show [data-quick-pick]'))", 'mobile gallery quick menu')
+            screenshot(cdp, OUT, 'mobile-gallery-shortcut')
+            cdp.eval('history.back()')
+            wait_for(cdp, "document.querySelector('#favoritesOrganize').hidden", 'mobile back closes shortcut')
+            click('#menuBtn')
+            click('[data-folder-id="_unsorted"] .favorites-folder-open')
+            wait_state("state.favFolder === '_unsorted'", 'mobile unclassified')
+            click('.favorites-quick-start')
+            wait_for(cdp, "document.querySelector('#favoritesQuick.show .fq-preview img')?.naturalWidth > 0", 'cross-codex review image')
+            screenshot(cdp, OUT, 'mobile-gallery-quick')
+            click('.fq-skip')
+            assert cdp.eval("!document.querySelector('.fq-again').hidden")
+            click('.fq-again')
+            click('.fq-folder')
+            wait_state("state.list.length === 0", 'last item filed')
+            click('.fq-undo')
+            wait_state("state.list.length === 1", 'undo after last item')
+            click('.fq-close')
+            viewport(1440, 1000)
+            settle(cdp, 400)
+            click('[data-folder-id=""] .favorites-folder-open')
             click('#favoritesViewBackupBtn')
             backup = json.dumps({'format': 'novelai-tag-favorites', 'version': 1,
                                  'favorites': {'atlas': [], 'community': ['qa-community-002']}})
@@ -551,7 +655,7 @@ def main():
             visit()
             click('#communityCodexActions [data-open-submit]')
             wait_for(cdp, "document.querySelector('#submitMask')?.classList.contains('show')", 'submission form')
-            assert cdp.eval("!document.querySelector('#subNsfw') && !!document.querySelector('.compose-nsfw-note')?.offsetWidth && !document.querySelector('#subName') && !document.querySelector('#subAuthorUrl') && !!document.querySelector('#subByline') && !!document.querySelector('#subComment')")
+            assert cdp.eval("!document.querySelector('#subNsfw') && !!document.querySelector('.compose-nsfw-note')?.offsetWidth && !!document.querySelector('#subComment')")
             screenshot(cdp, OUT, 'desktop-submit')
             assert cdp.eval("document.querySelector('#subWork').hidden && !document.querySelector('#subConsent').checked")
             click('[data-close-submit]')
@@ -571,13 +675,21 @@ def main():
               const files=new DataTransfer();files.items.add(new File([blob],'fixture.png',{type:'image/png'}));
               const input=document.querySelector('#subFile');input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()""")
             wait_for(cdp, "document.querySelectorAll('.sub-preview').length === 1", 'upload preview')
+            assert cdp.eval("!document.querySelector('#subName') && !document.querySelector('#subAuthorUrl') && !!document.querySelector('#subByline')")
             cdp.eval("""(()=>{for (const [id,value] of Object.entries({subPrompt:'abstract landscape, soft lighting',
               subTitle:'本地验收投稿',subComment:'仅发送给回环夹具服务器。'})) {
               const el=document.getElementById(id);el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));}
               document.getElementById('subConsent').click();})()""")
             click('#subGo')
+            wait_for(cdp, """document.querySelector('#subModel[aria-invalid="true"]') &&
+                     document.querySelector('#subErr').textContent.includes('不指定')""", 'confirm model first')
+            assert cdp.eval("document.activeElement === document.getElementById('subModel')"), cdp.eval("document.activeElement.outerHTML.slice(0, 160)")
+            assert not Fixtures.uploads and not Fixtures.submitted
+            click('#subModel')
+            click('#submitMask .compose-choice-empty')
+            click('#subGo')
             wait_for(cdp, "!document.querySelector('#subSuccess').hidden", 'submission success')
-            assert Fixtures.submitted and all(Fixtures.submitted[key] for key in ['hasImages', 'hasOriginals', 'hasImagesMeta', 'hasNsfw'])
+            assert Fixtures.submitted and all(Fixtures.submitted[key] for key in ['uploaded', 'hasImagesMeta', 'hasNsfw'])
             click('#subSuccess [data-my-submissions-open]')
             wait_for(cdp, "document.querySelector('#mySubmissionsPanel')?.classList.contains('show')", 'success to owned panel')
             assert cdp.eval("!(history.state.layers||[]).some(layer=>layer.id==='submitMask')")
@@ -668,6 +780,15 @@ def main():
             assert cdp.eval('document.documentElement.scrollWidth <= innerWidth + 1')
             screenshot(cdp, OUT, 'mobile-main')
             assert cdp.eval("document.querySelector('#communityHubEntry')?.getBoundingClientRect().width > 0")
+            click('[data-hub-drawer]')
+            assert cdp.eval("document.querySelector('#hubCategoryChildren').inert && document.querySelector('.hub-params').offsetHeight >= 44")
+            click('.hub-params')
+            wait_state("state.list.length === 1", 'mobile params switch in sidebar')
+            screenshot(cdp, OUT, 'mobile-params')
+            click('#menuBtn')
+            click('#communityMobileCats [data-value="构图动作"]')
+            assert cdp.eval("""document.querySelector('#hubCategoryChildren [data-value="构图动作"]').ariaPressed === 'true'
+                && !document.querySelector('#hubCategoryChildren').inert""")
             visit(f'?c=community&entry={ENTRY_ID}&image=2')
             wait_state('state.lightbox.index === 1', 'mobile second image')
             screenshot(cdp, OUT, 'mobile-lightbox')

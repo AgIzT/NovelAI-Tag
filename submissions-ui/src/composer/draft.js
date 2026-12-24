@@ -36,7 +36,7 @@ export function byline(p, displayName) {
   return { name, note, avatar: named ? user : {}, login: available && !user, signedIn: Boolean(user) };
 }
 
-// 从法典直接投稿只读取分区开关，无需下载绘集列表。
+// 从法典直接投稿只读取分区开关和本期征集，无需下载绘集列表。
 export async function refreshZone(source, sync) {
   if (source.peek()) return;
   try { await source.readMeta(); sync(); } catch { /* 沿用已有分区状态。 */ }

@@ -211,6 +211,7 @@ export function createCommunitySource({
   let loadedAt = 0;
   let pending = null;
   let metaNsfwZone = null;
+  let metaTopic = null;
   let metaLoadedAt = 0;
   let metaPending = null;
   let actorKnownAbsent = false;
@@ -235,13 +236,14 @@ export function createCommunitySource({
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8_000);
     try {
-      const response = await fetcher(apiUrl('?view=meta'),
+      const response = await fetcher(apiUrl(cached ? '?view=meta' : '?view=meta&topic=1'),
         { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
       if (!response.ok) throw new Error(`社区状态检查失败 (${response.status})`);
       const raw = await response.json();
       if (raw?.available !== true) throw new Error('社区状态暂不可用');
       const nsfwZone = raw.nsfwZone === true;
       metaNsfwZone = nsfwZone;
+      if ('topic' in raw) metaTopic = raw.topic;
       metaLoadedAt = now();
       return {
         metaStamp: String(raw.metaStamp || ''),
@@ -370,6 +372,7 @@ export function createCommunitySource({
       return cached;
     } catch (error) {
       cached = null;
+      metaTopic = null;
       publicRaw = null;
       publicEtag = '';
       lastLikedKey = '';
@@ -402,6 +405,7 @@ export function createCommunitySource({
   return {
     peek: () => cached,
     peekNsfwZone: () => (cached ? cached.communityFeatures?.nsfwZone === true : metaNsfwZone === true),
+    peekTopic: () => cached ? cached.topic : metaTopic,
     async readMeta({ force = false, signal } = {}) {
       signal?.throwIfAborted();
       if (!force && cached && now() - loadedAt < COMMUNITY_FULL_REFRESH_MS) {

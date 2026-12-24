@@ -4,13 +4,14 @@ import { normalizeEmail, signIn } from '@site/app/account-client.js';
 import { toast } from '@site/app/feedback.js';
 import { shakeInvalid } from '@site/app/ui-motion.js';
 import { prepareVerification, sendLoginCode } from './login-code.js';
-import { useAccount, useCountdown } from './context.js';
+import { isAccountPreview, useAccount, useCountdown } from './context.js';
 import ActionButton from './ActionButton.vue';
 import DialogHead from './DialogHead.vue';
 import OtpInput from './OtpInput.vue';
 
 const props = defineProps({ email: String });
 const host = useAccount();
+const preview = isAccountPreview();
 const email = ref(props.email || '');
 const input = ref(null), human = ref(null), otp = ref(null);
 const receiving = ref(false), sending = ref(false), verifying = ref(false);
@@ -26,7 +27,7 @@ onMounted(() => {
 
 function changeEmail() { host.login({ email: email.value }); }
 
-async function send() {
+async function send(alreadySent = false) {
   if (sending.value || verifying.value || left.value) return;
   const address = normalizeEmail(email.value);
   if (!address) {
@@ -35,8 +36,9 @@ async function send() {
     input.value.focus();
     return;
   }
-  sending.value = true;
   error.value = '';
+  if (preview && alreadySent) return receive(address, 60);
+  sending.value = true;
   let seconds;
   try {
     const sent = await sendLoginCode(address, human.value, host.signal);
@@ -53,6 +55,10 @@ async function send() {
       return;
     }
   } finally { sending.value = false; }
+  await receive(address, seconds);
+}
+
+async function receive(address, seconds) {
   email.value = address;
   receiving.value = true;
   host.label('accountCodeTitle');
@@ -81,9 +87,9 @@ async function verify(digits) {
 
 <template>
   <template v-if="!receiving">
-    <DialogHead id="accountLoginTitle" title="登录账号">跨设备同步收藏与管理共创投稿。</DialogHead>
+    <DialogHead id="accountLoginTitle" title="登录账号">{{ preview ? '本地预览会同步正式账号的收藏和资料。' : '跨设备同步收藏与管理共创投稿。' }}</DialogHead>
     <div class="acct-modal-body">
-      <form data-login-form novalidate @submit.prevent="send">
+      <form data-login-form novalidate @submit.prevent="send()">
         <label class="acct-field-label" for="accountEmailInput">邮箱地址</label>
         <input id="accountEmailInput" ref="input" v-model="email" class="panel-input" type="email"
           autocomplete="email" inputmode="email" placeholder="name@example.com" :readonly="sending" />
@@ -95,6 +101,8 @@ async function verify(digits) {
             {{ sending ? '正在发送验证码…' : '发送 6 位验证码' }}
           </ActionButton>
         </div>
+        <p v-if="preview" class="inline-hint">本地人机验证失败时，可在<a class="text-link" href="https://novelai.quicktagcloud.com/" target="_blank" rel="noopener">正式站</a>用同一邮箱完成验证并发码，再回到这里<button
+          class="text-link" type="button" :disabled="sending" @click="send(true)">输入已收到的验证码</button>。</p>
       </form>
     </div>
   </template>
@@ -106,7 +114,7 @@ async function verify(digits) {
       <p class="inline-error" role="alert" data-error :hidden="!error">{{ error }}</p>
       <div class="acct-row">
         <span class="inline-hint">验证码在邮件标题里，10 分钟内有效。</span>
-        <button class="text-link" type="button" data-resend :disabled="!!left || sending || verifying" @click="send">
+        <button class="text-link" type="button" data-resend :disabled="!!left || sending || verifying" @click="send()">
           {{ left ? left + ' 秒后重发' : '重新发送' }}
         </button>
       </div>

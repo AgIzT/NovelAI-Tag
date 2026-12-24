@@ -246,13 +246,7 @@ label.favorites-backup-file:has(+ .favorites-backup-file-input:focus-visible){ou
 
 /* 全部收藏结果栏入口：场景内一级操作；普通法典隐藏，移动端单独占一行。 */
 /* 场景内一级操作：形制仍是 .bar-btn，只把底色抬成 accent 淡底以示强调。 */
-.favorites-view-backup-btn{
-  margin-left:auto;gap:7px;
-  border-color:color-mix(in srgb,var(--accent) 28%,var(--line));
-  background:var(--accent-soft);color:var(--accent);
-}
-.favorites-view-backup-btn:hover{translate:0 -1px}
-.favorites-view-backup-icon{font-size:15px;line-height:1}
+.favorites-view-backup-icon{width:16px;height:16px;flex:none}
 
 /* 社区绘集结果栏入口；独立一行容器可换行，不占顶栏空间。 */
 .community-result-row{
@@ -315,7 +309,6 @@ label.favorites-backup-file:has(+ .favorites-backup-file-input:focus-visible){ou
   .favorites-backup-stats{gap:7px}
   .favorites-backup-stats>div{padding:9px}
   .favorites-backup-stats strong{font-size:19px}
-  .favorites-view-backup-btn{width:100%;margin-left:0}
 }
 
 @media(prefers-reduced-motion:reduce){

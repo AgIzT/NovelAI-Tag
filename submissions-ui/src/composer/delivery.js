@@ -5,6 +5,7 @@ import { state } from '@site/app/state.js';
 import { loginForSubmissions, submissionAccountState } from '@site/app/account-slots.js';
 import { claimOutcomeLabel, claimOwnerRecords } from '@site/community/owner-records.js';
 import { LIMITS, NSFW_ZONE_LOGIN_REQUIRED, SUBMIT_DISABLED } from '@site/community/constants.js';
+import { needsModelChoice } from '@site/community/compose-core.js';
 import { dailyReminder, sendDraft } from '@site/community/compose-send.js';
 
 export function createDelivery(p, root, bridge, reset, focus) {
@@ -21,7 +22,7 @@ export function createDelivery(p, root, bridge, reset, focus) {
     return {};
   }
   function clearInvalid(event) {
-    if (event.target.hasAttribute('aria-invalid')) { p.invalid = null; p.error = ''; }
+    if (event.target.getAttribute('aria-errormessage') === 'subErr') { p.invalid = null; p.error = ''; }
   }
   function validate(account) {
     p.invalid = null;
@@ -34,14 +35,21 @@ export function createDelivery(p, root, bridge, reset, focus) {
       p.invalid = { name:'consent' };
       return '请确认作品为本人生成或已获授权同意公开展示';
     }
-    const index = p.files.findIndex(item => !item.submitted &&
-      (!item.prompt.trim() || item.prompt.length > LIMITS.prompt || item.negative.length > LIMITS.negative));
-    if (index < 0) return '';
-    p.activeIndex = index;
-    const name = p.current.negative.length > LIMITS.negative ? 'negative' : 'prompt';
-    if (name === 'negative') p.negativeOpen = true;
-    p.invalid = { name, key:p.current.requestKey };
-    return '请核对图 ' + (index + 1) + ' 的正负提示词，正向必填且每项最多 ' + LIMITS.prompt + ' 字';
+    for (const [index, item] of p.files.entries()) {
+      if (item.submitted) continue;
+      const name = item.negative.length > LIMITS.negative ? 'negative'
+        : !item.prompt.trim() || item.prompt.length > LIMITS.prompt ? 'prompt'
+        : needsModelChoice(item) ? 'model' : '';
+      if (!name) continue;
+      p.activeIndex = index;
+      if (name === 'negative') p.negativeOpen = true;
+      p.invalid = { name, key: item.requestKey };
+      if (name === 'model') {
+        return (p.files.length > 1 ? '图 ' + (index + 1) + '：' : '') + '请选择所用模型，或选择「不指定」';
+      }
+      return '请核对图 ' + (index + 1) + ' 的正负提示词，正向必填且每项最多 ' + LIMITS.prompt + ' 字';
+    }
+    return '';
   }
 
   function finish() {
@@ -71,8 +79,6 @@ export function createDelivery(p, root, bridge, reset, focus) {
       await nextTick();
       if (!p.invalid || !bridge.active()) return;
       const field = root.querySelector('[aria-invalid="true"]');
-      const fold = field?.closest('details');
-      if (fold) fold.open = true;
       field?.focus();
       shakeInvalid(field?.closest('#subConsentWrap') || field);
       return;

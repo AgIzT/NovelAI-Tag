@@ -41,9 +41,21 @@ async page => {
     });
     await tab.locator('#subPrompt').fill('blue sky, clouds, landscape');
     await tab.locator('#subTitle').fill('本机联调 · 晴空');
-    await tab.getByText('创作说明与话题', { exact: true }).click();
+    await tab.locator('[aria-controls="subCommentBody"]').click();
     await tab.locator('#subComment').fill('只在本地演示库中流转。');
     await tab.locator('#subConsentWrap').click();
+    await tab.locator('#subGo').click();
+    const model = tab.locator('#subModel');
+    await tab.locator('#subModel[aria-invalid=true]:focus').waitFor();
+    check((await tab.locator('#subErr').innerText()).includes('不指定'), '未提示作者确认模型');
+    await model.click();
+    check(!await tab.locator('.compose-choice-menu [aria-selected=true]').count(), '不应默认选中不指定');
+    await tab.keyboard.press('Escape');
+    check(await model.getAttribute('aria-invalid') === 'true', '关闭菜单不算确认');
+    await model.click();
+    await tab.locator('.compose-choice-empty').click();
+    check(await model.innerText() === '不指定' && !await model.getAttribute('aria-invalid') &&
+      !await tab.locator('#subErr').innerText(), '主动选择不指定后没有更新按钮或清除提示');
     await tab.locator('#subGo').click();
     await tab.locator('#subSuccess [data-my-submissions-open]').click();
     const card = panel.locator('button.msb-card');

@@ -156,17 +156,13 @@ body.search-filters-open .topbar{transform:none}
 .more-group+.more-group{margin-top:6px;padding-top:6px;border-top:1px solid var(--popover-line)}
 /* 深浅色与设置只在窄屏收进菜单，桌面整组隐藏，免得留下一条空分隔线。 */
 .more-group-compact{display:none}
-/* 源码入口频次最低，压成页脚行，不跟上面的功能项抢视觉重量。 */
-.more-item-slim{padding:7px 10px;color:var(--muted)}
-.more-item-slim svg{width:16px;height:16px}
-.more-item-slim b{font-size:12px;font-weight:600}
 /* 快捷键面板列的全是物理键（/ ? G Esc ←→），触屏设备没有键盘可按。 */
 @media (hover:none) and (pointer:coarse){
   #shortcutBtn{display:none}
 }
-/* 窄屏菜单以标题为主：说明文字一行省 15px，各项因此等高。 */
+/* 窄屏菜单只保留网页版本这一行小字。 */
 @media (max-width:600px){
-  .more-item small{display:none}
+  .more-item small:not(.more-version){display:none}
   /* 中转站在右下角有常驻悬浮按钮，还带在库条数角标；窄屏菜单里不再重复一行。 */
   #tagRelayMenuLink{display:none}
 }
@@ -1453,6 +1449,11 @@ html.motion-off .bwall-drift{display:none}
 }
 .chip-rail::-webkit-scrollbar{display:none}
 .chip-rail:empty{display:none}
+:is(.chip-rail,.favorites-sources){
+  overscroll-behavior-x:contain;touch-action:manipulation;user-select:none;-webkit-user-select:none;
+}
+:is(.chip-rail,.favorites-sources).is-dragging,
+:is(.chip-rail,.favorites-sources).is-dragging .rail-chip{cursor:grabbing}
 .rail-chip{
   flex:none;display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);
   background:var(--panel);color:var(--text);border-radius:999px;padding:7px 14px;font-size:13px;
@@ -2926,6 +2927,8 @@ body.dark .shortcut-list kbd{box-shadow:0 1px 0 rgba(255,255,255,.06),inset 0 -1
 
 /* 关于本站面板 */
 .about-panel{max-width:580px;padding-bottom:20px}
+.about-heading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+.about-repo{text-decoration:none}
 .about-brand-line{
   font-family:var(--font-display);font-size:20px;font-weight:900;letter-spacing:.6px;line-height:1.25;
 }
@@ -4284,7 +4287,7 @@ a.lightbox-credit:hover{text-decoration:underline}
     margin:0;padding:var(--card-fav-top) 0 0;border-radius:8px;scale:none;touch-action:manipulation;
   }
   body .masonry .card-title-row .fav-btn:active::before{scale:.88}
-  .masonry :is(.hide-card-btn,.card-actions,.zoom-btn,.favorite-organize-button),
+  .masonry :is(.hide-card-btn,.card-actions,.zoom-btn),
   .masonry .card-title-row :is(.badge-new,.badge-neg-chip,.badge-char-chip){display:none}
   body.density-standard .masonry .card-body{padding:10px 10px 8px;--card-title-action:41px;--card-fav-top:11px}
   body.density-standard .masonry .card-tags{font-size:11.5px;line-height:16px;padding:0 0 1px}

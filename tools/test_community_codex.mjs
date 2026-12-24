@@ -298,6 +298,10 @@ assert.deepEqual(derivedEntry.images[0].params, { source: 'NovelAI', via: 'text'
     now: () => clock,
     storage: null,
     fetcher: async (url) => {
+      if (url.endsWith('?view=meta&topic=1')) {
+        metaCalls += 1;
+        return { ok: true, json: async () => ({ ...metaState, topic: { tag: '远山', title: '本期远山' } }) };
+      }
       if (url.endsWith('?view=meta')) {
         metaCalls += 1;
         if (metaFail) throw new Error('meta offline');
@@ -316,6 +320,7 @@ assert.deepEqual(derivedEntry.images[0].params, { source: 'NovelAI', via: 'text'
   const probed = await metaSource.readMeta();
   assert.equal(probed.nsfwZone, true);
   assert.equal(metaSource.peekNsfwZone(), true);
+  assert.equal(metaSource.peekTopic().tag, '远山');
   assert.equal(metaCalls, 1);
   assert.equal(fullCalls, 0, 'readMeta 不得触发全量拉取');
   await metaSource.readMeta();
@@ -323,6 +328,7 @@ assert.deepEqual(derivedEntry.images[0].params, { source: 'NovelAI', via: 'text'
 
   // 首次全量加载后，checkMeta 仅调 ?view=meta；stamp 不变时不重拉全量。
   const snap1 = await metaSource.load();
+  assert.equal(metaSource.peekTopic(), snap1.topic);
   assert.equal(fullCalls, 1);
   assert.equal(snap1.communityMetaStamp, 'stamp-1');
   clock += COMMUNITY_META_POLL_MS;

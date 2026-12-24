@@ -2,8 +2,9 @@ import { state, ADULT_CONFIRMATION_STORAGE_KEY, DENSITY_PRESETS, DENSITY_STORAGE
 import { normalizeDensity, densityConfig, normalizeSearchScope, SIDEBAR_DRAWER_MEDIA } from './state.js';
 import { $, updateSearchClear, updateScrollProgress, prefersReducedMotion } from './utils.js';
 import { dismissToast, toast } from './feedback.js';
+import { pageVersion } from './page-version.js';
 import { readPreference, writePreference, writePreferences } from './preferences-storage.js';
-import { animateUi, setPanelOpen, settlePanelMotion, shakeInvalid } from './ui-motion.js';
+import { animateUi, bindChipRail, setPanelOpen, settlePanelMotion, shakeInvalid } from './ui-motion.js';
 import { ATLAS_ICONS, pulseIcon } from './icons.js';
 import { bindRecentClearConfirm } from './recent-clear-confirm.js';
 import { setPageGlowEnabled, syncPageGlow } from './page-glow.js';
@@ -799,6 +800,12 @@ export function bindUI() {
 
   const moreBtn = $('#moreBtn');
   const moreMenu = $('#moreMenu');
+  const aboutSub = $('#aboutMenuSub');
+  const version = pageVersion();
+  if (aboutSub && version) {
+    aboutSub.textContent = `网页版本 ${version}`;
+    aboutSub.classList.add('more-version');
+  }
   // 账号卡（≤900px 出现在菜单顶部）里的按钮也参与上下键切换。
   const moreItems = () => [...moreMenu.querySelectorAll('.more-item, .more-account-card button')]
     .filter(item => item.offsetParent !== null);
@@ -1388,22 +1395,12 @@ export function bindUI() {
     }
   });
 
-  /* 分类轨道：纵向滚轮转横向滚动。只在分类真放不下、而且这个方向还能滚时才接管：
-     宽屏上分类常常一行放得下，滚到头时也一样，这时还拦着，鼠标停在这一行整页就滚不动。
-     触控板横向手势浏览器自己会滚，不接管；按行滚动的滚轮（Firefox）换算成像素。 */
   const rail = $('#chipRail');
-  if (rail) rail.addEventListener('wheel', ev => {
-    if (!ev.deltaY || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) return;
-    const max = rail.scrollWidth - rail.clientWidth;
-    if (max <= 1) return;
-    if (ev.deltaY < 0 ? rail.scrollLeft <= 0 : rail.scrollLeft >= max - 1) return;
-    ev.preventDefault();
-    rail.scrollLeft += ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY;
-  }, { passive: false });
 
   /* 手机选择栏吸顶判定：零高度哨兵越过顶栏下沿就算吸顶，目前只有梦境浅色用（styles.css）。
      顶栏收起时吸顶线会上移，这里按展开时算：蒙层最多早出现一小段，那时选择栏下面还没有内容。 */
   if (rail) {
+    bindChipRail(rail);
     const sentinel = document.createElement('div');
     sentinel.setAttribute('aria-hidden', 'true');
     rail.before(sentinel);

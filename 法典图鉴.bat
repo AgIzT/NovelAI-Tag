@@ -20,7 +20,7 @@ echo   发布与回滚
 echo      4. 发布数据          5. 发布程序
 echo      6. 回滚数据
 echo.
-echo      7. 打包本地版        8. 只读预览
+echo      7. 打包本地版        8. 本地预览
 echo      M. 更多工具          0. 退出
 goto input
 

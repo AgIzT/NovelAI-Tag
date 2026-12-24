@@ -567,6 +567,9 @@ function renderSlot(el) {
     if (!show) return;
     const meta = currentMeta();
     el.className = `sync-pill ui-press ${meta.pillClass}`;
+    el.dataset.compactLabel = state === 'guest' ? '未同步' : meta.title;
+    el.setAttribute('aria-label', meta.pillText);
+    el.title = meta.pillText;
     el.innerHTML = `${meta.loader ? '<span class="ui-loader" aria-hidden="true"></span>' : microMatrixHtml(state)}<span>${esc(meta.pillText)}</span>`;
     el.onclick = () => pillAction(currentState())();
   } else if (name === 'history-btn') {

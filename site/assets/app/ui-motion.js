@@ -2,6 +2,61 @@ import { prefersReducedMotion } from './utils.js';
 
 const animations = new WeakMap();
 
+// 只在还有横向空间时接管竖滚轮。手指和触控板保留原生平移、惯性和缩放；
+// 浏览器接管平移时会派发 pointercancel，未接管的拖动和鼠标共用一条路径。
+export function bindChipRail(rail) {
+  rail.addEventListener('wheel', event => {
+    if (event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    const max = rail.scrollWidth - rail.clientWidth;
+    if (max <= 1 || (event.deltaY < 0 ? rail.scrollLeft <= 0 : rail.scrollLeft >= max - 1)) return;
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rail.clientWidth : 1;
+    rail.scrollLeft += event.deltaY * unit;
+  }, { passive: false });
+
+  let press = null;
+  let dragged = false;
+  rail.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    dragged = false;
+    if (rail.scrollWidth <= rail.clientWidth + 1) return;
+    press = { id: event.pointerId, x: event.clientX, y: event.clientY, left: rail.scrollLeft };
+  });
+  rail.addEventListener('pointermove', event => {
+    if (press?.id !== event.pointerId) return;
+    const dx = event.clientX - press.x;
+    if (!dragged) {
+      const dy = event.clientY - press.y;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < (event.pointerType === 'touch' ? 12 : 6)) return;
+      if (Math.abs(dx) <= Math.abs(dy)) { press = null; return; }
+      dragged = true;
+      rail.setPointerCapture(event.pointerId);
+      rail.classList.add('is-dragging');
+    }
+    const left = press.left - dx;
+    if (event.pointerType === 'touch') {
+      // 等浏览器决定是否接管，避免同一次手势的起始位移被累加两遍。
+      const current = press;
+      requestAnimationFrame(() => { if (press === current) rail.scrollLeft = left; });
+    } else rail.scrollLeft = left;
+  });
+  const end = event => {
+    if (press?.id !== event.pointerId) return;
+    press = null;
+    rail.classList.remove('is-dragging');
+  };
+  rail.addEventListener('pointerup', end);
+  rail.addEventListener('pointercancel', end);
+  rail.addEventListener('lostpointercapture', event => { if (event.target === rail) end(event); });
+  rail.addEventListener('pointerleave', event => { if (!dragged) end(event); });
+  rail.addEventListener('click', event => {
+    if (!dragged || !event.detail) return;
+    dragged = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+}
+
 /* 统一节奏：调用方给的时长按 tokens.css 的五档换算，分档同 tools/check_motion_tokens.py
    （≤160 快、≤240 短、≤380 中、≤560 长、≤1000 情节；100ms 以下和 1 秒以上照原值），
    曲线认出主曲线和回弹曲线就换成 --ease-out / --ease-spring。读不到变量（测试替身等）时用原值。

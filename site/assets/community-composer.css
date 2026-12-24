@@ -406,7 +406,7 @@
   border-radius: 10px;
   font: 12px/1.56 var(--font-prompt);
 }
-.community-action-mask .compose-panel #subComment { min-height: 58px; font-family: var(--font-ui); }
+.community-action-mask .compose-panel .sub-field #subComment { min-height: 58px; font-family: var(--font-ui); }
 .community-action-mask .compose-panel .sub-field input[type=text] {
   height: 36px;
   padding: 0 11px;
@@ -437,6 +437,39 @@
 }
 .community-action-mask :is(.compose-panel, .my-submissions-panel) .sub-preset-tag[aria-pressed="true"]::before { content: "✓"; margin-inline-end: 3px; opacity: 1; }
 .community-action-mask :is(.compose-panel, .my-submissions-panel) .sub-preset-tag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.community-action-mask .compose-panel .compose-preset-field .sub-cat {
+  max-width: 100%; overflow-wrap: anywhere; white-space: normal;
+}
+.community-action-mask .compose-panel .compose-preset-field .sub-preset-tag { padding-inline: 6px; }
+.community-action-mask .compose-panel .sub-topic-add:not(.sub-preset-tag) {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  padding: 0 12px; line-height: 1; font-weight: 750;
+  color: var(--accent); background: var(--accent-soft); border-color: transparent;
+}
+.community-action-mask .compose-panel .sub-topic-add:is(:hover, :focus-within) { border-color: var(--accent); }
+.sub-topic-add > [aria-hidden] { pointer-events: none; visibility: hidden; }
+/* 中文字面略低于行框中心，向上对齐加号。 */
+.sub-topic-add > span { position: relative; top: -1px; }
+.sub-topic-add svg { width: 12px; height: 12px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+/* 原生输入框始终占满胶囊，第一下点按就能唤起软键盘。 */
+.sub-topic-add #subTags {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; padding: 0 8px;
+  background: transparent; border: 0; border-radius: inherit; box-shadow: none;
+  color: var(--text); caret-color: var(--accent); text-align: center; font: 600 13px/1.3 var(--font-ui);
+}
+.sub-topic-add #subTags:placeholder-shown:not(:focus) { cursor: pointer; }
+.sub-topic-add #subTags:not(:focus)::placeholder { color: transparent; }
+.sub-topic-add #subTags:placeholder-shown:not(:focus) ~ [aria-hidden] { visibility: visible; }
+.sub-topic-add:focus-within { box-shadow: 0 0 0 2px var(--accent-glow); }
+.community-action-mask .compose-panel .sub-topic-campaign[aria-pressed="false"] {
+  border-style: solid; color: var(--text); background: var(--card);
+}
+.community-action-mask .compose-panel .sub-topic-campaign[aria-pressed="false"]::before { content: none; }
+.compose-preset-field .sub-err { margin: 5px 0 0; }
+@media (pointer: coarse) {
+  .community-action-mask .compose-panel :is(.compose-preset-field,.compose-category) .sub-cat { min-height: 34px; }
+  .sub-topic-add #subTags { font-size: 16px; }
+}
 .my-submissions-panel .owner-edit .sub-preset-list { margin-top: 6px; }
 
 /* 重点重构：宽裕双列角色提示词卡片 */
@@ -520,7 +553,7 @@
   padding: 6px 8px;
 }
 
-/* 并排双折叠（负面提示词 │ 创作说明与话题，展开时占满整行） */
+/* 旧版 submit-dialog.js 的双折叠模板。 */
 .compose-fold-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -621,24 +654,24 @@
 .compose-batch { margin: 0; }
 .compose-batch-row {
   display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px;
-  padding: 10px; margin: 0 0 9px; border: 1px solid var(--line); border-radius: 13px; background: var(--card);
+  padding: 0 0 10px; margin: 0; border-bottom: 1px solid var(--line);
 }
-.compose-batch-row:last-child { margin-bottom: 0; }
+.compose-batch-row + .compose-batch-row { padding-top: 12px; }
 .compose-batch-image { position: relative; align-self: start; }
 .compose-batch-image img { width: 76px; height: 96px; border-radius: 9px; object-fit: cover; display: block; }
-.compose-batch-fields { display: grid; gap: 6px; font-size: 12px; }
+.compose-batch-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-size: 12px; }
 .compose-batch-fields > input, .compose-batch-fields > textarea, .compose-batch-meta select {
   width: 100%; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px; padding: 6px 9px; font: inherit;
 }
 .compose-batch-fields textarea.mono { resize: vertical; font: 12px/1.5 var(--font-prompt); }
 .compose-batch .compose-char-grid { grid-template-columns: 1fr; }
 
-.compose-panel :is(.compose-negative, [data-batch-field="negative"], [data-char-field="negative"]) {
+.compose-panel :is(.compose-negative, [data-batch-field="negative"], [data-char-field="negative"]):where(:not(.compose-text)) {
   display: block; box-sizing: border-box; width: 100%; min-height: 4.5em; margin: 0; padding: 8px 10px;
   border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text);
   font: 12.5px/1.55 var(--font-prompt); resize: vertical;
 }
-.compose-panel :is(.compose-negative, [data-batch-field="negative"], [data-char-field="negative"]):focus {
+.compose-panel :is(.compose-negative, [data-batch-field="negative"], [data-char-field="negative"]):where(:not(.compose-text)):focus {
   outline: 2px solid var(--accent); outline-offset: -1px;
 }
 .compose-panel .compose-batch-more > summary { padding: 5px 0; font-size: 11.5px; color: var(--muted); cursor: pointer; }
@@ -665,6 +698,125 @@
   padding: 4px 10px; color: var(--text); font: 650 11.5px/1.35 var(--font-ui); cursor: pointer;
 }
 .compose-inspect-actions .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+/* 投稿编辑区。标题和模型同排，输入区域只保留左侧定位线。 */
+.compose-title-row {
+  display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 10px;
+}
+.compose-title {
+  display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; color: var(--muted); cursor: text;
+}
+.compose-title .ai-ico { width: 16px; height: 16px; }
+.compose-title:focus-within { color: var(--accent); }
+.compose-title input, .compose-batch-fields > .compose-batch-title {
+  min-width: 0; width: 100%; min-height: 32px; padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: var(--text); font: 750 17px/1.4 var(--font-ui); text-overflow: ellipsis;
+}
+.compose-title input:focus, .compose-batch-fields > .compose-batch-title:focus-visible {
+  outline: none; box-shadow: 0 1.5px var(--accent); caret-color: var(--accent);
+}
+.compose-title input::placeholder, .compose-text::placeholder, .compose-batch-title::placeholder {
+  color: var(--muted); font-weight: 400; opacity: .82;
+}
+.compose-panel .compose-field-head { justify-content: flex-start; gap: 4px 10px; margin-bottom: 7px; }
+.compose-panel .compose-field-head small:not(:empty), .compose-panel .compose-signal {
+  padding: 0; background: none; font: 500 11px/1.45 var(--font-ui);
+}
+.compose-panel .compose-signal::before {
+  content: ''; width: 5px; height: 5px; margin-right: 5px; flex: none; border-radius: 50%; background: currentColor;
+}
+.compose-panel .compose-signal.is-manual::before { background: var(--line); }
+.compose-panel textarea.compose-text {
+  display: block; width: 100%; min-width: 0; min-height: 3.5em; max-height: 12em; field-sizing: content;
+  margin: 0; padding: 3px 8px 3px 11px; resize: none; border: 0; border-left: 2px solid var(--line);
+  border-radius: 0; color: var(--text); background: transparent; font: 13px/1.6 var(--font-prompt);
+  caret-color: var(--accent);
+}
+.compose-panel #subPrompt { min-height: 4em; }
+.compose-panel #subComment { min-height: 3.5em; font-family: var(--font-ui); }
+.compose-panel textarea.compose-text:focus {
+  outline: none; border-color: var(--accent); box-shadow: none;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent-soft) 48%, transparent), transparent 85%);
+}
+.compose-panel textarea.compose-text[aria-invalid="true"] { border-color: var(--danger-text); }
+.compose-panel .compose-char { gap: 0; padding: 0; background: none; border: 0; }
+.compose-panel .compose-char-head { margin-bottom: 4px; }
+.compose-panel .compose-char textarea { font-size: 12px; }
+.compose-char .compose-reveal textarea { margin-top: 6px; }
+
+/* 两个可独立开合的短入口，收起时仍可看出哪些字段已有内容。 */
+.compose-extras { padding: 6px 0 10px; border-bottom: 1px solid var(--line); }
+.compose-tools { display: flex; align-items: center; gap: 8px; margin-inline-start: -6px; }
+.compose-disclosure {
+  display: inline-flex; width: fit-content; align-items: center; gap: 6px;
+  min-height: 30px; padding: 4px 7px; border: 0; border-radius: 7px; cursor: pointer;
+  background: transparent; color: var(--muted); font: 650 12px/1.4 var(--font-ui);
+}
+.compose-disclosure .ai-ico { width: 15px; height: 15px; }
+.compose-disclosure i { width: 5px; height: 5px; background: var(--accent); border-radius: 50%; }
+.compose-disclosure::after {
+  content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  margin: -3px 2px 0 1px; rotate: 45deg;
+}
+.compose-disclosure[aria-expanded=true] { color: var(--accent); background: var(--accent-soft); }
+.compose-disclosure[aria-expanded=true]::after { rotate: 225deg; margin-top: 3px; }
+.compose-disclosure:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (hover:hover) {
+  .compose-disclosure:hover { background: var(--tagbg); color: var(--accent); }
+}
+.compose-reveal { display: grid; grid-template-rows: 1fr; opacity: 1; }
+.compose-reveal[inert] { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
+.compose-reveal > div { min-height: 0; overflow: hidden; }
+.compose-extra { display: flex; align-items: baseline; gap: 10px; padding: 9px 0 2px; }
+.compose-extra > span { flex: none; color: var(--muted); font: 650 12px/1.4 var(--font-ui); }
+.compose-extra textarea { flex: 1; }
+.compose-category { margin-top: 13px; }
+@media (max-width:600px) {
+  .community-action-mask .compose-panel .compose-category .sub-cat { padding-inline: 6px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  html:not(.motion-off) .compose-reveal {
+    transition: grid-template-rows var(--dur-medium) var(--ease-out), opacity var(--dur-short) ease;
+  }
+  html:not(.motion-off) .compose-disclosure::after {
+    transition: rotate var(--dur-short) var(--ease-out), margin-top var(--dur-short) var(--ease-out);
+  }
+  html:not(.motion-off) .compose-text { transition: border-color var(--dur-fast) ease; }
+}
+
+/* 模型和逐张分类共用站内单选菜单样式，选项层挂在遮罩上。 */
+.compose-choice { width: max-content; flex: none; }
+.compose-title-row .compose-choice { max-width: 48%; }
+.compose-choice.ui-select.is-pill .ui-select-button {
+  background: var(--tagbg); color: var(--text); border-color: transparent; padding: 4px 10px;
+}
+.compose-choice .ui-select-button .ai-ico { width: 15px; height: 15px; color: var(--accent); }
+.compose-choice.ui-select .ui-select-button.is-empty { color: var(--muted); }
+.compose-choice.ui-select.is-pill .ui-select-button:is(:hover,:focus-visible,[aria-expanded=true]) {
+  background: var(--accent-soft); color: var(--accent); border-color: var(--accent);
+}
+.ui-select-list.compose-choice-menu {
+  position: fixed; z-index: 8; top: auto; left: auto; width: 158px; max-width: calc(100vw - 20px);
+  max-height: min(344px, 80dvh); margin: 0; gap: 5px; padding: 7px; background: var(--card);
+}
+.ui-select-list.compose-choice-menu.has-groups { width: 304px; }
+.compose-choice-menu [role=group] { display: grid; gap: 2px; flex: none; }
+.compose-choice-menu.has-groups [role=group] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.compose-choice-menu b { grid-column: 1 / -1; padding: 5px 8px 3px; color: var(--muted); font: 700 11px/1.4 var(--font-ui); }
+.compose-choice-menu .ui-select-option { gap: 3px; padding: 7px 8px; }
+.compose-choice-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px 6px 8px;
+  font-size: 13px; border-bottom: 1px solid var(--line);
+}
+.compose-choice-menu .compose-choice-empty {
+  width: auto; font-size: 12px; color: var(--accent); background: var(--accent-soft);
+}
+.compose-choice-menu .ui-select-option-label { white-space: normal; overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .compose-panel .compose-disclosure, .compose-choice.ui-select.is-pill .ui-select-button { min-height: 34px; }
+  .compose-choice-menu .ui-select-option { min-height: 44px; }
+  .compose-panel textarea.compose-text:focus, .compose-panel input.compose-batch-title:focus { font-size: 16px; }
+}
 
 /* ---------- 本地读图弹窗与我的投稿回执 ---------- */
 .inspect-full summary { font-size: 11px; color: var(--muted); cursor: pointer; }
@@ -1470,7 +1622,10 @@ html.motion-off :is(.msb-card.is-flash, .owner-appeal-done.is-fresh, .owner-appe
     flex-direction: column; align-items: stretch; gap: 8px; padding: 9px 12px;
   }
   .compose-submit-group { justify-content: flex-end; }
-  .compose-batch-row { gap: 8px; padding: 8px; }
+  .compose-batch-row { gap: 8px; }
+  .compose-title-row { gap: 6px; }
+  .compose-title { gap: 5px; }
+  .compose-title input { font-size: 16px; }
   .compose-inspect-result { grid-template-columns: minmax(74px, 28%) minmax(0, 1fr); gap: 8px; padding: 8px; }
 }
 @media (prefers-reduced-motion:reduce) {

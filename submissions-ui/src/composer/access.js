@@ -7,6 +7,7 @@ export function createAccess(p, bridge) {
   let zoneRequest = 0;
   function syncZone() {
     p.zoneOpen = communitySource.peekNsfwZone();
+    p.campaign = communitySource.peekTopic?.() ?? communitySource.peek()?.topic ?? null;
     if (!p.zoneOpen) p.zone = 'sfw';
   }
   function syncAccount() {

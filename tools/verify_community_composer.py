@@ -332,7 +332,8 @@ def main(out=OUT):
         # 2026-11-30 起不收 NSFW 投稿：没有 NSFW 勾选，只留提示
         assert cdp.eval("!document.querySelector('#subBatchNsfw, #subNsfw, [data-batch-field=nsfw]')")
         assert cdp.eval("(()=>{const el=document.querySelector('.compose-nsfw-note');return !!el.offsetParent && el.textContent.includes('本站不接收 NSFW 类投稿')})()"), '逐张投稿时也看得到不收 NSFW 的提示'
-        cdp.eval("(()=>{const el=document.querySelector('[data-batch-index=\"1\"] [data-batch-field=category]');el.value='构图动作';el.dispatchEvent(new Event('change',{bubbles:true}));})()")
+        click('[data-batch-index="1"] [data-batch-field=category]')
+        click('#submitMask [role=option][data-value="构图动作"]')
         click('#subGo')
         assert not POSTS and '授权' in cdp.eval("document.querySelector('#subErr').textContent")
         assert cdp.eval("!document.querySelector('#subName') && !document.querySelector('#subAuthorUrl')")
@@ -355,7 +356,7 @@ def main(out=OUT):
         seed_files()
         wait_for(cdp, "document.querySelector('[data-hub-join]')?.offsetWidth>0", 'gallery topic')
         click('[data-hub-join]')
-        wait_for(cdp, "document.querySelector('#submitMask.show #subTags')?.value==='雾中街景'", 'topic fills the tag')
+        wait_for(cdp, """document.querySelector('#submitMask.show .sub-topic-campaign[data-topic-tag="雾中街景"]')?.getAttribute('aria-pressed')==='true'""", 'topic fills the tag')
         assert cdp.eval("document.querySelector('#subContext span').textContent==='参与话题 · 雾中街景'")
         click('[data-close-submit]')
         wait_for(cdp, "!document.querySelector('#submitMask.show')", 'close topic draft')

@@ -4,7 +4,8 @@ import { isEntryAccessBlocked } from './access.js';
 import { isContentBlocked, subscribeContentBlocking } from './content-blocking.js';
 import { thumbUrl } from './media.js';
 import { toast } from './feedback.js';
-import { animateUi, cancelUiMotion } from './ui-motion.js';
+import { animateUi, bindChipRail, cancelUiMotion } from './ui-motion.js';
+import { readPreference, writePreference } from './preferences-storage.js';
 import { bindBackdropDismiss, bindOutsideDismiss, focusFirstIn, trapFocus, configureMask, openMask, closeMask, isGlobalShortcutBlocked, topInteractionLayer } from './modal.js';
 import { createSelectMenu } from './select-menu.js';
 import { registerHistoryLayer, openHistoryLayer, closeHistoryLayer, forgetHistoryLayer, discardHistoryLayer, topHistoryLayerId } from './browser-history.js';
@@ -12,6 +13,7 @@ import { librarySnapshot, commitLibrary, subscribeLibrary, undoFailureMessage } 
 import { createFolder, renameFolder, deleteFolder, removeLibraryItems, setFolderMembership, FavoritesLibraryError } from './favorites-library-core.js';
 import { favoritesMigrationOffer } from './favorites-origin-migration.js';
 import { accountSlot } from './account-slots.js';
+import { FOLDER_ICON, quickFolders, addQuickMembership, undoQuickMemberships, createQuickReview } from './favorites-quick.js';
 
 const actions = {
   applyFilter: () => {},
@@ -21,8 +23,10 @@ const actions = {
   prepareEntries: async () => {},
   entryKey: entry => (entry?._srcCodexId || state.codex?.id || '') + ':' + (entry?.id || ''),
 };
-const IDS = { drawer: 'favoritesDrawer', organize: 'favoritesOrganize', dialog: 'favoritesDialog', selection: 'favoritesSelection' };
+const IDS = { drawer: 'favoritesDrawer', quick: 'favoritesQuick', organize: 'favoritesOrganize', dialog: 'favoritesDialog', selection: 'favoritesSelection' };
 const DRAG_TYPE = 'application/x-novelai-favorite-keys';
+const GUIDE_KEY = 'fadian-favorites-organize-guide-v1';
+let guideSeen;
 const byId = id => document.getElementById(id);
 const clone = value => JSON.parse(JSON.stringify(value));
 const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -41,10 +45,9 @@ subscribeContentBlocking(() => { memo = null; });
 let organizeKeys = [];
 let organizeFolder = '';
 let organizeRequestSeq = 0;
+let review;
 let sortMenu = null;
 let menuTrigger = null;
-let backupButton = null;
-let menuFolder = '';
 let dialogFolder = '';
 let dialogItemKeys = [];
 let mutationBusy = false;
@@ -328,7 +331,7 @@ function folderRow(id, title, system = false) {
       if (!Array.isArray(keys)) return;
       keys = [...new Set(keys)].filter(key => visibleIndex().has(key));
       if (!keys.length) return;
-      await joinFolder(keys, id, true);
+      await joinFolder(keys, id, true, { drop: true });
     });
   }
   return row;
@@ -381,6 +384,40 @@ function sortSelect() {
   return sortMenu.element;
 }
 function toggleSelection() { state.favSelecting ? endSelection() : beginSelection(); }
+
+function dismissOrganizeGuide() {
+  byId('favoritesOrganizeGuide')?.remove();
+}
+
+function showOrganizeGuide(header, index) {
+  if (!state.list?.length) { dismissOrganizeGuide(); return; }
+  const existing = byId('favoritesOrganizeGuide');
+  if (existing) {
+    existing.classList.toggle('no-folders', !index.members.size);
+    return;
+  }
+  guideSeen ??= Boolean(readPreference(GUIDE_KEY));
+  if (guideSeen || state.favSelecting || !state.list.some(entry => index.visible.has(entryKey(entry)))) return;
+  const guide = element('aside', 'favorites-organize-guide');
+  guide.id = 'favoritesOrganizeGuide';
+  guide.setAttribute('role', 'note');
+  guide.classList.toggle('no-folders', !index.members.size);
+  guide.innerHTML =
+    '<span class="fav-guide-drag"><svg viewBox="0 0 52 28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">' +
+      '<path d="M2 21V8h8l2.5 3H21v10Z" fill="var(--accent-soft)"/>' +
+      '<path d="M24 15h7m-4-3-3 3 3 3" stroke-linecap="round"/>' +
+      '<g><rect x="35" y="4" width="15" height="20" rx="3" fill="var(--card)"/><path d="m36 18 5-6 3 4 2-2 3 4"/><circle cx="46" cy="9" r="1"/></g></svg>' +
+      '<span class="fav-guide-drop">把卡片拖到左侧收藏夹，松手即可加入。</span>' +
+      '<span class="fav-guide-create">在左侧新建收藏夹，再把卡片拖进去。</span></span>' +
+    '<span class="fav-guide-tap">' + FOLDER_ICON + '点卡片上的文件夹图标，选择收藏夹。</span>' +
+    '<span class="fav-guide-batch">' + FOLDER_ICON + '选好卡片，点下方「加入收藏夹」。</span>';
+  guide.append(button('知道了', 'ui-press', dismissOrganizeGuide));
+  header.append(guide);
+  // 首次真正有收藏可看时才记。存储不可写时，本次打开页面也只提示一次。
+  guideSeen = true;
+  writePreference(GUIDE_KEY, '1', { announce: false });
+}
+
 export function renderFavoritesHeader({ updatingSources = false } = {}) {
   if (!bound) return;
   if (!state.favoritesView) return;
@@ -399,19 +436,41 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
     const head = element('div', 'favorites-content-head');
     const title = element('div', 'favorites-heading');
     title.append(element('h1'), element('span', 'favorites-count'));
-    const controls = element('div', 'favorites-head-controls');
-    // 云同步状态胶囊：账号功能开着时由 account-ui.js 填内容，否则一直隐藏。
+    const more = button('⋯', 'favorites-head-more bar-btn', () => openMenu(state.favFolder, more));
+    more.setAttribute('aria-label', '管理当前收藏夹');
+    more.setAttribute('aria-haspopup', 'menu');
+    title.append(more);
+    const quick = button('快速整理', 'bar-btn favorites-quick-start', () => {
+      if (!state.favoritesView || state.favFolder !== '_unsorted' || state.favSelecting) return;
+      const index = viewIndex();
+      const keys = state.list.map(entryKey).filter(key => index.visible.has(key) && !index.assigned.has(key));
+      if (!keys.length) return;
+      closeMenu(); sortMenu?.close();
+      review.start(keys);
+      showLayer(IDS.quick, quick);
+    });
+    quick.insertAdjacentHTML('afterbegin', '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M14.7 2a.85.85 0 0 1 .8 1.1L13.6 10h6.2a.85.85 0 0 1 .64 1.4L9.8 22a.85.85 0 0 1-1.43-.83L10.45 14H4.2a.85.85 0 0 1-.64-1.4L14 2.3a.85.85 0 0 1 .7-.3Z"/></svg>');
+    quick.setAttribute('aria-haspopup', 'dialog');
+    const batch = button('', 'bar-btn favorites-selection-toggle', toggleSelection);
+    batch.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+      '<rect x="7" y="3" width="14" height="14" rx="3"/><path d="m11 10 2 2 4-4M3 8v10a3 3 0 0 0 3 3h10"/></svg><span></span>';
+    const organize = element('div', 'favorites-organize-actions');
+    organize.setAttribute('role', 'group');
+    organize.setAttribute('aria-label', '整理收藏');
+    organize.append(quick, batch);
+    const storage = element('div', 'favorites-storage');
+    storage.setAttribute('role', 'group');
+    storage.setAttribute('aria-label', '同步与备份');
     const syncPill = accountSlot('sync-pill', { tag: 'button', className: 'sync-pill' });
     syncPill.type = 'button';
-    controls.append(syncPill);
-    const desktop = element('div', 'favorites-desktop-controls');
-    desktop.append(sortSelect(), button('', 'bar-btn favorites-selection-toggle', toggleSelection));
-    controls.append(desktop);
-    const more = button('⋯', 'favorites-head-more bar-btn', () => openMenu(state.favFolder, more, true));
-    more.setAttribute('aria-label', '收藏操作');
-    more.setAttribute('aria-haspopup', 'menu');
-    controls.append(more);
-    head.append(title, controls);
+    storage.append(syncPill);
+    // 保留原按钮和账号槽位，沿用已绑定的备份、历史及登录动作。
+    for (const control of [byId('favoritesViewBackupBtn'), document.querySelector('.favorites-cloud-history-btn')]) {
+      if (control) storage.append(control);
+    }
+    const line = element('div', 'favorites-title-line');
+    line.append(title, storage);
+    head.append(line, organize, sourceRail, sortSelect());
     header.append(head);
   }
   // 空收藏时由空状态的大卡片给入口；有收藏时在头部常驻一行，免得先收藏了几条的人看不到
@@ -457,13 +516,17 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
     if (!retry.disabled) retry.textContent = failed + ' 条收藏加载失败，重试';
   } else retry?.remove();
   const selection = header.querySelector('.favorites-selection-toggle');
-  selection.textContent = state.favSelecting ? '完成整理' : '批量整理';
+  const quick = header.querySelector('.favorites-quick-start');
+  // 批量操作期间保留原来的按钮位置，即使最后一项已经移出未分类。
+  if (!state.favSelecting || state.favFolder !== '_unsorted') quick.hidden = state.favFolder !== '_unsorted' || !state.list?.length;
+  quick.disabled = Boolean(state.favSelecting);
+  selection.querySelector('span').textContent = state.favSelecting ? '完成整理' : '批量整理';
   selection.setAttribute('aria-pressed', String(Boolean(state.favSelecting)));
   // 一条收藏都没有时，排序、批量整理和来源都没有作用对象；整理到一半删光时仍要留着「完成整理」
   const nothingYet = !library().items.length && !state.favSelecting;
   header.classList.toggle('is-library-empty', nothingYet);
   sourceRail.classList.toggle('is-library-empty', nothingYet);
-  header.querySelector('.favorites-head-more').classList.toggle('is-system', !state.favFolder || state.favFolder === '_unsorted');
+  header.querySelector('.favorites-head-more').hidden = !state.favFolder || state.favFolder === '_unsorted';
   sortMenu?.setValue(state.favSort || 'recent');
   const sources = new Map([['', { name: '全部来源', count: all }]]);
   for (const [key, entry] of index.visible) {
@@ -548,7 +611,8 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
       empty.append(add);
     }
   }
-  sourceRail.scrollLeft = sourceScroll;
+  if (sourceRail.scrollLeft !== sourceScroll) sourceRail.scrollLeft = sourceScroll;
+  showOrganizeGuide(header, index);
   const menu = byId('favoritesMenu');
   if (updatingSources && !menu.hidden && menuTrigger?.isConnected) positionMenu(menu, menuTrigger);
   if (menuFocused) menuTrigger?.focus({ preventScroll: true });
@@ -556,6 +620,7 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
     ([...sourceRail.children].find(node => node.dataset.sourceId === focusedSource) || sourceRail.firstElementChild)?.focus({ preventScroll: true });
   }
   renderBatchBar();
+  if (layerOpen(IDS.quick)) review.render();
   if (layerOpen(IDS.organize)) renderOrganizeList();
 }
 
@@ -595,7 +660,9 @@ function restoreLayerFocus(id) {
   if (target?.closest('[hidden], [inert]')) target = null;
   const top = topInteractionLayer();
   if (top && (!target || !top.contains(target))) { focusFirstIn(top); return; }
-  if (!target && state.favoritesView) target = byId('favoritesHeader')?.querySelector('button');
+  if (!target && state.favoritesView) {
+    target = [...byId('favoritesHeader').querySelectorAll('button')].find(btn => !btn.disabled && btn.getClientRects().length);
+  }
   target?.focus({ preventScroll: true });
 }
 function showLayer(id, trigger) {
@@ -609,7 +676,7 @@ function closeLayer(id, { historyMode = 'back' } = {}) {
   if (historyMode !== 'none') forgetHistoryLayer(id);
 }
 function syncModalState() {
-  const any = [IDS.drawer, IDS.organize, IDS.dialog].some(layerOpen);
+  const any = [IDS.drawer, IDS.quick, IDS.organize, IDS.dialog].some(layerOpen);
   document.body.classList.toggle('favorites-modal-open', any);
 }
 function makeMask(id, className, label) {
@@ -627,6 +694,11 @@ function makeMask(id, className, label) {
   configureMask(mask, {
     onOpen: () => { syncModalState(); if (id === IDS.drawer) enterRail(); },
     onClose: () => {
+      if (id === IDS.quick) review.stop();
+      if (id === IDS.organize) {
+        if (layerOpen(IDS.quick) || mask.classList.contains('is-shortcut')) organizeKeys = [];
+        review.finishMore();
+      }
       if (id === IDS.drawer) {
         byId('menuBtn')?.setAttribute('aria-expanded', 'false');
         if (mask.contains(menuTrigger)) closeMenu();
@@ -640,7 +712,7 @@ function makeMask(id, className, label) {
     open: () => {
       // 前进到旧记录时，不能重新打开已撤销的整理目标或失效的新建表单。
       if (id === IDS.organize) renderOrganizeList();
-      if ((id === IDS.organize && !organizeKeys.length) || (id === IDS.dialog && !mask.querySelector('form'))) {
+      if (id === IDS.quick || (id === IDS.organize && !organizeKeys.length) || (id === IDS.dialog && !mask.querySelector('form'))) {
         discardHistoryLayer(id);
         return;
       }
@@ -648,7 +720,7 @@ function makeMask(id, className, label) {
     },
     close: () => closeLayerDirect(id),
   });
-  bindBackdropDismiss(mask, () => { if (!mutationBusy) closeLayer(id); });
+  bindBackdropDismiss(mask, () => { if (!mutationBusy && !review?.busy) closeLayer(id); });
   return dialog;
 }
 function closeMenu() {
@@ -668,32 +740,18 @@ function positionMenu(menu, trigger) {
   menu.style.left = Math.max(8, Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8)) + 'px';
   menu.style.top = Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - menu.offsetHeight - 8)) + 'px';
 }
-function openMenu(id, trigger, fromHeader = false) {
+function openMenu(id, trigger) {
   const menu = byId('favoritesMenu');
-  if (!menu) return;
+  if (!menu || !id || id === '_unsorted') return;
   const same = !menu.hidden && menuTrigger === trigger;
   closeMenu();
   if (same) return;
-  menuFolder = id || '';
   menuTrigger = trigger;
   trigger.setAttribute('aria-expanded', 'true');
-  const backup = backupButton ||= byId('favoritesViewBackupBtn');
-  menu.replaceChildren();
-  if (fromHeader) menu.append(menuItem('新建收藏夹', 'more-item favorites-menu-item', () => { closeMenu(); openFolderDialog('', 'create', trigger); }));
-  if (menuFolder && menuFolder !== '_unsorted') {
-    menu.append(menuItem('重命名收藏夹', 'more-item favorites-menu-item', () => { closeMenu(); openFolderDialog(menuFolder, 'rename', trigger); }));
-    menu.append(menuItem('删除收藏夹', 'more-item favorites-menu-item is-danger', () => { closeMenu(); openFolderDialog(menuFolder, 'delete', trigger); }));
-  }
-  if (fromHeader && backup) {
-    backup.className = 'more-item favorites-menu-item';
-    if (!backup.querySelector('b')) {
-      const copy = element('span');
-      copy.append(element('b', '', '备份与恢复'));
-      backup.replaceChildren(copy);
-    }
-    backup.hidden = false;
-    menu.append(backup);
-  }
+  menu.replaceChildren(
+    menuItem('重命名收藏夹', 'more-item favorites-menu-item', () => { closeMenu(); openFolderDialog(id, 'rename', trigger); }),
+    menuItem('删除收藏夹', 'more-item favorites-menu-item is-danger', () => { closeMenu(); openFolderDialog(id, 'delete', trigger); }),
+  );
   menu.hidden = false;
   positionMenu(menu, trigger);
   for (const item of menu.querySelectorAll('button')) item.setAttribute('role', 'menuitem');
@@ -781,13 +839,16 @@ function openFolderDialog(id, mode, trigger, itemKeys = []) {
     mutationBusy = false; save.removeAttribute('aria-disabled'); form.removeAttribute('aria-busy');
     if (!result.ok) { reportInline(error, result); if (layerOpen(IDS.dialog)) field?.focus({ preventScroll: true }); return; }
     if (mode === 'delete' && state.favFolder === id) { state.favFolder = ''; routeChanged(); }
-    if (mode === 'create' && itemKeys.length) byId('favoritesOrganizeSearch').value = '';
+    if (mode === 'create' && itemKeys.length) {
+      byId('favoritesOrganizeSearch').value = '';
+      review.record(itemKeys[0], result.result.id);
+    }
     refreshContent(); renderOrganizeList();
     if (mode === 'create') {
       const selector = itemKeys.length ? '[data-folder-check]' : '[data-folder-id]';
       const createdRow = [...document.querySelectorAll(selector)].find(row => (row.dataset.folderCheck || row.dataset.folderId) === result.result.id);
       if (createdRow) openers.set(IDS.dialog, itemKeys.length ? createdRow : createdRow.querySelector('.favorites-folder-open'));
-      toast('已新建「' + result.result.name + '」' + (itemKeys.length ? '，加入 ' + itemKeys.length + ' 项' : ''));
+      if (!layerOpen(IDS.quick)) toast('已新建「' + result.result.name + '」' + (itemKeys.length ? '，加入 ' + itemKeys.length + ' 项' : ''));
     } else if (mode === 'delete') undoToast('已删除「' + folder.name + '」', result.result, 'folder');
     else { routeChanged(); toast('已重命名收藏夹'); }
     if (layerOpen(IDS.dialog)) closeLayer(IDS.dialog);
@@ -804,20 +865,29 @@ function requireVisibleTargets(keys, current = true) {
     throw new FavoritesLibraryError('ITEM_MISSING', '部分收藏当前不可用，请重新选择。');
   }
 }
-async function joinFolder(keys, folderId, on) {
+async function joinFolder(keys, folderId, on, { drop = false } = {}) {
   const name = library().folders.find(folder => folder.id === folderId)?.name;
   if (!name) return false;
   const result = await commitLibrary(doc => {
     requireVisibleTargets(keys);
-    return setFolderMembership(doc, keys, folderId, on);
+    const start = doc.memberships.length;
+    setFolderMembership(doc, keys, folderId, on);
+    return on ? doc.memberships.slice(start) : [];
   }, { changed: 'memberships' });
   if (!result.ok) { renderOrganizeList(); return false; }
+  const added = result.result;
+  if (added.length && keys.length === 1) review.record(keys[0], folderId);
   refreshContent();
   renderOrganizeList();
-  if (on) toast(keys.length === 1 ? '已加入「' + name + '」' : '已加入「' + name + '」' + keys.length + ' 项');
+  if (drop) dismissOrganizeGuide();
+  if (on && !layerOpen(IDS.quick)) {
+    if (!added.length) toast('已在「' + name + '」中');
+    else toast('已加入「' + name + '」' + (keys.length > 1 ? ' ' + added.length + ' 项' : ''), '✓',
+      drop ? { label: '撤销', onClick: () => undoQuickMemberships(added, refreshContent) } : null);
+  }
   return true;
 }
-export async function openOrganize(keys, trigger = document.activeElement) {
+export async function openOrganize(keys, trigger = document.activeElement, { shortcut = false } = {}) {
   setupFavoritesView();
   const request = ++organizeRequestSeq;
   // 收藏页只操作已显示的条目。可见性仍在下方按当前权限、库和屏蔽设置校验。
@@ -836,10 +906,60 @@ export async function openOrganize(keys, trigger = document.activeElement) {
   organizeKeys = [...new Set(keys || [])].filter(key => existing.has(key) && visibleIndex().has(key));
   if (!organizeKeys.length) return;
   organizeFolder = state.favoritesView ? state.favFolder || '' : '';
+  const mask = byId(IDS.organize);
+  mask.classList.toggle('is-shortcut', shortcut && organizeKeys.length === 1 && library().folders.length > 0);
   byId('favoritesOrganizeSearch').value = '';
   byId('favoritesOrganizeError').hidden = true;
   renderOrganizeList();
   showLayer(IDS.organize, trigger);
+  byId('favoritesOrganizeList').scrollTop = 0;
+  positionShortcut();
+}
+
+function positionShortcut() {
+  const mask = byId(IDS.organize);
+  if (!mask?.classList.contains('is-shortcut') || !layerOpen(IDS.organize)) return;
+  const trigger = openers.get(IDS.organize);
+  if (!trigger?.isConnected) return;
+  const box = trigger.getBoundingClientRect();
+  const panel = mask.firstElementChild;
+  const height = panel.offsetHeight;
+  const y = box.bottom + 6 + height <= mask.clientHeight - 8 ? box.bottom + 6 : box.top - height - 6;
+  mask.style.setProperty('--pick-x', Math.max(8, Math.min(box.left, mask.clientWidth - panel.offsetWidth - 8)) + 'px');
+  mask.style.setProperty('--pick-y', Math.max(8, Math.min(y, mask.clientHeight - height - 8)) + 'px');
+}
+function renderShortcuts(list, key) {
+  const index = viewIndex();
+  const focus = list.contains(document.activeElement) ? document.activeElement.dataset.quickPick : null;
+  const choices = quickFolders(index, folders());
+  list.replaceChildren();
+  for (const folder of choices) {
+    const row = button('', 'favorites-organize-row ui-press', async () => {
+      if (mutationBusy) return;
+      mutationBusy = true;
+      list.setAttribute('aria-busy', 'true');
+      const request = organizeRequestSeq;
+      const result = await addQuickMembership(key, folder.id, () => {
+        requireVisibleTargets([key], request === organizeRequestSeq && layerOpen(IDS.organize));
+      });
+      mutationBusy = false;
+      list.removeAttribute('aria-busy');
+      if (!result.ok) return;
+      refreshContent();
+      dismissOrganizeGuide();
+      if (request === organizeRequestSeq) closeLayer(IDS.organize);
+      if (result.result) toast('已加入「' + folder.name + '」', '✓', {
+        label: '撤销', onClick: () => undoQuickMemberships([result.result], refreshContent),
+      });
+    });
+    row.dataset.quickPick = folder.id;
+    row.disabled = index.members.get(folder.id)?.has(key);
+    row.append(cover(folder.id), element('span', 'favorites-folder-name', folder.name));
+    if (row.disabled) row.append(element('span', 'favorites-count', '已加入'));
+    list.append(row);
+    if (focus === folder.id && !row.disabled) row.focus({ preventScroll: true });
+  }
+  positionShortcut();
 }
 function renderOrganizeList() {
   const list = byId('favoritesOrganizeList');
@@ -853,6 +973,7 @@ function renderOrganizeList() {
   }
   const entry = visible.get(organizeKeys[0]);
   byId('favoritesOrganizeSubtitle').textContent = organizeKeys.length === 1 ? entry?.title || '' : '已选 ' + organizeKeys.length + ' 项';
+  if (byId(IDS.organize).classList.contains('is-shortcut')) return renderShortcuts(list, organizeKeys[0]);
   const scroll = list.scrollTop;
   const focused = list.contains(document.activeElement) ? document.activeElement?.dataset.folderCheck : '';
   const previous = new Map([...list.querySelectorAll('[data-folder-check]')].map(row => [row.dataset.folderCheck, row]));
@@ -1088,9 +1209,11 @@ export function decorateFavoriteCard(card, entry) {
   checkbox.textContent = state.favSelected?.has(entryKey(entry)) ? '✓' : '';
   card.append(checkbox);
   card.classList.toggle('is-favorite-selected', Boolean(state.favSelecting && state.favSelected?.has(entryKey(entry))));
-  const organize = button('整理', 'bar-btn favorite-organize-button', event => {
-    event.stopPropagation(); openOrganize([entryKey(entry)], organize);
+  const organize = button('', 'favorite-organize-button ui-press', event => {
+    event.stopPropagation(); openOrganize([entryKey(entry)], organize, { shortcut: true });
   });
+  organize.insertAdjacentHTML('afterbegin', FOLDER_ICON);
+  organize.setAttribute('aria-haspopup', 'dialog');
   organize.setAttribute('aria-label', '整理「' + String(entry.title || '') + '」到收藏夹');
   organize.title = '整理到收藏夹';
   const image = card.querySelector('.card-img-wrap');
@@ -1104,6 +1227,8 @@ export function decorateFavoriteCard(card, entry) {
     if (state.favSelecting && (event.key === 'Enter' || event.key === ' ') && !event.repeat) handleFavoriteCardSelection(event, entry);
   }, true);
   card.draggable = true;
+  // 拖缩略图时让浏览器拖动收藏卡，避免把图片当成网址或待上传的文件。
+  for (const img of card.querySelectorAll('img')) img.draggable = false;
   card.addEventListener('dragstart', event => {
     if (!event.dataTransfer || !state.favoritesView) return;
     const key = entryKey(entry);
@@ -1140,9 +1265,10 @@ export function syncFavoritesView() {
     }
   }
   if (!active && wasActive) {
+    dismissOrganizeGuide();
     closeMenu();
     sortMenu?.close();
-    for (const id of [IDS.dialog, IDS.organize, IDS.drawer]) { closeLayerDirect(id); forgetHistoryLayer(id); }
+    for (const id of [IDS.dialog, IDS.organize, IDS.quick, IDS.drawer]) { closeLayerDirect(id); forgetHistoryLayer(id); }
     endSelection({ historyMode: 'none' });
     railHome?.append(byId('favoritesRail'));
     state.favFolder = '';
@@ -1209,6 +1335,7 @@ export function setupFavoritesView() {
     header.id = 'favoritesHeader'; header.hidden = true;
     const sources = byId('favoritesSources') || element('nav', 'favorites-sources');
     sources.id = 'favoritesSources'; sources.hidden = true; sources.setAttribute('aria-label', '收藏来源');
+    bindChipRail(sources);
     byId('codexBanner')?.after(header, sources);
   }
   const drawer = makeMask(IDS.drawer, 'favorites-drawer-mask', '收藏夹');
@@ -1217,6 +1344,11 @@ export function setupFavoritesView() {
   drawerHead.append(drawerTitle, button('完成', 'panel-action', () => closeLayer(IDS.drawer)));
   const drawerRail = element('div', 'favorites-drawer-rail'); drawerRail.id = 'favoritesDrawerRail';
   drawer.append(drawerHead, drawerRail);
+  const quick = makeMask(IDS.quick, 'favorites-quick-mask', '快速整理');
+  review = createQuickReview(quick, {
+    index: viewIndex, folders, refresh: refreshContent, more: openOrganize,
+    close: () => closeLayer(IDS.quick), motion: favoriteMotion,
+  });
   const organize = makeMask(IDS.organize, 'favorites-organize-mask', '整理到收藏夹');
   const organizeTitle = element('h2', 'settings-title', '整理到收藏夹'); organizeTitle.id = IDS.organize + 'Title';
   organize.append(organizeTitle);
@@ -1229,7 +1361,13 @@ export function setupFavoritesView() {
   search.addEventListener('input', renderOrganizeList);
   const footer = element('div', 'favorites-dialog-footer');
   footer.append(create, button('完成', 'panel-action', () => { if (!mutationBusy) closeLayer(IDS.organize); }));
-  organize.append(subtitle, search, list, error, footer);
+  const more = button('多选 / 新建', 'favorite-pick-more ui-press', () => {
+    if (mutationBusy) return;
+    byId(IDS.organize).classList.remove('is-shortcut');
+    renderOrganizeList();
+    focusFirstIn(organize);
+  });
+  organize.append(subtitle, search, list, error, footer, more);
   makeMask(IDS.dialog, 'favorites-folder-dialog-mask', '收藏夹');
   const menu = element('div', 'more-menu favorites-menu'); menu.id = 'favoritesMenu'; menu.hidden = true; menu.setAttribute('role', 'menu');
   menu.setAttribute('data-modal-root', '');
@@ -1254,13 +1392,6 @@ export function setupFavoritesView() {
   });
   document.body.append(menu);
   bindOutsideDismiss(() => menu.hidden ? [] : [menu, menuTrigger], closeMenu);
-  configureMask(byId('favoritesBackupPanel'), { restoreFocus: (_mask, opener) => {
-    const target = opener?.id === 'favoritesViewBackupBtn' && state.favoritesView
-      ? byId('favoritesHeader')?.querySelector('.favorites-head-more') : opener;
-    const top = topInteractionLayer();
-    if (top && (!target || !top.contains(target))) focusFirstIn(top);
-    else if (target?.isConnected && !target.closest('[hidden], [inert]')) target.focus({ preventScroll: true });
-  } });
   const bar = element('div', 'favorites-batch-bar'); bar.id = 'favoritesBatchBar'; bar.hidden = true; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', '批量整理');
   document.body.append(bar);
   registerHistoryLayer(IDS.selection, {
@@ -1270,13 +1401,16 @@ export function setupFavoritesView() {
   });
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented) return;
-    const mask = [IDS.dialog, IDS.organize, IDS.drawer].map(byId)
+    const mask = [IDS.dialog, IDS.organize, IDS.quick, IDS.drawer].map(byId)
       .find(node => node?.classList.contains('show') && !isGlobalShortcutBlocked(event, node));
     if (mask) {
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation();
-        if (!mutationBusy) closeLayer(mask.id);
-      } else trapFocus(event, mask.querySelector('.favorites-dialog'));
+        if (!mutationBusy && !review.busy) closeLayer(mask.id);
+      } else {
+        if (mask.id === IDS.quick) review.keydown(event);
+        trapFocus(event, mask.querySelector('.favorites-dialog'));
+      }
       return;
     }
     if (event.key === 'Escape' && state.favSelecting && !isGlobalShortcutBlocked(event)
@@ -1300,6 +1434,7 @@ export function setupFavoritesView() {
   let previousWidth = window.innerWidth;
   window.addEventListener('resize', () => {
     syncBreakpoint();
+    positionShortcut();
     if (window.innerWidth === previousWidth) return;
     previousWidth = window.innerWidth;
     closeMenu(); sortMenu?.close();
@@ -1330,6 +1465,7 @@ export function setupFavoritesView() {
 
 export function refreshOpenOrganize({ revoked = false, sourcesChanged = false } = {}) {
   if (!bound || !byId(IDS.organize)) return;
+  if (layerOpen(IDS.quick)) review.render();
   if (!revoked && !sourcesChanged) {
     if (layerOpen(IDS.organize)) renderOrganizeList();
     return;

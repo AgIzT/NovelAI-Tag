@@ -101,7 +101,7 @@ def start_preview(base_url: str, *, community: bool = False, dist: bool = False)
         return None
     parsed = urllib.parse.urlparse(base_url)
     port = parsed.port or 8766
-    cmd = [sys.executable, str(ROOT / "tools" / "preview_server.py"), "--port", str(port)]
+    cmd = [sys.executable, str(ROOT / "tools" / "preview_server.py"), "--offline", "--port", str(port)]
     if community:
         cmd = ["node", str(ROOT / "tools" / "community_hub_preview.mjs"), "--atlas", "--port", str(port)]
     if dist:

@@ -5,7 +5,7 @@ import { finishInSlices } from './view-work.js';
 import { STYLE_CODEX_ID, SINGLE_ROOT, artistOf, specimensOf, styleBookCodex, styleBookEntry } from './artist-style.js';
 import { artistStripContents, setStyleUiActions } from './artist-style-ui.js';
 import { isCodexLocked, isEntryAccessBlocked, isEntryNsfw, isNsfwCodex, isNsfwPathSegment } from './access.js';
-import { LOCK_ICON } from './codex-ui.js';
+import { LOCK_ICON, setTreeBranchExpanded } from './codex-ui.js';
 import { isContentBlocked, subscribeContentBlocking } from './content-blocking.js';
 import { openRecentEntry } from './history.js';
 import { adaptCommunityCodex, communityAuthorKey } from './community-codex.js';
@@ -26,6 +26,7 @@ const initialFilters = () => ({ sort: 'latest', category: '', tag: '', model: ''
 const sorts = [['latest', '最新公开'], ['likes', '最多喜欢'], ['featured', '✦ 精选作品'], ['random', '随机刷图']];
 const SORT_IDS = new Set(sorts.map(([id]) => id));
 let filters = initialFilters();
+let categoriesExpanded = false;
 // 分区：常规 / NSFW 两区不混排（2026-12-06 维护者定）。不放进筛选，「清除筛选」「返回全部作品」不会把人带出 NSFW 区。
 let zone = 'sfw';
 const scrollerFadeObservers = new WeakMap();
@@ -192,9 +193,11 @@ export function applyCommunityRouteState(urlState) {
   const nextZone = urlState.hubZone === 'nsfw' && state.allowNsfw ? 'nsfw' : 'sfw';
   const nextSort = SORT_IDS.has(urlState.hubSort) ? urlState.hubSort : 'latest';
   zone = nextZone;
+  const category = resolveCommunityCategory(urlState.hubCategory);
+  if (category !== filters.category) categoriesExpanded = Boolean(category);
   filters = {
     sort: nextSort,
-    category: resolveCommunityCategory(urlState.hubCategory),
+    category,
     tag: String(urlState.hubTag || '').trim(),
     model: String(urlState.hubModel || '').trim(),
     artist: String(urlState.hubArtist || '').trim(),
@@ -326,6 +329,10 @@ export function interleaveLatestByAuthor(entries, { maxConsecutive = 2, minGap =
   return result;
 }
 
+function hasVerifiedParams(entry) {
+  return entry.images?.some(item => item.params?.verified);
+}
+
 export function filterCommunityEntries(entries, codexId, options = {}) {
   if (codexId !== 'community') return entries;
   settleZone();
@@ -337,7 +344,7 @@ export function filterCommunityEntries(entries, codexId, options = {}) {
     (!filters.model || matchesModel(entry)) &&
     (!filters.artist || names(entry).has(filters.artist)) &&
     (!filters.topic || entry.communityTags?.includes(filters.topic)) &&
-    (!filters.params || entry.images?.some(item => item.params?.verified)) &&
+    (!filters.params || hasVerifiedParams(entry)) &&
     (filters.sort !== 'featured' || isFeaturedPick(entry)));
   if (filters.sort === 'likes') list.sort((a,b) => b.likeCount - a.likeCount || newest(a,b));
   else if (filters.sort === 'featured') list.sort((a,b) => featuredTime(b) - featuredTime(a) || newest(a,b));
@@ -365,6 +372,16 @@ function filterButton(key, value, label = value, note = '') {
 }
 function group(label, html, kind = 'tags') {
   return html ? '<section class="hub-facet hub-facet-' + kind + '"><h3>' + esc(label) + '</h3><div>' + html + '</div></section>' : '';
+}
+function categoryTree(total, categoryCounts) {
+  const row = name => '<button type="button" class="hub-category ui-press" data-hub-filter="category" data-value="' + esc(name) +
+    '" aria-pressed="false"><span class="tw-name">' + esc(name || '全部') +
+    '</span><em>' + (name ? categoryCounts.get(name) || 0 : total) + '</em></button>';
+  return '<div class="tree-item" id="hubCategoryTree"><div class="hub-category-root">' +
+    '<button type="button" class="tw-arrow" data-hub-expand aria-controls="hubCategoryChildren">' +
+      '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+      '<path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' + row('') +
+    '</div><div class="tree-children" id="hubCategoryChildren">' + COMMUNITY_CATEGORIES.map(row).join('') + '</div></div>';
 }
 function counts(list, listOf) {
   const out = new Map();
@@ -415,7 +432,7 @@ function draw(node, markup) {
   }
   const action = focused?.getAttributeNames().find(name => name.startsWith('data-') || name === 'href');
   if (action) {
-    [...node.querySelectorAll('button, a')].find(el => el.getAttribute(action) === focused.getAttribute(action)
+    [...node.querySelectorAll('button, a, input')].find(el => el.getAttribute(action) === focused.getAttribute(action)
       && el.dataset.value === focused.dataset.value && el.className === focused.className)?.focus({ preventScroll: true });
   }
 }
@@ -455,10 +472,11 @@ function renderHub() {
   const categoryCounts = counts(list, entry => entry.path.slice(0, 1));
   const topic = zone === 'sfw' ? state.codex.topic : null;
   if (filters.topic && filters.topic !== topic?.tag) filters.topic = '';
-  const categories = ['', ...COMMUNITY_CATEGORIES].map(name =>
-    '<button type="button" class="hub-chip hub-category ui-press" data-hub-filter="category" data-value="' + esc(name) +
-    '" aria-pressed="false"><span>' + esc(name || '全部') +
-    '</span><em>' + (name ? categoryCounts.get(name) || 0 : list.length) + '</em></button>').join('');
+  // 旧的普通标签链接可能正好指向本期征集，只保留一个入口和选中态。
+  if (topic?.tag && filters.tag === topic.tag) {
+    filters.topic = topic.tag;
+    filters.tag = '';
+  }
   const likes = state.codex.communityFeatures?.likes === true;
   if (!likes && filters.sort === 'likes') filters.sort = 'latest';
   const sortChips = sorts.filter(([id]) => id !== 'likes' || likes).map(([id, label]) => filterButton('sort', id, label)).join('');
@@ -470,14 +488,17 @@ function renderHub() {
   const navStatus = unavailable ? '<small class="is-unavailable">暂不可用</small>'
     : partial ? '<small class="is-partial">部分可用</small>'
     : zoneEnabled() ? '<small class="hub-zone-name">' + (zone === 'nsfw' ? 'NSFW 区' : '常规区') + '</small>' : '';
-  const refined = Object.keys(labels).some(key => Boolean(filters[key])) || filters.params;
-  const paramsFilter = button('仅看含原图参数', 'data-hub-filter="params" title="仅显示含原图生成参数的作品（含重绘、放大），可与其他筛选组合"');
+  const refined = Object.keys(labels).some(key => Boolean(filters[key]));
+  const campaign = topic?.tag ? filterButton('topic', topic.tag, '本期 · #' + topic.tag) : '';
   draw(nav, '<header class="hub-nav-head"><h2>社区绘集</h2>' + navStatus + '</header>' +
     '<div class="hub-nav-body">' +
-      zoneFacet(all) + group('流式排序', sortChips, 'sort') + group('内容分类', categories, 'categories') +
-      group('模型', modelFilters(list)) + group('话题标签', popularTags(list, topic?.tag)) +
-      group('参数', paramsFilter +
-        (topic?.tag ? filterButton('topic', topic.tag, '#' + topic.tag) : '')) +
+      zoneFacet(all) + group('流式排序', sortChips, 'sort') +
+      '<label class="hub-params set-row" title="仅显示含原图生成参数的作品（含重绘、放大），可与其他筛选组合">' +
+        '<span aria-hidden="true">✦</span>仅看含原图参数' +
+        '<span class="switch live"><input type="checkbox" role="switch" data-hub-filter="params"><i></i></span>' +
+      '</label>' +
+      group('内容分类', categoryTree(list.length, categoryCounts), 'categories') +
+      group('模型', modelFilters(list)) + group('话题标签', campaign + popularTags(list, topic?.tag)) +
       group('常见画师', popular(list, 'artist', names)) + group('活跃创作者', popularAuthors(list)) +
     '</div>' +
     '<footer class="hub-nav-foot"><button type="button" class="hub-mine ui-press" data-my-submissions-open><span>我的投稿</span><span class="hub-mine-arrow" aria-hidden="true">↗</span></button></footer>');
@@ -525,7 +546,7 @@ function renderHub() {
       participating + ' 组作品参与</small></div><div class="hub-topic-tools">' + filterButton('topic', topic.tag, '只看本期作品') +
       '<button type="button" class="hub-primary ui-press" data-hub-join>＋ 参与本期投稿</button></div>';
   }
-  if (featured && !refined && !state.query && !state.activePath?.length && filters.sort === 'latest') {
+  if (featured && (!filters.params || hasVerifiedParams(featured)) && !refined && !state.query && !state.activePath?.length && filters.sort === 'latest') {
     const cover = safeHttpUrl(featured.image);
     const coverPrompts = lightboxImagePrompts(featured, featured.images, featured.coverIndex || 0);
     const credit = safeHttpUrl(featured.authorUrl);
@@ -592,10 +613,15 @@ function renderHub() {
   }
   drawPanel(lead, '.hub-notice', notice);
   // 筛选只更新按下状态，让指针回弹、Tab 焦点和手机横向滚动都留在原控件。
+  nav.querySelector('[data-hub-filter="params"]').checked = filters.params;
+  const tree = $('hubCategoryTree');
+  if (tree.querySelector('[data-hub-expand]').getAttribute('aria-expanded') !== String(categoriesExpanded)) {
+    setTreeBranchExpanded(tree, categoriesExpanded, { animate: false });
+  }
   for (const region of [nav, lead]) {
     for (const el of region.querySelectorAll('[data-hub-filter][aria-pressed]')) {
       const key = el.dataset.hubFilter;
-      const pressed = String(key === 'params' ? filters.params : filters[key] === el.dataset.value);
+      const pressed = String(filters[key] === el.dataset.value);
       if (el.getAttribute('aria-pressed') !== pressed) el.setAttribute('aria-pressed', pressed);
     }
     for (const el of region.querySelectorAll('[data-hub-zone][aria-pressed]')) {
@@ -624,6 +650,7 @@ function returnBook() {
 function showView(value) {
   const modeChanged = active !== value;
   active = value;
+  if (modeChanged && active) categoriesExpanded = Boolean(filters.category);
   document.body.classList.toggle('community-view', active);
   $('communityHubEntry')?.setAttribute('aria-pressed', String(active));
   const atlas = $('codexBtn');
@@ -684,8 +711,13 @@ function requestZone(el) {
 }
 
 async function hubClick(event) {
-  const el = event.target.closest?.('button, a');
+  const el = event.target.closest?.('button, a, input[data-hub-filter]');
   if (!el) return;
+  if (el.hasAttribute('data-hub-expand')) {
+    categoriesExpanded = !categoriesExpanded;
+    setTreeBranchExpanded($('hubCategoryTree'), categoriesExpanded);
+    return;
+  }
   if (el.id === 'communityHubEntry' || el.hasAttribute('data-hub-retry')) {
     if (el.getAttribute('aria-busy') === 'true' || (el.id === 'communityHubEntry' && active)) return;
     const retrying = el.hasAttribute('data-hub-retry');
@@ -722,8 +754,14 @@ async function hubClick(event) {
     const authorLink = key === 'author' && !el.closest('#communityHubNav');
     if (key === 'author' && (!active || state.query || state.searchFilterValues?.length || state.activePath?.length)) await browse();
     const val = el.dataset.value || '';
-    if (key === 'params') filters.params = !filters.params;
-    else if (key === 'sort') { filters.sort = val; if (val === 'random') seed = Math.random() * 0xffffffff >>> 0; }
+    if (key === 'params') filters.params = el.checked;
+    else if (key === 'category') {
+      filters.category = filters.category === val ? '' : val;
+      if (val || el.closest('#hubCategoryTree')) {
+        categoriesExpanded = true;
+        setTreeBranchExpanded($('hubCategoryTree'), true);
+      }
+    } else if (key === 'sort') { filters.sort = val; if (val === 'random') seed = Math.random() * 0xffffffff >>> 0; }
     else if (key === 'author' && (authorLink || filters.author !== val)) { filters = { ...initialFilters(), author: val }; pushHistory = true; }
     else filters[key] = filters[key] === val ? '' : val;
   } else if (el.hasAttribute('data-hub-reset')) { pushHistory = Boolean(filters.author); filters = initialFilters(); }
