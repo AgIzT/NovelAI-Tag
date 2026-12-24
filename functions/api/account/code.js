@@ -38,7 +38,7 @@ export async function onRequestPost(context) {
       console.error(JSON.stringify({ message: 'human check unreachable', error: String(error && error.message).slice(0, 200) }));
       return fail(503, 'HUMAN_CHECK_UNAVAILABLE', '人机验证暂时连不上，过一会儿重试');
     }
-    if (!passed) return json({ ok: false, code: 'HUMAN_CHECK_FAILED', error: '人机验证没通过，重新验证一次', siteKey: check.siteKey }, 400);
+    if (!passed) return json({ ok: false, code: 'HUMAN_CHECK_FAILED', error: '人机验证没通过，换个网络或节点后重试', siteKey: check.siteKey }, 400);
   }
 
   // 预览环境的测试邮箱名单放在人机验证之后：名单外的邮箱也要先过验证。
