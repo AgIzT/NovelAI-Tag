@@ -1,14 +1,21 @@
 import { enabledFlag } from './_engagements.js';
-import { parseSiteMetrics } from '../site/assets/site-metrics-contract.js';
+import { parseSiteMetrics, validSiteMetric } from '../site/assets/site-metrics-contract.js';
+import { PERF_PAGE_DAYS, PERF_ROW_LIMIT, PERF_SAMPLE_PERCENT, validPerformanceMetric } from '../site/assets/performance-contract.js';
 
 export const SITE_METRIC_BODY_BYTES = 2048;
 export const SITE_METRIC_RETENTION_DAYS = 90;
 export const SITE_METRIC_GLOBAL_REQUEST_LIMIT = 240;
+// 纯性能包不能用掉最后 60 个写入名额。越限的第一次还要占一格作为拒绝标记。
+const PERFORMANCE_ONLY_LIMIT = SITE_METRIC_GLOBAL_REQUEST_LIMIT - 60 - 1;
 export const SITE_METRICS_CACHE_TTL_S = 60;
 const AVAILABILITY_CACHE_MS = SITE_METRICS_CACHE_TTL_S * 1000;
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 const availabilityCache = new WeakMap();
+
+export function sitePerformanceEnabled(env) {
+  return enabledFlag(env?.SITE_PERFORMANCE_ENABLED) && Boolean(siteMetricBinding(env));
+}
 
 export function siteMetricPrivacyBlocked(request) {
   return request.headers.get('sec-gpc') === '1' || request.headers.get('dnt') === '1';
@@ -72,39 +79,84 @@ export function siteMetricCutoff(now) {
     .toISOString().slice(0, 10);
 }
 
+// 专用只读凭据取最近一周，可按 UTC 日期向前翻页。只传非空的固定桶。
+export async function readPerformanceReport(env, now = Date.now(), before = null) {
+  const base = { kind: 'performance', version: 1, enabled: false };
+  const db = siteMetricBinding(env);
+  if (!enabledFlag(env?.SITE_PERFORMANCE_ENABLED) || !enabledFlag(env?.SITE_METRICS_ENABLED)) return base;
+  if (!db) return { ...base, unavailable: true };
+  if (!await siteMetricsAvailable(env, now)) return { ...base, unavailable: true };
+  const iso = ms => new Date(ms).toISOString().slice(0, 10);
+  const cutoff = siteMetricCutoff(now);
+  const today = iso(now);
+  if (before !== null && (!/^\d{4}-\d\d-\d\d$/.test(before) || !Number.isFinite(Date.parse(before))
+    || iso(Date.parse(before)) !== before || before <= cutoff || before > today)) {
+    return { error: 'Invalid report window' };
+  }
+  const end = before === null ? today : iso(Date.parse(before) - DAY_MS);
+  let start = iso(Math.max(Date.parse(cutoff), Date.parse(end) - (PERF_PAGE_DAYS - 1) * DAY_MS));
+  try {
+    let { results, success } = await db.prepare(`SELECT day, name, detail, event_count FROM site_metric_counts
+      WHERE day BETWEEN ? AND ? AND name GLOB 'perf1_*' ORDER BY day DESC, name DESC, detail DESC LIMIT ?`)
+      .bind(start, end, PERF_ROW_LIMIT + 1).all();
+    if (success === false || !Array.isArray(results)
+      || results.some(row => !validPerformanceMetric(row.name, row.detail)
+        || !Number.isSafeInteger(row.event_count) || row.event_count <= 0)) throw new Error('Invalid aggregate');
+    // 单页过大时只交付完整日期，不能截掉某一天的尾巴造成分位数偏低。
+    if (results.length > PERF_ROW_LIMIT) {
+      const partial = results[PERF_ROW_LIMIT].day;
+      if (partial >= end) throw new Error('Oversized day');
+      start = iso(Date.parse(partial) + DAY_MS);
+      results = results.filter(row => row.day >= start);
+    }
+    return { ...base, enabled: true, start, end, cutoff, samplePercent: PERF_SAMPLE_PERCENT,
+      rows: results.reverse().map(row => [row.day, row.name, row.detail, row.event_count]) };
+  } catch {
+    return { ...base, unavailable: true };
+  }
+}
+
 export async function writeSiteMetrics(env, events, now = Date.now()) {
   const db = siteMetricBinding(env);
   if (!db) return { enabled: false };
   const day = new Date(now).toISOString().slice(0, 10);
   const windowStart = Math.floor(now / MINUTE_MS) * MINUTE_MS;
   const grouped = new Map();
+  let product = false;
   for (const event of events) {
+    if (validSiteMetric(event.name, event.detail)) product = true;
+    else if (!sitePerformanceEnabled(env) || !validPerformanceMetric(event.name, event.detail)) continue;
     const key = `${event.name}:${event.detail}`;
     const item = grouped.get(key) || { ...event, count: 0 };
     item.count += 1;
     grouped.set(key, item);
   }
+  if (!grouped.size) return { enabled: true, skipped: true };
+  const requestLimit = product ? SITE_METRIC_GLOBAL_REQUEST_LIMIT : PERFORMANCE_ONLY_LIMIT;
   // D1 batch is transactional: the global quota and all counts settle together.
   const statements = [
     db.prepare('DELETE FROM site_metric_rate WHERE expires_at <= ?').bind(now),
     db.prepare('DELETE FROM site_metric_counts WHERE day < ?').bind(siteMetricCutoff(now)),
     db.prepare(`INSERT INTO site_metric_rate (window_start, request_count, expires_at)
       VALUES (?, 1, ?) ON CONFLICT (window_start) DO UPDATE SET
-      request_count = MIN(site_metric_rate.request_count + 1, 241)`)
-      .bind(windowStart, windowStart + 2 * MINUTE_MS),
+      request_count = site_metric_rate.request_count + 1
+      WHERE site_metric_rate.request_count <= ?`)
+      .bind(windowStart, windowStart + 2 * MINUTE_MS, requestLimit),
     db.prepare('SELECT request_count FROM site_metric_rate WHERE window_start = ?').bind(windowStart),
+  ];
+  if (product) statements.push(
     db.prepare(`UPDATE site_metric_meta SET started_day = COALESCE(started_day, ?)
       WHERE singleton = 1 AND schema_version = 1 AND
       (SELECT request_count FROM site_metric_rate WHERE window_start = ?) <= ?`)
       .bind(day, windowStart, SITE_METRIC_GLOBAL_REQUEST_LIMIT),
-  ];
+  );
   for (const { name, detail, count } of grouped.values()) {
     statements.push(db.prepare(`INSERT INTO site_metric_counts (day, name, detail, event_count)
       SELECT ?, ?, ?, ? WHERE
       (SELECT request_count FROM site_metric_rate WHERE window_start = ?) <= ?
       ON CONFLICT (day, name, detail) DO UPDATE SET
       event_count = site_metric_counts.event_count + excluded.event_count`)
-      .bind(day, name, detail, count, windowStart, SITE_METRIC_GLOBAL_REQUEST_LIMIT));
+      .bind(day, name, detail, count, windowStart, requestLimit));
   }
   try {
     const results = await db.batch(statements);
@@ -112,7 +164,7 @@ export async function writeSiteMetrics(env, events, now = Date.now()) {
       availabilityCache.delete(db);
       return { enabled: false };
     }
-    const limited = Number(results[3].results?.[0]?.request_count) > SITE_METRIC_GLOBAL_REQUEST_LIMIT;
+    const limited = Number(results[3].results?.[0]?.request_count) > requestLimit;
     return { enabled: true, limited, retryAfter: Math.ceil((windowStart + MINUTE_MS - now) / 1000) };
   } catch {
     availabilityCache.delete(db);
@@ -127,7 +179,7 @@ export async function readSiteMetricsReport(env, now = Date.now()) {
     const results = await db.batch([
       db.prepare('SELECT started_day FROM site_metric_meta WHERE singleton = 1'),
       db.prepare(`SELECT day, name, detail, event_count FROM site_metric_counts
-        WHERE day >= ? ORDER BY day, name, detail`).bind(siteMetricCutoff(now)),
+        WHERE day >= ? AND name NOT GLOB 'perf1_*' ORDER BY day, name, detail`).bind(siteMetricCutoff(now)),
     ]);
     if (results.some(result => result.success === false)) return { enabled: false };
     const daily = results[1].results || [];

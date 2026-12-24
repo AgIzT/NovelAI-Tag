@@ -341,6 +341,10 @@ class RunnerTests(unittest.TestCase):
                          "community_favorites", "community_hub_backend", "community_nominations", "local_edition"}.issubset(runner.PROFILES["ci"]))
         self.assertIn("nai_default_tags", runner.PROFILES["ci"])
         self.assertIn("search_benchmark_public", runner.PROFILES["ci"])
+        self.assertTrue({"performance_budget", "performance_comparison", "site_performance", "site_analytics",
+                         "site_metrics_hooks", "site_bundle"}.issubset(runner.PROFILES["ci"]))
+        self.assertIn("performance_budget", runner.PROFILES["quick"])
+        self.assertNotIn("verify_performance", runner.PROFILES["ci"], "private browser replay stays local")
         self.assertIn("audit_entrypoints", runner.PROFILES["windows"])
 
     def test_ci_keeps_previously_manual_regressions_and_vm_flags(self):

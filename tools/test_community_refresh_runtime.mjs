@@ -44,7 +44,7 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
     activePath: [], searchReturnPath: [], seenAnimated: new Set(), searchFilterValues: [],
     lightbox: { entry: null, images: [], index: 0 },
   });
-  const events = [];
+  const events = [], viewTimings = [];
   let pendingResult = next;
   let currentSnapshot = cached;
   let currentVirtual = virtualResult;
@@ -75,6 +75,7 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
     window: { scrollY: 0 },
     $: () => ({ textContent: '', value: '' }),
     pendingCodexLoad: null, cancelInteractiveSearch() {}, cancelSiteSearchObservation() {}, cancelCodexSwitch() {}, invalidateOrganizeRequest() {},
+    beginSiteViewTiming: kind => status => viewTimings.push([kind, status]),
     prepareViewBaseCodex: async () => state.browseCodex || state.codex,
     parseSearchQuery: () => ({ filters: [] }), prepareSearchZh() {}, recordSiteEvent() {},
     commitCodexView: (_seq, _options, render) => render(),
@@ -111,7 +112,7 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
       previews: () => ({ stamp: favoritesPreviewStamp, entries: favoritesPreviewEntries }),
     };
   `)(...Object.values(dependencies));
-  return { ...api, events, setResult: value => { pendingResult = value; }, setSnapshot: value => { currentSnapshot = value; } };
+  return { ...api, events, viewTimings, setResult: value => { pendingResult = value; }, setSnapshot: value => { currentSnapshot = value; } };
 }
 
 // 适配对象和 normalize 后对象字段不同，但同一内容不得重建瀑布流或重载原图。
@@ -296,7 +297,10 @@ for (const kind of ['site-search', 'favorites']) {
   const virtual = { id: kind, view: kind, communityStamp: fresh.communityStamp, entries: fresh.entries };
   const test = runtime({ cached: fresh, virtualResult: virtual });
   if (kind === 'site-search') await test.enterSearch();
-  else await test.enterFavorites();
+  else {
+    await test.enterFavorites();
+    assert.deepEqual(test.viewTimings, [['fav', 'full']], '收藏视图落地时来源已齐');
+  }
   assert.equal(state.browseCodex.entries[0].rating, 'nsfw', `${kind} 进入后返回书必须沿用当前分级`);
   assert.equal(isEntryAccessBlocked(state.browseCodex.entries[0]), true);
 }

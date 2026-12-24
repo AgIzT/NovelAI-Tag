@@ -1,6 +1,6 @@
 import { json } from '../../_lib.js';
 import { requireSiteMetricsRead } from '../../_site_metrics_read.js';
-import { readSiteMetricsReport } from '../../_site_metrics.js';
+import { readSiteMetricsReport, readPerformanceReport } from '../../_site_metrics.js';
 
 export async function onRequest(context) {
   if (context.request.method !== 'GET') return json({ error: 'Method not allowed' }, 405, { allow: 'GET' });
@@ -8,6 +8,12 @@ export async function onRequest(context) {
   const now = Date.now();
   const denied = await requireSiteMetricsRead(context, now);
   if (denied) return denied;
+  const view = context.request.headers.get('x-atlas-report');
+  if (view === 'performance-v1') {
+    const page = await readPerformanceReport(context.env, now, context.request.headers.get('x-atlas-before'));
+    return json({ ...page, capturedAtUtc: new Date(now).toISOString() }, page.error ? 400 : 200);
+  }
+  if (view !== null) return json({ error: 'Unknown report' }, 400);
   const report = await readSiteMetricsReport(context.env, now);
   return json({ ...report, capturedAtUtc: new Date(now).toISOString() });
 }

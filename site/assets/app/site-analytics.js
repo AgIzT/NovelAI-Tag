@@ -1,4 +1,6 @@
 import { MAX_SITE_METRIC_EVENTS, validSiteMetric } from '../site-metrics-contract.js';
+import { PERF_MAX_PER_BATCH, PERF_SAMPLE_PERCENT } from '../performance-contract.js';
+import { createSitePerformance } from './site-performance.js';
 
 export const SITE_ANALYTICS_ENABLED = true;
 
@@ -19,11 +21,14 @@ function privacyBlocked(host) {
 }
 
 // The factory is injectable for offline tests. No storage or identity exists.
-export function createSiteAnalytics({ enabled = false, host = globalThis } = {}) {
+export function createSiteAnalytics({ enabled = false, host = globalThis, sample = Math.random } = {}) {
   let ready = false;
   let stopped = false;
   let started = false;
   let queue = [];
+  let monitor = null;
+  let perfQueue = [];
+  let perfTimes = [];
   let timer = null;
   let controller = null;
   let sending = false;
@@ -35,6 +40,7 @@ export function createSiteAnalytics({ enabled = false, host = globalThis } = {})
   let searchTimer = null;
 
   function cancelSearch() {
+    monitor?.cancelSearch();
     const pending = searchTimer;
     searchTimer = null;
     searchObservation = null;
@@ -46,6 +52,7 @@ export function createSiteAnalytics({ enabled = false, host = globalThis } = {})
     stopped = true;
     ready = false;
     queue = [];
+    stopPerformance();
     if (timer !== null) host.clearTimeout(timer);
     timer = null;
     cancelSearch();
@@ -100,11 +107,27 @@ export function createSiteAnalytics({ enabled = false, host = globalThis } = {})
   }
 
   function schedule() {
-    if (timer !== null || !queue.length || !ready || stopped) return;
+    if (timer !== null || (!queue.length && !perfQueue.length) || !ready || stopped) return;
     timer = host.setTimeout(() => {
       timer = null;
       void flush();
     }, FLUSH_MS);
+  }
+
+  function stopPerformance() {
+    monitor?.stop();
+    monitor = null;
+    perfQueue = [];
+  }
+
+  function recordPerformance(name, detail) {
+    if (!ready || !allowed() || !monitor || perfQueue.length >= 16) return;
+    const now = host.Date.now();
+    perfTimes = perfTimes.filter(time => time > now - MINUTE_MS);
+    if (perfTimes.length >= 24) return;
+    perfTimes.push(now);
+    perfQueue.push({ name, detail });
+    schedule();
   }
 
   function record(name, detail) {
@@ -119,15 +142,23 @@ export function createSiteAnalytics({ enabled = false, host = globalThis } = {})
     } catch { /* Metrics must never break a product action. */ }
   }
 
-  function beginSearch() {
+  function beginSearch(startedAt, clear = false, scope) {
     try {
       cancelSearch();
       if (!allowed() || !ready) return () => {};
       const observation = {};
       searchObservation = observation;
+      const measure = monitor?.beginSearch(startedAt, clear, scope);
       return (result = {}) => {
         try {
           if (searchObservation !== observation) return;
+          if (!allowed()) return;
+          measure?.(result);
+          if (result.pending || result.failed || clear) {
+            if (searchTimer !== null) host.clearTimeout(searchTimer);
+            searchTimer = null;
+            return;
+          }
           const { active, valid, hasResults, scope } = result;
           if (!active || !valid || !allowed() || !validSiteMetric('search_success', scope)) {
             cancelSearch();
@@ -146,35 +177,49 @@ export function createSiteAnalytics({ enabled = false, host = globalThis } = {})
   }
 
   async function flush() {
+    let onlyPerformance = false;
     try {
-      if (!allowed() || !ready || sending || !queue.length) return;
+      if (!allowed() || !ready || sending || (!queue.length && !perfQueue.length)) return;
       if (timer !== null) host.clearTimeout(timer);
       timer = null;
       const now = host.Date.now();
       requestTimes = requestTimes.filter(time => time > now - MINUTE_MS);
-      if (requestTimes.length >= REQUEST_LIMIT) { queue = []; return; }
+      if (requestTimes.length >= REQUEST_LIMIT) { queue = []; perfQueue = []; return; }
+      if (!queue.length && requestTimes.length >= REQUEST_LIMIT - 2) { perfQueue = []; return; }
       requestTimes.push(now);
       const events = queue.splice(0, MAX_SITE_METRIC_EVENTS);
+      onlyPerformance = !events.length;
+      events.push(...perfQueue.splice(0, Math.min(PERF_MAX_PER_BATCH, MAX_SITE_METRIC_EVENTS - events.length)));
       sending = true;
       const response = await request({
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ v: 1, events }),
       });
       // No replay/retry IDs: failed batches are dropped, never resent.
-      if (!response.ok || response.data.enabled !== true) stop();
-    } catch { stop(); }
+      if (!response.ok && onlyPerformance) stopPerformance();
+      else if (!response.ok || response.data.enabled !== true) stop();
+      else if (response.data.accepted === false) stopPerformance();
+    } catch { if (onlyPerformance) stopPerformance(); else stop(); }
     finally { sending = false; if (!stopped) schedule(); }
   }
 
-  async function start() {
+  async function start(isCompact) {
     try {
       if (started || !allowed()) return;
       started = true;
       if (!/^https?:$/.test(host.location?.protocol || '')) return;
       endpoint = new URL('/api/site-metrics', host.location.origin).href;
+      // 采样只按本次文档掷一次。配置返回前只留起点，不注册观察器或发送。
+      try {
+        if (host.performance?.now && host.requestAnimationFrame && sample() * 100 < PERF_SAMPLE_PERCENT) {
+          monitor = createSitePerformance({ host, record: recordPerformance, allowed, isCompact });
+        }
+      } catch { /* 浏览器或抽样异常不影响产品计数。 */ }
       const response = await request({ method: 'GET' });
       if (!allowed() || !response.ok || response.data.enabled !== true) { stop(); return; }
       ready = true;
+      if (response.data.performance === 1) monitor?.start();
+      else stopPerformance();
       listen(host, 'error', event => {
         // Read no resource URL, filename, stack or message.
         try {
@@ -191,12 +236,14 @@ export function createSiteAnalytics({ enabled = false, host = globalThis } = {})
 
   // 深链可能先于开关响应打开详情。允许短暂排队，发送前必须确认服务已启用。
   function canReport(pending = false) { return started && (ready || pending) && allowed(); }
-  return { start, record, beginSearch, cancelSearch, flush, stop, canReport };
+  const beginView = kind => monitor?.beginView(kind);
+  return { start, record, beginSearch, cancelSearch, beginView, flush, stop, canReport };
 }
 
 const siteAnalytics = createSiteAnalytics({ enabled: SITE_ANALYTICS_ENABLED });
-export function setupSiteAnalytics() { void siteAnalytics.start(); }
+export function setupSiteAnalytics(isCompact) { void siteAnalytics.start(isCompact); }
 export function canReportWorkStats(pending) { return siteAnalytics.canReport(pending); }
 export function recordSiteEvent(name, detail) { siteAnalytics.record(name, detail); }
-export function beginSiteSearchObservation() { return siteAnalytics.beginSearch(); }
+export function beginSiteSearchObservation(at, clear, scope) { return siteAnalytics.beginSearch(at, clear, scope); }
+export function beginSiteViewTiming(kind) { return siteAnalytics.beginView(kind); }
 export function cancelSiteSearchObservation() { siteAnalytics.cancelSearch(); }

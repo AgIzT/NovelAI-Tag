@@ -1,3 +1,5 @@
+import { PERF_MAX_PER_BATCH, validPerformanceMetric } from './performance-contract.js';
+
 export const MAX_SITE_METRIC_EVENTS = 16;
 
 export const SITE_METRIC_DETAILS = Object.freeze({
@@ -21,11 +23,13 @@ export function validSiteMetric(name, detail) {
     && SITE_METRIC_DETAILS[name].includes(detail);
 }
 
-export function parseSiteMetrics(value) {
+export function parseSiteMetrics(value, { performance = false } = {}) {
   if (!exactKeys(value, ['v', 'events']) || value.v !== 1
     || !Array.isArray(value.events) || !value.events.length
     || value.events.length > MAX_SITE_METRIC_EVENTS) return null;
+  let count = 0;
   if (!value.events.every(event => exactKeys(event, ['name', 'detail'])
-    && validSiteMetric(event.name, event.detail))) return null;
+    && (validSiteMetric(event.name, event.detail)
+      || (performance && validPerformanceMetric(event.name, event.detail) && ++count <= PERF_MAX_PER_BATCH)))) return null;
   return value.events.map(({ name, detail }) => ({ name, detail }));
 }

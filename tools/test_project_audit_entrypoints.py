@@ -60,6 +60,21 @@ class AuditEntrypointTests(unittest.TestCase):
         calls = self.log.read_text(encoding="ascii").splitlines()
         self.assertEqual(calls, ["-B tools\\run_project_checks.py --profile quick"] * 3)
 
+    def test_performance_uses_a_new_baseline_only_once_and_returns_comparison_result(self):
+        shutil.copyfile(ROOT / "单项工具" / "手机性能回归.bat", self.entry)
+        menu = (ROOT / "法典图鉴.bat").read_text("gbk")
+        self.assertIn('if "%c%"=="23" goto act_performance', menu)
+        self.assertIn(':act_performance\ncall :run "手机性能回归.bat"', menu)
+        self.assertEqual(self.execute(str(self.entry) + " --no-pause").returncode, 0)
+        folder = self.root / "output" / "performance-lab"
+        folder.mkdir(parents=True)
+        (folder / "baseline.json").write_text("{}", encoding="ascii")
+        for rc in (1, 2):
+            self.env["FAKE_RESULT"] = str(rc)
+            self.assertEqual(self.execute(str(self.entry) + " --no-pause").returncode, rc)
+        cmd = "-B -X utf8 tools\\verify_performance.py"
+        self.assertEqual(self.log.read_text(encoding="ascii").splitlines(), [cmd + " --create-baseline", cmd, cmd])
+
     def test_missing_python_is_blocked_without_running_checks(self):
         self.env.pop("PYTHON_EXE")
         completed = self.execute(str(self.entry) + " --no-pause")

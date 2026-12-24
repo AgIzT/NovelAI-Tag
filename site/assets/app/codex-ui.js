@@ -425,7 +425,7 @@ export function setupCodexPicker() {
       return { consumeLayer, origin };
     };
     void codexUiActions.loadCodex(c.id, {
-      historyMode: 'push', transition: 'route', signal: request.controller.signal, activate,
+      historyMode: 'push', transition: 'route', signal: request.controller.signal, activate, userSwitch: true,
     }).finally(() => {
       if (picking === request) picking = null;
       if (picking?.source === request.source) return;
