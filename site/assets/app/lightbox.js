@@ -1,5 +1,5 @@
 import { state } from './state.js';
-import { recordSiteEvent } from './site-analytics.js';
+import { recordSiteEvent, beginSiteDetailTiming } from './site-analytics.js';
 import { $, clamp, esc, isTouchPrimaryInput, prefersReducedMotion, safeHttpUrl } from './utils.js';
 import { loadedCardUrl, notifyImageLoadError } from './masonry.js';
 import { renderHighlightedText, currentHighlightTerms } from './search.js';
@@ -55,6 +55,7 @@ import { sameStyleArtist } from './artist-style.js';
 
 /* ---------------- 灯箱（沉浸浮影 + 原位展开） ---------------- */
 let lbSeq = 0;
+let lbOriginalTiming = null; // { src, done }，正在计时的那张原图
 let lbCloseTimer = 0;
 let lbSourceImg = null;
 let lbFocusReturn = null;
@@ -771,6 +772,7 @@ export function closeLightbox(options = {}) {
   stopLightboxReaderScroll();
   if (lb.hidden) {
     lbSeq += 1;
+    timeOriginal('');
     clearTimeout(lbCloseTimer);
     clearLightboxEntryTimers();
     clearFlyClones();
@@ -801,6 +803,7 @@ export function closeLightbox(options = {}) {
   }
   syncUrlState({ entry: '', historyMode: historyMode === 'none' ? 'none' : 'replace' });
   const closeSeq = ++lbSeq;
+  timeOriginal('');
   clearTimeout(lbCloseTimer);
   clearLightboxEntryTimers();
   const done = () => {
@@ -1877,6 +1880,13 @@ function setCoverSourceLabel(block, fromCover) {
   label.textContent = fromCover ? `${label.dataset.baseLabel}（第 1 张）` : label.dataset.baseLabel;
 }
 
+/* 看大图计时。同一张图重画不重新算；换图或关闭时，没等到的由统计模块记下。 */
+function timeOriginal(src) {
+  if (src && lbOriginalTiming?.src === src) return;
+  lbOriginalTiming?.done?.('left');
+  lbOriginalTiming = src ? { src, done: beginSiteDetailTiming() } : null;
+}
+
 export function renderLightbox() {
   const lb = state.lightbox;
   const e = lb.entry;
@@ -1941,7 +1951,11 @@ export function renderLightbox() {
   const exampleModel = String((e.communityId && (item?.model ?? e.model))
     || findCodexMeta(lightboxEntrySourceId(e))?.exampleModel || '').trim();
   const importApp = e.communityId && item?.params?.source === 'ComfyUI' ? 'ComfyUI' : 'NovelAI';
-  const presentOriginal = status => applyOriginalPresentation(seq, status, readableOriginal, exampleModel, unverifiedUpload, derivedOriginal, importApp);
+  timeOriginal(hasOriginal && origSrc !== thumbSrc && !deferOriginal ? origSrc : '');
+  const presentOriginal = status => {
+    if (seq === lbSeq && (status === 'ready' || status === 'failed')) lbOriginalTiming?.done?.(status);
+    applyOriginalPresentation(seq, status, readableOriginal, exampleModel, unverifiedUpload, derivedOriginal, importApp);
+  };
   img.onload = null;
   img.onerror = emptyImage ? null : () => {
     if (seq !== lbSeq) return;

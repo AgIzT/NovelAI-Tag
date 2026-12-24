@@ -61,11 +61,11 @@
 | `feedback.js` | 加载态、骨架屏与可操作 toast | 骨架屏和 toast 的计时 / 焦点状态 | `utils.js` | 只提供反馈表面，不拥有业务提交 |
 | `page-version.js` | 网页版本号 `pageVersion`；按需面板加载失败的提示 `toastLoadFailure` | — | `feedback.js` | 版本号由 `admin-ui/build-site.mjs` 写进首页，本地预览没有。只有脚本取不到且线上已换版本才提示刷新，其它错误用调用方给的文案 |
 | `feedback-progress.js` | 反馈状态元数据、关闭态判断与公开进度流 | — | — | 浏览器与管理端共享的纯数据契约 |
-| `site-analytics.js` | `setupSiteAnalytics`、`recordSiteEvent`、`beginSiteViewTiming`、`beginSiteSearchObservation`、`cancelSiteSearchObservation`、`canReportWorkStats`、测试工厂 `createSiteAnalytics` | 产品与性能队列、限频窗口、请求控制器与搜索观察回调 | `../site-metrics-contract.js`、`../performance-contract.js`、`site-performance.js` | 服务确认开启后才发送，DNT/GPC 零发送。产品事件优先，独立开关控制性能抽样。作品计数只复用开关和隐私判断 |
-| `site-performance.js` | `createSitePerformance` | 当前视图和搜索的计时起点、前台长任务观察器、短时帧间隔数组 | `../performance-contract.js` | 只接收操作类型和渲染状态。组合根只传紧凑三列的布尔判断。换书、输入、后台切换与失败分别收尾，不传业务对象或原始耗时 |
+| `site-analytics.js` | `setupSiteAnalytics`、`recordSiteEvent`、`beginSiteViewTiming`、`beginSiteDetailTiming`、`beginSiteSearchObservation`、`cancelSiteSearchObservation`、`canReportWorkStats`、测试工厂 `createSiteAnalytics` | 产品与性能队列、限频窗口、请求控制器与搜索观察回调 | `../site-metrics-contract.js`、`../performance-contract.js`、`site-performance.js` | 服务确认开启后才发送，DNT/GPC 零发送。产品事件优先，独立开关控制性能抽样。作品计数只复用开关和隐私判断 |
+| `site-performance.js` | `createSitePerformance` | 当前视图、搜索和大图的计时起点、前台长任务观察器、短时帧间隔数组 | `../performance-contract.js` | 只接收操作类型和渲染状态。组合根只传紧凑三列的布尔判断。换书、输入、后台切换与失败分别收尾，不传业务对象或原始耗时。切走或关掉时还没等到的记 `left`。时区只换成是否中国大陆的一位标记 |
 | `../community/work-stats.js` | `initWorkStats` 由 `community-hub.js` 初始化 | 当前详情 ID、待发动作和请求时间，仅在内存 | `site-analytics.js` | 监听灯箱渲染与清空、`copy.js` 的 `community:prompt-copied`。翻同套图不重记，成功复制提示词才记次数。同源 POST 不带凭据。公开列表和作者回执均返回累计值。仅数字变化时 `app.js` 经 `community:updated` 传递 `updatedStats`，`masonry.js` 就地更新图标旁的数字。绘集底栏左侧作者与统计在窄卡分两行，宽卡同排，右侧独立点赞。容器断点和估高分别在 `community-detail.css` 与 `estimateCommunityBodyMetrics`，两处同步修改。底栏不触发整卡操作，`card-depth.js` 在绘集正文上方收起倾斜，`../community/likes.js` 在卡片上显示爱心与数字（含 0）。未点赞时默认灰色，悬停仅在图标和数字下显示淡粉底，点亮后只保留实心爱心与同色数字，颜色沿用 `--new` |
 | `../site-metrics-contract.js` | 产品事件枚举与 `parseSiteMetrics` / `validSiteMetric` | — | `../performance-contract.js` | 前端与 Pages Function 共用。严格拒绝额外字段、正文、路径、错误对象或身份，性能分类需显式允许 |
-| `../performance-contract.js` | `PERF_NAMES`、`PERF_BUCKETS`、`performanceBucket`、`validPerformanceMetric` | — | — | 仅固定的 `perf1_` 名称、粗分组和时长区间。改变已有区间含义须升协议版本 |
+| `../performance-contract.js` | `PERF_NAMES`、`PERF2_NAMES`、`PERF_BUCKETS`、`performanceBucket`、`validPerformanceMetric`（v1）、`validPerformanceEvent`（上报）、`validStoredPerformance`（入库）、`withPerformanceLine`、`performanceRowFor` | — | — | 仅固定的 `perf1_` / `perf2_` 名称、粗分组和时长区间。v2 多一位线路和 `detail_image`、`left`。v1 仍收，也是本机统计读取的格式，不能改义。改变已有区间含义须升协议版本 |
 
 ## 数据、路由、搜索与收藏
 

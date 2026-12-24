@@ -238,7 +238,7 @@ for (const animated of [false, true]) {
     renderCodexView: codex => { state.codex = codex; events.push(['render', codex.id]); },
     codexViewArgs: () => ({}), runCodexViewTransition: (_seq, render) => render(),
     beginCodexSwitch: () => ({ land: render => render(), abort: () => events.push(['abort']) }),
-    snapshotCodexIdentity() {}, closeLightbox() {},
+    snapshotCodexIdentity() {}, closeLightbox() {}, beginSiteViewTiming: () => undefined,
     renderTree: () => events.push(['tree']), renderCodexHeader: () => events.push(['header']),
     applyFilter: () => events.push(['filter']),
     openFavoritesView: () => { events.push(['favorites']); return new Promise(() => {}); },
