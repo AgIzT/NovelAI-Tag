@@ -126,8 +126,8 @@ body.dark{
 }
 
 /* ============ 界面字体（换嗓子）：与配色、深浅色都正交 ============
-   四个字族（Outfit / Noto Sans SC / Noto Serif SC / IBM Plex Mono）index.html 里已全部在载，
-   换档不增加任何网络请求。--font-prompt 一律不动：prompt 框靠等宽对齐，换掉就散了。 */
+   首页声明四个通用字族，切档后可能补载字形。默认档的开场与站名单用四字子集，见 styles.css。
+   --font-prompt 一律不动：prompt 框靠等宽对齐，换掉就散了。 */
 body.font-classic{
   --font-ui:"Noto Serif SC","Songti SC","SimSun",Georgia,serif;
   --font-display:"Noto Serif SC","Songti SC","SimSun",Georgia,serif;

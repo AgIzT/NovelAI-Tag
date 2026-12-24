@@ -6,6 +6,7 @@
    收藏库读写只经 favorites-library-store 的 librarySnapshot / commitLibrary，收藏库格式不变。 */
 
 import { readAccountHint } from './account-client.js';
+import { yieldToInput } from './view-work.js';
 
 export const CLOUD_MIRROR_KEY = 'fadian-favs-cloud';
 export const MIRROR_FORMAT = 'novelai-tag-favorites-cloud';
@@ -81,10 +82,6 @@ function writeMirror(storage, mirror) {
   }
 }
 
-function dropPairs(mirror, test) {
-  for (const pair of Object.keys(mirror.members)) if (test(pair, mirror.members[pair])) delete mirror.members[pair];
-}
-
 function mirrorFolderSequence(mirror) {
   return Object.entries(mirror.folders)
     .sort(([idA, a], [idB, b]) => a.o - b.o || (idA < idB ? -1 : idA > idB ? 1 : 0))
@@ -127,14 +124,20 @@ function uniqueName(name, folders, selfId) {
   }
 }
 
-function removeLibraryPairs(library, index, test) {
-  const before = library.memberships.length;
-  library.memberships = library.memberships.filter(member => {
-    const remove = test(member);
-    if (remove) index.pairs.delete(pairKey(member.itemKey, member.folderId));
-    return !remove;
-  });
-  return library.memberships.length !== before;
+// 一页可同时取消上千项。首次移除时才按两端建索引，避免每删一项都遍历全部夹归属。
+function membershipIndex(library, mirror) {
+  const local = new Map(library.memberships.map(m => [pairKey(m.itemKey, m.folderId), m]));
+  const items = new Map(), folders = new Map();
+  function track(pair) {
+    const [key, id] = pairParts(pair);
+    if (!items.has(key)) items.set(key, new Set());
+    if (!folders.has(id)) folders.set(id, new Set());
+    items.get(key).add(pair);
+    folders.get(id).add(pair);
+  }
+  for (const pair of local.keys()) track(pair);
+  for (const pair of Object.keys(mirror.members)) if (!local.has(pair)) track(pair);
+  return { local, items, folders, track };
 }
 
 // 把本机一个还没同步过的收藏夹并进同名的云端收藏夹：改 ID，归属跟着走。
@@ -169,7 +172,31 @@ export function applyPage(library, mirror, page) {
   const index = libraryIndex(library);
   const previousSequence = mirrorFolderSequence(mirror);
   const deferred = mirror.deferred || {};
+  const removedItems = new Set();
   let changed = false;
+  let links;
+  function flushMemberships() {
+    if (!links) return;
+    // 夹子合并会整体改写归属，此前的增删必须先按原顺序落回草稿。
+    library.memberships = [...links.local.values()];
+    links = null;
+  }
+  function removeMember(pair) {
+    if (!index.pairs.delete(pair)) return;
+    (links ??= membershipIndex(library, mirror)).local.delete(pair);
+    changed = true;
+  }
+  function clearMembers(row, removeLocal = true) {
+    if (!row.deleted && !row.clearedSeq) return;
+    links ??= membershipIndex(library, mirror);
+    const pairs = row.kind === 'item' ? links.items.get(row.key) : links.folders.get(row.id);
+    for (const pair of pairs || []) {
+      // 重新收藏只清掉云端已知的旧归属，保留还没上传或随后新增的归属。
+      if (!row.deleted && !(mirror.members[pair] <= row.clearedSeq)) continue;
+      if (removeLocal) removeMember(pair);
+      delete mirror.members[pair];
+    }
+  }
 
   function applyMember(row, pair) {
     const item = mirror.items[row.key];
@@ -178,24 +205,16 @@ export function applyPage(library, mirror, page) {
     if (row.seq <= Math.max(item.clearedSeq || 0, folder.clearedSeq || 0)) return true;
     if (!index.pairs.has(pair) && !Object.hasOwn(mirror.members, pair)
         && index.items.has(row.key) && index.folders.has(row.folderId)) {
-      library.memberships.push({ itemKey: row.key, folderId: row.folderId, addedAt: row.addedAt || new Date().toISOString() });
+      const member = { itemKey: row.key, folderId: row.folderId, addedAt: row.addedAt || new Date().toISOString() };
+      if (links) links.local.set(pair, member);
+      else library.memberships.push(member);
       index.pairs.add(pair);
       changed = true;
     }
+    links?.track(pair);
     mirror.members[pair] = row.seq;
     return true;
   }
-
-  const dropCleared = (test, clearedSeq) => {
-    for (const pair of Object.keys(mirror.members)) {
-      if (!test(pair) || mirror.members[pair] > clearedSeq) continue;
-      delete mirror.members[pair];
-      if (index.pairs.has(pair)) {
-        const [key, folderId] = pairParts(pair);
-        if (removeLibraryPairs(library, index, m => m.itemKey === key && m.folderId === folderId)) changed = true;
-      }
-    }
-  };
 
   for (const row of pageRows(page)) {
     if (row.kind === 'item') {
@@ -224,16 +243,16 @@ export function applyPage(library, mirror, page) {
           if (merged !== local.note) { setNote(local, merged); changed = true; }
         }
         mirror.items[row.key] = { h: noteHash(row.note), r: row.noteRev, a: row.addedAt || null, clearedSeq: row.clearedSeq };
-        dropCleared(pair => pair.startsWith(row.key + '\n'), row.clearedSeq);
+        clearMembers(row);
       } else {
         if (prev && local) {
-          library.items = library.items.filter(item => item.key !== row.key);
+          // 按对象记下旧项，页尾一次收拢。即使同键稍后重新加入，也不会误删新项。
+          removedItems.add(local);
           index.items.delete(row.key);
-          removeLibraryPairs(library, index, m => m.itemKey === row.key);
           changed = true;
         }
         delete mirror.items[row.key];
-        dropPairs(mirror, pair => pair.startsWith(row.key + '\n'));
+        clearMembers(row, Boolean(prev && local));
       }
     } else if (row.kind === 'folder') {
       const prev = mirror.folders[row.id];
@@ -242,6 +261,7 @@ export function applyPage(library, mirror, page) {
         const clash = library.folders.find(folder => folder.name === row.name && folder.id !== row.id);
         if (!local && !prev) {
           if (clash && !mirror.folders[clash.id]) {
+            flushMemberships();
             adoptFolderId(library, index, clash, row.id);
           } else {
             if (clash) clash.name = uniqueName(clash.name, library.folders.filter(f => f !== clash).concat({ id: '', name: row.name }), clash.id);
@@ -253,6 +273,7 @@ export function applyPage(library, mirror, page) {
         } else if (local && (!prev || local.name === prev.n) && local.name !== row.name) {
           if (clash && !mirror.folders[clash.id]) {
             // 本机新建的同名夹并进来，免得出现两个同名收藏夹。
+            flushMemberships();
             library.memberships.forEach(member => { if (member.folderId === clash.id) member.folderId = row.id; });
             library.folders = library.folders.filter(folder => folder !== clash);
             index.folders.delete(clash.id);
@@ -271,16 +292,15 @@ export function applyPage(library, mirror, page) {
           changed = true;
         }
         mirror.folders[row.id] = { n: row.name, o: row.order, c: row.createdAt || null, clearedSeq: row.clearedSeq };
-        dropCleared(pair => pair.endsWith('\n' + row.id), row.clearedSeq);
+        clearMembers(row);
       } else {
         if (prev && local) {
           library.folders = library.folders.filter(folder => folder.id !== row.id);
           index.folders.delete(row.id);
-          removeLibraryPairs(library, index, m => m.folderId === row.id);
           changed = true;
         }
         delete mirror.folders[row.id];
-        dropPairs(mirror, pair => pair.endsWith('\n' + row.id));
+        clearMembers(row, Boolean(prev && local));
       }
     } else {
       const pair = pairKey(row.key, row.folderId);
@@ -289,12 +309,13 @@ export function applyPage(library, mirror, page) {
       if (!row.deleted) {
         if (!applyMember(row, pair)) deferred[pair] = row;
       } else {
-        if (prev && index.pairs.has(pair) && removeLibraryPairs(library, index, m => m.itemKey === row.key && m.folderId === row.folderId)) changed = true;
+        if (prev) removeMember(pair);
         delete mirror.members[pair];
       }
     }
   }
 
+  if (removedItems.size) library.items = library.items.filter(item => !removedItems.has(item));
   // 拉取按对象的最后修改序号排序。先到的归属等收藏与文件夹到齐再进入镜像，
   // 否则会把未应用的归属当成本机删掉的归属回传。分页进度与延迟归属一起保存。
   for (const [pair, row] of Object.entries(deferred)) {
@@ -302,6 +323,7 @@ export function applyPage(library, mirror, page) {
   }
   if (Object.keys(deferred).length) mirror.deferred = deferred;
   else delete mirror.deferred;
+  flushMemberships();
 
   if (Number(page.presetsSeeded) > (Number(library.presetsSeeded) || 0)) {
     library.presetsSeeded = Number(page.presetsSeeded);
@@ -411,6 +433,7 @@ const rev = result => Number.isSafeInteger(result?.noteRev) ? result.noteRev : -
 // 云端已删除的收藏夹、作废的归属，以及云端合并过的备注。
 function absorbResults(mirror, ops, results, rejected) {
   const removals = { folders: new Set(), pairs: new Set(), notes: new Map() };
+  const deletedItems = new Set(), deletedFolders = new Set();
   ops.forEach((op, position) => {
     const result = results[position];
     const status = result?.status;
@@ -430,14 +453,14 @@ function absorbResults(mirror, ops, results, rejected) {
       else if (status === 'limit') rejected.items.add(op.key);
     } else if (op.type === 'item.del') {
       delete mirror.items[op.key];
-      dropPairs(mirror, pair => pair.startsWith(op.key + '\n'));
+      deletedItems.add(op.key);
     } else if (op.type === 'folder.put') {
       if (ok) mirror.folders[op.id] = { n: op.name, o: op.order, c: op.createdAt };
       else if (status === 'limit') rejected.folders.add(op.id);
       else if (status === 'ignored') { delete mirror.folders[op.id]; removals.folders.add(op.id); }
     } else if (op.type === 'folder.del') {
       delete mirror.folders[op.id];
-      dropPairs(mirror, pair => pair.endsWith('\n' + op.id));
+      deletedFolders.add(op.id);
     } else if (op.type === 'member.put') {
       const pair = pairKey(op.key, op.folderId);
       if (ok) mirror.members[pair] = PENDING_SEQ;
@@ -448,14 +471,17 @@ function absorbResults(mirror, ops, results, rejected) {
       mirror.presetsSeeded = Math.max(Number(mirror.presetsSeeded) || 0, op.version);
     }
   });
+  // diffLibrary 将删除排在归属变更之后，一批只清理一次镜像。
+  if (deletedItems.size || deletedFolders.size) {
+    for (const pair of Object.keys(mirror.members)) {
+      const [key, id] = pairParts(pair);
+      if (deletedItems.has(key) || deletedFolders.has(id)) delete mirror.members[pair];
+    }
+  }
   return removals;
 }
 
 /* ---- 同步引擎 ---- */
-
-function cloneLibrary(library) {
-  return typeof structuredClone === 'function' ? structuredClone(library) : JSON.parse(JSON.stringify(library));
-}
 
 export function createFavoritesSync({
   store = null,
@@ -527,20 +553,14 @@ export function createFavoritesSync({
     throw new FavoritesSyncError(typeof data?.code === 'string' ? data.code : 'SERVER', data?.error || MESSAGES.SERVER, response.status);
   }
 
-  // 引擎自己把云端变化写进收藏时也会触发收藏库通知；用它跳过，免得每次拉到变化都多同步一轮。
-  let applying = 0;
-  async function commit(task, mutator) {
+  // 只标记这次提交。等写锁期间用户自己的点星仍是本机改动，不能一起忽略。
+  async function commit(task, mutator, more = false) {
     const { commitLibrary } = await libraryStore();
     checkTask(task);
-    applying += 1;
-    let result;
-    try {
-      result = await commitLibrary(draft => {
-        checkTask(task);
-        mutator(draft);
-      }, { changed: 'all', silent: true });
-    }
-    finally { applying -= 1; }
+    const result = await commitLibrary(draft => {
+      checkTask(task);
+      return mutator(draft);
+    }, { changed: 'all', silent: true, source: 'cloud', more });
     checkTask(task);
     if (!result.ok) throw new FavoritesSyncError(result.reason === 'quota' ? 'QUOTA' : 'LIBRARY');
   }
@@ -550,17 +570,18 @@ export function createFavoritesSync({
     return librarySnapshot();
   }
 
-  // 应用一页云端变化：先在副本上试，收藏没变化就只写镜像，免得每次同步都让页面重画。
+  // 每轮的镜像从存储单独读取，只有写库成功才保存进度。失败时整轮退出，下次从旧游标重读。
+  // 在锁内的最新草稿上只合一次；返回 false 时没有本机变化，不写库也不广播。
   async function applyRemote(task, mirror, page) {
-    const trialMirror = JSON.parse(JSON.stringify(mirror));
-    const trial = cloneLibrary(await snapshotLibrary());
-    if (!applyPage(trial, trialMirror, page)) return trialMirror;
-    let next = null;
-    await commit(task, draft => {
-      next = JSON.parse(JSON.stringify(mirror));
-      applyPage(draft, next, page);
-    });
-    return next;
+    const empty = !page.items?.length && !page.folders?.length && !page.memberships?.length;
+    if (empty && !mirror.deferred && !(page.presetsSeeded > (Number((await snapshotLibrary()).presetsSeeded) || 0))) {
+      const seeded = Math.max(Number(page.presetsSeeded) || 0, Number(mirror.presetsSeeded) || 0);
+      if (mirror.cursor === page.cursor && mirror.generation === page.generation && mirror.presetsSeeded === seeded) return false;
+      mirror.cursor = page.cursor;
+      mirror.generation = page.generation;
+      mirror.presetsSeeded = seeded;
+    } else await commit(task, draft => applyPage(draft, mirror, page), page.more === true);
+    return true;
   }
 
   async function pullInto(task, mirror) {
@@ -574,9 +595,20 @@ export function createFavoritesSync({
         writeMirror(getStorage(), current);
         continue;
       }
-      current = await applyRemote(task, current, page);
+      const save = await applyRemote(task, current, page);
       checkTask(task);
-      writeMirror(getStorage(), current);
+      if (save) {
+        // 当前轮仍持有同步锁，库的写锁已经释放。大镜像单独序列化，换号或退出不得回写。
+        const large = (await snapshotLibrary()).items.length >= 1000;
+        if (large) await yieldToInput(task.signal);
+        checkTask(task);
+        writeMirror(getStorage(), current);
+        // 收藏与游标均已落盘，离开写锁后再为交互让出一轮，避免末页写入紧接着全库差异计算。
+        if (large && !page.more) {
+          await yieldToInput(task.signal);
+          checkTask(task);
+        }
+      }
       if (!page.more) return current;
     }
     throw new FavoritesSyncError('SERVER');
@@ -602,11 +634,13 @@ export function createFavoritesSync({
     if (!mirror || mirror.userId !== task.id) { setState({ state: 'unlinked', pending: 0 }); return; }
     setState({ state: 'syncing', error: null });
     mirror = await pullInto(task, mirror);
+    let settledLibrary;
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
-      const ops = diffLibrary(await snapshotLibrary(), mirror, rejected);
+      const snapshot = await snapshotLibrary();
+      const ops = diffLibrary(snapshot, mirror, rejected);
       checkTask(task);
       setState({ pending: ops.length });
-      if (!ops.length) break;
+      if (!ops.length) { settledLibrary = snapshot; break; }
       // 分批上传时报告进度：首次合并几千条时界面画进度条。
       let done = 0;
       for (const chunk of pushChunks(ops, mirror.generation)) {
@@ -625,7 +659,7 @@ export function createFavoritesSync({
     }
     const library = await snapshotLibrary();
     checkTask(task);
-    const pending = diffLibrary(library, mirror, rejected).length;
+    const pending = library === settledLibrary ? 0 : diffLibrary(library, mirror, rejected).length;
     const hasLongNote = library.items.some(item => item.note?.length > MAX_NOTE && noteHash(item.note) !== mirror.items[item.key]?.h);
     const issue = rejected.items.size || rejected.folders.size ? 'LIMIT' : hasLongNote ? 'LONG_NOTE' : '';
     setState({ state: 'idle', pending, progress: null, lastSyncedAt: Date.now(),
@@ -701,7 +735,7 @@ export function createFavoritesSync({
     const { subscribeLibrary } = await libraryStore();
     if (task.signal.aborted) return;
     unsubscribe = subscribeLibrary((library, meta) => {
-      if (meta?.source !== 'local' || applying) return;
+      if (meta?.source !== 'local') return;
       // 改动一落盘就更新待同步条数，界面在 3 秒合批期间也能显示「N 项待同步」。
       const mirror = readMirror(getStorage());
       if (mirror && mirror.userId === userId && state.state !== 'syncing') {
@@ -731,7 +765,7 @@ export function createFavoritesSync({
   // 拉一遍整份云端收藏，只用来算数字，不写任何东西。
   async function fetchCloud(task) {
     let mirror = emptyMirror(task.id);
-    const cloud = { ...cloneLibrary(await snapshotLibrary()), items: [], folders: [], memberships: [] };
+    const cloud = { ...await snapshotLibrary(), items: [], folders: [], memberships: [] };
     delete cloud.presetsSeeded;
     for (let pages = 0; pages < MAX_PAGES; pages += 1) {
       const page = await api(task, URLS.pull, { since: mirror.cursor, generation: mirror.generation });

@@ -6,6 +6,24 @@ import { runInNewContext } from 'node:vm';
 // 首屏脚本合并成几个文件后，模块在不在首屏看打包清单。
 const { modules: bundledModules } = JSON.parse(await readFile(new URL('../site/assets/dist.json', import.meta.url), 'utf8'));
 
+// 开场使用独立的同源字库。四个标题字变更时同步检查字库、回退字体和许可。
+{
+  const assets = new URL('../site/assets/', import.meta.url);
+  const css = await readFile(new URL('styles.css', assets), 'utf8');
+  const html = await readFile(new URL('../index.html', assets), 'utf8');
+  const face = css.match(/@font-face\s*\{[^}]*font-family:\s*"Atlas Intro"[^}]*\}/)?.[0];
+  const file = face?.match(/url\("(fonts\/[^"]+\.woff2)"\)/)?.[1];
+  assert.ok(file, '默认开场字库必须随站点发布');
+  const bytes = await readFile(new URL(file, assets));
+  assert.equal(bytes.toString('ascii', 0, 4), 'wOF2');
+  assert.equal(bytes.readUInt32BE(8), bytes.length);
+  const title = [...html.matchAll(/class="intro-folio-word">([^<]+)</g)].map(m => m[1]).join('');
+  const ranges = [...face.matchAll(/U\+([\da-f]+)/gi)].map(m => parseInt(m[1], 16));
+  assert.deepEqual(ranges.sort(), [...new Set([...title].map(c => c.codePointAt(0)))].sort());
+  assert.match(css, /"Atlas Intro",\s*var\(--font-display\)/);
+  assert.match(await readFile(new URL('fonts/OFL.txt', assets), 'utf8'), /SIL OPEN FONT LICENSE Version 1\.1/);
+}
+
 class FakeHTMLElement {
   constructor(tagName = 'DIV') {
     this.tagName = tagName;

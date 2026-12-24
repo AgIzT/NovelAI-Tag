@@ -184,6 +184,26 @@ def run(base, out, cdp):
         peer.close()
         cdp.command('Target.closeTarget', {'targetId': target})
 
+    test('same-page cloud removal and restore update stars and cards without navigation', """
+      const first = document.querySelector('.favorite-library-card[data-favorite-key]');
+      const key = first.dataset.favoriteKey;
+      const before = qa.store.librarySnapshot();
+      const remaining = qa.s.list.length - 1;
+      const clicked = first.querySelector('.fav-btn');
+      const other = [...document.querySelectorAll('.favorite-library-card')].find(node => node !== first);
+      const saved = await qa.store.commitLibrary(doc => qa.core.removeLibraryItems(doc, [key]), {source:'cloud'});
+      assert(saved.ok && !qa.s.favs.has(key), 'cloud removal persisted');
+      assert(!clicked.classList.contains('on') && clicked.getAttribute('aria-label')==='收藏', 'old button updated immediately');
+      await qa.waitFor(()=>qa.s.list.length===remaining && !first.isConnected,'cloud removal reaches the wall');
+      assert(other.isConnected, 'unaffected card stays mounted');
+      const restored = await qa.store.commitLibrary(doc => Object.assign(doc, structuredClone(before)), {source:'cloud'});
+      assert(restored.ok, 'cloud restore committed');
+      await qa.waitFor(()=>qa.s.list.length===remaining+1 &&
+        [...document.querySelectorAll('.favorite-library-card')].some(n=>n.dataset.favoriteKey===key&&n.querySelector('.fav-btn.on')),
+        'same-page cloud restore shows the starred card');
+      return true;
+    """)
+
     books = ['nai45_community_pack','nai5_community_pack','artist_nai45_personal','suozhang','artist_nai5_personal','kisegaeningyou','jiegou_yuandian']
     fixture = []
     for i, name in enumerate(books):

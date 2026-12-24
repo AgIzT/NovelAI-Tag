@@ -286,7 +286,7 @@ function retireCard(entry, node, animate) {
 
 // 屏蔽只改变当前结果的成员：保留未变卡片的 DOM、图片与实测高度。
 // 业务列表当场更新，离场节点仅作短暂视觉残影，不再参与交互或虚拟列表索引。
-function renderBlockingList(m, anchor, keepPlaced, preparedSizes) {
+function renderBlockingList(m, anchor, keepPlaced, preparedSizes, deferBuffer) {
   const previous = new Map(state.placements.map(p => [p.entry, p]));
   // 大多数位置没有 DOM，只为当前缓冲区的卡登记节点。
   const nodes = new Map();
@@ -297,7 +297,7 @@ function renderBlockingList(m, anchor, keepPlaced, preparedSizes) {
   const active = document.activeElement;
   const lostFocusIndex = [...state.nodes].find(([, node]) => node.contains(active))?.[0];
   // 补书可能让阅读卡前面插入数屏内容。先随锚点移视口，再回收节点，避免同一张图闪掉重载。
-  const animate = !anchor && !prefersReducedMotion() && !document.documentElement.classList.contains('motion-off');
+  const animate = !deferBuffer && !anchor && !prefersReducedMotion() && !document.documentElement.classList.contains('motion-off');
   clearTimeout(blockingMotionTimer);
   clearTimeout(relayoutAnimTimer);
   relayoutAnimating = false;
@@ -307,7 +307,11 @@ function renderBlockingList(m, anchor, keepPlaced, preparedSizes) {
   computeLayout({ previous, keepPlaced, preparedSizes });
   const remaining = new Set(state.list);
   for (const [entry, node] of nodes) {
-    if (node && !remaining.has(entry)) retireCard(entry, node, animate);
+    if (!node || remaining.has(entry)) continue;
+    if (deferBuffer) {
+      cleanupCard(node);
+      node.remove();
+    } else retireCard(entry, node, animate);
   }
   state.nodes.clear();
   const reusableCount = nodes.size + retiringCards.size;
@@ -330,7 +334,7 @@ function renderBlockingList(m, anchor, keepPlaced, preparedSizes) {
   }
   if (!retiringCards.size) m.classList.remove('has-retiring-cards');
   if (anchor) restoreMasonryAnchor(anchor);
-  updateVirtualCards(true);
+  updateVirtualCards(true, false, deferBuffer, deferBuffer ? previous : null);
   // 恢复/撤销可能把卡插回中间；只移动顺序真正变化的节点，不重插整屏图片。
   const nextLive = node => {
     while (node?.classList.contains('card-retiring')) node = node.nextElementSibling;
@@ -350,7 +354,8 @@ function renderBlockingList(m, anchor, keepPlaced, preparedSizes) {
     blockingMotionTimer = 0;
     m.classList.remove('is-blocking-update');
   }, 320);
-  updateScrollProgress();
+  if (deferBuffer) requestAnimationFrame(updateScrollProgress);
+  else updateScrollProgress();
 }
 
 export function setMasonryActions(actions = {}) {
@@ -402,7 +407,7 @@ function restoreScrollY(savedScrollY) {
   }
 }
 
-function renderListNow({ resetScroll = false, forceEntry = false, preserveAnchor = false, initialEntry = '' } = {}) {
+function renderListNow({ resetScroll = false, forceEntry = false, preserveAnchor = false, initialEntry = '', deferBuffer = false } = {}) {
   const savedScrollY = resetScroll ? 0 : Math.max(0, window.scrollY || 0);
   // 页首刷新应露出新增首排，只有已经向下滚动时才跟随旧卡片。
   const anchor = preserveAnchor && savedScrollY > 0 ? captureMasonryAnchor() : null;
@@ -415,10 +420,11 @@ function renderListNow({ resetScroll = false, forceEntry = false, preserveAnchor
   }
   if (!resetScroll && !restoreMasonryAnchor(anchor)) restoreScrollY(savedScrollY);
   forceEntryAnim = Boolean(forceEntry);
-  updateVirtualCards(true, resetScroll && !initialEntry);
+  updateVirtualCards(true, resetScroll && !initialEntry, deferBuffer);
   forceEntryAnim = false;
-  if (!resetScroll && !restoreMasonryAnchor(anchor)) restoreScrollY(savedScrollY);
-  updateScrollProgress();
+  if (!resetScroll && (!deferBuffer || savedScrollY > 0) && !restoreMasonryAnchor(anchor)) restoreScrollY(savedScrollY);
+  if (deferBuffer) requestAnimationFrame(updateScrollProgress);
+  else updateScrollProgress();
 }
 
 export function captureMasonryAnchor() {
@@ -487,7 +493,7 @@ export function clearMasonry({ keepHeight = false } = {}) {
   }
 }
 
-export function renderList({ resetScroll = false, initialEntry = '', transition = 'none', preserveAnchor = false, anchor = null, keepPlaced = false, preparedSizes = null } = {}) {
+export function renderList({ resetScroll = false, initialEntry = '', transition = 'none', preserveAnchor = false, anchor = null, keepPlaced = false, preparedSizes = null, deferBuffer = false } = {}) {
   const m = $('#masonry');
   const shouldTransition = canRunFilterTransition(m, transition);
   const seq = ++filterTransitionSeq;
@@ -496,12 +502,13 @@ export function renderList({ resetScroll = false, initialEntry = '', transition 
 
   // 搜索退场中仍是旧高亮/命中提示；此时不能把旧 DOM 当作当前结果复用。
   if (transition === 'blocking' && !interruptedFilter && m && state.placements.length && !resetScroll) {
-    renderBlockingList(m, anchor, keepPlaced, preparedSizes);
+    const reading = anchor || (preserveAnchor && window.scrollY > 0 ? captureMasonryAnchor() : null);
+    renderBlockingList(m, reading, keepPlaced, preparedSizes, deferBuffer);
     return;
   }
 
   if (!shouldTransition) {
-    renderListNow({ resetScroll, initialEntry, forceEntry: canForceFilterEntry(transition), preserveAnchor });
+    renderListNow({ resetScroll, initialEntry, forceEntry: canForceFilterEntry(transition), preserveAnchor, deferBuffer });
     return;
   }
 
@@ -1065,7 +1072,7 @@ export function refreshCardPrompts() {
   restoreMasonryAnchor(anchor);
 }
 
-export function updateVirtualCards(force = false, firstScreen = false) {
+export function updateVirtualCards(force = false, firstScreen = false, deferBuffer = false, retained = null) {
   const m = $('#masonry');
   if (!m || !state.placements.length) {
     state.rendered = 0;
@@ -1079,7 +1086,8 @@ export function updateVirtualCards(force = false, firstScreen = false) {
   const cfg = densityConfig(width);
   const scrollY = window.scrollY;
   const previous = lastViewportByLayout.get(state.placements);
-  lastViewportByLayout.set(state.placements, { width, scrollY, rawTop: view.rawTop, height: view.viewportHeight });
+  const viewport = { width, scrollY, rawTop: view.rawTop, height: view.viewportHeight };
+  lastViewportByLayout.set(state.placements, viewport);
   const viewportTop = view.top;
   const viewportHeight = view.viewportHeight;
   const rangeTop = Math.max(0, viewportTop - viewportHeight * VIRTUAL_BUFFER_UP);
@@ -1098,6 +1106,13 @@ export function updateVirtualCards(force = false, firstScreen = false) {
   const compactScroll = state.colN === 3 && cfg.hideImageTags && previous && previous.scrollY !== scrollY;
   let bufferBudget = !cfg.mobile || resizePreview || relayoutAnimating ? Infinity
     : firstScreen ? 0 : force ? Infinity : compactScroll ? 1 : state.colN;
+  // 后台刷新可能从几张卡突然变成几千张。首轮只建可见带，屏外按行补齐；
+  // 其间用户滚动、改宽度或换列表，仍按新视口优先，旧布局的预算不沿用。
+  const filling = !resizePreview && !relayoutAnimating && (deferBuffer
+    || (!force && previous?.filling && previous.scrollY === scrollY && previous.width === width));
+  if (filling) bufferBudget = deferBuffer ? 0 : Math.min(3, state.colN);
+  // 首次收到大量收藏时逐排出现；有阅读位置时不能让锚点卡片等待下一帧。
+  let mountBudget = filling && !view.visibleTop && state.list.length >= 100 ? Math.max(4, state.colN) : Infinity;
   let pendingBuffer = false;
   const suppressThisBatch = suppressNextInitialEntryBatch;
   const next = new Set();
@@ -1109,7 +1124,9 @@ export function updateVirtualCards(force = false, firstScreen = false) {
   for (const placement of candidates) {
     if (placement.top + placement.height < rangeTop || placement.top > rangeBottom) continue;
     let node = state.nodes.get(placement.index);
-    if (!node && placement.top > entryBottom && bufferBudget-- <= 0) {
+    const outside = filling ? placement.top >= view.visibleBottom || placement.top + placement.height <= view.visibleTop
+      : placement.top > entryBottom;
+    if (!node && ((outside && bufferBudget-- <= 0) || mountBudget-- <= 0)) {
       pendingBuffer = true;
       continue;
     }
@@ -1126,10 +1143,13 @@ export function updateVirtualCards(force = false, firstScreen = false) {
       state.nodes.set(placement.index, node);
       additions.push(node);
       // 新节点还没有尺寸过渡，首次测高须在这一帧完成，不能留到重排收尾。
-      if (force || resizePreview || !observeCompactBody(node, placement, cfg)) calibrations.push({ node, placement });
+      if ((force && !filling) || resizePreview || !observeCompactBody(node, placement, cfg)) calibrations.push({ node, placement });
     } else if (force) {
       updateCardPosition(node, placement);
-      if (!relayoutAnimating) calibrations.push({ node, placement });
+      const old = retained?.get(placement.entry);
+      const measured = old && old.width === placement.width && old.bodyMetrics === placement.bodyMetrics
+        && !placement.badgeHeight && !placement.entry.communityId && old.span === placement.span;
+      if (!relayoutAnimating && !measured) calibrations.push({ node, placement });
     }
     if (node._imageJob) {
       node._imageJob.placement = placement;
@@ -1177,6 +1197,7 @@ export function updateVirtualCards(force = false, firstScreen = false) {
   state.rendered = next.size;
   if (resizePreview) paintResizePreview(true);
   // 批量校准可能让缓冲区边缘的 placement 进出范围；下一帧按新位置收敛虚拟节点。
+  if (filling && pendingBuffer) viewport.filling = true;
   if (layoutChanged || pendingBuffer) scheduleVirtualUpdate();
   syncCardDblclickHint(cfg);
   updateReadingSpy(view);   // 借用这一帧已读的瀑布流位置，写完卡片不再强制布局

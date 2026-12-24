@@ -90,6 +90,17 @@ function syncRenderedFavoriteButtons(e, on) {
   }
 }
 
+// 云端和另一标签页可能同时增加和移除多项。只遍历已挂载的卡，并按卡片当前的真实来源判断。
+export function refreshMountedFavoriteButtons() {
+  for (const [index, node] of state.nodes) {
+    const entry = state.placements[index]?.entry;
+    const button = node.querySelector('.fav-btn');
+    if (!entry || !button) continue;
+    const on = isFav(entry);
+    if (button.classList.contains('on') !== on) setFavoriteButtonState(button, on);
+  }
+}
+
 /* 收藏墙灯箱中先只更新星标，保留当前合成词条以支持立即反悔；灯箱关闭时
    再统一重建背景列表，避免“取消后词条永久从合成 codex 消失”而无法重新收藏。 */
 export function flushDeferredFavoritesViewRefresh(options = { transition: 'filter' }) {

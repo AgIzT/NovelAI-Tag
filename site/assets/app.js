@@ -18,12 +18,12 @@ import { prepareSearchZh } from './app/search-zh.js';
 import { findRelatedDirectories, listSearchDirectories, prepareSearchDirectories } from './app/search-directories.js';
 import { renderRelatedDirectories, renderSearchFilters, renderSearchStatus } from './app/search-ui.js';
 import { hasEntryImage, primeResourceHints, isLocalOrigin } from './app/media.js';
-import { favKey, isFav, setFavoritesActions, toggleFav } from './app/favorites.js';
+import { favKey, isFav, refreshMountedFavoriteButtons, setFavoritesActions, toggleFav } from './app/favorites.js';
 import { setupFavoritesBackup, subscribeFavoritesChanges, emitFavoritesChanged } from './app/favorites-backup.js';
 import { libraryKeys } from './app/favorites-library-core.js';
 import { ensureLibrary, librarySnapshot, refreshLibraryCodexes, setLibraryStoreActions, setupLibraryStore, subscribeLibrary } from './app/favorites-library-store.js';
-import { setupFavoritesView, setFavoritesViewActions, syncFavoritesView, renderFavoritesRail, renderFavoritesHeader, filterFavoritesScope, filterFavoritesEntries, decorateFavoriteCard, refreshFavoriteBadges, hasFolderBadge, openOrganize, invalidateOrganizeRequest, restoreFavoriteObjects, refreshOpenOrganize, toggleFavoritesFolders } from './app/favorites-view.js';
-import { buildFavoritesCodex, FAVORITES_CODEX_ID, syncFavoriteSourceStatus } from './app/fav-codex.js';
+import { setupFavoritesView, setFavoritesViewActions, syncFavoritesView, renderFavoritesRail, renderFavoritesHeader, filterFavoritesScope, filterFavoritesEntries, prepareFavoritesIndex, decorateFavoriteCard, refreshFavoriteBadges, hasFolderBadge, openOrganize, invalidateOrganizeRequest, restoreFavoriteObjects, refreshOpenOrganize, toggleFavoritesFolders } from './app/favorites-view.js';
+import { buildFavoritesCodex, FAVORITES_CODEX_ID, reuseMountedFavorites, syncFavoriteSourceStatus } from './app/fav-codex.js';
 import { buildSiteSearchCodex, startSiteSearchFeed, SITE_SEARCH_CODEX_ID } from './app/site-search.js';
 import { renderList, clearMasonry, updateVirtualCards, setMasonryActions, settleCardEntry, captureMasonryAnchor, restoreMasonryAnchor, prepareBookSizes } from './app/masonry.js';
 import { openLightbox, closeLightbox, switchLightboxEntry, renderLightbox, refreshLightboxNavigation } from './app/lightbox.js';
@@ -746,6 +746,23 @@ function maybeLoadEditMode() {
   });
 }
 
+// 云同步在本页写入。星标随写入立即更新，不能让下一次点按按相反的含义执行。
+// 列表在写锁外刷新。后续页失败、无变化或网络很慢时，定时器也会交付已落盘的部分。
+let cloudListTimer;
+function onCloudFavoritesChange(more) {
+  if (!state.codex) return;
+  refreshMountedFavoriteButtons();
+  if (!state.favoritesView && state.searchPlan?.fav == null) return;
+  clearTimeout(cloudListTimer);
+  cloudListTimer = setTimeout(() => {
+    cloudListTimer = null;
+    if (!state.favoritesView && state.searchPlan?.fav == null) return;
+    void syncAtlasFavoritesFromStorage({ reason: 'cloud' }).catch(error => {
+      if (error?.name !== 'AbortError') console.warn('[favorites] 云端变化刷新失败', error);
+    });
+  }, more ? 320 : 0);
+}
+
 async function syncAtlasFavoritesFromStorage(detail = {}) {
   /* ⚠ 点星标（reason:'toggle'）不能走下面的整份重建：toggleFav 自己已经改好 state.favs、
      用 setFavoriteButtonState / syncRenderedFavoriteButtons 做了外科式更新，收藏视图也由它
@@ -753,11 +770,20 @@ async function syncAtlasFavoritesFromStorage(detail = {}) {
      openFavoritesView 一次，等于每点一颗星就把整条虚拟瀑布流销毁重建，顺带把 deferViewRefresh
      整个架空。中转站侧栏收藏列另有自己的订阅（只置脏、切页签才重建），不依赖这条路径。 */
   if (['toggle', 'library', 'storage'].includes(detail?.reason)) return;
-  state.favs = new Set(libraryKeys(librarySnapshot()));
+  const cloud = detail.reason === 'cloud';
+  if (!cloud) state.favs = new Set(libraryKeys(librarySnapshot()));
   if (!state.codex) return;
   if (state.favoritesView) {
-    await refreshFavoritesView({ transition: 'none' });
-    syncUrlState({ historyMode: 'replace', saveBrowse: false });
+    await refreshFavoritesView({ transition: cloud ? 'blocking' : 'none', preserveAnchor: cloud, deferBuffer: cloud });
+    // 删除当前夹时 syncFavoritesView 已负责修正路由。云端改星无需重新提交阅读进度。
+    if (!cloud && state.favoritesView) syncUrlState({ historyMode: 'replace', saveBrowse: false });
+    return;
+  }
+  if (cloud) {
+    const codex = state.codex, plan = state.searchPlan, seq = codexLoadSeq;
+    const prepared = await prepareFilter(codex, state.siteSearchView);
+    if (state.codex !== codex || state.searchPlan !== plan || seq !== codexLoadSeq) return;
+    applyFilter({ transition: 'blocking', prepared, deferBuffer: true, anchor: window.scrollY > 0 ? captureMasonryAnchor() : null });
     return;
   }
   applyFilter({ transition: 'none' });
@@ -1138,10 +1164,10 @@ function stopFavoritesLoad() {
 }
 
 // 同一批来源后到的部分只更新列表，不改动用户刚选的收藏夹、搜索框或返回栈。
-function updateFavoriteSources(codex) {
+function updateFavoriteSources(codex, { deferBuffer = false } = {}) {
   const anchor = window.scrollY > 0 ? captureMasonryAnchor() : null;
   const refreshDetail = installRefreshedCodex(reconcileCommunityView(codex));
-  applyFilter({ transition: 'blocking', preserveAnchor: true, anchor, updatingSources: true,
+  applyFilter({ transition: 'blocking', preserveAnchor: true, anchor, updatingSources: true, deferBuffer,
     onSearchSettled: state.pendingFavoriteSearch });
   if (anchor) restoreMasonryAnchor(anchor);
   refreshDetail?.();
@@ -1880,7 +1906,24 @@ async function refreshFavoritesView(options = {}) {
   rebuildingFavoriteKeys = builtKeys;
   let c;
   try {
-    c = await buildFavoritesCodex({ signal: controller.signal });
+    const { signal } = controller;
+    // 云端新增的书可能还在弱网加载。先交付已核实的变化，但不能让还在看的其它书暂时消失。
+    const onProgress = options.deferBuffer ? partial => {
+      if (signal.aborted || favoritesLoad !== controller || !state.favoritesView) return;
+      const ready = new Set(partial._sourceDirectoryTrees.map(group => group.codexId));
+      if (state.list.some(entry => !ready.has(entry._srcCodexId) && isFav(entry))) return;
+      reuseMountedFavorites(partial.entries);
+      updateFavoriteSources(partial, { deferBuffer: true });
+    } : null;
+    c = await buildFavoritesCodex({ signal, onProgress });
+    if (options.deferBuffer) reuseMountedFavorites(c.entries);
+    if (options.deferBuffer && c.entries.length >= 500) {
+      const visible = await prepareAccessView(c, signal);
+      if (visible) await prepareBlocking(visible, c, signal);
+      await yieldToInput(signal);
+      prepareFavoritesIndex(c.entries);
+      await yieldToInput(signal);
+    }
     if (controller.signal.aborted || favoritesLoad !== controller || !state.favoritesView) return;
   } catch (error) {
     if (controller.signal.aborted) return;
@@ -2154,6 +2197,7 @@ onCommunityAliasesChange(() => {
 });
 subscribeLibrary((snapshot, detail) => {
   state.favs = new Set(libraryKeys(snapshot));
+  if (detail?.source === 'cloud') onCloudFavoritesChange(detail.more);
   // 归属/夹名变化不会使活词条失效；面板开着时只有新增/替换素材才需要补回源。
   if (!state.favoritesView && $('#favoritesOrganize') && !$('#favoritesOrganize').hidden
       && favoritesPreviewStamp !== favoriteItemsStamp()) {

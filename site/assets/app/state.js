@@ -18,7 +18,7 @@ export const THEMES = [
   { id: 'indigo', name: '靛蓝' },
   { id: 'ink', name: '素墨' },
 ];
-/* 界面字体：与配色、深浅色都正交，字族全部已在 index.html 载入，换档不发新请求 */
+/* 界面字体与配色、深浅色独立。各档复用首页的字族声明，未缓存的字形由浏览器按需加载。 */
 export const FONT_STORAGE_KEY = 'fadian-font';
 export const FONTS = [
   { id: '', name: '默认' },

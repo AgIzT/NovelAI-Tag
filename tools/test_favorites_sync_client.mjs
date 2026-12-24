@@ -339,8 +339,13 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   // 先在电脑上改一条，手机这次启动会拉到并写进本机收藏：这次写入不能再引发一轮同步。
   await add(pc, 'alpha:30');
   await pc.sync.syncNow();
+  const incoming = [];
+  const unwatch = phone.library.subscribeLibrary((_, detail) => incoming.push(detail));
   await watcher.start({ userId: phone.userId });
+  unwatch();
   assert.ok(phone.keys().includes('alpha:30'));
+  assert.ok(incoming.length && incoming.every(meta => meta.source === 'cloud'), '同步回写须与本机点星区分');
+  assert.equal(incoming.at(-1).more, false);
   const rightAfter = calls;
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.equal(calls, rightAfter, '写入拉到的云端变化不再引发一轮同步');
@@ -457,6 +462,24 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   assert.deepEqual(diffLibrary(library, resumed), []);
 }
 
+// 批量删除、重新收藏、归属先后变化同时出现。删除不能击穿后一次添加，也不能清掉未上传的归属。
+{
+  const doc = { items: [], folders: [], memberships: [] };
+  const mirror = emptyMirror('test');
+  const item = (i, seq) => ({ key: 'alpha:' + i, seq, note: '', noteRev: 1, clearedSeq: 0 });
+  const member = (i, folderId, seq) => ({ key: 'alpha:' + i, folderId, seq });
+  applyPage(doc, mirror, { generation: 1, cursor: 6,
+    items: [item(1, 1), item(2, 2)], folders: [{ id: 'f', name: 'F', order: 0, seq: 3 }, { id: 'g', name: 'G', order: 1, seq: 4 }],
+    memberships: [member(1, 'f', 5), member(2, 'f', 6)] });
+  doc.memberships.push({ itemKey: 'alpha:2', folderId: 'g' });
+  applyPage(doc, mirror, { generation: 1, cursor: 12,
+    items: [{ ...item(1, 7), deleted: true }, item(1, 8), { ...item(2, 9), clearedSeq: 8 }],
+    memberships: [member(1, 'f', 10), { ...member(1, 'f', 11), deleted: true }, member(1, 'f', 12)] });
+  assert.deepEqual(doc.items.map(e => e.key), ['alpha:2', 'alpha:1']);
+  assert.deepEqual(doc.memberships.map(m => [m.itemKey, m.folderId]), [['alpha:2', 'g'], ['alpha:1', 'f']]);
+  assert.deepEqual(diffLibrary(doc, mirror).map(o => [o.type, o.key, o.folderId]), [['member.put', 'alpha:2', 'g']]);
+}
+
 // 一个超限备注留在本机，较大的合法备注按实际 JSON 字节分批。
 {
   const user = await signInAs(env, 'note-budget@example.com');
@@ -492,8 +515,23 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   assert.equal(a.sync.status().progress, null);
   assert.ok(progress.length >= 2 && progress.at(-1).done === progress.at(-1).total, '分批上传报告进度');
   assert.ok(a.requests >= Math.ceil(2000 / PUSH_CHUNK));
+  const pages = [];
+  const stopWatching = b.library.subscribeLibrary((doc, meta) => pages.push([doc.items.length, meta.source, meta.more]));
+  b.storage.failKey = core.FAVORITES_LIBRARY_STORAGE_KEY;
   await b.sync.link({ userId: bulkAccount.userId, mode: 'merge' });
+  assert.equal(b.sync.status().error?.code, 'QUOTA');
+  assert.equal(readMirror(b.storage).cursor, 0, '写入失败不能确认云端页');
+  assert.deepEqual(pages, [], '失败不得触发界面更新');
+  b.storage.failKey = '';
+  await b.sync.syncNow();
   assert.equal(b.snapshot().items.length, 2000);
+  assert.deepEqual(pages[0].slice(1), ['cloud', true]);
+  assert.deepEqual(pages.at(-1), [2000, 'cloud', false]);
+  const settled = b.snapshot();
+  await b.sync.syncNow();
+  assert.equal(b.snapshot(), settled, '空拉取不替换收藏文档');
+  assert.equal(b.sync.status().pending, 0);
+  stopWatching();
 }
 
 restoreClock();
