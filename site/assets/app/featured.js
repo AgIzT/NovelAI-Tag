@@ -11,7 +11,7 @@ import { artistOf, artistNameOf, specimenSourceKey, styleActive, styleBookEntry 
 export const FEATURED_CODEX_ID = 'artist_nai5_personal';
 export const FEATURED_SOURCE = '花枝鱼';
 /** 轮换起点：这一天（本地日期）是名单第一位。月份从 1 起。 */
-export const FEATURED_START = Object.freeze([2026, 11, 28]);
+export const FEATURED_START = Object.freeze([2026, 11, 27]);
 const START_UTC = Date.UTC(FEATURED_START[0], FEATURED_START[1] - 1, FEATURED_START[2]);
 const DAY_MS = 86400000;
 

@@ -91,7 +91,7 @@ const jsOrder = featuredOrder(parityEntries).map(e => e.id);
 assert.deepEqual(jsOrder, ['huazhiyu_0001', 'huazhiyu_0002', 'huazhiyu_0010', 'huazhiyu_0011'].map(id => `artist_nai5_personal_${id}`),
   '只留花枝鱼常规级竖图、按编号排、同一画师去重');
 const jsDays = parityDays.map(([y, m, d]) => featuredDayIndex(new Date(y, m - 1, d, 23, 59)));
-assert.deepEqual(jsDays.slice(0, 4), [-2, -1, 0, 1], '起点 2026-11-28 是第 0 天');
-assert.equal(featuredDayIndex(new Date(2026, 10, 28, 0, 0)), 0, '起点当天零点也算第 0 天');
+assert.deepEqual(jsDays.slice(0, 4), [-1, 0, 1, 2], '起点 2026-11-27 是第 0 天');
+assert.equal(featuredDayIndex(new Date(2026, 10, 27, 0, 0)), 0, '起点当天零点也算第 0 天');
 
 console.log('note templates & featured roster: PASS (4 groups)');
