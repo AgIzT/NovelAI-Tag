@@ -4,6 +4,11 @@ export function useAccount() {
   return inject('account');
 }
 
+export function isAccountPreview() {
+  return ['localhost', '127.0.0.1'].includes(location.hostname)
+    && Boolean(document.querySelector('meta[name="atlas-preview-accounts"][content="production"]'));
+}
+
 // 计时以实际截止时刻为准，手机切到邮箱再回来不多等。
 export function useCountdown() {
   const left = ref(0);

@@ -23,6 +23,10 @@ async page => {
   }, {event,names});
   tab.setDefaultTimeout(8000);
   tab.on('pageerror', e => errors.push(e.message));
+  await tab.route('**/api/community?view=public', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...await response.json(), topic: { title:'山林征集', tag:'远山' } } });
+  });
   await tab.route('**/api/submit*', route => { errors.push('意外提交'); return route.abort(); });
   try {
     await tab.goto(url.origin + '/?c=community');
@@ -48,23 +52,52 @@ async page => {
     await form.locator('[data-use="image"]').click();
     check(await form.locator('#subPrompt').inputValue() === original, '原图词被修改');
     await form.locator('[data-pick="1"]').click();
-    await form.locator('#subModel').selectOption('Krea2');
+    await form.locator('#subModel').press('ArrowDown');
+    await tab.keyboard.press('ArrowDown');
+    check(await form.locator('[role="option"][data-value="NAI v5"]').evaluate(el => el === document.activeElement), '键盘未选中第一款模型');
+    await tab.keyboard.press('Escape');
+    check(await form.locator('#subModel').evaluate(el => el === document.activeElement && el.getAttribute('aria-expanded') === 'false'), '关闭菜单时焦点没有回到模型入口');
+    await form.locator('#subModel').click();
+    await form.locator('[role="option"][data-value="Krea2"]').click();
     await form.locator('#subTitle').fill('套图标题');
+    await form.locator('#subMore').click();
+    await form.locator('[aria-controls="subCommentBody"]').click();
+    await form.locator('#subComment').fill('保留作品说明');
+    await form.locator('[aria-controls="subCommentBody"]').click();
+    check(await form.locator('#subCommentBody').evaluate(el => el.inert) &&
+      await form.locator('#subComment').inputValue() === '保留作品说明', '说明收起时丢失了输入');
     await form.locator('#subSetCover').click();
     check(await form.locator('[data-pick="0"]').getAttribute('aria-pressed') === 'true' &&
-      await form.locator('#subModel').inputValue() === 'Krea2', '设封面后模型或选图错位');
+      await form.locator('#subModel').getAttribute('value') === 'Krea2', '设封面后模型或选图错位');
+    check(await form.locator('#subPresetTags > .sub-topic-add:first-child').isVisible() &&
+      await form.locator('#subPresetTags > .sub-topic-campaign:nth-child(2)[data-topic-tag="远山"][aria-pressed="true"]').isVisible(),
+      '自定义话题和征集入口位置或预选状态不符');
     await form.locator('[data-preset-tag]').first().click();
-    check((await form.locator('#subTags').inputValue()).includes('远山'), '常用标签覆盖来源话题');
+    const selected = () => form.locator('[data-topic-tag][aria-pressed="true"]').evaluateAll(nodes => nodes.map(n => n.dataset.topicTag));
+    check((await selected()).includes('远山'), '常用标签覆盖来源话题');
+    await form.locator('.sub-topic-add').click();
+    await form.locator('#subTags').fill('#云层，月光, 远山');
+    await form.locator('#subTags').press('Enter');
+    check((await selected()).length === 4 && await form.locator('.sub-topic-add > span').isVisible(), '自定义话题添加或去重失败');
+    const topic = form.locator('#subTags');
+    await topic.fill('星空');
+    await topic.press('Escape');
+    check(await form.isVisible() && (await selected()).length === 4 && !await topic.inputValue(), '取消话题输入时关闭了投稿框或添加了话题');
+    await topic.fill('夜景');
+    await form.locator('[data-preset-tag]').nth(1).click();
+    check((await selected()).includes('夜景') && (await selected()).length === 6, '移开焦点时需添加自定义话题并选中点下的常用话题');
+    await form.locator('[data-topic-tag="云层"]').click();
+    check(!(await selected()).includes('云层'), '自定义话题移除失败');
     await form.locator('[data-mode="batch"]').click();
     check(await first.locator('[data-batch-field="title"]').inputValue() === 'sky', '套图标题不该覆盖单图标题');
-    await first.locator('summary').click();
+    await first.locator('.compose-disclosure').click();
     const negative = first.locator('[data-batch-field="negative"]');
     await negative.fill('rain noise');
     await negative.evaluate(el => { el.focus(); el.setSelectionRange(2,5); window.activeField = el; });
     await add('paste',['third']);
     await form.locator('[data-batch-index="2"]').waitFor();
     check(await negative.evaluate(el => el === window.activeField && el === document.activeElement &&
-      el.selectionStart === 2 && el.selectionEnd === 5 && el.closest('details').open), '添加图片重建了已有输入框、选区或折叠状态');
+      el.selectionStart === 2 && el.selectionEnd === 5 && !el.closest('.compose-reveal').inert), '添加图片重建了已有输入框、选区或折叠状态');
     check(await form.locator('#subBatchLimit').isVisible(), '游客三篇缺少限额提示');
     await negative.evaluate(el => {
       el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
@@ -90,7 +123,7 @@ async page => {
     await close();
     await start({topic:'新话题'});
     await form.locator('[data-draft-replace]').click();
-    check(!await form.locator('.sub-preview').count() && await form.locator('#subTags').inputValue() === '新话题', '切换来源未清理旧图片');
+    check(!await form.locator('.sub-preview').count() && (await selected()).join() === '新话题', '切换来源未清理旧图片或话题');
     check(!errors.length, errors.join(' / '));
     return {modeSwitch:true,selection:true,ime:true,draftGuard:true,errors};
   } finally { await ctx.close(); }

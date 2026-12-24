@@ -1,56 +1,54 @@
 <script setup>
-import { computed, inject } from 'vue';
-import { COMMUNITY_PRESET_TAGS, LIMITS } from '@site/community/constants.js';
-import { parseSubmissionTags, toggleSubmissionTag } from '@site/community/compose-core.js';
+import { inject, ref, watch } from 'vue';
+import { LIMITS, SUBMIT_CATEGORIES } from '@site/community/constants.js';
+import { categoryReason } from '@site/community/compose-display.js';
 
 const { p, invalidAttrs } = inject('composer');
-const tags = computed(() => parseSubmissionTags(p.tags));
-const hint = computed(() => {
-  const prefix = p.mode === 'batch' && p.files.length > 1 ? '本批共用 · ' : '';
-  return prefix + (tags.value.length ? `已选 ${tags.value.length} / ${LIMITS.tags}` : `可选，最多 ${LIMITS.tags} 个`);
-});
-function toggle(tag) {
-  const next = toggleSubmissionTag(p.tags, tag, LIMITS.tags);
-  if (next.limitReached) { p.error = '话题标签最多 ' + LIMITS.tags + ' 个，删减已有标签后再选'; return; }
-  p.tags = next.value;
-  p.error = '';
-}
+const commentOpen = ref(false);
+watch(() => p.draftId, () => { commentOpen.value = false; });
 </script>
 
 <template>
-  <div class="sub-field compose-preset-field">
-    <div class="compose-field-head">
-      <b id="subPresetTagsLabel">常用标签</b><small id="subPresetTagsHint">{{ hint }}</small>
+  <div class="compose-extras">
+    <div class="compose-tools">
+      <button v-if="p.mode === 'set'" type="button" id="subMore" class="compose-disclosure ui-press"
+        aria-controls="subNegativeBody" :aria-expanded="p.negativeOpen" @click="p.negativeOpen = !p.negativeOpen">
+        <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>
+        负面提示词<i v-if="p.current?.negative.trim()" aria-label="已填写"></i>
+      </button>
+      <button type="button" class="compose-disclosure ui-press" aria-controls="subCommentBody"
+        :aria-expanded="commentOpen" @click="commentOpen = !commentOpen">
+        <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 3h14a1 1 0 0 1 1 1v11l-6 6H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM14 21v-6h6M8 8h8M8 12h4"/>
+        </svg>
+        说明<i v-if="p.comment.trim()" aria-label="已填写"></i>
+      </button>
     </div>
-    <div id="subPresetTags" class="sub-cat-list sub-preset-list" role="group" aria-labelledby="subPresetTagsLabel">
-      <button v-for="tag in COMMUNITY_PRESET_TAGS" :key="tag" type="button" class="sub-cat sub-preset-tag ui-press"
-        :data-preset-tag="tag" :aria-pressed="tags.includes(tag)" :class="{ active: tags.includes(tag) }"
-        :disabled="p.sealed" @click="toggle(tag)">{{ tag }}</button>
-    </div>
-  </div>
-  <div class="compose-fold-pair">
-    <details id="subMore" class="sub-more" :hidden="p.mode === 'batch'" :open="p.negativeOpen"
-      @toggle="p.negativeOpen = $event.target.open">
-      <summary>负面提示词</summary>
-      <div v-if="p.current" class="sub-more-body">
-        <textarea aria-label="负面提示词" id="subNegative" class="compose-negative sleek-scroll" rows="3"
-          :maxlength="LIMITS.negative" placeholder="填写需要排除的内容（可选）" v-model="p.current.negative"
+    <div v-if="p.mode === 'set' && p.current" id="subNegativeBody" class="compose-reveal" :inert="!p.negativeOpen">
+      <div><label class="compose-extra">
+        <span>负面</span>
+        <textarea aria-label="负面提示词" id="subNegative" class="compose-text sleek-scroll" rows="2"
+          :maxlength="LIMITS.negative" placeholder="填写需要排除的内容" v-model="p.current.negative"
           :disabled="p.sealed" v-bind="invalidAttrs('negative', p.current)"></textarea>
-      </div>
-    </details>
-    <details class="sub-more" :key="p.draftId">
-      <summary>创作说明与话题</summary>
-      <div class="sub-more-body">
-        <div class="sub-field">
-          <label for="subTags">话题标签</label><input type="text" id="subTags" maxlength="200"
-            placeholder="多个标签用逗号分隔" :disabled="p.sealed" v-model="p.tags">
-        </div>
-        <div class="sub-field">
-          <label for="subComment">创作说明</label><textarea id="subComment" class="sleek-scroll" rows="2"
-            :maxlength="LIMITS.comment" placeholder="写点生成思路或参数心得（可选）" :disabled="p.sealed" v-model="p.comment"></textarea>
-        </div>
-      </div>
-    </details>
+      </label></div>
+    </div>
+    <div id="subCommentBody" class="compose-reveal" :inert="!commentOpen">
+      <div><label class="compose-extra">
+        <span>说明</span>
+        <textarea id="subComment" aria-label="说明" class="compose-text sleek-scroll" rows="2"
+          :maxlength="LIMITS.comment" placeholder="写点生成思路或参数心得" :disabled="p.sealed" v-model="p.comment"></textarea>
+      </label></div>
+    </div>
   </div>
-  <p id="subProgress" class="compose-progress" aria-live="polite">{{ p.progress }}</p>
+  <div v-if="p.mode === 'set' && p.current" class="compose-category">
+    <div class="compose-field-head">
+      <b id="subCategoryLabel">内容分类</b><small id="subCategoryHint">{{ categoryReason(p.current, p.shared.category) }}</small>
+    </div>
+    <div id="subCategoryList" class="sub-cat-list" role="group" aria-labelledby="subCategoryLabel">
+      <button v-for="cat in SUBMIT_CATEGORIES" :key="cat" type="button" class="sub-cat ui-press" :data-cat="cat"
+        :class="{ active: p.shared.category === cat }" :aria-pressed="p.shared.category === cat"
+        :disabled="p.sealed" @click="p.shared.category = cat">{{ cat }}</button>
+    </div>
+    <input id="subCategory" type="hidden" :value="p.shared.category">
+  </div>
 </template>

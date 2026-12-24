@@ -137,17 +137,27 @@ def run(base, out, cdp):
     test('pending name save retains keyboard focus', busy_name_focus)
 
     def backup_focus():
-        click('.favorites-head-more')
+        check("document.querySelector('.favorites-head-more').hidden && document.querySelector('.favorites-storage .sync-pill + #favoritesViewBackupBtn')", 'backup next to sync without more menu')
         click('#favoritesViewBackupBtn')
-        check("document.querySelector('#favoritesBackupPanel').classList.contains('show')", 'backup opens from menu')
+        check("document.querySelector('#favoritesBackupPanel').classList.contains('show')", 'direct backup entry')
         key('Escape')
         ui.settle(cdp, 300)
-        check("document.querySelector('#favoritesBackupPanel').hidden && document.activeElement.classList.contains('favorites-head-more')", 'backup closes back to current more button')
-        return {'focus': 'favorites-head-more'}
-    test('backup returns focus to the current more button', backup_focus)
+        check("document.querySelector('#favoritesBackupPanel').hidden && document.activeElement.id==='favoritesViewBackupBtn'", 'backup restores focus to its own button')
+        return {'focus': 'favoritesViewBackupBtn'}
+    test('direct backup entry with sync and focus restoration', backup_focus)
+
+    def keyboard_organize(selector='.favorite-organize-button'):
+        key('Tab')
+        js("document.querySelector(" + json.dumps(selector) + ").focus();")
+        ui.settle(cdp, 220)
+        check("document.activeElement.matches('.favorite-organize-button:focus-visible') && getComputedStyle(document.activeElement).opacity==='1'", 'keyboard shortcut remains visible')
+        key(' ')
+        wait("document.querySelector('#favoritesOrganize.show')!==null", 'keyboard shortcut opens')
+        ui.settle(cdp, 280)
 
     def organize_chain():
-        click('.favorite-organize-button')
+        keyboard_organize()
+        click('.favorite-pick-more')
         fill('#favoritesOrganizeSearch', '不同于新名称的查询')
         click('#favoritesOrganizeCreate')
         fill('#favoritesFolderName', '角色参考')
@@ -171,6 +181,78 @@ def run(base, out, cdp):
         check("!document.querySelector('#favoritesOrganize').classList.contains('show') && document.activeElement.classList.contains('favorite-organize-button')", 'Esc closes and restores card action')
         return js('return {memberships:qa.store.librarySnapshot().memberships.length,focus:document.activeElement.className};')
     test('single item create membership and keyboard continuation', organize_chain)
+
+    def quick_chain():
+        click('[data-folder-id="_unsorted"] .favorites-folder-open')
+        wait("qa.s.list.length===5", 'unassigned items')
+        check("document.querySelector('.favorites-organize-actions .favorites-quick-start + .favorites-selection-toggle') && document.querySelector('.favorites-head-more').hidden", 'organize actions are grouped')
+        position = """const r=document.querySelector('.favorites-selection-toggle').getBoundingClientRect();
+            return [r.x,r.y,r.width,r.height];"""
+        before = js(position)
+        for selecting in (True, False):
+            click('.favorites-selection-toggle')
+            if js(position) != before or js('return qa.s.favSelecting;') != selecting:
+                raise ui.CheckFailed('batch toggle moved or failed to switch')
+        check("document.querySelector('#favoritesOrganizeGuide .fav-guide-drag').offsetWidth>0", 'first visit teaches drag and drop')
+        source = js("""const r=document.querySelector('.favorite-library-card .card-img').getBoundingClientRect();
+          return [r.left+r.width/2, r.top+Math.min(r.height/2,130)];""")
+        target = js("""const r=document.querySelector('.favorites-folder-row:has(.favorites-folder-more)').getBoundingClientRect();
+          return [r.left+r.width/2,r.top+r.height/2];""")
+        def mouse(kind, point, pressed=False):
+            cdp.command('Input.dispatchMouseEvent', {'type': kind, 'x': point[0], 'y': point[1],
+                        'button': 'left' if kind != 'mouseMoved' or pressed else 'none', 'buttons': int(pressed),
+                        'clickCount': 0 if kind == 'mouseMoved' else 1})
+        mouse('mouseMoved', source)
+        ui.settle(cdp, 250)
+        check("getComputedStyle(document.querySelector('.favorite-organize-button')).pointerEvents==='none'", 'desktop drag surface unobstructed')
+        mouse('mousePressed', source, True)
+        for i in range(1, 13):
+            mouse('mouseMoved', [a+(b-a)*i/12 for a,b in zip(source, target)], True)
+        mouse('mouseMoved', target, True)
+        mouse('mouseReleased', target)
+        wait("qa.s.list.length===4 && !document.querySelector('#favoritesOrganizeGuide')", 'drop files card and removes first-use guide')
+        check("qa.store.librarySnapshot().items.length===6", 'drag keeps all favorites')
+        click('.toast-action')
+        wait("qa.s.list.length===5", 'undo drag restores unassigned card')
+        keyboard_organize()
+        ui.screenshot(cdp, out, 'desktop-shortcut')
+        click('[data-quick-pick]')
+        wait("qa.s.list.length===4 && !document.querySelector('#favoritesOrganize.show')", 'one tap saves and dismisses')
+        click('.toast-action')
+        wait("qa.s.list.length===5", 'undo shortcut')
+        click('.favorites-quick-start')
+        first = js("return document.querySelector('.fq-caption strong').textContent;")
+        order = js("return [...document.querySelectorAll('[data-quick-folder]')].map(b=>b.dataset.quickFolder);")
+        ui.screenshot(cdp, out, 'desktop-quick')
+        js("qa.lockReady=false;qa.lockPromise=navigator.locks.request(qa.store.LIBRARY_LOCK_KEY,()=>new Promise(resolve=>{qa.releaseLock=resolve;qa.lockReady=true}));")
+        wait("qa.lockReady")
+        try:
+            key('1')
+            key('2')
+            key(' ')
+            check("qa.s.list.length===5 && document.querySelector('.fq-folders').ariaBusy==='true'", 'do not advance while save is pending')
+        finally:
+            js('qa.releaseLock();await qa.lockPromise;')
+        wait("qa.s.list.length===4 && document.querySelector('.fq-remaining').textContent==='剩余 4 项'", 'advance exactly one item')
+        key(' ')
+        check("qa.s.list.length===4 && document.querySelector('.fq-remaining').textContent==='剩余 3 项'", 'skip preserves membership')
+        click('.fq-undo')
+        click('.fq-undo')
+        check("qa.s.list.length===5 && document.querySelector('.fq-caption strong').textContent===" + json.dumps(first), 'undo skip and assignment')
+        click('.fq-more')
+        click('[data-folder-check]')
+        click('[data-folder-check]:nth-child(2)')
+        click('#favoritesOrganize .favorites-dialog-footer button:last-child')
+        wait("document.querySelector('.fq-remaining').textContent==='剩余 4 项'", 'multiple folders advance once')
+        check("qa.store.librarySnapshot().memberships.length===4", 'both assignments persisted')
+        click('.fq-undo')
+        check("qa.s.list.length===5 && qa.store.librarySnapshot().memberships.length===2", 'undo only this multi-selection')
+        if js("return [...document.querySelectorAll('[data-quick-folder]')].map(b=>b.dataset.quickFolder);") != order:
+            raise ui.CheckFailed('folder order changed during quick review')
+        key('Escape'); ui.settle(cdp, 350)
+        click('[data-folder-id=""] .favorites-folder-open')
+        return {'initial': 5, 'remaining': 5, 'shortcuts': len(order)}
+    test('quick single, review hotkeys, skip, multi-folder and undo', quick_chain)
 
     def sort_chain():
         click('.favorites-sort button')
@@ -288,10 +370,14 @@ def run(base, out, cdp):
         ui.screenshot(cdp, out, 'mobile-sort-' + str(width))
         key('Escape')
         wait("getComputedStyle(document.querySelector('.favorites-sort [role=listbox]')).display==='none'", 'sort exit completed before static screenshot')
-        # 手机卡片主体统一开详情，整理走批量入口；隐藏的桌面整理按钮不能进入焦点序列。
-        hidden_action = js("const b=document.querySelector('.favorite-organize-button');b.focus();return {hidden:!b.getClientRects().length,focusable:document.activeElement===b};")
-        if not hidden_action['hidden'] or hidden_action['focusable']:
-            raise ui.CheckFailed(f'desktop organize action exposed on mobile: {hidden_action}')
+        # 图上文件夹图标可直达单张整理，卡片其余区域仍打开详情。
+        shortcut = js("const r=document.querySelector('.favorite-organize-button').getBoundingClientRect();return {width:r.width,height:r.height};")
+        if shortcut['width'] < 44 or shortcut['height'] < 44:
+            raise ui.CheckFailed(f'mobile shortcut too small: {shortcut}')
+        click('.favorite-organize-button')
+        check("document.querySelector('#favoritesOrganize.is-shortcut.show [data-quick-pick]') && !document.querySelector('#lightbox.is-open')", 'mobile shortcut opens sheet')
+        ui.screenshot(cdp, out, 'mobile-shortcut-' + str(width))
+        key('Escape'); ui.settle(cdp, 350)
         click('.favorite-library-card .card-img-wrap')
         wait("document.querySelector('#lightbox').classList.contains('is-open')", 'mobile card opens detail')
         key('Escape'); ui.settle(cdp, 350)
@@ -310,7 +396,7 @@ def run(base, out, cdp):
         check('!qa.s.favSelecting', 'mobile batch selection closes')
         check('document.documentElement.scrollWidth<=innerWidth', 'no horizontal page overflow')
         ui.screenshot(cdp, out, 'mobile-library-' + str(width))
-        return {'name': size, 'sortBounds': bounds, 'hiddenDesktopAction': hidden_action, 'detailOpened': True, 'batchOrganize': action}
+        return {'name': size, 'sortBounds': bounds, 'shortcut': shortcut, 'detailOpened': True, 'batchOrganize': action}
     for width in (390, 320):
         test('mobile direct operations ' + str(width), lambda width=width: mobile_chain(width))
 
@@ -329,9 +415,33 @@ def run(base, out, cdp):
         return {'parentRestored': True}
     test('one pixel breakpoints and drawer history consumption', breakpoints)
 
+    def all_folders():
+        js("""await qa.store.commitLibrary(d=>{
+          for(let n=d.folders.length+1;n<=10;n++)qa.core.createFolder(d,'参考夹 '+n);
+        });""")
+        click('[data-folder-id="_unsorted"] .favorites-folder-open')
+        click('.favorites-quick-start')
+        check("""[...document.querySelectorAll('[data-quick-folder]')].map(b=>b.dataset.quickFolder).join()===
+              [...document.querySelectorAll('#favoritesRail .favorites-folder-row')].slice(2).map(b=>b.dataset.folderId).join()""", 'all destinations follow sidebar order')
+        check("document.querySelectorAll('[data-quick-folder]').length===10", 'ten visible choices')
+        ui.screenshot(cdp, out, 'ten-folders')
+        key('0')
+        wait("qa.store.librarySnapshot().memberships.some(m=>m.folderId===document.querySelector('[data-quick-folder]:last-child').dataset.quickFolder)", 'zero selects tenth folder')
+        click('.fq-undo')
+        viewport(390, 844)
+        check("document.querySelector('.fq-folders').scrollHeight<=document.querySelector('.fq-folders').clientHeight+1", 'ten destinations fit on phone')
+        ui.screenshot(cdp, out, 'ten-folders-mobile')
+        click('[data-quick-folder]:last-child')
+        click('.fq-undo')
+        click('.fq-close')
+        viewport(1280)
+        click('[data-folder-id=""] .favorites-folder-open')
+        return {'folders': 10, 'key': '0', 'mobileWidth': 390}
+    test('all folders available directly on desktop and phone', all_folders)
+
     def late_open():
         js("qa.view.setFavoritesViewActions({prepareEntries:()=>new Promise(resolve=>qa.releasePrepare=resolve)});")
-        click('.favorite-organize-button', 0)
+        keyboard_organize()
         wait("document.querySelector('#favoritesOrganize').classList.contains('show')")
         check("!qa.releasePrepare", 'visible card does not wait for other sources')
         key('Escape')
@@ -352,7 +462,7 @@ def run(base, out, cdp):
     def no_image_item():
         js("qa.view.setFavoritesViewActions({prepareEntries:async()=>{}});const e=qa.s.codex.entries.find(e=>!e.image&&!e.images?.length);if(!e)throw Error('missing real no-image source fixture');qa.noImageKey=qa.fav.favKey(e);await qa.store.commitLibrary(d=>qa.core.addLibraryItem(d,qa.noImageKey,{codexes:qa.s.codexes}));await qa.app.openFavoritesView({transition:'none'});")
         wait("Boolean(document.querySelector('.favorite-library-card.no-img .card-title-row .favorite-organize-button'))")
-        click('.favorite-library-card.no-img .favorite-organize-button')
+        keyboard_organize('.favorite-library-card.no-img .favorite-organize-button')
         check("document.querySelector('#favoritesOrganize').classList.contains('show')", 'no-image item opens direct organize')
         ui.screenshot(cdp, out, 'no-image-organize')
         key('Escape'); ui.settle(cdp, 300)

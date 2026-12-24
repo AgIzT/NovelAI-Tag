@@ -26,7 +26,6 @@ import {
   registerHistoryLayer,
   topHistoryLayerId,
 } from './browser-history.js';
-import { pageVersion } from './page-version.js';
 
 /* 选择器类型图标（描边 SVG，跟随 currentColor） */
 const TYPE_ICONS = {
@@ -1256,7 +1255,7 @@ function cancelTreeBranchMotion(kids) {
   kids.classList.remove('tree-branch-moving');
 }
 
-function setTreeBranchExpanded(item, expanded, { animate = true } = {}) {
+export function setTreeBranchExpanded(item, expanded, { animate = true } = {}) {
   const kids = item.lastElementChild;
   if (!kids?.classList.contains('tree-children')) return;
   if (animate && item.classList.contains('collapsed') === !expanded) return;
@@ -3010,8 +3009,6 @@ export function setupAbout() {
       p.textContent = c;
       credBox.appendChild(p);
     }
-    const version = pageVersion();
-    if (version) credBox.appendChild(Object.assign(document.createElement('p'), { textContent: `网页版本 ${version}` }));
   }
 
   /* 侧栏底：轮播贴士 */

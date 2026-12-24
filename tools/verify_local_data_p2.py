@@ -263,7 +263,7 @@ window.ready=true;
                 raise ValueError("--preview is for the fixed working tree only")
             port = find_free_port()
             log = (out / "preview.log").open("w", encoding="utf-8")
-            preview = subprocess.Popen([sys.executable, "-B", str(ROOT / "tools/preview_server.py"), "--port", str(port)], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+            preview = subprocess.Popen([sys.executable, "-B", str(ROOT / "tools/preview_server.py"), "--offline", "--port", str(port)], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
             preview_url = f"http://127.0.0.1:{port}/"
             if not wait_url(preview_url, timeout=12):
                 raise RuntimeError("actual preview failed to start")

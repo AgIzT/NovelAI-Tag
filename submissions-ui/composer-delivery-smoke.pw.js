@@ -14,7 +14,10 @@ async page => {
   const add = n => tab.evaluate(async n => {
     const bag = new DataTransfer();
     const blob = await (await fetch('/demo/return.png')).blob();
-    for (let i = 0; i < n; i++) bag.items.add(new File([blob], 'sky-' + i + '.png', {type:'image/png'}));
+    for (let i = 0; i < n; i++) {
+      const image = i === 0 ? blob : await new Promise(resolve => document.createElement('canvas').toBlob(resolve));
+      bag.items.add(new File([image], 'sky-' + i + '.png', {type:'image/png'}));
+    }
     const input = document.querySelector('#subFile');
     input.files = bag.files;
     input.dispatchEvent(new Event('change', {bubbles:true}));
@@ -86,6 +89,18 @@ async page => {
     check(await prompt.evaluate(el => el === document.activeElement && el.getAttribute('aria-invalid') === 'true'), '未聚焦缺词的图片');
     await prompt.fill('landscape, calm lake');
     await go.click();
+    const model = form.locator('[data-batch-index="1"] [data-batch-field="model"]');
+    check(await model.evaluate(el => el === document.activeElement && el.getAttribute('aria-invalid') === 'true')
+      && (await form.locator('#subErr').innerText()).includes('图 2'), '缺少模型时没有定位到第 2 张图');
+    check(!starts.length && !parts.length && !writes.length, '缺少模型时不应上传任何图片');
+    await model.click();
+    await click('.compose-choice-empty');
+    await model.click();
+    await click('[data-value="Krea2"]');
+    check(await model.innerText() === 'Krea2', '主动不指定后不能更换模型');
+    await click('.sub-topic-add');
+    await form.locator('#subTags').fill('#远山，云海');
+    await go.click();
     await form.locator('#subErr').filter({hasText:'今天还可以投 1 篇'}).waitFor();
     check(!parts.length && !writes.length, '超出当天篇数时已传图或投稿');
     await go.click();
@@ -96,6 +111,8 @@ async page => {
     await go.click();
     await form.locator('#subSuccess').waitFor();
     const fields = await tab.evaluate(() => window.bodyChecks);
+    check(JSON.parse(fields[1].imagesMeta)[0].model === 'Krea2', '未按图提交模型');
+    check(fields.every(row => row.tags === '远山, 云海'), '批量提交或重试未保留自定义话题');
     check(writes.length === 3 && writes[1] === writes[2] && writes[0] !== writes[1] &&
       starts.length === 3 && parts.length === 4 && JSON.stringify(fields[1]) === JSON.stringify(fields[2]) &&
       fields[1].expectedUserId === 'owner' && fields[1].uploaded === '1' && fields[1].prompt === 'landscape, calm lake',

@@ -235,7 +235,7 @@ window.ready=true;
                 raise ValueError("--preview requires --source fixed")
             preview_port = find_free_port()
             preview_log = (out / "preview.log").open("w", encoding="utf-8")
-            preview = subprocess.Popen([sys.executable, "-B", str(ROOT / "tools/preview_server.py"), "--port", str(preview_port)], cwd=ROOT, stdout=preview_log, stderr=subprocess.STDOUT)
+            preview = subprocess.Popen([sys.executable, "-B", str(ROOT / "tools/preview_server.py"), "--offline", "--port", str(preview_port)], cwd=ROOT, stdout=preview_log, stderr=subprocess.STDOUT)
             preview_url = f"http://127.0.0.1:{preview_port}/"
             if not wait_url(preview_url):
                 raise RuntimeError("read-only preview failed to start")

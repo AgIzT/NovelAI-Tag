@@ -334,7 +334,7 @@ html.motion-off .masonry > .card.hub-is-pick:not(.depth-live)::after { animation
     border-top:1px solid color-mix(in srgb,var(--line) 74%,transparent);
   }
   .hub-card .card-img-wrap > .fav-btn { width:30px; height:30px; top:5px; right:5px }
-  /* 窄屏不显示卡片整理按钮，收藏角标也贴回图面顶部。 */
+  /* 收藏页的整理入口和角标避让由 favorites-library.css 管理。 */
   .masonry .hub-card .card-badges { top:5px; left:5px; gap:3px; max-width:calc(100% - 42px) }
   .hub-card .card-badges :is(.hub-image-label,.badge-count) { padding:2px 6px 2px 5px }
   .hub-multi-thumb { height:38px }

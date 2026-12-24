@@ -56,7 +56,9 @@
 | `check_motion_tokens.py` | 守卫：CSS 动效时长和曲线都用 `tokens.css` 的统一节奏变量（改动效后跑；`--apply` 按分档自动换成变量） | 默认只读；`--apply` 改写 CSS |
 | `check_mobile_css.py` | 守卫：静态扫 CSS 里四类手机端写法（容器下所有 button 撑到 ≥40px、裸 `vh`、手机贴底 fixed 件缺安全区、421–899px 表外断点）；带基线 `tools/fixtures/mobile_css_baseline.json` 只拦新增，修掉存量后 `--update-baseline` 收小；quick / ci 档已含 | 默认只读；`--update-baseline` 改写基线 |
 | `verify_mobile_layout.py` | 手机布局巡检：起隔离的共创预览（`--atlas`）和无头 Chrome，触屏模拟下在 360 / 375 / 430 宽与 375×667 量首页（680×900 只量首页和侧栏抽屉）、更多菜单、侧栏、搜索与筛选、紧凑档、灯箱、画师详情、社区绘集、我的投稿（列表与退回复审）、投稿窗口（套图 / 逐张）、读图窗口、收藏页，报横向溢出、过大的小字胶囊、过小点击区（伪元素外扩算在内）、悬浮钮压面板、顶栏右空、搜索可输入宽度、双实色主按钮、卡底过高、标题可用宽度（短标题临时追加长文本量空间后恢复）、首卡过低等；约 1 分钟，报告和截图在 `output/mobile-layout/`；基线 `tools/fixtures/mobile_layout_baseline.json` 只拦新增，`--only` 跑部分页面 | 只读，写测试输出；不碰真实账号与生产 |
-| `preview_server.py` | 本地预览 `site/`（带 no-store + `/originals/` 映射；WebP 在站内与原图路由显式使用 `image/webp`；`/share/` 深链只发 App 外壳，验 OG 卡片请用 wrangler pages dev）。首页默认读原始模块，改完刷新就生效；`--dist` 用合并脚本，和线上一致 | 只读网络服务 |
+| `preview_server.py` | 菜单 8 本地预览 `site/`，普通法典与原图读本机，社区绘集按需匿名读取正式站公开列表、状态、动态、返图和相对路径图片。默认读源码，`--dist` 用合并脚本，`--offline` 关闭绘集和账号联网。分享深链只返回页面外壳，验 OG 卡片请用 wrangler pages dev | 只监听本机。登录后会改动正式账号数据，试投和点赞用菜单 20 |
+| `preview_accounts.py` | 菜单 8 的正式账号登录、资料、我的投稿列表、收藏与云端历史。本地无法完成人机验证时可在正式站验证并发码，回本机输入。换绑和注销在正式站进行 | 只允许本预览页面调用指定接口。登录后将同步真实收藏与资料，正式会话只放在进程内存中，关闭预览要重新登录 |
+| `test_preview_server.py` | 本地预览的绘集与账号路由、会话隔离、同步冲突、条件请求和离线开关 | 内存请求与模拟响应，不联网 |
 | `site_shell.py` / `site-shell.mjs` | 把线上首页的合并脚本引用还原成原始模块，供预览、编辑服务、本地版、归档和浏览器检查共用；两份规则由 `test_site_bundle.mjs` 核对一致 | 只读 |
 | `history_launcher.py`、`history_snapshot.py`、`history_publish.py` | 总控台「更多工具 → 历史版本」或双击 `单项工具/历史版本.bat`。选择 Pages 部署、Git 提交和可选的固定 R2 release，查阅已冻结的旧站及本地发布包 | 预览和打包使用 `output/history-launcher/`，只在按下分享按钮时通过 Wrangler 发布到独立 Direct Upload Pages 项目 |
 | `preview_blocking.py` | **🔒 试用已结束**：PR #31 已合并，独立 worktree 与 `fadian-blocking` 配置已清理；原双击入口依赖该配置，后续预览使用主项目 `preview_server.py` 与 `fadian` 配置 | 历史只读预览入口，配置退役后不再使用 |
@@ -65,8 +67,8 @@
 | `verify_ui.py` | 浏览器 UI 冒烟/视觉回归（报告在 `output/ui-regression/`）；使用隔离 Chrome/Edge profile，自动接受测试页的离开确认，导航与刷新都等待新文档，每项开始激活测试页，中转站操作核对草稿落盘；控制台输出 UTF-8。`--only <用例名片段>` 可只跑单项，`--out-dir` 支持相对路径；四态汇总，译名用例缺 core.json 为 BLOCKED，跳过不算通过。`--dist` 改测合并脚本，其中 7 项会直接 import 原始模块摆素材，在这个模式下不适用 | 只读，写测试输出 |
 | `verify_history_resume.py` | **本地验证**：完整主站浏览恢复、Back/Forward、收藏上下文、套图图序与中转站断点回归，含首书延迟与失败、输入法、深链等待改词、取消收藏和深滚动刷新；`--source baseline\|fixed --out-dir <新output目录>`，基线明确指定 Git ref | 只读本工作区源码或具名 Git 字节，内存双书/套图夹具与精确回环白名单；独立 Chromium profile、禁外网，不读真实法典数据，只写新 output 证据并关闭自建进程；不替代真机/生产验收 |
 | `verify_performance.py`、`performance_probe.js` | **现役**。菜单 23 或 `单项工具/手机性能回归.bat`。用临时无头 Chrome 回放紧凑三列、换书、搜索和收藏。低速 CPU 与 2 Mbps 弱网各测三轮。首次建立本机基线，之后中位数同时变慢至少 25% 且达到各项绝对差值即报 FAIL。换环境、缺样本或少轮次返回 BLOCKED | 只读打包站点和本机数据，使用回环 HTTP 服务、临时浏览器、模拟统计与社区接口。结果在 `output/performance-lab/`，不进 Git。先 `node admin-ui/build-site.mjs`。命令行 `python -B tools/verify_performance.py --case mobile --runs 1 --measure-only` 只试跑，`--create-baseline` 拒绝覆盖，`--reference output/...json` 指定同条件对照 |
-| `verify_favorites_v2.py` | 收藏夹业务集成回归，覆盖迁移、预置夹与新夹勾选、屏蔽写入和恢复、归属、撤销、故障、同页云端回显、卡片复用、多标签页及性能；关闭动效，含直接模块调用与 DOM 夹具；`--base-url` 指定工作区预览 | 仅接受无凭据的 HTTP localhost / 127.0.0.1；须指向只读 `preview_server.py`，不能连接编辑或生产服务；写隔离 Chrome profile 的测试存储和 `output/favorites-v2-validation/integration/`，`--out-dir` 可指定；不操作用户浏览器数据 |
-| `verify_favorites_experience.py` | 收藏夹真实操作链：开启动效，以 CDP `Input.dispatchMouseEvent` / `Input.dispatchKeyEvent` / `Input.insertText` 点击、按键和输入，核对实际命中、焦点、快捷键、断点、菜单几何、已加载卡片直接整理和换书作废旧请求。结果按 `verify_ui.py` 的四种状态汇总 | 同样只接受无凭据的 HTTP localhost / 127.0.0.1；要求 `preview_server.py` 只读预览已启动，不接管服务生命周期；写独立测试 profile、结果/截图及程序版本哈希到 `output/favorites-experience/`，可用 `--out-dir` 分隔每轮；不使用用户 profile，不替代实体软键盘/读屏器验收 |
+| `verify_favorites_v2.py` | 收藏夹业务集成回归，覆盖迁移、预置夹与新夹勾选、屏蔽写入和恢复、归属、撤销、故障、同页云端回显、卡片复用、来源条滚轮与触屏滑动、多标签页及性能；关闭动效，含直接模块调用与 DOM 夹具；`--base-url` 指定工作区预览 | 仅接受无凭据的 HTTP localhost / 127.0.0.1；须指向只读 `preview_server.py --offline`，不能连接编辑或生产服务；写隔离 Chrome profile 的测试存储和 `output/favorites-v2-validation/integration/`，`--out-dir` 可指定；不操作用户浏览器数据 |
+| `verify_favorites_experience.py` | 收藏夹真实操作链：开启动效，以 CDP `Input.dispatchMouseEvent` / `Input.dispatchKeyEvent` / `Input.insertText` 点击、按键和输入，核对实际命中、焦点、快捷键、断点、菜单几何、同步旁的备份入口、首次整理提示、拖卡进夹与撤销、批量按钮位置、键盘直接选夹、逐张整理与慢写入、桌面与手机十个收藏夹直达、跳过、撤销、多选、手机底部面板和换书作废旧请求。结果按 `verify_ui.py` 的四种状态汇总 | 同样只接受无凭据的 HTTP localhost / 127.0.0.1；要求 `preview_server.py` 只读预览已启动，不接管服务生命周期；写独立测试 profile、结果/截图及程序版本哈希到 `output/favorites-experience/`，可用 `--out-dir` 分隔每轮；不使用用户 profile，不替代实体软键盘/读屏器验收 |
 | `benchmark_search_v1.mjs` | 搜索当前实现的冷暖交错微基准，每次核对完整排序结果；记录原字节数据摘要、源码与环境。`--baseline-report <报告>` 比较已冻结的成功输出，输入、环境、协议或结果不同为 BLOCKED；可比情况下 median 超过基准 10% 为 FAIL。`--compare-legacy` 仍先核对召回集合，不同或空数据/缺输入为 BLOCKED、退出 2 | 只读本地 JSON；私密输入的输出不可上传公共 CI。冷暖差异是缓存观测，同源码重复测量不证明代码提升/退化；主机调度与负载需另行控制 |
 | `verify_frontend_loading_recovery.py` | 隔离 Chrome 验译名、渐进搜索时改词复用请求和历史、慢书及社区故障重试、后台列表恢复；`--source fixed` 用当前源码及内存合成 JSON，`--only-relay` 单验中转站恢复，`before` 只用于本轮冻结夹具复现 | 起停独立回环服务/浏览器 profile，只写指定新输出目录；禁外网，不接用户 profile，不读真实数据/凭据，不进无浏览器 CI |
 | `sd_metadata_inspector.py` | 读图片生成参数 + 审计法典 tag 覆盖率；**图片参数解析的唯一公共入口**，格式与审计流程见下方“操作说明去向” | 只读；审计写 CSV |
@@ -151,7 +153,7 @@
 
 - `test_community_composer.mjs` 用合成 PNG 字段、JPEG/WebP EXIF 字节和 multipart 检查角色原始序号、模型识别、逐图草稿、两种授权和手动回填。
 
-- `verify_community_codex.py` 用独立 Chrome 和本机内存投稿夹具，验证顶栏入口、精选与分类、旧链接同图、喜欢、收藏迁移、撤回后刷新和故障重试。模拟接口提供 `view=meta`，聚焦回归按模块常量推进夹具时钟越过缓存和冷却期。桌面与手机视口证据在 `output/playwright/community-hub/`。
+- `verify_community_codex.py` 用独立 Chrome 和本机内存投稿夹具，验证顶栏入口、精选与分类树、手机分类横滑同步、侧栏原图参数开关与征集话题联动、旧链接同图、喜欢、收藏迁移、撤回后刷新和故障重试。模拟接口提供 `view=meta`，聚焦回归按模块常量推进夹具时钟越过缓存和冷却期。桌面与手机视口证据在 `output/playwright/community-hub/`。
 - `verify_community_main_surfaces.py [--out-dir 目录]` 在临时 Chrome 与本机只读法典预览中验桌面、手机的双态入口、选书器、动态、全站零结果和中转站，记录各动作的 API 请求、截图及汇总。投稿器只打开确认，测试期间不送稿。
 - `verify_community_composer.py` 用独立 Chrome 与回环夹具验证普通法典和全站零结果页拖粘图片时不打开面板、从「更多」打开查参后可拖图读取、在广场拖粘可开投稿草稿。另验中转站、输入框和弹层的拖粘行为、话题标签、套图与拆条重试、作者草稿、撤回和快审按键。截图默认位于 `output/playwright/community-composer/`。
 - `verify_community_return.py` 启动一次性的 `community_hub_preview.mjs` 与独立 Chrome，通过真实 Pages handlers 验证从 V5 单画师例图返图、另一来源例图共享展示、精选、逐图角色词、改说明重审及撤回。截图位于 `output/playwright/community-return/`。两个用例均在回环试用环境中提交图片和审核，结束后关闭所启进程。
@@ -161,11 +163,11 @@
 - **改了主站脚本、`site/index.html` 或首页样式，提交前从仓库根运行 `node admin-ui/build-site.mjs`。** 线上首页引用的是它合并出来的 `site/assets/dist/`，不跑的话改动不会上线，`site_bundle` 检查也会失败。菜单 5 会自动先跑它。
   - 产物、清单 `site/assets/dist.json` 和首页里的引用、版本号一起提交。文件名带内容指纹，`_headers` 让浏览器存 1 年。
   - 已推送版本的文件换下来后再留 7 天，给还开着旧页面的人按需加载用，过期的在下次生成时清掉。
-  - 首页 `<meta name="site-version">` 是网页版本号（日期加指纹），显示在「关于本站」底部。
+  - 首页 `<meta name="site-version">` 是网页版本号（日期加指纹），显示在「更多」菜单的「关于本站」下方。
   - 合并分支时 `dist/`、`dist.json` 或首页引用冲突，任选一边后重新运行即可。
   - 改到主站账号或投稿面板源码时，先跑下面的 `--submissions`，再合并主站脚本。
 - 从仓库根运行 `node admin-ui/build.mjs` 构建后台，追加 `--submissions` 则一起构建 `submissions-ui/src/` 的账号中心、「我要投稿」和「我的投稿」。过期时在 `admin-ui/` 执行 `npm ci`。后台输出 `site/assets/admin2/generated/admin.js`，主站输出 `site/assets/community/generated/` 下的 `account.js`、`composer.js`、`my-submissions.js` 和三者共享的 `vue-runtime.js`。每个文件都要和源码同时提交。`--check` 只读离线核验（quick / ci），`--force` 用已装依赖重新构建。Windows 的 `test_publish_entrypoints.py` 用模拟命令核对两种双击预览、程序发布及构建失败路径。
-- 两个投稿面板的浏览器回归单独运行。以 `node tools/community_hub_preview.mjs --admin --nsfw-zone --port 0` 启动一次性本机内存库，Playwright CLI 打开终端给出的共创 URL，再从仓库根执行 `playwright-cli run-code --filename=submissions-ui/entry-smoke.pw.js`。同目录的 `composer-fields` 验草稿、选区和输入法，`composer-touch` 验缩略图点选、移除和图片上限，`composer-delivery` 验限额、逐张重试和游客认领。`loading`、`list`、`editor`、`account`、`access`、`layout`、`recovery`、`lifecycle` 各有同后缀脚本，覆盖打开时的加载顺序、整卡操作和预读、编辑与慢请求、切号与修改审、分级和历史、触屏下的卡片留白与复审按钮大小、断网重试、试投全流程。脚本只接受回环地址并使用独立浏览器上下文。最后一项实际写入本机临时库，退出预览即清空。布局截图在 `output/playwright/my-submissions/`。
+- 两个投稿面板的浏览器回归单独运行。以 `node tools/community_hub_preview.mjs --admin --nsfw-zone --port 0` 启动一次性本机内存库，Playwright CLI 打开终端给出的共创 URL，再从仓库根执行 `playwright-cli run-code --filename=submissions-ui/entry-smoke.pw.js`。同目录的 `composer-fields` 验模型菜单、话题、说明折叠、草稿、选区和输入法，`composer-touch` 验缩略图点选、移除和图片上限，`composer-delivery` 验逐图模型确认、限额、逐张重试和游客认领。`loading`、`list`、`editor`、`account`、`access`、`layout`、`recovery`、`lifecycle` 各有同后缀脚本，覆盖打开时的加载顺序、整卡操作和预读、编辑与慢请求、切号与修改审、分级和历史、触屏下的卡片留白与复审按钮大小、断网重试、试投全流程。脚本只接受回环地址并使用独立浏览器上下文。最后一项实际写入本机临时库，退出预览即清空。布局截图在 `output/playwright/my-submissions/`。
 - 账号中心沿用上面的本机预览。运行 `playwright-cli run-code --filename=submissions-ui/account-login-smoke.pw.js`，依次把 `login` 换成 `recovery`、`sync`、`profile`、`security`、`layout`、`bridge` 和 `history`，验证加载重试、快照覆盖复核、头像裁剪、换邮箱与注销确认、手机按钮、跨面板返回和慢网首屏历史。最后一组主动延迟绘集数据或登录脚本，检查返回只关窗、前进重开、刷新和二次返回。脚本用独立浏览器上下文拦截账号请求。给预览命令加 `--dist` 可复测合并脚本。`account-smoke.pw.js` 仍是投稿管理的跨账号检查。
 - `community_hub_preview.mjs --merge-demo --port 0` 在 `--admin` 的样本外，另种一位作者的三篇多图投稿（5 + 4 + 3 张，最早那篇没关联账号），在新后台合成 12 张套图看效果。图和提示词读本机 `enter_codex` 的数据、缩图与原图，缺文件时启动报错。
 - `node tools/test_community_merge_backend.mjs` 用内存 R2 和 SQLite 验证合并与拆回、旧链接、喜欢去重、来源锁和冲突回滚，不联网、不写生产。

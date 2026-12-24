@@ -36,6 +36,7 @@ export function initSubmitDialog(options = {}) {
   });
   document.addEventListener('account:changed', view.syncAccount);
   document.addEventListener('community:detail-access', view.syncZone);
+  document.addEventListener('community:updated', view.syncZone);
 }
 
 export function openSubmitDialog(trigger = document.activeElement, options = {}) {

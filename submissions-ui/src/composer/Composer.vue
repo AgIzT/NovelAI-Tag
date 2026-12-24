@@ -5,11 +5,13 @@ import BatchRow from './BatchRow.vue';
 import DropButton from './DropButton.vue';
 import EntryFields from './EntryFields.vue';
 import SharedFields from './SharedFields.vue';
+import TopicPicker from './TopicPicker.vue';
 import ZonePicker from './ZonePicker.vue';
 import Success from './Success.vue';
 
 const { p, bridge, decideSource, decideRemoval, clearSource, addFiles, clearInvalid, invalidAttrs, submit, submitLabel } = inject('composer');
 const picker = ref(null);
+const topics = ref(null);
 const waiting = computed(() => p.busy || p.parsing > 0);
 function pick() { picker.value.click(); }
 function choose(event) {
@@ -27,7 +29,7 @@ const source = computed(() => {
 <template>
   <form id="submitForm" class="dialog-panel submit-panel compose-panel" novalidate
     :class="{ 'has-files': p.files.length, 'is-batch': p.mode === 'batch', 'is-success': p.success }"
-    @input="clearInvalid" @submit.prevent="submit">
+    @input="clearInvalid" @submit.prevent="topics.commit() && submit()">
     <header class="compose-head">
       <div class="compose-head-copy">
         <h2 id="submitTitle">{{ p.success ? '投稿已提交' : '投稿到社区绘集' }}</h2>
@@ -80,6 +82,8 @@ const source = computed(() => {
           </div>
         </div>
         <SharedFields />
+        <TopicPicker ref="topics" :key="p.draftId" />
+        <p id="subProgress" class="compose-progress" aria-live="polite">{{ p.progress }}</p>
       </div>
     </div>
     <footer class="sub-actions" id="subActions" :inert="!!p.removing">

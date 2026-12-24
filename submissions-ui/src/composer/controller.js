@@ -5,6 +5,7 @@ import { createDelivery } from './delivery.js';
 import { DEFAULT_COMMUNITY_CATEGORY } from '@site/community/constants.js';
 import { DAILY_SUBMISSIONS } from '@site/community/submission-limits.js';
 import { createImageQueue } from '@site/community/compose-files.js';
+import { parseSubmissionTags } from '@site/community/submission-tags.js';
 import { toast } from '@site/app/feedback.js';
 import { batchLimitText, canRemove, emptyDraft, needsReplacement, removeImage, sourceOf } from './draft.js';
 
@@ -14,7 +15,7 @@ export function createComposer(root, bridge) {
     account: shallowRef(submissionAccountState()), context: shallowRef({}), pending: shallowRef(null), removing: shallowRef(null),
     generation: 0, draftId: 0, busy: false, parsing: 0, busyNote: '', success: false,
     successNote: '', reminder: '', unlinked: shallowRef([]), binding: false,
-    zone: 'sfw', zoneOpen: false, zoneRulesOpen: false,
+    zone: 'sfw', zoneOpen: false, zoneRulesOpen: false, campaign: null,
     current: computed(() => p.files[p.activeIndex]),
     entry: computed(() => p.mode === 'batch' ? p.current : p.shared),
     hasSource: computed(() => Boolean(p.context.prompt || p.context.negative || p.context.characterPrompts?.length)),
@@ -88,7 +89,10 @@ export function createComposer(root, bridge) {
   }
   function clearSource() {
     if (p.sealed) return;
-    applySource(null);
+    if (p.context.topic) {
+      p.tags = parseSubmissionTags(p.tags).filter(tag => tag !== p.context.topic).join(', ');
+    }
+    p.context = {};
     void focus('#subDrop');
   }
 

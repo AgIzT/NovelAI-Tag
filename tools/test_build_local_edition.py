@@ -27,6 +27,7 @@ class LocalEditionBuildTests(unittest.TestCase):
             self.assertIn("备份包含本地法典收藏、收藏夹、归类和备注。", html)
             self.assertNotIn('data-favorites-community-stat', html)
             self.assertNotIn('communityCodexActions', html)
+            self.assertNotIn('https://github.com/AgIzT/NovelAI-Tag', html)
             self.assertNotIn('community-actions.css', html)
             self.assertEqual((site / 'assets/fonts/atlas-intro-v1.woff2').read_bytes()[:4], b'wOF2')
             self.assertIn('Atlas Intro', (site / 'assets/fonts/OFL.txt').read_text(encoding='utf-8'))

@@ -81,6 +81,8 @@ def run(base, out, cdp):
       document.querySelector('.favorite-organize-button').click();
       await qa.waitFor(()=>document.querySelector('#favoritesOrganize').classList.contains('show'),'organize opens');
       assert(!document.querySelector('#favoritesOrganize').inert,'organize interactive');
+      assert(document.querySelectorAll('#favoritesOrganize [data-quick-pick]').length===5,'five folder shortcuts');
+      document.querySelector('#favoritesOrganize .favorite-pick-more').click();
       qa.folderA=await qa.createFromOrganize('画风参考');
       let d=qa.store.librarySnapshot();
       assert(d.memberships.some(m=>m.itemKey===qa.first&&m.folderId===qa.folderA),'atomic join');
@@ -227,6 +229,39 @@ def run(base, out, cdp):
         ui.wait_for(cdp, "document.querySelectorAll('.favorite-library-card').length>0", 'stable refresh', timeout=30)
         modules()
         test('migrated order survives refresh '+str(index+1), "assert(JSON.stringify(qa.s.list.map(qa.fav.favKey))===sessionStorage.getItem('qa-favorite-order'),'refresh stable');return true;")
+
+    def rail_gestures():
+        try:
+            cdp.command('Emulation.setDeviceMetricsOverride', {'width': 390, 'height': 844, 'deviceScaleFactor': 1, 'mobile': True})
+            cdp.command('Emulation.setTouchEmulationEnabled', {'enabled': True})
+            cdp.eval("window.scrollTo(0,0); document.getElementById('favoritesSources').scrollLeft=0")
+            ui.settle(cdp, 460)
+            point = cdp.eval("""(() => {
+              const rail=document.querySelector('#favoritesSources'),r=rail.getBoundingClientRect();
+              return {x:r.x+r.width*.8,y:r.y+r.height/2,overflow:rail.scrollWidth-rail.clientWidth};
+            })()""")
+            if point['overflow'] < 180:
+                raise ui.CheckFailed('source rail needs multiple books: '+str(point))
+            x, y = point['x'], point['y']
+            cdp.command('Input.dispatchMouseEvent', {'type':'mouseWheel','x':x,'y':y,'deltaX':0,'deltaY':96})
+            ui.wait_for(cdp, "document.querySelector('#favoritesSources').scrollLeft>50 && scrollY===0", 'wheel scrolls sources without scrolling the page')
+            cdp.eval("document.querySelector('#favoritesSources').scrollLeft=0")
+            ui.settle(cdp, 100)
+            cdp.command('Input.dispatchTouchEvent', {'type':'touchStart', 'touchPoints':[{'x':x, 'y':y}]})
+            for step in range(1, 10):
+                cdp.command('Input.dispatchTouchEvent', {'type':'touchMove','touchPoints':[{'x':x-18*step,'y':y}]})
+            cdp.command('Input.dispatchTouchEvent', {'type':'touchEnd','touchPoints':[]})
+            ui.wait_for(cdp, "document.querySelector('#favoritesSources').scrollLeft>80 && !qa.s.favSource", 'finger swipe without selecting a source')
+            return point
+        finally:
+            cdp.command('Emulation.setTouchEmulationEnabled', {'enabled': False})
+            cdp.command('Emulation.clearDeviceMetricsOverride')
+            ui.settle(cdp, 360)
+    ui.run_check(results, 'favorite source rail wheel and touch', rail_gestures)
+    if not results[-1]['ok']:
+        ui.screenshot(cdp, out, 'rail-failure')
+        ui.write_report(out, base, results)
+        raise ui.CheckFailed('favorite source gestures')
     test('shared sort control changes ordering and restores stable migrated order', """
       const choose=async(value)=>{
         const control=document.querySelector('.favorites-sort.ui-select');

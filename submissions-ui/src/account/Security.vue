@@ -1,12 +1,13 @@
 <script setup>
 import { computed, nextTick, onScopeDispose, ref, shallowRef } from 'vue';
-import { useAccount } from './context.js';
+import { isAccountPreview, useAccount } from './context.js';
 import ActionButton from './ActionButton.vue';
 import EmailCode from './EmailCode.vue';
 import LogoutGuard from './LogoutGuard.vue';
 
 const MAIN_ACCOUNT_URL = 'https://novelai.quicktagcloud.com/';
 const host = useAccount();
+const preview = isAccountPreview();
 const { model } = host;
 const account = host.capture();
 const expanded = ref(false), emailForm = ref(null);
@@ -41,7 +42,7 @@ async function logout(everywhere) {
 </script>
 
 <template>
-  <section class="acct-section">
+  <section v-if="!preview" class="acct-section">
     <div class="acct-section-head">
       <div><h3>更换绑定邮箱</h3><p>当前为 {{ model.email }}。</p></div>
       <button class="panel-action is-sm" type="button" data-toggle-email :aria-expanded="expanded" aria-controls="accountEmailChange"
@@ -71,7 +72,10 @@ async function logout(everywhere) {
       <LogoutGuard v-else-if="guard" v-bind="guard" />
     </div>
   </section>
-  <section class="acct-section">
+  <section v-if="preview" class="acct-section">
+    <a class="text-link" :href="MAIN_ACCOUNT_URL" target="_blank" rel="noopener">前往正式站更换邮箱或注销账号 ↗</a>
+  </section>
+  <section v-else class="acct-section">
     <div class="sec-card is-danger">
       <div class="sec-head">
         <div><h3>注销账号</h3><p>永久删除云端账号、云端收藏与历史，操作不可撤销。浏览器本地收藏不受影响。</p></div>
