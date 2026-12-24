@@ -97,9 +97,9 @@ function normalizePath(value) {
 
 /* 早期中转站数据只保存了原词条的 rating / level / path，没有显式 access
    快照。迁移时仍要按主站同一套规则补齐，不能因为字段缺失就把成人内容当普通块。 */
-function inferredAccess(source = {}) {
+function inferredAccess(source = {}, originalPath = source.path) {
   const rating = text(source.rating ?? source.level).toLowerCase();
-  const path = Array.isArray(source.path) ? source.path : [source.path];
+  const path = Array.isArray(originalPath) ? originalPath : [originalPath];
   const nsfwPath = path.some(segment => {
     const value = text(segment).toLowerCase();
     return value.includes('nsfw') || value.includes('r18') || value.includes('限制级');
@@ -122,9 +122,9 @@ function hasAccessEvidence(source = {}) {
   return direct || normalizePath(source.path).length > 0;
 }
 
-function normalizeAccess(value, source = {}) {
+function normalizeAccess(value, source = {}, originalPath = source.path) {
   const access = isObject(value) ? value : {};
-  const inferred = inferredAccess(source);
+  const inferred = inferredAccess(source, originalPath);
   const r18g = access.r18g === true
     || source.r18g === true
     || source.sourceR18g === true
@@ -185,6 +185,11 @@ export function stableFragmentKey(entry, fragment = {}, context = {}) {
   return `${sourceKey}:fragment:${hashText(signature)}`;
 }
 
+// 查找收藏标题也按素材快照的原始目录和标记判定，不能靠命中数猜到锁定标题。
+export function relayEntryAccess(source, path = source.path) {
+  return normalizeAccess(source.access, source, path);
+}
+
 export function normalizeRelayEntry(entry, context = {}) {
   const source = isObject(entry) ? entry : {};
   const fallbackNow = nowIso(context);
@@ -213,7 +218,7 @@ export function normalizeRelayEntry(entry, context = {}) {
     book: text(source.book ?? source.codexTitle ?? context.codexTitle),
     path: normalizePath(source.path),
     image: text(source.image ?? source.imageUrl ?? source.thumb),
-    access: normalizeAccess(source.access, source),
+    access: relayEntryAccess(source),
     /* 旧引用可能没有任何可核验分级字段。把证据是否存在一并保留，
        snapshotLocked 才能对未知来源采取 fail-closed，而不误锁新的安全快照。
        ⚠ 显式带了 accessKnown 就必须尊重它（哪怕是 false）：本函数恒写出

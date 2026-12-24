@@ -194,6 +194,8 @@ export function createSiteAnalytics({ enabled = false, host = globalThis, sample
       const response = await request({
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ v: 1, events }),
+        // 关页面时普通请求会被浏览器取消，「没等到就走」这一批要送得出去。
+        keepalive: events.some(event => event.detail.endsWith('.left')),
       });
       // No replay/retry IDs: failed batches are dropped, never resent.
       if (!response.ok && onlyPerformance) stopPerformance();
@@ -237,7 +239,8 @@ export function createSiteAnalytics({ enabled = false, host = globalThis, sample
   // 深链可能先于开关响应打开详情。允许短暂排队，发送前必须确认服务已启用。
   function canReport(pending = false) { return started && (ready || pending) && allowed(); }
   const beginView = kind => monitor?.beginView(kind);
-  return { start, record, beginSearch, cancelSearch, beginView, flush, stop, canReport };
+  const beginDetail = () => monitor?.beginDetail();
+  return { start, record, beginSearch, cancelSearch, beginView, beginDetail, flush, stop, canReport };
 }
 
 const siteAnalytics = createSiteAnalytics({ enabled: SITE_ANALYTICS_ENABLED });
@@ -246,4 +249,5 @@ export function canReportWorkStats(pending) { return siteAnalytics.canReport(pen
 export function recordSiteEvent(name, detail) { siteAnalytics.record(name, detail); }
 export function beginSiteSearchObservation(at, clear, scope) { return siteAnalytics.beginSearch(at, clear, scope); }
 export function beginSiteViewTiming(kind) { return siteAnalytics.beginView(kind); }
+export function beginSiteDetailTiming() { return siteAnalytics.beginDetail(); }
 export function cancelSiteSearchObservation() { siteAnalytics.cancelSearch(); }

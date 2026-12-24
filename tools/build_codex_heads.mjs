@@ -1,5 +1,6 @@
 // 生成法典的「开头」数据：site/data/heads/<书>[.post].json。
 // 首屏先读这一小份就能出图，整本在后台接着下（前端见 site/assets/app/codex-head.js）。
+// 大书另切固定公共分片，供跨书取少量条目使用。小书、无稳定身份或无完整目录的书仍整本读取。
 //   node tools/build_codex_heads.mjs            重新生成
 //   node tools/build_codex_heads.mjs --check    只核对是否与当前数据一致，不写文件
 // 顺序、分级、目录和条数直接调用前端的同一批函数算，不在这里另写一套规则。
@@ -46,6 +47,7 @@ globalThis.fetch = async url => {
 const app = join(ROOT, 'site', 'assets', 'app');
 const load = name => import(new URL(`file:///${join(app, name).replaceAll('\\', '/')}`).href);
 const { state } = await load('state.js');
+const { bookPartCount, bookPart, bookPartPath } = await load('codex-parts.js');
 const { normalizeCodex, codexUpdateFilters, resolveEntryNote } = await load('data.js');
 const { accessibleEntries, visibleTree, accessHiddenCount, visibleEntryCount, invalidateAccessViewMemo } = await load('codex-ui.js');
 const style = await load('artist-style.js');
@@ -195,6 +197,28 @@ function plannedHeads(codexes) {
   return planned;
 }
 
+function* bookParts(planned) {
+  for (const { meta, mode } of planned) {
+    if (mode || meta.id === 'community') continue;
+    const key = meta.id + '.json';
+    const bytes = readBytes(key);
+    const { entries, ...book } = JSON.parse(bytes);
+    if (entries.length < 2000 || !Array.isArray(book.tree) || book.id !== meta.id
+        || entries.some(e => typeof e.id !== 'string' || !e.id)
+        || new Set(entries.map(e => e.id)).size !== entries.length) continue;
+    const source = { [key]: sha256(bytes) };
+    const count = bookPartCount(bytes.length);
+    const buckets = Array.from({ length: count }, () => []);
+    entries.forEach((entry, index) => buckets[bookPart(entry.id, count)].push([index, entry]));
+    for (const [part, rows] of buckets.entries()) {
+      yield {
+        name: bookPartPath(meta.id, part).slice('heads/'.length),
+        text: JSON.stringify({ partSchema: 1, id: meta.id, part, source, book, rows }),
+      };
+    }
+  }
+}
+
 function checkHeads(planned) {
   const problems = [];
   const hashes = new Map();
@@ -211,6 +235,11 @@ function checkHeads(planned) {
     else if (head.featured && featuredDayIndex() - head.featured.from > FEATURED_DAYS - 15) problems.push(`heads/${name} 的今日画师排期快用完`);
   }
   const names = new Set(planned.map(item => item.name));
+  for (const { name, text } of bookParts(planned)) {
+    names.add(name);
+    const file = join(OUT, name);
+    if (!existsSync(file) || readFileSync(file, 'utf8') !== text) problems.push(`heads/${name} 缺失或与整本不一致`);
+  }
   for (const name of existsSync(OUT) ? readdirSync(OUT) : []) if (!names.has(name)) problems.push(`多余的 heads/${name}`);
   return problems;
 }
@@ -232,3 +261,9 @@ for (const { meta, mode, name } of planned) {
   writeFileSync(join(OUT, name), text);
   console.log(`heads/${name}  ${cards} 张卡  压缩后 ${(packed / 1024).toFixed(1)} KB`);
 }
+let parts = 0;
+for (const { name, text } of bookParts(planned)) {
+  writeFileSync(join(OUT, name), text);
+  parts++;
+}
+console.log(`跨书读取分片共 ${parts} 份`);

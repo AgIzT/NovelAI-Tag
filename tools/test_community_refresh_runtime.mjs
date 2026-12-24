@@ -14,6 +14,10 @@ const start = source.indexOf('let communityRefreshPending = null;');
 const end = source.indexOf('function setupCommunityIntegration()', start);
 assert.ok(start >= 0 && end > start, '应提取实际 app.js 刷新实现');
 const refreshSource = source.slice(start, end);
+const previewStart = source.indexOf('async function prepareFavoritesEntries()');
+const previewEnd = source.indexOf('const favoritesFolderCode', previewStart);
+assert.ok(previewStart >= 0 && previewEnd > previewStart);
+const previewSource = source.slice(previewStart, previewEnd);
 const virtualStart = source.indexOf('let favoritesLoad = null;');
 const virtualEnd = source.indexOf('export async function openRelatedDirectory(', virtualStart);
 assert.ok(virtualStart >= 0 && virtualEnd > virtualStart);
@@ -35,7 +39,8 @@ const post = (fields = {}) => ({
 const book = entries => normalizeCodex(adaptCommunityCodex({ entries, features: { likes: true } }), COMMUNITY_META);
 const oldBook = () => book([post()]);
 
-function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBuilt = favorites, cached = next,
+const preview = [{ id: 'old', _srcCodexId: COMMUNITY_CODEX_ID }];
+function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBuilt = favorites, cached = next, beforePreview = preview,
   virtualResult = view, transitionGate = null, onTransition = () => {} } = {}) {
   Object.assign(state, {
     codex: view, codexes: [COMMUNITY_META], browseCodex: view.id === COMMUNITY_CODEX_ID ? view : oldBook(),
@@ -95,16 +100,19 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
     normalizeCodexRoutePath: (_codex, path) => path || [], codexPickerTitle: () => '',
     historyModeFor: () => 'replace', syncUrlState() {},
     syncFavoritesView() {}, refreshLightboxNavigation() {}, notifyCodexDataStatus() {},
-    initialBuilt,
+    initialBuilt, beforePreview, favoriteItemsStamp: () => [...state.favs].join(','),
+    refreshOpenOrganize: options => events.push(['organize', options]),
   };
   const api = new Function(...Object.keys(dependencies), `
     let codexLoadSeq = 1, favoritesBuiltKeys = new Set(initialBuilt), favoritesRefreshSeq = 0;
-    let favoritesPreviewStamp = 'old', favoritesPreviewEntries = ['old'];
+    let favoritesPreviewStamp = 'old', favoritesPreviewEntries = beforePreview;
+    ${previewSource}
     ${refreshSource}
     ${virtualSource}
     ${favoritesSource}
     return {
       refresh: refreshCommunityView,
+      preparePreview: prepareFavoritesEntries,
       enterSearch: openSiteSearchView, enterFavorites: openFavoritesView, exitSearch: exitSiteSearchView,
       refreshFavorites: refreshFavoritesView, stopFavorites: stopFavoritesLoad,
       switchView: view => { codexLoadSeq += 1; state.codex = view; },
@@ -125,7 +133,33 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
   assert.equal(state.codex, view);
   assert.equal(state.lightbox.entry, lightboxBefore);
   assert.deepEqual(test.events.map(event => event[0]), ['fetch']);
-  assert.deepEqual(test.previews(), { stamp: 'old', entries: ['old'] });
+  assert.deepEqual(test.previews(), { stamp: 'old', entries: preview });
+}
+
+// 全站搜索中打开整理层后，共创下架或刷新失败都不能使普通书的收藏失效。
+for (const fresh of [book([]), () => Promise.reject(new Error('offline'))]) {
+  const stable = { id: 'saved', _srcCodexId: 'atlas', title: '原书' };
+  const test = runtime({ next: fresh, beforePreview: [stable, ...preview], favorites: ['atlas:saved', 'community:old'] });
+  await test.refresh();
+  assert.deepEqual(test.previews().entries, [stable]);
+  assert.equal(test.events.filter(event => event[0] === 'organize').length, 1);
+}
+
+// 共创先到，其他书还没到时审核下架。慢书返回后不得重新引入已撤下的封面。
+for (const fresh of [book([]), null]) {
+  const stale = oldBook();
+  const stable = { id: 'saved', _srcCodexId: 'atlas', title: '普通书' };
+  const pending = deferred();
+  const test = runtime({ next: fresh || (() => Promise.reject(new Error('offline'))), beforePreview: [],
+    cached: stale, virtualResult: pending.promise, favorites: ['atlas:saved', 'community:1234abcd'] });
+  const loading = test.preparePreview();
+  test.setSnapshot(fresh);
+  await test.refresh();
+  pending.resolve({ view: 'favorites', communityStamp: stale.communityStamp, entries: [
+    stable, { ...stale.entries[0], _srcCodexId: COMMUNITY_CODEX_ID },
+  ] });
+  await loading;
+  assert.deepEqual(test.previews().entries, [stable], '整理预览不能恢复过期的社区快照');
 }
 
 // 查看和复制数单独变化，沿用卡片和灯箱。统计缺失时不显示假零。

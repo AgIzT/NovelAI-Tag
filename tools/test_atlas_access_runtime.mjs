@@ -226,6 +226,7 @@ for (const animated of [false, true]) {
     FAVORITES_CODEX_ID: 'favorites', SITE_SEARCH_CODEX_ID: 'search', COMMUNITY_CODEX_ID: 'community',
     firstUnlockedCodex: () => safeBook, showNsfwLockedHint() {},
     invalidateOrganizeRequest() {}, invalidateAccessViewMemo() {}, cancelInteractiveSearch() {}, canAnimateSwitch: () => animated,
+    refreshOpenOrganize: options => events.push(['organize', options]),
     showBookPending: () => () => {}, stopFavoritesLoad() {},
     $, fetchCodexToShow: (_meta, signal) => {
       signal.addEventListener('abort', () => events.push(['abort-read']));
@@ -238,7 +239,7 @@ for (const animated of [false, true]) {
     renderCodexView: codex => { state.codex = codex; events.push(['render', codex.id]); },
     codexViewArgs: () => ({}), runCodexViewTransition: (_seq, render) => render(),
     beginCodexSwitch: () => ({ land: render => render(), abort: () => events.push(['abort']) }),
-    snapshotCodexIdentity() {}, closeLightbox() {},
+    snapshotCodexIdentity() {}, closeLightbox() {}, beginSiteViewTiming: () => undefined,
     renderTree: () => events.push(['tree']), renderCodexHeader: () => events.push(['header']),
     applyFilter: () => events.push(['filter']),
     openFavoritesView: () => { events.push(['favorites']); return new Promise(() => {}); },
@@ -249,6 +250,7 @@ for (const animated of [false, true]) {
   const loading = runtime.loadCodex('adult');
   state.allowNsfw = false;
   runtime.refreshAccessView({ revoked: true });
+  assert.ok(events.some(([name, detail]) => name === 'organize' && detail.revoked), '撤权时同步刷新整理层');
   assert.ok(events.some(([name]) => name === 'abort-read'), '撤权必须停止仍在读取的目标书');
   assert.ok(events.some(([name]) => name === 'replace-skeleton'));
   assert.ok(events.some(([name]) => name === 'filter'), '撤权当帧恢复安全列表');

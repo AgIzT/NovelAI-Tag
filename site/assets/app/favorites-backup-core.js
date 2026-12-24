@@ -189,7 +189,9 @@ function migrationMatchesEntryId(migration, entryId) {
     && Number(suffix) <= migration.entryNumberMax;
 }
 
+const migratedSources = new Set(ATLAS_FAVORITE_OWNER_MIGRATIONS.map(row => row.sourceCodexId));
 function findFavoriteOwnerMigration(item, lookup) {
+  if (!migratedSources.has(item.codexId)) return null;
   const migration = ATLAS_FAVORITE_OWNER_MIGRATIONS.find(candidate => (
     candidate.sourceCodexId === item.codexId
     && migrationMatchesEntryId(candidate, item.entryId)
@@ -210,7 +212,10 @@ export function resolveAtlasEntryId(entryId, entryAliases) {
 }
 
 export function canonicalizeAtlasFavorite(favorite, codexesOrLookup = []) {
-  const item = validateAtlasItem(favorite);
+  return canonicalizeValidatedItem(validateAtlasItem(favorite), codexesOrLookup);
+}
+
+function canonicalizeValidatedItem(item, codexesOrLookup) {
   const lookup = toCodexLookup(codexesOrLookup);
   const migratedOwner = findFavoriteOwnerMigration(item, lookup);
   if (migratedOwner) {
@@ -297,7 +302,8 @@ function parseAtlasStorageKey(value, index) {
 }
 
 export function canonicalizeAtlasStorageKey(value, codexesOrLookup = []) {
-  return canonicalizeAtlasFavorite(parseAtlasStorageKey(value, -1), codexesOrLookup);
+  // parseAtlasStorageKey 已按字段做过 validateAtlasItem。
+  return canonicalizeValidatedItem(parseAtlasStorageKey(value, -1), codexesOrLookup);
 }
 
 function normalizeAtlasStorageKeys(values, lookup) {

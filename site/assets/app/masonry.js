@@ -415,7 +415,7 @@ function renderListNow({ resetScroll = false, forceEntry = false, preserveAnchor
   }
   if (!resetScroll && !restoreMasonryAnchor(anchor)) restoreScrollY(savedScrollY);
   forceEntryAnim = Boolean(forceEntry);
-  updateVirtualCards(true);
+  updateVirtualCards(true, resetScroll && !initialEntry);
   forceEntryAnim = false;
   if (!resetScroll && !restoreMasonryAnchor(anchor)) restoreScrollY(savedScrollY);
   updateScrollProgress();
@@ -862,6 +862,7 @@ export function estimateImageHeight(e, width, span = 1, cfg = densityConfig()) {
 /* 全表排位会给每个结果估高，同一条目的宽度和展示设置未变时复用计算结果。
    返回的对象由调用方只读；本地编辑改词条后要调 invalidateBodyMetrics。 */
 const bodyMetricsCache = new WeakMap();
+let virtualImageBody = null;
 
 function cardTitleOf(entry) {
   const artistTitle = !state.favoritesView && !state.siteSearchView
@@ -911,6 +912,10 @@ function estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideT
 }
 
 export function estimateBodyMetrics(e, width, cfg = densityConfig(), badgeHeight = masonryActions.favoriteBadgeHeight(e)) {
+  // 搜索和收藏可能命中数万条。手机紧凑普通图卡只留一行标题和固定底栏，各卡的图片高度仍独立算。
+  const fixed = (state.siteSearchView || state.favoritesView) && cfg.mobile && cfg.hideImageTags && cfg.maxTitleLines === 1
+    && !badgeHeight && !e.communityId && hasEntryImage(e);
+  if (fixed && virtualImageBody?.config === cfg && virtualImageBody.sdMode === state.sdMode) return virtualImageBody.value;
   const title = cardTitleOf(e);
   const hideImageTags = e.communityId
     ? state.density === 'compact' && !currentPromptHighlightTerms().length
@@ -937,7 +942,8 @@ export function estimateBodyMetrics(e, width, cfg = densityConfig(), badgeHeight
     height: Math.ceil(cfg.bodyPadTop + titleHeight + titleGap + tagsHeight + footGap + footHeight + badgeHeight + cfg.bodyPadBottom),
     tagsHeight,
   };
-  bodyMetricsCache.set(e, { width, config: cfg, badgeHeight, sdMode: state.sdMode, title, hideTags, value });
+  if (fixed) virtualImageBody = { config: cfg, sdMode: state.sdMode, value: Object.freeze(value) };
+  else bodyMetricsCache.set(e, { width, config: cfg, badgeHeight, sdMode: state.sdMode, title, hideTags, value });
   return value;
 }
 
@@ -1059,7 +1065,7 @@ export function refreshCardPrompts() {
   restoreMasonryAnchor(anchor);
 }
 
-export function updateVirtualCards(force = false) {
+export function updateVirtualCards(force = false, firstScreen = false) {
   const m = $('#masonry');
   if (!m || !state.placements.length) {
     state.rendered = 0;
@@ -1072,6 +1078,7 @@ export function updateVirtualCards(force = false) {
   const width = window.innerWidth;
   const cfg = densityConfig(width);
   const scrollY = window.scrollY;
+  const previous = lastViewportByLayout.get(state.placements);
   lastViewportByLayout.set(state.placements, { width, scrollY, rawTop: view.rawTop, height: view.viewportHeight });
   const viewportTop = view.top;
   const viewportHeight = view.viewportHeight;
@@ -1086,16 +1093,33 @@ export function updateVirtualCards(force = false) {
   const entryMargin = Math.min(120, viewportHeight * 0.15);
   const entryTop = Math.max(0, viewportTop - entryMargin);
   const entryBottom = viewportTop + viewportHeight + entryMargin;
+  // 手机回顶重建只同步挂载进场带，屏外预建分给后续帧。三列快滑时错开
+  // 下方同排的建卡开销。可见、即将进场、重排和深链定位永不等待预算。
+  const compactScroll = state.colN === 3 && cfg.hideImageTags && previous && previous.scrollY !== scrollY;
+  let bufferBudget = !cfg.mobile || resizePreview || relayoutAnimating ? Infinity
+    : firstScreen ? 0 : force ? Infinity : compactScroll ? 1 : state.colN;
+  let pendingBuffer = false;
   const suppressThisBatch = suppressNextInitialEntryBatch;
   const next = new Set();
   const calibrations = [];
   const additions = [];
+  let insertions, anchored = 0;
 
   const candidates = placementsInRange(rangeTop, rangeBottom);
   for (const placement of candidates) {
     if (placement.top + placement.height < rangeTop || placement.top > rangeBottom) continue;
-    next.add(placement.index);
     let node = state.nodes.get(placement.index);
+    if (!node && placement.top > entryBottom && bufferBudget-- <= 0) {
+      pendingBuffer = true;
+      continue;
+    }
+    next.add(placement.index);
+    // 短列靠后的卡可能比长列前面的卡更早进入视口。补建时只插入新卡，
+    // 不挪动已挂载的按钮，键盘顺序与读屏顺序保持按词条排列。
+    if (node && anchored < additions.length) {
+      anchored = additions.length;
+      (insertions ??= []).push({ end: anchored, before: node });
+    }
     if (!node) {
       node = makeCard(placement);
       node.dataset.entryPending = '1';
@@ -1126,7 +1150,11 @@ export function updateVirtualCards(force = false) {
   if (suppressThisBatch && next.size) suppressNextInitialEntryBatch = false;
 
   // 先在文档外把整批卡片建好。下一张卡读取宽度/动效偏好时不会强制结算前一张。
-  for (const node of additions) m.appendChild(node);
+  let added = 0;
+  if (insertions) for (const { end, before } of insertions) {
+    while (added < end) m.insertBefore(additions[added++], before);
+  }
+  while (added < additions.length) m.appendChild(additions[added++]);
   /* 新卡先全部入 DOM，再统一写开标签高度、统一读取真实尺寸。这样一批卡
      只触发一次布局结算，后续位置修正也只需按列累计一次。 */
   // 拖动中新挂载的卡也先用已有位置，停稳时统一量，避免边滚边拖时把估高回写整本书。
@@ -1149,7 +1177,7 @@ export function updateVirtualCards(force = false) {
   state.rendered = next.size;
   if (resizePreview) paintResizePreview(true);
   // 批量校准可能让缓冲区边缘的 placement 进出范围；下一帧按新位置收敛虚拟节点。
-  if (layoutChanged) scheduleVirtualUpdate();
+  if (layoutChanged || pendingBuffer) scheduleVirtualUpdate();
   syncCardDblclickHint(cfg);
   updateReadingSpy(view);   // 借用这一帧已读的瀑布流位置，写完卡片不再强制布局
 }
@@ -1768,12 +1796,15 @@ export function maybeAnimateCardEntry(node, placement, scrollY) {
   if (fanX) node.style.setProperty('--entry-x', `${fanX}px`);
   else node.style.removeProperty('--entry-x');
   node.style.setProperty('--entry-delay', `${delay}ms`);
-  node.style.setProperty('--entry-image-delay', `${imageDelay}ms`);
   node.style.setProperty('--entry-dur', `${wave.dur}ms`);
-  node.style.setProperty('--entry-image-blur', `${imageBlur}px`);
-  node.style.setProperty('--entry-image-dur', `${wave.imageDur}ms`);
   node.style.setProperty('--entry-ease', wave.ease);
   const image = node.querySelector('.card-img');
+  // 显影只在图片上播放。直接写在图片上，避免滚动时标题、标签和按钮一起重算样式。
+  if (image) {
+    image.style.setProperty('--entry-image-delay', `${imageDelay}ms`);
+    image.style.setProperty('--entry-image-blur', `${imageBlur}px`);
+    image.style.setProperty('--entry-image-dur', `${wave.imageDur}ms`);
+  }
   if (html.classList.contains('intro-run')) {
     /* 开场只挑首排一列（移动）/ 最多三列（桌面）做真正的显影，其他卡片保持轻量的壳动画。
        placement.index 比 nth-child 稳定，虚拟列表重插时不会把滤镜错给屏外卡。 */
@@ -1874,10 +1905,14 @@ export function settleCardEntry(node, { immediate = false } = {}) {
   const previousTransition = node.style.transition;
   if (immediate) node.style.transition = 'none';
   node.classList.remove('card-enter', 'is-entered', 'card-intro-fan', 'intro-focus', 'switch-focus');
-  for (const prop of ['--entry-x', '--entry-delay', '--entry-image-delay', '--entry-dur', '--entry-image-blur', '--entry-image-dur', '--entry-ease']) {
+  for (const prop of ['--entry-x', '--entry-delay', '--entry-dur', '--entry-ease']) {
     node.style.removeProperty(prop);
   }
-  node.querySelector('.card-img')?.classList.remove('card-img-diffusion', 'intro-image-ready', 'switch-image-ready');
+  const image = node.querySelector('.card-img');
+  if (image) {
+    for (const prop of ['--entry-image-delay', '--entry-image-blur', '--entry-image-dur']) image.style.removeProperty(prop);
+    image.classList.remove('card-img-diffusion', 'intro-image-ready', 'switch-image-ready');
+  }
   node.style.setProperty('--entry-offset', '0px');
   introHeld.delete(node);
   if (immediate) {
@@ -1932,12 +1967,13 @@ function isFlinging(scrollY) {
 }
 
 // 手机紧凑图卡只有单行标题和底栏，图高已由 placement 指定，隐藏标签不必先展开测量。
-// 滚动时在浏览器布局之后读取真实正文高度。首屏、变宽、无图卡及共创仍走完整校准。
+// 滚动时在浏览器布局之后读取真实正文高度。首屏、变宽、无图卡、收藏夹徽章及共创仍走完整校准。
+// 徽章会撑高正文，在观察器里改整列高度会反复触发更浅的布局观察器。
 let compactObserver;
 const compactBodies = new WeakMap();
 
 function observeCompactBody(node, placement, cfg) {
-  if (!cfg.mobile || !cfg.hideImageTags || !placement.imageHeight || placement.tagsHeight
+  if (!cfg.mobile || !cfg.hideImageTags || !placement.imageHeight || placement.tagsHeight || placement.badgeHeight
       || placement.entry.communityId || typeof ResizeObserver === 'undefined') return false;
   const body = node.querySelector('.card-body');
   if (!body) return false;

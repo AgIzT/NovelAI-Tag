@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import errno
 from functools import lru_cache
 import gzip
 import http.server
@@ -14,6 +15,7 @@ import mimetypes
 import os
 from pathlib import Path
 import platform
+import random
 import statistics
 import subprocess
 import sys
@@ -220,8 +222,19 @@ def environment(cdp):
             'cpuCount':os.cpu_count(), 'viewport':[390,844,2], 'probe':'compact-mobile-v1'}
 
 
+def local_server(handler=LocalSite):
+    # 有的系统会分配 10080 等浏览器拒绝导航的低位端口。在启动计时前换端口，绝不重试慢样本。
+    for _ in range(20):
+        try:
+            return http.server.ThreadingHTTPServer(('127.0.0.1', random.randrange(20000, 60000)), handler)
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE and getattr(exc, 'winerror', None) not in (10048, 10013):
+                raise
+    raise RuntimeError('无法分配安全的本地测试端口')
+
+
 def measure(args, report):
-    server = http.server.ThreadingHTTPServer(('127.0.0.1',0), LocalSite)
+    server = local_server()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

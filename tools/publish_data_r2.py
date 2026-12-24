@@ -139,6 +139,37 @@ def previous_release_for(current_pointer, release):
     return carried if carried != release else ""
 
 
+def same_json_value(a, b):
+    # Python 的 True == 1 和 False == 0 不能用于逐图原图标识、备注模板下标等 JSON 字段。
+    if type(a) is not type(b):
+        # JSON.stringify 会把 1.0 写作 1，两者同属 JSON 数字。
+        return type(a) in (int, float) and type(b) in (int, float) and a == b
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same_json_value(value, b[key]) for key, value in a.items())
+    if isinstance(a, list):
+        return len(a) == len(b) and all(same_json_value(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def matches_book_part(name, part, book):
+    # 分片是同版整本的原文子集。即使来源指纹正确，旧分级、错位、手改正文也不能混进发布。
+    number = part.get("part")
+    if (not same_json_value(part.get("partSchema"), 1) or type(number) is not int or not 0 <= number < 32
+            or name != f"heads/{book['id']}.p1-{number}.json" or not isinstance(part.get("rows"), list)
+            or not same_json_value(part.get("book"), {k: v for k, v in book.items() if k != "entries"})):
+        return False
+    entries = book.get("entries")
+    if not isinstance(entries, list):
+        return False
+    previous = -1
+    for row in part["rows"]:
+        if (not isinstance(row, list) or len(row) != 2 or type(row[0]) is not int
+                or not previous < row[0] < len(entries) or not same_json_value(row[1], entries[row[0]])):
+            return False
+        previous = row[0]
+    return True
+
+
 def collect_release_files(data_dir=DATA_DIR):
     data_dir = Path(data_dir).resolve()
     paths = sorted(data_dir.rglob("*.json"))
@@ -197,7 +228,9 @@ def collect_release_files(data_dir=DATA_DIR):
         head = parsed[name]
         source = head.get("source") if isinstance(head, dict) else None
         if (isinstance(source, dict) and head.get("id") in seen and f"{head['id']}.json" in source
-                and all(current.get(path) == digest for path, digest in source.items())):
+                and all(path in current and current[path] == digest for path, digest in source.items())
+                and ((".p1-" not in name and "partSchema" not in head)
+                     or matches_book_part(name, head, parsed[head["id"] + ".json"]))):
             continue
         print(f"WARNING: {name} 与本次数据对不上，这次不发布；运行 node tools/build_codex_heads.mjs 可重新生成", file=sys.stderr)
         files = [item for item in files if item.relative_path != name]

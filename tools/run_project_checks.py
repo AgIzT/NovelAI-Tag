@@ -182,6 +182,7 @@ CHECKS = (
           read="site/assets/*.css and admin2/*.css except admin.css, edit.css, tokens.css; plus the baseline fixture (source only)"),
     Check("data_source", "node", ("tools/test_data_source.mjs",),
           ("tools/test_data_source.mjs", "site/assets/data-source.js", "site/assets/data-release.js", "site/index.html",
+           "site/assets/app/codex-parts.js", "site/assets/app/fav-codex.js", "site/assets/app/data.js", "tools/build_codex_heads.mjs",
            "site/assets/first-screen-prewarm.js", "site/assets/book-json-worker.js", "site/assets/app/initial-codex.js", "site/data-source.json"),
           r"^data-source tests passed$"),
     Check("initial_codex", "node", ("tools/test_initial_codex.mjs",),

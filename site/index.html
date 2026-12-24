@@ -71,11 +71,11 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   boot.pointer=pointer;window.__atlasBoot=boot;
 }catch(e){}})();</script>
 <!-- 首屏数据预热：独立的小模块，不等主模块图，接着上面的指针把 manifest、启动 JSON 和首屏法典先拉下来。 -->
-<meta name="site-version" content="2026.12.24-e09f">
-<link rel="modulepreload" href="assets/dist/first-screen-prewarm-2dfc4fd3.js">
-<link rel="modulepreload" href="assets/dist/main-2bca4b87.js">
+<meta name="site-version" content="2026.12.24-05ee">
+<link rel="modulepreload" href="assets/dist/first-screen-prewarm-d80ae1c6.js">
+<link rel="modulepreload" href="assets/dist/main-382404ef.js">
 <link rel="modulepreload" href="assets/dist/rolldown-runtime-fdcf77fe.js">
-<script type="module" async src="assets/dist/first-screen-prewarm-2dfc4fd3.js"></script>
+<script type="module" async src="assets/dist/first-screen-prewarm-d80ae1c6.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap" media="print" onload="this.media='all'">
@@ -588,6 +588,13 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
             <button class="ui-press" id="relaySourceTabInbox" type="button" role="tab" data-relay-source="inbox" data-source-label="最近复制" aria-selected="true" aria-controls="relaySourcePanel" tabindex="0">最近复制<span id="relayInboxCount" class="tag-relay-source-count"></span></button>
             <button class="ui-press" id="relaySourceTabFavorites" type="button" role="tab" data-relay-source="favorites" data-source-label="收藏" aria-selected="false" aria-controls="relaySourcePanel" tabindex="-1">收藏</button>
           </div>
+          <div class="relay-favorite-find" id="relayFavoriteFind" role="search" aria-label="收藏素材" hidden>
+            <input id="relayFavoriteQuery" type="search" placeholder="查找收藏标题" aria-label="查找收藏标题" aria-controls="relaySourceList" autocomplete="off" maxlength="120">
+            <span id="relayFavoriteHits" role="status" aria-live="polite"></span>
+          </div>
+          <button id="relayFavoriteFindBtn" class="ui-press tag-relay-plan-more" type="button" aria-label="查找收藏标题" title="查找收藏标题" aria-expanded="false" aria-controls="relayFavoriteFind" hidden>
+            <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m19.8 19.8-4.1-4.1"/></svg><span hidden>返回</span>
+          </button>
           <!-- 「清空最近复制」的对象是这个货架，不是方案；原先它躺在栏头 aria-label 为
                「方案操作」的菜单里，还会随着这里选中哪个页签而出现 / 消失。 -->
           <div class="tag-relay-source-menu-wrap">
@@ -1550,6 +1557,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   document.addEventListener('codex:loaded', release);
 })();
 </script>
-<script type="module" src="assets/dist/main-2bca4b87.js"></script>
+<script type="module" src="assets/dist/main-382404ef.js"></script>
 </body>
 </html>

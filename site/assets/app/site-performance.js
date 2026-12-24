@@ -1,19 +1,21 @@
 /* 本地只保留当前操作的起点和固定分类。交给统计队列前，时间一律换成区间。
    与业务状态隔离，不接收词条、搜索文本、法典编号或错误对象。 */
-import { PERF_PREFIX, performanceBucket, validPerformanceMetric } from '../performance-contract.js';
+import { PERF2_PREFIX, performanceBucket, validPerformanceEvent } from '../performance-contract.js';
 
+const CHINA_ZONES = ['Asia/Shanghai', 'Asia/Urumqi', 'Asia/Chongqing', 'Asia/Chungking', 'Asia/Harbin', 'Asia/Kashgar', 'PRC'];
+const DETAIL_GAP_MS = 5000;
 const nowOf = host => host.performance.now();
 const safe = fn => (...args) => { try { return fn(...args); } catch { /* 统计失败不打断界面 */ } };
 
 export function performanceContext(host) {
-  let device = 'wu', network = 'u', cache = 'u';
+  let device = 'wu', network = 'u', cache = 'u', zone = 'u';
   try {
     const screen = host.innerWidth <= 768 ? 'p' : 'w';
     const memory = host.navigator.deviceMemory;
     const cores = host.navigator.hardwareConcurrency;
-    // 只保留粗分组，缺少任一信号时不推断设备充足。
+    // 只保留粗分组。
     const low = memory > 0 && memory <= 4 || cores > 0 && cores <= 4;
-    device = screen + (low ? 'l' : memory > 4 && cores > 4 ? 'r' : 'u');
+    device = screen + (low ? 'l' : 'u');
   } catch {}
   try {
     const c = host.navigator.connection;
@@ -27,7 +29,12 @@ export function performanceContext(host) {
       /\/assets\/(?:app|dist\/main-[a-z0-9]+)\.js(?:\?|$)/.test(e.name) && e.decodedBodySize > 0);
     if (main) cache = main.transferSize === 0 ? 'c' : main.transferSize > 0 ? 'n' : 'u';
   } catch {}
-  return [device, network, cache].join('.');
+  try {
+    // 只报是不是中国大陆的时区，用来分开直连、走节点和海外访客。具体时区不离开浏览器。
+    const name = host.Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (name) zone = CHINA_ZONES.includes(name) ? 'c' : 'o';
+  } catch {}
+  return [device, network, cache, zone].join('.');
 }
 
 export function createSitePerformance({ host, record, allowed, isCompact = () => false }) {
@@ -38,6 +45,8 @@ export function createSitePerformance({ host, record, allowed, isCompact = () =>
   let closed = false;
   let view = null;
   let search = null;
+  let detail = null;
+  let lastDetail = -Infinity;
   let context;
   let observer;
   let peak = 0;
@@ -53,13 +62,14 @@ export function createSitePerformance({ host, record, allowed, isCompact = () =>
   const foreground = () => !closed && doc.visibilityState !== 'hidden' && allowed();
   const enabled = () => active && foreground();
 
-  const emit = safe((key, duration) => {
-    if (!enabled()) return;
+  // leaving：页面正要切走或关掉，这时已不算前台，但还要记下没等到的那一次。
+  const emit = safe((key, duration, leaving = false) => {
+    if (leaving ? !active || closed || !allowed() : !enabled()) return;
     const bin = typeof duration === 'string' ? duration : performanceBucket(duration);
     if (bin === null) return;
-    const name = PERF_PREFIX + key;
-    const detail = context + '.' + bin;
-    if (validPerformanceMetric(name, detail)) record(name, detail);
+    const name = PERF2_PREFIX + key;
+    const group = context + '.' + bin;
+    if (validPerformanceEvent(name, group)) record(name, group);
   });
 
   function cancel(job) {
@@ -74,6 +84,31 @@ export function createSitePerformance({ host, record, allowed, isCompact = () =>
     if (!job || job.canceled) return;
     if (status) emit(job.target, status);
     cancel(job);
+  }
+
+  // 列表或第一张图还没出来就切走、关掉。主动换别的书或改词不算。
+  function leave() {
+    if (view && !view.canceled && !(view.ready && view.image)) emit(view.kind + (view.ready ? '_image' : '_ready'), 'left', true);
+    endDetail('left', true);
+  }
+
+  /* 看大图：从点开或翻到这张算起，到原图换上。翻走、关掉也记一次 left。
+     隔 5 秒才再记，快速翻图不会挤掉别的记录。 */
+  function endDetail(result, leaving = false) {
+    if (!detail) return;
+    const { start, timeout } = detail;
+    detail = null;
+    host.clearTimeout(timeout);
+    emit('detail_image', result === 'ready' ? now() - start : result, leaving);
+  }
+
+  function beginDetail() {
+    endDetail('left');
+    const start = now();
+    if (!enabled() || start - lastDetail < DETAIL_GAP_MS) return;
+    lastDetail = start;
+    const job = detail = { start, timeout: host.setTimeout(safe(() => endDetail('timeout')), 120000) };
+    return safe(result => { if (detail === job) endDetail(result); });
   }
 
   function gridReady(hasRows) {
@@ -269,6 +304,7 @@ export function createSitePerformance({ host, record, allowed, isCompact = () =>
   }
 
   function interrupt() {
+    leave();
     cancel(view);
     cancel(search);
     stopScroll();
@@ -300,6 +336,7 @@ export function createSitePerformance({ host, record, allowed, isCompact = () =>
 
   function stop() {
     closed = true;
+    host.clearTimeout(detail?.timeout);
     interrupt();
     observer?.disconnect();
     for (const remove of listeners.splice(0)) remove();
@@ -307,7 +344,7 @@ export function createSitePerformance({ host, record, allowed, isCompact = () =>
 
   return {
     start: safe(start), stop: safe(stop),
-    beginView: safe(beginView), beginSearch: safe(beginSearch),
+    beginView: safe(beginView), beginSearch: safe(beginSearch), beginDetail: safe(beginDetail),
     cancelSearch: safe(() => cancel(search)),
   };
 }

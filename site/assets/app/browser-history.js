@@ -13,6 +13,7 @@ let idCounter = 0;
 let navigationVersion = 0;
 let reloadCollapse = null;
 let deferredLayerOpens = [];
+const invalidLayers = new Set();
 const layerRegistry = new Map();
 // 只记录本次首屏加载期间新增的历史记录 ID。刷新后同名的旧浮层仍走正常折叠。
 const startupLayerEntries = new Set();
@@ -162,6 +163,7 @@ export function configureBrowserHistory(options = {}) {
   startupLayerEntries.clear();
   reloadCollapse = null;
   deferredLayerOpens = [];
+  invalidLayers.clear();
   retiredLayerTraversal = null;
   if ('scrollRestoration' in win.history) win.history.scrollRestoration = 'manual';
   win.addEventListener('popstate', handlePopState);
@@ -350,6 +352,18 @@ export function retireHistoryLayer(id) {
   return true;
 }
 
+// 权限或来源变化可能让弹层的目标消失。当前弹层直接退出，被别层压住的只退掉它自己的记录。
+// 前进恢复期间不能改写正在应用的路由；等本次恢复结束再清理仍无效的层。
+export function discardHistoryLayer(id) {
+  if (!layerIds(currentEntry).includes(id)) return;
+  if (restoring) {
+    invalidLayers.add(id);
+    return;
+  }
+  if (topHistoryLayerId() === id && currentEntry.transition === 'layer') closeHistoryLayer(id);
+  else retireHistoryLayer(id);
+}
+
 export function closeHistoryLayer(id) {
   id = String(id || '');
   if (!id || restoring || !currentEntry) return false;
@@ -509,6 +523,7 @@ async function handlePopState(event) {
   const token = ++restoreToken;
   restoring = false;
   deferredLayerOpens = [];
+  invalidLayers.clear();
   clearTimeout(scrollTimer);
   scrollTimer = 0;
   const departing = currentEntry;
@@ -670,6 +685,11 @@ async function handlePopState(event) {
         if (layerRegistry.get(item.id)?.isOpen?.()) {
           openHistoryLayer(item.id, { mode: item.mode });
         }
+      }
+      const invalid = [...invalidLayers];
+      invalidLayers.clear();
+      for (const id of invalid) {
+        if (!layerRegistry.get(id)?.isOpen?.()) discardHistoryLayer(id);
       }
     }
   }

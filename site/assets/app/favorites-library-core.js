@@ -27,11 +27,17 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const iso = value => {
   if (typeof value !== 'string' && !(value instanceof Date)) return null;
+  // 本站写出的 UTC 时间中，每月前 28 日能直接确认是规范值。月末、闰日和旧格式交回 Date。
+  if (typeof value === 'string' && value.length === 24
+      && /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/.test(value)) return value;
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 };
-const text = (value, max) => typeof value === 'string'
-  ? [...value.replace(CONTROL_RE, '')].slice(0, max).join('') : '';
+function text(value, max) {
+  if (typeof value !== 'string') return '';
+  const cleaned = value.replace(CONTROL_RE, '');
+  return cleaned.length <= max ? cleaned : [...cleaned].slice(0, max).join('');
+}
 const bytes = value => new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value)).length;
 const NOTE_SEPARATOR = '\n\n---\n\n';
 
@@ -122,7 +128,7 @@ function normalizeSnapshot(value) {
   return result;
 }
 
-export function normalizeLibrary(value, { codexes = [], now = new Date() } = {}) {
+export function normalizeLibrary(value, { codexes = [], now = new Date(), strictKeys = false } = {}) {
   const source = isRecord(value) ? value : {};
   const lookup = createCodexLookup(codexes);
   const result = {
@@ -136,14 +142,19 @@ export function normalizeLibrary(value, { codexes = [], now = new Date() } = {})
   if (Number.isInteger(source.presetsSeeded) && source.presetsSeeded > 0) result.presetsSeeded = source.presetsSeeded;
   const itemMap = new Map();
   for (const raw of Array.isArray(source.items) ? source.items : []) {
-    if (!isRecord(raw)) continue;
+    if (!isRecord(raw)) {
+      if (strictKeys) corruptDocument();
+      continue;
+    }
     let key;
     try { key = canonicalLibraryKey(raw.key, lookup); } catch (error) {
+      if (strictKeys) corruptDocument();
       if (error instanceof FavoritesBackupError) continue;
       throw error;
     }
     const item = { key, addedAt: iso(raw.addedAt), note: '' };
-    mergeItemNotes(item, raw);
+    if (Array.isArray(raw.noteParts) && raw.noteParts.length > 1) mergeItemNotes(item, raw);
+    else if (typeof raw.note === 'string') item.note = raw.note;
     const importedAt = iso(raw.importedAt);
     if (importedAt) item.importedAt = importedAt;
     const snap = normalizeSnapshot(raw.snap);
@@ -209,24 +220,21 @@ export function normalizeLibrary(value, { codexes = [], now = new Date() } = {})
   return result;
 }
 
+function corruptDocument() {
+  fail('CORRUPT', '收藏数据无法读取，先导出备份再恢复。');
+}
+
 /* 本机存储里的 V2 文档。store 载入和跨网址找回共用同一套判定。 */
 export function parseStoredLibraryDocument(raw, codexes = []) {
   let value;
-  try { value = JSON.parse(raw); } catch { fail('CORRUPT', '收藏数据无法读取，先导出备份再恢复。'); }
+  try { value = JSON.parse(raw); } catch { corruptDocument(); }
   if (!value || value.format !== FAVORITES_LIBRARY_FORMAT || value.version !== 2
       || typeof value.libraryId !== 'string' || !value.libraryId
       || !Array.isArray(value.items) || !Array.isArray(value.folders) || !Array.isArray(value.memberships)) {
-    fail('CORRUPT', '收藏数据无法读取，先导出备份再恢复。');
+    corruptDocument();
   }
-  // 身份错误不能由 normalize 的容错悄悄删掉后写回。脏字段可修复，收藏本身必须保留。
-  const lookup = createCodexLookup(codexes);
-  for (const item of value.items) {
-    if (!item || typeof item !== 'object') fail('CORRUPT', '收藏数据无法读取，先导出备份再恢复。');
-    try { canonicalLibraryKey(item.key, lookup); } catch {
-      fail('CORRUPT', '收藏数据无法读取，先导出备份再恢复。');
-    }
-  }
-  return normalizeLibrary(value, { codexes });
+  // 同一遍完成严格身份检查和归一。脏字段可修复，身份错误必须整库拒写。
+  return normalizeLibrary(value, { codexes, strictKeys: true });
 }
 
 export function libraryKeys(library) {
@@ -352,7 +360,9 @@ export function trimLibraryToBudget(library, maxBytes = FAVORITES_LIBRARY_LIMITS
   while (candidates.length - trimmed > FAVORITES_LIBRARY_LIMITS.maxSnapshots) {
     delete candidates[trimmed++].snap;
   }
-  let size = bytes(library);
+  let json = JSON.stringify(library);
+  let size = bytes(json);
+  const beforeBytesTrim = trimmed;
   // 逐项字节差不受其它字段影响，避免 800 次整库 stringify。
   while (size > maxBytes && trimmed < candidates.length) {
     const item = candidates[trimmed++];
@@ -360,8 +370,11 @@ export function trimLibraryToBudget(library, maxBytes = FAVORITES_LIBRARY_LIMITS
     delete item.snap;
     size -= removedBytes;
   }
-  size = bytes(library);
-  return { trimmed, bytes: size, overBudget: size > maxBytes };
+  if (trimmed !== beforeBytesTrim) {
+    json = JSON.stringify(library);
+    size = bytes(json);
+  }
+  return { trimmed, bytes: size, overBudget: size > maxBytes, json };
 }
 
 export function createLibraryBackup({ library, communityIds = [], codexes = [], exportedAt = new Date() } = {}) {

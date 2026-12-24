@@ -52,7 +52,7 @@ export async function onRequestPost({ request, env }) {
     || request.headers.has('content-encoding')) return json({ enabled: true, accepted: false }, 415);
   const body = await readSiteMetricBody(request, value => parseSiteMetrics(value, { performance: true }));
   if (!body.events) return json({ enabled: true, accepted: false }, body.status);
-  const result = await writeSiteMetrics(env, body.events);
+  const result = await writeSiteMetrics(env, body.events, Date.now(), request.cf?.country);
   if (!result.enabled) return json({ enabled: false });
   if (result.skipped) return json({ enabled: true, accepted: false });
   if (result.limited) return json({ enabled: true, accepted: false }, 429, { 'retry-after': String(result.retryAfter) });

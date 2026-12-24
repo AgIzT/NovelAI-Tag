@@ -9,8 +9,8 @@ export async function onRequest(context) {
   const denied = await requireSiteMetricsRead(context, now);
   if (denied) return denied;
   const view = context.request.headers.get('x-atlas-report');
-  if (view === 'performance-v1') {
-    const page = await readPerformanceReport(context.env, now, context.request.headers.get('x-atlas-before'));
+  if (view === 'performance-v1' || view === 'performance-v2') {
+    const page = await readPerformanceReport(context.env, now, context.request.headers.get('x-atlas-before'), Number(view.at(-1)));
     return json({ ...page, capturedAtUtc: new Date(now).toISOString() }, page.error ? 400 : 200);
   }
   if (view !== null) return json({ error: 'Unknown report' }, 400);

@@ -45,6 +45,11 @@ export async function loadAboutData() {
   }
 }
 
+// Map 也收着网络还没返回的 Promise，不能凭 has 判断已经能参与搜索。
+export function isCodexReady(meta) {
+  return codexLoads.get(state.codexCache.get(meta.id || meta.dataUrl))?.settled === true;
+}
+
 function waitForCodex(promise, key, signal) {
   return waitForConsumer(promise, codexLoads.get(promise), signal, () => {
     if (state.codexCache.get(key) === promise) state.codexCache.delete(key);

@@ -34,6 +34,18 @@ try {
   state.codexes = [{ id: 'public-book' }];
   assert.equal(isEntryAccessBlocked({ _srcCodexId: 'public-book', rating: 'safe' }), false);
   assert.equal(isEntryAccessBlocked(null), false, '无条目不凭空制造受限级别');
+  const shared = ['上级', '常规'];
+  state.allowNsfw = state.allowR18g = false;
+  assert.equal(isEntryAccessBlocked({ path: shared }), false);
+  assert.equal(isEntryAccessBlocked({ path: [...shared], rating: 'restricted' }), true);
+  shared[1] = 'NSFW';
+  assert.equal(isEntryAccessBlocked({ path: shared }), true);
+  state.allowNsfw = true;
+  assert.equal(isEntryAccessBlocked({ path: shared }), false);
+  shared[1] = 'r18G';
+  assert.equal(isEntryAccessBlocked({ path: shared }), true);
+  state.allowR18g = true;
+  assert.equal(isEntryAccessBlocked({ path: shared }), false);
 } finally {
   Object.assign(state, saved);
 }

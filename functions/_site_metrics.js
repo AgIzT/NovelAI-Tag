@@ -1,6 +1,9 @@
 import { enabledFlag } from './_engagements.js';
 import { parseSiteMetrics, validSiteMetric } from '../site/assets/site-metrics-contract.js';
-import { PERF_PAGE_DAYS, PERF_ROW_LIMIT, PERF_SAMPLE_PERCENT, validPerformanceMetric } from '../site/assets/performance-contract.js';
+import {
+  PERF_PAGE_DAYS, PERF_ROW_LIMIT, PERF2_ROW_LIMIT, PERF_SAMPLE_PERCENT,
+  performanceRowFor, validPerformanceEvent, validStoredPerformance, withPerformanceLine,
+} from '../site/assets/performance-contract.js';
 
 export const SITE_METRIC_BODY_BYTES = 2048;
 export const SITE_METRIC_RETENTION_DAYS = 90;
@@ -80,8 +83,9 @@ export function siteMetricCutoff(now) {
 }
 
 // 专用只读凭据取最近一周，可按 UTC 日期向前翻页。只传非空的固定桶。
-export async function readPerformanceReport(env, now = Date.now(), before = null) {
-  const base = { kind: 'performance', version: 1, enabled: false };
+// version 2 带线路；version 1 是旧格式，把各线路加总、去掉新增的内容，还没升级的读取方不用改。
+export async function readPerformanceReport(env, now = Date.now(), before = null, version = 1) {
+  const base = { kind: 'performance', version, enabled: false };
   const db = siteMetricBinding(env);
   if (!enabledFlag(env?.SITE_PERFORMANCE_ENABLED) || !enabledFlag(env?.SITE_METRICS_ENABLED)) return base;
   if (!db) return { ...base, unavailable: true };
@@ -96,36 +100,50 @@ export async function readPerformanceReport(env, now = Date.now(), before = null
   const end = before === null ? today : iso(Date.parse(before) - DAY_MS);
   let start = iso(Math.max(Date.parse(cutoff), Date.parse(end) - (PERF_PAGE_DAYS - 1) * DAY_MS));
   try {
-    let { results, success } = await db.prepare(`SELECT day, name, detail, event_count FROM site_metric_counts
-      WHERE day BETWEEN ? AND ? AND name GLOB 'perf1_*' ORDER BY day DESC, name DESC, detail DESC LIMIT ?`)
-      .bind(start, end, PERF_ROW_LIMIT + 1).all();
+    const { results, success } = await db.prepare(`SELECT day, name, detail, event_count FROM site_metric_counts
+      WHERE day BETWEEN ? AND ? AND name GLOB 'perf[12]_*' ORDER BY day DESC LIMIT ?`)
+      .bind(start, end, PERF2_ROW_LIMIT + 1).all();
     if (success === false || !Array.isArray(results)
-      || results.some(row => !validPerformanceMetric(row.name, row.detail)
+      || results.some(row => !validStoredPerformance(row.name, row.detail)
         || !Number.isSafeInteger(row.event_count) || row.event_count <= 0)) throw new Error('Invalid aggregate');
-    // 单页过大时只交付完整日期，不能截掉某一天的尾巴造成分位数偏低。
-    if (results.length > PERF_ROW_LIMIT) {
-      const partial = results[PERF_ROW_LIMIT].day;
-      if (partial >= end) throw new Error('Oversized day');
-      start = iso(Date.parse(partial) + DAY_MS);
-      results = results.filter(row => row.day >= start);
+    const days = new Map();
+    for (const { day, name, detail, event_count: count } of results) {
+      if (!days.has(day)) days.set(day, new Map());
+      const key = performanceRowFor(version, name, detail)?.join('|');
+      if (key) days.get(day).set(key, (days.get(day).get(key) || 0) + count);
     }
+    // 单页过大时只交付完整日期，不能截掉某一天的尾巴造成分位数偏低。
+    const cut = results.length > PERF2_ROW_LIMIT ? results[PERF2_ROW_LIMIT].day : '';
+    const limit = version === 1 ? PERF_ROW_LIMIT : PERF2_ROW_LIMIT;
+    const rows = [];
+    for (const [day, values] of days) {
+      if (day === cut || rows.length + values.size > limit) {
+        if (day >= end) throw new Error('Oversized day');
+        start = iso(Date.parse(day) + DAY_MS);
+        break;
+      }
+      for (const [key, count] of values) rows.push([day, ...key.split('|'), count]);
+    }
+    const order = row => row.slice(0, 3).join('|');
     return { ...base, enabled: true, start, end, cutoff, samplePercent: PERF_SAMPLE_PERCENT,
-      rows: results.reverse().map(row => [row.day, row.name, row.detail, row.event_count]) };
+      rows: rows.sort((a, b) => (order(a) < order(b) ? -1 : 1)) };
   } catch {
     return { ...base, unavailable: true };
   }
 }
 
-export async function writeSiteMetrics(env, events, now = Date.now()) {
+// country 只用来判断线路，不入库。
+export async function writeSiteMetrics(env, events, now = Date.now(), country = '') {
   const db = siteMetricBinding(env);
   if (!db) return { enabled: false };
   const day = new Date(now).toISOString().slice(0, 10);
   const windowStart = Math.floor(now / MINUTE_MS) * MINUTE_MS;
   const grouped = new Map();
   let product = false;
-  for (const event of events) {
+  for (let event of events) {
     if (validSiteMetric(event.name, event.detail)) product = true;
-    else if (!sitePerformanceEnabled(env) || !validPerformanceMetric(event.name, event.detail)) continue;
+    else if (!sitePerformanceEnabled(env) || !validPerformanceEvent(event.name, event.detail)) continue;
+    else event = withPerformanceLine(event, country);
     const key = `${event.name}:${event.detail}`;
     const item = grouped.get(key) || { ...event, count: 0 };
     item.count += 1;
@@ -179,7 +197,7 @@ export async function readSiteMetricsReport(env, now = Date.now()) {
     const results = await db.batch([
       db.prepare('SELECT started_day FROM site_metric_meta WHERE singleton = 1'),
       db.prepare(`SELECT day, name, detail, event_count FROM site_metric_counts
-        WHERE day >= ? AND name NOT GLOB 'perf1_*' ORDER BY day, name, detail`).bind(siteMetricCutoff(now)),
+        WHERE day >= ? AND name NOT GLOB 'perf[0-9]_*' ORDER BY day, name, detail`).bind(siteMetricCutoff(now)),
     ]);
     if (results.some(result => result.success === false)) return { enabled: false };
     const daily = results[1].results || [];

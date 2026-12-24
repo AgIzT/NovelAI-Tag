@@ -7,6 +7,7 @@ const moduleUrl = name => pathToFileURL(path.resolve(`site/assets/app/${name}`))
 const {
   hiddenSearchMatch,
   invalidateSearchableText,
+  normalizeSearchMatchText,
   matchSearchPlan,
   parseSearchFilter,
   parseSearchFilters,
@@ -31,6 +32,16 @@ const {
 const { buildFavoritesCodex } = await import(moduleUrl('fav-codex.js'));
 const { state } = await import(moduleUrl('state.js'));
 const { renderSearchFilters, setSearchUiActions, setupSearchUi } = await import(moduleUrl('search-ui.js'));
+
+// ASCII 快路必须与完整归一一致。换行是边界，不能与下划线或横向空格一并折叠。
+for (const value of [
+  ' LONG___HAIR  Pin ', 'a_ \tb', 'a \v \fb', 'a_\nb', 'a\r\nb', 'a__\r___\nb',
+  'ＬＯＮＧ＿ＨＡＩＲ', '“引号”\u3000‘foo’', null, 123, ...Array.from({length:128}, (_, i) => 'X_ ' + String.fromCharCode(i) + '   Y'),
+]) {
+  const complete = String(value ?? '').normalize('NFKC').replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
+    .replace(/[_\t\f\v\p{Zs}]+/gu, ' ').trim().toLowerCase();
+  assert.equal(normalizeSearchMatchText(value), complete);
+}
 
 {
   const plan = parseSearchQuery('长发、cat ears');
@@ -762,6 +773,25 @@ try {
     await fetchCodex(meta);
     assert.equal(primaryCalls, 2);
     assert.equal(fallbackCalls, 2);
+  }
+
+  // 只有带来源前缀的虚拟路径能共享。真实目录即使同名仍各自保留，不跨书合并。
+  {
+    const meta = { id: 'shared', title: 'A' };
+    const book = normalizeCodex({ entries: [['x'], ['x'], ['x', 'y'], ['x/y'], []]
+      .map((path, i) => ({ path, id: String(i) })) }, meta);
+    state.codexes = [meta];
+    state.codexCache.clear();
+    state.codexCache.set(meta.id, Promise.resolve(book));
+    invalidateSiteSearchCodex();
+    const { entries } = await buildSiteSearchCodex();
+    assert.equal(entries[0].path, entries[1].path);
+    assert.ok(Object.isFrozen(entries[0].path));
+    assert.notEqual(entries[0]._srcPath, entries[1]._srcPath);
+    for (const [i, entry] of entries.entries()) {
+      assert.equal(entry._srcPath, book.entries[i].path);
+      assert.deepEqual(entry.path, [meta.title, ...book.entries[i].path]);
+    }
   }
 
   // 全站搜索只 memo 全成功结果；显式失效后重建，失败的半成品不会冻结。

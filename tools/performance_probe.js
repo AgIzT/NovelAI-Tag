@@ -24,7 +24,7 @@ if (location.hostname === '127.0.0.1') {
         const batch = JSON.parse(options.body);
         if (options.credentials !== 'omit' || options.referrerPolicy !== 'no-referrer' || batch.events.length > 16) lab.errors++;
         for (const e of batch.events) {
-          if (e.name.startsWith('perf1_')) lab.samples.push([e.name.slice(6), e.detail]);
+          if (e.name.startsWith('perf2_')) lab.samples.push([e.name.slice(6), e.detail]);
         }
       }
       return Response.json({enabled: true, performance: 1, accepted: true});

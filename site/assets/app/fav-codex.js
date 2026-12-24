@@ -1,5 +1,6 @@
 import { state } from './state.js';
 import { fetchCodex, buildTreeFromEntries } from './data.js';
+import { readBookSelection } from './codex-parts.js';
 import { inBatches } from './view-work.js';
 import { isCodexLocked } from './access.js';
 import { hasEntryImage, entryImages, assetUrl } from './media.js';
@@ -101,7 +102,8 @@ function currentCommunityFavorites() {
 }
 
 async function readFavoriteSource(group, signal) {
-  const codex = await fetchCodex(group.meta, { signal });
+  const selection = state.codexCache.has(group.meta.id) ? null : await readBookSelection(group.meta, group.items, signal);
+  const codex = selection || await fetchCodex(group.meta, { signal });
   // 请求返回时才知道作品合并或拆分。收藏库已按新映射更新，不能重新解释旧的合图编号。
   const wanted = group.meta.id === 'community' && group.aliases !== group.meta.entryAliases
     ? currentCommunityFavorites() : group.items;

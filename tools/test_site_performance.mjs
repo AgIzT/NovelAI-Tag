@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { createSiteAnalytics } from '../site/assets/app/site-analytics.js';
 import { createSitePerformance, performanceContext } from '../site/assets/app/site-performance.js';
-import { performanceBucket, validPerformanceMetric, PERF_BUCKETS, PERF_PREFIX, PERF_NAMES, PERF_ROW_LIMIT } from '../site/assets/performance-contract.js';
+import {
+  performanceBucket, performanceRowFor, validPerformanceEvent, validPerformanceMetric, validStoredPerformance, withPerformanceLine,
+  PERF_BUCKETS, PERF_PREFIX, PERF_NAMES, PERF_ROW_LIMIT, PERF2_NAMES, PERF2_PREFIX, PERF2_ROW_LIMIT, PERF_SAMPLE_PERCENT,
+} from '../site/assets/performance-contract.js';
 import { parseSiteMetrics } from '../site/assets/site-metrics-contract.js';
 import { SqliteD1, readMigrations } from './sqlite-d1-test-harness.mjs';
 import { onRequestGet, onRequestPost } from '../functions/api/site-metrics.js';
@@ -33,6 +36,35 @@ const bins = [...PERF_BUCKETS.keys(), PERF_BUCKETS.length, 'timeout', 'failed'];
 const validBins = PERF_NAMES.reduce((n, key) => n + bins.filter(b => validPerformanceMetric(PERF_PREFIX + key, 'wu.u.u.' + b)).length, 0);
 assert.ok(PERF_ROW_LIMIT >= validBins * 6 * 3 * 3, 'a single day always fits');
 
+// v2：浏览器只报时区类别，接口换成线路后入库
+const sent = { name: 'perf2_boot_image', detail: 'pl.s.n.c.17' };
+assert.deepEqual(parse(business, event, sent), [business, event, sent], '已经打开的旧页面和新页面都收');
+for (const extra of [
+  { detail: 'pl.s.n.17' }, { detail: 'pl.s.n.d.17' }, { detail: 'pl.s.n.v.17' }, { detail: 'pr.s.n.c.17' }, { detail: 'pl.s.n.CN.17' },
+  { detail: 'pl.s.n.c.28' }, { detail: 'pl.s.n.c.17\n' }, { detail: 'pl.s.n.c.Asia/Shanghai' }, { name: 'perf2_term' }, { name: 'perf1_detail_image', detail: 'pl.s.n.17' },
+  { name: 'perf2_boot_full', detail: 'pl.s.n.c.left' }, { name: 'perf2_site_first', detail: 'pl.s.n.c.left' }, { name: 'perf1_boot_ready', detail: 'pl.s.n.left' },
+]) assert.equal(parse(business, { ...sent, ...extra }), null, JSON.stringify(extra));
+for (const key of ['boot_ready', 'boot_image', 'switch_ready', 'switch_image', 'fav_ready', 'detail_image']) {
+  assert.ok(validPerformanceEvent(PERF2_PREFIX + key, 'wu.u.u.u.left'));
+}
+for (const [country, zone, line] of [
+  ['CN', 'c', 'd'], ['CN', 'o', 'd'], ['CN', 'u', 'd'], ['HK', 'c', 'v'], ['JP', 'c', 'v'], ['US', 'o', 'a'], ['HK', 'o', 'a'], ['TW', 'o', 'a'],
+  ['US', 'u', 'u'], ['XX', 'c', 'u'], ['T1', 'c', 'u'], [undefined, 'c', 'u'], ['', 'o', 'u'],
+]) {
+  const saved = withPerformanceLine({ name: sent.name, detail: `pl.s.n.${zone}.17` }, country);
+  assert.equal(saved.detail, `pl.s.n.${line}.17`, `${country} ${zone}`);
+  assert.ok(validStoredPerformance(saved.name, saved.detail));
+}
+assert.deepEqual(withPerformanceLine(event, 'CN'), event);
+assert.equal(validStoredPerformance(sent.name, sent.detail), false, '时区类别不直接入库');
+assert.deepEqual(performanceRowFor(1, 'perf2_boot_image', 'pl.s.n.d.17'), ['perf1_boot_image', 'pl.s.n.17']);
+assert.equal(performanceRowFor(1, 'perf2_boot_image', 'pl.s.n.d.left'), null);
+assert.equal(performanceRowFor(1, 'perf2_detail_image', 'pl.s.n.d.17'), null);
+assert.deepEqual(performanceRowFor(2, 'perf1_boot_image', 'pr.s.n.17'), ['perf2_boot_image', 'pu.s.n.u.17']);
+assert.deepEqual(performanceRowFor(2, 'perf1_boot_image', 'wl.s.n.timeout'), ['perf2_boot_image', 'wl.s.n.u.timeout']);
+const bins2 = PERF2_NAMES.reduce((n, key) => n + [...bins, 'left'].filter(b => validStoredPerformance(PERF2_PREFIX + key, 'wu.u.u.u.' + b)).length, 0);
+assert.ok(PERF2_ROW_LIMIT >= bins2 * 4 * 3 * 3 * 4 + validBins * 6 * 3 * 3, 'a single mixed day always fits');
+
 function clock() {
   let now = 100, sequence = 0;
   const timeouts = new Map(), listeners = new Map(), samples = [], requests = [];
@@ -49,6 +81,7 @@ function clock() {
   let observe = null;
   const host = {
     document: doc, innerWidth: 390, innerHeight: 845,
+    Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: 'Asia/Shanghai' }) }) },
     navigator: { deviceMemory: 4, hardwareConcurrency: 8, connection: { downlink: 1 } },
     performance: { now: () => now, getEntriesByType: () => [{ name: origin + '/assets/dist/main-ffff1234.js', decodedBodySize: 10, transferSize: 0 }] },
     addEventListener: on, removeEventListener: off,
@@ -81,16 +114,21 @@ function clock() {
     }
     now = until;
   }
-  const monitor = createSitePerformance({ host, allowed: () => true, record(name, detail) { samples.push([name.slice(6), detail.slice(7)]); } });
+  const monitor = createSitePerformance({ host, allowed: () => true, record(name, detail) { samples.push([name.slice(6), detail.slice(9)]); } });
   return { host, monitor, samples, tick, fire, grid, img, requests, listeners, timeouts,
     tasks: entries => observe?.({ getEntries: () => entries }), watched: () => Boolean(observe) };
 }
 {
   const f = clock();
-  assert.equal(performanceContext(f.host), 'pl.s.c');
+  assert.equal(performanceContext(f.host), 'pl.s.c.c');
+  for (const [timeZone, zone] of [['Asia/Urumqi', 'c'], ['Asia/Hong_Kong', 'o'], ['UTC', 'o'], [undefined, 'u']]) {
+    f.host.Intl = { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone }) }) };
+    assert.equal(performanceContext(f.host), 'pl.s.c.' + zone);
+  }
+  delete f.host.Intl; f.host.navigator.deviceMemory = 16;
   f.host.navigator = {}; f.host.innerWidth = 900;
   f.host.performance.getEntriesByType = () => [];
-  assert.equal(performanceContext(f.host), 'wu.u.u');
+  assert.equal(performanceContext(f.host), 'wu.u.u.u');
   const boot = f.monitor.beginView('boot');
   boot('partial'); f.tick(100);
   assert.equal(f.samples.length, 0, 'no capability yet');
@@ -137,7 +175,29 @@ function clock() {
   const view = f.monitor.beginView('switch'); f.host.document.visibilityState = 'hidden'; f.fire('visibilitychange');
   f.tick(1000); f.host.document.visibilityState = 'visible'; f.fire('visibilitychange'); view('full');
   f.tasks([{ startTime: 100, duration: 700 }]); f.tick(120001);
-  assert.equal(f.samples.length, 5);
+  assert.deepEqual(f.samples.slice(5), [['switch_ready', 'left']], '切走只记一次没等到，回来不再补记');
+}
+{
+  // 没等到就走：列表前、第一张图前各算一种，都看到了就不算；主动换书也不算
+  const run = steps => { const f = clock(); f.monitor.start(); steps(f); f.fire('pagehide'); f.host.document.visibilityState = 'hidden'; f.fire('visibilitychange'); return f.samples; };
+  assert.deepEqual(run(f => f.monitor.beginView('boot')), [['boot_ready', 'left']]);
+  assert.deepEqual(run(f => { f.img.complete = false; f.monitor.beginView('boot')('full'); f.tick(40); }).slice(-1), [['boot_image', 'left']]);
+  assert.deepEqual(run(f => { f.monitor.beginView('boot')('partial'); f.tick(40); }).map(x => x[1]).includes('left'), false);
+  assert.deepEqual(run(f => { f.monitor.beginView('switch'); f.monitor.beginView('switch')('cancel'); }), []);
+  assert.deepEqual(run(() => {}), []);
+}
+{
+  // 看大图：换上、取不到、翻走、超时、五秒内不重复记
+  const f = clock(); f.monitor.start();
+  const first = f.monitor.beginDetail(); f.tick(900); first('ready'); first('ready');
+  assert.equal(f.monitor.beginDetail(), undefined, '五秒内翻的图不记');
+  f.tick(5000); f.monitor.beginDetail()('failed');
+  f.tick(5000); const gone = f.monitor.beginDetail(); f.tick(100); f.monitor.beginDetail(); gone('ready');
+  f.tick(5000); f.monitor.beginDetail(); f.tick(121000);
+  f.monitor.beginDetail(); f.host.document.visibilityState = 'hidden'; f.fire('visibilitychange');
+  assert.deepEqual(f.samples.filter(x => x[0] === 'detail_image'), [['detail_image', performanceBucket(900)],
+    ['detail_image', 'failed'], ['detail_image', 'left'], ['detail_image', 'timeout'], ['detail_image', 'left']]);
+  f.monitor.stop(); assert.equal(f.timeouts.size, 0);
 }
 {
   const f = clock();
@@ -155,7 +215,7 @@ for (const mode of ['not-selected', 'gpc', 'off', 'random-failed', 'selected']) 
   if (mode === 'off') f.host.fetch = async () => Response.json({ enabled: true });
   const analytics = createSiteAnalytics({ enabled: true, host: f.host, sample() {
     if (mode === 'random-failed') throw new Error('unsupported');
-    return mode === 'not-selected' ? 0.1 : 0;
+    return mode === 'not-selected' ? PERF_SAMPLE_PERCENT / 100 : 0;
   } });
   const startup = analytics.start();
   analytics.beginView('boot')?.('full');
@@ -206,7 +266,19 @@ for (const mode of ['not-selected', 'gpc', 'off', 'random-failed', 'selected']) 
   for(let i=0; i<24; i++) { f.fire('scroll'); f.tick(16); }
   f.tick(240);
   await analytics.flush();
-  assert.deepEqual(JSON.parse(f.requests.at(-1).body).events,[{name:'perf1_compact_p95',detail:'pl.s.c.1'}]);
+  assert.deepEqual(JSON.parse(f.requests.at(-1).body).events,[{name:'perf2_compact_p95',detail:'pl.s.c.c.1'}]);
+  analytics.stop();
+}
+{
+  // 关页面时「没等到」那一批要能送出去，平时的请求不变
+  const f = clock();
+  const analytics = createSiteAnalytics({ enabled: true, host: f.host, sample: () => 0 });
+  await analytics.start();
+  analytics.record(business.name, business.detail); await analytics.flush();
+  assert.equal(f.requests.at(-1).keepalive, false);
+  analytics.beginView('switch'); f.host.document.visibilityState = 'hidden'; f.fire('visibilitychange');
+  assert.equal(f.requests.at(-1).keepalive, true);
+  assert.deepEqual(JSON.parse(f.requests.at(-1).body).events, [{ name: 'perf2_switch_ready', detail: 'pl.s.c.c.left' }]);
   analytics.stop();
 }
 const db = new SqliteD1(await readMigrations('0005_site_metrics.sql'));
@@ -215,8 +287,12 @@ const env = {
   SITE_METRICS_READ_TOKEN: 'a'.repeat(43), SITE_METRICS_READ_TOKEN_EXPIRES_AT: '2027-01-01T00:00:00Z',
 };
 const off = { ...env, SITE_PERFORMANCE_ENABLED: 'false' };
-const post = (events, ctx = env, headers = {}) => onRequestPost({ env: ctx, request: new Request(origin + '/api/site-metrics',
-  { method: 'POST', headers: { origin, 'content-type': 'application/json', ...headers }, body: JSON.stringify(payload(...events)) }) });
+const post = (events, ctx = env, headers = {}, country) => {
+  const request = new Request(origin + '/api/site-metrics',
+    { method: 'POST', headers: { origin, 'content-type': 'application/json', ...headers }, body: JSON.stringify(payload(...events)) });
+  if (country) Object.defineProperty(request, 'cf', { value: { country } });
+  return onRequestPost({ env: ctx, request });
+};
 const read = (headers = {}, ctx = env) => report({ env: ctx, request: new Request(origin + '/api/site-metrics/report',
   { headers: { authorization: 'Bearer ' + env.SITE_METRICS_READ_TOKEN, 'x-atlas-report': 'performance-v1', ...headers } }) });
 const savedNow = Date.now;
@@ -252,6 +328,27 @@ try {
   assert.deepEqual(previous.rows, [['2026-12-17', event.name, event.detail, 1]]);
   db.sqlite.exec("INSERT INTO site_metric_counts VALUES ('2026-12-24','perf1_site_full','invalid',1)");
   assert.equal((await readPerformanceReport(env, now)).unavailable, true, 'corrupt aggregate never escapes');
+  {
+    // 同一天里旧页面和三种线路混着来。旧接口折回旧格式，新接口分开，都不含国家和时区
+    const ctx = { ...env, COMMUNITY_DB: new SqliteD1(await readMigrations('0005_site_metrics.sql')) };
+    const old = { name: 'perf1_boot_image', detail: 'pr.s.n.17' };
+    const away = { ...sent, detail: 'pl.s.n.o.17' }, left = { ...sent, detail: 'pl.s.n.c.left' }, big = { name: 'perf2_detail_image', detail: 'pl.s.n.c.19' };
+    await post([old, { ...old, detail: 'pl.s.n.17' }], ctx, {}, 'CN');
+    await post([sent, sent, left, big, business], ctx, {}, 'CN');
+    await post([sent, away], ctx, {}, 'JP');
+    await post([sent], ctx);
+    const stored = JSON.stringify(ctx.COMMUNITY_DB.rows('SELECT name, detail FROM site_metric_counts'));
+    assert.doesNotMatch(stored, /CN|JP|Asia|\.c\.|\.o\./);
+    const v1 = await (await read({}, ctx)).json(), v2 = await (await read({ 'x-atlas-report': 'performance-v2' }, ctx)).json();
+    assert.equal(v1.version, 1); assert.equal(v2.version, 2); assert.equal(v2.samplePercent, 20);
+    assert.deepEqual(Object.keys(v1).sort(), Object.keys(v2).sort());
+    assert.deepEqual(v1.rows, [['2026-12-24', 'perf1_boot_image', 'pl.s.n.17', 6], ['2026-12-24', 'perf1_boot_image', 'pr.s.n.17', 1]]);
+    assert.ok(v1.rows.every(([, name, detail]) => validPerformanceMetric(name, detail)));
+    assert.deepEqual(v2.rows.map(row => row.slice(1)), [
+      ['perf2_boot_image', 'pl.s.n.a.17', 1], ['perf2_boot_image', 'pl.s.n.d.17', 2], ['perf2_boot_image', 'pl.s.n.d.left', 1],
+      ['perf2_boot_image', 'pl.s.n.u.17', 2], ['perf2_boot_image', 'pl.s.n.v.17', 1], ['perf2_boot_image', 'pu.s.n.u.17', 1], ['perf2_detail_image', 'pl.s.n.d.19', 1]]);
+    assert.deepEqual((await readSiteMetricsReport(ctx, now)).totals, { copy_success: 1 }, '产品统计不混进耗时');
+  }
   const busy = { ...env, COMMUNITY_DB: new SqliteD1(await readMigrations('0005_site_metrics.sql')) };
   busy.COMMUNITY_DB.sqlite.prepare('INSERT INTO site_metric_rate VALUES (?, ?, ?)').run(now, 178, now + 120000);
   assert.equal((await post([event], busy)).status, 200);

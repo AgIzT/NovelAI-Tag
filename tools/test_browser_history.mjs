@@ -6,6 +6,7 @@ import {
   commitHistoryRoute,
   configureBrowserHistory,
   createManagedHistoryEntry,
+  discardHistoryLayer,
   getManagedHistoryEntry,
   goBackFrom,
   goBackFromSearch,
@@ -832,6 +833,34 @@ for (const closeFirst of [false, true]) {
   await tick();
   assert.equal(getManagedHistoryEntry().id, initial.id);
   assert.deepEqual(getManagedHistoryEntry().route.searchFilters, undefined);
+}
+
+// An organizer invalidated by a permission change must not add an invisible Back step.
+for (const nested of [false, true]) {
+  const env = configure('atlas', async route => route);
+  const first = initializeBrowserHistory();
+  commitHistoryRoute({ mode: 'push', transition: 'directory' });
+  const parent = getManagedHistoryEntry();
+  const ids = nested ? ['expired-organize', 'expired-new'] : ['expired-organize'];
+  const shown = new Set();
+  for (const id of ids) {
+    registerHistoryLayer(id, { isOpen: () => shown.has(id), close: () => shown.delete(id),
+      open() { discardHistoryLayer(id); } });
+    shown.add(id);
+    openHistoryLayer(id);
+  }
+  shown.clear();
+  for (const id of ids) discardHistoryLayer(id);
+  await tick(); await tick();
+  assert.equal(getManagedHistoryEntry().id, parent.id);
+  assert.deepEqual(getManagedHistoryEntry().layers, []);
+  if (!nested) {
+    env.window.history.forward(); await tick(); await tick();
+    assert.equal(getManagedHistoryEntry().id, parent.id, 'Forward cannot restore obsolete targets');
+    assert.deepEqual(getManagedHistoryEntry().layers, []);
+  }
+  env.window.history.back(); await tick(); await tick();
+  assert.equal(getManagedHistoryEntry().id, first.id, 'A single Back must reach the previous page');
 }
 
 // A responsive rail retired underneath a route detail cannot consume that

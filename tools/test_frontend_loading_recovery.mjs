@@ -487,6 +487,105 @@ test('interactive search publishes early, retains entry identity and restores ca
   assert.equal(env.timers.size, 0);
 });
 
+test('cached search publishes first while downloads run, and releases deferred parsing on settle, abort or timeout', async () => {
+  for (const how of ['settled', 'timeout', 'cancel']) {
+    const env = await environment(call => response(book(call.url.endsWith('/cold.json') ? 'cold' : 'warm')));
+    const { state } = await env.load('app/state.js');
+    const { fetchCodex } = await env.load('app/data.js');
+    const search = await env.load('app/site-search.js');
+    state.codexes = [{ id:'cold' },{ id:'warm' }];
+    await fetchCodex(state.codexes[1]);
+    const updates = [];
+    const feed = search.startSiteSearchFeed(view => updates.push(view), { preferCached:true });
+    await flush();
+    assert.equal(env.calls.length,2);
+    assert.deepEqual(Array.from((await feed.ready).entries, e => e.id), ['warm-entry']);
+    assert.equal(updates.length,0);
+    if (how === 'cancel') {
+      feed.stop();
+      assert.equal(await feed.complete,null);
+      await flush();
+      assert.equal(updates.length,0);
+    } else {
+      if (how === 'timeout') await env.advance(800);
+      else feed.release();
+      const whole = await feed.complete;
+      assert.deepEqual(Array.from(whole.entries, e => e.id),['cold-entry','warm-entry']);
+      assert.equal(updates.length,1);
+    }
+    assert.equal(env.timers.size,0);
+  }
+});
+
+test('the first cached search batch includes a second ready book without waiting for a stalled one', async () => {
+  for (const stalledInCache of [false, true]) {
+    const env = await environment(call => {
+      if (call.url.endsWith('/slow.json')) return hanging(call);
+      return response(book(call.url.endsWith('/second.json') ? 'second' : 'first'));
+    });
+    const { state } = await env.load('app/state.js');
+    const { fetchCodex } = await env.load('app/data.js');
+    const search = await env.load('app/site-search.js');
+    state.codexes = [{ id: 'first' }, { id: 'second' }, { id: 'slow' }];
+    await Promise.all(state.codexes.slice(0, 2).map(meta => fetchCodex(meta)));
+    const pending = new AbortController();
+    if (stalledInCache) watch(fetchCodex(state.codexes[2], { signal: pending.signal }));
+    const updates = [];
+    const feed = search.startSiteSearchFeed(view => updates.push(view), { preferCached: true });
+    await flush();
+    await env.advance(90);
+    assert.deepEqual(Array.from((await feed.ready).entries, e => e.title), ['first', 'second']);
+    assert.equal(updates.length, 0);
+    feed.stop();
+    pending.abort();
+    await flush();
+    assert.equal(env.timers.size, 0);
+  }
+});
+
+test('cached search preserves the short first download window after a cache-only batch', async () => {
+  const env = await environment(call => call.url.endsWith('/slow.json') ? hanging(call)
+    : response(book(call.url.endsWith('/new.json') ? 'new' : 'cached')));
+  const { state } = await env.load('app/state.js');
+  const { fetchCodex } = await env.load('app/data.js');
+  const search = await env.load('app/site-search.js');
+  state.codexes = [{ id: 'cached' }, { id: 'new' }, { id: 'slow' }];
+  await fetchCodex(state.codexes[0]);
+  const feed = search.startSiteSearchFeed(() => {}, { preferCached: true });
+  await flush();
+  assert.deepEqual(Array.from((await feed.ready).entries, e => e.title), ['cached']);
+  feed.release();
+  await flush();
+  await env.advance(90);
+  assert.deepEqual(Array.from(feed.latest.entries, e => e.title), ['cached', 'new']);
+  feed.stop();
+  await flush();
+  assert.equal(env.timers.size, 0);
+});
+
+test('cached search does not treat an in-flight full book as a ready result', async () => {
+  for (const withReadyBook of [false, true]) {
+    const env = await environment(call => call.url.endsWith('/slow.json') ? hanging(call)
+      : response(book(call.url.endsWith('/new.json') ? 'new' : 'cached')));
+    const { state } = await env.load('app/state.js');
+    const { fetchCodex } = await env.load('app/data.js');
+    const search = await env.load('app/site-search.js');
+    state.codexes = [{ id:'slow' }, { id:'new' }, ...(withReadyBook ? [{ id:'cached' }] : [])];
+    const controller = new AbortController();
+    watch(fetchCodex(state.codexes[0], { signal: controller.signal }));
+    if (withReadyBook) await fetchCodex(state.codexes[2]);
+    const feed = search.startSiteSearchFeed(() => {}, { preferCached: true });
+    feed.ready.then(() => feed.release());
+    await flush();
+    await env.advance(90);
+    assert.ok(feed.latest?.entries.some(e => e.title === 'new'), '原书还在回源时也尽快给出新命中');
+    feed.stop();
+    controller.abort();
+    await flush();
+    assert.equal(env.timers.size, 0);
+  }
+});
+
 test('interactive search leaves an overdue book retryable without reloading good sources', async () => {
   let hangingBook = true;
   const env = await environment(call => call.url.endsWith('/ok.json') ? response(book('ok'))
@@ -509,6 +608,31 @@ test('interactive search leaves an overdue book retryable without reloading good
   assert.strictEqual(recovered.entries[0], good);
   assert.equal(recovered.entryCount, 2);
   assert.equal(env.calls.length, 3);
+  assert.equal(env.timers.size, 0);
+});
+
+test('cached search does not spend its first download window on an empty community refresh', async () => {
+  const env = await environment(call => {
+    if (call.url.endsWith('/slow.json')) return hanging(call);
+    if (call.url.includes('/api/')) return response({ available: true, entries: [], items: [] });
+    return response(book(call.url.endsWith('/new.json') ? 'new' : 'cached'));
+  });
+  const { state } = await env.load('app/state.js');
+  const { fetchCodex } = await env.load('app/data.js');
+  const search = await env.load('app/site-search.js');
+  state.codexes = [{ id: 'cached' }, { id: 'new' }, { id: 'slow' }, { id: 'community' }];
+  await fetchCodex(state.codexes[0]);
+  const feed = search.startSiteSearchFeed(() => {}, { preferCached: true });
+  await flush();
+  await env.advance(90);
+  assert.deepEqual(Array.from(feed.latest.entries, e => e.title), ['cached']);
+  await env.advance(30);
+  feed.release();
+  await flush();
+  await env.advance(90);
+  assert.ok(feed.latest.entries.some(e => e.title === 'new'), '社区先回不应拖慢新书的首次匹配');
+  feed.stop();
+  await flush();
   assert.equal(env.timers.size, 0);
 });
 

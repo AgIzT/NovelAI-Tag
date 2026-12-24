@@ -209,6 +209,17 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   window.innerWidth = 390;
   assert.equal(estimateImageHeight({ image: 'portrait.webp', imageWidth: 753, imageHeight: 1100 }, 120), 175);
   assert.equal(estimateBodyMetrics({ image: 'portrait.webp', title: '卡片', tags: '' }, 120).height, 48, '紧凑标题按单行估高，收藏触区不再撑高正文');
+  const oldView = state.siteSearchView;
+  state.siteSearchView = true;
+  try {
+    const one = estimateBodyMetrics({ image: 'one.webp', title: '短' }, 120);
+    const two = estimateBodyMetrics({ image: 'two.webp', title: '长标题'.repeat(30), negative: '1' }, 156);
+    assert.equal(one, two, '全站三列常规图卡正文共享定高');
+    assert.equal(one.height, 48);
+    assert.ok(estimateBodyMetrics(textOnly, 120).tagsHeight > 0);
+    assert.equal(estimateBodyMetrics(tall, 120, densityConfig(), 24).height, 72);
+    assert.notEqual(estimateBodyMetrics({ ...tall, communityId: 'u' }, 120), one);
+  } finally { state.siteSearchView = oldView; }
 
   // 卡宽恰好相同时，跨手机断点也不能复用旧摘要估高。
   state.density = 'compact';
@@ -1109,13 +1120,19 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
     classList: { add() {}, remove() {}, contains: () => false, toggle() {} },
     querySelectorAll: () => [],
     appendChild(child) { this.children.push(child); return child; },
+    insertBefore(child, next) {
+      assert.ok(this.children.includes(next));
+      assert.ok(!this.children.includes(child), '补屏外卡不得移动已挂载的卡片');
+      this.children.splice(this.children.indexOf(next), 0, child);
+      return child;
+    },
     get clientWidth() {
       // 模拟浏览器读 clientWidth 触发同步回流时，按当前高度把 scrollY 钳回可滚范围。
       const docHeight = baseTop + heightPx;
       const maxScroll = Math.max(0, docHeight - window.innerHeight);
       if (heightPx === 0) widthReadsAtZero += 1;
       if (window.scrollY > maxScroll) window.scrollY = maxScroll;
-      return 1000;
+      return window.innerWidth <= 600 ? window.innerWidth - 16 : 1000;
     },
     get offsetHeight() { return heightPx; },
     getBoundingClientRect: () => ({ top: baseTop - window.scrollY }),
@@ -1233,6 +1250,54 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
         assert.equal(heightPx, Math.ceil(Math.max(...state.placements.map(item => item.top + item.height))));
       }
     }
+
+    // 手机首批必须覆盖进场带。快滑跨过尚未补齐的预建带、折返或清空后重建也不能露白。
+    window.innerWidth = 390;
+    for (const density of ['standard', 'compact']) {
+      state.density = density;
+      state.list = state.list.slice(0, 400);
+      renderList({ resetScroll: true });
+      assert.equal(state.placements.length, 400);
+      const assertVisible = () => {
+        const view = masonryViewport(masonry);
+        const margin = Math.min(120, view.viewportHeight * .15);
+        for (const p of state.placements) {
+          if (p.top + p.height >= view.top - margin && p.top <= view.top + view.viewportHeight + margin) {
+            assert.ok(state.nodes.has(p.index), '进场带不能等待补帧 ' + p.index);
+          }
+        }
+        return state.placements.filter(p => p.top + p.height >= Math.max(0, view.top - view.viewportHeight * VIRTUAL_BUFFER_UP)
+          && p.top <= view.top + view.viewportHeight * (1 + VIRTUAL_BUFFER_DOWN));
+      };
+      assert.ok(state.nodes.size < assertVisible().length, '首帧不必建完屏外缓冲');
+      for (const top of [680, 760, 6200, 5600, 12400, 0]) {
+        window.scrollTo({ top });
+        updateVirtualCards();
+        assertVisible();
+      }
+      for (let i = 0; i < 20; i++) updateVirtualCards();
+      assert.deepEqual([...state.nodes.keys()].sort((a, b) => a - b), assertVisible().map(p => p.index));
+      renderList({ resetScroll: true, initialEntry: state.list[199].id });
+      assert.ok(state.nodes.has(199), '深链先定位再一次性建齐缓冲');
+      assert.ok(assertVisible().every(p => state.nodes.has(p.index)), '深链不可分批');
+      updateVirtualCards();
+      assert.equal(state.nodes.size, assertVisible().length, '校高后移除多余的边缘卡');
+    }
+    // 不同列的高度可能交错，先进入视口的卡片不一定排在后补的屏外卡之前。
+    window.innerHeight = 844;
+    state.codex = { id: 'test' };
+    state.density = 'compact';
+    state.list = Array.from({ length: 50 }, (_, i) => ({
+      id: 'photo-' + i, title: '图片', tags: '', image: i + '.webp', path: ['照片'],
+      imageWidth: 1000, imageHeight: i === 14 ? 570 : 1200,
+    }));
+    masonry.children = [];
+    renderList({ resetScroll: true });
+    for (let i = 0; i < 15; i++) updateVirtualCards();
+    const live = masonry.children.filter(node => node === state.nodes.get(Number(node.dataset.index)));
+    assert.ok(live.length > 15);
+    assert.deepEqual(live.map(n => Number(n.dataset.index)), [...state.nodes.keys()].sort((a,b) => a-b),
+      '分帧后键盘导航和读屏顺序仍应与原列表相同');
   } finally {
     clearMasonry();
     cardImageQueue.clear();
