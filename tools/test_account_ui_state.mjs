@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { lastSyncedLabel, sizeLabel, snapshotLabel, syncStatusMeta, viewState } from '../site/assets/app/account-ui-state.js';
-import { claimAccountSubmissions, currentUser, deleteAccount, listAccountSubmissions, requestCode, signIn, signOut, updateAccountProfile } from '../site/assets/app/account-client.js';
+import { changeEmail, claimAccountSubmissions, currentUser, deleteAccount, listAccountSubmissions, requestCode, signIn, signOut, updateAccountProfile } from '../site/assets/app/account-client.js';
 import {
   AVATAR_PRESETS, PROFILE_LIMITS, avatarEquals, avatarInitial, clampCropState, clearLocalProfile, defaultDisplayName, displayIdentity, effectiveDisplayName, exportCroppedAvatar, isDefaultDisplayName, isSafeAvatarSrc, isSafePublicAvatarSrc, mergeUserProfile, normalizeAvatar, normalizeDisplayName, normalizePublicAvatar, readLocalProfile, validateAuthorUrl, validateDisplayName, writeLocalProfile,
 } from '../site/assets/app/account-profile.js';
@@ -99,6 +99,29 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
   saved = JSON.stringify({ id: 'before' });
   await assert.rejects(currentUser({ storage, fetch: otherTabSignsIn(Response.json({ code: 'SIGNED_OUT' }, { status: 401 })) }), { code: 'ACCOUNT_CHANGED' });
   assert.equal(JSON.parse(saved).id, 'after', '旧的 401 不清新账号的标记');
+  saved = JSON.stringify({ id: 'before' });
+  await assert.rejects(changeEmail('new@example.org', '123456', {
+    expectedUserId: 'before', storage, fetch: otherTabSignsIn(Response.json({ ok: true, user: { id: 'before' } })),
+  }), { code: 'ACCOUNT_CHANGED' });
+  assert.equal(JSON.parse(saved).id, 'after', '旧的换邮箱响应不能写回上一账号');
+  let requests = 0;
+  await assert.rejects(changeEmail('new@example.org', '123456', {
+    expectedUserId: 'before', storage, fetch: () => { requests++; },
+  }), { code: 'ACCOUNT_CHANGED' });
+  assert.equal(requests, 0, '切号后不得再提交旧邮箱变更');
+  await assert.rejects(changeEmail('new@example.org', '123456', {
+    expectedUserId: 'after', storage, fetch: () => Response.json({ ok: true, user: { id: 'different' } }),
+  }), { code: 'ACCOUNT_CHANGED' });
+  assert.equal(JSON.parse(saved).id, 'after');
+  const updated = await changeEmail('new@example.org', '123456', {
+    expectedUserId: 'after', storage, fetch: (url, init) => {
+      assert.equal(url, '/api/account/email');
+      assert.deepEqual(JSON.parse(init.body), { email: 'new@example.org', code: '123456' });
+      return Response.json({ ok: true, user: { id: 'after', emailMasked: 'n***@example.org' } });
+    },
+  });
+  assert.equal(updated.emailMasked, 'n***@example.org');
+  assert.equal(JSON.parse(saved).emailMasked, updated.emailMasked);
 }
 
 {

@@ -33,6 +33,13 @@ class LocalEditionBuildTests(unittest.TestCase):
             self.assertFalse((site / 'assets/community/generated/my-submissions.js').exists())
             self.assertFalse((site / 'assets/community/generated/composer.js').exists())
             self.assertFalse((site / 'assets/community/generated/vue-runtime.js').exists())
+            self.assertFalse((site / 'assets/community/generated/account.js').exists())
+            self.assertFalse((site / 'assets/app/account-ui-dialog.js').exists())
+            self.assertFalse((site / 'assets/app/account-client.js').exists())
+            self.assertFalse((site / 'assets/app/favorites-sync.js').exists())
+            self.assertFalse((site / 'assets/dist').exists())
+            self.assertEqual((site / 'assets/app/account-ui.js').read_text(encoding='utf-8').strip(),
+                             'export function setupAccountUi() {}')
             self.assertFalse((site / 'assets/community/submit.js').exists())
             self.assertFalse((site / 'assets/community/my-submissions.js').exists())
             self.assertFalse((site / 'assets/community/submissions-host.js').exists())

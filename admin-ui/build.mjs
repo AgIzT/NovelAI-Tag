@@ -6,17 +6,19 @@ import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = import.meta.dirname;
-// 后台独立构建。主站两个投稿入口一起编译，按需加载同一份 Vue。Pages 不运行 npm。
+// 后台独立构建。主站投稿与账号一起编译，按需加载同一份 Vue。保留既有双击入口。
 const submissions = process.argv.includes('--submissions');
-const name = submissions ? '投稿面板' : '管理后台';
+const name = submissions ? '投稿与账号面板' : '管理后台';
 const source = submissions ? '../submissions-ui/src' : 'src';
 const command = 'node admin-ui/build.mjs' + (submissions ? ' --submissions' : '');
 const outputDir = resolve(root, '../site/assets/', submissions ? 'community/generated' : 'admin2/generated');
 const entries = submissions
-  ? { 'my-submissions': join(root, source, 'entry.js'), composer: join(root, source, 'composer/entry.js') }
+  ? { 'my-submissions': join(root, source, 'entry.js'), composer: join(root, source, 'composer/entry.js'),
+      account: join(root, source, 'account/entry.js') }
   : { admin: join(root, source, 'entry.js') };
 const products = submissions
-  ? { 'vue-runtime.js': null, 'my-submissions.js': 'mountSubmissions', 'composer.js': 'mountComposer' }
+  ? { 'vue-runtime.js': null, 'my-submissions.js': 'mountSubmissions', 'composer.js': 'mountComposer',
+      'account.js': 'mountAccount' }
   : { 'admin.js': 'mountAdmin' };
 const text = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const sha = data => createHash('sha256').update(data).digest('hex');
@@ -48,7 +50,7 @@ async function compile(hash) {
   const result = await build({
     root, configFile: false, envDir: false, publicDir: false, logLevel: 'warn',
     plugins: [vue()],
-    // 两个投稿面板的源码在相邻目录，使用后台锁文件指定的运行时。
+    // 主站面板在相邻目录，使用后台锁文件指定的运行时。
     resolve: submissions ? { alias: { vue: fileURLToPath(import.meta.resolve('vue/dist/vue.runtime.esm-bundler.js')) } } : {},
     define: { 'process.env.NODE_ENV': '"production"' },
     build: {
@@ -59,6 +61,10 @@ async function compile(hash) {
         output: {
           paths: id => id.replace(/^@site\//, '../../'),
           entryFileNames: '[name].js',
+          // 三个入口用到的公共代码（Vue、头像）仍然只发一份。
+          codeSplitting: submissions ? { groups: [
+            { name: 'vue-runtime', minShareCount: 2 },
+          ] } : undefined,
           // 保持共享导出名可读、稳定，避免改一个入口导致另一个入口的引用被重排。
           chunkFileNames: 'vue-runtime.js', minifyInternalExports: false,
         },
@@ -69,7 +75,7 @@ async function compile(hash) {
   const outputs = [result].flat().flatMap(bundle => bundle.output);
   const chunks = new Map(outputs.map(chunk => [chunk.fileName, chunk]));
   const license = text(join(root, 'node_modules/vue/LICENSE')).trim();
-  if (outputs.length !== Object.keys(products).length) throw Error(name + '的构建产物数量异常');
+  if (outputs.length !== Object.keys(products).length) throw Error(name + '的构建产物数量异常：' + [...chunks.keys()].join('、'));
   const files = [];
   for (const [filename, entry] of Object.entries(products)) {
     const chunk = chunks.get(filename);

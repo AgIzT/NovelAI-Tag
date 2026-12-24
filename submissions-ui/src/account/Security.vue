@@ -1,0 +1,89 @@
+<script setup>
+import { computed, nextTick, onScopeDispose, ref, shallowRef } from 'vue';
+import { useAccount } from './context.js';
+import ActionButton from './ActionButton.vue';
+import EmailCode from './EmailCode.vue';
+import LogoutGuard from './LogoutGuard.vue';
+
+const MAIN_ACCOUNT_URL = 'https://novelai.quicktagcloud.com/';
+const host = useAccount();
+const { model } = host;
+const account = host.capture();
+const expanded = ref(false), emailForm = ref(null);
+const redirect = ref(false), mainLink = ref(null);
+const onMain = computed(() => redirect.value || model.value.user?.deleteAccountUrl === MAIN_ACCOUNT_URL);
+const withdraw = ref(false), busy = ref(false);
+const all = ref(false), guard = shallowRef(null);
+let active = true;
+onScopeDispose(() => { active = false; });
+
+function toggleEmail() {
+  expanded.value = !expanded.value;
+  if (expanded.value) nextTick(() => emailForm.value?.focus());
+}
+
+function switchToMain() {
+  redirect.value = true;
+  nextTick(() => mainLink.value?.focus());
+}
+
+async function logout(everywhere) {
+  if (busy.value || !account?.current()) return;
+  busy.value = true;
+  try {
+    if (everywhere) await host.logout('已退出所有设备', account, { all: true });
+    else {
+      all.value = false;
+      guard.value = await host.requestLogout({ account, current: () => active && host.current() });
+    }
+  } finally { busy.value = false; }
+}
+</script>
+
+<template>
+  <section class="acct-section">
+    <div class="acct-section-head">
+      <div><h3>更换绑定邮箱</h3><p>当前为 {{ model.email }}。</p></div>
+      <button class="panel-action is-sm" type="button" data-toggle-email :aria-expanded="expanded" aria-controls="accountEmailChange"
+        @click="toggleEmail">更换邮箱</button>
+    </div>
+    <div class="sec-divider" id="accountEmailChange" data-email-box :hidden="!expanded">
+      <EmailCode ref="emailForm" :account="account" :blocked="busy" @busy="busy = $event" />
+    </div>
+  </section>
+  <section class="acct-section">
+    <div class="acct-section-head">
+      <div><h3>退出登录</h3><p>退出当前设备后，本机收藏不再同步。「退出所有设备」会立即使全部已登录终端下线。</p></div>
+    </div>
+    <div class="acct-wrap">
+      <button class="panel-action is-sm" type="button" data-logout :disabled="busy" @click="logout(false)">退出本设备</button>
+      <button class="panel-action is-sm" type="button" data-logout-all :disabled="busy" @click="all = true; guard = null">退出所有设备</button>
+    </div>
+    <div data-guard-slot>
+      <div v-if="all" class="guard-box">
+        <b>确认退出全部设备？</b>
+        <span>其它手机和电脑上的登录态会立即失效，需重新登录。</span>
+        <div class="guard-actions">
+          <ActionButton class="panel-action is-danger is-sm" data-confirm-all :busy="busy" @click="logout(true)">确认全部退出</ActionButton>
+          <button class="panel-action is-sm" type="button" data-cancel :disabled="busy" @click="all = false">取消</button>
+        </div>
+      </div>
+      <LogoutGuard v-else-if="guard" v-bind="guard" />
+    </div>
+  </section>
+  <section class="acct-section">
+    <div class="sec-card is-danger">
+      <div class="sec-head">
+        <div><h3>注销账号</h3><p>永久删除云端账号、云端收藏与历史，操作不可撤销。浏览器本地收藏不受影响。</p></div>
+      </div>
+      <div class="acct-wrap" data-delete-on-main :hidden="!onMain">
+        <a ref="mainLink" class="panel-action is-sm" :href="MAIN_ACCOUNT_URL">前往正式站登录并注销</a>
+      </div>
+      <div data-delete-controls :hidden="onMain">
+        <label class="acct-withdraw"><input v-model="withdraw" type="checkbox" data-withdraw-submissions :disabled="busy" /><span>同时下架全部共创投稿</span></label>
+        <p class="inline-hint">不勾选时，已公开投稿将转为匿名继续留在社区绘集。</p>
+        <EmailCode v-if="!onMain" :account="account" deleting :withdraw="withdraw" :blocked="busy" @busy="busy = $event" @redirect="switchToMain" />
+      </div>
+    </div>
+  </section>
+</template>
