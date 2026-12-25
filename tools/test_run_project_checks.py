@@ -349,7 +349,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_ci_keeps_previously_manual_regressions_and_vm_flags(self):
         selected = {check.id: check for check in runner.selected_checks("ci")}
-        self.assertTrue({"render_ui", "tag_relay_cache", "storage_fence", "codex_matching",
+        self.assertTrue({"render_ui", "tag_relay_cache", "tag_relay_compose", "tag_relay_rollback", "storage_fence", "codex_matching",
                          "site_metrics_production"}.issubset(selected))
         for name in ("tag_relay_cache", "storage_fence", "frontend_loading_recovery"):
             self.assertEqual(selected[name].args[0], "--experimental-vm-modules")

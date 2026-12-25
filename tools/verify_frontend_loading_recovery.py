@@ -19,7 +19,7 @@ if __package__:
     from .site_shell import source_index
 else:
     from site_shell import source_index
-from verify_ui import CDP, find_chrome, find_free_port, page_ws_url, wait_for
+from verify_ui import CDP, find_chrome, find_free_port, navigate, page_ws_url, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
 BEFORE = ROOT / "output/audit-remaining-20261018/before"
@@ -202,17 +202,22 @@ window.ready=true;
         if args.only_relay:
             controls.update(relay=True, slow_ok=True, tag_ok=True, relay_shard_ok=True)
             start = len(requests)
-            cdp.command("Page.navigate", {"url": url.replace("/harness", "/full-app") + "?relay=demand"})
-            wait_for(cdp, "document.querySelector('#codexTitle')?.textContent==='Fixture OK' && Boolean(document.querySelector('#relayEditorSurface-positive textarea'))", "actual relay bootstrap")
+            def relay_page(name):
+                navigate(cdp, url.replace("/harness", "/full-app") + "?relay=" + name)
+                wait_for(cdp, "document.querySelector('#codexTitle')?.textContent==='Fixture OK' && document.querySelector('#tagRelayRail')?.inert",
+                         "actual relay bootstrap")
+
+            relay_page("demand")
             cdp.eval("""(async()=>{
               window.compose=await import('/assets/app/tag-relay-compose.js');window.rail=await import('/assets/app/tag-relay-rail.js');
               window.liveTag=await import('/assets/app/tag-zh.js');
-              await compose.setupRelayCompose(document.querySelector('#tagRelayPaneCompose')).ready;return true;
+              return true;
             })()""")
             time.sleep(.2)
             tag_requests = lambda: [path for path in requests[start:] if path.startswith("/data/tag_zh/")]
             record("relay hidden bootstrap does not fetch translations", tag_requests(), not tag_requests())
             cdp.eval("rail.openRelayRail();true")
+            wait_for(cdp, "!!document.querySelector('#relayEditorSurface-positive textarea')", "native editor on first open")
             time.sleep(.2)
             record("relay visible empty plan does not fetch translations", tag_requests(), not tag_requests())
             cdp.eval("""liveTag.setTagZhEnabled(false);
@@ -229,13 +234,12 @@ window.ready=true;
                                 relay_shard_ok=scenario != "shard503", tag_missing=scenario == "missing404",
                                 tag_empty=scenario == "empty")
                 start = len(requests)
-                cdp.command("Page.navigate", {"url": url.replace("/harness", "/full-app") + "?relay=" + scenario})
-                wait_for(cdp, "document.querySelector('#codexTitle')?.textContent==='Fixture OK' && Boolean(document.querySelector('#relayEditorSurface-positive textarea'))", "actual relay bootstrap")
+                cdp.eval("localStorage.setItem('fadian-tag-relay-rail','closed');true")
+                relay_page(scenario)
                 cdp.eval("""(async()=>{
                   window.compose=await import('/assets/app/tag-relay-compose.js');window.rail=await import('/assets/app/tag-relay-rail.js');
                   window.liveTag=await import('/assets/app/tag-zh.js');window.appState=(await import('/assets/app/state.js')).state;
                   const snap=await import('/assets/app/tag-relay-snapshot.js');
-                  await compose.setupRelayCompose(document.querySelector('#tagRelayPaneCompose')).ready;
                   rail.openRelayRail();window.fixtureSource=snap.snapshotFragment(appState.codex.entries[0],{text:'cat',channel:'positive'});
                   await compose.addSourceToPlan(fixtureSource,{focus:false});
                   const input=document.querySelector('#relayEditorSurface-positive textarea');input.value='cat';

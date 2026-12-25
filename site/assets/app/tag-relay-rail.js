@@ -79,6 +79,7 @@ function flush() {
 
 function setOpenDirect(open, trigger = null, focusEditor = false, { animate = true } = {}) {
   if (!rail || open === isRelayRailOpen()) return;
+  if (open) renderers.get('beforeOpen')?.();
   /* ⚠ inert 会立刻把焦点踢到 <body>，所以「关栏前焦点在不在栏里」必须先算好 */
   const heldFocus = !open && rail.contains(document.activeElement);
   const updatePanel = () => {

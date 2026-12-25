@@ -171,6 +171,7 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
 
 /* ---------- 输出台 ---------- */
 .tag-relay-output{padding-bottom:14px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.tag-relay-output-pending{display:block;padding:8px 4px;color:var(--muted);font-size:12px}
 .tag-relay-output .tag-relay-pane-head{position:sticky;top:0;z-index:3;background:var(--panel)}
 .tag-relay-output-option{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px 0}
 .tag-relay-output-option>span{color:var(--muted);font-size:10.5px;font-weight:800}
@@ -714,7 +715,9 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
 .relay-save-state button{border:1px solid var(--line);border-radius:999px;padding:3px 8px;background:var(--card);color:var(--text);font:inherit;cursor:pointer}
 :is(.relay-token-panel,.relay-token-body,.relay-token-weight,.relay-token-order,.relay-token-actions)>:is(button:not(.relay-token-pic),a){box-sizing:border-box;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);padding:3px 9px;font:12px/1.5 var(--font-ui);cursor:pointer;text-decoration:none}
 :is(.relay-token-panel,.relay-token-body,.relay-token-weight,.relay-token-order,.relay-token-actions)>:is(button:not(.relay-token-pic):not(.relay-token-view-pic),a){display:inline-flex;align-items:center;justify-content:center}
-.relay-editor-surface{position:relative;width:100%;box-sizing:border-box;margin:0;padding:0;text-align:left;border:0;border-radius:0;background:transparent;min-height:56px;max-height:300px;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+/* 镜像在文档流里撑开网格行，透明输入框贴满同一行。
+   字体、折行和键盘高度变化由浏览器排版，不再逐键清高度、读 scrollHeight、重新写高度。 */
+.relay-editor-surface{position:relative;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(max-content,1fr);width:100%;box-sizing:border-box;margin:0;padding:0;text-align:left;border:0;border-radius:0;background:transparent;min-height:56px;max-height:300px;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
 .relay-editor-surface>.relay-editor-mirror,.relay-editor-surface>.relay-editor-input{
   box-sizing:border-box;font:400 13px/2.6 var(--font-prompt);font-style:normal;
   letter-spacing:0;word-spacing:normal;padding:8px 8px 14px;margin:0;border:0;
@@ -727,8 +730,8 @@ body.rail-docked .float-actions{right:calc(26px + 440px + 14px)}
 .relay-editor-surface.is-compact>.relay-editor-input{line-height:2.25}
 /* isolation：镜像自成层叠上下文，token 沉到 -1 层，逗号 / 空格 / 换行永远压在块和药丸上面
    （拖选折叠可能产生「a,#词组」，块往左画的 5px 会盖住紧贴的逗号）。 */
-.relay-editor-surface>.relay-editor-mirror{position:absolute;left:0;right:0;top:0;pointer-events:none;color:var(--text);min-height:56px;overflow:hidden;isolation:isolate}
-.relay-editor-surface>.relay-editor-input{position:relative;display:block;width:100%;min-height:56px;resize:none;background:transparent;color:transparent;caret-color:var(--accent);outline:none;overflow:hidden;box-shadow:none;border-radius:0}
+.relay-editor-surface>.relay-editor-mirror{grid-area:1/1;position:relative;pointer-events:none;color:var(--text);min-height:56px;overflow:hidden;isolation:isolate}
+.relay-editor-surface>.relay-editor-input{grid-area:1/1;position:absolute;inset:0;height:100%;display:block;width:100%;min-height:56px;resize:none;background:transparent;color:transparent;caret-color:var(--accent);outline:none;overflow:hidden;box-shadow:none;border-radius:0}
 /* 拖选多词时走柔和主题色淡底；单点词条走贴合的镜像层 .is-current，隐藏原生直角选区避免与圆角块错位叠加。 */
 .relay-editor-input::selection{background:color-mix(in srgb,var(--accent) 22%,transparent);color:transparent}
 .relay-editor-input.is-single-token::selection{background:transparent;color:transparent}

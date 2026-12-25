@@ -171,6 +171,7 @@ async function relayDemandCaller(env, { visible = false, enabled = true, positiv
     },
     getSnapshot() { return structuredClone(session); },
     getSession() { return session; },
+    getChannelTokens() { return text.tokens(session[session.channel].text); },
     render() { renders.push({ positive: session.positive.text, negative: session.negative.text,
       zh: translate({ name: session[session.channel].text, codexId: 'a' }) }); },
   };
@@ -193,7 +194,7 @@ async function relayDemandCaller(env, { visible = false, enabled = true, positiv
   });
   vm.runInContext(`${source}\n
     renderOutput = () => {}; renderManager = () => {}; renderSaveState = () => {};
-    renderHistory = () => {}; setupPlanActions = () => {}; bindSegment = () => {};
+    renderHistory = () => {}; setupPlanActions = () => {};
     globalThis.composeTest = { setupRelayCompose, renderCompose };
   `, context);
   context.composeTest.setupRelayCompose(pane);

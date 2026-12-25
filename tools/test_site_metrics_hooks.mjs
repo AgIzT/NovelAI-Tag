@@ -60,8 +60,8 @@ for (const result of [{ ok: true }, { ok: false }, { ok: false, blocked: true }]
 // source-free options and access guards rather than inferring kind from text.
 const composeSource = await source('app/tag-relay-compose.js');
 const outputBody = between(composeSource, 'async function copyOutput(', '\nfunction historyLocked(');
-const historyBody = between(composeSource, 'function renderHistory(', '\nfunction bindSegment(');
-const historyTextBody = between(composeSource, 'function historyText(', '\nfunction renderHistory(');
+const historyBody = between(composeSource, 'async function copyHistory(', '\nasync function restoreHistory(');
+const historyTextBody = between(composeSource, 'function historyText(', '\nasync function copyHistory(');
 for (const result of [{ ok: true }, { ok: false }, { ok: false, blocked: true }]) {
   for (const channel of ['positive', 'negative', 'both', 'history']) {
     const { trace, copy } = copyFixture(result);
@@ -72,25 +72,17 @@ for (const result of [{ ok: true }, { ok: false }, { ok: false, blocked: true }]
     };
     const historyText = bindFunction(historyTextBody, {});
     if (channel === 'history') {
-      const element = (tag, className, textContent = '') => ({
-        tag, textContent, dataset: {}, children: [],
-        append(...children) { this.children.push(...children); },
-        replaceChildren(...children) { this.children = children; },
-      });
       const record = { id: 'record', label: 'PRIVATE', positive: 'PRIVATE POSITIVE', negative: 'PRIVATE NEGATIVE' };
-      const refs = { historyStatus: {}, historyList: element('div'), historyClear: {}, history: { hidden: false } };
       let locked = false;
-      const render = bindFunction(historyBody, {
-        refs, relayState: () => ({ history: [record] }), element, historyText,
+      const copyRecord = bindFunction(historyBody, {
+        relayState: () => ({ history: [record] }), historyText,
         historyLocked: () => locked, copyText: relayCopy,
         refreshComposeAccess() { trace.push('access-refresh'); },
       });
-      render();
-      const button = refs.historyList.children[0].children.at(-1).children[0];
-      await button.onclick();
+      await copyRecord(record.id, null);
       const beforeBlocked = trace.length;
       locked = true;
-      await button.onclick();
+      await copyRecord(record.id, null);
       assert.deepEqual(trace.slice(beforeBlocked), ['access-refresh'], 'a stale locked history button must not copy or count');
     } else {
       const output = bindFunction(outputBody, {

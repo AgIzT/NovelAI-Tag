@@ -18,7 +18,7 @@ function deferred() {
   const promise = new Promise(done => { resolve = done; });
   return { promise, resolve };
 }
-function fixture({ issue = 'conflict', globalIssue = null, localRevision = 0 } = {}) {
+function fixture({ issue = 'conflict', globalIssue = null, localRevision = 0, confirm = async () => false } = {}) {
   const refs = Object.fromEntries(['saveState', 'positiveOut', 'negativeOut', 'positiveMeta', 'negativeMeta',
     'copyPositive', 'copyNegative', 'copyAll', 'copyPositiveHint', 'outputSummary', 'outputNote',
     'dedupe', 'planStats', 'historyStatus', 'historyList', 'historyClear', 'history'].map(key => [key, node()]));
@@ -32,6 +32,7 @@ function fixture({ issue = 'conflict', globalIssue = null, localRevision = 0 } =
     loadPlan(plan) { session = structuredClone(plan); },
     getSnapshot() { return structuredClone(session); },
     getSession() { return { channel: 'positive', ...session }; },
+    getChannelTokens() { return deps.tokens(session.positive.text); },
   };
   const deps = {
     ...v4, state: { codex: null }, toast() {}, getRelayStorageIssue: () => storageIssue,
@@ -55,7 +56,7 @@ function fixture({ issue = 'conflict', globalIssue = null, localRevision = 0 } =
         return { ok: true, result };
       });
     },
-    snapshotLocked: () => false, cancelRelayAction() {}, loadTagZh: async () => {},
+    requestRelayAction: confirm, snapshotLocked: () => false, cancelRelayAction() {}, loadTagZh: async () => {},
     isTagZhEnabled: () => false, isRelayRailOpen: () => false, document: { createElement: node }, tokens: () => [],
     setTimeout(fn) { timers.set(++timer, fn); return timer; },
     clearTimeout(id) { timers.delete(id); },
@@ -64,6 +65,7 @@ function fixture({ issue = 'conflict', globalIssue = null, localRevision = 0 } =
     seed(testRefs, testEditor, plan, issue) { refs = testRefs; editor = testEditor; activeId = plan.id;
       const draft = draftFor(plan); draft.issue = issue; draft.dirty = true; editor.loadPlan(plan); },
     renderSaveState, syncStoredState, editorChanged, flushCompose, saveDraftAsCopy,
+    useSaveView(save) { panels = { save, output() {}, planMenu() {}, history() {} }; renderSaveState(); },
     bindUnload() { ${unloadRegistration} },
     draft: id => drafts.get(id), active: () => activeId
   }; }`)(deps);
@@ -174,6 +176,23 @@ function fixture({ issue = 'conflict', globalIssue = null, localRevision = 0 } =
 }
 
 const issueCases = [
+  ['Vue save action does not discard newer input while confirmation is pending', async () => {
+    const answer = deferred(), f = fixture({ confirm: () => answer.promise });
+    let notice;
+    f.harness.useSaveView(model => { notice = model; });
+    assert.deepEqual(notice.actions.map(item => item.label), ['另存副本', '载入已保存版本']);
+    const loading = notice.actions[1].run();
+    f.input('local first, newer typing');
+    answer.resolve(true);
+    await loading;
+    assert.equal(f.session().positive.text, 'local first, newer typing');
+    assert.equal(f.harness.draft(f.local.id).dirty, true);
+    assert.ok(f.beforeUnload().prevented);
+    await notice.actions[1].run();
+    assert.equal(f.session().positive.text, 'peer saved');
+    assert.equal(notice, null);
+    assert.equal(f.beforeUnload().prevented, false);
+  }],
   ['global issue and consumed debounce', async () => {
     const f = fixture({ issue: '', globalIssue: 'storage', localRevision: 1 });
     f.input('local first');

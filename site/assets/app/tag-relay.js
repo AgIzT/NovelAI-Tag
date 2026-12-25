@@ -12,6 +12,7 @@ import { findCodexMeta } from './data.js';
 import { buildFavoritesCodex } from './fav-codex.js';
 import { subscribeFavoritesChanges } from './favorites-backup.js';
 import { toast } from './feedback.js';
+import { toastLoadFailure } from './page-version.js';
 import { bindOutsideDismiss } from './modal.js';
 import { hasEntryImage, thumbUrl } from './media.js';
 import { requestRelayAction } from './tag-relay-action.js';
@@ -30,9 +31,9 @@ import {
   addSourceToPlan,
   findSourceInPlan,
   renderCompose,
-  renderComposeCounters,
+  attachComposePanels,
   refreshComposeAccess,
-  setComposeSyncListener,
+  configureRelayCompose,
   setupRelayCompose,
 } from './tag-relay-compose.js';
 import { snapshotLocked } from './tag-relay-snapshot.js';
@@ -40,7 +41,8 @@ import { commitRelay, relayInbox, relayState, setupRelayStore, subscribeRelay } 
 import { renderRelayList, settleRelayMotion } from './tag-relay-motion.js';
 import { animateUi, cancelUiMotion } from './ui-motion.js';
 
-let relayBound = false;
+let storeReady;
+let workspaceReady = false;
 let warehouseRoot = null;
 let sourceMode = 'inbox';
 let favorites = null;
@@ -51,7 +53,7 @@ let renderedFavorites = null;
 let matchedFavorites = null;
 let matchedTitle = '';
 let favoriteQuery = '';
-let favoriteComposing = false;
+let finding = false;
 let favoriteFilter = null;
 const favoriteEntries = () => matchedFavorites ?? favorites?.entries;
 const SHELF_BATCH = 36;
@@ -77,29 +79,27 @@ function isEntryInActivePlan(entry, active = activeChannelSourceKeys()) {
   return false;
 }
 
-function applyChipInPlan(chip, entry, inPlan) {
-  chip.classList.toggle('is-in-plan', inPlan);
-  const existing = chip.querySelector('.tag-relay-chip-in');
-  if (inPlan && !existing) {
-    const tick = document.createElement('span');
-    tick.className = 'tag-relay-chip-in';
-    tick.textContent = '✓';
-    tick.setAttribute('aria-hidden', 'true');
-    const main = chip.querySelector('.tag-relay-chip-main');
-    if (main) main.after(tick);
-    else chip.append(tick);
-  } else if (!inPlan && existing) {
-    existing.remove();
-  }
-}
+// 原始提示词只在接线层保存。Vue 接收当前显示的标题、图和状态，操作时再按键核验。
+const displayedEntries = new Map();
+let sourceModel, markedSources, dragging;
+const sameKeys = (left, right) => left.size === right.size && [...left].every(key => right.has(key));
 
 function syncShelfInPlanMarks() {
-  const list = warehouseRoot?.querySelector('#relaySourceList');
-  if (!list) return;
+  if (!sourceModel) return;
   const active = activeChannelSourceKeys();
-  for (const chip of list.children) {
-    if (!chip._relayEntry) continue;
-    applyChipInPlan(chip, chip._relayEntry, isEntryInActivePlan(chip._relayEntry, active));
+  if (markedSources && sameKeys(active.keys, markedSources.keys) && sameKeys(active.entryIds, markedSources.entryIds)) return;
+  markedSources = active;
+  let changed = false;
+  const chips = sourceModel.chips.map(chip => {
+    const inPlan = isEntryInActivePlan(displayedEntries.get(chip.key), active);
+    if (chip.inPlan === inPlan) return chip;
+    changed = true;
+    return { ...chip, inPlan };
+  });
+  if (changed) {
+    sourceModel = { ...sourceModel, chips };
+    panels.sources(sourceModel);
+    scheduleShelfMeasure();
   }
 }
 
@@ -139,6 +139,7 @@ async function addFromShelf(entry, trigger, options = {}) {
 
 function setMobileShelf(open, restoreFocus = false) {
   const mobile = mobileShelfQuery?.matches;
+  if (open) mountShelf();
   const drawer = warehouseRoot?.querySelector('#relaySourceDrawer');
   const toggle = warehouseRoot?.querySelector('#relayMobileSources');
   if (!drawer || !toggle) return;
@@ -237,107 +238,59 @@ function relayScope() {
   return warehouseRoot?.closest('.tag-relay-rail') || warehouseRoot || document;
 }
 
-/* 素材芯片：30px 高、宽随标题自适应，440px 的栏一行放得下 2~3 个。
-   原先一条占 100px（42px 缩略图 + 28px 常驻按钮行 + 边距），一屏只看得到 4 条，
-   而那行 tag 预览还是被省略号截断的——真正承载信息的只有中间 37px。
-   ⚠ 单击主体加入完整词条；带负向的条目另有一个小「负」键，避免把仅负向藏在菜单里。
-      每次加入后的 toast 都提供撤销。 */
-function sourceItem(entry, { removable = true, activeKeys = activeChannelSourceKeys() } = {}) {
+function sourceItem(entry, index) {
   const locked = snapshotLocked(entry);
-  const inPlan = !locked && isEntryInActivePlan(entry, activeKeys);
+  const key = locked ? 'locked:' + index : entry.key;
+  displayedEntries.set(key, entry);
+  if (locked) return { key, locked, title: '已锁定的成人内容', hint: '重新开启对应内容权限后可继续使用', inPlan: false };
   const suffix = entry.scope === 'selection' ? ' · 选段' : entry.channel?.endsWith('negative') ? ' · 负面' : '';
-  const visibleTitle = locked ? '已锁定的成人内容' : entry.title + suffix;
-  const hasNegative = !locked && Boolean(String(entry.negative || '').trim());
-
-  const chip = document.createElement('div');
-  chip.className = locked ? 'tag-relay-chip is-locked' : 'tag-relay-chip';
-  chip.dataset.relayMotionKey = entry.key;
-  chip._relayEntry = entry;
-
-  /* ⚠ 主体是 div + role=button，不是 <button>：Chrome 里按钮会吞掉拖拽手势，
-     dragstart 根本不会发出来，芯片就成了"看着能拖、拖了没反应"。
-     draggable 只挂主体、不挂外壳：外壳里还有「负」和「×」两颗真按钮，
-     挂外壳会把它们也变成拖拽把手。 */
-  const main = document.createElement('div');
-  main.className = 'tag-relay-chip-main';
-  main.draggable = !locked;
-  if (!locked) {
-    main.classList.add('ui-press');
-    main.setAttribute('role', 'button');
-    main.tabIndex = 0;
-  }
-  main.title = locked ? '重新开启对应内容权限后可继续使用' : visibleTitle + '　·　点一下加入方案，也可以直接拖上去';
-  if (!locked && entry.scope === 'selection') main.title += '\n' + (entry.prompt || entry.negative || '').slice(0, 240);
-
-  /* 缩略图缩成 16px 圆点：它在这里只是视觉锚点，42px 的图在芯片里没有位置。 */
-  const dot = document.createElement('span');
-  dot.className = 'tag-relay-chip-dot';
-  if (!locked && entry.image) dot.style.backgroundImage = 'url("' + entry.image + '")';
-  /* 没图时显示 '#'：和编辑区块名前那个 '#' 是同一个记号。 */
-  else dot.classList.add('is-blank');
-
-  const name = document.createElement('span');
-  name.className = 'tag-relay-chip-name';
-  name.textContent = visibleTitle;
-  main.append(dot, name);
-
-  if (!locked) {
-    main.onclick = () => addFromShelf(entry, main);
-    main.onkeydown = event => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      addFromShelf(entry, main);
-    };
-  }
-  chip.append(main);
-  if (inPlan) applyChipInPlan(chip, entry, true);
-
-  if (hasNegative) {
-    const negative = document.createElement('button');
-    negative.type = 'button';
-    negative.className = 'tag-relay-chip-negative ui-press';
-    negative.textContent = '负';
-    negative.title = '只把这条的负面提示词加入方案';
-    negative.setAttribute('aria-label', `只把${visibleTitle}的负面提示词加入方案`);
-    negative.onclick = () => addFromShelf(entry, negative, { negativeOnly: true });
-    chip.append(negative);
-  }
-
-  if (!locked) {
-    let dragging = false;
-    main.addEventListener('dragstart', event => {
-      dragging = true;
-      event.dataTransfer.effectAllowed = 'copy';
-      /* 载荷带整条快照：收藏来源的条目不在 relayInbox 里，接收方按 key 回查会落空。 */
-      event.dataTransfer.setData(RELAY_SOURCE_MIME, JSON.stringify(entry));
-      event.dataTransfer.setData('text/plain', entry.title || '');
-      requestAnimationFrame(() => { if (dragging && chip.isConnected) chip.classList.add('is-dragging'); });
-    });
-    main.addEventListener('dragend', () => { dragging = false; chip.classList.remove('is-dragging'); });
-  }
-
-  /* 收藏来源不给「移出」：那会让人以为是在取消收藏。 */
-  if (removable) {
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'tag-relay-chip-x ui-press';
-    remove.textContent = '×';
-    remove.setAttribute('aria-label', '从最近复制移除' + visibleTitle);
-    remove.onclick = async () => {
-      const result = await commitRelay(next => removeInboxEntry(next, entry.key), { changed: 'inbox' });
-      if (!result.ok) return;
-      toast('已移出最近复制：' + visibleTitle, '−');
-    };
-    chip.append(remove);
-  }
-  return chip;
+  const title = entry.title + suffix;
+  let hint = title + '　·　点一下加入方案，也可以直接拖上去';
+  if (entry.scope === 'selection') hint += '\n' + (entry.prompt || entry.negative || '').slice(0, 240);
+  return { key, locked, title, hint, image: entry.image, negative: Boolean(String(entry.negative || '').trim()),
+    inPlan: isEntryInActivePlan(entry, markedSources) };
 }
+
+const sourceCommands = {
+  select: setSourceMode,
+  find: setFavoriteFind,
+  search(value) { if (finding) void filterShelfFavorites({ edited: true, value }); },
+  toggle: toggleShelf,
+  more: scheduleMoreFavorites,
+  clear: clearRecent,
+  add(key, target, negativeOnly) {
+    const entry = displayedEntries.get(key);
+    if (entry && !snapshotLocked(entry)) return addFromShelf(entry, target, { negativeOnly });
+  },
+  drag(key, event) {
+    const entry = displayedEntries.get(key);
+    if (!entry || snapshotLocked(entry) || !event.dataTransfer) { event.preventDefault(); return; }
+    // 拖拽需要完整快照。收藏素材可能从未进入最近复制。
+    event.dataTransfer.effectAllowed = 'copy';
+    event.dataTransfer.setData(RELAY_SOURCE_MIME, JSON.stringify(entry));
+    event.dataTransfer.setData('text/plain', entry.title || '');
+    const chip = event.currentTarget.parentElement;
+    dragging = chip;
+    requestAnimationFrame(() => { if (dragging === chip && chip.isConnected) chip.classList.add('is-dragging'); });
+  },
+  dragEnd() {
+    dragging?.classList.remove('is-dragging');
+    dragging = null;
+  },
+  async remove(key) {
+    const entry = displayedEntries.get(key);
+    if (sourceMode !== 'inbox' || !entry) return;
+    const title = sourceModel.chips.find(item => item.key === key)?.title;
+    const result = await commitRelay(next => removeInboxEntry(next, entry.key), { changed: 'inbox' });
+    if (result.ok) toast('已移出最近复制：' + (snapshotLocked(entry) ? '已锁定的成人内容' : title), '−');
+  },
+};
 
 /* ⚠ 独立工作台那版在这里往共享的 atlasState 里写 codexes / favs / media 来做引导——
    那是因为独立页的 state 是空壳。并进主站后这些全是活的，照搬会在用户点一下
    「收藏」页签的瞬间冲掉正在跑的法典索引和收藏集。所以引导那半段整段删掉，
    只留下「收藏词条 → 中转站快照」的映射。 */
-function favoriteChip(entry, codex, activeKeys) {
+function favoriteSnapshot(entry, codex) {
   const sourceId = String(entry._srcCodexId || '').trim();
   const meta = findCodexMeta(sourceId);
   let image = '';
@@ -351,7 +304,7 @@ function favoriteChip(entry, codex, activeKeys) {
     path, image,
     access: { nsfw: meta?.nsfw === true || isEntryNsfw(entry), r18g: isR18gEntry({ ...entry, path }) },
   });
-  return sourceItem(snapshot, { removable: false, activeKeys });
+  return snapshot;
 }
 
 // 标题长短决定真实换行，不能按固定列数估高。滚动和键盘焦点靠近末尾时才追加下一段，
@@ -368,17 +321,18 @@ function scheduleMoreFavorites() {
     const start = list.children.length;
     if (start >= items.length || !viewport.clientHeight) return;
     if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 280) return;
-    const active = activeChannelSourceKeys();
-    list.append(...items.slice(start, start + SHELF_BATCH).map(entry => favoriteChip(entry, favorites, active)));
+    const more = items.slice(start, start + SHELF_BATCH).map((entry, i) => sourceItem(favoriteSnapshot(entry, favorites), start + i));
+    sourceModel = { ...sourceModel, chips: sourceModel.chips.concat(more) };
+    panels.sources(sourceModel);
     scheduleMoreFavorites();
   });
 }
 
 // 遍历已回源的收藏，独立于 DOM 挂载进度。标题检索不生成提示词快照，也不走主站搜索或统计。
-async function filterShelfFavorites({ edited = false } = {}) {
+async function filterShelfFavorites({ edited = false, value = '' } = {}) {
   favoriteFilter?.abort();
   // 慢书到达时使用上一次已提交的查询。输入框里可能还是输入法候选串。
-  if (edited) favoriteQuery = normalizeSearchMatchText(warehouseRoot.querySelector('#relayFavoriteQuery').value);
+  if (edited) favoriteQuery = normalizeSearchMatchText(value);
   const query = favoriteQuery;
   const entries = favorites?.entries;
   if (query && entries) {
@@ -417,25 +371,18 @@ async function filterShelfFavorites({ edited = false } = {}) {
 }
 
 function setFavoriteFind(open, focus = true) {
-  const box = warehouseRoot.querySelector('#relayFavoriteFind');
-  if (box.hidden === !open) return;
-  const button = warehouseRoot.querySelector('#relayFavoriteFindBtn');
+  if (finding === open || !sourceModel) return;
+  finding = open;
   const input = warehouseRoot.querySelector('#relayFavoriteQuery');
-  box.hidden = !open;
-  warehouseRoot.querySelector('.tag-relay-source-tabs').hidden = open;
-  button.setAttribute('aria-expanded', String(open));
-  button.title = open ? '退出查找' : '查找收藏标题';
-  button.setAttribute('aria-label', button.title);
-  button.querySelector('svg').toggleAttribute('hidden', open);
-  button.querySelector('span').hidden = !open;
+  sourceModel = { ...sourceModel, finding };
+  panels.sources(sourceModel);
   if (!open) {
     input.value = '';
     favoriteQuery = '';
-    favoriteComposing = false;
     favoriteFilter?.abort();
     if (matchedFavorites && sourceMode === 'favorites') void filterShelfFavorites({ edited: true });
   }
-  if (focus) (open ? input : button).focus({ preventScroll: true });
+  if (focus) (open ? input : warehouseRoot.querySelector('#relayFavoriteFindBtn')).focus({ preventScroll: true });
 }
 
 async function loadFavorites() {
@@ -505,17 +452,7 @@ function setSourceMode(next) {
   const direction = next === 'favorites' ? 1 : -1;
   sourceMode = next;
   if (next !== 'favorites') setFavoriteFind(false, false);
-  for (const button of warehouseRoot?.querySelectorAll('[data-relay-source]') || []) {
-    const on = button.dataset.relaySource === next;
-    button.setAttribute('aria-selected', String(on));
-    button.tabIndex = on ? 0 : -1;
-  }
-  /* 面板只有一个，两个页签共用。aria-label 不跟着换的话，读屏进到面板里
-     永远听到同一个名字，分不清现在看的是「最近复制」还是「收藏」。 */
-  const panel = warehouseRoot?.querySelector('#relaySourcePanel');
-  const activeTab = warehouseRoot?.querySelector(`[data-relay-source="${next}"]`);
-  /* ⚠ 不能再用 textContent：页签里现在嵌了计数徽标，会读成「最近复制5」 */
-  if (panel && activeTab) panel.setAttribute('aria-label', activeTab.dataset.sourceLabel || activeTab.textContent.trim());
+  const panel = warehouseRoot.querySelector('#relaySourcePanel');
   /* 每次切过来都重建：favorites.js 的 emitFavoritesChanged 只覆盖得到订阅的场景，
      缓存着仍可能显示上一次的收藏。buildFavoritesCodex 用的是已缓存的法典，重建很便宜。 */
   resetFavorites();
@@ -524,65 +461,50 @@ function setSourceMode(next) {
 }
 
 function renderWarehouse({ motion = true } = {}) {
-  if (!warehouseRoot) return;
+  if (!warehouseRoot || !shelfBound) return;
   finishShelfMotion();
-  const list = warehouseRoot.querySelector('#relaySourceList');
-  const empty = warehouseRoot.querySelector('#relaySourceEmpty');
-  const status = warehouseRoot.querySelector('#relaySourceStatus');
-  if (!list || !empty) return;
   const fav = sourceMode === 'favorites';
   if (fav && !favorites && !favoritesRequest && !favoritesFailed && isRelayRailOpen()) {
     void loadFavorites();
     return;
   }
-  const favoritesLoading = Boolean(favoritesRequest || favoriteFilter);
-  /* inbox 的规范顺序已是新的在前（schema v2），这里不再反转 */
-  const items = fav ? (favoriteEntries() || []) : relayInbox();
-  list.dataset.total = String(items.length);
-  if (fav && favorites && items === renderedFavorites) {
-    if (list.children.length < Math.min(SHELF_BATCH, items.length)) {
-      const active = activeChannelSourceKeys();
-      list.append(...items.slice(list.children.length, SHELF_BATCH).map(entry => favoriteChip(entry, favorites, active)));
-      list.hidden = false;
-    }
+  const inbox = relayInbox();
+  const items = fav ? (favoriteEntries() || []) : inbox;
+  const append = Boolean(fav && favorites && items === renderedFavorites);
+  let chips;
+  if (append) {
     syncShelfInPlanMarks();
+    chips = sourceModel.chips;
+    if (chips.length < Math.min(SHELF_BATCH, items.length)) {
+      chips = chips.concat(items.slice(chips.length, SHELF_BATCH).map((entry, i) =>
+        sourceItem(favoriteSnapshot(entry, favorites), chips.length + i)));
+    }
   } else {
-    const activeKeys = activeChannelSourceKeys();
-    const nodes = fav ? items.slice(0, SHELF_BATCH).map(entry => favoriteChip(entry, favorites, activeKeys))
-      : items.map(entry => sourceItem(entry, { activeKeys }));
-    renderRelayList(list, nodes, { group: sourceMode, motion });
+    sourceCommands.dragEnd();
+    displayedEntries.clear();
+    markedSources = activeChannelSourceKeys();
+    chips = fav ? items.slice(0, SHELF_BATCH).map((entry, i) => sourceItem(favoriteSnapshot(entry, favorites), i))
+      : items.map(sourceItem);
     renderedFavorites = fav && favorites ? items : null;
   }
-  warehouseRoot.querySelector('#relayFavoriteFindBtn').hidden = !fav;
-  warehouseRoot.querySelector('.tag-relay-source-menu-wrap').hidden = fav;
-  warehouseRoot.querySelector('#relayFavoriteHits').textContent = fav && matchedFavorites ? items.length + ' 项' : '';
-  empty.hidden = items.length !== 0 || (fav && favoritesLoading);
-  /* 空态一屏化后压成一行纯文本（原先是 b + small 两行，占地方）。 */
-  empty.textContent = fav
-    ? (favoritesFailed && !favorites?.entries.length ? '收藏加载失败，刷新页面重试。'
-      : matchedFavorites ? '未找到匹配的收藏标题。' : '还没有收藏。点卡片标题旁的 ☆ 收藏词条。')
-    : '还没有复制过词条。复制的提示词会自动出现在这里。';
-  /* 条数长在页签徽标上（说的就是那一格里有多少条）；这行只留"正在读取"这类真状态，
-     空着就不占位（CSS :empty）。原先它和栏头那份「N 条」是同一个数字的第二遍。 */
-  if (status) status.textContent = fav && favoritesRequest ? '正在读取跨法典收藏…'
+  const empty = items.length || (fav && (favoritesRequest || favoriteFilter)) ? ''
+    : !fav ? '还没有复制过词条。复制的提示词会自动出现在这里。'
+      : favoritesFailed && !favorites?.entries.length ? '收藏加载失败，刷新页面重试。'
+        : matchedFavorites ? '未找到匹配的收藏标题。' : '还没有收藏。点卡片标题旁的 ☆ 收藏词条。';
+  const status = fav && favoritesRequest ? '正在读取跨法典收藏…'
     : fav && favoritesFailed && favorites?.entries.length ? '部分来源未加载，重新进入收藏可重试' : '';
-  const inboxCount = relayScope().querySelector('#relayInboxCount');
-  if (inboxCount) {
-    const total = relayInbox().length;
-    inboxCount.textContent = total ? (total > 99 ? '99+' : String(total)) : '';
-  }
-  const mobileCount = relayScope().querySelector('#relayMobileSourceCount');
-  if (mobileCount) mobileCount.textContent = relayInbox().length ? `最近复制 ${relayInbox().length} · 收藏` : '复制过的词条会出现在这里';
-  /* 「清空最近复制」回到素材分区自己的「⋯」里：它的对象是这个货架，不是方案。 */
-  const clear = relayScope().querySelector('#tagRelayClear');
-  if (clear) {
-    clear.disabled = fav || relayInbox().length === 0;
-  }
+  sourceModel = { chips, total: items.length, count: inbox.length ? (inbox.length > 99 ? '99+' : String(inbox.length)) : '',
+    fav, finding, hits: fav && matchedFavorites ? items.length + ' 项' : '', empty, status, commands: sourceCommands };
+  const draw = () => panels.sources(sourceModel);
+  if (append) draw();
+  else renderRelayList(warehouseRoot, draw, { group: sourceMode, motion });
   scheduleShelfMeasure();
 }
 
 function renderRelayChrome() {
   const count = relayInbox().length;
+  const mobileCount = document.querySelector('#relayMobileSourceCount');
+  if (mobileCount) mobileCount.textContent = count ? `最近复制 ${count} · 收藏` : '复制过的词条会出现在这里';
   const badge = document.querySelector('#tagRelayCount');
   if (badge) {
     badge.hidden = count === 0;
@@ -600,26 +522,7 @@ function renderRelayChrome() {
      而同一个素材数还同时出现在浮钮角标和素材页签上，一共三处。 */
 }
 
-function bindWarehouse() {
-  if (!warehouseRoot) return;
-  const find = warehouseRoot.querySelector('#relayFavoriteFind');
-  const query = warehouseRoot.querySelector('#relayFavoriteQuery');
-  warehouseRoot.querySelector('#relayFavoriteFindBtn').addEventListener('click', () => setFavoriteFind(find.hidden));
-  query.addEventListener('compositionstart', () => { favoriteComposing = true; });
-  query.addEventListener('input', event => {
-    if (!find.hidden && !favoriteComposing && !event.isComposing) void filterShelfFavorites({ edited: true });
-  });
-  query.addEventListener('compositionend', () => {
-    favoriteComposing = false;
-    if (!find.hidden) void filterShelfFavorites({ edited: true });
-  });
-  warehouseRoot.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || find.hidden) return;
-    event.stopPropagation();
-    if (event.defaultPrevented || event.isComposing || favoriteComposing || event.keyCode === 229) return;
-    event.preventDefault();
-    setFavoriteFind(false);
-  });
+function bindMobileDrawer() {
   mobileShelfQuery = window.matchMedia('(max-width:600px)');
   const mobileToggle = warehouseRoot.querySelector('#relayMobileSources');
   mobileToggle?.addEventListener('click', () => setMobileShelf(mobileToggle.getAttribute('aria-expanded') !== 'true'));
@@ -627,6 +530,7 @@ function bindWarehouse() {
     const drawer = warehouseRoot.querySelector('#relaySourceDrawer');
     const focusHidden = mobileShelfQuery.matches && drawer?.contains(document.activeElement);
     setMobileShelf(false, focusHidden);
+    if (!mobileShelfQuery.matches) mountShelf();
     if (!mobileShelfQuery.matches && document.activeElement === mobileToggle) warehouseRoot.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
   });
   relayScope().addEventListener('focusin', event => {
@@ -635,7 +539,7 @@ function bindWarehouse() {
   });
   relayScope().addEventListener('keydown', event => {
     if (event.defaultPrevented || event.key !== 'Escape' || !mobileShelfQuery.matches || !warehouseRoot.classList.contains('is-mobile-open')) return;
-    if (!warehouseRoot.querySelector('#relaySourceMenu')?.hidden) return;
+    if (warehouseRoot.querySelector('#relaySourceMenu:not([hidden])')) return;
     event.preventDefault(); event.stopPropagation(); setMobileShelf(false, true);
   });
   document.addEventListener('pointerdown', event => {
@@ -646,17 +550,15 @@ function bindWarehouse() {
     setFavoriteFind(false, false);
     if (favoritesRequest) resetFavorites();
   });
-  for (const id of ['#relaySourceList', '#relaySourcePanel']) {
-    warehouseRoot.querySelector(id).addEventListener('scroll', scheduleMoreFavorites, { passive: true });
-  }
-  warehouseRoot.querySelector('#relaySourceList').addEventListener('focusin', scheduleMoreFavorites);
   setMobileShelf(false);
-  /* 货架默认收起（is-peek），只露前两行；这颗钮来回切。 */
-  const zone = warehouseRoot;
-  const shelfToggle = relayScope().querySelector('#relayShelfToggle');
-  if (shelfToggle && zone) {
-    shelfToggle.addEventListener('click', toggleShelf);
-  }
+}
+
+function bindWarehouse() {
+  warehouseRoot.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !finding || event.defaultPrevented || event.isComposing) return;
+    event.preventDefault(); event.stopPropagation();
+    setFavoriteFind(false);
+  });
   relayScope().addEventListener('relayclose', finishShelfMotion);
   window.addEventListener('resize', resetShelfMeasure);
   window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', finishShelfMotion);
@@ -668,23 +570,6 @@ function bindWarehouse() {
   }).observe(warehouseRoot.querySelector('#relaySourceList'));
   document.fonts?.ready.then(resetShelfMeasure);
   document.fonts?.addEventListener('loadingdone', resetShelfMeasure);
-  for (const button of warehouseRoot.querySelectorAll('[data-relay-source]')) {
-    button.addEventListener('click', () => setSourceMode(button.dataset.relaySource));
-  }
-  warehouseRoot.querySelector('.tag-relay-source-tabs')?.addEventListener('keydown', event => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    const tabs = [...warehouseRoot.querySelectorAll('[data-relay-source]')];
-    if (!tabs.length) return;
-    const current = Math.max(0, tabs.indexOf(document.activeElement));
-    const next = event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? tabs.length - 1
-        : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-    event.preventDefault();
-    setSourceMode(tabs[next].dataset.relaySource);
-    tabs[next].focus();
-  });
   /* 备份恢复、跨标签页，以及同页点星标（favorites.js 现在会发 emitFavoritesChanged）
      都走这一条；切页签时的重建是兜底，两者都留着。
      ⚠ scope 只接受 atlas / community，传别的会静默返回空函数。 */
@@ -693,21 +578,22 @@ function bindWarehouse() {
   });
   document.addEventListener('community:updated', invalidateFavorites);
   bindSourceMenu();
-  relayScope().querySelector('#tagRelayClear')?.addEventListener('click', async event => {
-    const count = relayInbox().length;
-    if (!count) return;
-    const accepted = await requestRelayAction({
-      title: '清空最近复制？',
-      message: `${count} 条素材会移出中转站，已有方案不会受影响。`,
-      confirmLabel: '确认清空',
-      danger: true,
-      trigger: relayScope().querySelector('#relaySourceMenuBtn'),
-    });
-    if (!accepted) return;
-    const result = await commitRelay(next => clearInbox(next), { changed: 'inbox' });
-    if (!result.ok) return;
-    toast('已清空最近复制', '✓');
+}
+
+async function clearRecent() {
+  const count = relayInbox().length;
+  if (!count) return;
+  const accepted = await requestRelayAction({
+    title: '清空最近复制？',
+    message: `${count} 条素材会移出中转站，已有方案不会受影响。`,
+    confirmLabel: '确认清空',
+    danger: true,
+    trigger: relayScope().querySelector('#relaySourceMenuBtn'),
   });
+  if (!accepted) return;
+  const result = await commitRelay(next => clearInbox(next), { changed: 'inbox' });
+  if (!result.ok) return;
+  toast('已清空最近复制', '✓');
 }
 
 /* 素材分区的「⋯」：和栏头那颗方案菜单同一套开合规矩（Esc / 方向键 / 点外部收起）。 */
@@ -777,35 +663,115 @@ function bindSourceMenu() {
 /* 分级开关由 ui.js 直接改内存 state，中转站收不到任何事件——必须由那边显式喊一声。
    收藏缓存一并作废：它按当时的锁态映射过 access 标记。 */
 export function refreshRelayAccess() {
+  if (!workspaceReady) return;
   settleRelayMotion();
   invalidateFavorites();
   renderWarehouse({ motion: false });
   refreshComposeAccess();
-  renderCompose({ motion: false });
 }
 
-export async function setupTagRelay() {
-  await setupRelayStore();
-  setupTagRelayRail();
+// 手机抽屉合拢时，隐藏列表让出开栏所需的主线程。点开抽屉或转到宽屏立即绘制。
+// 已经打开过或已经收栏时，迟到的空闲回调无事可做。
+let shelfBound = false, shelfPending = false;
+function mountShelf() {
+  if (!panels || shelfBound || !isRelayRailOpen()) return;
+  warehouseRoot.querySelector('#relaySourcePending')?.remove();
+  shelfBound = true;
+  renderWarehouse({ motion: false });
+  bindWarehouse();
+}
+function prepareShelf() {
+  if (!panels || shelfBound) return;
+  if (!warehouseRoot.querySelector('#relaySourceDrawer').hidden) { mountShelf(); return; }
+  if (shelfPending) return;
+  shelfPending = true;
+  const draw = () => { shelfPending = false; mountShelf(); };
+  requestAnimationFrame(() => {
+    if (window.requestIdleCallback) window.requestIdleCallback(draw, { timeout: 320 });
+    else requestAnimationFrame(draw);
+  });
+}
+
+// 入口按下就发起并行请求，和侧栏展开、编辑器布局重叠。收录复制不加载 Vue。
+let panels, panelRequest, moduleRequest;
+function requestPanels() {
+  if (moduleRequest) return moduleRequest;
+  moduleRequest = Promise.all([
+    import('../community/generated/relay.js'),
+    import('../community/generated/vue-runtime.js'),
+  ]).then(([module]) => module);
+  moduleRequest.catch(() => { moduleRequest = null; });
+  return moduleRequest;
+}
+function loadPanels(pressed) {
+  if (panels || panelRequest || (!pressed && !isRelayRailOpen())) return;
+  const scope = relayScope(), retry = scope.querySelector('#relayPanelRetry');
+  if (document.activeElement === retry) scope.querySelector('#tagRelayRailClose').focus({ preventScroll: true });
+  if (!retry.hidden) {
+    for (const hint of scope.querySelectorAll('.tag-relay-output-pending')) hint.textContent = '正在重新加载…';
+  }
+  retry.hidden = true;
+  panelRequest = requestPanels().then(({ mountRelay }) => {
+    // 请求在抬手前完成时，可先布置隐藏的输出和菜单。取消手势或收栏后放弃挂载。
+    if (!isRelayRailOpen() && !pressed?.()) return;
+    const views = mountRelay(scope);
+    attachComposePanels(views);
+    panels = views;
+    if (isRelayRailOpen()) prepareShelf();
+  }).catch(error => {
+    retry.hidden = false;
+    for (const hint of scope.querySelectorAll('.tag-relay-output-pending')) hint.textContent = '未能加载，请点上方的「重试加载」';
+    if (isRelayRailOpen()) void toastLoadFailure(error, '中转站面板加载失败，可重试。当前输入仍可编辑');
+  }).finally(() => { panelRequest = null; });
+}
+
+// 详情选词、挑画师也能直接加入当前方案；收栏时无需请求 Vue。
+function prepareWorkspace() {
+  if (workspaceReady) return;
   warehouseRoot = railPaneRoot('warehouse');
-  setComposeSyncListener(syncShelfInPlanMarks);
-  setupRelayCompose(railPaneRoot('compose'));
-  setRailPaneRenderers({ warehouse: renderWarehouse, compose: renderCompose });
-  if (!relayBound) {
-    relayBound = true;
-    bindWarehouse();
-    /* 状态变了由 store 广播：角标永远更新（它是入库唯一的即时反馈），
-       列表只打脏标记，等侧栏开着或切过去才真画。
-       ⚠ 编排页签上的块数同属「角标」：在素材页签点「加入方案」时 compose 不是当前
-       页签，flush() 会直接跳过，只有这里无条件跑才对得上「不切页签，计数体现在页签上」。 */
-    subscribeRelay((_, meta) => {
-      renderRelayChrome();
-      renderComposeCounters();
-      markRailDirty(meta?.changed || 'all');
+  relayScope().querySelector('#relayPanelRetry').onclick = () => loadPanels();
+  setupRelayCompose(railPaneRoot('compose'), storeReady);
+  bindMobileDrawer();
+  workspaceReady = true;
+}
+
+export function setupTagRelay() {
+  if (storeReady) return;
+  setupTagRelayRail();
+  storeReady = setupRelayStore().catch(error => {
+    console.warn('[relay] 初始化失败', error);
+    toast('未能读取中转站，打开后请检查方案', '!');
+  });
+  configureRelayCompose({ onSourcesChange: syncShelfInPlanMarks, prepare: prepareWorkspace });
+  const prepare = () => { requestPanels(); prepareWorkspace(); };
+  for (const id of ['#tagRelayBtn', '#tagRelayMenuLink']) {
+    const trigger = document.querySelector(id);
+    trigger?.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      prepare();
+      const { target, pointerId } = event;
+      loadPanels(() => target.hasPointerCapture(pointerId) || trigger.matches(':active'));
+    }, { passive: true });
+    trigger?.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') prepare();
     });
   }
-  relayState();
+  setRailPaneRenderers({
+    beforeOpen: prepare,
+    warehouse() {
+      prepareWorkspace();
+      loadPanels();
+      if (shelfBound) renderWarehouse();
+      else prepareShelf();
+    },
+    compose() { prepareWorkspace(); loadPanels(); renderCompose({ opening: true }); },
+  });
+  subscribeRelay((_, meta) => {
+    const changed = meta?.changed || 'all';
+    if (changed === 'all' || changed === 'inbox') renderRelayChrome();
+    // 方案与历史由 compose 自己订阅。写草稿时不重复重画编辑器。
+    if (workspaceReady && (changed === 'all' || changed === 'inbox')) markRailDirty('inbox');
+  });
   renderRelayChrome();
-  renderComposeCounters();
-  renderWarehouse();
+  if (isRelayRailOpen()) markRailDirty('all');
 }

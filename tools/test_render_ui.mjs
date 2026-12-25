@@ -1851,11 +1851,12 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.doesNotMatch(composeSource + editorSource, /window\.(?:prompt|confirm)\s*\(/);
   assert.doesNotMatch(indexSource, /data-rail-tab/);
   // 素材保持有类型的完整快照；只有主操作区可拖，移除按钮不借祖先拖拽。
-  assert.match(relaySource, /main\.draggable = !locked/);
-  assert.doesNotMatch(relaySource, /chip\.draggable = !locked/);
+  const sourcesVue = await readFile(new URL('../submissions-ui/src/relay/Sources.vue', import.meta.url), 'utf8');
+  assert.match(sourcesVue, /class="tag-relay-chip-main"[^>]*:draggable="!chip.locked"/);
+  assert.doesNotMatch(sourcesVue, /class="tag-relay-chip"[^>]*draggable/);
   assert.match(relaySource, /setData\(RELAY_SOURCE_MIME, JSON\.stringify\(entry\)\)/);
   const addSourceStart = composeSource.indexOf('export async function addSourceToPlan');
-  const addSourceEnd = composeSource.indexOf('function mergedTotal', addSourceStart);
+  const addSourceEnd = composeSource.indexOf('function livePlan', addSourceStart);
   assert.ok(addSourceStart >= 0 && addSourceEnd > addSourceStart);
   const addSourceBody = composeSource.slice(addSourceStart, addSourceEnd);
   const inserted = [], sourceMessages = [], warmed = [];
@@ -1906,28 +1907,33 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(editorSource, /reorderToken/);
   assert.match(composeSource, /fadian-relay-format/);
   assert.match(composeSource, /fadian-relay-join/);
-  assert.match(indexSource, /id="relayMenuEnableAll"/);
-  assert.match(indexSource, /id="relayMenuClearChannel"/);
+  const planMenuVue = await readFile(new URL('../submissions-ui/src/relay/PlanMenu.vue', import.meta.url), 'utf8');
+  assert.match(planMenuVue, /id="relayMenuEnableAll"/);
+  assert.match(planMenuVue, /id="relayMenuClearChannel"/);
   assert.match(relayCss, /\.relay-editor-input\.is-single-token::selection\{background:transparent/);
   assert.ok(
     relayCss.indexOf(':is(.relay-token,.relay-token-name).is-fold{--h:var(--accent)}')
       < relayCss.indexOf(':is(.relay-token,.relay-token-name,.relay-token-mult).is-up{--h:var(--relay-up)}'),
     '词组块默认色必须排在加权/减权色之前，确保加减权词组按方向着色',
   );
-  assert.match(indexSource, /id="relayOutputToggle"[\s\S]*<path d="m4 6 4 4 4-4"\/>/);
+  const [outputVue, segmentVue] = await Promise.all(['Output', 'Segment'].map(name =>
+    readFile(new URL(`../submissions-ui/src/relay/${name}.vue`, import.meta.url), 'utf8')));
+  assert.match(outputVue, /id="relayOutputToggle"[\s\S]*<path d="m4 6 4 4 4-4"\/>/);
   assert.match(composeSource, /createRelayEditor\(\{[\s\S]*onSourceDrop: addSourceToPlan/);
-  // footer 是 compose 的兄弟：格式/连接从整条 rail 取。
-  assert.match(composeSource, /bindSegment\(\[\.\.\.scope\.querySelectorAll\('\[data-format\]'\)\]/);
-  assert.match(composeSource, /bindSegment\(\[\.\.\.scope\.querySelectorAll\('\[data-join\]'\)\]/);
-  assert.equal((indexSource.match(/class="tag-relay-output-option-group"/g) || []).length, 2);
-  assert.equal((indexSource.match(/class="tag-relay-band"/g) || []).length, 2);
+  // footer 是 compose 的兄弟，两个分段都由输出面板绑定。
+  assert.match(outputVue, /kind="format"[\s\S]*@select="commands.format"/);
+  assert.match(outputVue, /kind="join"[\s\S]*@select="commands.join"/);
+  assert.match(segmentVue, /role="radio"[\s\S]*:aria-checked=[\s\S]*@keydown=/);
+  assert.equal((outputVue.match(/class="tag-relay-output-option-group"/g) || []).length, 2);
+  assert.equal(((indexSource + sourcesVue).match(/class="tag-relay-band"/g) || []).length, 2);
   assert.doesNotMatch(indexSource + relaySource, /tagRelayComposeCount|tagRelayRailCount/);
-  assert.match(indexSource, /id="relayInboxCount"/);
-  assert.match(indexSource, /id="relaySourceMenu"[\s\S]*id="tagRelayClear"/);
+  assert.match(sourcesVue, /id="relayInboxCount"/);
+  assert.match(sourcesVue, /id="relaySourceMenu"[\s\S]*id="tagRelayClear"/);
   const planMenuStart = indexSource.indexOf('id="relayPlanMenu"');
   const planMenuBlock = indexSource.slice(planMenuStart, indexSource.indexOf('</div>', planMenuStart));
-  assert.ok(planMenuStart > 0); assert.doesNotMatch(planMenuBlock, /tagRelayClear/);
-  assert.match(indexSource, /class="tag-relay-output"[\s\S]*id="relayHistoryToggle"[\s\S]*id="relayCopyHistory"[\s\S]*<\/footer>/);
+  assert.ok(planMenuStart > 0); assert.doesNotMatch(planMenuBlock + planMenuVue, /tagRelayClear/);
+  assert.match(indexSource, /class="tag-relay-output"[\s\S]*id="relayOutputMore"[\s\S]*id="relayCopyHistory"[\s\S]*<\/footer>/);
+  assert.match(outputVue, /id="relayHistoryToggle"[\s\S]*aria-controls="relayCopyHistory"/);
   assert.match(relayCss, /\.tag-relay-rail \.tag-relay-history\{[^}]*bottom:calc\(100% - 8px\)/);
   // 文本编辑面接收剩余高度；素材收起按实测两行，短视口允许整栏滚动。
   assert.match(relayCss, /\.tag-relay-plan-lane\.relay-editor\{[^}]*display:flex;flex-direction:column/);
@@ -1938,7 +1944,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(relayCss, /@media\s*\(max-height:480px\)\s*\{(?:(?!@media)[\s\S])*?\.relay-editor-surface\{[^}]*min-height:56px/);
   assert.match(relayCss, /\.tag-relay-rail \.tag-relay-zone-source\{[^}]*min-height:88px/);
   assert.match(relayCss, /\.tag-relay-primary:disabled,\.tag-relay-secondary:disabled/);
-  assert.match(relaySource, /tag-relay-chip-negative/);
+  assert.match(sourcesVue, /tag-relay-chip-negative/);
   assert.doesNotMatch(indexSource + composeSource, /relayLaneDrop/);
   assert.doesNotMatch(relaySource + relayCss, /is-relay-remove-target|松手移出方案/);
   assert.match(railSource, /matchMedia\('\(max-width:1240px\)'\)/);
@@ -1970,7 +1976,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(selectSource, /setAttribute\('aria-haspopup', 'listbox'\)/);
   assert.match(selectSource, /setAttribute\('role', 'listbox'\)/);
   assert.match(selectSource, /ArrowDown[\s\S]*ArrowUp[\s\S]*Home[\s\S]*End/);
-  assert.match(indexSource, /class="tag-relay-source-slider" aria-hidden="true"/);
+  assert.match(sourcesVue, /class="tag-relay-source-slider" aria-hidden="true"/);
   // 手机开栏聚焦关闭钮，不自动聚焦编辑器唤起软键盘。
   assert.match(railSource, /if \(overlayQuery\.matches\) \{\s*\(rail\.querySelector\('#tagRelayRailClose'\) \|\| rail\)\.focus\?\.\(\)/);
   assert.match(railSource, /const hasOpenInnerLayer = \(\) => \[[\s\S]*#relayCopyHistory[\s\S]*cancelRelayAction\(\);[\s\S]*if \(hasOpenInnerLayer\(\)\) return/);

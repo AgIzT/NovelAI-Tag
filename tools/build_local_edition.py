@@ -383,10 +383,10 @@ def create_local_site(product: Path):
     composer = site / "assets/community/compose-entry.js"
     composer.parent.mkdir(exist_ok=True)
     composer.write_text("export function initCommunityComposer() {}\n", encoding="utf-8")
-    # 本地收藏与在线版共用面板。只带这两个静态模块，不开放账号、投稿和同步入口。
+    # 本地收藏和中转站与在线版共用面板，账号、投稿和同步入口仍然排除。
     generated = Path("assets/community/generated")
     (site / generated).mkdir()
-    for name in ("favorites.js", "vue-runtime.js"):
+    for name in ("favorites.js", "relay.js", "vue-runtime.js"):
         shutil.copy2(ROOT / "site" / generated / name, site / generated / name)
     # index.html 用 /favicon.ico 给不认 SVG 图标的浏览器兜底。
     shutil.copy2(ROOT / "site" / "favicon.ico", site / "favicon.ico")

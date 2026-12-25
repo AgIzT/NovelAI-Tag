@@ -17,13 +17,17 @@ import { createSelectMenu } from './select-menu.js';
 
 export const RELAY_SOURCE_MIME = 'application/x-relay-source';
 const FORMAT_PREF_KEY = 'fadian-relay-format', JOIN_PREF_KEY = 'fadian-relay-join';
-let refs, editor, picker, ready;
+let refs, editor, picker, ready, panels, outputModel;
+let planOptions = [], planActions, menuModel;
+let translationsPending = false;
 let mobileOutputQuery, closeMobileOutput = () => {};
 let shelfSyncListener = () => {};
+let prepareEditor;
 let activeId = '', loading = false, outputFormat = 'nai', joinMode = 'comma';
 let latest = { positive: '', negative: '' };
-export function setComposeSyncListener(listener) {
-  shelfSyncListener = typeof listener === 'function' ? listener : () => {};
+export function configureRelayCompose({ onSourcesChange, prepare }) {
+  shelfSyncListener = onSourcesChange;
+  prepareEditor = prepare;
 }
 export function activeChannel() {
   return editor ? editor.getSession().channel : 'positive';
@@ -49,7 +53,10 @@ function warmTranslations(codexId) {
   const id = String(codexId || '');
   if (requestedZh.has(id)) return;
   requestedZh.add(id); void loadTagZh(id).then(() => {
-    if (isRelayRailOpen() && isTagZhEnabled()) editor?.render();
+    if (isTagZhEnabled()) {
+      translationsPending = !isRelayRailOpen();
+      if (!translationsPending) editor?.render();
+    }
   }).finally(() => {
     // 保留在途/重绘重入守卫；临时失败交还给下一次打开或加入素材，冷却由 loader 统一管理。
     if (!isTagZhComplete(id)) requestedZh.delete(id);
@@ -59,7 +66,7 @@ function warmComposeTranslations() {
   if (!editor || !isRelayRailOpen() || !isTagZhEnabled()) return;
   const session = editor.getSession(), value = session[session.channel];
   // 空栏和折叠块只显示原文或项数；出现普通 tag 时才需要对照表。
-  if (!value || !tokens(value.text).some(token => !value.folds.has(token.fold))) return;
+  if (!value || !editor.getChannelTokens().some(token => !value.folds.has(token.fold))) return;
   warmTranslations(state.codex?.id);
   for (const fold of value.folds.values()) if (!snapshotLocked(fold)) warmTranslations(fold.codexId);
 }
@@ -88,7 +95,7 @@ function openPlan(plan) {
   activeId = plan.id; loading = true;
   try { editor.loadPlan(draft.plan); } finally { loading = false; }
   warmComposeTranslations();
-  renderOutput(); renderManager(); renderSaveState();
+  renderOutput(draft.plan); renderManager(); renderSaveState();
 }
 function editorChanged(meta = {}) {
   if (refs && refs.lane.contains(refs.inlineAction)) cancelRelayAction();
@@ -100,7 +107,7 @@ function editorChanged(meta = {}) {
     scheduleDraftSave(draft);
     renderSaveState();
   }
-  warmComposeTranslations(); renderOutput();
+  warmComposeTranslations(); renderOutput(currentDraft()?.plan);
 }
 async function saveDraft(draft) {
   clearTimeout(draft.timer); draft.timer = 0;
@@ -185,61 +192,93 @@ async function saveDraftAsCopy(draft) {
 }
 function renderSaveState() {
   if (!refs) return;
-  const draft = currentDraft();
-  refs.saveState.replaceChildren();
-  const storageIssue = getRelayStorageIssue();
+  const draft = currentDraft(), storageIssue = getRelayStorageIssue();
   const issue = storageIssue === 'rollback' ? storageIssue : draft?.issue || storageIssue;
-  /* 正常逐字保存不插入状态行，避免每次输入把正文与光标上下推移。 */
-  refs.saveState.hidden = !issue;
-  if (refs.saveState.hidden) return;
-  refs.saveState.append(element('span', '', issue === 'rollback'
-    ? '保存结果未能确认。先手动复制本页输入，再点「重新加载页面」检查方案。' : issue === 'conflict' || issue === 'missing-plan'
-    ? '另一页面已更新方案，本页输入已保留' : issue ? '尚未保存，输入仍在本页' : '正在保存…'));
-  const action = (label, run) => {
-    const button = element('button', '', label); button.type = 'button'; button.onclick = run; refs.saveState.append(button);
-  };
-  if (!issue) return;
-  if (issue === 'rollback') { action('重新加载页面', () => window.location.reload()); return; }
-  if (!['conflict', 'missing-plan'].includes(issue)) action('重试保存', async () => {
-    if (getRelayStorageIssue() === 'rollback') { renderSaveState(); return; }
-    await initializeRelay();
-    if (getRelayStorageIssue() === 'rollback') { renderSaveState(); return; }
-    if (draft) draft.issue = ''; await flushCompose(); renderSaveState();
-  });
-  action('另存副本', async () => { if (draft) await saveDraftAsCopy(draft); });
-  if (issue === 'conflict' || issue === 'missing-plan') action('载入已保存版本', async () => {
-    if (!await requestRelayAction({ title: '放弃本页未保存输入？', message: '载入另一页面保存的版本。', confirmLabel: '载入', danger: true })) return;
-    if (getRelayStorageIssue() === 'rollback') { renderSaveState(); return; }
-    drafts.delete(activeId); openPlan(getPlan(relayState(), activeId) || getActivePlan(relayState()));
-  });
+  // 正常逐字保存不插入状态行，不让输入框和光标上下跳。
+  if (!issue) {
+    if (!refs.saveState.hidden) {
+      refs.saveState.hidden = true;
+      if (panels) panels.save(null);
+      else refs.saveState.replaceChildren();
+    }
+    return;
+  }
+  const conflict = issue === 'conflict' || issue === 'missing-plan';
+  const message = issue === 'rollback'
+    ? '保存结果未能确认。先手动复制本页输入，再点「重新加载页面」检查方案。'
+    : conflict ? '另一页面已更新方案，本页输入已保留' : '尚未保存，输入仍在本页';
+  const actions = [];
+  const action = (label, run) => actions.push({ label, run });
+  if (issue === 'rollback') {
+    action('重新加载页面', () => window.location.reload());
+  } else {
+    if (!conflict) action('重试保存', async () => {
+      if (getRelayStorageIssue() === 'rollback' || currentDraft() !== draft) { renderSaveState(); return; }
+      const previousIssue = draft?.issue;
+      await initializeRelay();
+      if (getRelayStorageIssue() === 'rollback' || currentDraft() !== draft || draft?.issue !== previousIssue) {
+        renderSaveState(); return;
+      }
+      if (draft) draft.issue = '';
+      await flushCompose(); renderSaveState();
+    });
+    action('另存副本', async () => { if (draft && currentDraft() === draft) await saveDraftAsCopy(draft); });
+    if (conflict) action('载入已保存版本', async () => {
+      if (!draft || currentDraft() !== draft) return;
+      const generation = draft.generation;
+      if (!await requestRelayAction({ title: '放弃本页未保存输入？', message: '载入另一页面保存的版本。', confirmLabel: '载入', danger: true })) return;
+      if (getRelayStorageIssue() === 'rollback' || currentDraft() !== draft || draft.generation !== generation) {
+        renderSaveState(); return;
+      }
+      drafts.delete(activeId); openPlan(getPlan(relayState(), activeId) || getActivePlan(relayState()));
+    });
+  }
+  refs.saveState.hidden = false;
+  if (panels) { panels.save({ message, actions }); return; }
+  // 等待模块或网络失败时也要能救回未保存的草稿。
+  refs.saveState.replaceChildren(element('span', '', message), ...actions.map(({ label, run }) => {
+    const button = element('button', '', label); button.type = 'button'; button.onclick = run;
+    return button;
+  }));
 }
 function syncStoredState(_, meta = {}) {
   if (!editor) return;
+  if (meta.changed === 'inbox') return;
+  if (meta.changed === 'history') { renderHistory(); return; }
   const draft = currentDraft(), stored = getPlan(relayState(), activeId);
   if (!draft) openPlan(getActivePlan(relayState()));
   else if (!draft.saving && (!stored || stored.revision !== draft.revision)) {
     if (draft.dirty) { draft.issue = stored ? 'conflict' : 'missing-plan'; renderSaveState(); }
     else { drafts.delete(activeId); openPlan(stored || getActivePlan(relayState())); }
   }
-  renderManager(); renderHistory(); renderSaveState();
+  renderManager(); renderSaveState();
+  if (meta.changed !== 'plan') renderHistory();
   if (meta.source !== 'local') renderOutput();
 }
-function renderManager() {
+function renderManager({ restore = false } = {}) {
   if (!picker) return;
   const plans = relayState().plans;
-  picker.setOptions(plans.map(plan => ({ value: plan.id, label: plan.name })));
+  // 输入自动保存只改正文和 revision，不重建列表或打断键盘选项。
+  if (planOptions.length !== plans.length || plans.some((plan, i) =>
+    plan.id !== planOptions[i].value || plan.name !== planOptions[i].label)) {
+    planOptions = plans.map(plan => ({ value: plan.id, label: plan.name }));
+    picker.setOptions(planOptions);
+    refs.planSelect.replaceChildren(...planOptions.map(({ label, value }) => {
+      const option = element('option', '', label); option.value = value; return option;
+    }));
+  } else if (!restore && refs.planSelect.value === activeId) return;
   picker.setValue(activeId);
-  refs.planSelect.replaceChildren(...plans.map(plan => {
-    const option = element('option', '', plan.name); option.value = plan.id; return option;
-  }));
   refs.planSelect.value = activeId;
 }
 async function switchPlan(id) {
-  if (!await flushCompose()) { renderManager(); return; }
+  if (!await flushCompose()) { renderManager({ restore: true }); return; }
   const result = await commitRelay(next => setActivePlan(next, id), { changed: 'plan' });
   if (result.ok) openPlan(getPlan(relayState(), id));
+  else renderManager({ restore: true });
 }
 export async function addSourceToPlan(entry, options = {}) {
+  // 从详情选段或挑画师加入时，用户可能从未打开过侧栏。
+  if (!editor) prepareEditor?.();
   if (ready) await ready;
   if (!editor || !entry || snapshotLocked(entry)) { toast('该素材当前无法加入方案', '!'); return null; }
   if (entry.channel === 'character-negative') { toast('角色负面不能加入方案，复制后粘贴到对应角色的负面栏', '!'); return null; }
@@ -251,61 +290,93 @@ export async function addSourceToPlan(entry, options = {}) {
   }
   return result;
 }
-function mergedTotal(records = []) { return records.reduce((sum, item) => sum + item.dropped, 0); }
-function mergedNote(node, label, records = []) {
-  node.textContent = label;
-  const total = mergedTotal(records); if (!total) return;
-  const detail = records.map(record => record.token).slice(0, 6).join('、');
-  const button = element('button', 'tag-relay-merged', `${label ? ' · ' : ''}已合并 ${total} 条重复`);
-  button.type = 'button'; button.title = detail; button.onclick = () => toast(`已合并重复：${detail}`); node.append(button);
-}
 function livePlan() { return planForSession(currentDraft()?.plan || {}, editor.getSnapshot(), { gc: false }); }
-function compiledChannel(channel) {
-  return compilePlanChannel(livePlan(), channel, { dedupe: editor.getSession().dedupe, isLocked: snapshotLocked, target: outputFormat, joinMode });
+
+const outputCommands = {
+  copy: copyOutput,
+  explain: detail => toast(`已合并重复：${detail}`),
+  dedupe: enabled => editor.setDedupe(enabled),
+  format(value) {
+    if (!Object.hasOwn(FORMAT_LABELS, value)) return;
+    outputFormat = value;
+    writePreference(FORMAT_PREF_KEY, value, { announce: false });
+    renderOutput();
+  },
+  join(value) {
+    if (!Object.hasOwn(JOIN_LABELS, value)) return;
+    joinMode = value;
+    writePreference(JOIN_PREF_KEY, value, { announce: false });
+    renderOutput();
+  },
+  history() {
+    refs.history.hidden = !refs.history.hidden;
+    renderHistory();
+    if (mobileOutputQuery?.matches && !refs.history.hidden) {
+      closeMobileOutput();
+      refs.historyClose.focus({ preventScroll: true });
+    }
+  },
+};
+
+function presentOutput() {
+  if (!panels || !outputModel) return;
+  panels.output({ ...outputModel, historyCount: relayState().history.length,
+    historyOpen: !refs.history.hidden, commands: outputCommands });
 }
+
+export function attachComposePanels(views) {
+  panels = views;
+  const focused = refs.saveState.contains(document.activeElement) ? document.activeElement?.textContent : '';
+  refs.saveState.replaceChildren();
+  renderSaveState();
+  if (focused) [...refs.saveState.querySelectorAll('button')].find(button => button.textContent === focused)?.focus({ preventScroll: true });
+  panels.planMenu(menuModel);
+  planActions.bindBackup();
+  renderHistory();
+}
+
 export function renderComposeCounters() {
   if (!refs || !editor) return;
   const session = editor.getSession(), current = session[session.channel];
-  const list = tokens(current.text);
+  const list = editor.getChannelTokens();
   const disabled = list.filter(t => t.off && !(t.fold && snapshotLocked(current.folds.get(t.fold)))).length;
   const channelLabel = session.channel === 'positive' ? '正向' : '负面';
   refs.planStats.textContent = disabled ? `已停用 ${disabled} 项` : '';
   if (refs.enableAllBtn) refs.enableAllBtn.hidden = !disabled;
   if (refs.clearChannelBtn) refs.clearChannelBtn.hidden = !list.length;
-  if (refs.menuEnableAll) {
-    refs.menuEnableAll.hidden = !disabled;
-    refs.menuEnableAll.textContent = disabled ? `全部启用（${disabled}）` : '全部启用';
-  }
-  if (refs.menuClearChannel) {
-    refs.menuClearChannel.hidden = !list.length;
-    refs.menuClearChannel.textContent = `清空当前${channelLabel}`;
+  if (!menuModel || menuModel.disabled !== disabled || menuModel.hasContent !== Boolean(list.length)
+    || menuModel.channelLabel !== channelLabel) {
+    menuModel = { disabled, hasContent: Boolean(list.length), channelLabel, commands: planActions };
+    panels?.planMenu(menuModel);
   }
 }
-function renderOutput() {
+function renderOutput(plan) {
   if (!refs || !editor) return;
-  const positive = compiledChannel('positive'), negative = compiledChannel('negative');
+  // 输入时复用刚生成的规范草稿。复制、撤权等独立入口重新取当前快照。
+  plan ??= livePlan();
+  const dedupe = editor.getSession().dedupe;
+  const compile = channel => {
+    const { text, tokens, merged } = compilePlanChannel(plan, channel, { dedupe, isLocked: snapshotLocked, target: outputFormat, joinMode });
+    return { text, count: tokens.length, merged };
+  };
+  const positive = compile('positive'), negative = compile('negative');
   latest = { positive: positive.text, negative: negative.text };
-  refs.positiveOut.value = latest.positive; refs.negativeOut.value = latest.negative;
-  mergedNote(refs.positiveMeta, `${positive.tokens.length} 段 · ${latest.positive.length} 字符`, positive.merged);
-  mergedNote(refs.negativeMeta, `${negative.tokens.length} 段 · ${latest.negative.length} 字符`, negative.merged);
-  refs.copyPositive.disabled = !latest.positive; refs.copyNegative.disabled = !latest.negative;
-  refs.copyAll.disabled = !latest.positive && !latest.negative;
-  refs.copyAll.classList?.toggle('is-redundant', Boolean(latest.positive && !latest.negative));
-  refs.copyNegative.classList?.toggle('is-redundant', !latest.negative);
-  refs.copyPositiveHint.textContent = latest.positive ? `${positive.tokens.length} 个正向 tag` : '还没有正向内容';
-  refs.outputSummary.textContent = `${FORMAT_LABELS[outputFormat]} · ${JOIN_LABELS[joinMode]}`;
-  refs.dedupe.checked = editor.getSession().dedupe;
-  const merged = [...positive.merged, ...negative.merged];
-  refs.outputNote.hidden = !mergedTotal(merged); mergedNote(refs.outputNote, '', merged);
+  outputModel = { positive, negative, dedupe, format: outputFormat, join: joinMode, formats: FORMAT_LABELS, joins: JOIN_LABELS };
+  refs.copyPositive.disabled = !positive.text;
+  refs.copyPositiveHint.textContent = positive.text ? `${positive.count} 个正向 tag` : '还没有正向内容';
+  presentOutput();
   renderComposeCounters();
   shelfSyncListener();
 }
 export function refreshComposeAccess() {
   dismissToast({ clear: true }); editor?.refreshAccess(); renderOutput(); renderHistory();
 }
-export function renderCompose() {
+export function renderCompose({ opening = false } = {}) {
   if (!editor) return;
-  syncStoredState(); warmComposeTranslations(); editor.render(); renderOutput();
+  warmComposeTranslations();
+  // loadPlan 已画好正文，尺寸由网格适配。收栏时到达的译名要在重开时补画。
+  if (!opening || translationsPending) { translationsPending = false; editor.render(); }
+  if (!refs.history.hidden) renderHistory();
 }
 function safeSnapshot(plan, channels) {
   const safe = structuredClone(plan);
@@ -342,59 +413,36 @@ function historyText(record) {
   return record.channel === 'positive' ? record.positive : record.channel === 'negative' ? record.negative
     : [record.positive, record.negative && `Negative:\n${record.negative}`].filter(Boolean).join('\n\n');
 }
-function renderHistory() {
-  if (!refs) return;
-  const history = relayState().history;
-  refs.historyStatus.textContent = history.length ? String(history.length) : '';
-  refs.historyList.replaceChildren(); refs.historyClear.disabled = !history.length;
-  if (refs.history.hidden) return;
-  if (!history.length) { refs.historyList.append(element('p', 'tag-relay-history-empty', '还没有成品记录')); return; }
-  for (const record of history) {
-    const card = element('article', 'tag-relay-history-card'), locked = historyLocked(record);
-    card.dataset.historyId = record.id;
-    card.append(element('b', '', locked ? record.snapshotComplete ? '内容已锁定' : '记录缺少完整快照' : record.label));
-    if (locked) { card.append(element('p', 'tag-relay-history-locked', record.snapshotComplete
-      ? '当前权限下不可查看、复制或恢复' : '无法核验原内容，不能查看、复制或恢复')); refs.historyList.append(card); continue; }
-    card.append(element('p', '', historyText(record)));
-    const actions = element('div', 'tag-relay-history-actions');
-    const copy = element('button', '', '再次复制'); copy.type = 'button';
-    copy.onclick = async () => {
-      if (historyLocked(record)) { refreshComposeAccess(); return; }
-      await copyText(historyText(record), '已复制成品记录', copy, { convert: false, promptCopy: true, sampleCount: false,
-        accessGuard: () => !historyLocked(record), onAccessBlocked: () => refreshComposeAccess() });
-    };
-    const restore = element('button', '', '恢复为新方案'); restore.type = 'button';
-    restore.onclick = async () => {
-      if (historyLocked(record) || !await flushCompose()) return;
-      const result = await commitRelay(next => restoreHistoryAsPlan(next, record.id, { isLocked: snapshotLocked }), { changed: 'plan' });
-    if (result.ok && result.result) {
-      refs.history.hidden = true;
-      refs.historyToggle.setAttribute('aria-expanded', 'false');
-      openPlan(getActivePlan(relayState()));
-      (mobileOutputQuery?.matches ? refs.moreToggle : refs.historyToggle)?.focus({ preventScroll: true });
-    }
-    };
-    actions.append(copy, restore); card.append(actions); refs.historyList.append(card);
+async function copyHistory(id, trigger) {
+  const record = relayState().history.find(item => item.id === id);
+  if (!record || historyLocked(record)) { refreshComposeAccess(); return; }
+  await copyText(historyText(record), '已复制成品记录', trigger, { convert: false, promptCopy: true, sampleCount: false,
+    accessGuard: () => !historyLocked(record), onAccessBlocked: () => refreshComposeAccess() });
+}
+async function restoreHistory(id) {
+  const record = relayState().history.find(item => item.id === id);
+  if (!record || historyLocked(record) || !await flushCompose()) return;
+  const result = await commitRelay(next => restoreHistoryAsPlan(next, id, { isLocked: snapshotLocked }), { changed: 'plan' });
+  if (result.ok && result.result) {
+    refs.history.hidden = true;
+    renderHistory();
+    openPlan(getActivePlan(relayState()));
+    (mobileOutputQuery?.matches ? refs.moreToggle : refs.historyToggle)?.focus({ preventScroll: true });
   }
 }
-function bindSegment(buttons, apply, { initialValue, dataKey } = {}) {
-  const select = (button, { persist = false } = {}) => {
-    buttons.forEach(other => { const selected = other === button; other.setAttribute('aria-checked', String(selected)); other.tabIndex = selected ? 0 : -1; });
-    const group = button.closest('.tag-relay-segment');
-    group.style.setProperty('--seg-n', String(buttons.length)); group.style.setProperty('--seg-i', String(buttons.indexOf(button)));
-    apply(button, persist); renderOutput();
-  };
-  buttons.forEach((button, index) => {
-    button.onclick = () => select(button, { persist: true });
-    button.onkeydown = event => {
-      const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
-      const target = event.key === 'Home' ? buttons[0] : event.key === 'End' ? buttons.at(-1) : step ? buttons[(index + step + buttons.length) % buttons.length] : null;
-      if (target) { event.preventDefault(); select(target, { persist: true }); target.focus(); }
-    };
+function renderHistory() {
+  if (!refs || !panels) return;
+  const history = relayState().history;
+  presentOutput();
+  refs.historyClear.disabled = !history.length;
+  if (refs.history.hidden) { panels.history(null); return; }
+  // 只向视图暴露允许查看的摘要。操作时按 id 读取最新记录并再次核验。
+  const records = history.map(record => {
+    if (!historyLocked(record)) return { id: record.id, locked: false, label: record.label, text: historyText(record) };
+    return { id: record.id, locked: true, label: record.snapshotComplete ? '内容已锁定' : '记录缺少完整快照',
+      text: record.snapshotComplete ? '当前权限下不可查看、复制或恢复' : '无法核验原内容，不能查看、复制或恢复' };
   });
-  const initial = (initialValue && dataKey && buttons.find(button => button.dataset?.[dataKey] === initialValue))
-    || buttons.find(button => button.getAttribute('aria-checked') === 'true') || buttons[0];
-  if (initial) select(initial, { persist: false });
+  panels.history({ records, copy: copyHistory, restore: restoreHistory });
 }
 function setupMobileOutput(scope, q) {
   const panel = q('#relayOutputMore'), toggle = q('#relayOutputMoreToggle');
@@ -409,10 +457,7 @@ function setupMobileOutput(scope, q) {
   closeMobileOutput = () => { if (mobileOutputQuery.matches) setOpen(false); };
   toggle.onclick = () => {
     const open = toggle.getAttribute('aria-expanded') !== 'true';
-    if (open) {
-      refs.history.hidden = true;
-      refs.historyToggle.setAttribute('aria-expanded', 'false');
-    }
+    if (open && !refs.history.hidden) { refs.history.hidden = true; renderHistory(); }
     setOpen(open);
   };
   panel.addEventListener('click', event => {
@@ -422,7 +467,7 @@ function setupMobileOutput(scope, q) {
     if (event.defaultPrevented || event.key !== 'Escape' || !mobileOutputQuery.matches) return;
     if (!refs.history.hidden) {
       event.preventDefault(); event.stopPropagation();
-      refs.history.hidden = true; refs.historyToggle.setAttribute('aria-expanded', 'false');
+      refs.history.hidden = true; renderHistory();
       toggle.focus({ preventScroll: true });
     } else if (!panel.hidden) {
       event.preventDefault(); event.stopPropagation(); setOpen(false, true);
@@ -436,7 +481,7 @@ function setupMobileOutput(scope, q) {
   });
   scope.addEventListener('relayclose', () => {
     closeMobileOutput();
-    if (mobileOutputQuery.matches) { refs.history.hidden = true; refs.historyToggle.setAttribute('aria-expanded', 'false'); }
+    if (mobileOutputQuery.matches && !refs.history.hidden) { refs.history.hidden = true; renderHistory(); }
   });
   mobileOutputQuery.addEventListener('change', () => {
     const focusHidden = mobileOutputQuery.matches && panel.contains(document.activeElement);
@@ -479,10 +524,13 @@ async function runClearChannel(trigger) {
 }
 function setupPlanActions(scope, q) {
   const menu = q('#relayPlanMenu'), trigger = q('#relayPlanMenuBtn');
+  let focusLast = false;
   const close = () => { menu.hidden = true; trigger.setAttribute('aria-expanded', 'false'); };
+  scope.addEventListener('relayclose', close);
   const items = () => [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')]
     .filter(el => !el.hidden && (typeof getComputedStyle !== 'function' || getComputedStyle(el).display !== 'none'));
   const open = (last = false) => {
+    focusLast = last;
     menu.hidden = false; trigger.setAttribute('aria-expanded', 'true');
     (last ? items().at(-1) : items()[0])?.focus({ preventScroll: true });
   };
@@ -503,27 +551,31 @@ function setupPlanActions(scope, q) {
       : (current + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
     list[at].focus({ preventScroll: true });
   });
-  const run = (id, action) => {
-    const node = q(id);
-    if (!node) return;
-    node.onclick = async () => {
+  const actions = {
+    bindBackup() {
+      setupRelayBackup(scope, { beforeAction: flushCompose, afterRestore: () => openPlan(getActivePlan(relayState())) });
+      if (!menu.hidden && document.activeElement === trigger) open(focusLast);
+    },
+  };
+  const run = (name, action) => {
+    actions[name] = async () => {
       close();
-      // 菜单马上离场，先把焦点交回入口；命名表单会自行接过焦点。
       trigger.focus({ preventScroll: true });
-      if (await flushCompose()) await action();
+      const draft = currentDraft();
+      if (await flushCompose() && currentDraft() === draft && isRelayRailOpen()) await action();
     };
   };
-  run('#relayNewPlan', async () => {
+  run('create', async () => {
     const name = await requestRelayAction({ title: '新建方案', input: { label: '名称', value: '新方案' }, trigger });
     if (!name) return;
     const result = await commitRelay(next => createPlan(next, name), { changed: 'plan' });
     if (result.ok) openPlan(getActivePlan(relayState()));
   });
-  run('#relayDuplicatePlan', async () => {
+  run('duplicate', async () => {
     const id = activeId; const result = await commitRelay(next => copyPlan(next, id), { changed: 'plan' });
     if (result.ok) openPlan(getActivePlan(relayState()));
   });
-  run('#relayRenamePlan', async () => {
+  run('rename', async () => {
     const id = activeId, name = await requestRelayAction({ title: '重命名方案', input: { label: '名称', value: currentDraft().plan.name }, trigger });
     if (!name) return;
     const draft = drafts.get(id);
@@ -542,17 +594,17 @@ function setupPlanActions(scope, q) {
     if (draft.dirty) await saveDraft(draft);
     renderManager(); renderSaveState();
   });
-  run('#relayDeletePlan', async () => {
+  run('remove', async () => {
     const id = activeId;
     if (!await requestRelayAction({ title: '删除当前方案？', message: '删除后不能撤销。', confirmLabel: '删除', danger: true, trigger })) return;
     const result = await commitRelay(next => deletePlan(next, id), { changed: 'plan' });
     if (result.ok) { drafts.delete(id); openPlan(getActivePlan(relayState())); }
   });
-  run('#relayMenuEnableAll', runEnableAll);
-  run('#relayMenuClearChannel', () => runClearChannel(trigger));
-  setupRelayBackup(scope, { beforeAction: flushCompose, afterRestore: () => openPlan(getActivePlan(relayState())) });
+  run('enable', runEnableAll);
+  run('clear', () => runClearChannel(trigger));
+  return actions;
 }
-export function setupRelayCompose(root) {
+export function setupRelayCompose(root, initialization) {
   if (!root) return { render: () => {}, ready: Promise.resolve(), flush: async () => true };
   if (editor) return { render: renderCompose, ready, flush: flushCompose };
   const scope = root.closest('.tag-relay-rail') || root, q = selector => scope.querySelector(selector);
@@ -562,14 +614,14 @@ export function setupRelayCompose(root) {
   joinMode = Object.hasOwn(JOIN_LABELS, savedJoin) ? savedJoin : 'comma';
   refs = { lane: q('#relayPlanLane'), inlineAction: q('#relayInlineAction'),
     planStats: q('#relayPlanStats'), enableAllBtn: q('#relayEnableAllBtn'), clearChannelBtn: q('#relayClearChannelBtn'),
-    menuEnableAll: q('#relayMenuEnableAll'), menuClearChannel: q('#relayMenuClearChannel'),
-    dedupe: q('#relayDedupe'), planSelect: q('#relayPlanSelect'),
-    positiveOut: q('#relayPositiveOutput'), negativeOut: q('#relayNegativeOutput'), positiveMeta: q('#relayPositiveMeta'), negativeMeta: q('#relayNegativeMeta'),
-    copyPositive: q('#relayCopyPositive'), copyNegative: q('#relayCopyNegative'), copyAll: q('#relayCopyAll'), copyPositiveHint: q('#relayCopyPositiveHint'), moreToggle: q('#relayOutputMoreToggle'),
-    outputSummary: q('#relayOutputSummary'), outputNote: q('#relayOutputNote'), history: q('#relayCopyHistory'), historyList: q('#relayHistoryList'), historyToggle: q('#relayHistoryToggle'),
-    historyStatus: q('#relayHistoryStatus'), historyClear: q('#relayHistoryClear'), saveState: element('div', 'relay-save-state') };
+    planSelect: q('#relayPlanSelect'),
+    copyPositive: q('#relayCopyPositive'), copyPositiveHint: q('#relayCopyPositiveHint'), moreToggle: q('#relayOutputMoreToggle'),
+    history: q('#relayCopyHistory'), historyClose: q('#relayHistoryClose'),
+    get historyToggle() { return q('#relayHistoryToggle'); },
+    historyClear: q('#relayHistoryClear'), saveState: element('div', 'relay-save-state') };
   refs.saveState.setAttribute('role', 'status'); q('#relayPlanLane').before(refs.saveState);
   editor = createRelayEditor({ root: q('#relayPlanLane'), onChange: editorChanged, isLocked: snapshotLocked, translate, onSourceDrop: addSourceToPlan,
+    deferInitial: true,
     notify: (message, action) => toast(message, '', action),
     requestName: placement => requestRelayAction({ title: '折叠为词组', input: { label: '名称', value: '词组' }, confirmLabel: '折叠', toggle: true, ...placement }) });
   picker = createSelectMenu({ label: '当前方案', onChange: async id => { await switchPlan(id); } });
@@ -578,44 +630,24 @@ export function setupRelayCompose(root) {
   picker.button.setAttribute('aria-controls', 'relayPlanList');
   q('#relayPlanPicker').append(picker.element);
   refs.planSelect.onchange = async () => { await switchPlan(refs.planSelect.value); };
-  refs.dedupe.onchange = () => editor.setDedupe(refs.dedupe.checked);
-  bindSegment([...scope.querySelectorAll('[data-format]')], (button, persist) => {
-    outputFormat = button.dataset.format;
-    if (persist) writePreference(FORMAT_PREF_KEY, outputFormat, { announce: false });
-  }, { initialValue: outputFormat, dataKey: 'format' });
-  bindSegment([...scope.querySelectorAll('[data-join]')], (button, persist) => {
-    joinMode = button.dataset.join;
-    if (persist) writePreference(JOIN_PREF_KEY, joinMode, { announce: false });
-  }, { initialValue: joinMode, dataKey: 'join' });
-  q('#relayOutputToggle').onclick = event => {
-    const button = event.currentTarget, open = button.getAttribute('aria-expanded') !== 'true';
-    button.setAttribute('aria-expanded', String(open)); q('#relayOutputBoxes').hidden = !open;
-  };
-  q('#relayHistoryToggle').onclick = () => {
-    refs.history.hidden = !refs.history.hidden;
-    refs.historyToggle.setAttribute('aria-expanded', String(!refs.history.hidden)); renderHistory();
-    if (mobileOutputQuery?.matches && !refs.history.hidden) { closeMobileOutput(); q('#relayHistoryClose').focus({ preventScroll: true }); }
-  };
-  q('#relayHistoryClose').onclick = () => {
-    refs.history.hidden = true; refs.historyToggle.setAttribute('aria-expanded', 'false');
-    (mobileOutputQuery?.matches ? refs.moreToggle : refs.historyToggle)?.focus({ preventScroll: true }); renderHistory();
+  refs.historyClose.onclick = () => {
+    refs.history.hidden = true; renderHistory();
+    (mobileOutputQuery?.matches ? refs.moreToggle : refs.historyToggle)?.focus({ preventScroll: true });
   };
   refs.historyClear.onclick = async () => {
     if (await requestRelayAction({ title: '清空成品记录？', confirmLabel: '清空', danger: true })) await commitRelay(next => clearCopyHistory(next), { changed: 'history' });
   };
   refs.copyPositive.onclick = event => copyOutput('positive', event.currentTarget);
-  refs.copyNegative.onclick = event => copyOutput('negative', event.currentTarget);
-  refs.copyAll.onclick = event => copyOutput('both', event.currentTarget);
   if (refs.enableAllBtn) refs.enableAllBtn.onclick = runEnableAll;
   if (refs.clearChannelBtn) refs.clearChannelBtn.onclick = () => runClearChannel(refs.clearChannelBtn);
   setupMobileOutput(scope, q);
-  setupPlanActions(scope, q); openPlan(getActivePlan(relayState())); subscribeRelay(syncStoredState);
+  planActions = setupPlanActions(scope, q);
+  openPlan(getActivePlan(relayState())); subscribeRelay(syncStoredState);
   onTagZhChange(() => { warmComposeTranslations(); editor.render(); });
   root.addEventListener('focusout', async () => { await flushCompose(); });
   scope.addEventListener('relayclose', async () => { await flushCompose(); });
   document.addEventListener('visibilitychange', async () => { if (document.hidden) await flushCompose(); });
   window.addEventListener('beforeunload', event => { if ([...drafts.values()].some(d => d.dirty)) { event.preventDefault(); event.returnValue = ''; } });
-  ready = initializeRelay().then(() => { syncStoredState(); return editor; });
-  renderCompose();
+  ready = (initialization || initializeRelay()).then(() => editor);
   return { render: renderCompose, ready, flush: flushCompose };
 }

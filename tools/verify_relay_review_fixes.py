@@ -66,6 +66,10 @@ window.compose=await import('/assets/app/tag-relay-compose.js');
 await relayStore.setupRelayStore();
 window.composeHandle=compose.setupRelayCompose(document.querySelector('#tagRelayPaneCompose'));
 await composeHandle.ready;
+if (compose.attachComposePanels) {
+  const {mountRelay}=await import('/assets/community/generated/relay.js');
+  compose.attachComposePanels(mountRelay(document.querySelector('#tagRelayRail')));
+}
 window.ready=true;
 </script>""").encode("utf-8")
 
@@ -138,14 +142,15 @@ window.ready=true;
         wait_for(second, "lockReady", "real lock held in the second renderer")
         if not conflict:
             type_text(first, "positive", "click snapshot", replace=True)
-        first.eval("window.copyDone=false;window.copyResult=null;[...document.querySelectorAll('.relay-save-state button')].find(b=>b.textContent==='另存副本').onclick().then(result=>{window.copyResult=result;window.copyDone=true});true")
+        first.eval("""window.planCountBeforeCopy=relayStore.relayState().plans.length;
+          [...document.querySelectorAll('.relay-save-state button')].find(b=>b.textContent==='另存副本').click();true""")
         type_text(first, "positive", ", NEW-TAIL")
         type_text(first, "negative", "NEGATIVE-TAIL", replace=True)
         # The latest 160 ms debounce must run while copy is still blocked.
         time.sleep(.55)
         before = first.eval(SNAPSHOT)
         second.eval("releaseLock();true")
-        wait_for(first, "copyDone", "queued copy action returns")
+        wait_for(first, "relayStore.relayState().plans.length>planCountBeforeCopy", "queued copy is visible in the store")
         time.sleep(.75)
         after = first.eval(SNAPSHOT)
         complete_saved = any("NEW-TAIL" in p["positive"]["text"] and "NEGATIVE-TAIL" in p["negative"]["text"] for p in after["disk"]["plans"])
@@ -243,6 +248,7 @@ window.ready=true;
             first.command("Page.navigate", {"url": preview_url})
             wait_for(first, "Boolean(document.querySelector('[data-density]')?.onclick)", "actual app ready", timeout=30)
             first.eval("(async()=>{window.relayModel=await import('/assets/app/tag-relay-v4.js');window.relayStore=await import('/assets/app/tag-relay-store.js');window.compose=await import('/assets/app/tag-relay-compose.js');document.querySelector('#tagRelayBtn').click();return true})()")
+            wait_for(first, "!!document.querySelector('#relayImportBackup')", "actual relay panels ready")
             first.eval("if(localStorage.getItem(relayModel.TAG_RELAY_STORAGE_KEY)===null)localStorage.setItem(relayModel.TAG_RELAY_STORAGE_KEY,JSON.stringify(relayStore.relayState()));true")
             fault()
             result = outcome("relayStore.commitRelay(next=>relayModel.createPlan(next,'preview single action'),{changed:'plan'})")

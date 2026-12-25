@@ -312,13 +312,12 @@ export async function init() {
     document.body.classList.toggle('nsfw-unlocked', state.allowNsfw);
     state.allowR18g = state.allowNsfw && readPreference(R18G_STORAGE_KEY) === '1';
     document.body.classList.toggle('r18g-unlocked', state.allowR18g);
-    /* ⚠ 必须排在分级开关恢复之后：建栏时会立刻渲染一次「最近复制」，而 snapshotLocked 读的是
-       内存里的 state.allowNsfw / allowR18g。它原先在模块体里跑，早于这里，首屏那一版整列都会
-       被误判成锁定——之前只是被 store 里那次无条件的 pageshow 重载恰好盖住了。 */
-    await setupTagRelay();
+    // 分级偏好已就绪。先发起目录读取，中转站即使在等另一页的写锁也不能挡住首书。
+    const initialData = readInitialData();
+    setupTagRelay();
     applyDensity(readPreference(DENSITY_STORAGE_KEY), { render: false, persist: false });
     state.searchScope = normalizeSearchScope(readPreference(SEARCH_SCOPE_STORAGE_KEY));
-    const { codexes, media } = await readInitialData();
+    const { codexes, media } = await initialData;
     state.codexes = codexes;
     /* ⚠ 媒体域必须先就位：生日牌下一行就要拼封面地址。晚一步 baseUrl 还是空串，
        本机照样回退到同源 images/ 能出图，线上 Pages 不托管 images/，那张图就是 404。 */

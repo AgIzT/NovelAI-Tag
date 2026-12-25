@@ -30,18 +30,8 @@ export function setupRelayBackup(scope, { beforeAction = async () => true, after
   const binding = { beforeAction, afterRestore, busy: false };
   bindings.set(menu, binding);
 
-  const makeButton = (id, label) => {
-    const button = document.createElement('button');
-    button.className = 'ui-press';
-    button.type = 'button';
-    button.id = id;
-    button.setAttribute('role', 'menuitem');
-    button.textContent = label;
-    menu.append(button);
-    return button;
-  };
-  const exportButton = makeButton('relayExportBackup', '导出方案备份');
-  const importButton = makeButton('relayImportBackup', '恢复方案备份');
+  const exportButton = scope.querySelector('#relayExportBackup');
+  const importButton = scope.querySelector('#relayImportBackup');
   const fileInput = document.createElement('input');
   fileInput.type = 'file';
   fileInput.id = 'relayBackupFile';

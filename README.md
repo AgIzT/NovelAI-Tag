@@ -11,7 +11,7 @@
 - 🖼️ **图为主瀑布流**
 - 🔍 **中英实时搜索** + 中文可视化筛选器
 - ⚖️ **SD 权重转换**
-- 🧩 **主站按需加载**。首页和浏览使用原生 ES 模块。账号中心、「我要投稿」和「我的投稿」打开时分别加载，共用一份 Vue 3 运行时。管理后台另用独立产物。
+- 🧩 **主站按需加载**。首页和浏览使用原生 ES 模块。账号中心、收藏夹管理、中转站面板、「我要投稿」和「我的投稿」按需加载，共用一份 Vue 3 运行时。管理后台另用独立产物。
 - ✏️ **本地编辑模式**：直接增删词条、调整分类和图片
 
 「全站」同时搜索已解锁的法典和已公开的共创作品。「本书」只搜索当前打开的法典或社区绘集。关键词匹配标题、正向提示词和角色正向词，共创作品还匹配投稿人署名、创作说明和投稿标签。空格表示“同时满足”，双引号表示完整短语，`-词` 表示排除。点击“筛选”可按负面提示词、备注、作者、法典、类型、路径、图片或收藏状态查找。目录文字命中单独列在“相关目录”。
@@ -53,11 +53,11 @@
 
 ## 局部 Vue 开发
 
-管理后台、账号中心和两个投稿面板共用 Vue 3、JavaScript、Vite 和一份依赖锁文件。后台独立构建，主站三个入口一起编译为同源 ES 模块，Pages 直接发布 `site/`。主站仍是原生 ES 模块，本地预览直接读源码；线上读 `site/assets/dist/` 里的合并脚本，提交前运行 `node admin-ui/build-site.mjs` 生成。双击预览会核对对应产物，过期时自动重建，首次重建可能需要联网。提交时请同时保留源码和对应产物。
+管理后台和主站面板共用 Vue 3、JavaScript、Vite 和一份依赖锁文件。后台独立构建，主站各入口一起编译为同源 ES 模块，Pages 直接发布 `site/`。主站仍是原生 ES 模块，本地预览直接读源码；线上读 `site/assets/dist/` 里的合并脚本，提交前运行 `node admin-ui/build-site.mjs` 生成。双击预览会核对对应产物，过期时自动重建，首次重建可能需要联网。提交时请同时保留源码和对应产物。
 
 | 功能 | 源码 | 从仓库根构建 | 产物 |
 | --- | --- | --- | --- |
-| 账号中心、我要投稿、我的投稿 | `submissions-ui/src/account/`、`submissions-ui/src/composer/`、`submissions-ui/src/` | `node admin-ui/build.mjs --submissions` | `site/assets/community/generated/` 下的 `account.js`、`composer.js`、`my-submissions.js`、`vue-runtime.js` |
+| 账号中心、收藏夹管理、中转站、我要投稿、我的投稿 | `submissions-ui/src/account/`、`submissions-ui/src/favorites/`、`submissions-ui/src/relay/`、`submissions-ui/src/composer/`、`submissions-ui/src/` | `node admin-ui/build.mjs --submissions` | `site/assets/community/generated/` 下的 `account.js`、`favorites.js`、`relay.js`、`composer.js`、`my-submissions.js`、`vue-runtime.js` |
 | 管理后台 | `admin-ui/src/` | `node admin-ui/build.mjs` | `site/assets/admin2/generated/admin.js` |
 
 双击 `单项工具/共创联调预览.bat` 或选择「更多工具 → 20」，点「投稿」即可试投图片，或把图片拖进社区绘集。从成功页或侧栏进入「我的投稿」，点击整张卡片查看、修改或撤回。桌面点顶栏登录，手机从「更多」登录。演示邮箱可填 `demo@example.com`，验证码显示在预览终端。预览使用本机临时存储，适合验证游客和演示账号的操作。
@@ -76,7 +76,7 @@ tools/
   publish_data_r2.py  版本化 JSON 发布到 R2
   preview_server.py  本地预览服务
 admin-ui/          管理后台的 Vue 源码、浏览器回归用例和共用的构建脚本与锁文件
-submissions-ui/    账号中心和两个投稿面板的 Vue 组件、面板逻辑和浏览器回归用例
+submissions-ui/    账号中心、收藏夹管理、中转站和投稿面板的 Vue 组件、面板逻辑和浏览器回归用例
 site/              ← 部署的网站本体
   index.html       法典图鉴与社区绘集（/?c=community）
   strings.html     旧共创链接跳转，保留投稿与图片序号

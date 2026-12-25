@@ -46,7 +46,7 @@ const appendTokenText = (parent, rawText) => {
 
 /* 会话只存文本和旁路表。未引用的折叠记录暂不回收：浏览器撤销仍可能恢复它。 */
 export function createRelayEditor({ root, onChange = () => {}, isLocked = () => false, translate = () => '', onSourceDrop,
-  notify = () => {}, requestName = async () => '词组' }) {
+  notify = () => {}, requestName = async () => '词组', deferInitial = false }) {
   const session = { channel: 'positive', dedupe: true,
     positive: { text: '', folds: new Map() }, negative: { text: '', folds: new Map() } };
   const views = new Map();
@@ -109,9 +109,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     channels.append(channelButton);
     buttons.set(channel, channelButton);
     channelBadges.set(channel, { badge, total });
-    /* 外框加在新的一层 .relay-editor-frame 上，**不能加在 surface 上**：
-       surface 里 mirror 是 position:absolute;inset:0，给它加 padding 会让镜像层偏移、
-       与 textarea 的字符落点错开。外框只包一层，两层的排版参数一个都不动。 */
+    // 镜像和原生输入在同一网格，边框和补白只放在外框以保持两层字符落点一致。
     const frame = element('div', 'relay-editor-frame');
     const surface = element('div', 'relay-editor-surface');
     surface.id = `relayEditorSurface-${channel}`;
@@ -223,7 +221,17 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     paint();
   }
 
-  function currentToken(list = tokens(here().text)) {
+  // 每个通道只缓存当前原文的词法结果。权限、译名、重复和折叠正文仍按当前状态核验。
+  function getChannelTokens(channel = session.channel) {
+    const current = session[channel] || here(), surface = views.get(channel) || view();
+    if (surface.parsedText !== current.text) {
+      surface.parsedText = current.text;
+      surface.parsed = tokens(current.text);
+    }
+    return surface.parsed;
+  }
+
+  function currentToken(list = getChannelTokens()) {
     const input = view().input, a = input.selectionStart, b = input.selectionEnd;
     return list.find(t => a >= t.start && b <= t.end) || list.find(t => a >= t.start && a <= t.end) || null;
   }
@@ -237,19 +245,12 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     for (const channel of ['positive', 'negative']) {
       const pair = channelBadges.get(channel);
       if (!pair) continue;
-      const list = channel === session.channel && activeTokens ? activeTokens : tokens(session[channel].text);
+      const list = channel === session.channel && activeTokens ? activeTokens : getChannelTokens(channel);
       const total = list.length;
       const active = list.filter(t => !t.off).length;
       pair.badge.textContent = total ? String(active) : '';
       pair.total.textContent = total && active !== total ? `/${total}` : '';
     }
-  }
-
-  function syncHeight(v = view()) {
-    const scroll = v.surface.scrollTop;
-    v.input.style.height = '0px';
-    v.input.style.height = `${v.mirror.scrollHeight}px`;
-    v.surface.scrollTop = scroll;
   }
 
   function syncSelectionVisual(cur = currentToken()) {
@@ -271,7 +272,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   function paint() {
     const v = view();
     if (v.surface.classList.contains('is-composing')) return;
-    const { text, folds } = here(), list = tokens(text), cur = currentToken(list);
+    const { text, folds } = here(), list = getChannelTokens(), cur = currentToken(list);
     const duplicates = analyzeOutput(text, folds, { dedupe: session.dedupe, isLocked, parsed: list }).duplicateDetails;
     v.duplicates = duplicates;
     const fragment = document.createDocumentFragment();
@@ -344,12 +345,11 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     syncChannelBadges(list);
     paintPics(list);
     paintPanel(cur, duplicates);
-    syncHeight(v);
   }
 
   /* 保留原文分隔符（逗号、空格、换行）的原位调序，走单次 splice 维持原生 Ctrl+Z。 */
   function reorderToken(fromIndex, toIndex) {
-    const text = here().text, list = tokens(text);
+    const text = here().text, list = getChannelTokens();
     if (fromIndex < 0 || toIndex < 0 || fromIndex >= list.length || toIndex >= list.length || fromIndex === toIndex) return;
     const prefix = text.slice(0, list[0].start);
     const suffix = text.slice(list.at(-1).end);
@@ -438,7 +438,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       eye.addEventListener('click', event => {
         event.stopPropagation();
         if (commitPendingWeight) commitPendingWeight({ quiet: true, keepSelection: false });
-        const latest = tokens(here().text).find(item => item.fold === t.fold);
+        const latest = getChannelTokens().find(item => item.fold === t.fold);
         if (latest) toggleOffToken(latest, { fromStrip: true });
       });
       box.append(eye);
@@ -509,7 +509,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   /* 触屏点卡不聚焦输入框，免得只是想看图却弹出软键盘；面板照样按选区出。 */
   function selectFold(name, { focus = true } = {}) {
     if (commitPendingWeight) commitPendingWeight({ quiet: true, keepSelection: false });
-    const t = tokens(here().text).find(item => item.fold === name);
+    const t = getChannelTokens().find(item => item.fold === name);
     if (!t) return null;
     editingWeightStart = -1;
     commitPendingWeight = null;
@@ -753,12 +753,10 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   }
   function paintPanel(t, duplicates = view().duplicates) {
     if (view().selecting) return;
-    const wasHidden = panel.hidden;
     renderPanel(t, duplicates);
     syncSelectionVisual(t);
     markPics(t);
     if (peekAnchor && !peekAnchor.isConnected) hidePeek();
-    if (wasHidden !== panel.hidden) requestAnimationFrame(() => syncHeight());
   }
   function renderPanel(t, duplicates) {
     const selected = selectedFold();
@@ -772,7 +770,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       if (panel.childNodes.length) panel.replaceChildren();
       return;
     }
-    const list = tokens(here().text);
+    const list = getChannelTokens();
     const tokenIndex = t ? list.findIndex(item => item.start === t.start) : -1;
     const editingThisWeight = Boolean(t && editingWeightStart === t.start);
     if (!editingThisWeight) commitPendingWeight = null;
@@ -861,7 +859,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     }
     if (!locked) {
       const keepRange = Boolean(fold);
-      const tokenAt = start => tokens(here().text).find(item => item.start === start) || null;
+      const tokenAt = start => getChannelTokens().find(item => item.start === start) || null;
       const runWithLatest = (fn, { commitWeight = true } = {}) => () => {
         if (commitWeight && commitPendingWeight) commitPendingWeight({ keepSelection: false });
         else { editingWeightStart = -1; commitPendingWeight = null; }
@@ -872,14 +870,14 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
         const order = element('span', 'relay-token-order');
         box.append(order);
         const prev = button('←', runWithLatest(latest => {
-          const all = tokens(here().text);
+          const all = getChannelTokens();
           const idx = all.findIndex(item => item.start === latest.start);
           if (idx > 0) reorderToken(idx, idx - 1);
         }), order);
         prev.title = '前移一位'; prev.setAttribute('aria-label', '前移一位');
         prev.disabled = tokenIndex <= 0;
         const next = button('→', runWithLatest(latest => {
-          const all = tokens(here().text);
+          const all = getChannelTokens();
           const idx = all.findIndex(item => item.start === latest.start);
           if (idx >= 0 && idx < all.length - 1) reorderToken(idx, idx + 1);
         }), order);
@@ -966,7 +964,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     const del = button('删除', () => {
       editingWeightStart = -1;
       commitPendingWeight = null;
-      const latest = tokens(here().text).find(item => item.start === t.start) || t;
+      const latest = getChannelTokens().find(item => item.start === t.start) || t;
       remove(latest);
     });
     del.classList.add('is-danger');
@@ -1160,20 +1158,6 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       if (!raw) { const landing = insertionAt(at); splice(landing, landing, scrub(plain)); return; }
       try { const source = JSON.parse(raw); if (source && !isLocked(source)) onSourceDrop?.(source, { at, focus: true }); } catch { /* 外部拖入的损坏载荷不进入会话 */ }
     });
-    let width = 0;
-    new ResizeObserver(entries => {
-      const next = entries[0].contentRect.width;
-      if (next === width) return;
-      width = next;
-      requestAnimationFrame(() => { if (session.channel === channel) paint(); });
-    }).observe(v.surface);
-    /* 字体晚到也会改变行数；镜像是绝对定位，不由输入框高度反推。 */
-    new ResizeObserver(() => {
-      requestAnimationFrame(() => {
-        if (session.channel !== channel) return;
-        syncHeight(v);
-      });
-    }).observe(v.mirror);
   }
 
   function switchChannel(next) {
@@ -1301,8 +1285,9 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   }
   function getChannelSourceKeys(channel = session.channel) {
     const target = session[channel] || here();
-    const { text, folds } = target, keys = new Set(), entryIds = new Set();
-    for (const t of tokens(text)) {
+    const { folds } = target, keys = new Set(), entryIds = new Set();
+    if (!folds.size) return { keys, entryIds };
+    for (const t of getChannelTokens(channel)) {
       if (!t.fold) continue;
       const fold = folds.get(t.fold);
       if (!fold || isLocked(fold)) continue;
@@ -1356,9 +1341,10 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     if (changed) loadPlan(canonical, { preserveChannel: true });
     else paint();
   }
-  switchChannel('positive');
+  // 侧栏创建后马上 loadPlan，避免先为一份不存在的空方案排版。
+  if (!deferInitial) switchChannel('positive');
   return { insertSource, splice, switchChannel, getSession: () => session, getSnapshot: snapshotSession, loadPlan, foldSelection,
-    enableAll, clearChannel, focusSource, getChannelSourceKeys, reorderToken,
+    enableAll, clearChannel, focusSource, getChannelSourceKeys, getChannelTokens, reorderToken,
     setDedupe(enabled) { session.dedupe = Boolean(enabled); paint(); onChange(); },
     render: paint, refreshAccess, focus() { view().input.focus(); } };
 }

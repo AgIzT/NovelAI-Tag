@@ -4786,9 +4786,154 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         check_no_errors(cdp)
         return {"favorites": len(chosen), "initiallyMounted": len(mounted), "tailFound": True}
 
+    def tag_relay_retry():
+        """An unavailable lazy view must not block editing, saving or a later retry."""
+        cdp.command("Emulation.setDeviceMetricsOverride", {
+            "width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True,
+        })
+        navigate(cdp, base + "?codex=suozhang")
+        wait_for(cdp, "!!document.querySelector('.card')", "relay retry origin")
+        cdp.eval("""localStorage.removeItem('fadian-tag-relay-v4'); localStorage.removeItem('fadian-tag-relay-v3');
+          localStorage.setItem('fadian-relay-join','newline'); localStorage.setItem('fadian-relay-format','nai');
+          localStorage.setItem('fadian-tag-relay-rail','closed'); localStorage.setItem('fadian-onboarding-v1-done','1'); true""")
+        cdp.command("Network.enable")
+        cdp.command("Network.setCacheDisabled", {"cacheDisabled": True})
+        cdp.command("Network.setBlockedURLs", {"urls": ["*/assets/community/generated/relay.js*", "*/assets/dist/relay-*.js*"]})
+        try:
+            reload(cdp)
+            wait_for(cdp, "!!document.querySelector('.card') && document.querySelector('#tagRelayRail').inert", "closed relay")
+            if cdp.eval("!!document.querySelector('#relayPlanLane textarea, #relaySourceList, #relayOutputBoxes')"):
+                raise CheckFailed("The closed relay built a workspace at startup")
+            cdp.eval("document.querySelector('#tagRelayBtn').click(); true")
+            wait_for(cdp, "!document.querySelector('#relayPanelRetry').hidden", "retry after failed import")
+            cdp.eval("""window.relayField=document.querySelector('#relayEditorSurface-positive textarea');
+              relayField.focus(); true""")
+            cdp.command("Input.insertText", {"text": "retry, sky"})
+            wait_for(cdp, """JSON.parse(localStorage.getItem('fadian-tag-relay-v4') || '{}').plans?.[0].positive.text==='retry, sky'
+                     && !document.querySelector('#relayCopyPositive').disabled""", "save without Vue")
+        finally:
+            cdp.command("Network.setBlockedURLs", {"urls": []})
+            cdp.command("Network.setCacheDisabled", {"cacheDisabled": False})
+        # Hold the idle callback. Opening the drawer must not wait or bind a second copy later.
+        cdp.eval("""window.relayIdle=[]; window.normalIdle=window.requestIdleCallback;
+          window.requestIdleCallback=fn=>relayIdle.push(fn);
+          document.querySelector('#relayPanelRetry').click(); true""")
+        try:
+            wait_for(cdp, "document.querySelectorAll('#relayBackupFile').length===1 && relayIdle.length>0",
+                     "views loaded after retry")
+            if cdp.eval("!!document.querySelector('#relaySourceList')"):
+                raise CheckFailed("The hidden drawer occupied the opening frame")
+            cdp.eval("""document.querySelector('#relayMobileSources').click();
+              window.openedShelf=document.querySelector('#relaySourceList'); true""")
+        finally:
+            cdp.eval("""window.requestIdleCallback=normalIdle; relayIdle.forEach(fn=>fn({didTimeout:true,timeRemaining:()=>0})); true""")
+        if not cdp.eval("""!!openedShelf && document.querySelector('#relaySourceList')===openedShelf
+                       && !document.querySelector('#relaySourceDrawer').hidden"""):
+            raise CheckFailed("The drawer must open immediately and survive delayed idle work")
+        cdp.eval("document.querySelector('#relayMobileSources').click(); true")
+        if not cdp.eval(r"""document.querySelector('#relayPositiveOutput')?.value==='retry,\nsky'
+                 && relayField.value==='retry, sky' && relayField===document.querySelector('#relayEditorSurface-positive textarea')"""):
+            raise CheckFailed("Retry must use the original textarea, saved text and join preference")
+        cdp.eval("document.querySelector('#relayOutputMoreToggle').click(); document.querySelector('#relayHistoryToggle').click(); true")
+        wait_for(cdp, "document.activeElement.id==='relayHistoryClose' && document.querySelector('#relayOutputMore').hidden",
+                 "phone switches to history")
+        for kind in ("keyDown", "keyUp"):
+            cdp.command("Input.dispatchKeyEvent", {"type": kind, "key": "Escape", "code": "Escape"})
+        wait_for(cdp, "document.querySelector('#relayCopyHistory').hidden && !document.querySelector('#tagRelayRail').inert"
+                 " && document.activeElement.id==='relayOutputMoreToggle'", "escape only closes history")
+        cdp.eval("history.back(); true")
+        wait_for(cdp, "document.querySelector('#tagRelayRail').inert", "back closes the relay")
+        cdp.eval("localStorage.removeItem('fadian-relay-join');localStorage.removeItem('fadian-relay-format');true")
+        check_no_errors(cdp)
+        return {"savedWithoutPanels": True, "editorPreserved": True, "historyFocus": True, "openedBeforeIdle": True}
+
+    def tag_relay_panels():
+        """Use only shipped UI actions. The same scenario runs on source and distribution."""
+        cdp.command("Emulation.setDeviceMetricsOverride", {
+            "width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False,
+        })
+        navigate(cdp, base + "?codex=suozhang")
+        wait_for(cdp, "!!document.querySelector('.card')", "relay panels origin")
+        cdp.eval("""for (const key of ['fadian-tag-relay-v4', 'fadian-tag-relay-v3', 'fadian-relay-format', 'fadian-relay-join'])
+          localStorage.removeItem(key);
+          localStorage.setItem('fadian-tag-relay-rail','closed');
+          localStorage.setItem('fadian-onboarding-v1-done','1'); true""")
+        reload(cdp)
+        wait_for(cdp, "!!document.querySelector('.card') && document.querySelector('#tagRelayRail').inert", "relay panels home")
+        cdp.eval("""window.relayButton = id => document.getElementById('relay' + id);
+          window.relayDisk = () => JSON.parse(localStorage.getItem('fadian-tag-relay-v4') || '{}');
+          window.relayWrites = [];
+          Object.defineProperty(navigator, 'clipboard', { configurable:true,
+            value:{ writeText: async text => { relayWrites.push(text); } } });
+          document.querySelector('#tagRelayBtn').click(); true""")
+        wait_for(cdp, "!!relayButton('NewPlan') && !!relayButton('OutputToggle') && !!relayButton('ImportBackup')", "relay panels mounted")
+
+        def click(name):
+            cdp.eval(f"relayButton({js_string(name)}).click(); true")
+
+        def key(name):
+            for kind in ("keyDown", "keyUp"):
+                cdp.command("Input.dispatchKeyEvent", {"type": kind, "key": name, "code": name})
+
+        def enter(channel, text):
+            cdp.eval(f"relayButton('EditorSurface-{channel}').querySelector('textarea').focus(); true")
+            cdp.command("Input.insertText", {"text": text})
+
+        enter("positive", "sky, sky, water")
+        click("OutputToggle")
+        wait_for(cdp, "!relayButton('OutputBoxes').hidden && relayButton('PositiveOutput').value==='sky, water'"
+                 " && !relayButton('OutputNote').hidden && relayButton('CopyNegative').disabled", "relay duplicate summary")
+        click("Dedupe")
+        wait_for(cdp, "relayButton('PositiveOutput').value==='sky, sky, water' && relayButton('OutputNote').hidden", "relay dedupe off")
+        click("Dedupe")
+        for kind, value in (("format", "plain"), ("join", "newline")):
+            cdp.eval(f"""document.querySelector('#tagRelayRail [data-{kind}][aria-checked=true]').focus(); true""")
+            key("End")
+            wait_for(cdp, f"document.activeElement.dataset.{kind}==='{value}' && document.activeElement.getAttribute('aria-checked')==='true'",
+                     f"relay keyboard {kind}")
+        click("EditorTab-negative")
+        enter("negative", "blur")
+        wait_for(cdp, "!relayButton('CopyNegative').disabled && relayButton('NegativeOutput').value==='blur'", "relay negative")
+        for name, expected in (("CopyNegative", "blur"), ("CopyAll", "sky,\nwater\n\nNegative:\nblur")):
+            click(name)
+            wait_for(cdp, f"relayWrites.at(-1)==={js_string(expected)} && relayDisk().history?.length===relayWrites.length", name)
+        click("HistoryToggle")
+        wait_for(cdp, "relayButton('HistoryList').children.length===2 && relayButton('HistoryToggle').getAttribute('aria-expanded')==='true'",
+                 "relay history")
+        cdp.eval("document.querySelector('.tag-relay-history-actions button').click(); true")
+        wait_for(cdp, "relayWrites.length===3 && relayWrites[1]===relayWrites[2] && relayDisk().history.length===2", "repeat copy")
+        cdp.eval("document.querySelector('.tag-relay-history-actions button:last-child').click(); true")
+        wait_for(cdp, "relayDisk().plans.length===2 && relayButton('CopyHistory').hidden && document.activeElement===relayButton('HistoryToggle')",
+                 "restore history as new plan")
+        cdp.eval("relayButton('PlanMenuBtn').focus(); true")
+        key("ArrowDown")
+        wait_for(cdp, "document.activeElement===relayButton('NewPlan')", "relay menu keyboard open")
+        key("End")
+        wait_for(cdp, "document.activeElement===relayButton('ImportBackup')", "relay menu backup")
+        key("Escape")
+        wait_for(cdp, "relayButton('PlanMenu').hidden && document.activeElement===relayButton('PlanMenuBtn')", "relay menu escape")
+        click("PlanMenuBtn")
+        click("NewPlan")
+        wait_for(cdp, "document.activeElement===relayButton('InlineActionInput')", "new relay plan name")
+        cdp.eval("relayButton('InlineActionInput').value='键盘方案'; true")
+        click("InlineActionConfirm")
+        wait_for(cdp, "relayDisk().plans.length===3 && relayButton('PlanPickerBtn').textContent.includes('键盘方案')"
+                 " && !relayButton('PositiveOutput').value && relayButton('CopyAll').disabled", "new plan and empty output")
+        click("PlanMenuBtn")
+        click("DeletePlan")
+        wait_for(cdp, "document.activeElement===relayButton('InlineActionCancel')", "delete focuses cancel")
+        click("InlineActionCancel")
+        if not cdp.eval("relayDisk().plans.length===3 && document.querySelectorAll('#relayBackupFile').length===1"):
+            raise CheckFailed("Cancel must keep the draft and backup binding")
+        check_no_errors(cdp)
+        cdp.eval("document.querySelector('#tagRelayRailClose').click(); true")
+        return {"plans": 3, "copies": 3, "history": 2, "keyboard": True}
+
     checks = [
         ("desktop home renders", desktop_load),
         ("Tag relay responsive layout", tag_relay_responsive),
+        ("Tag relay Vue panels", tag_relay_panels),
+        ("Tag relay panel retry", tag_relay_retry),
         ("announcements render", announcements_panel),
         ("feedback panel responsive", feedback_panel_responsive),
         ("NEW update filter", new_update_filter),

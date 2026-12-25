@@ -481,18 +481,6 @@ function fakeElement(tag = 'div') {
   return node;
 }
 
-/* 卡片内所有可见文字（含子节点），断言「锁住的内容一个字都不许露出来」时用。 */
-function visibleText(node) {
-  if (!node) return '';
-  return [node.textContent || '', ...(node.children || []).map(visibleText)].join(' ');
-}
-
-function buttonsIn(node) {
-  if (!node) return [];
-  const own = node.tagName === 'BUTTON' ? [node.textContent] : [];
-  return [...own, ...(node.children || []).flatMap(buttonsIn)];
-}
-
 function elementsIn(node, predicate) {
   if (!node) return [];
   const own = predicate(node) ? [node] : [];
@@ -555,31 +543,7 @@ relayShell.querySelector = selector => {
   return pool.get(selector);
 };
 relayRoot.closest = selector => (String(selector).includes('tag-relay-rail') ? relayShell : null);
-const formatGroup = fakeElement('div');
-const joinGroup = fakeElement('div');
-const segmentButton = (key, value, checked, group) => {
-  const button = fakeElement('button');
-  button.dataset[key] = value;
-  button.setAttribute('aria-checked', String(checked));
-  button.closest = selector => (String(selector).includes('tag-relay-segment') ? group : null);
-  return button;
-};
-const formatButtons = [
-  segmentButton('format', 'nai', true, formatGroup),
-  segmentButton('format', 'sd', false, formatGroup),
-  segmentButton('format', 'plain', false, formatGroup),
-];
-const joinButtons = [
-  segmentButton('join', 'comma', true, joinGroup),
-  segmentButton('join', 'newline', false, joinGroup),
-];
-relayShell.querySelectorAll = selector => {
-  if (selector === '[data-format]') return formatButtons;
-  if (selector === '[data-join]') return joinButtons;
-  return [];
-};
-/* footer 是 compose section 的兄弟：root 内查不到分段控件，整条 rail 才查得到。
-   这正是 2026-08-20 一屏化后格式/连接失效的真实 DOM 形状。 */
+relayShell.querySelectorAll = () => [];
 relayRoot.querySelectorAll = () => [];
 const ref = selector => relayShell.querySelector(selector);
 
@@ -706,6 +670,10 @@ try {
 
   await withAccess({}, async () => {
     const view = compose.setupRelayCompose(relayRoot);
+    let output, historyView;
+    compose.attachComposePanels({
+      output: model => { output = model; }, history: model => { historyView = model; }, planMenu() {}, save() {},
+    });
 
     await view.ready;
     const lane = ref('#relayPlanLane');
@@ -719,10 +687,10 @@ try {
     assert.equal(elementsIn(lane, node => node.tagName === 'IMG').length, 0, '锁定来源图片不能进入 DOM');
 
     /* —— 混合方案编译：受限块的 tag 一个字都不许进成品 —— */
-    assert.equal(ref('#relayPositiveOutput').value, '1.2::{sunlight}::');
-    assert.equal(ref('#relayNegativeOutput').value, '1.2::blurry::');
-    assert.doesNotMatch(ref('#relayPositiveOutput').value, /adult-positive/);
-    assert.doesNotMatch(ref('#relayNegativeOutput').value, /adult-negative/, '负向通道同样要摘掉受限块');
+    assert.equal(output.positive.text, '1.2::{sunlight}::');
+    assert.equal(output.negative.text, '1.2::blurry::');
+    assert.doesNotMatch(output.positive.text, /adult-positive/);
+    assert.doesNotMatch(output.negative.text, /adult-negative/, '负向通道同样要摘掉受限块');
     assert.equal(ref('#relayCopyPositive').disabled, false);
 
     /* 三个复制按钮必须走到剪贴板，并按实际通道保存成品记录。
@@ -736,8 +704,13 @@ try {
     ]) {
       const beforeHistory = JSON.parse(storage.get(v4.TAG_RELAY_STORAGE_KEY)).history.length;
       const beforeWrites = clipboardWrites.length;
-      assert.equal(ref(id).disabled, false, `${id} 有可复制内容时应启用`);
-      await fireAsync(ref(id), 'click');
+      if (channel === 'positive') {
+        assert.equal(ref(id).disabled, false);
+        await fireAsync(ref(id), 'click');
+      } else {
+        assert.ok(output.negative.text);
+        await output.commands.copy(channel, ref(id));
+      }
       assert.deepEqual(clipboardWrites.slice(beforeWrites), [text], `${id} 只写入本通道成品一次`);
       const saved = JSON.parse(storage.get(v4.TAG_RELAY_STORAGE_KEY));
       assert.equal(saved.history.length, beforeHistory + 1, `${id} 成功后保存一条成品记录`);
@@ -758,8 +731,8 @@ try {
     state.allowNsfw = true;
     compose.refreshComposeAccess();
     view.render();
-    assert.equal(ref('#relayPositiveOutput').value, '1.2::{sunlight}::, adult-positive');
-    assert.equal(ref('#relayNegativeOutput').value, '1.2::blurry::, adult-negative');
+    assert.equal(output.positive.text, '1.2::{sunlight}::, adult-positive');
+    assert.equal(output.negative.text, '1.2::blurry::, adult-negative');
     assert.match(allMarkup(), /成人词条/);
     const mirrorImages = [...lane.querySelectorAll('.relay-editor-mirror')]
       .flatMap(mirror => [...mirror.querySelectorAll('.pic')].filter(node => node.tagName === 'IMG'));
@@ -769,18 +742,18 @@ try {
     assert.equal(stripImages.length, 1, '解锁后例图条来源图片恢复，锁定断言不能靠永久隐藏图片通过');
 
     /* —— footer 分段控件：真实 scope + 三种格式 + 两种连接 —— */
-    const naiOutput = ref('#relayPositiveOutput').value;
-    formatButtons[1].fire('click');
-    const sdOutput = ref('#relayPositiveOutput').value;
-    formatButtons[2].fire('click');
-    const plainOutput = ref('#relayPositiveOutput').value;
+    const naiOutput = output.positive.text;
+    output.commands.format('sd');
+    const sdOutput = output.positive.text;
+    output.commands.format('plain');
+    const plainOutput = output.positive.text;
     assert.equal(new Set([naiOutput, sdOutput, plainOutput]).size, 3, 'NAI / SD / 纯文本必须产出三种不同语法');
-    assert.equal(formatButtons[2].getAttribute('aria-checked'), 'true');
-    joinButtons[1].fire('click');
-    assert.match(ref('#relayPositiveOutput').value, /,\n/, '逗号换行必须真的改变输出连接符');
-    assert.equal(joinButtons[1].getAttribute('aria-checked'), 'true');
-    formatButtons[0].fire('click');
-    joinButtons[0].fire('click');
+    assert.equal(output.format, 'plain');
+    output.commands.join('newline');
+    assert.match(output.positive.text, /,\n/, '逗号换行必须真的改变输出连接符');
+    assert.equal(output.join, 'newline');
+    output.commands.format('nai');
+    output.commands.join('comma');
 
     /* —— 方案选择器：可见按钮 + listbox 同步开合，Escape 归还焦点 —— */
     const planPicker = ref('#relayPlanPickerBtn');
@@ -814,20 +787,19 @@ try {
     /* —— 复制历史的三条分支 —— */
     state.allowNsfw = false;
     view.render();
-    ref('#relayHistoryToggle').fire('click');   // 展开成品记录面板
+    output.commands.history();   // 展开成品记录面板
 
     const copyIds = new Set(copiedRecords.map(record => record.id));
-    const allCards = () => ref('#relayHistoryList').children;
-    const cards = () => allCards().filter(card => !copyIds.has(card.dataset.historyId));
+    const allCards = () => historyView.records;
+    const cards = () => allCards().filter(card => !copyIds.has(card.id));
     assert.equal(allCards().length, 7, '三次成功复制与原有四条历史都应显示');
     for (const { id, text } of copiedRecords) {
-      const card = allCards().find(item => item.dataset.historyId === id);
+      const card = allCards().find(item => item.id === id);
       assert.ok(card, '新成品记录能打开');
-      assert.ok(visibleText(card).includes(text), '记录预览与已复制文本相同');
-      const copy = elementsIn(card, item => item.tagName === 'BUTTON' && item.textContent === '再次复制')[0];
-      assert.ok(copy, '完整成品记录提供再次复制');
+      assert.ok(card.text.includes(text), '记录预览与已复制文本相同');
+      assert.equal(card.locked, false, '完整成品记录提供再次复制');
       const beforeWrites = clipboardWrites.length;
-      await fireAsync(copy, 'click');
+      await historyView.copy(card.id, fakeElement('button'));
       assert.deepEqual(clipboardWrites.slice(beforeWrites), [text], '成品记录能再次复制原文');
     }
     assert.equal(JSON.parse(storage.get(v4.TAG_RELAY_STORAGE_KEY)).history.length, 7,
@@ -836,34 +808,40 @@ try {
     const [usable, locked, emptyItems, noAccess] = cards();
 
     // ① 完整且未锁：显示输出预览，两个动作按钮都在
-    assert.match(visibleText(usable), /sunlight/);
-    assert.equal(buttonsIn(usable).length, 2, '可用记录必须同时提供「再次复制」和「恢复为方案」');
+    assert.match(usable.text, /sunlight/);
+    assert.equal(usable.locked, false, '可用记录必须同时提供「再次复制」和「恢复为方案」');
 
     // ② items.some(itemLocked)：正文不得露出，动作按钮必须撤掉
-    assert.doesNotMatch(visibleText(locked), /adult-positive/, '锁定记录的明文不许出现在卡片上');
-    assert.equal(buttonsIn(locked).length, 0);
+    assert.doesNotMatch(locked.text, /adult-positive/, '锁定记录的明文不许出现在卡片上');
+    assert.equal(locked.locked, true);
+
+    const originalWrites = clipboardWrites.length;
+    await historyView.copy(locked.id, fakeElement('button'));
+    await historyView.restore(locked.id);
+    assert.equal(clipboardWrites.length, originalWrites, '过期的操作也不能复制已锁定记录');
+    assert.doesNotMatch(JSON.stringify(locked), /adult-positive|private-adult-source|成人词条/);
 
     // ③ 空 items 却有输出 → 无法核验，按 stale 处理
-    assert.doesNotMatch(visibleText(emptyItems), /orphan-output/);
-    assert.equal(buttonsIn(emptyItems).length, 0);
+    assert.doesNotMatch(emptyItems.text, /orphan-output/);
+    assert.equal(emptyItems.locked, true);
 
     // ④ 条目缺 access 布尔 → snapshotComplete 被打回 false，同样按 stale 处理
-    assert.doesNotMatch(visibleText(noAccess), /legacy-output/);
-    assert.equal(buttonsIn(noAccess).length, 0);
+    assert.doesNotMatch(noAccess.text, /legacy-output/);
+    assert.equal(noAccess.locked, true);
 
     /* stale 与 locked 的解释必须是两句不同的话：「开开关就能解锁」只对 locked 成立，
        对 stale 是死路，混为一谈等于骗用户去试一个永远不会成功的操作。 */
-    assert.notEqual(visibleText(locked), visibleText(emptyItems));
-    assert.notEqual(visibleText(locked), visibleText(noAccess));
+    assert.notEqual(locked.text, emptyItems.text);
+    assert.notEqual(locked.text, noAccess.text);
 
     // 开回权限：locked 那条复活，两条 stale 永远不会
     state.allowNsfw = true;
     view.render();
     const [, unlockedCard, stillEmpty, stillNoAccess] = cards();
-    assert.match(visibleText(unlockedCard), /adult-positive/, '重新开启权限后锁定记录必须恢复可用');
-    assert.equal(buttonsIn(unlockedCard).length, 2);
-    assert.equal(buttonsIn(stillEmpty).length, 0, '缺快照是数据缺陷，开关全开也解不开');
-    assert.equal(buttonsIn(stillNoAccess).length, 0);
+    assert.match(unlockedCard.text, /adult-positive/, '重新开启权限后锁定记录必须恢复可用');
+    assert.equal(unlockedCard.locked, false);
+    assert.equal(stillEmpty.locked, true, '缺快照是数据缺陷，开关全开也解不开');
+    assert.equal(stillNoAccess.locked, true);
 
     // 详情选段经过 editor → store 后仍是原来源片段；历史恢复不能重新生成身份或入库时间。
     const fragment = normalizeRelayEntry(snapshotFragment({ id: 'selected-source', title: '选择片段', tags: '1.2::backpack, gloves::',

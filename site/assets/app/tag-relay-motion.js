@@ -1,7 +1,7 @@
 import { animateUi, cancelUiMotion } from './ui-motion.js';
 import { prefersReducedMotion } from './utils.js';
 
-const lists = new WeakMap();
+const groups = new WeakMap();
 const exits = new Set();
 const motions = new Map();
 
@@ -61,14 +61,16 @@ function leaveItem(node, rect, listRect, rail) {
 
 /* 先量当前**视觉**位置再换内容：上一轮 FLIP 没播完就被打断时，
    新动画才能从它此刻停的地方接着走，而不是先跳回布局位再滑一次。 */
-export function renderRelayList(list, nodes, { group = '', motion = true } = {}) {
-  const previous = lists.get(list);
-  const moving = motion && motionAllowed(list);
-  const sameGroup = previous?.group === group;
+export function renderRelayList(root, draw, { group = '', motion = true } = {}) {
+  // 只由 Vue 增删和复用。现读子节点，也包含上次测量后追加的收藏。
+  let list = root.querySelector('#relaySourceList');
+  const previous = list ? [...list.children] : [];
+  const moving = motion && motionAllowed(list) && !list.closest('[hidden]');
+  const sameGroup = groups.get(list) === group;
   const before = new Map();
   const listRect = moving ? list.getBoundingClientRect() : null;
   if (moving && sameGroup) {
-    for (const node of previous.nodes) {
+    for (const node of previous) {
       const rect = node.getBoundingClientRect();
       if (rect.bottom > listRect.top && rect.top < listRect.bottom) {
         const style = getComputedStyle(node);
@@ -76,12 +78,13 @@ export function renderRelayList(list, nodes, { group = '', motion = true } = {})
       }
     }
   }
-  for (const node of previous?.nodes || []) cancelUiMotion(node);
+  for (const node of previous) cancelUiMotion(node);
   settleRelayMotion();
-  list.replaceChildren(...nodes);
-  list.hidden = nodes.length === 0;
-  lists.set(list, { group, nodes });
+  draw();
+  list ??= root.querySelector('#relaySourceList');
+  groups.set(list, group);
   if (!moving) return;
+  const nodes = [...list.children];
   const origin = list.getBoundingClientRect();
   const positions = nodes.map(node => node.getBoundingClientRect());
   const keys = new Set(nodes.map(node => node.dataset.relayMotionKey));
