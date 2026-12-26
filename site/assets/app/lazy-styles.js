@@ -1,4 +1,4 @@
-/* 按需加载非首屏样式表：已由 <head> 首帧同步注入或已加载过的直接放行，网络异常最多等 0.5 秒兜底。
+/* 按需加载非首屏样式表：已由 <head> 首帧同步注入或已加载过的直接放行，一般表面最多等 0.5 秒兜底。
    各加载函数内保持静态相对路径写法，供打包脚本自动追踪样式指纹与版本。 */
 
 const pending = new Map();
@@ -32,7 +32,7 @@ export function isStylesheetReady(id, suffix = '') {
   return false;
 }
 
-function loadStylesheet(id, href, suffix) {
+function loadStylesheet(id, href, suffix, requireSheet = false) {
   if (ready.has(id)) return Promise.resolve();
   if (pending.has(id)) return pending.get(id);
   const doc = globalThis.document;
@@ -41,36 +41,34 @@ function loadStylesheet(id, href, suffix) {
     return Promise.resolve();
   }
   const existing = doc.getElementById?.(id);
-  if (existing) {
-    if (existing.sheet) {
-      ready.add(id);
-      return Promise.resolve();
-    }
-    const waitExisting = new Promise(resolve => {
-      const timer = setTimeout(() => { ready.add(id); resolve(); }, 500);
-      const done = () => { clearTimeout(timer); ready.add(id); resolve(); };
-      existing.addEventListener?.('load', done, { once: true });
-      existing.addEventListener?.('error', done, { once: true });
-    });
-    pending.set(id, waitExisting);
-    return waitExisting;
-  }
-  if (suffix && hasExistingLink(id, suffix)) {
+  if (existing?.sheet || (!existing && suffix && hasExistingLink(id, suffix))) {
     ready.add(id);
     return Promise.resolve();
   }
-  const css = doc.createElement('link');
-  css.id = id;
-  css.rel = 'stylesheet';
-  css.href = href;
+  const css = existing || doc.createElement('link');
+  if (!existing) {
+    css.id = id;
+    css.rel = 'stylesheet';
+    css.href = href;
+  }
   const promise = new Promise(resolve => {
-    const timer = setTimeout(() => { ready.add(id); resolve(); }, 500);
-    const done = () => { clearTimeout(timer); ready.add(id); resolve(); };
-    css.addEventListener?.('load', done, { once: true });
-    css.addEventListener?.('error', done, { once: true });
+    const finish = success => {
+      clearTimeout(timer);
+      css.removeEventListener?.('load', loaded);
+      css.removeEventListener?.('error', failed);
+      pending.delete(id);
+      if (success || !requireSheet) ready.add(id);
+      else css.remove();
+      resolve(success);
+    };
+    const loaded = () => finish(true);
+    const failed = () => finish(false);
+    const timer = setTimeout(failed, requireSheet ? 12000 : 500);
+    css.addEventListener?.('load', loaded, { once: true });
+    css.addEventListener?.('error', failed, { once: true });
   });
   pending.set(id, promise);
-  doc.head.appendChild(css);
+  if (!existing) doc.head.appendChild(css);
   return promise;
 }
 
@@ -102,8 +100,12 @@ export const loadFavoritesLibraryStyles = () =>
   loadStylesheet('favoritesLibraryStyles', new URL('../favorites-library.css', import.meta.url).href, 'assets/favorites-library.css');
 
 export const isFavoritesBackupStylesReady = () => isStylesheetReady('favoritesBackupStyles', 'assets/favorites-backup.css');
-export const loadFavoritesBackupStyles = () =>
-  loadStylesheet('favoritesBackupStyles', new URL('../favorites-backup.css', import.meta.url).href, 'assets/favorites-backup.css');
+export function loadFavoritesBackupStyles({ required = false } = {}) {
+  // 备份的覆盖确认必须有完整样式。手动复制仍按原有时间上限显示。
+  const result = loadStylesheet('favoritesBackupStyles', new URL('../favorites-backup.css', import.meta.url).href,
+    'assets/favorites-backup.css', true);
+  return required ? result : Promise.race([result, new Promise(resolve => setTimeout(resolve, 500))]);
+}
 
 export const isContentBlockingStylesReady = () => isStylesheetReady('contentBlockingStyles', 'assets/content-blocking.css');
 export const loadContentBlockingStyles = () =>

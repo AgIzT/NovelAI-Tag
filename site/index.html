@@ -71,16 +71,16 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   boot.pointer=pointer;window.__atlasBoot=boot;
 }catch(e){}})();</script>
 <!-- 首屏数据预热：独立的小模块，不等主模块图，接着上面的指针把 manifest、启动 JSON 和首屏法典先拉下来。 -->
-<meta name="site-version" content="2026.12.26-c1b5">
+<meta name="site-version" content="2026.12.26-877d">
 <link rel="modulepreload" href="assets/dist/first-screen-prewarm-d80ae1c6.js">
-<link rel="modulepreload" href="assets/dist/main-39f125c3.js">
+<link rel="modulepreload" href="assets/dist/main-84043781.js">
 <link rel="modulepreload" href="assets/dist/rolldown-runtime-fdcf77fe.js">
 <script type="module" async src="assets/dist/first-screen-prewarm-d80ae1c6.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap"></noscript>
-<link rel="stylesheet" href="assets/dist/first-screen-d672c997.css">
+<link rel="stylesheet" href="assets/dist/first-screen-453c076e.css">
 <link rel="stylesheet" href="assets/dist/community-online-b12b4acd.css" data-community-online>
 <script>/* 首帧即处于激活态的按需样式（节令生日、直达收藏空间、桌面记忆停靠中转站）在 <head> 同步挂链，零闪烁 */
 (()=>{try{
@@ -852,6 +852,11 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <button id="favoritesBackupClose" class="favorites-backup-close ui-press" type="button" aria-label="关闭收藏备份弹窗">×</button>
     </header>
 
+    <div id="favoritesBackupPending" role="status" hidden>
+      <span class="ui-loader" aria-hidden="true"></span>
+      <span id="favoritesBackupMessage">正在加载收藏备份…</span>
+      <button id="favoritesBackupRetry" type="button" class="panel-action ui-press" hidden>重试加载</button>
+    </div>
     <div class="favorites-backup-body">
       <!-- 账号云端同步：账号功能开着时由 account-ui.js 填内容。 -->
       <div class="favorites-cloud-section" data-account-slot="backup-cloud" hidden></div>
@@ -867,86 +872,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         <p class="favorites-migration-feedback" data-favorites-migration-feedback role="status" aria-live="polite" hidden></p>
       </section>
 
-      <section class="favorites-backup-section favorites-pickup-section" id="favoritesPickupSection" aria-labelledby="favoritesPickupTitle">
-        <div class="favorites-backup-section-heading">
-          <div>
-            <h3 id="favoritesPickupTitle">取件码</h3>
-            <p>生成时上传当前收藏，10 分钟内有效，只能取一次。</p>
-          </div>
-          <button id="favoritesPickupCreateBtn" class="panel-action is-primary favorites-backup-primary" type="button">生成取件码</button>
-        </div>
-        <div id="favoritesPickupResult" class="favorites-pickup-result" hidden>
-          <div class="favorites-pickup-code-wrap">
-            <output id="favoritesPickupCode" class="favorites-pickup-code" aria-label="取件码"></output>
-            <span id="favoritesPickupExpiry" class="favorites-pickup-expiry"></span>
-          </div>
-          <button id="favoritesPickupCopyBtn" class="panel-action favorites-backup-secondary" type="button">复制取件码</button>
-        </div>
-        <div class="favorites-pickup-redeem">
-          <label for="favoritesPickupInput">输入取件码</label>
-          <div class="favorites-pickup-row">
-            <input id="favoritesPickupInput" class="panel-input favorites-pickup-input" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="16" placeholder="XXXX-XXXX" enterkeyhint="go">
-            <button id="favoritesPickupRedeemBtn" class="panel-action favorites-backup-secondary" type="button">取件</button>
-          </div>
-        </div>
-      </section>
-
-      <section class="favorites-backup-section" aria-labelledby="favoritesCurrentTitle">
-        <div class="favorites-backup-section-heading">
-          <div>
-            <h3 id="favoritesCurrentTitle">当前收藏</h3>
-          </div>
-          <div class="favorites-backup-heading-actions">
-            <button id="favoritesExportTextBtn" class="panel-action favorites-backup-secondary" type="button">复制迁移文本</button>
-            <button id="favoritesExportBtn" class="panel-action is-primary favorites-backup-primary" type="button">导出 JSON</button>
-          </div>
-        </div>
-        <dl class="favorites-backup-stats">
-          <div>
-            <dt>收藏</dt>
-            <dd><strong id="favoritesCurrentAtlas">0</strong><span> 条</span></dd>
-          </div>
-        </dl>
-      </section>
-
-      <section class="favorites-backup-section" aria-labelledby="favoritesImportTitle">
-        <div class="favorites-backup-section-heading">
-          <div>
-            <h3 id="favoritesImportTitle">从 JSON 恢复</h3>
-            <p>选择备份后先预览变更，再决定恢复方式。</p>
-          </div>
-        </div>
-        <label class="favorites-backup-file" for="favoritesImportFile">
-          <span aria-hidden="true">＋</span>
-          <b>选择 JSON 备份文件</b>
-          <small>最大 2 MB，仅在浏览器中读取</small>
-        </label>
-        <input id="favoritesImportFile" class="favorites-backup-file-input" type="file" accept=".json,application/json">
-
-        <details class="favorites-transfer">
-          <summary>或用文本粘贴</summary>
-          <p>把另一台设备复制出的迁移文本粘贴到这里；也接受完整 JSON。</p>
-          <textarea id="favoritesImportText" rows="4" spellcheck="false" placeholder="NAITAG1.… 或完整 JSON"></textarea>
-          <button id="favoritesImportTextBtn" class="panel-action favorites-backup-secondary" type="button">从文本检查并恢复</button>
-        </details>
-
-        <div id="favoritesImportPreview" class="favorites-import-preview" aria-live="polite" hidden>
-          <h4>恢复预览</h4>
-          <div id="favoritesImportSummary" class="favorites-import-summary"></div>
-        </div>
-
-        <fieldset class="favorites-restore-modes">
-          <legend>恢复方式</legend>
-          <label>
-            <input type="radio" name="favoritesRestoreMode" value="merge" checked>
-            <span><b>合并并去重</b><small>保留当前收藏，只加入备份中尚未收藏的内容。</small></span>
-          </label>
-          <label>
-            <input type="radio" name="favoritesRestoreMode" value="replace">
-            <span><b>覆盖当前收藏</b><small>用备份替换当前收藏。</small></span>
-          </label>
-        </fieldset>
-      </section>
+      <div id="favoritesBackupContent"></div>
 
       <!-- 旧 pages.dev 找回入口 2026-09-29 暂时关闭：去掉 hidden 即恢复；逻辑仍在 favorites-origin-migration.js，救援页与重定向例外未动。 -->
       <section class="favorites-backup-section favorites-migration-section" aria-labelledby="favoritesMigrationTitle" hidden>
@@ -962,25 +888,9 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       </section>
     </div>
 
-    <footer class="favorites-backup-footer">
-      <div class="favorites-backup-feedback">
-        <p id="favoritesBackupError" class="favorites-backup-error" role="alert" hidden></p>
-        <p id="favoritesBackupStatus" class="favorites-backup-status" role="status" aria-live="polite"></p>
-      </div>
-      <button id="favoritesRestoreBtn" class="panel-action is-primary favorites-backup-primary" type="button" disabled>恢复收藏</button>
-    </footer>
+    <footer class="favorites-backup-footer"></footer>
 
-    <div id="favoritesReplaceConfirm" class="favorites-replace-confirm" role="alertdialog" aria-modal="true" aria-labelledby="favoritesReplaceTitle" aria-describedby="favoritesReplaceMessage" hidden>
-      <div class="favorites-replace-card">
-        <span class="favorites-replace-mark" aria-hidden="true">!</span>
-        <h3 id="favoritesReplaceTitle">确认覆盖当前收藏？</h3>
-        <p id="favoritesReplaceMessage">这会替换当前收藏。</p>
-        <div class="favorites-replace-actions">
-          <button id="favoritesReplaceBack" class="panel-action favorites-backup-secondary" type="button">返回检查</button>
-          <button id="favoritesReplaceConfirmBtn" class="panel-action is-danger favorites-backup-danger" type="button">确认覆盖</button>
-        </div>
-      </div>
-    </div>
+    <div id="favoritesReplaceConfirm" class="favorites-replace-confirm" role="alertdialog" aria-modal="true" aria-labelledby="favoritesReplaceTitle" aria-describedby="favoritesReplaceMessage" hidden></div>
   </div>
 </div>
 
@@ -1485,6 +1395,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   document.addEventListener('codex:loaded', release);
 })();
 </script>
-<script type="module" src="assets/dist/main-39f125c3.js"></script>
+<script type="module" src="assets/dist/main-84043781.js"></script>
 </body>
 </html>

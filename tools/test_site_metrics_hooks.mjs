@@ -125,7 +125,7 @@ for (const mode of ['native', 'cancel', 'fallback-ok', 'fallback-fail']) {
   if (mode === 'fallback-ok') assert.ok(trace.indexOf('share_success:link') > trace.indexOf('clipboard'));
 }
 
-const favoritesSource = await source('app/favorites-backup.js');
+const favoritesSource = await source('app/favorites-backup-controller.js');
 const downloadBody = between(favoritesSource, 'function downloadJson(', '\nfunction friendlyError(');
 for (const fail of [false, true]) {
   const trace = [];
@@ -188,5 +188,7 @@ for (const [hasErrors, entries] of [[false, [{}]], [false, []], [true, []]]) {
 }
 assert.ok(appSource.includes('applySearch: applyObservedSearch'));
 assert.ok(appSource.includes('applyFilter({ resetScroll: true, initialEntry, onSearchSettled: options.onSearchSettled, prepared: options.prepared })'));
-assert.ok(favoritesSource.indexOf("recordSiteEvent('export_success', 'favorites_text')") > favoritesSource.indexOf('if (!result.ok)', favoritesSource.indexOf("exportTextButton?.addEventListener")));
+const copyTextBody = between(favoritesSource, 'async function copyText(', '\n  async function copyCode(');
+assert.ok(copyTextBody.includes('if (!result.ok)'));
+assert.ok(copyTextBody.indexOf("recordSiteEvent('export_success', 'favorites_text')") > copyTextBody.indexOf('if (!result.ok)'));
 console.log('PASS anonymous metrics hooks: real copy/share/export/filter action bodies, success ordering, cancellation, manual/blocked/failure exclusion');

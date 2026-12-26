@@ -1,4 +1,4 @@
-/* 收藏备份与手动复制兜底弹窗：按需加载，颜色只消费 tokens.css（首屏迁移横幅已迁至 styles.css）。 */
+/* 收藏备份与手动复制兜底弹窗：按需加载，颜色只消费 tokens.css（横幅与外框在 styles.css）。 */
 .favorites-backup-mask,
 .favorites-backup-mask *{box-sizing:border-box}
 .favorites-backup-mask[hidden],
@@ -7,43 +7,6 @@
 .favorites-backup-error[hidden],
 .favorites-pickup-result[hidden]{display:none!important}
 
-.favorites-backup-mask{
-  position:fixed;inset:0;z-index:140;display:grid;place-items:center;padding:20px;
-  opacity:0;pointer-events:none;transition:opacity var(--dur-short) ease,display var(--dur-short) allow-discrete;
-  background:var(--mat-scrim);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
-}
-.favorites-backup-mask.show{opacity:1;pointer-events:auto}
-.favorites-backup-dialog{
-  position:relative;display:flex;flex-direction:column;width:min(680px,100%);
-  max-height:min(88dvh,780px);overflow:hidden;color:var(--text);
-  border:1px solid var(--popover-line);border-radius:22px;
-  box-shadow:var(--popover-shadow);
-  translate:0 12px;scale:.985;
-  transition:translate var(--dur-short) var(--ease-out),scale var(--dur-short) var(--ease-out);
-  background:var(--panel);-webkit-backdrop-filter:none;backdrop-filter:none;
-}
-.favorites-backup-mask.show .favorites-backup-dialog{translate:0 0;scale:1}
-
-.favorites-backup-header{
-  position:relative;flex:none;padding:22px 64px 17px 24px;border-bottom:1px solid var(--line);
-  background:var(--panel);-webkit-backdrop-filter:none;backdrop-filter:none;
-}
-.favorites-backup-title-row{display:flex;align-items:center;gap:12px;min-width:0}
-.favorites-backup-title-row>div{min-width:0}
-.favorites-backup-mark{
-  flex:none;width:42px;height:42px;display:grid;place-items:center;border-radius:14px;
-  color:var(--on-accent);background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 68%,#fff));
-  box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 24%,transparent);
-  font-size:21px;font-weight:900;
-}
-.favorites-backup-header h2{margin:0;font-size:19px;line-height:1.3;letter-spacing:.4px}
-.favorites-backup-header p{margin:4px 0 0;color:var(--muted);font-size:12px;line-height:1.55}
-.favorites-backup-close{
-  position:absolute;right:12px;top:12px;width:44px;height:44px;border:0;border-radius:12px;
-  display:grid;place-items:center;background:transparent;color:var(--muted);font-size:24px;line-height:1;
-}
-.favorites-backup-close:hover{background:var(--tagbg);color:var(--text)}
-
 .favorites-backup-body{
   min-height:0;overflow:auto;overscroll-behavior:contain;padding:18px 24px 10px;
   scrollbar-width:thin;scrollbar-color:var(--line) transparent;
@@ -51,7 +14,9 @@
 .favorites-backup-section{
   min-width:0;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--card);
 }
-.favorites-backup-section+.favorites-backup-section{margin-top:12px}
+.favorites-backup-section+.favorites-backup-section,
+.favorites-move-section+#favoritesBackupContent,
+#favoritesBackupContent+.favorites-backup-section{margin-top:12px}
 .favorites-backup-section-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
 .favorites-backup-section-heading>div{min-width:0}
 .favorites-backup-heading-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
@@ -220,11 +185,6 @@ label.favorites-backup-file:has(+ .favorites-backup-file-input:focus-visible){ou
 
 /* 与全站手机断点一致：600px 起贴底；底边让出手势条 */
 @media(max-width:600px){
-  .favorites-backup-mask{align-items:end;padding:8px 8px max(8px,env(safe-area-inset-bottom))}
-  .favorites-backup-dialog{max-height:calc(100dvh - 16px);border-radius:20px 20px 12px 12px}
-  .favorites-backup-header{padding:17px 54px 14px 16px}
-  .favorites-backup-mark{width:38px;height:38px;border-radius:12px;font-size:19px}
-  .favorites-backup-header h2{font-size:17px}
   .favorites-backup-body{padding:13px 14px 8px}
   .favorites-backup-section{padding:13px}
   .favorites-backup-section-heading{gap:9px}

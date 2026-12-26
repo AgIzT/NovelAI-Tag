@@ -3441,6 +3441,68 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         check_no_errors(cdp)
         return data
 
+    def favorites_backup_retry():
+        """A blocked import keeps the history layer dismissible. A file arriving after Back is discarded."""
+        clear_errors(cdp)
+        navigate(cdp, base + "?codex=suozhang")
+        wait_for(cdp, "!!document.querySelector('.card')", "source for backup retry")
+        seed = json.dumps([f"suozhang:{entry_id}"])
+        cdp.eval("localStorage.removeItem('fadian-favs-v2'); localStorage.setItem('fadian-favs', JSON.stringify(" + seed + ")); true")
+        navigate(cdp, base + "?codex=suozhang&fav=1")
+        wait_for(cdp, "document.querySelector('#favoritesViewBackupBtn')?.hidden === false && !!history.state?.id", "backup source")
+        cdp.command("Network.enable")
+        cdp.command("Network.setCacheDisabled", {"cacheDisabled": True})
+        try:
+            cdp.command("Network.setBlockedURLs", {"urls": ["*/community/generated/backup.js*", "*/assets/dist/backup-*.js*"]})
+            cdp.eval("""window.favUi = id => document.getElementById('favorites' + id);
+                     window.initialHistory = history.state.id;
+                     window.beforeBackup = localStorage.getItem('fadian-favs-v2');
+                     favUi('ViewBackupBtn').click(); true""")
+            wait_for(cdp, "!favUi('BackupRetry').hidden", "failed import retry")
+            if not cdp.eval("history.state.layers.at(-1)?.id === 'favoritesBackupPanel' && !favUi('ImportFile')"):
+                raise CheckFailed("The loading shell lost its history layer or mounted duplicate controls")
+        finally:
+            cdp.command("Network.setBlockedURLs", {"urls": []})
+            cdp.command("Network.setCacheDisabled", {"cacheDisabled": False})
+        cdp.eval("favUi('BackupRetry').click(); true")
+        ready = ("favUi('BackupPanel').classList.contains('show') && favUi('ImportFile')?.disabled === false"
+                 " && favUi('BackupPanel').getAttribute('aria-busy') === 'false'")
+        wait_for(cdp, ready, "retry loaded backup controls")
+        cdp.eval("""const delayed = new File(['{}'], 'slow.json'); const dt = new DataTransfer();
+                 dt.items.add(delayed); favUi('ImportFile').files = dt.files;
+                 favUi('ImportFile').files[0].text = () => new Promise(f => window.releaseBackupRead = f);
+                 favUi('ImportFile').dispatchEvent(new Event('change', {bubbles:true})); true""")
+        wait_for(cdp, "!!window.releaseBackupRead && favUi('RestoreBtn').disabled", "pending backup preview")
+        cdp.eval("history.back(); true")
+        wait_for(cdp, "history.state?.id === initialHistory && document.activeElement === favUi('ViewBackupBtn')", "return to favorites")
+        cdp.eval("favUi('ViewBackupBtn').click(); true")
+        wait_for(cdp, ready, "reopened backup controls")
+        cdp.eval("releaseBackupRead('bad JSON'); true")
+        settle(cdp, 100)
+        if not cdp.eval("""!favUi('BackupError').textContent && favUi('ImportPreview').hidden && favUi('RestoreBtn').disabled
+                     && document.querySelectorAll('#favoritesImportFile').length===1
+                     && beforeBackup===localStorage.getItem('fadian-favs-v2')"""):
+            raise CheckFailed("Late file leaked to a new backup session")
+        cdp.eval("favUi('BackupClose').click(); true")
+        wait_for(cdp, "document.activeElement === favUi('ViewBackupBtn')", "exit backup retry")
+        # 前进会同步打开弹层，异步恢复底层路由。此时点关闭也须退掉那条历史记录。
+        cdp.eval("""window.closedOnForward = false;
+                 addEventListener('popstate', () => {
+                   if (history.state?.layers?.at(-1)?.id === 'favoritesBackupPanel'
+                       && favUi('BackupPanel').classList.contains('show')) {
+                     favUi('BackupClose').click();
+                     window.closedOnForward = true;
+                   }
+                 }, {once:true});
+                 history.forward(); true""")
+        wait_for(cdp, "closedOnForward && history.state?.id === initialHistory && !favUi('BackupPanel').classList.contains('show')"
+                      " && document.activeElement === favUi('ViewBackupBtn')", "close during backup history replay")
+        if not cdp.eval("beforeBackup === localStorage.getItem('fadian-favs-v2')"):
+            raise CheckFailed("History replay modified favorites")
+        cdp.eval("localStorage.removeItem('fadian-favs'); localStorage.removeItem('fadian-favs-v2'); true")
+        check_no_errors(cdp)
+        return {"retry": True, "back": True, "lateReadDiscarded": True, "closeDuringForward": True}
+
     def favorites_backup_entry():
         clear_errors(cdp)
         navigate(cdp, base + "?codex=suozhang")
@@ -3479,9 +3541,11 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             or migrated_library.get("memberships") != []
         ):
             raise CheckFailed(f"Historical favorites did not migrate completely to unclassified V2: {migrated_library!r}")
+        if cdp.eval("!!document.querySelector('#favoritesImportFile')"):
+            raise CheckFailed("Backup form mounted before opening")
         cdp.eval("document.querySelector('#favoritesViewBackupBtn').click()")
-        wait_for(cdp, "!document.querySelector('#favoritesBackupPanel')?.hidden", "favorites backup dialog")
-        settle(cdp, 250)
+        wait_for(cdp, "document.querySelector('#favoritesBackupPanel')?.classList.contains('show')", "favorites backup dialog")
+        wait_for(cdp, "document.querySelector('#favoritesImportFile')?.disabled === false && document.querySelector('#favoritesBackupPanel').getAttribute('aria-busy') === 'false'", "favorites backup controls")
         data = cdp.eval("({button: document.querySelector('#favoritesViewBackupBtn')?.textContent.trim() || '', dialog: document.querySelector('#favoritesBackupTitle')?.textContent || '', atlas: document.querySelector('#favoritesCurrentAtlas')?.textContent || '', migrationTitle: document.querySelector('#favoritesMigrationTitle')?.textContent || '', migrationButton: document.querySelector('.favorites-migration-section [data-favorites-migration-start]')?.textContent.trim() || '', migrationFallback: document.querySelector('[data-favorites-migration-fallback]')?.href || '', migrationHidden: document.querySelector('.favorites-migration-section')?.hidden === true, sections: [...document.querySelectorAll('#favoritesBackupPanel .favorites-backup-section:not([hidden])')].map(section => section.getAttribute('aria-labelledby')), result: document.querySelector('#resultInfo')?.textContent || '', cards: [...document.querySelectorAll('.card')].map(card => ({key: card.dataset.favoriteKey || '', title: card.querySelector('.card-title')?.textContent || '', path: card.querySelector('.card-path')?.textContent || '', favorite: card.querySelector('.fav-btn')?.textContent || ''})), normalHidden: " + ("true" if normal_hidden else "false") + "})")
         if not data["normalHidden"]:
             raise CheckFailed("Favorites backup entry was visible outside the favorites view")
@@ -4754,7 +4818,10 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         wait_for(cdp, "!!document.querySelector('#masonry .card')", "favorite lookup ready")
         cdp.eval("document.querySelector('#tagRelayBtn').click()")
         wait_for(cdp, "!document.querySelector('#tagRelayRail').inert", "favorite lookup rail")
-        cdp.eval("document.querySelector('#relayMobileSources').click(); document.querySelector('#relaySourceTabFavorites').click()")
+        cdp.eval("document.querySelector('#relayMobileSources').click()")
+        # 抽屉按钮先于按需组件出现，等收藏页签真正挂载并可见后再点。
+        wait_for(cdp, "document.querySelector('#relaySourceTabFavorites')?.getClientRects().length > 0", "favorite source tab ready")
+        cdp.eval("document.querySelector('#relaySourceTabFavorites').click()")
         shelf = "document.querySelector('#relaySourceList')"
         wait_for(cdp, f"{shelf}.dataset.total==='100' && {shelf}.children.length>0", "favorite shelf loaded", timeout=18)
         title = next(reversed(chosen))
@@ -4961,6 +5028,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         ("recent entry opens lightbox", recent_entry_lightbox),
         ("codex switch loads wardrobe", codex_switch),
         ("favorites view opens backup dialog", favorites_backup_entry),
+        ("favorites backup retry and back", favorites_backup_retry),
         ("legacy codex aliases canonicalize", legacy_codex_alias_routes),
         ("NSFW toggle locks back", nsfw_toggle),
         ("mobile home renders", mobile_home),

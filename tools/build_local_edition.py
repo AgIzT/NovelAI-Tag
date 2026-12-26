@@ -82,8 +82,6 @@ LOCAL_ANNOUNCEMENTS = []
 LOCAL_HTML_REPLACEMENTS = {
     "备份包含收藏、收藏夹、归类和备注。生成取件码、导出 JSON 文件或复制迁移文本，可在另一台设备恢复。":
         "备份包含本地法典收藏、收藏夹、归类和备注。导出 JSON 文件或复制迁移文本，可在另一台设备恢复。",
-    "这会替换当前收藏。": "这会替换当前设备的本地法典收藏。",
-    "用备份替换当前收藏。": "用备份替换本地法典收藏。",
 }
 
 
@@ -91,7 +89,6 @@ LOCAL_HTML_BLOCKS_TO_REMOVE = (
     ('<aside class="favorites-migration-banner"', "</aside>"),
     ('<section class="favorites-backup-section favorites-migration-section"', "</section>"),
     ('<section class="favorites-backup-section favorites-move-section"', "</section>"),
-    ('<section class="favorites-backup-section favorites-pickup-section"', "</section>"),
     ('<link rel="manifest"', ">"),
     ('<link rel="stylesheet" href="assets/community-actions.css"', ">"),
 )
@@ -387,10 +384,10 @@ def create_local_site(product: Path):
     composer = site / "assets/community/compose-entry.js"
     composer.parent.mkdir(exist_ok=True)
     composer.write_text("export function initCommunityComposer() {}\n", encoding="utf-8")
-    # 本地收藏和中转站与在线版共用面板，账号、投稿和同步入口仍然排除。
+    # 本地收藏、备份和中转站与在线版共用面板，账号、投稿和同步入口仍然排除。
     generated = Path("assets/community/generated")
     (site / generated).mkdir()
-    for name in ("favorites.js", "relay.js", "vue-runtime.js"):
+    for name in ("favorites.js", "backup.js", "relay.js", "vue-runtime.js"):
         shutil.copy2(ROOT / "site" / generated / name, site / generated / name)
     # index.html 用 /favicon.ico 给不认 SVG 图标的浏览器兜底。
     shutil.copy2(ROOT / "site" / "favicon.ico", site / "favicon.ico")
@@ -405,8 +402,8 @@ def create_local_site(product: Path):
         1,
     )
     html = html.replace(
-        '<link rel="stylesheet" href="assets/favorites-backup.css">',
-        '<link rel="stylesheet" href="assets/favorites-backup.css">\n'
+        '<link rel="stylesheet" href="assets/styles.css">',
+        '<link rel="stylesheet" href="assets/styles.css">\n'
         '<link rel="stylesheet" href="assets/local-edition.css">',
         1,
     )

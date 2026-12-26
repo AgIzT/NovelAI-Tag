@@ -12,6 +12,10 @@ const { core, library, store, backupStore } = modules;
 const codexes = [{ id: 'alpha' }];
 const backupUrl = new URL('../site/assets/app/favorites-backup.js', import.meta.url);
 const source = (await readFile(backupUrl, 'utf8')).replaceAll('import.meta.url', JSON.stringify(backupUrl.href));
+const controllerUrl = new URL('../site/assets/app/favorites-backup-controller.js', import.meta.url);
+const controllerSource = (await readFile(controllerUrl, 'utf8')).replaceAll('import.meta.url', JSON.stringify(controllerUrl.href));
+const entrySource = await readFile(new URL('../site/assets/community/generated/backup.js', import.meta.url), 'utf8');
+const runtime = new URL('../site/assets/community/generated/vue-runtime.js', import.meta.url).href;
 const html = await readFile(new URL('../site/index.html', import.meta.url), 'utf8');
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const documents = [];
@@ -22,12 +26,42 @@ class Element {
   constructor(tag = 'div') {
     this.tagName = tag; this.dataset = {}; this.children = []; this.handlers = new Map(); this.attrs = new Map();
     this.textContent = ''; this.value = ''; this.hidden = false; this.disabled = false; this.checked = false; this.files = [];
-    this.classList = { contains: () => false };
+    this.classList = { contains: () => false }; this.style = {}; this.nodeType = 1;
   }
   addEventListener(type, fn) { const list = this.handlers.get(type) || []; list.push(fn); this.handlers.set(type, list); }
   removeEventListener(type, fn) { this.handlers.set(type, (this.handlers.get(type) || []).filter(item => item !== fn)); }
-  async fire(type) { for (const fn of this.handlers.get(type) || []) await fn({ currentTarget: this, preventDefault() {}, stopPropagation() {} }); }
-  setAttribute(key, value) { this.attrs.set(key, String(value)); }
+  async fire(type) {
+    const panel = document.nodes.get('favoritesBackupPanel');
+    for (const fn of this.handlers.get(type) || []) {
+      await fn({ target: this, currentTarget: this, preventDefault() {}, stopPropagation() {} });
+    }
+    // 真实 Vue 事件把 Promise 交给错误处理，等面板的忙状态结束。
+    for (let i = 0; i < 120 && panel.getAttribute('aria-busy') === 'true'; i++) await tick();
+  }
+  get id() { return this.attrs.get('id'); }
+  set id(id) { this.attrs.set('id', id); if (id) document.nodes.set(id, this); }
+  setAttribute(key, value) {
+    this.attrs.set(key, String(value));
+    if (key === 'id') this.id = value;
+    if (key.startsWith('data-')) this.dataset[key.slice(5)] = String(value);
+  }
+  removeAttribute(key) { this.attrs.delete(key); }
+  toggleAttribute(key, enabled) { if (enabled) this.setAttribute(key, ''); else this.removeAttribute(key); }
+  insertBefore(node, before) {
+    const i = this.children.indexOf(before);
+    this.children.splice(i < 0 ? this.children.length : i, 0, node);
+    node.parentNode = this;
+    if (node.tagName === 'input' && ['merge', 'replace'].includes(node.value)) document.modes.push(node);
+  }
+  removeChild(node) {
+    const i = this.children.indexOf(node);
+    if (i >= 0) this.children.splice(i, 1);
+    node.parentNode = null;
+  }
+  get nextSibling() {
+    const siblings = this.parentNode?.children || [];
+    return siblings[siblings.indexOf(this) + 1] || null;
+  }
   getAttribute(key) { return this.attrs.get(key); }
   append(...nodes) { this.children.push(...nodes); }
   appendChild(node) { this.children.push(node); }
@@ -40,21 +74,24 @@ class Element {
 function dom() {
   const nodes = new Map([...html.matchAll(/id="([^"]+)"/g)].map(match => [match[1], new Element()]));
   const trigger = new Element('button');
-  const modes = [Object.assign(new Element('input'), { value: 'merge', checked: true }), Object.assign(new Element('input'), { value: 'replace' })];
+  const modes = [];
   const panel = nodes.get('favoritesBackupPanel');
   const dialog = new Element(); dialog.children = [new Element(), nodes.get('favoritesReplaceConfirm')];
   panel.querySelectorAll = () => modes;
-  panel.querySelector = () => dialog;
-  for (const id of ['favoritesBackupPanel', 'favoritesImportPreview', 'favoritesReplaceConfirm']) nodes.get(id).hidden = true;
+  const feedback = new Element();
+  panel.querySelector = selector => selector.startsWith('#') ? nodes.get(selector.slice(1)) :
+    selector === '.favorites-backup-footer' ? feedback : dialog;
+  for (const id of ['favoritesBackupPanel', 'favoritesReplaceConfirm']) nodes.get(id).hidden = true;
   const documentApi = {
     nodes, trigger, modes, downloads: [], body: new Element('body'), activeElement: trigger,
+    createTextNode: () => new Element(), createComment: () => new Element(),
     getElementById: id => nodes.get(id), querySelectorAll: () => [trigger], createElement: tag => new Element(tag),
   };
   documents.push(documentApi);
   return documentApi;
 }
 let sequence = 0;
-async function setup(initialLibrary, localEdition = false) {
+async function setup(initialLibrary, localEdition = false, overrides = {}) {
   const values = new Map([['community-favorites-v1', '["community-before"]']]);
   if (initialLibrary !== undefined) values.set(library.FAVORITES_LIBRARY_STORAGE_KEY, typeof initialLibrary === 'string' ? initialLibrary : JSON.stringify(initialLibrary));
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key) };
@@ -70,27 +107,40 @@ async function setup(initialLibrary, localEdition = false) {
   const adapter = backupStore.createFavoritesBackupStore(libraryStore);
   globalThis.__backupUiModules = {
     './site-analytics.js': siteAnalytics,
+    './lazy-styles.js': { isFavoritesBackupStylesReady: () => true, loadFavoritesBackupStyles: async () => true },
     './feedback.js': { toast() {} },
     './favorites-backup-core.js': core,
     './favorites-library-core.js': library,
     './favorites-backup-store.js': { ...backupStore, readLibraryFavorites: options => adapter.readCurrent({ ...options, storage }), restoreLibraryFavorites: options => adapter.restore({ ...options, storage }) },
     './modal.js': {
-      configureMask: (panel, options) => { panel.onClose = options.onClose; },
-      openMask: panel => { panel.hidden = false; },
+      configureMask: (panel, options) => Object.assign(panel, options),
+      openMask: panel => { panel.hidden = false; panel.onOpen(); },
       closeMask: panel => { panel.hidden = true; panel.onClose?.(); }, trapFocus() {}, bindBackdropDismiss() {},
     },
-    './browser-history.js': { closeHistoryLayer: () => false, forgetHistoryLayer() {}, openHistoryLayer() {}, registerHistoryLayer() {} },
+    './browser-history.js': {
+      closeHistoryLayer: () => false, forgetHistoryLayer() {}, openHistoryLayer() {}, registerHistoryLayer() {},
+      isRestoringHistory: () => false, topHistoryLayerId: () => '', goBackFrom: () => false,
+    },
     './favorites-origin-migration.js': { setupFavoritesOriginMigration() {} },
     '../data-source.js': { fetchDataJson: async () => codexes },
     './favorites-transfer.js': transferModule,
     './favorites-pickup.js': pickupModule,
     './clipboard.js': { writeClipboardText: async () => ({ ok: true }) },
     './clipboard-fallback.js': { showClipboardFallback: () => false },
-    './ui-motion.js': { setButtonBusy() {}, shakeInvalid() {} },
+    './ui-motion.js': { shakeInvalid() {} },
+    ...overrides,
   };
-  const rewritten = source.replace(/import\s*\{([\s\S]*?)\}\s*from\s*'([^']+)';/g, (_, imports, path) => 'const {' + imports + '} = globalThis.__backupUiModules[' + JSON.stringify(path) + '];');
+  const rewrite = code => code.replace(/import\s*\{([\s\S]*?)\}\s*from\s*'([^']+)';/g,
+    (_, imports, path) => 'const {' + imports + '} = globalThis.__backupUiModules[' + JSON.stringify(path) + '];');
+  const inline = code => 'data:text/javascript;base64,' + Buffer.from(code + '\n//' + sequence++).toString('base64');
+  // 使用真实的预编译组件与共享 Vue，只有浏览器外壳和存储替换为内存夹具。
+  const entry = entrySource.replace('"./vue-runtime.js"', JSON.stringify(runtime))
+    .replace('"../../app/favorites-backup-controller.js"', JSON.stringify(inline(rewrite(controllerSource))));
+  const rewritten = rewrite(source)
+    .replace("import('../community/generated/backup.js')", 'import(' + JSON.stringify(inline(entry)) + ')')
+    .replace("import('../community/generated/vue-runtime.js')", 'import(' + JSON.stringify(runtime) + ')');
   assert.doesNotMatch(rewritten, /^import /m);
-  const ui = await import('data:text/javascript;base64,' + Buffer.from(rewritten + '\n//' + sequence++).toString('base64'));
+  const ui = await import(inline(rewritten));
   ui.setupFavoritesBackup({ getCodexes: async () => codexes, localEdition });
   await tick();
   await currentDoc.trigger.fire('click');
@@ -98,6 +148,73 @@ async function setup(initialLibrary, localEdition = false) {
   return { storage, doc: currentDoc, libraryStore, blobs, waitIdle, async importText(text) { currentDoc.nodes.get('favoritesImportText').value = text; await currentDoc.nodes.get('favoritesImportTextBtn').fire('click'); } };
 }
 const make = keys => library.migrateV1Favorites(keys, { codexes });
+
+// 只读计数命中也要拿锁。锁排队中原文、书目别名、迁移记账变化时不得复用。
+{
+  const key = library.FAVORITES_LIBRARY_STORAGE_KEY;
+  const marker = store.COMMUNITY_MIGRATION_STORAGE_KEY;
+  const index = [{ id: 'alpha' }];
+  const doc = make(Array.from({ length: 600 }, (_, i) => 'alpha:k' + i));
+  Object.assign(doc, { migratedFrom: 'v1', communityMigrated: true, presetsSeeded: 1 });
+  const raw = JSON.stringify(doc);
+  const values = new Map([[key, raw], [marker, '1']]);
+  let reads = 0, inside = false, beforeLock = null, denied = false;
+  const storage = {
+    getItem(k) {
+      if (k === key && inside) reads++;
+      if (denied && k === key) throw new Error('Storage denied');
+      return values.get(k) ?? null;
+    },
+    setItem(k, v) { values.set(k, v); },
+    removeItem(k) { values.delete(k); },
+  };
+  const locks = { async request(id, options, callback) {
+    beforeLock?.();
+    beforeLock = null;
+    inside = true;
+    try { return await callback(); } finally { inside = false; }
+  } };
+  const live = store.createLibraryStore({ getStorage: () => storage, getLocks: () => locks,
+    eventTarget: null, getCodexes: () => index });
+  const adapter = backupStore.createFavoritesBackupStore(live);
+  const counts = () => adapter.readCurrent({ codexes: index, countsOnly: true });
+  const first = (await adapter.readCurrent({ codexes: index })).library;
+  const before = reads;
+  assert.equal((await counts()).library, first);
+  assert.equal(reads, before + 1);
+  assert.ok(Object.isFrozen(first) && Object.isFrozen(first.items[0]));
+  // JSON 的对象键顺序和空白不改变已核对的内容，数组顺序和备注需要完整比对。
+  const reordered = { items: doc.items, ...doc };
+  values.set(key, JSON.stringify(reordered, null, 1));
+  assert.equal((await counts()).library, first);
+  values.set(key, raw);
+  const full = (await adapter.readCurrent({ codexes: index })).library;
+  assert.notEqual(full, first, 'export and preview must re-read and normalize');
+  assert.equal(values.get(key), raw);
+  beforeLock = () => values.set(key, raw.replace('alpha:k0', 'alpha:m0'));
+  const changed = await counts();
+  assert.equal(changed.atlasKeys[0], 'alpha:m0');
+  assert.notEqual(changed.library, full);
+  const edited = JSON.parse(values.get(key));
+  edited.items[2].note = 'changed in another tab';
+  values.set(key, JSON.stringify(edited));
+  assert.equal((await counts()).library.items[2].note, edited.items[2].note);
+  index[0].entryAliases = { m0: 'k1' };
+  assert.equal((await counts()).atlasKeys.length, 599);
+  values.delete(marker);
+  await counts();
+  assert.equal(values.get(marker), '1');
+  const latest = (await counts()).library;
+  assert.equal((await counts()).library, latest);
+  denied = true;
+  await assert.rejects(counts(), e => e.details?.reason === 'storage');
+  denied = false;
+  values.set(key, '{damaged');
+  await assert.rejects(counts(), e => e.code === 'CORRUPT');
+  assert.equal(values.get(key), '{damaged');
+  values.delete(key);
+  assert.equal((await counts()).atlasKeys.length, 0);
+}
 
 // 取件码走真实前端模块与真实 Functions 处理器，D1 用 node:sqlite 模拟。
 const PICKUP_ORIGIN = 'https://test.example';
@@ -381,10 +498,69 @@ for (const inputKind of ['file', 'pickup']) {
   assert.match(ctx.doc.nodes.get('favoritesBackupError').textContent, /已改变/);
 }
 
-// 本地版没有后端，取件码整块隐藏。
+// 复制授权迟到或被拒时，已返回的用户不应被手动复制弹层拉回。
+{
+  let decline;
+  const response = new Promise(resolve => { decline = resolve; });
+  let invoked;
+  const requested = new Promise(resolve => { invoked = resolve; });
+  let fallback = 0;
+  const ctx = await setup(make(['alpha:a']), false, {
+    './clipboard.js': { writeClipboardText: async (_, options) => {
+      invoked(options.canWrite);
+      return response;
+    } },
+    './clipboard-fallback.js': { showClipboardFallback: () => { fallback++; return true; } },
+  });
+  const copying = ctx.doc.nodes.get('favoritesExportTextBtn').fire('click');
+  const canWrite = await requested;
+  assert.ok(canWrite());
+  const panel = ctx.doc.nodes.get('favoritesBackupPanel');
+  panel.hidden = true;
+  panel.onClose();
+  assert.ok(!canWrite());
+  decline({ ok: false });
+  await copying;
+  assert.equal(fallback, 0);
+}
+
+// 一次性取件码请求开始后系统返回，迟到的响应不能打开窗口，也不能被下一次打开丢掉。
+{
+  const source = await setup(make(['alpha:new-item']));
+  await source.doc.nodes.get('favoritesPickupCreateBtn').fire('click');
+  const code = source.doc.nodes.get('favoritesPickupCode').textContent;
+  const target = await setup(make(['alpha:old']));
+  const panel = target.doc.nodes.get('favoritesBackupPanel');
+  target.doc.nodes.get('favoritesPickupInput').value = code;
+  const originalFetch = globalThis.fetch;
+  let finish, attempts = 0;
+  const gate = new Promise(resolve => { finish = resolve; });
+  globalThis.fetch = async (...args) => { attempts++; await gate; return originalFetch(...args); };
+  try {
+    const button = target.doc.nodes.get('favoritesPickupRedeemBtn');
+    const request = button.fire('click');
+    const duplicate = button.fire('click');
+    assert.equal(panel.getAttribute('aria-busy'), 'true');
+    panel.hidden = true;
+    panel.onClose();
+    finish();
+    await Promise.all([request, duplicate]);
+    assert.equal(attempts, 1);
+    assert.equal(panel.hidden, true);
+    await target.doc.trigger.fire('click');
+    assert.equal(target.doc.nodes.get('favoritesImportPreview').hidden, false);
+    assert.equal(target.doc.nodes.get('favoritesRestoreBtn').disabled, false);
+    assert.ok(!target.libraryStore.librarySnapshot().items.some(item => item.key === 'alpha:new-item'));
+  } finally {
+    finish();
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// 本地版没有后端，不创建取件码控件。
 {
   const local = await setup(make(['alpha:a']), true);
-  assert.equal(local.doc.nodes.get('favoritesPickupSection').hidden, true);
+  assert.equal(local.doc.nodes.has('favoritesPickupSection'), false, '本地版不挂载取件码区');
 }
 
 console.warn = originalWarn;

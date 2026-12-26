@@ -32,6 +32,26 @@ function freeze(value) {
   return Object.freeze(value);
 }
 
+// 仅用于打开备份面板时的计数。比较上次校验过的不可变文档，不常驻第二份大库原文。
+// 对象字段顺序无关，数组顺序、备注、归属等任一内容变化，都回到完整校验。
+function sameLibraryValue(verified, saved) {
+  if (verified === saved) return true;
+  if (!verified || !saved || typeof verified !== 'object' || typeof saved !== 'object') return false;
+  if (Array.isArray(verified)) {
+    if (!Array.isArray(saved) || verified.length !== saved.length) return false;
+    for (let i = 0; i < verified.length; i++) if (!sameLibraryValue(verified[i], saved[i])) return false;
+    return true;
+  }
+  const fields = Object.keys(verified);
+  if (Array.isArray(saved) || fields.length !== Object.keys(saved).length) return false;
+  return fields.every(key => Object.hasOwn(saved, key) && sameLibraryValue(verified[key], saved[key]));
+}
+
+function codexIdentityKey(codexes) {
+  try { return JSON.stringify(codexes.map(meta => [meta?.id, meta?.aliases, meta?.entryAliases])); }
+  catch { return null; }
+}
+
 export function createLibraryStore({
   getStorage = () => globalThis.localStorage,
   getLocks = () => globalThis.navigator?.locks,
@@ -42,6 +62,7 @@ export function createLibraryStore({
   notify = toast,
 } = {}) {
   let current = null;
+  let backupIndexKey = null;
   let initialized = false;
   let bound = false;
   let sequence = 0;
@@ -99,8 +120,9 @@ export function createLibraryStore({
       try { listener(current, meta); } catch (error) { console.warn('[favorites-library] 订阅者出错', error); }
     }
   }
-  function adopt(next, meta) {
+  function adopt(next, meta, checkedIndexKey = null) {
     current = freeze(next);
+    backupIndexKey = checkedIndexKey;
     publish(meta);
   }
   function readV1(storage, codexes) {
@@ -208,10 +230,20 @@ export function createLibraryStore({
       console.warn('[favorites-library] 变更事件未发出', error);
     }
   }
-  function transactionRead(storage, codexes, prepared) {
+  function matchesCurrent(raw, codexes) {
+    if (!backupIndexKey || backupIndexKey !== codexIdentityKey(codexes) || raw.length > FAVORITES_LIBRARY_LIMITS.maxBytes) return false;
+    try { return sameLibraryValue(current, JSON.parse(raw)); }
+    catch { return false; } // 损坏原文的判断由原解析器负责。
+  }
+  function transactionRead(storage, codexes, prepared, backupCounts = false) {
     try {
       const raw = storage.getItem(FAVORITES_LIBRARY_STORAGE_KEY);
       if (raw !== null) {
+        // 在原写锁内逐项核对，ID、时间戳或数量相同都不足以证明内容相同。
+        if (backupCounts && matchesCurrent(raw, codexes)
+            && storage.getItem(COMMUNITY_MIGRATION_STORAGE_KEY) === '1') {
+          return { ok: true, unchanged: true };
+        }
         const next = prepared && prepared.raw === raw && prepared.snapshot === current
           ? prepared.next : parseStoredLibraryDocument(raw, codexes);
         // 兼容早期未标记 V2，只补标记，绝不重读旧镜像。
@@ -251,8 +283,8 @@ export function createLibraryStore({
     // 快照先建立，只用于迁移失败时继续显示 V1；绝不将这个旧快照作为写入依据。
     librarySnapshot();
     const transaction = await withLock((storage, fence) => {
-      const read = transactionRead(storage, codexes);
-      if (!read.ok) return read;
+      const read = transactionRead(storage, codexes, null, options.backupCounts);
+      if (!read.ok || read.unchanged) return read;
       // 预制夹只播种一次，与迁移同一次原子写入；已播种过的库载入仍是纯读，不改字节。
       const unseeded = !read.next.presetsSeeded;
       let next = read.next;
@@ -270,7 +302,9 @@ export function createLibraryStore({
         : { ok: true, next };
       if (saved.ok) {
         initialized = true;
-        adopt(saved.next, { changed: 'all', source: read.migration ? 'migration' : 'load' });
+        // 只为已完整读过的大库记下书目身份。迁移、提交和跨页重载都会让它失效。
+        const index = !needsWrite && saved.next.items.length >= 500 ? codexIdentityKey(codexes) : null;
+        adopt(saved.next, { changed: 'all', source: read.migration ? 'migration' : 'load' }, index);
         if (needsWrite) mirrorAndAnnounce(storage, saved.next, 'all');
       }
       return { ...saved, storage, migrated: saved.ok && read.migration };

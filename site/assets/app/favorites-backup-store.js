@@ -33,8 +33,8 @@ function restoreError(result) {
 export { createReplaceReview };
 
 export function createFavoritesBackupStore(store = defaultStore) {
-  const readCurrent = async ({ storage, codexes = [] } = {}) => {
-    const ready = await store.ensureLibrary({ silent: true, codexes });
+  const readCurrent = async ({ storage, codexes = [], countsOnly = false } = {}) => {
+    const ready = await store.ensureLibrary({ silent: true, codexes, backupCounts: countsOnly });
     if (!ready.ok) throw restoreError(ready);
     const library = store.librarySnapshot();
     return { communityIds: [], skippedCount: 0, atlasKeys: libraryKeys(library), library };
@@ -100,13 +100,15 @@ export function readFavoritesRecovery({ storage = browserStorage(), codexes = []
 }
 
 export function serializeLibraryFavorites({ library, communityIds = [], codexes = [], exportedAt = new Date(), maxBytes = FAVORITES_BACKUP_LIMITS.maxFileBytes } = {}) {
-  const copy = normalizeLibrary(library, { codexes });
+  // createLibraryBackup 已经归一并构造了独立的备份。只有超出文件上限才需要可裁剪的副本。
+  let copy;
   const encode = value => new TextEncoder().encode(value).byteLength;
   for (;;) {
-    const json = JSON.stringify(createLibraryBackup({ library: copy, communityIds, codexes, exportedAt }));
+    const json = JSON.stringify(createLibraryBackup({ library: copy ?? library, communityIds, codexes, exportedAt }));
     const size = encode(json);
     if (size <= maxBytes) return json;
     // 库正文达预算后，备份封装与共创标识仍会占空间；只裁剪导出副本的展示快照。
+    copy ??= normalizeLibrary(library, { codexes });
     const budget = trimLibraryToBudget(copy, Math.max(0, encode(JSON.stringify(copy)) - (size - maxBytes) - 64));
     if (!budget.trimmed) throw new FavoritesBackupError('FILE_TOO_LARGE', '收藏备份超过 2 MB，无法导出。取消一部分收藏后重试。');
   }

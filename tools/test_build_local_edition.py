@@ -36,7 +36,7 @@ class LocalEditionBuildTests(unittest.TestCase):
             self.assertFalse((site / 'assets/community/generated/my-submissions.js').exists())
             self.assertFalse((site / 'assets/community/generated/composer.js').exists())
             self.assertEqual({p.name for p in (site / 'assets/community/generated').iterdir()},
-                             {'vue-runtime.js', 'favorites.js', 'relay.js'})
+                             {'vue-runtime.js', 'favorites.js', 'backup.js', 'relay.js'})
             self.assertFalse((site / 'assets/community/generated/account.js').exists())
             self.assertFalse((site / 'assets/app/account-ui-dialog.js').exists())
             self.assertFalse((site / 'assets/app/account-client.js').exists())

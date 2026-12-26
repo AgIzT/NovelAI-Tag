@@ -1099,6 +1099,58 @@ body.dark .banner-home.is-bilibili:hover{background:rgba(251,114,153,.24);border
 .favorites-migration-feedback[hidden],
 [data-favorites-migration-feedback][hidden]{display:none!important}
 .favorites-backup-primary{flex:none}
+/* 遮罩、标题和关闭键立即可用。具体表单和恢复确认仍在按需样式里。 */
+.favorites-backup-mask{
+  position:fixed;inset:0;z-index:140;display:grid;place-items:center;padding:20px;
+  opacity:0;pointer-events:none;transition:opacity var(--dur-short) ease,display var(--dur-short) allow-discrete;
+  background:var(--mat-scrim);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+}
+.favorites-backup-mask.show{opacity:1;pointer-events:auto}
+.favorites-backup-dialog{
+  position:relative;display:flex;flex-direction:column;width:min(680px,100%);
+  max-height:min(88dvh,780px);overflow:hidden;color:var(--text);
+  border:1px solid var(--popover-line);border-radius:22px;
+  box-shadow:var(--popover-shadow);
+  translate:0 12px;scale:.985;
+  transition:translate var(--dur-short) var(--ease-out),scale var(--dur-short) var(--ease-out);
+  background:var(--panel);-webkit-backdrop-filter:none;backdrop-filter:none;
+}
+.favorites-backup-mask.show .favorites-backup-dialog{translate:0 0;scale:1}
+
+.favorites-backup-header{
+  position:relative;flex:none;padding:22px 64px 17px 24px;border-bottom:1px solid var(--line);
+  background:var(--panel);-webkit-backdrop-filter:none;backdrop-filter:none;
+}
+.favorites-backup-title-row{display:flex;align-items:center;gap:12px;min-width:0}
+.favorites-backup-title-row>div{min-width:0}
+.favorites-backup-mark{
+  flex:none;width:42px;height:42px;display:grid;place-items:center;border-radius:14px;
+  color:var(--on-accent);background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 68%,#fff));
+  box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 24%,transparent);
+  font-size:21px;font-weight:900;
+}
+.favorites-backup-header h2{margin:0;font-size:19px;line-height:1.3;letter-spacing:.4px}
+.favorites-backup-header p{margin:4px 0 0;color:var(--muted);font-size:12px;line-height:1.55}
+.favorites-backup-close{
+  position:absolute;right:12px;top:12px;width:44px;height:44px;border:0;border-radius:12px;
+  display:grid;place-items:center;background:transparent;color:var(--muted);font-size:24px;line-height:1;
+}
+.favorites-backup-close:hover{background:var(--tagbg);color:var(--text)}
+#favoritesBackupPanel[data-backup-pending] :is(.favorites-backup-body,.favorites-backup-footer){display:none}
+#favoritesBackupPanel[data-backup-pending] .favorites-backup-dialog{height:min(88dvh,780px)}
+#favoritesBackupPending:not([hidden]){
+  display:flex;flex:1;align-items:center;justify-content:center;flex-direction:column;gap:14px;
+  min-height:0;padding:18px;color:var(--muted);font-size:14px;overflow:auto;
+}
+#favoritesBackupPending:not(:has([hidden])) .ui-loader{display:none}
+@media(max-width:600px){
+  .favorites-backup-mask{align-items:end;padding:8px 8px max(8px,env(safe-area-inset-bottom))}
+  .favorites-backup-dialog{max-height:calc(100dvh - 16px);border-radius:20px 20px 12px 12px}
+  .favorites-backup-header{padding:17px 54px 14px 16px}
+  .favorites-backup-mark{width:38px;height:38px;border-radius:12px;font-size:19px}
+  .favorites-backup-header h2{font-size:17px}
+  #favoritesBackupPanel[data-backup-pending] .favorites-backup-dialog{height:calc(100dvh - 16px)}
+}
 .favorites-migration-banner{
   display:flex;align-items:center;justify-content:space-between;gap:16px;
   margin:0 0 14px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));

@@ -1,1 +1,0 @@
-import{Yt as e,j as t,lt as n,qt as r}from"./main-39f125c3.js";const i=/* @__PURE__ */ new WeakMap;function a(a){if(!a||e(a)||n(a)&&!a.communityFeatures?.nsfwZone)return!1;i.has(a)||i.set(a,{...a,_srcCodexId:`community`});let o=i.get(a);return!r(o)&&!t(o)}export{a as t};

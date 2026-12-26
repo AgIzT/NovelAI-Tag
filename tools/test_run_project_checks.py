@@ -342,7 +342,7 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("nai_default_tags", runner.PROFILES["ci"])
         self.assertIn("search_benchmark_public", runner.PROFILES["ci"])
         self.assertTrue({"performance_budget", "performance_comparison", "site_performance", "site_analytics",
-                         "site_metrics_hooks", "site_bundle"}.issubset(runner.PROFILES["ci"]))
+                         "site_metrics_hooks", "site_bundle", "favorites_backup_ui"}.issubset(runner.PROFILES["ci"]))
         self.assertIn("performance_budget", runner.PROFILES["quick"])
         self.assertNotIn("verify_performance", runner.PROFILES["ci"], "private browser replay stays local")
         self.assertIn("audit_entrypoints", runner.PROFILES["windows"])

@@ -1,0 +1,32 @@
+<script setup>
+import Pickup from './Pickup.vue';
+import ImportSection from './ImportSection.vue';
+
+defineProps({ model: Object, actions: Object });
+</script>
+
+<template>
+  <Pickup v-if="!model.localEdition" :model="model" :actions="actions" />
+  <section class="favorites-backup-section" aria-labelledby="favoritesCurrentTitle">
+    <div class="favorites-backup-section-heading">
+      <div>
+        <h3 id="favoritesCurrentTitle">当前收藏</h3>
+      </div>
+      <div class="favorites-backup-heading-actions">
+        <button id="favoritesExportTextBtn" class="panel-action favorites-backup-secondary" type="button"
+          :disabled="model.busy || model.noTransfer" :data-empty="model.noTransfer ? '1' : '0'" :title="model.emptyTitle"
+          @click="actions.copyText($event.currentTarget)">复制迁移文本</button>
+        <button id="favoritesExportBtn" class="panel-action is-primary favorites-backup-primary" type="button"
+          :disabled="model.busy || model.empty" :data-empty="model.empty ? '1' : '0'" :title="model.emptyTitle"
+          @click="actions.exportJson">{{ model.damaged ? '导出当前原始数据' : '导出 JSON' }}</button>
+      </div>
+    </div>
+    <dl class="favorites-backup-stats">
+      <div>
+        <dt>收藏</dt>
+        <dd><strong id="favoritesCurrentAtlas">{{ model.count }}</strong><span> 条</span></dd>
+      </div>
+    </dl>
+  </section>
+  <ImportSection :model="model" :actions="actions" />
+</template>

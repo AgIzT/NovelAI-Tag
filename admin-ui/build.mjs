@@ -15,11 +15,11 @@ const outputDir = resolve(root, '../site/assets/', submissions ? 'community/gene
 const entries = submissions
   ? { 'my-submissions': join(root, source, 'entry.js'), composer: join(root, source, 'composer/entry.js'),
       account: join(root, source, 'account/entry.js'), favorites: join(root, source, 'favorites/entry.js'),
-      relay: join(root, source, 'relay/entry.js') }
+      relay: join(root, source, 'relay/entry.js'), backup: join(root, source, 'backup/entry.js') }
   : { admin: join(root, source, 'entry.js') };
 const products = submissions
   ? { 'vue-runtime.js': null, 'my-submissions.js': 'mountSubmissions', 'composer.js': 'mountComposer',
-      'account.js': 'mountAccount', 'favorites.js': 'mountFavorites', 'relay.js': 'mountRelay' }
+      'account.js': 'mountAccount', 'favorites.js': 'mountFavorites', 'relay.js': 'mountRelay', 'backup.js': 'mountBackup' }
   : { 'admin.js': 'mountAdmin' };
 const text = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const sha = data => createHash('sha256').update(data).digest('hex');

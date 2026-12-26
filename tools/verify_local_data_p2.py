@@ -141,12 +141,13 @@ window.ready=true;
         fresh(first)
 
     def import_replace():
+        click(first, "#favoritesViewBackupBtn")
+        wait_for(first, "document.querySelector('#favoritesImportFile')?.disabled === false && document.querySelector('#favoritesBackupPanel').getAttribute('aria-busy') !== 'true'", "backup controls ready")
         first.eval("""(()=>{
           const library=libraryCore.normalizeLibrary({presetsSeeded:1,items:[{key:'book:keep'}]},{codexes});
           const backup=libraryCore.createLibraryBackup({library,communityIds:['community-keep'],codexes});
           const file=new File([JSON.stringify(backup)],'independent.json',{type:'application/json'});
           const input=document.querySelector('#favoritesImportFile');const dt=new DataTransfer();dt.items.add(file);input.files=dt.files;
-          document.querySelector('#favoritesBackupPanel').hidden=false;
           input.dispatchEvent(new Event('change',{bubbles:true}));return true;
         })()""")
         wait_for(first, "!document.querySelector('#favoritesImportPreview').hidden", "backup file preview")
@@ -154,6 +155,9 @@ window.ready=true;
         wait_for(first, "!document.querySelector('#favoritesReplaceConfirm').hidden", "original overwrite confirmation")
 
     def backup_snapshot(client):
+        # 第二页只改存储，不能为查看结果特地加载备份面板。
+        if client is second:
+            return client.eval("({raw:localStorage.getItem('fadian-favs-v2'),communityRaw:localStorage.getItem('community-favorites-v1')})")
         return client.eval("""(()=>({raw:localStorage.getItem('fadian-favs-v2'),communityRaw:localStorage.getItem('community-favorites-v1'),message:document.querySelector('#favoritesReplaceMessage').textContent,error:document.querySelector('#favoritesBackupError').textContent,visible:!document.querySelector('#favoritesReplaceConfirm').hidden,busy:document.querySelector('#favoritesReplaceConfirmBtn').disabled}))()""")
 
     def backup_case(kind):
@@ -327,6 +331,8 @@ window.ready=true;
         server.server_close()
         evidence["cleanup"] = {"chromePid": chrome.pid, "chromeExit": chrome.poll(), "serverStopped": True, "previewExit": preview.poll() if preview else None}
         paths = ["site/assets/app.js", "site/assets/app/favorites-backup.js", "site/assets/app/favorites-backup-store.js", "site/assets/app/favorites-library-core.js", "site/assets/app/ui.js", "site/assets/app/preferences-storage.js", "site/assets/app/tag-zh.js", "site/assets/app/tag-relay-v4.js", "site/assets/app/storage-coordinator.js"]
+        if args.source == "fixed":
+            paths.extend(["site/assets/app/favorites-backup-controller.js", "site/assets/community/generated/backup.js", "site/assets/community/generated/vue-runtime.js"])
         evidence["sourceSha256"] = {}
         for path in paths:
             try:

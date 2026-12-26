@@ -646,6 +646,7 @@ def main():
             settle(cdp, 400)
             click('[data-folder-id=""] .favorites-folder-open')
             click('#favoritesViewBackupBtn')
+            wait_for(cdp, "document.querySelector('#favoritesImportText')?.disabled === false && document.querySelector('#favoritesBackupPanel').getAttribute('aria-busy') === 'false'", 'favorites backup ready')
             backup = json.dumps({'format': 'novelai-tag-favorites', 'version': 1,
                                  'favorites': {'atlas': [], 'community': ['qa-community-002']}})
             cdp.eval(f"document.querySelector('#favoritesImportText').value={json.dumps(backup)};document.querySelector('#favoritesImportText').closest('details').open=true")
