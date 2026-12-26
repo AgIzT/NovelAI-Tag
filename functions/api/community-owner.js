@@ -1,7 +1,7 @@
 import { json, err, validId, requireStorage, LIMITS, MAX_RECORD_BYTES, findCommunityRecord, moveCommunityRecord, writeCommunityRecord,
   normalizeCommunityRecord, hasPublicHistory, rebuildCommunityAfterWrite, recoverLegacyPublicHistory, imageUrl, normalizeImageFile } from '../_lib.js';
 import { notifyCommunitySubmission, queueCommunityNotification } from '../_community-notify.js';
-import { aiRejected, appealFields, digestHex, matchesOwnerToken, ownerReceipt, restorable, withdrawSubmission } from '../_community-owner.js';
+import { aiRejected, appealFields, digestHex, matchesOwnerToken, ownerReceipt, ownerRejectionReason, restorable, withdrawSubmission } from '../_community-owner.js';
 import { currentModerationMode, ownerReviewStage } from '../_community-moderation.js';
 import { amendmentMode, applyApprovedEdit, applyPendingEdit, notifyAmendment, parseOwnerEdit } from '../_community-amendment.js';
 import { submissionOwner, submissionOwnerLink, submissionSession } from '../_account-submissions.js';
@@ -65,7 +65,7 @@ export async function onRequestPost(context) {
     return await edit(context, found, body, byline, receipt);
   } catch (error) {
     if (error.publicSyncFailed) return err(error.message, error.status);
-    return err(error.status === 409 ? '审核状态刚刚变化，刷新后重试' : '暂时未能确认结果，刷新后重试', error.status || 503);
+    return err(error.status === 409 ? '投稿状态变了，请刷新页面后重试' : '暂时未能确认结果，刷新后重试', error.status || 503);
   }
 }
 
@@ -83,7 +83,7 @@ async function draft({ env }, found, byline, account) {
     editVersion: await draftVersion(found), artworks: artworkDraft(env, record, showImages),
     editCover: record.amendment?.artwork?.coverIndex ?? record.coverIndex,
     hasArtworkReview: Boolean(record.amendment?.artwork),
-    reason: found.status === 'rejected' ? record.publicReason || '' : record.amendment?.reason || '',
+    reason: found.status === 'rejected' ? ownerRejectionReason(record) : record.amendment?.reason || '',
     createdAt: record.createdAt, firstPublishedAt: Number(record.firstPublishedAt) || 0,
     fields: {
       title: pending.title ?? record.title, tags: pending.tags ?? record.tags, comment: pending.comment ?? record.comment,
@@ -176,11 +176,11 @@ async function revise(context, found, body, fields, now, requestDigest, receipt)
   const next = result.record;
   const equivalent = key => JSON.stringify(record[key]) === JSON.stringify(next[key]);
   if (result.unchanged || (!published && !change.changed && Object.keys(fields).every(equivalent))) {
-    return err(resubmit ? '请根据退回意见修改后再送审' : '还没有修改内容');
+    return err(resubmit ? '请根据退回意见修改后再提交' : '还没有修改内容');
   }
   if (resubmit) {
     if (change.sameAsPublished && ['title', 'tags', 'comment', 'category', 'returnSourceIds'].every(equivalent)) {
-      return err('请根据退回意见修改后再送审');
+      return err('请根据退回意见修改后再提交');
     }
     Object.assign(next, { publicReason: '', rejectedAt: 0, reviewedAt: 0, resubmittedAt: now });
     next.appeal = null;

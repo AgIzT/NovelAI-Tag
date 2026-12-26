@@ -2016,8 +2016,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             shown = cdp.eval(controls)
             account_on = shown["buttons"][:1] == ["登录同步云端"]
             expected_buttons = (["登录同步云端"] if account_on else []) + ["返回法典", "恢复收藏"]
-            expected_note = "登录账号可跨设备同步" if account_on else "本机浏览器"
-            if (shown["buttons"] != expected_buttons or expected_note not in shown["text"]
+            expected_notes = ("未登录时收藏保存在当前浏览器", "跨设备同步") if account_on else ("本机浏览器",)
+            if (shown["buttons"] != expected_buttons or not all(note in shown["text"] for note in expected_notes)
                     or not shown["backup"] or not shown["actions"]
                     or any(shown[k] for k in ("sort", "sources", "batch", "more"))):
                 raise CheckFailed(f"Empty favorites state is wrong: {shown}")

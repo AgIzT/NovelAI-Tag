@@ -7,8 +7,8 @@ const canBind = computed(() => p.account.available && p.unlinked.length > 0);
 
 <template>
   <section id="subSuccess" class="submit-success" aria-live="polite" :hidden="!p.success">
-    <span aria-hidden="true">✓</span><h3>已提交</h3>
-    <p id="subSuccessNote">{{ p.successNote }}</p>
+    <span aria-hidden="true">✓</span>
+    <p id="subSuccessNote" :hidden="!p.successNote">{{ p.successNote }}</p>
     <p id="subTodayNote" :hidden="!p.reminder">{{ p.reminder }}</p>
     <p id="subClaimNote" :hidden="!canBind">加入账号后可跨设备管理，公开页面改用账号署名。</p>
     <div>

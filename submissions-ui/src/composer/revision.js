@@ -41,11 +41,10 @@ export function createRevision(p, bridge, focus) {
     p.files.some((item, i) => item.originalRow?.index !== i || item.model !== item.originalRow.model || promptChanged(item)))));
   const editNote = computed(() => {
     if (!edit) return '';
-    if (edit.data.status !== 'approved') return edit.data.status === 'rejected' ? '修改后重新审核，保留原投稿记录' : '保存后重新审核';
+    if (edit.data.status !== 'approved') return '保留原投稿记录';
     const review = p.files.some(item => !item.originalRow || promptChanged(item) || item.model !== item.originalRow.model)
       || Object.keys(revisionFields(p)).some(key => ['title', 'comment', 'tags'].includes(key));
-    if (hasUploads.value && p.files.every(item => !item.originalRow)) return '全部换图将交人工审核，期间仍展示原版';
-    if (review || !dirty.value || edit.data.hasArtworkReview) return '图文修改审核通过后更新，期间仍展示原版';
+    if (review || !dirty.value || edit.data.hasArtworkReview) return '图文修改不会立即公开，更新前仍展示原版';
     return '保存后立即更新';
   });
 
@@ -74,7 +73,7 @@ export function createRevision(p, bridge, focus) {
     return edit.current() && (!edit.data.nsfw || state.allowNsfw);
   }
   async function saveEdit() {
-    if (!editAllowed()) { p.error = '作品状态或账号有变化，请重新打开编辑'; return; }
+    if (!editAllowed()) { p.error = '投稿状态或账号变了，这次修改没有保存。'; return; }
     if (!dirty.value) { p.error = '还没有修改内容'; return; }
     const files = p.files.filter(item => !item.originalRow);
     const fields = revisionFields(p);
@@ -85,7 +84,7 @@ export function createRevision(p, bridge, focus) {
       if (files.length) {
         payload.uploadKey = p.groupKey;
         payload.consent = p.consent;
-        await uploadImages(files, { editing: true, requestKey: p.groupKey, expectedUserId: p.account.user?.id || '',
+        await uploadImages(files, { editing: true, requestKey: p.groupKey, expectedUserId: p.account.user?.id || '', retryLabel: p.actionLabel,
           onProgress: (n, total) => { p.busyNote = '上传 ' + n + '/' + total; } });
         if (!p.opened || generation !== p.generation || !editAllowed()) return;
       }
@@ -94,8 +93,8 @@ export function createRevision(p, bridge, focus) {
       if (generation !== p.generation) return;
       p.busy = false;
       bridge.close();
-      toast(edit.data.status === 'rejected' ? '已重新送审' : result.amendment?.state === 'pending'
-        ? '已提交修改，审核期间继续展示原版' : '已保存修改');
+      toast(edit.data.status === 'rejected' ? '已重新提交' : result.amendment?.state === 'pending'
+        ? '修改已提交，更新前仍展示原版' : '已保存修改');
     } catch (error) {
       p.error = error.message || '暂时无法保存，请重试';
     } finally {

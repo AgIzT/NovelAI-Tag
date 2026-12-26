@@ -106,10 +106,14 @@ async page => {
     await go.click();
     await form.locator('#subProgress').filter({hasText:'已提交'}).waitFor();
     await form.locator('#subGo:enabled').waitFor();
+    check(await go.innerText() === '提交剩余 1 条' && (await form.locator('#subErr').innerText()).includes('「提交剩余 1 条」'),
+      '中断提示没有指向剩余投稿按钮');
     check(writes.length === 2 && starts.length === 3 && parts.length === 4 && await prompt.isDisabled() &&
       await form.locator('#subTags').isDisabled() && await form.locator('[data-mode="set"]').isDisabled(), '响应中断后没有按篇冻结');
     await go.click();
     await form.locator('#subSuccess').waitFor();
+    check(await form.locator('#submitTitle').innerText() === '投稿已提交' && await form.locator('#subSuccessNote').isHidden()
+      && !(await form.locator('#subSuccess').innerText()).includes('已提交'), '成功页重复提示');
     const fields = await tab.evaluate(() => window.bodyChecks);
     check(JSON.parse(fields[1].imagesMeta)[0].model === 'Krea2', '未按图提交模型');
     check(fields.every(row => row.tags === '远山, 云海'), '批量提交或重试未保留自定义话题');

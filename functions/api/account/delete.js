@@ -80,8 +80,8 @@ export async function onRequestPost(context) {
     if (!savedMode) return fail(409, 'WRONG_EMAIL', '账号邮箱已变更或账号已删除，重新确认登录状态');
     await invalidateCommunityPublicCache(env);
     if (savedMode !== mode) {
-      const instruction = savedMode === 'withdraw' ? '勾选「同时下架全部共创投稿」' : '取消勾选「同时下架全部共创投稿」';
-      return fail(409, 'DELETION_MODE_LOCKED', `请${instruction}，重新获取验证码继续注销`);
+      const instruction = savedMode === 'withdraw' ? '勾选' : '取消勾选';
+      return fail(409, 'DELETION_MODE_LOCKED', `请${instruction}「同时撤回该账号下的全部投稿」，重新获取验证码继续注销`);
     }
     const batch = await settleAccountBatch(env, session.userId, cursor, mode);
     checkedCount += batch.count;

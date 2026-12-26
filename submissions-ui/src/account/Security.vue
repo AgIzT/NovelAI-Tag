@@ -84,7 +84,7 @@ async function logout(everywhere) {
         <a ref="mainLink" class="panel-action is-sm" :href="MAIN_ACCOUNT_URL">前往正式站登录并注销</a>
       </div>
       <div data-delete-controls :hidden="onMain">
-        <label class="acct-withdraw"><input v-model="withdraw" type="checkbox" data-withdraw-submissions :disabled="busy" /><span>同时下架全部共创投稿</span></label>
+        <label class="acct-withdraw"><input v-model="withdraw" type="checkbox" data-withdraw-submissions :disabled="busy" /><span>同时撤回该账号下的全部投稿</span></label>
         <p class="inline-hint">不勾选时，已公开投稿将转为匿名继续留在社区绘集。</p>
         <EmailCode v-if="!onMain" :account="account" deleting :withdraw="withdraw" :blocked="busy" @busy="busy = $event" @redirect="switchToMain" />
       </div>

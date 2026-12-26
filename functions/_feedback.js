@@ -47,7 +47,7 @@ export const FEEDBACK_PROGRESS = Object.freeze({
   }),
   declined: Object.freeze({
     label: '暂不采纳',
-    description: '评估后暂不采纳，原因见维护者回复。',
+    description: '',
     status: 'ignored',
   }),
 });

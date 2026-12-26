@@ -1,7 +1,7 @@
 import { findCommunityRecord, moveCommunityRecord, recoverLegacyPublicHistory } from './_lib.js';
 import { ownerAmendment } from './_community-amendment.js';
 import { returnSources } from './_community-return-sources.js';
-import { rejectedByAi } from './_community-moderation.js';
+import { MODERATION_REJECT_REASONS, rejectedByAi } from './_community-moderation.js';
 
 export const validRequestKey = value => /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value || '');
 
@@ -39,6 +39,12 @@ export function aiRejected(record, status) {
   return status === 'rejected' && !record.withdrawnAt && !record.appeal && rejectedByAi(record);
 }
 
+// 旧稿保留当时的记录。只在作者查看机审退回理由时使用现行的改稿指引。
+export function ownerRejectionReason(record) {
+  if (rejectedByAi(record) && record.moderation.rejectCode === 'mismatch') return MODERATION_REJECT_REASONS.mismatch;
+  return record.publicReason || '';
+}
+
 // stage 是审核进度代号（见 _community-moderation.js 的 ownerReviewStage），调用方按当前机审开关算好传进来；
 // amendmentMode 是修改审开关，用来算公开稿那份修改的阶段。
 // 维护者在后台把它和作者的其它稿合成了一张套图：status 报 merged，带上套图的 ID、标题和一共几篇。
@@ -53,7 +59,7 @@ export function ownerReceipt({ record, status }, stage = '', amendmentMode = 'of
     category, imageCount, anonymous: Boolean(record.anonymous || record.anonymizedAt),
     ...(record.ownerDismissedAt ? { dismissed: true } : {}),
     ...(state === 'withdrawn' && restorable(record) ? { restorable: true } : {}),
-    reason: state === 'rejected' ? record.publicReason || '' : '',
+    reason: state === 'rejected' ? ownerRejectionReason(record) : '',
     aiRejected: aiRejected(record, state), appealedAt: Number(record.appeal?.at) || 0,
     amendment: state === 'approved' ? ownerAmendment(record, amendmentMode, imageMode) : null };
 }

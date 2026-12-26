@@ -27,7 +27,7 @@ const DECISIONS = ['approve', 'reject', 'hold'];
 export const MODERATION_REJECT_REASONS = {
   scale: NSFW_SUBMISSIONS_CLOSED,
   gore: '请谅解，本站不接收重口类投稿',
-  mismatch: '提示词和图片内容对不上，核对后重新投稿',
+  mismatch: '提示词和图片对不上，可以在原稿里修改后重新提交。',
 };
 
 const JSON_META = { httpMetadata: { contentType: 'application/json; charset=utf-8' } };

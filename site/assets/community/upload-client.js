@@ -38,17 +38,18 @@ export function uploadedBody(group, details) {
   return body;
 }
 
-async function send(request) {
+async function send(request, retryLabel) {
   let response;
-  try { response = await request(); } catch { return { retry: true, error: '网络中断，点「提交投稿」接着传' }; }
+  try { response = await request(); } catch { return { retry: true, error: `网络中断了，点「${retryLabel}」接着传` }; }
   const data = await response.json().catch(() => ({}));
   if (response.ok && data.ok) return { data };
-  return { retry: response.status >= 500 || response.status === 408, error: data.error || '图片没传成功，点「提交投稿」接着传' };
+  if (data.code === 'UPLOAD_EXPIRED') return { retry: false, error: `这次上传已失效，点「${retryLabel}」重新上传` };
+  return { retry: response.status >= 500 || response.status === 408, error: data.error || `图片没传成功，点「${retryLabel}」接着传` };
 }
 
-async function sendWithRetry(request) {
+async function sendWithRetry(request, retryLabel) {
   for (let attempt = 0; ; attempt++) {
-    const result = await send(request);
+    const result = await send(request, retryLabel);
     if (result.data) return result.data;
     if (!result.retry || attempt >= RETRY_DELAYS.length) throw new Error(result.error);
     await wait(RETRY_DELAYS[attempt]);
@@ -57,12 +58,13 @@ async function sendWithRetry(request) {
 
 // 传完一篇的所有图。onProgress(已传好的张数, 总张数)。
 // check(today)：登记之后、传图之前调用，today 是当天的 { count, limit, remaining }，抛错就不传。
-export async function uploadImages(group, { requestKey, expectedUserId, editing = false, onProgress = () => {}, check = () => {} }) {
+export async function uploadImages(group, { requestKey, expectedUserId, editing = false,
+  retryLabel = editing ? '保存修改' : '提交投稿', onProgress = () => {}, check = () => {} }) {
   const headers = { 'Idempotency-Key': requestKey, ...(editing && { 'X-Upload-Mode': 'edit' }) };
   const started = await sendWithRetry(() => fetch(ENDPOINT, {
     method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
     body: JSON.stringify({ ...(expectedUserId !== undefined && { expectedUserId }), images: group.map(item => item.upload) }),
-  }));
+  }), retryLabel);
   if (started.submitted) return;
   if (started.today) check(started.today);
   const left = group.map((_, index) => started.missing.filter(part => part.startsWith(index + '.')).length);
@@ -78,7 +80,7 @@ export async function uploadImages(group, { requestKey, expectedUserId, editing 
       try {
         await sendWithRetry(() => fetch(ENDPOINT, {
           method: 'PUT', headers: { ...headers, 'X-Upload-Part': part }, body: kind === 'original' ? item.file : item.blob,
-        }));
+        }), retryLabel);
         left[index] -= 1;
         report();
       } catch (error) { failed ||= error; }

@@ -61,15 +61,15 @@ function editChanges(editing) {
 
 // 抽屉底栏提示：未改时说明生效范围，改动后实时指出哪些即时生效、哪些进入审核。
 function editNote(editing, changes, amendment) {
-  if (editing.data.scope !== 'amend') return { text: '保存后重新进入审核。', review: false };
+  if (editing.data.scope !== 'amend') return { text: '保留原投稿记录', review: false };
   if (!changes.fromStart.length) {
     const instant = INSTANT_FIELDS.filter(key => (key !== 'coverIndex' || editing.data.images.length > 1) && (key !== 'anonymous' || editing.data.canByline));
-    return { text: fieldNames(instant) + '保存后立即生效；' + fieldNames(TEXT_FIELDS) + '审核通过后更新。', review: false };
+    return { text: fieldNames(instant) + '保存后立即生效。' + fieldNames(TEXT_FIELDS) + '更新前仍展示原版。', review: false };
   }
   const parts = [];
   if (changes.instant.length) parts.push(fieldNames(changes.instant) + '保存后立即生效');
-  if (changes.textEdited && changes.textDiff.length) parts.push(fieldNames(changes.textDiff) + '审核通过后更新，期间广场显示原版');
-  else if (changes.textEdited && amendment) parts.push('文字改回原版，保存后' + (amendment.state === 'pending' ? '撤销待审核的修改' : '清除未通过的修改'));
+  if (changes.textEdited && changes.textDiff.length) parts.push(fieldNames(changes.textDiff) + '更新前仍展示原版');
+  else if (changes.textEdited && amendment) parts.push('文字改回原版，保存后' + (amendment.state === 'pending' ? '撤销待更新的修改' : '清除未通过的修改'));
   return { text: parts.length ? parts.join('；') + '。' : '', review: changes.textEdited && changes.textDiff.length > 0 };
 }
 
@@ -98,7 +98,7 @@ export function assessEdit(editing, amendment) {
   const note = editNote(editing, changes, amendment);
   const valid = changes.fromStart.length > 0 && !Object.values(errors).some(Boolean);
   const amending = editing.data.scope === 'amend' && changes.textEdited;
-  const success = amending && changes.textDiff.length ? '已提交修改'
+  const success = amending && changes.textDiff.length ? '修改已提交，更新前仍展示原版'
     : amending && amendment?.state === 'pending' ? '已撤销修改' : '已保存修改';
   return { changes, errors, note, valid, success };
 }

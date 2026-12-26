@@ -115,6 +115,7 @@ export function makeItem(row, statuses, catalog, loggedIn) {
     row, mine, status, readable, publicEntry, hidden, thumb, title, category, imageCount, likeCount, workStats, meta,
     known: Boolean(labels[status]), canManage: status !== 'withdrawn' && status !== 'merged',
     canEdit: status === 'pending' || status === 'approved' || status === 'rejected',
+    editLabel: status === 'rejected' ? '修改投稿' : '编辑投稿',
     label: stateLabel(status, mine) || mine?.error || '查询中…',
     note: cardNote(row, mine, status, loggedIn),
   };

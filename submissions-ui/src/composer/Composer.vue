@@ -40,7 +40,7 @@ const source = computed(() => {
     @input="clearInvalid" @submit.prevent="topics.commit() && submit()">
     <header class="compose-head">
       <div class="compose-head-copy">
-        <h2 id="submitTitle">{{ p.editing ? (p.editing.status === 'rejected' ? '修改后重审' : '编辑投稿') :
+        <h2 id="submitTitle" aria-live="polite">{{ p.editing ? (p.editing.status === 'rejected' ? '修改投稿' : '编辑投稿') :
           p.success ? '投稿已提交' : '投稿到社区绘集' }}</h2>
         <small v-if="p.editing" class="compose-signal">{{ p.editing.nsfw ? 'NSFW 区' : '常规区' }}</small>
         <ZonePicker v-else />

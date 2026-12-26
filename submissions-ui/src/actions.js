@@ -43,7 +43,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
       if (!active(token) || request !== p.editor) return;
       if (data.status !== p.current?.status) {
         cancel();
-        notify('审核状态刚刚变化，请刷新后重新编辑', 'warn');
+        notify('投稿状态变了，正在更新投稿信息', 'warn');
         void refreshStatus();
         return;
       }
@@ -55,7 +55,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
         await openEdit(trigger, {
           data, active: () => current() && p.editor === request, current,
           async save(payload) {
-            if (!current()) throw new Error('稿件或账号已变更，请重新编辑');
+            if (!current()) throw new Error('投稿状态或账号变了，这次修改没有保存。');
             const { row } = item;
             invalidateRead();
             p.busy.set(row.id, 'save');
@@ -209,12 +209,13 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
     if (!p.current?.known || p.busy.has(p.drawerId)) return;
     if (p.editor?.data && status !== p.editor.data.status) {
       p.editor = null;
-      notify('审核状态刚刚变化，修改未保存，重新点「编辑」', 'warn');
+      const retry = p.current.canEdit ? '可以点「' + p.current.editLabel + '」重新编辑。' : '';
+      notify('投稿状态变了，这次修改没有保存。' + retry, 'warn');
       void drawerFocus('edit');
     }
     if (p.confirm && previous && previous !== status) {
       p.confirm = '';
-      notify('审核状态刚刚变化，请重新确认操作', 'warn');
+      notify('投稿状态变了，请重新确认操作', 'warn');
       void focus('[data-ms-drawer-close]');
     }
   });

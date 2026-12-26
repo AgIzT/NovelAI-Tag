@@ -50,7 +50,7 @@ for (const [progressStatus, bucketStatus] of Object.entries(EXPECTED_PROGRESS_BU
   );
 }
 assert.equal(BACKEND_FEEDBACK_PROGRESS.unread.description, '维护者尚未查看这条反馈。');
-assert.equal(BACKEND_FEEDBACK_PROGRESS.declined.description, '评估后暂不采纳，原因见维护者回复。');
+assert.equal(BACKEND_FEEDBACK_PROGRESS.declined.description, '', '暂不采纳可能没有公开回复，不应指引用户查找原因');
 const legacyOptOutDetail = renderFeedbackDetail({
   id: 'legacy-opt-out',
   status: 'pending',
@@ -283,6 +283,8 @@ assert.equal(keysFor('ignored', id).length, 1);
 const publicDeclined = await readOk(await getPublicFeedback(publicContext()));
 assert.equal(publicDeclined.summary.closed, 1);
 assert.equal(publicDeclined.items[0].progressStatusLabel, '暂不采纳');
+assert.equal(publicDeclined.items[0].progressDescription, '');
+assert.equal(publicDeclined.items[0].adminReply, '评估后决定不处理，原因已记录。');
 
 const ignoredList = await readOk(await getFeedback(getContext('ignored')));
 assert.equal(ignoredList.items[0].status, 'ignored');

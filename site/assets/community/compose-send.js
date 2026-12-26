@@ -30,13 +30,14 @@ async function sendOne(p, group, common, expectedUserId, index, total) {
   const entry = split ? first : p.shared;
   const choice = split ? first.returnChoice : p.returnChoice;
   const requestKey = split ? first.requestKey : p.groupKey;
+  const retryLabel = p.actionLabel || '提交投稿';
   const frozen = split ? first.frozen : p.frozenGroup;
   let body = frozen;
   // 未收到明确结果时，保留原表单、账号和请求键，重试跳过传图。
   if (!body) {
     let sending = false;
     try {
-      await uploadImages(group, { requestKey, expectedUserId,
+      await uploadImages(group, { requestKey, expectedUserId, retryLabel,
         check: today => {
           const left = total - index;
           if (today.remaining >= left) return;
@@ -62,7 +63,8 @@ async function sendOne(p, group, common, expectedUserId, index, total) {
     else p.frozenGroup = body;
   }
   try {
-    const response = await fetch('/api/submit', { method: 'POST', headers: { 'Idempotency-Key': requestKey }, body });
+    const response = await fetch('/api/submit', { method: 'POST', headers: { 'Idempotency-Key': requestKey }, body })
+      .catch(() => { throw new Error(`网络中断了，点「${retryLabel}」重试`); });
     const result = await response.json().catch(() => ({}));
     if (response.ok && result.ok && result.id) {
       for (const item of group) { item.submitted = true; item.frozen = null; item.error = ''; }
@@ -76,7 +78,8 @@ async function sendOne(p, group, common, expectedUserId, index, total) {
       if (split) first.frozen = null;
       else p.frozenGroup = null;
     }
-    throw new Error(result.error || '提交没成功，点「提交投稿」重试');
+    if (result.code === 'UPLOAD_INCOMPLETE') throw new Error(`图片还没传完，点「${retryLabel}」继续上传`);
+    throw new Error(result.error || `提交没成功，点「${retryLabel}」重试`);
   } catch (error) {
     first.error = error.message || '网络中断，请重试';
     throw error;

@@ -360,11 +360,7 @@ def docs_non_md() -> list[str]:
 
 
 # 刻意留在 docs/ 的非文档：搬走会断链或断图，登记原因后只记参考
-KEEP_NON_MD = {
-    'docs/动效方案演示.html': 'roadmap、经验篇和 site/assets/app/copy-fx.js 注释引用了它',
-    'docs/Tag中转站原型.html': '用 ../site/images/ 相对路径引图，搬走图就断',
-    'docs/Tag中转站原型-Codex版.html': '用 ../site/images/ 相对路径引图，搬走图就断',
-}
+KEEP_NON_MD = {}
 
 
 def check_misplaced(mds):

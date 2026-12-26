@@ -449,6 +449,9 @@ def main():
                     assert cdp.eval("document.querySelector('#lightbox').dataset.original") == ('ready' if readable else '')
                     shown = cdp.eval("(() => { const b = document.querySelector('#lightboxOrigBadge'); return b && !b.hidden ? b.textContent : ''; })()")
                     assert shown == badge, (width, index, shown)
+                    if readable:
+                        assert cdp.eval("document.querySelector('#lightboxTip').textContent") == '含生成参数'
+                        assert cdp.eval("document.querySelector('#lightboxOrigStrip').title") == '原图含生成参数'
                     shown_icon = cdp.eval("""(() => [...document.querySelectorAll('#lightboxOrigStrip .lightbox-orig-ico > *')]
                       .filter(node => getComputedStyle(node).display !== 'none').map(node => node.classList[1]).join(' '))()""")
                     assert shown_icon == icon, (width, index, shown_icon)
@@ -501,11 +504,13 @@ def main():
                 Fixtures.entries[1]['images'][0]['params'] = {'source': 'NovelAI', 'via': 'text', 'verified': True, 'derived': 'inpaint'}
                 Fixtures.entries[2]['images'][0]['params'] = {'source': 'NovelAI', 'via': 'text', 'verified': True, 'derived': 'upscale'}
                 Fixtures.entries[3]['images'][0]['params'] = {'source': 'NovelAI', 'via': 'text', 'verified': False}
+                Fixtures.entries[4]['images'][0].update(model='Anima', params={'source': 'ComfyUI', 'via': 'text', 'verified': True})
                 visit('?c=community&qa=derived-params')
                 click(params_toggle)
-                wait_state("state.list.length === 3", 'params filter includes direct, inpaint and upscale')
+                wait_state("state.list.length === 4", 'params filter includes direct, inpaint, upscale and ComfyUI')
                 assert cdp.eval(f"""document.querySelector('{params_toggle}').checked && new URL(location).searchParams.get('params') === '1'""")
-                assert set(list_ids()) == {'qa-community-001', 'qa-community-002', 'qa-community-003'}, list_ids()
+                filtered = sorted(list_ids())
+                assert filtered == ['qa-community-001', 'qa-community-002', 'qa-community-003', 'qa-community-005'], filtered
                 card_badges = cdp.eval("""(() => {
                     const out = {};
                     for (const card of document.querySelectorAll('#masonry .hub-card')) {
@@ -517,14 +522,16 @@ def main():
                     'qa-community-001': '✦ 参数',
                     'qa-community-002': '✦ 参数',
                     'qa-community-003': '✦ 参数',
+                    'qa-community-005': '✦ 参数',
                 }, card_badges
                 click(params_toggle)
                 wait_state("state.list.length === 5", 'params filter cleared')
                 assert cdp.eval(f"""!document.querySelector('{params_toggle}').checked && !new URL(location).searchParams.has('params')""")
                 for entry_id, expected_badge, is_derived, expected_tip, expected_status, expected_action in [
-                    ('qa-community-002', '原图 · 重绘', True, '经重绘/图生图，保留 NAI V5 生成参数（无法单图复刻）', '原图 ✓', '查看原图'),
-                    ('qa-community-003', '原图 · 放大', True, '经放大处理，保留 NAI V5 生成参数', '原图 ✓', '查看原图'),
+                    ('qa-community-002', '原图 · 重绘', True, '含生成参数', '原图 ✓', '查看原图'),
+                    ('qa-community-003', '原图 · 放大', True, '含生成参数', '原图 ✓', '查看原图'),
                     ('qa-community-004', '上传图', False, '可查看或保存上传图', '上传图 ✓', '查看上传图'),
+                    ('qa-community-005', '原图', False, '含生成参数', '原图 ✓', '查看原图'),
                 ]:
                     cdp.eval(f"""(() => {{
                         const card = [...document.querySelectorAll('#masonry .hub-card')].find(el => el._entry.id === {json.dumps(entry_id)});
@@ -546,7 +553,7 @@ def main():
                     assert got['tip'] == expected_tip, (entry_id, got)
                     assert got['action'] == expected_action, (entry_id, got)
                     click('#lightboxClose')
-                return {'filteredIds': ['qa-community-001', 'qa-community-002', 'qa-community-003'], 'detailChecked': ['inpaint', 'upscale', 'tampered']}
+                return {'filteredIds': filtered, 'detailChecked': ['inpaint', 'upscale', 'tampered', 'ComfyUI']}
             finally:
                 Fixtures.entries = original
 

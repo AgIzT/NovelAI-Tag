@@ -82,16 +82,24 @@ const codexExampleLabel = c => {
   return model ? `${model}模型例图` : '';
 };
 
+// 书目只声明原图的提供范围。参数是否可读由单张图片的状态说明。
+function codexOriginalInfo(c) {
+  const sections = c.hasOriginal ? [] : originalSectionsOf(c);
+  const label = c.hasOriginal ? '含原图' : sections.length ? '部分含原图' : '仅缩略图';
+  const detail = sections.length ? `仅「${sections.join('」「')}」含原图` : '';
+  return { label, detail };
+}
+
 /* 书卡状态签只放能力：模型来源 / 原图能力 → NSFW。
    NSFW 解锁/未解锁两枚签同时留在 DOM，由 .locked 类切换，避免刷新整张书卡。
    更新日期和「外部源」写在副标题里（renderCodexSub）：更新日就是收录版本那天，另起一枚签是重复，
    窄书卡上还会被裁成半个字。 */
 export function renderCodexChips(c = {}) {
-  const hasOriginal = c.hasOriginal === true;
+  const { label, detail } = codexOriginalInfo(c);
   const exampleLabel = codexExampleLabel(c);
   const chips = document.body.classList.contains('local-edition') ? [] : [
     exampleLabel ? `<span class="ci-chip model-example">${esc(exampleLabel)}</span>` :
-    `<span class="ci-chip orig ${hasOriginal ? 'has-orig' : 'no-orig'}">${hasOriginal ? '含原图' : '无原图'}</span>`,
+    `<span class="ci-chip orig ${c.hasOriginal || detail ? 'has-orig' : 'no-orig'}">${label}</span>`,
   ];
   if (c.nsfw) {
     chips.push(`<span class="ci-chip nsfw">NSFW</span><span class="ci-chip lock">${LOCK_ICON}NSFW</span>`);
@@ -1547,7 +1555,7 @@ export function buildNodes(nodes, parent, prefix, depth, branches) {
       `<span class="tw-arrow">${hasKids ? '▾' : ''}</span>` +
       `<span class="tw-name">${esc(nd.name)}</span>` +
       (originalSections.includes(nd.name)
-        ? '<span class="tw-orig" title="这一节保留原图：放大后可拖入 NovelAI 读取生成参数">含原图</span>' : '') +
+        ? '<span class="tw-orig">含原图</span>' : '') +
       `<span class="tw-count">${nd.count}</span>`;
     if (hasKids) {
       const arrow = row.querySelector('.tw-arrow');
@@ -2052,7 +2060,7 @@ export function updateEmptyState(n) {
       actions.push({ label: '查看解锁说明', action: 'access-hint' });
     } else {
       title = '当前筛选下还没有作品';
-      desc = '试试切换其它排序或分类，或清除左侧筛选查看全部共创作品。';
+      desc = '';
       actions.push({ label: '查看全部作品', hubReset: true });
     }
   } else if (!hasFilter) {
@@ -2062,7 +2070,7 @@ export function updateEmptyState(n) {
   empty.innerHTML =
     `<div class="empty-mark" aria-hidden="true">—</div>` +
     `<h2>${esc(title)}</h2>` +
-    `<p>${esc(desc)}</p>` +
+    (desc ? `<p>${esc(desc)}</p>` : '') +
     (actions.length ? `<div class="empty-actions">${actions.map(a => a.hubReset
       ? `<button type="button" data-hub-reset>${esc(a.label)}</button>`
       : `<button type="button" data-empty-action="${esc(a.action)}">${esc(a.label)}</button>`).join('')}</div>` : '');
@@ -2169,12 +2177,6 @@ const bannerImagedPct = c => (c.entryCount ? Math.round((c.imagedCount / c.entry
    配图进度沉到卡片底边一条细线、条数在右下角（样式见 styles.css「法典横幅」）。这些都只读 codexes.json 也有的字段，
    所以换书接力时可以先用 meta 画好（pending：封面不播二段浮现、进度行留给计步与落地揭开）。
    收藏墙和全站搜索不用横幅，各有自己的页头。 */
-function originalPillTitle(c) {
-  if (c.hasOriginal) return '本法典保留原图：放大后可拖入 NovelAI 读取生成参数';
-  const sections = originalSectionsOf(c);
-  if (sections.length) return `除「${sections.join('」「')}」外为压缩缩略图，拖入 NovelAI 读不出参数`;
-  return '本法典为压缩缩略图，拖入 NovelAI 读不出参数';
-}
 
 /* 所长生日那天（birthday.js）：作者后面挂一枚「生日快乐」，宽横幅右上角挂一串彩旗。
    进这本书时从生日签往右上方「噗噗」放两下礼花（开场还在播就等它落幕），之后点生日签再放一次。 */
@@ -2261,9 +2263,10 @@ function fillBanner(banner, c, { pending = false } = {}) {
   const birthday = isBirthdayCodex(c);
   const previousIdentity = banner.dataset.identity;
   const exampleLabel = codexExampleLabel(c);
+  const original = codexOriginalInfo(c);
   const originalPill = document.body.classList.contains('local-edition') ? '' : exampleLabel ?
-    `<span class="data-pill model-example">${esc(exampleLabel)}</span>` :
-    `<span class="data-pill ${c.hasOriginal ? 'has-orig' : 'no-orig'}" title="${esc(originalPillTitle(c))}">${c.hasOriginal ? '含原图' : '无原图'}</span>`;
+    `<span class="data-pill model-example" title="${esc(original.detail || original.label)}">${esc(exampleLabel)}</span>` :
+    `<span class="data-pill ${c.hasOriginal || original.detail ? 'has-orig' : 'no-orig'}"${original.detail ? ` title="${esc(original.detail)}"` : ''}>${original.label}</span>`;
   const home = authorHomepage(c);
   // 卷号与分类色同选择器四卷：cat-* 类取 styles.css 里那套由强调色转色相的分类辅助色
   const typeIndex = Math.max(0, CODEX_TYPES.findIndex(t => t.id === codexType(c)));
@@ -2525,11 +2528,8 @@ export function renderBannerAbout(c, banner) {
   pop.hidden = true;
 
   const typeMeta = CODEX_TYPES.find(t => t.id === codexType(c)) || CODEX_TYPES[0];
-  const origSections = originalSectionsOf(c);
-  const origTag = c.hasOriginal ? (c.exampleModel || '含原图') : (origSections.length ? '部分含原图' : '仅缩略图');
-  const origShort = c.hasOriginal
-    ? (c.exampleModel ? `例图由 ${c.exampleModel} 生成，支持原图查看` : '放大后可拖入 NovelAI 读取参数')
-    : (origSections.length ? `仅「${origSections.join('」「')}」支持原图拖读` : '压缩缩略图，不含原图参数');
+  const original = codexOriginalInfo(c);
+  const origShort = [original.detail, c.exampleModel && `例图由 ${c.exampleModel} 生成`].filter(Boolean).join(' · ');
   const validLinks = safeExternalLinks(links);
   const homeLinks = contributors
     .map(p => contributorHomepage(p))
@@ -2540,12 +2540,12 @@ export function renderBannerAbout(c, banner) {
   let html =
     `<div class="bp-head">` +
       `<span class="bp-tag is-type">${esc(typeMeta.name)}</span>` +
-      `<span class="bp-tag">${esc(origTag)}</span>` +
+      `<span class="bp-tag">${original.label}</span>` +
       (c.version ? `<span class="bp-ver">${esc(c.version)}</span>` : '') +
     `</div>` +
     `<div class="bp-summary">` +
       `<div class="bp-authors">${esc(formatArchiveAuthors(c.author))}</div>` +
-      `<div class="bp-note">${esc(origShort)}</div>` +
+      (origShort ? `<div class="bp-note">${esc(origShort)}</div>` : '') +
     `</div>`;
   if (c.dataNotice) {
     html += `<div class="bp-warn">${esc(c.dataNotice)}</div>`;
@@ -2665,23 +2665,8 @@ export function renderCodexArchive() {
   const typeMeta = CODEX_TYPES.find(t => t.id === codexType(c)) || CODEX_TYPES[0];
   const links = safeExternalLinks(Array.isArray(c.links) ? c.links : []);
   const cover = codexCoverUrl(c);
-  const origSections = originalSectionsOf(c);
+  const original = codexOriginalInfo(c);
   const batches = updateFilterDefinitions(c);
-
-  let origLabel = '仅缩略图';
-  let origSub = '不含原图参数';
-  let origSentence = '本册为压缩缩略图，无法拖入 NovelAI 读取参数。';
-  if (c.hasOriginal) {
-    origLabel = '含原图';
-    origSub = c.exampleModel ? `例图 ${c.exampleModel}` : '可拖读生成参数';
-    origSentence = c.exampleModel
-      ? `例图由 ${c.exampleModel} 生成，支持查看并下载原图。`
-      : '支持查看原图，放大后可拖入 NovelAI 读取生成参数。';
-  } else if (origSections.length) {
-    origLabel = '部分含原图';
-    origSub = `仅 ${origSections.join('、')}`;
-    origSentence = `「${origSections.join('」「')}」支持原图拖读参数，其余分区为缩略图。`;
-  }
 
   const entrySub = pct === 100
     ? '全部已配图'
@@ -2695,7 +2680,7 @@ export function renderCodexArchive() {
   const metrics = [
     ['收录词条', `${c.entryCount.toLocaleString()} 条`, entrySub],
     ['最近更新', verVal, verSub],
-    ['原图与参数', origLabel, origSub],
+    ['例图', original.label],
   ];
 
   const alerts = [];
@@ -2717,11 +2702,11 @@ export function renderCodexArchive() {
         `</div>` +
         `<div class="archive-title">${esc(c.title)}</div>` +
         `<div class="archive-author">${esc(formatArchiveAuthors(c.author))}</div>` +
-        `<div class="archive-orig-note">${esc(origSentence)}</div>` +
+        (original.detail ? `<div class="archive-orig-note">${esc(original.detail)}</div>` : '') +
       `</div>` +
     `</div>` +
     `<div class="archive-stats">${metrics.map(([k, v, sub]) =>
-      `<div class="archive-stat"><span>${esc(k)}</span><b>${esc(v)}</b><small>${esc(sub)}</small></div>`
+      `<div class="archive-stat"><span>${esc(k)}</span><b>${esc(v)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`
     ).join('')}</div>` +
     (alerts.length ? `<div class="archive-alerts">${alerts.map(([k, v]) =>
       `<div class="archive-alert"><b>${esc(k)}</b><span>${esc(v)}</span></div>`

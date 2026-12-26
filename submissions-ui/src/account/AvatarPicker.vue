@@ -81,7 +81,7 @@ function zoom(delta) {
         <span class="acct-avatar-drop-ico" aria-hidden="true" v-html="ATLAS_ICONS.upload"></span>
         <div class="acct-avatar-drop-copy">
           <b>选择或拖入图片</b>
-          <small>PNG / JPG / WebP，最大 5 MB。自动裁为 256×256 并清除原图元数据。</small>
+          <small>支持 PNG、JPG、WebP 和 GIF，最大 5 MB。GIF 会保存为静态头像。自动裁为 256×256 并清除原图元数据。</small>
         </div>
       </div>
       <div class="acct-avatar-current" :class="{ 'is-drag': dragging }" data-av-current :hidden="!saved">

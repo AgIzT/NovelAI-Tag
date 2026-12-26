@@ -948,30 +948,11 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.deepEqual(normalizeCodex({ id: 'section-original', hasOriginal: false, originalSections: ['秋季课堂'] }, {
     id: 'section-original', entries: [],
   }).originalSections, ['秋季课堂'], '书目声明随归一化保留');
-  assert.equal(lightboxOriginalCopy('ready', true).tip, '可拖入 NovelAI 读取生成参数');
+  assert.equal(lightboxOriginalCopy('ready', true).tip, '含生成参数');
+  assert.equal(lightboxOriginalCopy('loading', true).tip, '原图加载中');
+  assert.equal(lightboxOriginalCopy('deferred', true).tip, '原图含生成参数，当前为预览图');
   assert.match(lightboxOriginalCopy('ready', false).tip, /不提供可读取的生成参数/);
-  assert.equal(lightboxOriginalCopy('ready', true, 'NoobXL V').tip, '原图保留 NoobXL V 生成参数');
-  assert.equal(lightboxOriginalCopy('ready', true, 'NAI v4.5', false, 'inpaint').tip, '经重绘/图生图，保留 NAI v4.5 生成参数（无法单图复刻）');
-  assert.equal(lightboxOriginalCopy('ready', true, '', false, 'inpaint').tip, '经重绘/图生图，可拖入 NovelAI 读取参数（无法单图复刻）');
-  assert.equal(lightboxOriginalCopy('ready', true, 'NAI v4.5', false, 'upscale').tip, '经放大处理，保留 NAI v4.5 生成参数');
-  assert.equal(lightboxOriginalCopy('ready', true, '', false, 'upscale').tip, '经放大处理，可拖入 NovelAI 读取生成参数');
-  assert.equal(lightboxOriginalCopy('ready', true, 'Anima', false, '', 'ComfyUI').tip, '原图保留 Anima 生成参数，可拖入 ComfyUI');
-  assert.equal(lightboxOriginalCopy('ready', true, '', false, '', 'ComfyUI').tip, '可拖入 ComfyUI 读取生成参数');
-  assert.equal(lightboxOriginalCopy('loading', true, 'NoobXL V').tip, '原图加载中');
-  assert.equal(lightboxOriginalCopy('loading', true).tip, '原图加载中，加载完可拖入 NovelAI');
-  {
-    // 触屏没法拖图：同一组提示改说「保存后导入」。
-    const previousMatchMedia = globalThis.matchMedia;
-    globalThis.matchMedia = query => ({ matches: query === '(pointer:coarse)' });
-    try {
-      assert.equal(lightboxOriginalCopy('ready', true).tip, '保存后可导入 NovelAI 读取生成参数');
-      assert.equal(lightboxOriginalCopy('ready', true, '', false, 'upscale').tip, '经放大处理，保存后可导入 NovelAI 读取生成参数');
-      assert.equal(lightboxOriginalCopy('loading', true).tip, '原图加载中，加载完可保存后导入 NovelAI');
-    } finally {
-      globalThis.matchMedia = previousMatchMedia;
-    }
-  }
-  assert.match(lightboxOriginalCopy('ready', false, 'NoobXL V').tip, /不提供可读取的生成参数/);
+  assert.equal(lightboxOriginalCopy('ready', false, { unverifiedUpload: true }).tip, '可查看或保存上传图');
   assert.match(lightboxOriginalCopy('failed', true).label, /失败/);
   assert.match(lightboxOriginalCopy('thumbnail', false).label, /仅缩略图/);
   assert.equal(lightboxOriginalCopy('unavailable', false).label, '无原图');
@@ -1015,7 +996,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     }
     assert.equal(lightboxOriginalAction(entryImageCanUseOriginal(uploadedEntry, uploadedImage)).disabled, false);
     assert.equal(lightboxOriginalCopy('ready', false).tip, '原图可查看或保存');
-    assert.equal(lightboxOriginalCopy('ready', true, 'NoobXL V').tip, '原图可查看或保存', '本地文件不凭整册标记承诺生成参数');
+    assert.equal(lightboxOriginalCopy('ready', true).tip, '原图可查看或保存', '本地文件不凭整册标记承诺生成参数');
     assert.equal(lightboxOriginalCopy('loading', true).tip, '原图加载中');
     assert.doesNotMatch(renderCodexChips({ hasOriginal: false }), /无原图|no-orig/);
     assert.doesNotMatch(renderCodexChips({ hasOriginal: true }), /含原图|has-orig/);
@@ -1025,7 +1006,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     document.body.classList.remove('local-edition');
   }
   assert.equal(entryImageCanUseOriginal(uploadedEntry, uploadedImage), false, '恢复线上模式仍严格限制');
-  assert.match(renderCodexChips({ hasOriginal: false }), /无原图/);
+  assert.match(renderCodexChips({ hasOriginal: false }), /仅缩略图/);
 }
 
 // 原生分享只在触屏设备启用；桌面即使暴露 navigator.share 也维持复制路径。
@@ -1196,7 +1177,8 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(renderCodexSub({ author: '<b>' }), /&lt;b&gt;/);
 
   const withoutOriginal = renderCodexChips({ hasOriginal: false, version: '2026.8.26' });
-  assert.match(withoutOriginal, /orig no-orig[^>]*>无原图</);
+  assert.match(withoutOriginal, /orig no-orig[^>]*>仅缩略图</);
+  assert.match(renderCodexChips({ hasOriginal: false, originalSections: ['角色'] }), /orig has-orig[^>]*>部分含原图</);
   assert.doesNotMatch(withoutOriginal, /NSFW/);
 
   const modelCodex = normalizeCodex({ id: 'kisegaeningyou', entries: [] }, {

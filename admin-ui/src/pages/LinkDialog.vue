@@ -51,7 +51,7 @@ watch(() => link.step, value => { if (value === 1) nextTick(() => search.value?.
         <div v-for="s in link.picked.values()" :key="s.id" class="pick">
           <Photo :image="s.cover" /><div><b>{{ s.title }}</b><small>署名 {{ byline(s) }}{{ s.authorUrl ? ' · ' + s.authorUrl : '' }} · 投稿于 {{ day(s.createdAt) }}</small></div>
         </div>
-        <p class="muted" style="font-size:13px">关联后投稿使用账号的名称、UID、头像和主页。作者可以在「我的投稿」里修改说明和撤回，注销账号时按作者的选择撤回或转匿名。</p>
+        <p class="muted" style="font-size:13px">关联后投稿使用账号的名称、UID、头像和主页。该账号可以在「我的投稿」里编辑作品，包括更换图片、修改提示词，也可以撤回投稿。注销账号时按作者的选择撤回或转匿名。</p>
       </template>
     </div>
     <template #footer>

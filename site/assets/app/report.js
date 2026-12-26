@@ -505,7 +505,7 @@ function renderPublicFeedbackCard(item, ownedIds = new Set()) {
       </summary>
       <div class="feedback-public-card-body">
         ${renderProgressFlow(item.progressStatus)}
-        <p class="feedback-public-progress-copy">${esc(progress.description)}</p>
+        ${progress.description ? `<p class="feedback-public-progress-copy">${esc(progress.description)}</p>` : ''}
         ${renderPublicReply(item)}
         <small>反馈提交于 ${esc(formatPublicDate(item.createdAt))}</small>
       </div>

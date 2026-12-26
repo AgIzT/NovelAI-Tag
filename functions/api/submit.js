@@ -242,7 +242,7 @@ export async function onRequestPost(context) {
   const uploaded = form.get('uploaded') === '1';
   const manifest = uploaded ? await readManifest(env, identity.id) : null;
   const ready = manifest && await collectUploads(env, manifest);
-  if (uploaded && !ready) return fail(409, 'UPLOAD_INCOMPLETE', '图片还没传完，点「提交投稿」继续上传');
+  if (uploaded && !ready) return fail(409, 'UPLOAD_INCOMPLETE', '图片还没传完，请继续上传');
 
   // 压缩图（必需，瀑布流展示）
   const files = uploaded ? [] : form.getAll('images').filter(f => f && typeof f.arrayBuffer === 'function');

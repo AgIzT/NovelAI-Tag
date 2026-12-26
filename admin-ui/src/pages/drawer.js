@@ -54,7 +54,7 @@ export async function split(s) {
   if (!canSplit(s) || splitting.value) return;
   if (pendingSaves()) { toast('还有改动在保存，等保存完再拆回'); return; }
   const n = s.merge.sources.length + 1;
-  if (!confirm(`拆回「${s.title}」？套图回到合并前的 ${n} 篇，喜欢也还回原来那篇。合并之后改过的标题、说明、分类和标签会回到合并前。`)) return;
+  if (!confirm(`拆回「${s.title}」？套图会拆回原来的 ${n} 篇，喜欢也还回原来那篇。\n\n标题、说明、分类、标签、图片和封面都会恢复到合并前。合并后新增或替换的图片不会保留在拆回的作品里。`)) return;
   splitting.value = true;
   try {
     const data = await v2Post('split', { id: s.id });

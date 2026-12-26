@@ -1617,17 +1617,12 @@ export function renderCharacterPrompts(entry, { prompts: source = entry?.charact
   container.querySelectorAll('pre').forEach(syncPromptFold);
 }
 
-/* 触屏没法把图拖进生成器：原图提示改说「保存后导入」。ComfyUI 的图只有 ComfyUI 读得了。 */
-const coarsePointer = () => Boolean(globalThis.matchMedia?.('(pointer:coarse)').matches);
-const importInto = app => (coarsePointer() ? `保存后可导入 ${app}` : `可拖入 ${app}`);
-
-export function lightboxOriginalCopy(status, readable, exampleModel = '', unverifiedUpload = false, derived = '', app = 'NovelAI') {
+export function lightboxOriginalCopy(status, readable, { unverifiedUpload = false } = {}) {
   if (unverifiedUpload) {
     if (status === 'loading') return { label: '上传图加载中…', tip: '上传图加载中' };
     if (status === 'ready') return { label: '上传图 ✓', tip: '可查看或保存上传图' };
     if (status === 'failed') return { label: '上传图加载失败', tip: '可点「查看上传图」在新标签页打开' };
   }
-  const model = String(exampleModel || '').trim();
   // 用户上传文件的生成参数未经逐图验证；物理原图可用不代表承诺可读参数。
   if (document.body.classList.contains('local-edition')) {
     if (status === 'loading') return { label: '原图加载中…', tip: '原图加载中' };
@@ -1637,32 +1632,13 @@ export function lightboxOriginalCopy(status, readable, exampleModel = '', unveri
     return { label: '无原图', tip: '本法典不提供原图，仅可查看缩略图' };
   }
   if (status === 'loading') {
-    return {
-      label: '原图加载中…',
-      tip: readable
-        ? (model ? '原图加载中' : (coarsePointer() ? `原图加载中，加载完可保存后导入 ${app}` : `原图加载中，加载完可拖入 ${app}`))
-        : '原图加载中，仅供查看或保存',
-    };
+    return { label: '原图加载中…', tip: readable ? '原图加载中' : '原图加载中，仅供查看或保存' };
   }
   if (status === 'ready') {
-    let tip;
-    if (!readable) {
-      tip = '原图可查看或保存；此来源不提供可读取的生成参数';
-    } else if (derived === 'inpaint') {
-      tip = model
-        ? `经重绘/图生图，保留 ${model} 生成参数（无法单图复刻）`
-        : `经重绘/图生图，${importInto(app)} 读取参数（无法单图复刻）`;
-    } else if (derived === 'upscale') {
-      tip = model
-        ? `经放大处理，保留 ${model} 生成参数`
-        : `经放大处理，${importInto(app)} 读取生成参数`;
-    } else {
-      tip = model ? `原图保留 ${model} 生成参数${app === 'ComfyUI' ? `，${importInto(app)}` : ''}` : `${importInto(app)} 读取生成参数`;
-    }
-    return { label: '原图 ✓', tip };
+    return { label: '原图 ✓', tip: readable ? '含生成参数' : '原图可查看或保存；此来源不提供可读取的生成参数' };
   }
   if (status === 'deferred') {
-    return { label: '加载原图', tip: readable ? '当前是预览图，加载原图后可读取生成参数' : '当前是预览图' };
+    return { label: '加载原图', tip: readable ? '原图含生成参数，当前为预览图' : '当前是预览图' };
   }
   if (status === 'failed') {
     return { label: '原图加载失败', tip: '原图加载失败；当前缩略图不含生成参数' };
@@ -1750,7 +1726,7 @@ function placeOriginalStatus() {
   }
 }
 
-function applyOriginalPresentation(seq, status, readable, exampleModel, unverifiedUpload, derived = '', app = 'NovelAI') {
+function applyOriginalPresentation(seq, status, readable, unverifiedUpload, derived = '') {
   if (seq !== lbSeq) return;
   clearTimeout(lbOriginalStatusTimer);
   clearTimeout(lbOriginalVisualTimer);
@@ -1801,7 +1777,7 @@ function applyOriginalPresentation(seq, status, readable, exampleModel, unverifi
   const tip = $('#lightboxTip') || document.querySelector?.('.lightbox-tip');
   const strip = $('#lightboxOrigStrip');
   const badge = $('#lightboxOrigBadge');
-  const copy = lightboxOriginalCopy(status, readable, exampleModel, unverifiedUpload, derived, app);
+  const copy = lightboxOriginalCopy(status, readable, { unverifiedUpload });
   if (statusEl) {
     statusEl.hidden = false;
     statusEl.dataset.state = status;
@@ -1820,7 +1796,7 @@ function applyOriginalPresentation(seq, status, readable, exampleModel, unverifi
     badge.hidden = !badgeText;
   }
   if (tip) tip.textContent = copy.tip;
-  if (strip) strip.title = copy.tip;
+  if (strip) strip.title = readable && status === 'ready' ? '原图含生成参数' : copy.tip;
   if (status === 'ready' && statusEl) {
     lbOriginalStatusTimer = window.setTimeout(() => {
       lbOriginalStatusTimer = 0;
@@ -1950,11 +1926,10 @@ export function renderLightbox() {
   const derivedOriginal = readableOriginal && e.communityId ? String(item.params?.derived || '') : '';
   const exampleModel = String((e.communityId && (item?.model ?? e.model))
     || findCodexMeta(lightboxEntrySourceId(e))?.exampleModel || '').trim();
-  const importApp = e.communityId && item?.params?.source === 'ComfyUI' ? 'ComfyUI' : 'NovelAI';
   timeOriginal(hasOriginal && origSrc !== thumbSrc && !deferOriginal ? origSrc : '');
   const presentOriginal = status => {
     if (seq === lbSeq && (status === 'ready' || status === 'failed')) lbOriginalTiming?.done?.(status);
-    applyOriginalPresentation(seq, status, readableOriginal, exampleModel, unverifiedUpload, derivedOriginal, importApp);
+    applyOriginalPresentation(seq, status, readableOriginal, unverifiedUpload, derivedOriginal);
   };
   img.onload = null;
   img.onerror = emptyImage ? null : () => {
@@ -2099,9 +2074,7 @@ export function renderLightbox() {
   stopPromptSelection($('#lightboxNegative'));
   clearTagZhDetails($('#lightboxInfo'));
   if (hasPositive) renderPromptBlock($('#lightboxTags'), positive, { highlighted: true });
-  else forgetPromptBlock($('#lightboxTags'), readableOriginal
-    ? (exampleModel ? '暂无站内可复制 tags；生成参数保留在原图中。' : `暂无站内可复制 tags；原图就绪后可尝试${coarsePointer() ? '保存并导入' : '拖入'} NovelAI 读取。`)
-    : '暂无站内可复制 tags。');
+  else forgetPromptBlock($('#lightboxTags'), '暂无站内可复制 tags。');
   renderCharacterPrompts(e, { prompts: characterPrompts, imageLabel: labelFor(prompts.ownCharacters) });
   if (negative) renderPromptBlock($('#lightboxNegative'), negative);
   else forgetPromptBlock($('#lightboxNegative'), '');
@@ -2358,7 +2331,11 @@ async function copyLightboxImage(img) {
       }
     }
   } catch { /* 跨域原图或浏览器不支持图片剪贴板时回退提示 */ }
-  toast('请右键图片复制，或点「查看原图」保存', 'i');
+  const original = $('#viewOriginal');
+  const action = original && !original.hidden && !original.disabled ? original.textContent.trim() : '';
+  const hint = isTouchPrimaryInput() ? '' : '可以试试右键复制图片';
+  const open = action ? `${hint ? '，或' : '可以'}点「${action}」打开图片` : '';
+  toast(`图片复制失败。${hint}${open}`, 'i');
 }
 
 /* 桌面与手机统一用「⋯」收纳低频动作（复制链接、复制图片、复制全部、复制原始提示词、整理、反馈、不想看）。 */

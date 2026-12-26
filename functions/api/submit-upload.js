@@ -81,7 +81,7 @@ export async function onRequestPut({ request, env }) {
   if (!identity || !match) return err('投稿请求标识无效');
   const manifest = await readManifest(env, identity.id);
   const part = manifest?.images[Number(match[1])]?.[match[2]];
-  if (!part) return fail(409, 'UPLOAD_EXPIRED', '这次上传已失效，点「提交投稿」重新上传');
+  if (!part) return fail(409, 'UPLOAD_EXPIRED', '这次上传已失效，请重新上传');
   if (Number(request.headers.get('content-length')) !== part.size || !request.body) return err('图片没传完整，重试一次');
 
   const bucket = env.STRINGS_BUCKET;

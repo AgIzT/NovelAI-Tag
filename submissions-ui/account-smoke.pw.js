@@ -69,6 +69,7 @@ async page => {
     await tab.locator('#communityHubNav [data-my-submissions-open]').click();
     await panel.locator('[data-claim-action="login"]').waitFor();
     await card('local').waitFor();
+    check((await panel.locator('[data-claim-card]').innerText()).includes('登录后，点「加入账号」'), '游客旧稿没有说明认领步骤');
     await switchUser('A');
     await panel.getByText('正在读取账号投稿…').waitFor();
     check(await panel.locator('.msb-card').count() === 0 && await panel.locator('[data-kpi-count="all"]').innerText() === '–' &&
@@ -92,7 +93,7 @@ async page => {
     await panel.locator('[data-cat="服装穿搭"]').click();
     await panel.locator('[data-anon="1"]').click();
     const note = await panel.locator('[data-edit-note]').innerText();
-    check(note.includes('分类、封面、署名保存后立即生效') && note.includes('标题审核通过后更新'), '修改提示错误 ' + note);
+    check(note.includes('分类、封面、署名保存后立即生效') && note.includes('标题更新前仍展示原版'), '修改提示错误 ' + note);
     await action('save').click();
     await panel.locator('.owner-revision').filter({hasText:'修改待审核'}).waitFor();
     check(await panel.locator('.msb-hero-title h4').innerText() === '广场的原版', '待审标题提前公开');

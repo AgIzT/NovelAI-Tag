@@ -579,9 +579,10 @@ function renderSlot(el) {
     el.hidden = !(show && !ui.user);
     bindOnce(el, () => openLogin());
   } else if (name === 'empty-note') {
+    // 登录后由收藏页顶部的同步按钮显示实际状态。
+    el.hidden = Boolean(show && ui.user);
     el.textContent = !show ? el.dataset.accountFallback || ''
-      : ui.user ? '当前已开启云端同步，收藏后各设备保持一致。'
-        : '未登录时收藏保存在当前浏览器；登录账号可跨设备同步。';
+      : ui.user ? '' : '未登录时收藏保存在当前浏览器。登录后可跨设备同步收藏。';
   } else if (name === 'backup-cloud') {
     el.hidden = !show;
     if (!show) return;
@@ -594,7 +595,7 @@ function renderSlot(el) {
           ${syncMatrixHtml(ui.user ? state : 'guest')}
           <div class="acct-slot-copy">
             <h3>账号云端同步</h3>
-            <p>${ui.user ? `${esc(id.primary)} · ${esc(meta.title)}（${esc(meta.sub)}）` : '登录账号后，各设备自动保持收藏一致。'}</p>
+            <p>${ui.user ? `${esc(id.primary)} · ${esc(meta.title)}（${esc(meta.sub)}）` : '登录后可跨设备同步收藏。'}</p>
           </div>
         </div>
         ${ui.user

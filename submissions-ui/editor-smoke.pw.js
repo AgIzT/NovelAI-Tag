@@ -129,7 +129,7 @@ async page => {
     await field.waitFor();
     approved = true;
     await refresh();
-    await panel.getByText('审核状态刚刚变化', {exact:false}).waitFor();
+    await panel.getByText('投稿状态变了，这次修改没有保存。可以点「编辑投稿」重新编辑。').waitFor();
     check(await field.count() === 0, '状态已变仍能提交旧稿');
     check(!errors.length, errors.join(','));
     return {before,after,characters:text.length,writes:writes.length,reads,errors};

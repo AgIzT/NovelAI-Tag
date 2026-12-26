@@ -4,6 +4,7 @@ import { SqliteD1, readMigrations } from './sqlite-d1-test-harness.mjs';
 import { seedRecord, storeEnv } from './store-test-env.mjs';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
+import { ownerRejectionReason } from '../functions/_community-owner.js';
 import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
 import { onRequestGet as modGet, onRequestPost as modPost } from '../functions/api/moderate/community/[[path]].js';
 import { notifyCommunitySubmission } from '../functions/_community-notify.js';
@@ -208,6 +209,10 @@ assert.match(found.record.adminNote, /^机审退回：/);
 const receipt = await (await ownerCall(bad, { action: 'status' })).json();
 assert.equal(receipt.stage, 'ai', '作者看得出是机审退回的');
 assert.equal(receipt.reason, MODERATION_REJECT_REASONS.mismatch, '作者看到固定的退回理由');
+assert.match(receipt.reason, /原稿.*重新提交/);
+assert.equal(ownerRejectionReason({ ...found.record, publicReason: '旧版自动提示' }), receipt.reason);
+assert.equal(ownerRejectionReason({ ...found.record, rejectedAt: found.record.moderation.checkedAt + 1,
+  publicReason: '人工补充说明' }), '人工补充说明');
 assert.doesNotMatch(JSON.stringify(receipt), /moderation|机审|矛盾/, '作者回执不带机审细节');
 assert.equal(receipt.aiRejected, true, '作者能看出是 AI 审核退回的');
 assert.equal(receipt.appealedAt, 0);

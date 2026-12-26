@@ -102,6 +102,7 @@ async page => {
       await tab.evaluate(() => window.finishImage());
       await tap('[data-av-tab="upload"]');
       await panel.locator('[data-av-drop]').waitFor();
+      check((await panel.locator('[data-av-drop]').innerText()).includes('GIF 会保存为静态头像'), '未说明 GIF 保存结果');
       await choose('red', true);
       await choose('green', false);
       const canvas = panel.locator('[data-crop-canvas]');

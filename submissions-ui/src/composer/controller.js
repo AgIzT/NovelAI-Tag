@@ -26,6 +26,11 @@ export function createComposer(root, bridge) {
     sealed: computed(() => p.busy || Boolean(p.frozenGroup) || p.files.some(item => item.frozen)),
     fixed: computed(() => p.sealed || p.files.some(item => item.submitted)),
     remaining: computed(() => p.files.filter(item => !item.submitted).length),
+    // 错误提示引用重试时的按钮名，逐张投稿时按剩余篇数更新。
+    actionLabel: computed(() => {
+      if (p.editing) return p.editing.status === 'rejected' ? '重新提交' : '保存修改';
+      return p.mode === 'batch' && p.files.length > 1 ? '提交剩余 ' + p.remaining + ' 条' : '提交投稿';
+    }),
     progress: computed(() => p.files.map((item, i) => {
       const note = item.submitted ? '已提交' : item.error;
       return note ? '图 ' + (i + 1) + ' · ' + note : '';

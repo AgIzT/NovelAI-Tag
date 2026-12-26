@@ -37,7 +37,7 @@ const appealed = computed(() => {
     class="msb-callout" :class="item.status === 'approved' ? 'owner-revision' : 'is-ok'">
     <template v-if="item.status === 'approved'">
       <b>修改待审核{{ AMENDMENT_STAGES[am.stage] ? ' · ' + AMENDMENT_STAGES[am.stage] : '' }}</b>
-      <p>待审内容：{{ fieldNames(am.fields) }}</p><small>广场继续显示原版，审核通过后更新。</small>
+      <p>待审内容：{{ fieldNames(am.fields) }}</p><small>更新前仍展示原版。</small>
     </template>
     <div v-if="appealed" class="owner-appeal-state">
       <span class="owner-appeal-done" :class="{ 'is-fresh': p.appeals.has(item.row.id) }">

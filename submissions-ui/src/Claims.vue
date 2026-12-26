@@ -12,7 +12,8 @@ const report = computed(() => p.report.map(row => '《' + (row.title || row.id) 
     <template v-if="p.loading"></template>
     <span v-else-if="!p.account.available"><small>凭据保存在当前浏览器，清理浏览器数据后将无法管理投稿。</small></span>
     <template v-else-if="!p.account.user">
-      <span><small>凭据保存在当前浏览器，登录后可跨设备管理投稿。</small></span>
+      <span><small v-if="p.receipts.size">管理凭据保存在当前浏览器。登录后，点「加入账号」就能跨设备管理这些投稿。</small>
+        <small v-else>登录后可查看账号下的投稿。</small></span>
       <button type="button" class="panel-action ui-press" data-claim-action="login" @click="login">登录</button>
     </template>
     <template v-else-if="p.cloudError">

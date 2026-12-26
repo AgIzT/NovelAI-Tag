@@ -62,8 +62,12 @@ async page => {
       if (await tab.locator('#sidebar.closed').count()) await click('#menuBtn');
       await click('#communityHubNav [data-my-submissions-open]');
       await click('.msb-card[data-ms-drawer="'+id+'"]');
+      assert(await tab.locator('[data-owner-action=edit]').innerText() === (width === 375 ? '修改投稿' : '编辑投稿'), '编辑入口错误');
       await click('[data-owner-action=edit]');
       await form.waitFor();
+      assert(await form.locator('#submitTitle').innerText() === (width === 375 ? '修改投稿' : '编辑投稿'), '编辑标题错误');
+      assert(await form.locator('#subGo').innerText() === (width === 375 ? '重新提交' : '保存修改'), '编辑按钮错误');
+      assert(!/审/.test(await form.locator('[data-edit-note]').innerText()), '提交前反复强调审核流程');
       if(width===375) assert((await form.innerText()).includes('请核对第二张图'), '缺少退回理由');
       assert(await form.locator('#subGo').isDisabled(),'未修改时不能提交');
       await click('#subPreviews [data-pick="1"]');

@@ -13,8 +13,7 @@ export function createDelivery(p, root, bridge, reset, focus, revision) {
   const submitLabel = computed(() => {
     if (p.busy) return p.busyNote || '正在提交…';
     if (p.parsing) return '正在读取图片…';
-    if (p.editing) return p.editing.status === 'rejected' ? '重新送审' : '保存修改';
-    return p.mode === 'batch' && p.files.length > 1 ? '提交剩余 ' + p.remaining + ' 条' : '提交投稿';
+    return p.actionLabel;
   });
 
   function invalidAttrs(name, item) {
@@ -59,7 +58,7 @@ export function createDelivery(p, root, bridge, reset, focus, revision) {
     p.reminder = dailyReminder(p.todays);
     p.unlinked = p.files.map(item => item.unlinkedReceipt).filter(Boolean);
     p.successNote = p.unlinked.length && p.files.some(item => item.unsavedReceipt)
-      ? '已提交。本浏览器未能保存撤回凭据，本页关闭前仍可管理。' : '可在「我的投稿」查看结果。';
+      ? '本浏览器未能保存撤回凭据，本页关闭前仍可管理。' : '';
     reset();
     p.success = true;
     void focus('#subSuccess [data-my-submissions-open]');
@@ -91,7 +90,7 @@ export function createDelivery(p, root, bridge, reset, focus, revision) {
       account, nsfw: p.zone === 'nsfw' && p.zoneOpen, finish, onSubmitted: bridge.onSubmitted,
       onReturnFeedback: trackReturnFeedback,
     });
-    if (sent) toast('已提交投稿');
+    if (sent && !p.success) toast('投稿已提交');
   }
 
   async function bindSubmitted() {

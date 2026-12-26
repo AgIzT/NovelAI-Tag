@@ -90,6 +90,7 @@ async page => {
         await panel.waitFor({ state: 'hidden' });
         check(logouts.length === 1 && logouts[0].all && logouts[0].expectedUserId === user.id, '全部设备退出错误');
       } else {
+        check((await panel.locator('.acct-withdraw').innerText()).trim() === '同时撤回该账号下的全部投稿', '注销时未说明会撤回投稿');
         if (scenario === 'withdraw') await tap('[data-withdraw-submissions]');
         await panel.locator('#accountDeleteEmail').fill('a@example.com');
         await tap('[data-send-delete]');
