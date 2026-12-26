@@ -1,5 +1,5 @@
 {
- "version": "2026.12.26-877d",
+ "version": "2026.12.26-a97f",
  "core": "first-screen-prewarm-d80ae1c6.js",
  "main": "main-84043781.js",
  "styleCore": "first-screen-453c076e.css",
@@ -323,7 +323,7 @@
  },
  "tool": "045c41169591a433688a6b738dfc7561e5abcc95f4488563d5556b29848ab147",
  "source": "c86e5a76d0fd4c9c885bb44446c2ea17e459ead575852bc26403a4922a36f0f0",
- "page": "382d6e8ea6384fb42526dc4ba64db06ae56a7a8ff7703fe656e0e3958337461f",
+ "page": "0cdf2aa8ff8d4f52f7378a9ed6e4c954725e3d9b9029f49e1849302329839272",
  "modules": [
   "app.js",
   "app/access.js",
