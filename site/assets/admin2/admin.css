@@ -248,6 +248,8 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--rul
 .note.green{background:var(--ok-soft);color:var(--ok-text)}
 .note.red{background:var(--danger-soft);color:var(--danger-text)}
 .note.plain{background:var(--tagbg)}
+.note.accent{background:var(--focus-fill);color:var(--active-ink)}
+.note.accent a{color:inherit;text-decoration:underline}
 .note b{font-weight:700}
 .note ul{margin:4px 0 0;padding-left:18px}
 .params{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}

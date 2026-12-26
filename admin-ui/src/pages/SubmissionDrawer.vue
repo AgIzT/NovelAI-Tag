@@ -11,6 +11,7 @@ import Icon from '../shared/Icon.vue';
 import OwnerRow from '../shared/OwnerRow.vue';
 import Parameters from '../shared/Parameters.vue';
 import ModerationNote from '../shared/ModerationNote.vue';
+import ReturnNote from '../shared/ReturnNote.vue';
 import DuplicateNote from '../shared/DuplicateNote.vue';
 import { MODEL_GROUPS, isKnownModel, modelChoiceLabel } from '@site/community/constants.js';
 
@@ -89,6 +90,7 @@ watch(() => !!s.value?.featured, (value, before) => {
           <b>{{ s.status === 'rejected' ? '退回原因' : '之前的退回原因' }}</b>：{{ s.publicReason }}</div></div>
         <div v-if="s.adminNote" class="block"><div class="note plain"><b>管理备注</b>：{{ s.adminNote }}</div></div>
         <template v-if="s.status === 'pending'">
+          <ReturnNote :item="s" />
           <div class="block"><ModerationNote :item="s" /></div><DuplicateNote :item="s" />
         </template>
         <div class="block"><h3>所属账号</h3><OwnerRow :item="s" /></div>

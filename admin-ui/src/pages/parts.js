@@ -12,6 +12,9 @@ export function suggestsNsfwZone(s) {
 // 这篇用到的本地模型家族，审核时一眼看出不是 NovelAI 的图。
 export const localModels = s => [...new Set((s.images || []).map(image => image.model).filter(isLocalModel))];
 
+// 作者从法典词条或绘集作品点「返图」投来的稿：只写画师名很正常，审核时要和普通投稿分开看。
+export const isReturn = s => Boolean(s.refEntry || s.returnSourceIds?.length);
+
 export function judgedBy(m) {
   const seen = new Set();
   for (const image of Array.isArray(m.images) ? m.images : []) {

@@ -322,7 +322,7 @@ async function seedAiResults(now) {
     { title:'海边日落 · 双人', status:'pending', ago:3, decision:'reject', rejectCode:'mismatch',
       reasons:['提示词写两个人，图里只有一个'], image:{ outcome:'reject', consistent:'no' }, appeal:true },
     { title:'换装立绘 · 三视图', status:'pending', ago:4, decision:'hold',
-      reasons:['图片签名对不上，可能改过图'], image:{ outcome:'hold', signature:'bad' } },
+      reasons:['图片签名对不上，可能改过图'], image:{ outcome:'hold', signature:'bad' }, returned:true },
     { title:'废墟骑士 · 断剑', status:'rejected', ago:5, decision:'reject', rejectCode:'mismatch',
       reasons:['提示词写雨夜城市，图里是白天室内', '角色发色和提示词写的银发对不上'], image:{ outcome:'reject', consistent:'no', contradictions:2 } },
     { title:'浴室镜前', status:'pending', ago:6, decision:'hold', zone:true,
@@ -353,7 +353,8 @@ async function seedAiResults(now) {
     };
     let record = { id, title:demo.title, prompt:'artist:dairi, rain, cityscape', negative:'lowres', category:demo.category || ['随手分享'],
       tags:[], submitter:i % 2 ? '阿青' : '雨点', model:'NAI v4.5', nsfw:Boolean(demo.nsfw || demo.zone), ...(demo.nsfw || demo.zone ? { rating:'nsfw' } : {}),
-      createdAt, updatedAt:checkedAt, images:[{ key, width:img.width, height:img.height }], moderation };
+      createdAt, updatedAt:checkedAt, images:[{ key, width:img.width, height:img.height }], moderation,
+      ...(demo.returned && firstReference && { refEntry:firstReference }) };
     if (feedbackPreview && demo.appeal) {
       // 复检与查看原图走管理员资源接口，图片只存在本机内存存储里。
       const protectedKey = 'community/protected-img/' + id + '/1.png';

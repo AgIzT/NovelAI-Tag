@@ -5,6 +5,7 @@ import { when, byline } from '../ui.js';
 import { pendingSaves } from '../queue.js';
 import { VIEWS, RANGES, EMPTY, current, load, verdict, stateOf, quick, act } from './ai-results.js';
 import * as drawer from './drawer.js';
+import { isReturn } from './parts.js';
 import Photo from '../shared/Photo.vue';
 
 const list = computed(current);
@@ -45,6 +46,7 @@ const rows = computed(() => (list.value?.ids || []).map(sub).filter(Boolean)
           </div>
           <div class="chips">
             <span class="chip" :class="status[1]">{{ status[0] }}</span>
+            <span v-if="isReturn(s)" class="chip accent">返图</span>
             <span v-if="s.nsfw" class="chip red">NSFW</span><span v-if="!s.owner" class="chip">未关联账号</span>
           </div>
         </div>

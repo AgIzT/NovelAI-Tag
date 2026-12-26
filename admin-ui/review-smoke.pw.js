@@ -27,6 +27,8 @@ async page => {
     ],
   });
   const rows = Array.from({ length: 5 }, (_, i) => post(i));
+  rows[0].refEntry = { codexId: 'demo-book', entryId: 'demo-entry', title: '示例画师' };
+  rows[1].returnSourceIds = ['c0de0000-0000-4000-8000-000000000001'];
   const writes = [];
   let release, releaseWrite;
   const paused = new Promise(done => { release = done; });
@@ -66,9 +68,12 @@ async page => {
     await login();
     const focus = i => tab.locator('.focus[data-focus="test-' + i + '"]');
     const press = key => tab.keyboard.press(key);
+    await tab.locator('.tile').first().waitFor();
+    check(await tab.locator('.tile .chip', { hasText: /^返图$/ }).count() === 2, '列表返图标记');
     await tab.locator('.tile').first().focus();
     await press('Enter');
     await focus(0).waitFor();
+    check(await tab.locator('[data-return-note] a').getAttribute('href') === '/share/demo-book/demo-entry', '返图词条链接');
     await press('ArrowRight');
     await tab.getByText('正向二', {exact:true}).waitFor();
     await tab.getByText('甲：角色词', {exact:true}).waitFor();

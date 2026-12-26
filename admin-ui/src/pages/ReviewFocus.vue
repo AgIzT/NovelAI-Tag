@@ -9,6 +9,7 @@ import { open } from './drawer.js';
 import { localModels, promptsFor, suggestsNsfwZone } from './parts.js';
 import Photo from '../shared/Photo.vue';
 import ModerationNote from '../shared/ModerationNote.vue';
+import ReturnNote from '../shared/ReturnNote.vue';
 import DuplicateNote from '../shared/DuplicateNote.vue';
 import OwnerRow from '../shared/OwnerRow.vue';
 import Parameters from '../shared/Parameters.vue';
@@ -58,6 +59,7 @@ async function copy() {
           <span v-for="model in localModels(item)" :key="model" class="chip">{{ model }}</span>
           <span v-for="tag in item.tags" :key="tag" class="chip accent"># {{ tag }}</span>
         </div>
+        <ReturnNote :item="item" />
         <div class="block"><ModerationNote :item="item" /></div>
         <DuplicateNote :item="item" />
         <div v-if="item.comment" class="block"><h3>作品说明</h3><div>{{ item.comment }}</div></div>
