@@ -154,6 +154,7 @@
 - 本机体验社区返图可运行 `node tools/community_hub_preview.mjs --admin --returns-demo --port 0 --open`。`--returns-demo` 增加四篇虚构常规稿和 `/demo/garden.png` 参数图，拖图试询问，点《冬日小镇》看同串与返图。可加 `--dist` 复测打包版，关闭进程即清空演示库。
 - `test_community_composer.mjs` 用合成 PNG 字段、JPEG/WebP EXIF 字节和 multipart 检查角色原始序号、模型识别、逐图草稿、两种授权和手动回填。
 - 作品间返图的离线检查均在 ci。`test_community_return_matching.mjs` 用合成词验证去画风、78% 边界、同串平级、通知及事件白名单，`test_community_return_composer.mjs` 验草稿选择、拆合、重试和编辑，`test_community_return_sources.mjs` 用真实处理器与内存 D1/R2 验发布、补标、分区、合并与撤回。不读取生产投稿。
+- `node tools/test_community_return_samples.mjs` 回放 `fixtures/community_return_samples.json` 的七组人工标注，纳入 ci。公开样本用代号保留词序、下划线、重复关系和命中画风段，不含作品 ID、原词或账号。可传入本机同结构 JSON 对照，勿提交原稿。`shouldAsk` 表示人工期望，`baseline` 只记录当时逐图词数与诊断分。1 组返图目前漏问，6 组模板创作不应触发。通过表示分数可复现且未误问模板。改规则时先核对原文回放，再决定是否更新分数基线。
 - `python tools/verify_community_return.py --works` 在临时预览库验证两篇社区作品的投稿、审核、互链、同串、通知及解除关联，可加 `--dist` 验打包版，截图写入 `--out-dir`。同下文投稿浏览器回归，`submissions-ui/composer-returns-smoke.pw.js` 用回环预览验证多来源、逐张与手机操作。
 
 - `verify_community_codex.py` 用独立 Chrome 和本机内存投稿夹具，验证顶栏入口、精选与分类树、手机分类筛选与清除、侧栏原图参数开关与征集话题联动、旧链接同图、喜欢、收藏迁移、撤回后刷新和故障重试。模拟接口提供 `view=meta`，聚焦回归按模块常量推进夹具时钟越过缓存和冷却期。桌面与手机视口证据在 `output/playwright/community-hub/`。

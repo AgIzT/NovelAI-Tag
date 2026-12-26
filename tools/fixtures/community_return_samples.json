@@ -1,0 +1,265 @@
+[
+  {
+    "name": "长句重用",
+    "shouldAsk": true,
+    "earlier": [
+      {
+        "tags": "w0, w1, w2_w3, w4_ w2_w3, w5 w6_w7, w8_w9 wa_wb_wc_wd_we_wf_wg_wh_wi, wj_wk_wl_wm_wn_wo_wp_wq_wr_ws_wt_wu_wv_ww_wx _wy_wt_wz_w10_w11_w12 w13_w14_w15_w16, w6_w17_w18_w19_w1a_we_w1b, w1c_w1d_w1e_w1f_w1g_w1h_w1i_w1j_w7_w1k_w1l_w1m_w1n_w1o_w1p_w1q_wq_w1r_w1s_wu_w1t_w1j_wu_w1u_we_w1v_w1w_w1x_w1y _w1z_wu_w20_w21_w22, w23_w24_w25_w26_w27_w28_w29_w6_w2a_w2b_w1k wq w2c_w1l_w2d_w2e_w1h_w2f_w2g_w2h_w2i_wu_wi, w2j_w6_w2k_w2l_ww_w2m_wq_w6_w2n_wy_w2o_w2p_w2q_w2r_wt_wu_w2s_w2t w2u_w2v, w1w w2w",
+        "negative": "w2x, w2y w2z, w2y w30, w31 w32, w33, w2c w34, w35 w36, w37 w38, w39 w3a, w3b w3c w3d, w3e w3f w3g, w3h w3i, w3h w3j, w3k, w3l, w3m, w3n w3o, w3p, w3q",
+        "characterPrompts": []
+      }
+    ],
+    "later": [
+      {
+        "tags": "w3r w2 w3, w3n w3s w3t w3n w3u, w3s w3s w3n w3v, w3b w3w w3n w3x, w3s w3s w3n w3y_w3z, w3s w40 w3n w41_ w42, w3b w3w w3n w43_ w44, w3b w45 w3n w46, w3b w47 w3n w48 w49 w3n, w4a w4b w36, w4c w36, w37 w4d, w4e, w4f, w4g w4h, w4i, w3s w40 w4g w4j, w3e w4k, w4k w4l, w3e w4g_w4m, w3e w3n w3o, w4n w4o, w4n w4p, w4q w4r w4a, w4s wq w4t w4u, wr ws, w4v w4w, w4x w4a,,,, w3e w0, w4y w4z w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w5a, w5b w5c w5d w4y w4z, w1, w2_w3, w3r w2 w3, w5 w6_w7, w8_w9 wa_wb_wc_wd_we_wf_wg_wh_wi, wj_wk_wl_wm_wn_wo_wp_wq_wr_ws_wt_wu_wv_ww_wx _wy_wt_wz_w10_w11_w12 w13_w14_w15_w16, w6_w17_w18_w19_w1a_we_w1b, w1c_w1d_w1e_w1f_w1g_w1h_w1i_w1j_w7_w1k_w1l_w1m_w1n_w1o_w1p_w1q_wq_w1r_w1s_wu_w1t_w1j_wu_w1u_we_w1v_w1w_w1x_w1y _w1z_wu_w20_w21_w22, w23_w24_w25_w26_w27_w28_w29_w6_w2a_w2b_w1k wq w2c_w1l_w2d_w2e_w1h_w2f_w2g_w2h_w2i_wu_wi, w2j_w6_w2k_w2l_ww_w2m_wq_w6_w2n_wy_w2o_w2p_w2q_w2r_wt_wu_w2s_w2t w2u_w2v, w1w w2w",
+        "negative": "w3b w3s w9_w5e, w3c w5f, w2x, w31_w32, w5g_w3a, w35_w36, w2y_w36, w39_w3a, w37_w38, w5h_w5i, w5j, w5k, w5l, w5m_w5n, w3k, w5o_w5p_w5q, w5r_w5s, w5t_w5u, w5v_w5w, w3e w3f_w3g, w3h_w3i w5x, w2x, w31 w32, w5y w5z, w5g w3a, w2y w30, w2y w2z, w2y w60, w35 w36, w2y w36, w39 w3a, w37 w38, w36, w5h w5i, w5k, w5m w5n, w3k, w3l, _, w61 w4m, w5r w5s, w5t w5u, w62, w63 w64, w65 w66 w4m, w67 w66 w4m, w68, w4n w69, w4n w6a, w4n w6b, w4n w6c, w4n w6d, w4n w6e, w4n w6f, w4n w6g, w4n w6h, w4n w6i, w4n w6j, w4n w6k, w4n w6l, w4n w6m, w4n w6n, w4n w6o, w4n w6p, w6q w6r, w6s, w6t, w6u, w2y, w32, w6v, w3h, w6w, w35 w36, w39 w3a, w2y w36, w3l, w6x, w38, w5h w5i, w3m, w3h w6y, w31 w32, w6z, w5g, w70, w62, w2y w30, w2y w2z, _, w61 w4m, w71, w35 w36, w72 w36, w2y w36, w73, w6x, w74, w75, w76, w77, w78, w2y w79, w7a, w7b, w7c w7d, w7e, w9 w36, w7f, w7g w7h, w3p, w7i, w7j w3j, w7j w7k, w3h w7k, w6w w3j, w6w w7k, w6w w7l, w6w w7m, w7n w7o, w3h w7p, w7q w13, w7r, w7s w7t, w7s w7u, w7v, w7w w7x, w7y w1j w7z, w80, w81 w1j w82, w5x, w4h, w83, w3m, w3l, w39 w3a, w84 w85, w4j, w5j, w2s w86, w87 w88, w40 w89 w8a, w8b w8c w55 w8d w8e, w8f, w6v w8g, w6x, w74, w8h, w8i, w8j, w8k, w8l, w8m, w5g w3a, w39 w3a, w3t w3n w3o, w8n w8o, w4h, w8p w8q w8r, w3e w87 w8s, w8t w8u wn w2u w8v, w8w w8u, w8x w1j w8y w8z,",
+        "characterPrompts": []
+      }
+    ],
+    "styles": [
+      "w4b w36 w4c w36 w37 w4d w4e w4f"
+    ],
+    "baseline": {
+      "words": [
+        [
+          22
+        ],
+        [
+          116
+        ]
+      ],
+      "scores": [
+        39.22
+      ]
+    }
+  },
+  {
+    "name": "服装借用",
+    "shouldAsk": false,
+    "earlier": [
+      {
+        "tags": "w0 w1, w2 w3, w4 w5, w6 w7,, w8 w9, wa, wb wc, wd we wf, wd we, wg wg wh, wg wg w8 w9, w1, wc wi wj, wf,, wk wf",
+        "negative": "",
+        "characterPrompts": []
+      }
+    ],
+    "later": [
+      {
+        "tags": "wl, wm wn_wo, wp wq_wr, ws wt_wo, wu, wv ww, wx, wy, wz, w10_w11, w12_w13, w14_w13, w15 ws w16_w17, w18_w19_w1a, w1b_w1c_w1d, w1e_w1f_w1g, w1h w1i_w1j, ws w1k, w15 w1l w1m_w1d, w1n, w1o, w1p, w12_w1q, ws w1r_w1s, w1t w1u, w1v_w1w_w1x, w15 w1y w1z_ w20, w1h w21 w1y w22_w23, w1y w24, w1h w25 w1y w26, w15 w27 w1p, w1h w28 w1y w29, w1h w21 w1y w2a, w1h w2b w1y w2c, w1h w2d w1y w2e_w2f_w2g, w15 ws w1p, w1o w2h, w15 w2i w2j, w2k, w2l_w2m, w15 ws w2n w2h, w15 ws w2o_w1w_w2p, w2j_w1w_w2q, w10_w11, w2r_w2s, w2t_w2u, w2v_w2w_w2x, w2y_w2u, w2z_w30, w31_w30, w32_w33, w34_w35_w36, w15 w37, w38_w39, w1f_w1g, w3a, w1c_w3b, w3c, w3d, w1h w3e w3f_w3g_w3h, w3i_ w3j, w3k, w1y w3l, w1h w3e w1y w3m, w1y w3n_w3o, w1y w3p_ w3q, w1y w3r, w1y w3s, w3t_w3u, w3t_w3v, wu, wn_wo, wt_wo, wq_wr, w3w_w3x, wq_wr, w3y_wu_w3z, w15 w40 w41, w1h w42 w1y w43, w15 w44 w1y w45, w1h w46 w1y w47_ w47_w48, w1h w28 w1y w49, w1h w4a w1y w4b_w4c, w1h w4d w1y w29, w4e, w1h w4f w26, w1h w4g w4h, w1h w4i w4j_w4k, w4l w1r_w4m, w4l w1r_w4n, ws w1l w4o_w4m, ws w1l w1q_w4m, ws w1l w4p_w4q, ws w1l w4r_w4q, ws w1l w1r_w1s, ws w1l w4q_w4s, ws w1l w4t_w4s, ws w4u, ws w4q_w4v, ws w4q_w4w, ws w4x_w4y, ws w4z_w50, w15 w15 w1p, ws w51, w52 w53 w54 w55 w56 w57 w58 w59, w15 w15 w5a w2j_w1p_w5b_w5c, w5d w5e_w5f_, w5g, w5h, w5i w5j, wk w5k, w2h w5l, w5m, w5n w5o, wk w8, w5p w5q w5r, w0 w1, w2 w3, w4 w5, w6 w7,, w8 w9, wa, wb wc, wd we wf, wd we, wg wg wh, wg wg w8 w9, w1, wc wi wj, wf,, wk wf",
+        "negative": "w5s wo, w5t, w5u w5v, w15 ws w1p, w1o w2h, w15 w2i w2j, w2k, w2l_w2m, w15 ws w2n w2h, w15 ws w2o_w1w_w2p, w2j_w1w_w2q, w10_w11, w2r_w2s, w2t_w2u, w2v_w2w_w2x, w2y_w2u, w2z_w30, w31_w30, w32_w33, w34_w35_w36, w15 w37, w38_w39, w1f_w1g, w3a, w1c_w3b, w3c, w3d, w1h w3e w3f_w3g_w3h, w3i_ w3j, w3k, w1y w3l, w1h w3e w1y w3m, w1y w3n_w3o, w1y w3p_ w3q, w1y w3r, w1y w3s, w3t_w3u, w3t_w3v, wu, wn_wo, wt_wo, wq_wr, w3w_w3x, wq_wr, w3y_wu_w3z, w15 w40 w41, w1h w42 w1y w43, w15 w44 w1y w45, w1h w46 w1y w47_ w47_w48, w1h w28 w1y w49, w1h w4a w1y w4b_w4c, w1h w4d w1y w29, w4e, w1h w4f w26, w1h w4g w4h, w1h w4i w4j_w4k, w4l w1r_w4m, w4l w1r_w4n, ws w1l w4o_w4m, ws w1l w1q_w4m, ws w1l w4p_w4q, ws w1l w4r_w4q, ws w1l w1r_w1s, ws w1l w4q_w4s, ws w1l w4t_w4s, ws w4u, ws w4q_w4v, ws w4q_w4w, ws w4x_w4y, ws w4z_w50, w15 w15 w1p, ws w51, w52 w53 w54 w55 w56 w57 w58 w59, w15 w15 w5a w2j_w1p_w5b_w5c, w5d w5e_w5f_w5w_w5x, w5y_w5z_w60_w61_w62_w63, w15 w4l w2k, w64_w65_w66_w67_w68, w5a ww_w2j_w1w_w2q_w69_w6a_w6b_w67_w10_w11, w6c_w6d_w6e_w8_w6f_w6g_w6h, w6i_w2j_w6j_w6k_w69_w6a_w6l_w67_w6m w6n, w6o_w6p, w6q_w6r_w2x_w67_w2u, w2t_w6s_w6t, w6u_w6a_w6v, w6w_w6x_w6y, w6z_w6m w33, w31_w70 w71 w2m_w30, w72_w32 w33_w73, w74_w63_w75_w76, w77_w78_w79, w7a w7b_w7c, w7d_w2q_w7e, wu, wn_wo, w7f_ w7g w7h, w15 w1l w1p, w1o w2h, w15 w4l w2j, w2k, w15 w15 w1y w7i, w15 w1h w1y w7j, w1h w3e w1y w7k_w7l, w1h w7m w7n w2h, w2z_w30, w32_w33, w2y_w2u, w2v_w2w_w2x, w34_w35_w36, w15 w37, w38_w39, w1f_w1g, w3a, w1c_w3b, w3c, w1h w27 w1y w7o, w7p w7q w7r w7s w0 w7t, w0 w1, wb wc, w7u, w7v w7w w7x, w7y w7z, w80, w81 w1, wk w82",
+        "characterPrompts": []
+      }
+    ],
+    "styles": [
+      "wl wm wn_wo wp wq_wr ws wt_wo wu wv ww wx wy wz w10_w11 w12_w13 w14_w13 w15 ws w16_w17 w18_w19_w1a w1b_w1c_w1d w1e_w1f_w1g w1h w1i_w1j ws w1k w15 w1l w1m_w1d w1n w1o w1p w12_w1q ws w1r_w1s w1t w1u w1v_w1w_w1x w15 w1y w1z_ w20 w1h w21 w1y w22_w23 w1y w24 w1h w25 w1y w26 w15 w27 w1p w1h w28 w1y w29 w1h w21 w1y w2a w1h w2b w1y w2c w1h w2d w1y w2e_w2f_w2g w15 ws w1p w1o w2h w15 w2i w2j w2k w2l_w2m w15 ws w2n w2h w15 ws w2o_w1w_w2p w2j_w1w_w2q w10_w11 w2r_w2s w2t_w2u w2v_w2w_w2x w2y_w2u w2z_w30 w31_w30 w32_w33 w34_w35_w36 w15 w37 w38_w39 w1f_w1g w3a w1c_w3b w3c w3d w1h w3e w3f_w3g_w3h w3i_ w3j w3k w1y w3l w1h w3e w1y w3m w1y w3n_w3o w1y w3p_ w3q w1y w3r w1y w3s w3t_w3u w3t_w3v wu wn_wo wt_wo wq_wr w3w_w3x wq_wr w3y_wu_w3z w15 w40 w41 w1h w42 w1y w43 w15 w44 w1y w45 w1h w46 w1y w47_ w47_w48 w1h w28 w1y w49 w1h w4a w1y w4b_w4c w1h w4d w1y w29 w4e w1h w4f w26 w1h w4g w4h w1h w4i w4j_w4k w4l w1r_w4m w4l w1r_w4n ws w1l w4o_w4m ws w1l w1q_w4m ws w1l w4p_w4q ws w1l w4r_w4q ws w1l w1r_w1s ws w1l w4q_w4s ws w1l w4t_w4s ws w4u ws w4q_w4v ws w4q_w4w ws w4x_w4y ws w4z_w50 w15 w15 w1p ws w51 w52 w53 w54 w55 w56 w57 w58 w59 w15 w15 w5a w2j_w1p_w5b_w5c w5d w5e_w5f_"
+    ],
+    "baseline": {
+      "words": [
+        [
+          32
+        ],
+        [
+          48
+        ]
+      ],
+      "scores": [
+        76.36
+      ]
+    }
+  },
+  {
+    "name": "换画风的场景分享",
+    "shouldAsk": false,
+    "earlier": [
+      {
+        "tags": "w0 w1_ w2, w0 w3_ w4, w0 w5, w0 w6_ w7, w0 w8, w0 w9, w0 wa, w0 wb_ wc, wd_ wd_we, wf, wg wh, wi wj wk wl, wi wm wn wo, wp wq, wr wo, ws wt, wu, wv, ww, wx, wn wo, wr wo, wy, ws wt, wx, wz w10, w11 w12 w13, w14 w15 w16 w17 w18 w11 w12 w19 w1a, w1b w1c, w1d w1e w1f w1g w1h, w11 w12 w19 w1a w1i w1j w1k w1l w1m w1h, w1n w1o w1f w1p w1h, ws wt, wx, wz w10, w1q, w1r, w1s, wq w1t, w1t w1u, w1v, w1w w1t, w1x w1y w1z, w20 w21 w22, w23 w24, w25, w26, ws wt, wx, wz w10 w27, w28_ w29_w2a, w2b w2c w2d w2e w2f w2g w2h w2i w1f w2j w2k, w2l w2c w2m w2n w2o w2f w2g w2h w2i w1f w2p, w2q w2r w2s w2t w2u w2f, w2v w2w w2x w27, w2y_ w29_w2a, w2z w30 w31 w32 w33 w34 w35 w11 w36 w37 w2n w2o w38 w39 w1f w2h w2i, w3a w2c w3b w2o w3c w1f w3d w2l w2c w3b w2o w3c w1f w3e w3f w3g w3h w3i w3c, w2q w2r w2s w2t w3j w3k w1c, w3l w2w w2x w27, w3m w29 w2a, w3n w2c w3o w18 w2c w3p, w36 w37 w2u w2f w3q w3r w1f w3s w3t w2h w2i, w3u w3v w3w w3x w11 w3y w3z, w2q w2r w2t w3j w3k w1c, w40 w41, w42 w43 w44 w27, w45_ w29_w2a, w2u w3t w46 w2h w47 w2t w11 w12 w48 w49 w1c, w1p w17 w18 w14 w15, w36 w18 w1a w1i, w3n w2c w2s w2t w19 w1a w1c, w2q w2r w2s w2t w3c w2l w2g w1f w4a w4b w1c,",
+        "negative": "w4c, w4d, w4e w4f, w4g w4h, w4i w4j, w4k wo, w4l wo, w4m w4j, ws w4n, wk wl, w4o, w4p, w4q, w4r w4s, w4t, w4u w4v w4w, w4x w4y, w4z w50, w4d, w4e w4f, w4g w4h, w4i w4j, w4k wo, w4l wo, w4m w4j, ws w4n, wk wl, w4o, w4p, w4q, w4r w4s, w4t, w4u w4v w4w, w4x w4y, w4z w50, w51 w52, w53 w54 w55 w56, w57 w58 w59 w5a w5b w5c, w2c w5d w5e w5f w5b w5g, w5h w5i, w2c w5j w5k w5l, w5m w3v w5j w15, w2c w5j w5n w5o w5b w5p, w5q w5d w5e w5f w5b w5g, w5r w5s w5t w5u w5v, w5w w5x w5y w5o, w53 w5y w5o, w5z w60 w5y w5o, w4d, w4e w4f, w4g w4h, w4i w4j, w4k wo, w4l wo, w4m w4j, ws w4n, wk wl, w4o, w4p, w4q, w4r w4s, w4t, w4u w4v w4w, w4x w4y, w4z w50, w4d, w4g w4h, w4i w4j, w4k wo, w4l wo, w4m w4j, ws w4n, wk wl, w4t, w61, w62, w4r w4s, w63 w64, w62, w4k wo, w4l wo, w65 wo, w4l w66, w4l w67, w4f, w68 w69, ws w4n, w4n, w6a, w6b, w6c, w6d, w6e, w10, w4t, w6f w6g, w6h w6i, w6a, w4d, w4l, w4f, w6j, w6k, w68, w4m w4j, w6l, w6m, w4n, wk wl, w6k w6n, w4e w4f, w6o, w4i, w6p, w0 w6q, w4l w66, w4l w67, w4f, w6k w6r, w6j w6n, w6s, w6t, w6u, w6v, w6w, w6x, w6y w6t, w6z w4t, w6z w6o, w6x w70, w71 w72_w73, w74,, w75 w76, _,, w77 w72 w73,",
+        "characterPrompts": []
+      }
+    ],
+    "later": [
+      {
+        "tags": "w78 w79 w7a w7b, w78 w7c w3 w4, w78 w7c w7d, w78 w7c w7e, w78 w7c w7f, w78 w7c w7g w7h, wg wh, wv, w7i w7j, w1s, w7k, w7l w7m, w7n w7o, wi w7p w7q w7r w7s w7t w7u w7v w7w w7x w7y w7z, w80 w81, wv w82 w83, w84 w85 w86 w87 w88 w89, wi w7l ww, wi w78 w7t w8a, wi wj wn wo, w8b, ws wt, wq, wx, wi wj wx, wn wo, wp wq, w8c w8d, ww, wi w78 w8e w8f, w82 w8g, wy, w8h, w8i, w8j w24, w8k w8l, w1x w23 w24, wi w7l w8m w84 w8n w8o, wi w78 w8p w8q w8r w87 w8s, wi wj wv w8t w81, wi w7l w8u w82, w8v w8w, w8k w82 w81, wi wj wx, wn wo, w8x w8y, wi w8z w7u, w11 w12 w13, w14 w15 w16 w17 w18 w11 w12 w19 w1a, w1b w1c, w1d w1e w1f w1g w1h, w11 w12 w19 w1a w1i w1j w1k w1l w1m w1h, w1n w1o w1f w1p w1h, ws wt, wx, wz w10, w1q, w1r, w1s, wq w1t, w1t w1u, w1v, w1w w1t, w1x w1y w1z, w20 w21 w22, w23 w24, w25, w26, ws wt, wx, wz w10 w27, w28_ w29_w2a, w2b w2c w2d w2e w2f w2g w2h w2i w1f w2j w2k, w2l w2c w2m w2n w2o w2f w2g w2h w2i w1f w2p, w2q w2r w2s w2t w2u w2f, w2v w2w w2x w27, w2y_ w29_w2a, w2z w30 w31 w32 w33 w34 w35 w11 w36 w37 w2n w2o w38 w39 w1f w2h w2i, w3a w2c w3b w2o w3c w1f w3d w2l w2c w3b w2o w3c w1f w3e w3f w3g w3h w3i w3c, w2q w2r w2s w2t w3j w3k w1c, w3l w2w w2x w27, w3m w29 w2a, w3n w2c w3o w18 w2c w3p, w36 w37 w2u w2f w3q w3r w1f w3s w3t w2h w2i, w3u w3v w3w w3x w11 w3y w3z, w2q w2r w2t w3j w3k w1c, w40 w41, w42 w43 w44 w27, w45_ w29_w2a, w2u w3t w46 w2h w47 w2t w11 w12 w48 w49 w1c, w1p w17 w18 w14 w15, w36 w18 w1a w1i, w3n w2c w2s w2t w19 w1a w1c, w2q w2r w2s w2t w3c w2l w2g w1f w4a w4b w1c, w90, w91 w92 w93 w94",
+        "negative": "w4c, w4d, w4e w4f, w4g w4h, w4i w4j, w4k wo, w4l wo, w4m w4j, ws w4n, wk wl, w4o, w4p, w4q, w4r w4s, w4t, w4u w4v w4w, w4x w4y, w4z w50, w4d, w4e w4f, w4g w4h, w95, w96, w97, w4k wo, w4l wo, w4m w4j, w98, w99 w2x, w9a w7z, w9b w82, w9c w9d w82, w9b w9d, w9e w82, w9a w82, w9f w9g w82, ws w4n, w4n, w9h w82, w9f w9g, w9i w9j, w4o, w4p, w4q, w4r w4s, w4t, w4u w4v w4w, w4x w4y, w4z w50, w6m, w4i w4j, w4i, w9k w9l w9m, w4f, w27 w9n w9o, w6p, w9p w67, w9p w9q, w9r w9s, w9t w9s, w9u w9v, w9w w9v, w9x w9v, w9y w9z, w99 wa0, wa1 w4f, wj wa2, wa2 w2x, w4l w2x, wa3 wa4 w2x, wi wa5 w6l, wi wa5 w62, wi wa5 w6o, wi wa5 w8z, wi wa5 wa6, wi wa5 wa7 w7u, wi wa5 wa8 w7u, wi wa5 wa9 waa, wi wa5 wab wac, wi wa5 w10, wi wa5 wad wae, wi wj waf wag wah, wi wj wai waj, wi wj wak wal w4f, wi wj wam wan, wi wj wao wap, wi wj waq war, wi wj was w82, wi wj wat wau, wi wj wav w8f, wi wj waw, wi wj wax, wi wj wam way, wi wj w8i w4f, wi wj waz wb0, wi wj wk wl, wi wj wb1 wb2 wah, wi wj wb3, wi wj wb4 wb5, wi wj wb6 wb7, wi wj wb8 wb9, wi wj wba wbb, wi wj w6t wbc, wi wa5 wv w2x, wi wa5 ww w2x, wi wa5 w1n wbd w3d, wi wj wbe, wi wj w1n wbd wbf wbg, wi wj wbh w8f, wi wj w85 w82, wi wbi wq w8g, wi wbi wv wbj, wi wm w9c wq wb4 wbk w4d, w4e w4f, w4g w4h, w4i w4j, w4k wo, w4l wo, w4m w4j, ws w4n, wbl",
+        "characterPrompts": []
+      }
+    ],
+    "styles": [
+      "wx wn wo wr wo",
+      "ws wt wx wz w10",
+      "wi wj wn wo w8b ws wt wq wx wi",
+      "wx wn wo wp wq"
+    ],
+    "baseline": {
+      "words": [
+        [
+          260
+        ],
+        [
+          341
+        ]
+      ],
+      "scores": [
+        73.8
+      ]
+    }
+  },
+  {
+    "name": "在原构图上改进",
+    "shouldAsk": false,
+    "earlier": [
+      {
+        "tags": "w0 w1 w2 w3, w4, w5 w6, w7, w8 w9, wa, wb wc, wd, we wf, w0 w0 wg wh, wi wj, w9 wj, w0 wk wl wm, wn wo, w0 wk w9 wp, wq wp wr, ws wp, w0 wt wu wv, ww wp wx, w0 wk ww wy, wz wy, w10 w11 w12, w13 w14, w13 w15, w16 w17,, w18 w19, w1a, w1b, w1c w1d, w1e, w1f w1g w1h, w1i w1j, w1k w1l w1m w1n w1o w1p w1q, w1r w1s w1t w1u w1v, w1w w1x w1y, w1z w20 w21 w1m w22 w23 w24 w25 w26 w27 w28 w1z w29 w2a w18 w2b w2c w2d w2e w1m w2f w2g w2h w2i w2j, w2k w2l w2m w2n w2o w2p w25 w1z w2q w2r w2s, w2t w2u w25 w2v w2w w2x w2y w2z w1m w1z w30 w31 w32 w33 w34 w35 w25 w36, w37 w38 w39 w3a w27, w3b w3c w3d w3e w3f, w3g w3h w3i w3j w1m w1z w3k w3l w3m w3n, w3o w3m w3p w3q w3r w34 w3s w3t w25 w3u, w25 w3v w3w w3m w23 w3x w3y w34 w3j, w3z w3d w1z w40 w41 w42 w43 w44 w45 w46 w47 w34 w48 w1g, w49 w3m w4a w29 w4b w1o w4c w4d w4e w2w w47 w34 w4f w4g, w1z w4h w41 w4i w4j w25 w2l w4k w4l, w25 w1z w4m w4i w4n w4k w1m w4o w4p w44 w4l w25 w4q w4i w4r w4s w4t w2y w4u w4v w3m w4w w4x w4y w2x w2y w4z w50, w43 w51 w52 w53 w54 w55 w2y w2l w4k w4l w25 w4d w56 w2o w57 w2p w58 w2y w2m, w2k w4a w59 w5a w5b w25 w5c w5d w5e w2e w1m w2f w2g w2h w5f w25 w5g w5h w5i w4s w5j w5k w2y w4l, w34 w5l w5m w5n w5o w5p w5q w25 w5r w4e w5s w5t w34 w5u w1m w5v w5w w4h w5x w5y w2y w5z w3m w34 w5q w25 w60 w61 w4e w33 w4w w62 w63 w5y w34 w64, w65 w66 w1m w67 w68 w44 w4l, w4e w69 w5t w2y w6a w6b w3m w34 w6c w6d w6e w6f w6g w6h w6i w2y w1i w1j w1m w6j w1z w6k w6l w6m w3m w34 w69 w6n w5n w25 w67 w4l w6o w5t w34 w6p w25 w6c, w0 w1 w1z w6q w6r w3m w6s, w5m w6t w59 w43 w6u w5n w6v w6w w56 w2y w4a w1o w4c w2x w6x w5m w1o w1p, w6y w6z w25 w70 w2x w34 w4v w3d w1z w71 w72 w73 w3d w1i w1j, w1m w74 w59 w43 w75 w76 w77 w3r w2y w1i w3m w34 w78 w25 w2y w62 w59 w43 w79 w7a w7b w4t w7c w34 w4x, w0 w7d w34 w7e w25 w7f w1n w7g w6y w6q w1m w7h w7i w34 w7j, w4w w4x w7k w66 w1m w6q w7l w67 w68 w44 w4l w25 w4i w7m w7n w55 w7o w7p w4b w4z w50 w7q w34 w7r w7s w7t w34 w5l w7u w7v w7w w7x w2w w5t w34 w7j, w1m w6j w4o w4i w7y w7z w25 w1z w80 w81 w3m w34 w69 w61 w7u w82 w4e w5t w2y w4u w83 w3m w34 w6n w7j, w0 w1 w1z w6r w3m w84, w85 w86, w87 w59 w43 w6u w88 w1n w25 w6a w89 w8a w8b w5p w8c w6i w2y w8d w3m w4w w4b w4z w8e, w8f w8g w8h w84 w89 w8i w25 w8j w43 w8k w8l w8m w8n w34 w1k w1g, w1z w43 w5c w8o w8p w8q w65 w8r w2y w5z w8s w3m w2y w4m w4i w4n w4k w25 w8t w8u w55 w34 w57 w8v w58 w2y w2r w2s, w8w w59 w8x w25 w2f w2g w2h w8y w8z w6l w7i w34 w7j, w1m w5g w5i w90 w8r w2y w4n w4k w25 w3q w91 w8v w92 w5k w2y w93 w83 w3m w34 w18 w2b w2d, w94 w95 w96_w97, w1c w95 w98, w94 w99 w95 w9a, w0 wt w95 w9b, w95 w9c, w95 w9d_w9e, w94 w9f w95 w9g, w0 w7d w95 w9h_ w9i_w9j, w95 w9k, w94 w9l w95 w9m_w9n, w95 w9o_w9p, w0 w1c w95 w9q, w0 w7d w95 w9r, w95 w9s_w9t, w0 w9u w95 w9v_w9w, wb w9x, wb w9y",
+        "negative": "w9z, wa0 wa1, wa2 wa3, wa4 wa5, wa6 w6, wa7 w6, wa8 wa5, w2 wa9, waa wab, wac, wad, wae waf, wag, wah wai waj, wak w7h, wal wam, wak, wp wan, wao wp, wap w1y, waq wp, war, was war, wat, wau, wal wam, wav, wah wai waj, waw, wax, w95 way, waz, wb0, wa0 wa1, wa4 wa5, wa8 wa5, wb1, wa2 wa3, w31 wa2 wa3, wac, waa wab, wb2 wb3, wad, wb4, w95 wb5, w74 wb6 wb7 wb8, wb9, wba, wbb, wbc, wa7 w14, wbd w24, wa7 w3t, wbe w3t, wbb w3t, wbf w5o w3t, wbg wbh, wa7 w27, wbi w27, wa7 w15, wbj w1g w15, wbk w15, wbb w1g, was w3u, wbj wbl wbm, wa7 wbn, wbo wbn, wbp wbn, wa7 w79, wa7 wbq, wbr wbq, wbf w5o wbq, wa7 w75 wbs, wbp wbt, wbu wbt, wbp wbv, wbw wbv, wa7 wbx, wbp wbx, wbb wby, wa7 wbz, wae waf, wc0 wc1, wbk wc1, wc2, wc3, wa9, w2 wa9, wc4, wc5, wc6, wc7, wc8, wc9, w9z, wca, wa6 w6, wa7 w6, wcb w17, wbu w17, wa7 wcc, wa7 wm, wcd, wa7 wce,",
+        "characterPrompts": []
+      },
+      {
+        "tags": "w0 w1 w2 w3, w4, w5 w6, w7, w8 w9, wa, wb wc, wd, we wf, w0 w0 wg wh, wi wj, w9 wj, w0 wk wl wm, wn wo, w0 wk w9 wp, wq wp wr, ws wp, w0 wt wu wv, ww wp wx, w0 wk ww wy, wz wy, w10 w11 w12, w13 w14, w13 w15, w16 w17,, w18 w19, w1a, w1b, w1d, w1f w1g w1h, wcf wcg w5q w1j, w1k w1l w1m w1n w1o w1p w1q, w1r w1s w1t w1u w1v, w1w w1x w1y, w1z w20 w21 w1m w22 w23 w24 w25 w26 w27 w28 w1z w29 w2a w18 w2b w2c w2d w2e w1m w2f w2g w2h w2i w2j, w2k wch w2r w5q, w2l w2m, w25 w1z w2q w2r w2s, w34 wbl wci w8r wcj w5q w47 w34 w1o w2x w2y w2z w1m w1z w30 w31 w32 w33 w34 w35 w25 w36, w37 w38 w39 w3a w27, w3b w3c w3d w3e w3f, w3g w3h w3i w3j w1m w1z w3k w3l w3m w3n, w3o w3m w3p w3q w3r w34 w3s w3t w25 w3u, w25 w3v w3w w3m w23 w3x w3y w34 w3j, w3z w3d w1z w40 w41 w4q w43 w44 w45 w49 w3m w29 w4b w1o wck w4d w4e w25 w6w w2w w47 w34 w4f w4g, w1z w63 w64 wcl wcm w8s, w25 w1z w4m w4i w4n w4k, w1m w5g w2g w2f wcn w5i w4s w4t w5k w2y wcm w8s w25 wco wcp w2y w1i w6m w3m w34 w6p wcq w1z w4a w59 w51 w52 wcr w1m w1z w2f w2g w2h w8y wcs wct w3d wcu w3r w2y wcv w3m w34 w2l, w0 w7d w34 w5l w5m w5n w5w w5t w34 w5q w1m w5v w7w w7r w25 w60 w61 w4e w33 w4w w62 w63 w5y w2y wcw w3m w34 w5q, wcx w65 w5y w2y wcm w8s w1m w7l w67 w44 w4l w25 wcy wcz, wd0 w1z w6q w6r w3m w85 wd1 w43 w6u w5n wd2 w2w w25 w6w wd3 w2y w4d w1o wck wd4 w5y w34 w4f w1o w1p, w7a wd5 w7c w34 w5u w3d w1z w71 w72 wce w1m w74 w43 w75 w76 w3r w34 w78 w25 w2y w62 w7a wd5 w2x w34 wcv, w0 w7d w34 w7e w25 w7f w1n w7g w6y w6q w1m w7h w7i w34 w7j, w4w w5l w5m wd6 w7r w6y w7x w7k w2x w2y w4z w25 wd7 w4e w63 w5y w2y w5q w3m w8w wd8 w4x w1m w6q wd9 w68 w4l w25 w4i w5f, w4w wda wdb w7k wdc w5y w2y w5q w3m w8w wd8 w6n w4x, wd0 w1z w6r w3m w4q w31 wdd w43 w6u w88 w1n w8b w5p w8c w2w w6i w4w w6q w4b w4z w8e w8r w8m wde w34 w1k w1g, w1z w43 w5c w8o w8p w8q w65 w8r w2y w4o wdf w3m w2y w4m w4i w4n w4k w25 w8t w8u w55 w34 w57 wdg w58 w2y w2r w2s, w1m w8w wdh w59 w8x w25 w2f w2g w2h w8y w8z w6l w7i w34 wdi w7j, w5g w5i w90 w8r w2y w4n w4k, w25 w3q wdj wdk w3m w8v w92, w94 w95 w96_w97, w1c w95 w98, w94 w99 w95 w9a, w0 wt w95 w9b, w95 w9c, w95 w9d_w9e, w94 w9f w95 w9g, w0 w7d w95 w9h_ w9i_w9j, w95 w9k, w94 w9l w95 w9m_w9n, w95 w9o_w9p, w0 w1c w95 w9q, w0 w7d w95 w9r, w95 w9s_w9t, w0 w9u w95 w9v_w9w, wb w9x, wb w9y",
+        "negative": "w9z, wa0 wa1, wa2 wa3, wa4 wa5, wa6 w6, wa7 w6, wa8 wa5, w2 wa9, waa wab, wac, wad, wae waf, wag, wah wai waj, wak w7h, wal wam, wak, wp wan, wao wp, wap w1y, waq wp, war, was war, wat, wau, wal wam, wav, wah wai waj, waw, wax, w95 way, waz, wb0, wa0 wa1, wa4 wa5, wa8 wa5, wb1, wa2 wa3, w31 wa2 wa3, wac, waa wab, wb2 wb3, wad, wb4, w95 wb5, w74 wb6 wb7 wb8, wb9, wba, wbb, wbc, wa7 w14, wbd w24, wa7 w3t, wbe w3t, wbb w3t, wbf w5o w3t, wbg wbh, wa7 w27, wbi w27, wa7 w15, wbj w1g w15, wbk w15, wbb w1g, was w3u, wbj wbl wbm, wa7 wbn, wbo wbn, wbp wbn, wa7 w79, wa7 wbq, wbr wbq, wbf w5o wbq, wa7 w75 wbs, wbp wbt, wbu wbt, wbp wbv, wbw wbv, wa7 wbx, wbp wbx, wbb wby, wa7 wbz, wae waf, wc0 wc1, wbk wc1, wc2, wc3, wa9, w2 wa9, wc4, wc5, wc6, wc7, wc8, wc9, w9z, wca, wa6 w6, wa7 w6, wcb w17, wbu w17, wa7 wcc, wa7 wm, wcd, wa7 wce,",
+        "characterPrompts": []
+      }
+    ],
+    "later": [
+      {
+        "tags": "w0 w7d wdl, w94 w9l wdm, w94 w9f wdn, w0 w0 wdo, w94 w9l wdp wdq, w94 w1c wdr wds, wdt wdu, w0 w1c wdv wdw wdx, w94 wdy w95 wdz, w95 we0, we1 we2, w94 we3 we4, w95 we5, w94 w1c w95 we6 we7, w0 we8 we9 wea, w0 w63 web, w4f, wec w7, wed wm, wee wm, w9 wp wr, wef wp,, w94 weg weh wei, wej wek wel, w95 wem wen, weo, wb wc, wb w9y, w4, w2 w3, wed w6, w7d w95 wb5, wcf wcg w1j, wep weq, w1f w1g w1h, wcf wcg w1j, w6i wcv, w1k w1l, w1n w1o w1p w1q, w1k w8m, w1r w1s w1t w1u w1v, w1w w1x w1y, w18 w19, wg wh, wi wj, w9 wj, wl wm, wn wo, wu wv, ww wp wx, ww wy, wz wy, w10 w11 w12, w13 w14, w13 w15, w16 w17, w2y w43 w6u wer wes wet weu w3r w2y w1u wev, w8n w34 w1l wce w6i w1z wew wex wey, w2 w3, w4, w7, w8 w9, wa, wb wc, wd, we wf",
+        "negative": "wae waf, wez wf0, wf1, wf2 wf3, wcv wf4 wcv, wf5, wf6, wf7 w14, wa7 w8a, wa7 wbq, wa7 w15, wc9, wbe w3t, wf8, wf9, wbc, wa1, wbp w5n, wbp wfa, wbp w1n, wbp wbn, wbu wbt, wbw wbv, wfb w27, wfb w24, wa8 wa5, was w3u, wfc w6, wbr wbn, wbo w5n, wbo wbv, wbo w1n, wb9 wbq, wba, w6x w6, wfd w3m w8s, wfe, wbf w5o w3t, wbf w5o wbq, wah wai wbv, wbh, wax,",
+        "characterPrompts": [
+          {
+            "prompt": "wff, w1e, wfg, wfh, wfi wfj wfk, w1c wfl wfm, w1f w1g, wfn wfo, w22 w24, w2a w24, wfp wdk, wfq w24, wcb w24, wfr, wfs wft, wfu w24 wfv, w24 w7i w27, w2i wfw w27, w0 w7d wfx wfy w27, wfz w27, wg0 w2p, w9 wp, wq wp wr, ws wp, w2v w2w w2x w2y w2z, w30 w31 w32 w33 w35 w25 w36, w37 w38 w39 w3a w27, w3b w3c w3d w3e w3f, w3g w3h w3i w3j, w3k w3l w3m w3n, w3q w3p w3r w3t w25 w3u, w3v w3x w3y w3j, w29 w2a w18 w2b w2c w2d, w2f w2g w2h w2i w2j, w2l w2m w2n w2p, w2q w2r w2s, w40 w41 w42 w43 w44 w45, w4a w29 w4b w1o w4c, w4i w4j, w2l w4k w4l, w4m w4i w4n w4k, w4o w4p w44 w4l, w43 w51 w52 w53, w4a w59 w5a w5b, w5c w5d w5e, w2f w2g w2h w5f, w5g w5h w5i, w43 w5c w8o w8p w8u w8t, w59 w8x, w3q w91 wg1 w5k w93 w83 w3m w2d, w5l w5m w5n wg2 w63 w25 wd4 w5y w64, w5v w5w w5s w5t w88 w5q, w60 w4e w66 w1m w2a w68 w4l w63 w33 w34 w64, w0 w1 w1z w6q w6r w3m w29 wg3 wg4 w6u w5n w6w w6v w8r w4a w1o w4c, w6s w5m w15, wg5 wg6 wg7 wg8 w25 wf3 wg9, w71 w73, w74 w6u w75 w76 w3r w1i w78, w74 w6u w79 w7a w7c w4x, w0 w7d w2o w4f w7j wcl wga w25 wgb w1m w2r w7h w7i wgc, w4w wda w5l w5m wd6 w7r w7w wgd wge w7x w5t w8w wd8 w4x, w2o wda w8a w6y wd7 w63 w5y w2y wgf w3m w34 w7j w25 wgg w1m w2a w68 wcz, wgh wgi w3r w5l w8a, w0 w99 w1z w6r w3m w4q w31 wdd wg4 w6u w88 w1n wgj wgk w5p w4t w6i w4w w4b w4z w8e, w8m w1k w3r w2y wev w1m w2o w18 wgl wgm wes wgb w25 weu, w2k wgn w59 wgo wgp w25 w4b wer w8i",
+            "negative": ""
+          }
+        ]
+      }
+    ],
+    "styles": [
+      "w9 wp wq wp wr",
+      "w94 w99 w95 w9a w0 wt w95 w9b w95 w9c w95 w9d_w9e w94",
+      "w95 w9g w0 w7d w95 w9h_ w9i_w9j w95 w9k w94 w9l w95 w9m_w9n w95 w9o_w9p w0 w1c w95 w9q w0 w7d w95 w9r w95 w9s_w9t w0 w9u w95 w9v_w9w",
+      "w4 w2 w3 wed w6"
+    ],
+    "baseline": {
+      "words": [
+        [
+          625,
+          507
+        ],
+        [
+          499
+        ]
+      ],
+      "scores": [
+        65.77,
+        65.81
+      ]
+    }
+  },
+  {
+    "name": "建筑模板变体一",
+    "shouldAsk": false,
+    "earlier": [
+      {
+        "tags": "w0 w1 w2, w3 w4 w5 w6 w7 w8, w4 w9, wa wb, wa wc, wd we, wf wg, wh wi, wj, wk wl, wm, wn, wo, wp wq, wr ws, wt wu, wv ww wx, wy wz, wy w10, w11 w12, w13 w10, w14 w10, w15 w10, w16 w17, w13 w18, w19 w1a, w1b w1c w1d, w1e w1f, w1g w16 w1h, w1i w1j w1k, w1l w1k w1m, w1n w1o w1p, wp w1q wi, w5 w6 wc w1r w1s, w1t, w1u w1v wb, w1w w1x w1y w1r w1z, w20 w21 w22 w23 w24 w1c, w25 w26 w27 w28 w29 w2a w2b w29, w3 w4 w2c w2d w2e, w3 w2f w2g w2h w17, w3 w0 w2d w2i, w2j w2k w2l w2m, w3 w2f w2n w2o w2p w2q w2r w22 w2s, w3 w2f w2o w2t w2u w22 w2v w1y w22 w2w, w3 w0 w2x w2y w1y w2o w2z w30 w22 w2v w31, w32 w33 w34, w32 w35 wh w36 w37, w38 w1s, w32 w39 w3a w1y w2o, w3b w3c w3d w3e w3f w1l w3g w22 w3h, w3 w2f w3b w35 w3a w1y w2o w3f w1l w3g w22 w3h, w3 w0 w3i w3j w1y w1r w1s w2t w2p w3g w22 w3k, w3 w3l w32 w38 w3m w3n w3g w16 w18, w3 w0 w3o w3p, w3 w0 w3q w3r w24 w3s, w3 w0 w3t wh w36 w3u, w3 w3l w3v w3w, w3 w3l w3x w3y, w3 w3l w3z w3u w40, w3 w3 w41 w42 w43, w3 w3 w44 w32 w45 w46 w47 w3p, w48 w24 w3m, w49 w4a w4b, w4c w42 w4d, w4e w4f w4g w3p, w1q w4h, w4i w4j, w4k, w4l, w4m w4n w4o, w3t w1r",
+        "negative": "w4p, w4q, w4r w4s, w4t w4u, w4v w4w, w4x wl, w4y wl, w4z w4w, w50 w51, w52 w53, w54, w55, w56, w57 w58, w59, w5a w5b w5c, w5d w5e, w5f w5g, _, w5h w5i, w5j w5k, w4y w5l, w4q, w4y w5l, w4y w5m, w4y w5n, w4y w5o, w5p, w5q, w5r, w5s w5t, w5u w5v, w5w w5v, w5u w5x, w5u w5y, w5u w5z, w5u w60, w61 w62, w63 w62, w64 w65, w66, w4z w4w, w67, w68, w69, w6a, w1 w6b, w59, w6c w6d, w6e w6a, w6f, w6g, w6h w6i, w6j w1c, w6k, w6l, w55, w6m w3k, w20 w3k, w6n, w6o, w6p, w6q, w6r, w6s, w6t, w6u, w6v, w6w w6x, w6y w6z, w70 w6z, w71 w6z, w6j w10, w72, w73 w74, w75 w74 w76, w77 w78, w79 w7a, w7b, w7c, w7d, w7e, w7f, w7g, w7h, w7i, w5u w5n, w7j w7k, w7l w3k, w7m w3k, w7n w2o, w7o w7p, w7q w7o w7r, w7s w3k w7t, w7u w7o w5e, w4y w5n, w7v w7w, w7x w7y, w64 w7y, w7z w80 w7y, w81 w82, w83, w84, w85 w86, w7o w87, w7q w7o w7r, w7l w3k, w7m w2o, w7n w2o, w88 w7y, w7o w89, w8a w7p w2e, w8b w8c w2c w2e, w8d w2e, w7s w24 w7t, wh w8e, w8b w8c w2c w2e, w8d w2e, w2v w8f, w8g w2e, w8h w8f, w8i w2e, w8j w8f w8k, w8a w2e, w7v w7w, w7x w7y, w64 w7y, w81 w82, w83, w84, w85 w86, w8l w24, w8m w8n, w5p w24, w8o w8p, w8q w8r, w8s w42, w8t w3p, w7o w89, w7o w87, w7q w7o w7r, w7l w3k, w7m w2o, w7s w24 w7t,",
+        "characterPrompts": []
+      }
+    ],
+    "later": [
+      {
+        "tags": "w0 w1 w2, w3 w4 w5 w6 w7 w8, w4 w9, wa wb, wa wc, wd we, wf wg, wh wi, wj, wk wl, wm, wn, wo, wp wq, wr ws, wt wu, wv ww wx, wy wz, wy w10, w11 w12, w13 w10, w14 w10, w15 w10, w16 w17, w13 w18, w19 w1a, w1b w1c w1d, w1e w1f, w1g w16 w1h, w1i w1j w1k, w1l w1k w1m, w1n w1o w1p, wp w1q wi, w5 w6 wc w1s, w1u w1v wb, w3 w4 w2c w2d w2e, w3 w2f w2g w2h w17, w3 w0 w2d w2i, w2j w2k w2l w2m, w3 w2f w2n w2o w2p w2q w2r w22 w2s, w3 w2f w2o w2t w2u w22 w2v w1y w22 w2w, w3 w0 w2x w2y w1y w2o w2z w30 w22 w2v w31, w81, w8u, w8v w8w w4n w3e, w8x w22 w4e w8y w1y w8z w90 w91 w92 w93 w94 w1s, w36 w2k w95, w96 w97, w98 w99 w8t w8h, w9a w99 w9b w9c w7p, w3 w0 w3i w3j w1y w7v w9d w2t w2p w3g w22 w3k,, w3 w3l w32 w38 w3m w3n w3g w16 w18, w9e w9f w3o w9g w1y w2o, w9h w24 w9i, w38 w24 w9j, w9k w9l w9m w35 w3e, w9n w9o w1t w9p w9q w9m w9r w24 w9s, w22 w9o w2i w9t w9q w9u w9v w9w, w3 w0 w22 w2p w3h w9p w2g w9x w9m w9k w24 w9s, w3 w0 w9n w2c w2d w9y w1y w22 w9o w9z w9m w38 w3e, w3d w58 wa0 w8z wa1 w9z, wa2 wa3 w9r wa4 wa5 w9p w9u w22 w2p w3h w9m w22 w9e w24 w9s, w4e wa6 wa7 wa8 w2h w22 w2i, wa9 waa wab, w11 w1k, wac wad w27 wae waf wac wag, wah wai, wy wz, wy w10, w11 wab, w16 w17, w13 w18, w19 w1a, w1b w1c w1d, w1e w1f, w1g w16 w1h, w1l w1k w1m, w7q wy waj, w1n w1o w1p, w1i w1j w1k, wh wi, wp w1q wi,, w50 wak, wal wl, wam w67, wan wao wap",
+        "negative": "w4p, w4q, w4r w4s, w4t w4u, w4v w4w, w4x wl, w4y wl, w4z w4w, w50 w51, w52 w53, w54, w55, w56, w57 w58, w59, w5a w5b w5c, w5d w5e, w5f w5g, _, w5h w5i, w5j w5k, w4y w5l, w4q, w4y w5l, w4y w5m, w4y w5n, w4y w5o, w5p, w5q, w5r, w5s w5t, w5u w5v, w5w w5v, w5u w5x, w5u w5y, w5u w5z, w5u w60, w61 w62, w63 w62, w64 w65, w66, w4z w4w, w67, w68, w69, w6a, w1 w6b, w59, w6c w6d, w6e w6a, w6f, w6g, w6h w6i, w6j w1c, w6k, w6l, w55, w6m w3k, w20 w3k, w6n, w6o, w6p, w6q, w6r, w6s, w6t, w6u, w6v, w6w w6x, w6y w6z, w70 w6z, w71 w6z, w6j w10, w72, w73 w74, w75 w74 w76, w77 w78, w79 w7a, w7b, w7c, w7d, w7e, w7f, w7g, w7h, w7i, w5u w5n, w7j w7k, w7l w3k, w7m w3k, w7n w2o, w7o w7p, w7q w7o w7r, w7s w3k w7t, w7u w7o w5e, w4y w5n, w7v w7w, w7x w7y, w64 w7y, w7z w80 w7y, w81 w82, w83, w84, w85 w86, w7o w87, w7q w7o w7r, w7l w3k, w7m w2o, w7n w2o, w88 w7y, w7o w89, w8a w7p w2e, w8b w8c w2c w2e, w8d w2e, w7s w24 w7t, wh w8e, w8b w8c w2c w2e, w8d w2e, w2v w8f, w8g w2e, w8h w8f, w8i w2e, w8j w8f w8k, w8a w2e, w7v w7w, w7x w7y, w64 w7y, w81 w82, w83, w84, w85 w86, w8l w24, w8m w8n, w5p w24, w8o w8p, w8q w8r, w8s w42, w8t w3p, w7o w89, w7o w87, w7q w7o w7r, w7l w3k, w7m w2o, w7s w24 w7t,",
+        "characterPrompts": [
+          {
+            "prompt": "waq, war w22 was wat w5, wau wav w27 waw wax way wao w25 w27 waz wb0 wb1 wb2 wb3 wb4, w2k wb5, w2x wb6, wb7 wb8 wb9 wba wbb, wbc_wbd, wbe wbf wbg wbh wbi, wb7 wb8 wao waz w27 wb9 wba wbb",
+            "negative": ""
+          }
+        ]
+      }
+    ],
+    "styles": [],
+    "baseline": {
+      "words": [
+        [
+          273
+        ],
+        [
+          373
+        ]
+      ],
+      "scores": [
+        59.13
+      ]
+    }
+  },
+  {
+    "name": "建筑模板变体二",
+    "shouldAsk": false,
+    "earlier": [
+      {
+        "tags": "w0 w1 w2, w3 w4 w5 w6 w7 w8, w4 w9, wa wb, wa wc, wd we, wf wg, wh wi, wj, wk wl, wm, wn, wo, wp wq, wr ws, wt wu, wv ww wx, wy wz, wy w10, w11 w12, w13 w10, w14 w10, w15 w10, w16 w17, w13 w18, w19 w1a, w1b w1c w1d, w1e w1f, w1g w16 w1h, w1i w1j w1k, w1l w1k w1m, w1n w1o w1p, wp w1q wi, w5 w6 wc w1r w1s, w1t, w1u w1v wb, w1w w1x w1y w1r w1z, w20 w21 w22 w23 w24 w1c, w25 w26 w27 w28 w29 w2a w2b w29, w3 w4 w2c w2d w2e, w3 w2f w2g w2h w17, w3 w0 w2d w2i, w2j w2k w2l w2m, w3 w2f w2n w2o w2p w2q w2r w22 w2s, w3 w2f w2o w2t w2u w22 w2v w1y w22 w2w, w3 w0 w2x w2y w1y w2o w2z w30 w22 w2v w31, w32 w33 w34, w32 w35 wh w36 w37, w38 w1s, w32 w39 w3a w1y w2o, w3b w3c w3d w3e w3f w1l w3g w22 w3h, w3 w2f w3b w35 w3a w1y w2o w3f w1l w3g w22 w3h, w3 w0 w3i w3j w1y w1r w1s w2t w2p w3g w22 w3k, w3 w3l w32 w38 w3m w3n w3g w16 w18, w3 w0 w3o w3p, w3 w0 w3q w3r w24 w3s, w3 w0 w3t wh w36 w3u, w3 w3l w3v w3w, w3 w3l w3x w3y, w3 w3l w3z w3u w40, w3 w3 w41 w42 w43, w3 w3 w44 w32 w45 w46 w47 w3p, w48 w24 w3m, w49 w4a w4b, w4c w42 w4d, w4e w4f w4g w3p, w1q w4h, w4i w4j, w4k, w4l, w4m w4n w4o, w3t w1r",
+        "negative": "w4p, w4q, w4r w4s, w4t w4u, w4v w4w, w4x wl, w4y wl, w4z w4w, w50 w51, w52 w53, w54, w55, w56, w57 w58, w59, w5a w5b w5c, w5d w5e, w5f w5g, _, w5h w5i, w5j w5k, w4y w5l, w4q, w4y w5l, w4y w5m, w4y w5n, w4y w5o, w5p, w5q, w5r, w5s w5t, w5u w5v, w5w w5v, w5u w5x, w5u w5y, w5u w5z, w5u w60, w61 w62, w63 w62, w64 w65, w66, w4z w4w, w67, w68, w69, w6a, w1 w6b, w59, w6c w6d, w6e w6a, w6f, w6g, w6h w6i, w6j w1c, w6k, w6l, w55, w6m w3k, w20 w3k, w6n, w6o, w6p, w6q, w6r, w6s, w6t, w6u, w6v, w6w w6x, w6y w6z, w70 w6z, w71 w6z, w6j w10, w72, w73 w74, w75 w74 w76, w77 w78, w79 w7a, w7b, w7c, w7d, w7e, w7f, w7g, w7h, w7i, w5u w5n, w7j w7k, w7l w3k, w7m w3k, w7n w2o, w7o w7p, w7q w7o w7r, w7s w3k w7t, w7u w7o w5e, w4y w5n, w7v w7w, w7x w7y, w64 w7y, w7z w80 w7y, w81 w82, w83, w84, w85 w86, w7o w87, w7q w7o w7r, w7l w3k, w7m w2o, w7n w2o, w88 w7y, w7o w89, w8a w7p w2e, w8b w8c w2c w2e, w8d w2e, w7s w24 w7t, wh w8e, w8b w8c w2c w2e, w8d w2e, w2v w8f, w8g w2e, w8h w8f, w8i w2e, w8j w8f w8k, w8a w2e, w7v w7w, w7x w7y, w64 w7y, w81 w82, w83, w84, w85 w86, w8l w24, w8m w8n, w5p w24, w8o w8p, w8q w8r, w8s w42, w8t w3p, w7o w89, w7o w87, w7q w7o w7r, w7l w3k, w7m w2o, w7s w24 w7t,",
+        "characterPrompts": []
+      }
+    ],
+    "later": [
+      {
+        "tags": "w0 w1 w2, w3 w4 w5 w6 w7 w8, w4 w9, wa wb, wa wc, wd we, wf wg, wh wi, wj, wk wl, wm, wn, wo, wp wq, wr ws, wt wu, wv ww wx, wy wz, wy w10, w11 w12, w13 w10, w14 w10, w15 w10, w16 w17, w13 w18, w19 w1a, w1b w1c w1d, w1e w1f, w1g w16 w1h, w1i w1j w1k, w1l w1k w1m, w1n w1o w1p, wp w1q wi, w5 w6 wc w1s, w1u w1v wb, w3 w4 w2c w2d w2e, w3 w2f w2g w2h w17, w3 w0 w2d w2i, w2j w2k w2l w2m, w3 w2f w2n w2o w2p w2q w2r w22 w2s, w3 w2f w2o w2t w2u w22 w2v w1y w22 w2w, w3 w0 w2x w2y w1y w2o w2z w30 w22 w2v w31, wy w8u w8v w1y w8w w8x w8y w4a w8z w90 w32 w91 w1y w92, w93 w5, w94 w95 w2o w96 w8f w90 w97 w98 w22 w3e w99 w9a w9b w9c, w9d w9e, w9f w9g w9h w9i w22 w9j w9k w9l w30 w90 w11 w9m w1y w9n w22 w1l w9o w9p w9q w9r w9s w9t w22 w9u w9v w9f w9w w1h w2k w9x w1y w9y w9z wa0 w9f wa1 wa2 wa3 wa4 wa5 wa6 w22 w9b wa7 w68 wa8, wa9 w15 waa w1y wab wac w9f wad wae w2k waf, wag, wah wai w2h w22 waj w1y w90 wak wal wam, wan w22 w9b wao, w8h w8x w4a w8z w8x w2o wap w9t wa4, waq war, wy wz, wy w10, w11 was, w16 w17, w13 w18, w19 w1a, w1b w1c w1d, w1e w1f, w1g w16 w1h, w1l w1k w1m, w7q wy wat, w1n w1o w1p, w1i w1j w1k, wh wi, wp w1q wi,, w50 wau, wav wl, waw w67, wax way waz",
+        "negative": "w4p, w4q, w4r w4s, w4t w4u, w4v w4w, w4x wl, w4y wl, w4z w4w, w50 w51, w52 w53, w54, w55, w56, w57 w58, w59, w5a w5b w5c, w5d w5e, w5f w5g, _, w5h w5i, w5j w5k, w4y w5l, w4q, w4y w5l, w4y w5m, w4y w5n, w4y w5o, w5p, w5q, w5r, w5s w5t, w5u w5v, w5w w5v, w5u w5x, w5u w5y, w5u w5z, w5u w60, w61 w62, w63 w62, w64 w65, w66, w4z w4w, w67, w68, w69, w6a, w1 w6b, w59, w6c w6d, w6e w6a, w6f, w6g, w6h w6i, w6j w1c, w6k, w6l, w55, w6m w3k, w20 w3k, w6n, w6o, w6p, w6q, w6r, w6s, w6t, w6u, w6v, w6w w6x, w6y w6z, w70 w6z, w71 w6z, w6j w10, w72, w73 w74, w75 w74 w76, w77 w78, w79 w7a, w7b, w7c, w7d, w7e, w7f, w7g, w7h, w7i, w5u w5n, w7j w7k, w7l w3k, w7m w3k, w7n w2o, w7o w7p, w7q w7o w7r, w7s w3k w7t, w7u w7o w5e, w4y w5n, w7v w7w, w7x w7y, w64 w7y, w7z w80 w7y, w81 w82, w83, w84, w85 w86, w7o w87, w7q w7o w7r, w7l w3k, w7m w2o, w7n w2o, w88 w7y, w7o w89, w8a w7p w2e, w8b w8c w2c w2e, w8d w2e, w7s w24 w7t, wh w8e, w8b w8c w2c w2e, w8d w2e, w2v w8f, w8g w2e, w8h w8f, w8i w2e, w8j w8f w8k, w8a w2e, w7v w7w, w7x w7y, w64 w7y, w81 w82, w83, w84, w85 w86, w8l w24, w8m w8n, w5p w24, w8o w8p, w8q w8r, w8s w42, w8t w3p, w7o w89, w7o w87, w7q w7o w7r, w7l w3k, w7m w2o, w7s w24 w7t,",
+        "characterPrompts": [
+          {
+            "prompt": "wag, wb0 wb1 w5, wb2 wb3 w27 wb4 wb5 wb6 way w25 w27 wb7 wb8 wb9 wba wbb wbc, w2k waf, w2x wbd, wbe wbf wbg wbh wbi, wbj wbk w5n wbl w22 wao, wbe wbf wbm wbn wbg wbh wbi",
+            "negative": ""
+          }
+        ]
+      }
+    ],
+    "styles": [],
+    "baseline": {
+      "words": [
+        [
+          273
+        ],
+        [
+          331
+        ]
+      ],
+      "scores": [
+        52.52
+      ]
+    }
+  },
+  {
+    "name": "角色与场景改动",
+    "shouldAsk": false,
+    "earlier": [
+      {
+        "tags": "w0 w1, w2, w3 w4, w5, w0 w1, w2, w3 w4, w5, w6 w7, w8 w9, wa, wb wc, w2, w5, wd, w0 w1, we wf, we wg, wh wi, wj wk, wl wm, wn wo, wp wq, wr w4, ws wt, wu, wv, ww, wx, wy, wz, w10, w11 wo, w12 w13, w14, w15 w16, w17 w18, wl w19, w1a w1b w1c, w1d, w1e w1f, w1g w1f, w3 w4, w2, w1h w1i w1j_w1k, w1l w1m w1n w1o, w1p w1q, w1l w1r w1s, w1t w1u w1v w1w, w1p w1x w1y w1z, w1h w20, w21 w1q, w1l w1r w22, w23 w22, w1l w1r w24 w25, w26, w27 w28 w29, w28 w2a w2b w2c w28, w27 w28 w2a w2d w2e, w2f w2g w2h, w2i w2j, w2k, w1l w1m w2l w2m, w2n, w1l w1m w2o w2p_w1k, w2q, w2r w2s w2t w2u, w26, w2v w28 w2w, w28 w2x w2b w2c w25, w1l w1r w28 w2a w22, w28 w2y w1o, w2z w30, w2k, w31, w32, w2f w2g w33, w1e w1f, w1g w1f, w1l w1m w34, w35 w36 w37 w38",
+        "negative": "w39, w3a w1, w3b w1, w3 w3c, w3d w3e, w3f, w3g, w3h, w3i w3j, w3k w3j, w3l w3j, w2l w3j, w3m wf, w3n w3o, w3p w3q, w3r, w3s w1b w3t, w3a wm, w3u w3v, w3w w3x, w3y w3z w40, w41 w42, w43, w44, w11 w45, w11 w46, w47 w48, w49 w1f, w47 w4a, w47 w4b, w47 w4c, w4d w47, w3a w4e, w1t w4f, w4g, w4h, w4i w4j, w4k, w4l w4m, w4n, w4o w4p, w4q, w4r, w4s, w4t, w4u, w4v, w4w w4x, w4y, w4z, w1p w50, w51 w50 w52, w53 w54, w55 w56, w57 w58, w59, w5a w5b, w3a w5c, w3e w5d w5e, w5f w5g, w5h w5i, w5j w5k, w5l w5m, w5n w5o, w5p w5k, w5q w5r, w5s, w5t, w5u, w5v, w5w, w3a w5x, w3a w5y, w3a w5z, w60 w61, w62 w61, w63 w61, w64 w65 w66, w63 w66, w5w w66, w67 w68, w69 w68, w6a, w6b, w6c w69 w6b, w6d w6e w1l w1m w6f, w6g, w64 w65 w6h, w6i, w6j, w6k w6l, w3a wo, w3a wk, w6m, w6n w3s w6o, w6p wo, w6q w6r, w3a w6s, w6t w4b, w6u wo, w6t w6v, w6w w6t, w1t w6t, w11 w6x, w11 wo, w6y w6z, w70 w71, w63 wi, w5f w72, w73 wi, w74, w75, w76 w3s, w3h w77 w1t, w78, w79 w7a, w7b w7c, w7d w6x, w6c w7e, w1t w7f, w7g, wm w7h, w7i w7d, w3a w7i, w3y w7i, w7j w7k, w7j w7k w7 w7l, w7j w7k w7i, w7j w7m, w7j w7m w7i, w1m w7n, w7o, w7p, w7q, w7r, w7s w7t, w7u, w7v w5d, w7w w7x",
+        "characterPrompts": []
+      }
+    ],
+    "later": [
+      {
+        "tags": "w0 w1, w2, w3 w4, w5, w0 w1, w2, w3 w4, w5, w6 w7, w8 w9, wa, wb wc, w2, w5, wd, w0 w1, we wf, we wg, wh wi, wj wk, wl wm, wn wo, wp wq, wr w4, ws wt, wu, w17 w7y, w3 w4, w2, w1h w1i w1j_w1k, w3 w7z, w80 w81, w82 w3s, w83, w84 w85, w86, w87 w88, w89, w2k, w2l w2m, w8a w8b, w2f w2g w8c, w8d w8e w5k, w8f, w8f w8g, w2p_w1k, w2q, w2r w2s w2t w2u, w2f w2g w33, w1e w1f, w1g w1f, w1l w1m w34, w35 w36 w37 w38 w8h, w8i_w1k w8j w8k w8k w1l w1r w8l w8m, w8n w8m, w3 w7z, w80 w81, w82 w3s, w83,, w84 w85, w86, w8o w8p, w1l w8q w8r, w2f w8s, w8t w8u w8v,, w89, w2k, w2l w2m, w8d w8e w5k, w8f, w8f w8g,",
+        "negative": "w39, w3a w1, w3b w1, w3 w3c, w3d w3e, w3f, w3g, w3h, w3i w3j, w3k w3j, w3l w3j, w2l w3j, w3m wf, w3n w3o, w3p w3q, w3r, w3s w1b w3t, w3a wm, w3u w3v, w3w w3x, w3y w3z w40, w41 w42, w43, w44, w11 w45, w11 w46, w47 w48, w49 w1f, w47 w4a, w47 w4b, w47 w4c, w4d w47, w3a w4e, w1t w4f, w4g, w4h, w4i w4j, w4k, w4l w4m, w4n, w4o w4p, w4q, w4r, w4s, w4t, w4u, w4v, w4w w4x, w4y, w4z, w1p w50, w51 w50 w52, w53 w54, w55 w56, w57 w58, w59, w5a w5b, w3a w5c, w3e w5d w5e, w5f w5g, w5h w5i, w5j w5k, w5l w5m, w5n w5o, w5p w5k, w5q w5r, w5s, w5t, w5u, w5v, w5w, w3a w5x, w3a w5y, w3a w5z, w60 w61, w62 w61, w63 w61, w64 w65 w66, w63 w66, w5w w66, w67 w68, w69 w68, w6a, w6b, w6c w69 w6b, w6d w6e w1l w1m w6f, w6g, w64 w65 w6h, w6i, w6j, w6k w6l, w3a wo, w3a wk, w6m, w6n w3s w6o, w6p wo, w6q w6r, w3a w6s, w6t w4b, w6u wo, w6t w6v, w6w w6t, w1t w6t, w11 w6x, w11 wo, w6y w6z, w70 w71, w63 wi, w5f w72, w73 wi, w74, w75, w76 w3s, w3h w77 w1t, w78, w79 w7a, w7b w7c, w7d w6x, w6c w7e, w1t w7f, w7g, wm w7h, w7i w7d, w3a w7i, w3y w7i, w7j w7k, w7j w7k w7 w7l, w7j w7k w7i, w7j w7m, w7j w7m w7i, w1m w7n, w7o, w7p, w7q, w7r, w7s w7t, w7u, w7v w5d, w7w w7x",
+        "characterPrompts": []
+      }
+    ],
+    "styles": [
+      "w3 w4 w2 w1h w1i",
+      "w2f w2g w8c w8d w8e w5k"
+    ],
+    "baseline": {
+      "words": [
+        [
+          169
+        ],
+        [
+          128
+        ]
+      ],
+      "scores": [
+        54.37
+      ]
+    }
+  }
+]
