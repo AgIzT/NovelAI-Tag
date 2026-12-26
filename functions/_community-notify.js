@@ -8,7 +8,7 @@ const NOTICES = {
   submission: { type: 'community_submission', title: '法典图鉴 · 有新的共创投稿', text: '社区绘集有新作品等待审核。' },
   hold: { type: 'community_moderation_hold', title: '法典图鉴 · 有投稿需要人工审核', text: '机审把一篇共创投稿转给人工，待审列表里排在最前。' },
   appeal: { type: 'community_appeal', title: '法典图鉴 · 有作者请求人工复审', text: '一篇被机审退回的共创投稿，作者请求人工复审，已排到待审列表最前。' },
-  amendment: { type: 'community_amendment', title: '法典图鉴 · 有作品修改等待审核', text: '作者修改了已公开作品的标题、话题标签或创作说明，广场仍显示原版。' },
+  amendment: { type: 'community_amendment', title: '法典图鉴 · 有作品修改等待审核', text: '作者修改了已公开作品，广场仍显示原版。请在审核页「修改」中核对。' },
   amendment_hold: { type: 'community_amendment_hold', title: '法典图鉴 · 有作品修改需要人工审核', text: '机审把一份作品修改转给人工，在后台审核页「修改」里。' },
   amendment_appeal: { type: 'community_amendment_appeal', title: '法典图鉴 · 有作者请求人工复审修改', text: '一份被机审退回的作品修改，作者请求人工复审，在后台审核页「修改」里排最前。' },
 };

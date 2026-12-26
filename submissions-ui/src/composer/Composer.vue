@@ -11,7 +11,8 @@ import TopicPicker from './TopicPicker.vue';
 import ZonePicker from './ZonePicker.vue';
 import Success from './Success.vue';
 
-const { p, bridge, decideSource, decideRemoval, clearSource, addFiles, clearInvalid, invalidAttrs, submit, submitLabel } = inject('composer');
+const { p, bridge, decideSource, decideRemoval, clearSource, addFiles, clearInvalid, invalidAttrs,
+  submit, submitLabel, dirty, editNote, hasUploads } = inject('composer');
 provideReturnCatalog(() => p.opened && !!p.files.length && !p.success, returnApi);
 const picker = ref(null);
 const topics = ref(null);
@@ -35,14 +36,17 @@ const source = computed(() => {
 
 <template>
   <form id="submitForm" class="dialog-panel submit-panel compose-panel" novalidate
-    :class="{ 'has-files': p.files.length, 'is-batch': p.mode === 'batch', 'is-success': p.success }"
+    :class="{ 'has-files': p.files.length, 'is-batch': p.mode === 'batch', 'is-success': p.success, 'is-editing': !!p.editing }"
     @input="clearInvalid" @submit.prevent="topics.commit() && submit()">
     <header class="compose-head">
       <div class="compose-head-copy">
-        <h2 id="submitTitle">{{ p.success ? '投稿已提交' : '投稿到社区绘集' }}</h2>
-        <ZonePicker />
+        <h2 id="submitTitle">{{ p.editing ? (p.editing.status === 'rejected' ? '修改后重审' : '编辑投稿') :
+          p.success ? '投稿已提交' : '投稿到社区绘集' }}</h2>
+        <small v-if="p.editing" class="compose-signal">{{ p.editing.nsfw ? 'NSFW 区' : '常规区' }}</small>
+        <ZonePicker v-else />
       </div>
-      <button class="ui-press dialog-close" type="button" data-close-submit aria-label="关闭投稿弹窗" @click="bridge.close()">×</button>
+      <button class="ui-press dialog-close" type="button" data-close-submit aria-label="关闭投稿弹窗"
+        :disabled="!!p.editing && p.busy" @click="bridge.close()">×</button>
     </header>
     <p class="compose-zone-tip" id="subZoneTip" :hidden="!p.zoneOpen || p.zone === 'nsfw' || Boolean(p.account.user)">投「NSFW 区」要先登录</p>
     <ul class="compose-zone-rules" id="subZoneRules" :hidden="!p.zoneOpen || !p.zoneRulesOpen">
@@ -82,6 +86,7 @@ const source = computed(() => {
     <div id="subWork" class="compose-work" :hidden="!p.files.length" :inert="!!p.removing">
       <ArtworkRail v-if="p.current" @pick="pick" />
       <div class="compose-workspace sleek-scroll">
+        <p v-if="p.editing?.reason" class="compose-return-reason"><b>退回原因</b>{{ p.editing.reason }}</p>
         <EntryFields v-if="p.current && p.mode === 'set'" :key="p.current.requestKey" />
         <div id="subBatch" class="compose-batch" :hidden="p.mode !== 'batch'">
           <div id="subBatchRows" v-if="p.mode === 'batch'">
@@ -94,14 +99,16 @@ const source = computed(() => {
       </div>
     </div>
     <footer class="sub-actions" id="subActions" :inert="!!p.removing">
-      <label class="compose-consent" id="subConsentWrap" :hidden="!p.current"
+      <span v-if="p.editing && !hasUploads" class="compose-edit-note" data-edit-note>{{ editNote }}</span>
+      <label class="compose-consent" id="subConsentWrap" :hidden="!p.current || (!!p.editing && !hasUploads)"
         :class="{ 'is-checked': p.consent, 'is-invalid': p.invalid?.name === 'consent' }">
         <input type="checkbox" id="subConsent" v-model="p.consent" :disabled="p.sealed" v-bind="invalidAttrs('consent')">
         <span>我确认为本人生成或已获原作者授权，同意在本站公开展示并提供原图及参数。</span>
       </label>
       <div class="compose-submit-group">
         <span id="subErr" class="sub-err" role="status">{{ p.error }}</span>
-        <button class="ui-press" id="subGo" type="submit" :hidden="!p.current" :disabled="waiting || !!p.pending"
+        <button class="ui-press" id="subGo" type="submit" :hidden="!p.current" :disabled="waiting || !!p.pending || (!!p.editing && !dirty)"
+          :data-owner-action="p.editing ? 'save' : undefined"
           :aria-busy="waiting || undefined" :class="{ 'is-waiting': waiting }">
           <span v-if="waiting" class="ui-loader" aria-hidden="true"></span><span>{{ submitLabel }}</span>
         </button>

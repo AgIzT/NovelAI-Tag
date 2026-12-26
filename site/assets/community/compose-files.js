@@ -6,7 +6,7 @@ import { describeUpload, oversizeMessage } from './upload-client.js';
 
 export function createImageQueue(p, prepare = prepareImage) {
   let tail = Promise.resolve();
-  return function addFiles(list) {
+  return function addFiles(list, { replace } = {}) {
     if (p.fixed || p.removing || p.pending) return Promise.resolve();
     const batch = Array.from(list || []), generation = p.generation, problems = [];
     const active = () => generation === p.generation;
@@ -15,7 +15,7 @@ export function createImageQueue(p, prepare = prepareImage) {
     const job = tail.then(async () => {
       for (const file of batch) {
         if (!active()) break;
-        if (p.files.length >= SUBMISSION_LIMITS.imageCount) {
+        if (replace == null && p.files.length >= SUBMISSION_LIMITS.imageCount) {
           refuse('图片最多 ' + SUBMISSION_LIMITS.imageCount + ' 张');
           break;
         }
@@ -33,7 +33,19 @@ export function createImageQueue(p, prepare = prepareImage) {
             p.shared = { title: item.title, category: item.category };
             p.negativeOpen = Boolean(p.context.prompt && p.context.prompt !== item.prompt);
           }
-          p.files.push(item);
+          if (p.editing) {
+            item.editableModel = true;
+            p.consent = false;
+            if (replace != null) {
+              const prior = p.files[replace];
+              if (prior.url?.startsWith('blob:')) URL.revokeObjectURL(prior.url);
+              p.files.splice(replace, 1, item);
+              p.activeIndex = replace;
+            } else {
+              p.files.push(item);
+              p.activeIndex = p.files.length - 1;
+            }
+          } else p.files.push(item);
           p.error = problems.join('；');
         } catch (error) {
           if (active()) refuse(error.message || '图片处理失败');

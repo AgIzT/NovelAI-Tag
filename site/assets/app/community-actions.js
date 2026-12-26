@@ -106,6 +106,12 @@ function ensureSubmissions() {
         mount: ui.mountSubmissions,
         getEntries: () => actions.getEntries(),
         openSubmit: composeFromSubmissions,
+        async openEdit(trigger, edit) {
+          const { submit } = await ensureDialogs();
+          if (!edit.active()) return;
+          if (!submit.openOwnerEditor) throw new Error('投稿面板已更新，请刷新页面后重试');
+          submit.openOwnerEditor(trigger, edit);
+        },
         openEntry: async (entry, options) => {
           try {
             return await actions.openEntry(entry, options);

@@ -9,10 +9,11 @@ import { needsModelChoice } from '@site/community/compose-core.js';
 import { dailyReminder, sendDraft } from '@site/community/compose-send.js';
 import { RETURN_LIMIT, trackReturnFeedback } from '@site/community/return-candidates.js';
 
-export function createDelivery(p, root, bridge, reset, focus) {
+export function createDelivery(p, root, bridge, reset, focus, revision) {
   const submitLabel = computed(() => {
     if (p.busy) return p.busyNote || '正在提交…';
     if (p.parsing) return '正在读取图片…';
+    if (p.editing) return p.editing.status === 'rejected' ? '重新送审' : '保存修改';
     return p.mode === 'batch' && p.files.length > 1 ? '提交剩余 ' + p.remaining + ' 条' : '提交投稿';
   });
 
@@ -33,7 +34,7 @@ export function createDelivery(p, root, bridge, reset, focus) {
       if (!account.user) return NSFW_ZONE_LOGIN_REQUIRED;
       if (!state.allowNsfw) return '先完成成人内容确认，再投到 NSFW 区';
     }
-    if (!p.consent) {
+    if (!p.consent && (!p.editing || revision.hasUploads.value)) {
       p.invalid = { name:'consent' };
       return '请确认作品为本人生成或已获授权同意公开展示';
     }
@@ -85,6 +86,7 @@ export function createDelivery(p, root, bridge, reset, focus) {
       shakeInvalid(field?.closest('#subConsentWrap') || field);
       return;
     }
+    if (p.editing) return revision.saveEdit();
     const sent = await sendDraft(p, {
       account, nsfw: p.zone === 'nsfw' && p.zoneOpen, finish, onSubmitted: bridge.onSubmitted,
       onReturnFeedback: trackReturnFeedback,

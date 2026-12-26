@@ -8,17 +8,31 @@ import DropButton from './DropButton.vue';
 import Byline from './Byline.vue';
 
 defineEmits(['pick']);
-const { p, remove, setCover, setMode, batchLimit } = inject('composer');
+const { p, remove, setCover, setMode, batchLimit, replaceImage, moveImage, hasUploads, editNote } = inject('composer');
+const replacement = ref(null);
+function chooseReplacement(event) {
+  void replaceImage(event.target.files[0], p.activeIndex);
+  event.target.value = '';
+}
 const preview = ref(null);
 const credit = computed(() => {
   const user = p.account.user;
   const author = user && !p.anonymous ? effectiveDisplayName(user.displayName, user.uid) : '匿名';
   const count = p.files.length;
-  const order = p.mode === 'set' && p.activeIndex === 0 ? '封面 · 1' : '图 ' + (p.activeIndex + 1);
-  return [p.entry.category, author, p.current.model, count > 1 ? order + ' / ' + count : ''].filter(Boolean).join(' · ');
+  const order = (p.mode === 'set' && p.activeIndex === p.coverIndex ? '封面 · ' : '图 ') + (p.activeIndex + 1);
+  return [p.entry.category, !p.editing || p.editing.canByline ? author : '', p.current.model, count > 1 ? order + ' / ' + count : ''].filter(Boolean).join(' · ');
 });
 watch(() => p.current?.url, (url, previous) => {
   if (previous && url && p.mode === 'set') animateUi(preview.value, [{ opacity: .55 }, { opacity: 1 }]);
+}, { flush: 'post' });
+watch(() => [p.activeIndex, p.current?.requestKey], () => {
+  if (!p.editing || !p.opened) return;
+  const rail = preview.value?.closest('.compose-rail')?.querySelector('#subPreviews');
+  const thumb = rail?.querySelector('[aria-pressed="true"]');
+  if (thumb && rail.scrollWidth > rail.clientWidth) {
+    const item = thumb.getBoundingClientRect(), bounds = rail.getBoundingClientRect();
+    rail.scrollLeft += Math.min(0, item.left - bounds.left) + Math.max(0, item.right - bounds.right);
+  }
 }, { flush: 'post' });
 </script>
 
@@ -29,7 +43,7 @@ watch(() => p.current?.url, (url, previous) => {
         <div class="compose-card-media">
           <div class="compose-card-tools">
             <button type="button" class="compose-card-cover ui-press" id="subSetCover"
-              :hidden="p.mode !== 'set' || p.activeIndex === 0 || p.fixed" @click="setCover">设为封面</button>
+              :hidden="p.mode !== 'set' || p.activeIndex === p.coverIndex || p.fixed" @click="setCover">设为封面</button>
             <button v-if="p.mode === 'set' && canRemove(p, p.current)" type="button" class="compose-remove-current ui-press"
               :aria-label="'移除第 ' + (p.activeIndex + 1) + ' 张图'" @click="remove(p.activeIndex, $event.currentTarget)">移除</button>
           </div>
@@ -45,7 +59,7 @@ watch(() => p.current?.url, (url, previous) => {
             <button type="button" class="sub-select ui-press" :data-pick="i" :aria-pressed="i === p.activeIndex"
               :aria-label="'编辑第 ' + (i + 1) + ' 张'" @click="p.activeIndex = i">
               <img :src="image.url" alt="">
-              <span>{{ image.submitted ? '已提交' : p.mode === 'set' && p.files.length > 1 && i === 0 ? '封面' : '图 ' + (i + 1) }}</span>
+              <span>{{ image.submitted ? '已提交' : p.mode === 'set' && p.files.length > 1 && i === p.coverIndex ? '封面' : '图 ' + (i + 1) }}</span>
             </button>
             <button v-if="canRemove(p, image)" class="sub-remove ui-press"
               type="button" :aria-label="'移除第 ' + (i + 1) + ' 张'" :data-remove="i" @click="remove(i, $event.currentTarget)">×</button>
@@ -54,7 +68,18 @@ watch(() => p.current?.url, (url, previous) => {
         <DropButton @pick="$emit('pick')" />
       </div>
     </div>
-    <div class="compose-modes" id="subModes" :hidden="p.files.length < 2">
+    <div v-if="p.editing" class="compose-edit-controls">
+      <input ref="replacement" id="subReplaceFile" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="chooseReplacement">
+      <button type="button" class="ui-press" :disabled="p.fixed || !!p.parsing" @click="replacement.click()">
+        <svg class="ai-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9a9 9 0 0 1 15-3l3 3m0-6v6h-6M21 15a9 9 0 0 1-15 3l-3-3m0 6v-6h6"/></svg>换图
+      </button>
+      <template v-if="p.files.length > 1">
+        <button type="button" class="ui-press" :disabled="p.fixed || !!p.parsing || !p.activeIndex" @click="moveImage(-1)">前移</button>
+        <button type="button" class="ui-press" :disabled="p.fixed || !!p.parsing || p.activeIndex === p.files.length - 1" @click="moveImage(1)">后移</button>
+      </template>
+    </div>
+    <p v-if="p.editing && hasUploads" class="compose-edit-note" data-edit-note>{{ editNote }}</p>
+    <div class="compose-modes" id="subModes" :hidden="!!p.editing || p.files.length < 2">
       <b id="subModeCount">{{ p.files.length }} 张作品</b>
       <div class="compose-segments" role="group" aria-label="多图投稿方式">
         <button v-for="(label, mode) in { set: '合为套图', batch: '逐张投稿' }" :key="mode" type="button"
@@ -62,6 +87,6 @@ watch(() => p.current?.url, (url, previous) => {
       </div>
     </div>
     <p id="subBatchLimit" class="inline-hint" :hidden="!batchLimit">{{ batchLimit }}</p>
-    <Byline />
+    <Byline v-if="!p.editing || p.editing.canByline" />
   </aside>
 </template>

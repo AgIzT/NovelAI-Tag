@@ -3,7 +3,7 @@
 import {
   json, err, LIMITS, MAX_RECORD_BYTES, requireStorage,
   cleanLine, cleanText, normTags, normCategory, defaultSubmissionTitle,
-  normImageParams, COMMUNITY_STATUSES, imagePromptFields, communityHttpUrl, communityRef, characterSlots,
+  COMMUNITY_STATUSES, imagePromptFields, communityHttpUrl, communityRef, characterSlots,
 } from '../_lib.js';
 import { NSFW_SUBMISSIONS_CLOSED, NSFW_ZONE_LOGIN_REQUIRED } from '../../site/assets/community/constants.js';
 import { nsfwZoneEnabled } from '../_community-hub.js';
@@ -16,7 +16,7 @@ import { notifyCommunitySubmission } from '../_community-notify.js';
 import { canonicalKey } from '../_record-store.js';
 import { countPending, readRecord, requireWritable, writeRecord } from '../_store.js';
 import { sniffImageKind, readPngSize, extractTextParams } from '../_params_core.js';
-import { isKnownModel } from '../../site/assets/community/constants.js';
+import { applyParams, invalidRoles } from '../_submission_image_fields.js';
 import { dailyLimitMessage, releasePendingSlot, reservePendingSlot, returnDailySubmission, takeDailySubmission } from '../_submission_guards.js';
 import { collectUploads, finishManifest, manifestParts, partKey, readManifest } from '../_submission_uploads.js';
 
@@ -224,8 +224,6 @@ export async function onRequestPost(context) {
   if (String(form.get('prompt') || '').trim().length > LIMITS.prompt || String(form.get('negative') || '').trim().length > LIMITS.negative)
     return err('正向和负面各最多 ' + LIMITS.prompt + ' 字，请缩短后重试');
   const topCharacters = parseValue(form.get('characterPrompts'));
-  const invalidRoles = roles => roles != null && (!Array.isArray(roles) || roles.length > 12 || roles.some(item =>
-    !item || typeof item !== 'object' || String(item.prompt || '').length > LIMITS.prompt || String(item.negative || '').length > LIMITS.negative));
   if (invalidRoles(topCharacters)) return err('角色词过长或格式无效（最多 12 组，每项 ' + LIMITS.prompt + ' 字）');
   const prompt = cleanText(form.get('prompt'), LIMITS.prompt);
   const category = normCategory(form.get('category'));
@@ -263,46 +261,6 @@ export async function onRequestPost(context) {
   // 一条记录本来就存不下更多（见 MAX_RECORD_BYTES），先挡掉明显超长的。
   if (String(form.get('imagesMeta') || '').length > MAX_RECORD_BYTES) return err(TOO_LONG, 413);
   const metas = parseImagesMeta(form.get('imagesMeta'), ready ? ready.length : files.length);
-
-  // 服务端亲自解析文本块/EXIF（image.parsed），命中即为已验证参数；逐图提示词以作者填的为准，没填用读到的。
-  // 模型相反：图里读到了就以图为准，读不到才用作者选的。
-  function applyParams(image, own, i) {
-    const parsed = image.parsed;
-    if (parsed) {
-      image.params = {
-        source: cleanLine(parsed.source, 20) || 'PNG',
-        via: parsed.via,
-        verified: true,
-        ...(parsed.derived && { derived: parsed.derived }),
-      };
-    } else if (image.origExt) {
-      // 服务端没读到 → 只接受客户端的隐写声明（text/exif 声明服务端读不到即视为无效）
-      const claim = normImageParams(own.params);
-      if (claim && claim.via === 'stealth') {
-        image.params = { source: claim.source, via: claim.via, verified: false, ...(claim.derived && { derived: claim.derived }) };
-      }
-    }
-    if (String(own.rawTag ?? parsed?.prompt ?? '').length > LIMITS.prompt
-        || String(own.negative ?? parsed?.negative ?? '').length > LIMITS.negative
-        || invalidRoles(own.characterPrompts ?? parsed?.characterPrompts)) {
-      return err('第 ' + (i + 1) + ' 张逐图提示词超出长度或角色数上限，请调整后重试');
-    }
-    const { model, checkpoint, modelBy, ...declared } = imagePromptFields(own);
-    Object.assign(image, declared);
-    if (parsed) {
-      Object.assign(image, imagePromptFields({
-        rawTag: declared.rawTag ?? parsed.prompt, negative: declared.negative ?? parsed.negative,
-        characterPrompts: declared.characterPrompts ?? parsed.characterPrompts ?? [],
-      }));
-    }
-    if (parsed?.model) Object.assign(image, { model: parsed.model, checkpoint: parsed.checkpoint });
-    else if (isKnownModel(model)) {
-      // 隐写参数只有浏览器读得到，模型也跟着它走；其余都算作者自己选的。
-      const read = image.params?.via === 'stealth' && !modelBy;
-      Object.assign(image, read ? { model, checkpoint } : { model, modelBy: 'author' });
-    }
-    return null;
-  }
 
   let total = 0;
   const images = [];

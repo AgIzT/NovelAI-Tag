@@ -52,7 +52,7 @@ export async function linkSubmissions(env, ids, userId, via) {
 // nsfwZone：NSFW 区开着时作者能看到自己 NSFW 稿的封面，前端再按成人开关决定是否显示。
 // 已并进套图的稿照常给封面：它只是换到套图里公开，没有下架。
 export async function accountSubmission(env, found, mode = 'off', amendmentMode = 'off', nsfwZone = false) {
-  const receipt = ownerReceipt(found, await ownerReviewStage(found, mode), amendmentMode);
+  const receipt = ownerReceipt(found, await ownerReviewStage(found, mode), amendmentMode, mode);
   const record = found.record;
   const cover = record.images[record.coverIndex];
   const nsfw = !safeForActivity(record);

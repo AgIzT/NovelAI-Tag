@@ -257,7 +257,14 @@ export async function listAmendments(env) {
   const records = (await listAmendmentRecords(env)).map(record => normalizeCommunityRecord(record, 'approved')).filter(rec => rec.amendment);
   const rank = rec => rec.amendment.appeal ? 0 : ['hold', 'reject'].includes(rec.amendment.moderation?.decision) ? 1 : 2;
   records.sort((a, b) => rank(a) - rank(b) || a.amendment.at - b.amendment.at);
-  const items = await decorate(env, records.map(rec => toItem(env, rec)));
+  const items = await decorate(env, records.map(rec => {
+    const item = toItem(env, rec);
+    if (rec.amendment.artwork) {
+      const proposal = toItem(env, { ...rec, ...rec.amendment.artwork, amendment: undefined });
+      item.amendment.artwork.images = proposal.images;
+    }
+    return item;
+  }));
   const settings = await readAmendmentSettings(env.STRINGS_BUCKET);
   return { items, total: items.length, mode: settings.mode };
 }

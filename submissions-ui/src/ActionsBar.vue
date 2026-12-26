@@ -37,7 +37,8 @@ const warning = computed(() => {
     </div>
     <div class="msb-foot-actions">
       <Action v-if="item.status === 'approved' && item.mine?.amendment" :item="item" action="discard">放弃修改</Action>
-      <Action v-if="item.canEdit" :item="item" action="edit" class="is-primary" :aria-label="'编辑《' + item.title + '》'">编辑投稿</Action>
+      <Action v-if="item.canEdit" :item="item" action="edit" class="is-primary"
+        :aria-label="(item.status === 'rejected' ? '修改后重审' : '编辑') + '《' + item.title + '》'">{{ item.status === 'rejected' ? '修改后重审' : '编辑投稿' }}</Action>
     </div>
   </div>
   <div v-else-if="item.status === 'withdrawn'" class="msb-drawer-foot">

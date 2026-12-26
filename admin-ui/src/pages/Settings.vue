@@ -7,7 +7,7 @@ import { MODES, AMEND_MODES, ZONE_MODES, change, busy, rerun, rebuild } from './
 const s = computed(() => D.settings);
 const cards = [
   { key: 'moderation', name: 'mod', title: '共创机审', options: MODES },
-  { key: 'amend', name: 'amend', title: '修改审（标题、标签、说明）', options: AMEND_MODES },
+  { key: 'amend', name: 'amend', title: '已公开作品修改审', options: AMEND_MODES },
   { key: 'zone', name: 'zone', title: '社区绘集 NSFW 区', options: ZONE_MODES },
 ];
 const beat = computed(() => s.value.moderation?.heartbeat);
@@ -49,7 +49,7 @@ const selected = key => key === 'zone' ? (s.value.zone.enabled ? 'on' : 'off') :
               </span>
               <button class="btn" data-act="rerun" :disabled="!s.relayHeld || busy(key)" @click="rerun">重新机审</button>
             </div>
-            <p v-else-if="key === 'amend'" class="muted" style="margin:12px 0 0;font-size:12.5px">机审只看文字，查广告引流、暴力恐怖、政治、色情和辱骂。</p>
+            <p v-else-if="key === 'amend'" class="muted" style="margin:12px 0 0;font-size:12.5px">标题、话题和说明走文字审核。局部换图、加图、改词或模型还要经过看图审核，两项都设为自动处理才会自动通过。整组换图始终由人工复核。</p>
           </template>
           <p v-else class="muted" role="status" style="margin:0">正在读取…</p>
         </div>

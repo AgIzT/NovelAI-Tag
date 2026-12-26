@@ -23,7 +23,9 @@ import { accountsReady } from '../../../_account.js';
 import { NSFW_ZONE_GUEST_REJECTED } from '../../../../site/assets/community/constants.js';
 import { queueCommunityNotification, sendModerationAlert } from '../../../_community-notify.js';
 import { APPEAL_REASON } from '../../../_community-owner.js';
-import { amendmentCandidates, applyAmendmentResult, finishAmendmentRun, readAmendmentSettings } from '../../../_community-amendment.js';
+import { amendmentCandidates, applyAmendmentResult, finishAmendmentRun, readAmendmentSettings, mergeAmendment } from '../../../_community-amendment.js';
+import { moderationItem, moderationProtocolFor } from '../../../_community-moderation.js';
+import { listAmendmentRecords } from '../../../_store.js';
 
 const TOKEN_ENV = 'COMMUNITY_MODERATOR_TOKEN';
 const MAX_ITEMS = 10;
@@ -54,7 +56,8 @@ export async function onRequestGet(context) {
   const url = new URL(context.request.url);
   const limit = Math.max(1, Math.min(MAX_ITEMS, Math.floor(Number(url.searchParams.get('limit')) || MAX_ITEMS)));
   const { pendingTotal, items } = await moderationCandidates(env, limit, protocol);
-  return json({ ok: true, protocol: served, mode: settings.mode, pendingTotal, items });
+  const revisions = await imageRevisions(env, limit - items.length, protocol);
+  return json({ ok: true, protocol: served, mode: settings.mode, pendingTotal: pendingTotal + revisions.length, items: items.concat(revisions) });
 }
 
 export async function onRequestPost(context) {
@@ -98,6 +101,7 @@ export async function onRequestPost(context) {
     catch (e) { syncError = e.message || '公开列表同步未确认'; }
   }
   if (run.hold) await defer(context, queueCommunityNotification(env, run.hold, 'hold'));
+  if (run.amendmentHold) await defer(context, queueCommunityNotification(env, run.amendmentHold, 'amendment_hold'));
   return json({ ok: true, mode: settings.mode, results: out, ...(syncError && { syncError }) });
 }
 
@@ -110,6 +114,9 @@ async function applyResult(env, settings, input, run) {
   const found = await findCommunityRecord(env, id, ['pending', 'approved', 'rejected']);
   const revision = Number(input.revision);
   if (!found || found.record.withdrawnAt) throw httpError('稿件已不在待审，结论作废', 409);
+  if (found.status === 'approved' && found.record.amendment?.artwork) {
+    return applyImageRevision(env, settings, found, input, run);
+  }
   if (found.status !== 'pending') {
     const saved = found.record.moderation;
     const status = saved?.applied === 'approve' ? 'approved' : 'rejected';
@@ -209,6 +216,67 @@ async function applyResult(env, settings, input, run) {
     rebuild: false,
   });
   return { ...base, applied: 'reject' };
+}
+
+// 局部图文修改走与投稿相同的看图协议。整组换图、人工复审、旧协议都不可自动更新公开作品。
+function canReviewImages(record, protocol) {
+  const a = record?.amendment;
+  return a?.state === 'pending' && a.artwork && !a.allReplaced && !a.appeal && !a.moderation
+    && !record.withdrawnAt && protocol >= moderationProtocolFor(record);
+}
+
+async function imageRevisions(env, limit, protocol) {
+  if (limit <= 0 || protocol < MODERATION_REVIEW_PROTOCOL || (await readAmendmentSettings(env.STRINGS_BUCKET)).mode === 'off') return [];
+  const rows = (await listAmendmentRecords(env)).filter(row => canReviewImages(row, protocol))
+    .sort((a, b) => a.amendment.at - b.amendment.at).slice(0, limit);
+  const items = [];
+  for (const row of rows) {
+    const found = await findCommunityRecord(env, row.id, ['approved']);
+    if (!canReviewImages(found?.record, protocol)) continue;
+    const record = mergeAmendment(found.record);
+    delete record.moderation;
+    items.push(moderationItem({ ...found, record }, await moderationDigest(record)));
+  }
+  return items;
+}
+
+async function applyImageRevision(env, settings, found, input, run) {
+  const current = found.record.amendment;
+  const id = found.record.id;
+  const review = await readAmendmentSettings(env.STRINGS_BUCKET);
+  const revision = Number(found.revision || 0);
+  const candidate = mergeAmendment(found.record);
+  const digest = await moderationDigest(candidate);
+  if (!canReviewImages(found.record, run.protocol) || review.mode === 'off' || settings.mode === 'off'
+      || Number(input.revision) !== revision || input.digest !== digest) {
+    throw httpError('修改已更新或需要人工审核，结论作废', 409);
+  }
+  const mode = review.mode === 'enforce' && settings.mode === 'enforce' ? 'enforce' : 'shadow';
+  const moderation = normalizeModeration(input, { digest, mode });
+  const complete = candidate.images.every((_, i) => moderation.images.some(v => v.index === i && v.outcome === 'approve'));
+  if (moderation.decision === 'approve' && !complete) holdForReview(moderation, '逐图结论不完整，请人工核对');
+  if (mode === 'enforce' && moderation.decision === 'approve') {
+    const pending = await listCommunityRecords(env, 'pending');
+    const [hints] = await communityDuplicateHints(env, [candidate], [...pending, candidate], true);
+    if (hints?.duplicateImages?.length) holdForReview(moderation, '发现相同图片，等待人工核对');
+  }
+  const approve = mode === 'enforce' && moderation.decision === 'approve';
+  const publication = approve && await prepareModerationPublication(env.STRINGS_BUCKET, id, revision);
+  const [latest, amended] = await Promise.all([readModerationSettings(env.STRINGS_BUCKET), readAmendmentSettings(env.STRINGS_BUCKET)]);
+  if (settings.etag !== latest.etag || review.etag !== amended.etag || latest.mode !== settings.mode || amended.mode !== review.mode) {
+    throw httpError('审核设置已变更，刷新后重试', 409);
+  }
+  if (approve) {
+    await writeCommunityRecord(env, 'approved', { ...candidate, ...paramsRecheck(candidate, input.params) }, found);
+    run.publications.push(publication);
+  } else {
+    // 已公开作品的争议变更留给人工，机审结论只附在修改上，不改变原作品的审核记录。
+    const saved = await writeCommunityRecord(env, 'approved', {
+      ...found.record, amendment: { ...current, moderation },
+    }, found);
+    if (mode === 'enforce') run.amendmentHold = saved;
+  }
+  return { id, ok: true, decision: moderation.decision, applied: approve ? 'approve' : '' };
 }
 
 async function duplicatePendingIds(env) {
@@ -363,12 +431,14 @@ async function originalMarks(context, body) {
   return json({ ok: true, results, ...(syncError && { syncError }) });
 }
 
-// 只给服务器读待审稿自己的图，别的稿件（含已退回、已删除）的图读不到。
+// 只给服务器读待审稿或可机审修改中的图。
 async function pendingAsset(context) {
   const key = String(new URL(context.request.url).searchParams.get('key') || '');
   const id = key.split('/')[2] || '';
-  const found = validId(id) ? await findCommunityRecord(context.env, id, ['pending']) : null;
-  const owned = found?.record.images?.some(image => image.key === key || image.origKey === key);
+  const found = validId(id) ? await findCommunityRecord(context.env, id, ['pending', 'approved']) : null;
+  const images = found?.status === 'pending' ? found.record.images
+    : canReviewImages(found?.record, moderationReviewProtocol(context.request)) ? found.record.amendment.artwork.images : [];
+  const owned = images?.some(image => image.key === key || image.origKey === key);
   if (!owned || (key.startsWith(PROTECTED_COMMUNITY_MEDIA_PREFIX) && (!found.canonical || found.record.withdrawnAt))) {
     return err('只能读取待审稿件的图片', 404);
   }

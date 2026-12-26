@@ -6,6 +6,32 @@
 }
 .community-action-mask[hidden] { display: none; }
 .community-action-mask.show { opacity: 1; pointer-events: auto; }
+.community-action-mask:has(.compose-panel.is-editing) { z-index: 121; }
+body:has(#submitMask.show .is-editing) #mySubmissionsPanel { visibility: hidden; }
+.compose-panel.is-editing .compose-consent, .compose-panel.is-editing .compose-consent span { user-select: none; }
+.compose-edit-controls { display: flex; align-items: center; gap: 6px; }
+.compose-edit-controls button {
+  display: inline-flex; justify-content: center; align-items: center; gap: 5px; flex: 1; min-height: 34px;
+  padding: 5px 10px; font: 650 13px/1.4 var(--font-ui); background: var(--tagbg); color: var(--text);
+  border: 0; border-radius: 10px; cursor: pointer;
+}
+.compose-edit-controls button:first-of-type { background: var(--accent-soft); color: var(--accent); }
+.compose-edit-controls button:only-of-type { flex: none; }
+.compose-edit-controls .ai-ico { width: 15px; height: 15px; }
+.compose-edit-controls button:disabled { opacity: .45; cursor: default; }
+.compose-edit-note { font-size: 12px; color: var(--muted); line-height: 1.5; margin: 0; }
+.compose-return-reason { margin: 0 0 10px; overflow-wrap: anywhere; color: var(--danger-text); font-size: 13px; }
+.compose-return-reason b { margin-inline-end: 8px; }
+.compose-panel.is-editing .compose-disclosure:not([aria-expanded])::after { display: none; }
+.compose-panel.is-editing .compose-consent[hidden] { display: none; }
+.compose-panel.is-editing #subGo:disabled { opacity: .55; }
+.msb-drawer-foot .msb-btn.is-primary[data-owner-action="edit"] { font-size: 14px; }
+.compose-panel.is-editing .compose-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.compose-panel.is-editing .compose-field-head .compose-signal { text-align: end; }
+.compose-panel.is-editing .compose-field-head .compose-disclosure { color: var(--accent); }
+@media (pointer:coarse) {
+  .compose-panel.is-editing .compose-edit-controls .ui-press { min-height: 42px; font-size: 14px; }
+}
 .community-action-mask:has(.compose-panel, .community-inspector, .my-submissions-panel) { padding: 14px 12px; }
 .community-action-mask .dialog-panel {
   position: relative; width: min(960px, 100%); max-height: min(88vh, 860px); max-height: min(88dvh, 860px); overflow: auto;
@@ -1665,6 +1691,9 @@ html.motion-off :is(.msb-card.is-flash, .owner-appeal-done.is-fresh, .owner-appe
     flex-direction: column; align-items: stretch; gap: 8px; padding: 9px 12px;
   }
   .compose-submit-group { justify-content: flex-end; }
+  .compose-panel.is-editing .compose-submit-group { min-width: 0; }
+  .compose-panel.is-editing #subGo { flex: none; }
+  .compose-panel.is-editing .sub-err { min-width: 0; overflow-wrap: anywhere; }
   .compose-batch-row { gap: 8px; }
   .compose-title-row { gap: 6px; }
   .compose-title { gap: 5px; }

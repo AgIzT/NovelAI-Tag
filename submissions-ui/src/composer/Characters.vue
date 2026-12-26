@@ -3,8 +3,22 @@ import { nextTick, ref, watch } from 'vue';
 import { LIMITS } from '@site/community/constants.js';
 import { roleName } from '@site/community/compose-display.js';
 
-const props = defineProps({ characters: { type: Array, required: true }, disabled: Boolean });
+const props = defineProps({ characters: { type: Array, required: true }, disabled: Boolean, editable: Boolean });
+async function addRole() {
+  const labels = new Set(props.characters.map(row => row.label));
+  let n = props.characters.length + 1;
+  while (labels.has('char' + n)) n++;
+  props.characters.push({ label: 'char' + n, prompt: '', negative: '' });
+  await nextTick();
+  document.querySelector('#subCharacters .compose-char:last-child textarea')?.focus();
+}
 const expanded = ref([]);
+const removing = ref(-1);
+function removeRole(i) {
+  props.characters.splice(i, 1);
+  expanded.value.splice(i, 1);
+  removing.value = -1;
+}
 watch(() => props.characters, list => {
   expanded.value = list.map(row => Boolean(row.negative?.trim() && !row.prompt?.trim()));
 }, { immediate: true });
@@ -16,12 +30,23 @@ async function toggle(index, button) {
 </script>
 
 <template>
-  <div :hidden="!characters.length">
-    <div class="compose-field-head"><b>角色提示词</b><span class="compose-signal">{{ characters.length }} 组角色</span></div>
+  <div :hidden="!characters.length && !editable">
+    <div class="compose-field-head">
+      <b v-if="characters.length">角色提示词</b>
+      <button v-if="editable && characters.length < 12" type="button" class="compose-disclosure ui-press"
+        :disabled="disabled" @click="addRole">＋ 添加角色词</button>
+      <span v-else class="compose-signal">{{ characters.length }} 组角色</span>
+    </div>
     <div class="compose-char-grid" :data-count="characters.length">
       <section v-for="(row, i) in characters" :key="i" class="compose-char">
         <div class="compose-char-head">
           <b class="compose-char-label">{{ roleName(row, i) }}</b>
+          <button v-if="editable && removing !== i" class="compose-char-neg-toggle ui-press" type="button"
+            :disabled="disabled" :aria-label="'移除' + roleName(row, i)" @click="removing = i">移除</button>
+          <template v-if="editable && removing === i">
+            <button class="compose-char-neg-toggle ui-press" type="button" :disabled="disabled" @click="removing = -1">取消</button>
+            <button class="compose-char-neg-toggle ui-press" type="button" :disabled="disabled" @click="removeRole(i)">确认移除</button>
+          </template>
         <button type="button" class="compose-char-neg-toggle ui-press" data-char-neg-toggle
             :aria-expanded="expanded[i]" @click="toggle(i, $event.currentTarget)">
             {{ row.negative?.trim() ? '负面 · 已填' : '＋ 负面' }}

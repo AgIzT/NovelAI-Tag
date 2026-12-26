@@ -8,7 +8,7 @@ let mask, view, timer;
 let session = 0;
 const visible = () => mask?.classList.contains('show');
 
-export function initMySubmissions({ mount, getEntries, openEntry, openSubmit }) {
+export function initMySubmissions({ mount, getEntries, openEntry, openSubmit, openEdit }) {
   if (mask?.isConnected) return;
   const root = document.createElement('div');
   root.id = 'mySubmissionsPanel';
@@ -31,7 +31,7 @@ export function initMySubmissions({ mount, getEntries, openEntry, openSubmit }) 
   }
 
   view = mount(root, {
-    catalog, openSubmit,
+    catalog, openSubmit, openEdit,
     close: () => closeMask(root),
     bindDrawer: (scrim, dismiss) => bindBackdropDismiss(scrim, dismiss),
     async showEntry(id) {

@@ -57,8 +57,8 @@ async function sendWithRetry(request) {
 
 // 传完一篇的所有图。onProgress(已传好的张数, 总张数)。
 // check(today)：登记之后、传图之前调用，today 是当天的 { count, limit, remaining }，抛错就不传。
-export async function uploadImages(group, { requestKey, expectedUserId, onProgress = () => {}, check = () => {} }) {
-  const headers = { 'Idempotency-Key': requestKey };
+export async function uploadImages(group, { requestKey, expectedUserId, editing = false, onProgress = () => {}, check = () => {} }) {
+  const headers = { 'Idempotency-Key': requestKey, ...(editing && { 'X-Upload-Mode': 'edit' }) };
   const started = await sendWithRetry(() => fetch(ENDPOINT, {
     method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
     body: JSON.stringify({ ...(expectedUserId !== undefined && { expectedUserId }), images: group.map(item => item.upload) }),

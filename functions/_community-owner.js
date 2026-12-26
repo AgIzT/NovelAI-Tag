@@ -13,10 +13,11 @@ export async function digestHex(value) {
 
 // 稳定的投稿 ID 和作者密钥使用独立域。私有请求键由浏览器在首次发送前生成，
 // 响应丢失可以用相同密钥取回结果；公开 ID 和服务端保存的摘要都不能当凭据。
-export async function submissionIdentity(key) {
+export async function submissionIdentity(key, editing = false) {
   const secret = key || Array.from(crypto.getRandomValues(new Uint8Array(24)), n => n.toString(16).padStart(2, '0')).join('');
   const token = await digestHex('community-owner-v1/' + secret);
-  const hash = key ? await digestHex('community-entry-v1/' + secret) : '';
+  // 修改稿的临时清单不能被新投稿引用。原图最终归在原作品的目录下。
+  const hash = key ? await digestHex((editing ? 'community-edit-v1/' : 'community-entry-v1/') + secret) : '';
   const id = key ? [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-') : crypto.randomUUID();
   return { id, token, digest: await digestHex(token) };
 }
@@ -41,7 +42,7 @@ export function aiRejected(record, status) {
 // stage 是审核进度代号（见 _community-moderation.js 的 ownerReviewStage），调用方按当前机审开关算好传进来；
 // amendmentMode 是修改审开关，用来算公开稿那份修改的阶段。
 // 维护者在后台把它和作者的其它稿合成了一张套图：status 报 merged，带上套图的 ID、标题和一共几篇。
-export function ownerReceipt({ record, status }, stage = '', amendmentMode = 'off') {
+export function ownerReceipt({ record, status }, stage = '', amendmentMode = 'off', imageMode = 'off') {
   const into = !record.withdrawnAt && status === 'deleted' && record.mergedInto?.id ? record.mergedInto : null;
   const state = record.withdrawnAt ? 'withdrawn' : into ? 'merged' : status;
   const category = Array.isArray(record.category) ? (record.category[0] || '') : String(record.category || '');
@@ -54,7 +55,7 @@ export function ownerReceipt({ record, status }, stage = '', amendmentMode = 'of
     ...(state === 'withdrawn' && restorable(record) ? { restorable: true } : {}),
     reason: state === 'rejected' ? record.publicReason || '' : '',
     aiRejected: aiRejected(record, state), appealedAt: Number(record.appeal?.at) || 0,
-    amendment: state === 'approved' ? ownerAmendment(record, amendmentMode) : null };
+    amendment: state === 'approved' ? ownerAmendment(record, amendmentMode, imageMode) : null };
 }
 
 // 作者请求人工复审：留下机审原结论，机审结论改成转人工，待审列表里排到最前。

@@ -47,7 +47,15 @@ export function openSubmitDialog(trigger = document.activeElement, options = {})
 }
 
 export function closeSubmitDialog(options = {}) {
+  if (view?.p.editing && view.p.busy) return;
   if (isMaskOpen(mask)) closeMask(mask, options);
+}
+
+export function openOwnerEditor(trigger, edit) {
+  if (SUBMIT_DISABLED || !view?.openEdit) throw new Error(SUBMIT_DISABLED_MESSAGE || '刷新页面后再编辑');
+  if (view.p.busy || view.p.parsing) throw new Error('请先等当前投稿处理完成');
+  view.openEdit(edit);
+  openMask(mask, trigger);
 }
 
 export function addFiles(files) {

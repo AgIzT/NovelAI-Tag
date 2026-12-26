@@ -8,6 +8,7 @@ import ModelSelect from './ModelSelect.vue';
 import SourceChoice from './SourceChoice.vue';
 import { parseSubmissionTags } from '@site/community/submission-tags.js';
 import ReturnSources from '../ReturnSources.vue';
+import { promptChanged } from './revision.js';
 
 const { p, invalidAttrs } = inject('composer');
 </script>
@@ -25,18 +26,22 @@ const { p, invalidAttrs } = inject('composer');
         </label>
         <ModelSelect v-if="canPickModel(p.current)" id="subModel" :item="p.current" :disabled="p.sealed" />
       </div>
-      <ReturnSources :choice="p.returnChoice" :images="p.files" :nsfw="p.zone === 'nsfw'"
+      <ReturnSources v-if="p.editing" v-model="p.returnChoice.ids" :nsfw="p.editing.nsfw"
+        :exclude-id="p.editing.id" :before="p.editing.firstPublishedAt || p.editing.createdAt" :disabled="p.sealed" />
+      <ReturnSources v-else :choice="p.returnChoice" :images="p.files" :nsfw="p.zone === 'nsfw'"
         :pure="parseSubmissionTags(p.tags).includes('纯画师串')" :disabled="p.sealed || !!p.pending" />
       <div class="compose-writing">
         <div class="compose-field-head">
           <label for="subPrompt">正向提示词</label>
-          <span id="subPromptSrc" class="compose-signal" :class="{ 'is-manual': !p.current.detected }">{{ sourceLabel(p.current.detected) }}</span>
+          <span id="subPromptSrc" class="compose-signal" :class="{ 'is-manual': !p.current.detected }">{{ p.editing &&
+            (p.current.promptEdited || promptChanged(p.current)) ? '作者编辑' : p.current.originalRow ?
+            (p.current.hasParams ? '原图含参数' : '原投稿') : sourceLabel(p.current.detected) }}</span>
         </div>
         <textarea id="subPrompt" class="compose-text sleek-scroll" :maxlength="LIMITS.prompt" rows="2" placeholder="填写与成品图对应的正向词"
           v-model="p.current.prompt" :disabled="p.sealed" v-bind="invalidAttrs('prompt', p.current)"></textarea>
       </div>
       <SourceChoice id="subParamChoice" :item="p.current" :disabled="p.sealed" />
-      <Characters id="subCharacters" :characters="p.current.characterPrompts" :disabled="p.sealed" />
+      <Characters id="subCharacters" :characters="p.current.characterPrompts" :disabled="p.sealed" :editable="!!p.editing" />
       <small id="subHint" class="compose-sensitive">{{ sensitiveHint(p.current.prompt, p.current.characterPrompts) ? '提示词看起来好像有NSFW,提示核对分区' : '' }}</small>
     </div>
   </div>

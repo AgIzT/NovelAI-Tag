@@ -2,6 +2,7 @@ import { computed, nextTick, reactive, shallowRef, watch } from 'vue';
 import { submissionAccountState } from '@site/app/account-slots.js';
 import { createAccess } from './access.js';
 import { createDelivery } from './delivery.js';
+import { createRevision } from './revision.js';
 import { DEFAULT_COMMUNITY_CATEGORY } from '@site/community/constants.js';
 import { DAILY_SUBMISSIONS } from '@site/community/submission-limits.js';
 import { createImageQueue } from '@site/community/compose-files.js';
@@ -14,6 +15,7 @@ import { combineReturns, markReturnChoice, newReturnChoice, splitReturns } from 
 export function createComposer(root, bridge) {
   const p = reactive({
     ...emptyDraft(DEFAULT_COMMUNITY_CATEGORY),
+    editing: shallowRef(bridge.edit?.data || null), coverIndex: 0,
     account: shallowRef(submissionAccountState()), context: shallowRef({}), pending: shallowRef(null), removing: shallowRef(null),
     generation: 0, draftId: 0, opened: false, busy: false, parsing: 0, busyNote: '', success: false,
     successNote: '', reminder: '', unlinked: shallowRef([]), binding: false,
@@ -32,7 +34,12 @@ export function createComposer(root, bridge) {
   const batchLimit = computed(() => batchLimitText(p, DAILY_SUBMISSIONS));
   const addFiles = createImageQueue(p);
   const access = createAccess(p, bridge);
-  const delivery = createDelivery(p, root, bridge, reset, focus);
+  const revision = createRevision(p, bridge, focus);
+  const delivery = createDelivery(p, root, bridge, reset, focus, revision);
+  async function replaceImage(file, index) {
+    if (!p.editing || !file || p.parsing || p.fixed || p.removing) return;
+    await addFiles([file], { replace: index });
+  }
   watch(() => p.files.length, () => {
     if (p.mode === 'batch') for (const file of p.files) file.returnChoice ||= newReturnChoice();
   }, { flush: 'sync' });
@@ -114,6 +121,10 @@ export function createComposer(root, bridge) {
   }
 
   function setCover() {
+    if (p.editing) {
+      if (!p.fixed) p.coverIndex = p.activeIndex;
+      return;
+    }
     if (p.fixed || p.mode !== 'set' || !p.current || p.activeIndex === 0) return;
     const [next] = p.files.splice(p.activeIndex, 1);
     p.files.unshift(next);
@@ -131,12 +142,14 @@ export function createComposer(root, bridge) {
   }
   function remove(index, trigger) {
     if (p.pending || !canRemove(p, p.files[index])) return;
-    if (trigger && (trigger.matches('.compose-remove-current') || matchMedia('(pointer: coarse)').matches)) {
+    if (trigger && (p.editing || trigger.matches('.compose-remove-current') || matchMedia('(pointer: coarse)').matches)) {
       p.removing = { index, key: p.files[index].requestKey, trigger };
       void focus('[data-remove-cancel]');
       return;
     }
+    const cover = p.files[p.coverIndex];
     removeImage(p, index);
+    if (p.editing) p.coverIndex = Math.max(0, p.files.indexOf(cover));
     if (p.files.length && p.files.every(image => image.submitted)) { delivery.finish(); return; }
     if (!p.files.length) reset();
     const next = Math.min(index, p.files.length - 1);
@@ -157,5 +170,6 @@ export function createComposer(root, bridge) {
   return {
     p, bridge, open, close, ...access, ...delivery, decideSource, clearSource,
     addFiles, remove, decideRemoval, setCover, setMode, batchLimit,
+    ...revision, replaceImage, releaseEdit: reset,
   };
 }

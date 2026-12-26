@@ -46,7 +46,8 @@ export function decideAmend(item, decision, reason = '') {
       if (!a.items.some(one => one.id === item.id)) a.items.splice(Math.min(index, a.items.length), 0, item);
       setCount(a.items.length);
     },
-    request: () => v2Post('amendments/' + decision, { id: item.id, amendmentId: item.amendment.id, ...(reason && { reason: reason.trim() }) }),
+    request: () => v2Post('amendments/' + decision, { id: item.id, amendmentId: item.amendment.id,
+      ...(item.amendment.artwork && { artworkReviewed: true }), ...(reason && { reason: reason.trim() }) }),
     done(data) {
       a.revision++;
       a.saving--;

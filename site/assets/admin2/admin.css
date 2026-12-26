@@ -325,6 +325,12 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--rul
 .amend-title b{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .amend-title small{color:var(--muted);font-size:12px}
 .amend-diff{display:grid;gap:8px}
+.amend-images{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(275px,100%),1fr))}
+.amend-images section{min-width:0;display:grid;align-content:start;gap:6px}
+.amend-images summary{cursor:pointer;padding:8px;color:var(--muted);background:var(--tagbg);border-radius:8px}
+.amend-images .ph{display:block;width:100%;max-height:360px;margin:8px auto}
+.amend-images .ph img{object-fit:contain}
+.amend-images p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0;font-size:13px;line-height:1.6}
 .amend-row{display:grid;grid-template-columns:72px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start}
 .amend-row>span{padding-top:7px;color:var(--muted);font-size:12px;font-weight:700}
 .amend-row div{padding:7px 10px;border-radius:9px;font-size:13px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}

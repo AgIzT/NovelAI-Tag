@@ -1089,7 +1089,8 @@ function paintCommunityCredit(entry, index) {
     ? '<button type="button" class="hub-detail-author" data-hub-filter="author" data-value="' + esc(authorKey) + '">' +
       creatorAvatarHtml(entry, 'hub-chip-avatar') + '<span>' + esc(name) + '</span></button>' : '<span>匿名投稿</span>';
   const model = image ? image.model : entry.model;
-  const meta = [entry.path?.at(-1), model && image?.modelBy === 'author' ? model + '（作者填写）' : model, image?.checkpoint];
+  const meta = [entry.path?.at(-1), model && image?.modelBy === 'author' ? model + '（作者填写）' : model, image?.checkpoint,
+    image?.promptEdited && '提示词由作者编辑'];
   const published = Number(entry.firstPublishedAt);
   const fromProduction = entry.catalogSource === 'production-public';
   const date = published || (fromProduction && Number(entry.createdAt));

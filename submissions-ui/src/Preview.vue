@@ -26,9 +26,10 @@ const chips = computed(() => {
 });
 const tags = computed(() => entry.value?.communityTags || draft.value?.fields?.tags || []);
 const comment = computed(() => entry.value?.note ?? draft.value?.fields?.comment ?? props.item.mine?.comment ?? '');
-const prompt = computed(() => entry.value?.tags || draft.value?.prompt);
-const negative = computed(() => entry.value?.negative || draft.value?.negative);
-const characters = computed(() => entry.value?.characterPrompts?.length || draft.value?.characters);
+const selected = computed(() => entry.value?.images?.[index.value] || draft.value?.artworks?.[index.value]);
+const prompt = computed(() => selected.value?.rawTag ?? selected.value?.prompt ?? entry.value?.tags ?? draft.value?.prompt);
+const negative = computed(() => selected.value?.negative ?? entry.value?.negative ?? draft.value?.negative);
+const characters = computed(() => selected.value?.characterPrompts?.length ?? entry.value?.characterPrompts?.length ?? draft.value?.characters);
 </script>
 
 <template>

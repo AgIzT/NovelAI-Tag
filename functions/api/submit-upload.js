@@ -21,7 +21,7 @@ const FULL_MESSAGE = '抱歉，待审投稿已满，请等待一段时间后再�
 
 async function uploadIdentity(request) {
   const key = request.headers.get('Idempotency-Key') || '';
-  return validRequestKey(key) ? submissionIdentity(key) : null;
+  return validRequestKey(key) ? submissionIdentity(key, request.headers.get('X-Upload-Mode') === 'edit') : null;
 }
 
 export async function onRequestPost(context) {

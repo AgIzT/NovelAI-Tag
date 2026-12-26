@@ -92,6 +92,7 @@ export function characterSlots(value) {
 // modelBy:'author' 表示图里读不到、由作者自己选的。
 export function imagePromptFields(image) {
   const fields = {};
+  if (image?.promptEdited === true) fields.promptEdited = true;
   if (typeof image?.rawTag === 'string') fields.rawTag = cleanText(image.rawTag, LIMITS.prompt);
   if (typeof image?.negative === 'string') fields.negative = cleanText(image.negative, LIMITS.negative);
   if (Array.isArray(image?.characterPrompts)) fields.characterPrompts = characterSlots(image.characterPrompts);
@@ -352,8 +353,19 @@ export function normAmendment(value) {
   if (typeof src.title === 'string' && cleanLine(src.title, LIMITS.title)) fields.title = cleanLine(src.title, LIMITS.title);
   if (Array.isArray(src.tags)) fields.tags = normTags(src.tags);
   if (typeof src.comment === 'string') fields.comment = cleanText(src.comment, LIMITS.comment);
-  if (!Object.keys(fields).length) return null;
+  const images = value.artwork?.images;
+  if (!Object.keys(fields).length && !images) return null;
   const out = { id: cleanLine(value.id, 40), fields, at: Number(value.at) || 0, state: value.state };
+  if (images) {
+    if (!Array.isArray(images) || !images.length) return null;
+    const normalized = images.map(normCommunityImage);
+    if (normalized.some(image => !image?.rawTag)) return null;
+    const first = normalized[0];
+    out.artwork = { images: normalized, coverIndex: clampIndex(value.artwork.coverIndex, images.length),
+      prompt: first.rawTag, negative: first.negative || '', characterPrompts: first.characterPrompts || [],
+      model: first.model || '', perImagePrompts: true };
+    out.allReplaced = value.allReplaced === true;
+  }
   if (value.state === 'rejected') {
     out.reason = cleanLine(value.reason, 200);
     out.by = value.by === 'ai' ? 'ai' : 'manual';

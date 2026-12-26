@@ -227,7 +227,7 @@ export async function moderationCandidates(env, limit, protocol) {
 }
 
 // 交给服务器的稿件内容：只带审核要用的字段，不带作者凭据和账号。
-function moderationItem(found, digest, duplicateImages = []) {
+export function moderationItem(found, digest, duplicateImages = []) {
   const record = found.record;
   return {
     id: record.id,

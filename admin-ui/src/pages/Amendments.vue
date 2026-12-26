@@ -4,6 +4,7 @@ import { MOD, cover, catOf } from '../state.js';
 import { byline, when } from '../ui.js';
 import { decideAmend } from './amendments.js';
 import Photo from '../shared/Photo.vue';
+import ArtworkComparison from './ArtworkComparison.vue';
 
 defineProps({ items: Array });
 const AMEND_FIELDS = { title: '标题', tags: '话题标签', comment: '创作说明' };
@@ -39,9 +40,11 @@ function reject(item) {
         </div>
         <span class="grow"></span>
         <span v-if="s.amendment.appeal" class="chip accent">作者请求复审</span>
-        <span class="chip amber">修改 {{ keys(s.amendment).length }} 项</span>
+        <span v-if="s.amendment.artwork" class="chip amber">{{ s.amendment.allReplaced ? '全部换图 · 人工复核' : '图文修改' }}</span>
+        <span v-else class="chip amber">修改 {{ keys(s.amendment).length }} 项</span>
       </header>
-      <div class="amend-diff">
+      <ArtworkComparison v-if="s.amendment.artwork" :item="s" />
+      <div v-if="keys(s.amendment).length" class="amend-diff">
         <div class="amend-row amend-row-head"><span></span><span>公开中</span><span>修改后</span></div>
         <div v-for="key in keys(s.amendment)" :key="key" class="amend-row">
           <span>{{ AMEND_FIELDS[key] }}</span><div class="old">{{ display(s, key) }}</div><div class="new">{{ display(s.amendment.fields, key) }}</div>
@@ -50,6 +53,7 @@ function reject(item) {
       <div v-if="s.amendment.appeal?.at" class="note amber">
         <b>作者请求人工复审</b><br>机审原结论：退回{{ code(s.amendment.moderation) }}，作者 {{ when(s.amendment.appeal.at) }} 请求人工复审
       </div>
+      <div v-else-if="s.amendment.artwork && !s.amendment.moderation" class="note plain">请逐张核对图片、提示词和分区。通过后将整组替换为修改版。</div>
       <div v-else-if="!s.amendment.moderation?.decision" class="note plain">机审还没看这份修改。</div>
       <div v-else class="note" :class="verdict(s.amendment.moderation)[1]">
         <b>{{ verdict(s.amendment.moderation)[0] }}{{ code(s.amendment.moderation) }}</b>
@@ -59,6 +63,8 @@ function reject(item) {
       <div v-if="rejecting === s.amendment.id" class="reject-box amend-reject" @keydown.esc.stop="edit()">
         <label class="field" for="amendRejectCustom" style="margin-bottom:6px">给作者的退回理由</label>
         <div class="reasons">
+          <button v-if="s.amendment.artwork" :class="{ on: reason === '图片与提示词不符' }"
+            @click="reason = '图片与提示词不符'; custom = ''">图片与提示词不符</button>
           <button v-for="one in AMEND_REASONS" :key="one" :class="{on: reason === one}" :data-amend-reason="one"
                   :data-id="s.id" @click="reason = one; custom = ''">{{ one }}</button>
         </div>

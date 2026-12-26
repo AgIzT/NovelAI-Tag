@@ -103,6 +103,7 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
         width: item.width, height: item.height, model: item.model || sharedModel,
         ...(item.checkpoint ? { checkpoint: String(item.checkpoint) } : {}),
         ...(item.modelBy === 'author' ? { modelBy: 'author' } : {}),
+        ...(item.promptEdited && { promptEdited: true }),
         params: hasOriginal ? item.params || null : null,
         ...(hasOriginal && Number(item.originalBytes) > 0 ? { originalBytes: Number(item.originalBytes) } : {}),
         ...(typeof item.rawTag === 'string' ? { rawTag: item.rawTag } : {}),

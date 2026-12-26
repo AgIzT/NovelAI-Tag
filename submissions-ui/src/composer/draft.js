@@ -47,6 +47,7 @@ export async function refreshZone(source, sync) {
 }
 
 export function canRemove(p, item) {
+  if (p.editing && (p.files.length <= 1 || p.parsing)) return false;
   return Boolean(item && !p.busy && !p.frozenGroup && !item.submitted && !item.frozen);
 }
 

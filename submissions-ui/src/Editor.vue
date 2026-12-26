@@ -95,7 +95,7 @@ function togglePresetTag(tag) {
           <div v-if="data.negative"><h4>负面提示词</h4><pre>{{ data.negative }}</pre></div>
         </template>
         <div v-if="data.characters"><h4>角色提示词</h4><p>{{ data.characters }} 组</p></div>
-        <p>要换{{ full ? (data.characters ? '例图或角色提示词' : '例图') : '提示词或例图' }}，撤回后重新投稿。</p>
+        <p>当前是旧版编辑表单。如需逐图修改，请刷新页面后重新打开。</p>
       </div>
     </details>
   </form>

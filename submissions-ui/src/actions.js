@@ -16,7 +16,7 @@ function flash(map, id, duration) {
   setTimeout(() => { if (map.get(id) === stamp) map.delete(id); }, duration);
 }
 
-export function createActions({ root, p, active, currentSession, focus, notify, select, invalidateRead, drop,
+export function createActions({ root, p, active, currentSession, focus, notify, select, invalidateRead, drop, openEdit,
   readLocal, refreshStatus, loadPreview, cancelPreview }) {
   const assessment = computed(() => p.editor?.data ? assessEdit(p.editor, p.current?.mine?.amendment) : null);
   const drawerFocus = action => focus('.msb-drawer [data-owner-action="' + action + '"]:not(:disabled)', '[data-ms-drawer-close]');
@@ -45,6 +45,38 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
         cancel();
         notify('审核状态刚刚变化，请刷新后重新编辑', 'warn');
         void refreshStatus();
+        return;
+      }
+      if (data.artworks?.length && openEdit) {
+        if (p.current.hidden || (data.nsfw && !p.catalog.nsfwVisible) || data.artworks.some(image => !image.url)) {
+          throw new Error('请先确认当前分区允许预览这篇作品');
+        }
+        const current = () => active(token) && p.drawerId === item.row.id && p.current?.status === data.status;
+        await openEdit(trigger, {
+          data, active: () => current() && p.editor === request, current,
+          async save(payload) {
+            if (!current()) throw new Error('稿件或账号已变更，请重新编辑');
+            const { row } = item;
+            invalidateRead();
+            p.busy.set(row.id, 'save');
+            try {
+              const result = await ownerAction(row, 'edit', payload);
+              if (active(token)) {
+                apply(row, result);
+                p.previewIndex = result.amendment ? p.previewIndex : payload.coverIndex;
+                flash(p.flashes, row.id, 900);
+              }
+              return result;
+            } finally {
+              p.busy.delete(row.id);
+              if (active(token)) void refreshStatus();
+            }
+          },
+        });
+        if (request === p.editor) {
+          p.editor = null;
+          if (!p.preview) void loadPreview();
+        }
         return;
       }
       const start = draftFrom(data);

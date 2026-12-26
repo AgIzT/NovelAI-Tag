@@ -6,9 +6,11 @@ import { MemoryR2 } from './memory-r2-test-harness.mjs';
 import { readMigrations } from './sqlite-d1-test-harness.mjs';
 import { storeDb } from './store-test-env.mjs';
 import { findCommunityRecord, moveCommunityRecord } from '../functions/_lib.js';
-import { moderationDigest } from '../functions/_community-moderation.js';
+import { moderationDigest, writeModerationSettings } from '../functions/_community-moderation.js';
 import { AMENDMENT_REJECT_REASONS, AMENDMENT_SETTINGS_KEY } from '../functions/_community-amendment.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
+import { onRequestPost as startUpload, onRequestPut as putUpload } from '../functions/api/submit-upload.js';
+import { describeUpload } from '../site/assets/community/upload-client.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
 import { onRequestGet as communityGet } from '../functions/api/community.js';
 import { onRequestGet as listGet } from '../functions/api/account/submissions.js';
@@ -44,9 +46,10 @@ async function send(who, fields = {}) {
   return response.json();
 }
 // 游客凭据走 Authorization 头
-async function guest(post, body) {
+async function guest(post, body, uploadKey) {
   const response = await owner({ env, request: new Request(ORIGIN + '/api/community-owner', { method: 'POST',
-    headers: { authorization: 'Bearer ' + post.ownerToken, 'content-type': 'application/json' }, body: JSON.stringify({ id: post.id, ...body }) }) });
+    headers: { authorization: 'Bearer ' + post.ownerToken, 'content-type': 'application/json',
+      ...(uploadKey && { 'Idempotency-Key': uploadKey }) }, body: JSON.stringify({ id: post.id, ...body }) }) });
   return { status: response.status, body: await response.json() };
 }
 // 浏览器里本机凭据和登录 Cookie 会一起带上
@@ -258,6 +261,124 @@ assert.equal((await guest(live, { action: 'status' })).body.amendment.stage, 'ma
 assert.equal((await guest(live, { action: 'withdraw' })).body.status, 'withdrawn');
 assert.equal((await guest(live, { action: 'edit', fields: { comment: 'x' } })).status, 409);
 assert.deepEqual((await pullAmendments()).items, []);
+
+// 逐图编辑和重审使用真实处理器。新稿、待审修改与线上原稿互不覆盖。
+const work = await send(null);
+const draft = async () => (await guest(work, { action: 'draft' })).body;
+const revision = data => ({ action: 'edit', fields: {}, coverIndex: data.editCover, artworks: data.artworks, editVersion: data.editVersion });
+let change = revision(await draft());
+change.artworks[1].prompt = 'second prompt';
+change.artworks[1].negative = 'second negative';
+change.artworks[1].characterPrompts = [{ label: 'char1', prompt: 'second role', negative: 'role uc' }];
+change.artworks[1].model = 'SDXL';
+assert.equal((await guest(work, change)).body.status, 'pending');
+assert.equal((await record(work.id)).images[1].modelBy, 'author');
+assert.equal((await guest(work, change)).status, 200, '响应丢失可以重试');
+assert.equal((await guest(work, { ...change, fields: { comment: '过期的保存' } })).status, 409);
+await moveCommunityRecord(env, await findCommunityRecord(env, work.id), 'rejected', { fields: { publicReason: '核对图文' } });
+const refusal = await draft();
+assert.equal(refusal.reason, '核对图文');
+change = revision(refusal);
+assert.equal((await guest(work, change)).status, 400);
+change.artworks[0].prompt = 'corrected prompt';
+assert.equal((await guest(work, change)).body.status, 'pending');
+assert.equal((await record(work.id)).publicReason, '');
+await approve(work.id);
+const originalPublic = await publicEntry(work.id);
+assert.equal(originalPublic.prompt, 'corrected prompt');
+change = revision(await draft());
+change.artworks[1].prompt = 'second prompt v2';
+change.fields.title = '新版';
+reply = await guest(work, change);
+assert.equal(reply.body.amendment.stage, 'manual');
+assert.deepEqual(await publicEntry(work.id), originalPublic);
+assert.equal((await draft()).artworks[1].prompt, 'second prompt v2');
+assert.equal((await pullAmendments()).items.length, 0);
+const proposal = (await (await v2('amendments')).json()).items.find(row => row.id === work.id);
+assert.ok(proposal.amendment.artwork.images[1].file);
+const decision = { id: work.id, amendmentId: proposal.amendment.id };
+assert.equal((await writeAmendments([{ ...decision, decision: 'approve' }])).results[0].status, 409);
+assert.equal((await v2('amendments/approve', decision)).status, 409);
+assert.equal((await v2('amendments/reject', { ...decision, reason: '补充说明' })).status, 200);
+assert.deepEqual(await publicEntry(work.id), originalPublic);
+change = revision(await draft());
+change.fields.comment = '已补充';
+assert.equal((await guest(work, change)).body.amendment.state, 'pending');
+assert.equal((await v2('amendments/approve', { ...decision, artworkReviewed: true })).status, 409);
+async function publishArtwork() {
+  const amendmentId = (await record(work.id)).amendment.id;
+  assert.equal((await v2('amendments/approve', { id: work.id, amendmentId, artworkReviewed: true })).status, 200);
+}
+await publishArtwork();
+const newPublic = await publicEntry(work.id);
+assert.equal(newPublic.images[1].rawTag, 'second prompt v2');
+assert.equal(newPublic.images[1].promptEdited, true);
+assert.equal(newPublic.images[1].characterPrompts[0].negative, 'role uc');
+assert.equal(newPublic.firstPublishedAt, originalPublic.firstPublishedAt);
+change = revision(await draft());
+change.artworks.reverse();
+change.coverIndex = 1;
+assert.equal((await guest(work, change)).body.amendment, null, '排序和封面无需审核');
+assert.equal((await publicEntry(work.id)).prompt, 'second prompt v2');
+change = revision(await draft());
+change.artworks[0].index = 1;
+assert.equal((await guest(work, change)).status, 409, '不可重复引用序号');
+const uploadKey = crypto.randomUUID();
+const uploadHeaders = { 'Idempotency-Key': uploadKey, 'X-Upload-Mode': 'edit' };
+const bytes = new Uint8Array([255,216,255,224,0,8,74,70,73,70,0,1,255,217]);
+const blob = new Blob([bytes], { type: 'image/jpeg' });
+const parts = await describeUpload(blob, blob);
+const target = ORIGIN + '/api/submit-upload';
+assert.equal((await startUpload({ env, request: new Request(target, { method: 'POST',
+  headers: { ...uploadHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ images: [parts] }) }) })).status, 200);
+for (const kind of ['preview', 'original']) {
+  const uploaded = await putUpload({ env, request: new Request(target, { method: 'PUT', body: bytes,
+    headers: { ...uploadHeaders, 'content-length': String(bytes.length), 'X-Upload-Part': '0.' + kind } }) });
+  assert.equal(uploaded.status, 200, await uploaded.text());
+}
+change = revision(await draft());
+change.artworks = [{ index: null, hash: parts.original.sha256, previewHash: parts.preview.sha256,
+  prompt: 'replaced', negative: '', characterPrompts: [], model: '', params: { verified: true, via: 'text', source: 'PNG' } }];
+change.coverIndex = 0;
+assert.equal((await guest(work, change, uploadKey)).status, 400, '换图需要授权');
+change.consent = true;
+assert.equal((await guest(work, change, crypto.randomUUID())).status, 409);
+assert.equal((await guest(work, change, uploadKey)).body.amendment.stage, 'manual');
+const replacement = (await record(work.id)).amendment;
+assert.equal(replacement.allReplaced, true);
+assert.equal(replacement.artwork.images[0].params, undefined);
+assert.ok(replacement.artwork.images[0].origKey.startsWith('community/img/' + work.id + '/'));
+assert.ok(await env.STRINGS_BUCKET.head(replacement.artwork.images[0].origKey));
+assert.equal((await publicEntry(work.id)).images.length, 2);
+await setMode('enforce');
+await writeModerationSettings(env.STRINGS_BUCKET, 'enforce');
+const findReview = async () => (await (await mod('')).json()).items.find(item => item.id === work.id);
+assert.equal(await findReview(), undefined, '全换图不进入自动审核');
+await publishArtwork();
+assert.equal((await publicEntry(work.id)).images.length, 1);
+assert.equal((await publicEntry(work.id)).prompt, 'replaced');
+
+change = revision(await draft());
+change.artworks[0].prompt = 'revised prompt';
+assert.equal((await guest(work, change)).body.amendment.stage, 'machine');
+let pendingRevision = await findReview();
+assert.equal(pendingRevision.images[0].rawTag, 'revised prompt');
+assert.equal((await publicEntry(work.id)).prompt, 'replaced');
+const writeImageReview = async (candidate, images) => (await (await mod('', { method: 'POST', body: {
+  results: [{ ...candidate, decision: 'approve', images }],
+} })).json()).results[0];
+const reviewedImages = [{ index: 0, outcome: 'approve', consistent: 'yes' }];
+assert.equal((await writeImageReview({ ...pendingRevision, digest: 'old' }, reviewedImages)).status, 409);
+assert.equal((await writeImageReview(pendingRevision, [])).applied, '', '缺逐图结论转人工');
+assert.equal((await publicEntry(work.id)).prompt, 'replaced');
+change = revision(await draft());
+change.artworks[0].prompt = 'second revision';
+await guest(work, change);
+assert.equal((await writeImageReview(pendingRevision, reviewedImages)).status, 409);
+pendingRevision = await findReview();
+assert.equal((await writeImageReview(pendingRevision, reviewedImages)).applied, 'approve');
+assert.equal((await publicEntry(work.id)).prompt, 'second revision');
+assert.equal((await publicEntry(work.id)).firstPublishedAt, originalPublic.firstPublishedAt);
 
 globalThis.fetch = fetchBefore;
 restoreClock();

@@ -145,7 +145,8 @@ export async function onRequestPost(context) {
     }
     if (route === 'amendments/approve' || route === 'amendments/reject') {
       const decision = route.endsWith('approve') ? 'approve' : 'reject';
-      const record = await decideAmendment(env, { id: body.id, amendmentId: body.amendmentId, decision, reason: body.reason });
+      const record = await decideAmendment(env, { id: body.id, amendmentId: body.amendmentId, decision, reason: body.reason,
+        artworkReviewed: body.artworkReviewed === true });
       await logOp(env, { action: 'amendment-' + decision, target: record.id,
         summary: `${decision === 'approve' ? '通过' : '退回'}「${record.title || record.id}」的修改`,
         detail: decision === 'reject' ? { reason: cleanLine(body.reason, 200) } : {} });

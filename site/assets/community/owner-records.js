@@ -77,10 +77,12 @@ export function claimOutcomeLabel(status) {
 
 // extra 并进请求体，例如编辑时的 { fields }。
 export async function ownerAction(record, action, extra = {}) {
+  const { uploadKey, ...body } = extra;
   const response = await fetch('/api/community-owner', {
     method: 'POST', credentials: 'same-origin', cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', ...(record.ownerToken ? { Authorization: 'Bearer ' + record.ownerToken } : {}) },
-    body: JSON.stringify({...extra, id: record.id, action}),
+    headers: { 'Content-Type': 'application/json', ...(record.ownerToken ? { Authorization: 'Bearer ' + record.ownerToken } : {}),
+      ...(uploadKey && { 'Idempotency-Key': uploadKey }) },
+    body: JSON.stringify({...body, id: record.id, action}),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.ok) {

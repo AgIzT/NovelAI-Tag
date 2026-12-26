@@ -16,6 +16,7 @@ export const STAGE_NOTES = {
 };
 
 const FIELD_NAMES = {
+  artwork: '例图与提示词',
   title: '标题', tags: '话题标签', comment: '创作说明', category: '分类',
   coverIndex: '封面', anonymous: '署名', prompt: '正向提示词', negative: '负面提示词',
   returnSourceIds: '参考来源',
@@ -68,8 +69,9 @@ function resolveThumb(row, status, publicEntry, safePublic, nsfwVisible) {
   const own = status === 'pending' || status === 'merged' || safePublic;
   const privateThumb = row.accountOwned && (!row.nsfw || nsfwVisible) && own
     && /^(?:https:\/\/|\/(?!\/))/.test(row.thumbnail || '') ? row.thumbnail : '';
-  return privateThumb || (own && !row.nsfw && safeThumb ? localThumb
-    : (safePublic && /^https?:\/\//i.test(publicEntry?.image || '') ? publicEntry.image : ''));
+  // 编辑通过后以公开封面为准，本机旧投稿凭据可能还保存着首发时的缩略图。
+  if (safePublic && /^https?:\/\//i.test(publicEntry?.image || '')) return publicEntry.image;
+  return privateThumb || (own && !row.nsfw && safeThumb ? localThumb : '');
 }
 
 // 特殊进度占用原有的副标题行。具体理由、待审字段和所有操作留在管理面板。
@@ -112,7 +114,7 @@ export function makeItem(row, statuses, catalog, loggedIn) {
   return {
     row, mine, status, readable, publicEntry, hidden, thumb, title, category, imageCount, likeCount, workStats, meta,
     known: Boolean(labels[status]), canManage: status !== 'withdrawn' && status !== 'merged',
-    canEdit: status === 'pending' || status === 'approved',
+    canEdit: status === 'pending' || status === 'approved' || status === 'rejected',
     label: stateLabel(status, mine) || mine?.error || '查询中…',
     note: cardNote(row, mine, status, loggedIn),
   };

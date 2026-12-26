@@ -59,7 +59,7 @@ export function imageDraft(file, meta, context = {}) {
 }
 
 // 图里读不到模型的，作者可以自己选；读到了就以图为准。
-export const canPickModel = item => !item.detected?.model;
+export const canPickModel = item => item.editableModel || !item.detected?.model;
 // 没选和明确选了「不指定」都不传模型名，只在当前图片的草稿中区分两者。
 export const needsModelChoice = item => canPickModel(item) && !item.model && !item.modelUnspecified;
 

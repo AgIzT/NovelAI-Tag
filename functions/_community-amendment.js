@@ -1,10 +1,10 @@
 'use strict';
 
 // 作者编辑投稿（2026-12-06 维护者定）：
-//   待审核：标题、话题标签、创作说明、分类、封面、署名、正向和负面提示词都能改，改完整篇照常（重新）审。
+//   待审、退回稿由新版表单逐图编辑，修改后整篇重审。旧表单只改待审稿的顶层和首图提示词。
 //   已公开：分类、封面、署名和返图来源直接生效；标题、话题标签、创作说明另存成 record.amendment，广场继续显示原版，
 //          修改审（人工或机审，开关和投稿机审分开）通过后才替换。
-// 机审只看修改后的这三段文字，只能传退回代号；给作者看的理由取自本文件。
+// 文字机审只看修改后的这三段文字。逐图修改随 amendment.artwork 保存，不能靠文字审核直接放行。
 
 import {
   cleanLine, cleanText, normTags, defaultSubmissionTitle, applyCommunityEdits, normAmendment, findCommunityRecord,
@@ -128,7 +128,7 @@ export function applyPendingEdit(record, fields, now = Date.now()) {
 
 // 已公开：分类、封面、署名、返图来源直接改；三段文字和公开版比，不同的存成修改。
 // 返回 { record, instant, amendment: 'kept'|'created'|'cleared'|'none' }。
-export function applyApprovedEdit(record, fields, { now = Date.now(), id = crypto.randomUUID() } = {}) {
+export function applyApprovedEdit(record, fields, { now = Date.now(), id = crypto.randomUUID(), change } = {}) {
   if (pendingOnlyFields(fields).length) return { error: '公开后不能修改提示词' };
   const rec = { ...record };
   let instant = false;
@@ -144,19 +144,28 @@ export function applyApprovedEdit(record, fields, { now = Date.now(), id = crypt
   }
 
   const current = record.amendment;
+  let artwork = current?.artwork;
+  if (change?.changed) {
+    artwork = change.review ? change.artwork : null;
+    if (!artwork && !change.sameAsPublished) {
+      Object.assign(rec, change.artwork);
+      instant = true;
+    }
+  }
   const wanted = {};
   for (const key of AMENDMENT_FIELDS) wanted[key] = key in fields ? fields[key] : current?.fields[key] ?? record[key];
   wanted.title = defaultSubmissionTitle({ title: wanted.title, category: rec.category, prompt: rec.prompt });
   const diff = Object.fromEntries(AMENDMENT_FIELDS.filter(key => !same(wanted[key], record[key])).map(key => [key, wanted[key]]));
   let amendment = 'none';
-  if (!Object.keys(diff).length) {
+  if (!Object.keys(diff).length && !artwork) {
     if (current) { delete rec.amendment; amendment = 'cleared'; }
-  } else if (current && same(diff, current.fields)) {
+  } else if (current && same(diff, current.fields) && same(artwork, current.artwork)) {
     // 只改分类、封面、署名时未通过的修改原样留着；原样再交一次才拦。
     if (current.state === 'rejected' && AMENDMENT_FIELDS.some(key => key in fields)) return { error: '这份修改没有通过审核，改动后再保存', status: 409 };
     amendment = 'kept';
   } else {
     rec.amendment = { id, fields: diff, at: now, state: 'pending' };
+    if (artwork) Object.assign(rec.amendment, { artwork, allReplaced: change?.changed ? change.allReplaced : current.allReplaced });
     amendment = 'created';
   }
   if (!instant && (amendment === 'none' || amendment === 'kept')) return { record: rec, instant, amendment, unchanged: true };
@@ -166,7 +175,7 @@ export function applyApprovedEdit(record, fields, { now = Date.now(), id = crypt
 
 // 审核通过：把修改写进公开字段。
 export function mergeAmendment(record, now = Date.now()) {
-  const rec = { ...record, ...record.amendment.fields, amendedAt: now, updatedAt: now };
+  const rec = { ...record, ...record.amendment.fields, ...record.amendment.artwork, amendedAt: now, updatedAt: now };
   delete rec.amendment;
   return rec;
 }
@@ -174,15 +183,17 @@ export function mergeAmendment(record, now = Date.now()) {
 /* ---- 作者回执里的修改摘要 ---- */
 
 // 阶段代号同投稿：appeal 人工复审中 / machine 等待机审 / manual 等待人工审核；退回的分 ai / manual。
-export function ownerAmendment(record, mode = 'off') {
+export function ownerAmendment(record, mode = 'off', imageMode = 'off') {
   const a = record?.amendment;
   if (!a) return null;
   const fields = Object.keys(a.fields);
+  if (a.artwork) fields.push('artwork');
   if (a.state === 'rejected') {
     return { state: 'rejected', fields, reason: a.reason || '', stage: a.by === 'ai' ? 'ai' : 'manual',
       aiRejected: a.by === 'ai' && !a.appeal, appealedAt: Number(a.appeal?.at) || 0 };
   }
-  const stage = a.appeal ? 'appeal' : a.moderation || mode !== 'enforce' ? 'manual' : 'machine';
+  const manual = a.moderation || mode !== 'enforce' || (a.artwork && (a.allReplaced || imageMode !== 'enforce'));
+  const stage = a.appeal ? 'appeal' : manual ? 'manual' : 'machine';
   return { state: 'pending', fields, stage, appealedAt: Number(a.appeal?.at) || 0 };
 }
 
@@ -190,7 +201,7 @@ export function ownerAmendment(record, mode = 'off') {
 
 export async function notifyAmendment(env, record, kind = 'amendment') {
   try {
-    if (kind === 'amendment' && await amendmentMode(env) === 'enforce') {
+    if (kind === 'amendment' && !record.amendment?.artwork && await amendmentMode(env) === 'enforce') {
       const heartbeat = await readModerationHeartbeat(env.STRINGS_BUCKET);
       if (heartbeatFresh(heartbeat) && heartbeat.available) return;
     }
@@ -205,7 +216,7 @@ export async function amendmentCandidates(env, limit) {
   const records = await listAmendmentRecords(env);
   return records
     .map(record => ({ record, amendment: normAmendment(record.amendment) }))
-    .filter(({ amendment }) => amendment?.state === 'pending' && !amendment.appeal && !amendment.moderation)
+    .filter(({ amendment }) => amendment?.state === 'pending' && !amendment.artwork && !amendment.appeal && !amendment.moderation)
     .sort((a, b) => a.amendment.at - b.amendment.at)
     .slice(0, limit)
     .map(({ record, amendment }) => {
@@ -235,7 +246,7 @@ export async function applyAmendmentResult(env, settings, input, run, now = Date
   const found = await findCommunityRecord(env, id, ['approved']);
   const current = found?.record.amendment;
   if (!found || found.record.withdrawnAt || current?.id !== cleanLine(input.amendmentId, 40)
-    || current.state !== 'pending' || current.appeal || current.moderation) {
+    || current.state !== 'pending' || current.artwork || current.appeal || current.moderation) {
     throw fail('修改已更新或已处理，结论作废', 409);
   }
   const moderation = { ...result, mode: settings.mode, checkedAt: now, applied: '' };
@@ -271,13 +282,14 @@ export async function finishAmendmentRun(env, run) {
 
 /* ---- 后台：通过 / 退回 ---- */
 
-export async function decideAmendment(env, { id, amendmentId, decision, reason }, now = Date.now()) {
+export async function decideAmendment(env, { id, amendmentId, decision, reason, artworkReviewed }, now = Date.now()) {
   const found = validId(id) ? await findCommunityRecord(env, id, ['approved']) : null;
   const current = found?.record.amendment;
   if (!found || !current || current.id !== cleanLine(amendmentId, 40) || current.state !== 'pending') {
     throw fail('这份修改已更新或已处理，刷新后再看', 409);
   }
   if (decision === 'approve') {
+    if (current.artwork && !artworkReviewed) throw fail('请刷新审核页，核对修改后的例图和提示词', 409);
     const saved = await writeCommunityRecord(env, 'approved', mergeAmendment(found.record, now), found);
     await rebuildCommunityAfterWrite(env);
     return saved;

@@ -1,7 +1,7 @@
-import { json, err, validId, requireStorage, LIMITS, findCommunityRecord, moveCommunityRecord, writeCommunityRecord,
+import { json, err, validId, requireStorage, LIMITS, MAX_RECORD_BYTES, findCommunityRecord, moveCommunityRecord, writeCommunityRecord,
   normalizeCommunityRecord, hasPublicHistory, rebuildCommunityAfterWrite, recoverLegacyPublicHistory, imageUrl, normalizeImageFile } from '../_lib.js';
 import { notifyCommunitySubmission, queueCommunityNotification } from '../_community-notify.js';
-import { aiRejected, appealFields, matchesOwnerToken, ownerReceipt, restorable, withdrawSubmission } from '../_community-owner.js';
+import { aiRejected, appealFields, digestHex, matchesOwnerToken, ownerReceipt, restorable, withdrawSubmission } from '../_community-owner.js';
 import { currentModerationMode, ownerReviewStage } from '../_community-moderation.js';
 import { amendmentMode, applyApprovedEdit, applyPendingEdit, notifyAmendment, parseOwnerEdit } from '../_community-amendment.js';
 import { submissionOwner, submissionOwnerLink, submissionSession } from '../_account-submissions.js';
@@ -10,7 +10,8 @@ import { sessionHeaders } from '../_account.js';
 import { countPending } from '../_store.js';
 import { attachWorkStats } from '../_work-stats.js';
 import { returnSources, validateReturnSources } from '../_community-return-sources.js';
-import { reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
+import { reservePendingSlot, releasePendingSlot, dailyLimitMessage, takeDailySubmission, returnDailySubmission } from '../_submission_guards.js';
+import { artworkDraft, draftVersion, prepareArtwork } from '../_community-artwork.js';
 
 const ACTIONS = ['status', 'draft', 'edit', 'discard', 'withdraw', 'appeal', 'dismiss', 'restore'];
 
@@ -35,7 +36,7 @@ export async function onRequestPost(context) {
     }
     const receipt = async item => {
       const [mode, amendment] = await Promise.all([currentModerationMode(env), amendmentMode(env)]);
-      const result = ownerReceipt(item, await ownerReviewStage(item, mode), amendment);
+      const result = ownerReceipt(item, await ownerReviewStage(item, mode), amendment, mode);
       await attachWorkStats(env, [result]);
       return json({ ok: true, ...result }, 200, sessionHeaders(account));
     };
@@ -68,7 +69,7 @@ export async function onRequestPost(context) {
   }
 }
 
-const editable = found => !found.record.withdrawnAt && ['approved', 'pending'].includes(found.status);
+const editable = found => !found.record.withdrawnAt && ['approved', 'pending', 'rejected'].includes(found.status);
 
 // 编辑表单的起始值：公开稿有修改（待审或未通过）就从修改接着改。
 async function draft({ env }, found, byline, account) {
@@ -78,7 +79,11 @@ async function draft({ env }, found, byline, account) {
   const showImages = safeForActivity(record) || (zoneNsfwEntry(record) && await nsfwZoneEnabled(env));
   const nsfw = !safeForActivity(record);
   return json({
-    ok: true, id: record.id, status: found.status, scope: found.status === 'pending' ? 'full' : 'amend', nsfw,
+    ok: true, id: record.id, status: found.status, scope: found.status === 'approved' ? 'amend' : 'full', nsfw,
+    editVersion: await draftVersion(found), artworks: artworkDraft(env, record, showImages),
+    editCover: record.amendment?.artwork?.coverIndex ?? record.coverIndex,
+    hasArtworkReview: Boolean(record.amendment?.artwork),
+    reason: found.status === 'rejected' ? record.publicReason || '' : record.amendment?.reason || '',
     createdAt: record.createdAt, firstPublishedAt: Number(record.firstPublishedAt) || 0,
     fields: {
       title: pending.title ?? record.title, tags: pending.tags ?? record.tags, comment: pending.comment ?? record.comment,
@@ -97,11 +102,22 @@ async function draft({ env }, found, byline, account) {
 
 async function edit(context, found, body, byline, receipt) {
   const { env } = context;
-  const parsed = parseOwnerEdit(body);
+  const composing = 'artworks' in body;
+  const parsed = composing && body.fields && typeof body.fields === 'object' && !Array.isArray(body.fields) &&
+    !Object.keys(body.fields).length ? { fields: {} } : parseOwnerEdit(body);
   if (parsed.error) return err(parsed.error);
   const fields = parsed.fields;
+  if (composing && ['prompt', 'negative', 'coverIndex'].some(key => key in fields)) return err('逐图编辑不能同时指定旧版字段');
+  const requestDigest = composing ? await digestHex(JSON.stringify(body)) : '';
+  if (composing && body.editVersion !== await draftVersion(found)) {
+    if (requestDigest === found.record.lastOwnerEdit && editable(found)) {
+      if (found.status === 'approved') await rebuildCommunityAfterWrite(env);
+      return receipt(found);
+    }
+    return err('稿件已有新版本，请重新打开编辑', 409);
+  }
   found = await recoverLegacyPublicHistory(env, found);
-  if (!editable(found)) {
+  if (!editable(found) || (!composing && found.status === 'rejected')) {
     if (hasPublicHistory(found.record)) await rebuildCommunityAfterWrite(env);
     return err('此状态不能编辑', 409);
   }
@@ -114,6 +130,7 @@ async function edit(context, found, body, byline, receipt) {
     if (error) return err(error);
   }
   const now = Date.now();
+  if (composing) return revise(context, found, body, fields, now, requestDigest, receipt);
   if (found.status === 'pending') {
     const result = applyPendingEdit(found.record, fields, now);
     if (result.error) return err(result.error);
@@ -139,6 +156,71 @@ async function edit(context, found, body, byline, receipt) {
   if (result.instant) await rebuildCommunityAfterWrite(env);
   if (result.amendment === 'created') await defer(context, notifyAmendment(env, saved));
   return receipt({ status: 'approved', record: saved });
+}
+
+// 新表单的图序、逐图字段、封面是一份变更。先做整体验证，最后一次条件写入原 ID。
+async function revise(context, found, body, fields, now, requestDigest, receipt) {
+  const { env, request } = context;
+  const { record, status } = found;
+  const resubmit = status === 'rejected';
+  const session = await submissionSession(env, request);
+  if (!safeForActivity(record) && (!zoneNsfwEntry(record) || !await nsfwZoneEnabled(env) || !session)) {
+    return err('请先登录并确认当前分区开放', 403);
+  }
+  const change = await prepareArtwork(env, record, body, request.headers.get('Idempotency-Key'));
+  if (change.error) return err(change.error, change.status);
+  const published = status === 'approved';
+  const result = published ? applyApprovedEdit(record, fields, { now, change }) :
+    applyPendingEdit(change.changed ? { ...record, ...change.artwork } : record, fields, now);
+  if (result.error) return err(result.error, result.status || 400);
+  const next = result.record;
+  const equivalent = key => JSON.stringify(record[key]) === JSON.stringify(next[key]);
+  if (result.unchanged || (!published && !change.changed && Object.keys(fields).every(equivalent))) {
+    return err(resubmit ? '请根据退回意见修改后再送审' : '还没有修改内容');
+  }
+  if (resubmit) {
+    if (change.sameAsPublished && ['title', 'tags', 'comment', 'category', 'returnSourceIds'].every(equivalent)) {
+      return err('请根据退回意见修改后再送审');
+    }
+    Object.assign(next, { publicReason: '', rejectedAt: 0, reviewedAt: 0, resubmittedAt: now });
+    next.appeal = null;
+    next.moderation = null;
+  }
+  if (change.additions) Object.assign(next, { consentVersion: 1, consentAt: now });
+  next.lastOwnerEdit = requestDigest;
+  if (new TextEncoder().encode(JSON.stringify(next)).length > MAX_RECORD_BYTES) return err('整篇内容过长，请精简提示词后再试', 413);
+  let slot, daily, saving = false, saved;
+  const userId = session?.userId || '';
+  if (resubmit) {
+    const max = LIMITS.pendingMax;
+    const pendingCount = await countPending(env, 'community', max);
+    if (pendingCount >= max) return err('待审队列已满，稍后再试', 429);
+    slot = await reservePendingSlot(env, { queue: 'community', pendingCount, max });
+    if (slot && !slot.reserved) return err('待审队列已满，稍后再试', 429);
+  }
+  try {
+    if (resubmit || change.additions) {
+      daily = await takeDailySubmission(env, request, userId, now);
+      if (daily && !daily.allowed) return err(dailyLimitMessage(userId, daily.limit), 429);
+    }
+    await change.store();
+    saving = true;
+    saved = resubmit ? await moveCommunityRecord(env, found, 'pending', { fields: next, now, rebuild: false })
+      : await writeCommunityRecord(env, status, next, found);
+  } catch (error) {
+    if (!saving || error.status === 409 || error.canonicalNotAttempted) {
+      saving = false;
+      if (daily?.allowed) await returnDailySubmission(env, request, userId, now);
+    }
+    throw error;
+  } finally {
+    if (slot?.id && (!saving || saved)) await releasePendingSlot(env, { queue: 'community', id: slot.id });
+  }
+  if (change.additions) await defer(context, change.finish().catch(() => console.warn('修改稿临时上传等待过期清理')));
+  if (resubmit) await defer(context, notifyCommunitySubmission(env, saved));
+  if (result.amendment === 'created') await defer(context, notifyAmendment(env, saved));
+  if (result.instant || (!published && hasPublicHistory(saved))) await rebuildCommunityAfterWrite(env);
+  return receipt({ status: resubmit ? 'pending' : status, record: saved });
 }
 
 // 放弃修改：待审的、未通过的都可以去掉，广场一直是原版。

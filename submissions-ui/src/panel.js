@@ -260,7 +260,7 @@ export function createPanel(root, bridge) {
   });
 
   const actions = createActions({
-    root, p, active, currentSession, focus, notify, select, invalidateRead, drop,
+    root, p, active, currentSession, focus, notify, select, invalidateRead, drop, openEdit: bridge.openEdit,
     readLocal, refreshStatus, loadPreview, cancelPreview: () => { previewRead++; },
   });
   function back() {
