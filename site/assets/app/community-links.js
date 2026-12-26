@@ -33,13 +33,13 @@ export function linkLabel(source) {
 // 来源和关联入口最多各占一行；与 community-detail.css 里的 .hub-link-row 同步。
 export function communityLinksHeight(entry) {
   const links = visibleCommunityLinks(entry);
-  return (links.sources.length ? 30 : 0) + (links.returns.length || links.peers.length ? 30 : 0);
+  return (links.sources.length ? 30 : 0) + (links.returns.length ? 30 : 0);
 }
 
 export function paintCommunityLinks(foot, entry) {
-  const { sources, returns, peers } = visibleCommunityLinks(entry);
+  const { sources, returns } = visibleCommunityLinks(entry);
   let box = foot.parentElement?.querySelector('.hub-card-links');
-  if (!sources.length && !returns.length && !peers.length) {
+  if (!sources.length && !returns.length) {
     box?.remove();
     return;
   }
@@ -54,8 +54,7 @@ export function paintCommunityLinks(foot, entry) {
   const row = html => html ? `<div class="hub-link-row">${html}</div>` : '';
   const html = row(sources.length ? button('related', esc(sources[0].communityId), linkLabel(sources[0]))
     + (sources.length > 1 ? button('sources', id, '+' + (sources.length - 1), '查看全部 ' + sources.length + ' 个参考来源') : '') : '')
-    + row((returns.length ? button('returns', id, '返图 ' + returns.length, '查看 ' + returns.length + ' 篇返图') : '')
-      + (peers.length ? button('peer', id, '同串 ' + (peers.length + 1), '同串对照，共 ' + (peers.length + 1) + ' 篇作品') : ''));
+    + row(returns.length ? button('returns', id, '返图 ' + returns.length, '查看 ' + returns.length + ' 篇返图') : '');
   if (box._links !== html) {
     box.innerHTML = html;
     box._links = html;

@@ -245,7 +245,7 @@ import { emptyDraft } from '../submissions-ui/src/composer/draft.js';
       assert.deepEqual(byModel('本地模型'), ['m3']);
       assert.deepEqual(byModel('local'), ['m2', 'm3']);
 
-      // 7) 收到的返图按篇去重，不把同串当作返图；对照不经多图套组传递。
+      // 7) 收到的返图按篇去重。旧排序回到最新公开，同串不占卡片高度。
       const related = [
         item('a', 1001, 1, { communityId: 'a', tags: 'red hair' }),
         item('b', 1001, 2, { communityId: 'b', tags: 'blue eyes' }),
@@ -258,11 +258,15 @@ import { emptyDraft } from '../submissions-ui/src/composer/draft.js';
         applyCommunityRouteState(route);
         return filterCommunityEntries(related, 'community').map(e => e.id);
       };
-      assert.deepEqual(relatedIds({ hubSort: 'returns' }), ['a', 'b', 'e', 'd', 'c']);
+      const latestRelated = relatedIds({ hubSort: 'latest' });
+      assert.deepEqual(relatedIds({ hubSort: 'returns' }), latestRelated);
+      assert.deepEqual(relatedIds({ hubSort: 'peers', hubPeer: 'a' }), latestRelated);
+      assert.deepEqual(relatedIds({ hubSort: 'peers', hubPeer: 'missing' }), latestRelated);
       assert.deepEqual(relatedIds({ hubAuthor: 'uid:1001', hubReceived: true }), ['d', 'c']);
-      assert.deepEqual(relatedIds({ hubSort: 'peers' }), ['e', 'b', 'a']);
-      assert.deepEqual(relatedIds({ hubSort: 'peers', hubPeer: 'a' }), ['e', 'a']);
-      assert.deepEqual(relatedIds({ hubSort: 'peers', hubPeer: 'missing' }), []);
+      const { communityLinksHeight } = await import('../site/assets/app/community-links.js');
+      assert.equal(communityLinksHeight(related[4]), 0);
+      assert.equal(communityLinksHeight(related[0]), 30);
+      assert.equal(communityLinksHeight(related[2]), 30);
       applyCommunityRouteState({ hubSort: 'latest' });
     } finally {
       state.codex = savedCodex;

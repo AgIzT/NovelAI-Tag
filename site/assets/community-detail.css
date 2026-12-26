@@ -63,7 +63,6 @@ body.density-compact .masonry .hub-card .hub-byline { font-size:11px }
   color:var(--accent); background:var(--accent-soft); font:700 11px/1.5 var(--font-ui);
 }
 .hub-work-link[data-hub-sources] { flex:none }
-:is(.hub-work-link,.hub-detail-source)[data-hub-peer] { color:var(--muted); background:var(--tagbg) }
 .hub-work-link:focus-visible { outline:2px solid var(--accent); outline-offset:1px }
 @container hub-body (width < 145px) {
   .hub-link-row { gap:3px }

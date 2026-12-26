@@ -752,7 +752,7 @@ server.listen(port,host,()=>{
   if (adminPreview && !feedbackPreview) console.log('新后台 '+base+'/admin#ai    演示口令 '+adminToken);
   console.log('主站 '+base+'/    共创 '+base+'/?c=community\n审核 '+base+'/review.html    演示口令 '+adminToken+'\n两角色测试原图 '+base+'/demo/return.png\n登录可用 demo@example.com，验证码显示在本窗口。关闭窗口即清空本次账号、收藏与试投数据。');
   const startUrl = base + (picksDemo ? '/admin#plaza' : feedbackPreview ? '/admin#feedback' : '/?c=community');
-  if (returnsDemo) console.log('\n返图演示 · 拖入测试图触发询问 → ' + base + '/demo/garden.png\n点开《冬日小镇》可看返图和同串对照。');
+  if (returnsDemo) console.log('\n返图演示 · 拖入测试图触发询问 → ' + base + '/demo/garden.png\n点开《冬日小镇》可看返图，详情底部还有使用相同提示词的作品。');
   if (feedbackPreview) console.log('\n管理后台（仅本机演示，关闭窗口即清空） ' + startUrl + '\n演示口令：' + adminToken);
   if (process.argv.includes('--open') && process.platform === 'win32') {
     const browser = spawn('explorer.exe', [startUrl], { detached: true, windowsHide: true, stdio: 'ignore' });

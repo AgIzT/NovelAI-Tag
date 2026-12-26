@@ -24,8 +24,8 @@ import {
 
 const $ = id => document.getElementById(id);
 const initialFilters = () => ({ sort: 'latest', category: '', tag: '', model: '', artist: '', author: '', topic: '', params: false,
-  peer: '', received: false });
-const sorts = [['latest', '最新公开'], ['likes', '最多喜欢'], ['returns', '最多返图'], ['peers', '同串对照'],
+  received: false });
+const sorts = [['latest', '最新公开'], ['likes', '最多喜欢'],
   ['featured', '✦ 精选作品'], ['random', '随机刷图']];
 const SORT_IDS = new Set(sorts.map(([id]) => id));
 let filters = initialFilters();
@@ -181,7 +181,6 @@ export function captureCommunityRouteState() {
   const out = {};
   if (zone === 'nsfw') out.hubZone = 'nsfw';
   if (filters.sort && filters.sort !== 'latest') out.hubSort = filters.sort;
-  if (filters.sort === 'peers' && filters.peer) out.hubPeer = filters.peer;
   if (filters.author && filters.received) out.hubReceived = true;
   if (filters.category) out.hubCategory = filters.category;
   if (filters.tag) out.hubTag = filters.tag;
@@ -208,7 +207,6 @@ export function applyCommunityRouteState(urlState) {
     artist: String(urlState.hubArtist || '').trim(),
     author: String(urlState.hubAuthor || '').trim(),
     received: Boolean(urlState.hubAuthor && urlState.hubReceived),
-    peer: nextSort === 'peers' ? String(urlState.hubPeer || '').trim() : '',
     topic: String(urlState.hubTopic || '').trim(),
     params: Boolean(urlState.hubParams),
   };
@@ -260,7 +258,6 @@ function settleZone() {
   if (next !== zone) {
     zone = next;
     filters.author = '';
-    filters.peer = '';
     filters.received = false;
   }
   state.communityZone = zone;
@@ -349,42 +346,19 @@ export function filterCommunityEntries(entries, codexId, options = {}) {
   const collection = state.codex?.entries || entries;
   const received = filters.author && filters.received
     ? receivedWorks(collection.filter(e => zoneOf(e) === zone && communityAuthorKey(e) === filters.author)) : null;
-  const focus = filters.peer && resolveDeepLinkEntry(state.codex, filters.peer);
-  // 同串只对照与所选作品直接匹配的稿件。套图中两组不同的词，不能经第三篇传递归组。
-  const peers = focus && zoneOf(focus) === zone ? visibleCommunityLinks(focus).peers : [];
-  const compared = filters.peer ? new Set(peers.length ? [focus.communityId, ...peers.map(e => e.communityId)] : []) : null;
   const list = entries.filter(entry => zoneOf(entry) === zone &&
     (!filters.category || entry.path.includes(filters.category)) &&
     (!filters.tag || entry.communityTags?.includes(filters.tag)) &&
     (received ? received.has(entry.communityId) : !filters.author || communityAuthorKey(entry) === filters.author) &&
-    (filters.sort !== 'peers' || (compared ? compared.has(entry.communityId) : visibleCommunityLinks(entry).peers.length)) &&
     (!filters.model || matchesModel(entry)) &&
     (!filters.artist || names(entry).has(filters.artist)) &&
     (!filters.topic || entry.communityTags?.includes(filters.topic)) &&
     (!filters.params || hasVerifiedParams(entry)) &&
     (filters.sort !== 'featured' || isFeaturedPick(entry)));
   if (filters.sort === 'likes') list.sort((a,b) => b.likeCount - a.likeCount || newest(a,b));
-  else if (filters.sort === 'returns') {
-    const totals = new Map(list.map(e => [e, visibleCommunityLinks(e).returns.length]));
-    list.sort((a,b) => totals.get(b) - totals.get(a) || newest(a,b));
-  }
   else if (filters.sort === 'featured') list.sort((a,b) => featuredTime(b) - featuredTime(a) || newest(a,b));
   else if (filters.sort === 'random') list.sort((a,b) => randomOrder(a.id) - randomOrder(b.id) || newest(a,b));
   else list.sort(newest);
-  if (filters.sort === 'peers' && !compared) {
-    // 先按时间选组，邻近显示和它同串的其它作品。始终保留每张卡自己的详情、收藏和喜欢。
-    const remaining = new Map(list.map(e => [e.communityId, e]));
-    const grouped = [];
-    for (const entry of list) {
-      if (!remaining.delete(entry.communityId)) continue;
-      grouped.push(entry);
-      for (const other of visibleCommunityLinks(entry).peers) {
-        if (remaining.has(other.communityId)) grouped.push(remaining.get(other.communityId));
-        remaining.delete(other.communityId);
-      }
-    }
-    return grouped;
-  }
   const hasHubFilter = Boolean(
     filters.category || filters.tag || filters.author || filters.model || filters.artist || filters.topic || filters.params
   );
@@ -477,18 +451,6 @@ function drawPanel(lead, selector, markup) {
   if (!panel) return;
   draw(panel, markup);
   panel.hidden = !markup;
-}
-
-function peerOverview() {
-  if (filters.sort !== 'peers') return '';
-  const focus = filters.peer && resolveDeepLinkEntry(state.codex, filters.peer);
-  const peers = focus && zoneOf(focus) === zone ? visibleCommunityLinks(focus).peers : [];
-  const title = !filters.peer ? '同串对照' : peers.length
-    ? '与《' + esc(focus.title) + '》同串 · 共 ' + (peers.length + 1) + ' 篇' : '这组同串作品暂不可见';
-  const note = filters.peer ? '至少一张图的正负面及角色词相同。各自独立署名，按公开时间排列。'
-    : '点卡片上的「同串」并排查看同一套提示词的不同作品。同串不代表谁参考了谁。';
-  const exit = filters.peer ? filterButton('sort', 'peers', '查看全部同串') : filterButton('sort', 'latest', '返回最新');
-  return '<div><h2>' + title + '</h2><small>' + note + '</small></div>' + exit;
 }
 
 function zoneFacet(all) {
@@ -591,7 +553,7 @@ function renderHub() {
       '</div><small>' + countCopy + '</small></div><div class="hub-creator-tools">' + cross +
       (profileUrl ? '<a class="hub-chip ui-press" href="' + esc(profileUrl) + '" target="_blank" rel="noopener">创作者主页 ↗</a>' : '') +
       '<button type="button" class="hub-chip ui-press" data-hub-reset>返回全部作品</button></div>' + viewTabs;
-  } else if (topic?.tag && topic.title && filters.sort !== 'peers') {
+  } else if (topic?.tag && topic.title) {
     const participating = list.filter(entry => entry.communityTags?.includes(topic.tag)).length;
     topicMarkup = '<div class="hub-topic-copy"><strong class="hub-topic-pill">#本期征集' +
       (topic.tag === topic.title ? '' : ' · ' + esc(topic.tag)) + '</strong><b>' + esc(topic.title) + '</b><small>已有 ' +
@@ -621,7 +583,6 @@ function renderHub() {
       (verified ? '拆解与原图' : '查看详情') + '</button></div></footer></div>';
   }
   drawPanel(lead, '.hub-creator', creatorMarkup);
-  drawPanel(lead, '.hub-peer-overview', peerOverview());
   drawPanel(lead, '.hub-topic', topicMarkup);
   drawPanel(lead, '.hub-spotlight', spotlightMarkup);
   drawPanel(lead, '.hub-active', activeFilters.length || (filters.author && !creatorAll.length) ? activeFilters.join(' / ') +
@@ -742,7 +703,7 @@ function setZone(next, { keepAuthor = false, focus = false } = {}) {
   if (!active || !zoneEnabled() || (next === 'nsfw' && !state.allowNsfw)) return;
   if (next !== zone) {
     zone = next;
-    filters = { ...filters, tag: '', model: '', artist: '', topic: '', peer: '', author: keepAuthor ? filters.author : '',
+    filters = { ...filters, tag: '', model: '', artist: '', topic: '', author: keepAuthor ? filters.author : '',
       received: keepAuthor && filters.received };
   }
   renderHub();
@@ -764,31 +725,11 @@ function requestZone(el) {
   setZone(next, options);
 }
 
-function comparePeers(entry) {
-  if (state.lightbox.entry) closeLightbox({ historyMode: 'replace', immediate: true });
-  const hubZone = zoneOf(entry);
-  const hubPeer = entry.communityId;
-  // 收藏、全站搜索和带查询的绘集需要退出原来的搜索上下文，避免只留下组内的一张图。
-  if (!active || state.query || state.searchFilterValues?.length || state.activePath?.length) {
-    return actions.loadCodex('community', { historyMode: 'push', transition: 'none',
-      urlState: { codex: 'community', hubSort: 'peers', hubPeer, hubZone, q: '', path: [] } });
-  }
-  filters = { ...initialFilters(), sort: 'peers', peer: hubPeer };
-  zone = hubZone;
-  actions.applyFilter({ resetScroll: true });
-  actions.syncUrlState?.({ historyMode: 'push', transition: 'filter' });
-  revealMobileChip($('communityMobileSort')?.querySelector('[data-value="peers"]'));
-}
-
 // 卡片可能来自已打开的收藏或搜索快照。点击时重新核对关联、分区和屏蔽。
 async function followWorkLink(el) {
   const host = el.closest('.hub-card')?._entry || lightboxContext?.entry;
   if (!host?.communityId || !visibleEntry(host)) return;
   const { sources, returns, peers } = visibleCommunityLinks(host);
-  if (el.hasAttribute('data-hub-peer')) {
-    if (peers.length && el.dataset.hubPeer === host.communityId) return comparePeers(host);
-    return;
-  }
   if (el.hasAttribute('data-hub-related')) {
     const id = el.dataset.hubRelated;
     if ([...sources, ...returns, ...peers].some(item => item.communityId === id)) return actions.openEntry(id);
@@ -836,7 +777,7 @@ async function hubClick(event) {
     return;
   }
   if (el.hasAttribute('data-hub-zone')) return requestZone(el);
-  if (el.matches('[data-hub-related],[data-hub-peer],[data-hub-sources],[data-hub-returns]')) return followWorkLink(el);
+  if (el.matches('[data-hub-related],[data-hub-sources],[data-hub-returns]')) return followWorkLink(el);
   if (el.hasAttribute('data-hub-expand-links')) {
     const key = el.dataset.hubExpandLinks;
     if (!lightboxContext?.entry?.communityId || !['returns', 'peers'].includes(key)) return;
@@ -883,7 +824,6 @@ async function hubClick(event) {
         setTreeBranchExpanded($('hubCategoryTree'), true);
       }
     } else if (key === 'sort') {
-      filters.peer = '';
       filters.sort = val;
       if (val === 'random') seed = Math.random() * 0xffffffff >>> 0;
     }
@@ -955,7 +895,7 @@ export function initCommunityHub(options) {
     if (next === zone || (next === 'nsfw' && !state.allowNsfw)) return;
     zone = next;
     const author = filters.author === communityAuthorKey(entry) ? filters.author : '';
-    filters = { ...filters, tag: '', model: '', artist: '', topic: '', peer: '', author, received: Boolean(author && filters.received) };
+    filters = { ...filters, tag: '', model: '', artist: '', topic: '', author, received: Boolean(author && filters.received) };
     renderHub();
     actions.applyFilter({ resetScroll: true });
   });
@@ -1166,10 +1106,9 @@ function paintWorkDetail(entry) {
   };
   const action = (key, text) => '<button type="button" class="hub-detail-source ui-press" data-hub-' + key + '="' +
     id + '">' + text + '</button>';
-  const compare = peers.length ? action('peer', '同串对照 ' + (peers.length + 1)) : '';
   const links = (sources.length ? link(sources[0]) : '') +
     (sources.length > 1 ? action('sources', '全部来源 ' + sources.length + ' ↓') : '') +
-    (returns.length ? action('returns', returns.length + ' 篇返图 ↓') : '') + compare;
+    (returns.length ? action('returns', returns.length + ' 篇返图 ↓') : '');
   draw(bar, links);
   bar.hidden = !links;
   const tile = item => {

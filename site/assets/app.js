@@ -2026,7 +2026,6 @@ async function applyAtlasHistoryRoute(route = {}, context = {}) {
     updateFilter: requestedUpdateFilter(route),
     ...(route.hubZone ? { hubZone: route.hubZone } : {}),
     ...(route.hubSort ? { hubSort: route.hubSort } : {}),
-    ...(route.hubPeer ? { hubPeer: route.hubPeer } : {}),
     ...(route.hubReceived ? { hubReceived: true } : {}),
     ...(route.hubCategory ? { hubCategory: route.hubCategory } : {}),
     ...(route.hubTag ? { hubTag: route.hubTag } : {}),

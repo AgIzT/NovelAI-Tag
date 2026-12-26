@@ -59,13 +59,18 @@ try {
   assert.equal(parsed.hubParams, true);
 
   for (const properties of [
-    { hubSort: 'returns' },
-    { hubSort: 'peers', hubPeer: 'qa-001' },
+    { hubSort: 'random' }, { hubSort: 'likes' }, { hubSort: 'featured' },
     { hubAuthor: 'uid:1005', hubReceived: true },
   ]) {
     globalThis.location = new URL(atlasUrlForRoute({ codex: 'community', ...properties }), base);
     const restored = readUrlState();
     for (const [key, value] of Object.entries(properties)) assert.equal(restored[key], value);
+  }
+  for (const hubSort of ['peers', 'returns']) {
+    globalThis.location = new URL('/?c=community&sort=' + hubSort + '&peer=qa-001', base);
+    assert.equal(readUrlState().hubSort, undefined);
+    assert.equal(readUrlState().hubPeer, undefined);
+    assert.equal(atlasUrlForRoute({ codex: 'community', hubSort, hubPeer: 'qa-001' }), '/?c=community');
   }
   globalThis.location = new URL('/?c=community&peer=qa-001&received=1', base);
   assert.equal(readUrlState().hubPeer, undefined);

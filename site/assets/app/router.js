@@ -14,6 +14,7 @@ import {
   isRestoringHistory,
 } from './browser-history.js';
 
+const COMMUNITY_SORTS = new Set(['likes', 'featured', 'random']);
 const routerActions = {
   onUrlSync: () => {},
   renderTree: () => {},
@@ -62,8 +63,7 @@ export function readUrlState() {
   const codex = share.codex || params.get('c') || params.get('codex') || '';
   const hubZone = params.get('zone') === 'nsfw' ? 'nsfw' : '';
   const rawSort = params.get('sort') || '';
-  const hubSort = ['likes', 'featured', 'random', 'returns', 'peers'].includes(rawSort) ? rawSort : '';
-  const hubPeer = hubSort === 'peers' ? (params.get('peer') || '').trim() : '';
+  const hubSort = COMMUNITY_SORTS.has(rawSort) ? rawSort : '';
   const hubCategory = (params.get('cat') || '').trim();
   const hubTag = (params.get('tag') || '').trim();
   const hubAuthor = (params.get('author') || '').trim();
@@ -87,7 +87,6 @@ export function readUrlState() {
     updateFilter: params.get('update') || (params.get('new') === '1' ? 'latest' : ''),
     ...(hubZone ? { hubZone } : {}),
     ...(hubSort ? { hubSort } : {}),
-    ...(hubPeer ? { hubPeer } : {}),
     ...(hubAuthor && params.get('received') === '1' ? { hubReceived: true } : {}),
     ...(hubCategory ? { hubCategory } : {}),
     ...(hubTag ? { hubTag } : {}),
@@ -212,8 +211,7 @@ export function atlasUrlForRoute(route) {
   if (route.updateFilter) params.set('update', route.updateFilter);
   if (route.codex === 'community' && !virtualView) {
     if (route.hubZone === 'nsfw') params.set('zone', 'nsfw');
-    if (route.hubSort && route.hubSort !== 'latest') params.set('sort', route.hubSort);
-    if (route.hubSort === 'peers' && route.hubPeer) params.set('peer', route.hubPeer);
+    if (COMMUNITY_SORTS.has(route.hubSort)) params.set('sort', route.hubSort);
     if (route.hubAuthor && route.hubReceived) params.set('received', '1');
     if (route.hubCategory) params.set('cat', route.hubCategory);
     if (route.hubTag) params.set('tag', route.hubTag);
