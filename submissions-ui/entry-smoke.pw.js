@@ -18,6 +18,7 @@ async page => {
   const layers = () => tab.evaluate(() => history.state?.layers?.map(layer => layer.id) || []);
   try {
     await tab.goto(url.origin + '/?c=community');
+    await mine.waitFor();
     await submit.waitFor();
     const initial = [...loads];
     await submit.click();
@@ -29,11 +30,13 @@ async page => {
     await sheet.locator('.my-submissions-empty').waitFor();
     const my = [...loads], fromList = await layers();
     const shared = '/assets/community/generated/vue-runtime.js';
+    const hub = '/assets/community/generated/hub.js';
     const create = '/assets/community/generated/composer.js';
     const manage = '/assets/community/generated/my-submissions.js';
-    if (initial.length || !composer.includes(create) || !composer.includes(shared) || composer.includes(manage) ||
+    if (initial.length !== 2 || !initial.includes(shared) || !initial.includes(hub)) throw Error('绘集应按需加载筛选组件和 Vue ' + initial);
+    if (!composer.includes(create) || !composer.includes(shared) || composer.includes(manage) ||
         composer.includes('/assets/community/submit-dialog.js')) throw Error('新投稿加载了多余的面板或旧模板');
-    if (!my.includes(manage) || my.filter(path => path === shared).length !== 1) throw Error('两个面板未复用 Vue');
+    if (!my.includes(manage) || my.filter(path => path === shared).length !== 1) throw Error('绘集和投稿面板未复用 Vue');
     if (fromList.join() !== 'mySubmissionsPanel') throw Error('打开历史层异常');
     await sheet.locator('.msb-head [data-ms-new-submit]').click();
     await form.waitFor();

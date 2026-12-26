@@ -23,7 +23,9 @@ async page => {
         } else if (count === 1) return r.abort('internetdisconnected');
         return r.continue();
       });
-      await tab.goto(url.origin + '/?c=community');
+      // 共享运行时在绘集打开时就会加载。用普通法典保留账号首次加载失败的覆盖。
+      if (part === 'vue-runtime') await tab.addInitScript(() => localStorage.setItem('fadian-onboarding-v1-done', '1'));
+      await tab.goto(url.origin + (part === 'vue-runtime' ? '/' : '/?c=community'));
       const form = tab.locator('#accountDialog.show');
       const email = form.locator('#accountEmailInput');
       await tab.locator('[data-login-pill]').click();

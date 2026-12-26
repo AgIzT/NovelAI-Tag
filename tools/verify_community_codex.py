@@ -62,6 +62,7 @@ class Fixtures:
     uploads = {}
     fail_api = False
     limit_likes = False
+    nsfw_zone = False
 
 
 def svg_image(path):
@@ -119,9 +120,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply({'error': 'fixture offline'}, status=503)
             stamp = hashlib.sha256(json.dumps(Fixtures.entries, sort_keys=True).encode()).hexdigest()
             if view == 'meta':
-                return self.reply({'available': True, 'metaStamp': stamp, 'nsfwZone': False})
+                return self.reply({'available': True, 'metaStamp': stamp, 'nsfwZone': Fixtures.nsfw_zone})
             return self.reply({
-                'title': '社区绘集', 'entries': Fixtures.entries, 'features': {'likes': True},
+                'title': '社区绘集', 'entries': Fixtures.entries, 'features': {'likes': True, 'nsfwZone': Fixtures.nsfw_zone},
                 'metaStamp': stamp,
                 'topic': {'title': '雾中街景', 'tag': '雾中街景'}, 'revision': str(len(Fixtures.requests))})
         if path.startswith('/api/') or path.startswith('/__edit__/'):
@@ -286,6 +287,7 @@ def main():
             viewport(1440, 1000)
             visit('?c=sample')
             wait_for(cdp, "document.querySelector('#communityHubEntry')?.getBoundingClientRect().width > 0", 'first-level entry')
+            assert not cdp.eval("performance.getEntriesByType('resource').some(r => r.name.endsWith('/generated/hub.js') || r.name.endsWith('/generated/vue-runtime.js'))")
             screenshot(cdp, OUT, 'desktop-entry')
             click('#communityHubEntry')
             wait_state("state.codex.id === 'community' && state.list.length === 5", 'community selected')
@@ -842,6 +844,104 @@ def main():
                 assert bounds() == initial, (width, initial, bounds())
 
         check('atlas and gallery share open and closed sidebar geometry', shared_layout_check)
+
+        def hub_continuity():
+            viewport(390, 844)
+            visit('?c=community&qa=continuity')
+            wait_for(cdp, "!!document.querySelector('#communityMobileSort [data-value=latest]')", 'mobile sorting')
+            cdp.eval("""window.hubNodes = {
+                submit: document.querySelector('#communityCodexActions button'),
+                sort: document.querySelector('#communityMobileSort [data-value=likes]'),
+                latest: document.querySelector('#communityMobileSort [data-value=latest]'),
+                body: document.querySelector('.hub-nav-body')
+            }; hubNodes.sort.focus(); true""")
+            click('#communityMobileSort [data-value=likes]')
+            assert cdp.eval("""hubNodes.sort.ariaPressed === 'true' && document.activeElement === hubNodes.sort &&
+                hubNodes.latest.isConnected && hubNodes.body.isConnected &&
+                document.querySelector('#communityHubNav [data-value=likes]').ariaPressed === 'true'""")
+            click('#communityMobileSort [data-value=latest]')
+            for width, host in [(900, '.result-bar-actions'), (390, '#communityMobileSubmitHost')]:
+                viewport(width, 844)
+                wait_for(cdp, f"hubNodes.submit === document.querySelector('{host} #communityCodexActions button')",
+                         'one shared composer button')
+            assert cdp.eval("document.querySelectorAll('#communityCodexActions').length === 1")
+            click('#codexBtn')
+            wait_state("state.codex.id === 'sample'", 'back to book')
+            assert cdp.eval("""!hubNodes.sort.isConnected && !hubNodes.body.isConnected &&
+                hubNodes.submit === document.querySelector('.result-bar-actions #communityCodexActions button')""")
+            click('#communityHubEntry')
+            wait_for(cdp, "!!document.querySelector('#communityMobileSort [data-value=latest]')", 'reopen gallery')
+            assert cdp.eval("hubNodes.submit === document.querySelector('#communityMobileSubmitHost button')")
+
+        check('sorting preserves controls and moving or leaving the panel preserves submission entry', hub_continuity)
+
+        def creator_header_check():
+            original = copy.deepcopy(Fixtures.entries)
+            try:
+                viewport(1440, 900)
+                Fixtures.nsfw_zone = True
+                Fixtures.entries[0].update(authorUid=4891, submitter='同一作者')
+                Fixtures.entries[1].update(returnSourceIds=[ENTRY_ID])
+                Fixtures.entries[-1].update(authorUid=4891, submitter='同一作者', tags=['分区独有标签'])
+                cdp.eval("localStorage.setItem('fadian-nsfw-ok', '1')")
+                visit('?c=community&author=uid%3A4891')
+                wait_for(cdp, "document.querySelector('[data-hub-received=\"1\"]')?.innerText.includes('1')", 'received works')
+                assert list_ids() == [ENTRY_ID]
+                likes = Fixtures.entries[0]['likeCount']
+                like = '#masonry .hub-card [data-like-entry="' + ENTRY_ID + '"]'
+                cdp.eval("window.retainedCard = document.querySelector('#masonry .hub-card'); true")
+                click(like)
+                wait_for(cdp, f"document.querySelector('.hub-creator small').textContent.includes('累计喜欢 {likes + 1}')",
+                         'like updates the header without rebuilding the wall')
+                assert cdp.eval("retainedCard === document.querySelector('#masonry .hub-card')")
+                click(like)
+                wait_for(cdp, f"document.querySelector('.hub-creator small').textContent.includes('累计喜欢 {likes}')", 'unlike count')
+                click('[data-hub-received="1"]')
+                wait_state("state.list.length === 1 && state.list[0].id === 'qa-community-002'", 'received wall')
+                assert cdp.eval("new URL(location).searchParams.get('received') === '1'")
+                cdp.eval('history.back()')
+                wait_state("state.list.length === 1 && state.list[0].id === 'qa-community-001'", 'back to published')
+                click('.hub-creator [data-keep-author]')
+                wait_state("state.communityZone === 'nsfw' && state.list.length === 1", 'same author in other zone')
+                assert list_ids() == [ADULT_ID]
+                assert cdp.eval("document.querySelector('#communityHubNav').textContent.includes('分区独有标签')")
+                cdp.eval("""localStorage.setItem('fadian-nsfw-ok','0');
+                    window.dispatchEvent(new StorageEvent('storage',{key:'fadian-nsfw-ok',oldValue:'1',newValue:'0',storageArea:localStorage}))""")
+                wait_state("!state.allowNsfw && state.communityZone === 'sfw'", 'revoke access')
+                assert ADULT_ID not in list_ids()
+                assert cdp.eval("""!document.querySelector('#communityHubNav').textContent.includes('分区独有标签')
+                    && !document.querySelector('[data-keep-author]')
+                    && !!document.querySelector('#communityHubNav [data-hub-zone=nsfw][data-locked]')""")
+            finally:
+                cdp.eval("localStorage.setItem('fadian-nsfw-ok','0')")
+                Fixtures.entries = original
+                Fixtures.nsfw_zone = False
+
+        check('creator counters, received history and revocation invalidate visible facets', creator_header_check)
+
+        def blocked_facets_check():
+            visit('?c=community&qa=blocking')
+            wait_for(cdp, "!!document.querySelector('.hub-spotlight:not([hidden])')", 'visible featured work')
+            key = cdp.eval("""(async () => {
+                const {state} = await import('/assets/app/state.js');
+                const {hideContentEntry} = await import('/assets/app/content-blocking.js');
+                const work = state.codex.entries.find(item => item.id === 'qa-community-001');
+                return (await hideContentEntry(work)).key;
+            })()""")
+            assert key
+            try:
+                wait_state('state.list.length === 4', 'blocked item removed')
+                assert cdp.eval("""document.querySelector('.hub-spotlight').hidden &&
+                    document.querySelector('#hubCategoryTree em').textContent === '4' &&
+                    !document.querySelector('#communityHubNav').textContent.includes('林青')""")
+            finally:
+                cdp.eval(f"import('/assets/app/content-blocking.js').then(m => m.restoreContentEntry({json.dumps(key)}))")
+            wait_state('state.list.length === 5', 'unblocked item restored')
+            assert cdp.eval("""!document.querySelector('.hub-spotlight').hidden &&
+                document.querySelector('#hubCategoryTree em').textContent === '5' &&
+                document.querySelector('#communityHubNav').textContent.includes('林青')""")
+
+        check('blocking and restoring a work update cached counts, featured and creator choices', blocked_facets_check)
 
         # Main-page network errors are expected only for the deliberately unimplemented editor probe.
         (OUT / 'fixture-requests.json').write_text(json.dumps(Fixtures.requests, indent=2), encoding='utf-8')

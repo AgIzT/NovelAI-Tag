@@ -38,7 +38,7 @@ async page => {
     };
     tab.on('request', r => {
       const path = new URL(r.url()).pathname;
-      if (/\/(generated|dist)\/(account|vue-runtime|composer|my-submissions|submit)(-[0-9a-f]{8})?\.js$/.test(path)) loads.push(path);
+      if (/\/(generated|dist)\/(hub|account|vue-runtime|composer|my-submissions|submit)(-[0-9a-f]{8})?\.js$/.test(path)) loads.push(path);
     });
     tab.on('pageerror', e => failures.push(width + ' ' + e.message));
     await tab.route('**/api/account/me', r => r.fulfill({ json: { ok: true, user } }));
@@ -48,6 +48,7 @@ async page => {
     try {
       await tab.goto(url.origin + '/?c=community');
       await tab.locator('[data-more="account"]').waitFor({ state: 'attached' });
+      await tab.locator('#communityHubNav .hub-params').waitFor({ state: 'attached' });
       if ([390, 820, 1366].includes(width)) await tab.evaluate(() => document.body.classList.add('dark'));
       const open = mobile ? '#moreBtn' : '[data-account-btn]';
       await tap(open);
@@ -59,7 +60,8 @@ async page => {
         return b.isConnected && b === document.activeElement;
       });
       check(stable, '状态变化导致入口失焦');
-      check(!loads.length, '打开菜单时不应加载账号面板或 Vue');
+      check(loads.length === 2 && loads.some(p => p.includes('/hub')) && loads.some(p => p.includes('/vue-runtime')),
+        '绘集打开菜单时不应提前加载账号或投稿面板 ' + loads);
       await tap(account);
       await measure('overview', '[data-tab="overview"]');
       await tap('[data-tab="security"]');

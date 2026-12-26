@@ -59,7 +59,7 @@ const graph = staticGraph(['assets/first-screen-prewarm.js', 'assets/app.js']);
 const missing = [...graph].filter(rel => !bundle.modules.includes(rel.replace(/^assets\//, ''))).sort();
 assert.deepEqual(missing, [], `这些首屏模块没有打进合并脚本：\n${missing.join('\n')}`);
 for (const lazy of ['assets/community/submit.js', 'assets/community/generated/vue-runtime.js', 'assets/community/generated/favorites.js',
-  'assets/community/generated/relay.js', 'assets/community/generated/backup.js', 'assets/app/favorites-backup-controller.js',
+  'assets/community/generated/relay.js', 'assets/community/generated/backup.js', 'assets/community/generated/hub.js', 'assets/app/favorites-backup-controller.js',
   'assets/community/generated/account.js', 'assets/app/account-ui.js', 'assets/app/account-ui-dialog.js', 'assets/app/edit.js']) {
   assert.ok(!graph.has(lazy), `${lazy} 应当按需加载`);
 }

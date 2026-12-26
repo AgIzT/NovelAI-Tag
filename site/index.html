@@ -71,17 +71,17 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   boot.pointer=pointer;window.__atlasBoot=boot;
 }catch(e){}})();</script>
 <!-- 首屏数据预热：独立的小模块，不等主模块图，接着上面的指针把 manifest、启动 JSON 和首屏法典先拉下来。 -->
-<meta name="site-version" content="2026.12.26-a97f">
-<link rel="modulepreload" href="assets/dist/first-screen-prewarm-d80ae1c6.js">
-<link rel="modulepreload" href="assets/dist/main-84043781.js">
+<meta name="site-version" content="2026.12.26-3594">
+<link rel="modulepreload" href="assets/dist/first-screen-prewarm-a8483d19.js">
+<link rel="modulepreload" href="assets/dist/main-2669cc9b.js">
 <link rel="modulepreload" href="assets/dist/rolldown-runtime-fdcf77fe.js">
-<script type="module" async src="assets/dist/first-screen-prewarm-d80ae1c6.js"></script>
+<script type="module" async src="assets/dist/first-screen-prewarm-a8483d19.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap"></noscript>
 <link rel="stylesheet" href="assets/dist/first-screen-453c076e.css">
-<link rel="stylesheet" href="assets/dist/community-online-b12b4acd.css" data-community-online>
+<link rel="stylesheet" href="assets/dist/community-online-1c790b40.css" data-community-online>
 <script>/* 首帧即处于激活态的按需样式（节令生日、直达收藏空间、桌面记忆停靠中转站）在 <head> 同步挂链，零闪烁 */
 (()=>{try{
   const q=new URLSearchParams(location.search),now=new Date(),m=now.getMonth(),d=now.getDate(),add=(id,href)=>{
@@ -364,30 +364,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       </div>
     </aside>
     <div id="codexBanner" class="codex-banner"></div>
-    <section id="communityHubLead" data-community-online aria-label="社区绘集" hidden>
-      <div class="hub-mobile-controls">
-        <div id="communityMobileSort"></div>
-      </div>
-      <div class="hub-mobile-subbar" id="communityMobileSubbar">
-        <div class="hub-mobile-meta">
-          <span class="hub-mobile-count" id="communityMobileCount"></span>
-          <button type="button" class="hub-chip ui-press hub-drawer-btn" data-hub-drawer aria-controls="communityHubNav" aria-expanded="false">
-            <svg class="hub-drawer-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
-            <span data-hub-drawer-label>分类 · 筛选</span>
-          </button>
-          <button type="button" class="hub-chip ui-press hub-mobile-clear" data-hub-reset hidden>清除</button>
-        </div>
-        <span id="communityMobileSubmitHost" class="hub-mobile-submit-host"></span>
-      </div>
-      <div class="hub-mobile-cats" id="communityMobileCats" role="region" aria-label="内容分类" hidden></div>
-      <!-- 分区横幅 2026-12-15 已去掉。浏览器里缓存的旧 community-hub.js 还会找这个空壳，下次改这里时删。 -->
-      <section class="hub-zone-strip" hidden></section>
-      <section class="hub-creator" hidden></section>
-      <section class="hub-topic" hidden></section>
-      <article class="hub-spotlight" hidden></article>
-      <div class="hub-active" hidden></div>
-      <div class="hub-notice" hidden></div>
-    </section>
+    <section id="communityHubLead" data-community-online aria-label="社区绘集" hidden></section>
     <div id="chipRail" class="chip-rail"></div>
     <div class="result-bar">
       <div class="result-bar-head">
@@ -1395,6 +1372,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   document.addEventListener('codex:loaded', release);
 })();
 </script>
-<script type="module" src="assets/dist/main-84043781.js"></script>
+<script type="module" src="assets/dist/main-2669cc9b.js"></script>
 </body>
 </html>

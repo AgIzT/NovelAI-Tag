@@ -1,6 +1,6 @@
 // 仅内存夹具：集中适配、访问门控、动态缓存、虚拟视图和同图深链。
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { buildHubFacets } from '../site/assets/community/hub-facets.js';
 import { adaptCommunityCodex, communityAuthorKey, COMMUNITY_FULL_REFRESH_MS, COMMUNITY_META, COMMUNITY_META_POLL_MS, COMMUNITY_REFRESH_MS, COMMUNITY_VISIBLE_COOLDOWN_MS, createCommunitySource, withCommunityCodex } from '../site/assets/app/community-codex.js';
 import { replaceCommunityEntries } from '../site/assets/app/community-refresh.js';
 import { normalizeCodex, onCommunityAliasesChange, syncCommunityAliases } from '../site/assets/app/data.js';
@@ -10,7 +10,6 @@ import { state } from '../site/assets/app/state.js';
 import { STRINGS_R2_BASE } from '../site/assets/community/constants.js';
 import { searchableText, parseSearchQuery, matchSearchPlan } from '../site/assets/app/search.js';
 import { atlasUrlForRoute, readUrlState, openEntryDeepLink, setRouterActions, resolveDeepLinkEntry } from '../site/assets/app/router.js';
-import { esc } from '../site/assets/app/utils.js';
 
 globalThis.document = { baseURI: 'https://example.com/', addEventListener() {}, querySelector: () => null,
   querySelectorAll: () => [], body: { classList: { contains: () => false } } };
@@ -197,24 +196,40 @@ assert.equal((await source.load()).entries.length, 4);
 }
 
 {
-  const hub = await readFile(new URL('../site/assets/app/community-hub.js', import.meta.url), 'utf8');
-  const authors = hub.slice(hub.indexOf('function popularAuthors('), hub.indexOf('function names('));
-  const buttons = hub.slice(hub.indexOf('function button('), hub.indexOf('function group('));
-  const popularAuthors = new Function('communityAuthorKey', 'esc', authors + buttons + '\nreturn popularAuthors;')(communityAuthorKey, esc);
-  const markup = popularAuthors([
+  const authors = [
     { author: 'Alice', authorUid: 1042 },
     { author: 'Alice', authorUid: 1043 },
     { author: 'Alice #1042', authorUid: 1044 },
     { author: 'Alice #1042 #1044', authorUid: 1045 },
     { author: 'Alice' },
     { author: 'Alice (历史)' },
-  ]);
-  const labels = new Map([...markup.matchAll(/data-value="([^"]+)"[^>]*>(.*?)<\/button>/g)]
-    .map(([, key, content]) => [key, content.replace(/<[^>]+>/g, '').trim()]));
+  ];
+  const { authors: options } = buildHubFacets(authors.map(e => ({ ...e, path: [] })), {
+    models: () => [], names: () => [],
+  });
+  const labels = new Map(options.map(({ value, label, note }) => [value, [label, note].filter(Boolean).join(' ')]));
   assert.equal(labels.size, 6, '同名、包含 UID 的昵称与历史作者各有独立筛选键');
   assert.equal(new Set(labels.values()).size, 6, '后缀与其他原名碰撞时最终可见标签仍各自唯一');
   assert.equal(labels.get('uid:1042'), 'Alice #1042');
   assert.equal(labels.get('legacy:Alice'), 'Alice (历史)');
+}
+
+{
+  const work = (models, tags, artist) => ({ models, communityTags: tags, artist, path: ['画风'] });
+  const facets = buildHubFacets([
+    work(['Anima', 'Anima', 'Krea2'], ['本期', '风景'], '甲'),
+    work(['Anima'], ['同人二创', '风景'], '甲'),
+    work(['Krea2'], ['本期'], '乙'),
+  ], {
+    models: entry => new Set(entry.models), names: entry => [entry.artist],
+    modelFilterLabel: value => value, topic: '本期',
+  });
+  assert.equal(facets.categories.find(row => row.value === '画风').count, 3);
+  assert.equal(facets.categories.find(row => row.value === '整图分享').count, 0);
+  assert.deepEqual(facets.tags, ['同人二创', '风景'], '征集单列，普通标签优先显示预设');
+  assert.deepEqual(facets.artists.map(item => item.value), ['甲', '乙']);
+  assert.deepEqual(Object.fromEntries(facets.models.map(item => [item.value, item.note])),
+    { local: '3', Anima: '2', Krea2: '2' }, '同一套图使用两个本地家族，合计仍只算一组');
 }
 
 {

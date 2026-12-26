@@ -10,7 +10,7 @@ import { loadBootstrapData, loadAboutData, fetchCodex, findCodexMeta, notifyCode
 import { COMMUNITY_CODEX_ID, COMMUNITY_META, COMMUNITY_META_POLL_MS, COMMUNITY_VISIBLE_COOLDOWN_MS, communitySource } from './app/community-codex.js';
 import { initCommunityActions } from './app/community-actions.js';
 import { replaceCommunityEntries } from './app/community-refresh.js';
-import { applyCommunityRouteState, captureCommunityRouteState, filterCommunityEntries, initCommunityHub, prepareCommunityArtists } from './app/community-hub.js';
+import { applyCommunityRouteState, captureCommunityRouteState, filterCommunityEntries, initCommunityHub, prepareCommunityArtists, prepareCommunityHub } from './app/community-hub.js';
 import { initCommunityComposer } from './community/compose-entry.js';
 import { sortCategoryEntries } from './app/category-order.js';
 import { parseSearchFilter, parseSearchQuery, matchSearchPlan, prepareSearchMatches, rankSearchResults, splitSearchPhrases } from './app/search.js';
@@ -47,7 +47,7 @@ import { setupCardDepth } from './app/card-depth.js';
 import { pinFeatured, isFeaturedEntry, featuredArtistName } from './app/featured.js';
 import { setupArtistPick, setArtistPickActions, decorateArtistPickCard, leanArtistCard } from './app/artist-pick.js';
 import { isBirthday, BIRTHDAY_CODEX_ID } from './app/birthday.js';
-import { pickInitialCodex } from './app/initial-codex.js';
+import { pickInitialCodex, requestedCodexFromLocation } from './app/initial-codex.js';
 import { dismissResumePrompt, setupResumePrompt } from './app/resume-prompt.js';
 import { isHistoryRestoreToken, persistedHistoryState } from './app/browser-history.js';
 import { setupTagRelay } from './app/tag-relay.js';
@@ -314,6 +314,7 @@ export async function init() {
     document.body.classList.toggle('r18g-unlocked', state.allowR18g);
     // 分级偏好已就绪。先发起目录读取，中转站即使在等另一页的写锁也不能挡住首书。
     const initialData = readInitialData();
+    if (requestedCodexFromLocation() === COMMUNITY_CODEX_ID) prepareCommunityHub();
     setupTagRelay();
     applyDensity(readPreference(DENSITY_STORAGE_KEY), { render: false, persist: false });
     state.searchScope = normalizeSearchScope(readPreference(SEARCH_SCOPE_STORAGE_KEY));
@@ -691,7 +692,8 @@ function setupCommunityIntegration() {
     const entry = state.codex.entries.find(item => item.id === id);
     return Boolean(openEntryDeepLink(id, { imageIndex: imageIndex ?? entry?.coverIndex ?? 0, historyMode, consumeLayer }));
   };
-  initCommunityHub({ loadCodex, applyFilter, openEntry, refresh: refreshCommunityView, syncUrlState });
+  initCommunityHub({ loadCodex, applyFilter, openEntry, refresh: refreshCommunityView, syncUrlState,
+    captureMasonryAnchor, restoreMasonryAnchor });
   initCommunityActions({
     getEntries: () => communitySource.peek()?.entries || [],
     trackLikeUpdate: communitySource.trackLikeUpdate,
@@ -853,7 +855,9 @@ async function fetchCodexToShow(meta, signal, options = {}) {
   if (meta.id === COMMUNITY_CODEX_ID) {
     let codex;
     try {
-      codex = await fetchCodex(meta, communitySource.peek() ? { signal, checkMeta: true } : { signal, force: true });
+      const request = fetchCodex(meta, communitySource.peek() ? { signal, checkMeta: true } : { signal, force: true });
+      prepareCommunityHub();
+      codex = await request;
     } catch {
       signal?.throwIfAborted();
       // 第一次进入时同样渲染广场的重试按钮；审核服务恢复后能就地重新取数据。

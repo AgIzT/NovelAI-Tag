@@ -23,12 +23,23 @@ async page => {
       const target = '#communityCodexActions [data-open-submit]';
       const button = retry.locator(target);
       const settled = () => retry.waitForFunction(selector => !document.querySelector(selector)?.hasAttribute('aria-busy'), target);
-      let attempts = 0;
-      await retry.route('**/community/' + path, route => ++attempts === 1 ? route.abort('internetdisconnected') : route.continue());
+      let attempts = 0, offline = true;
+      await retry.route('**/community/' + path, route => {
+        attempts++;
+        return offline ? route.abort('internetdisconnected') : route.continue();
+      });
       await retry.goto(url.origin + '/?c=community');
+      if (path === 'generated/vue-runtime.js') {
+        // 先让绘集的运行时请求失败。作品和桌面结果栏仍应可用，投稿自己的尝试另计。
+        await retry.locator('[data-hub-reload]').waitFor();
+        await retry.locator('#masonry .hub-card').first().waitFor();
+        check(attempts > 0, '绘集没有请求运行时');
+        attempts = 0;
+      }
       await button.click();
       await settled();
       check(attempts === 1 && !await retry.locator('#submitMask').count(), path + ' 失败留下半开弹窗');
+      offline = false;
       await button.evaluate(el => { el.click(); el.click(); });
       await settled();
       await retry.locator('#submitMask.show #subDrop').waitFor();

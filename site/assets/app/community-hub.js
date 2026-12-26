@@ -5,8 +5,8 @@ import { finishInSlices } from './view-work.js';
 import { STYLE_CODEX_ID, SINGLE_ROOT, artistOf, specimensOf, styleBookCodex, styleBookEntry } from './artist-style.js';
 import { artistStripContents, setStyleUiActions } from './artist-style-ui.js';
 import { isCodexLocked, isEntryAccessBlocked, isEntryNsfw, isNsfwCodex, isNsfwPathSegment } from './access.js';
-import { LOCK_ICON, setTreeBranchExpanded } from './codex-ui.js';
-import { isContentBlocked, subscribeContentBlocking } from './content-blocking.js';
+import { setTreeBranchExpanded } from './codex-ui.js';
+import { blockingRevision, isContentBlocked, subscribeContentBlocking } from './content-blocking.js';
 import { openRecentEntry } from './history.js';
 import { adaptCommunityCodex, communityAuthorKey } from './community-codex.js';
 import { linkLabel, paintCommunityLinks, receivedWorks, visibleCommunityLinks } from './community-links.js';
@@ -19,7 +19,7 @@ import { copyEntry } from './copy.js';
 import { initWorkStats } from '../community/work-stats.js';
 import { lightboxImagePrompts, closeLightbox } from './lightbox.js';
 import {
-  COMMUNITY_CATEGORIES, COMMUNITY_PRESET_TAGS, LOCAL_UNKNOWN, MODEL_GROUPS, isLocalModel, modelChoiceLabel, resolveCommunityCategory,
+  LOCAL_UNKNOWN, isLocalModel, modelChoiceLabel, resolveCommunityCategory,
 } from '../community/constants.js';
 
 const $ = id => document.getElementById(id);
@@ -32,13 +32,18 @@ let filters = initialFilters();
 let categoriesExpanded = false;
 // 分区：常规 / NSFW 两区不混排（2026-12-06 维护者定）。不放进筛选，「清除筛选」「返回全部作品」不会把人带出 NSFW 区。
 let zone = 'sfw';
-const scrollerFadeObservers = new WeakMap();
+let mobileFade;
 const MOBILE_HUB_MEDIA = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
   ? window.matchMedia('(max-width: 600px)')
   : null;
 let desktopActionsHost = null;
 let actions;
 let active = false;
+let hubModule;
+let hubView;
+let loadingHub;
+let hubLoadFailed = false;
+let catalog;
 let previousBook;
 let seed = 0;
 let lightboxContext;
@@ -51,84 +56,29 @@ let returnNsfwTiles = [];
 let returnNsfwOpen = false;
 const singleArtistsByBook = new WeakMap();
 const artistNames = new WeakMap();
-const labels = { category: '分类', tag: '标签', model: '模型', artist: '画师', author: '作者', topic: '话题' };
 const DEFAULT_AVATAR_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>';
-const HUB_OFFLINE_ICON = '<svg class="ai-ico hub-state-ico" viewBox="0 0 24 24" aria-hidden="true">'
-  + '<path class="ic-tint" d="M6.8 18.5H17.4a3.8 3.8 0 0 0-.1-7.6 5.3 5.3 0 0 0-10.2-.2 4.1 4.1 0 0 0-.3 7.8Z"/>'
-  + '<path d="M9.5 5.7A5.3 5.3 0 0 1 17.3 10.5a3.8 3.8 0 0 1 3.3 6.1"/>'
-  + '<path d="M16.4 18.5H6.8a4.1 4.1 0 0 1-.5-8.15"/>'
-  + '<path d="m3.5 3.5 17 17"/>'
-  + '</svg>';
-const HUB_WARN_ICON = '<svg class="ai-ico hub-warn-ico" viewBox="0 0 24 24" aria-hidden="true">'
-  + '<path class="ic-tint" d="M10.3 4.4 2.7 17.5a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 4.4a2 2 0 0 0-3.4 0Z"/>'
-  + '<path d="M10.3 4.4 2.7 17.5a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 4.4a2 2 0 0 0-3.4 0Z"/>'
-  + '<path d="M12 9.2v4.6"/>'
-  + '<circle class="ic-solid" cx="12" cy="17.1" r="1.15"/>'
-  + '</svg>';
-const HUB_EMPTY_ICON = '<svg class="ai-ico hub-state-ico" viewBox="0 0 24 24" aria-hidden="true">'
-  + '<rect class="ic-tint" x="3.5" y="4.5" width="17" height="15" rx="3"/>'
-  + '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/>'
-  + '<circle cx="9" cy="10" r="1.6"/>'
-  + '<path d="m5 17.5 4.6-4.5a1.5 1.5 0 0 1 2.1 0l2.8 2.8"/>'
-  + '<path d="m13.5 14.8 1.5-1.5a1.5 1.5 0 0 1 2.1 0l2.4 2.4"/>'
-  + '</svg>';
-const HUB_RETRY_ICON = '<svg class="ai-ico hub-retry-ico" viewBox="0 0 24 24" aria-hidden="true">'
-  + '<path d="M20 12a8 8 0 1 1-2.35-5.65"/>'
-  + '<path d="M20 4.5v4.8h-4.8"/>'
-  + '</svg>';
 
 function isUnavailableCommunity(codex) {
   return Boolean(codex && (codex.communityStamp === 'unavailable' || (codex.dataNotice && !codex.entries?.length)));
 }
 
-function creatorAvatarHtml(entry, className) {
-  const avatar = entry?.authorAvatar || null;
-  const uid = entry?.authorUid || null;
+function creatorAvatar(entry) {
+  const avatar = entry?.authorAvatar;
+  const uid = entry?.authorUid;
   const name = String(entry?.author || '');
-  const initial = avatarInitial(name, uid);
-  if (avatar?.kind === 'image') {
-    const src = safeHttpUrl(avatar.src);
-    if (src) {
-      return '<span class="' + className + ' is-image" aria-hidden="true"><img src="' + esc(src) + '" alt="" loading="lazy" decoding="async"></span>';
-    }
-  }
-  if (avatar?.kind === 'preset') {
-    const preset = findAvatarPreset(avatar.preset) || AVATAR_PRESETS[0];
-    return '<span class="' + className + ' is-preset" style="--av-bg:' + preset.bg + ';--av-fg:' + preset.fg + '" aria-hidden="true">' + esc(initial) + '</span>';
-  }
-  if (uid && isDefaultDisplayName(name, uid)) {
-    return '<span class="' + className + ' is-default" aria-hidden="true">' + DEFAULT_AVATAR_ICON + '</span>';
-  }
-  return '<span class="' + className + '" aria-hidden="true">' + esc(initial) + '</span>';
+  return {
+    src: avatar?.kind === 'image' ? safeHttpUrl(avatar.src) : '',
+    preset: avatar?.kind === 'preset' ? findAvatarPreset(avatar.preset) || AVATAR_PRESETS[0] : null,
+    initial: avatarInitial(name, uid), isDefault: Boolean(uid && isDefaultDisplayName(name, uid)),
+  };
 }
 
-function popularAuthors(list) {
-  const groups = new Map();
-  for (const entry of list) {
-    const key = communityAuthorKey(entry);
-    if (!key || !entry.author) continue;
-    const current = groups.get(key);
-    if (current) current.count += 1;
-    else {
-      const uid = entry.authorUid || null;
-      groups.set(key, { key, name: entry.author, uid, note: uid ? '#' + uid : '(历史)', count: 1 });
-    }
-  }
-  const top = [...groups.values()]
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name) || (a.uid || 0) - (b.uid || 0))
-    .slice(0, 8);
-  const byName = new Map();
-  for (const item of top) {
-    const sameName = byName.get(item.name);
-    if (sameName) sameName.push(item);
-    else byName.set(item.name, [item]);
-  }
-  const showNote = new Set(top.filter(item => byName.get(item.name).length > 1));
-  // 附上身份后仍可能撞到另一人的完整昵称，撞到的项也显示身份。
-  for (const item of showNote) {
-    for (const match of byName.get(item.name + ' ' + item.note) || []) showNote.add(match);
-  }
-  return top.map(item => filterButton('author', item.key, item.name, showNote.has(item) ? item.note : '')).join('');
+function creatorAvatarHtml(entry, className) {
+  const { src, preset, initial, isDefault } = creatorAvatar(entry);
+  if (src) return '<span class="' + className + ' is-image" aria-hidden="true"><img src="' + esc(src) + '" alt="" loading="lazy" decoding="async"></span>';
+  if (preset) return '<span class="' + className + ' is-preset" style="--av-bg:' + preset.bg + ';--av-fg:' + preset.fg + '" aria-hidden="true">' + esc(initial) + '</span>';
+  if (isDefault) return '<span class="' + className + ' is-default" aria-hidden="true">' + DEFAULT_AVATAR_ICON + '</span>';
+  return '<span class="' + className + '" aria-hidden="true">' + esc(initial) + '</span>';
 }
 
 function names(entry) {
@@ -221,10 +171,12 @@ export function applyCommunityRouteState(urlState) {
 function syncMobileScrollFade(scroller) {
   if (!scroller || typeof IntersectionObserver !== 'function') return;
   if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('animation-timeline', 'scroll()')) return;
-  scrollerFadeObservers.get(scroller)?.disconnect();
   const first = scroller.firstElementChild;
   const last = scroller.lastElementChild;
+  if (mobileFade && mobileFade.first === first && mobileFade.last === last) return;
+  mobileFade?.observer.disconnect();
   if (!first || !last) {
+    mobileFade = null;
     scroller.classList.remove('more-start', 'more-end');
     return;
   }
@@ -235,15 +187,15 @@ function syncMobileScrollFade(scroller) {
   }, { root: scroller, threshold: 1, rootMargin: '1px' });
   observer.observe(first);
   observer.observe(last);
-  scrollerFadeObservers.set(scroller, observer);
+  mobileFade = { first, last, observer };
 }
 
 function revealMobileChip(el) {
-  if (!el || !el.closest?.('#communityMobileCats, #communityMobileSort')) return;
+  if (!el || !el.closest?.('#communityMobileSort')) return;
   try {
     el.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
   } catch {
-    const scroller = el.closest('#communityMobileCats, #communityMobileSort');
+    const scroller = el.closest('#communityMobileSort');
     if (!scroller) return;
     const pad = 20;
     const left = el.offsetLeft - pad;
@@ -343,9 +295,9 @@ function hasVerifiedParams(entry) {
   return entry.images?.some(item => item.params?.verified);
 }
 
-function hasActiveHubFilter() {
+function hasActiveHubFilter({ ignoreParams = false } = {}) {
   return Boolean(
-    filters.category || filters.tag || filters.author || filters.model || filters.artist || filters.topic || filters.params
+    filters.category || filters.tag || filters.author || filters.model || filters.artist || filters.topic || (!ignoreParams && filters.params)
   );
 }
 
@@ -360,17 +312,6 @@ function activeSpotlightEntry(entries, { hasActiveSearch = false } = {}) {
   }
   const featured = currentFeaturedPick(entries);
   return featured && (!filters.params || hasVerifiedParams(featured)) ? featured : null;
-}
-
-function syncMobileCount(count) {
-  const node = $('communityMobileCount');
-  if (!node) return;
-  const unit = zone === 'nsfw' ? '组 NSFW' : '组';
-  const html = '共 <b>' + count + '</b> ' + unit;
-  if (node._hubMarkup !== html) {
-    node.innerHTML = html;
-    node._hubMarkup = html;
-  }
 }
 
 function syncMobileSubmitHost() {
@@ -401,7 +342,7 @@ function syncMobileSubmitHost() {
 export function filterCommunityEntries(entries, codexId, options = {}) {
   if (codexId !== 'community') return entries;
   settleZone();
-  renderHub();
+  if (active) normalizeHubFilters();
   const collection = state.codex?.entries || entries;
   const received = filters.author && filters.received
     ? receivedWorks(collection.filter(e => zoneOf(e) === zone && communityAuthorKey(e) === filters.author)) : null;
@@ -414,7 +355,7 @@ export function filterCommunityEntries(entries, codexId, options = {}) {
     (!filters.topic || entry.communityTags?.includes(filters.topic)) &&
     (!filters.params || hasVerifiedParams(entry)) &&
     (filters.sort !== 'featured' || isFeaturedPick(entry)));
-  syncMobileCount(list.length);
+  renderHub(list);
   if (filters.sort === 'likes') list.sort((a,b) => b.likeCount - a.likeCount || newest(a,b));
   else if (filters.sort === 'featured') list.sort((a,b) => featuredTime(b) - featuredTime(a) || newest(a,b));
   else if (filters.sort === 'random') list.sort((a,b) => randomOrder(a.id) - randomOrder(b.id) || newest(a,b));
@@ -439,73 +380,12 @@ function visibleEntry(entry) {
   return entry && !isEntryAccessBlocked(entry) && !isContentBlocked(entry);
 }
 
-function button(label, attrs, note = '') {
-  const content = note ? '<span>' + esc(label) + '</span> <small>' + esc(note) + '</small>' : esc(label);
-  return '<button type="button" class="hub-chip ui-press" ' + attrs + ' aria-pressed="false">' + content + '</button>';
-}
-function filterButton(key, value, label = value, note = '') {
-  return button(label, 'data-hub-filter="' + key + '" data-value="' + esc(value) + '"', note);
-}
-function group(label, html, kind = 'tags') {
-  return html ? '<section class="hub-facet hub-facet-' + kind + '"><h3>' + esc(label) + '</h3><div>' + html + '</div></section>' : '';
-}
-function categoryTree(total, categoryCounts) {
-  const row = name => '<button type="button" class="hub-category ui-press" data-hub-filter="category" data-value="' + esc(name) +
-    '" aria-pressed="false"><span class="tw-name">' + esc(name || '全部') +
-    '</span><em>' + (name ? categoryCounts.get(name) || 0 : total) + '</em></button>';
-  return '<div class="tree-item" id="hubCategoryTree"><div class="hub-category-root">' +
-    '<button type="button" class="tw-arrow" data-hub-expand aria-controls="hubCategoryChildren">' +
-      '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
-      '<path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' + row('') +
-    '</div><div class="tree-children" id="hubCategoryChildren">' + COMMUNITY_CATEGORIES.map(row).join('') + '</div></div>';
-}
-function counts(list, listOf) {
-  const out = new Map();
-  for (const entry of list) for (const value of listOf(entry)) if (value) out.set(value, (out.get(value) || 0) + 1);
-  return out;
-}
-function popular(list, key, listOf) {
-  return [...counts(list, listOf)].sort((a,b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8)
-    .map(([value]) => filterButton(key, value)).join('');
-}
-// NovelAI 按版本从新到旧，本地模型按篇数、认不出底模的排最后；两个以上的本地家族前面再给一个「本地模型」总项。
-function modelFilters(list) {
-  const found = counts(list, models);
-  const chip = value => filterButton('model', value, modelFilterLabel(value), String(found.get(value) || 0));
-  const nai = MODEL_GROUPS[0].models.filter(model => found.has(model));
-  const rank = model => (model === LOCAL_UNKNOWN ? 1 : isLocalModel(model) ? 0 : 2);
-  const others = [...found.keys()].filter(model => !nai.includes(model))
-    .sort((a, b) => rank(a) - rank(b) || found.get(b) - found.get(a) || a.localeCompare(b));
-  if (others.filter(isLocalModel).length > 1) {
-    found.set(ALL_LOCAL, list.filter(entry => [...models(entry)].some(isLocalModel)).length);
-    others.unshift(ALL_LOCAL);
-  }
-  return [...nai, ...others].map(chip).join('');
-}
-function popularTags(list, excludeTopicTag = '') {
-  const tagCounts = counts(list, entry => entry.communityTags || []);
-  if (excludeTopicTag) tagCounts.delete(excludeTopicTag);
-  const preset = COMMUNITY_PRESET_TAGS.filter(tag => (tagCounts.get(tag) || 0) > 0);
-  const rest = [...tagCounts.entries()]
-    .filter(([tag]) => !preset.includes(tag))
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([tag]) => tag);
-  const picked = [...preset, ...rest].slice(0, 8);
-  if (filters.tag && !picked.includes(filters.tag)) picked.unshift(filters.tag);
-  return picked.map(tag => filterButton('tag', tag, '#' + tag)).join('');
-}
-
+// 灯箱里的来源与返图仍由原生模块绘制。
 function draw(node, markup) {
   if (!node || node._hubMarkup === markup) return;
   const focused = node.contains(document.activeElement) ? document.activeElement : null;
-  const scrollEl = node.querySelector?.('.hub-nav-body');
-  const scrollTop = scrollEl ? scrollEl.scrollTop : 0;
   node.innerHTML = markup;
   node._hubMarkup = markup;
-  if (scrollTop) {
-    const nextScrollEl = node.querySelector?.('.hub-nav-body');
-    if (nextScrollEl) nextScrollEl.scrollTop = scrollTop;
-  }
   const action = focused?.getAttributeNames().find(name => name.startsWith('data-') || name === 'href');
   if (action) {
     [...node.querySelectorAll('button, a, input')].find(el => el.getAttribute(action) === focused.getAttribute(action)
@@ -513,40 +393,31 @@ function draw(node, markup) {
   }
 }
 
-function drawPanel(lead, selector, markup) {
-  const panel = lead.querySelector(selector);
-  if (!panel) return;
-  draw(panel, markup);
-  panel.hidden = !markup;
+// 直达时跟书目并行，手动切入时跟公开列表并行。晚到的脚本只认当前页面和筛选条件。
+export function prepareCommunityHub() {
+  if (hubModule) return;
+  if (loadingHub) return loadingHub;
+  hubLoadFailed = false;
+  loadingHub = Promise.all([
+    import('../community/generated/vue-runtime.js'),
+    import('../community/generated/hub.js'),
+  ]).then(([, module]) => {
+    hubModule = module;
+  }, error => {
+    hubLoadFailed = true;
+    console.warn('绘集筛选加载失败', error?.name);
+  }).finally(() => {
+    loadingHub = null;
+    if (!active) return;
+    // 已经在浏览作品时，迟到的控件不能把视线下方的卡片推走。
+    const anchor = window.scrollY > 0 ? actions.captureMasonryAnchor() : null;
+    renderHub();
+    if (anchor) actions.restoreMasonryAnchor(anchor);
+  });
+  return loadingHub;
 }
 
-function zoneFacet(all) {
-  if (!zoneEnabled()) return '';
-  const locked = !state.allowNsfw;
-  const count = name => all.filter(entry => zoneOf(entry) === name).length;
-  return '<section class="hub-facet hub-facet-sort hub-zone-facet"><h3>分区</h3><div>' +
-    '<button type="button" class="hub-chip ui-press" data-hub-zone="sfw" aria-pressed="false">常规 <em>' + count('sfw') + '</em></button>' +
-    '<button type="button" class="hub-chip ui-press hub-zone-nsfw" data-hub-zone="nsfw" aria-pressed="false"' +
-      (locked ? ' data-locked title="' + esc(NSFW_LOCKED_MESSAGE) + '">' + LOCK_ICON + 'NSFW' : '>NSFW <em>' + count('nsfw') + '</em>') +
-    '</button></div></section>';
-}
-
-function mobileZoneChips() {
-  if (!zoneEnabled()) return '';
-  return '<button type="button" class="hub-chip ui-press" data-hub-zone="sfw" aria-pressed="false">常规</button>' +
-    '<button type="button" class="hub-chip ui-press hub-zone-nsfw" data-hub-zone="nsfw" aria-pressed="false"' +
-    (state.allowNsfw ? '>' : ' data-locked title="' + esc(NSFW_LOCKED_MESSAGE) + '">' + LOCK_ICON) + 'NSFW</button><i class="hub-mobile-sep" aria-hidden="true"></i>';
-}
-
-function renderHub() {
-  if (!active || !state.codex) return;
-  const nav = $('communityHubNav');
-  const lead = $('communityHubLead');
-  if (!nav || !lead) return;
-  settleZone();
-  const all = state.codex.entries.filter(visibleEntry);
-  const list = all.filter(entry => zoneOf(entry) === zone);
-  const categoryCounts = counts(list, entry => entry.path.slice(0, 1));
+function normalizeHubFilters() {
   const topic = zone === 'sfw' ? state.codex.topic : null;
   if (filters.topic && filters.topic !== topic?.tag) filters.topic = '';
   // 旧的普通标签链接可能正好指向本期征集，只保留一个入口和选中态。
@@ -556,172 +427,143 @@ function renderHub() {
   }
   const likes = state.codex.communityFeatures?.likes === true;
   if (!likes && filters.sort === 'likes') filters.sort = 'latest';
-  const sortChips = sorts.filter(([id]) => id !== 'likes' || likes).map(([id, label]) => filterButton('sort', id, label)).join('');
-  const unavailable = isUnavailableCommunity(state.codex);
-  const partial = !unavailable && Boolean(state.codex.dataNotice);
-  const emptySquare = !unavailable && !partial && !state.codex.entries.some(entry => zoneOf(entry) === zone);
-  document.body.classList.toggle('community-unavailable', unavailable);
-  document.body.classList.toggle('community-empty-square', emptySquare);
-  const navStatus = unavailable ? '<small class="is-unavailable">暂不可用</small>'
-    : partial ? '<small class="is-partial">部分可用</small>'
-    : zoneEnabled() ? '<small class="hub-zone-name">' + (zone === 'nsfw' ? 'NSFW 区' : '常规区') + '</small>' : '';
-  const refined = Object.keys(labels).some(key => Boolean(filters[key]));
-  const campaign = topic?.tag ? filterButton('topic', topic.tag, '本期 · #' + topic.tag) : '';
-  draw(nav, '<header class="hub-nav-head"><h2>社区绘集</h2>' + navStatus + '</header>' +
-    '<div class="hub-nav-body">' +
-      zoneFacet(all) + group('流式排序', sortChips, 'sort') +
-      '<label class="hub-params set-row" title="仅显示含原图生成参数的作品（含重绘、放大），可与其他筛选组合">' +
-        '<span aria-hidden="true">✦</span>仅看含原图参数' +
-        '<span class="switch live"><input type="checkbox" role="switch" data-hub-filter="params"><i></i></span>' +
-      '</label>' +
-      group('内容分类', categoryTree(list.length, categoryCounts), 'categories') +
-      group('模型', modelFilters(list)) + group('话题标签', campaign + popularTags(list, topic?.tag)) +
-      group('常见画师', popular(list, 'artist', names)) + group('活跃创作者', popularAuthors(list)) +
-    '</div>' +
-    '<footer class="hub-nav-foot"><button type="button" class="hub-mine ui-press" data-my-submissions-open><span>我的投稿</span><span class="hub-mine-arrow" aria-hidden="true">↗</span></button></footer>');
-  const featured = currentFeaturedPick(list);
-  const activeFilters = Object.keys(labels).filter(key => filters[key] && key !== 'author').map(key => esc(key === 'model' ? modelFilterLabel(filters.model) : filters[key]));
-  if (filters.params) activeFilters.push('含原图参数');
-  const creatorAll = filters.author ? all.filter(e => communityAuthorKey(e) === filters.author) : [];
-  const creator = creatorAll.filter(entry => zoneOf(entry) === zone);
-  const urls = [...new Set(creatorAll.map(entry => safeHttpUrl(entry.authorUrl)).filter(Boolean))];
-  const mobileSortEl = $('communityMobileSort');
-  draw(mobileSortEl, mobileZoneChips() + sortChips);
-  syncMobileScrollFade(mobileSortEl);
+}
+
+// 侧栏计数来自整个可见分区，不随条件变化。换书、换区、撤权和屏蔽变化均丢弃旧快照。
+function hubCatalog(topic) {
+  const entries = state.codex.entries;
+  const revision = blockingRevision();
+  const { allowNsfw, allowR18g } = state;
+  if (catalog && catalog.entries === entries && catalog.zone === zone && catalog.revision === revision
+      && catalog.allowNsfw === allowNsfw && catalog.allowR18g === allowR18g && catalog.tag === topic?.tag) return catalog;
+  const all = entries.filter(visibleEntry);
+  const list = all.filter(entry => zoneOf(entry) === zone);
+  const safe = zone === 'sfw' ? list.length : all.length - list.length;
+  catalog = {
+    entries, zone, revision, allowNsfw, allowR18g, tag: topic?.tag, all, list, safe,
+    participating: topic?.tag ? list.filter(entry => entry.communityTags?.includes(topic.tag)).length : 0,
+    facets: hubModule.buildHubFacets(list, { models, names, modelFilterLabel, topic: topic?.tag }),
+  };
+  return catalog;
+}
+
+function creatorHeader(all, likes) {
+  if (!filters.author) return null;
+  const total = all.filter(e => communityAuthorKey(e) === filters.author);
+  if (!total.length) return null;
+  const works = total.filter(entry => zoneOf(entry) === zone);
+  const entry = works[0] || total[0];
+  const name = entry.author || '匿名';
+  let url = safeHttpUrl(entry.authorUrl);
+  if (!entry.authorUid) {
+    const urls = new Set(total.map(item => safeHttpUrl(item.authorUrl)).filter(Boolean));
+    url = urls.size === 1 ? [...urls][0] : '';
+  }
+  return {
+    name, url, avatar: creatorAvatar(entry), legacy: !entry.authorUid,
+    uid: entry.authorUid && !isDefaultDisplayName(name, entry.authorUid) ? entry.authorUid : null,
+    count: works.length, likes: likes ? works.reduce((sum, item) => sum + item.likeCount, 0) : null,
+    received: receivedWorks(works).size,
+    // 另一区的作品只给出入口。关掉分区或收回权限后不暴露隐藏计数。
+    other: zoneEnabled() ? total.length - works.length : 0,
+  };
+}
+
+// 仅选参数时仍可展示符合条件的精选，和列表置尾的条件并不相同。
+function canShowSpotlight() {
+  return filters.sort === 'latest' && !hasActiveHubFilter({ ignoreParams: true })
+    && !state.query && !state.searchFilterValues?.length && !state.activePath?.length;
+}
+
+function spotlight(list) {
+  if (!canShowSpotlight()) return null;
+  const entry = currentFeaturedPick(list);
+  if (!entry || (filters.params && !hasVerifiedParams(entry))) return null;
+  const index = entry.coverIndex || 0;
+  const params = entry.images?.[index]?.params;
+  const verified = params?.verified === true;
+  const paramFeature = params?.derived === 'inpaint' ? '重绘原图含参数'
+    : params?.derived === 'upscale' ? '放大原图含参数' : '原图含生成参数';
+  return {
+    id: entry.id, title: entry.title, cover: safeHttpUrl(entry.image), verified,
+    author: entry.author, authorKey: communityAuthorKey(entry), avatar: creatorAvatar(entry),
+    url: safeHttpUrl(entry.authorUrl), tags: lightboxImagePrompts(entry, entry.images, index).tags,
+    features: [entry.model, verified && paramFeature,
+      entry.perImagePrompts && entry.images?.length > 1 && entry.images.length + ' 张套图逐图留参'].filter(Boolean),
+  };
+}
+
+function hubNotice() {
+  const reason = state.codex.dataNotice;
+  if (isUnavailableCommunity(state.codex)) return { kind: 'unavailable', reason, canReturn: Boolean(returnBook().meta) };
+  if (reason) return { kind: 'partial', reason };
+  if (!state.codex.entries.some(entry => zoneOf(entry) === zone)) return { kind: 'empty', adult: zone === 'nsfw' };
+  return null;
+}
+
+// 极慢网络下仍能浏览作品。占位只读当前可见结果，不渲染未验证的内容。
+function renderPendingHub(lead, entries) {
+  lead.setAttribute('aria-busy', String(!hubLoadFailed));
+  if (hubLoadFailed && lead.querySelector('[data-hub-reload]')) return;
+  const status = document.createElement('div');
+  status.setAttribute('role', hubLoadFailed ? 'alert' : 'status');
+  if (hubLoadFailed) {
+    status.className = 'hub-notice is-partial';
+    status.textContent = '绘集筛选加载失败';
+    const reload = document.createElement('button');
+    reload.type = 'button';
+    reload.className = 'hub-chip hub-notice-retry ui-press';
+    reload.dataset.hubReload = '';
+    reload.textContent = '刷新页面';
+    status.append(reload);
+  } else {
+    status.className = 'hub-loading';
+    status.textContent = '正在加载绘集筛选…';
+    const topic = zone === 'sfw' && state.codex.topic;
+    status.classList.toggle('has-topic', Boolean(topic?.tag && topic.title && !filters.author));
+    status.classList.toggle('has-creator', Boolean(filters.author));
+    status.classList.toggle('has-pick', canShowSpotlight() && entries.some(e => e.featured && e.image));
+  }
+  lead.replaceChildren(status);
+}
+
+function renderHub(entries = state.list) {
+  if (!active || state.codex?.id !== 'community') return;
+  const nav = $('communityHubNav');
+  const lead = $('communityHubLead');
+  if (!nav || !lead) return;
+  if (!hubModule) return renderPendingHub(lead, entries);
+  const topic = zone === 'sfw' ? state.codex.topic : null;
+  const { all, list, safe, facets, participating } = hubCatalog(topic);
+  const likes = state.codex.communityFeatures?.likes === true;
+  const notice = hubNotice();
+  document.body.classList.toggle('community-unavailable', notice?.kind === 'unavailable');
+  document.body.classList.toggle('community-empty-square', notice?.kind === 'empty');
+  const modelLabel = filters.model && modelFilterLabel(filters.model);
+  const activeFilters = [filters.category, filters.tag, modelLabel, filters.artist, filters.topic, filters.params && '含原图参数'].filter(Boolean);
+  const creator = creatorHeader(all, likes);
+  const campaign = !creator && topic?.tag && topic.title ? { title: topic.title, count: participating } : null;
+  const zones = zoneEnabled() ? {
+    current: zone, lock: state.allowNsfw ? '' : NSFW_LOCKED_MESSAGE,
+    safe, adult: all.length - safe,
+  } : null;
+  if (!hubView) {
+    lead.removeAttribute('aria-busy');
+    hubView = hubModule.mountHub(nav, lead);
+  }
+  hubView.update({
+    filters: { ...filters }, total: list.length, topic: topic?.tag, notice, zones, zone,
+    sorts: sorts.filter(([id]) => id !== 'likes' || likes), facets, count: entries.length,
+    modelLabel, drawerOpen: !$('sidebar').classList.contains('closed'),
+    labels: activeFilters, showFilters: Boolean(activeFilters.length || (filters.author && !creator)),
+    creator, campaign, spotlight: spotlight(list),
+  });
+  syncMobileScrollFade($('communityMobileSort'));
   syncMobileSubmitHost();
-  const drawerBtn = lead.querySelector('[data-hub-drawer]');
-  if (drawerBtn) {
-    drawerBtn.setAttribute('aria-expanded', String(!$('sidebar').classList.contains('closed')));
-    const rawLabels = [
-      filters.category,
-      filters.topic && ('#' + filters.topic),
-      filters.tag && ('#' + filters.tag),
-      filters.model && modelFilterLabel(filters.model),
-      filters.artist,
-      filters.params && '含参数',
-    ].filter(Boolean);
-    const drawerLabel = drawerBtn.querySelector('[data-hub-drawer-label]');
-    const summaryText = rawLabels.length
-      ? rawLabels[0] + (rawLabels.length > 1 ? ' +' + (rawLabels.length - 1) : '')
-      : '分类 · 筛选';
-    if (drawerLabel) drawerLabel.textContent = summaryText;
-    else drawerBtn.textContent = summaryText;
-    drawerBtn.classList.toggle('is-filtered', rawLabels.length > 0);
-  }
-  const mobileClearBtn = lead.querySelector('.hub-mobile-clear');
-  if (mobileClearBtn) mobileClearBtn.hidden = !(activeFilters.length || filters.author);
-  let creatorMarkup = '', topicMarkup = '', spotlightMarkup = '';
-  if (creatorAll.length) {
-    const sample = creator[0] || creatorAll[0];
-    const isAccount = Boolean(sample.authorUid);
-    const displayName = sample.author || '匿名';
-    const showUid = isAccount && !isDefaultDisplayName(displayName, sample.authorUid);
-    const liked = likes ? ' · 累计喜欢 ' + creator.reduce((sum, item) => sum + item.likeCount, 0) : '';
-    const received = receivedWorks(creator).size;
-    const viewTabs = '<div class="hub-creator-views" role="group" aria-label="作者作品与返图">' +
-      '<button type="button" class="hub-chip ui-press" data-hub-received="0" aria-pressed="' + !filters.received + '">发布的作品</button>' +
-      '<button type="button" class="hub-chip ui-press" data-hub-received="1" aria-pressed="' + filters.received + '">收到的返图 ' + received + '</button></div>';
-    const profileUrl = isAccount ? safeHttpUrl(sample.authorUrl) : (urls.length === 1 ? urls[0] : '');
-    const countCopy = (isAccount ? '' : '历史署名 · ') + (zone === 'nsfw' ? '在 NSFW 区公开 ' : '已公开 ') + creator.length + ' 组作品' + liked;
-    // 另一区的作品只给出入口，不混进来。常规区里没开 NSFW 时 all 里本来就没有 NSFW 作品。
-    const otherZone = zone === 'nsfw' ? 'sfw' : 'nsfw';
-    const other = zoneEnabled() ? creatorAll.length - creator.length : 0;
-    const cross = other ? '<button type="button" class="hub-chip ui-press hub-cross' + (otherZone === 'nsfw' ? ' is-to-nsfw' : '') +
-      '" data-hub-zone="' + otherZone + '" data-keep-author>TA 在' + (otherZone === 'nsfw' ? ' NSFW 区' : '常规区') + '还有 ' + other + ' 组 →</button>' : '';
-    creatorMarkup = creatorAvatarHtml(sample, 'hub-avatar') + '<div><div class="hub-creator-head"><h2>' + esc(displayName) +
-      '</h2>' + (showUid ? '<span class="hub-creator-uid">#' + sample.authorUid + '</span>' : '') +
-      '</div><small>' + countCopy + '</small></div><div class="hub-creator-tools">' + cross +
-      (profileUrl ? '<a class="hub-chip ui-press" href="' + esc(profileUrl) + '" target="_blank" rel="noopener">创作者主页 ↗</a>' : '') +
-      '<button type="button" class="hub-chip ui-press" data-hub-reset>返回全部作品</button></div>' + viewTabs;
-  } else if (topic?.tag && topic.title) {
-    const participating = list.filter(entry => entry.communityTags?.includes(topic.tag)).length;
-    topicMarkup = '<div class="hub-topic-copy"><strong class="hub-topic-pill">#本期征集' +
-      (topic.tag === topic.title ? '' : ' · ' + esc(topic.tag)) + '</strong><b>' + esc(topic.title) + '</b><small>已有 ' +
-      participating + ' 组作品参与</small></div><div class="hub-topic-tools">' + filterButton('topic', topic.tag, '只看本期作品') +
-      '<button type="button" class="hub-primary ui-press" data-hub-join>＋ 参与本期投稿</button></div>';
-  }
-  if (featured && (!filters.params || hasVerifiedParams(featured)) && !refined && !state.query && !state.searchFilterValues?.length && !state.activePath?.length && filters.sort === 'latest') {
-    const cover = safeHttpUrl(featured.image);
-    const coverPrompts = lightboxImagePrompts(featured, featured.images, featured.coverIndex || 0);
-    const credit = safeHttpUrl(featured.authorUrl);
-    const featuredAuthorKey = communityAuthorKey(featured);
-    const coverParams = featured.images?.[featured.coverIndex || 0]?.params;
-    const verified = coverParams?.verified === true;
-    const paramFeature = coverParams?.derived === 'inpaint' ? '重绘原图含参数'
-      : coverParams?.derived === 'upscale' ? '放大原图含参数' : '原图含生成参数';
-    const features = [featured.model, verified && paramFeature,
-      featured.perImagePrompts && featured.images?.length > 1 && featured.images.length + ' 张套图逐图留参'].filter(Boolean);
-    spotlightMarkup = '<button type="button" class="hub-spot-image" data-hub-open="' + esc(featured.id) + '">' +
-      (cover ? '<img src="' + esc(cover) + '" alt="' + esc(featured.title) + '">' : '') + '<b>精选</b></button><div class="hub-spot-copy">' +
-      '<small><strong><span lang="en" class="hub-spot-en">TODAY · COMMUNITY PICK · </span>' + (zone === 'nsfw' ? '今日 NSFW 精选' : '今日共创精选') + '</strong>' + features.map(s => '<span>' + esc(s) + '</span>').join('') + '</small><h2>' + esc(featured.title) + '</h2>' +
-      (coverPrompts.tags ? '<p><span>' + esc(coverPrompts.tags) + '</span></p>' : '') + '<footer><div class="hub-spot-author">' +
-      (featured.author && featuredAuthorKey ? '<button type="button" class="hub-author-chip ui-press" data-hub-filter="author" data-value="' + esc(featuredAuthorKey) +
-        '">' + creatorAvatarHtml(featured, 'hub-chip-avatar') + '<span>' + esc(featured.author) + '</span></button>' : '<span>匿名投稿</span>') +
-      (credit ? '<a href="' + esc(credit) + '" target="_blank" rel="noopener">主页 ↗</a>' : '') +
-      '</div><div class="hub-spot-tools">' + (coverPrompts.tags ? '<button type="button" class="hub-chip ui-press" data-hub-copy="' + esc(featured.id) + '">复制提示词</button>' : '') +
-      '<button type="button" class="hub-primary ui-press" data-hub-open="' + esc(featured.id) + '">' +
-      (verified ? '拆解与原图' : '查看详情') + '</button></div></footer></div>';
-  }
-  drawPanel(lead, '.hub-creator', creatorMarkup);
-  drawPanel(lead, '.hub-topic', topicMarkup);
-  drawPanel(lead, '.hub-spotlight', spotlightMarkup);
-  drawPanel(lead, '.hub-active', activeFilters.length || (filters.author && !creatorAll.length) ? activeFilters.join(' / ') +
-    '<button type="button" class="hub-chip ui-press" data-hub-reset>清除筛选</button>' : '');
-  let notice = '';
-  if (unavailable) {
-    const returnTarget = returnBook();
-    const reason = state.codex.dataNotice || '共创内容暂时无法更新，请稍后重试。';
-    notice = '<div class="hub-state-emblem is-danger" aria-hidden="true">' + HUB_OFFLINE_ICON + '</div>' +
-      '<span class="hub-state-kicker"><i aria-hidden="true"></i>社区绘集 · 暂不可用</span>' +
-      '<h2 class="hub-state-title">共创内容暂时无法加载</h2>' +
-      '<p class="hub-state-desc">' + esc(reason) + '</p>' +
-      '<p class="hub-state-hint">可能是网络波动或共创服务短暂繁忙，其它常规法典仍可照常浏览。</p>' +
-      '<div class="hub-state-actions">' +
-        '<button type="button" class="hub-primary hub-state-btn ui-press" data-hub-retry>' + HUB_RETRY_ICON + '<span>重新加载</span></button>' +
-        (returnTarget.meta ? '<button type="button" class="hub-chip hub-state-btn ui-press" data-hub-return-atlas>返回法典库</button>' : '') +
-      '</div>';
-  } else if (partial) {
-    notice = '<div class="hub-notice-copy">' +
-        '<span class="hub-notice-ico" aria-hidden="true">' + HUB_WARN_ICON + '</span>' +
-        '<div class="hub-notice-text"><strong>部分共创内容暂未加载</strong><span>' + esc(state.codex.dataNotice) + '</span></div>' +
-      '</div>' +
-      '<button type="button" class="hub-chip hub-notice-retry ui-press" data-hub-retry>' + HUB_RETRY_ICON + '<span>重试</span></button>';
-  } else if (emptySquare) {
-    notice = '<div class="hub-state-emblem is-accent" aria-hidden="true">' + HUB_EMPTY_ICON + '</div>' +
-      (zone === 'nsfw' ? '<h2 class="hub-state-title">NSFW 区还没有公开作品</h2>' +
-        '<p class="hub-state-desc">NSFW 区只收登录账号的投稿。</p>'
-        : '<h2 class="hub-state-title">广场还没有公开作品</h2>' +
-        '<p class="hub-state-desc">还没有可展示的共创作品，欢迎分享你的第一组提示词与例图。</p>') +
-      '<div class="hub-state-actions">' +
-        '<button type="button" class="hub-primary hub-state-btn ui-press" data-open-submit>＋ 投第一组作品</button>' +
-      '</div>';
-  }
-  const noticePanel = lead.querySelector('.hub-notice');
-  if (noticePanel) {
-    noticePanel.classList.toggle('is-unavailable', unavailable);
-    noticePanel.classList.toggle('is-partial', partial);
-    noticePanel.classList.toggle('is-empty', emptySquare);
-    if (unavailable) noticePanel.setAttribute('role', 'alert');
-    else if (partial) noticePanel.setAttribute('role', 'status');
-    else noticePanel.removeAttribute('role');
-  }
-  drawPanel(lead, '.hub-notice', notice);
-  // 筛选只更新按下状态，让指针回弹、Tab 焦点和手机横向滚动都留在原控件。
-  nav.querySelector('[data-hub-filter="params"]').checked = filters.params;
+  // 复用法典目录的展开动画、inert 与键盘语义，筛选时不重播。
   const tree = $('hubCategoryTree');
-  if (tree.querySelector('[data-hub-expand]').getAttribute('aria-expanded') !== String(categoriesExpanded)) {
+  if (tree && tree.querySelector('[data-hub-expand]').getAttribute('aria-expanded') !== String(categoriesExpanded)) {
     setTreeBranchExpanded(tree, categoriesExpanded, { animate: false });
-  }
-  for (const region of [nav, lead]) {
-    for (const el of region.querySelectorAll('[data-hub-filter][aria-pressed]')) {
-      const key = el.dataset.hubFilter;
-      const pressed = String(filters[key] === el.dataset.value);
-      if (el.getAttribute('aria-pressed') !== pressed) el.setAttribute('aria-pressed', pressed);
-    }
-    for (const el of region.querySelectorAll('[data-hub-zone][aria-pressed]')) {
-      const pressed = String(el.dataset.hubZone === zone);
-      if (el.getAttribute('aria-pressed') !== pressed) el.setAttribute('aria-pressed', pressed);
-    }
   }
 }
 
@@ -766,9 +608,17 @@ function showView(value) {
   // 常规换书由 ResizeObserver 跟随最终宽度；同宽切换模式也要移动高亮。
   if (modeChanged) requestAnimationFrame(placeModeIndicator);
   for (const id of ['communityHubLead', 'communityHubNav']) if ($(id)) $(id).hidden = !active;
-  syncMobileSubmitHost();
-  if (active) renderHub();
-  else document.body.classList.remove('community-unavailable', 'community-empty-square', 'community-zone-nsfw');
+  // 进入时等 applyFilter 套用路由再绘制。离开时先把投稿入口移回桌面，避免被一起卸载。
+  if (!active && modeChanged) {
+    syncMobileSubmitHost();
+    mobileFade?.observer.disconnect();
+    mobileFade = null;
+    if (hubView) hubView.unmount();
+    else $('communityHubLead')?.replaceChildren();
+    catalog = null;
+    hubView = null;
+    document.body.classList.remove('community-unavailable', 'community-empty-square', 'community-zone-nsfw');
+  }
 }
 
 async function browse() {
@@ -787,7 +637,6 @@ function setZone(next, { keepAuthor = false, focus = false } = {}) {
     filters = { ...filters, tag: '', model: '', artist: '', topic: '', author: keepAuthor ? filters.author : '',
       received: keepAuthor && filters.received };
   }
-  renderHub();
   actions.applyFilter({ resetScroll: true });
   actions.syncUrlState?.({ historyMode: 'replace', transition: 'filter' });
   if (focus && (document.activeElement === document.body || !document.activeElement?.isConnected)) {
@@ -836,6 +685,7 @@ async function followWorkLink(el) {
 async function hubClick(event) {
   const el = event.target.closest?.('button, a, input[data-hub-filter]');
   if (!el) return;
+  if (el.hasAttribute('data-hub-reload')) return location.reload();
   if (el.hasAttribute('data-hub-expand')) {
     categoriesExpanded = !categoriesExpanded;
     setTreeBranchExpanded($('hubCategoryTree'), categoriesExpanded);
@@ -919,9 +769,8 @@ async function hubClick(event) {
     return;
   } else if (el.hasAttribute('data-hub-drawer')) return $('menuBtn')?.click();
   else return;
-  renderHub();
-  revealMobileChip(el);
   actions.applyFilter({ resetScroll: true });
+  revealMobileChip(el);
   actions.syncUrlState?.({ historyMode: pushHistory ? 'push' : 'replace', transition: 'filter' });
   if (hadFocus && !el.isConnected && document.activeElement === document.body) {
     const next = $('communityHubLead').querySelector('.hub-creator [data-hub-reset]') ||
@@ -935,6 +784,12 @@ export function initCommunityHub(options) {
   if (actions) return;
   actions = options;
   initWorkStats();
+  // 只预热较大的共享运行时。真正切入后优先发作品请求，避免两份脚本一起抢弱网带宽。
+  $('communityHubEntry')?.addEventListener('pointerdown', event => {
+    if (!active && !hubModule && event.button === 0) {
+      void import('../community/generated/vue-runtime.js').catch(() => {});
+    }
+  }, { passive: true });
   MOBILE_HUB_MEDIA?.addEventListener?.('change', syncMobileSubmitHost);
   syncMobileSubmitHost();
   const rail = $('communityModeRail');
@@ -960,7 +815,7 @@ export function initCommunityHub(options) {
   document.addEventListener('atlas:community-view', e => showView(e.detail.active));
   document.addEventListener('click', event => { void hubClick(event).catch(() => toast('暂时无法打开共创内容', '!')); });
   document.addEventListener('community:updated', event => {
-    renderHub();
+    if (event?.detail?.likesOnly && filters.author) renderHub();
     if (!event?.detail?.likesOnly && lightboxContext) void updateReturns(lightboxContext, true);
   });
   document.addEventListener('community:owner-changed', () => { void actions.refresh({ afterCurrent: true }); });
@@ -979,7 +834,6 @@ export function initCommunityHub(options) {
     zone = next;
     const author = filters.author === communityAuthorKey(entry) ? filters.author : '';
     filters = { ...filters, tag: '', model: '', artist: '', topic: '', author, received: Boolean(author && filters.received) };
-    renderHub();
     actions.applyFilter({ resetScroll: true });
   });
   document.addEventListener('community:clear-detail', clearReturns);

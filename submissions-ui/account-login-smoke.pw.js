@@ -27,7 +27,7 @@ async page => {
     tab.on('pageerror', err => errors.push(err.message));
     tab.on('request', r => {
       const path = new URL(r.url()).pathname;
-      if (/\/(generated|dist)\/(account|vue-runtime|composer|my-submissions)(-[a-f0-9]{8})?\.js$/.test(path)) loads.push(path);
+      if (/\/(generated|dist)\/(hub|account|vue-runtime|composer|my-submissions)(-[a-f0-9]{8})?\.js$/.test(path)) loads.push(path);
     });
     await tab.route('**/api/account/me', r => r.fulfill({ status: 401, json: { code: 'SIGNED_OUT' } }));
     await tab.route('**/api/account/code', r => {
@@ -46,9 +46,11 @@ async page => {
     try {
       await tab.goto(url.origin + '/?c=community');
       await tab.locator('[data-more="login"]').waitFor({ state: 'attached' });
-      check(!loads.length, '打开绘集提前加载 Vue 或业务面板');
+      await tab.locator('#communityHubNav .hub-params').waitFor({ state: 'attached' });
+      check(loads.length === 2 && loads.some(p => p.includes('/hub')) && loads.some(p => p.includes('/vue-runtime')),
+        '打开绘集时只应加载筛选组件与共享 Vue ' + loads);
       await open();
-      check(loads.length === 2 && loads.some(p => p.includes('vue-runtime')), '登录应只加载账号面板与 Vue ' + loads);
+      check(loads.length === 3 && loads[2].includes('/account'), '登录时只应新增账号面板 ' + loads);
       check((await layers()).join() === 'accountDialog', '登录不应叠加更多菜单历史');
       const received = panel.getByRole('button', { name: '输入已收到的验证码' });
       check(!await received.count(), '普通登录不应显示本机预览入口');

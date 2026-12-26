@@ -136,6 +136,7 @@ export async function ensureDialogs() { throw new Error('本地版不提供投�
     "community-refresh.js": """export function replaceCommunityEntries(view) { return view; }
 """,
     "community-hub.js": """export function initCommunityHub() {}
+export function prepareCommunityHub() {}
 export async function prepareCommunityArtists() {}
 export function captureCommunityRouteState() { return {}; }
 export function applyCommunityRouteState() {}
