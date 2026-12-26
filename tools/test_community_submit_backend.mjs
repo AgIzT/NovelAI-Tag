@@ -222,6 +222,35 @@ let modelsId;
   assert.equal(rec.images[1].params, undefined, '作者自己选模型不算读到参数');
   console.log('  ok  submit: 模型以图为准、作者可补填');
 }
+{
+  // 只有放大工作流：认得出是 ComfyUI，认不出底模
+  const upscale = JSON.stringify({
+    1: { class_type: 'LoadImage', inputs: { image: 'base.png' } },
+    2: { class_type: 'UpscaleModelLoader', inputs: { model_name: '4x-UltraSharp.pth' } },
+    3: { class_type: 'ImageUpscaleWithModel', inputs: { upscale_model: ['2', 0], image: ['1', 0] } },
+    4: { class_type: 'SaveImage', inputs: { filename_prefix: 'out', images: ['3', 0] } },
+  });
+  const res = await submitPost(submitContext({ prompt: 'upscaled' }, [
+    { thumb: makeJpg(), orig: makePng({ texts: { prompt: upscale } }), meta: { model: 'Krea2', modelBy: 'author' } },
+    { thumb: makeJpg(), orig: makePng({ texts: { prompt: upscale } }), meta: { model: '本地模型' } },
+    { thumb: makeJpg(), orig: makePng({ texts: { prompt: upscale } }), meta: { model: 'made up', modelBy: 'author' } },
+  ]));
+  const { id } = await res.json();
+  assert.equal(res.status, 201);
+  const of = im => [im.model, im.modelBy, im.params?.verified];
+  let rec = await pendingRecord(id);
+  assert.deepEqual(rec.images.map(of), [['Krea2', 'author', true], ['本地模型', undefined, true], ['本地模型', undefined, true]]);
+  assert.equal(rec.model, 'Krea2');
+  const recheck = model => adminPost(adminContext('POST', 'params', { id, imageIndex: 0, model,
+    params: { source: 'ComfyUI', via: 'text', verified: true } }));
+  assert.equal((await recheck('本地模型')).status, 200);
+  rec = await pendingRecord(id);
+  assert.deepEqual(of(rec.images[0]), ['Krea2', 'author', true], '复检仍认不出底模时，不覆盖作者选的');
+  assert.equal((await recheck('Anima')).status, 200);
+  rec = await pendingRecord(id);
+  assert.deepEqual(of(rec.images[0]), ['Anima', undefined, true]);
+  console.log('  ok  submit: 认不出底模时用作者选的');
+}
 
 // ---- 3. 伪造 text 声明（服务端读不到）→ 参数被丢弃 ----
 {

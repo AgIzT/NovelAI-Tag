@@ -1,11 +1,11 @@
 import { cleanLine, err, imagePromptFields, LIMITS, normImageParams } from './_lib.js';
-import { isKnownModel } from '../site/assets/community/constants.js';
+import { LOCAL_UNKNOWN, isKnownModel } from '../site/assets/community/constants.js';
 
 export const invalidRoles = roles => roles != null && (!Array.isArray(roles) || roles.length > 12 || roles.some(item =>
     !item || typeof item !== 'object' || String(item.prompt || '').length > LIMITS.prompt || String(item.negative || '').length > LIMITS.negative));
 
 // 服务端亲自解析文本块/EXIF（image.parsed），命中即为已验证参数；逐图提示词以作者填的为准，没填用读到的。
-// 模型相反：图里读到了就以图为准，读不到才用作者选的。
+// 模型相反：图里认得出就以图为准，读不到或只认出是本地出图时才用作者选的。
 export function applyParams(image, own, i) {
   const parsed = image.parsed;
   if (parsed) {
@@ -35,7 +35,10 @@ export function applyParams(image, own, i) {
       characterPrompts: declared.characterPrompts ?? parsed.characterPrompts ?? [],
     }));
   }
-  if (parsed?.model) Object.assign(image, { model: parsed.model, checkpoint: parsed.checkpoint });
+  const picked = isKnownModel(model) && model !== LOCAL_UNKNOWN;
+  if (parsed?.model && !(parsed.model === LOCAL_UNKNOWN && picked)) {
+    Object.assign(image, { model: parsed.model, checkpoint: parsed.checkpoint });
+  }
   else if (isKnownModel(model)) {
     // 隐写参数只有浏览器读得到，模型也跟着它走；其余都算作者自己选的。
     const read = image.params?.via === 'stealth' && !modelBy;

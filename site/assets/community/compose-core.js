@@ -1,4 +1,4 @@
-import { DEFAULT_COMMUNITY_CATEGORY, LIMITS, isKnownModel } from './constants.js';
+import { DEFAULT_COMMUNITY_CATEGORY, LIMITS, LOCAL_UNKNOWN, isKnownModel } from './constants.js';
 
 const STYLE_BOILERPLATE_RE = /^(?:masterpiece|best quality|amazing quality|great quality|high quality|very aesthetic|aesthetic|absurdres|highres|high resolution|ultra-detailed|ultra detailed|highly detailed|extremely detailed|detailed|no text|newest|recent|mid|old|early|year \d{4}|source anime|official art|official style|digital painting|illustration|2d illustration|high complexity|ultra complexity|medium complexity|location|character|solo|1girl|1boy|2girls|2boys|girl|boy|small breasts|medium breasts|large breasts|safe|sfw|nsfw)$/i;
 
@@ -46,6 +46,9 @@ export function homepage(value) {
   } catch { return ''; }
 }
 
+// 图里认得出的模型。「本地模型」只说明是本地出图，认不出底模。
+const knownModel = meta => meta?.model && meta.model !== LOCAL_UNKNOWN ? meta.model : '';
+
 export function imageDraft(file, meta, context = {}) {
   const prompt = String(meta?.prompt || context.prompt || '');
   const negative = String(meta?.negative ?? context.negative ?? '');
@@ -54,12 +57,14 @@ export function imageDraft(file, meta, context = {}) {
     prompt, negative, characterPrompts: structuredClone(characterPrompts),
     title: String(file.name || '').replace(/\.[a-z0-9]+$/i, '').slice(0, LIMITS.title),
     category: suggestCategory(prompt, characterPrompts), nsfw: false,
-    model: meta?.model || '', checkpoint: meta?.checkpoint || '', detected: meta, requestKey: crypto.randomUUID(), submitted: false,
+    model: knownModel(meta), checkpoint: meta?.checkpoint || '', detected: meta, requestKey: crypto.randomUUID(), submitted: false,
   };
 }
 
-// 图里读不到模型的，作者可以自己选；读到了就以图为准。
-export const canPickModel = item => item.editableModel || !item.detected?.model;
+// 图里读不到模型或认不出底模的，由作者自己选；认得出就以图为准。
+export const canPickModel = item => item.editableModel || !knownModel(item.detected);
+// 作者选「不指定」时，仍报图里读到的「本地模型」。
+const sentModel = item => item.model || (item.detected?.model === LOCAL_UNKNOWN ? LOCAL_UNKNOWN : '');
 // 没选和明确选了「不指定」都不传模型名，只在当前图片的草稿中区分两者。
 export const needsModelChoice = item => canPickModel(item) && !item.model && !item.modelUnspecified;
 
@@ -80,7 +85,7 @@ export function submissionBody(group, details) {
   const fd = new FormData();
   const fields = {
     title: details.title, prompt: first.prompt, negative: first.negative, characterPrompts: JSON.stringify(first.characterPrompts),
-    model: first.model, category: details.category, comment: details.comment, tags: details.tags, submitter: details.submitter,
+    model: sentModel(first), category: details.category, comment: details.comment, tags: details.tags, submitter: details.submitter,
     authorUrl: homepage(details.authorUrl), anonymous: details.anonymous ? '1' : '0', nsfw: details.nsfw ? '1' : '0', consent: details.consent ? '1' : '',
     requestKey: details.requestKey, refEntry: details.refEntry ? JSON.stringify(details.refEntry) : '',
     ...(details.returnSourceIds?.length && { returnSourceIds: JSON.stringify(details.returnSourceIds) }),
@@ -100,9 +105,9 @@ export function submissionBody(group, details) {
     }
     imagesMeta.push({
       width: item.width, height: item.height, rawTag: item.prompt, negative: item.negative,
-      characterPrompts: item.characterPrompts, model: item.model,
+      characterPrompts: item.characterPrompts, model: sentModel(item),
       ...(item.checkpoint && { checkpoint: item.checkpoint }),
-      ...(item.model && canPickModel(item) && { modelBy: 'author' }),
+      ...(item.model && item.model !== item.detected?.model && canPickModel(item) && { modelBy: 'author' }),
       params: withOriginal && item.detected ? {
         source: item.detected.source,
         via: item.detected.via,

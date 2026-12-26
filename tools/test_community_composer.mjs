@@ -135,6 +135,16 @@ assert.deepEqual([metaOf(unread).model, metaOf(unread).modelBy], ['Krea2', 'auth
 pickModel(unread, 'made up');
 assert.equal(unread.model, '');
 assert.equal(needsModelChoice(unread), true, '无效模型不能视为主动选择不指定');
+// 只认出是本地出图、认不出底模的，也由作者选；不指定时仍算本地模型
+const upscaled = { prompt: 'a', negative: '', source: 'ComfyUI', via: 'text', model: '本地模型', characterPrompts: [] };
+const vague = { ...unread, ...imageDraft(unread.file, upscaled), modelUnspecified: false };
+assert.deepEqual([canPickModel(vague), needsModelChoice(vague)], [true, true]);
+pickModel(vague, '');
+assert.deepEqual([needsModelChoice(vague), metaOf(vague).model, metaOf(vague).modelBy], [false, '本地模型', undefined]);
+pickModel(vague, '本地模型');
+assert.deepEqual([metaOf(vague).model, metaOf(vague).modelBy], ['本地模型', undefined]);
+pickModel(vague, 'Krea2');
+assert.deepEqual([metaOf(vague).model, metaOf(vague).modelBy], ['Krea2', 'author']);
 const animaMeta = { prompt: 'a', negative: '', source: 'ComfyUI', via: 'text', model: 'Anima', checkpoint: 'Anima Base v1.0', characterPrompts: [] };
 assert.equal(metaOf({ ...unread, ...imageDraft(unread.file, animaMeta) }).checkpoint, 'Anima Base v1.0');
 assert.equal(sourceLabel(animaMeta), 'Anima · Anima Base v1.0 · PNG 文本块');

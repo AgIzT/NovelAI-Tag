@@ -15,7 +15,7 @@ import { writeModerationSettings } from './_community-moderation.js';
 import { logOp } from './_admin-ops.js';
 import { attachAdminAuthors } from './_account-submissions.js';
 import { assertNotMergeLocked } from './_community-merge.js';
-import { isKnownModel } from '../site/assets/community/constants.js';
+import { LOCAL_UNKNOWN, isKnownModel } from '../site/assets/community/constants.js';
 
 // 返回给后台的条目带上当前署名：账号资料同步的作者显示账号名，注销中的转匿名（与旧审核页一致）。
 async function adminItem(env, record, status) {
@@ -142,7 +142,9 @@ async function updateImageParams(env, body, operation) {
   if (body.params != null && !params) throw httpError('参数标注格式无效');
   if (params) {
     images[index].params = params;
-    if (isKnownModel(body.model)) setImageModel(found.record, index, body);
+    // 复检只认出「本地模型」时，保留作者自己选的底模。
+    const keepPick = images[index].modelBy === 'author' && body.model === LOCAL_UNKNOWN;
+    if (isKnownModel(body.model) && !keepPick) setImageModel(found.record, index, body);
   } else {
     delete images[index].params;
     found.record.perImagePrompts = false;

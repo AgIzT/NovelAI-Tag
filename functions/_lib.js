@@ -89,7 +89,7 @@ export function characterSlots(value) {
 }
 
 // model 是家族名（名单在 constants.js），checkpoint 是具体底模，只有本地模型才有；
-// modelBy:'author' 表示图里读不到、由作者自己选的。
+// modelBy:'author' 表示图里读不到或认不出底模、由作者自己选的。
 export function imagePromptFields(image) {
   const fields = {};
   if (image?.promptEdited === true) fields.promptEdited = true;
