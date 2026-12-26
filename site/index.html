@@ -71,16 +71,16 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   boot.pointer=pointer;window.__atlasBoot=boot;
 }catch(e){}})();</script>
 <!-- 首屏数据预热：独立的小模块，不等主模块图，接着上面的指针把 manifest、启动 JSON 和首屏法典先拉下来。 -->
-<meta name="site-version" content="2026.12.26-3594">
+<meta name="site-version" content="2026.12.26-e56f">
 <link rel="modulepreload" href="assets/dist/first-screen-prewarm-a8483d19.js">
-<link rel="modulepreload" href="assets/dist/main-2669cc9b.js">
+<link rel="modulepreload" href="assets/dist/main-712f67c5.js">
 <link rel="modulepreload" href="assets/dist/rolldown-runtime-fdcf77fe.js">
 <script type="module" async src="assets/dist/first-screen-prewarm-a8483d19.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap"></noscript>
-<link rel="stylesheet" href="assets/dist/first-screen-453c076e.css">
+<link rel="stylesheet" href="assets/dist/first-screen-6394d7e0.css">
 <link rel="stylesheet" href="assets/dist/community-online-1c790b40.css" data-community-online>
 <script>/* 首帧即处于激活态的按需样式（节令生日、直达收藏空间、桌面记忆停靠中转站）在 <head> 同步挂链，零闪烁 */
 (()=>{try{
@@ -984,10 +984,15 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         <h2 class="settings-title">反馈与进度</h2>
       </div>
     </div>
-    <div class="seg-tabs feedback-tabs" role="tablist" aria-label="反馈功能">
-      <button id="feedbackSubmitTab" class="feedback-tab" type="button" role="tab" aria-selected="true" aria-controls="feedbackSubmitView" tabindex="0" data-feedback-tab="submit">提交反馈</button>
-      <button id="feedbackProgressTab" class="feedback-tab" type="button" role="tab" aria-selected="false" aria-controls="feedbackProgressView" tabindex="-1" data-feedback-tab="progress">处理进度 <span id="feedbackPublicCount" hidden></span></button>
+    <div id="feedbackPending" class="feedback-pending" role="status">
+      <span class="ui-loader" aria-hidden="true"></span>
+      <span>正在加载反馈面板…</span>
     </div>
+    <div id="feedbackLoadError" class="feedback-public-state is-error" role="status" hidden>
+      <b>反馈面板加载失败</b>
+      <button id="feedbackLoadRetry" type="button">重新加载</button>
+    </div>
+    <div id="feedbackContent" hidden></div>
     <section id="feedbackSubmitView" class="feedback-tab-panel" role="tabpanel" aria-labelledby="feedbackSubmitTab">
       <p class="settings-note">会自动带上当前页面、法典和词条上下文，不会上传截图、收藏列表或浏览历史。</p>
       <form id="feedbackForm" class="feedback-form">
@@ -1018,34 +1023,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
           <b>将随反馈一同提交</b>
           <pre id="feedbackContextPreview"></pre>
         </div>
-        <div id="feedbackFallback" class="feedback-fallback" hidden>
-          <b>提交失败时可复制这段内容发给作者或发到群里</b>
-          <textarea id="feedbackFallbackText" rows="7" readonly></textarea>
-          <button id="feedbackCopyFallback" class="nsfw-secondary" type="button">复制反馈文本</button>
-        </div>
-        <div id="feedbackStatus" class="feedback-status" aria-live="polite"></div>
-        <div class="nsfw-actions">
-          <button id="feedbackCancel" class="nsfw-secondary" type="button">取消</button>
-          <button id="feedbackSubmit" class="panel-action is-primary feedback-submit" type="submit">提交反馈</button>
-        </div>
       </form>
-    </section>
-    <section id="feedbackProgressView" class="feedback-tab-panel feedback-progress-view" role="tabpanel" aria-labelledby="feedbackProgressTab" hidden>
-      <div class="feedback-progress-intro">
-        <div>
-          <b>公开处理进度</b>
-          <span>这里只展示由维护者确认公开的反馈、处理进度和回复。</span>
-        </div>
-        <button id="feedbackProgressRefresh" type="button" aria-label="刷新处理进度" title="刷新处理进度"><span aria-hidden="true">↻</span></button>
-      </div>
-      <div class="feedback-progress-filters" role="group" aria-label="筛选处理进度">
-        <button type="button" data-feedback-filter="all" aria-pressed="true"><span>全部</span><b data-filter-count="all" hidden></b></button>
-        <button type="button" data-feedback-filter="open" aria-pressed="false"><span>进行中</span><b data-filter-count="open" hidden></b></button>
-        <button type="button" data-feedback-filter="closed" aria-pressed="false"><span>已结案</span><b data-filter-count="closed" hidden></b></button>
-      </div>
-      <div id="feedbackPublicList" class="feedback-public-list" aria-live="polite">
-        <div class="feedback-public-state">切换到这里后会自动加载公开反馈。</div>
-      </div>
     </section>
   </div>
 </div>
@@ -1372,6 +1350,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   document.addEventListener('codex:loaded', release);
 })();
 </script>
-<script type="module" src="assets/dist/main-2669cc9b.js"></script>
+<script type="module" src="assets/dist/main-712f67c5.js"></script>
 </body>
 </html>

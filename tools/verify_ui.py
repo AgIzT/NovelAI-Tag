@@ -1561,6 +1561,109 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             "screenshots": [desktop_shot, mobile_shot],
         }
 
+    def feedback_session():
+        """All feedback traffic and clipboard writes stay inside this fresh browser page."""
+        clear_errors(cdp)
+        cdp.command("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True})
+        navigate(cdp, base + "?codex=suozhang")
+        wait_for(cdp, "!!document.querySelector('.card') && !!document.querySelector('#globalReportBtn').onclick", "app before feedback")
+        result = cdp.eval(r"""
+(async () => {
+  const $ = s => document.querySelector(s);
+  const check = (ok, label) => { if (!ok) throw new Error(label); };
+  const until = async test => {
+    for (let i = 0; i < 240; i++) {
+      if (test()) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error('Timed out: ' + test);
+  };
+  const key = 'fadian-feedback-owned-v1';
+  const previous = localStorage.getItem(key);
+  const fetch = window.fetch.bind(window);
+  let gets = 0, answer, copied;
+  const posts = [];
+  const response = (data, status = 200) => new Response(JSON.stringify(data), {status});
+  const rows = ['unread', 'deferred', 'completed', 'declined'].map((progressStatus, i) => ({
+    id: 'qa-public-' + i, progressStatus, createdAt: Date.now(),
+    description: '<i>反馈</i>', adminReply: i ? '' : '<b>回复</b>', contact: 'private-contact',
+    context: {codex: {title: '测试法典'}, environment: {userAgent: 'private-environment'}},
+  }));
+  window.fetch = (input, init) => {
+    const path = new URL(input.url || input, location.href).pathname;
+    if (path === '/api/feedback-public') {
+      gets++;
+      return Promise.resolve(gets === 2 ? response({ok:false}, 503) : response({ok:true, items:rows}));
+    }
+    if (path !== '/api/feedback') return fetch(input, init);
+    posts.push(JSON.parse(init.body));
+    return new Promise(resolve => { answer = resolve; });
+  };
+  Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText: async text => { copied = text; }}});
+  try {
+    localStorage.removeItem(key);
+    $('#moreBtn').click();
+    $('#globalReportBtn').click();
+    await until(() => $('#feedbackPublicCount')?.textContent === '2/4');
+    check(!$('.feedback-public-card'), 'built hidden progress cards');
+    const desc = $('#feedbackDesc'), send = $('#feedbackSubmit');
+    desc.value = '太短';
+    send.click();
+    await until(() => $('#feedbackStatus').textContent.includes('至少 10'));
+    check(!posts.length, 'sent invalid feedback');
+    desc.value = '  这是一段仅用于测试的反馈内容  ';
+    $('#feedbackContact').value = '  qa-contact  ';
+    $('#feedbackHoneypot').value = 'qa-field';
+    send.click(); send.click();
+    await until(() => send.disabled && send.getAttribute('aria-busy') === 'true');
+    check(posts.length === 1 && posts[0].description === desc.value.trim() && posts[0].contact === 'qa-contact'
+      && posts[0].type === 'site_bug' && posts[0].honeypot === 'qa-field' && posts[0].context.source === 'global', 'submission fields');
+    answer(response({ok:false}, 503));
+    await until(() => !$('#feedbackFallback').hidden && !send.disabled);
+    $('#feedbackCopyFallback').click();
+    await until(() => copied && copied === $('#feedbackFallbackText').value);
+    check(copied.includes('qa-contact') && copied.includes(desc.value.trim()), 'missing recovery text');
+    send.click();
+    answer(response({ok:true, id:'qa-public-2'}));
+    await until(() => $('#feedbackStatus').classList.contains('success'));
+    check(posts.length === 2 && !desc.value && !$('#feedbackContact').value && !$('#feedbackHoneypot').value
+      && $('#feedbackFallback').hidden && !$('#feedbackFallbackText').value, 'success did not clear form');
+    const records = JSON.parse(localStorage.getItem(key));
+    check(records.length === 1 && Object.keys(records[0]).sort().join() === 'createdAt,id', 'local receipt fields');
+    desc.value = '切换页签应当保留这段草稿';
+    const tab = $('#feedbackProgressTab');
+    $('#feedbackSubmitTab').dispatchEvent(new KeyboardEvent('keydown', {key:'End', bubbles:true}));
+    await until(() => $('.feedback-public-card.is-owned'));
+    check(gets === 1 && document.activeElement === tab && tab.tabIndex === 0 && $('.feedback-public-card').classList.contains('is-owned'), 'tab/ownership');
+    const list = $('#feedbackPublicList');
+    check(!list.textContent.includes('private-') && !list.querySelector('i'), 'private data or HTML in list');
+    $('.feedback-public-card summary').click();
+    await until(() => $('.feedback-public-card[open] .feedback-flow .is-done'));
+    tab.click();
+    check($('.feedback-public-card[open] .feedback-public-reply.is-empty'), 'lost expanded details');
+    $('[data-feedback-filter="open"]').click();
+    await until(() => list.querySelectorAll('details').length === 2);
+    for (const summary of list.querySelectorAll('summary')) summary.click();
+    await until(() => list.querySelector('.is-paused') && list.querySelector('.feedback-public-reply p'));
+    check(list.querySelector('.feedback-public-reply p').textContent === '<b>回复</b>', 'unsafe reply');
+    $('#feedbackProgressRefresh').click();
+    await until(() => $('[data-feedback-retry]'));
+    $('[data-feedback-retry]').click();
+    await until(() => list.querySelectorAll('details').length === 2);
+    $('#feedbackSubmitTab').click();
+    await until(() => desc.offsetWidth);
+    check(gets === 3 && desc.value.includes('草稿'), 'refresh or draft');
+    return {posts:posts.length, gets, draft:true, retry:true, receipt:true};
+  } finally {
+    if (previous === null) localStorage.removeItem(key); else localStorage.setItem(key, previous);
+    window.fetch = fetch;
+    delete navigator.clipboard;
+  }
+})()
+""", timeout=20)
+        check_no_errors(cdp)
+        return result
+
     def new_update_filter():
         r18_update_filters = update_filter_config("suozhang_r18", data_dir)
         # 最新一期可能这本零新增（例如 10.27 色色上 0 条）：那时验证空批次不出 NEW 胶囊，而不是挑别的批次硬测。
@@ -5003,6 +5106,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         ("Tag relay panel retry", tag_relay_retry),
         ("announcements render", announcements_panel),
         ("feedback panel responsive", feedback_panel_responsive),
+        ("feedback session", feedback_session),
         ("NEW update filter", new_update_filter),
         ("search highlights text", search_highlight),
         ("site search incomplete notice", site_search_incomplete_notice),

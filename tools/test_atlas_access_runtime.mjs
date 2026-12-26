@@ -275,58 +275,78 @@ const clipboard = await import(moduleUrl(await read('app/clipboard.js')));
 const messages = [];
 const ownedFeedback = [];
 let feedbackResponse = null;
-globalThis.fetch = url => url === '/api/feedback' ? feedbackResponse.promise
-  : Promise.resolve({ ok: true, json: async () => ({ items: [] }) });
+let requests = 0;
+let opened;
+let rendered;
+const moduleReady = deferred();
+const fields = { type: 'card_content', description: '这是一条足够长度的测试反馈', contact: '', honeypot: '' };
+globalThis.fetch = url => {
+  if (url === '/api/feedback') { requests++; return feedbackResponse.promise; }
+  return Promise.resolve({ ok: true, json: async () => ({ ok: true, items: [] }) });
+};
+document.addEventListener = () => {};
 const report = await loadModule('app/report.js', {
   state, $, isCodexLocked, isEntryAccessBlocked, findCodexMeta,
-  clamp: (n, min, max) => Math.min(max, Math.max(min, n)), esc: String,
-  toast: text => messages.push(text), cancelUiMotion() {}, animateUi: () => null, shakeInvalid: () => null,
-  // 与真实 setButtonBusy 同样切换 aria-busy / is-waiting，省掉等待小圆点的 DOM。
-  setButtonBusy(button, busy) {
-    if (!button) return;
-    if (busy) { button.setAttribute('aria-busy', 'true'); button.classList.add('is-waiting'); return; }
-    button.removeAttribute('aria-busy');
-    button.classList.remove('is-waiting');
-  },
-  openMask: mask => { mask.hidden = false; mask.classList.add('show'); }, closeMask() {},
+  clamp: (n, min, max) => Math.min(max, Math.max(min, n)),
+  toast: text => messages.push(text), cancelUiMotion() {},
+  configureMask: (_mask, options) => { opened = options.onOpen; },
+  bindBackdropDismiss() {},
+  openMask(mask) { mask.hidden = mask.inert = false; mask.classList.add('show'); opened(); },
+  closeMask() {},
   entryImages: entry => entry.images || [], imageItemUrl: (_kind, _entry, item) => item.path,
   hasEntryImage: entry => Boolean(entry.images?.length), entryImageCanUseOriginal: () => false,
-  readOwnedRecords: () => [], ownedRecordIds: () => new Set(),
+  readOwnedRecords: () => [],
   rememberOwnedRecord: (_key, record) => ownedFeedback.push(record),
   writeClipboardText: clipboard.writeClipboardText,
   showClipboardFallback: () => { throw new Error('失权后不得打开复制回退'); }, forgetHistoryLayer() {},
-}, 'export const accessTest = { submitFeedback, copyFallbackText };');
+}, `export const accessTest = {
+  load: promise => { request = promise; },
+  busy: () => Boolean(currentReport?.busy),
+};`);
+report.accessTest.load(moduleReady.promise);
+report.setupReport();
 state.favoritesView = false;
 state.codex = safeBook;
 state.allowNsfw = true;
 report.openReportDialog({ source: 'lightbox', entry: restricted });
-$('#feedbackDesc').value = '这是一条足够长度的测试反馈';
+assert.match($('#feedbackContextPreview').textContent, /R18 词条/);
+state.allowNsfw = false;
+assert.equal(report.refreshReportAccess(), false);
+moduleReady.resolve({ mountReport: () => ({
+  update(session) { rendered = session; },
+  clear() { rendered = null; },
+}) });
+await moduleReady.promise;
+assert.equal(rendered, undefined, '下载期间撤权，模块到达时不得挂载旧上下文');
+assert.equal($('#feedbackContextPreview').textContent, '');
+
+state.allowNsfw = true;
+report.openReportDialog({ source: 'lightbox', entry: restricted });
+await moduleReady.promise;
 feedbackResponse = deferred();
-const submission = report.accessTest.submitFeedback({ preventDefault() {} });
-assert.equal($('#feedbackSubmit').disabled, true);
+const submission = rendered.submit(fields);
+assert.equal(report.accessTest.busy(), true);
+await rendered.submit(fields);
+assert.equal(requests, 1, '提交中不重复发送');
 state.allowNsfw = false;
 assert.equal(report.refreshReportAccess(), false);
 assert.equal($('#feedbackPanel').hidden, true);
 assert.equal($('#feedbackPanel').inert, true);
 assert.equal($('#feedbackContextPreview').textContent, '');
-assert.equal($('#feedbackFallbackText').value, '');
-assert.equal($('#feedbackSubmit').disabled, false, '旧提交失效后按钮不能永久禁用');
+assert.equal(rendered, null, '同步卸载回退文本、提示和提交按钮');
 feedbackResponse.resolve({ ok: false, status: 503, json: async () => ({ error: 'late failure' }) });
-await submission;
-assert.equal($('#feedbackFallbackText').value, '');
-assert.equal($('#feedbackStatus').textContent, '');
+assert.equal(await submission, undefined, '失效提交不能返回回退文本');
 report.openReportDialog({ source: 'global' });
 assert.equal($('#feedbackPanel').hidden, false);
-assert.equal($('#feedbackSubmit').disabled, false);
+assert.equal(report.accessTest.busy(), false, '重新打开后可以提交');
 state.allowNsfw = true;
 report.openReportDialog({ source: 'lightbox', entry: restricted });
-$('#feedbackFallbackText').value = '仅获准时才能复制的上下文';
 const clipboardResponse = deferred();
 navigator.clipboard = { writeText: () => clipboardResponse.promise };
 let execCopies = 0;
 document.execCommand = () => { execCopies += 1; return true; };
 document.createElement = () => new ElementStub();
-const copying = report.accessTest.copyFallbackText();
+const copying = rendered.copy('仅获准时才能复制的上下文', $('#feedbackCopyFallback'));
 state.allowNsfw = false;
 report.refreshReportAccess();
 clipboardResponse.reject(new Error('late clipboard failure'));
@@ -335,12 +355,15 @@ assert.equal(execCopies, 0, 'Clipboard API 等待期间撤权，不得执行 exe
 // 服务端已收下的反馈：提交途中关掉重开面板，仍要记到本设备，但旧结果不回写新面板。
 state.allowNsfw = true;
 report.openReportDialog({ source: 'global' });
-$('#feedbackDesc').value = '这是一条足够长度的测试反馈';
 feedbackResponse = deferred();
-const accepted = report.accessTest.submitFeedback({ preventDefault() {} });
+const previousReport = rendered;
+const accepted = rendered.submit(fields);
 report.openReportDialog({ source: 'global' });
+await previousReport.submit(fields);
+assert.equal(requests, 2, '旧会话不能使用新表单的上下文发请求');
 feedbackResponse.resolve({ ok: true, status: 200, json: async () => ({ ok: true, id: 'fb-late' }) });
-await accepted;
+assert.equal(await accepted, undefined);
+assert.deepEqual(Object.keys(ownedFeedback[0]).sort(), ['createdAt', 'id']);
 assert.deepEqual(ownedFeedback.map(record => record.id), ['fb-late']);
 assert.equal(messages.length, 0, '失效的提交和复制不得显示成功');
 

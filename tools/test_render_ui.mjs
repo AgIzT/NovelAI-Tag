@@ -1497,6 +1497,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     hidden: false,
     offsetWidth: 1,
     classList: fakeClassList(['show']),
+    setAttribute() {},
     addEventListener(type, handler) { handlers.set(type, handler); },
     querySelectorAll: () => [],
   };
@@ -1792,6 +1793,8 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
 
   // ---- 界面基件（ui-kit.css）防漂移 ----
   const uiKitSource = await readFile(new URL('../site/assets/ui-kit.css', import.meta.url), 'utf8');
+  const reportPanel = await readFile(new URL('../submissions-ui/src/report/ReportPanel.vue', import.meta.url), 'utf8');
+  const reportForm = await readFile(new URL('../submissions-ui/src/report/ReportForm.vue', import.meta.url), 'utf8');
   const stringsSource = await readFile(new URL('../site/strings.html', import.meta.url), 'utf8');
   // 共创投稿已挂在主站；旧页只负责链接兼容，不再承载浏览系统。
   const { sourceIndex } = await import('./site-shell.mjs');
@@ -1811,13 +1814,15 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(uiKitSource, /\.seg-tabs\{[\s\S]*--seg-count:2;--seg-index:0/);
   // 三处页签共用同一套凹槽与滑块，不再各写一套。
   for (const tabs of ['announcements-tabs', 'feedback-tabs', 'blocking-tabs']) {
-    assert.match(indexSource, new RegExp(`class="seg-tabs ${tabs}"`), `${tabs} 必须走 .seg-tabs`);
+    const source = tabs === 'feedback-tabs' ? reportPanel : indexSource;
+    assert.match(source, new RegExp(`class="seg-tabs ${tabs}"`), `${tabs} 必须走 .seg-tabs`);
   }
   assert.doesNotMatch(stylesSource, /\.(announcements|feedback)-tabs::before\{/, '页签滑块只在 ui-kit.css 里定义一次');
   // 改版前遗留的旧品牌绿；accent 派生色只走 --accent-glow 或 color-mix。
   assert.doesNotMatch(stylesSource, /rgba\(21,\s*160,\s*106/, 'styles.css 不得再出现旧品牌绿');
   // 危险红是语义色，只留给 NSFW / R18G / 覆盖收藏这类真危险动作。
-  assert.doesNotMatch(indexSource, /id="(feedbackSubmit|onboardingNext)"[^>]*class="nsfw-primary/, '非危险主按钮不得借用 .nsfw-primary');
+  assert.match(reportForm, /id="feedbackSubmit" class="panel-action is-primary feedback-submit"/);
+  assert.doesNotMatch(indexSource + reportForm, /id="(feedbackSubmit|onboardingNext)"[^>]*class="nsfw-primary/, '非危险主按钮不得借用 .nsfw-primary');
 }
 
 // 中转站侧栏契约：真实文本编辑器取代旧图墙，素材与正文仍同屏。

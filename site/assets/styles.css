@@ -2375,6 +2375,12 @@ body.nsfw-unlocked .safety-badge-on{display:inline-flex}
 .feedback-kicker .settings-title{margin:0}
 .feedback-kicker p{margin:2px 0 0;color:var(--muted);font-size:12px;line-height:1.45}
 .feedback-tabs{margin:2px 0 12px}
+.feedback-pending{
+  display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;margin:2px 0 12px;
+  border:1px solid var(--line);border-radius:14px;background:var(--tagbg);color:var(--muted);font-size:12px;
+}
+/* 下载期间给操作行预留空间，输入中的字段不随按钮挂载跳动。 */
+#feedbackContent[hidden] + #feedbackSubmitView .feedback-form::after{content:"";height:51px}
 .feedback-tab-panel{min-width:0}
 .feedback-panel .settings-note{margin-bottom:2px;padding:8px 12px}
 .feedback-form{display:flex;flex-direction:column;gap:8px;margin-top:10px}
@@ -2461,6 +2467,8 @@ body.dark .feedback-status.success{color:#73d89a}
   aspect-ratio:1;min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:15px;
   background:var(--popover-glass);transition:border-color var(--dur-fast),background var(--dur-fast);
 }
+/* 收起时尺寸由网格和宽高比决定，长列表的屏外卡片可跳过内部排版。 */
+.feedback-public-card:not([open]){content-visibility:auto}
 .feedback-public-card[open]{grid-column:1/-1;aspect-ratio:auto}
 .feedback-public-card:hover,.feedback-public-card[open]{border-color:color-mix(in srgb,var(--accent) 46%,var(--line));background:var(--panel)}
 .feedback-public-card.is-owned{border-color:color-mix(in srgb,var(--accent) 52%,var(--line))}
