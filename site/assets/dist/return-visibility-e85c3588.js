@@ -1,0 +1,1 @@
+import{Fn as e,Kt as t,Nn as n,P as r}from"./main-ab3feb32.js";const i=/* @__PURE__ */ new WeakMap;function a(a){if(!a||e(a)||t(a)&&!a.communityFeatures?.nsfwZone)return!1;i.has(a)||i.set(a,{...a,_srcCodexId:`community`});let o=i.get(a);return!n(o)&&!r(o)}export{a as t};

@@ -15,7 +15,7 @@ import { writeModerationSettings } from './_community-moderation.js';
 import { logOp } from './_admin-ops.js';
 import { attachAdminAuthors } from './_account-submissions.js';
 import { assertNotMergeLocked } from './_community-merge.js';
-import { isKnownModel } from '../site/assets/community/constants.js';
+import { LOCAL_UNKNOWN, isKnownModel } from '../site/assets/community/constants.js';
 
 // 审核只认读到正文时的版本。R2 旧目录还没有 revision，首次写入才迁到权威记录的第 1 版。
 export const reviewVersion = row => row.revision ? 'r' + row.revision : 'legacy:' + row.etag;
@@ -161,7 +161,9 @@ async function updateImageParams(env, body, operation) {
   if (body.params != null && !params) throw httpError('参数标注格式无效');
   if (params) {
     images[index].params = params;
-    if (isKnownModel(body.model)) setImageModel(found.record, index, body);
+    // 复检只认出「本地模型」时，保留作者自己选的底模。
+    const keepPick = images[index].modelBy === 'author' && body.model === LOCAL_UNKNOWN;
+    if (isKnownModel(body.model) && !keepPick) setImageModel(found.record, index, body);
   } else {
     delete images[index].params;
     // 逐图提示词也可能由作者手填或由合并生成，单图复检不能撤销整篇的逐图模式。
