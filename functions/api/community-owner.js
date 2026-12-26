@@ -9,6 +9,7 @@ import { nsfwZoneEnabled, safeForActivity, zoneNsfwEntry } from '../_community-h
 import { sessionHeaders } from '../_account.js';
 import { countPending } from '../_store.js';
 import { attachWorkStats } from '../_work-stats.js';
+import { returnSources, validateReturnSources } from '../_community-return-sources.js';
 import { reservePendingSlot, releasePendingSlot } from '../_submission_guards.js';
 
 const ACTIONS = ['status', 'draft', 'edit', 'discard', 'withdraw', 'appeal', 'dismiss', 'restore'];
@@ -78,9 +79,11 @@ async function draft({ env }, found, byline, account) {
   const nsfw = !safeForActivity(record);
   return json({
     ok: true, id: record.id, status: found.status, scope: found.status === 'pending' ? 'full' : 'amend', nsfw,
+    createdAt: record.createdAt, firstPublishedAt: Number(record.firstPublishedAt) || 0,
     fields: {
       title: pending.title ?? record.title, tags: pending.tags ?? record.tags, comment: pending.comment ?? record.comment,
       category: record.category[0], coverIndex: record.coverIndex, anonymous: Boolean(record.anonymous || record.anonymizedAt),
+      returnSourceIds: returnSources(record),
     },
     canByline: await byline(),
     // 公开版的三段文字：编辑区据此说明哪些改动要审核。
@@ -106,6 +109,10 @@ async function edit(context, found, body, byline, receipt) {
     if (fields.anonymous === Boolean(found.record.anonymous || found.record.anonymizedAt)) delete fields.anonymous;
     else if (!await byline()) return err('只有投稿时登录的账号能改署名', 403);
   }
+  if ('returnSourceIds' in fields) {
+    const error = await validateReturnSources(env, found.record, fields.returnSourceIds, { edit: true });
+    if (error) return err(error);
+  }
   const now = Date.now();
   if (found.status === 'pending') {
     const result = applyPendingEdit(found.record, fields, now);
@@ -125,7 +132,7 @@ async function edit(context, found, body, byline, receipt) {
   if (result.error) return err(result.error, result.status || 400);
   if (result.unchanged) {
     // 上一次即时改动已保存、公开列表没同步成：同样的请求再来一次时补上。
-    if (['category', 'coverIndex', 'anonymous'].some(key => key in fields)) await rebuildCommunityAfterWrite(env);
+    if (['category', 'coverIndex', 'anonymous', 'returnSourceIds'].some(key => key in fields)) await rebuildCommunityAfterWrite(env);
     return receipt(found);
   }
   const saved = await writeCommunityRecord(env, 'approved', result.record, found);

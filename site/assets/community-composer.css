@@ -1047,6 +1047,26 @@
 
 /* 统计、筛选、提示带和舞台的外壳：电脑上不滚动，只有列表区滚 */
 .msb-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.msb-returns { flex: none; border-bottom: 1px solid var(--line); background: var(--accent-soft); }
+.msb-returns button {
+  padding: 0; border: 0; font: inherit; color: var(--accent); background: none;
+  cursor: pointer; min-height: 36px; overflow-wrap: anywhere; text-align: left;
+}
+.msb-returns-head, .msb-returns .msb-returns-toggle, .msb-return-title {
+  display: flex; align-items: center; gap: 8px; justify-content: space-between;
+}
+.msb-returns-head { padding: 2px 14px; font: 700 13px/1.5 var(--font-ui); }
+.msb-returns .msb-returns-toggle { flex: 1; min-width: 0; justify-content: flex-start; flex-wrap: wrap; color: var(--text); }
+.msb-returns-toggle span { color: var(--new); font-size: 12px; }
+.msb-returns .msb-returns-read { flex: none; font-size: 12px; }
+.msb-returns .msb-scroll { padding: 0 15px 10px; max-height: min(28dvh,240px); overflow-y: auto; }
+.msb-returns article { border-top: 1px solid var(--line); font: 500 13px/1.45 var(--font-ui); }
+.msb-returns .msb-return-title { width: 100%; color: var(--text); font-weight: 700; }
+.msb-returns .is-unread .msb-return-title span::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--new); margin-inline-end: 6px;
+}
+.msb-returns small { flex: none; font: 500 11.5px/1.5 var(--font-ui); color: var(--muted); }
+.msb-return-links { display: flex; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
 
 /* 5. 主画廊舞台（网格 + 右侧抽屉宿主） */
 .msb-stage {
@@ -1632,3 +1652,73 @@ html.motion-off :is(.msb-card.is-flash, .owner-appeal-done.is-fresh, .owner-appe
   .compose-consent, .compose-char-neg-toggle, .compose-char .compose-char-prompt { transition: none; }
 }
 html.motion-off :is(.compose-consent, .compose-char-neg-toggle, .compose-char .compose-char-prompt) { transition: none; }
+
+/* 返图关联放在可滚动的编辑栏内。来源选择使用独立焦点层，套图和逐张稿共用。 */
+.return-sources { display: grid; min-width: 0; gap: 6px; font: 550 12px/1.5 var(--font-ui); }
+.return-sources small { font: 500 11.5px/1.55 var(--font-ui); color: var(--muted); }
+.return-question, .return-selection, .return-buttons, .return-suggestion, .return-bar, .return-option {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.return-question {
+  flex-wrap: wrap; padding: 8px 10px; border-radius: 10px; background: var(--accent-soft); color: var(--text);
+}
+.return-suggestion, .return-add, .return-close, .return-option, .return-chip button {
+  border: 0; background: transparent; color: inherit; padding: 0; font: inherit; cursor: pointer;
+}
+.return-suggestion, .return-option { text-align: left; }
+.return-suggestion { flex: 1 1 190px; }
+.return-caption { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.return-caption b { font-size: 13px; overflow-wrap: anywhere; }
+.return-caption small, .return-option b, .return-chip span {
+  text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+}
+.return-sources :is(.return-suggestion,.return-option) :is(img,.return-veil) {
+  display: grid; place-items: center; flex: none; width: 40px; height: 52px; object-fit: cover;
+  object-position: center 25%; background: var(--tagbg); border-radius: 7px;
+}
+.return-veil { color: var(--new); font: 700 10px/1 var(--font-ui); }
+.return-buttons { flex: none; gap: 6px; }
+.return-buttons .panel-action { white-space: nowrap; }
+.return-selection { flex-wrap: wrap; gap: 4px 8px; }
+.return-add { min-height: 26px; font-weight: 650; color: var(--accent); }
+.return-add:hover, .return-suggestion:hover b { text-decoration: underline; }
+.return-chip {
+  display: inline-flex; align-items: center; min-width: 0; max-width: 100%; padding-left: 8px;
+  font-size: 11.5px; font-weight: 650; background: var(--accent-soft); color: var(--accent); border-radius: 7px;
+}
+.return-chip button { min-width: 28px; min-height: 28px; font-size: 16px; }
+.return-dialog {
+  width: min(460px, 100% - 28px); max-width: none; max-height: none; padding: 0;
+  margin: auto; border: 1px solid var(--line); border-radius: 16px; background: var(--card);
+  color: var(--text); font: 550 13px/1.5 var(--font-ui); box-shadow: var(--popover-shadow);
+}
+.return-dialog::backdrop { background: var(--overlay); }
+.return-dialog-content { display: flex; flex-direction: column; max-height: min(78dvh, 650px); padding: 14px; gap: 10px; }
+.return-bar { flex: none; justify-content: space-between; }
+.return-bar b { font-size: 15px; }
+.return-close { width: 32px; height: 32px; color: var(--muted); border-radius: 50%; font-size: 20px; }
+.return-dialog input[type=search] {
+  width: 100%; min-width: 0; min-height: 38px; flex: none; padding: 6px 10px; font: inherit;
+  color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 9px;
+}
+.return-results { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.return-option { padding: 6px; border-radius: 9px; width: 100%; }
+.return-option + .return-option { margin-top: 4px; }
+.return-option:hover, .return-close:hover { background: var(--tagbg); }
+.return-option[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.return-tick {
+  display: grid; place-items: center; width: 19px; height: 19px; flex: none; border: 1px solid var(--line);
+  border-radius: 6px; color: transparent;
+}
+.return-option[aria-pressed=true] .return-tick { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.return-sources button:disabled { opacity: .6; cursor: default; }
+.return-sources :is(button,input):focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+@media (max-width: 600px), (pointer: coarse) {
+  /* 长提示词失焦时字号缩小会让下张图按钮移出触点，保持编辑前后等高。 */
+  .compose-panel.is-batch textarea.compose-text { font-size: 16px; }
+  .return-question .return-buttons { flex: 1 1 100%; }
+  .return-question .panel-action.is-sm { flex: 1 1 0; padding-inline: 6px; }
+  .return-dialog input[type=search] { font-size: 16px; }
+  .return-sources :is(.return-buttons .panel-action,.return-add,.return-close,.return-chip button) { min-height: 38px; }
+  .return-sources :is(.return-close,.return-chip button) { min-width: 36px; }
+}

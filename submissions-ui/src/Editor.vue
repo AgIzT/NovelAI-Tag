@@ -5,6 +5,9 @@ import { parseSubmissionTags, toggleSubmissionTag } from '@site/community/submis
 import { effectiveDisplayName } from '@site/app/account-profile.js';
 import Avatar from './Avatar.vue';
 import EditField from './EditField.vue';
+import ReturnSources from './ReturnSources.vue';
+import { provideReturnCatalog } from './return-catalog.js';
+import * as returnApi from '@site/community/return-candidates.js';
 
 const { p, act } = inject('submissions');
 const user = computed(() => p.account.user);
@@ -12,6 +15,7 @@ const data = computed(() => p.editor.data);
 const draft = computed(() => p.editor.draft);
 const full = computed(() => data.value.scope === 'full');
 const hidden = computed(() => p.current.hidden || (data.value.nsfw && !p.catalog.nsfwVisible));
+provideReturnCatalog(() => p.active && !!p.editor?.data && !!p.current && !hidden.value, returnApi);
 const busy = computed(() => p.busy.has(p.drawerId));
 const locked = computed(() => !full.value ? '提示词与例图' : data.value.characters ? '例图与角色提示词' : '例图');
 const tagLimit = computed(() => data.value.limits?.tags || 8);
@@ -37,6 +41,10 @@ function togglePresetTag(tag) {
       </div>
     </EditField>
     <EditField field="title" label="作品标题" input="ownerEditTitle" placeholder="留空时自动命名" />
+    <EditField v-if="!hidden && Array.isArray(data.fields.returnSourceIds)" field="returnSourceIds" label="参考来源">
+      <ReturnSources v-model="draft.returnSourceIds" :nsfw="!!data.nsfw" :exclude-id="p.drawerId"
+        :before="data.firstPublishedAt || data.createdAt" :disabled="busy" />
+    </EditField>
     <EditField field="category" label="内容分类">
       <div class="sub-cat-list" role="group" aria-label="内容分类">
         <button v-for="cat in COMMUNITY_CATEGORIES" :key="cat" type="button" class="sub-cat ui-press"

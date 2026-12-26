@@ -7,6 +7,8 @@ import Characters from './Characters.vue';
 import ModelSelect from './ModelSelect.vue';
 import ChoiceMenu from './ChoiceMenu.vue';
 import SourceChoice from './SourceChoice.vue';
+import { parseSubmissionTags } from '@site/community/submission-tags.js';
+import ReturnSources from '../ReturnSources.vue';
 
 const props = defineProps({ item: { type: Object, required: true }, index: { type: Number, required: true } });
 const { p, remove, invalidAttrs } = inject('composer');
@@ -34,6 +36,8 @@ watch(() => p.invalid, invalid => {
           :disabled="disabled" @choose="item.category = $event" />
         <ModelSelect v-if="canPickModel(item)" :item="item" :label="label + ' 所用模型'" data-batch-field="model" :disabled="disabled" />
       </div>
+      <ReturnSources :choice="item.returnChoice" :images="[item]" :nsfw="p.zone === 'nsfw'"
+        :pure="parseSubmissionTags(p.tags).includes('纯画师串')" :disabled="disabled || !!p.pending" />
       <textarea class="compose-text" rows="2" :aria-label="label + ' 正向提示词'" placeholder="填写正向提示词" data-batch-field="prompt"
         :maxlength="LIMITS.prompt" v-model="item.prompt" :disabled="disabled" v-bind="invalidAttrs('prompt', item)"></textarea>
       <div class="compose-batch-signals">

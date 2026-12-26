@@ -190,6 +190,18 @@ body.community-zone-nsfw .hub-nav-head small.hub-zone-name { color:var(--new) }
   color:var(--muted);font:700 11px/1.4 var(--font-prompt);font-variant-numeric:tabular-nums;
 }
 .hub-creator-tools { margin-left:auto }
+.hub-creator-views { display:flex; flex-basis:100%; gap:6px; flex-wrap:wrap }
+.hub-peer-overview:not([hidden]) {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;
+  border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line)); border-radius:16px;
+  background:var(--card); padding:12px 16px;
+}
+.hub-peer-overview > div { flex:1 1 260px; min-width:0 }
+.hub-peer-overview h2 { margin:0 0 3px; font:750 16px/1.4 var(--font-ui); overflow-wrap:anywhere }
+.hub-peer-overview small { color:var(--muted); font:500 12px/1.55 var(--font-ui) }
+@media (pointer:coarse) {
+  :is(.hub-creator-views,.hub-peer-overview) .hub-chip { min-height:var(--ui-bar-touch-height) }
+}
 .hub-creator a { color:var(--accent);text-decoration:none;font-weight:650 }
 .hub-avatar,.hub-chip-avatar {
   display:grid;place-items:center;flex:none;overflow:hidden;user-select:none;

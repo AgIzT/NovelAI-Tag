@@ -7,6 +7,7 @@ import {
 } from '../_lib.js';
 import { NSFW_SUBMISSIONS_CLOSED, NSFW_ZONE_LOGIN_REQUIRED } from '../../site/assets/community/constants.js';
 import { nsfwZoneEnabled } from '../_community-hub.js';
+import { parseReturnSources, setReturnSources, validateReturnSources } from '../_community-return-sources.js';
 import { digestHex, priorSubmission, submissionIdentity, validRequestKey } from '../_community-owner.js';
 import { linkSubmissions, submissionOwner, submissionSession } from '../_account-submissions.js';
 import { ACCOUNT_COOKIE, accountDeleting, accountDeletionMode, accountsReady, cookieValue, crossOrigin, fail, isSameOriginWrite,
@@ -216,6 +217,8 @@ export async function onRequestPost(context) {
   if (rawAuthorUrl && !authorUrl) return err('主页链接需要使用 http 或 https');
   const refEntry = communityRef(parseValue(form.get('refEntry')));
   if (form.get('refEntry') && !refEntry) return err('关联词条格式无效');
+  const returnSourceIds = form.has('returnSourceIds') ? parseReturnSources(parseValue(form.get('returnSourceIds'))) : [];
+  if (!returnSourceIds) return err('返图来源格式无效或数量过多');
 
   // 文本字段
   if (String(form.get('prompt') || '').trim().length > LIMITS.prompt || String(form.get('negative') || '').trim().length > LIMITS.negative)
@@ -375,6 +378,13 @@ export async function onRequestPost(context) {
     perImagePrompts: images.every(im => im.params && typeof im.rawTag === 'string' && typeof im.negative === 'string' && Array.isArray(im.characterPrompts)),
     images: stored, createdAt: Date.now(),
   };
+  if (returnSourceIds.length) {
+    try {
+      const error = await validateReturnSources(env, record, returnSourceIds, { userId: session?.userId });
+      if (error) return err(error);
+    } catch { return err('暂时无法确认参考作品，请稍后重试', 503); }
+    setReturnSources(record, returnSourceIds, record.createdAt);
+  }
   if (new TextEncoder().encode(JSON.stringify(record)).length > MAX_RECORD_BYTES) return err(TOO_LONG, 413);
 
   // 每日篇数放在所有校验之后：填错被退回的那次不算数，只有真要落库的投稿才计次。

@@ -71,9 +71,9 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   boot.pointer=pointer;window.__atlasBoot=boot;
 }catch(e){}})();</script>
 <!-- 首屏数据预热：独立的小模块，不等主模块图，接着上面的指针把 manifest、启动 JSON 和首屏法典先拉下来。 -->
-<meta name="site-version" content="2026.12.25-9926">
+<meta name="site-version" content="2026.12.26-af72">
 <link rel="modulepreload" href="assets/dist/first-screen-prewarm-d80ae1c6.js">
-<link rel="modulepreload" href="assets/dist/main-66c734e8.js">
+<link rel="modulepreload" href="assets/dist/main-f16d0701.js">
 <link rel="modulepreload" href="assets/dist/rolldown-runtime-fdcf77fe.js">
 <script type="module" async src="assets/dist/first-screen-prewarm-d80ae1c6.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -375,6 +375,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <!-- 分区横幅 2026-12-15 已去掉。浏览器里缓存的旧 community-hub.js 还会找这个空壳，下次改这里时删。 -->
       <section class="hub-zone-strip" hidden></section>
       <section class="hub-creator" hidden></section>
+      <section class="hub-peer-overview" aria-label="同串对照" hidden></section>
       <section class="hub-topic" hidden></section>
       <article class="hub-spotlight" hidden></article>
       <div class="hub-active" hidden></div>
@@ -1300,6 +1301,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         </div>
         <div class="lightbox-sublinks">
           <span id="communityDetailSource" data-community-online hidden></span>
+          <span id="communityRelatedLinks" data-community-online hidden></span>
           <a id="lightboxCredit" class="lightbox-credit" hidden></a>
         </div>
         <div class="lightbox-orig-strip" id="lightboxOrigStrip" hidden>
@@ -1372,6 +1374,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
             <span>用这组提示词创作你的返图</span>
             <button type="button" id="communityRemixBtn" class="lightbox-remix-btn ui-press">去投稿 →</button>
           </div>
+          <section id="communityRelatedGallery" data-community-online class="lightbox-section" aria-label="作品关联" hidden></section>
         </div>
       </div>
     </aside>
@@ -1475,6 +1478,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   document.addEventListener('codex:loaded', release);
 })();
 </script>
-<script type="module" src="assets/dist/main-66c734e8.js"></script>
+<script type="module" src="assets/dist/main-f16d0701.js"></script>
 </body>
 </html>

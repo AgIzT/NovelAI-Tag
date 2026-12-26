@@ -17,10 +17,11 @@ import {
 import { readRecord, commitCommunityBatch, storeMode } from './_store.js';
 import { linkSubmissions } from './_account-submissions.js';
 import { invalidateCommunityPublicCache } from './_community-hub.js';
+import { returnSources } from './_community-return-sources.js';
 import {
   requireMergeLikeTables, mergeLikeStatements, splitLikeStatements, mergeLikeSummary,
 } from './_engagements.js';
-import { SUBMISSION_LIMITS } from '../site/assets/community/submission-limits.js';
+import { MAX_RETURN_SOURCES, SUBMISSION_LIMITS } from '../site/assets/community/submission-limits.js';
 
 const MIN_MEMBERS = 2;
 // 合并后的图数上限，和投稿一致。后台「合并为套图」按钮（admin-ui/src/pages/merge-dialog.js）用同一个数。
@@ -79,6 +80,11 @@ const anonymousByOwner = (record, owner) => owner?.via === 'submit'
 const ratingOf = record => String(record.rating || record.level || '').toLowerCase();
 const refKey = ref => (ref ? JSON.stringify([ref.codexId, ref.entryId]) : '');
 
+function mergedReturnSources(members) {
+  const ids = new Set(members.map(({ record }) => record.id));
+  return [...new Set(members.flatMap(({ record }) => returnSources(record)))].filter(id => !ids.has(id));
+}
+
 function imageKeyOwner(key) {
   return COMMUNITY_ASSET_KEY_RE.exec(String(key || ''))?.[1] || '';
 }
@@ -115,6 +121,7 @@ export function mergeProblems(members, owners) {
   if (new Set(members.map(({ record }) => record.nsfw)).size > 1) problems.push('常规区和 NSFW 区的稿不能合在一起');
   if (new Set(members.map(({ record }) => ratingOf(record))).size > 1) problems.push('分级不同的稿不能合在一起');
   if (new Set(members.map(({ record }) => refKey(record.refEntry)).filter(Boolean)).size > 1) problems.push('这几篇挂在不同的法典词条下');
+  if (mergedReturnSources(members).length > MAX_RETURN_SOURCES) problems.push(`合并后返图来源超过 ${MAX_RETURN_SOURCES} 篇，请减少合并篇数`);
   const total = members.reduce((sum, { record }) => sum + record.images.length, 0);
   if (total > MERGE_IMAGE_LIMIT) problems.push(`合并后有 ${total} 张图，超过 ${MERGE_IMAGE_LIMIT} 张上限`);
   return problems;
@@ -308,6 +315,7 @@ export async function mergeSubmissions(env, body = {}) {
   const own = target.raw;
   const featuredMember = members.find(member => member.record.featured === true);
   const ref = members.map(member => member.record.refEntry).find(Boolean) || null;
+  const returnSourceIds = mergedReturnSources(members);
   const record = normalizeCommunityRecord({
     ...own,
     title: has(body, 'title') ? body.title : defaults.title,
@@ -319,6 +327,7 @@ export async function mergeSubmissions(env, body = {}) {
     ...(featuredMember ? { featured: true, featuredAt: target.record.featured === true ? target.record.featuredAt : featuredMember.record.featuredAt } : {}),
     nominate: members.some(member => member.record.nominate === true),
     refEntry: ref,
+    returnSourceIds, returnUpdatedAt: Math.max(...members.map(member => Number(member.record.returnUpdatedAt) || 0)),
     merge: {
       at: now, opId, ...(ownerLinked && { ownerLinked: true }),
       sources: members.slice(1).map(member => ({
@@ -329,6 +338,7 @@ export async function mergeSubmissions(env, body = {}) {
         coverIndex: Number(own.coverIndex) || 0, images: own.images || [], perImagePrompts: own.perImagePrompts === true,
         featured: own.featured === true, featuredAt: Number(own.featuredAt) || 0, nominate: own.nominate === true,
         refEntry: own.refEntry || null, firstPublishedAt: Number(own.firstPublishedAt) || 0,
+        returnSourceIds: returnSources(own), returnUpdatedAt: Number(own.returnUpdatedAt) || 0,
       },
     },
     updatedAt: now,
@@ -401,6 +411,7 @@ export async function splitSubmission(env, body = {}) {
     coverIndex: backup.coverIndex, images: backup.images, perImagePrompts: backup.perImagePrompts === true,
     featured: backup.featured === true, nominate: backup.nominate === true, refEntry: backup.refEntry || null,
     firstPublishedAt: Number(backup.firstPublishedAt) || 0, updatedAt: now,
+    returnSourceIds: returnSources(backup), returnUpdatedAt: Number(backup.returnUpdatedAt) || 0,
     ...(backup.featured === true ? { featuredAt: Number(backup.featuredAt) || 0 } : {}),
   }, target.status, now);
   if (backup.featured !== true) delete restored.featuredAt;

@@ -1,5 +1,6 @@
 import { DEFAULT_COMMUNITY_CATEGORY, STRINGS_R2_BASE, communityEntryId, normalizeCommunityCategory } from '../community/constants.js';
 import { normalizePublicAvatar } from './account-profile.js';
+import { relationsFor } from '../community/return-relations.js';
 
 // 灯箱从这里取：本地版不带 community/，用打包脚本里的占位模块。
 export { isLocalModel } from '../community/constants.js';
@@ -132,6 +133,8 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
       characterPrompts: Array.isArray(source.characterPrompts) ? source.characterPrompts : [],
       perImagePrompts: source.perImagePrompts === true, model: String(source.model || cover?.model || ''),
       featured: source.featured === true, featuredAt: Number(source.featuredAt) || 0, refEntry: source.refEntry || null,
+      returnSourceIds: Array.isArray(source.returnSourceIds) ? [...new Set(source.returnSourceIds.map(communityEntryId).filter(key => key && key !== id))] : [],
+      returnUpdatedAt: Number(source.returnUpdatedAt) || 0,
       ...(source.catalogSource === 'production-public' && { catalogSource: source.catalogSource }),
       firstPublishedAt: Number(source.firstPublishedAt) || 0,
       rating: rating === 'r18g' ? 'r18g' : (nsfw || ['r18', 'nsfw', 'restricted'].includes(rating) ? 'nsfw' : 'safe'),
@@ -460,3 +463,7 @@ export function createCommunitySource({
 }
 
 export const communitySource = createCommunitySource();
+
+export function communityRelations(entry, entries = communitySource.peek()?.entries, visible) {
+  return relationsFor(entry, entries, visible);
+}

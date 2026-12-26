@@ -28,6 +28,7 @@ function saveReceipt(first, body, result) {
 async function sendOne(p, group, common, expectedUserId, index, total) {
   const split = p.mode === 'batch', first = group[0];
   const entry = split ? first : p.shared;
+  const choice = split ? first.returnChoice : p.returnChoice;
   const requestKey = split ? first.requestKey : p.groupKey;
   const frozen = split ? first.frozen : p.frozenGroup;
   let body = frozen;
@@ -54,7 +55,8 @@ async function sendOne(p, group, common, expectedUserId, index, total) {
       throw error;
     }
     if (!split) p.busyNote = '';
-    body = uploadedBody(group, { ...common, title: entry.title || titleFor(first), category: entry.category, requestKey });
+    body = uploadedBody(group, { ...common, title: entry.title || titleFor(first), category: entry.category, requestKey,
+      returnSourceIds: choice?.ids });
     if (expectedUserId !== undefined) body.set('expectedUserId', expectedUserId);
     if (split) first.frozen = body;
     else p.frozenGroup = body;
@@ -81,7 +83,7 @@ async function sendOne(p, group, common, expectedUserId, index, total) {
   }
 }
 
-export async function sendDraft(p, { account, nsfw, onSubmitted, finish }) {
+export async function sendDraft(p, { account, nsfw, onSubmitted, onReturnFeedback, finish }) {
   if (p.busy || p.parsing || !p.files.length) return false;
   const current = p.generation;
   const jobs = p.mode === 'batch' ? p.files.filter(item => !item.submitted).map(item => [item]) : [p.files.slice()];
@@ -97,6 +99,8 @@ export async function sendDraft(p, { account, nsfw, onSubmitted, finish }) {
   try {
     for (const [index, group] of jobs.entries()) {
       const record = await sendOne(p, group, common, expectedUserId, index, jobs.length);
+      const choice = p.mode === 'batch' ? group[0].returnChoice : p.returnChoice;
+      if (choice?.shown) onReturnFeedback?.(choice.outcome || 'skip');
       onSubmitted?.(record);
     }
     p.frozenGroup = null;

@@ -6,6 +6,8 @@ import { sourceLabel } from '@site/community/compose-display.js';
 import Characters from './Characters.vue';
 import ModelSelect from './ModelSelect.vue';
 import SourceChoice from './SourceChoice.vue';
+import { parseSubmissionTags } from '@site/community/submission-tags.js';
+import ReturnSources from '../ReturnSources.vue';
 
 const { p, invalidAttrs } = inject('composer');
 </script>
@@ -23,6 +25,8 @@ const { p, invalidAttrs } = inject('composer');
         </label>
         <ModelSelect v-if="canPickModel(p.current)" id="subModel" :item="p.current" :disabled="p.sealed" />
       </div>
+      <ReturnSources :choice="p.returnChoice" :images="p.files" :nsfw="p.zone === 'nsfw'"
+        :pure="parseSubmissionTags(p.tags).includes('纯画师串')" :disabled="p.sealed || !!p.pending" />
       <div class="compose-writing">
         <div class="compose-field-head">
           <label for="subPrompt">正向提示词</label>

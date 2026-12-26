@@ -10,6 +10,7 @@ import { adminFeedbackList } from '../../../_feedback-list.js';
 import { moderationStatus, countRelayFailedHolds, requestModerationRerun, MODERATION_NSFW_PROTOCOL } from '../../../_community-moderation.js';
 import { invalidateCommunityPublicCache, readNsfwZoneSettings, writeNsfwZoneSettings } from '../../../_community-hub.js';
 import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList } from '../../../_admin-community.js';
+import { readAdminReturnSources, editAdminReturnSources } from '../../../_admin-return-sources.js';
 import { logOp, listOps } from '../../../_admin-ops.js';
 import {
   overview, listFilters, listSubmissions, readSubmission, search, accountDetail, listAccounts, linkCandidates, linkToAccount, unlinkFromAccount,
@@ -37,6 +38,7 @@ export async function onRequestGet(context) {
     const { env } = context;
     const route = routeName(context);
     const params = new URL(context.request.url).searchParams;
+    if (route === 'return-sources') return json({ ok: true, ...await readAdminReturnSources(env, params.get('id')) });
     if (route === 'overview') return json({ ok: true, ...await overview(env), generatedAt: Date.now() });
     if (route === 'submissions') {
       const filters = listFilters(params);
@@ -95,6 +97,7 @@ export async function onRequestPost(context) {
     try { body = await context.request.json(); } catch { return err('请求格式错误'); }
     body = body && typeof body === 'object' ? body : {};
     const route = routeName(context);
+    if (route === 'return-sources') return json({ ok: true, ...await editAdminReturnSources(env, body) });
     if (route.startsWith('submissions/')) {
       const action = route.slice('submissions/'.length);
       if (!COMMUNITY_MUTATIONS.has(action) || action === 'topic') return err('未知管理操作', 404);

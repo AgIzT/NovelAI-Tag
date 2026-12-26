@@ -5,15 +5,17 @@ import { createDelivery } from './delivery.js';
 import { DEFAULT_COMMUNITY_CATEGORY } from '@site/community/constants.js';
 import { DAILY_SUBMISSIONS } from '@site/community/submission-limits.js';
 import { createImageQueue } from '@site/community/compose-files.js';
+import { canPrefillReturn } from '@site/community/return-candidates.js';
 import { parseSubmissionTags } from '@site/community/submission-tags.js';
 import { toast } from '@site/app/feedback.js';
 import { batchLimitText, canRemove, emptyDraft, needsReplacement, removeImage, sourceOf } from './draft.js';
+import { combineReturns, markReturnChoice, newReturnChoice, splitReturns } from '../return-choice.js';
 
 export function createComposer(root, bridge) {
   const p = reactive({
     ...emptyDraft(DEFAULT_COMMUNITY_CATEGORY),
     account: shallowRef(submissionAccountState()), context: shallowRef({}), pending: shallowRef(null), removing: shallowRef(null),
-    generation: 0, draftId: 0, busy: false, parsing: 0, busyNote: '', success: false,
+    generation: 0, draftId: 0, opened: false, busy: false, parsing: 0, busyNote: '', success: false,
     successNote: '', reminder: '', unlinked: shallowRef([]), binding: false,
     zone: 'sfw', zoneOpen: false, zoneRulesOpen: false, campaign: null,
     current: computed(() => p.files[p.activeIndex]),
@@ -31,6 +33,16 @@ export function createComposer(root, bridge) {
   const addFiles = createImageQueue(p);
   const access = createAccess(p, bridge);
   const delivery = createDelivery(p, root, bridge, reset, focus);
+  watch(() => p.files.length, () => {
+    if (p.mode === 'batch') for (const file of p.files) file.returnChoice ||= newReturnChoice();
+  }, { flush: 'sync' });
+  watch(() => p.zone, () => {
+    if (p.fixed) return;
+    // 来源只在同区生效。切区时不带走 ID，也不重复询问已回答的草稿。
+    const choices = [p.returnChoice, ...p.files.map(file => file.returnChoice)].filter(choice => choice?.ids.length);
+    for (const choice of choices) markReturnChoice(choice, [], []);
+    if (choices.length && p.opened) toast('切换分区后已移除原分区的返图来源');
+  }, { flush: 'sync' });
 
   async function focus(selector, preventScroll = true) {
     const session = p.generation;
@@ -53,13 +65,16 @@ export function createComposer(root, bridge) {
   function applySource(source) {
     p.context = source || {};
     p.tags = source?.topic || '';
+    const sameZone = source?.returnSourceNsfw == null || source.returnSourceNsfw === (p.zone === 'nsfw');
+    p.returnChoice = newReturnChoice(sameZone ? source?.returnSourceIds : []);
   }
   function open(options = {}) {
+    p.opened = true;
     access.openAccess();
     delivery.showForm();
     p.pending = null;
     p.removing = null;
-    const source = sourceOf(options);
+    const source = sourceOf(options, canPrefillReturn);
     if (source && !p.fixed) {
       if ((p.files.length || p.parsing) && needsReplacement(p.context, source)) {
         p.pending = options;
@@ -71,6 +86,7 @@ export function createComposer(root, bridge) {
     if (options.files?.length) void addFiles(options.files);
   }
   function close() {
+    p.opened = false;
     p.generation++;
     p.pending = null;
     p.removing = null;
@@ -82,7 +98,7 @@ export function createComposer(root, bridge) {
     if (replace && next && !p.fixed) {
       p.generation++;
       reset();
-      applySource(sourceOf(next));
+      applySource(sourceOf(next, canPrefillReturn));
       if (next.files?.length) void addFiles(next.files);
     }
     void focus('#subDrop');
@@ -92,6 +108,7 @@ export function createComposer(root, bridge) {
     if (p.context.topic) {
       p.tags = parseSubmissionTags(p.tags).filter(tag => tag !== p.context.topic).join(', ');
     }
+    if (p.context.returnSourceIds?.length) p.returnChoice = newReturnChoice();
     p.context = {};
     void focus('#subDrop');
   }
@@ -106,6 +123,8 @@ export function createComposer(root, bridge) {
   }
   function setMode(mode) {
     if (p.fixed || p.mode === mode) return;
+    if (mode === 'batch') splitReturns(p);
+    else p.returnChoice = combineReturns(p.files);
     p.mode = mode;
     p.invalid = null;
     p.error = '';

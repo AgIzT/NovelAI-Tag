@@ -66,6 +66,7 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('请输入 
 const siteFonts = process.argv.includes('--site-fonts');
 // 默认读原始模块，改完刷新就生效。--dist 按线上写法用合并后的脚本。
 const useDist = process.argv.includes('--dist');
+const returnsDemo = process.argv.includes('--returns-demo');
 // --nsfw-zone：打开社区绘集的 NSFW 区，并把几篇演示作品和返图标成 NSFW（图仍是常规演示图），用来看分区切换和返图折叠。
 const nsfwZone = process.argv.includes('--nsfw-zone');
 // --admin：投稿和反馈改存 D1（和正式站一样），挂上新后台 /admin，机审拨到「自动处理」，
@@ -395,6 +396,39 @@ function paramsPng(rgb, comment) {
     chunk('tEXt','Software\0NovelAI'),chunk('tEXt','Comment\0'+JSON.stringify(comment)),
     chunk('IDAT',deflateSync(pixels)),chunk('IEND',[])]);
 }
+// --returns-demo 单独使用虚构作品和参数图，保留普通预览与自动回归的默认数据。
+const winter = 'snowy town, early evening, glowing windows, pine tree, string lights, warm orange lanterns, ' +
+  'a narrow footbridge over a frozen stream, small wooden houses, chimney smoke, ' +
+  'a pair of red mittens on a blue bench, fresh footprints, falling snowflakes, ' +
+  'distant church bell tower, pink clouds, clear violet sky, watercolor, panoramic view';
+const garden = 'morning garden, quiet terrace, glass greenhouse, potted lavender, climbing roses, ' +
+  'a watering can beside an old stone path, sunlight through leaves, ' +
+  'two sparrows resting on the rim of a fountain, green wooden shutters, ' +
+  'wild daisies in tall grass, drifting pollen, long shadows, clear air, soft pencil lines, pastel colors';
+const demoParams = prompt => ({ prompt, uc:'lowres', steps:28, scale:6, width:832, height:1216, seed:1001 });
+async function seedReturnsDemo(now) {
+  const rows = [
+    ['温室清晨', '阿青', garden, [150, 223, 182], []],
+    ['冬日小镇', '小满', winter, [165, 195, 246], []],
+    ['雪后又一晚', '雨点', winter, [212, 172, 233], []],
+    ['换上暖色的窗灯', '橘灯', winter.replace('violet sky', 'golden sky'), [255, 196, 150], [1]],
+  ];
+  const ids = [];
+  for (const [i, [title, submitter, prompt, rgb, sources]] of rows.entries()) {
+    const id = 'c0de0009-0000-4000-8000-' + String(i + 1).padStart(12, '0');
+    const at = now - (rows.length - i) * 1000;
+    const key = 'community/img/' + id + '/1.png';
+    await env.STRINGS_BUCKET.put(key, paramsPng(rgb, demoParams(prompt)), { httpMetadata:{ contentType:'image/png' } });
+    await writeRecord(env, 'community', id, null, { status:'approved', record:{
+      id, title, submitter, prompt, negative:'lowres', category:['场景'], tags:['返图演示'], nsfw:false,
+      model:'NAI v4.5', createdAt:at, reviewedAt:at, publishedAt:at, firstPublishedAt:at,
+      ...(sources.length && { returnSourceIds:sources.map(n => ids[n]), returnUpdatedAt:at }),
+      images:[{ key, width:120, height:176 }],
+    } });
+    ids.push(id);
+  }
+}
+
 async function seedMergeDemo(now) {
   const userId = 'merge-demo-user';
   const email = 'merge-demo@example.com';
@@ -575,6 +609,7 @@ for (const [i,title] of fixedTitles.entries()) {
   await writeRecord(env,'community',id,null,{status:'approved',record});
 }
 const returnExamples = await seedArtistReturnExamples(env, now);
+if (returnsDemo) await seedReturnsDemo(now);
 if (nsfwZone) await writeNsfwZoneSettings(env.STRINGS_BUCKET, true);
 if (adminPreview) await seedAiResults(now);
 if (adminPreview) await seedMergeDemo(now);
@@ -609,6 +644,7 @@ async function staticResponse(path, method = 'GET') {
     const local = await atlasResponse(path, method);
     if (local) return local;
   }
+  if (returnsDemo && path === '/demo/garden.png') return new Response(paramsPng([140, 206, 187], demoParams(garden)), {headers:{'content-type':'image/png'}});
   if (path === '/demo/return.png' || path === '/originals/hub_demo/return.png' || path === '/originals/'+demoArtistBookId+'/return.png') return new Response(png,{headers:{'content-type':'image/png'}});
   if (path === '/images/hub_demo/demo.jpg' || path === '/images/'+demoArtistBookId+'/demo-a.jpg') return new Response(localPhotos[0].bytes,{headers:{'content-type':localPhotos[0].type}});
   if (path === '/images/'+demoArtistBookId+'/demo-b.jpg') return new Response(localPhotos[1].bytes,{headers:{'content-type':localPhotos[1].type}});
@@ -716,6 +752,7 @@ server.listen(port,host,()=>{
   if (adminPreview && !feedbackPreview) console.log('新后台 '+base+'/admin#ai    演示口令 '+adminToken);
   console.log('主站 '+base+'/    共创 '+base+'/?c=community\n审核 '+base+'/review.html    演示口令 '+adminToken+'\n两角色测试原图 '+base+'/demo/return.png\n登录可用 demo@example.com，验证码显示在本窗口。关闭窗口即清空本次账号、收藏与试投数据。');
   const startUrl = base + (picksDemo ? '/admin#plaza' : feedbackPreview ? '/admin#feedback' : '/?c=community');
+  if (returnsDemo) console.log('\n返图演示 · 拖入测试图触发询问 → ' + base + '/demo/garden.png\n点开《冬日小镇》可看返图和同串对照。');
   if (feedbackPreview) console.log('\n管理后台（仅本机演示，关闭窗口即清空） ' + startUrl + '\n演示口令：' + adminToken);
   if (process.argv.includes('--open') && process.platform === 'win32') {
     const browser = spawn('explorer.exe', [startUrl], { detached: true, windowsHide: true, stdio: 'ignore' });

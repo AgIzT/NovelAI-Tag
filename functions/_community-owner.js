@@ -1,5 +1,6 @@
 import { findCommunityRecord, moveCommunityRecord, recoverLegacyPublicHistory } from './_lib.js';
 import { ownerAmendment } from './_community-amendment.js';
+import { returnSources } from './_community-return-sources.js';
 import { rejectedByAi } from './_community-moderation.js';
 
 export const validRequestKey = value => /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value || '');
@@ -46,6 +47,7 @@ export function ownerReceipt({ record, status }, stage = '', amendmentMode = 'of
   const category = Array.isArray(record.category) ? (record.category[0] || '') : String(record.category || '');
   const imageCount = Array.isArray(record.images) ? record.images.length : 0;
   return { id: record.id, title: record.title, comment: record.comment, status: state, stage,
+    returnSourceIds: returnSources(record),
     ...(into ? { mergedInto: { id: String(into.id), title: String(into.title || ''), count: Number(into.count) || 0 } } : {}),
     category, imageCount, anonymous: Boolean(record.anonymous || record.anonymizedAt),
     ...(record.ownerDismissedAt ? { dismissed: true } : {}),

@@ -71,7 +71,7 @@ export async function readProductionCatalog() {
         : { ...image, file: productionMedia(image?.file), ...(image?.original && { original: productionMedia(image.original) }) }),
     };
   });
-  return { entries, revision: catalog.revision || catalog.generatedAt || '' };
+  return { entries, entryAliases: catalog.entryAliases, revision: catalog.revision || catalog.generatedAt || '' };
 }
 
 function isPublished(entry) {
@@ -119,7 +119,7 @@ export async function readFeaturedProductionCatalog(env) {
     return { ...catalog, entries: catalog.entries.map(entry => ({ ...entry, featured: false, featuredAt: 0 })),
       dataNotice: '预览精选名单暂时无法加载。' };
   }
-  return { entries: catalog.entries.map(entry => withPreviewFeature(entry, features.times)),
+  return { ...catalog, entries: catalog.entries.map(entry => withPreviewFeature(entry, features.times)),
     revision: JSON.stringify([catalog.revision, features.revision]) };
 }
 

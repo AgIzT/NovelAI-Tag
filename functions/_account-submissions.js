@@ -138,7 +138,7 @@ async function querySubmissionAuthorBatches(env, idList, mode = 'full') {
     const part = idList.slice(offset, offset + AUTHOR_QUERY_BATCH);
     const placeholders = part.map(() => '?').join(', ');
     statements.push(env.USER_DB.prepare(`
-      SELECT so.submission_id, so.via, n.uid, ${profileColumns}, ${authorUrl}, d.user_id IS NOT NULL AS deleting
+      SELECT so.submission_id, so.user_id, so.via, n.uid, ${profileColumns}, ${authorUrl}, d.user_id IS NOT NULL AS deleting
       FROM submission_owners so
       LEFT JOIN account_numbers n ON n.user_id = so.user_id
       LEFT JOIN account_deletions d ON d.user_id = so.user_id
@@ -180,6 +180,7 @@ async function readSubmissionAuthors(env, entries, includeProfile) {
   for (const batch of batches || []) {
     for (const row of batch?.results || []) {
       authors.set(row.submission_id, {
+        userId: row.user_id,
         deleting: Boolean(row.deleting),
         linked: row.via !== 'submit',
         profile: includeProfile && !row.deleting ? publicAuthorFromRow(env, row) : null,
@@ -224,6 +225,17 @@ export async function attachPublicAuthorsWithStatus(env, entries) {
     entries: entries.map(entry => {
       if (!entry || typeof entry !== 'object') return entry;
       const { anonymous: _anonymous, anonymizedAt: _deleted, accountByline: _mode, ...base } = entry;
+      // 游客稿可能在发布后被认领或由后台关联。即使一方匿名，也按归属去掉自己给自己的返图。
+      // 账号 ID 只在本次批量查询的映射里比较。查询异常时暂不展示未经核对的关系。
+      if (Array.isArray(base.returnSourceIds) && entry.catalogSource !== 'production-public') {
+        const owner = authors?.get(communityEntryId(entry.id))?.userId;
+        if (!authors) base.returnSourceIds = [];
+        else if (owner) base.returnSourceIds = base.returnSourceIds.filter(id => authors.get(id)?.userId !== owner);
+        if (!base.returnSourceIds.length) {
+          delete base.returnSourceIds;
+          delete base.returnUpdatedAt;
+        }
+      }
       return applySubmissionAuthor(base, submissionAuthor(entry, authors));
     }),
   };

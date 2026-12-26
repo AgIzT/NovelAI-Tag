@@ -1,6 +1,9 @@
 /* 共创法典的投稿与喜欢：仅包含动作表面，浏览继续使用主站。 */
 .community-drop-message{position:fixed;inset:12px;z-index:125;pointer-events:none;border:2px dashed var(--accent);border-radius:20px;background:color-mix(in srgb,var(--panel) 77%,transparent);color:var(--accent);display:grid;place-items:center;font:700 21px var(--font-display)}.community-drop-message[hidden]{display:none}
 [data-community-like-host]:not([hidden]){display:inline-flex}
+.has-unread-returns [data-my-submissions-open]::before {
+  content: ""; display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--new);
+}
 .community-like-btn{
   height:30px;border:1px solid var(--line);border-radius:999px;padding:0 11px;
   display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--panel);color:var(--muted);

@@ -1,5 +1,7 @@
 <script setup>
 import { computed, inject, ref } from 'vue';
+import * as returnApi from '@site/community/return-candidates.js';
+import { provideReturnCatalog } from '../return-catalog.js';
 import ArtworkRail from './ArtworkRail.vue';
 import BatchRow from './BatchRow.vue';
 import DropButton from './DropButton.vue';
@@ -10,6 +12,7 @@ import ZonePicker from './ZonePicker.vue';
 import Success from './Success.vue';
 
 const { p, bridge, decideSource, decideRemoval, clearSource, addFiles, clearInvalid, invalidAttrs, submit, submitLabel } = inject('composer');
+provideReturnCatalog(() => p.opened && !!p.files.length && !p.success, returnApi);
 const picker = ref(null);
 const topics = ref(null);
 const waiting = computed(() => p.busy || p.parsing > 0);
@@ -22,6 +25,10 @@ const source = computed(() => {
   const { refEntry, topic } = p.context;
   if (refEntry) return '灵感来自《' + (refEntry.title || '法典词条') + '》';
   if (topic) return '参与话题 · ' + topic;
+  if (p.context.returnSourceIds?.length) {
+    if (p.files.length) return '';
+    if (p.returnChoice.ids.length) return '已带入提示词，将标记为返图。可随时移除来源。';
+  }
   return p.hasSource ? '已带入来源提示词' : '';
 });
 </script>

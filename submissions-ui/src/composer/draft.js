@@ -1,8 +1,10 @@
 // 与弹窗生命周期分开。已选图片和文本在收起后保留，切换来源或完成提交时整体释放。
+import { combineReturns, newReturnChoice } from '../return-choice.js';
+
 export function emptyDraft(category) {
   return {
     files: [], activeIndex: 0, mode: 'set',
-    shared: { title: '', category }, context: {}, negativeOpen: false,
+    shared: { title: '', category }, context: {}, returnChoice: newReturnChoice(), negativeOpen: false,
     tags: '', comment: '', anonymous: false, consent: false,
     groupKey: '', frozenGroup: null, todays: [], error: '', invalid: null,
   };
@@ -10,14 +12,16 @@ export function emptyDraft(category) {
 
 export function needsReplacement(context, next) {
   return context.refEntry?.entryId !== next.refEntry?.entryId || context.refEntry?.codexId !== next.refEntry?.codexId ||
+    JSON.stringify(context.returnSourceIds || []) !== JSON.stringify(next.returnSourceIds || []) ||
     context.topic !== next.topic || context.prompt !== next.prompt || context.negative !== next.negative ||
     JSON.stringify(context.characterPrompts || []) !== JSON.stringify(next.characterPrompts || []);
 }
 
-export function sourceOf(options) {
-  const { refEntry, topic, prompt, negative, characterPrompts } = options;
-  if (!refEntry && !topic && !prompt && !negative && !characterPrompts?.length) return null;
-  return { refEntry, topic, prompt, negative, characterPrompts };
+export function sourceOf(options, canPrefill = () => true) {
+  const { refEntry, topic, prompt, negative, characterPrompts, returnSourceNsfw } = options;
+  const returnSourceIds = (options.returnSourceIds || []).filter(canPrefill);
+  if (!refEntry && !topic && !prompt && !negative && !characterPrompts?.length && !returnSourceIds.length) return null;
+  return { refEntry, topic, prompt, negative, characterPrompts, returnSourceIds, returnSourceNsfw };
 }
 
 export function syncIdentity(p, account) {
@@ -59,6 +63,7 @@ export function removeImage(p, index) {
     const { title, category, requestKey } = p.files[0];
     p.mode = 'set';
     p.shared = { title, category };
+    p.returnChoice = combineReturns(p.files);
     p.groupKey = requestKey;
   }
 }

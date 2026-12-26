@@ -151,7 +151,10 @@
 
 - Node · 绘集作品数据：`test_community_work_stats.mjs`（ci）用内存 D1/R2 核对查看、提示词复制、公开列表批量读取、分区、账号及本机凭据、计数限流与缺表降级。`community_hub_preview.mjs --admin --port 0` 在临时库启用作品计数和匿名统计，`playwright-cli run-code --filename=submissions-ui/work-stats-smoke.pw.js` 仅在本机预览投审演示套图，核验公开卡片、作者列表与详情。
 
+- 本机体验社区返图可运行 `node tools/community_hub_preview.mjs --admin --returns-demo --port 0 --open`。`--returns-demo` 增加四篇虚构常规稿和 `/demo/garden.png` 参数图，拖图试询问，点《冬日小镇》看同串与返图。可加 `--dist` 复测打包版，关闭进程即清空演示库。
 - `test_community_composer.mjs` 用合成 PNG 字段、JPEG/WebP EXIF 字节和 multipart 检查角色原始序号、模型识别、逐图草稿、两种授权和手动回填。
+- 作品间返图的离线检查均在 ci。`test_community_return_matching.mjs` 用合成词验证去画风、78% 边界、同串平级、通知及事件白名单，`test_community_return_composer.mjs` 验草稿选择、拆合、重试和编辑，`test_community_return_sources.mjs` 用真实处理器与内存 D1/R2 验发布、补标、分区、合并与撤回。不读取生产投稿。
+- `python tools/verify_community_return.py --works` 在临时预览库验证两篇社区作品的投稿、审核、互链、同串、通知及解除关联，可加 `--dist` 验打包版，截图写入 `--out-dir`。同下文投稿浏览器回归，`submissions-ui/composer-returns-smoke.pw.js` 用回环预览验证多来源、逐张与手机操作。
 
 - `verify_community_codex.py` 用独立 Chrome 和本机内存投稿夹具，验证顶栏入口、精选与分类树、手机分类横滑同步、侧栏原图参数开关与征集话题联动、旧链接同图、喜欢、收藏迁移、撤回后刷新和故障重试。模拟接口提供 `view=meta`，聚焦回归按模块常量推进夹具时钟越过缓存和冷却期。桌面与手机视口证据在 `output/playwright/community-hub/`。
 - `verify_community_main_surfaces.py [--out-dir 目录]` 在临时 Chrome 与本机只读法典预览中验桌面、手机的双态入口、选书器、动态、全站零结果和中转站，记录各动作的 API 请求、截图及汇总。投稿器只打开确认，测试期间不送稿。

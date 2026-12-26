@@ -7,6 +7,7 @@ import { claimOutcomeLabel, claimOwnerRecords } from '@site/community/owner-reco
 import { LIMITS, NSFW_ZONE_LOGIN_REQUIRED, SUBMIT_DISABLED } from '@site/community/constants.js';
 import { needsModelChoice } from '@site/community/compose-core.js';
 import { dailyReminder, sendDraft } from '@site/community/compose-send.js';
+import { RETURN_LIMIT, trackReturnFeedback } from '@site/community/return-candidates.js';
 
 export function createDelivery(p, root, bridge, reset, focus) {
   const submitLabel = computed(() => {
@@ -27,6 +28,7 @@ export function createDelivery(p, root, bridge, reset, focus) {
   function validate(account) {
     p.invalid = null;
     if (!p.files.length) return '请先添加图片';
+    if (p.mode === 'set' && p.returnChoice.ids.length > RETURN_LIMIT) return '一篇最多关联 ' + RETURN_LIMIT + ' 篇作品，请先移除部分来源';
     if (p.zone === 'nsfw' && p.zoneOpen) {
       if (!account.user) return NSFW_ZONE_LOGIN_REQUIRED;
       if (!state.allowNsfw) return '先完成成人内容确认，再投到 NSFW 区';
@@ -85,6 +87,7 @@ export function createDelivery(p, root, bridge, reset, focus) {
     }
     const sent = await sendDraft(p, {
       account, nsfw: p.zone === 'nsfw' && p.zoneOpen, finish, onSubmitted: bridge.onSubmitted,
+      onReturnFeedback: trackReturnFeedback,
     });
     if (sent) toast('已提交投稿');
   }

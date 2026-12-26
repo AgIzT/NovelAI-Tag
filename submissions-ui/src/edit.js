@@ -2,7 +2,7 @@
 import { fieldNames } from './model.js';
 
 const TEXT_FIELDS = ['title', 'tags', 'comment'];
-const INSTANT_FIELDS = ['category', 'coverIndex', 'anonymous'];
+const INSTANT_FIELDS = ['category', 'coverIndex', 'anonymous', 'returnSourceIds'];
 const FULL_FIELDS = [...TEXT_FIELDS, ...INSTANT_FIELDS, 'prompt', 'negative'];
 const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -27,6 +27,7 @@ function normalizeDraft(draft) {
     anonymous: draft.anonymous,
     prompt: draft.prompt.trim(),
     negative: draft.negative.trim(),
+    returnSourceIds: draft.returnSourceIds || [],
   };
 }
 
@@ -40,6 +41,7 @@ export function draftFrom(data) {
     anonymous: data.fields.anonymous,
     prompt: data.prompt || '',
     negative: data.negative || '',
+    returnSourceIds: [...(data.fields.returnSourceIds || [])],
   };
 }
 

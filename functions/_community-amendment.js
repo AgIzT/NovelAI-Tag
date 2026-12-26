@@ -2,7 +2,7 @@
 
 // 作者编辑投稿（2026-12-06 维护者定）：
 //   待审核：标题、话题标签、创作说明、分类、封面、署名、正向和负面提示词都能改，改完整篇照常（重新）审。
-//   已公开：分类、封面、署名直接生效；标题、话题标签、创作说明另存成 record.amendment，广场继续显示原版，
+//   已公开：分类、封面、署名和返图来源直接生效；标题、话题标签、创作说明另存成 record.amendment，广场继续显示原版，
 //          修改审（人工或机审，开关和投稿机审分开）通过后才替换。
 // 机审只看修改后的这三段文字，只能传退回代号；给作者看的理由取自本文件。
 
@@ -15,6 +15,7 @@ import {
   MODERATION_MODES, readModerationHeartbeat, heartbeatFresh, prepareModerationPublication, repairModerationPublications,
 } from './_community-moderation.js';
 import { queueCommunityNotification } from './_community-notify.js';
+import { parseReturnSources, returnSources, setReturnSources } from './_community-return-sources.js';
 
 export const AMENDMENT_SETTINGS_KEY = 'community/settings/amendment-moderation.json';
 const UNFIT = '标题、话题标签或创作说明里有不适合公开的内容';
@@ -22,7 +23,7 @@ export const AMENDMENT_REJECT_REASONS = Object.freeze({
   ads: '标题、话题标签或创作说明里有广告或联系方式',
   violence: UNFIT, politics: UNFIT, sexual: UNFIT, abuse: UNFIT,
 });
-const OWNER_FIELDS = ['title', 'tags', 'comment', 'category', 'coverIndex', 'anonymous', 'prompt', 'negative'];
+const OWNER_FIELDS = ['title', 'tags', 'comment', 'category', 'coverIndex', 'anonymous', 'prompt', 'negative', 'returnSourceIds'];
 const PENDING_ONLY = ['prompt', 'negative'];
 const JSON_META = { httpMetadata: { contentType: 'application/json; charset=utf-8' } };
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -91,6 +92,10 @@ export function parseOwnerEdit(body) {
     if (typeof src.anonymous !== 'boolean') return { error: '署名格式无效' };
     fields.anonymous = src.anonymous;
   }
+  if ('returnSourceIds' in src) {
+    fields.returnSourceIds = parseReturnSources(src.returnSourceIds);
+    if (!fields.returnSourceIds) return { error: '返图来源格式无效或数量过多' };
+  }
   if ('prompt' in src) {
     if (typeof src.prompt !== 'string' || src.prompt.trim().length > LIMITS.prompt) return { error: `正向提示词最多 ${LIMITS.prompt} 字` };
     if (!src.prompt.trim()) return { error: '正向提示词不能为空' };
@@ -117,10 +122,11 @@ export function applyPendingEdit(record, fields, now = Date.now()) {
   const result = applyCommunityEdits(record, edits, now);
   if (result.error) return result;
   if ('anonymous' in fields) Object.assign(result.record, bylineFields(fields.anonymous));
+  if ('returnSourceIds' in fields) setReturnSources(result.record, fields.returnSourceIds, now);
   return result;
 }
 
-// 已公开：分类、封面、署名直接改；三段文字和公开版比，不同的存成修改。
+// 已公开：分类、封面、署名、返图来源直接改；三段文字和公开版比，不同的存成修改。
 // 返回 { record, instant, amendment: 'kept'|'created'|'cleared'|'none' }。
 export function applyApprovedEdit(record, fields, { now = Date.now(), id = crypto.randomUUID() } = {}) {
   if (pendingOnlyFields(fields).length) return { error: '公开后不能修改提示词' };
@@ -132,6 +138,10 @@ export function applyApprovedEdit(record, fields, { now = Date.now(), id = crypt
     if (cover !== rec.coverIndex) { rec.coverIndex = cover; instant = true; }
   }
   if ('anonymous' in fields && Boolean(rec.anonymous) !== fields.anonymous) { Object.assign(rec, bylineFields(fields.anonymous)); instant = true; }
+  if ('returnSourceIds' in fields && !same(returnSources(record), fields.returnSourceIds)) {
+    setReturnSources(rec, fields.returnSourceIds, now);
+    instant = true;
+  }
 
   const current = record.amendment;
   const wanted = {};

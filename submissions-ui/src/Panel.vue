@@ -4,6 +4,7 @@ import { effectiveDisplayName } from '@site/app/account-profile.js';
 import Avatar from './Avatar.vue';
 import Toolbar from './Toolbar.vue';
 import Claims from './Claims.vue';
+import ReturnInbox from './ReturnInbox.vue';
 import Card from './Card.vue';
 import Drawer from './Drawer.vue';
 
@@ -41,6 +42,7 @@ const waiting = computed(() => user.value && !p.cloud && !p.cloudError);
     </header>
     <!-- 手机沿用整块 msb-body 滚动，桌面只滚卡片区。 -->
     <div class="msb-body">
+      <ReturnInbox v-if="p.active && !p.loading && !p.current" :key="user?.id || 'local'" />
       <Toolbar />
       <Claims />
       <div class="msb-stage">

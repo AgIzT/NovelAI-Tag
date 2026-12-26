@@ -52,6 +52,47 @@ body.density-compact .masonry .hub-card .hub-byline { font-size:11px }
 .hub-source-ribbon:disabled { opacity:.65; cursor:default }
 .hub-card .hub-source-ribbon { display:block; margin-top:6px }
 
+/* 绘集互引与同串入口。每排合计 30px，和卡片虚拟布局里的 communityLinksHeight 一致。 */
+.hub-card-links { min-width:0; cursor:default }
+.hub-link-row {
+  display:flex; align-items:center; gap:5px; min-width:0; height:30px; padding-top:5px;
+}
+.hub-work-link {
+  display:block; min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  padding:3px 7px; border:0; border-radius:7px; cursor:pointer; text-align:left;
+  color:var(--accent); background:var(--accent-soft); font:700 11px/1.5 var(--font-ui);
+}
+.hub-work-link[data-hub-sources] { flex:none }
+:is(.hub-work-link,.hub-detail-source)[data-hub-peer] { color:var(--muted); background:var(--tagbg) }
+.hub-work-link:focus-visible { outline:2px solid var(--accent); outline-offset:1px }
+@container hub-body (width < 145px) {
+  .hub-link-row { gap:3px }
+  .hub-work-link { padding-inline:4px; font-size:10.5px }
+}
+@media (hover:hover) {
+  .hub-work-link:hover { box-shadow:0 0 0 2px var(--accent-glow) }
+}
+#communityRelatedLinks:not([hidden]),#hubRelatedSources {
+  display:flex; flex-wrap:wrap; min-width:0; max-width:100%; gap:5px;
+}
+#hubRelatedSources .section-label { width:100% }
+:is(#communityRelatedLinks,#communityRelatedGallery) .hub-detail-source {
+  display:block; white-space:normal; overflow-wrap:anywhere; text-align:left;
+}
+#communityRelatedGallery > section { scroll-margin-block:18px 78px }
+#communityRelatedGallery > section + section { margin-top:16px }
+#communityRelatedGallery .artist-strip { grid-template-columns:repeat(auto-fill,minmax(76px,1fr)) }
+#communityRelatedGallery .artist-tile-name { font:600 11px/1.4 var(--font-ui); max-width:100% }
+#communityRelatedGallery .artist-tile-name + .artist-tile-name { margin-top:-3px; font-weight:400 }
+#communityRelatedGallery small { display:block; margin-bottom:8px; color:var(--muted); font:500 12px/1.45 var(--font-ui) }
+@media (pointer:coarse) {
+  .hub-card .hub-link-row { padding-top:0 }
+  .hub-card .hub-work-link {
+    display:block; height:30px; border-block:4px solid transparent; background-clip:padding-box; padding-block:0;
+  }
+  :is(#communityRelatedLinks,#communityRelatedGallery) .hub-detail-source { min-height:34px }
+}
+
 /* 作者和统计共用左侧，喜欢独占右侧。让底栏一直延伸到卡边，留白不触发整卡。 */
 body .masonry .hub-card .card-foot {
   --like-width:54px; --like-edge:8px;

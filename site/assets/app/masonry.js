@@ -7,6 +7,7 @@ import { toast } from './feedback.js';
 import { createCommunityLikeButton } from './community-actions.js';
 import { atlasIcon } from './icons.js';
 import { communityAuthorKey } from './community-codex.js';
+import { communityLinksHeight, paintCommunityLinks } from './community-links.js';
 import { AVATAR_PRESETS, avatarInitial, findAvatarPreset, isDefaultDisplayName } from './account-profile.js';
 import { currentHighlightTerms, currentPromptHighlightTerms, hiddenSearchMatch, renderHighlightedText } from './search.js';
 import { hasEntryImage, entryImages, thumbUrl, cardUrl, imageItemUrl, localAssetUrl, cacheBustUrl, CARD_SPAN_MIN_ASPECT } from './media.js';
@@ -905,7 +906,7 @@ function estimateCommunityBodyMetrics(e, width, cfg, { badgeHeight, title, hideT
     ? (estimateTagLines(promptText, contentWidth, cfg) > 1 ? 34 : 17)
     : 16);
   const titleGap = tagsHeight ? 3 : 0;
-  const sourceHeight = e.refEntry ? 26 : 0;
+  const sourceHeight = (e.refEntry ? 26 : 0) + communityLinksHeight(e);
   const hasAuthor = Boolean(e.author && communityAuthorKey(e));
   const hasLikes = e.communityFeatures?.likes === true;
   // 与 community-detail.css 的底栏网格同步。底栏最后 5px 已计入 padY，点赞区向上延伸的 5px 不占行高。
@@ -1345,6 +1346,7 @@ export function makeCard(placement) {
       document.dispatchEvent(new CustomEvent('community:card-source', { detail: { node: source, refEntry: e.refEntry, item: e } }));
     }
 
+    paintCommunityLinks(foot, e);
     const like = createCommunityLikeButton(e, 'hub-card-like');
     const authorKey = communityAuthorKey(e);
     if (e.author && authorKey) {
@@ -1549,7 +1551,7 @@ export function makeCard(placement) {
   node.onclick = ev => {
     const cur = currentEntry();
     // 数据、分隔处和点赞旁的空白都不打开灯箱。作者按钮继续冒泡给绘集筛选。
-    if (ev?.target?.closest?.('[data-hub-filter], .hub-card .card-foot, .hub-source-ribbon, .hub-multi-thumbs')) return;
+    if (ev?.target?.closest?.('[data-hub-filter], .hub-card .card-foot, .hub-source-ribbon, .hub-card-links, .hub-multi-thumbs')) return;
     if (cardClickOpensDetail(cur)) {
       cancelPendingCardCopy();
       openDetail();

@@ -18,6 +18,7 @@ export const STAGE_NOTES = {
 const FIELD_NAMES = {
   title: '标题', tags: '话题标签', comment: '创作说明', category: '分类',
   coverIndex: '封面', anonymous: '署名', prompt: '正向提示词', negative: '负面提示词',
+  returnSourceIds: '参考来源',
 };
 export const AMENDMENT_STAGES = { machine: '等待机审', manual: '等待人工审核', appeal: '人工复审中' };
 

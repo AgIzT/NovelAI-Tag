@@ -83,6 +83,7 @@ export function submissionBody(group, details) {
     model: first.model, category: details.category, comment: details.comment, tags: details.tags, submitter: details.submitter,
     authorUrl: homepage(details.authorUrl), anonymous: details.anonymous ? '1' : '0', nsfw: details.nsfw ? '1' : '0', consent: details.consent ? '1' : '',
     requestKey: details.requestKey, refEntry: details.refEntry ? JSON.stringify(details.refEntry) : '',
+    ...(details.returnSourceIds?.length && { returnSourceIds: JSON.stringify(details.returnSourceIds) }),
   };
   for (const [key, value] of Object.entries(fields)) fd.set(key, value || '');
   const imagesMeta = [];

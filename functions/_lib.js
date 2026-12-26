@@ -1,6 +1,7 @@
 'use strict';
 
 import { communitySnapshot, duplicateHints, invalidateCommunityPublicCache } from './_community-hub.js';
+import { filterReturnSources, returnSources } from './_community-return-sources.js';
 import {
   CATEGORY_ALIASES, CHECKPOINT_MAX, COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, communityEntryId, isKnownModel, isLocalModel, resolveCommunityCategory,
 } from '../site/assets/community/constants.js';
@@ -597,6 +598,7 @@ export async function moveCommunityRecord(env, found, nextStatus, updates = {}) 
 export function toEntry(env, rec) {
   const anonymous = rec.anonymous || Boolean(rec.anonymizedAt);
   const accountByline = rec.accountByline === true && !anonymous;
+  const returnSourceIds = returnSources(rec);
   return {
     id: rec.id,
     title: rec.title || '',
@@ -612,6 +614,7 @@ export function toEntry(env, rec) {
     ...(anonymous ? { anonymous: true } : {}),
     ...(accountByline ? { accountByline: true } : {}),
     ...(rec.refEntry ? { refEntry: { codexId: rec.refEntry.codexId, entryId: rec.refEntry.entryId } } : {}),
+    ...(returnSourceIds.length && { returnSourceIds, returnUpdatedAt: Number(rec.returnUpdatedAt) || 0 }),
     ...(rec.featured === true ? { featured: true, featuredAt: Number(rec.featuredAt || rec.firstPublishedAt || rec.publishedAt || rec.createdAt || 0) } : {}),
     ...(rec.characterPrompts ? { characterPrompts: characterSlots(rec.characterPrompts) } : {}),
     ...(rec.perImagePrompts === true ? { perImagePrompts: true } : {}),
@@ -715,6 +718,7 @@ export async function rebuildCommunity(env) {
     const categories = communityCategoriesFromEntries(entries);
     // 后台合并成套图的旧 ID：旧收藏、旧链接据此跳到套图。
     const entryAliases = mergeAliases(records);
+    const returnForwardThrough = filterReturnSources(entries, entryAliases);
     const data = {
       ...emptyCollection(),
       categories,
@@ -727,7 +731,8 @@ export async function rebuildCommunity(env) {
     // 顶栏的近期过审计数和画师返图目录按范围读取，与公开作品共享同一版快照。
     const snapshot = communitySnapshot(data);
     const written = await bucket.put(aggregateKey, snapshot.body, {
-      customMetadata: { ...snapshot.metadata, ...(reviewHints && { reviewHints }) },
+      customMetadata: { ...snapshot.metadata, ...(reviewHints && { reviewHints }),
+        ...(returnForwardThrough && { returnForwardThrough: String(returnForwardThrough) }) },
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
       onlyIf: previous ? { etagMatches: previous.etag } : new Headers({ 'if-none-match': '*' }),
     });

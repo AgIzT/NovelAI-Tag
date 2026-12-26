@@ -167,6 +167,19 @@ export function initCommunityActions(options = {}) {
   actions = { ...actions, ...options };
   if (initialized) return;
   initialized = true;
+  // 尚无人关联作品时，不为返图通知增加首页请求。
+  let inboxLoading = false;
+  const initInbox = () => {
+    if (inboxLoading || !actions.getEntries().some(entry => entry.returnSourceIds?.length)) return;
+    inboxLoading = true;
+    import('../community/return-notices.js').then(mod => {
+      mod.initReturnBadge(() => actions.getEntries());
+      document.removeEventListener('atlas:community-view', initInbox);
+      document.removeEventListener('community:updated', initInbox);
+    }).catch(() => { inboxLoading = false; });
+  };
+  document.addEventListener('atlas:community-view', initInbox);
+  document.addEventListener('community:updated', initInbox);
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-open-submit], [data-my-submissions-open]');
     if (!button || button.disabled) return;

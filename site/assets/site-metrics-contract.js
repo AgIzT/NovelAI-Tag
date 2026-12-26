@@ -6,6 +6,7 @@ export const SITE_METRIC_DETAILS = Object.freeze({
   search_success: Object.freeze(['codex', 'site', 'favorites']),
   search_empty: Object.freeze(['codex', 'site', 'favorites']),
   copy_success: Object.freeze(['prompt', 'text']),
+  community_return: Object.freeze(['shown', 'yes', 'no', 'skip', 'removed']),
   share_success: Object.freeze(['native', 'link']),
   export_success: Object.freeze(['favorites_json', 'favorites_text', 'favorites_recovery', 'relay_json']),
   frontend_error: Object.freeze(['runtime', 'syntax', 'promise', 'resource', 'clipboard', 'share', 'export', 'search_data']),

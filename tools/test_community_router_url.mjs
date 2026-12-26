@@ -58,6 +58,19 @@ try {
   assert.equal(parsed.hubTopic, '冬日');
   assert.equal(parsed.hubParams, true);
 
+  for (const properties of [
+    { hubSort: 'returns' },
+    { hubSort: 'peers', hubPeer: 'qa-001' },
+    { hubAuthor: 'uid:1005', hubReceived: true },
+  ]) {
+    globalThis.location = new URL(atlasUrlForRoute({ codex: 'community', ...properties }), base);
+    const restored = readUrlState();
+    for (const [key, value] of Object.entries(properties)) assert.equal(restored[key], value);
+  }
+  globalThis.location = new URL('/?c=community&peer=qa-001&received=1', base);
+  assert.equal(readUrlState().hubPeer, undefined);
+  assert.equal(readUrlState().hubReceived, undefined);
+
   const plain = atlasUrlForRoute({ codex: 'community', hubSort: 'latest' });
   assert.equal(plain, '/?c=community');
   delete globalThis.location;

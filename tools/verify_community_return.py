@@ -177,17 +177,159 @@ def verify_atlas(cdp, base, out):
     print('PASS local V5 atlas: combination, grouped returns, per-image composer, sibling switch and empty group')
 
 
+def verify_works(cdp, base, out):
+    """Only runs against the private loopback server created below."""
+    assert base.startswith('http://127.0.0.1:')
+    def wait(expr, label):
+        wait_for(cdp, expr, label, timeout=15)
+
+    def click(selector):
+        query = 'document.querySelector(' + json.dumps(selector) + ')'
+        wait(f'Boolean({query} && !{query}.disabled)', selector)
+        cdp.eval(query + '.click()')
+
+    def visit(item=''):
+        navigate(cdp, base + '/?c=community' + ('&entry=' + item if item else ''))
+        wait("!!document.querySelector('#communityHubNav [data-my-submissions-open]')", 'community ready')
+
+    def approve(key):
+        result = cdp.eval("""(async id => {
+          const res=await fetch('/api/admin/community/approve',{method:'POST',
+            headers:{'content-type':'application/json',Authorization:'Bearer community-demo'},
+            body:JSON.stringify({id})});
+          return res.ok || await res.text();
+        })(""" + json.dumps(key) + ")")
+        assert result is True, result
+
+    def fields(value):
+        cdp.eval("""(value => {
+          for(const [s,text] of [['#subPrompt',value],['#subTitle','返图测试 · 新稿']]){
+            const el=document.querySelector(s);el.value=text;el.dispatchEvent(new Event('input',{bubbles:true}));
+          }
+        })(""" + json.dumps(value) + ")")
+
+    visit()
+    with urlopen(base + '/demo/garden.png', timeout=5) as response:
+        demo = response.read()
+    assert demo.startswith(b'\x89PNG')
+    (out / 'garden.png').write_bytes(demo)
+    wait("!!document.querySelector('.hub-card-links [data-hub-peer]')", 'demo peer cards')
+    screenshot(cdp, out, 'works-gallery')
+    click('[data-open-submit]')
+    wait("!!document.querySelector('#submitMask.show #subDrop')", 'demo draft')
+    cdp.eval("""(async () => {
+      const d = new DataTransfer();
+      d.items.add(new File([await (await fetch('/demo/garden.png')).blob()], 'garden.png', {type:'image/png'}));
+      document.querySelector('#subDrop').dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}));
+    })()""")
+    wait("document.querySelector('.return-suggestion')?.innerText.includes('温室清晨')", 'sample matches on drop')
+    screenshot(cdp, out, 'works-demo')
+    click('[data-return-yes]')
+    wait("document.querySelector('.return-chip')?.innerText.includes('温室清晨')", 'accept suggestion')
+    check_no_errors(cdp)
+    visit()
+    prompt = ', '.join(f'landscape{i}' for i in range(50))
+    seed = cdp.eval("""(async prompt => {
+      const body=new FormData();
+      body.set('title','返图测试 · 来源');body.set('consent','1');body.set('requestKey',crypto.randomUUID());
+      body.set('prompt',prompt);body.set('negative','noise 1');
+      body.set('characterPrompts',JSON.stringify([{label:'char1',prompt:'first',negative:'first uc'},
+        {label:'char2',prompt:'',negative:'second uc'}]));
+      body.append('images',await (await fetch('/demo/return.png')).blob(),'demo.png');
+      return await (await fetch('/api/submit',{method:'POST',body})).json();
+    })(""" + json.dumps(prompt) + ")")
+    assert seed.get('ok'), seed.get('error')
+    source = seed['id']
+    approve(source)
+    visit(source)
+    wait("document.querySelector('#communityRemixBtn')?.offsetWidth > 0", 'remix entry')
+    click('#communityRemixBtn')
+    wait("document.querySelector('#subContext')?.innerText.includes('返图')", 'preselected source')
+    visit()
+    click('[data-open-submit]')
+    wait("!!document.querySelector('#submitMask.show #subDrop')", 'new draft')
+    file = json.dumps(base64.b64encode(png(1)).decode())
+    cdp.eval("""(()=>{const d=new DataTransfer();
+      d.items.add(new File([Uint8Array.from(atob(""" + file + """),c=>c.charCodeAt(0))],'test.png',{type:'image/png'}));
+      document.querySelector('#subDrop').dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}));
+    })()""")
+    wait("document.querySelector('#subPrompt')?.value.includes('landscape 1')", 'metadata decoded')
+    fields(prompt)
+    wait("document.querySelector('[data-return-yes]')?.innerText==='添加为返图'", 'word candidate')
+    assert cdp.eval("document.querySelector('[data-return-no]').innerText==='没有参考'")
+    screenshot(cdp, out, 'works-question')
+    click('[data-return-no]')
+    fields(prompt + ', skyline')
+    cdp.eval('new Promise(resolve=>setTimeout(()=>resolve(true),400))')
+    assert not cdp.eval("!!document.querySelector('[data-return-yes]')")
+    fields(prompt)
+    click('#submitMask [data-return-open]')
+    wait("!!document.querySelector('dialog[open] .return-option')", 'manual picker')
+    cdp.eval("""(()=>{const box=document.querySelector('dialog[open] input');box.value='返图测试 · 来源';
+                box.dispatchEvent(new Event('input',{bubbles:true}));})()""")
+    wait("document.querySelectorAll('dialog[open] .return-option').length===1", 'find source')
+    click('dialog[open] .return-option')
+    click('dialog[open] [data-return-save]')
+    wait("document.querySelector('#submitMask .return-chip')?.innerText.includes('返图测试 · 来源')", 'selected source')
+    click('#subConsent')
+    click('#subGo')
+    wait("document.querySelector('#subSuccess')?.hidden===false", 'submitted return')
+    child = cdp.eval("""Object.keys(localStorage).find(k=>k.startsWith('fadian-community-owner-v1:'))?.split(':')[1]""")
+    assert child and child != source
+    approve(child)
+    visit(child)
+    wait(f"!!document.querySelector('#communityRelatedLinks [data-hub-related=\"{source}\"]')", 'return to source')
+    click(f'#communityRelatedLinks [data-hub-related="{source}"]')
+    wait(f"!!document.querySelector('#hubRelatedReturns [data-hub-related=\"{child}\"]')", 'source to return')
+    wait(f"!!document.querySelector('#hubRelatedPeers [data-hub-related=\"{child}\"]')", 'parallel link independent')
+    screenshot(cdp, out, 'works-detail')
+    # Switch between two independent guest receipts in this temporary profile.
+    cdp.eval("""(([child,seed])=>{
+      const key='fadian-community-owner-v1:';
+      sessionStorage.setItem('child-receipt',localStorage.getItem(key+child));localStorage.removeItem(key+child);
+      localStorage.setItem(key+seed.id,JSON.stringify({id:seed.id,ownerToken:seed.ownerToken,createdAt:Date.now(),title:'返图测试 · 来源'}));
+    })(""" + json.dumps([child, seed]) + ")")
+    visit()
+    click('#communityHubNav [data-my-submissions-open]')
+    wait("!!document.querySelector('.msb-returns .is-unread')", 'unread return in my submissions')
+    click('.msb-returns-toggle')
+    wait("document.querySelector('.msb-return-title')?.innerText.includes('返图测试 · 新稿')", 'inbox')
+    screenshot(cdp, out, 'works-notification')
+    click('.msb-returns-read')
+    wait("!document.querySelector('.msb-returns .is-unread')", 'mark read')
+    cdp.eval("""(([child,source])=>{
+      const key='fadian-community-owner-v1:';localStorage.removeItem(key+source);
+      localStorage.setItem(key+child,sessionStorage.getItem('child-receipt'));
+    })(""" + json.dumps([child, source]) + ")")
+    visit()
+    click('#communityHubNav [data-my-submissions-open]')
+    click(f'.msb-card[data-ms-drawer="{child}"]')
+    click('[data-owner-action=edit]')
+    click('.owner-edit .return-chip button')
+    click('[data-owner-action=save]')
+    wait("!document.querySelector('.owner-edit')", 'remove source')
+    visit(source)
+    wait(f"!!document.querySelector('#hubRelatedPeers [data-hub-related=\"{child}\"]')", 'unlinked peer retained')
+    assert not cdp.eval("!!document.querySelector('#hubRelatedReturns')")
+    check_no_errors(cdp)
+    print('PASS community works: match, opt-out, manual link, publish, bidirectional links, inbox, edit, independent peers')
+
+
 def main():
     global OUT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out-dir', type=Path, default=OUT)
     parser.add_argument('--atlas', action='store_true', help='check the real locally mounted V5 codex')
+    parser.add_argument('--works', action='store_true', help='community work-to-work returns')
+    parser.add_argument('--dist', action='store_true', help='use bundled assets')
     args = parser.parse_args()
     OUT = args.out_dir.resolve()
     OUT.mkdir(parents=True, exist_ok=True)
     port = find_free_port()
     base = f'http://127.0.0.1:{port}'
-    server = subprocess.Popen(['node', str(ROOT / 'tools' / 'community_hub_preview.mjs'), '--port', str(port), *(['--atlas'] if args.atlas else ['--admin'])],
+    server = subprocess.Popen(['node', str(ROOT / 'tools' / 'community_hub_preview.mjs'), '--port', str(port),
+                               *(['--returns-demo'] if args.works else []),
+                               *(['--atlas'] if args.atlas else ['--admin']), *(['--dist'] if args.dist else [])],
                               cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     chrome = cdp = None
     profile = TemporaryDirectory()
@@ -214,6 +356,9 @@ def main():
         cdp.command('Page.addScriptToEvaluateOnNewDocument', {'source': """
             localStorage.setItem('fadian-motion','off');localStorage.setItem('fadian-onboarding-v1-done','1');
             localStorage.setItem('fadian-dark-mode','light');"""})
+        if args.works:
+            verify_works(cdp, base, OUT)
+            return
         if args.atlas:
             verify_atlas(cdp, base, OUT)
             return

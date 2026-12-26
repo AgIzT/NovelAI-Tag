@@ -348,25 +348,26 @@ async function d1Write(env, kind, id, found, { status, record = null, deleted = 
   return { id, status, revision, operationId: opId, deleted, ...(deleted ? {} : { record }), canonical: true, d1: true };
 }
 
-/* ---- 合并 / 拆回：几条投稿记录、附属表和点赞挪动放进同一批（D1 batch 是一个事务） ---- */
+/* ---- 合并 / 拆回、返图补标：投稿记录、附属表和操作记录放进同一批（D1 batch 是一个事务） ---- */
 
 const GUARD_FAILED = /NOT NULL constraint failed: admin_ops\.summary/i;
 
 // writes: [{ found, status, record }]，found 是这次读到的版本。批的第一句是带版本核对的操作记录：
 // 任何一条记录已被改过，summary 取 NULL 违反 NOT NULL，整批回滚，返回 409。extra 是附属语句（挪赞等），
-// 接在记录之后执行。只在 d1 下可用。
-export async function commitCommunityBatch(env, { writes, extra = [], log }) {
-  if (await storeMode(env) !== 'd1') throw notAttempted('合并要先把存储切到 D1', 409);
+// 接在记录之后执行。watch 是只核对版本、不写入的来源稿。只在 d1 下可用。
+export async function commitCommunityBatch(env, { writes, watch = [], extra = [], log }) {
+  if (await storeMode(env) !== 'd1') throw notAttempted('此操作需要 D1 存储', 409);
   if (!writes.length || writes.some(({ found }) => !found?.d1 || found.deleted)) throw notAttempted('记录版本无效', 409);
   const db = database(env);
   const opId = crypto.randomUUID();
   const now = Date.now();
-  const checks = writes.map(() => '(id = ? AND revision = ?)').join(' OR ');
+  const versions = [...writes.map(({ found }) => found), ...watch];
+  const checks = versions.map(() => '(id = ? AND revision = ?)').join(' OR ');
   const guard = db.prepare(`
     INSERT INTO admin_ops (at, action, target, summary, detail)
     SELECT ?, ?, ?, CASE WHEN (SELECT COUNT(*) FROM submissions WHERE purged_at = 0 AND (${checks})) = ? THEN ? ELSE NULL END, ?
   `).bind(now, String(log.action || ''), String(log.target || ''),
-    ...writes.flatMap(({ found }) => [found.id, Number(found.revision)]), writes.length,
+    ...versions.flatMap(found => [found.id, Number(found.revision)]), versions.length,
     String(log.summary || '').slice(0, 300), log.detail == null ? null : JSON.stringify(log.detail).slice(0, 4000));
   const statements = [guard];
   const saved = [];
@@ -394,7 +395,7 @@ export async function commitCommunityBatch(env, { writes, extra = [], log }) {
       const current = await d1Read(env, 'community', writes[0].found.id);
       if (current?.operationId === opId) return saved;
     } catch { /* 读不到也不能推断提交失败 */ }
-    throw storageError('合并结果未确认，请刷新核对后重试');
+    throw storageError('记录提交结果未确认，请刷新核对后重试');
   }
   return saved;
 }

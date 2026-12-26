@@ -14,6 +14,7 @@ import {
 } from '../_engagements.js';
 import { attachPublicAuthors, attachPublicAuthorsWithStatus } from '../_account-submissions.js';
 import { readWorkStats } from '../_work-stats.js';
+import { filterReturnSources } from '../_community-return-sources.js';
 import { communityEntryId } from '../../site/assets/community/constants.js';
 import { mergePreviewEntries, readFeaturedProductionCatalog, readProductionCatalog, usesProductionCatalog } from '../_community-preview.js';
 import {
@@ -23,7 +24,8 @@ import {
 function normalizeCommunityData(data, nsfwZone = false) {
   const empty = emptyCollection();
   const { activity, returnIndex, returnGroups, entryAliases: rawAliases, ...base } = data && typeof data === 'object' ? data : empty;
-  const entries = Array.isArray(base.entries) ? base.entries.filter(entry => publicCommunityEntry(entry, nsfwZone)).map(entry => {
+  const entries = Array.isArray(base.entries) ? base.entries.filter(entry => publicCommunityEntry(entry, nsfwZone)
+    && !entry.withdrawnAt && (!entry.status || entry.status === 'approved')).map(entry => {
     if (!entry || typeof entry !== 'object') return entry;
     const images = Array.isArray(entry.images) ? entry.images.map(image => {
       if (typeof image === 'string') return normalizeImageFile(image);
@@ -64,6 +66,7 @@ async function withLikes(env, request, data, nsfwZone = false) {
     attachPublicAuthors(env, normalized.entries),
     normalized.entries.length ? communityPreviewUrls(env) : new Map(),
   ]);
+  filterReturnSources(authored, normalized.entryAliases);
   return {
     ...normalized,
     // nsfwZone：前端据此显示「常规 / NSFW」分区切换和投稿选区。
@@ -250,6 +253,8 @@ export async function onRequestGet(context = {}) {
     attachPublicAuthorsWithStatus(env, normalized.entries),
     readWorkStats(env, normalized.entries),
   ]);
+  // 再按当前分区、可见作者过滤，覆盖认领、资料变更和旧聚合。
+  filterReturnSources(authored.entries, normalized.entryAliases);
   const builtAt = Date.now();
   const metaStamp = metaStampFor(obj?.etag || '', nsfwZone, topic?.revision || '', preview.etag);
   const publicPayload = {
@@ -299,7 +304,7 @@ async function readPreview(env, request, query, bucket, key) {
     if (!obj) return { entries: [], revision: '' };
     const data = await obj.json();
     if (!Array.isArray(data?.entries)) throw new Error('invalid preview collection');
-    return { entries: data.entries, revision: obj.etag || data.revision || data.generatedAt || '' };
+    return { entries: data.entries, entryAliases: data.entryAliases, revision: obj.etag || data.revision || data.generatedAt || '' };
   };
   const catalog = view === 'activity' || view === 'returns' ? readProductionCatalog() : readFeaturedProductionCatalog(env);
   const [test, production, zone] = await Promise.allSettled([localSnapshot(), catalog, nsfwZoneEnabled(env)]);
@@ -316,10 +321,15 @@ async function readPreview(env, request, query, bucket, key) {
     return json({ available, entries: returned }, bothFailed ? 503 : 200);
   }
   if (bothFailed) return json({ error: '社区绘集暂时无法加载' }, 503);
+  // 同号时预览稿优先。各自只沿用指向本目录套图的别名，分区隐藏和重号再由 withLikes 统一过滤。
+  const entryAliases = {
+    ...visibleAliases(production.value?.entryAliases, entries.filter(entry => entry.catalogSource === 'production-public')),
+    ...visibleAliases(test.value?.entryAliases, entries.filter(entry => !entry.catalogSource)),
+  };
   const dataNotice = (production.status === 'rejected' ? '正式站公开作品暂时无法加载，当前仅显示预览作品。'
     : bucket && test.status === 'rejected' ? '预览作品暂时无法加载，当前仅显示正式站公开作品。' : '') + (production.value?.dataNotice || '');
   return json({
-    ...await withLikes(test.status === 'fulfilled' ? env : {}, request, { entries }, nsfwZone),
+    ...await withLikes(test.status === 'fulfilled' ? env : {}, request, { entries, entryAliases }, nsfwZone),
     topic: await readTopic(bucket).catch(() => null),
     revision: JSON.stringify([test.value?.revision ?? null, production.value?.revision ?? null]),
     ...(dataNotice && { dataNotice }),

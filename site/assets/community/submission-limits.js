@@ -8,5 +8,8 @@ export const SUBMISSION_LIMITS = Object.freeze({
   origBytes: 50 * MB,
 });
 
+// 一篇作品可以主动关联的返图来源。仅限作品 ID，和图片张数分别校验。
+export const MAX_RETURN_SOURCES = 25;
+
 // 每天最多投几篇，按北京时间分天，撤回的也算。未登录按 IP 计。remindAt：账号当天投到第几篇时提醒一次。
 export const DAILY_SUBMISSIONS = Object.freeze({ account: 8, guest: 2, remindAt: 5 });
