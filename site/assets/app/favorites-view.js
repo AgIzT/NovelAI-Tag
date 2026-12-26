@@ -886,7 +886,8 @@ export async function openOrganize(keys, trigger = document.activeElement, { sho
   const request = ++organizeRequestSeq;
   // 收藏页只操作已显示的条目。可见性仍在下方按当前权限、库和屏蔽设置校验。
   try {
-    if (!state.favoritesView) await actions.prepareEntries();
+    // 灯箱和收藏成功提示也能直接整理，用户可能尚未打开过收藏墙。
+    if (!state.favoritesView) await Promise.all([actions.prepareEntries(), loadFavoritesLibraryStyles()]);
   } catch (error) {
     if (request !== organizeRequestSeq) return;
     console.warn('[favorites] 整理所需来源暂未读到', error);
