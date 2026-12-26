@@ -454,6 +454,7 @@ def main(out=OUT):
         fill('#subTitle', '登录前填的标题')
         fill('#subComment', '登录前填的说明')
         click('[data-submit-login]')
+        wait_for(cdp, "!!document.querySelector('#accountDialog.show #accountEmailInput')", 'login form after session expiry')
         fill('#accountEmailInput', 'draft@example.org')
         click('#accountDialog [data-send]')
         wait_for(cdp, "!!document.querySelector('#accountDialog .otp-cell')", 'draft login code')

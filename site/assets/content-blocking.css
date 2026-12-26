@@ -1,24 +1,4 @@
-/* 个人屏蔽功能的专有样式。
-   通用件一律复用主站已有的件：结果栏入口用 .bar-btn、面板动作用 .panel-action、
-   分栏用与反馈面板同构的凹槽分段控件、输入框对齐高级搜索的字段。
-   这里只留屏蔽独有的部分——新增控件请先在主站找同源件，别在本文件另起一套尺寸。 */
-
-/* 卡片上的“不想看”：与同排的 .fav-btn 同规格，否则会把整栏标题行从 20px 撑到 28px */
-.hide-card-btn{
-  flex:none;border:none;background:transparent;cursor:pointer;
-  padding:2px 5px;border-radius:7px;line-height:1;color:var(--muted);
-  display:grid;place-items:center;
-  transition:background var(--dur-fast),color var(--dur-fast),scale var(--dur-medium) var(--ease-spring);
-}
-/* 按压幅度与 .fav-btn 同值，两个按钮就在一起，不能一个跟手一个不动。 */
-.hide-card-btn:active{scale:.88}
-.hide-card-btn svg{
-  display:block;width:16px;height:16px;fill:none;stroke:currentColor;
-  stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;
-}
-.hide-card-btn:is(:hover,:focus-visible){background:var(--tagbg);color:var(--accent)}
-body.density-compact .hide-card-btn{padding:1px 3px;border-radius:6px}
-body.density-compact .hide-card-btn svg{width:14px;height:14px}
+/* 个人屏蔽管理弹窗的专有样式（按需加载；卡面 .hide-card-btn 已留在首屏 styles.css）。 */
 
 /* 结果栏入口的几何、字重和过渡都来自 .bar-btn，这里只挂 z 序与面板骨架 */
 #contentBlocking,#blockingReveal{z-index:110}
@@ -109,6 +89,6 @@ body.dark .blocking-paused{color:#fcd34d;background:color-mix(in srgb,#f59e0b 14
 }
 
 @media (prefers-reduced-motion:reduce){
-  .hide-card-btn,.blocking-word-list button{transition:none!important}
-  .fav-btn:active,.hide-card-btn:active,.blocking-word-list button:active{scale:1}
+  .blocking-word-list button{transition:none!important}
+  .blocking-word-list button:active{scale:1}
 }

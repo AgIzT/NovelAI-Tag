@@ -156,7 +156,7 @@
 - 作品间返图的离线检查均在 ci。`test_community_return_matching.mjs` 用合成词验证去画风、78% 边界、同串平级、通知及事件白名单，`test_community_return_composer.mjs` 验草稿选择、拆合、重试和编辑，`test_community_return_sources.mjs` 用真实处理器与内存 D1/R2 验发布、补标、分区、合并与撤回。不读取生产投稿。
 - `python tools/verify_community_return.py --works` 在临时预览库验证两篇社区作品的投稿、审核、互链、同串、通知及解除关联，可加 `--dist` 验打包版，截图写入 `--out-dir`。同下文投稿浏览器回归，`submissions-ui/composer-returns-smoke.pw.js` 用回环预览验证多来源、逐张与手机操作。
 
-- `verify_community_codex.py` 用独立 Chrome 和本机内存投稿夹具，验证顶栏入口、精选与分类树、手机分类横滑同步、侧栏原图参数开关与征集话题联动、旧链接同图、喜欢、收藏迁移、撤回后刷新和故障重试。模拟接口提供 `view=meta`，聚焦回归按模块常量推进夹具时钟越过缓存和冷却期。桌面与手机视口证据在 `output/playwright/community-hub/`。
+- `verify_community_codex.py` 用独立 Chrome 和本机内存投稿夹具，验证顶栏入口、精选与分类树、手机分类筛选与清除、侧栏原图参数开关与征集话题联动、旧链接同图、喜欢、收藏迁移、撤回后刷新和故障重试。模拟接口提供 `view=meta`，聚焦回归按模块常量推进夹具时钟越过缓存和冷却期。桌面与手机视口证据在 `output/playwright/community-hub/`。
 - `verify_community_main_surfaces.py [--out-dir 目录]` 在临时 Chrome 与本机只读法典预览中验桌面、手机的双态入口、选书器、动态、全站零结果和中转站，记录各动作的 API 请求、截图及汇总。投稿器只打开确认，测试期间不送稿。
 - `verify_community_composer.py` 用独立 Chrome 与回环夹具验证普通法典和全站零结果页拖粘图片时不打开面板、从「更多」打开查参后可拖图读取、在广场拖粘可开投稿草稿。另验中转站、输入框和弹层的拖粘行为、话题标签、套图与拆条重试、作者草稿、撤回和快审按键。截图默认位于 `output/playwright/community-composer/`。
 - `verify_community_return.py` 启动一次性的 `community_hub_preview.mjs` 与独立 Chrome，通过真实 Pages handlers 验证从 V5 单画师例图返图、另一来源例图共享展示、精选、逐图角色词、改说明重审及撤回。截图位于 `output/playwright/community-return/`。两个用例均在回环试用环境中提交图片和审核，结束后关闭所启进程。

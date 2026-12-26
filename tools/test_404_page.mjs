@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { THEMES } from '../site/assets/app/state.js';
 
 const path = fileURLToPath(new URL('../site/404.html', import.meta.url));
 
@@ -36,11 +37,33 @@ assert.match(code, /noindex/, '404 页应标 noindex');
 
 // 主题跟随主站，键名漂了就会变成永远浅色。
 // 连读取调用一起比：光比键名是子串匹配，改成 fadian-darkmode 也照样含 fadian-dark。
-for (const key of ['fadian-dark', 'fadian-theme']) {
+for (const key of ['fadian-dark-mode', 'fadian-dark', 'fadian-theme']) {
   assert.ok(code.includes(`getItem('${key}')`), `主题键 ${key} 对不上主站了`);
 }
 // 锚到行首：不锚的话 .theme-teal.dark{ 就能满足 /\.dark\{/，基础深色块删了也发现不了。
 assert.match(code, /^:root\{/m, '缺浅色 token');
 assert.match(code, /^\.dark\{/m, '缺深色 token（.theme-*.dark 不算，基础深色块得在）');
+
+// 兜底页不加载主站样式，逐项核对它需要内联的配色，避免换肤后两个页面各走各的。
+const tokens = readFileSync(new URL('../site/assets/tokens.css', import.meta.url), 'utf8');
+function colors(css, selector) {
+  const block = css.split('\n' + selector + '{')[1]?.split('}')[0];
+  assert.ok(block, '缺少配色规则 ' + selector);
+  return Object.fromEntries([...block.matchAll(/(--[\w-]+):([^;]+)/g)].map(([, k, v]) => [k, v.trim()]));
+}
+function compare(selector, keys) {
+  const main = colors(tokens, 'body' + selector);
+  const fallback = colors(code, selector);
+  for (const key of keys) assert.equal(fallback[key], main[key], selector + ' 的 ' + key + ' 应跟随主站');
+}
+const surfaces = ['--bg', '--panel', '--line', '--tagbg'];
+const palette = ['--accent', '--accent-soft', '--text', '--muted', '--on-accent'];
+for (const { id } of THEMES) {
+  const skin = '.theme-' + id;
+  compare(skin, [...surfaces, ...palette, '--glow-1', '--glow-2']);
+  compare(skin + '.dark', [...surfaces, ...palette]);
+  assert.ok(code.indexOf('\n.dark{') > code.indexOf('\n' + skin + '{'), '共用深色底应覆盖 ' + skin);
+}
+compare('.dark', [...surfaces, '--on-accent']);
 
 console.log('404 page guards: PASS');

@@ -52,7 +52,7 @@ body.dark .favorites-quick-start svg { color: #ffc45b; }
 .favorites-organize-actions .favorites-quick-start:disabled { opacity: .48; cursor: default; }
 .favorites-storage { grid-area: storage; justify-self: end; display: flex; align-items: center; min-width: 0; }
 .favorites-storage :is(.bar-btn,.sync-pill) {
-  flex: none; border: 0; border-radius: 8px; background: transparent; padding: 5px 8px; gap: 5px;
+  flex: none; border: 0; border-radius: 999px; background: transparent; padding: 5px 8px; gap: 5px;
   min-height: 34px; font-size: 12px; cursor: pointer;
 }
 .favorites-storage .bar-btn, .favorites-storage .sync-pill:is(.is-synced,.is-guest) { color: var(--muted); }

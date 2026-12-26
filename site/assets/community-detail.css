@@ -382,6 +382,16 @@ html.motion-off .masonry > .card.hub-is-pick:not(.depth-live)::after { animation
   .hub-img-bar { padding:14px 6px 5px }
   .hub-img-specs { font-size:9.5px }
 }
+@media (pointer:coarse) {
+  .hub-card .hub-source-ribbon {
+    border:5px solid transparent; border-radius:11px; background-clip:padding-box;
+    margin:1px -5px -5px; max-width:calc(100% + 10px);
+  }
+  .hub-card .hub-source-ribbon:focus-visible { outline-offset:-3px }
+  .hub-card button.hub-byline { position:relative }
+  .hub-card button.hub-byline::after { content:""; position:absolute; inset:-5px -4px -8px -6px }
+  .hub-card .card-img-wrap > .fav-btn::after { content:""; position:absolute; inset:-7px }
+}
 @media (prefers-reduced-motion:reduce) {
   .hub-detail-author,.hub-card .hub-source-ribbon,.hub-card .hub-byline,.hub-card .hub-card-like,.hub-card .card-img-wrap > .fav-btn,.hub-multi-thumb { transition:none }
 }

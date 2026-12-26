@@ -5,6 +5,7 @@ import { isEntryAccessBlocked, isCodexLocked } from './access.js';
 import { findCodexMeta } from './data.js';
 import { bindBackdropDismiss, openMask, closeMask, trapFocus, focusFirstIn } from './modal.js';
 import { animateUi, cancelUiMotion, shakeInvalid } from './ui-motion.js';
+import { isContentBlockingStylesReady, loadContentBlockingStyles, revealWhenStylesReady } from './lazy-styles.js';
 import {
   getBlockingPreferences, subscribeContentBlocking, receiveBlockingStorage, contentBlockReason,
   hideContentEntry, restoreContentEntry, addBlockedWords, removeBlockedWord, setContentBlockingEnabled,
@@ -38,9 +39,11 @@ export async function hideCard(entry) {
 }
 
 export function openBlockingManager(trigger = document.activeElement, open = openMask) {
+  const mask = $('#contentBlocking');
+  revealWhenStylesReady(mask, isContentBlockingStylesReady, loadContentBlockingStyles);
   settleManagerMotion();
   renderBlockingManager({ motion: false });
-  open($('#contentBlocking'), trigger);
+  open(mask, trigger);
 }
 
 export function updateBlockingSummary(hiddenCount = resultHiddenCount) {
@@ -275,6 +278,7 @@ export function promptBlockedEntry(entry, reveal) {
   if (!reason) { reveal(); return; }
   const mask = $('#blockingReveal');
   if (!mask) return;
+  revealWhenStylesReady(mask, isContentBlockingStylesReady, loadContentBlockingStyles);
   $('#blockingRevealReason').textContent = reason.type === 'word'
     ? `命中屏蔽词「${reason.word}」。`
     : reason.type === 'artist' ? '这位画师已在屏蔽清单中。' : '这张卡片已在屏蔽清单中。';
@@ -301,7 +305,11 @@ export function setupContentBlocking() {
   /* 设置面板里那行入口已撤（常驻入口在「更多」菜单，ui.js 接线），这里留空守卫免得少一个节点就整条接线断掉 */
   const blockingSettingsBtn = $('#blockingSettingsBtn');
   if (blockingSettingsBtn) blockingSettingsBtn.onclick = event => openBlockingManager(event.currentTarget);
-  $('#blockingResultBtn').onclick = event => openBlockingManager(event.currentTarget);
+  const blockingResultBtn = $('#blockingResultBtn');
+  const warmBlockingStyles = () => { void loadContentBlockingStyles(); };
+  blockingResultBtn?.addEventListener('pointerenter', warmBlockingStyles, { once: true, passive: true });
+  blockingResultBtn?.addEventListener('focusin', warmBlockingStyles, { once: true });
+  blockingResultBtn.onclick = event => openBlockingManager(event.currentTarget);
   for (const [id, closeId] of [['contentBlocking', 'blockingClose'], ['blockingReveal', 'blockingRevealClose']]) {
     const panel = $(`#${id}`);
     $(`#${closeId}`).onclick = () => closePanel(panel);

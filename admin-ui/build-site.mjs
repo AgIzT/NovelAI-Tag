@@ -1,5 +1,5 @@
-// 主站脚本合并：site/assets/app.js 及其模块 → site/assets/dist/<名字>-<内容指纹>.js，并改写 site/index.html 的脚本引用。
-// Pages 直接发布 site/，不跑构建，所以产物随源码一起提交。本地预览和编辑仍读原始模块（tools/site_shell.py）。
+// 主站脚本与首屏样式合并：site/assets/app.js 及其模块、首屏 CSS → site/assets/dist/<名字>-<内容指纹>.js/.css，并改写 site/index.html 引用。
+// Pages 直接发布 site/，不跑构建，所以产物随源码一起提交。本地预览和编辑仍读原始模块与分拆样式（tools/site_shell.py）。
 //   node admin-ui/build-site.mjs           源码变了才重新生成，必要时按锁文件装依赖
 //   node admin-ui/build-site.mjs --force   源码没变也重建
 //   node admin-ui/build-site.mjs --check   只核对，不写文件、不需要依赖
@@ -17,9 +17,23 @@ const dist = join(assets, 'dist');
 const recordFile = join(assets, 'dist.json');
 const indexFile = join(site, 'index.html');
 const command = 'node admin-ui/build-site.mjs';
-// 还开着旧页面的人点按需功能时，会去要旧文件名。
+// 还开着旧页面的人点按需功能、或边缘节点 HTML 切换瞬间，仍会去取上一版指纹文件。
 const KEEP_DAYS = 7;
 const DAY = 86400000;
+
+const CORE_STYLES = ['tokens.css', 'ui-kit.css', 'styles.css', 'artist-pick.css', 'account.css', 'icons.css'];
+const COMMUNITY_STYLES = ['community-actions.css', 'community-hub.css', 'community-detail.css'];
+const SOURCE_STYLE_LINKS = [
+  '<link rel="stylesheet" href="assets/tokens.css">',
+  '<link rel="stylesheet" href="assets/ui-kit.css">',
+  '<link rel="stylesheet" href="assets/styles.css">',
+  '<link rel="stylesheet" href="assets/community-actions.css">',
+  '<link rel="stylesheet" href="assets/community-hub.css" data-community-online>',
+  '<link rel="stylesheet" href="assets/community-detail.css" data-community-online>',
+  '<link rel="stylesheet" href="assets/artist-pick.css">',
+  '<link rel="stylesheet" href="assets/account.css">',
+  '<link rel="stylesheet" href="assets/icons.css">',
+];
 
 const slash = path => path.replaceAll('\\', '/');
 const text = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
@@ -33,6 +47,27 @@ function filesHash(paths) {
     const file = join(assets, path);
     return [path, existsSync(file) ? sha(text(file)) : ''];
   })));
+}
+
+/* 合并后的 CSS 落在 assets/dist/ 下，原来相对于 assets/ 的本地字体/图片 url(...) 统一补上一层 ../。 */
+function relocateStyleUrls(css) {
+  return css.replace(/url\((['"]?)(?!data:|https?:|\/|\.\.\/|#)([^)'"]+)\1\)/g, 'url($1../$2$1)');
+}
+
+function buildStyleGroup(prefix, names) {
+  const body = names.map(name => relocateStyleUrls(text(join(assets, name)).trimEnd())).join('\n') + '\n';
+  const fileName = `${prefix}-${sha(body).slice(0, 8)}.css`;
+  return [fileName, body];
+}
+
+function bundleStyles() {
+  const [styleCore, coreBody] = buildStyleGroup('first-screen', CORE_STYLES);
+  const [styleCommunity, communityBody] = buildStyleGroup('community-online', COMMUNITY_STYLES);
+  return {
+    styleCore,
+    styleCommunity,
+    files: { [styleCore]: coreBody, [styleCommunity]: communityBody },
+  };
 }
 
 /* 版本号要跟着整个网页走，只改首页或样式也算一版。linked 是脚本里另外取用的样式和后台线程脚本。 */
@@ -53,7 +88,7 @@ function publishedRecord(current) {
   return raw && JSON.parse(raw.toString('utf8'));
 }
 
-/* 首页里的三处引用：版本号与预加载、数据预热脚本、主程序。先还原成源码写法再改，可以反复跑。 */
+/* 首页里的四处引用：版本号与预加载、数据预热脚本、首屏合并样式、主程序。先还原成源码写法再改，可以反复跑。 */
 function rewriteIndex(html, record) {
   const url = name => `assets/dist/${name}`;
   const eol = html.includes('\r\n') ? '\r\n' : '\n';
@@ -68,6 +103,14 @@ function rewriteIndex(html, record) {
     ...record.first.map(name => `<link rel="modulepreload" href="${url(name)}">`),
     `<script type="module" async src="${url(record.core)}"></script>`,
   ].join(eol), '数据预热脚本');
+  if (record.styleCore && record.styleCommunity) {
+    const sourceStylesBlock = SOURCE_STYLE_LINKS.join(eol);
+    const escaped = sourceStylesBlock.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    swap(new RegExp(escaped, 'g'), [
+      `<link rel="stylesheet" href="${url(record.styleCore)}">`,
+      `<link rel="stylesheet" href="${url(record.styleCommunity)}" data-community-online>`,
+    ].join(eol), '首屏样式组');
+  }
   swap(/<script type="module" src="assets\/app\.js"><\/script>/g,
     `<script type="module" src="${url(record.main)}"></script>`, '主程序入口');
   return out;
@@ -79,16 +122,27 @@ function problems(record) {
   if (record.tool !== toolHash()) found.push('打包脚本或依赖版本变了');
   if (record.source !== filesHash(record.modules)) found.push('脚本源码改过，产物没有重新生成');
   for (const [name, digest] of Object.entries(record.files)) {
+    if (!name.endsWith('.js')) continue;
     const file = join(dist, name);
     if (!existsSync(file)) found.push(`缺少 ${name}`);
     else if (sha(text(file)) !== digest) found.push(`${name} 被改动过`);
   }
-  // 到这里都没问题就不必重新打包，余下的只要换版本号、补旧文件或清掉多余的。
+  // 到这里都没问题就不必调 rolldown 重编 JS；余下（含合并 CSS、换版本号、补旧文件或清多余项）只用原生 Node 即可完成。
   const rebuild = found.length > 0;
+  for (const [name, digest] of Object.entries(record.files)) {
+    if (!name.endsWith('.css')) continue;
+    const file = join(dist, name);
+    if (!existsSync(file)) found.push(`缺少 ${name}`);
+    else if (sha(text(file)) !== digest) found.push(`${name} 被改动过`);
+  }
   for (const name of Object.keys(record.retired)) if (!existsSync(join(dist, name))) found.push(`缺少旧文件 ${name}`);
   const known = new Set([...Object.keys(record.files), ...Object.keys(record.retired)]);
   if (existsSync(dist)) for (const name of readdirSync(dist)) if (!known.has(name)) found.push(`多出 ${name}`);
   try {
+    const styles = bundleStyles();
+    if (record.styleCore !== styles.styleCore || record.styleCommunity !== styles.styleCommunity) {
+      found.push('首屏样式改过，合并样式与版本号没有更新');
+    }
     const html = readFileSync(indexFile, 'utf8');
     if (rewriteIndex(html, record) !== html) found.push('首页引用的不是这一版');
   } catch (error) { found.push(error.message); }
@@ -201,19 +255,21 @@ function retiredFiles(published, digests, today) {
 
 function write(previous, published, result) {
   const today = dayOf(new Date());
-  const digests = result.digests;
+  const digests = Object.fromEntries(Object.entries(result.digests).sort(([a], [b]) => (a < b ? -1 : 1)));
   const page = pageHash(result.linked);
   const same = previous && previous.page === page && JSON.stringify(previous.files) === JSON.stringify(digests);
   const retired = retiredFiles(published, digests, today);
   const record = {
     // 日期加指纹：同一天发几次也分得开，跟用户对版本时念得出来。
     version: same ? previous.version : `${today.replaceAll('-', '.')}-${sha(JSON.stringify([Object.keys(digests), page])).slice(0, 4)}`,
-    core: result.core, main: result.main, first: result.first, files: digests, retired,
+    core: result.core, main: result.main,
+    styleCore: result.styleCore, styleCommunity: result.styleCommunity,
+    first: result.first, files: digests, retired,
     tool: toolHash(), source: filesHash(result.modules), page, modules: result.modules, linked: result.linked,
   };
   const html = readFileSync(indexFile, 'utf8');
   const nextHtml = rewriteIndex(html, record);
-  // 先放好新文件，再换首页引用，最后清过期的，中途断掉首页也总能找到脚本。
+  // 先放好新文件，再换首页引用，最后清过期的，中途断掉首页也总能找到脚本与样式。
   mkdirSync(dist, { recursive: true });
   for (const [name, body] of Object.entries(result.files || {})) put(join(dist, name), body);
   for (const name of Object.keys(retired)) {
@@ -225,9 +281,11 @@ function write(previous, published, result) {
   if (nextHtml !== html) put(indexFile, nextHtml);
   put(recordFile, JSON.stringify(record, null, 1) + '\n');
   for (const name of readdirSync(dist)) if (!digests[name] && !retired[name]) unlinkSync(join(dist, name));
-  const size = record.first.reduce((sum, name) => sum + readFileSync(join(dist, name)).length, 0);
-  console.log(`已更新主站脚本，网页版本 ${record.version}：首屏 ${record.first.length} 个文件共 ${Math.round(size / 1024)} KB，`
-    + `按需 ${Object.keys(digests).length - record.first.length} 个，保留旧文件 ${Object.keys(retired).length} 个。`);
+  const jsSize = record.first.reduce((sum, name) => sum + readFileSync(join(dist, name)).length, 0);
+  const cssSize = [record.styleCore, record.styleCommunity].filter(Boolean)
+    .reduce((sum, name) => sum + readFileSync(join(dist, name)).length, 0);
+  console.log(`已更新主站产物，网页版本 ${record.version}：首屏脚本 ${record.first.length} 个共 ${Math.round(jsSize / 1024)} KB，`
+    + `首屏样式 2 个共 ${Math.round(cssSize / 1024)} KB，保留旧文件 ${Object.keys(retired).length} 个。`);
 }
 
 /* 打包器版本与锁文件一致就不重装，日常发布不用联网。 */
@@ -249,18 +307,31 @@ async function run() {
   const published = publishedRecord(record);
   const lost = record && Object.keys(published?.files || {}).some(name => !record.files[name] && !record.retired[name]);
   if (!found.length && !lost && !force) {
-    console.log(`主站脚本已是最新，网页版本 ${record.version}。`);
+    console.log(`主站产物已是最新，网页版本 ${record.version}。`);
     return;
   }
+  const styles = bundleStyles();
+  const styleDigests = Object.fromEntries(Object.entries(styles.files).map(([name, body]) => [name, sha(body)]));
   if (!found.rebuild && !force) {
-    write(record, published, { ...record, files: null, digests: record.files });
+    const jsDigests = Object.fromEntries(Object.entries(record.files).filter(([name]) => name.endsWith('.js')));
+    write(record, published, {
+      ...record,
+      styleCore: styles.styleCore,
+      styleCommunity: styles.styleCommunity,
+      files: styles.files,
+      digests: { ...jsDigests, ...styleDigests },
+    });
     return;
   }
   if (!force && !installed()) {
     execSync('npm ci --include=dev --ignore-scripts --no-fund --no-audit --prefer-offline', { cwd: tool, stdio: 'inherit' });
   }
   const result = await bundle();
-  result.digests = Object.fromEntries(Object.entries(result.files).map(([name, body]) => [name, sha(body)]));
+  const allFiles = { ...result.files, ...styles.files };
+  result.styleCore = styles.styleCore;
+  result.styleCommunity = styles.styleCommunity;
+  result.files = allFiles;
+  result.digests = Object.fromEntries(Object.entries(allFiles).map(([name, body]) => [name, sha(body)]));
   write(record, published, result);
 }
 

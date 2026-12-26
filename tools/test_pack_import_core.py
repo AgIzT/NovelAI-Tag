@@ -319,6 +319,15 @@ class PerImagePromptTests(unittest.TestCase):
         self.assertNotIn("封面", set_prompt_note(3))
         self.assertEqual(set_prompt_note(1), "套图：1 张。")
 
+    def test_clean_positive_prompt_collapses_double_artist_prefix(self) -> None:
+        from pack_import_core import clean_positive_prompt
+
+        self.assertEqual(
+            clean_positive_prompt("1girl, 0.2::artist:artist:ie (raarami)::, 0.5:: artist: artist:pija::"),
+            "1girl, 0.2::artist:ie (raarami)::, 0.5:: artist:pija::",
+        )
+        self.assertEqual(clean_positive_prompt("artist:artisticjinsky"), "artist:artisticjinsky")
+
 
 if __name__ == "__main__":
     unittest.main()

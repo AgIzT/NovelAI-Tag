@@ -15,6 +15,7 @@ import { favoritesMigrationOffer } from './favorites-origin-migration.js';
 import { accountSlot } from './account-slots.js';
 import { createFavoritesPanels } from './favorites-panels.js';
 import { FOLDER_ICON, quickFolders, addQuickMembership, undoQuickMemberships, createQuickReview } from './favorites-quick.js';
+import { loadFavoritesLibraryStyles } from './lazy-styles.js';
 
 const actions = {
   applyFilter: () => {},
@@ -1213,6 +1214,7 @@ export function decorateFavoriteCard(card, entry) {
 export function syncFavoritesView() {
   if (!bound) return;
   const active = Boolean(state.favoritesView);
+  if (active) void loadFavoritesLibraryStyles();
   if (active && state.favSelecting) {
     const next = selectedKeys();
     const removed = (state.favSelected?.size || 0) - next.length;
@@ -1288,6 +1290,10 @@ export function setupFavoritesView() {
   if (bound || !globalThis.document?.body) return;
   bound = true;
   syncMotionVisibility();
+  const onlyFavBtn = byId('onlyFav');
+  const warmFavStyles = () => { void loadFavoritesLibraryStyles(); };
+  onlyFavBtn?.addEventListener('pointerenter', warmFavStyles, { once: true, passive: true });
+  onlyFavBtn?.addEventListener('focusin', warmFavStyles, { once: true });
   document.addEventListener('visibilitychange', syncMotionVisibility);
   narrow = window.matchMedia('(max-width: 859px)').matches;
   if (!(state.favSelected instanceof Set)) state.favSelected = new Set();

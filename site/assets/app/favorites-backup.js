@@ -21,6 +21,7 @@ import { createPickup, redeemPickup } from './favorites-pickup.js';
 import { writeClipboardText } from './clipboard.js';
 import { showClipboardFallback } from './clipboard-fallback.js';
 import { setButtonBusy, shakeInvalid } from './ui-motion.js';
+import { loadFavoritesBackupStyles } from './lazy-styles.js';
 
 const CHANGE_EVENT = 'novelai-tag:favorites-changed';
 
@@ -505,11 +506,13 @@ export function setupFavoritesBackup(options = {}) {
   };
 
   const open = async trigger => {
+    const returnFocus = trigger && trigger.getClientRects?.().length !== 0 ? trigger : document.activeElement;
+    await loadFavoritesBackupStyles();
     resetImport();
     showPickup(null);
     if (pickupInput) pickupInput.value = '';
     // 动态创建的「恢复收藏」直接传入真实入口，关闭后焦点仍留在空状态。
-    openMask(panel, trigger && trigger.getClientRects?.().length !== 0 ? trigger : document.activeElement);
+    openMask(panel, returnFocus);
     setBusy(true);
     try {
       await refreshCounts();
@@ -568,7 +571,12 @@ export function setupFavoritesBackup(options = {}) {
     }
   };
 
-  triggers.forEach(trigger => trigger.addEventListener('click', () => open(trigger)));
+  const warmBackupStyles = () => { void loadFavoritesBackupStyles(); };
+  triggers.forEach(trigger => {
+    trigger.addEventListener('pointerenter', warmBackupStyles, { once: true, passive: true });
+    trigger.addEventListener('focusin', warmBackupStyles, { once: true });
+    trigger.addEventListener('click', () => open(trigger));
+  });
   closeButton?.addEventListener('click', close);
   bindBackdropDismiss(panel, () => close());
   panel.addEventListener('keydown', event => {

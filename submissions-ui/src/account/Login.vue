@@ -94,15 +94,19 @@ async function verify(digits) {
         <input id="accountEmailInput" ref="input" v-model="email" class="panel-input" type="email"
           autocomplete="email" inputmode="email" placeholder="name@example.com" :readonly="sending" />
         <p class="inline-error" role="alert" data-error :hidden="!error">{{ error }}</p>
-        <p class="inline-hint">首次登录会自动注册。<button class="text-link" type="button" data-privacy @click="host.privacy(changeEmail)">隐私说明</button></p>
+        <p class="inline-hint">首次登录会自动注册{{ preview ? ' · ' : '。' }}<button class="text-link" :class="{ 'acct-preview-link': preview }" type="button" data-privacy @click="host.privacy(changeEmail)">隐私说明</button></p>
         <div ref="human" class="acct-human" data-human hidden></div>
         <div class="acct-actions-top">
           <ActionButton class="panel-action is-primary acct-full" type="submit" data-send :busy="sending">
             {{ sending ? '正在发送验证码…' : '发送 6 位验证码' }}
           </ActionButton>
         </div>
-        <p v-if="preview" class="inline-hint">本地人机验证失败时，可在<a class="text-link" href="https://novelai.quicktagcloud.com/" target="_blank" rel="noopener">正式站</a>用同一邮箱完成验证并发码，再回到这里<button
-          class="text-link" type="button" :disabled="sending" @click="send(true)">输入已收到的验证码</button>。</p>
+        <div v-if="preview" class="acct-preview-code">
+          <span>本地验证失败？可在 <a class="acct-preview-link" href="https://novelai.quicktagcloud.com/" target="_blank" rel="noopener">正式站 <span aria-hidden="true">↗</span></a> 用同一邮箱发码</span>
+          <button class="panel-action is-sm" type="button" :disabled="sending" @click="send(true)">
+            输入已收到的验证码 <span aria-hidden="true">→</span>
+          </button>
+        </div>
       </form>
     </div>
   </template>

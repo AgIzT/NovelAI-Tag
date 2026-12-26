@@ -71,29 +71,27 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   boot.pointer=pointer;window.__atlasBoot=boot;
 }catch(e){}})();</script>
 <!-- 首屏数据预热：独立的小模块，不等主模块图，接着上面的指针把 manifest、启动 JSON 和首屏法典先拉下来。 -->
-<meta name="site-version" content="2026.12.26-6de4">
+<meta name="site-version" content="2026.12.26-2034">
 <link rel="modulepreload" href="assets/dist/first-screen-prewarm-d80ae1c6.js">
-<link rel="modulepreload" href="assets/dist/main-4a0e0d05.js">
+<link rel="modulepreload" href="assets/dist/main-af09616a.js">
 <link rel="modulepreload" href="assets/dist/rolldown-runtime-fdcf77fe.js">
 <script type="module" async src="assets/dist/first-screen-prewarm-d80ae1c6.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap"></noscript>
-<link rel="stylesheet" href="assets/tokens.css">
-<link rel="stylesheet" href="assets/ui-kit.css">
-<link rel="stylesheet" href="assets/styles.css">
-<link rel="stylesheet" href="assets/content-blocking.css">
-<link rel="stylesheet" href="assets/favorites-backup.css">
-<link rel="stylesheet" href="assets/favorites-library.css">
-<link rel="stylesheet" href="assets/community-actions.css">
-<link rel="stylesheet" href="assets/community-hub.css" data-community-online>
-<link rel="stylesheet" href="assets/tag-relay.css">
-<link rel="stylesheet" href="assets/community-detail.css" data-community-online>
-<link rel="stylesheet" href="assets/artist-style.css">
-<link rel="stylesheet" href="assets/artist-pick.css">
-<link rel="stylesheet" href="assets/account.css">
-<link rel="stylesheet" href="assets/icons.css">
+<link rel="stylesheet" href="assets/dist/first-screen-d672c997.css">
+<link rel="stylesheet" href="assets/dist/community-online-b12b4acd.css" data-community-online>
+<script>/* 首帧即处于激活态的按需样式（节令生日、直达收藏空间、桌面记忆停靠中转站）在 <head> 同步挂链，零闪烁 */
+(()=>{try{
+  const q=new URLSearchParams(location.search),now=new Date(),m=now.getMonth(),d=now.getDate(),add=(id,href)=>{
+    if(document.getElementById(id))return;
+    const l=document.createElement('link');l.id=id;l.rel='stylesheet';l.href=href;document.head.appendChild(l);
+  };
+  if((m===9&&d>=27)||q.get('birthday')==='1')add('birthdayStyles','assets/birthday.css');
+  if(q.get('fav')==='1'||q.get('view')==='favorites'||q.get('c')==='favorites'||q.get('codex')==='favorites')add('favoritesLibraryStyles','assets/favorites-library.css');
+  if(!matchMedia('(max-width:1240px)').matches&&localStorage.getItem('fadian-tag-relay-rail')==='open')add('tagRelayStyles','assets/tag-relay.css');
+}catch(e){}})();</script>
 <!-- 以下是上面各模块再往下一层的静态依赖。漏写的模块要等上一层下完、解析完才被发现，慢线路上多等一整轮；
      这一批标 fetchpriority="low"：仍在解析 <head> 时一次发出，但让位给样式和上面那批，实测首次绘制不再被拖后。
      tools/test_module_preload.mjs 会核对整张静态 import 图，新增或删掉模块时照着它的提示同步这里。 -->
@@ -369,9 +367,19 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
     <section id="communityHubLead" data-community-online aria-label="社区绘集" hidden>
       <div class="hub-mobile-controls">
         <div id="communityMobileSort"></div>
-        <button type="button" class="hub-chip ui-press" data-hub-drawer aria-controls="communityHubNav" aria-expanded="false">筛选</button>
       </div>
-      <div class="hub-mobile-cats" id="communityMobileCats" role="region" aria-label="内容分类"></div>
+      <div class="hub-mobile-subbar" id="communityMobileSubbar">
+        <div class="hub-mobile-meta">
+          <span class="hub-mobile-count" id="communityMobileCount"></span>
+          <button type="button" class="hub-chip ui-press hub-drawer-btn" data-hub-drawer aria-controls="communityHubNav" aria-expanded="false">
+            <svg class="hub-drawer-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+            <span data-hub-drawer-label>分类 · 筛选</span>
+          </button>
+          <button type="button" class="hub-chip ui-press hub-mobile-clear" data-hub-reset hidden>清除</button>
+        </div>
+        <span id="communityMobileSubmitHost" class="hub-mobile-submit-host"></span>
+      </div>
+      <div class="hub-mobile-cats" id="communityMobileCats" role="region" aria-label="内容分类" hidden></div>
       <!-- 分区横幅 2026-12-15 已去掉。浏览器里缓存的旧 community-hub.js 还会找这个空壳，下次改这里时删。 -->
       <section class="hub-zone-strip" hidden></section>
       <section class="hub-creator" hidden></section>
@@ -1477,6 +1485,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   document.addEventListener('codex:loaded', release);
 })();
 </script>
-<script type="module" src="assets/dist/main-4a0e0d05.js"></script>
+<script type="module" src="assets/dist/main-af09616a.js"></script>
 </body>
 </html>

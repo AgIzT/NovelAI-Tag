@@ -50,6 +50,8 @@ async page => {
       await open();
       check(loads.length === 2 && loads.some(p => p.includes('vue-runtime')), '登录应只加载账号面板与 Vue ' + loads);
       check((await layers()).join() === 'accountDialog', '登录不应叠加更多菜单历史');
+      const received = panel.getByRole('button', { name: '输入已收到的验证码' });
+      check(!await received.count(), '普通登录不应显示本机预览入口');
       await input.fill('abc');
       await touch(panel.locator('[data-send]'));
       await panel.locator('[data-error]:visible').waitFor();
@@ -59,6 +61,22 @@ async page => {
       await panel.locator('#accountPrivacyTitle').waitFor();
       await tab.keyboard.press('Escape');
       check(await input.inputValue() === 'demo@example.com', '隐私说明返回时邮箱丢失');
+      // 仅在隔离页面模拟 preview_server 的标记，账号请求仍由上面的拦截器接管。
+      await tab.keyboard.press('Escape');
+      await panel.waitFor({ state: 'hidden' });
+      await tab.evaluate(() => document.head.append(Object.assign(document.createElement('meta'),
+        { name: 'atlas-preview-accounts', content: 'production' })));
+      await open();
+      await input.fill('abc');
+      await touch(received);
+      await panel.locator('[data-error]:visible').waitFor();
+      await input.fill('demo@example.com');
+      await touch(received);
+      await otp.first().waitFor();
+      check(!codes && !attempts.length, '输入已有验证码不应请求发码或自动登录');
+      await tab.locator('meta[name="atlas-preview-accounts"]').evaluate(el => el.remove());
+      await touch(panel.locator('[data-change]'));
+      check(await input.inputValue() === 'demo@example.com' && !await received.count(), '换邮箱时应保留地址并重新判断预览环境');
       await touch(panel.locator('[data-send]'));
       await otp.first().waitFor();
       await touch(panel.locator('[data-resend]:enabled'));

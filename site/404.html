@@ -9,22 +9,23 @@
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <meta name="theme-color" content="#6f5cf2">
 <script>
-/* 主题早应用：与法典图鉴共用 fadian-dark / fadian-theme 两个键。
+/* 主题早应用：与首页一致，优先读深浅色三档，兼容原来的 fadian-dark。
    类挂在 <html> 而不是 <body>，这段在 body 存在之前就跑得完，不会闪一下白底。
    ⚠ 这张页会被投递到任意深度的路径（/a/b/c/nope 也走它），所以页内所有引用
    必须是绝对路径；写成相对路径会再打空一次、再被换回这张页——正是它要终结的那种空转。 */
-(function(){try{
-  var m=localStorage.getItem('fadian-dark-mode');
-  var d=m==='dark'||(m==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches)
-    ||(!m&&localStorage.getItem('fadian-dark')==='1');
-  var storedTheme=localStorage.getItem('fadian-theme');
+(function(){
+  var m,old,storedTheme;
+  try{
+    m=localStorage.getItem('fadian-dark-mode');
+    old=localStorage.getItem('fadian-dark');
+    storedTheme=localStorage.getItem('fadian-theme');
+  }catch(e){}
+  if(m!=='auto'&&m!=='light'&&m!=='dark')m=old==='1'?'dark':old==='0'?'light':'auto';
+  var d=m==='dark'||(m==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);
   var t=['dream','teal','sakura','amber','indigo','ink'].includes(storedTheme)?storedTheme:'dream';
-  var c=[];
-  if(d)c.push('dark');
-  c.push('theme-'+t);
   document.documentElement.style.colorScheme=d?'dark':'light';
-  if(c.length)document.documentElement.className=c.join(' ');
-}catch(e){document.documentElement.classList.add('theme-dream')}})();
+  document.documentElement.className=(d?'dark ':'')+'theme-'+t;
+})();
 </script>
 <style>
 /* 自带一份最小 token，不外链 tokens.css：兜底页得在别的东西都坏掉时还能自己站住。
@@ -36,30 +37,37 @@
   --font:"Outfit","PingFang SC","Microsoft YaHei",-apple-system,"Segoe UI",Roboto,sans-serif;
   --mono:"IBM Plex Mono","PingFang SC","Microsoft YaHei",Menlo,Consolas,monospace;
 }
+.theme-teal{--bg:#eaeef5;--panel:#ffffff;--text:#22304a;--muted:#5a6881;--line:#dbe2ee;--accent:#0fa173;--accent-soft:#dff4ea;--tagbg:#f1f4f9;--on-accent:#131316;--glow-1:#c5eedc;--glow-2:#e4f2c0}
+.theme-teal.dark{--text:#e4e9f3;--muted:#7e8aa0;--accent:#2ecb86;--accent-soft:#14352a}
+.theme-sakura{--bg:#fbf4f1;--panel:#fffaf7;--text:#3d3034;--muted:#705f64;--line:#f0dde0;--accent:#e0577f;--accent-soft:#fce8ee;--tagbg:#faf1ef;--on-accent:#131316;--glow-1:#ffd3df;--glow-2:#ffe0c9}
+.theme-sakura.dark{--text:#f2e6ea;--muted:#9c8790;--accent:#f08fb0;--accent-soft:#3d2230}
+.theme-amber{--bg:#f4eee1;--panel:#faf6ec;--text:#2b261e;--muted:#69604e;--line:#e0d5bb;--accent:#a87f2f;--accent-soft:#f1e7cd;--tagbg:#f5f0e3;--on-accent:#131316;--glow-1:#f3da9c;--glow-2:#efe0bb}
+.theme-amber.dark{--text:#e9e0cd;--muted:#8d8268;--accent:#d2a651;--accent-soft:#332a1a}
+.theme-indigo{--bg:#eaeef7;--panel:#ffffff;--text:#1e2740;--muted:#545e77;--line:#dce2ef;--accent:#2563c9;--accent-soft:#e2ebfb;--tagbg:#eff3fa;--glow-1:#c6d6ff;--glow-2:#c2e8f6}
+.theme-indigo.dark{--text:#e4eaf6;--muted:#7e8aa4;--accent:#5b9bf5;--accent-soft:#122744}
+.theme-dream{--bg:#f7f7fb;--panel:#ffffff;--text:#232a3c;--muted:#5c6275;--line:#e3e3f0;--accent:#6f59fb;--accent-soft:#ece9fe;--tagbg:#f3f3fb;--glow-1:#dbddff;--glow-2:#ffd0d0}
+.theme-dream.dark{--text:#e8eaf3;--muted:#8a91a6;--accent:#a596ff;--accent-soft:#2a2356}
+.theme-ink{--bg:#f1f1f3;--panel:#ffffff;--text:#1c1c21;--muted:#5e5e67;--line:#e3e3e8;--accent:#3c3c45;--accent-soft:#e7e7ec;--tagbg:#f0f0f4;--glow-1:#dadbe0;--glow-2:#e6e2d8}
+.theme-ink.dark{--text:#eaeaef;--muted:#85858f;--accent:#c8c8d2;--accent-soft:#2b2b32;--on-accent:#131316}
+/* 与主站一样，共用的深色表面放在各皮肤之后。 */
 .dark{
-  --bg:#0b0d13;--panel:#12141d;--text:#e8eaf3;--muted:#8a91a6;--line:#242a3a;
-  --accent:#8b7cf8;--accent-soft:#262050;--tagbg:#1b202e;--on-accent:#131316;
+  --bg:#000000;--on-accent:#131316;
+  --panel:color-mix(in srgb,var(--accent) 6%,#000);
+  --line:color-mix(in srgb,var(--accent) 20%,#000);
+  --tagbg:color-mix(in srgb,var(--accent) 12%,#000);
   --shadow:0 1px 3px rgba(0,0,0,.45);
 }
-.theme-teal{--accent:#0fa173;--accent-soft:#dff4ea;--on-accent:#131316}
-.theme-teal.dark{--accent:#2ecb86;--accent-soft:#14352a}
-.theme-sakura{--accent:#e0577f;--accent-soft:#fce8ee;--on-accent:#131316}
-.theme-sakura.dark{--accent:#f08fb0;--accent-soft:#3d2230}
-.theme-amber{--accent:#a87f2f;--accent-soft:#f1e7cd;--on-accent:#131316}
-.theme-amber.dark{--accent:#d2a651;--accent-soft:#332a1a}
-.theme-indigo{--accent:#2563c9;--accent-soft:#e2ebfb}
-.theme-indigo.dark{--accent:#5b9bf5;--accent-soft:#122744}
-.theme-dream{--accent:#6f59fb;--accent-soft:#ece9fe}
-.theme-dream.dark{--accent:#a596ff;--accent-soft:#2a2356}
-.theme-ink{--accent:#3c3c45;--accent-soft:#e7e7ec}
-.theme-ink.dark{--accent:#c8c8d2;--accent-soft:#2b2b32}
 
 *{box-sizing:border-box}
 html,body{height:100%}
 body{
   margin:0;display:flex;align-items:center;justify-content:center;padding:24px;
-  background:var(--bg);color:var(--text);font-family:var(--font);
+  background-color:var(--bg);color:var(--text);font-family:var(--font);
   -webkit-font-smoothing:antialiased;
+}
+html:not(.dark) body{
+  background-image:radial-gradient(70vmax 52vmax at 0% 0%,var(--glow-1),transparent 72%),
+    radial-gradient(70vmax 56vmax at 100% 6%,var(--glow-2),transparent 72%);
 }
 .wrap{width:100%;max-width:440px;text-align:center}
 .mark{

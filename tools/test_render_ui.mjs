@@ -161,6 +161,7 @@ const {
   railRevealDelta,
   renderCodexChips,
   renderCodexSub,
+  resolveAboutTips,
   syncCodexPickerCounts,
   visibleEntryCount,
   visibleTree,
@@ -1224,22 +1225,18 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.doesNotMatch(chipStyles, /\.data-pill\.has-orig\{color:#356b64/, '横幅原图签不得回到绿底');
   assert.doesNotMatch(chipStyles, /\.ci-chip\.orig\{display:none\}/, '窄屏也必须保留原图状态签');
 
-  // V5 上线版面的美术契约：唯一强调色只给 eyebrow，版面内禁止渐变/玻璃，书卡靠纯黑药丸而非发光底。
+  // V5 书卡靠纯黑药丸标识，不再用底色渐变；已截止（2026-09-17）的限时上线宣传版面已退役。
   assert.match(chipStyles, /\.ci-n5-chip\{[^}]*background:#1d1d1f;color:#fff/);
   assert.doesNotMatch(chipStyles, /\.codex-item\.n5-highlight/, 'V5 书卡不再用底色渐变突出');
-  const launchBlock = chipStyles.slice(
-    chipStyles.indexOf('.n5-launch-panel,.n5-launch-notice{'),
-    chipStyles.indexOf('/* ── 书卡'));
-  assert.ok(launchBlock.length > 500, '没定位到 V5 版面样式块');
-  assert.doesNotMatch(launchBlock, /gradient|backdrop-filter/, 'V5 版面禁止渐变与玻璃拟态');
+  assert.doesNotMatch(chipStyles, /\.n5-launch-panel|\.n5-launch-notice/, '已过期的 V5 上线活动版面已从首屏样式退役');
   const menuRule = chipStyles.slice(chipStyles.indexOf('.codex-menu{'), chipStyles.indexOf('}', chipStyles.indexOf('.codex-menu{')));
   // 2026-11-21 材质规范：选择器面板和顶栏、菜单同一种磨砂（V5 上线时的实心面板是那一次的选择）
   assert.match(menuRule, /background:var\(--mat-frost-bg\)/, '选择器面板用统一的磨砂材质');
   assert.match(menuRule, /backdrop-filter:var\(--mat-frost-filter\)/, '选择器面板用统一的磨砂模糊');
 
   const codexUiSource = await readFile(new URL('../site/assets/app/codex-ui.js', import.meta.url), 'utf8');
-  assert.match(codexUiSource, /NEW · NOVELAI V5/);
   assert.match(codexUiSource, /class="ci-n5-chip">V5</);
+  assert.doesNotMatch(codexUiSource, /\.n5-launch-panel|\.n5-launch-notice/, '已过期的 V5 上线活动 DOM 构建已退役');
   assert.doesNotMatch(codexUiSource, /NOVELAI 5/, '对外文案统一叫 V5');
 
   const settingsSource = await readFile(new URL('../site/index.html', import.meta.url), 'utf8');
@@ -1815,7 +1812,9 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   const uiKitSource = await readFile(new URL('../site/assets/ui-kit.css', import.meta.url), 'utf8');
   const stringsSource = await readFile(new URL('../site/strings.html', import.meta.url), 'utf8');
   // 共创投稿已挂在主站；旧页只负责链接兼容，不再承载浏览系统。
-  assert.match(indexSource, /<link rel="stylesheet" href="assets\/ui-kit\.css">/);
+  const { sourceIndex } = await import('./site-shell.mjs');
+  assert.match(indexSource, /<link rel="stylesheet" href="assets\/dist\/first-screen-[0-9a-f]+\.css">/);
+  assert.match(sourceIndex(indexSource), /<link rel="stylesheet" href="assets\/ui-kit\.css">/);
   assert.match(stringsSource, /legacy-route\.js/);
   assert.doesNotMatch(stringsSource, /assets\/community\.js|id="communityGrid"/);
   assert.match(uiKitSource, /\.bar-btn\{[\s\S]*border-radius:999px[\s\S]*font:700 12px/);
@@ -2262,6 +2261,33 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(shell, /id="groupMenuBtn"[^>]*\bhidden\b/);
   assert.match(shell, /id="aboutGroupSection"[^>]*\bhidden\b/);
   assert.match(shell, /id="groupPanel"[^>]*class="settings-mask"[^>]*\bhidden\b/);
+
+  // 触屏贴士分流：桌面保留原鼠标/拖图贴士；手机与平板按实际点击行为给触屏说明，且旧 release 未带 touchTips 时自动兜底。
+  const sampleAbout = {
+    tips: [
+      '电脑上单击卡片复制提示词，双击卡片直接放大看详情；在「设置」里也可改成单击放大。',
+      '有原图的词条，打开详情点「查看原图」后把大图拖进 NovelAI，多数能直接读出生成参数。',
+      '复制过的词条会自动存入右下角「Tag 中转站」，方便多条拼装、调权重和去重。',
+      '收藏保存在当前浏览器；换设备或清缓存前，可在收藏页用「取件码」或导出 JSON 备份迁移。',
+    ],
+    touchTips: [
+      '点按卡片直接打开详情，可一键复制整条提示词，也能点选单个标签按需挑词复制。',
+      '有原图的词条可在详情里保存原图；在「更多 → 读图查参数」里选图就能直接解析生成参数。',
+      '复制过的词条会自动存入右下角「Tag 中转站」，方便多条拼装、调权重和去重。',
+      '收藏保存在当前浏览器；换设备或清缓存前，可在收藏页登录云同步或用「取件码」迁移。',
+    ],
+  };
+  assert.deepEqual(resolveAboutTips(sampleAbout, { phone: false, coarse: false }), sampleAbout.tips);
+  assert.deepEqual(resolveAboutTips(sampleAbout, { phone: true, coarse: true }), sampleAbout.touchTips);
+  assert.deepEqual(
+    resolveAboutTips({ tips: sampleAbout.tips }, { phone: true, coarse: true }),
+    sampleAbout.touchTips,
+    'R2 数据未更新 touchTips 前仍要在触屏端回退到触屏贴士',
+  );
+  const tabletTips = resolveAboutTips(sampleAbout, { phone: false, coarse: true, cardZoom: false });
+  assert.match(tabletTips[0], /点按卡片复制提示词.*放大镜/);
+  assert.doesNotMatch(tabletTips.join('\n'), /双击卡片|拖进 NovelAI/);
+  assert.deepEqual(resolveAboutTips(sampleAbout, { localEdition: true, phone: true, coarse: true }), sampleAbout.tips);
 }
 
 console.log('render UI regressions: PASS');

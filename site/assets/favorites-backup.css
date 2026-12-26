@@ -1,61 +1,11 @@
-/* 收藏备份弹窗：主站与社区绘集共享，颜色只消费 tokens.css。 */
+/* 收藏备份与手动复制兜底弹窗：按需加载，颜色只消费 tokens.css（首屏迁移横幅已迁至 styles.css）。 */
 .favorites-backup-mask,
 .favorites-backup-mask *{box-sizing:border-box}
 .favorites-backup-mask[hidden],
 .favorites-replace-confirm[hidden],
 .favorites-import-preview[hidden],
 .favorites-backup-error[hidden],
-.favorites-migration-banner[hidden],
-.favorites-migration-feedback[hidden],
-.favorites-pickup-result[hidden],
-[data-favorites-migration-feedback][hidden]{display:none!important}
-
-.favorites-migration-banner{
-  display:flex;align-items:center;justify-content:space-between;gap:16px;
-  margin:0 0 14px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));
-  border-radius:16px;background:linear-gradient(135deg,var(--accent-soft),color-mix(in srgb,var(--card) 90%,transparent));
-  color:var(--text);box-shadow:0 10px 28px color-mix(in srgb,var(--accent) 10%,transparent);
-}
-.favorites-migration-banner-copy{min-width:0}
-.favorites-migration-banner-copy b{display:block;font-size:14px}
-.favorites-migration-banner-copy span{display:block;margin-top:3px;color:var(--muted);font-size:12px;line-height:1.55}
-.favorites-migration-banner-copy small{display:block;margin-top:5px;color:var(--accent);font-size:11.5px;line-height:1.45}
-.favorites-migration-banner-actions{flex:none;display:flex;align-items:center;gap:8px}
-.favorites-migration-banner button{
-  min-height:42px;border-radius:11px;padding:9px 13px;font:800 12.5px/1.25 var(--font-ui);cursor:pointer;
-}
-.favorites-migration-dismiss{border:1px solid var(--line);background:var(--card);color:var(--muted)}
-.favorites-migration-dismiss:hover{border-color:var(--accent);color:var(--accent)}
-
-/* 换网址后的空收藏：找回入口放在空状态最上面，配色沿用上面的横幅 */
-.favorites-move{
-  margin:0 auto 26px;max-width:440px;padding:18px 18px 16px;text-align:center;
-  border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));border-radius:16px;
-  background:linear-gradient(135deg,var(--accent-soft),color-mix(in srgb,var(--card) 90%,transparent));
-  color:var(--text);box-shadow:0 10px 28px color-mix(in srgb,var(--accent) 10%,transparent);
-}
-.favorites-move b{display:block;font-size:15px;line-height:1.45;overflow-wrap:anywhere}
-.empty .favorites-move p{margin:6px auto 0;color:var(--muted);font-size:12.5px;line-height:1.65}
-.favorites-move .panel-action{
-  margin-top:14px;min-height:42px;padding:9px 22px;border-radius:11px;font:800 13px/1.25 var(--font-ui);cursor:pointer;
-}
-.empty .favorites-move .favorites-move-feedback{margin-top:10px;color:var(--accent);font-size:12px}
-/* 已有收藏时：收藏头部常驻一行，用过一次后消失 */
-.favorites-move-bar{
-  display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:10px 0 0;padding:8px 8px 8px 14px;
-  border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));border-radius:14px;
-  background:linear-gradient(135deg,var(--accent-soft),color-mix(in srgb,var(--card) 90%,transparent));
-  color:var(--text);font:700 13px/1.4 var(--font-ui);
-}
-.favorites-move-bar[hidden]{display:none}
-.favorites-move-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.favorites-move-host-short{display:none}
-.favorites-move-bar .panel-action{flex:none;cursor:pointer}
-.favorites-move-bar .favorites-move-feedback{flex-basis:100%;margin:0;color:var(--accent);font-size:12px;font-weight:600;line-height:1.55}
-@media (max-width:600px){
-  .favorites-move-host{display:none}
-  .favorites-move-host-short{display:inline}
-}
+.favorites-pickup-result[hidden]{display:none!important}
 
 .favorites-backup-mask{
   position:fixed;inset:0;z-index:140;display:grid;place-items:center;padding:20px;
@@ -270,9 +220,6 @@ label.favorites-backup-file:has(+ .favorites-backup-file-input:focus-visible){ou
 
 /* 与全站手机断点一致：600px 起贴底；底边让出手势条 */
 @media(max-width:600px){
-  .favorites-migration-banner{align-items:stretch;flex-direction:column;gap:10px;padding:13px}
-  .favorites-migration-banner-actions{width:100%}
-  .favorites-migration-banner-actions .favorites-backup-primary{flex:1}
   .favorites-backup-mask{align-items:end;padding:8px 8px max(8px,env(safe-area-inset-bottom))}
   .favorites-backup-dialog{max-height:calc(100dvh - 16px);border-radius:20px 20px 12px 12px}
   .favorites-backup-header{padding:17px 54px 14px 16px}
@@ -301,8 +248,6 @@ label.favorites-backup-file:has(+ .favorites-backup-file-input:focus-visible){ou
 }
 
 @media(max-width:390px){
-  .favorites-migration-banner-actions{align-items:stretch;flex-direction:column}
-  .favorites-migration-banner-actions button{width:100%}
   label.favorites-backup-file{grid-template-columns:34px minmax(0,1fr);column-gap:9px;padding-inline:10px}
   label.favorites-backup-file>span{width:34px;height:34px}
   .favorites-import-summary>div.favorites-backup-file{align-items:flex-start;flex-direction:column;gap:2px}

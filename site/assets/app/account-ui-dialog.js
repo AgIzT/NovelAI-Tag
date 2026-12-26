@@ -2,6 +2,7 @@
 import { bindBackdropDismiss, closeMask, configureMask, openMask, trapFocus } from './modal.js';
 import { animateUi } from './ui-motion.js';
 import { pageVersion, toastLoadFailure } from './page-version.js';
+import { isAccountModalStylesReady, loadAccountModalStyles, revealWhenStylesReady } from './lazy-styles.js';
 
 const screens = {
   login: ['accountLoginTitle', 'narrow'],
@@ -85,9 +86,12 @@ export function createAccountDialog(actions) {
     const [title, size] = screens[screen];
     panel.className = 'acct-modal-panel' + (size ? ' is-' + size : '');
 
+    const stylesReady = loadAccountModalStyles();
     async function load() {
       if (!current()) return;
       try {
+        await stylesReady;
+        if (!current()) return;
         if (!module) {
           loading();
           module = await import('../community/generated/account.js');
@@ -125,6 +129,7 @@ export function createAccountDialog(actions) {
     void load();
     if (!mask.classList.contains('show')) {
       mask.classList.remove('is-stacked');
+      revealWhenStylesReady(mask, isAccountModalStylesReady, () => stylesReady);
       openMask(mask, document.activeElement, { historyMode });
     }
   }

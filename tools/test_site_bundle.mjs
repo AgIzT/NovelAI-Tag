@@ -38,7 +38,7 @@ assert.equal(python.stdout, source, 'site_shell.py 与 site-shell.mjs 的结果�
 assert.match(record.version, /^\d{4}\.\d{2}\.\d{2}-[0-9a-f]{4}$/);
 assert.match(readFileSync(join(SITE, '_headers'), 'utf8').replaceAll('\r\n', '\n'),
   /^\/assets\/dist\/\*\n {2}Cache-Control: public, max-age=31536000, immutable$/m);
-for (const name of Object.keys(record.files)) assert.match(name, /-[0-9a-f]{8}\.js$/);
+for (const name of Object.keys(record.files)) assert.match(name, /-[0-9a-f]{8}\.(?:js|css)$/);
 
 // 旧文件保留：在临时仓库里造一个「已推送的上一版」，改动首页后重新生成。
 const tmp = mkdtempSync(join(tmpdir(), 'site-bundle-'));
@@ -53,7 +53,7 @@ try {
   const build = (...args) => spawnSync(process.execPath, [join(ROOT, 'admin-ui/build-site.mjs'), '--site', site, ...args], { encoding: 'utf8' });
   mkdirSync(dist, { recursive: true });
   cpSync(join(SITE, 'index.html'), join(site, 'index.html'));
-  const styles = [...html.matchAll(/<link rel="stylesheet" href="assets\/([^"]+)"/g)].map(match => match[1]);
+  const styles = [...source.matchAll(/<link rel="stylesheet" href="assets\/([^"]+)"/g)].map(match => match[1]);
   for (const path of [...record.modules, ...record.linked, ...styles, ...Object.keys(record.files).map(name => 'dist/' + name)]) {
     cpSync(join(SITE, 'assets', path), join(site, 'assets', path));
   }
@@ -79,16 +79,18 @@ try {
   assert.equal(next.version, record.version, '网页没变，版本号不变');
   assert.equal(build('--check').status, 0);
 
-  // 只改样式也换版本号，不需要重新打包。
+  // 只改样式也换版本号并更新合并样式，不需要重新打包脚本。
   writeFileSync(join(site, 'assets', styles[0]), '/* 改过 */\n');
   assert.match(build('--check').stderr, /版本号没有更新/);
-  const before = readdirSync(dist).sort();
+  const beforeJs = readdirSync(dist).filter(name => name.endsWith('.js')).sort();
   done = build();
   assert.equal(done.status, 0, done.stderr);
   const restyled = JSON.parse(readFileSync(recordFile, 'utf8'));
   assert.notEqual(restyled.version, next.version);
+  assert.notEqual(restyled.styleCore, next.styleCore);
+  assert.ok(next.styleCore in restyled.retired);
   assert.ok(readFileSync(join(site, 'index.html'), 'utf8').includes(`content="${restyled.version}"`));
-  assert.deepEqual(readdirSync(dist).sort(), before);
+  assert.deepEqual(readdirSync(dist).filter(name => name.endsWith('.js')).sort(), beforeJs);
   assert.equal(build('--check').status, 0);
 
   // 源码改了没重新打包，核对必须拦下。

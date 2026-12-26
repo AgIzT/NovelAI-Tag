@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { renderShareResponse } from '../functions/_share.js';
 
 function r2Object(value) {
@@ -589,7 +590,11 @@ try {
   {
     const digest = body => createHash('sha256').update(body).digest('hex');
     const indexBody = Buffer.from(JSON.stringify(remoteIndex));
-    const shardBody = Buffer.from(JSON.stringify(remoteBook));
+    const image = { url: 'https://images.example.test/demo.jpg', width: 512, height: 768 };
+    const shardBody = Buffer.from(JSON.stringify({
+      ...remoteBook, cover: image,
+      entries: { 'demo-0001': { ...remoteBook.entries['demo-0001'], image } },
+    }));
     const files = {
       'share-index.json': { sha256: digest(indexBody), size: indexBody.length },
       'share/demo.json': { sha256: digest(shardBody), size: shardBody.length },
@@ -608,6 +613,30 @@ try {
       [indexKey]: indexBody,
       [shardKey]: shardBody,
     };
+    // 直接使用部署配置。通配的预览环境会掩盖正式域漏配，只测它发现不了通用卡回归。
+    const production = JSON.parse(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8')).env.production.vars;
+    for (const host of ['novelai.quicktagcloud.com', 'naitag.com']) {
+      for (const path of ['/share/demo', '/share/demo/demo-0001']) {
+        const { context, r2Calls, assetCalls } = makeContext({ host, path, r2: base });
+        Object.assign(context.env, production);
+        const response = await renderShareResponse(context);
+        const html = await response.text();
+        const title = path === '/share/demo' ? 'R2 法典' : 'R2 词条 · R2 法典';
+        assert.equal(r2Calls[0], 'data/v2/current.json', host + path + ' 应读正式分享索引');
+        assert.deepEqual(assetCalls, []);
+        assert.ok(html.includes(`<meta property="og:title" content="${title} | 法典图鉴">`));
+        assert.ok(html.includes(`<meta property="og:url" content="https://${host}${path}">`));
+        assert.ok(html.includes(`<meta property="og:image" content="${image.url}">`));
+        assert.ok(html.includes(`<meta name="twitter:image" content="${image.url}">`));
+      }
+    }
+    {
+      const { context, r2Calls } = makeContext({ host: 'naitag.com.example.test', r2: base });
+      Object.assign(context.env, production);
+      const response = await renderShareResponse(context);
+      assert.deepEqual(r2Calls, [], '正式分享数据只对精确域名开放');
+      assert.doesNotMatch(await response.text(), /R2 词条|og:image/);
+    }
     for (const host of ['novelai.quicktagcloud.com', 'preview.example.invalid']) {
       const r2 = { ...base };
       const { context, r2Calls, assetCalls } = makeContext({ host, atlasHosts: '*', r2, dataPointer: 'v2/current.json' });

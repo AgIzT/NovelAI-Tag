@@ -26,7 +26,7 @@
         "SITE_METRICS_READ_TOKEN_EXPIRES_AT": "2027-04-12T00:00:00Z",
         "COMMUNITY_LIKES_ENABLED": "true",
         "FAVORITES_PICKUP_ENABLED": "true",
-        "ATLAS_DATA_HOSTS": "novelai.quicktagcloud.com",
+        "ATLAS_DATA_HOSTS": "novelai.quicktagcloud.com,naitag.com",
         "ATLAS_DATA_PREFIX": "data",
         "ATLAS_DATA_POINTER": "v2/current.json",
         "ACCOUNTS_ENABLED": "true",

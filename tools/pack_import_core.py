@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 from collections import defaultdict
@@ -43,9 +44,21 @@ def clean_text(value: Any) -> str:
     return str(value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
+_DOUBLE_ARTIST_PREFIX_RE = re.compile(r"(?<![A-Za-z0-9_-])artist\s*:\s*(?=artist\s*:)", re.IGNORECASE)
+
+
+def collapse_double_artist_prefix(value: str) -> str:
+    current = value
+    while True:
+        updated = _DOUBLE_ARTIST_PREFIX_RE.sub("", current)
+        if updated == current:
+            return current
+        current = updated
+
+
 def clean_positive_prompt(value: Any) -> str:
     """Normalize reusable main/image prompts while keeping source metadata intact."""
-    return strip_nai_default_suffix(clean_text(value))
+    return collapse_double_artist_prefix(strip_nai_default_suffix(clean_text(value)))
 
 
 def serial_title(entry: dict[str, Any]) -> str:

@@ -71,43 +71,10 @@ const isRecentlyUpdated = c => {
 };
 /* 外部数据源：书与图都托管在别人站上（只用来打「外部源」小标） */
 const isExternalCodex = c => /^https?:/i.test(String(c?.dataUrl || ''));
-/* NovelAI 官方标记，由官方图描成的单色矢量：深底那版的锚点与手柄本就是从笔尖里挖掉的，
-   所以填 currentColor 后浅底深底都成立，不需要两套图。 */
-const V5_MARK = '<svg viewBox="0 0 64 64" focusable="false" aria-hidden="true"><path fill-rule="evenodd" fill="currentColor" d="M27.05,0.03 26.39,0.35 25.92,0.92 19.14,15.67 13.01,27.79 9.43,34.04 6.04,39.02 5.78,39.68 5.77,40.34 6.1,41.22 8.97,43.42 10.63,44.96 12.55,47.17 14.71,50.25 14.93,50.32 25.36,39.9 24.77,37.26 24.84,35.77 25.2,34.39 25.7,33.29 26.45,32.19 27.71,31 29.03,30.16 29.08,1.58 28.93,0.92 28.37,0.29 27.71,0.01ZM36.3,0 35.64,0.27 35.22,0.7 34.92,1.58 34.93,29.99 34.99,30.21 36.08,30.83 37.56,32.19 38.5,33.61 38.8,34.39 39.21,36.16 39.23,37.26 38.64,39.9 49.07,50.31 49.29,50.25 51.45,47.17 53.38,44.96 55.68,42.9 57.88,41.24 58.23,40.34 58.21,39.68 57.96,39.02 55.78,35.93 52.96,31.31 48.58,23.16 43.08,11.93 38.07,0.92 37.4,0.19ZM28.81,43.32 17.23,54.87 19.15,59.94 20.18,63.24 20.66,63.73 21.54,64 42.46,64 43.34,63.7 43.94,63.02 45.08,59.28 46.77,54.87 41.36,49.45 41.14,49.44 36.8,53.77 36.67,53.99 36.79,55.98 36.47,57.08 35.69,58.4 34.53,59.36 33.87,59.75 32.99,60 31.01,59.99 29.69,59.52 28.81,58.91 28.15,58.17 27.45,56.86 27.18,55.32 27.42,53.77 28.28,52.23 29.25,51.34 30.79,50.61 32.11,50.45 33.21,50.58 37.62,46.21 37.77,45.85 35.19,43.32 33.65,43.88 32.11,44.01 30.35,43.87Z"/></svg>';
+/* NovelAI V5 首波两本新法典：书卡保留纯黑 V5 药丸标识（限时上线版面已于 2026-09-17 退役）。 */
 const N5_LAUNCH_CODEX_IDS = new Set(['artist_nai5_personal', 'nai5_community_pack']);
-const N5_LAUNCH_END_AT = Date.parse('2026-09-17T00:00:00+08:00');
-const N5_LAUNCH_NOTICE_KEY = 'nai5-launch-notice:2026-08';
 
 export const isN5LaunchCodex = c => N5_LAUNCH_CODEX_IDS.has(c?.id || '');
-
-/* 版面右下角的日期戳：取上线两本里较新的版本日期，统一补零成 2026.08.26 – ver 5.0。
-   版本号形如 2026.8.26，按字符串排会把 12 月排到 8 月前面，所以拆成数字比。 */
-const parseCodexVersion = value => {
-  const m = /^(\d{4})\.(\d{1,2})\.(\d{1,2})$/.exec(String(value || '').trim());
-  return m ? { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) } : null;
-};
-function n5LaunchStamp(list) {
-  const latest = list.map(c => parseCodexVersion(c?.version))
-    .filter(Boolean)
-    .sort((a, b) => (a.y - b.y) || (a.m - b.m) || (a.d - b.d))
-    .pop();
-  const pad = n => String(n).padStart(2, '0');
-  return latest ? `${latest.y}.${pad(latest.m)}.${pad(latest.d)} – ver 5.0` : 'ver 5.0';
-}
-
-/* 两本时写「两本」更像人话，将来多一本会自动退回「3 本」 */
-const n5BooksLabel = count => (count === 2 ? '两本' : `${count} 本`);
-
-function n5LaunchMode() {
-  try {
-    const mode = new URLSearchParams(window.location.search).get('n5Launch');
-    if (mode === 'off') return { active: false, forceNotice: false };
-    if (mode === 'preview') return { active: true, forceNotice: true };
-  } catch {
-    // URL 参数不可读时仍按正式上线窗口判断。
-  }
-  return { active: Date.now() < N5_LAUNCH_END_AT, forceNotice: false };
-}
 
 /* 模型例图优先展示模型来源；其余书沿用原图能力签。 */
 const codexExampleLabel = c => {
@@ -234,24 +201,19 @@ export function setupCodexPicker() {
     picking?.controller.abort();
     picking = null;
   };
-  let dismissN5LaunchNotice = () => {};
   let updateBatches = null;  // updates.json 的批次；卷头「最近新增」读它，载入前为 null
-  const n5Launch = n5LaunchMode();
-  const n5LaunchActive = n5Launch.active && state.codexes.some(isN5LaunchCodex);
-  document.body.classList.toggle('n5-launch-active', n5LaunchActive);
 
   /* 已打开那卷的书脊被卷体盖住、tabindex=-1，方向键要跳过它 */
-  const focusableItems = () => [...menu.querySelectorAll('.n5-launch-book, .codex-type, .vr-cap, .codex-item, .codex-door')]
+  const focusableItems = () => [...menu.querySelectorAll('.codex-type, .vr-cap, .codex-item, .codex-door')]
     .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
   const focusItem = index => {
     const list = focusableItems();
     if (!list.length) return;
     list[(index + list.length) % list.length].focus();
   };
-  const focusPreferredItem = ({ preventScroll = n5LaunchActive } = {}) => {
+  const focusPreferredItem = ({ preventScroll = false } = {}) => {
     if (menu.hidden) return;
-    const target = (n5LaunchActive && menu.querySelector('.n5-launch-panel')) ||
-      menu.querySelector('.codex-item.active') || focusableItems()[0];
+    const target = menu.querySelector('.codex-item.active') || focusableItems()[0];
     target?.focus({ preventScroll });
   };
   const mobileLayout = window.matchMedia('(max-width: 600px)');
@@ -275,14 +237,14 @@ export function setupCodexPicker() {
   };
   const scrollPosition = container => {
     const bounds = container.getBoundingClientRect();
-    const book = [...container.querySelectorAll('.codex-item[data-id], .n5-launch-book[data-id]')]
+    const book = [...container.querySelectorAll('.codex-item[data-id]')]
       .filter(element => {
         const rect = element.getBoundingClientRect();
         return rect.bottom > bounds.top + container.clientTop && rect.top < bounds.top + container.clientHeight;
       })
       .sort((a, b) => bookOffset(a, container) - bookOffset(b, container))[0];
     return { top: container.scrollTop, left: container.scrollLeft,
-      anchor: book ? { id: book.dataset.id, launch: book.classList.contains('n5-launch-book'), offset: bookOffset(book, container) } : null };
+      anchor: book ? { id: book.dataset.id, offset: bookOffset(book, container) } : null };
   };
   const rememberPickerScroll = () => {
     // 媒体查询已变、旧 DOM 尚未重排时，CSS 可能先把旧 scrollTop 夹成 0，不能覆盖检查点。
@@ -292,8 +254,8 @@ export function setupCodexPicker() {
   const restoreScrollPosition = (container, position) => {
     if (!position) return;
     const anchor = position.anchor;
-    const book = anchor && [...container.querySelectorAll('.codex-item[data-id], .n5-launch-book[data-id]')]
-      .find(element => element.dataset.id === anchor.id && element.classList.contains('n5-launch-book') === anchor.launch);
+    const book = anchor && [...container.querySelectorAll('.codex-item[data-id]')]
+      .find(element => element.dataset.id === anchor.id);
     const top = book ? container.scrollTop + bookOffset(book, container) - anchor.offset : position.top;
     container.scrollTop = Math.max(0, Math.min(top, container.scrollHeight - container.clientHeight));
     container.scrollLeft = Math.max(0, Math.min(position.left, container.scrollWidth - container.clientWidth));
@@ -314,7 +276,7 @@ export function setupCodexPicker() {
   };
   /* 入场跟着面板走：里面的东西按离起点的远近错开出场，--cascade-d 交给 CSS 当 animation-delay。
      距离量到元素盒子最近的那一点；后插进来的样图、最近新增继承最近祖先的值。 */
-  const CASCADE_ANCHORS = '.codex-vol, .vol-head, .vh-text, .vol-recent, .codex-item, .codex-soon-banner, .codex-door-wrap, .n5-launch-panel, .metro-badge, .metro-bday';
+  const CASCADE_ANCHORS = '.codex-vol, .vol-head, .vh-text, .vol-recent, .codex-item, .codex-soon-banner, .codex-door-wrap, .metro-badge, .metro-bday';
   const CASCADE_MS_PER_PX = 0.16;
   const CASCADE_MAX_DELAY = 200;
   const cascadeFrom = (root, originX, originY, start) => {
@@ -386,10 +348,10 @@ export function setupCodexPicker() {
   const switchOrigin = (c, source) => {
     if (!source || !c?.cover) return null;
     const strip = source.querySelector('.vb-strip img');
-    const img = strip || source.querySelector('.ci-cover > img') || source.querySelector('.n5b-cover img');
+    const img = strip || source.querySelector('.ci-cover > img');
     if (!img || !img.complete || !img.naturalWidth) return null;
     if (img.matches('.ci-cover > img') && !img.classList.contains('is-loaded')) return null;
-    const frame = strip || img.closest('.ci-cover, .n5b-cover');
+    const frame = strip || img.closest('.ci-cover');
     if (!frame) return null;
     const framing = coverFraming(c);
     return { img, frame, framing: framing && { x: framing.x / 100, y: framing.y / 100, scale: framing.scale } };
@@ -399,7 +361,6 @@ export function setupCodexPicker() {
     if (!c) return;
     if (isCodexLocked(c)) { showNsfwLockedHint(); return; }
     if (picking?.id === c.id) return;
-    dismissN5LaunchNotice();
     menu.querySelectorAll('.is-selecting').forEach(el => el.classList.remove('is-selecting'));
     source?.classList.add('is-selecting');
     const changed = state.favoritesView || state.siteSearchView || sel.value !== c.id;
@@ -443,8 +404,6 @@ export function setupCodexPicker() {
   const bindBookChoice = (c, item) => {
     item.onclick = () => chooseCodex(c, item);
     if (!picking || picking.id !== c?.id) return;
-    // 活动推荐与普通书卡可能同时展示同一本，只跟随原入口。
-    if (item.classList.contains('n5-launch-book') !== picking.source?.classList.contains('n5-launch-book')) return;
     picking.source = item;
     item.classList.add('is-selecting');
     item.setAttribute('aria-busy', 'true');
@@ -455,7 +414,6 @@ export function setupCodexPicker() {
     const c = state.codexes.find(item => item.id === codexId);
     if (!c || !batchId) return;
     if (isCodexLocked(c)) { showNsfwLockedHint(); return; }
-    dismissN5LaunchNotice();
     const consumeLayer = topHistoryLayerId() === 'codex-menu';
     close({ focusButton: true, historyMode: 'none' });
     // 更新批次也可能取消。原生选中值随 renderCodexView 一起提交。
@@ -703,7 +661,7 @@ export function setupCodexPicker() {
   const makeRealItem = (c, variant) => {
     const locked = isCodexLocked(c);
     const active = pickerActiveCodexId() === c.id;
-    const n5Featured = n5LaunchActive && isN5LaunchCodex(c);
+    const n5Featured = isN5LaunchCodex(c);
     const pct = codexImagedPct(c);
     const count = Number(c.entryCount || 0);
     const cover = codexCoverUrl(c);
@@ -761,50 +719,6 @@ export function setupCodexPicker() {
     b.className = 'codex-soon-banner';
     b.innerHTML = `${TYPE_ICONS.clock}<span><b>${esc(t.name)}</b> 即将上线 —— 下面是预览，一切内容均为占位，非实际内容。</span>`;
     return b;
-  };
-
-  const makeN5LaunchPanel = () => {
-    if (!n5LaunchActive) return null;
-    const featured = state.codexes.filter(isN5LaunchCodex);
-    if (!featured.length) return null;
-    const entries = featured.reduce((sum, c) => sum + Number(c.entryCount || 0), 0);
-    const stamp = n5LaunchStamp(featured);
-    const panel = document.createElement('section');
-    panel.className = 'n5-launch-panel';
-    panel.tabIndex = -1;
-    panel.setAttribute('aria-label', 'NovelAI V5 新模型法典');
-    /* 左栏标题、右栏书目，中间靠 1px 竖线分栏；日期戳窄屏时换到整块右下角（.n5-stamp-foot）。 */
-    panel.innerHTML =
-      `<div class="n5-launch-head">` +
-      `<span class="n5-brand">${V5_MARK}</span>` +
-      `<span class="n5-eyebrow">NEW · NOVELAI V5</span>` +
-      `<strong>新模型法典</strong>` +
-      `<small>${n5BooksLabel(featured.length)} · ${entries.toLocaleString()} 条词条</small>` +
-      `<span class="n5-stamp">${esc(stamp)}</span>` +
-      `</div>` +
-      `<div class="n5-launch-books">${featured.map(c => {
-        const shortTitle = c.id === 'artist_nai5_personal' ? '画师词典' : '社区精选图包';
-        const count = Number(c.entryCount || 0);
-        const cover = codexCoverUrl(c);
-        return `<button type="button" class="n5-launch-book" data-id="${esc(c.id)}" ` +
-          `aria-label="${esc(shortTitle)}，${count} 条词条">` +
-          `<span class="n5b-cover">` +
-          (cover ? `<img src="${esc(cover)}" alt="" loading="lazy" decoding="async"${codexCoverStyle(c)}>` : '') +
-          `</span>` +
-          `<span class="n5b-main">` +
-          `<span class="n5b-name">${esc(shortTitle)}</span>` +
-          `<span class="n5b-sub">${esc(c.author || '未知作者')}</span>` +
-          `</span>` +
-          `<span class="n5b-n">${count.toLocaleString()}<i>条</i></span>` +
-          `<span class="n5-tag">V5</span>` +
-          `</button>`;
-      }).join('')}</div>` +
-      `<span class="n5-stamp n5-stamp-foot">${esc(stamp)}</span>` +
-      `<span class="n5-wm" aria-hidden="true">V5</span>`;
-    panel.querySelectorAll('.n5-launch-book').forEach(book => {
-      bindBookChoice(featured.find(c => c.id === book.dataset.id), book);
-    });
-    return panel;
   };
 
   const fillItems = (container, t, variant) => {
@@ -1000,8 +914,6 @@ export function setupCodexPicker() {
     renderingMenu = true;
     if (isMobile()) renderMetro(buildTypes());
     else renderVolumes(buildTypes());
-    const launchPanel = makeN5LaunchPanel();
-    if (launchPanel) menu.prepend(launchPanel);
     const management = codexUiActions.createManagementDoor?.();
     if (management) menu.appendChild(management);
     renderingMenu = false;
@@ -1028,81 +940,8 @@ export function setupCodexPicker() {
     rememberPickerScroll();
   };
 
-  const setupN5LaunchNotice = () => {
-    if (!n5LaunchActive) return;
-    if (!n5Launch.forceNotice) {
-      try {
-        if (window.localStorage.getItem(N5_LAUNCH_NOTICE_KEY) === 'seen') return;
-      } catch {
-        // 隐私模式或禁用存储时，保留本次会话内的提示行为。
-      }
-    }
-    let notice = null;
-    let acknowledged = false;
-    const remove = () => {
-      if (!notice) return;
-      const current = notice;
-      notice = null;
-      current.classList.remove('show');
-      window.setTimeout(() => current.remove(), 220);
-    };
-    const acknowledge = () => {
-      acknowledged = true;
-      if (!n5Launch.forceNotice) {
-        try {
-          window.localStorage.setItem(N5_LAUNCH_NOTICE_KEY, 'seen');
-        } catch {
-          // 存储不可用时只关闭当前页面内的提示。
-        }
-      }
-      remove();
-    };
-    dismissN5LaunchNotice = acknowledge;
-    const show = () => {
-      if (acknowledged || notice || document.querySelector('.n5-launch-notice')) return;
-      const featured = state.codexes.filter(isN5LaunchCodex);
-      const entries = featured.reduce((sum, c) => sum + Number(c.entryCount || 0), 0);
-      notice = document.createElement('aside');
-      notice.className = 'n5-launch-notice';
-      notice.setAttribute('aria-label', 'NovelAI V5 上线提示');
-      notice.innerHTML =
-        `<button class="n5-notice-close" type="button" aria-label="关闭 V5 上线提示">×</button>` +
-        `<span class="n5-brand">${V5_MARK}</span>` +
-        `<span class="n5-eyebrow">NEW · NOVELAI V5</span>` +
-        `<strong class="n5-notice-title">新模型法典上线</strong>` +
-        `<p class="n5-notice-sub">${n5BooksLabel(featured.length)}新法典 · ` +
-        `<b>${entries.toLocaleString()}</b> 条词条</p>` +
-        `<div class="n5-notice-actions">` +
-        `<button class="n5-btn solid n5-notice-open" type="button">查看新法典</button>` +
-        `<button class="n5-btn ghost n5-notice-later" type="button">以后再说</button>` +
-        `</div>` +
-        `<span class="n5-stamp">${esc(n5LaunchStamp(featured))}</span>` +
-        `<span class="n5-wm" aria-hidden="true">V5</span>`;
-      notice.querySelector('.n5-notice-close').onclick = ev => {
-        ev.stopPropagation();
-        acknowledge();
-      };
-      notice.querySelector('.n5-notice-later').onclick = ev => {
-        ev.stopPropagation();
-        acknowledge();
-      };
-      notice.querySelector('.n5-notice-open').onclick = ev => {
-        ev.stopPropagation();
-        acknowledge();
-        open({ focus: false });
-        requestAnimationFrame(() => menu.querySelector('.n5-launch-panel')?.focus({ preventScroll: true }));
-      };
-      document.body.appendChild(notice);
-      requestAnimationFrame(() => notice?.classList.add('show'));
-    };
-    const reveal = () => window.setTimeout(show, 260);
-    if (document.documentElement.classList.contains('intro-done')) reveal();
-    else document.addEventListener('intro:settle', reveal, { once: true });
-  };
-
   btn.onclick = ev => {
     ev.stopPropagation();
-    dismissN5LaunchNotice();
     if (menu.hidden && document.body.classList.contains('community-view') && !ev.target.closest('.codex-arrow')) {
       document.dispatchEvent(new Event('community:return-atlas'));
       return;
@@ -1158,8 +997,7 @@ export function setupCodexPicker() {
     const restoreFocus = menu.contains(focused);
     const focusedBook = state.codexes.find(c => c.id === focused?.dataset.id);
     if (focusedBook) activeType = codexType(focusedBook);
-    const focusSelector = focused?.classList.contains('n5-launch-book') ? '.n5-launch-book' :
-      focused?.classList.contains('codex-item') ? '.codex-item' :
+    const focusSelector = focused?.classList.contains('codex-item') ? '.codex-item' :
       focused?.classList.contains('codex-door') ? '.codex-door' : '.codex-type';
     renderMenu();
     placeMenu();
@@ -1179,7 +1017,6 @@ export function setupCodexPicker() {
     if (!menu.hidden) placeMenu();
   });
   ensureUpdates();
-  setupN5LaunchNotice();
 }
 
 /* 当前书和锁态通常就地更新；权限变化额外重建样图，保留展开卷、滚动位置和键盘焦点。
@@ -2922,12 +2759,57 @@ export function normalizeAboutGroup(raw) {
 }
 
 let tipIndex = 0;
+let aboutMediaCleanup = null;
+
+export function resolveAboutTips(about = {}, {
+  localEdition = false,
+  phone = false,
+  coarse = false,
+  cardZoom = false,
+} = {}) {
+  const desktopTips = Array.isArray(about?.tips) ? about.tips.filter(Boolean) : [];
+  if (localEdition || (!phone && !coarse)) return desktopTips;
+  const rawTouch = Array.isArray(about?.touchTips) && about.touchTips.length
+    ? about.touchTips.filter(Boolean)
+    : desktopTips.map(line => {
+      const text = String(line || '');
+      if (text.includes('电脑上单击卡片')) {
+        return '点按卡片直接打开详情，可一键复制整条提示词，也能点选单个标签按需挑词复制。';
+      }
+      if (text.includes('拖进 NovelAI')) {
+        return '有原图的词条可在详情里保存原图；在「更多 → 读图查参数」里选图就能直接解析生成参数。';
+      }
+      if (text.includes('取件码') && !text.includes('云同步')) {
+        return '收藏保存在当前浏览器；换设备或清缓存前，可在收藏页登录云同步或用「取件码」迁移。';
+      }
+      return text;
+    });
+  if (!phone && coarse && !cardZoom) {
+    return rawTouch.map(line => (
+      String(line || '').startsWith('点按卡片直接打开详情')
+        ? '点按卡片复制提示词，点封面右上角放大镜可开详情挑词复制；在「设置」里也可改成点卡直接放大。'
+        : line
+    ));
+  }
+  return rawTouch;
+}
+
 export function setupAbout() {
+  aboutMediaCleanup?.();
+  aboutMediaCleanup = null;
   const about = state.about || {};
   const links = Array.isArray(about.links) ? about.links : [];
-  const tips = Array.isArray(about.tips) ? about.tips : [];
   const credits = Array.isArray(about.credits) ? about.credits : [];
   const localEdition = Boolean(document.body?.classList.contains('local-edition'));
+  const phoneMedia = globalThis.window?.matchMedia?.('(max-width:600px)') || null;
+  const coarseMedia = globalThis.window?.matchMedia?.('(pointer:coarse)') || null;
+  const activeTips = () => resolveAboutTips(about, {
+    localEdition,
+    phone: Boolean(phoneMedia?.matches),
+    coarse: Boolean(coarseMedia?.matches),
+    cardZoom: Boolean(state.cardZoom),
+  });
+  let tips = activeTips();
   const group = localEdition ? null : normalizeAboutGroup(about.group);
 
   const intro = $('#aboutIntro');
@@ -2992,14 +2874,16 @@ export function setupAbout() {
   }
 
   const tipBox = $('#aboutTips');
-  if (tipBox) {
+  const paintTipList = list => {
+    if (!tipBox) return;
     tipBox.innerHTML = '';
-    for (const t of tips) {
+    for (const t of list) {
       const li = document.createElement('li');
       li.textContent = t;
       tipBox.appendChild(li);
     }
-  }
+  };
+  paintTipList(tips);
 
   const credBox = $('#aboutCredits');
   if (credBox) {
@@ -3014,12 +2898,29 @@ export function setupAbout() {
   /* 侧栏底：轮播贴士 */
   const foot = $('#sbFoot');
   const tipText = $('#sbTipText');
+  const syncActiveTips = () => {
+    tips = activeTips();
+    paintTipList(tips);
+    if (!foot || !tipText || !tips.length) return;
+    tipIndex %= tips.length;
+    tipText.textContent = tips[tipIndex];
+  };
+  if (phoneMedia?.addEventListener || coarseMedia?.addEventListener) {
+    phoneMedia?.addEventListener?.('change', syncActiveTips);
+    coarseMedia?.addEventListener?.('change', syncActiveTips);
+    aboutMediaCleanup = () => {
+      phoneMedia?.removeEventListener?.('change', syncActiveTips);
+      coarseMedia?.removeEventListener?.('change', syncActiveTips);
+    };
+  }
   if (foot && tipText && tips.length) {
     tipIndex = Math.floor(Math.random() * tips.length);
     tipText.textContent = tips[tipIndex];
     const rotate = () => {
+      if (!tips.length) return;
       tipText.classList.add('fade');
       window.setTimeout(() => {
+        if (!tips.length) return;
         tipIndex = (tipIndex + 1) % tips.length;
         tipText.textContent = tips[tipIndex];
         tipText.classList.remove('fade');

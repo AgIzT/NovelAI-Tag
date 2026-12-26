@@ -785,10 +785,13 @@ def main():
             click('.hub-params')
             wait_state("state.list.length === 1", 'mobile params switch in sidebar')
             screenshot(cdp, OUT, 'mobile-params')
+            click('#hubCategoryTree [data-hub-expand]')
+            click('#hubCategoryChildren [data-value="构图动作"]')
             click('#menuBtn')
-            click('#communityMobileCats [data-value="构图动作"]')
             assert cdp.eval("""document.querySelector('#hubCategoryChildren [data-value="构图动作"]').ariaPressed === 'true'
-                && !document.querySelector('#hubCategoryChildren').inert""")
+                && !document.querySelector('#hubCategoryChildren').inert
+                && document.querySelector('[data-hub-drawer-label]')?.textContent.includes('构图动作')
+                && !document.querySelector('.hub-mobile-clear').hidden""")
             visit(f'?c=community&entry={ENTRY_ID}&image=2')
             wait_state('state.lightbox.index === 1', 'mobile second image')
             screenshot(cdp, OUT, 'mobile-lightbox')

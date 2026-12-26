@@ -20,6 +20,9 @@
 import { $, esc } from './utils.js';
 import { isPlainFeaturedVisit } from './featured.js';
 import { isBirthday, BIRTHDAY_AUTHOR, BIRTHDAY_LABEL } from './birthday.js';
+import { loadBirthdayStyles } from './lazy-styles.js';
+
+if (isBirthday()) void loadBirthdayStyles();
 
 /* ⚠ 与 index.html 内联脚本共用：改名两处同改。UI 里不暴露，只给截图器 / 回归脚本关动效用
    （tools/verify_ui.py 经 Page.addScriptToEvaluateOnNewDocument 预置成 'off'） */

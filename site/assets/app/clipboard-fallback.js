@@ -1,4 +1,5 @@
 import { closeMask, isMaskOpen, openMask, trapFocus, bindBackdropDismiss } from './modal.js';
+import { isFavoritesBackupStylesReady, loadFavoritesBackupStyles, revealWhenStylesReady } from './lazy-styles.js';
 
 const MASK_ID = 'clipboardFallback';
 
@@ -71,6 +72,7 @@ function ensureClipboardFallback() {
 export function showClipboardFallback(text, { trigger, historyMode = 'push' } = {}) {
   const mask = ensureClipboardFallback();
   if (!mask) return false;
+  revealWhenStylesReady(mask, isFavoritesBackupStylesReady, loadFavoritesBackupStyles);
   const area = mask.querySelector('.clipboard-fallback-text');
   area.value = String(text ?? '');
   const alreadyOpen = isMaskOpen(mask);

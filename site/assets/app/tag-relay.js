@@ -40,6 +40,7 @@ import { snapshotLocked } from './tag-relay-snapshot.js';
 import { commitRelay, relayInbox, relayState, setupRelayStore, subscribeRelay } from './tag-relay-store.js';
 import { renderRelayList, settleRelayMotion } from './tag-relay-motion.js';
 import { animateUi, cancelUiMotion } from './ui-motion.js';
+import { isTagRelayStylesReady, loadTagRelayStyles, revealWhenStylesReady } from './lazy-styles.js';
 
 let storeReady;
 let workspaceReady = false;
@@ -743,9 +744,16 @@ export function setupTagRelay() {
     toast('未能读取中转站，打开后请检查方案', '!');
   });
   configureRelayCompose({ onSourcesChange: syncShelfInPlanMarks, prepare: prepareWorkspace });
-  const prepare = () => { requestPanels(); prepareWorkspace(); };
+  const warmStyles = () => { void loadTagRelayStyles(); };
+  const prepare = () => {
+    revealWhenStylesReady(relayScope(), isTagRelayStylesReady, loadTagRelayStyles);
+    requestPanels();
+    prepareWorkspace();
+  };
   for (const id of ['#tagRelayBtn', '#tagRelayMenuLink']) {
     const trigger = document.querySelector(id);
+    trigger?.addEventListener('pointerenter', warmStyles, { once: true, passive: true });
+    trigger?.addEventListener('focusin', warmStyles, { once: true });
     trigger?.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !event.isPrimary) return;
       prepare();
@@ -773,5 +781,8 @@ export function setupTagRelay() {
     if (workspaceReady && (changed === 'all' || changed === 'inbox')) markRailDirty('inbox');
   });
   renderRelayChrome();
-  if (isRelayRailOpen()) markRailDirty('all');
+  if (isRelayRailOpen()) {
+    prepare();
+    markRailDirty('all');
+  }
 }

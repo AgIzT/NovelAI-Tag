@@ -13,6 +13,7 @@ import { isEntryAccessBlocked } from './access.js';
 import { copyText } from './copy.js';
 import { clearCopyButton } from './copy-fx.js';
 import { artistKey, formatArtistWeight } from './artist-core.js';
+import { isArtistStyleStylesReady, loadArtistStyleStyles, revealWhenStylesReady } from './lazy-styles.js';
 import {
   closeArtistPeek, currentPeekState, onSamplePeekChange,
   samplePeekKey, toggleSamplePeek, updateSamplePeekMeta,
@@ -487,6 +488,7 @@ export function renderArtistProfile(entry) {
     return off();
   }
   if (!profileApplies(entry)) return off();
+  revealWhenStylesReady(box, isArtistStyleStylesReady, loadArtistStyleStyles);
   const artist = artistOf(entry);
   // 换同一位画师的另一张例图时保留展开状态，换画师才收起
   if (artist.index !== profileArtist) {
