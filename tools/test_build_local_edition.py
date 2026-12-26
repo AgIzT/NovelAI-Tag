@@ -36,7 +36,7 @@ class LocalEditionBuildTests(unittest.TestCase):
             self.assertFalse((site / 'assets/community/generated/my-submissions.js').exists())
             self.assertFalse((site / 'assets/community/generated/composer.js').exists())
             self.assertEqual({p.name for p in (site / 'assets/community/generated').iterdir()},
-                             {'vue-runtime.js', 'favorites.js', 'backup.js', 'relay.js'})
+                             {'vue-runtime.js', 'favorites.js', 'backup.js', 'relay.js', 'blocking.js'})
             self.assertFalse((site / 'assets/community/generated/account.js').exists())
             self.assertFalse((site / 'assets/app/account-ui-dialog.js').exists())
             self.assertFalse((site / 'assets/app/account-client.js').exists())
@@ -122,6 +122,10 @@ const relay = load(new URL('../community/generated/relay.js', process.argv[1]));
 await relay.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
 assert.equal(relay.status, 'linked');
 assert.ok('mountRelay' in relay.namespace);
+const blocking = load(new URL('../community/generated/blocking.js', process.argv[1]));
+await blocking.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
+assert.equal(blocking.status, 'linked');
+assert.ok('mountBlocking' in blocking.namespace);
 globalThis.fetch = () => { assert.fail('offline adapters must not request online content'); };
 const [codex, actions, refresh] = await Promise.all(process.argv.slice(1).map(url => import(url)));
 assert.equal(codex.COMMUNITY_CODEX_ID, 'community');

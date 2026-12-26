@@ -1879,6 +1879,105 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         check_no_errors(cdp)
         return {"partial": partial["text"], "zero": zero["text"], "recovered": recovered["title"]}
 
+    def blocking_access():
+        """Use a second same-origin document and actual storage events, without changing the user's preferences."""
+        clear_errors(cdp)
+        cdp.command("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True})
+        navigate(cdp, base + "?codex=suozhang")
+        wait_for(cdp, "!!document.querySelector('.card') && !!document.querySelector('#blockingMenuBtn').onclick", "app before blocking")
+        result = cdp.eval(r"""
+(async () => {
+  const q = s => document.querySelector(s);
+  const wait = async test => {
+    for (let i = 0; i < 300; i++) {
+      if (test()) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error('Timed out: ' + test);
+  };
+  const frame = document.createElement('iframe');
+  frame.hidden = true;
+  document.body.appendChild(frame);
+  const storage = frame.contentWindow.localStorage;
+  const access = 'fadian-nsfw-ok', key = 'fadian-content-blocking-v1';
+  const old = [access, key].map(name => [name, storage.getItem(name)]);
+  const check = (condition, name) => { if (!condition) throw new Error(name); };
+  try {
+    storage.setItem(access, '1');
+    const entries = Array.from({length: 41}, (_, i) => ({
+      key: 'qa:' + i, codexId:'qa', codexTitle:'测试法典', title:'测试标题' + i, rating: i === 0 ? 'r18' : 'safe',
+    }));
+    const save = () => storage.setItem(key, JSON.stringify({version:1, enabled:true, words:['qa word'], entries}));
+    save();
+    await wait(() => document.body.classList.contains('nsfw-unlocked') && !q('#blockingResultBtn').hidden);
+    check(!q('#contentBlocking li'), 'manager created rows before first use');
+    q('#moreBtn').click();
+    q('#blockingMenuBtn').click();
+    await wait(() => q('#blockingEntriesTab')?.offsetWidth);
+    check(!q('[data-restore-entry]'), 'unvisited entries page populated');
+    q('#blockingEntriesTab').click();
+    await wait(() => q('#blockingEntryList b')?.offsetWidth);
+    const list = q('#blockingEntryList');
+    const first = list.querySelector('li');
+    check(list.children.length === 40 && first.querySelector('b').textContent === '测试标题0', 'blocking page');
+    q('#blockingMoreEntries').click();
+    await wait(() => list.children.length === 41);
+    const matches = text => first.querySelector('b').textContent === text
+      && first.querySelector('button').getAttribute('aria-label') === '恢复 ' + text;
+    storage.setItem(access, '0');
+    await wait(() => !document.body.classList.contains('nsfw-unlocked'));
+    check(first === list.querySelector('li') && matches('受限卡片'), 'stale blocking title or accessible name');
+    q('#blockingWordsTab').click();
+    storage.setItem(access, '1');
+    await wait(() => document.body.classList.contains('nsfw-unlocked'));
+    q('#blockingEntriesTab').click();
+    await wait(() => matches('测试标题0'));
+    first.querySelector('button').focus();
+    entries.shift();
+    save();
+    await wait(() => list.querySelectorAll('[data-restore-entry]').length === 40);
+    check(document.activeElement === list.querySelector('[data-restore-entry]'), 'focus after external restore');
+    // 持锁跨过一帧，确保焦点不会在异步保存前就被浏览器收走。
+    const button = document.activeElement;
+    await navigator.locks.request(key + ':lock', async () => {
+      button.click();
+      button.click();
+      await new Promise(requestAnimationFrame);
+      check(button.getAttribute('aria-disabled') === 'true' && document.activeElement === button, 'focus during save');
+    });
+    await wait(() => list.querySelectorAll('[data-restore-entry]').length === 39);
+    check(document.activeElement === list.querySelector('[data-restore-entry]'), 'focus after button restore');
+    q('#blockingWordsTab').click();
+    const input = q('#blockingWordInput');
+    input.value = 'qa_word';
+    q('#blockingWordForm button').click();
+    await wait(() => !q('#blockingWordError').hidden);
+    check(input.value === 'qa_word', 'lost duplicate input');
+    input.value = 'second_word，第三个测试词';
+    q('#blockingWordForm button').click();
+    await wait(() => !input.value && document.querySelectorAll('[data-remove-word]').length === 3);
+    const word = q('[data-remove-word]');
+    word.focus();
+    word.click();
+    await wait(() => document.querySelectorAll('[data-remove-word]').length === 2);
+    check(document.activeElement === q('[data-remove-word]'), 'focus after removing word');
+    q('#blockingEnabled').click();
+    await wait(() => !q('#blockingPaused').hidden && !q('#blockingEnabled').disabled);
+    q('#blockingEnabled').click();
+    await wait(() => q('#blockingPaused').hidden && q('#blockingEnabled').checked);
+    return {pageSize:40, more:true, revoke:true, grant:true, storage:true, focus:true, words:true, pause:true};
+  } finally {
+    for (const [name, value] of old) {
+      if (value === null) storage.removeItem(name);
+      else storage.setItem(name, value);
+    }
+    frame.remove();
+  }
+})()
+""", timeout=20)
+        check_no_errors(cdp)
+        return result
+
     def browse_result_bar():
         clear_errors(cdp)
         storage_key = "fadian-content-blocking-v1"
@@ -5111,6 +5210,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         ("search highlights text", search_highlight),
         ("site search incomplete notice", site_search_incomplete_notice),
         ("browse result bar", browse_result_bar),
+        ("blocking access and storage", blocking_access),
         ("stage2 controls", stage2_controls),
         ("stage3 first time", stage3_first_time),
         ("author search syntax", author_search),

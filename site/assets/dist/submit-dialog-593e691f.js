@@ -1,10 +1,10 @@
-import{n as e,r as t}from"./compose-display-391a8308.js";import{r as n}from"./dialog-shared-762d4a1a.js";import{Kt as r,Ut as i}from"./main-712f67c5.js";import{n as a}from"./submission-limits-45ad639e.js";function o(){let o=n();if(document.getElementById(`submitMask`))return o;let s=document.createElement(`template`);return s.innerHTML=`
+import{n as e,r as t}from"./compose-display-cf0f2ad2.js";import{r as n}from"./dialog-shared-762d4a1a.js";import{Jt as r,Zt as i}from"./main-22ccb536.js";import{n as a}from"./submission-limits-45ad639e.js";function o(){let o=n();if(document.getElementById(`submitMask`))return o;let s=document.createElement(`template`);return s.innerHTML=`
     <div id="submitMask" class="community-mask community-action-mask" role="dialog" aria-modal="true" aria-labelledby="submitTitle" hidden>
       <form id="submitForm" class="dialog-panel submit-panel compose-panel" novalidate>
         <header class="compose-head">
           <div class="compose-head-copy">
             <h2 id="submitTitle">投稿到社区绘集</h2>
-            <p class="compose-nsfw-note">${r}</p>
+            <p class="compose-nsfw-note">${i}</p>
             <div id="subZone" class="compose-zone" hidden>
               <div class="seg-tabs compose-zone-seg" role="radiogroup" aria-label="投到哪个区">
                 <button type="button" role="radio" data-zone="sfw" aria-checked="true">常规区</button>
@@ -77,7 +77,7 @@ import{n as e,r as t}from"./compose-display-391a8308.js";import{r as n}from"./di
               <div class="compose-fields">
                 <div class="sub-field">
                   <div class="compose-field-head"><label for="subPrompt">正向提示词</label><span id="subPromptSrc" class="compose-signal"></span></div>
-                  <textarea id="subPrompt" class="mono sleek-scroll" maxlength="${i.prompt}" rows="3" placeholder="填写与成品图对应的正向词"></textarea>
+                  <textarea id="subPrompt" class="mono sleek-scroll" maxlength="${r.prompt}" rows="3" placeholder="填写与成品图对应的正向词"></textarea>
                 </div>
                 <div id="subParamChoice" class="compose-param-choice" hidden><button class="ui-press" type="button" data-use="source">带入来源词</button><button class="ui-press" type="button" data-use="image">恢复原图词</button></div>
                 <div id="subCharacters"></div>
@@ -97,12 +97,12 @@ import{n as e,r as t}from"./compose-display-391a8308.js";import{r as n}from"./di
               <div id="subBatchRows"></div>
             </div>
             <div class="sub-field compose-preset-field">
-              <div class="compose-field-head"><b id="subPresetTagsLabel">常用标签</b><small id="subPresetTagsHint">可选，最多 ${i.tags} 个</small></div>
+              <div class="compose-field-head"><b id="subPresetTagsLabel">常用标签</b><small id="subPresetTagsHint">可选，最多 ${r.tags} 个</small></div>
               <div id="subPresetTags" class="sub-cat-list sub-preset-list" role="group" aria-labelledby="subPresetTagsLabel"></div>
             </div>
             <div class="compose-fold-pair">
               <details id="subMore" class="sub-more"><summary>负面提示词</summary>
-                <div class="sub-more-body"><textarea aria-label="负面提示词" id="subNegative" class="compose-negative sleek-scroll" rows="3" maxlength="${i.negative}" placeholder="填写需要排除的内容（可选）"></textarea></div>
+                <div class="sub-more-body"><textarea aria-label="负面提示词" id="subNegative" class="compose-negative sleek-scroll" rows="3" maxlength="${r.negative}" placeholder="填写需要排除的内容（可选）"></textarea></div>
               </details>
               <details class="sub-more"><summary>创作说明与话题</summary><div class="sub-more-body">
                 <div class="sub-field"><label for="subTags">话题标签</label><input type="text" id="subTags" maxlength="200" placeholder="多个标签用逗号分隔"></div>

@@ -4,6 +4,12 @@
 #contentBlocking,#blockingReveal{z-index:110}
 #contentBlocking{z-index:111}
 .blocking-panel,.blocking-reveal-panel{padding-bottom:20px}
+.blocking-pending{
+  display:flex;align-items:center;justify-content:center;gap:8px;min-height:123px;margin:12px 0 14px;
+  border:1px solid var(--line);border-radius:14px;background:var(--tagbg);color:var(--muted);font-size:12px;
+}
+
+.blocking-pending.is-paused{min-height:170px}
 
 /* 启用开关卡：与新版设置一致的浅底圆角容器，避免孤立横线飘在页签上方 */
 .blocking-enable-row{
@@ -43,13 +49,16 @@ body.dark .blocking-paused{color:#fcd34d;background:color-mix(in srgb,#f59e0b 14
 .blocking-error{margin:8px 0 0;color:var(--danger-text);font-size:12px;line-height:1.5}
 
 /* 已屏蔽的词：沿用高级搜索“已加条件”胶囊的形制 */
-.blocking-word-list{position:relative;list-style:none;display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 0;padding:0}
+.blocking-word-list,.blocking-preview{position:relative;list-style:none;display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 0;padding:0}
 .blocking-word-list:empty{margin-top:0}
 .blocking-word-list li{
   min-height:28px;max-width:100%;border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));border-radius:999px;
   display:inline-flex;align-items:center;background:var(--accent-soft);color:var(--text);overflow:hidden;
 }
-.blocking-word-list li>span{min-width:0;padding:3px 2px 3px 11px;font-size:12px;font-weight:600;overflow-wrap:anywhere}
+.blocking-word-list li>span,.blocking-preview>span{min-width:0;padding:3px 2px 3px 11px;font-size:12px;font-weight:600;overflow-wrap:anywhere}
+/* 预留取消按钮的 28px 和两侧边框，仅在首次请求或重试期间可见。 */
+.blocking-preview>span{max-width:100%;min-height:28px;padding-right:30px;border:1px solid transparent;border-radius:999px;color:transparent;background:var(--tagbg)}
+.blocking-preview:empty{height:62px;border-radius:14px;background:var(--tagbg)}
 .blocking-word-list button{
   flex:none;align-self:stretch;width:28px;border:0;background:transparent;color:var(--muted);
   font-size:16px;line-height:1;cursor:pointer;transition:background var(--dur-fast),color var(--dur-fast),scale var(--dur-medium) var(--ease-spring);
@@ -82,6 +91,7 @@ body.dark .blocking-paused{color:#fcd34d;background:color-mix(in srgb,#f59e0b 14
 /* 清单增删、补位与页签高度由 ui-motion 持有，关闭或快速操作会结清旧轮。 */
 .blocking-word-list [data-blocking-exit],.blocking-entry-list [data-blocking-exit]{pointer-events:none}
 .blocking-word-list button:active{scale:.94}
+.blocking-views button[aria-disabled="true"]{opacity:.5;cursor:wait}
 
 @media (max-width:600px){
   .blocking-input-row input{font-size:16px}

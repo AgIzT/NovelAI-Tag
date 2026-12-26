@@ -19,32 +19,44 @@ function style() {
 class Element extends EventTarget {
   constructor(tag = 'div', id = '') {
     super();
-    Object.assign(this, { tag, id, children: [], dataset: {}, attrs: {}, style: style(), hidden: false, inert: false });
+    Object.assign(this, { tag, tagName: tag.toUpperCase(), id, childNodes: [], dataset: {}, attrs: {}, style: style(),
+      nodeType: tag === '#text' ? 3 : tag === '#comment' ? 8 : 1, hidden: false, inert: false, disabled: false });
     const classes = new Set();
     this.classList = {
       add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name),
       toggle: (name, force) => force ? classes.add(name) : classes.delete(name),
     };
   }
+  get children() { return this.childNodes.filter(node => node.nodeType === 1); }
+  replaceChildren(...children) {
+    for (const node of [...this.childNodes]) node.remove();
+    this.append(...children);
+  }
+  get parentNode() { return this.parentElement; }
+  get nextSibling() {
+    const siblings = this.parentElement?.childNodes;
+    return siblings?.[siblings.indexOf(this) + 1] || null;
+  }
+  set className(value) { for (const name of value.split(' ')) this.classList.add(name); }
+  click() { this.dispatchEvent(new Event('click')); }
+  removeChild(node) { node.remove(); }
   append(...children) { children.forEach(child => this.insertBefore(child, null)); }
   insertBefore(child, anchor) {
     child.remove();
-    this.children.splice(anchor ? this.children.indexOf(anchor) : this.children.length, 0, child);
+    this.childNodes.splice(anchor ? this.childNodes.indexOf(anchor) : this.childNodes.length, 0, child);
     child.parentElement = this;
   }
   remove() {
-    if (this.parentElement) this.parentElement.children.splice(this.parentElement.children.indexOf(this), 1);
+    if (this.parentElement) this.parentElement.childNodes.splice(this.parentElement.childNodes.indexOf(this), 1);
     this.parentElement = null;
   }
   contains(target) { for (let node = target; node; node = node.parentElement) if (node === this) return true; return false; }
   get isConnected() { return this === document.body || Boolean(this.parentElement?.isConnected); }
-  set innerHTML(value) {
-    assert.equal(this.tag, 'li', '只在创建单个条目时写模板，不可重建整个清单');
-    const button = new Element('button');
-    if (value.startsWith('<span>')) this.append(new Element('span'), button);
-    else { const labels = new Element('div'); labels.append(new Element('b'), new Element('span')); this.append(labels, button); }
+  setAttribute(name, value) {
+    this.attrs[name] = String(value);
+    if (name.startsWith('data-')) this.dataset[name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(value);
   }
-  setAttribute(name, value) { this.attrs[name] = String(value); }
+  removeAttribute(name) { delete this.attrs[name]; }
   getAttribute(name) { return this.attrs[name] ?? null; }
   closest(selector) {
     assert.equal(selector, '[inert]');
@@ -87,35 +99,28 @@ class Element extends EventTarget {
   }
 }
 
-globalThis.HTMLElement = Element;
+globalThis.Element = globalThis.HTMLElement = Element;
 globalThis.MutationObserver = class { observe() {} };
 globalThis.requestAnimationFrame = () => 1;
 globalThis.getComputedStyle = () => ({ opacity: '1', translate: 'none' });
 globalThis.window = { matchMedia: () => ({ matches: reduced }), addEventListener() {} };
 globalThis.document = {
+  createTextNode: () => new Element('#text'), createComment: () => new Element('#comment'),
   body: new Element(), documentElement: new Element(), activeElement: null,
   querySelector: selector => document.body.querySelector(selector), createElement: tag => new Element(tag), addEventListener() {},
 };
 document.activeElement = document.body;
-const nodes = {};
+const nodes = new Proxy({}, { get: (target, key) => target[key] || document.querySelector('#' + key) });
 const add = (id, parent = document.body, tag = 'div') => { const node = new Element(tag, id); nodes[id] = node; parent.append(node); return node; };
 const mask = add('contentBlocking');
 mask.hidden = true;
 add('blockingReveal').hidden = true;
 const shell = add('blockingViews', mask);
 shell.classList.add('blocking-views');
-const tabs = add('blockingTabs', mask);
-tabs.classList.add('blocking-tabs');
-for (const [kind, title] of [['words', 'Words'], ['entries', 'Entries']]) {
-  const tab = add(`blocking${title}Tab`, tabs, 'button');
-  tab.dataset.blockingTab = kind;
-  const panel = add(`blocking${title}Panel`, shell);
-  add(`blocking${title === 'Words' ? 'Word' : 'Entry'}List`, panel, 'ul');
-  add(`blocking${title}Empty`, panel);
-}
-for (const id of ['blockingWordForm', 'blockingWordInput', 'blockingWordError']) add(id, nodes.blockingWordsPanel);
-add('blockingMoreEntries', nodes.blockingEntriesPanel, 'button');
-for (const id of ['blockingEnabled', 'blockingPaused', 'blockingClose']) add(id, mask);
+for (const id of ['blockingClose', 'blockingPending', 'blockingLoading', 'blockingLoadError', 'blockingRetry', 'blockingControls']) add(id, mask);
+add('blockingWordsPanel', shell);
+add('blockingEntriesPanel', shell).hidden = true;
+for (const id of ['blockingWordForm', 'blockingWordInput', 'blockingWordError', 'blockingPreview', 'blockingWordsContent']) add(id, nodes.blockingWordsPanel);
 for (const id of ['blockingSettingsBtn', 'blockingResultBtn', 'blockingSettingsSummary', 'blockingRevealClose', 'blockingRevealCancel', 'blockingRevealManage']) add(id);
 const storage = new Map();
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
@@ -129,7 +134,13 @@ save(['alpha', 'beta', 'gamma']);
 state.list = [{}];
 loadContentBlocking();
 setupContentBlocking();
+assert.equal(mask.querySelector('li'), null, '未打开时不创建清单');
 openBlockingManager();
+for (let i = 0; i < 500 && !nodes.blockingWordList; ++i) await sleep(10);
+assert.ok(nodes.blockingWordList, '实际 Vue 组件应已挂载');
+assert.equal(nodes.blockingPreview.children.length, 0, '挂载后释放输入框下的占位');
+assert.equal(nodes.blockingPreview.hidden, true);
+assert.equal(nodes.blockingEntryList, null, '未访问的单独隐藏页不创建清单');
 const wordRows = () => nodes.blockingWordList.children.filter(row => !row.inert);
 const running = () => allAnimations.filter(animation => !animation.cancelled);
 const flush = async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); };
@@ -152,12 +163,12 @@ stale.forEach(animation => animation.finish());
 await flush();
 assert.equal(gamma.isConnected, true, '上一轮回调不能移除新一轮保留项');
 
-nodes.blockingEntriesTab.onclick();
+nodes.blockingEntriesTab.click();
 const firstSwitch = [...running()];
 assert.equal(nodes.blockingWordsPanel.inert, true, '离流的旧页立即退出焦点循环');
 assert.equal(nodes.blockingWordsPanel.hidden, false, '普通模式保留短暂视觉退场');
 assert.ok(firstSwitch.some(animation => animation.element === shell && animation.frames[0].height !== animation.frames[1].height));
-nodes.blockingWordsTab.onclick();
+nodes.blockingWordsTab.click();
 firstSwitch.forEach(animation => animation.finish());
 await flush();
 assert.equal(nodes.blockingWordsPanel.hidden, false, '快速切回后旧轮不能收起当前页');
@@ -180,10 +191,10 @@ assert.equal(shell.style.overflow, '');
 for (const mode of ['reduce', 'motion-off']) {
   reduced = mode === 'reduce';
   document.documentElement.classList.toggle('motion-off', mode === 'motion-off');
-  nodes.blockingEntriesTab.onclick();
+  nodes.blockingEntriesTab.click();
   assert.equal(nodes.blockingWordsPanel.hidden, true, `${mode} 直接隐藏旧页`);
   assert.equal(running().length, 0, `${mode} 不建立 WAAPI 动画`);
-  nodes.blockingWordsTab.onclick();
+  nodes.blockingWordsTab.click();
 }
 wordRows()[0].querySelector('button').focus();
 await removeBlockedWord('delta');
@@ -193,7 +204,7 @@ reduced = false;
 document.documentElement.classList.remove('motion-off');
 save([], ['first', 'second'].map(key => ({ key: `book:${key}`, codexId: 'book', title: key, codexTitle: 'Book' })));
 receiveBlockingStorage({ key: BLOCKING_STORAGE_KEY, storageArea: localStorage });
-nodes.blockingEntriesTab.onclick();
+nodes.blockingEntriesTab.click();
 const [firstEntry, secondEntry] = nodes.blockingEntryList.children;
 firstEntry.querySelector('button').focus();
 await restoreContentEntry('book:first');

@@ -1813,8 +1813,9 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   );
   assert.match(uiKitSource, /\.seg-tabs\{[\s\S]*--seg-count:2;--seg-index:0/);
   // 三处页签共用同一套凹槽与滑块，不再各写一套。
+  const blockingPanel = await readFile(new URL('../submissions-ui/src/blocking/BlockingControls.vue', import.meta.url), 'utf8');
   for (const tabs of ['announcements-tabs', 'feedback-tabs', 'blocking-tabs']) {
-    const source = tabs === 'feedback-tabs' ? reportPanel : indexSource;
+    const source = { 'feedback-tabs': reportPanel, 'blocking-tabs': blockingPanel }[tabs] || indexSource;
     assert.match(source, new RegExp(`class="seg-tabs ${tabs}"`), `${tabs} 必须走 .seg-tabs`);
   }
   assert.doesNotMatch(stylesSource, /\.(announcements|feedback)-tabs::before\{/, '页签滑块只在 ui-kit.css 里定义一次');

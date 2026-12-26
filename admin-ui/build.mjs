@@ -16,12 +16,13 @@ const entries = submissions
   ? { 'my-submissions': join(root, source, 'entry.js'), composer: join(root, source, 'composer/entry.js'),
       account: join(root, source, 'account/entry.js'), favorites: join(root, source, 'favorites/entry.js'),
       relay: join(root, source, 'relay/entry.js'), backup: join(root, source, 'backup/entry.js'),
-      hub: join(root, source, 'hub/entry.js'), report: join(root, source, 'report/entry.js') }
+      hub: join(root, source, 'hub/entry.js'), report: join(root, source, 'report/entry.js'),
+      blocking: join(root, source, 'blocking/entry.js') }
   : { admin: join(root, source, 'entry.js') };
 const products = submissions
   ? { 'vue-runtime.js': null, 'my-submissions.js': 'mountSubmissions', 'composer.js': 'mountComposer',
       'account.js': 'mountAccount', 'favorites.js': 'mountFavorites', 'relay.js': 'mountRelay', 'backup.js': 'mountBackup',
-      'hub.js': 'mountHub', 'report.js': 'mountReport' }
+      'hub.js': 'mountHub', 'report.js': 'mountReport', 'blocking.js': 'mountBlocking' }
   : { 'admin.js': 'mountAdmin' };
 const text = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const sha = data => createHash('sha256').update(data).digest('hex');

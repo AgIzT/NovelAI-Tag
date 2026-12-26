@@ -10,7 +10,7 @@ import { bindRecentClearConfirm } from './recent-clear-confirm.js';
 import { setPageGlowEnabled, syncPageGlow } from './page-glow.js';
 import { firstUnlockedCodex, isNsfwPathSegment, isR18gName } from './access.js';
 import { closeBannerAbout, normalizeAboutGroup, renderCodexArchive, renderTree, randomExplore, setCodexUiActions, setUpdateFilter, updateCodexPickerState, updateReadingSpy } from './codex-ui.js';
-import { openBlockingManager } from './content-blocking-ui.js';
+import { openBlockingManager, refreshBlockingAccess } from './content-blocking-ui.js';
 import { beginAtlasLayeredSearch, syncUrlState } from './router.js';
 import { parseSearchFilter, parseSearchQuery, removeSearchQueryTerm, serializeSearchFilter, splitSearchPhrases } from './search.js';
 import { closeSearchFilterPanel, renderSearchStatus, setSearchUiActions, setupSearchUi } from './search-ui.js';
@@ -1009,6 +1009,7 @@ export function bindUI() {
   const refreshContentAccess = ({ revoked = false } = {}) => {
     refreshLightboxAccess(undefined, { scrub: revoked });
     refreshReportAccess();
+    refreshBlockingAccess();
     refreshRelayAccess();
     uiActions.refreshAccessView({ revoked });
     refreshLightboxNavigation();

@@ -5,7 +5,7 @@ import {
 } from '../site/assets/app/content-blocking-core.js';
 import { state } from '../site/assets/app/state.js';
 import {
-  loadContentBlocking, getBlockingPreferences, addBlockedWords, hideContentEntry, restoreContentEntry,
+  loadContentBlocking, getBlockingPreferences, getBlockingStatus, addBlockedWords, hideContentEntry, restoreContentEntry,
   contentBlockReason, isContentBlocked, setContentBlockingEnabled, removeBlockedWord,
   receiveBlockingStorage, invalidateBlockingEntry, BLOCKING_SIGNAL_KEY,
 } from '../site/assets/app/content-blocking.js';
@@ -58,10 +58,13 @@ assert.equal(isContentBlocked(entry), true, '刷新后保留');
 await setContentBlockingEnabled(false);
 assert.equal(isContentBlocked(entry), false);
 assert.equal(getBlockingPreferences().entries.length, 1, '暂停保留清单');
+assert.deepEqual(getBlockingStatus(), { enabled: false, hasRules: true });
 await setContentBlockingEnabled(true);
 await restoreContentEntry(saved.key);
 assert.equal(isContentBlocked(entry), false);
+assert.deepEqual(getBlockingStatus(), { enabled: true, hasRules: false });
 assert.equal((await addBlockedWords('smile， 蜘蛛, SMILE')).ok, true);
+assert.deepEqual(getBlockingStatus(), { enabled: true, hasRules: true });
 assert.equal(contentBlockReason(entry).word, 'smile');
 assert.ok((await addBlockedWords('smile')).error);
 assert.ok((await addBlockedWords('a'.repeat(81))).error);

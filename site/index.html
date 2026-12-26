@@ -71,9 +71,9 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   boot.pointer=pointer;window.__atlasBoot=boot;
 }catch(e){}})();</script>
 <!-- 首屏数据预热：独立的小模块，不等主模块图，接着上面的指针把 manifest、启动 JSON 和首屏法典先拉下来。 -->
-<meta name="site-version" content="2026.12.26-e56f">
+<meta name="site-version" content="2026.12.26-547d">
 <link rel="modulepreload" href="assets/dist/first-screen-prewarm-a8483d19.js">
-<link rel="modulepreload" href="assets/dist/main-712f67c5.js">
+<link rel="modulepreload" href="assets/dist/main-22ccb536.js">
 <link rel="modulepreload" href="assets/dist/rolldown-runtime-fdcf77fe.js">
 <script type="module" async src="assets/dist/first-screen-prewarm-a8483d19.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -676,18 +676,12 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <h2 id="blockingTitle" class="settings-title">屏蔽管理</h2>
       <p class="modal-sub">清单仅保存在当前浏览器，清除站点数据后会丢失。</p>
     </div>
-    <div class="blocking-enable-row">
-      <div class="blocking-enable-copy">
-        <label for="blockingEnabled">启用内容屏蔽</label>
-        <small>关闭后暂停屏蔽，清单内容保留。</small>
-      </div>
-      <label class="switch live"><input id="blockingEnabled" type="checkbox" checked><i></i></label>
+    <div id="blockingPending" class="blocking-pending" role="status">
+      <span id="blockingLoading"><span class="ui-loader" aria-hidden="true"></span> 正在加载屏蔽清单…</span>
+      <span id="blockingLoadError" hidden>屏蔽清单加载失败</span>
+      <button id="blockingRetry" type="button" class="panel-action is-sm" hidden>重新加载</button>
     </div>
-    <p id="blockingPaused" class="blocking-paused" role="status" hidden>屏蔽已暂停，清单中的内容会正常显示。</p>
-    <div class="seg-tabs blocking-tabs" role="tablist" aria-label="屏蔽清单">
-      <button id="blockingWordsTab" type="button" role="tab" data-blocking-tab="words" aria-selected="true" aria-controls="blockingWordsPanel">屏蔽词 0</button>
-      <button id="blockingEntriesTab" type="button" role="tab" data-blocking-tab="entries" aria-selected="false" aria-controls="blockingEntriesPanel" tabindex="-1">单独隐藏 0</button>
-    </div>
+    <div id="blockingControls"></div>
     <div class="blocking-views">
     <section id="blockingWordsPanel" role="tabpanel" aria-labelledby="blockingWordsTab">
       <form id="blockingWordForm" class="blocking-word-form">
@@ -696,13 +690,10 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         <p id="blockingWordHint" class="blocking-hint">多个词用逗号分隔。标题或正向提示词命中任意一项即隐藏；英文按整词匹配，中文按短语匹配。</p>
         <p id="blockingWordError" class="blocking-error" role="alert" hidden></p>
       </form>
-      <ul id="blockingWordList" class="blocking-word-list" aria-label="已屏蔽的词"></ul>
-      <p id="blockingWordsEmpty" class="blocking-empty">还没有屏蔽词</p>
+      <div id="blockingPreview" class="blocking-preview" hidden aria-hidden="true" inert></div>
+      <div id="blockingWordsContent"></div>
     </section>
     <section id="blockingEntriesPanel" role="tabpanel" aria-labelledby="blockingEntriesTab" hidden>
-      <ul id="blockingEntryList" class="blocking-entry-list" aria-label="单独隐藏的卡片"></ul>
-      <p id="blockingEntriesEmpty" class="blocking-empty">点卡片上的「不想看」，就能在这里管理。</p>
-      <button id="blockingMoreEntries" class="panel-action is-sm" type="button" hidden>显示更多</button>
     </section>
     </div>
   </div>
@@ -1350,6 +1341,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   document.addEventListener('codex:loaded', release);
 })();
 </script>
-<script type="module" src="assets/dist/main-712f67c5.js"></script>
+<script type="module" src="assets/dist/main-22ccb536.js"></script>
 </body>
 </html>

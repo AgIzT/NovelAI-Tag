@@ -109,6 +109,15 @@ export function loadContentBlocking() {
   return result;
 }
 
+// 结果栏只关心是否有规则，换书和搜索时无需归并画师、复制整份隐藏清单。
+export function getBlockingStatus() {
+  return { enabled: preferences.enabled, hasRules: Boolean(preferences.words.length || preferences.entries.length) };
+}
+
+export function getBlockedWords() {
+  return [...preferences.words];
+}
+
 /* 旧清单里同一位画师的几条合成一条给界面看，条数和「恢复」都按画师算；存储里的原记录不动。 */
 export function getBlockingPreferences() {
   const seen = new Set();
@@ -119,7 +128,7 @@ export function getBlockingPreferences() {
     seen.add(artist);
     return true;
   });
-  return { ...preferences, words: [...preferences.words], entries: entries.map(item => ({ ...item })) };
+  return { ...preferences, words: getBlockedWords(), entries: entries.map(item => ({ ...item })) };
 }
 
 export function subscribeContentBlocking(listener) {
