@@ -203,6 +203,7 @@ try {
   {
     assert.equal(merged.item.id, A);
     assert.deepEqual(merged.items.map(item => item.id), [A, B, C]);
+    for (const item of merged.items) assert.equal(item.reviewVersion, 'r' + (await readRecord(env, 'community', item.id)).revision);
     assert.deepEqual(merged.item.merge.sources.map(source => source.id), [B, C]);
     assert.equal(merged.item.merge.backup, undefined, '后台条目不带备份');
 
@@ -287,8 +288,9 @@ try {
 
   /* ---- 来源的锁、不能再合 ---- */
   {
+    const expectedReviewVersion = (await ok('GET', 'submission', { query: `id=${B}` })).item.reviewVersion;
     for (const action of ['restore', 'publish', 'purge']) {
-      const result = await call('POST', `submissions/${action}`, { body: { id: B, status: 'deleted' } });
+      const result = await call('POST', `submissions/${action}`, { body: { id: B, status: 'deleted', expectedReviewVersion } });
       assert.equal(result.status, 409, `${action}: ${JSON.stringify(result.body)}`);
       assert.match(result.body.error, /已合并进套图「合并后的画风」/);
     }
@@ -310,6 +312,7 @@ try {
   {
     const data = await ok('POST', 'split', { body: { id: A } });
     assert.deepEqual(data.items.map(item => [item.id, item.status]), [[A, 'approved'], [B, 'approved'], [C, 'approved']]);
+    for (const item of data.items) assert.equal(item.reviewVersion, 'r' + (await readRecord(env, 'community', item.id)).revision);
     const target = await record(A);
     assert.equal(target.title, '画风A');
     assert.equal(target.images.length, 1);

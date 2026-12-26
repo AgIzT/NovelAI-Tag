@@ -149,6 +149,7 @@ export const state = {
   artistPickOnly: false,
   siteSearchView: false,
   codexes: [],
+  catalogPending: false,
   codexCache: new Map(),
   list: [],           // 当前过滤后的词条
   blockingCandidates: null, // 当前范围未应用屏蔽前的候选，供修改规则时分批预匹配

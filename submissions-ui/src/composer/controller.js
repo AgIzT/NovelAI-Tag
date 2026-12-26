@@ -20,10 +20,12 @@ export function createComposer(root, bridge) {
     generation: 0, draftId: 0, opened: false, busy: false, parsing: 0, busyNote: '', success: false,
     successNote: '', reminder: '', unlinked: shallowRef([]), binding: false,
     zone: 'sfw', zoneOpen: false, zoneRulesOpen: false, campaign: null,
+    zoneBlocked: computed(() => p.zone === 'nsfw' && !p.zoneOpen),
     current: computed(() => p.files[p.activeIndex]),
     entry: computed(() => p.mode === 'batch' ? p.current : p.shared),
     hasSource: computed(() => Boolean(p.context.prompt || p.context.negative || p.context.characterPrompts?.length)),
-    sealed: computed(() => p.busy || Boolean(p.frozenGroup) || p.files.some(item => item.frozen)),
+    previewLocked: computed(() => !!bridge.edit && !bridge.edit.canPreview()),
+    sealed: computed(() => p.previewLocked || p.busy || Boolean(p.frozenGroup) || p.files.some(item => item.frozen)),
     fixed: computed(() => p.sealed || p.files.some(item => item.submitted)),
     remaining: computed(() => p.files.filter(item => !item.submitted).length),
     // 错误提示引用重试时的按钮名，逐张投稿时按剩余篇数更新。
@@ -49,12 +51,14 @@ export function createComposer(root, bridge) {
     if (p.mode === 'batch') for (const file of p.files) file.returnChoice ||= newReturnChoice();
   }, { flush: 'sync' });
   watch(() => p.zone, () => {
-    if (p.fixed) return;
+    if (p.sealed) return;
     // 来源只在同区生效。切区时不带走 ID，也不重复询问已回答的草稿。
-    const choices = [p.returnChoice, ...p.files.map(file => file.returnChoice)].filter(choice => choice?.ids.length);
+    const choices = [p.returnChoice, ...p.files.filter(file => !file.submitted).map(file => file.returnChoice)]
+      .filter(choice => choice?.ids.length);
     for (const choice of choices) markReturnChoice(choice, [], []);
     if (choices.length && p.opened) toast('切换分区后已移除原分区的返图来源');
   }, { flush: 'sync' });
+  watch(() => p.previewLocked, locked => { if (locked) p.consent = false; }, { flush: 'sync' });
 
   async function focus(selector, preventScroll = true) {
     const session = p.generation;

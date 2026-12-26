@@ -5,10 +5,11 @@ const props = defineProps({
   mode: String, initial: String, joining: Boolean, save: Function, cancel: Function,
 });
 const field = ref(null);
+const checkedName = ref(props.initial);
 const busy = ref(false);
 const error = ref('');
 const title = computed(() => props.mode === 'create' ? '新建收藏夹'
-  : props.mode === 'delete' ? '删除「' + props.initial + '」？' : '重命名收藏夹');
+  : props.mode === 'delete' ? '删除「' + checkedName.value + '」？' : '重命名收藏夹');
 const submitLabel = computed(() => props.mode === 'create' ? (props.joining ? '新建并加入' : '新建')
   : props.mode === 'delete' ? '删除收藏夹' : '保存');
 
@@ -16,7 +17,9 @@ async function submit() {
   if (busy.value) return;
   busy.value = true;
   try {
-    error.value = await props.save(field.value?.value) || '';
+    const result = await props.save(field.value?.value);
+    if (result?.name) checkedName.value = result.name;
+    error.value = result?.message || result || '';
     if (error.value) field.value?.focus({ preventScroll: true });
   } finally { busy.value = false; }
 }

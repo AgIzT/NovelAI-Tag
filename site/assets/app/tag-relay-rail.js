@@ -265,8 +265,9 @@ function bindRail() {
     return layer && !layer.hidden;
   }) || ['#relayOutputMoreToggle', '#relayMobileSources'].some(selector => rail.querySelector(selector)?.getAttribute('aria-expanded') === 'true');
   rail.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (isRelayRailModal()) trapFocus(event, rail);
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
     const inlineAction = rail.querySelector('#relayInlineAction');
     if (inlineAction && !inlineAction.hidden) {
       event.preventDefault();

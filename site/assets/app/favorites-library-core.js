@@ -12,6 +12,10 @@ import {
 } from './favorites-backup-core.js';
 
 export const FAVORITES_LIBRARY_STORAGE_KEY = 'fadian-favs-v2';
+export const FAVORITES_CLOUD_MIRROR_KEY = 'fadian-favs-cloud';
+export const FAVORITES_ACCOUNT_SCOPE_KEY = FAVORITES_CLOUD_MIRROR_KEY + ':scope';
+export const GUEST_RECOVERIES_KEY = FAVORITES_CLOUD_MIRROR_KEY + ':guest-recoveries';
+export const guestLibraryKey = index => FAVORITES_CLOUD_MIRROR_KEY + ':guest' + (index ? ':' + index : '');
 export const LIBRARY_STORAGE_KEY = FAVORITES_LIBRARY_STORAGE_KEY;
 export const FAVORITES_LIBRARY_FORMAT = 'novelai-tag-favorites-library';
 export const FAVORITES_LIBRARY_VERSION = 2;
@@ -77,6 +81,18 @@ export class FavoritesLibraryError extends Error {
     this.code = code;
     this.details = details;
   }
+}
+
+// 注销时两份库可能合不下。原游客库留在原槽位，索引只记数量、库身份和时间；
+// 以后暂存游客库改用下一个槽位，不会覆盖还没导出的本机资料。
+export function parseGuestRecoveries(raw) {
+  if (raw === null) return [];
+  const entries = JSON.parse(raw);
+  if (!Array.isArray(entries) || entries.some((entry, i) => entry?.index !== i || !entry.libraryId
+      || !Number.isSafeInteger(entry.items) || !Number.isSafeInteger(entry.folders) || !iso(entry.at))) {
+    throw new FavoritesLibraryError('CORRUPT', '本机暂存的游客收藏无法读取。');
+  }
+  return entries;
 }
 const fail = (code, message, details) => { throw new FavoritesLibraryError(code, message, details); };
 
@@ -442,6 +458,35 @@ export function parseLibraryBackup(value, codexes = []) {
   return { ...base, version: 2, folders: library.folders, memberships: library.memberships, library };
 }
 
+// 离线覆盖时，本机社区归属继续使用本机的夹 ID。备份里同编号的夹可能已经另起了名字，
+// 必须在两边的归属合到一起前重映射，之后再 normalize 已分不清它们来自哪份库。
+function keepCommunityOnReplace(incoming, current, codexes) {
+  const members = current.memberships.filter(row => row.itemKey.startsWith('community:'));
+  const keptIds = new Set(members.map(row => row.folderId));
+  const kept = current.folders.filter(folder => keptIds.has(folder.id));
+  const names = new Map(kept.map(folder => [folder.name, folder.id]));
+  const used = new Set([...keptIds, ...incoming.folders.map(folder => folder.id)]);
+  const remap = new Map();
+  let suffix = 0;
+  const folders = incoming.folders.map(folder => {
+    let id = names.get(folder.name);
+    if (!id && keptIds.has(folder.id)) {
+      do { id = 'fd_restored_' + suffix++; } while (used.has(id));
+      used.add(id);
+    }
+    if (!id || id === folder.id) return folder;
+    remap.set(folder.id, id);
+    return { ...folder, id };
+  });
+  const imported = new Set(folders.map(folder => folder.id));
+  return normalizeLibrary({
+    ...incoming,
+    items: [...incoming.items, ...current.items.filter(item => item.key.startsWith('community:'))],
+    folders: [...folders, ...kept.filter(folder => !imported.has(folder.id))],
+    memberships: [...incoming.memberships.map(row => ({ ...row, folderId: remap.get(row.folderId) || row.folderId })), ...members],
+  }, { codexes });
+}
+
 export function createLibraryRestorePlan({
   backup, currentLibrary, currentCommunityIds = [], mode = 'merge', codexes = [], preserveCommunity = false,
 } = {}) {
@@ -450,30 +495,29 @@ export function createLibraryRestorePlan({
   backup = unifiedBackup(backup, codexes);
   if (preserveCommunity) backup = {
     ...backup,
-    favorites: { atlas: [
-      ...backup.favorites.atlas.filter(item => item.codexId !== 'community'),
-      ...current.items.filter(item => item.key.startsWith('community:')).map(item => ({ codexId: 'community', entryId: item.key.slice(10) })),
-    ], community: [] },
+    favorites: { atlas: backup.favorites.atlas.filter(item => item.codexId !== 'community'), community: [] },
   };
+  // 离线版的数量、未知书目与清空提示只算本地法典。真正落库和核验仍用完整的 nextLibrary。
+  const keys = libraryKeys(current);
   const base = createFavoritesRestorePlan({
-    backup, currentAtlasKeys: libraryKeys(current), mode, codexes,
+    backup, currentAtlasKeys: preserveCommunity ? keys.filter(key => !key.startsWith('community:')) : keys, mode, codexes,
   });
   let incoming = backup.library
     ? mergeCommunityFavorites(normalizeLibrary(backup.library, { codexes }), legacyIds, { codexes })
     : migrateV1Favorites(base.incoming.atlas.map(item => item.codexId + ':' + item.entryId), { codexes });
-  if (preserveCommunity) incoming = normalizeLibrary({
+  if (preserveCommunity) incoming = {
     ...incoming,
-    items: [...incoming.items.filter(item => !item.key.startsWith('community:')), ...current.items.filter(item => item.key.startsWith('community:'))],
-    memberships: [...incoming.memberships.filter(item => !item.itemKey.startsWith('community:')), ...current.memberships.filter(item => item.itemKey.startsWith('community:'))],
-    folders: [...incoming.folders, ...current.folders.filter(folder => current.memberships.some(item => item.folderId === folder.id && item.itemKey.startsWith('community:')))],
-  }, { codexes });
+    items: incoming.items.filter(item => !item.key.startsWith('community:')),
+    memberships: incoming.memberships.filter(row => !row.itemKey.startsWith('community:')),
+  };
   let nextLibrary;
   if (mode === 'replace') {
-    nextLibrary = { ...incoming, libraryId: current.libraryId, updatedAt: current.updatedAt };
+    const restored = preserveCommunity ? keepCommunityOnReplace(incoming, current, codexes) : incoming;
+    nextLibrary = { ...restored, libraryId: current.libraryId, updatedAt: current.updatedAt };
     // V1 没有时间与备注；重复恢复同一旧备份保留已导入条目的元数据。
     if (backup.version === 1) {
       const existing = new Map(current.items.map(item => [item.key, item]));
-      nextLibrary.items = incoming.items.map(item => existing.has(item.key) ? { ...existing.get(item.key) } : item);
+      nextLibrary.items = restored.items.map(item => existing.has(item.key) ? { ...existing.get(item.key) } : item);
     }
     if (current.migratedFrom) nextLibrary.migratedFrom = current.migratedFrom;
     if (current.presetsSeeded) nextLibrary.presetsSeeded = current.presetsSeeded;
@@ -540,20 +584,45 @@ function stableJson(value) {
 
 // 只比较覆盖会删除或替换的旧对象；同数量换身份、改备注和改归类都需要重新确认。
 // 顶层更新时间不属于损失对象，保留下来的相同对象也不使确认过期。
-export function createReplaceReview({ plan, currentLibrary } = {}) {
+export function createReplaceReview({ plan, currentLibrary, nextLibrary = plan.nextLibrary } = {}) {
   const replaced = (current, next, identity) => {
     const retained = new Map(next.map(item => [identity(item), stableJson(item)]));
     return current.filter(item => retained.get(identity(item)) !== stableJson(item))
       .sort((a, b) => identity(a) < identity(b) ? -1 : identity(a) > identity(b) ? 1 : 0);
   };
-  const nextCommunity = new Set(plan.next.community);
+  const nextCommunity = new Set(plan?.next.community);
   return stableJson({
-    items: replaced(currentLibrary.items, plan.nextLibrary.items, item => item.key),
-    folders: replaced(currentLibrary.folders, plan.nextLibrary.folders, folder => folder.id),
-    memberships: replaced(currentLibrary.memberships, plan.nextLibrary.memberships,
+    items: replaced(currentLibrary.items, nextLibrary.items, item => item.key),
+    folders: replaced(currentLibrary.folders, nextLibrary.folders, folder => folder.id),
+    memberships: replaced(currentLibrary.memberships, nextLibrary.memberships,
       member => JSON.stringify([member.itemKey, member.folderId])),
-    community: plan.current.community.filter(id => !nextCommunity.has(id)).sort(),
+    community: plan ? plan.current.community.filter(id => !nextCommunity.has(id)).sort() : [],
   });
+}
+
+// 对比实际恢复结果。合并可能把同名夹映射到现有 ID，覆盖则可能替换整个同名夹。
+function restoreChanges(current, next, mode) {
+  const compare = (before, after, key, differs) => {
+    const prior = new Map(before.map(item => [key(item), item]));
+    let added = 0, changed = 0;
+    for (const item of after) {
+      const id = key(item), old = prior.get(id);
+      if (!old) added++;
+      else if (differs(old, item)) changed++;
+      prior.delete(id);
+    }
+    return { added, removed: prior.size, changed };
+  };
+  const notes = compare(current.items.filter(item => item.note), next.items.filter(item => item.note),
+    item => item.key, (a, b) => a.note !== b.note);
+  const folders = compare(current.folders, next.folders, folder => folder.id,
+    (a, b) => a.name !== b.name || a.order !== b.order);
+  const memberships = compare(current.memberships, next.memberships,
+    member => JSON.stringify([member.itemKey, member.folderId]), (a, b) => a.addedAt !== b.addedAt);
+  const keys = new Set(next.items.map(item => item.key));
+  const destructive = mode === 'replace' && (current.items.some(item => !keys.has(item.key))
+    || [notes, folders, memberships].some(group => group.removed || group.changed));
+  return { notes, folders, memberships, destructive };
 }
 
 // 预览只交付界面需要的摘要，不让两份完整的候选库驻留在主线程。
@@ -564,7 +633,7 @@ export function previewLibraryRestore({ backup, currentLibrary, currentCommunity
     try {
       const plan = createLibraryRestorePlan({ backup, currentLibrary, currentCommunityIds, codexes, preserveCommunity, mode });
       const { stats, hasChanges } = plan;
-      plans[mode] = { mode, stats, hasChanges };
+      plans[mode] = { mode, stats, hasChanges, changes: restoreChanges(currentLibrary, plan.nextLibrary, mode) };
       if (mode === 'replace') plans[mode].replaceReview = createReplaceReview({ plan, currentLibrary });
     } catch (error) {
       errors[mode] = { code: error.code, message: error.message };

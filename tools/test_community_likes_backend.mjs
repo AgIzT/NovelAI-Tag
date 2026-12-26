@@ -400,17 +400,18 @@ let actorCookie;
     assert.equal(r2Gets, 0);
     assert.equal(d1Prepares, 0);
 
-    // 2. 第二次匿名读取（旧无参入口）：命中边缘缓存，0 次 R2 get，0 次 D1 查询。
-    r2Gets = 0; d1Prepares = 0;
+    // 2. 缓存命中只复核一次撤回标记对象头，不读取 R2 正文、不查 D1。
+    r2Gets = 0; r2Heads = 0; d1Prepares = 0;
     const r2 = await communityGet(communityContext(f.env));
     assert.equal(r2.headers.get('cache-control'), 'no-store');
     const d2 = await body(r2);
-    assert.equal(r2Gets, 0, '缓存命中时匿名请求不得读 R2');
+    assert.equal(r2Gets, 0, '缓存命中时匿名请求不得读取 R2 正文');
+    assert.equal(r2Heads, 1, '匿名列表仅复核一次撤回标记头');
     assert.equal(d1Prepares, 0, '缓存命中时匿名请求不得查 D1');
     assert.equal(d2.entries.length, 2);
 
     // 2b. 新公私分离入口 ?view=public：即使带用户 A Cookie 也零解析直出缓存、零 D1、返回 ETag，并支持 If-None-Match 304。
-    r2Gets = 0; d1Prepares = 0;
+    r2Gets = 0; r2Heads = 0; d1Prepares = 0;
     const pubRes = await communityGet({
       env: f.env,
       request: new Request(`${HTTPS_ORIGIN}/api/community?view=public`, { headers: { cookie: userA.cookie.split(';')[0] } }),
@@ -419,12 +420,13 @@ let actorCookie;
     const pubEtag = pubRes.headers.get('etag');
     assert.ok(pubEtag && pubEtag.startsWith('W/"cp-'), 'view=public 应返回轻量弱 ETag');
     const pubData = await body(pubRes);
-    assert.equal(r2Gets, 0, 'view=public 命中缓存不得读 R2');
+    assert.equal(r2Gets, 0, 'view=public 命中缓存不得读取 R2 正文');
+    assert.equal(r2Heads, 1);
     assert.equal(d1Prepares, 0, 'view=public 带点赞 Cookie 也不得查 D1 或按人重拼');
     assert.equal(pubData.entries.find(e => e.id === C1).liked, false, 'view=public 绝不混入个人 liked');
     assert.ok(Number.isFinite(pubData.cachedAt) && pubData.cachedAt > 0);
 
-    r2Gets = 0; d1Prepares = 0;
+    r2Gets = 0; r2Heads = 0; d1Prepares = 0;
     const notMod = await communityGet({
       env: f.env,
       request: new Request(`${HTTPS_ORIGIN}/api/community?view=public`, { headers: { 'if-none-match': pubEtag } }),
@@ -433,6 +435,7 @@ let actorCookie;
     assert.equal(notMod.headers.get('etag'), pubEtag);
     assert.equal(notMod.headers.get('cache-control'), 'no-store');
     assert.equal(await notMod.text(), '');
+    assert.equal(r2Heads, 1, '返回 304 前也必须核对撤回标记');
     assert.equal(r2Gets, 0);
     assert.equal(d1Prepares, 0);
 

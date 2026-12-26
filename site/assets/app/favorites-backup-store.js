@@ -6,6 +6,8 @@ import {
 } from './favorites-backup-core.js';
 import {
   FAVORITES_LIBRARY_STORAGE_KEY,
+  FAVORITES_CLOUD_MIRROR_KEY, FAVORITES_ACCOUNT_SCOPE_KEY, GUEST_RECOVERIES_KEY, guestLibraryKey, parseGuestRecoveries,
+  parseStoredLibraryDocument,
   FavoritesLibraryError,
   createLibraryBackup,
   createLibraryRestorePlan,
@@ -67,7 +69,8 @@ export function createFavoritesBackupStore(store = defaultStore) {
       // 旧键保留原字节供故障恢复；新库的迁移标记保证它不会复活已取消的收藏。
     });
     if (!committed.ok) throw restoreError(committed);
-    return { current, plan, result: { atlasKeys: plan.next.atlas.map(item => item.codexId + ':' + item.entryId), communityIds: plan.next.community } };
+    const atlasKeys = preserveCommunity ? libraryKeys(plan.nextLibrary) : plan.next.atlas.map(item => item.codexId + ':' + item.entryId);
+    return { current, plan, result: { atlasKeys, communityIds: plan.next.community } };
   };
   return { readCurrent, restore };
 }
@@ -80,6 +83,37 @@ function browserStorage() {
   try { return globalThis.localStorage; } catch (error) {
     throw restoreError({ reason: 'storage', error });
   }
+}
+
+export function listGuestRecoveries(storage) {
+  try {
+    storage ??= browserStorage();
+    if (storage.getItem(FAVORITES_ACCOUNT_SCOPE_KEY) || storage.getItem(FAVORITES_CLOUD_MIRROR_KEY)
+        || storage.getItem('fadian-account-hint')) return [];
+    return parseGuestRecoveries(storage.getItem(GUEST_RECOVERIES_KEY));
+  } catch { return []; }
+}
+
+// 资料、昵称变化不结束备份会话。换账号、登录退出或收藏库重新关联时旧预案立即失效。
+export function favoritesBackupScope() {
+  try {
+    const storage = browserStorage();
+    const user = JSON.parse(storage.getItem('fadian-account-hint') || 'null')?.id;
+    return JSON.stringify([user || '', storage.getItem(FAVORITES_ACCOUNT_SCOPE_KEY)]);
+  } catch { return null; }
+}
+
+export function exportGuestRecovery(target, { storage = browserStorage(), codexes = [] } = {}) {
+  const item = listGuestRecoveries(storage)[target?.index];
+  if (!item || item.libraryId !== target.libraryId || item.at !== target.at) {
+    throw new FavoritesBackupError('ACCOUNT_CHANGED', '本机收藏已变化，请重新打开备份面板。');
+  }
+  const payload = JSON.parse(storage.getItem(guestLibraryKey(item.index)));
+  if (payload?.owner !== '' || payload.mirror !== null || payload.library?.libraryId !== item.libraryId) {
+    throw new FavoritesBackupError('CORRUPT', '暂存的游客收藏无法读取。');
+  }
+  const library = parseStoredLibraryDocument(JSON.stringify(payload.library), codexes);
+  return serializeLibraryFavorites({ library, codexes, exportedAt: item.at });
 }
 
 // 恢复包保留不可解析的原字符串；它不是普通收藏备份，导入时不得当成空库。

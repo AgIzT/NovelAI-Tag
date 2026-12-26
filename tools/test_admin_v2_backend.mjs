@@ -264,14 +264,16 @@ try {
   assert.equal((await ok('GET', 'link-candidates', { query: 'q=%E6%B0%B4%E5%BD%A9' })).items[0].id, id('rejected'));
 
   /* ---- 后台关联 ---- */
-  const linked = await ok('POST', 'link', { body: { uid: bobUid,
+  const confirmation = (await ok('GET', 'account', { query: 'q=' + bobUid })).account.confirmation;
+  const expectedReviewVersions = Object.fromEntries(candidates.items.map(item => [item.id, item.reviewVersion]));
+  const linked = await ok('POST', 'link', { body: { uid: bobUid, confirmation, expectedReviewVersions,
     ids: [id('rejected'), id('library'), id('early'), id('purged'), 'deadbeef-0000-4000-8000-000000000000'] } });
   assert.deepEqual(linked.linked, [id('rejected'), id('library')]);
   assert.deepEqual(linked.blocked.map(item => [item.id, item.reason]), [
     [id('early'), 'other'], [id('purged'), 'missing'], ['deadbeef-0000-4000-8000-000000000000', 'missing']]);
   assert.equal(linked.owners[id('library')].via, 'admin');
   assert.equal(env.USER_DB.rows('SELECT via FROM submission_owners WHERE submission_id = ?', id('library'))[0].via, 'admin');
-  assert.deepEqual((await ok('POST', 'link', { body: { uid: bobUid, ids: [id('library')] } })).blocked[0].reason, 'already');
+  assert.deepEqual((await ok('POST', 'link', { body: { uid: bobUid, confirmation, expectedReviewVersions, ids: [id('library')] } })).blocked[0].reason, 'already');
   const refused = await call('POST', 'link', { body: { uid: goneUid, ids: [id('hidden')] } });
   assert.equal(refused.status, 409);
   assert.match(refused.body.error, /注销/);
@@ -280,14 +282,14 @@ try {
   assert.deepEqual((await ok('GET', 'account', { query: `q=${bobUid}` })).submissions.map(item => item.via), ['admin', 'admin']);
 
   /* ---- 解除关联 ---- */
-  const unlinked = await ok('POST', 'unlink', { body: { uid: bobUid, id: id('library') } });
+  const unlinked = await ok('POST', 'unlink', { body: { uid: bobUid, confirmation, id: id('library') } });
   assert.equal(unlinked.title, '星空下的图书馆');
   assert.equal(env.USER_DB.rows('SELECT COUNT(*) AS n FROM submission_owners WHERE submission_id = ?', id('library'))[0].n, 0);
-  assert.equal((await call('POST', 'unlink', { body: { uid: bobUid, id: id('library') } })).status, 404);
-  assert.equal((await call('POST', 'unlink', { body: { uid: bobUid, id: id('early') } })).status, 404, '别人的稿解除不了');
+  assert.equal((await call('POST', 'unlink', { body: { uid: bobUid, confirmation, id: id('library') } })).status, 404);
+  assert.equal((await call('POST', 'unlink', { body: { uid: bobUid, confirmation, id: id('early') } })).status, 404, '别人的稿解除不了');
 
   /* ---- 投稿动作：返回带所属账号的条目，留操作记录 ---- */
-  const approved = await ok('POST', 'submissions/approve', { body: { id: id('early') } });
+  const approved = await ok('POST', 'submissions/approve', { body: { id: id('early'), expectedReviewVersion: early.reviewVersion } });
   assert.equal(approved.item.status, 'approved');
   assert.equal(approved.item.owner.uid, aliceUid);
   const ref = { codexId: 'suozhang', entryId: 'entry-1', title: '旗袍' };
@@ -345,7 +347,10 @@ try {
     const uidEnv = makeAccountEnv({ ACCOUNT_UID_RANGE: '10001-10100', ACCOUNT_SUBMISSION_CATALOG: 'production', ADMIN_TOKEN: 'test-token',
       STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: 'https://cdn.example.test', COMMUNITY_DB: storeDb('d1', EXTRA) });
     const get = async (from, to) => ok('GET', 'uid', { query: `uid=${from}&to=${encodeURIComponent(to)}`, target: uidEnv });
-    const post = (from, to, extra = {}) => call('POST', 'uid', { body: { uid: from, to, ...extra }, target: uidEnv });
+    const post = async (from, to, extra = {}) => {
+      const { account } = await ok('GET', 'account', { query: 'q=' + from, target: uidEnv });
+      return call('POST', 'uid', { body: { uid: from, confirmation: account?.confirmation, to, ...extra }, target: uidEnv });
+    };
     const mei = await signInAs(uidEnv, 'mei@example.com');
     const lan = await signInAs(uidEnv, 'lan@example.com');
     const bye = await signInAs(uidEnv, 'bye@example.com');
@@ -369,6 +374,9 @@ try {
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
     assert.deepEqual([changed.body.from, changed.body.to, changed.body.account.uid, changed.body.account.userId], [10001, 888, 888, undefined]);
     assert.equal(uidOf(mei), 888);
+    // 后台在查完账号和插入归属之间也可能改号。旧号不能再用来确认这位作者。
+    const stale = await linkSubmissions(uidEnv, [id('stale-link')], mei.userId, 'admin', 10001);
+    assert.equal(stale.size, 0, 'N07 INSERT 必须在同一语句核对 UID');
     assert.deepEqual(retired(), [10001], '换下来的旧号登记');
     assert.equal(sequence(), 10003, '改成小号不动发号序列');
     assert.equal(uidEnv.USER_DB.rows('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?', mei.userId)[0].n, 1, '登录还在');
@@ -496,7 +504,7 @@ try {
     assert.equal((await call('GET', 'ai-results', { query: 'view=nope', target: aiEnv })).status, 400);
 
     // 维护者把 AI 退回的稿改判公开：还在「自动退回」里，同时进「你改判的」。
-    await ok('POST', 'submissions/publish', { body: { id: id('ai-scale') }, target: aiEnv });
+    await ok('POST', 'submissions/publish', { body: { id: id('ai-scale'), expectedReviewVersion: rejected.items[1].reviewVersion }, target: aiEnv });
     const after = await view('reject');
     assert.equal(after.items.find(item => item.title === 'ai-scale').status, 'approved');
     assert.equal(after.counts.overturned, 3);

@@ -31,7 +31,11 @@ export function initMySubmissions({ mount, getEntries, openEntry, openSubmit, op
   }
 
   view = mount(root, {
-    catalog, openSubmit, openEdit,
+    catalog, openEdit,
+    openSubmit: openSubmit && (trigger => {
+      const current = session;
+      return openSubmit(trigger, () => current === session && visible());
+    }),
     close: () => closeMask(root),
     bindDrawer: (scrim, dismiss) => bindBackdropDismiss(scrim, dismiss),
     async showEntry(id) {

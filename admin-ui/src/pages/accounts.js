@@ -96,6 +96,7 @@ export function unlink(id) {
   const index = found.submissions.indexOf(row);
   const item = sub(id);
   const owner = item?.owner;
+  const body = { uid: a.uid, confirmation: a.confirmation, id };
   const counts = D.overview?.accounts;
   save(`解除「${title}」的关联`, {
     ids: [id],
@@ -104,15 +105,23 @@ export function unlink(id) {
       if (sub(id)) sub(id).owner = null;
       if (counts?.enabled) counts.linked = Math.max(0, counts.linked - 1);
     },
-    revert: () => {
+    revert: (error, job) => {
       if (!found.submissions.includes(row)) found.submissions.splice(index, 0, row);
       if (sub(id)) sub(id).owner = owner;
       if (counts?.enabled) counts.linked += 1;
+      if (error.uncertain || [404, 409].includes(error.status)) {
+        job.stale = true;
+        refreshAccount(body.uid);
+      }
     },
-    request: () => v2Post('unlink', { uid: a.uid, id }),
-    done: () => {},
+    request: () => v2Post('unlink', body),
+    done: data => {
+      const author = data.authors?.[id];
+      if (author && sub(id)?.reviewVersion === author.reviewVersion) Object.assign(sub(id), author);
+      toast(`已解除「${title}」的关联`);
+    },
   });
-  toast(`已解除「${title}」的关联`);
+  toast('正在解除关联');
 }
 
 export default {

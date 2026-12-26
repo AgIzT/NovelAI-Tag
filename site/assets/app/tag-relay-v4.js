@@ -344,13 +344,28 @@ function parseStoredState(payload, options = {}) {
   }
   return normalizeRelayState(source, options);
 }
+// 旧记录可能没有时间或 ID，规范化时会补齐。两次读取同一份数据，补出的值也可能不同。
+// 只为用户主动清空时解析原清单。常规读取、编辑、复制不额外复制历史记录。
+const storedPayloads = new WeakMap();
+export function reviewStoredList(state, field) {
+  const signature = value => {
+    const payload = storedPayloads.get(value);
+    return JSON.stringify(payload ? JSON.parse(payload)[field] || [] : value[field]);
+  };
+  const expected = signature(state);
+  return latest => signature(latest) === expected;
+}
+
 export function loadRelayStateStatus(storage, options = {}) {
   try {
     const target = storage === undefined ? globalThis.localStorage : storage;
     for (const key of options.key ? [options.key] : [TAG_RELAY_STORAGE_KEY, ...TAG_RELAY_LEGACY_STORAGE_KEYS]) {
       const payload = target?.getItem?.(key);
-      if (payload !== null && payload !== undefined) return { ok: true, state: parseStoredState(payload, options),
-        migrated: !options.key && key !== TAG_RELAY_STORAGE_KEY, sourceKey: key };
+      if (payload !== null && payload !== undefined) {
+        const state = parseStoredState(payload, options);
+        if (key === TAG_RELAY_STORAGE_KEY) storedPayloads.set(state, payload);
+        return { ok: true, state, migrated: !options.key && key !== TAG_RELAY_STORAGE_KEY, sourceKey: key };
+      }
     }
     return { ok: true, state: createRelayState(options), migrated: false, sourceKey: '' };
   } catch (error) { return { ok: false, state: createRelayState(options), reason: error.reason || 'storage', error }; }

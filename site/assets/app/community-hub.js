@@ -14,6 +14,9 @@ import { AVATAR_PRESETS, avatarInitial, findAvatarPreset, isDefaultDisplayName }
 import { findCodexMeta, fetchCodex } from './data.js';
 import { captureAtlasRoute, resolveDeepLinkEntry } from './router.js';
 import { toast } from './feedback.js';
+import { focusableIn } from './modal.js';
+import { toastLoadFailure } from './page-version.js';
+import { loadVuePanel, warmVueRuntime } from './vue-panel.js';
 import { setButtonBusy } from './ui-motion.js';
 import { copyEntry } from './copy.js';
 import { initWorkStats } from '../community/work-stats.js';
@@ -339,14 +342,13 @@ function syncMobileSubmitHost() {
   focused?.focus?.({ preventScroll: true });
 }
 
-export function filterCommunityEntries(entries, codexId, options = {}) {
-  if (codexId !== 'community') return entries;
+function communityScope(entries) {
   settleZone();
   if (active) normalizeHubFilters();
   const collection = state.codex?.entries || entries;
   const received = filters.author && filters.received
     ? receivedWorks(collection.filter(e => zoneOf(e) === zone && communityAuthorKey(e) === filters.author)) : null;
-  const list = entries.filter(entry => zoneOf(entry) === zone &&
+  return entries.filter(entry => zoneOf(entry) === zone &&
     (!filters.category || entry.path.includes(filters.category)) &&
     (!filters.tag || entry.communityTags?.includes(filters.tag)) &&
     (received ? received.has(entry.communityId) : !filters.author || communityAuthorKey(entry) === filters.author) &&
@@ -355,6 +357,12 @@ export function filterCommunityEntries(entries, codexId, options = {}) {
     (!filters.topic || entry.communityTags?.includes(filters.topic)) &&
     (!filters.params || hasVerifiedParams(entry)) &&
     (filters.sort !== 'featured' || isFeaturedPick(entry)));
+}
+
+export function filterCommunityEntries(entries, codexId, options = {}) {
+  if (codexId !== 'community') return entries;
+  const list = options.scoped ? entries : communityScope(entries);
+  if (options.scopeOnly) return list;
   renderHub(list);
   if (filters.sort === 'likes') list.sort((a,b) => b.likeCount - a.likeCount || newest(a,b));
   else if (filters.sort === 'featured') list.sort((a,b) => featuredTime(b) - featuredTime(a) || newest(a,b));
@@ -398,13 +406,10 @@ export function prepareCommunityHub() {
   if (hubModule) return;
   if (loadingHub) return loadingHub;
   hubLoadFailed = false;
-  loadingHub = Promise.all([
-    import('../community/generated/vue-runtime.js'),
-    import('../community/generated/hub.js'),
-  ]).then(([, module]) => {
+  loadingHub = loadVuePanel(() => import('../community/generated/hub.js')).then(module => {
     hubModule = module;
   }, error => {
-    hubLoadFailed = true;
+    hubLoadFailed = error;
     console.warn('绘集筛选加载失败', error?.name);
   }).finally(() => {
     loadingHub = null;
@@ -514,8 +519,9 @@ function renderPendingHub(lead, entries) {
     reload.type = 'button';
     reload.className = 'hub-chip hub-notice-retry ui-press';
     reload.dataset.hubReload = '';
-    reload.textContent = '刷新页面';
+    reload.textContent = '重试';
     status.append(reload);
+    void toastLoadFailure(hubLoadFailed);
   } else {
     status.className = 'hub-loading';
     status.textContent = '正在加载绘集筛选…';
@@ -685,7 +691,22 @@ async function followWorkLink(el) {
 async function hubClick(event) {
   const el = event.target.closest?.('button, a, input[data-hub-filter]');
   if (!el) return;
-  if (el.hasAttribute('data-hub-reload')) return location.reload();
+  if (el.hasAttribute('data-hub-reload')) {
+    if (loadingHub) return;
+    setButtonBusy(el, true);
+    const lead = $('communityHubLead');
+    lead.setAttribute('aria-busy', 'true');
+    try {
+      await prepareCommunityHub();
+    } finally {
+      setButtonBusy(el, false);
+      if (active && !el.isConnected && document.activeElement === document.body) {
+        const target = focusableIn(lead)[0] || $('communityHubEntry');
+        target?.focus({ preventScroll: true });
+      }
+    }
+    return;
+  }
   if (el.hasAttribute('data-hub-expand')) {
     categoriesExpanded = !categoriesExpanded;
     setTreeBranchExpanded($('hubCategoryTree'), categoriesExpanded);
@@ -787,7 +808,7 @@ export function initCommunityHub(options) {
   // 只预热较大的共享运行时。真正切入后优先发作品请求，避免两份脚本一起抢弱网带宽。
   $('communityHubEntry')?.addEventListener('pointerdown', event => {
     if (!active && !hubModule && event.button === 0) {
-      void import('../community/generated/vue-runtime.js').catch(() => {});
+      warmVueRuntime();
     }
   }, { passive: true });
   MOBILE_HUB_MEDIA?.addEventListener?.('change', syncMobileSubmitHost);

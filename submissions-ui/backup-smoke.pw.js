@@ -27,12 +27,17 @@ async page => {
       await ctx.route('**/*', async route => {
         const request = route.request(), url = new URL(request.url());
         if (url.origin !== base.origin || request.method() !== 'GET') return route.abort();
+        // 只读预览不接账号服务。用明确的未登录响应验证云端入口和返回，不依赖真实会话。
+        if (!local && url.pathname === '/api/account/me') {
+          return route.fulfill({ status: 401, json: { ok: false, code: 'SIGNED_OUT' } });
+        }
         if (/\/(?:generated|dist)\/(?:backup|vue-runtime)(?:-[a-f0-9]+)?\.js$/.test(url.pathname)) {
           loads.push(url.pathname.split('/').pop());
         }
         return route.continue();
       });
-      await tab.addInitScript(local => {
+      const demo = !local && (await (await ctx.request.get(base.origin + '/data/codexes.json')).json()).some(book => book.id === 'hub_demo');
+      await tab.addInitScript(({ local, demo }) => {
         if (location.hostname !== '127.0.0.1') return;
         localStorage.setItem('fadian-onboarding-v1-done', '1');
         localStorage.setItem('fadian-motion', 'off');
@@ -41,7 +46,7 @@ async page => {
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => window.copies.push(text) } });
         if (localStorage.getItem('fadian-favs-v2')) return;
         const when = '2026-01-01T00:00:00.000Z';
-        const key = local ? 'demo:demo-0001' : 'suozhang:suozhang-5831';
+        const key = local ? 'demo:demo-0001' : demo ? 'hub_demo:hub-demo-artist' : 'suozhang:suozhang-5831';
         const items = [{ key, note: '保留测试备注', addedAt: when }];
         if (local) items.push({ key: 'community:kept-local', note: '本地恢复不可改写社区', addedAt: when });
         localStorage.setItem('fadian-community-favorites-migrated-v1', '1');
@@ -49,9 +54,9 @@ async page => {
           version: 2, format: 'novelai-tag-favorites-library', libraryId: 'qa-ui',
           updatedAt: when, migratedFrom: 'v1', communityMigrated: true, presetsSeeded: 1, items,
           folders: [{ id: 'qa', name: '备份测试夹', createdAt: when, order: 0, coverItemId: '' }],
-          memberships: [{ itemKey: key, folderId: 'qa', addedAt: when }],
+          memberships: items.map(item => ({ itemKey: item.key, folderId: 'qa', addedAt: when })),
         }));
-      }, local);
+      }, { local, demo });
       const el = selector => tab.locator(selector).first();
       const press = selector => mobile ? el(selector).tap() : el(selector).click();
       const busy = () => tab.waitForFunction(() => document.querySelector('#favoritesBackupPanel')?.getAttribute('aria-busy') === 'false');
@@ -63,7 +68,7 @@ async page => {
         await busy();
         await el('#favoritesImportPreview').waitFor({ state: 'visible' });
       };
-      await tab.goto(base.origin + '/', { waitUntil: 'domcontentloaded' });
+      await tab.goto(base.origin + (demo ? '/?c=hub_demo' : '/'), { waitUntil: 'domcontentloaded' });
       await el('.card').waitFor();
       if (await el('.n5-notice-close').isVisible()) await press('.n5-notice-close');
       check(await tab.evaluate(() => document.body.classList.contains('local-edition')) === local, 'wrong edition');
@@ -88,6 +93,9 @@ async page => {
       const transfer = await tab.evaluate(() => window.copies[0]);
       check(transfer?.startsWith('NAITAG1.'), 'missing transfer');
       await press('.favorites-transfer summary');
+      await el('#favoritesImportText').dispatchEvent('keydown',
+        { key: 'Escape', code: 'Escape', isComposing: true, bubbles: true, cancelable: true });
+      check(await el('#favoritesBackupPanel').isVisible(), '组字关闭了备份面板');
       await el('#favoritesImportText').fill(transfer);
       await press('#favoritesImportTextBtn');
       await busy();
@@ -95,7 +103,8 @@ async page => {
       check(await el('#favoritesRestoreBtn').isDisabled(), 'identical transfer not a no-op');
       await el('#favoritesImportText').fill(JSON.stringify({
         format: 'novelai-tag-favorites', version: 1,
-        favorites: { atlas: [{ codexId: local ? 'demo' : 'suozhang', entryId: local ? 'demo-0002' : 'suozhang-5860' }], community: [] },
+        favorites: { atlas: [demo ? { codexId: 'hub_demo', entryId: 'hub-demo-empty' }
+          : { codexId: local ? 'demo' : 'suozhang', entryId: local ? 'demo-0002' : 'suozhang-5860' }], community: [] },
       }));
       await press('#favoritesImportTextBtn');
       await busy();
@@ -110,6 +119,12 @@ async page => {
       await tab.goBack();
       await el('#favoritesReplaceConfirm').waitFor({ state: 'hidden' });
       check(await el('#favoritesBackupPanel').isVisible(), 'back closed two layers');
+      await press('label:has(input[name=favoritesRestoreMode][value=merge])');
+      await tab.goForward();
+      await tab.waitForFunction(() => history.state?.layers?.at(-1)?.id === 'favoritesBackupPanel'
+        && document.querySelector('#favoritesReplaceConfirm').hidden);
+      check((await read()).items.length === initial.items.length + 1, 'forward restored an unconfirmed backup');
+      await press('label:has(input[name=favoritesRestoreMode][value=replace])');
       await press('#favoritesRestoreBtn');
       await press('#favoritesReplaceConfirmBtn');
       await busy();
@@ -119,6 +134,33 @@ async page => {
         check(JSON.stringify(canonical(after[field])) === JSON.stringify(canonical(initial[field])), field + ' changed after restore');
       }
       check(await el('#favoritesBackupStatus').textContent().then(text => text.includes('覆盖完成')), 'no receipt');
+      if (local) {
+        // 备份与设备复用了相同夹编号，但夹名已不同。本地版保留的社区归属不能跟着编号走。
+        const restore = async (payload, empty = false) => {
+          if (!await el('#favoritesImportText').isVisible()) await press('.favorites-transfer summary');
+          await el('#favoritesImportText').fill(JSON.stringify(payload));
+          await press('#favoritesImportTextBtn');
+          await busy();
+          await press('label:has(input[name=favoritesRestoreMode][value=replace])');
+          await press('#favoritesRestoreBtn');
+          await el('#favoritesReplaceMessage').waitFor();
+          if (empty) check((await el('#favoritesReplaceMessage').innerText()).includes('清空全部本地法典收藏'), '缺少清空提示');
+          await press('#favoritesReplaceConfirmBtn');
+          await busy();
+          await el('#favoritesReplaceConfirm').waitFor({ state: 'hidden' });
+          return read();
+        };
+        const result = await restore({ format: 'novelai-tag-favorites', version: 2,
+          favorites: { atlas: [{ codexId: 'demo', entryId: 'demo-0002' }], community: [] },
+          folders: [{ id: 'qa', name: '导入夹' }], memberships: [{ itemKey: 'demo:demo-0002', folderId: 'qa' }] });
+        const folder = (lib, key) => lib.memberships.filter(m => m.itemKey === key)
+          .map(m => lib.folders.find(f => f.id === m.folderId).name).join();
+        check(folder(result, 'demo:demo-0002') === '导入夹' && folder(result, 'community:kept-local') === '备份测试夹',
+          '同编号异名夹恢复后归属错乱');
+        const empty = await restore({ format: 'novelai-tag-favorites', version: 1, favorites: { atlas: [], community: [] } }, true);
+        check(empty.items.length === 1 && folder(empty, 'community:kept-local') === '备份测试夹', '清空本地时丢失社区项');
+        check((await el('#favoritesBackupStatus').innerText()).includes('本地法典收藏 0 条'), '保留项计入了本地数量');
+      }
       const width = await tab.evaluate(() => {
         const node = document.querySelector('.favorites-backup-dialog');
         return Math.max(document.documentElement.scrollWidth - innerWidth, node.scrollWidth - node.clientWidth);

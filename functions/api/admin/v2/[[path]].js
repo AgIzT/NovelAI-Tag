@@ -9,11 +9,11 @@ import { storeMode } from '../../../_store.js';
 import { adminFeedbackList } from '../../../_feedback-list.js';
 import { moderationStatus, countRelayFailedHolds, requestModerationRerun, MODERATION_NSFW_PROTOCOL } from '../../../_community-moderation.js';
 import { invalidateCommunityPublicCache, readNsfwZoneSettings, writeNsfwZoneSettings } from '../../../_community-hub.js';
-import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList } from '../../../_admin-community.js';
+import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList, reviewVersion } from '../../../_admin-community.js';
 import { readAdminReturnSources, editAdminReturnSources } from '../../../_admin-return-sources.js';
 import { logOp, listOps } from '../../../_admin-ops.js';
 import {
-  overview, listFilters, listSubmissions, readSubmission, search, accountDetail, listAccounts, linkCandidates, linkToAccount, unlinkFromAccount,
+  overview, listFilters, listSubmissions, readSubmission, readReviewResults, search, accountDetail, listAccounts, linkCandidates, linkToAccount, unlinkFromAccount,
   decorate, feedbackTabCounts, topicSummary, listAmendments, aiResultFilters, listAiResults, uidStatus, changeUid,
 } from '../../../_admin-v2.js';
 import { decideAmendment, readAmendmentSettings, writeAmendmentSettings } from '../../../_community-amendment.js';
@@ -51,8 +51,11 @@ export async function onRequestGet(context) {
       return json({ ok: true, ...await listAiResults(env, filters) });
     }
     if (route === 'submission') {
-      const found = await readSubmission(env, String(params.get('id') || ''));
+      const found = await readSubmission(env, String(params.get('id') || ''), params.get('checkPublic') === '1');
       return found ? json({ ok: true, ...found }) : err('这篇投稿不存在或已永久删除', 404);
+    }
+    if (route === 'review-results') {
+      return json({ ok: true, ...await readReviewResults(env, String(params.get('ids') || '').split(',')) });
     }
     if (route === 'merge-preview') {
       const ids = [...params.getAll('id'), ...String(params.get('ids') || '').split(',')].filter(Boolean);
@@ -63,7 +66,8 @@ export async function onRequestGet(context) {
     if (route === 'search') return json({ ok: true, ...await search(env, params.get('q')) });
     if (route === 'account') return json({ ok: true, ...await accountDetail(env, params.get('q')) });
     if (route === 'accounts') {
-      return json({ ok: true, ...await listAccounts(env, { q: params.get('q'), offset: params.get('offset'), limit: params.get('limit') }) });
+      return json({ ok: true, ...await listAccounts(env, { q: params.get('q'), offset: params.get('offset'), limit: params.get('limit'),
+        confirm: params.get('confirm') === '1' }) });
     }
     if (route === 'uid') return json({ ok: true, ...await uidStatus(env, params.get('uid'), params.get('to')) });
     if (route === 'link-candidates') return json({ ok: true, items: await linkCandidates(env, params.get('q')) });
@@ -107,11 +111,13 @@ export async function onRequestPost(context) {
     // 合并、拆回的操作记录和记录本身同批写入（见 _community-merge.js），这里不再另记。
     if (route === 'merge' || route === 'split') {
       const result = route === 'merge' ? await mergeSubmissions(env, body) : await splitSubmission(env, body);
-      const items = await decorate(env, [result.target, ...result.sources].map(({ record, status }) => toAdminEntry(env, record, status)));
+      const items = await decorate(env, [result.target, ...result.sources].map(row => ({
+        ...toAdminEntry(env, row.record, row.status), reviewVersion: reviewVersion(row),
+      })));
       return json({ ok: true, item: items[0], items, ...(result.warning && { warning: result.warning }) });
     }
     if (route === 'link') {
-      const result = await linkToAccount(env, body.uid, Array.isArray(body.ids) ? body.ids : []);
+      const result = await linkToAccount(env, body.uid, Array.isArray(body.ids) ? body.ids : [], body);
       if (result.linked.length) {
         await logOp(env, { action: 'link', target: result.linked.length === 1 ? result.linked[0] : '',
           summary: `关联${result.linked.map(id => `「${result.titles[id] || id}」`).join('')}到 UID ${result.account.uid}`,
@@ -120,13 +126,13 @@ export async function onRequestPost(context) {
       return json({ ok: true, ...result });
     }
     if (route === 'unlink') {
-      const result = await unlinkFromAccount(env, body.uid, body.id);
+      const result = await unlinkFromAccount(env, body.uid, body.id, body.confirmation);
       await logOp(env, { action: 'unlink', target: result.id,
         summary: `解除「${result.title || result.id}」和 UID ${result.account.uid} 的关联`, detail: { uid: result.account.uid } });
       return json({ ok: true, ...result });
     }
     if (route === 'uid') {
-      const result = await changeUid(env, body.uid, body.to, { reuse: body.reuse === true });
+      const result = await changeUid(env, body.uid, body.to, { reuse: body.reuse === true, confirmation: body.confirmation });
       const owner = result.account.named ? `「${result.account.name}」的` : '';
       await logOp(env, { action: 'uid', summary: `把${owner} UID ${result.from} 改为 ${result.to}`, detail: { from: result.from, to: result.to } });
       return json({ ok: true, ...result });

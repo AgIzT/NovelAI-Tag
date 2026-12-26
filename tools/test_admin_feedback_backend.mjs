@@ -225,6 +225,22 @@ assert.equal(
 );
 assert.deepEqual(keysFor('pending', id), [pendingKey], '同阶段回复编辑应原位更新');
 
+// 分组未变也必须核对回复版本。另一页保存后，旧的公开操作不能覆盖新值。
+const staleReply = { id, action: 'update', sourceStatus: 'pending', progressStatus: 'investigating',
+  expectedEditVersion: investigating.item.editVersion || '', adminReply: '过时的公开回复', publicVisible: true };
+const conflict = await updateFeedback(updateContext(staleReply));
+assert.equal(conflict.status, 409, '同组的旧公开操作应拒绝');
+const conflictData = await conflict.json();
+assert.equal(conflictData.code, 'FEEDBACK_CHANGED');
+assert.equal(conflictData.item.adminReply, replyEdited.item.adminReply);
+assert.ok(replyEdited.item.editVersion && replyEdited.item.editVersion !== investigating.item.editVersion);
+const unchanged = await readOk(await getPublicFeedback(publicContext()));
+assert.equal(unchanged.items[0].adminReply, replyEdited.item.adminReply);
+assert.equal(Object.hasOwn(unchanged.items[0], 'editVersion'), false, '管理版本不应在公开页出现');
+// 首次成功而回执丢失，重复同一请求只读回结果并修复公开投影。
+const replayed = await readOk(await updateFeedback(updateContext({ ...staleReply, adminReply: replyEdited.item.adminReply })));
+assert.equal(replayed.item.editVersion, replyEdited.item.editVersion);
+
 const completed = await readOk(await updateFeedback(updateContext({
   id,
   action: 'update',

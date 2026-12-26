@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { findCommunityRecord } from '../functions/_lib.js';
+import { reviewVersion } from '../functions/_admin-community.js';
 import { MemoryR2 as MemoryR2Base } from './memory-r2-test-harness.mjs';
 import { seedRecord, storeEnv, TEST_STORE } from './store-test-env.mjs';
 
@@ -59,6 +60,8 @@ async function seed(id, status, fields) {
   await seedRecord(env, 'community', status, record(id, status, fields));
 }
 
+const reviewed = async id => reviewVersion(await findCommunityRecord(env, id));
+
 function context(method, path, body) {
   const options = { method, headers: { authorization: 'Bearer test-token' } };
   if (body !== undefined) {
@@ -111,6 +114,7 @@ bucket.communityWrites = 0;
 const approved = await responseJson(await adminPost(context('POST', 'batch', {
   action: 'approve',
   ids: ['20000001', '20000002', '2fffffff'],
+  expectedReviewVersions: { '20000001': await reviewed('20000001'), '20000002': await reviewed('20000002') },
 })));
 assert.equal(approved.changed, 2);
 assert.deepEqual(approved.succeeded.map(item => item.id), ['20000001', '20000002']);
@@ -161,7 +165,7 @@ assert.equal(bucket.communityWrites, 1, 'single unified update should still rebu
 
 await seed('50000001', 'pending');
 bucket.communityWrites = 0;
-await responseJson(await adminPost(context('POST', 'approve', { id: '50000001' })));
+await responseJson(await adminPost(context('POST', 'approve', { id: '50000001', expectedReviewVersion: await reviewed('50000001') })));
 assert.equal(bucket.communityWrites, 1, 'single unified approve should rebuild exactly once');
 
 bucket.communityWrites = 0;
@@ -187,7 +191,7 @@ assert.equal(bucket.communityWrites, 0, 'batch without approved content should n
 
 await seed('30000001', 'pending');
 bucket.communityWrites = 0;
-await responseJson(await adminPost(context('POST', 'approve', { id: '30000001' })));
+await responseJson(await adminPost(context('POST', 'approve', { id: '30000001', expectedReviewVersion: await reviewed('30000001') })));
 assert.equal(bucket.communityWrites, 1, 'single approve should rebuild immediately');
 
 bucket.communityWrites = 0;

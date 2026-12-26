@@ -70,7 +70,7 @@ export function createRevision(p, bridge, focus) {
   }
 
   function editAllowed() {
-    return edit.current() && (!edit.data.nsfw || state.allowNsfw);
+    return edit.current() && edit.canPreview() && (!edit.data.nsfw || state.allowNsfw);
   }
   async function saveEdit() {
     if (!editAllowed()) { p.error = '投稿状态或账号变了，这次修改没有保存。'; return; }
@@ -82,25 +82,32 @@ export function createRevision(p, bridge, focus) {
     p.busy = true;
     try {
       if (files.length) {
+        const beforeSend = () => {
+          if (!p.opened || generation !== p.generation || !editAllowed() || !p.consent) {
+            throw new Error('投稿状态、账号或分区变了，这次修改没有保存。');
+          }
+        };
         payload.uploadKey = p.groupKey;
         payload.consent = p.consent;
-        await uploadImages(files, { editing: true, requestKey: p.groupKey, expectedUserId: p.account.user?.id || '', retryLabel: p.actionLabel,
+        await uploadImages(files, { editing: true, beforeSend, requestKey: p.groupKey, expectedUserId: p.account.user?.id || '', retryLabel: p.actionLabel,
           onProgress: (n, total) => { p.busyNote = '上传 ' + n + '/' + total; } });
-        if (!p.opened || generation !== p.generation || !editAllowed()) return;
+        beforeSend();
       }
       p.busyNote = '正在保存…';
       const result = await edit.save(payload);
       if (generation !== p.generation) return;
+      p.saved = true;
       p.busy = false;
       bridge.close();
       toast(edit.data.status === 'rejected' ? '已重新提交' : result.amendment?.state === 'pending'
         ? '修改已提交，更新前仍展示原版' : '已保存修改');
     } catch (error) {
+      if (error.code === 'NSFW_CLOSED') p.consent = false;
       p.error = error.message || '暂时无法保存，请重试';
     } finally {
       p.busy = false;
       p.busyNote = '';
-      if (p.opened && !editAllowed()) bridge.close();
+      if (p.opened && !edit.current()) bridge.close();
     }
   }
 

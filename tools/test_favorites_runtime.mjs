@@ -140,6 +140,21 @@ assert.equal(lookupArguments.at(-1).source, reloadedCodexes);
   assert.equal(animations[1].element, lightboxButton, '迸发只给被点的那颗星，其它卡片同步不动');
   favorites.flushDeferredFavoritesViewRefresh();
   assert.equal(refreshes, 2);
+
+  favorites.setFavoritesActions({ restoreRemoved(draft, removed) { draft.items.push(...removed.items); } });
+  state.lightbox = { entry };
+  await favorites.toggleFav(entry, lightboxButton, { deferViewRefresh: true });
+  const undo = messages.at(-1)[2].onClick;
+  state.lightbox = { entry: other };
+  favorites.setFavoriteButtonState(lightboxButton, false);
+  assert.equal(await undo(), true);
+  assert.equal(favorites.isFav(entry), true);
+  assert.equal(favorites.isFav(other), false);
+  assert.equal(cardButton.getAttribute('aria-pressed'), 'true');
+  assert.equal(lightboxButton.getAttribute('aria-pressed'), 'false', '撤销甲时灯箱已经翻到乙');
+  assert.equal(lightboxButton.getAttribute('aria-label'), '收藏');
+  assert.equal(lightboxButton.textContent, '☆');
+  state.lightbox = { entry: null };
 }
 
 // 落盘失败时不换内存、不发成功事件、不改星标、不弹成功提示。

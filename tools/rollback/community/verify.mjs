@@ -89,7 +89,11 @@ async function publish() {
   const { form, requestKey } = draft();
   const receipt = await json(fetch(origin + '/api/submit', { method: 'POST', body: form,
     headers: { 'Idempotency-Key': requestKey } }), 201);
-  await json(act('approve', { id: receipt.id, edits: { featured: true, nominate: true, coverIndex: 1 } }));
+  // Only the current handler requires proof of the reviewed version. Leave every historical request intact.
+  const list = await json(fetch(origin + '/api/admin/community?status=pending', { headers: { authorization: 'Bearer ' + env.ADMIN_TOKEN } }));
+  const expectedReviewVersion = list.items.find(item => item.id === receipt.id)?.reviewVersion;
+  assert.ok(expectedReviewVersion);
+  await json(act('approve', { id: receipt.id, expectedReviewVersion, edits: { featured: true, nominate: true, coverIndex: 1 } }));
   assert.equal((await canonical(receipt.id)).version, 3);
   return receipt;
 }

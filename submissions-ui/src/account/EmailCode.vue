@@ -65,9 +65,13 @@ async function confirm() {
   try {
     if (props.deleting) {
       await deleteAccount(sentTo.value, digits.value, { expectedUserId: account.id, withdrawSubmissions: withdraw });
-      if (!await host.finishAccount(account)) return;
+      const finished = await host.finishAccount(account, { deleting: true });
+      if (!finished) return;
       document.dispatchEvent(new CustomEvent('community:owner-changed', { detail: { accountDeleted: true } }));
-      toast(withdraw ? '已注销账号并撤回账号全部投稿' : '已注销账号，已公开投稿已转为匿名');
+      const message = withdraw ? '已注销账号并撤回账号全部投稿' : '已注销账号，已公开投稿已转为匿名';
+      const notice = finished.paused ? '。本机收藏已暂停读写，请释放浏览器空间后刷新。'
+        : finished.guestRecovery ? '。原游客收藏超出合并上限，可在「收藏备份与恢复」单独导出。' : '';
+      toast(message + notice);
     } else {
       const user = await changeEmail(sentTo.value, digits.value, { expectedUserId: account.id, stillCurrent: account.current });
       if (!account.current()) return;

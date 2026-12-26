@@ -1,7 +1,9 @@
 import { fetchDataJson } from '../data-source.js';
 import { state } from './state.js';
 import { $ } from './utils.js';
-import { findCodexMeta } from './data.js';
+import { createReferenceReader, findCodexMeta } from './data.js';
+import { getBlockedWords, getBlockingStatus, isContentBlocked, subscribeContentBlocking } from './content-blocking.js';
+import { isCodexLocked, isEntryAccessBlocked } from './access.js';
 import { assetUrl } from './media.js';
 import { openRecentEntry } from './history.js';
 import { copyText } from './copy.js';
@@ -112,12 +114,13 @@ function paintArtistStrip() {
   const missingLine = $('#artistStripMissing');
   if (!block || !grid || !current || !artistIndex) return;
   const version = currentVersion();
-  const { tiles, missing, bothVersions } = resolveArtistTiles(artistIndex, current.artists, version, {
+  const { tiles: allTiles, missing, bothVersions } = resolveArtistTiles(artistIndex, current.artists, version, {
     skipEntry: skipEntryFor(current.entry, current.codexId),
   });
+  const tiles = allTiles.filter(visibleTile);
   currentTiles = tiles;
   block.hidden = !tiles.length;
-  if (!tiles.length) return;
+  if (!tiles.length) { grid.replaceChildren(); missingLine.textContent = ''; return; }
 
   $('#artistStripCount').textContent = `${current.artists.length} 位`;
   const switcher = $('#artistVersion');
@@ -164,6 +167,23 @@ function paintArtistStrip() {
     : '';
 }
 
+let sampleSources;
+function visibleTile({ sample, name }) {
+  const id = artistIndex.books[sample.version];
+  const meta = findCodexMeta(id);
+  if (!meta || isCodexLocked(meta)) return false;
+  const ref = { id: sample.entryId, title: name, tags: 'artist:' + name, path: sample.path, _srcCodexId: id };
+  if (isEntryAccessBlocked(ref)) return false;
+  const { enabled, hasRules } = getBlockingStatus();
+  if (!enabled || !hasRules) return true;
+  if (isContentBlocked(ref)) return false;
+  // 规则还可能命中样图的其它正向字段；没查清前不写入图像地址。
+  if (!getBlockedWords().length) return true;
+  sampleSources ??= createReferenceReader(paintArtistStrip);
+  const source = sampleSources.read(meta).book?.entries.find(e => e.id === sample.entryId);
+  return Boolean(source && !isEntryAccessBlocked(source) && !isContentBlocked({ ...source, _srcCodexId: id }));
+}
+
 function tileKey(tile) {
   return `${tile.sample.version}:${tile.sample.entryId}`;
 }
@@ -203,6 +223,7 @@ function artistTile(tile) {
   button.append(frame, name);
   button.onclick = ev => {
     ev.stopPropagation();
+    if (!visibleTile(tile)) return;
     toggleSamplePeek(peekItemOf(tile), currentTiles.map(peekItemOf));
   };
   return button;
@@ -409,7 +430,14 @@ export function resetArtistStrip() {
   closeArtistPeek();
 }
 
+export function refreshArtistStripAccess() {
+  // 画风接近和样张条共用预览层，任一来源改变后都不能继续翻旧清单。
+  if (peekKey) closeArtistPeek();
+  if (current) paintArtistStrip();
+}
+
 export function bindArtistStripControls() {
+  subscribeContentBlocking(refreshArtistStripAccess);
   $('#artistVersion')?.addEventListener('click', ev => {
     const button = ev.target instanceof Element ? ev.target.closest('button[data-version]') : null;
     if (!button) return;

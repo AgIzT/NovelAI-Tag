@@ -9,6 +9,7 @@ const commands = [
 ];
 
 function navigate(event, index) {
+  if (event.isComposing || event.keyCode === 229) return;
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
   event.preventDefault();
   event.stopPropagation();

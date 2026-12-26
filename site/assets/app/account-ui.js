@@ -14,6 +14,8 @@ import {
   ACCOUNT_PROFILE_KEY, AVATAR_PRESETS, avatarInitial, displayIdentity, findAvatarPreset, mergeUserProfile,
 } from './account-profile.js';
 import { favoritesSync } from './favorites-sync.js';
+import { FAVORITES_ACCOUNT_SCOPE_KEY } from './favorites-library-core.js';
+import { hideAccountLibrary } from './favorites-library-store.js';
 import { refreshAccountSlots, setAccountSlotRenderer, submissionAccountState, updateSubmissionAccount } from './account-slots.js';
 import { pendingClaimRecords } from '../community/owner-records.js';
 import { syncStatusMeta, viewState } from './account-ui-state.js';
@@ -34,7 +36,6 @@ function microMatrixHtml(state) {
 }
 
 const AVAILABLE_KEY = 'fadian-account-available';
-const MOBILE = () => globalThis.matchMedia?.('(max-width:600px)').matches;
 const ICONS = Object.freeze({
   user: ATLAS_ICONS.user,
   history: ATLAS_ICONS.history,
@@ -61,6 +62,7 @@ let pendingClaims = 0;
 let claimRevision = 0;
 let connectRevision = 0;
 let accountSessionRevision = 0;
+let detectionRevision = 0;
 let profileRefresh = null;
 
 function currentState() { return viewState({ user: ui.user, expired: ui.expired, status }); }
@@ -174,6 +176,14 @@ function openSubmissionLogin() {
 }
 
 async function afterLogin({ user }, interactive) {
+  const hint = readAccountHint();
+  if (hint && hint.id !== user.id) {
+    hideAccountLibrary();
+    clearAccountView();
+    toast('登录账号已变化，请重新打开账号面板', '!');
+    return;
+  }
+  ++detectionRevision;
   ++accountSessionRevision;
   ui.user = user;
   ui.verified = true;
@@ -191,38 +201,41 @@ async function afterLogin({ user }, interactive) {
   await connectSync({ interactive });
 }
 
-/* 接上收藏同步。已合并过就直接开同步；本机或云端有一边是空的，直接合并不打扰；两边都有才弹合并预览。 */
-async function connectSync({ interactive }) {
+/* 只有本账号已关联过的库可自动同步。游客、旧库、空云端和只有夹子的库均须先选择。 */
+async function connectSync({ interactive, fromMore = false }) {
   if (!ui.user) return;
   const userId = ui.user.id;
   const origin = dialogs.active;
   const originName = origin?.name;
   const layer = topInteractionLayer();
+  const replacingMore = fromMore && topHistoryLayerId() === 'more-menu';
   const revision = ++connectRevision;
   const sameAccount = () => revision === connectRevision && ui.user?.id === userId && !ui.expired;
-  const current = () => sameAccount()
+  const current = () => sameAccount() && (!fromMore || (!document.getElementById('moreMenu')?.hidden
+    && (!replacingMore || topHistoryLayerId() === 'more-menu')))
     && (!interactive || (dialogs.active === origin && dialogs.active?.name === originName && topInteractionLayer() === layer));
-  if (sync.isLinked(userId)) {
-    if (interactive) dialogs.close();
-    await sync.start({ userId });
-    return;
-  }
   try {
     await sync.start({ userId });
     if (!current()) return;
-    const preview = await sync.previewLink({ userId });
-    if (!current()) return;
-    if (!preview.local || !preview.cloud) {
-      if (interactive) dialogs.close();
-      await sync.link({ userId, mode: 'merge' });
-      if (!sameAccount() || sync.status().state === 'error') return;
-      if (preview.cloud && !preview.local) toast(`已从云端同步 ${preview.cloud} 条收藏`);
-      else if (preview.local && !preview.cloud) toast(`已将本机 ${preview.local} 条收藏同步到云端`);
+    const status = sync.status();
+    if (status.justSavedGuest) toast('游客收藏单独保存在本机，退出登录后可查看和导出');
+    if (!interactive) return;
+    if (status.state !== 'unlinked') {
+      if (fromMore) closeMoreMenu({ historyMode: 'back', focusButton: true });
+      else dialogs.close();
+      if (status.error) toast(status.error.message, '!');
       return;
     }
-    if (interactive) openMerge(preview);
+    const preview = await sync.previewLink({ userId });
+    if (!current()) return;
+    // 预览仍在等待时，菜单可以正常后退。只有真的打开了下个窗口才替换菜单记录。
+    if (fromMore) closeMoreMenu({ historyMode: 'none', focusButton: true });
+    openMerge(preview, replacingMore ? 'replace' : undefined);
   } catch (failure) {
-    if (interactive && current()) { dialogs.close(); toast(failure.message, '!'); }
+    if (interactive && current()) {
+      if (!fromMore) dialogs.close();
+      toast(failure.message, '!');
+    }
   }
 }
 
@@ -245,7 +258,7 @@ async function requestLogout({ current, account = captureAccountAction() } = {})
   if (!account.current() || dialogs.active !== dialog || (current && !current())) return;
   const warning = sync.status().error;
   const noteWarning = warning?.code === 'LONG_NOTE' ? warning.message : '';
-  if (!pending && !noteWarning) { await performLogout('已退出登录，本机收藏保持不变', account); return; }
+  if (!pending && !noteWarning) { await performLogout('已退出登录，账号收藏保留在本机', account); return; }
   if (current) return { account, pending, noteWarning };
   dialogs.open('logout', { account, pending, noteWarning, standalone: true });
 }
@@ -258,24 +271,40 @@ async function performLogout(message, account, { all = false } = {}) {
     if (!account.current(true)) return false;
     if (failure.code !== 'SIGNED_OUT') { toast(failure.message, '!'); return false; }
   }
-  if (!await finishLocalAccountAction(account)) return false;
-  toast(message);
+  const finished = await finishLocalAccountAction(account);
+  if (!finished) return false;
+  if (finished.paused) toast('已退出登录，本机收藏已暂停读写。请释放浏览器空间后刷新。', '!');
+  else toast(message);
   return true;
 }
 
-async function finishLocalAccountAction(account) {
+async function finishLocalAccountAction(account, { deleting = false } = {}) {
   const stillCurrent = () => account.current(true);
   if (!stillCurrent()) return false;
-  await sync.unlink({ force: true, stillCurrent });
+  let result;
+  try {
+    result = await sync.unlink({ force: true, stillCurrent, expectedUserId: account.id, deleting });
+  } catch { result = { paused: true }; }
   if (!stillCurrent()) return false;
+  clearAccountView();
+  return result?.guestRecovery || result?.paused ? result : true;
+}
+
+// 本页查询 /me 也可能换号，并不会收到自己的 storage 事件。旧窗口、同步任务和回执一起失效。
+function clearAccountView(expired = false) {
+  ++detectionRevision;
+  ++connectRevision;
   ++accountSessionRevision;
+  sync.stop();
+  profileRefresh = null;
+  status = { state: 'unlinked', pending: 0, lastSyncedAt: 0, error: null };
   ui.user = null;
   ui.verified = false;
-  ui.expired = false;
+  ui.expired = expired;
+  if (!expired) { ui.lastEmail = ''; ui.lastUid = null; }
   closePopover();
   dialogs.close();
   renderAll();
-  return true;
 }
 
 export function openProfile({ back, historyMode } = {}) {
@@ -320,7 +349,7 @@ function ensureAnchor() {
     if (event.relatedTarget && !anchor.contains(event.relatedTarget)) closePopover();
   });
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !popover || popover.hidden) return;
+    if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || !popover || popover.hidden) return;
     event.preventDefault();
     closePopover({ focusButton: true });
   });
@@ -480,12 +509,13 @@ function ensureMoreGroup() {
     const target = event.target.closest('[data-more]');
     if (!target) return;
     const action = target.dataset.more;
-    const historyMode = MOBILE() ? 'replace' : 'push';
-    closeMoreMenu();
+    if (action === 'merge') { void connectSync({ interactive: true, fromMore: true }); return; }
+    const historyMode = topHistoryLayerId() === 'more-menu' ? 'replace' : 'push';
+    closeMoreMenu({ historyMode: action === 'sync' ? 'back' : 'none', focusButton: true });
+    document.getElementById('moreBtn')?.focus({ preventScroll: true });
     if (action === 'login' || action === 'relogin') openLogin({ historyMode });
     else if (action === 'profile') openProfile({ historyMode });
     else if (action === 'account') openAccount('overview', historyMode);
-    else if (action === 'merge') connectSync({ interactive: true });
     else if (action === 'sync') sync.syncNow();
   });
 }
@@ -596,6 +626,7 @@ function renderSlot(el) {
           <div class="acct-slot-copy">
             <h3>账号云端同步</h3>
             <p>${ui.user ? `${esc(id.primary)} · ${esc(meta.title)}（${esc(meta.sub)}）` : '登录后可跨设备同步收藏。'}</p>
+            ${ui.user && status.guestSaved ? '<p>这里只备份当前账号。游客收藏单独保存在本机，退出登录后可查看和导出。</p>' : ''}
           </div>
         </div>
         ${ui.user
@@ -649,7 +680,7 @@ async function refreshClaimCount() {
   let count = 0;
   if (user && pendingClaimRecords([]).length) {
     try {
-      const rows = await listAccountSubmissions({ expectedUserId: user.id });
+      const rows = await listAccountSubmissions({ expectedUserId: user.id, keysOnly: true });
       count = pendingClaimRecords(rows).length;
     } catch { /* 查询失败时隐藏未确认的篇数；「我的投稿」可重新查询。 */ }
   }
@@ -682,61 +713,80 @@ function idle() {
   });
 }
 
-async function detect() {
+async function restoreUser(user) {
+  if (ui.user && ui.user.id !== user.id) clearAccountView();
+  ui.user = user;
+  ui.verified = true;
+  ui.expired = false;
+  ui.lastEmail = user.emailMasked || '';
+  ui.lastUid = user.uid ?? null;
+  setAvailable(true);
+  await connectSync({ interactive: false });
+}
+
+async function restoreGuest(expired) {
+  if (readAccountHint()) return;
+  if (ui.user) clearAccountView(expired);
+  else ui.expired = expired;
+  try { await sync.enterGuest(); }
+  catch (error) { if (!readAccountHint()) toast(error.message, '!'); }
+  scheduleRender();
+}
+
+async function detect({ passive = false } = {}) {
+  const revision = ++detectionRevision;
   const hint = readAccountHint();
   if (hint) { ui.lastEmail = hint.emailMasked || ''; ui.lastUid = hint.uid ?? null; }
   const initialUser = ui.user;
   let cached = null;
   try { cached = sessionStorage.getItem(AVAILABLE_KEY); } catch {}
   // 可用性只控制入口；浏览器可能保留会话 Cookie 而没有保存本机账号标记。
-  if (!hint && cached === '0') { setAvailable(false); return; }
+  if (!hint && cached === '0') { setAvailable(false); await restoreGuest(false); return; }
   if (!hint && cached === '1') setAvailable(true);
   else if (!hint) await idle();
-  if (ui.user !== initialUser) return;
+  if (revision !== detectionRevision || ui.user !== initialUser) return;
   try {
-    const user = await currentUser();
-    if (ui.user !== initialUser) return;
+    const user = await currentUser({ passive });
+    if (revision !== detectionRevision || ui.user !== initialUser) return;
     setAvailable(true);
-    if (user) {
-      ui.user = user;
-      ui.verified = true;
-      ui.expired = false;
-      scheduleRender();
-      await connectSync({ interactive: false });
-    } else if (hint) {
-      ui.expired = true;
-      scheduleRender();
-    }
+    if (user) await restoreUser(user);
+    else await restoreGuest(Boolean(hint));
   } catch (failure) {
-    if (ui.user !== initialUser) return;
+    if (revision !== detectionRevision || ui.user !== initialUser) return;
     if (failure.code === 'ACCOUNT_CHANGED') return;
     if (failure.code === 'UNAVAILABLE') { setAvailable(false); return; }
-    if (hint) {
-      // 断网或服务出错：按本机标记先显示账号，同步引擎会报「等待联网」。
+    if (hint && readAccountHint()?.id === hint.id) {
+      // 离线提示只能沿用已打开的本机库，不能解封其它账号的暂存库。联网后重新核验。
+      setAvailable(true);
+      if (!sync.isLinked(hint.id)) return;
       ui.user = { ...profileFromHint(hint), createdAt: 0 };
       ui.verified = false;
-      setAvailable(true);
-      sync.start({ userId: hint.id }).catch(() => {});
+      sync.start({ userId: hint.id, resumeOnly: true }).catch(() => {});
     }
   }
 }
 
 function refreshCloudProfile() {
-  if (profileRefresh || !ui.verified || ui.expired || !Number.isSafeInteger(ui.user?.profileRevision)) return profileRefresh;
+  if (profileRefresh || !ui.verified || ui.expired) return profileRefresh;
   const account = captureAccountAction();
   if (!account) return null;
-  profileRefresh = currentUser({ passive: true }).then(user => {
-    if (!account.current(true)) return;
-    if (!user) {
-      ui.expired = true;
-      scheduleRender();
+  const revision = accountSessionRevision;
+  const request = currentUser({ passive: true }).then(user => {
+    if (revision !== accountSessionRevision || ui.user?.id !== account.id) return;
+    if (!user) return restoreGuest(true);
+    if (user.id !== account.id) {
+      const hint = readAccountHint();
+      if (!hint || hint.id === user.id) return restoreUser(user);
+      hideAccountLibrary();
+      clearAccountView();
       return;
     }
-    if (user.id !== account.id || !(user.profileRevision > ui.user.profileRevision)) return;
+    if (!account.current() || !(user.profileRevision > ui.user.profileRevision)) return;
     ui.user = user;
     scheduleRender();
-  }).catch(() => {}).finally(() => { profileRefresh = null; });
-  return profileRefresh;
+  }).catch(() => {}).finally(() => { if (profileRefresh === request) profileRefresh = null; });
+  profileRefresh = request;
+  return request;
 }
 
 function onStorage(event) {
@@ -747,27 +797,20 @@ function onStorage(event) {
     }
     return;
   }
-  if (event.key !== ACCOUNT_HINT_KEY) return;
-  const hint = readAccountHint();
-  if (ui.user && ui.user.id !== hint?.id) {
-    ++accountSessionRevision;
-    sync.stop();
-    ui.user = null;
-    ui.verified = false;
-    ui.expired = false;
-    closePopover();
-    dialogs.close();
-    renderAll();
+  if (event.key === FAVORITES_ACCOUNT_SCOPE_KEY) {
+    // 另一页确认首次关联时，本页已经打开的旧预览立即作废。
+    if (ui.user && ui.verified && !ui.expired && status.state === 'unlinked'
+        && readAccountHint()?.id === ui.user.id && sync.isLinked(ui.user.id)) {
+      if (['merge', 'snapshot'].includes(dialogs.active?.name)) dialogs.close();
+      void connectSync({ interactive: false });
+    }
+    return;
   }
+  if (event.key !== null && event.key !== ACCOUNT_HINT_KEY) return;
+  const hint = readAccountHint();
+  if ((ui.user && ui.user.id !== hint?.id) || (event.newValue === null && (ui.user || ui.expired))) clearAccountView();
   if (hint && (!ui.verified || !ui.user || ui.user.emailMasked !== hint.emailMasked)) {
-    currentUser({ passive: true }).then(user => {
-      if (!user || user.id !== hint.id || readAccountHint()?.id !== user.id) return;
-      ui.user = user;
-      ui.verified = true;
-      ui.expired = false;
-      setAvailable(true);
-      connectSync({ interactive: false });
-    }).catch(() => {});
+    void detect({ passive: true });
   } else if (hint?.profileRevision > ui.user?.profileRevision) void refreshCloudProfile();
 }
 
@@ -779,20 +822,26 @@ export async function setupAccountUi({ getCodexes } = {}) {
   ensureMoreGroup();
   setAccountSlotRenderer(renderSlot);
   sync.subscribe(next => {
+    if (next.state === 'signed-out' && ui.user) clearAccountView(true);
     status = next;
-    if (next.state === 'signed-out' && ui.user) ui.expired = true;
     scheduleRender();
   });
   window.addEventListener('storage', onStorage);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void refreshCloudProfile();
-  });
+  const resume = () => {
+    const hint = readAccountHint();
+    if (ui.user && status.error?.code === 'HINT_REQUIRED') {
+      void detect({ passive: true });
+      return;
+    }
+    if (ui.user && ui.user.id !== hint?.id) clearAccountView();
+    if (!ui.verified && hint) void detect({ passive: true });
+    else { scheduleRender(); void refreshCloudProfile(); }
+  };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resume(); });
+  window.addEventListener('pageshow', event => { if (event.persisted) resume(); });
   document.addEventListener('account:changed', refreshClaimCount);
   document.addEventListener('community:receipts-changed', refreshClaimCount);
-  window.addEventListener('online', () => {
-    if (ui.user && !ui.verified) void detect();
-    else { scheduleRender(); void refreshCloudProfile(); }
-  });
+  window.addEventListener('online', resume);
   window.addEventListener('offline', scheduleRender);
   // 「上次同步：N 分钟前」每分钟刷新一次
   setInterval(() => { if (ui.user) scheduleRender(); }, 60_000);

@@ -1030,6 +1030,7 @@ async function reloadCodexIndex() {
     const community = state.codexes.find(book => book.dataSource === 'community');
     const books = list.filter(book => book.id !== 'community');
     state.codexes = community ? [...books, community] : books;
+    acts.refreshRelayAccess?.();
     invalidateSiteSearchCodex();
     const sel = document.getElementById('codexSelect');
     if (sel) {

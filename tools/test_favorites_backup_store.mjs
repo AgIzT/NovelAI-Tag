@@ -81,4 +81,45 @@ for (const failedKey of [FAVORITES_LIBRARY_STORAGE_KEY]) {
   assert.equal(storage.getItem(COMMUNITY_FAVORITES_STORAGE_KEY), '[ "community-current" ]');
 }
 
+// 离线导入的备份夹与设备夹来自两个库。同编号不代表同名，保留项不能被归到导入夹。
+for (const mode of ['merge', 'replace']) {
+  for (const [name, id] of [['导入夹', 'fd_preset_character'], ['导入夹', 'fd_other'],
+    ['设备夹', 'fd_preset_character'], ['设备夹', 'fd_other']]) {
+    const { adapter, libraryStore } = setup();
+    await adapter.readCurrent({ codexes });
+    const key = 'community:kept';
+    assert.ok((await libraryStore.commitLibrary(draft => {
+      draft.folders[0].name = '设备夹';
+      addLibraryItem(draft, key, { codexes, note: '仅保留在本机' });
+      addLibraryItem(draft, 'alpha:before', { codexes });
+      setFolderMembership(draft, [key], draft.folders[0].id, true);
+    })).ok);
+    const incoming = library.normalizeLibrary({ folders: [{ id, name }], items: [{ key: 'beta:after' }, { key: 'community:ignored' }],
+      memberships: [{ itemKey: 'beta:after', folderId: id }] }, { codexes });
+    const file = library.parseLibraryBackup(JSON.stringify(library.createLibraryBackup({ library: incoming, codexes })), codexes);
+    const currentLibrary = libraryStore.librarySnapshot();
+    const options = { backup: file, currentLibrary, mode, codexes, preserveCommunity: true };
+    const plan = library.createLibraryRestorePlan(options);
+    const restored = await adapter.restore({ ...options, expectedReplaceReview: library.createReplaceReview({ plan, currentLibrary }) });
+    const result = libraryStore.librarySnapshot();
+    const names = entry => result.memberships.filter(row => row.itemKey === entry)
+      .map(row => result.folders.find(folder => folder.id === row.folderId).name);
+    assert.deepEqual(names(key), ['设备夹'], mode + ' 保留社区项');
+    assert.deepEqual(names('beta:after'), [name], mode + ' 导入普通项');
+    assert.equal(result.items.find(item => item.key === key).note, '仅保留在本机');
+    assert.ok(!libraryKeys(result).includes('community:ignored'));
+    assert.equal(restored.plan.stats.atlas.current, 1);
+    assert.equal(restored.plan.stats.atlas.incoming, 1);
+    assert.equal(restored.plan.stats.atlas.total, mode === 'merge' ? 2 : 1);
+  }
+}
+{
+  const { adapter, libraryStore } = setup({ [ATLAS_FAVORITES_STORAGE_KEY]: '["alpha:before","community:kept"]' });
+  await adapter.readCurrent({ codexes });
+  const restored = await adapter.restore({ backup: backup([], ['ignored']), mode: 'replace', preserveCommunity: true, codexes });
+  assert.equal(restored.plan.stats.atlas.total, 0);
+  assert.equal(restored.plan.stats.willClearAll, true);
+  assert.deepEqual(libraryKeys(libraryStore.librarySnapshot()), ['community:kept']);
+}
+
 console.log('favorites backup store: all tests passed');

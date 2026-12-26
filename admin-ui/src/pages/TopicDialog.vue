@@ -11,7 +11,7 @@ const clearing = ref(false);
 const dirty = ref(false);
 const invalid = ref(false);
 watch(() => p.value.topic, topic => {
-  if (topic && !dirty.value) draft.value = { title: topic.title || '', tag: topic.tag || '' };
+  if (topic && !dirty.value && !clearing.value) draft.value = { title: topic.title || '', tag: topic.tag || '', revision: topic.revision };
 }, { immediate: true });
 function submit() {
   if (p.value.topic?.title && !draft.value.title.trim() && !draft.value.tag.trim()) clearing.value = true;
@@ -19,8 +19,7 @@ function submit() {
   else if (saveTopic(draft.value)) emit('close');
 }
 function clear() {
-  saveTopic({ title: '', tag: '' });
-  emit('close');
+  if (saveTopic({ title: '', tag: '', revision: draft.value.revision })) emit('close');
 }
 </script>
 

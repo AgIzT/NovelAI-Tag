@@ -835,10 +835,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
                 raise CheckFailed(f"{label} is oversized or outside the viewport: {data}")
             return data
 
-        def flush_relay_plan(label: str, expected_text: str) -> None:
-            saved = cdp.eval("import('./assets/app/tag-relay-compose.js').then(module => module.flushCompose())")
-            if saved is not True:
-                raise CheckFailed(f"{label} could not save the relay draft")
+        def wait_relay_plan(label: str, expected_text: str) -> None:
+            # 由被测页自身的保存计时器和关栏事件落盘，合并版不能调用源码的第二份编辑器。
             wait_for(
                 cdp,
                 "JSON.parse(localStorage.getItem('fadian-tag-relay-v4') || '{}')"
@@ -1124,13 +1122,12 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
                 kept = cdp.eval("({open: document.querySelector('#relaySourceDrawer').hidden === false && document.querySelector('#relayMobileSources').getAttribute('aria-expanded') === 'true', chipFocused: !!document.activeElement?.closest('#relaySourceList')})")
                 if not kept["open"] or not kept["chipFocused"]:
                     raise CheckFailed(f"Relay {mode} source drawer did not stay open for consecutive insertion: {kept}")
-            cdp.eval("import('./assets/app/tag-relay-compose.js').then(module => module.flushCompose())")
             wait_for(cdp, "JSON.parse(localStorage.getItem('fadian-tag-relay-v4') || '{}').plans?.find(plan => plan.id === 'qa-plan')?.positive.text.includes('厚涂')", f"relay {mode} source persisted")
 
             # Undo is the editor's existing text operation, not removed chip UI.
             cdp.eval("(() => { const input = document.querySelector('#relayPlanLane .relay-editor-surface:not([hidden]) textarea'); input.focus(); for (let i = 0; i < " + str(insertions) + "; i++) document.execCommand('undo'); })()")
             wait_for(cdp, "document.querySelector('#relayPlanLane .relay-editor-surface:not([hidden]) textarea').value === " + js_string(original), f"relay {mode} native undo insertion")
-            flush_relay_plan(f"relay {mode} undo insertion persisted", original)
+            wait_relay_plan(f"relay {mode} undo insertion persisted", original)
 
             # Keyboard selection opens the same contextual actions as a single
             # click; double-click expansion is covered by verify_relay_editor.
@@ -1147,7 +1144,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             undo = assert_relay_undo_toast(f"relay {mode} expand undo toast", "已展开")
             cdp.eval("document.querySelector('#toast .toast-action')?.click()")
             wait_for(cdp, "document.querySelector('#relayPlanLane .relay-editor-surface:not([hidden]) textarea').value === " + js_string(original), f"relay {mode} toast undo fold")
-            flush_relay_plan(f"relay {mode} undo fold persisted", original)
+            wait_relay_plan(f"relay {mode} undo fold persisted", original)
 
             compose = cdp.eval(r"""
 (() => {
@@ -1220,12 +1217,12 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             wait_for(cdp, "document.querySelector('#tagRelayRail')?.inert === true", f"relay {mode} close inert")
             cdp.eval("document.querySelector('#tagRelayBtn')?.click()")
             wait_for(cdp, "document.querySelector('#relayPlanLane .relay-editor-surface:not([hidden]) textarea').value.endsWith(" + js_string(tail) + ")", f"relay {mode} close preserves tail")
-            flush_relay_plan(f"relay {mode} close tail persisted", original + tail)
+            wait_relay_plan(f"relay {mode} close tail persisted", original + tail)
             cdp.eval("(() => { const input = document.querySelector('#relayPlanLane .relay-editor-surface:not([hidden]) textarea'); input.focus(); document.execCommand('undo'); })()")
             wait_for(cdp, "document.querySelector('#relayPlanLane .relay-editor-surface:not([hidden]) textarea').value === " + js_string(original), f"relay {mode} restore fixture")
             cdp.eval("document.querySelector('#tagRelayRailClose')?.click()")
             wait_for(cdp, "document.querySelector('#tagRelayRail')?.inert === true && document.querySelector('#tagRelayRail')?.getAttribute('aria-hidden') === 'true'", f"relay {mode} final close")
-            flush_relay_plan(f"relay {mode} restored fixture persisted", original)
+            wait_relay_plan(f"relay {mode} restored fixture persisted", original)
             check_no_errors(cdp)
             details[mode] = {"shell": shell, "shelf": shelf, "compose": compose, "expandUndoToast": undo}
 
@@ -1253,7 +1250,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             raise CheckFailed(f"Relay short viewport copy button is unreachable: {short}")
         cdp.eval("document.querySelector('#tagRelayRailClose')?.click()")
         wait_for(cdp, "document.querySelector('#tagRelayRail')?.inert === true", "relay short viewport final close")
-        flush_relay_plan("relay short viewport draft persisted", short_original)
+        wait_relay_plan("relay short viewport draft persisted", short_original)
         check_no_errors(cdp)
         cdp.command("Emulation.setTouchEmulationEnabled", {"enabled": False})
         return {"viewports": details, "shortViewport": short, "screenshots": shots}
@@ -1622,7 +1619,12 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
     await until(() => !$('#feedbackFallback').hidden && !send.disabled);
     $('#feedbackCopyFallback').click();
     await until(() => copied && copied === $('#feedbackFallbackText').value);
-    check(copied.includes('qa-contact') && copied.includes(desc.value.trim()), 'missing recovery text');
+    check(!copied.includes('qa-contact') && !copied.includes('自动打包上下文') && copied.includes(desc.value.trim()), 'unsafe default feedback text');
+    $('#feedbackDiagnostic').click();
+    await until(() => $('#feedbackFallbackText').value.includes('qa-contact'));
+    $('#feedbackCopyFallback').click();
+    await until(() => copied === $('#feedbackFallbackText').value);
+    check(copied.includes('qa-contact') && copied.includes('自动打包上下文'), 'private diagnostic text missing');
     send.click();
     answer(response({ok:true, id:'qa-public-2'}));
     await until(() => $('#feedbackStatus').classList.contains('success'));
@@ -1903,10 +1905,14 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
   const old = [access, key].map(name => [name, storage.getItem(name)]);
   const check = (condition, name) => { if (!condition) throw new Error(name); };
   try {
+    // 使用已加载的真实来源。未知书目不得凭清单里保存的旧标题放行。
+    const current = q('.card')._entry;
+    check(Boolean(current?.id && current.title), 'current blocking source');
     storage.setItem(access, '1');
     const entries = Array.from({length: 41}, (_, i) => ({
       key: 'qa:' + i, codexId:'qa', codexTitle:'测试法典', title:'测试标题' + i, rating: i === 0 ? 'r18' : 'safe',
     }));
+    entries[0] = { ...entries[0], key: 'suozhang:' + current.id, codexId: 'suozhang' };
     const save = () => storage.setItem(key, JSON.stringify({version:1, enabled:true, words:['qa word'], entries}));
     save();
     await wait(() => document.body.classList.contains('nsfw-unlocked') && !q('#blockingResultBtn').hidden);
@@ -1919,7 +1925,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
     await wait(() => q('#blockingEntryList b')?.offsetWidth);
     const list = q('#blockingEntryList');
     const first = list.querySelector('li');
-    check(list.children.length === 40 && first.querySelector('b').textContent === '测试标题0', 'blocking page');
+    await wait(() => first.querySelector('b').textContent === current.title);
+    check(list.children.length === 40 && !list.textContent.includes('测试标题'), 'stale or unknown title in blocking page');
     q('#blockingMoreEntries').click();
     await wait(() => list.children.length === 41);
     const matches = text => first.querySelector('b').textContent === text
@@ -1931,7 +1938,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
     storage.setItem(access, '1');
     await wait(() => document.body.classList.contains('nsfw-unlocked'));
     q('#blockingEntriesTab').click();
-    await wait(() => matches('测试标题0'));
+    await wait(() => matches(current.title));
     first.querySelector('button').focus();
     entries.shift();
     save();
@@ -2106,11 +2113,10 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         cdp.eval("document.activeElement.blur(); true")
 
         # 详情：实色和描边的复制按钮同高，角色负面的按钮不折行，全称留在读屏文字里
-        entry = cdp.eval("""(async () => {
-  const { state } = await import('./assets/app/state.js');
-  const hit = state.list.find(e => (e.characterPrompts || []).some(p => String(p.negative || '').trim()) && e.negative);
-  return hit ? hit.id : null;
-})()""")
+        pack = json.loads((data_dir / 'nai5_community_pack.json').read_text(encoding='utf8'))
+        entry = next((item['id'] for item in pack['entries'] if item.get('rating', 'safe') == 'safe'
+                      and not item.get('nsfw') and item.get('negative')
+                      and any(p.get('negative', '').strip() for p in (item.get('characterPrompts') or []))), None)
         if not entry:
             raise CheckFailed("No pack entry with character negative")
         navigate(cdp, base + f"?codex=nai5_community_pack&entry={urllib.parse.quote(entry)}")
@@ -2182,8 +2188,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         navigate(cdp, base + "?codex=suozhang")
         wait_for(cdp, ready, "mobile book")
         guide = """(async () => {
-  const { openOnboarding } = await import('./assets/app/onboarding.js');
-  openOnboarding({ historyMode: 'none' });
+  document.querySelector('#moreBtn').click();
+  document.querySelector('#onboardingBtn').click();
   const read = () => document.querySelector('#onboardingBody').textContent;
   const next = () => document.querySelector('#onboardingNext').click();
   const steps = [read()];
@@ -3170,7 +3176,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             raise CheckFailed("motion=off 时动态背景不该在跑：%s" % state())
         cdp.eval("""(async () => {
   document.documentElement.classList.remove('motion-off');
-  (await import('./assets/app/page-glow.js')).syncPageGlow();
+  document.querySelector('#pageGlowToggle').dispatchEvent(new Event('change'));
   return true;
 })()""")
         wait_state("running", "page glow running")
@@ -3257,7 +3263,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         # 收尾还原：恢复全套的 motion-off、清掉本用例写过的键和媒体特性
         cdp.eval("""(async () => {
   document.documentElement.classList.add('motion-off');
-  (await import('./assets/app/page-glow.js')).syncPageGlow();
+  document.querySelector('#pageGlowToggle').dispatchEvent(new Event('change'));
   ['fadian-page-glow', 'fadian-theme', 'fadian-dark-mode', 'fadian-dark'].forEach(k => localStorage.removeItem(k));
   return true;
 })()""")
@@ -3349,7 +3355,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         relayout = cdp.eval("""(async () => {
   const c = document.querySelector('[data-qa-depth]');
   const before = c.style.height;
-  (await import('./assets/app/masonry.js')).relayoutVisible();
+  window.dispatchEvent(new Event('resize'));
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   return { before, after: c.style.height };
 })()""")
         if relayout["before"] != relayout["after"]:
@@ -3553,6 +3560,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
 
     def recent_entry_lightbox():
         clear_errors(cdp)
+        # 本用例通过桌面卡片单击复制入库。独立运行或接在手机用例之后都应使用同一种交互。
+        cdp.command("Emulation.setDeviceMetricsOverride", {"width": 1366, "height": 860, "deviceScaleFactor": 1, "mobile": False})
         navigate(cdp, base + "?codex=suozhang")
         wait_for(cdp, "document.querySelectorAll('.card').length >= 1", "recent source cards")
         cdp.eval("localStorage.removeItem('fadian-recent'); true")
@@ -3810,29 +3819,76 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         check_no_errors(cdp)
         return data
 
+    def reader_fixture(kind):
+        """在当前页面的读书请求中选实测样本，源码和合并版都通过卡片自身打开详情。"""
+        # 合并版另行 import 单个源码模块会得到第二份状态。只在这一份测试文档里裁短书，
+        # 目录和图片仍用原书，原生筛选、瀑布流、灯箱、路由和触摸事件都由被测页面处理。
+        script = """(() => {
+          const kind = KIND, get = window.fetch;
+          window.fetch = async function(input, options) {
+            const target = new URL(input?.url || input, location.href);
+            if (target.origin !== location.origin || !target.pathname.endsWith('/data/suozhang.json'))
+              return get.call(this, input, options);
+            const response = await get.call(this, input, options);
+            if (!response.ok) return response;
+            const book = await response.json();
+            const rows = book.entries.filter(e => !e.nsfw && (!e.rating || e.rating === 'safe'));
+            const images = rows.filter(e => e.image && (e.images?.length || 1) === 1);
+            const text = rows.find(e => !e.image && !e.images?.length);
+            const long = images.find(e => e.id === 'suozhang-0210' && String(e.tags || '').length > 900)
+              || images.find(e => String(e.tags || '').length > 900);
+            const prompts = images.filter(e => e.tags?.trim() && e.negative?.trim());
+            const copy = prompts.find(e => e.characterPrompts?.some(p => p.negative?.trim())) || prompts[0];
+            const next = images.find(e => e !== long);
+            const multi = rows.find(e => e.images?.length > 1) || (long && next && {
+              ...long, id: 'reader-fixture-pair',
+              images: [long, next].map(e => ({ path: e.image, original: e.original, width: e.imageWidth, height: e.imageHeight })),
+            });
+            const selection = { details: [long, next, text], gestures: [long, next, multi],
+              targets: [images[0], text], copy: [copy, images.find(e => e !== copy)] }[kind];
+            window.__qaReaderIds = selection.map(e => e?.id);
+            if (selection.some(e => !e)) return Response.json(book);
+            return Response.json({ ...book, entries: selection, entryCount: selection.length,
+              imagedCount: selection.filter(e => e.image).length });
+          };
+          window.__qaReaderOpen = (i = 0) => {
+            window.__qaReaderRoot ??= navigation.currentEntry.key;
+            const card = document.querySelector('#masonry .card[data-index="' + i + '"]');
+            if (!card?._entry || card._entry.id !== window.__qaReaderIds[i]) throw Error('Reader fixture changed');
+            card.querySelector('.card-detail-btn').click();
+          };
+        })()""".replace('KIND', js_string(kind))
+        token = cdp.command("Page.addScriptToEvaluateOnNewDocument", {"source": script})["identifier"]
+        try:
+            navigate(cdp, base + "?codex=suozhang&scope=codex")
+            wait_for(cdp, "window.__qaReaderIds && document.querySelector('#masonry .card')", "reader fixtures")
+            if cdp.eval("window.__qaReaderIds.some(id => !id)"):
+                return None
+            wait_for(cdp, """window.__qaReaderIds.every((id,i) =>
+              document.querySelector('#masonry .card[data-index="' + i + '"]')?._entry?.id === id)""",
+                     "accessible reader cards")
+            return cdp.eval("window.__qaReaderIds")
+        finally:
+            cdp.command("Page.removeScriptToEvaluateOnNewDocument", {"identifier": token})
+
+    def close_reader(*, reset=False):
+        if reset:
+            # 同一手势用例多次触发卡片入口。回到这组卡片原先的历史记录，不叠加多层详情。
+            cdp.eval("navigation.traverseTo(window.__qaReaderRoot).finished.then(() => true)")
+        else:
+            cdp.eval("document.querySelector('#lightboxClose').click(); true")
+        wait_for(cdp, "document.querySelector('#lightbox').hidden", "reader closed", interval=.025)
+
     def mobile_lightbox_details():
         """手机原生滚动的按钮、翻页与详情生命周期，桌面及无图仍用原布局。"""
         try:
             clear_errors(cdp)
             cdp.command('Emulation.setDeviceMetricsOverride', {'width':390,'height':844,'deviceScaleFactor':1,'mobile':True})
             cdp.command('Emulation.setTouchEmulationEnabled', {'enabled':True,'maxTouchPoints':1})
-            navigate(cdp, base + '?codex=suozhang')
-            wait_for(cdp, "document.querySelectorAll('.card').length>0", 'mobile detail source')
-            fixture = cdp.eval("""(async()=>{
-              const {state}=await import('./assets/app/state.js');
-              const {hasEntryImage,entryImages}=await import('./assets/app/media.js');
-              const {openLightbox}=await import('./assets/app/lightbox.js');
-              const {renderList}=await import('./assets/app/masonry.js');
-              const images=state.list.filter(e=>hasEntryImage(e)&&entryImages(e).length===1);
-              const long=images.find(e=>String(e.tags||'').length>900),next=images.find(e=>e!==long);
-              const text=state.list.find(e=>!hasEntryImage(e));
-              if(!long||!next||!text)return null;
-              state.list=[long,next,text];window.__qaReaderEntries=state.list;
-              renderList({resetScroll:true});
-              window.__qaReaderOpen=i=>openLightbox(state.list[i],0,null,{historyMode:'replace',allowEmpty:true});
-              localStorage.setItem('fadian-lbinfo','open');window.__qaReaderOpen(0);
-              return {long:long.id,next:next.id,text:text.id};
-            })()""")
+            ids = reader_fixture('details')
+            fixture = dict(zip(('long', 'next', 'text'), ids)) if ids else None
+            if fixture:
+                cdp.eval("localStorage.setItem('fadian-lbinfo','open');window.__qaReaderOpen(0)")
             if not fixture:
                 return {'status':'BLOCKED','reason':'缺少单图长提示词、另一单图或无图词条'}
             wait_for(cdp, "document.querySelector('#lightboxImg').naturalWidth>0", 'reader image ready')
@@ -3876,7 +3932,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
                 raise CheckFailed('换条没有重置图片位置')
             mobile_tap('#lightboxImageToggle')
             wait_for(cdp, "document.querySelector('#lightbox').classList.contains('details-expanded')", 'next entry hides image')
-            cdp.eval("(async()=>{const{closeLightbox}=await import('./assets/app/lightbox.js');closeLightbox({historyMode:'none',immediate:true})})()")
+            close_reader()
             cdp.eval("window.__qaReaderOpen(0)")
             if cdp.eval("document.querySelector('#lightboxScroll').scrollTop")>1:
                 raise CheckFailed('关闭重开未重置滚动')
@@ -3944,20 +4000,11 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             cdp.command('Emulation.setEmulatedMedia', {'features':[{'name':'prefers-reduced-motion','value':'no-preference'}]})
             # 夹具的滚动距离按默认排版量：中文对照要是被前面的用例关掉，长提示词变短，甩动会提前到顶。
             cdp.eval("(() => { try { localStorage.removeItem('fadian-tag-zh'); } catch {} return true; })()")
-            navigate(cdp,base+'?codex=suozhang')
-            wait_for(cdp,"document.querySelectorAll('.card').length>0",'continuous reading fixture')
+            ids = reader_fixture('gestures')
             fixture=cdp.eval("""(async()=>{
-              const{state}=await import('./assets/app/state.js');
-              const{entryImages,hasEntryImage}=await import('./assets/app/media.js');
-              const{openLightbox}=await import('./assets/app/lightbox.js');
-              const{renderList}=await import('./assets/app/masonry.js');
-              const long=state.list.find(e=>e.id==='suozhang-0210')||state.list.find(e=>hasEntryImage(e)&&String(e.tags||'').length>900);
-              const next=state.list.find(e=>hasEntryImage(e)&&e!==long);
-              if(!long||!next)return null;
-              const multi=state.list.find(e=>entryImages(e).length>1)||{...long,images:[entryImages(long)[0],entryImages(next)[0]]};
-              window.__qaContinuousEntries=[long,next,multi];state.list=[long,next];
-              renderList({resetScroll:true});
-              window.__qaContinuousOpen=(i=0)=>openLightbox(window.__qaContinuousEntries[i],0,null,{historyMode:'replace'});
+              const [long,next,multi] = window.__qaReaderIds;
+              if (!long || !next || !multi) return null;
+              window.__qaContinuousOpen = window.__qaReaderOpen;
               localStorage.setItem('fadian-lbinfo','open');localStorage.setItem('fadian-motion','on');
               document.documentElement.classList.remove('motion-off');
               window.__qaReaderTrusted=0;window.__qaReaderClicks=0;
@@ -3968,7 +4015,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
               },{passive:true});
               document.querySelector('#tagZhToggle').addEventListener('click',()=>window.__qaReaderClicks++);
               window.__qaContinuousOpen();await document.fonts.ready;
-              return {long:long.id,next:next.id,multi:multi.id};
+              return {long,next,multi};
             })()""",timeout=30)
             if not fixture:
                 return {'status':'BLOCKED','reason':'缺少长提示词图片与另一图片词条'}
@@ -3976,6 +4023,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             clear_errors(cdp)
             cdp.eval("document.querySelector('#lightbox').addEventListener('touchend',()=>window.__qaReaderEndState="+read+",{passive:true})")
             def reset(body=0,visible=False,index=0):
+                close_reader(reset=True)
                 cdp.eval(f"window.__qaContinuousOpen({index})")
                 settle(cdp,400)
                 cdp.eval("""(() => {
@@ -4068,7 +4116,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
                 reset(visible=True)
                 touch('touchStart',650);move(600)
                 if reopen:
-                    cdp.eval("(async()=>{const{closeLightbox}=await import('./assets/app/lightbox.js');closeLightbox({historyMode:'none',immediate:true});window.__qaContinuousOpen()})()")
+                    close_reader(reset=True)
+                    cdp.eval("window.__qaContinuousOpen()")
                 else:
                     cdp.eval("window.__qaContinuousOpen(1)")
                 move(540);move(480);touch('touchEnd')
@@ -4160,17 +4209,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         cdp.command("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1})
         cdp.command("Emulation.setDeviceMetricsOverride", {"width": 375, "height": 844, "deviceScaleFactor": 1, "mobile": True})
         try:
-            navigate(cdp, base + "?codex=suozhang")
-            wait_for(cdp, "document.querySelectorAll('.card').length > 0", "touch target fixture source")
-            fixture = cdp.eval("""(async () => {
-              const {state} = await import('./assets/app/state.js');
-              const {hasEntryImage} = await import('./assets/app/media.js');
-              const {renderList} = await import('./assets/app/masonry.js');
-              const image = state.list.find(hasEntryImage), text = state.list.find(e => !hasEntryImage(e));
-              if (!image || !text) return null;
-              state.list=[image,text]; renderList({resetScroll:true});
-              return {image:image.id,text:text.id};
-            })()""")
+            ids = reader_fixture('targets')
+            fixture = {'image': ids[0], 'text': ids[1]} if ids else None
             if not fixture:
                 return {"status": "BLOCKED", "reason": "当前列表缺少有图或无图词条"}
             results = []
@@ -4224,7 +4264,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
                 if width == 390:
                     # 仅注入编辑器的 CSS 能力标记夹具，不启动编辑服务器或编辑数据。
                     compatibility = cdp.eval("""(async () => {
-                      const {layoutLightboxFrame}=await import('./assets/app/lightbox.js');
+                      const layoutLightboxFrame = () => window.dispatchEvent(new Event('resize'));
                       if(document.getElementById('editModeCss'))throw new Error('Expected read-only preview without editor CSS');
                       const marker=document.createElement('style');marker.id='editModeCss';document.head.append(marker);
                       try {
@@ -4256,22 +4296,14 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         cdp.command("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1})
         cdp.command("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True})
         try:
-            navigate(cdp, base + "?codex=suozhang")
-            wait_for(cdp, "document.querySelectorAll('.card').length > 0", "copy flow fixture source")
+            ids = reader_fixture('copy')
             origin = urllib.parse.urlsplit(base)
             cdp.command("Browser.grantPermissions", {"origin": origin.scheme + '://' + origin.netloc,
                 "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]})
-            fixture = cdp.eval("""(async () => {
-              const {state} = await import('./assets/app/state.js');
-              const {entryImages} = await import('./assets/app/media.js');
-              const {renderList} = await import('./assets/app/masonry.js');
-              const images=state.list.filter(e=>entryImages(e).length===1);
-              const candidates=images.filter(e=>String(e.tags||'').trim()&&String(e.negative||'').trim());
-              const entry=candidates.find(e=>e.characterPrompts?.some(p=>String(p.negative||'').trim()))||candidates[0];
-              const next=images.find(e=>e!==entry);
-              if(!entry||!next)return null;
-              window.__qaCopyFlowEntries=[entry,next]; state.list=[entry,next];state.sdMode=false;
-              renderList({resetScroll:true}); localStorage.setItem('fadian-lbinfo','open');
+            fixture = cdp.eval("""(() => {
+              const [entry, next] = [0, 1].map(i => document.querySelector('#masonry .card[data-index="' + i + '"]')?._entry);
+              if (!entry || !next || window.__qaReaderIds.some(id => !id)) return null;
+              localStorage.setItem('fadian-lbinfo','open');
               return {id:entry.id,next:next.id,title:entry.title,positive:entry.tags,negative:entry.negative,
                 characterNegatives:(entry.characterPrompts||[]).filter(p=>String(p.negative||'').trim()).length};
             })()""")
@@ -4351,7 +4383,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
                 raise CheckFailed("换条后保留了上一条复制或收藏整理状态")
             mobile_tap('#lightboxClose')
             wait_for(cdp,"document.querySelector('#lightbox').hidden","copy detail closes")
-            cdp.eval("""(async()=>{const {state}=await import('./assets/app/state.js');const {renderList}=await import('./assets/app/masonry.js');state.list=window.__qaCopyFlowEntries;renderList({resetScroll:true});})()""")
+            wait_for(cdp, "document.querySelector('#masonry .card')?._entry?.id === " + js_string(fixture["id"]),
+                     "copy flow source stays mounted")
             mobile_tap('#masonry .card[data-index="0"] .card-img')
             wait_for(cdp,"!document.querySelector('#lightbox').hidden","copy detail reopens")
             if not cdp.eval("document.querySelector('#copyNegativeDock').hidden"):
@@ -4406,17 +4439,13 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
                 cdp.command("Input.dispatchMouseEvent", {"type": kind, "button": "left", "clickCount": 1, **pos})
 
         # Use a real text entry so reload exercises the persisted route and real data.
-        text_entry = cdp.eval("""(async () => {
-          const {state} = await import('./assets/app/state.js');
-          const {hasEntryImage} = await import('./assets/app/media.js');
-          const {renderList} = await import('./assets/app/masonry.js');
-          const entry = state.list.find(e => !hasEntryImage(e));
-          if (!entry) throw new Error('No accessible text entry for detail regression');
-          state.list = [entry]; renderList({resetScroll:true});
-          return {id:entry.id,title:entry.title};
+        text_entry = cdp.eval("""(() => {
+          const card = document.querySelector('#masonry .card.no-img');
+          if (!card?._entry) throw new Error('No accessible text entry for detail regression');
+          return {id:card._entry.id,title:card._entry.title};
         })()""")
         settle(cdp)
-        click('#masonry .card-title')
+        click('#masonry .card.no-img .card-title')
         wait_for(cdp, "!document.querySelector('#lightbox').hidden", "text detail opens")
         detail_url = cdp.eval('location.href')
         # 底栏放不下中文对照，手机上它留在正向标题栏
@@ -4462,10 +4491,10 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
         # Its keyboard entry works after refresh, and native Space does not scroll the page.
         click('#lightboxClose')
         wait_for(cdp, "document.querySelector('#lightbox').hidden", "text detail closes after reload")
-        text_selector = cdp.eval("""(async () => {
-          const {state} = await import('./assets/app/state.js');
-          const i = state.list.findIndex(e => e.id === __ID__);
-          return '#masonry .card[data-index="' + i + '"] .card-detail-btn';
+        text_selector = cdp.eval("""(() => {
+          const card = [...document.querySelectorAll('#masonry .card.no-img')].find(c => c._entry?.id === __ID__);
+          if (!card) throw Error('Text entry missing after reload');
+          return '#masonry .card[data-index="' + card.dataset.index + '"] .card-detail-btn';
         })()""".replace('__ID__', js_string(text_entry['id'])))
         cdp.eval('document.querySelector(' + js_string(text_selector) + ').focus();true')
         key(' ', 'Space', 32)

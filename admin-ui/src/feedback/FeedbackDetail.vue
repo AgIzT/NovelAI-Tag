@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 
-const props = defineProps({ item: Object, progress: Object, directory: String, link: String });
+const props = defineProps({ item: Object, progress: Object, directory: String, link: String, saving: Boolean });
 const emit = defineEmits(['save', 'copy', 'remove']);
 const reply = defineModel('reply', { type: String, required: true });
 const visible = defineModel('visible', { type: Boolean, required: true });
@@ -53,7 +53,7 @@ const ctx = computed(() => props.item.context || {});
       <button class="btn" @click="emit('copy')">复制</button>
       <button class="btn danger" @click="emit('remove')">永久删除</button>
       <span class="grow"></span>
-      <button class="btn primary" @click="emit('save')">保存</button>
+      <button class="btn primary" :disabled="saving" @click="emit('save')">保存</button>
     </div>
   </section>
 </template>

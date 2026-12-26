@@ -1,0 +1,237 @@
+/* 收藏备份与手动复制兜底弹窗：按需加载，颜色只消费 tokens.css（横幅与外框在 styles.css）。 */
+/* 旧首屏没有外框样式，仍按未带指纹的文件名请求本文件。仅兼容没有等待区的旧壳。 */
+@layer previous-backup {
+  .favorites-backup-mask:not(:has(#favoritesBackupPending)){
+    position:fixed;inset:0;z-index:140;display:grid;place-items:center;
+    padding:10px;box-sizing:border-box;background:var(--mat-scrim);overflow:auto;
+  }
+  .favorites-backup-dialog{
+    position:relative;display:flex;flex-direction:column;width:min(680px,100%);min-width:0;
+    max-height:calc(100dvh - 20px);background:var(--panel);color:var(--text);
+    border-radius:16px;overflow:hidden;
+  }
+  .favorites-backup-header{position:relative;padding:16px 60px 12px 20px}
+  .favorites-backup-close{position:absolute;right:8px;top:8px;width:44px;height:44px}
+}
+.favorites-backup-mask,
+.favorites-backup-mask *{box-sizing:border-box}
+.favorites-backup-mask[hidden],
+.favorites-replace-confirm[hidden],
+.favorites-import-preview[hidden],
+.favorites-backup-error[hidden],
+.favorites-pickup-result[hidden]{display:none!important}
+
+.favorites-backup-body{
+  min-height:0;overflow:auto;overscroll-behavior:contain;padding:18px 24px 10px;
+  scrollbar-width:thin;scrollbar-color:var(--line) transparent;
+}
+.favorites-backup-section{
+  min-width:0;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--card);
+}
+.favorites-backup-section+.favorites-backup-section,
+.favorites-move-section+#favoritesBackupContent,
+#favoritesBackupContent+.favorites-backup-section{margin-top:12px}
+.favorites-backup-section-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.favorites-backup-section-heading>div{min-width:0}
+.favorites-backup-heading-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.favorites-backup-section h3{margin:0;font-size:15px;line-height:1.4}
+.favorites-backup-section-heading p{margin:4px 0 0;color:var(--muted);font-size:12px;line-height:1.55}
+
+/* 按钮的几何、字重、按压与禁用态全部来自 ui-kit.css 的 .panel-action / .bar-btn；
+   本文件只留这个弹窗的排布差异。「确认覆盖」改用 .is-danger 的语义红（不随主题换）。 */
+.favorites-backup-primary{flex:none}
+
+/* 统计格按条目数自动排：只有一项时占满整行，不留半边空格 */
+.favorites-backup-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:9px;margin:14px 0 0}
+.favorites-backup-stats>div{
+  min-width:0;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--tagbg);
+}
+.favorites-backup-stats dt{color:var(--muted);font-size:11px;font-weight:800}
+.favorites-backup-stats dd{margin:3px 0 0;color:var(--muted);font-size:12px}
+.favorites-backup-stats strong{color:var(--text);font-size:21px;line-height:1}
+
+label.favorites-backup-file{
+  min-height:70px;margin-top:13px;padding:12px 14px;border:1.5px dashed var(--accent);border-radius:14px;
+  display:grid;grid-template-columns:38px minmax(0,1fr);grid-template-rows:auto auto;column-gap:11px;
+  align-items:center;background:color-mix(in srgb,var(--accent-soft) 55%,transparent);color:var(--accent);cursor:pointer;
+  transition:background var(--dur-fast),border-color var(--dur-fast),translate var(--dur-fast);
+}
+label.favorites-backup-file:hover{background:var(--accent-soft);translate:0 -1px}
+label.favorites-backup-file>span{
+  grid-row:1 / 3;width:38px;height:38px;display:grid;place-items:center;border-radius:12px;
+  background:var(--accent);color:var(--on-accent);font-size:20px;font-weight:800;
+}
+label.favorites-backup-file b{min-width:0;font-size:13px;line-height:1.35}
+label.favorites-backup-file small{min-width:0;color:var(--muted);font-size:11px;line-height:1.35}
+.favorites-backup-file-input{
+  position:absolute!important;width:1px!important;height:1px!important;margin:-1px!important;padding:0!important;
+  overflow:hidden!important;clip:rect(0 0 0 0)!important;clip-path:inset(50%)!important;
+  white-space:nowrap!important;border:0!important;
+}
+label.favorites-backup-file:has(+ .favorites-backup-file-input:focus-visible){outline:2px solid var(--accent);outline-offset:3px}
+.favorites-transfer{margin-top:11px;border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:10px 11px}
+.favorites-transfer summary{cursor:pointer;color:var(--muted);font-size:12px;font-weight:800}
+.favorites-transfer p{margin:9px 0 7px;color:var(--muted);font-size:11px;line-height:1.55}
+.favorites-transfer textarea{display:block;width:100%;min-height:88px;resize:vertical;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:9px 10px;color:var(--text);font:10px/1.55 var(--font-mono);overflow-wrap:anywhere}
+.favorites-transfer textarea:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
+.favorites-transfer .favorites-backup-secondary{margin-top:8px}
+
+.favorites-import-preview{
+  margin-top:12px;padding:12px;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));
+  border-radius:13px;background:var(--accent-soft);
+}
+.favorites-import-preview h4{margin:0 0 8px;font-size:12px;color:var(--accent)}
+.favorites-import-summary{min-width:0;color:var(--text);font-size:12px;line-height:1.65;overflow-wrap:anywhere}
+.favorites-import-summary:empty::before{content:"正在生成预览…";color:var(--muted)}
+.favorites-import-preview[hidden]+.favorites-restore-modes{display:none}
+.favorites-import-summary>div.favorites-backup-file{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;
+  margin:0 0 8px;padding:8px 9px;border-radius:9px;background:color-mix(in srgb,var(--card) 76%,transparent);
+}
+.favorites-import-summary>div.favorites-backup-file b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.favorites-import-summary>div.favorites-backup-file span{flex:none;color:var(--muted);font-size:11px}
+.favorites-import-summary dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:0}
+.favorites-import-summary dl>div{padding:8px;border-radius:9px;background:color-mix(in srgb,var(--card) 76%,transparent)}
+.favorites-import-summary dt{color:var(--muted);font-size:11px}
+.favorites-import-summary dd{margin:2px 0 0;font-weight:800}
+.favorites-import-summary p{margin:7px 0 0}
+.favorites-import-summary .favorites-backup-stats{margin:0}
+.favorites-backup-stat{
+  min-width:0;padding:9px;border-radius:9px;background:color-mix(in srgb,var(--card) 76%,transparent);
+}
+.favorites-backup-stat b{display:block;font-size:12px}
+.favorites-backup-stat span{display:block;margin-top:3px;color:var(--muted);font-size:11px;line-height:1.55}
+.favorites-backup-warning{color:var(--accent);font-weight:750}
+.favorites-migration-section{
+  border-color:color-mix(in srgb,var(--accent) 28%,var(--line));
+  background:linear-gradient(135deg,color-mix(in srgb,var(--accent-soft) 55%,var(--card)),var(--card));
+}
+.favorites-migration-feedback{margin:10px 0 0;color:var(--accent);font-size:12px;line-height:1.55}
+.favorites-migration-fallback{
+  display:inline-block;margin-top:10px;color:var(--muted);font-size:11.5px;line-height:1.45;text-decoration:underline;
+  text-decoration-color:color-mix(in srgb,var(--muted) 45%,transparent);text-underline-offset:3px;
+}
+.favorites-migration-fallback:hover{color:var(--accent);text-decoration-color:currentColor}
+
+/* 取件码：发送得到一个等宽大字短码，接收只要一个输入框；预览沿用下方恢复区。 */
+.favorites-pickup-result{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:13px;padding:12px 14px;
+  border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));border-radius:13px;background:var(--accent-soft);
+}
+.favorites-pickup-code-wrap{min-width:0}
+.favorites-pickup-code{
+  display:block;color:var(--accent);font:800 26px/1.2 var(--font-mono);letter-spacing:.12em;
+  user-select:all;-webkit-user-select:all;
+}
+.favorites-pickup-expiry{display:block;margin-top:3px;color:var(--muted);font-size:11.5px;line-height:1.45}
+.favorites-pickup-result button{flex:none}
+.favorites-pickup-redeem{margin-top:13px;padding-top:12px;border-top:1px dashed var(--line)}
+.favorites-pickup-redeem label{display:block;margin-bottom:7px;color:var(--muted);font-size:11px;font-weight:800}
+.favorites-pickup-row{display:flex;align-items:stretch;gap:8px}
+.favorites-pickup-input{flex:1;font-family:var(--font-mono);letter-spacing:.08em;text-transform:uppercase}
+.favorites-pickup-input::placeholder{letter-spacing:.08em}
+.favorites-pickup-row button{flex:none}
+
+.favorites-restore-modes{min-width:0;margin:13px 0 0;padding:0;border:0}
+.favorites-restore-modes legend{padding:0;margin-bottom:7px;color:var(--muted);font-size:11px;font-weight:800}
+.favorites-restore-modes label{
+  min-height:58px;display:flex;align-items:flex-start;gap:10px;padding:10px 11px;border:1px solid var(--line);
+  border-radius:12px;background:var(--tagbg);cursor:pointer;
+}
+.favorites-restore-modes label+label{margin-top:7px}
+.favorites-restore-modes label:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.favorites-restore-modes input{flex:none;width:18px;height:18px;margin:2px 0 0;accent-color:var(--accent)}
+.favorites-restore-modes span{min-width:0}
+.favorites-restore-modes b{display:block;font-size:12.5px;color:var(--text)}
+.favorites-restore-modes small{display:block;margin-top:3px;color:var(--muted);font-size:11px;line-height:1.45}
+
+.favorites-backup-footer{
+  flex:none;display:flex;align-items:center;justify-content:space-between;gap:14px;
+  min-height:68px;padding:11px 24px;border-top:1px solid var(--line);
+  background:var(--panel);-webkit-backdrop-filter:none;backdrop-filter:none;
+}
+.favorites-backup-feedback{min-width:0;flex:1}
+.favorites-backup-error,
+.favorites-backup-status{margin:0;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.favorites-backup-error{color:var(--red);font-weight:750}
+.favorites-backup-status{color:var(--muted)}
+.favorites-backup-error:not([hidden])+.favorites-backup-status{margin-top:3px}
+
+.favorites-replace-confirm{
+  position:absolute;inset:0;z-index:3;display:grid;place-items:center;padding:24px;
+  background:var(--mat-frost-bg);-webkit-backdrop-filter:var(--mat-frost-filter);backdrop-filter:var(--mat-frost-filter);
+}
+.favorites-replace-card{
+  width:min(430px,100%);padding:22px;border:1px solid color-mix(in srgb,var(--red) 38%,var(--line));
+  border-radius:18px;background:var(--card);box-shadow:var(--popover-shadow);text-align:center;
+}
+.favorites-replace-mark{
+  display:grid;place-items:center;width:44px;height:44px;margin:0 auto 12px;border-radius:14px;
+  background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--red);font-size:22px;font-weight:900;
+}
+.favorites-replace-card h3{margin:0;font-size:17px}
+.favorites-replace-card p{margin:8px 0 0;color:var(--muted);font-size:12.5px;line-height:1.65;overflow-wrap:anywhere}
+.favorites-replace-actions{display:flex;justify-content:center;gap:9px;margin-top:18px}
+
+/* 全部收藏结果栏入口：场景内一级操作；普通法典隐藏，移动端单独占一行。 */
+/* 场景内一级操作：形制仍是 .bar-btn，只把底色抬成 accent 淡底以示强调。 */
+.favorites-view-backup-icon{width:16px;height:16px;flex:none}
+
+/* 社区绘集结果栏入口；独立一行容器可换行，不占顶栏空间。 */
+.community-result-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:2px 0 14px;
+}
+.community-result-row .result-bar{min-width:0;flex:1 1 220px;margin:0}
+
+/* 自动复制被浏览器拒绝时，两页共用的可访问手动复制兜底。 */
+.clipboard-fallback-dialog{width:min(640px,100%)}
+.clipboard-fallback-body{padding-bottom:20px}
+.clipboard-fallback-text{
+  display:block;width:100%;min-height:220px;resize:vertical;padding:14px 16px;
+  border:1px solid var(--line);border-radius:13px;outline:0;background:var(--tagbg);color:var(--text);
+  font-family:var(--font-prompt);font-size:12px;line-height:1.7;white-space:pre-wrap;
+  user-select:text;-webkit-user-select:text;
+}
+.clipboard-fallback-text:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-glow)}
+.clipboard-fallback-actions{display:flex;align-items:center;gap:8px}
+.clipboard-fallback-footer{justify-content:flex-end}
+.clipboard-fallback-footer .favorites-backup-status{margin-right:auto}
+
+/* 与全站手机断点一致：600px 起贴底；底边让出手势条 */
+@media(max-width:600px){
+  .favorites-backup-body{padding:13px 14px 8px}
+  .favorites-backup-section{padding:13px}
+  .favorites-backup-section-heading{gap:9px}
+  .favorites-backup-section-heading .favorites-backup-primary{padding-inline:11px}
+  .favorites-backup-section-heading{flex-direction:column}
+  .favorites-backup-heading-actions{width:100%;justify-content:stretch}
+  .favorites-backup-heading-actions button{flex:1}
+  .favorites-pickup-result{align-items:stretch;flex-direction:column;gap:9px}
+  .favorites-pickup-code{font-size:24px}
+  .favorites-backup-footer{align-items:stretch;flex-direction:column;gap:7px;padding:10px 14px}
+  .favorites-backup-footer .favorites-backup-primary{width:100%}
+  /* 还没读到备份（没有预览、没有提示）时，灰着的「恢复收藏」底栏不占地方 */
+  #favoritesBackupPanel:has(#favoritesImportPreview[hidden]) .favorites-backup-footer:has(#favoritesRestoreBtn:disabled):has(#favoritesBackupError[hidden]):has(#favoritesBackupStatus:empty){display:none}
+  .clipboard-fallback-text{min-height:180px}
+  .clipboard-fallback-actions{width:100%;display:grid;grid-template-columns:1fr 1fr}
+  .clipboard-fallback-footer .favorites-backup-status{text-align:center;margin-right:0}
+  .favorites-replace-confirm{padding:14px}
+  .favorites-replace-card{padding:19px 15px}
+  .favorites-replace-actions{flex-direction:column}
+  .favorites-replace-actions button{width:100%}
+}
+
+@media(max-width:390px){
+  label.favorites-backup-file{grid-template-columns:34px minmax(0,1fr);column-gap:9px;padding-inline:10px}
+  label.favorites-backup-file>span{width:34px;height:34px}
+  .favorites-import-summary>div.favorites-backup-file{align-items:flex-start;flex-direction:column;gap:2px}
+  .favorites-backup-stats{gap:7px}
+  .favorites-backup-stats>div{padding:9px}
+  .favorites-backup-stats strong{font-size:19px}
+}
+
+@media(prefers-reduced-motion:reduce){
+  .favorites-backup-mask,
+  .favorites-backup-dialog,
+  label.favorites-backup-file{transition:none!important}
+}

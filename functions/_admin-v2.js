@@ -4,19 +4,21 @@
 // submissions / feedback 表；账号在 USER_DB，两个库不跨库联查，先查一边再拿 id 去另一边。
 
 import {
-  COMMUNITY_STATUSES, COMMUNITY_CATEGORIES, normalizeCommunityRecord, toAdminEntry, communityDuplicateHints, validId,
+  COMMUNITY_STATUSES, COMMUNITY_CATEGORIES, normalizeCommunityRecord, toAdminEntry, toEntry, communityDuplicateHints, validId,
   resolveCommunityCategory, normCategoryName, categoryQueryValues,
 } from './_lib.js';
 import { normalizeEmail, emailHash, accountsReady, uidRange, readMailUsage } from './_account.js';
 import { effectiveDisplayName, validateDisplayName } from '../site/assets/app/account-profile.js';
 import { wishWindow } from './_birthday_wishes.js';
 import { linkSubmissions, attachAdminAuthors } from './_account-submissions.js';
-import { communityLikesAvailable, getCommunityLikesStats } from './_engagements.js';
+import { communityLikesAvailable, getCommunityLikesStats, rateIdentifier, verifyIdentifier } from './_engagements.js';
+import { reviewVersion } from './_admin-community.js';
 import { moderationStatus } from './_community-moderation.js';
 import { readTopic, invalidateCommunityPublicCache } from './_community-hub.js';
 import { listAmendmentRecords } from './_store.js';
 import { readAmendmentSettings } from './_community-amendment.js';
 import { mergeLock } from './_community-merge.js';
+import { filterReturnSources } from './_community-return-sources.js';
 
 export const PAGE_SIZE = 60;
 const ACCOUNT_PAGE = 50;
@@ -86,7 +88,7 @@ export async function decorate(env, items) {
 // 行 → 规范化记录。重复图提示要用记录里的 contentHash，toAdminEntry 之后就没有了，所以分两步。
 function rowRecord(row) {
   const record = parse(row.record);
-  return record ? normalizeCommunityRecord(record, row.status) : null;
+  return record ? { ...normalizeCommunityRecord(record, row.status), reviewVersion: reviewVersion(row) } : null;
 }
 
 function toItem(env, rec) {
@@ -180,7 +182,7 @@ export async function listSubmissions(env, filters) {
     ? `SELECT COUNT(*) AS n, SUM(featured) AS featured, SUM(nominate) AS nominate FROM submissions WHERE ${scope}`
     : `SELECT COUNT(*) AS n FROM submissions WHERE ${condition}`;
   const [page, total, counts] = await db(env).batch([
-    db(env).prepare(`SELECT id, status, record${likeField} FROM submissions WHERE ${condition} ${order} LIMIT ? OFFSET ?`)
+    db(env).prepare(`SELECT id, status, revision, record${likeField} FROM submissions WHERE ${condition} ${order} LIMIT ? OFFSET ?`)
       .bind(...binds, ...search.binds, filters.limit, filters.offset),
     db(env).prepare(totals).bind(...binds, ...search.binds),
     db(env).prepare('SELECT status, COUNT(*) AS n FROM submissions WHERE purged_at = 0 GROUP BY status'),
@@ -237,7 +239,7 @@ export async function listAiResults(env, filters) {
   const base = `purged_at = 0 AND ${AI_CHECKED} >= ?`;
   const d = db(env);
   const [page, ...counts] = await d.batch([
-    d.prepare(`SELECT id, status, record FROM submissions WHERE ${base} AND ${AI_VIEW_SQL[filters.view]}
+    d.prepare(`SELECT id, status, revision, record FROM submissions WHERE ${base} AND ${AI_VIEW_SQL[filters.view]}
       ORDER BY ${AI_CHECKED} DESC, id LIMIT ? OFFSET ?`).bind(filters.since, filters.limit, filters.offset),
     ...AI_VIEWS.map(view => d.prepare(`SELECT COUNT(*) AS n FROM submissions WHERE ${base} AND ${AI_VIEW_SQL[view]}`).bind(filters.since)),
   ]);
@@ -281,15 +283,52 @@ function statusCounts(rows) {
   return counts;
 }
 
-export async function readSubmission(env, id) {
+export async function readSubmission(env, id, checkPublic = false) {
   if (!validId(id)) return null;
-  const row = await db(env).prepare('SELECT id, status, record FROM submissions WHERE id = ? AND purged_at = 0').bind(id).first();
+  const row = await db(env).prepare('SELECT id, status, record, revision FROM submissions WHERE id = ? AND purged_at = 0').bind(id).first();
   if (!row) return null;
   const rec = rowRecord(row);
   if (!rec) return null;
   const items = (await withHints(env, [rec], row.status)).map(record => toItem(env, record));
   const [item] = await decorate(env, items);
-  return { item, duplicates: await duplicateTitles(env, items) };
+  const result = { item, duplicates: await duplicateTitles(env, items) };
+  if (checkPublic) result.publicSynced = (await syncedIds(env, [row])).includes(id);
+  return result;
+}
+
+// 只在保存结果不明时读取汇总，整批共用一次 R2。公开稿比对完整投影，非公开稿确认没有残留。
+async function syncedIds(env, rows) {
+  const snapshot = await env.STRINGS_BUCKET.get('community/community.json');
+  const { entries, entryAliases } = snapshot ? await snapshot.json() : { entries: [] };
+  if (!Array.isArray(entries)) return [];
+  const projected = new Map();
+  for (const row of rows) {
+    const record = parse(row.record);
+    if (record && !record.withdrawnAt && row.status === 'approved') projected.set(row.id, toEntry(env, record));
+  }
+  // 和公开汇总一样过滤已失效、被合并或不在同区的返图来源。保留原始快照用于比对。
+  const byId = new Map(entries.map(item => [item.id, item]));
+  if ([...projected.values()].some(item => item.returnSourceIds)) {
+    filterReturnSources(entries.map(item => projected.get(item.id) || { ...item }), entryAliases);
+  }
+  return rows.filter(row => {
+    if (row.status !== 'approved') return !byId.has(row.id);
+    return projected.has(row.id) && JSON.stringify(byId.get(row.id)) === JSON.stringify(projected.get(row.id));
+  }).map(row => row.id);
+}
+
+export async function readReviewResults(env, ids) {
+  const wanted = [...new Set(ids)];
+  if (!wanted.length || wanted.length > 100 || !wanted.every(validId)) throw Object.assign(new Error('投稿编号无效'), { status: 400 });
+  const rows = [];
+  for (const part of chunks(wanted)) {
+    const result = await db(env).prepare(`SELECT id, status, record, revision FROM submissions
+      WHERE purged_at = 0 AND id IN (${part.map(() => '?').join(', ')})`).bind(...part).all();
+    rows.push(...result.results);
+  }
+  const items = await decorate(env, rows.map(row => adminItem(env, row)));
+  const seen = new Set(rows.map(row => row.id));
+  return { items, publicSynced: await syncedIds(env, rows), missing: wanted.filter(id => !seen.has(id)) };
 }
 
 /* ---- 总览 ---- */
@@ -420,9 +459,28 @@ export async function lookupAccount(env, query) {
 
 const publicAccount = ({ userId, ...account }) => account;
 
+// 号码会复用。确认标识只在后台短期有效，绑定当时看到的账号资料、内部身份和当前目录。
+const ACCOUNT_CONFIRMATION = 'admin-account-confirm-v1';
+const confirmationData = (env, account, expires) => JSON.stringify([catalog(env), account, expires]);
+async function confirmedAccount(env, account) {
+  const result = publicAccount(account);
+  if (account.deleting || !account.uid) return result;
+  const expires = Date.now() + 15 * 60 * 1000;
+  const proof = await rateIdentifier(env.ACCOUNT_SECRET, ACCOUNT_CONFIRMATION, confirmationData(env, account, expires));
+  return { ...result, confirmation: expires + '.' + proof };
+}
+
+async function requireConfirmation(env, account, confirmation) {
+  const match = /^(\d{13})\.([a-zA-Z0-9_-]{43})$/.exec(String(confirmation || ''));
+  if (!match || Number(match[1]) <= Date.now() || !await verifyIdentifier(env.ACCOUNT_SECRET, ACCOUNT_CONFIRMATION,
+    confirmationData(env, account, Number(match[1])), match[2])) {
+    throw uidError('账号已变化或确认已过期，请重新选择账号并确认', 409);
+  }
+}
+
 // 全部账号：新注册的在前，一页 50 个。q 按名称包含查，也认 UID（含「用户 #UID」）和完整邮箱；
 // 默认名称没有存进库，「用户」两个字查不出没起名的账号，要查就输 UID。
-export async function listAccounts(env, { q = '', offset = 0, limit = ACCOUNT_PAGE } = {}) {
+export async function listAccounts(env, { q = '', offset = 0, limit = ACCOUNT_PAGE, confirm = false } = {}) {
   const users = userDb(env);
   if (!users || !accountsReady(env)) return { enabled: false, items: [], total: 0, nextOffset: null };
   const text = String(q || '').trim().slice(0, 80);
@@ -445,7 +503,10 @@ export async function listAccounts(env, { q = '', offset = 0, limit = ACCOUNT_PA
     users.prepare(`SELECT COUNT(*) AS n ${ACCOUNT_FROM}${filter}`).bind(...binds),
   ]);
   const total = num(count.results[0]?.n);
-  const items = rows.results.map(row => ({ ...publicAccount(accountFromRow(row)), owned: num(row.owned) }));
+  const items = await Promise.all(rows.results.map(async row => {
+    const account = accountFromRow(row);
+    return { ...(confirm ? await confirmedAccount(env, account) : publicAccount(account)), owned: num(row.owned) };
+  }));
   return { enabled: true, items, total, nextOffset: start + items.length < total ? start + items.length : null };
 }
 
@@ -488,7 +549,7 @@ export async function uidStatus(env, uid, wanted) {
 }
 
 // 改号。reuse：后台已经看到「以前有人用过」，仍然要用。换下来的旧号由触发器记进 retired_numbers。
-export async function changeUid(env, uid, wanted, { reuse = false } = {}) {
+export async function changeUid(env, uid, wanted, { reuse = false, confirmation } = {}) {
   const status = await checkUid(env, uid, wanted);
   const { account } = status.found;
   const { to } = status;
@@ -497,6 +558,7 @@ export async function changeUid(env, uid, wanted, { reuse = false } = {}) {
   if (status.state === 'same') throw uidError(`现在就是 UID ${to}`, 400);
   if (status.state === 'taken') throw uidError(`UID ${to} 已有人在用`, 409);
   if (status.state === 'used' && !reuse) throw uidError(`UID ${to} 以前有人用过，确认后再改`, 409);
+  await requireConfirmation(env, account, confirmation);
   const users = userDb(env);
   // 核对和改号在同一句里：期间号被占、账号又改过号或开始注销，就一行也不改。
   const { results } = await users.prepare(`UPDATE account_numbers SET uid = ? WHERE user_id = ? AND uid = ?
@@ -519,7 +581,7 @@ export async function accountDetail(env, query) {
   `).bind(found.account.userId, catalog(env)).all();
   const rows = new Map();
   for (const part of chunks(links.map(link => link.id))) {
-    const { results } = await db(env).prepare(`SELECT id, status, record FROM submissions WHERE purged_at = 0 AND id IN (${part.map(() => '?').join(', ')})`)
+    const { results } = await db(env).prepare(`SELECT id, status, record, revision FROM submissions WHERE purged_at = 0 AND id IN (${part.map(() => '?').join(', ')})`)
       .bind(...part).all();
     for (const row of results) rows.set(row.id, row);
   }
@@ -528,13 +590,13 @@ export async function accountDetail(env, query) {
     const item = row ? adminItem(env, row) : null;
     return { ...(item ? summaryItem(item) : { id: link.id, title: '', status: 'purged' }), via: String(link.via), linkedAt: num(link.linked_at) };
   });
-  return { account: publicAccount(found.account), submissions };
+  return { account: await confirmedAccount(env, found.account), submissions };
 }
 
 // 列表、关联对话框、账号页只要这些字段。
 function summaryItem(item) {
   const cover = item.images[item.coverIndex] || item.images[0] || null;
-  return { id: item.id, title: item.title, status: item.status, submitter: item.submitter, authorUrl: item.authorUrl,
+  return { id: item.id, title: item.title, status: item.status, reviewVersion: item.reviewVersion, submitter: item.submitter, authorUrl: item.authorUrl,
     category: item.category, nsfw: item.nsfw, createdAt: item.createdAt, withdrawnAt: Number(item.withdrawnAt) || 0,
     anonymizedAt: Number(item.anonymizedAt) || 0, hasOwnerToken: item.hasOwnerToken,
     ...(item.anonymous ? { anonymous: true } : {}), ...(item.accountByline === true ? { accountByline: true } : {}),
@@ -543,7 +605,7 @@ function summaryItem(item) {
 
 export async function linkCandidates(env, query) {
   const search = searchClause(String(query || '').trim().slice(0, 80));
-  const { results } = await db(env).prepare(`SELECT id, status, record FROM submissions
+  const { results } = await db(env).prepare(`SELECT id, status, record, revision FROM submissions
     WHERE purged_at = 0 AND status <> 'deleted'${search.sql} ORDER BY created_at ASC, id LIMIT 300`).bind(...search.binds).all();
   const items = await decorate(env, results.map(row => adminItem(env, row)).filter(Boolean).map(summaryItem));
   items.sort((a, b) => (a.owner ? 1 : 0) - (b.owner ? 1 : 0) || a.createdAt - b.createdAt);
@@ -579,20 +641,49 @@ export async function search(env, query) {
 
 const linkError = (message, status) => Object.assign(new Error(message), { status });
 
-export async function linkToAccount(env, uid, ids) {
+async function linkRows(env, ids, includeRecord = false) {
+  const rows = new Map();
+  for (const part of chunks(ids)) {
+    const { results } = await db(env).prepare(`SELECT id, title, revision${includeRecord ? ', status, record' : ''} FROM submissions
+      WHERE purged_at = 0 AND id IN (${part.map(() => '?').join(', ')})`)
+      .bind(...part).all();
+    for (const row of results) rows.set(row.id, row);
+  }
+  return rows;
+}
+
+// 游客稿关联或解除后，署名可能从匿名变成账号名，也可能保留原署名。按后台列表的相同规则投影。
+async function linkAuthors(env, rows) {
+  const items = [...rows.values()].map(row => adminItem(env, row)).filter(Boolean);
+  return Object.fromEntries((await attachAdminAuthors(env, items)).map(item => [item.id, {
+    reviewVersion: item.reviewVersion, authorUid: item.authorUid || null, anonymous: !!item.anonymous,
+    submitter: item.submitter || '', authorUrl: item.authorUrl || '', authorAvatar: item.authorAvatar || '',
+  }]));
+}
+
+// 两个 D1 库不能共用事务。只补偿本次 INSERT RETURNING 的行，完整比对当时写入的每一列。
+async function undoLinks(env, account, receipts, ids) {
+  if (!ids.length) return;
+  const users = userDb(env);
+  try {
+    await users.batch(ids.map(id => users.prepare(`DELETE FROM submission_owners WHERE submission_id = ? AND user_id = ?
+      AND via = 'admin' AND linked_at = ? AND catalog IS ?`).bind(id, account.userId, receipts.get(id).linkedAt, catalog(env))));
+    await invalidateCommunityPublicCache(env);
+  } catch {
+    throw linkError('关联已变化，自动撤回结果未确认，请刷新核对稿件和账号归属', 503);
+  }
+}
+
+export async function linkToAccount(env, uid, ids, { confirmation, expectedReviewVersions } = {}) {
   const found = await lookupAccount(env, String(uid));
   if (!found.account) throw linkError(found.miss, 404);
   const account = found.account;
   if (account.deleting) throw linkError('账号正在注销，不能关联', 409);
   const wanted = [...new Set(ids.map(String))].filter(validId).slice(0, 50);
   if (!wanted.length) throw linkError('选择要关联的投稿', 400);
-  const rows = new Map();
-  for (const part of chunks(wanted)) {
-    const { results } = await db(env).prepare(`SELECT id, title FROM submissions WHERE purged_at = 0 AND id IN (${part.map(() => '?').join(', ')})`)
-      .bind(...part).all();
-    for (const row of results) rows.set(row.id, row);
-  }
+  await requireConfirmation(env, account, confirmation);
   const before = await ownersFor(env, wanted);
+  const rows = await linkRows(env, wanted);
   const blocked = [];
   const eligible = [];
   for (const id of wanted) {
@@ -600,29 +691,57 @@ export async function linkToAccount(env, uid, ids) {
     if (!rows.has(id)) blocked.push({ id, reason: 'missing', message: '投稿不存在或已永久删除' });
     else if (owner && owner.uid !== account.uid) blocked.push({ id, reason: 'other', message: `已在 UID ${owner.uid ?? '?'} 下，先解除才能改` });
     else if (owner) blocked.push({ id, reason: 'already', message: '已在这个账号下' });
+    else if (expectedReviewVersions?.[id] !== reviewVersion(rows.get(id))) throw linkError('投稿已变化，请重新选择投稿并确认', 409);
     else eligible.push(id);
   }
-  const after = eligible.length ? await linkSubmissions(env, eligible, account.userId, 'admin') : new Map();
+  const receipts = new Map();
+  let current, owners;
+  try {
+    await linkSubmissions(env, eligible, account.userId, 'admin', account.uid, receipts);
+    current = await linkRows(env, wanted, true);
+    owners = await ownersFor(env, wanted);
+  } catch {
+    // 提交后丢回执、核对中断时，不能推断哪些行可以撤回，也不能自动补写。
+    await invalidateCommunityPublicCache(env).catch(() => {});
+    throw linkError('关联结果未确认，请刷新账号归属再操作', 503);
+  }
   const linked = [];
+  const stale = [];
   for (const id of eligible) {
-    if (after.get(id) === account.userId) linked.push(id);
-    else blocked.push({ id, reason: after.has(id) ? 'other' : 'deleting', message: after.has(id) ? '刚被别的账号认领' : '账号正在注销，不能关联' });
+    const owner = owners.get(id);
+    const receipt = receipts.get(id);
+    if (!receipt && owner?.uid === account.uid) blocked.push({ id, reason: 'already', message: '已在这个账号下' });
+    else if (!receipt && owner) blocked.push({ id, reason: 'other', message: '刚被别的账号认领' });
+    else if (receipt && current.get(id)?.revision === rows.get(id).revision && owner?.uid === account.uid
+      && !owner.deleting && owner.via === 'admin' && owner.linkedAt === receipt.linkedAt) linked.push(id);
+    else {
+      if (receipt) stale.push(id);
+      blocked.push({ id, reason: 'changed', message: '投稿或账号已变化，请刷新后重新确认' });
+    }
+  }
+  if (stale.length) {
+    await undoLinks(env, account, receipts, stale);
+    owners = await ownersFor(env, wanted);
   }
   return { account: publicAccount(account), linked, blocked, titles: Object.fromEntries([...rows].map(([id, row]) => [id, row.title])),
-    owners: Object.fromEntries(await ownersFor(env, wanted)) };
+    owners: Object.fromEntries(owners), authors: await linkAuthors(env, current) };
 }
 
-export async function unlinkFromAccount(env, uid, id) {
+export async function unlinkFromAccount(env, uid, id, confirmation) {
   if (!validId(String(id || ''))) throw linkError('无效的投稿 id', 400);
   const found = await lookupAccount(env, String(uid));
   if (!found.account) throw linkError(found.miss, 404);
   if (found.account.deleting) throw linkError('账号正在注销，等注销处理完再改', 409);
+  await requireConfirmation(env, found.account, confirmation);
   const { results } = await userDb(env).prepare(`DELETE FROM submission_owners WHERE submission_id = ? AND user_id = ?
-    AND (catalog IS NULL OR catalog = ?) RETURNING submission_id`).bind(id, found.account.userId, catalog(env)).all();
+    AND (catalog IS NULL OR catalog = ?)
+    AND EXISTS (SELECT 1 FROM account_numbers WHERE user_id = submission_owners.user_id AND uid = ?)
+    AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = submission_owners.user_id)
+    RETURNING submission_id`).bind(id, found.account.userId, catalog(env), found.account.uid).all();
   if (!results.length) throw linkError('这篇投稿不在这个账号下', 404);
   await invalidateCommunityPublicCache(env);
-  const title = await db(env).prepare('SELECT title FROM submissions WHERE id = ?').bind(id).first('title');
-  return { account: publicAccount(found.account), id, title: String(title || '') };
+  const current = await linkRows(env, [id], true);
+  return { account: publicAccount(found.account), id, title: String(current.get(id)?.title || ''), authors: await linkAuthors(env, current) };
 }
 
 /* ---- 征集话题 ---- */

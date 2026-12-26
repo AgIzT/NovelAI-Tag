@@ -1,5 +1,5 @@
-import { state } from './state.js';
-import { renderHistoryPanel, saveRecentEntries } from './history.js';
+import { renderHistoryPanel, clearRecentEntries } from './history.js';
+import { toast } from './feedback.js';
 import { bindBackdropDismiss, closeMask, configureMask, focusFirstIn, openMask, trapFocus } from './modal.js';
 
 export function bindRecentClearConfirm(mask, historyPanel) {
@@ -20,12 +20,17 @@ export function bindRecentClearConfirm(mask, historyPanel) {
 
   clear.onclick = () => openMask(mask, clear);
   cancel.onclick = dismiss;
-  confirm.onclick = () => {
-    if (!mask.classList.contains('show')) return;
-    state.recentEntries = [];
-    saveRecentEntries();
+  confirm.onclick = async () => {
+    if (!mask.classList.contains('show') || confirm.disabled) return;
+    confirm.disabled = true;
+    const saved = await clearRecentEntries();
+    if (!saved) {
+      confirm.disabled = false;
+      toast('浏览记录未清空，请检查本机存储后重试', '!');
+      return;
+    }
     renderHistoryPanel();
-    dismiss();
+    if (mask.classList.contains('show')) dismiss();
   };
   bindBackdropDismiss(mask, dismiss);
   mask.onkeydown = event => trapFocus(event, mask);

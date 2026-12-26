@@ -13,6 +13,13 @@ const SITE = join(ROOT, 'site');
 const html = readFileSync(join(SITE, 'index.html'), 'utf8');
 const record = JSON.parse(readFileSync(join(SITE, 'assets/dist.json'), 'utf8'));
 
+// 按需脚本和样式都与本页版本绑定。首屏预热与点击后的请求使用同一份映射。
+for (const style of record.linked.filter(name => name.endsWith('.css'))) {
+  const versioned = record.panelStyles?.[style];
+  assert.ok(versioned && record.files[versioned], style + ' 没有随页面版本保留');
+  assert.ok(html.includes(`content="assets/${style}" data-src="assets/dist/${versioned}"`), style + ' 版本映射缺失');
+}
+
 // 常驻账号入口和按需面板分开。只核对在用版本，旧标签页保留的历史产物不计入。
 for (const name of ['account', 'composer', 'my-submissions', 'favorites', 'backup', 'relay', 'hub', 'report', 'blocking', 'vue-runtime']) {
   assert.ok(record.modules.includes('community/generated/' + name + '.js'), name + ' 缺少模块记录');
@@ -91,6 +98,20 @@ try {
   assert.ok(next.styleCore in restyled.retired);
   assert.ok(readFileSync(join(site, 'index.html'), 'utf8').includes(`content="${restyled.version}"`));
   assert.deepEqual(readdirSync(dist).filter(name => name.endsWith('.js')).sort(), beforeJs);
+  assert.equal(build('--check').status, 0);
+
+  // 只换懒加载样式时保留旧页面需要的文件，首屏不为此引入新脚本。
+  const target = 'favorites-backup.css';
+  const oldStyle = restyled.panelStyles[target];
+  writeFileSync(join(site, 'assets', target), '.test-change{color:red}\n');
+  assert.equal(build('--check').status, 1);
+  done = build();
+  assert.equal(done.status, 0, done.stderr);
+  const lazy = JSON.parse(readFileSync(recordFile, 'utf8'));
+  assert.notEqual(lazy.panelStyles[target], oldStyle);
+  assert.ok(oldStyle in lazy.retired);
+  assert.ok(existsSync(join(dist, oldStyle)));
+  assert.equal(lazy.main, restyled.main);
   assert.equal(build('--check').status, 0);
 
   // 源码改了没重新打包，核对必须拦下。

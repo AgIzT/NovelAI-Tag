@@ -106,6 +106,8 @@ async function setup(initialLibrary, localEdition = false, overrides = {}) {
   const libraryStore = store.createLibraryStore({ getStorage: () => storage, getLocks: () => null, eventTarget: null, getCodexes: () => codexes });
   const adapter = backupStore.createFavoritesBackupStore(libraryStore);
   globalThis.__backupUiModules = {
+    './vue-panel.js': await import('../site/assets/app/vue-panel.js'),
+    './page-version.js': { toastLoadFailure() {} },
     './site-analytics.js': siteAnalytics,
     './lazy-styles.js': { isFavoritesBackupStylesReady: () => true, loadFavoritesBackupStyles: async () => true },
     './feedback.js': { toast() {} },
@@ -118,7 +120,7 @@ async function setup(initialLibrary, localEdition = false, overrides = {}) {
       closeMask: panel => { panel.hidden = true; panel.onClose?.(); }, trapFocus() {}, bindBackdropDismiss() {},
     },
     './browser-history.js': {
-      closeHistoryLayer: () => false, forgetHistoryLayer() {}, openHistoryLayer() {}, registerHistoryLayer() {},
+      closeHistoryLayer: () => false, forgetHistoryLayer() {}, discardHistoryLayer() {}, openHistoryLayer() {}, registerHistoryLayer() {},
       isRestoringHistory: () => false, topHistoryLayerId: () => '', goBackFrom: () => false,
     },
     './favorites-origin-migration.js': { setupFavoritesOriginMigration() {} },
@@ -137,8 +139,7 @@ async function setup(initialLibrary, localEdition = false, overrides = {}) {
   const entry = entrySource.replace('"./vue-runtime.js"', JSON.stringify(runtime))
     .replace('"../../app/favorites-backup-controller.js"', JSON.stringify(inline(rewrite(controllerSource))));
   const rewritten = rewrite(source)
-    .replace("import('../community/generated/backup.js')", 'import(' + JSON.stringify(inline(entry)) + ')')
-    .replace("import('../community/generated/vue-runtime.js')", 'import(' + JSON.stringify(runtime) + ')');
+    .replace("import('../community/generated/backup.js')", 'import(' + JSON.stringify(inline(entry)) + ')');
   assert.doesNotMatch(rewritten, /^import /m);
   const ui = await import(inline(rewritten));
   ui.setupFavoritesBackup({ getCodexes: async () => codexes, localEdition });
@@ -148,6 +149,38 @@ async function setup(initialLibrary, localEdition = false, overrides = {}) {
   return { storage, doc: currentDoc, libraryStore, blobs, waitIdle, async importText(text) { currentDoc.nodes.get('favoritesImportText').value = text; await currentDoc.nodes.get('favoritesImportTextBtn').fire('click'); } };
 }
 const make = keys => library.migrateV1Favorites(keys, { codexes });
+
+// 返回覆盖确认，改用合并后再前进，不能恢复一个没有确认窗口的历史层。
+{
+  const discarded = [];
+  let layer;
+  const ctx = await setup(make(['alpha:a']), false, {
+    './browser-history.js': {
+      closeHistoryLayer: () => false, forgetHistoryLayer() {}, openHistoryLayer() {},
+      registerHistoryLayer(id, handlers) { if (id === 'favorites-replace-confirm') layer = handlers; },
+      discardHistoryLayer(id) { discarded.push(id); },
+      isRestoringHistory: () => false, topHistoryLayerId: () => '', goBackFrom: () => false,
+    },
+  });
+  await ctx.importText(backupStore.serializeLibraryFavorites({ library: make(['alpha:b']), codexes }));
+  const choose = async i => {
+    ctx.doc.modes[0].checked = i === 0;
+    ctx.doc.modes[1].checked = i === 1;
+    await ctx.doc.modes[i].fire('change');
+  };
+  await choose(1);
+  await ctx.doc.nodes.get('favoritesRestoreBtn').fire('click');
+  assert.ok(layer.isOpen());
+  layer.close();
+  layer.open();
+  assert.ok(layer.isOpen(), '有效的确认仍可正常前进');
+  layer.close();
+  await choose(0);
+  layer.open();
+  assert.equal(layer.isOpen(), false);
+  assert.deepEqual(discarded, ['favorites-replace-confirm']);
+  assert.ok(!library.libraryKeys(ctx.libraryStore.librarySnapshot()).includes('alpha:b'));
+}
 
 // 只读计数命中也要拿锁。锁排队中原文、书目别名、迁移记账变化时不得复用。
 {
@@ -382,6 +415,18 @@ const serialize = value => backupStore.serializeLibraryFavorites({ library: valu
   const recovery = JSON.parse(await broken.blobs.get(broken.doc.downloads[0].href).text());
   assert.equal(recovery.communityRaw, null);
 }
+// 离线版空备份保留社区项，但仍须明确提示会清空全部本地收藏，成功后本地数为 0。
+{
+  const ctx = await setup(make(['alpha:a']), true);
+  await ctx.importText(serialize(make([])));
+  ctx.doc.modes[0].checked = false; ctx.doc.modes[1].checked = true;
+  await ctx.doc.modes[1].fire('change');
+  await ctx.doc.nodes.get('favoritesRestoreBtn').fire('click');
+  assert.match(ctx.doc.nodes.get('favoritesReplaceMessage').textContent, /清空全部本地法典收藏/);
+  await ctx.doc.nodes.get('favoritesReplaceConfirmBtn').fire('click'); await ctx.waitIdle();
+  assert.match(ctx.doc.nodes.get('favoritesBackupStatus').textContent, /本地法典收藏 0 条/);
+  assert.deepEqual(library.libraryKeys(ctx.libraryStore.librarySnapshot()), ['community:community-before']);
+}
 // 取件码往返：A 设备生成，B 设备取件后走同一套预览与合并；同码不能再取。
 {
   const sender = await setup(make(['alpha:a', 'alpha:b']));
@@ -414,6 +459,87 @@ const serialize = value => backupStore.serializeLibraryFavorites({ library: valu
   await late.doc.nodes.get('favoritesPickupRedeemBtn').fire('click'); await late.waitIdle();
   assert.match(late.doc.nodes.get('favoritesBackupError').textContent, /已被取用，在原设备重新生成/);
   assert.equal(late.doc.nodes.get('favoritesImportPreview').hidden, true);
+}
+
+// 同源换号后，旧取件码、粘贴内容和恢复确认均不可留给下一个账号。
+{
+  const ctx = await setup(make(['alpha:owner-a']), false, {
+    './favorites-pickup.js': { ...pickupModule, createPickup: async () => ({ code: 'TEST-ABCD', expiresAt: Date.now() + 50000 }) },
+  });
+  const node = id => ctx.doc.nodes.get(id);
+  await node('favoritesPickupCreateBtn').fire('click');
+  await ctx.importText(serialize(make(['alpha:old-private'])));
+  node('favoritesPickupInput').value = 'TEST-ABCD';
+  assert.equal(node('favoritesPickupResult').hidden, false);
+  assert.equal(node('favoritesImportPreview').hidden, false);
+  const key = 'fadian-account-hint';
+  ctx.storage.setItem(key, JSON.stringify({ id: 'user-b' }));
+  for (const fn of window.handlers.get('storage')) fn({ key, storageArea: ctx.storage });
+  await tick();
+  assert.equal(node('favoritesPickupResult').hidden, true, '换号时仍可见旧取件码');
+  assert.equal(node('favoritesPickupInput').value, '');
+  assert.equal(node('favoritesImportPreview').hidden, true);
+  assert.equal(node('favoritesImportText').value, '');
+  assert.equal(node('favoritesBackupPanel').hidden, true);
+  await node('favoritesRestoreBtn').fire('click');
+  assert.ok(!library.libraryKeys(ctx.libraryStore.librarySnapshot()).includes('alpha:old-private'));
+}
+
+// 同步关联已经换代，storage 事件尚未到达，旧窗口也不能在写锁内合并到另一个账号。
+{
+  const ctx = await setup(make(['alpha:before']));
+  await ctx.importText(serialize(make(['alpha:prior-backup'])));
+  const btn = ctx.doc.nodes.get('favoritesRestoreBtn');
+  const running = btn.fire('click');
+  ctx.storage.setItem(library.FAVORITES_ACCOUNT_SCOPE_KEY, JSON.stringify({ owner: 'new', nonce: 'new' }));
+  await running;
+  assert.ok(!library.libraryKeys(ctx.libraryStore.librarySnapshot()).includes('alpha:prior-backup'));
+}
+
+// 生成取件码的旧请求晚于账号切换返回，不能重新覆盖新窗口。
+{
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const ctx = await setup(make(['alpha:before']), false, {
+    './favorites-pickup.js': { ...pickupModule, createPickup: async () => {
+      started.resolve();
+      await release.promise;
+      return { code: 'LATE-ABCD', expiresAt: Date.now() + 50000 };
+    } },
+  });
+  const key = 'fadian-account-hint';
+  const pending = ctx.doc.nodes.get('favoritesPickupCreateBtn').fire('click');
+  await started.promise;
+  ctx.storage.setItem(key, JSON.stringify({ id: 'user-b' }));
+  for (const fn of window.handlers.get('storage')) fn({ key, storageArea: ctx.storage });
+  await ctx.doc.trigger.fire('click');
+  release.resolve();
+  await pending;
+  await tick();
+  assert.equal(ctx.doc.nodes.get('favoritesPickupResult').hidden, true);
+  assert.ok(!ctx.doc.nodes.get('favoritesPickupCode').textContent.includes('LATE'));
+  assert.equal(ctx.doc.nodes.get('favoritesBackupPanel').hidden, false);
+}
+
+// 注销超限时还留在原槽位的游客库，导出按钮必须下载完整可读的 V2 备份。
+{
+  const ctx = await setup(make(['alpha:kept']));
+  const guest = make(['alpha:guest']);
+  guest.items[0].note = '来自原游客库';
+  const folder = library.createFolder(guest, '游客专用夹');
+  library.setFolderMembership(guest, ['alpha:guest'], folder.id, true);
+  ctx.storage.setItem(library.guestLibraryKey(0), JSON.stringify({ owner: '', library: guest, mirror: null }));
+  ctx.storage.setItem(library.GUEST_RECOVERIES_KEY, JSON.stringify([{ index: 0, libraryId: guest.libraryId,
+    items: 1, folders: 1, at: new Date().toISOString() }]));
+  for (const fn of window.handlers.get('storage')) fn({ key: library.FAVORITES_LIBRARY_STORAGE_KEY, storageArea: ctx.storage });
+  await tick();
+  const button = ctx.doc.nodes.get('favoritesGuestExport0');
+  assert.ok(button, '缺少原游客库导出入口');
+  await button.fire('click');
+  const raw = await ctx.blobs.get(ctx.doc.downloads[0].href).text();
+  const exported = library.parseLibraryBackup(raw, codexes).library;
+  assert.equal(exported.items[0].note, '来自原游客库');
+  assert.equal(exported.memberships[0].folderId, folder.id);
+  assert.ok(!library.libraryKeys(ctx.libraryStore.librarySnapshot()).includes('alpha:guest'));
 }
 
 // 可否生成与「复制迁移文本」同一判定；码格式不对在本地拦下，不发请求；服务不可用给出兜底提示。

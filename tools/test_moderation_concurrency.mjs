@@ -6,6 +6,7 @@ import { onRequestPost as feedbackAdmin } from '../functions/api/admin/feedback-
 import { onRequestGet as communityPublic } from '../functions/api/community.js';
 import { readCanonical, writeCanonical, listRecordMetadata } from '../functions/_record-store.js';
 import { findCommunityRecord, rebuildCommunity } from '../functions/_lib.js';
+import { reviewVersion } from '../functions/_admin-community.js';
 import { readAdminFeedbackList } from '../functions/_feedback-list.js';
 import { onRequestPost as feedbackDelete } from '../functions/api/admin/feedback-delete.js';
 import { updatePublicFeedbackIndex, rebuildPublicFeedbackIndex } from '../functions/_feedback.js';
@@ -154,7 +155,8 @@ await checked('competing first migration approve versus reject has one winner', 
   const bucket = new Bucket(), env = envFor(bucket);
   bucket.seed(`community/pending/${id}.json`, communityRecord({ status: 'pending' }));
   const hold = gate(bucket, (op, key, value) => op === 'put' && key.includes('/records/') && JSON.parse(value).status === 'approved');
-  const approval = communityAdmin(context(env, 'approve', { id }));
+  const expectedReviewVersion = reviewVersion(await findCommunityRecord(env, id));
+  const approval = communityAdmin(context(env, 'approve', { id, expectedReviewVersion }));
   await hold.reached;
   assert.equal((await communityAdmin(context(env, 'reject', { id }))).status, 200);
   hold.resume();

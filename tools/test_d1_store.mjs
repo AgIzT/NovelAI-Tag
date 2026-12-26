@@ -8,6 +8,7 @@ import {
   storeMode, setStoreMode, readRecord, writeRecord, countPending, importStatements, recordRevision, approvedDuplicateCandidates,
 } from '../functions/_store.js';
 import { findCommunityRecord, moveCommunityRecord, normalizeCommunityRecord } from '../functions/_lib.js';
+import { reviewVersion } from '../functions/_admin-community.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
 import { onRequestGet as getFeedback } from '../functions/api/admin/feedback.js';
@@ -149,7 +150,8 @@ await check('搬迁停写：freeze 下投稿、反馈、后台操作都回「正
   const before = env.STRINGS_BUCKET.objects.size;
   assert.match((await json(await postSubmission(env), 503)).error, /正在维护/);
   assert.match((await json(await postFeedback(env), 503)).error, /正在维护/);
-  assert.match((await json(await admin(env, 'approve', { id }), 503)).error, /正在维护/);
+  const expectedReviewVersion = reviewVersion(await findCommunityRecord(env, id));
+  assert.match((await json(await admin(env, 'approve', { id, expectedReviewVersion }), 503)).error, /正在维护/);
   assert.equal(env.STRINGS_BUCKET.objects.size, before, '停写期间 R2 里不多不少');
   assert.equal((await json(await adminList(env, 'pending'))).items[0].id, id);
   assert.equal((await findCommunityRecord(env, id)).status, 'pending');
@@ -173,7 +175,7 @@ await check('投稿全程走 D1：投稿进表、后台通过后公开列表更�
   const posted = await json(await postSubmission(env), 201);
   const row = env.COMMUNITY_DB.rows('SELECT status, revision, image_count FROM submissions WHERE id = ?', posted.id)[0];
   assert.deepEqual(row, { status: 'pending', revision: 1, image_count: 1 });
-  assert.equal((await json(await admin(env, 'approve', { id: posted.id }))).item.status, 'approved');
+  assert.equal((await json(await admin(env, 'approve', { id: posted.id, expectedReviewVersion: reviewVersion(row) }))).item.status, 'approved');
   const aggregate = await (await env.STRINGS_BUCKET.get('community/community.json')).json();
   assert.deepEqual(aggregate.entries.map(entry => entry.id), [posted.id]);
   assert.equal([...env.STRINGS_BUCKET.objects.keys()].some(key => /^community\/(records|record-index|pending|approved)\//.test(key)), false);
@@ -284,10 +286,11 @@ async function scenario(mode) {
     assert.ok(response.status < 300, `${mode} ${label}: ${response.status} ${await response.clone().text()}`);
     return [label, { r2: env.STRINGS_BUCKET.calls, d1: env.COMMUNITY_DB.trips }];
   };
+  const expectedReviewVersion = reviewVersion(await findCommunityRecord(env, pendingIds[0]));
   return Object.fromEntries([
     await measure('打开总览统计', () => admin(env, 'stats')),
     await measure('打开待审列表', () => adminList(env, 'pending')),
-    await measure('通过一篇', () => admin(env, 'approve', { id: pendingIds[0] })),
+    await measure('通过一篇', () => admin(env, 'approve', { id: pendingIds[0], expectedReviewVersion })),
     await measure('退回一篇', () => admin(env, 'reject', { id: pendingIds[1], reason: '重复投稿' })),
     await measure('下架一篇', () => admin(env, 'unpublish', { id: 'a000000000000005' })),
     await measure('打开反馈列表', () => feedbackList(env, 'pending')),

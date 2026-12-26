@@ -1,85 +1,82 @@
-/* 按需加载非首屏样式表：已由 <head> 首帧同步注入或已加载过的直接放行，一般表面最多等 0.5 秒兜底。
-   各加载函数内保持静态相对路径写法，供打包脚本自动追踪样式指纹与版本。 */
-
+/* 样式下载与展示时限分开。500ms 只解除等待遮罩，在途请求继续共享，
+   成功才记为就绪，真正失败时清掉坏链接，让重开和显式重试都能重新发起。 */
 const pending = new Map();
-const ready = new Set();
 
-function hasExistingLink(id, suffix) {
+function existingLink(id, suffix) {
   const doc = globalThis.document;
-  if (!doc) return true;
-  if (doc.getElementById?.(id)) return true;
-  const links = doc.querySelectorAll?.('link[rel="stylesheet"]');
-  if (!links) return false;
-  for (const link of links) {
-    const href = link.getAttribute?.('href') || '';
-    if (href.endsWith(suffix)) return true;
-  }
-  return false;
+  const byId = doc?.getElementById?.(id);
+  if (byId || !suffix) return byId;
+  return [...(doc?.querySelectorAll?.('link[rel="stylesheet"]') || [])]
+    .find(link => link.getAttribute?.('href')?.endsWith(suffix));
 }
 
 export function isStylesheetReady(id, suffix = '') {
-  if (ready.has(id)) return true;
-  if (!globalThis.document?.head || typeof globalThis.document.createElement !== 'function') return true;
-  const existing = globalThis.document.getElementById?.(id);
-  if (existing?.sheet) {
-    ready.add(id);
-    return true;
-  }
-  if (!existing && suffix && hasExistingLink(id, suffix)) {
-    ready.add(id);
-    return true;
-  }
-  return false;
+  if (!globalThis.document?.head || typeof document.createElement !== 'function') return true;
+  if (pending.has(id)) return false;
+  const link = existingLink(id, suffix);
+  if (!link) return false;
+  if (link.dataset?.loaded) return link.dataset.loaded === 'yes';
+  // 兼容旧版首屏写入的同源 link。Chrome 的失败请求也可能留有 .sheet。
+  try { return Boolean(link.sheet?.cssRules?.length); } catch { return false; }
 }
 
-function loadStylesheet(id, href, suffix, requireSheet = false) {
-  if (ready.has(id)) return Promise.resolve();
-  if (pending.has(id)) return pending.get(id);
-  const doc = globalThis.document;
-  if (!doc?.head || typeof doc.createElement !== 'function') {
-    ready.add(id);
-    return Promise.resolve();
-  }
-  const existing = doc.getElementById?.(id);
-  if (existing?.sheet || (!existing && suffix && hasExistingLink(id, suffix))) {
-    ready.add(id);
-    return Promise.resolve();
-  }
-  const css = existing || doc.createElement('link');
-  if (!existing) {
-    css.id = id;
-    css.rel = 'stylesheet';
-    css.href = href;
-  }
-  const promise = new Promise(resolve => {
-    const finish = success => {
-      clearTimeout(timer);
-      css.removeEventListener?.('load', loaded);
-      css.removeEventListener?.('error', failed);
+export function loadStylesheet(id, href, suffix, required = false) {
+  if (isStylesheetReady(id, suffix)) return Promise.resolve(true);
+  let task = pending.get(id);
+  if (!task) {
+    const existing = existingLink(id, suffix);
+    const css = existing || document.createElement('link');
+    if (!existing) {
+      css.id = id;
+      css.rel = 'stylesheet';
+      css.href = document.querySelector?.(`meta[name="panel-css"][content="${suffix}"]`)?.dataset.src || href;
+    }
+    let finish, release;
+    const loaded = new Promise(resolve => { finish = resolve; });
+    const visible = new Promise(resolve => { release = resolve; });
+    task = { loaded, visible };
+    pending.set(id, task);
+    const settle = ok => {
+      if (pending.get(id) !== task) return;
+      clearTimeout(soft);
+      clearTimeout(hard);
+      css.removeEventListener?.('load', success);
+      css.removeEventListener?.('error', failure);
       pending.delete(id);
-      if (success || !requireSheet) ready.add(id);
+      document.documentElement?.classList?.toggle('missing-' + id, !ok);
+      if (ok) css.dataset.loaded = 'yes';
       else css.remove();
-      resolve(success);
+      finish(ok);
+      release(ok);
     };
-    const loaded = () => finish(true);
-    const failed = () => finish(false);
-    const timer = setTimeout(failed, requireSheet ? 12000 : 500);
-    css.addEventListener?.('load', loaded, { once: true });
-    css.addEventListener?.('error', failed, { once: true });
-  });
-  pending.set(id, promise);
-  if (!existing) doc.head.appendChild(css);
-  return promise;
+    const success = () => settle(true);
+    const failure = () => settle(false);
+    const soft = setTimeout(() => {
+      document.documentElement?.classList?.add('missing-' + id);
+      release(false);
+    }, 500);
+    const hard = setTimeout(failure, 12000);
+    css.addEventListener('load', success, { once: true });
+    css.addEventListener('error', failure, { once: true });
+    if (!existing) document.head.appendChild(css);
+  }
+  return required ? task.loaded : task.visible;
 }
 
-export function revealWhenStylesReady(node, readyCheck, loadFn) {
+const revealing = new WeakMap();
+export function revealWhenStylesReady(node, readyCheck, loadFn, revealed) {
   if (!node?.style || readyCheck()) {
     void loadFn();
     return;
   }
+  const request = loadFn();
+  revealing.set(node, request);
   node.style.visibility = 'hidden';
-  loadFn().finally(() => {
+  request.finally(() => {
+    if (revealing.get(node) !== request) return;
+    revealing.delete(node);
     node.style.removeProperty('visibility');
+    revealed?.();
   });
 }
 

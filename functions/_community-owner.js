@@ -1,4 +1,5 @@
-import { findCommunityRecord, moveCommunityRecord, recoverLegacyPublicHistory } from './_lib.js';
+import { findCommunityRecord, hasPublicHistory, moveCommunityRecord, recoverLegacyPublicHistory } from './_lib.js';
+import { beginWithdrawal, finishWithdrawals } from './_community-withdrawal.js';
 import { ownerAmendment } from './_community-amendment.js';
 import { returnSources } from './_community-return-sources.js';
 import { MODERATION_REJECT_REASONS, rejectedByAi } from './_community-moderation.js';
@@ -57,10 +58,12 @@ export function ownerReceipt({ record, status }, stage = '', amendmentMode = 'of
     returnSourceIds: returnSources(record),
     ...(into ? { mergedInto: { id: String(into.id), title: String(into.title || ''), count: Number(into.count) || 0 } } : {}),
     category, imageCount, anonymous: Boolean(record.anonymous || record.anonymizedAt),
+    ...(state === 'pending' && { previewVersion: Number(record.updatedAt || record.createdAt) || 0 }),
     ...(record.ownerDismissedAt ? { dismissed: true } : {}),
     ...(state === 'withdrawn' && restorable(record) ? { restorable: true } : {}),
     reason: state === 'rejected' ? ownerRejectionReason(record) : '',
     aiRejected: aiRejected(record, state), appealedAt: Number(record.appeal?.at) || 0,
+    amendmentId: state === 'approved' ? record.amendment?.id || '' : '',
     amendment: state === 'approved' ? ownerAmendment(record, amendmentMode, imageMode) : null };
 }
 
@@ -84,8 +87,15 @@ export function restorable(record) {
 export async function withdrawSubmission(env, found) {
   if (found.record.withdrawnAt || (found.status === 'deleted' && found.record.mergedInto)) return found;
   found = await recoverLegacyPublicHistory(env, found);
-  const record = await moveCommunityRecord(env, found, 'deleted', {
-    fields: { withdrawnAt: Date.now(), previousStatus: found.status }, rebuild: false,
-  });
-  return { status: 'deleted', record };
+  const intent = found.status === 'approved' || hasPublicHistory(found.record) ? await beginWithdrawal(env, found) : null;
+  try {
+    const record = await moveCommunityRecord(env, found, 'deleted', {
+      fields: { withdrawnAt: Date.now(), previousStatus: found.status }, rebuild: false,
+    });
+    return { status: 'deleted', record };
+  } catch (error) {
+    // 提交结果不明时保留标记，不能把迟到的成功误作未保存。
+    if (intent && (error.canonicalNotAttempted || error.status === 409)) await finishWithdrawals(env, [intent]);
+    throw error;
+  }
 }

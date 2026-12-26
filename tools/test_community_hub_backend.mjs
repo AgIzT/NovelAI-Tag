@@ -9,6 +9,7 @@ import { onRequestGet as adminGet, onRequestPost as admin } from '../functions/a
 import { queueCommunityNotification } from '../functions/_community-notify.js';
 import { anonymizeSubmission } from '../functions/_account-submissions.js';
 import { findCommunityRecord, moveCommunityRecord, rebuildCommunityAfterWrite, writeCommunityRecord } from '../functions/_lib.js';
+import { reviewVersion } from '../functions/_admin-community.js';
 
 const origin = 'https://hub.test';
 // D1 模式与生产同库：永久删除会先清点赞表，缺表时按设计中止（503），所以这里一并建上。
@@ -22,7 +23,12 @@ const jpg = new Uint8Array([255, 216, 255, 224, 0, 0, 255, 217]);
 const call = (handler, path, body, token, params) => handler({ env, params,
   request: new Request(origin + path, { method: body ? 'POST' : 'GET',
     headers: token ? { authorization: 'Bearer ' + token } : {}, body: body && JSON.stringify(body) }) });
-const settings = (op, body) => call(admin, '/api/admin/community/' + op, body, env.ADMIN_TOKEN, { path: [op] });
+const settings = async (op, body) => {
+  if (['approve', 'publish'].includes(op) || body?.targetStatus === 'approved') {
+    body = { ...body, expectedReviewVersion: reviewVersion(await findCommunityRecord(env, body.id)) };
+  }
+  return call(admin, '/api/admin/community/' + op, body, env.ADMIN_TOKEN, { path: [op] });
+};
 const own = (id, token, action, extra = {}) => call(owner, '/api/community-owner', { id, action, ...extra }, token);
 const browse = async query => (await call(community, '/api/community' + query)).json();
 async function post(requestKey, consent = '1', changes = {}) {

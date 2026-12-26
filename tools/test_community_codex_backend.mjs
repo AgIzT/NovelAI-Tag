@@ -6,6 +6,7 @@ import { onRequestPost as adminPost } from '../functions/api/admin/community/[[p
 import { onRequestGet as getMedia } from '../functions/r2/[[key]].js';
 import { renderShareResponse } from '../functions/_share.js';
 import { findCommunityRecord, readCommunityRecord, writeCommunityRecord, rebuildCommunity } from '../functions/_lib.js';
+import { reviewVersion } from '../functions/_admin-community.js';
 import { communityLegacyTarget } from '../site/assets/community/legacy-route.js';
 import { adaptCommunityCodex } from '../site/assets/app/community-codex.js';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
@@ -28,13 +29,14 @@ const env = {
 };
 
 async function mutate(action, fields = {}) {
+  const expectedReviewVersion = ['approve', 'publish'].includes(action) ? reviewVersion(await findCommunityRecord(env, id)) : undefined;
   const response = await adminPost({
     env,
     params: { path: [action] },
     request: new Request(`${origin}/api/admin/community/${action}`, {
       method: 'POST',
       headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
-      body: JSON.stringify({ id, ...fields }),
+      body: JSON.stringify({ id, expectedReviewVersion, ...fields }),
     }),
   });
   assert.equal(response.status, 200, await response.text());

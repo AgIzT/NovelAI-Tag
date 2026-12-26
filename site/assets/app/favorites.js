@@ -113,6 +113,9 @@ export function flushDeferredFavoritesViewRefresh(options = { transition: 'filte
 export async function toggleFav(e, btn, options = {}) {
   const keys = favKeys(e);
   const k = keys[0];
+  const libraryId = librarySnapshot().libraryId;
+  const triggerCurrent = () => !options.deferViewRefresh || !state.lightbox
+    || (state.lightbox.entry && favKey(state.lightbox.entry) === k);
   const outcome = await commitLibrary(draft => {
     const on = !draft.items.some(item => keys.includes(item.key));
     if (on) {
@@ -136,10 +139,12 @@ export async function toggleFav(e, btn, options = {}) {
   state.favs = new Set(libraryKeys(librarySnapshot()));
   emitFavoritesChanged(['atlas'], 'toggle');
   const on = isFav(e);
-  setFavoriteButtonState(btn, on);
-  // 只回应亲手点的这一下（点亮迸发、取消轻缩，见 fav-fx.js）；其它卡片与灯箱的同步、撤销恢复都只换形不动
-  if (on) playFavoriteBurst(btn);
-  else playFavoriteRelease(btn);
+  // 等锁期间可能已经翻页。复用的灯箱按钮由它自己的订阅按当前条目刷新。
+  if (triggerCurrent()) {
+    setFavoriteButtonState(btn, on);
+    if (on) playFavoriteBurst(btn);
+    else playFavoriteRelease(btn);
+  }
   syncRenderedFavoriteButtons(e, on);
   if (state.favoritesView) {
     if (options.deferViewRefresh) deferredFavoritesViewRefresh = true;
@@ -151,11 +156,14 @@ export async function toggleFav(e, btn, options = {}) {
   const action = on
     ? { label: '整理', onClick: () => favoriteActions.openOrganize([k], btn) }
     : { label: '撤销', onClick: async () => {
-      const restored = await commitLibrary(draft => favoriteActions.restoreRemoved(draft, outcome.result.removed), { changed: 'items', silent: true });
+      const restored = await commitLibrary(draft => {
+        if (libraryId !== draft.libraryId) throw new Error('收藏库已切换');
+        return favoriteActions.restoreRemoved(draft, outcome.result.removed);
+      }, { changed: 'items', silent: true });
       if (!restored.ok) { toast(undoFailureMessage(restored), '!'); return false; }
       state.favs = new Set(libraryKeys(librarySnapshot()));
       const active = isFav(e);
-      setFavoriteButtonState(btn, active);
+      if (triggerCurrent()) setFavoriteButtonState(btn, active);
       syncRenderedFavoriteButtons(e, active);
       if (options.deferViewRefresh && state.lightbox?.entry) deferredFavoritesViewRefresh = true;
       else await favoriteActions.refreshFavoritesView({ transition: 'filter' });

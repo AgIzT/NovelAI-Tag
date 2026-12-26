@@ -6,7 +6,7 @@ import {
   COMMUNITY_STATUSES, imagePromptFields, communityHttpUrl, communityRef, characterSlots,
 } from '../_lib.js';
 import { NSFW_SUBMISSIONS_CLOSED, NSFW_ZONE_LOGIN_REQUIRED } from '../../site/assets/community/constants.js';
-import { nsfwZoneEnabled } from '../_community-hub.js';
+import { readNsfwZoneSettings } from '../_community-hub.js';
 import { parseReturnSources, setReturnSources, validateReturnSources } from '../_community-return-sources.js';
 import { digestHex, priorSubmission, submissionIdentity, validRequestKey } from '../_community-owner.js';
 import { linkSubmissions, submissionOwner, submissionSession } from '../_account-submissions.js';
@@ -234,7 +234,8 @@ export async function onRequestPost(context) {
   const tags = normTags(form.get('tags'));
   const nsfw = ['1', 'true', 'on'].includes(String(form.get('nsfw') || '').toLowerCase());
   // NSFW 区开着时才收 NSFW 投稿，而且只收登录账号的（2026-12-06 维护者定）。
-  if (nsfw && !await nsfwZoneEnabled(env)) return err(NSFW_SUBMISSIONS_CLOSED);
+  // 写入时直接查当前设置，不能沿用读图路径上的短缓存。
+  if (nsfw && !(await readNsfwZoneSettings(env.STRINGS_BUCKET)).enabled) return fail(400, 'NSFW_CLOSED', NSFW_SUBMISSIONS_CLOSED);
   if (nsfw && !session) return fail(403, 'NSFW_LOGIN_REQUIRED', NSFW_ZONE_LOGIN_REQUIRED);
 
   if (!prompt) return err('正向提示词不能为空');

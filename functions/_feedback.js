@@ -148,6 +148,7 @@ export function sanitizeAdminFeedbackRecord(record, status) {
     : defaultFeedbackProgressStatus(currentStatus);
   return {
     id: String(source.id || ''),
+    editVersion: String(source.editVersion || ''),
     status: currentStatus,
     previousStatus: normalizeFeedbackStatus(source.previousStatus),
     progressStatus,

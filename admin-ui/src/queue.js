@@ -3,7 +3,7 @@
 
 import { S } from './state.js';
 import { reactive } from 'vue';
-import { toast } from './ui.js';
+import { notice, toast } from './ui.js';
 
 let seq = 0;
 let running = false;
@@ -31,8 +31,10 @@ export function resetQueue() {
 }
 
 // ids：这项改动涉及的投稿或反馈，后面还有同一条的改动在排队时，先不拿服务器返回的旧状态覆盖本地。
-export function save(label, { apply, revert, request, done, ids = [] }) {
-  const job = reactive({ id: ++seq, label, apply, revert, request, done, ids, state: 'saving', error: '', started: false });
+export function save(label, { apply, revert, request, done, ids = [], replaceKey = '' }) {
+  // 仅完整替换同一设置的操作才传 replaceKey。其它操作即使共用记录 ID 也不能被丢弃。
+  if (replaceKey) S.queue = S.queue.filter(job => job.state !== 'failed' || job.replaceKey !== replaceKey);
+  const job = reactive({ id: ++seq, label, apply, revert, request, done, ids, replaceKey, state: 'saving', error: '', started: false });
   markWrite(ids);
   S.queue.push(job);
   apply();
@@ -64,8 +66,8 @@ async function pump() {
         }
         job.state = 'failed';
         job.error = error.message || '保存失败';
-        job.revert();
-        toast(`${job.label}未保存：${job.error}。点右上角「未保存」重试`);
+        job.revert(error, job);
+        toast(job.conflict || job.stale || error.uncertain ? job.error : `${job.label}未保存：${job.error}。点右上角「未保存」重试`);
       }
     }
   } finally {
@@ -73,11 +75,14 @@ async function pump() {
   }
 }
 
-export function retry(id) {
+export function retry(id, confirmConflict = false) {
   const job = S.queue.find(item => item.id === id);
   if (!job) return;
-  if (job.state !== 'failed') return;
+  if (job.state !== 'failed' || job.stale) return;
+  if (job.conflict && !confirmConflict) return;
+  job.conflict = null;
   markWrite(job.ids);
+  if (job.error && notice.value.includes(job.error)) toast('');
   job.state = 'saving';
   job.error = '';
   job.apply();
@@ -89,8 +94,9 @@ export function drop(id) {
 }
 
 export const pendingSaves = () => S.queue.filter(item => item.state === 'saving').length;
+export const unsaved = () => Boolean(S.queue.length || S.picks.size);
 
 // 有改动还没存完就关页面，浏览器先问一句。
 window.addEventListener('beforeunload', event => {
-  if (pendingSaves() || S.picks.size) event.preventDefault();
+  if (unsaved()) event.preventDefault();
 });

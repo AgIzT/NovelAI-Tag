@@ -2,7 +2,7 @@
 import { S, D, putItems } from '../state.js';
 import { toast } from '../ui.js';
 import { v2, v2Post } from '../api.js';
-import { save, laterJobsFor, protectRead } from '../queue.js';
+import { save, protectRead } from '../queue.js';
 import { runEdit } from './parts.js';
 
 export const GALLERY_SIZE = 36;
@@ -65,19 +65,42 @@ export function saveTopic(draft) {
   }
   const label = next.title ? '保存征集话题' : '关闭本期征集';
   const p = D.plaza;
+  if (S.queue.some(job => job.state === 'saving' && job.ids.includes(topicId))) {
+    toast('上一次征集改动还在保存');
+    return;
+  }
+  if (!p.topic || p.topicError || (draft.revision !== undefined && draft.revision !== p.topic.revision)) {
+    toast('征集已变化，请重新打开话题核对');
+    return;
+  }
   const prev = { ...p.topic };
+  const body = { ...next, revision: prev.revision };
   const prevTagged = p.tagged;
   save(label, {
-    ids: [topicId],
-    apply: () => { p.topic = { ...p.topic, ...next }; },
-    revert: () => { p.topic = { ...prev, revision: p.topic.revision }; p.tagged = prevTagged; },
-    request: () => v2Post('topic', { ...next, revision: p.topic.revision }),
-    done: (data, job) => {
-      p.topic.revision = data.topic.revision;
-      if (laterJobsFor(job, topicId)) return;
+    ids: [topicId], replaceKey: topicId,
+    apply: () => { if (p.topic.revision === prev.revision) p.topic = { ...body }; },
+    revert(error, job) {
+      if (error.current) Object.assign(p, { topic: error.current.topic, tagged: error.current.tagged });
+      else if (p.topic.revision === prev.revision) Object.assign(p, { topic: prev, tagged: prevTagged });
+      if (error.status === 409) {
+        job.stale = true;
+        if (!error.current) p.topicError = '征集已变化，请重新读取';
+      }
+    },
+    async request() {
+      try { return await v2Post('topic', body); }
+      catch (error) {
+        if (!(error.status === 409 || error.uncertain || error.status >= 500)) throw error;
+        const current = await v2('topic').catch(() => null);
+        if (!current?.topic || current.topic.revision === prev.revision) throw error;
+        if (current.topic.title === next.title && current.topic.tag === next.tag) return current;
+        throw Object.assign(new Error('征集已变化，请核对当前话题后再操作'), { status: 409, current });
+      }
+    },
+    done: data => {
       p.topic = data.topic;
       const changed = protectRead();
-      v2('topic').then(fresh => { if (!changed(topicId)) p.tagged = fresh.tagged; }).catch(() => {});
+      v2('topic').then(fresh => { if (!changed(topicId) && fresh.topic?.revision === p.topic.revision) p.tagged = fresh.tagged; }).catch(() => {});
     },
   });
   toast(label + '，正在保存');

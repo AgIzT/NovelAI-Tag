@@ -17,9 +17,12 @@ function flash(map, id, duration) {
 }
 
 export function createActions({ root, p, active, currentSession, focus, notify, select, invalidateRead, drop, openEdit,
-  readLocal, refreshStatus, loadPreview, cancelPreview }) {
+  readLocal, refreshStatus, syncCatalog, loadPreview, cancelPreview, invalidatePreview }) {
   const assessment = computed(() => p.editor?.data ? assessEdit(p.editor, p.current?.mine?.amendment) : null);
   const drawerFocus = action => focus('.msb-drawer [data-owner-action="' + action + '"]:not(:disabled)', '[data-ms-drawer-close]');
+  let discard;
+  const sameAmendment = item => discard && item?.row.id === discard.id &&
+    item.mine?.amendmentId === discard.amendmentId && item.mine?.amendment?.state === discard.amendmentState;
 
   function cancel() {
     if (p.busy.has(p.drawerId)) return;
@@ -48,14 +51,23 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
         return;
       }
       if (data.artworks?.length && openEdit) {
-        if (p.current.hidden || (data.nsfw && !p.catalog.nsfwVisible) || data.artworks.some(image => !image.url)) {
+        const current = () => active(token) && p.drawerId === item.row.id && p.current?.status === data.status;
+        const canPreview = () => !!p.current && !p.current.hidden && (!data.nsfw || p.catalog.nsfwVisible);
+        if (!canPreview() || data.artworks.some(image => !image.url)) {
           throw new Error('请先确认当前分区允许预览这篇作品');
         }
-        const current = () => active(token) && p.drawerId === item.row.id && p.current?.status === data.status;
         await openEdit(trigger, {
-          data, active: () => current() && p.editor === request, current,
+          data, current, canPreview,
+          versionCurrent: () => item.mine?.previewVersion === p.current?.mine?.previewVersion &&
+            item.mine?.amendmentId === p.current?.mine?.amendmentId,
+          active() {
+            if (!current() || p.editor !== request) return false;
+            // 编辑脚本加载期间，账号、稿件或分区都可能变化。
+            syncCatalog();
+            return current() && canPreview();
+          },
           async save(payload) {
-            if (!current()) throw new Error('投稿状态或账号变了，这次修改没有保存。');
+            if (!current() || !canPreview()) throw new Error('投稿状态、账号或分区变了，这次修改没有保存。');
             const { row } = item;
             invalidateRead();
             p.busy.set(row.id, 'save');
@@ -104,7 +116,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
     }
     if (local) p.statuses.set(row.id, updated);
     if (p.cloud) p.cloud = p.cloud.map(old => old.id === row.id ? { ...old, ...updated } : old);
-    if (p.drawerId === row.id) { cancelPreview(); p.preview = null; }
+    if (p.drawerId === row.id) invalidatePreview();
     changed({ id: row.id, status: updated.status });
   }
 
@@ -117,6 +129,11 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
     if (saving && (!info?.valid || p.drawerId !== id)) return;
     const token = currentSession(), editor = p.editor;
     const op = saving ? 'edit' : action.replace(/^confirm-/, '');
+    if (op === 'discard' && !sameAmendment(p.current)) {
+      cancel();
+      notify('修改已更新，请重新确认', 'warn');
+      return;
+    }
     const fields = saving ? editPayload(editor, info.changes) : null;
     let reload = p.refreshing;
     invalidateRead();
@@ -125,7 +142,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
     const fromDrawer = p.drawerId === id;
     const focused = document.activeElement;
     try {
-      const updated = await ownerAction(row, op, fields ? { fields } : {});
+      const updated = await ownerAction(row, op, fields ? { fields } : op === 'discard' ? discard : {});
       if (!active(token)) return;
       if (op === 'dismiss') {
         drop(id);
@@ -140,13 +157,14 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
         if (p.drawerId === id) {
           if (p.editor === editor) p.editor = null;
           p.confirm = '';
-          if (updated.status === 'pending') void loadPreview();
         }
       }
-      notify(info?.success || messages[op], op === 'withdraw' ? 'warn' : 'ok');
+      const pending = op === 'withdraw' && updated.publicSyncPending;
+      notify(pending ? '撤回已受理，公开列表正在同步' : info?.success || messages[op], op === 'withdraw' ? 'warn' : 'ok');
     } catch (error) {
       if (!active(token)) return;
       if (error.code === 'GONE') drop(id);
+      if (error.code === 'AMENDMENT_CHANGED') { p.confirm = ''; reload = true; }
       notify(error.message, 'error');
     } finally {
       p.busy.delete(id);
@@ -171,6 +189,13 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
     if (['withdraw', 'dismiss', 'discard'].includes(action)) {
       notify();
       select(item, trigger);
+      if (action === 'discard') {
+        if (!item.mine?.amendmentId) {
+          notify('请刷新页面后再放弃修改', 'warn');
+          return;
+        }
+        discard = { id: item.row.id, amendmentId: item.mine.amendmentId, amendmentState: item.mine.amendment.state };
+      }
       p.confirm = action;
       await drawerFocus('cancel');
       animateUi(root.querySelector('.msb-drawer-foot'), [{ opacity: .65 }, { opacity: 1 }]);
@@ -205,7 +230,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
     }
   }
 
-  watch(() => p.current?.status, (status, previous) => {
+  watch(() => [p.current?.status, p.current?.mine?.amendmentId, p.current?.mine?.amendment?.state], ([status], [previous]) => {
     if (!p.current?.known || p.busy.has(p.drawerId)) return;
     if (p.editor?.data && status !== p.editor.data.status) {
       p.editor = null;
@@ -213,7 +238,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
       notify('投稿状态变了，这次修改没有保存。' + retry, 'warn');
       void drawerFocus('edit');
     }
-    if (p.confirm && previous && previous !== status) {
+    if (p.confirm && ((previous && previous !== status) || (p.confirm === 'discard' && !sameAmendment(p.current)))) {
       p.confirm = '';
       notify('投稿状态变了，请重新确认操作', 'warn');
       void focus('[data-ms-drawer-close]');

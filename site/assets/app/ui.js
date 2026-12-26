@@ -17,10 +17,11 @@ import { closeSearchFilterPanel, renderSearchStatus, setSearchUiActions, setupSe
 import { renderHistoryPanel, resumeLastBrowse, openRecentEntry, scheduleBrowseStateSave } from './history.js';
 import { captureMasonryAnchor, restoreMasonryAnchor, relayoutVisible, refreshCardPrompts, refreshCopyHints, updateVirtualCards, scheduleVirtualUpdate, scheduleRelayout, relayoutForPanelChange } from './masonry.js';
 import { bindLightboxControls, refreshLightboxAccess, refreshLightboxNavigation } from './lightbox.js';
+import { refreshArtistStripAccess } from './artist-strip.js';
 import { isTagZhEnabled, onTagZhChange, setTagZhEnabled } from './tag-zh.js';
 import { writeClipboardText } from './clipboard.js';
 import { scrubClipboardFallback, showClipboardFallback } from './clipboard-fallback.js';
-import { bindBackdropDismiss, bindOutsideDismiss, openMask, closeMask, registerMaskHistory, trapFocus, topInteractionLayer, isGlobalShortcutBlocked } from './modal.js';
+import { bindBackdropDismiss, bindOutsideDismiss, openMask, closeMask, registerMaskHistory, configureMask, trapFocus, topInteractionLayer, isGlobalShortcutBlocked } from './modal.js';
 import { setupAnnouncements, openAnnouncementsPanel, updateAnnouncementBadge } from './announcements.js';
 import { loadUpdates, renderUpdatesDigest, handleUpdateRowClick } from './updates.js';
 import { setupReport, openReportDialog, refreshReportAccess } from './report.js';
@@ -1008,6 +1009,7 @@ export function bindUI() {
   // 本页设置和跨标签页 storage 都走同一轮撤权，先清已打开的内容，再刷新列表和选择器。
   const refreshContentAccess = ({ revoked = false } = {}) => {
     refreshLightboxAccess(undefined, { scrub: revoked });
+    refreshArtistStripAccess();
     refreshReportAccess();
     refreshBlockingAccess();
     refreshRelayAccess();
@@ -1190,6 +1192,14 @@ export function bindUI() {
       setR18gAccess(event.newValue === '1', { persist: false });
     }
   });
+  const recheckAccess = () => {
+    const allowed = readPreference(NSFW_STORAGE_KEY) === '1';
+    if (allowed !== state.allowNsfw) setNsfwAccess(allowed, { persist: false });
+    const explicit = allowed && readPreference(R18G_STORAGE_KEY) === '1';
+    if (explicit !== state.allowR18g) setR18gAccess(explicit, { persist: false });
+  };
+  window.addEventListener('pageshow', recheckAccess);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) recheckAccess(); });
   const openFromMore = (mask, trigger = moreBtn) => {
     const topLayer = topHistoryLayerId();
     const replaceLayer = topLayer === 'more-menu' || topLayer === 'banner-about';
@@ -1219,8 +1229,8 @@ export function bindUI() {
   $('#shortcutClose').onclick = () => closeMask(shortcutMask);
   bindBackdropDismiss(shortcutMask, () => closeMask(shortcutMask));
   shortcutMask.onkeydown = ev => trapFocus(ev, shortcutMask);
+  configureMask(historyMask, { onOpen: () => renderHistoryPanel({ opening: true }) });
   $('#historyBtn').onclick = () => {
-    renderHistoryPanel();
     bindResumePromptToggle($('#resumePromptToggle'));
     openFromMore(historyMask);
   };
@@ -1316,7 +1326,7 @@ export function bindUI() {
       .filter(Boolean).map(mask => [mask, () => closeMask(mask)]),
   ]);
   window.addEventListener('keydown', ev => {
-    if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+    if (ev.key !== 'Escape' || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
     const top = topInteractionLayer(ev);
     if (top) {
       const dismiss = dismissMasks.get(top);

@@ -13,6 +13,7 @@ const SOURCE_STYLES = [
 ];
 
 const RULES = [
+  [/^[ \t]*<meta name="panel-css" content="assets\/[\w-]+\.css" data-src="assets\/dist\/lazy-[\w-]+\.css">[ \t]*\r?\n/gm, ''],
   [/^[ \t]*<meta name="site-version" content="[^"]*">[ \t]*\r?\n/gm, ''],
   [/^[ \t]*<link rel="modulepreload"[^>]*href="assets\/dist\/[^"]+">[ \t]*\r?\n/gm, ''],
   [

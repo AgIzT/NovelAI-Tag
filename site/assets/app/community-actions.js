@@ -3,6 +3,7 @@ import { closeMask } from './modal.js';
 import { getHistoryNavigationVersion, topHistoryLayerId } from './browser-history.js';
 import { setButtonBusy } from './ui-motion.js';
 import { toastLoadFailure } from './page-version.js';
+import { loadVuePanel } from './vue-panel.js';
 import { createLikeButton, patchLikeControls } from '../community/likes.js';
 
 let actions = { getEntries: () => [], openEntry: () => false, refreshEntries: null };
@@ -54,11 +55,9 @@ function renderLightboxLike(entry) {
 }
 
 export async function ensureDialogs() {
+  const styles = import('../community/dialog-shared.js').then(dialogs => dialogs.loadDialogStyles());
   if (!dialogsPromise) {
-    dialogsPromise = Promise.all([
-      import('../community/submit.js'),
-      import('../community/dialog-shared.js').then(dialogs => dialogs.loadDialogStyles()),
-    ]).then(async ([submit]) => {
+    dialogsPromise = loadVuePanel(() => import('../community/submit.js')).then(async submit => {
       // 旧标签页可能仍拿到依赖 HTML 模板的旧版 submit.js。
       if (!submit.mountSubmitDialog) await (await import('../community/submit-dialog.js')).mountSubmitDialog();
       submit.initSubmitDialog({
@@ -70,23 +69,26 @@ export async function ensureDialogs() {
       throw error;
     });
   }
-  return dialogsPromise;
+  return Promise.all([dialogsPromise, styles]).then(([panel]) => panel);
 }
 
 // 先加载目标，再替换当前历史层。下载失败或用户在等待时返回，均不抢走当前页面。
-async function composeFromSubmissions(button) {
+async function composeFromSubmissions(button, current = () => true) {
   if (opening) return;
   const panel = document.getElementById('mySubmissionsPanel');
+  const navigation = getHistoryNavigationVersion();
+  const active = () => current() && navigation === getHistoryNavigationVersion() && panel?.classList.contains('show');
   opening = true;
   setButtonBusy(button, true);
   try {
     const { submit } = await ensureDialogs();
-    if (!panel?.classList.contains('show')) return;
+    if (!active()) return;
     const trigger = document.querySelector('#communityCodexActions:not([hidden]) [data-open-submit]')
       || document.getElementById('communityHubEntry') || button;
     closeMask(panel, { historyMode: 'none' });
     submit.openSubmitDialog(trigger, { historyMode: 'replace' });
   } catch (error) {
+    if (!active()) return;
     console.warn('投稿表单加载失败', error);
     await toastLoadFailure(error, '暂时无法打开，稍后重试');
   } finally {
@@ -96,11 +98,11 @@ async function composeFromSubmissions(button) {
 }
 
 function ensureSubmissions() {
+  const styles = import('../community/dialog-shared.js').then(dialogs => dialogs.loadDialogStyles());
   if (!submissionsPromise) {
     submissionsPromise = Promise.all([
       import('../community/submissions-host.js'),
-      import('../community/generated/my-submissions.js'),
-      import('../community/dialog-shared.js').then(dialogs => dialogs.loadDialogStyles()),
+      loadVuePanel(() => import('../community/generated/my-submissions.js')),
     ]).then(([submissions, ui]) => {
       submissions.initMySubmissions({
         mount: ui.mountSubmissions,
@@ -128,7 +130,7 @@ function ensureSubmissions() {
       throw error;
     });
   }
-  return submissionsPromise;
+  return Promise.all([submissionsPromise, styles]).then(([panel]) => panel);
 }
 
 async function openAction(button, kind) {
@@ -161,6 +163,7 @@ async function openAction(button, kind) {
     const replaceMenu = fromMore && topHistoryLayerId() === 'more-menu';
     submissions.openMySubmissions(trigger, { historyMode: replacing || replaceMenu ? 'replace' : 'push' });
   } catch (error) {
+    if (navigation !== getHistoryNavigationVersion()) return;
     console.warn('共创法典入口加载失败', error);
     await toastLoadFailure(error, '暂时无法打开，稍后重试');
   } finally {

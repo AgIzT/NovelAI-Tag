@@ -4,14 +4,15 @@ import { notifyCommunitySubmission, queueCommunityNotification } from '../_commu
 import { aiRejected, appealFields, digestHex, matchesOwnerToken, ownerReceipt, ownerRejectionReason, restorable, withdrawSubmission } from '../_community-owner.js';
 import { currentModerationMode, ownerReviewStage } from '../_community-moderation.js';
 import { amendmentMode, applyApprovedEdit, applyPendingEdit, notifyAmendment, parseOwnerEdit } from '../_community-amendment.js';
-import { submissionOwner, submissionOwnerLink, submissionSession } from '../_account-submissions.js';
-import { nsfwZoneEnabled, safeForActivity, zoneNsfwEntry } from '../_community-hub.js';
+import { attachOwnerBylines, submissionOwner, submissionOwnerLink, submissionSession } from '../_account-submissions.js';
+import { readNsfwZoneSettings, safeForActivity, zoneNsfwEntry } from '../_community-hub.js';
 import { sessionHeaders } from '../_account.js';
 import { countPending } from '../_store.js';
 import { attachWorkStats } from '../_work-stats.js';
 import { returnSources, validateReturnSources } from '../_community-return-sources.js';
 import { reservePendingSlot, releasePendingSlot, dailyLimitMessage, takeDailySubmission, returnDailySubmission } from '../_submission_guards.js';
 import { artworkDraft, draftVersion, prepareArtwork } from '../_community-artwork.js';
+import { repairOwnerWithdrawals } from '../_community-withdrawal.js';
 
 const ACTIONS = ['status', 'draft', 'edit', 'discard', 'withdraw', 'appeal', 'dismiss', 'restore'];
 
@@ -34,21 +35,31 @@ export async function onRequestPost(context) {
       if (token) account = await submissionSession(env, request);
       if (!account || await submissionOwner(env, body.id) !== account.userId) return err('投稿凭据无效', 403);
     }
-    const receipt = async item => {
+    const receipt = async (item, publicSyncPending = false) => {
       const [mode, amendment] = await Promise.all([currentModerationMode(env), amendmentMode(env)]);
       const result = ownerReceipt(item, await ownerReviewStage(item, mode), amendment, mode);
-      await attachWorkStats(env, [result]);
-      return json({ ok: true, ...result }, 200, sessionHeaders(account));
+      result.nsfw = !safeForActivity(item.record);
+      await Promise.all([attachWorkStats(env, [result]), attachOwnerBylines(env, [item.record], [result])]);
+      if (item.record.withdrawnAt) result.publicSyncPending = publicSyncPending;
+      return json({ ok: true, ...result }, publicSyncPending && body.action === 'withdraw' ? 202 : 200, sessionHeaders(account));
     };
     if (!ACTIONS.includes(body.action)) return err('未知投稿操作');
-    if (body.action === 'status') return await receipt(found);
+    if (body.action === 'status') {
+      const pending = await repairOwnerWithdrawals(env, [found.record], rebuildCommunityAfterWrite);
+      return await receipt(found, pending.has(body.id));
+    }
     // 子处理函数的失败要落到下面的 catch，所以都 await。
     if (body.action === 'appeal') return await (found.status === 'approved' ? appealAmendment(context, found, receipt) : appeal(context, found, receipt));
     if (body.action === 'withdraw') {
       found = await withdrawSubmission(env, found);
-      // 写权威记录成功、更新公开列表失败后，重复撤回只需再同步列表。
-      await rebuildCommunityAfterWrite(env);
-      return receipt(found);
+      if (hasPublicHistory(found.record) || found.record.previousStatus === 'approved') {
+        try { await rebuildCommunityAfterWrite(env); }
+        catch (error) {
+          if (!error.publicSyncFailed || !found.record.withdrawnAt) throw error;
+          return await receipt(found, true);
+        }
+      }
+      return await receipt(found);
     }
     // 只有登录投稿时选署名的那个账号能改署名；认领、后台关联的稿一律用账号署名。
     const byline = async () => {
@@ -59,7 +70,7 @@ export async function onRequestPost(context) {
       return link?.userId === owner.userId && link.via === 'submit';
     };
     if (body.action === 'draft') return await draft(context, found, byline, account);
-    if (body.action === 'discard') return await discard(context, found, receipt);
+    if (body.action === 'discard') return await discard(context, found, body, receipt);
     if (body.action === 'dismiss') return await dismiss(context, found, receipt);
     if (body.action === 'restore') return await restore(context, found, receipt);
     return await edit(context, found, body, byline, receipt);
@@ -76,7 +87,7 @@ async function draft({ env }, found, byline, account) {
   if (!editable(found)) return err('此状态不能编辑', 409);
   const record = found.record;
   const pending = record.amendment?.fields || {};
-  const showImages = safeForActivity(record) || (zoneNsfwEntry(record) && await nsfwZoneEnabled(env));
+  const showImages = safeForActivity(record) || (zoneNsfwEntry(record) && (await readNsfwZoneSettings(env.STRINGS_BUCKET)).enabled);
   const nsfw = !safeForActivity(record);
   return json({
     ok: true, id: record.id, status: found.status, scope: found.status === 'approved' ? 'amend' : 'full', nsfw,
@@ -121,6 +132,10 @@ async function edit(context, found, body, byline, receipt) {
     if (hasPublicHistory(found.record)) await rebuildCommunityAfterWrite(env);
     return err('此状态不能编辑', 409);
   }
+  if (!safeForActivity(found.record) &&
+      (!zoneNsfwEntry(found.record) || !(await readNsfwZoneSettings(env.STRINGS_BUCKET)).enabled)) {
+    return json({ ok: false, code: 'NSFW_CLOSED', error: '当前分区已关闭，请稍后再保存' }, 409);
+  }
   if ('anonymous' in fields) {
     if (fields.anonymous === Boolean(found.record.anonymous || found.record.anonymizedAt)) delete fields.anonymous;
     else if (!await byline()) return err('只有投稿时登录的账号能改署名', 403);
@@ -164,7 +179,7 @@ async function revise(context, found, body, fields, now, requestDigest, receipt)
   const { record, status } = found;
   const resubmit = status === 'rejected';
   const session = await submissionSession(env, request);
-  if (!safeForActivity(record) && (!zoneNsfwEntry(record) || !await nsfwZoneEnabled(env) || !session)) {
+  if (!safeForActivity(record) && !session) {
     return err('请先登录并确认当前分区开放', 403);
   }
   const change = await prepareArtwork(env, record, body, request.headers.get('Idempotency-Key'));
@@ -224,8 +239,13 @@ async function revise(context, found, body, fields, now, requestDigest, receipt)
 }
 
 // 放弃修改：待审的、未通过的都可以去掉，广场一直是原版。
-async function discard({ env }, found, receipt) {
-  if (found.status !== 'approved' || found.record.withdrawnAt || !found.record.amendment) return receipt(found);
+async function discard({ env }, found, body, receipt) {
+  const current = found.record.amendment;
+  // 两份修改可能都是待审。只接受作者点击时看到的那一版，旧客户端没有版本号也要重新确认。
+  if (found.status !== 'approved' || found.record.withdrawnAt || !current?.id ||
+      current.id !== body.amendmentId || current.state !== body.amendmentState) {
+    return json({ ok: false, code: 'AMENDMENT_CHANGED', error: '修改已更新或处理，请刷新后重新确认' }, 409);
+  }
   const { amendment: _amendment, ...record } = found.record;
   const saved = await writeCommunityRecord(env, 'approved', { ...record, updatedAt: Date.now() }, found);
   return receipt({ status: 'approved', record: saved });

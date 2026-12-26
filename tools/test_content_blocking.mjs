@@ -7,9 +7,9 @@ import { state } from '../site/assets/app/state.js';
 import {
   loadContentBlocking, getBlockingPreferences, getBlockingStatus, addBlockedWords, hideContentEntry, restoreContentEntry,
   contentBlockReason, isContentBlocked, setContentBlockingEnabled, removeBlockedWord,
-  receiveBlockingStorage, invalidateBlockingEntry, BLOCKING_SIGNAL_KEY,
+  receiveBlockingStorage, invalidateBlockingEntry, subscribeContentBlocking, BLOCKING_SIGNAL_KEY,
 } from '../site/assets/app/content-blocking.js';
-import { attachArtistStyles, deduplicateStyleEntries } from '../site/assets/app/artist-style.js';
+import { attachArtistStyles, attachHeadStyles, deduplicateStyleEntries } from '../site/assets/app/artist-style.js';
 
 const match = (word, entry) => matchBlockedWord(positiveBlockingFields(entry), compileBlockedWords([word]));
 assert.equal(match('male', { tags: 'female, smile' }), '', '整词匹配不能误伤 female');
@@ -159,6 +159,7 @@ for (const raw of invalidRaws) {
   storage.set(BLOCKING_STORAGE_KEY, raw);
   const before = getBlockingPreferences();
   assert.ok(loadContentBlocking().error);
+  assert.match(getBlockingStatus().error || '', /无法读取|更新版本/, '读取失败不能显示为正常空清单');
   assert.deepEqual(getBlockingPreferences(), before);
   for (const operation of [() => addBlockedWords('new-word'), () => removeBlockedWord('kept-word'),
     () => hideContentEntry(entry), () => restoreContentEntry('book:old-card'), () => setContentBlockingEnabled(true)]) {
@@ -220,6 +221,21 @@ assert.deepEqual([nax, mayrain].map(isContentBlocked), [true, false]);
 resetList([{ key: `${BOOK}:${mayrain.id}`, codexId: BOOK, title: 'alpha', specimens: [`${BOOK}:${nax.id}`, `${BOOK}:${yuyan.id}`] }]);
 assert.deepEqual([nax, mayrain, yuyan, other].map(isContentBlocked), [true, true, true, false]);
 
+// 其它法典的收藏货架已显示 b 才发现它与 a 同属一位画师。没有第二次 storage 事件。
+resetList([{ key: BOOK + ':' + BOOK + '_a', codexId: BOOK, title: 'a' }]);
+const partner = { id: BOOK + '_b', _srcCodexId: BOOK };
+let onShelf = !isContentBlocked(partner);
+assert.equal(onShelf, true);
+const unwatch = subscribeContentBlocking(() => { onShelf = !isContentBlocked(partner); });
+assert.ok(attachHeadStyles({ id: BOOK, entries: [] }, {
+  division: 'style', style: { artists: [[0, { e: 'a', x: ['b'], g: 0 }]], idPrefix: BOOK + '_',
+    groups: [], parents: [], total: 1, tree: [] },
+}));
+await Promise.resolve();
+unwatch();
+assert.equal(contentBlockReason(partner)?.type, 'artist');
+assert.equal(onShelf, false, '身份资料补齐时同步让已打开的收藏和样张失效');
+
 resetList();
 let styleRequests = 0;
 globalThis.fetch = async () => { styleRequests += 1; return { ok: true, json: async () => styleData }; };
@@ -251,4 +267,7 @@ const badSpecimens = JSON.stringify({ version: 1, words: [], entries: [{ key: 'b
 storage.set(BLOCKING_STORAGE_KEY, badSpecimens);
 assert.ok(loadContentBlocking().error, '损坏的例图键不裁掉后当成正常清单');
 assert.equal(storage.get(BLOCKING_STORAGE_KEY), badSpecimens);
+storage.set(BLOCKING_STORAGE_KEY, JSON.stringify({ version: 1, enabled: true, words: [], entries: [] }));
+assert.ok(loadContentBlocking().ok);
+assert.equal(getBlockingStatus().error, undefined);
 console.log('content blocking: matching, aliases, persistence, latest-base edits, read recovery, invalid raw preservation, signal rollback and readback, whole-artist blocking passed');

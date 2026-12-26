@@ -143,9 +143,19 @@ export function loadArtistStyles({ timeoutMs = REQUEST_TIMEOUT_MS, signal } = {}
   }).catch(() => null);
 }
 
+const styleListeners = new Set();
+export function subscribeArtistStyles(listener) {
+  styleListeners.add(listener);
+  return () => styleListeners.delete(listener);
+}
+
 function setStyles(next) {
   styles = next;
   stylesVersion += 1;
+  // 先让当前书挂好目录和条目映射，再通知已经展示过其它来源的视图。
+  queueMicrotask(() => {
+    if (styles === next) for (const listener of styleListeners) listener();
+  });
 }
 
 /* 整份画师身份表是否已加载；只有开头那几十位时为假 */

@@ -7,11 +7,12 @@ import { isTagZhComplete, isTagZhEnabled, loadTagZh, lookupLoadedTagZh, onTagZhC
 import { createRelayEditor } from './tag-relay-editor.js';
 import { isRelayRailOpen } from './tag-relay-rail.js';
 import { snapshotLocked } from './tag-relay-snapshot.js';
+import { blockingRevision } from './content-blocking.js';
 import { foldRanges, tokens } from './tag-relay-text.js';
-import { clearCopyHistory, compilePlanChannel, copyPlan, createPlan, deletePlan, getActivePlan, getPlan,
+import { clearCopyHistory, compilePlanChannel, copyPlan, createPlan, deletePlan, getActivePlan, getPlan, reviewStoredList,
   planFolds, planForSession, recordCopyHistory, renamePlan, replacePlanText, restoreHistoryAsPlan, setActivePlan } from './tag-relay-v4.js';
 import { commitRelay, getRelayStorageIssue, initializeRelay, relayState, subscribeRelay } from './tag-relay-store.js';
-import { cancelRelayAction, requestRelayAction } from './tag-relay-action.js';
+import { bindRelayMenuKeys, cancelRelayAction, requestRelayAction } from './tag-relay-action.js';
 import { setupRelayBackup } from './tag-relay-backup.js';
 import { createSelectMenu } from './select-menu.js';
 
@@ -91,6 +92,8 @@ function draftFor(plan) {
 }
 function openPlan(plan) {
   if (!plan) return;
+  cancelRelayAction('clear-channel');
+  cancelRelayAction('remove-plan');
   const draft = draftFor(plan);
   activeId = plan.id; loading = true;
   try { editor.loadPlan(draft.plan); } finally { loading = false; }
@@ -99,6 +102,7 @@ function openPlan(plan) {
 }
 function editorChanged(meta = {}) {
   if (refs && refs.lane.contains(refs.inlineAction)) cancelRelayAction();
+  else cancelRelayAction('clear-channel');
   if (!editor || loading) return;
   if (meta.content !== false && currentDraft()) {
     const draft = currentDraft();
@@ -280,7 +284,10 @@ export async function addSourceToPlan(entry, options = {}) {
   // 从详情选段或挑画师加入时，用户可能从未打开过侧栏。
   if (!editor) prepareEditor?.();
   if (ready) await ready;
-  if (!editor || !entry || snapshotLocked(entry)) { toast('该素材当前无法加入方案', '!'); return null; }
+  if (!editor || !entry || snapshotLocked(entry) || (options.allowed && !options.allowed())
+      || (entry.shelfRevision != null && entry.shelfRevision !== blockingRevision())) {
+    toast('该素材当前无法加入方案', '!'); return null;
+  }
   if (entry.channel === 'character-negative') { toast('角色负面不能加入方案，复制后粘贴到对应角色的负面栏', '!'); return null; }
   const result = editor.insertSource(entry, options);
   if (result) await flushCompose();
@@ -499,16 +506,21 @@ async function runEnableAll() {
   toast(`已启用 ${count} 项`, '✓');
 }
 async function runClearChannel(trigger) {
-  if (!editor) return;
-  const channelLabel = editor.getSession().channel === 'positive' ? '正向' : '负面';
+  const draft = currentDraft();
+  if (!editor || !draft) return;
+  const { generation } = draft;
+  const { channel } = editor.getSession();
+  const channelLabel = channel === 'positive' ? '正向' : '负面';
   const accepted = await requestRelayAction({
+    kind: 'clear-channel',
     title: `清空当前${channelLabel}提示词？`,
     message: '清空后可通过提示条「撤销」或 Ctrl+Z 恢复。',
     confirmLabel: '确认清空',
     danger: true,
     trigger,
   });
-  if (!accepted) return;
+  // 确认条和编辑区可同时操作，直到实际清空前都要核对原目标。
+  if (!accepted || currentDraft() !== draft || draft.generation !== generation || editor.getSession().channel !== channel) return;
   const cleared = editor.clearChannel();
   if (!cleared) return;
   await flushCompose();
@@ -527,30 +539,14 @@ function setupPlanActions(scope, q) {
   let focusLast = false;
   const close = () => { menu.hidden = true; trigger.setAttribute('aria-expanded', 'false'); };
   scope.addEventListener('relayclose', close);
-  const items = () => [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')]
-    .filter(el => !el.hidden && (typeof getComputedStyle !== 'function' || getComputedStyle(el).display !== 'none'));
   const open = (last = false) => {
     focusLast = last;
     menu.hidden = false; trigger.setAttribute('aria-expanded', 'true');
     (last ? items().at(-1) : items()[0])?.focus({ preventScroll: true });
   };
   trigger.onclick = () => { if (menu.hidden) open(); else close(); };
-  trigger.onkeydown = event => {
-    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
-    event.preventDefault(); open(event.key === 'ArrowUp');
-  };
+  const items = bindRelayMenuKeys(trigger, menu, open, close);
   document.addEventListener('click', event => { if (!menu.contains(event.target) && event.target !== trigger) close(); });
-  menu.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); trigger.focus(); return; }
-    if (event.key === 'Tab') { setTimeout(close, 0); return; }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    const list = items(); if (!list.length) return;
-    event.preventDefault();
-    const current = Math.max(0, list.indexOf(document.activeElement));
-    const at = event.key === 'Home' ? 0 : event.key === 'End' ? list.length - 1
-      : (current + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
-    list[at].focus({ preventScroll: true });
-  });
   const actions = {
     bindBackup() {
       setupRelayBackup(scope, { beforeAction: flushCompose, afterRestore: () => openPlan(getActivePlan(relayState())) });
@@ -595,9 +591,19 @@ function setupPlanActions(scope, q) {
     renderManager(); renderSaveState();
   });
   run('remove', async () => {
-    const id = activeId;
-    if (!await requestRelayAction({ title: '删除当前方案？', message: '删除后不能撤销。', confirmLabel: '删除', danger: true, trigger })) return;
-    const result = await commitRelay(next => deletePlan(next, id), { changed: 'plan' });
+    const id = activeId, draft = currentDraft();
+    const stored = relayState(), plan = getPlan(stored, id);
+    if (!draft || !plan) return;
+    // 本页打开的甲与另一页上次选择的乙可不同。只比较确认前后全局选择是否变化。
+    const previousActiveId = stored.activePlanId;
+    const name = plan.name;
+    const { generation, revision } = draft;
+    if (!await requestRelayAction({ kind: 'remove-plan', title: `删除「${name}」？`, message: '删除后不能撤销。', confirmLabel: '删除', danger: true, trigger })) return;
+    const result = await commitRelay(next => deletePlan(next, id), {
+      changed: 'plan', planId: id, revision,
+      review: next => currentDraft() === draft && draft.generation === generation &&
+        next.activePlanId === previousActiveId && getPlan(next, id)?.name === name,
+    });
     if (result.ok) { drafts.delete(id); openPlan(getActivePlan(relayState())); }
   });
   run('enable', runEnableAll);
@@ -635,7 +641,12 @@ export function setupRelayCompose(root, initialization) {
     (mobileOutputQuery?.matches ? refs.moreToggle : refs.historyToggle)?.focus({ preventScroll: true });
   };
   refs.historyClear.onclick = async () => {
-    if (await requestRelayAction({ title: '清空成品记录？', confirmLabel: '清空', danger: true })) await commitRelay(next => clearCopyHistory(next), { changed: 'history' });
+    const history = relayState().history;
+    if (!history.length) return;
+    const review = reviewStoredList(relayState(), 'history');
+    if (await requestRelayAction({ title: '清空成品记录？', message: `将清空 ${history.length} 条记录。`, confirmLabel: '清空', danger: true })) {
+      await commitRelay(next => clearCopyHistory(next), { changed: 'history', review });
+    }
   };
   refs.copyPositive.onclick = event => copyOutput('positive', event.currentTarget);
   if (refs.enableAllBtn) refs.enableAllBtn.onclick = runEnableAll;

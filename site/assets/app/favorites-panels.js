@@ -1,5 +1,7 @@
 import { focusFirstIn } from './modal.js';
 import { toastLoadFailure } from './page-version.js';
+import { loadVuePanel } from './vue-panel.js';
+import { loadFavoritesLibraryStyles } from './lazy-styles.js';
 
 // 首次操作才加载。等待时遮罩和返回记录已经生效，关窗后旧请求不能抢回焦点或重开。
 export function createFavoritesPanels(roots) {
@@ -13,6 +15,8 @@ export function createFavoritesPanels(roots) {
 
   function show(name, draw, close) {
     const root = roots[name];
+    // 已挂载的视图也可能在上次样式请求失败后被重新打开。
+    void loadFavoritesLibraryStyles();
     if (pending.has(name)) return pending.get(name).ready;
     if (views) return draw();
     const status = document.createElement('div');
@@ -32,7 +36,7 @@ export function createFavoritesPanels(roots) {
     root.append(status);
     const request = { status };
     pending.set(name, request);
-    loading ??= import('../community/generated/favorites.js')
+    loading ??= loadVuePanel(() => import('../community/generated/favorites.js'))
       .then(module => { views = module.mountFavorites(roots); })
       .finally(() => { loading = null; });
     request.ready = loading.then(() => {

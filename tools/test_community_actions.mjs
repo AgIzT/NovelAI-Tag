@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { mergeRecords, makeItem, statusCounts, filterItems, legacyLinks } from '../submissions-ui/src/model.js';
 import { assessEdit, draftFrom, editPayload } from '../submissions-ui/src/edit.js';
+import { listAccountSubmissions } from '../site/assets/app/account-client.js';
+import { sendDraft } from '../site/assets/community/compose-send.js';
 
 const moduleUrl = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 const stripImports = source => source.replace(/^import .*?;\r?\n/gm, '');
@@ -212,6 +214,102 @@ ${actionsSource}`));
   assert.deepEqual(editPayload(editor, info.changes), {
     title: '新标题', category: '人物', coverIndex: 1, tags: ['秋', '雾'], prompt: '  cloud, sky  ',
   });
+
+  // 用真实发送和回执模块走逐张投稿，只在本地内存应答请求。每张成功就保存，批末再查一次归属。
+  const draft = count => ({
+    mode: 'batch', comment: '', tags: '', context: {}, consent: true, todays: [], generation: 0,
+    files: Array.from({ length: count }, (_, index) => ({
+      title: '作品 ' + index, prompt: 'test', negative: '', requestKey: crypto.randomUUID(), upload: {},
+    })),
+  });
+  const account = { user: { id: 'alice' } };
+  const saved = new Map();
+  globalThis.localStorage = { setItem: (key, value) => saved.set(key, value), getItem: key => saved.get(key) };
+  let written = 0, receiptEvents = 0, rejectAt = -1;
+  globalThis.document.addEventListener('community:receipts-changed', () => receiptEvents++);
+  globalThis.fetch = async (url, { body }) => {
+    if (url === '/api/submit-upload') return Response.json({ ok: true, missing: [] });
+    assert.equal(url, '/api/submit');
+    assert.equal(body.get('expectedUserId'), 'alice');
+    if (written === rejectAt) return Response.json({ error: '模拟拒绝' }, { status: 400 });
+    return Response.json({ ok: true, id: 'post-' + ++written, ownerToken: 'token', accountLinked: true });
+  };
+  const deliver = p => sendDraft(p, { account, nsfw: false, finish() {},
+    onSubmitted: row => assert.ok(saved.has('fadian-community-owner-v1:' + row.id), '每篇先落盘') });
+  for (const count of [2, 4, 8]) {
+    const first = written;
+    receiptEvents = 0;
+    assert.equal(await deliver(draft(count)), true);
+    assert.equal(written - first, count);
+    assert.equal(receiptEvents, 1, '每批只触发一次角标刷新');
+  }
+  const partial = draft(4);
+  receiptEvents = 0;
+  rejectAt = written + 2;
+  assert.equal(await deliver(partial), false);
+  assert.equal(receiptEvents, 1, '中途失败也要告知成功项');
+  assert.equal(partial.files.filter(item => item.submitted).length, 2);
+  rejectAt = -1;
+  assert.equal(await deliver(partial), true);
+  assert.equal(receiptEvents, 2);
+  assert.equal(written, 18, '重试只发送剩余篇目');
+  const calls = [];
+  const keys = await listAccountSubmissions({ expectedUserId: 'alice', keysOnly: true, fetch: async url => {
+    calls.push(url);
+    return Response.json({ ok: true, userId: 'alice', submissions: [{ id: 'item-' + calls.length }],
+      nextCursor: calls.length === 1 ? 'x+1' : null });
+  } });
+  assert.deepEqual(keys, [{ id: 'item-1' }, { id: 'item-2' }]);
+  assert.deepEqual(calls, ['/api/account/submissions?keys=1', '/api/account/submissions?keys=1&cursor=x%2B1']);
+  let resumeKeys, startedKeys, keyReads = 0;
+  const paused = new Promise(resolve => { startedKeys = resolve; });
+  const hold = new Promise(resolve => { resumeKeys = resolve; });
+  const loadKeys = () => listAccountSubmissions({ expectedUserId: 'alice', keysOnly: true, fetch: async () => {
+    const request = ++keyReads;
+    if (request === 1) { startedKeys(); await hold; }
+    return Response.json({ ok: true, userId: 'alice', submissions: [{ id: 'read-' + request }] });
+  } });
+  const activeKeys = loadKeys();
+  await paused;
+  const waitingKeys = [loadKeys(), loadKeys(), loadKeys()];
+  const otherKeys = await listAccountSubmissions({ expectedUserId: 'bob', keysOnly: true, fetch: async () =>
+    Response.json({ ok: true, userId: 'bob', submissions: [{ id: 'other' }] }) });
+  assert.deepEqual(otherKeys, [{ id: 'other' }], '同一浏览器换号不得继承原账号请求');
+  assert.equal(keyReads, 1, '角标请求进行中不应并行重读');
+  resumeKeys();
+  for (const rows of await Promise.all([activeKeys, ...waitingKeys])) assert.deepEqual(rows, [{ id: 'read-2' }]);
+  assert.equal(keyReads, 2, '在途发生变化，只补读一次');
+
+  const restricted = draft(3);
+  Object.assign(restricted, { zone: 'nsfw', zoneOpen: true });
+  const uploads = [];
+  globalThis.fetch = async (url, options) => {
+    uploads.push(url);
+    if (url === '/api/submit-upload') {
+      restricted.zoneOpen = false;
+      return Response.json({ ok: true, missing: ['0.preview'] });
+    }
+    return Response.json({ ok: true, id: 'unexpected' });
+  };
+  assert.equal(await sendDraft(restricted, { account, nsfw: true, finish() {} }), false);
+  assert.deepEqual(uploads, ['/api/submit-upload'], '上传途中分区关闭，不继续上传或发送正稿');
+  assert.equal(restricted.files.length, 3);
+  assert.equal(restricted.frozenGroup, undefined);
+  assert.equal(restricted.files.some(item => item.frozen || item.submitted), false);
+
+  const accessSource = stripImports(await readFile(new URL('../submissions-ui/src/composer/access.js', import.meta.url), 'utf8'));
+  const { createAccess } = await import(moduleUrl(`
+const communitySource = { peekNsfwZone: () => false, peek: () => null };
+const state = { allowNsfw: true };
+${accessSource}`));
+  const stale = { ...draft(2), zone: 'nsfw', zoneOpen: true, account };
+  const access = createAccess(stale, { visible: () => true });
+  access.syncZone();
+  assert.equal(stale.zone, 'nsfw', '原分区关闭时不能偷偷切换为常规区');
+  assert.equal(stale.consent, false);
+  await access.pickZone('sfw');
+  assert.equal(stale.zone, 'sfw', '须主动切换分区');
+  assert.equal(stale.consent, false, '主动改投后仍需重新确认授权');
 
   const panel = new Button();
   panel.classList = { contains: name => name === 'show' };

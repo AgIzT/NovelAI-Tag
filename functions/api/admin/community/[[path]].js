@@ -10,7 +10,8 @@ import {
 } from '../../../_lib.js';
 import { getCommunityLikesStats } from '../../../_engagements.js';
 import { moderationStatus, serveCommunityAsset } from '../../../_community-moderation.js';
-import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList, statusParam } from '../../../_admin-community.js';
+import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList, statusParam, reviewVersion } from '../../../_admin-community.js';
+import { listRecords } from '../../../_store.js';
 import { attachAdminAuthors } from '../../../_account-submissions.js';
 
 export async function onRequestGet(context) {
@@ -97,7 +98,9 @@ async function communityList(env, status, withHints = false) {
 }
 
 async function listCommunityItems(env, status, withHints = false) {
-  let records = await listCommunityRecords(env, status);
+  const rows = await listRecords(env, 'community', [status]);
+  let records = rows.filter(row => row.status === status && row.record)
+    .map(row => ({ ...row.record, reviewVersion: reviewVersion(row) }));
   if (withHints) records = await communityDuplicateHints(env, records, records, status === 'pending');
   const items = records
     .filter(Boolean)

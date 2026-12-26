@@ -38,12 +38,26 @@ async page => {
       }
       await button.click();
       await settled();
-      check(attempts === 1 && !await retry.locator('#submitMask').count(), path + ' 失败留下半开弹窗');
+      // 预热立即失败后，浏览器发现静态依赖时可能再请求一次。离线两次都拦，恢复后只许发一次。
+      const offlineRequests = attempts;
+      check(offlineRequests === 1 || (path === 'generated/vue-runtime.js' && offlineRequests === 2),
+        path + ' 离线尝试次数异常 ' + attempts);
+      check(!await retry.locator('#submitMask').count(), path + ' 失败留下半开弹窗');
       offline = false;
       await button.evaluate(el => { el.click(); el.click(); });
       await settled();
       await retry.locator('#submitMask.show #subDrop').waitFor();
-      check(attempts === 2 && await retry.locator('#submitForm').count() === 1, path + ' 重试未合并');
+      check(attempts === offlineRequests + 1 && await retry.locator('#submitForm').count() === 1, path + ' 重试未合并');
+      if (path === 'generated/vue-runtime.js') {
+        await retry.locator('#submitMask [data-close-submit]').first().click();
+        await retry.locator('#submitMask.show').waitFor({ state: 'hidden' });
+        await retry.evaluate(() => { window.keptSession = true; });
+        await retry.locator('[data-hub-reload]').click();
+        await retry.locator('#communityHubNav [data-my-submissions-open]').waitFor();
+        check(await retry.evaluate(() => window.keptSession), '绘集重试不应刷新页面');
+        check(await retry.evaluate(() => document.activeElement !== document.body), '重试后焦点丢失');
+        check(attempts === offlineRequests + 1, '绘集未复用已加载运行时');
+      }
       retries.push(path);
       await retry.close();
     }
@@ -69,11 +83,12 @@ async page => {
     await create.evaluate(el => { if (!el.hasAttribute('aria-busy')) throw Error('缺少加载提示'); });
     await tab.goBack();
     await panel.waitFor({state:'hidden'});
+    await tab.goForward();
+    await panel.locator('.my-submissions-empty').waitFor();
     release();
     await tab.waitForFunction(() => !document.querySelector('#mySubmissionsPanel .msb-head [data-ms-new-submit]')?.hasAttribute('aria-busy'));
     check(delayed && !await composer.count(), '延迟加载后误打开投稿表单');
-    await tab.goForward();
-    await panel.locator('.my-submissions-empty').waitFor();
+    check(await panel.isVisible(), '迟到的请求替换了前进后新开的投稿列表');
     check(!failures.length,failures.join(','));
     return { fetched, retries, delayed, failures, forwardRestored: true };
   } finally { release(); await context.close(); }

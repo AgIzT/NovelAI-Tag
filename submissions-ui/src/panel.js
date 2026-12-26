@@ -1,4 +1,4 @@
-import { computed, nextTick, reactive, shallowReactive, shallowRef, watch } from 'vue';
+import { computed, nextTick, reactive, ref, shallowReactive, shallowRef, watch } from 'vue';
 import { listAccountSubmissions, readAccountHint } from '@site/app/account-client.js';
 import { loginForSubmissions, submissionAccountState } from '@site/app/account-slots.js';
 import { forgetOwnedRecord, readOwnedRecords } from '@site/app/local-ownership.js';
@@ -26,23 +26,23 @@ export function createPanel(root, bridge) {
     editor: null, confirm: '', flashes: new Map(), appeals: new Map(),
     // 有账号的等第一轮读完再一次显示，免得先闪出一批本机凭据；没登录的直接显示本机记录。
     // resolving：这台浏览器登录过，账号还没确认。settled：本次打开的第一轮已读完。
-    resolving: false, settled: false,
+    resolving: false, settled: false, slow: false, cloudPending: false,
     loading: computed(() => p.resolving || Boolean(p.account.user && !p.settled)),
     rows: computed(() => p.loading ? [] : mergeRecords(p.legacy, p.receipts, p.cloud)),
     items: computed(() => p.rows.filter(row => row.ownerToken || row.accountOwned)
-      .map(row => makeItem(row, p.statuses, p.catalog, Boolean(p.account.user)))),
+      .map(row => makeItem(row, p.statuses, p.catalog, Boolean(p.account.user && p.cloud && !p.cloudError)))),
     current: computed(() => p.drawerId ? p.items.find(it => it.row.id === p.drawerId) : null),
     counts: computed(() => statusCounts(p.items, Boolean(p.account.user))),
     visible: computed(() => filterItems(p.items, p)),
     oldLinks: computed(() => legacyLinks(p.rows, p.filter, p.catalog.entries)),
     hasFilter: computed(() => Boolean(p.filter || p.zone || p.query.trim())),
     pending: computed(() => {
-      if (p.loading || !p.cloud || !p.account.user) return [];
+      if (p.loading || p.cloudPending || p.cloudError || !p.cloud || !p.account.user) return [];
       return pendingClaimRecords(p.cloud, p.receipts);
     }),
   });
 
-  let session = 0, revision = 0, previewRead = 0, accountTimer;
+  let session = 0, revision = 0, previewRead = 0, accountTimer, statusTimer, readController, firstDeadline;
   let opener;
   const currentSession = () => session;
   const active = token => p.active && token === session && p.account.user?.id === submissionAccountState().user?.id;
@@ -94,17 +94,27 @@ export function createPanel(root, bridge) {
   function openDrawer(item, trigger) {
     select(item, trigger);
     void focus('[data-ms-drawer-close]');
-    void loadPreview();
   }
 
   // 仅取当前抽屉待审核稿的预览。离开、切号或进入编辑时，旧的预读不能覆盖新数据。
+  // 同一篇待审稿保存后状态可能不变，保存回执和外部版本变化共用一个失效入口。
+  const previewEpoch = ref(0);
+  const previewKey = computed(() => {
+    const item = p.current;
+    return item?.status === 'pending' && !item.hidden
+      ? JSON.stringify([item.row.id, item.mine?.previewVersion, previewEpoch.value]) : '';
+  });
   async function loadPreview() {
     const item = p.current;
-    if (item?.status !== 'pending' || item.hidden || p.editor) return;
-    const id = ++previewRead;
+    const key = previewKey.value;
+    if (!key || p.editor) return;
+    const id = ++previewRead, token = session;
     try {
       const data = await ownerAction(item.row, 'draft');
-      if (id === previewRead && p.current?.status === data.status && !p.editor) p.preview = data;
+      if (active(token) && id === previewRead && key === previewKey.value && !p.editor &&
+          (!data.id || data.id === item.row.id) && data.status === 'pending' && (!data.nsfw || p.catalog.nsfwVisible)) {
+        p.preview = data;
+      }
     } catch { /* 预读失败不影响查看基本状态和管理操作。 */ }
   }
 
@@ -119,46 +129,45 @@ export function createPanel(root, bridge) {
 
   function invalidateRead() {
     revision++;
-    p.refreshing = false;
+    clearTimeout(statusTimer);
+    readController?.abort();
+    readController = null;
+    p.refreshing = p.slow = p.cloudPending = false;
   }
 
   async function refreshStatus(announce = false) {
+    if (announce && p.slow) invalidateRead();
     if (!p.active || p.resolving || p.refreshing || p.claiming || p.busy.size) return;
     const version = ++revision, token = session, userId = p.account.user?.id;
     const valid = () => version === revision && active(token);
+    readController = new AbortController();
+    const { signal } = readController;
     p.refreshing = true;
+    p.cloudPending = Boolean(userId);
     if (announce) notify();
     p.cloudError = '';
     readLocal();
-    let statusTimer;
-    try {
-      if (userId) {
-        try {
-          const rows = await listAccountSubmissions({ expectedUserId: userId });
-          if (!valid()) return;
-          p.cloud = rows;
-        } catch (error) {
-          if (!valid()) return;
-          p.cloudError = error.message;
-        }
-      }
-      statusTimer = setTimeout(() => { if (valid()) p.settled = true; }, STATUS_WAIT_MS);
-      const linked = new Set((p.cloud || []).map(row => row.id));
+    const gone = [];
+    let linked = new Set((p.cloud || []).map(row => row.id));
+    let localTask, failed = false;
+    function readReceipts() {
+      if (localTask) return localTask;
       const queue = [...p.receipts.values()].filter(row => !linked.has(row.id));
-      const gone = [];
-      let failed = false;
       async function next() {
         while (valid() && queue.length) {
           const row = queue.shift();
+          if (linked.has(row.id)) continue;
           try {
-            const status = await ownerAction(row, 'status');
+            const status = await ownerAction(row, 'status', {}, { signal });
             // 校验必须在清理凭据之前，过期的 GONE 或 dismissed 也不能修改本机。
             if (!valid()) return;
+            if (linked.has(row.id)) continue;
             if (status.dismissed) { drop(row.id); continue; }
             if (status.status === 'withdrawn' && row.thumbnail) saveOwnerRecord({ ...row, thumbnail: '' });
             p.statuses.set(row.id, status);
           } catch (error) {
             if (!valid()) return;
+            if (linked.has(row.id)) continue;
             if (error.code === 'GONE') {
               drop(row.id);
               gone.push(row.title || '未命名投稿');
@@ -169,14 +178,41 @@ export function createPanel(root, bridge) {
           }
         }
       }
-      await Promise.all([next(), next(), next()]);
+      localTask = Promise.all([next(), next(), next()]);
+      return localTask;
+    }
+    // 账号首尾页和本机回执共用同一个等待期限。超时先显示本机稿，云端到达后仍按 ID 合并。
+    const wait = p.settled ? STATUS_WAIT_MS : Math.max(0, Math.min(STATUS_WAIT_MS, firstDeadline - Date.now()));
+    statusTimer = setTimeout(() => {
+      if (!valid()) return;
+      p.settled = p.slow = true;
+      void readReceipts();
+    }, wait);
+    try {
+      if (userId) {
+        try {
+          const rows = await listAccountSubmissions({ expectedUserId: userId, signal });
+          if (!valid()) return;
+          linked = new Set(rows.map(row => row.id));
+          p.cloud = rows;
+        } catch (error) {
+          if (!valid()) return;
+          p.cloudError = error.message;
+        }
+        p.cloudPending = false;
+      }
+      await readReceipts();
       if (!valid()) return;
       if (gone.length) notify(gone.map(title => '《' + title + '》').join('') + '已被永久删除，已从列表移除');
       else if (announce && failed) notify('部分投稿状态暂不可用，请稍后重试', 'warn');
       else if (announce && !p.cloudError && !p.message) notify('已刷新投稿状态', 'ok');
     } finally {
-      clearTimeout(statusTimer);
-      if (valid()) { p.refreshing = false; p.settled = true; }
+      if (valid()) {
+        clearTimeout(statusTimer);
+        readController = null;
+        p.refreshing = p.slow = false;
+        p.settled = true;
+      }
     }
   }
 
@@ -206,6 +242,7 @@ export function createPanel(root, bridge) {
   function accountChanged() {
     const account = submissionAccountState();
     const changed = p.resolving || account.user?.id !== p.account.user?.id;
+    if (changed && !p.resolving) firstDeadline = Date.now() + ACCOUNT_WAIT_MS;
     if (changed) reset();
     p.account = account;
     if (changed) void refreshStatus();
@@ -213,6 +250,7 @@ export function createPanel(root, bridge) {
 
   function open() {
     reset();
+    firstDeadline = Date.now() + ACCOUNT_WAIT_MS;
     Object.assign(p, filters());
     p.active = true;
     p.account = submissionAccountState();
@@ -249,19 +287,19 @@ export function createPanel(root, bridge) {
     catch (error) { if (active(token)) notify(error.message, 'error'); }
   }
 
-  watch(() => p.current, (item, previous) => {
-    if (!p.drawerId) return;
-    if (!item) { clearDrawer(); return; }
-    if (previous?.row.id === item.row.id && previous.status !== item.status) {
-      p.preview = null;
-      previewRead++;
-      if (item.status === 'pending') void loadPreview();
-    }
+  watch(() => p.current, item => {
+    if (p.drawerId && !item) clearDrawer();
+  });
+  watch(previewKey, key => {
+    previewRead++;
+    p.preview = null;
+    if (key) void loadPreview();
   });
 
   const actions = createActions({
-    root, p, active, currentSession, focus, notify, select, invalidateRead, drop, openEdit: bridge.openEdit,
+    root, p, active, currentSession, focus, notify, select, invalidateRead, drop, syncCatalog, openEdit: bridge.openEdit,
     readLocal, refreshStatus, loadPreview, cancelPreview: () => { previewRead++; },
+    invalidatePreview: () => { previewEpoch.value++; },
   });
   function back() {
     if (!p.drawerId) return false;

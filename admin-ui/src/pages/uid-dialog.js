@@ -61,7 +61,7 @@ export async function confirmChange() {
   uidForm.busy = true;
   uidForm.error = '';
   try {
-    const result = await v2Post('uid', { uid: account.uid, to: status.to, reuse: status.state === 'used' });
+    const result = await v2Post('uid', { uid: account.uid, confirmation: account.confirmation, to: status.to, reuse: status.state === 'used' });
     replaceUid(result.from, result.account);
     toast(`已改为 UID ${result.to}`);
     // 等待期间可能已经切走，只有还停在这个账号上才重读。

@@ -9,6 +9,7 @@ import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functio
 import { onRequestGet as modGet, onRequestPost as modPost } from '../functions/api/moderate/community/[[path]].js';
 import { notifyCommunitySubmission } from '../functions/_community-notify.js';
 import { findCommunityRecord, moveCommunityRecord, writeCommunityRecord, LIMITS, normImageParams, publicImageParams, toEntry } from '../functions/_lib.js';
+import { reviewVersion } from '../functions/_admin-community.js';
 import {
   MODERATION_HEARTBEAT_KEY, MODERATION_REJECT_REASONS, MODERATION_SETTINGS_KEY,
   relayFailedHold, countRelayFailedHolds, requestModerationRerun, moderationDigest, normalizeModeration,
@@ -287,7 +288,7 @@ assert.equal((await findCommunityRecord(env, passed.id)).record.wasPublished, tr
 const flipped = await newPost();
 item = (await pull()).items.find(row => row.id === flipped.id);
 await write([{ ...verdict(item, 'reject'), rejectCode: 'scale' }]);
-assert.equal((await admin('publish', { id: flipped.id })).status, 200);
+assert.equal((await admin('publish', { id: flipped.id, expectedReviewVersion: reviewVersion(await findCommunityRecord(env, flipped.id)) })).status, 200);
 await new Promise(resolve => setTimeout(resolve, 2));
 assert.equal((await admin('reject', { id: flipped.id, publicReason: '请补原图' })).status, 200);
 const flippedReceipt = await (await ownerCall(flipped, { action: 'status' })).json();
@@ -496,7 +497,7 @@ const laterItem = (await pull()).items.find(candidate => candidate.id === later.
 assert.deepEqual(laterItem.duplicateImages, [{ index: 0 }], '机审只需要知晓哪张图重复');
 assert.equal((await write([verdict(earlierItem, 'approve')])).results[0].decision, 'hold');
 assert.equal((await findCommunityRecord(env, earlier.id)).status, 'pending');
-assert.equal((await admin('approve', { id: earlier.id })).status, 200);
+assert.equal((await admin('approve', { id: earlier.id, expectedReviewVersion: reviewVersion(await findCommunityRecord(env, earlier.id)) })).status, 200);
 assert.deepEqual((await pull()).items.find(candidate => candidate.id === later.id).duplicateImages, [{ index: 0 }]);
 
 const stealth = { imagesMeta: JSON.stringify([{ model: 'NAI v5', params: { source: 'NovelAI', via: 'stealth' } }]) };

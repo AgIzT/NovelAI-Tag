@@ -44,7 +44,17 @@ let wasActive = false;
 let narrow = false;
 let railHome = null;
 let memo = null;
-subscribeContentBlocking(() => { memo = null; });
+subscribeContentBlocking(() => {
+  memo = null;
+  if (!bound) return;
+  // 普通法典的整理窗口同样由当前可见索引驱动，不能只等收藏墙下一次渲染。
+  refreshOpenOrganize({ sourcesChanged: true });
+  if (state.favSelecting) {
+    state.favSelected = new Set(selectedKeys());
+    updateCardSelections();
+    renderBatchBar();
+  }
+});
 let panels, folderDialog;
 let organizeSession = 0;
 let shortcut = false;
@@ -784,8 +794,12 @@ export function restoreFavoriteObjects(doc, snapshot, kind) {
   }
 }
 function undoToast(message, snapshot, kind) {
+  const libraryId = library().libraryId;
   toast(message, '✓', { label: '撤销', failureMessage: '撤销未完成', onClick: async () => {
-    const result = await commitLibrary(doc => restoreFavoriteObjects(doc, snapshot, kind), { changed: 'all', silent: true });
+    const result = await commitLibrary(doc => {
+      if (doc.libraryId !== libraryId) throw new FavoritesLibraryError('UNDO_CONFLICT', '收藏库已切换，无法撤销这一步');
+      return restoreFavoriteObjects(doc, snapshot, kind);
+    }, { changed: 'all', silent: true });
     if (!result.ok) { toast(undoFailureMessage(result), '!'); return false; }
     if (kind === 'items') await refreshItems();
     else refreshContent();
@@ -793,11 +807,21 @@ function undoToast(message, snapshot, kind) {
   } });
 }
 
+// 只核对正在操作的夹。其它夹改名、删除导致的顺序变化无需打断输入。
+function folderReview(doc, id) {
+  const folder = doc.folders.find(item => item.id === id);
+  if (!folder) return null;
+  const members = doc.memberships.filter(row => row.folderId === id)
+    .map(row => [row.itemKey, row.addedAt]).sort((a, b) => compareText(a[0], b[0]));
+  return { name: folder.name, count: members.length, stamp: JSON.stringify([folder.name, folder.createdAt, members]) };
+}
+
 function openFolderDialog(id, mode, trigger, itemKeys = [], query = '') {
   if (mutationBusy) return;
   const folder = library().folders.find(item => item.id === id);
   if (mode !== 'create' && !folder) return;
-  folderDialog = { id, mode, itemKeys, initial: folder?.name || query, key: Symbol() };
+  folderDialog = { id, mode, itemKeys, initial: folder?.name || query, key: Symbol(),
+    libraryId: library().libraryId, review: id ? folderReview(library(), id) : null };
   presentDialog(trigger);
 }
 function presentDialog(trigger, forward = false) {
@@ -828,6 +852,20 @@ async function saveFolder(dialog, name) {
   let result;
   try {
     result = await commitLibrary(doc => {
+      if (dialog !== folderDialog || dialog.libraryId !== doc.libraryId || !layerOpen(IDS.dialog)) {
+        throw new FavoritesLibraryError('FOLDER_MISSING', '收藏库或窗口已变化，请重新打开。');
+      }
+      if (mode !== 'create') {
+        const current = folderReview(doc, id);
+        if (!current) throw new FavoritesLibraryError('FOLDER_MISSING', '这个收藏夹已删除。');
+        if (current.stamp !== dialog.review.stamp) {
+          const changed = current.name !== dialog.review.name ? '名称已更改' : '归属或创建时间已变化';
+          dialog.review = current;
+          dialog.initial = current.name;
+          throw new FavoritesLibraryError('FOLDER_CHANGED',
+            '收藏夹' + changed + '，现在是「' + current.name + '」，共 ' + current.count + ' 项。请重新确认。');
+        }
+      }
       if (mode === 'delete') return deleteFolder(doc, id);
       if (mode === 'rename') return renameFolder(doc, id, name);
       if (itemKeys.length) requireVisibleTargets(itemKeys, dialog === folderDialog);
@@ -836,6 +874,7 @@ async function saveFolder(dialog, name) {
       return created;
     }, { changed: itemKeys.length ? 'all' : 'folders' });
   } finally { mutationBusy = false; }
+  if (result.error?.code === 'FOLDER_CHANGED') return { message: result.error.message, name: dialog.initial };
   if (!result.ok) return result.error?.message || '未能保存收藏夹';
   if (mode === 'delete' && state.favFolder === id) { state.favFolder = ''; routeChanged(); }
   if (mode === 'create' && itemKeys.length && dialog === folderDialog) {
@@ -1006,12 +1045,19 @@ function clearSelectionDirect() {
 function endSelection({ historyMode = 'back' } = {}) {
   if (!state.favSelecting) return;
   if (historyMode === 'back' && closeHistoryLayer(IDS.selection)) return;
+  if (historyMode !== 'back') forgetHistoryLayer(IDS.selection);
+  finishSelection();
+}
+function finishSelection() {
+  const focus = document.activeElement === document.body || byId('favoritesBatchBar')?.contains(document.activeElement);
   state.favSelecting = false;
   state.favSelected = new Set();
-  if (historyMode !== 'back') forgetHistoryLayer(IDS.selection);
   updateCardSelections();
   renderBatchBar();
   renderFavoritesHeader();
+  if (!focus || !state.favoritesView || topInteractionLayer()) return;
+  const trigger = byId('favoritesHeader')?.querySelector('.favorites-selection-toggle');
+  (trigger?.getClientRects().length ? trigger : byId('onlyFav'))?.focus({ preventScroll: true });
 }
 export function handleFavoriteCardSelection(event, entry) {
   if (!state.favoritesView || !state.favSelecting) return false;
@@ -1198,6 +1244,7 @@ export function decorateFavoriteCard(card, entry) {
   syncSelectionControls(card);
   card.addEventListener('click', event => handleFavoriteCardSelection(event, entry), true);
   card.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (state.favSelecting && (event.key === 'Enter' || event.key === ' ') && !event.repeat) handleFavoriteCardSelection(event, entry);
   }, true);
   card.draggable = true;
@@ -1339,6 +1386,7 @@ export function setupFavoritesView() {
   const menu = element('div', 'more-menu favorites-menu'); menu.id = 'favoritesMenu'; menu.hidden = true; menu.setAttribute('role', 'menu');
   menu.setAttribute('data-modal-root', '');
   menu.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation();
       closeMenu(); menuTrigger?.focus({ preventScroll: true }); return;
@@ -1358,10 +1406,10 @@ export function setupFavoritesView() {
   registerHistoryLayer(IDS.selection, {
     isOpen: () => Boolean(state.favSelecting),
     open: () => { state.favSelecting = true; state.favSelected = new Set(); updateCardSelections(); renderFavoritesHeader(); },
-    close: () => { state.favSelecting = false; state.favSelected = new Set(); updateCardSelections(); renderFavoritesHeader(); },
+    close: finishSelection,
   });
   document.addEventListener('keydown', event => {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     const mask = [IDS.dialog, IDS.organize, IDS.quick, IDS.drawer].map(byId)
       .find(node => node?.classList.contains('show') && !isGlobalShortcutBlocked(event, node));
     if (mask) {
@@ -1403,8 +1451,22 @@ export function setupFavoritesView() {
     const batchBar = byId('favoritesBatchBar');
     if (batchBar && !batchBar.hidden) document.body.style.setProperty('--favorites-batch-height', batchBar.offsetHeight + 'px');
   });
-  subscribeLibrary((_, detail) => {
+  let libraryId = library().libraryId;
+  subscribeLibrary((doc, detail) => {
     memo = null;
+    if (libraryId !== doc.libraryId) {
+      libraryId = doc.libraryId;
+      invalidateOrganizeRequest();
+      organizeKeys = [];
+      folderDialog = null;
+      closeMenu();
+      for (const id of [IDS.dialog, IDS.organize, IDS.quick]) {
+        if (!layerOpen(id)) continue;
+        closeLayerDirect(id);
+        discardHistoryLayer(id);
+      }
+      if (state.favSelecting) { clearSelectionDirect(); discardHistoryLayer(IDS.selection); }
+    }
     if (organizeFolder && organizeFolder !== '_unsorted' && !library().folders.some(folder => folder.id === organizeFolder)
         && layerOpen(IDS.organize)) {
       closeLayer(IDS.organize);
@@ -1434,7 +1496,9 @@ export function refreshOpenOrganize({ revoked = false, sourcesChanged = false } 
   }
   if (revoked) invalidateOrganizeRequest();
   // 已关掉的弹层也可能被历史前进重新打开。立即清掉旧图和标题，取消抓住旧目标的表单。
-  const discardDialog = folderDialog?.itemKeys.some(key => !visibleIndex().has(key));
+  const joining = folderDialog?.itemKeys.length;
+  if (joining) folderDialog.itemKeys = folderDialog.itemKeys.filter(key => visibleIndex().has(key));
+  const discardDialog = joining && !folderDialog.itemKeys.length;
   if (discardDialog) {
     folderDialog = null;
     panels.views?.dialog(null);

@@ -6,7 +6,7 @@ import { waitForConsumer, yieldToInput } from './app/view-work.js';
 import { isCodexLocked, firstUnlockedCodex, showNsfwLockedHint, isEntryAccessBlocked, isR18gPath } from './app/access.js';
 import { setButtonBusy } from './app/ui-motion.js';
 import { fetchCodexHead, followHead, graftHead, hurryHead, isHeadCodex, setHeadActions, wholeBook } from './app/codex-head.js';
-import { loadBootstrapData, loadAboutData, fetchCodex, findCodexMeta, notifyCodexDataStatus, onCommunityAliasesChange, codexUpdateFilters, entryMatchesUpdateFilter, resolveUpdateFilter, buildTreeFromEntries, normalizeCodex } from './app/data.js';
+import { loadBootstrapData, loadAboutData, fetchCodex, findCodexMeta, loadedSourceCodex, notifyCodexDataStatus, onCommunityAliasesChange, codexUpdateFilters, entryMatchesUpdateFilter, resolveUpdateFilter, buildTreeFromEntries, normalizeCodex } from './app/data.js';
 import { COMMUNITY_CODEX_ID, COMMUNITY_META, COMMUNITY_META_POLL_MS, COMMUNITY_VISIBLE_COOLDOWN_MS, communitySource } from './app/community-codex.js';
 import { initCommunityActions } from './app/community-actions.js';
 import { replaceCommunityEntries } from './app/community-refresh.js';
@@ -50,8 +50,8 @@ import { isBirthday, BIRTHDAY_CODEX_ID } from './app/birthday.js';
 import { pickInitialCodex, requestedCodexFromLocation } from './app/initial-codex.js';
 import { dismissResumePrompt, setupResumePrompt } from './app/resume-prompt.js';
 import { isHistoryRestoreToken, persistedHistoryState } from './app/browser-history.js';
-import { setupTagRelay } from './app/tag-relay.js';
-import { loadContentBlocking, isContentBlocked, prepareBlocking } from './app/content-blocking.js';
+import { setupTagRelay, refreshRelayAccess } from './app/tag-relay.js';
+import { loadContentBlocking, isContentBlocked, prepareBlocking, getBlockingStatus, getBlockedWords } from './app/content-blocking.js';
 import { setupContentBlocking, hideCard, setBlockingUiActions, updateBlockingSummary } from './app/content-blocking-ui.js';
 
 let codexLoadSeq = 0;
@@ -289,6 +289,14 @@ async function readInitialData() {
   }
 }
 
+function readStartupAccess() {
+  state.allowNsfw = readPreference(NSFW_STORAGE_KEY) === '1';
+  state.allowR18g = state.allowNsfw && readPreference(R18G_STORAGE_KEY) === '1';
+  document.body.classList.toggle('nsfw-unlocked', state.allowNsfw);
+  document.body.classList.toggle('r18g-unlocked', state.allowR18g);
+  loadContentBlocking({ skipUnchanged: true });
+}
+
 export async function init() {
   setupSiteAnalytics(() => state.density === 'compact' && state.colN === 3 && window.innerWidth <= 768);
   const bootTiming = beginSiteViewTiming('boot');
@@ -305,20 +313,20 @@ export async function init() {
     setLoading('');
     state.recentEntries = normalizeRecentEntries(safeJsonParse(readPreference(RECENT_STORAGE_KEY), []));
     state.lastBrowse = normalizeLastBrowse(safeJsonParse(readPreference(LAST_BROWSE_STORAGE_KEY), null));
-    state.allowNsfw = readPreference(NSFW_STORAGE_KEY) === '1';
+    readStartupAccess();
     // 旧主站 key=1 已代表用户完成过成人确认；单向迁移确认事实，
     // 使其不再依附于之后可随时关闭的主站展示偏好。
     if (state.allowNsfw) writePreference(ADULT_CONFIRMATION_STORAGE_KEY, '1', { announce: false });
-    document.body.classList.toggle('nsfw-unlocked', state.allowNsfw);
-    state.allowR18g = state.allowNsfw && readPreference(R18G_STORAGE_KEY) === '1';
-    document.body.classList.toggle('r18g-unlocked', state.allowR18g);
     // 分级偏好已就绪。先发起目录读取，中转站即使在等另一页的写锁也不能挡住首书。
+    state.catalogPending = true;
     const initialData = readInitialData();
     if (requestedCodexFromLocation() === COMMUNITY_CODEX_ID) prepareCommunityHub();
     setupTagRelay();
     applyDensity(readPreference(DENSITY_STORAGE_KEY), { render: false, persist: false });
     state.searchScope = normalizeSearchScope(readPreference(SEARCH_SCOPE_STORAGE_KEY));
     const { codexes, media } = await initialData;
+    // 目录和收藏库都可能等很久，事件监听尚未装好。每个异步边界后先核对最新分级和屏蔽。
+    readStartupAccess();
     state.codexes = codexes;
     /* ⚠ 媒体域必须先就位：生日牌下一行就要拼封面地址。晚一步 baseUrl 还是空串，
        本机照样回退到同源 images/ 能出图，线上 Pages 不托管 images/，那张图就是 404。 */
@@ -328,7 +336,11 @@ export async function init() {
       setIntroBirthdayCover(cardMeta ? codexCoverUrl(cardMeta) : '', cardMeta ? codexCoverStyle(cardMeta) : '');
     }
     await ensureLibrary();
+    readStartupAccess();
     state.favs = new Set(libraryKeys(librarySnapshot()));
+    // 停靠栏可能已经恢复，等书目和收藏均就绪后重新核对素材、折叠词组、输出和历史。
+    state.catalogPending = false;
+    refreshRelayAccess();
     setupLibraryStore();
     primeResourceHints({ media: state.media, codexes: state.codexes });
     const sel = $('#codexSelect');
@@ -567,7 +579,7 @@ function installRefreshedCodex(updated) {
   };
 }
 
-async function refreshCommunityView({ force = true, afterCurrent = false, checkMeta = false } = {}) {
+async function refreshCommunityView({ force = true, afterCurrent = false, checkMeta = false, fromCache = false } = {}) {
   if (communityRefreshPending) {
     if (afterCurrent && !communityRefreshQueued) {
       const refreshAfterPending = () => {
@@ -586,7 +598,15 @@ async function refreshCommunityView({ force = true, afterCurrent = false, checkM
     let fresh;
     let failed = false;
     try {
-      fresh = await fetchCodex(meta, { force, afterCurrent, ...(checkMeta ? { checkMeta: true } : {}) });
+      if (fromCache) {
+        // 其它视图先取到新版。复用同一结果，加载失败也同步清空，不另发请求。
+        await Promise.resolve();
+        const snapshot = communitySource.peek();
+        failed = !snapshot;
+        fresh = snapshot ? normalizeCodex(snapshot, meta) : unavailableCommunityCodex();
+      } else {
+        fresh = await fetchCodex(meta, { force, afterCurrent, ...(checkMeta ? { checkMeta: true } : {}) });
+      }
     } catch {
       failed = true;
       fresh = unavailableCommunityCodex();
@@ -681,6 +701,11 @@ async function refreshCommunityView({ force = true, afterCurrent = false, checkM
 
 function setupCommunityIntegration() {
   if (!findCodexMeta(COMMUNITY_CODEX_ID)) return;
+  communitySource.subscribeContent?.(() => {
+    if (!communityRefreshPending && !state.codex?._communityPending) {
+      void refreshCommunityView({ fromCache: true }).catch(error => console.warn('绘集显示更新失败', error));
+    }
+  });
   initCommunityComposer();
   const openEntry = async (entryOrId, { imageIndex, historyMode = 'push', consumeLayer = false } = {}) => {
     const id = typeof entryOrId === 'string' ? entryOrId : entryOrId?.id;
@@ -743,7 +768,7 @@ function maybeLoadEditMode() {
       const info = await res.json();
       if (!info?.ok) return;
       const mod = await import('./app/edit.js');
-      mod.initEditMode(info, { loadCodex, applyFilter, captureRoute: captureAtlasRoute });
+      mod.initEditMode(info, { loadCodex, applyFilter, refreshRelayAccess, captureRoute: captureAtlasRoute });
     } catch { /* 无编辑服务 = 能力不存在 */ }
   });
 }
@@ -773,7 +798,10 @@ async function syncAtlasFavoritesFromStorage(detail = {}) {
      整个架空。中转站侧栏收藏列另有自己的订阅（只置脏、切页签才重建），不依赖这条路径。 */
   if (['toggle', 'library', 'storage'].includes(detail?.reason)) return;
   const cloud = detail.reason === 'cloud';
-  if (!cloud) state.favs = new Set(libraryKeys(librarySnapshot()));
+  if (!cloud) {
+    state.favs = new Set(libraryKeys(librarySnapshot()));
+    refreshMountedFavoriteButtons();
+  }
   if (!state.codex) return;
   if (state.favoritesView) {
     await refreshFavoritesView({ transition: cloud ? 'blocking' : 'none', preserveAnchor: cloud, deferBuffer: cloud });
@@ -1823,6 +1851,8 @@ export function applyFilter(options = {}) {
   const styleBrowse = mergeArtists && !plan.hasActiveSearch;
   // 先定当前夹/来源候选，再求屏蔽差量；其它夹子的隐藏项不能污染这里的空态。
   if (state.favoritesView) list = filterFavoritesScope(list);
+  const inHub = state.codex?.dataSource === 'community' && !virtualView();
+  if (inHub) list = filterCommunityEntries(list, COMMUNITY_CODEX_ID, { scopeOnly: true });
   state.blockingCandidates = { codex: state.codex, entries: list };
   const unblockedExamples = list.filter(entry => !isContentBlocked(entry));
   let cachedOrder = null;
@@ -1845,8 +1875,8 @@ export function applyFilter(options = {}) {
     : unblocked;
   state.list = state.favoritesView ? filterFavoritesEntries(ordered)
     : (prepared?.ranked && state.siteSearchView ? ordered : rankSearchResults(ordered, plan));
-  if (state.codex?.dataSource === 'community' && !virtualView()) {
-    state.list = filterCommunityEntries(state.list, COMMUNITY_CODEX_ID, { hasActiveSearch: plan.hasActiveSearch });
+  if (inHub) {
+    state.list = filterCommunityEntries(state.list, COMMUNITY_CODEX_ID, { scoped: true, hasActiveSearch: plan.hasActiveSearch });
   }
   // 今日画师只在那本书的「全部」视图置顶：有目录、搜索 / 筛选、更新筛选、收藏或全站搜索时保持原顺序
   if (!state.favoritesView && !state.siteSearchView && !plan.hasActiveSearch && !state.activePath.length && !updateFilter && !pickOnly) {
@@ -2275,14 +2305,20 @@ setUpdatesActions({ openBatch: openUpdateBatch });
 setCodexUiActions({
   loadUpdates,
   bookPreviews,
-  isContentBlocked,
+  isContentBlocked(ref) {
+    // 书目样张只带 ID。词规则依赖正向字段，来源未就绪时先用普通封面，避免为选择器下载全站。
+    const book = loadedSourceCodex(ref._srcCodexId);
+    const entry = book?.entries.find(e => e.id === ref.id);
+    if (!entry) return Boolean(book) || isContentBlocked(ref) || (getBlockingStatus().enabled && getBlockedWords().length > 0);
+    return isEntryAccessBlocked(entry) || isContentBlocked({ ...entry, _srcCodexId: book.id });
+  },
   openUpdateBatch: options => {
     markBatchBookRead(options.batchId, options.codexId);
     return openUpdateBatch(options);
   },
 });
 
-setBlockingUiActions({ refresh: () => {
+setBlockingUiActions({ recheckCommunity: () => refreshCommunityView({ afterCurrent: true }), refresh: () => {
   const entry = state.lightbox?.entry;
   if (entry && isContentBlocked(entry)) {
     closeLightbox({ historyMode: 'replace', immediate: true });
@@ -2291,8 +2327,9 @@ setBlockingUiActions({ refresh: () => {
   }
   if (state.codex?.id === COMMUNITY_CODEX_ID) syncCommunityActions();
   applyFilter({ transition: 'blocking', prepared: lastSearchPreparation });
+  if (state.lightbox?.entry) refreshLightboxNavigation();
   if ($('#historyPanel') && !$('#historyPanel').hidden) renderHistoryPanel();
+  updateCodexPickerState({ refreshContent: true });
 } });
 
-loadContentBlocking();
 init();

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { checking } from '../params-check.js';
+import { isChecking } from '../params-check.js';
 
 const props = defineProps({ item: Object, index: { type: Number, default: 0 } });
 const VIAS = { text: '文本块', exif: 'EXIF', stealth: '隐写' };
@@ -10,7 +10,7 @@ const params = computed(() => image.value?.params);
 const status = computed(() => {
   const p = params.value;
   if (p.tampered) return ['原图被改动', 'red'];
-  if (checking.has(props.item.id + ':' + props.index)) return ['复检中', 'amber'];
+  if (isChecking(props.item, props.index)) return ['复检中', 'amber'];
   if (!p.verified) return ['待复检', 'amber'];
   return [p.derived ? '已验证 · ' + (p.derived === 'inpaint' ? '重绘' : '放大') : '已验证', 'green'];
 });

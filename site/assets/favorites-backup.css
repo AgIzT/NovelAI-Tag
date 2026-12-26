@@ -1,4 +1,18 @@
 /* 收藏备份与手动复制兜底弹窗：按需加载，颜色只消费 tokens.css（横幅与外框在 styles.css）。 */
+/* 旧首屏没有外框样式，仍按未带指纹的文件名请求本文件。仅兼容没有等待区的旧壳。 */
+@layer previous-backup {
+  .favorites-backup-mask:not(:has(#favoritesBackupPending)){
+    position:fixed;inset:0;z-index:140;display:grid;place-items:center;
+    padding:10px;box-sizing:border-box;background:var(--mat-scrim);overflow:auto;
+  }
+  .favorites-backup-dialog{
+    position:relative;display:flex;flex-direction:column;width:min(680px,100%);min-width:0;
+    max-height:calc(100dvh - 20px);background:var(--panel);color:var(--text);
+    border-radius:16px;overflow:hidden;
+  }
+  .favorites-backup-header{position:relative;padding:16px 60px 12px 20px}
+  .favorites-backup-close{position:absolute;right:8px;top:8px;width:44px;height:44px}
+}
 .favorites-backup-mask,
 .favorites-backup-mask *{box-sizing:border-box}
 .favorites-backup-mask[hidden],

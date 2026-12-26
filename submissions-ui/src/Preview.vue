@@ -21,7 +21,8 @@ const hero = computed(() => images.value[index.value] || props.item.thumb);
 const chips = computed(() => {
   const { row, category, readable, likeCount, mine } = props.item;
   const zone = p.catalog.zoneOpen && row.accountOwned ? (row.nsfw ? (row.zoneMovedAt ? '已改投到 NSFW 区' : 'NSFW 区') : '常规区') : '';
-  return [category, zone, mine?.anonymous ? '匿名署名' : (row.accountOwned ? '账号署名' : '仅本机凭据'),
+  const byline = { account: '账号署名', anonymous: '匿名署名', custom: '原投稿署名', unavailable: '署名暂时无法确认' }[mine?.publicByline];
+  return [category, zone, byline || (mine?.anonymous ? '匿名署名' : (row.accountOwned ? '账号署名' : '仅本机凭据')),
     formatDate(row.createdAt), readable && p.catalog.likesEnabled ? '♡ ' + likeCount : ''].filter(Boolean);
 });
 const tags = computed(() => entry.value?.communityTags || draft.value?.fields?.tags || []);

@@ -32,7 +32,7 @@ const waiting = computed(() => user.value && !p.cloud && !p.cloudError);
         <button v-if="bridge.openSubmit" type="button" class="ui-press msb-new-btn" data-ms-new-submit
           @click="bridge.openSubmit($event.currentTarget)">＋ 投稿</button>
         <button type="button" class="ui-press msb-icon-btn" data-owner-action="refresh" aria-label="刷新投稿状态"
-          title="刷新投稿状态" :aria-busy="p.refreshing" :aria-disabled="p.loading || p.refreshing || p.claiming || p.busy.size > 0"
+          title="刷新投稿状态" :aria-busy="p.refreshing" :aria-disabled="p.loading || (p.refreshing && !p.slow) || p.claiming || p.busy.size > 0"
           @click="refreshStatus(true)">
           <span v-if="p.refreshing" class="ui-loader" aria-hidden="true"></span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>

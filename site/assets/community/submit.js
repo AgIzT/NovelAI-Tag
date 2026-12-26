@@ -1,11 +1,12 @@
 // 原生层负责弹窗历史、焦点与拖粘入口。Vue 在同一挂载点保留尚未提交的草稿。
 import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked, isMaskOpen, openMask, trapFocus } from '../app/modal.js';
 import { toast } from '../app/feedback.js';
+import { discardHistoryLayer, getManagedHistoryEntry } from '../app/browser-history.js';
 import { SUBMIT_DISABLED, SUBMIT_DISABLED_MESSAGE } from './constants.js';
 import { SUBMISSION_LIMITS } from './submission-limits.js';
 import { mountComposer } from './generated/composer.js';
 
-let mask, view;
+let mask, view, historyId;
 export { loadDialogStyles as mountSubmitDialog } from './dialog-shared.js';
 
 export function initSubmitDialog(options = {}) {
@@ -19,12 +20,26 @@ export function initSubmitDialog(options = {}) {
   root.setAttribute('aria-labelledby', 'submitTitle');
   view = mountComposer(root, {
     close: closeSubmitDialog, onSubmitted: options.onSubmitted, limit: SUBMISSION_LIMITS.imageCount,
+    revokeEdit() {
+      // 切号不能等保存回执，也不能等浏览器完成后退。
+      closeMask(root, { historyMode: 'none' });
+      discardHistoryLayer(root.id);
+    },
     visible: () => root.classList.contains('show'),
     active: () => isMaskOpen(root) && !isGlobalShortcutBlocked(null, root),
   });
   mask = root;
   if (!root.isConnected) document.body.appendChild(root);
-  configureMask(root, { onClose: view.close });
+  configureMask(root, {
+    onClose: view.close,
+    onOpen() {
+      if (view.p.opened || !view.resume) return;
+      // 浏览器前进只会重开原生遮罩。仅恢复同一次打开的草稿，不把失效的编辑稿当作新稿。
+      if (historyId && historyId === getManagedHistoryEntry()?.id && view.resume()) return;
+      closeMask(root, { historyMode: 'none' });
+      discardHistoryLayer(root.id);
+    },
+  });
   bindBackdropDismiss(root, () => closeSubmitDialog());
   root.addEventListener('keydown', event => {
     if (event.isComposing || isGlobalShortcutBlocked(event, root)) return;
@@ -44,6 +59,7 @@ export function openSubmitDialog(trigger = document.activeElement, options = {})
   if (!view) return;
   view.open(options);
   openMask(mask, trigger, options.historyMode ? {historyMode: options.historyMode} : {});
+  historyId = getManagedHistoryEntry()?.id;
 }
 
 export function closeSubmitDialog(options = {}) {
@@ -56,6 +72,7 @@ export function openOwnerEditor(trigger, edit) {
   if (view.p.busy || view.p.parsing) throw new Error('请先等当前投稿处理完成');
   view.openEdit(edit);
   openMask(mask, trigger);
+  historyId = getManagedHistoryEntry()?.id;
 }
 
 export function addFiles(files) {

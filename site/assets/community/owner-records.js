@@ -10,7 +10,7 @@ function receiptsChanged() {
   globalThis.document?.dispatchEvent(new Event('community:receipts-changed'));
 }
 
-export function saveOwnerRecord(record) {
+export function saveOwnerRecord(record, { deferNotice } = {}) {
   memory.set(record.id, record);
   try {
     globalThis.localStorage.setItem(PREFIX + record.id, JSON.stringify(record));
@@ -22,7 +22,10 @@ export function saveOwnerRecord(record) {
       globalThis.localStorage.setItem(PREFIX + record.id, JSON.stringify(receipt));
       return true;
     } catch { return false; }
-  } finally { receiptsChanged(); }
+  } finally {
+    if (deferNotice) deferNotice(receiptsChanged);
+    else receiptsChanged();
+  }
 }
 
 // 服务器确认已移除或永久删除的稿，清理这篇的本机管理凭据。
@@ -76,10 +79,10 @@ export function claimOutcomeLabel(status) {
 }
 
 // extra 并进请求体，例如编辑时的 { fields }。
-export async function ownerAction(record, action, extra = {}) {
+export async function ownerAction(record, action, extra = {}, { signal } = {}) {
   const { uploadKey, ...body } = extra;
   const response = await fetch('/api/community-owner', {
-    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', signal,
     headers: { 'Content-Type': 'application/json', ...(record.ownerToken ? { Authorization: 'Bearer ' + record.ownerToken } : {}),
       ...(uploadKey && { 'Idempotency-Key': uploadKey }) },
     body: JSON.stringify({...body, id: record.id, action}),

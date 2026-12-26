@@ -29,7 +29,8 @@ export function createDelivery(p, root, bridge, reset, focus, revision) {
     p.invalid = null;
     if (!p.files.length) return '请先添加图片';
     if (p.mode === 'set' && p.returnChoice.ids.length > RETURN_LIMIT) return '一篇最多关联 ' + RETURN_LIMIT + ' 篇作品，请先移除部分来源';
-    if (p.zone === 'nsfw' && p.zoneOpen) {
+    if (p.zone === 'nsfw') {
+      if (!p.zoneOpen) return 'NSFW 区已关闭，草稿已保留';
       if (!account.user) return NSFW_ZONE_LOGIN_REQUIRED;
       if (!state.allowNsfw) return '先完成成人内容确认，再投到 NSFW 区';
     }
@@ -86,11 +87,16 @@ export function createDelivery(p, root, bridge, reset, focus, revision) {
       return;
     }
     if (p.editing) return revision.saveEdit();
+    const draftId = p.draftId;
     const sent = await sendDraft(p, {
-      account, nsfw: p.zone === 'nsfw' && p.zoneOpen, finish, onSubmitted: bridge.onSubmitted,
+      account, nsfw: p.zone === 'nsfw', finish, onSubmitted: bridge.onSubmitted,
       onReturnFeedback: trackReturnFeedback,
     });
-    if (sent && !p.success) toast('投稿已提交');
+    if (sent && !p.success) {
+      // 关窗后才收到全部回执时，sendDraft 已移除成功图片。只结清原草稿，不切换重开的窗口。
+      if (p.draftId === draftId && !p.files.length) reset();
+      toast('投稿已提交');
+    }
   }
 
   async function bindSubmitted() {

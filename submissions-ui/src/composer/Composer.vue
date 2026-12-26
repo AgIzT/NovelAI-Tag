@@ -13,7 +13,7 @@ import Success from './Success.vue';
 
 const { p, bridge, decideSource, decideRemoval, clearSource, addFiles, clearInvalid, invalidAttrs,
   submit, submitLabel, dirty, editNote, hasUploads } = inject('composer');
-provideReturnCatalog(() => p.opened && !!p.files.length && !p.success, returnApi);
+provideReturnCatalog(() => p.opened && !!p.files.length && !p.success && !p.previewLocked, returnApi);
 const picker = ref(null);
 const topics = ref(null);
 const waiting = computed(() => p.busy || p.parsing > 0);
@@ -48,6 +48,7 @@ const source = computed(() => {
       <button class="ui-press dialog-close" type="button" data-close-submit aria-label="关闭投稿弹窗"
         :disabled="!!p.editing && p.busy" @click="bridge.close()">×</button>
     </header>
+    <p v-if="p.zoneBlocked" role="alert" class="compose-zone-tip">NSFW 区已关闭，草稿已保留。请等分区重新开放{{ p.editing || p.sealed ? '。' : '，或确认作品适合常规区后手动切换。' }}</p>
     <p class="compose-zone-tip" id="subZoneTip" :hidden="!p.zoneOpen || p.zone === 'nsfw' || Boolean(p.account.user)">投「NSFW 区」要先登录</p>
     <ul class="compose-zone-rules" id="subZoneRules" :hidden="!p.zoneOpen || !p.zoneRulesOpen">
       <template v-if="p.zone === 'nsfw'">
@@ -84,7 +85,8 @@ const source = computed(() => {
     </div>
     <input ref="picker" id="subFile" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden @change="choose">
     <div id="subWork" class="compose-work" :hidden="!p.files.length" :inert="!!p.removing">
-      <ArtworkRail v-if="p.current" @pick="pick" />
+      <aside v-if="p.previewLocked" class="compose-sidebar" role="status">当前分区不可见，已隐藏图片。恢复分区显示后可继续编辑。</aside>
+      <ArtworkRail v-else-if="p.current" @pick="pick" />
       <div class="compose-workspace sleek-scroll">
         <p v-if="p.editing?.reason" class="compose-return-reason"><b>退回原因</b>{{ p.editing.reason }}</p>
         <EntryFields v-if="p.current && p.mode === 'set'" :key="p.current.requestKey" />
@@ -102,12 +104,13 @@ const source = computed(() => {
       <span v-if="p.editing && !hasUploads" class="compose-edit-note" data-edit-note>{{ editNote }}</span>
       <label class="compose-consent" id="subConsentWrap" :hidden="!p.current || (!!p.editing && !hasUploads)"
         :class="{ 'is-checked': p.consent, 'is-invalid': p.invalid?.name === 'consent' }">
-        <input type="checkbox" id="subConsent" v-model="p.consent" :disabled="p.sealed" v-bind="invalidAttrs('consent')">
+        <input type="checkbox" id="subConsent" v-model="p.consent"
+          :disabled="p.zoneBlocked || p.busy || p.previewLocked || (p.sealed && p.consent)" v-bind="invalidAttrs('consent')">
         <span>我确认为本人生成或已获原作者授权，同意在本站公开展示并提供原图及参数。</span>
       </label>
       <div class="compose-submit-group">
         <span id="subErr" class="sub-err" role="status">{{ p.error }}</span>
-        <button class="ui-press" id="subGo" type="submit" :hidden="!p.current" :disabled="waiting || !!p.pending || (!!p.editing && !dirty)"
+        <button class="ui-press" id="subGo" type="submit" :hidden="!p.current" :disabled="waiting || p.zoneBlocked || p.previewLocked || !!p.pending || (!!p.editing && !dirty)"
           :data-owner-action="p.editing ? 'save' : undefined"
           :aria-busy="waiting || undefined" :class="{ 'is-waiting': waiting }">
           <span v-if="waiting" class="ui-loader" aria-hidden="true"></span><span>{{ submitLabel }}</span>

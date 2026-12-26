@@ -47,8 +47,9 @@ async function send(request, retryLabel) {
   return { retry: response.status >= 500 || response.status === 408, error: data.error || `图片没传成功，点「${retryLabel}」接着传` };
 }
 
-async function sendWithRetry(request, retryLabel) {
+async function sendWithRetry(request, retryLabel, beforeSend) {
   for (let attempt = 0; ; attempt++) {
+    beforeSend?.();
     const result = await send(request, retryLabel);
     if (result.data) return result.data;
     if (!result.retry || attempt >= RETRY_DELAYS.length) throw new Error(result.error);
@@ -58,13 +59,13 @@ async function sendWithRetry(request, retryLabel) {
 
 // 传完一篇的所有图。onProgress(已传好的张数, 总张数)。
 // check(today)：登记之后、传图之前调用，today 是当天的 { count, limit, remaining }，抛错就不传。
-export async function uploadImages(group, { requestKey, expectedUserId, editing = false,
+export async function uploadImages(group, { requestKey, expectedUserId, editing = false, beforeSend,
   retryLabel = editing ? '保存修改' : '提交投稿', onProgress = () => {}, check = () => {} }) {
   const headers = { 'Idempotency-Key': requestKey, ...(editing && { 'X-Upload-Mode': 'edit' }) };
   const started = await sendWithRetry(() => fetch(ENDPOINT, {
     method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
     body: JSON.stringify({ ...(expectedUserId !== undefined && { expectedUserId }), images: group.map(item => item.upload) }),
-  }), retryLabel);
+  }), retryLabel, beforeSend);
   if (started.submitted) return;
   if (started.today) check(started.today);
   const left = group.map((_, index) => started.missing.filter(part => part.startsWith(index + '.')).length);
@@ -80,7 +81,7 @@ export async function uploadImages(group, { requestKey, expectedUserId, editing 
       try {
         await sendWithRetry(() => fetch(ENDPOINT, {
           method: 'PUT', headers: { ...headers, 'X-Upload-Part': part }, body: kind === 'original' ? item.file : item.blob,
-        }), retryLabel);
+        }), retryLabel, beforeSend);
         left[index] -= 1;
         report();
       } catch (error) { failed ||= error; }

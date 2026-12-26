@@ -26,9 +26,9 @@ const { p, invalidAttrs } = inject('composer');
         </label>
         <ModelSelect v-if="canPickModel(p.current)" id="subModel" :item="p.current" :disabled="p.sealed" />
       </div>
-      <ReturnSources v-if="p.editing" v-model="p.returnChoice.ids" :nsfw="p.editing.nsfw"
+      <ReturnSources v-if="p.editing && !p.previewLocked" v-model="p.returnChoice.ids" :nsfw="p.editing.nsfw"
         :exclude-id="p.editing.id" :before="p.editing.firstPublishedAt || p.editing.createdAt" :disabled="p.sealed" />
-      <ReturnSources v-else :choice="p.returnChoice" :images="p.files" :nsfw="p.zone === 'nsfw'"
+      <ReturnSources v-else-if="!p.editing" :choice="p.returnChoice" :images="p.files" :nsfw="p.zone === 'nsfw'"
         :pure="parseSubmissionTags(p.tags).includes('纯画师串')" :disabled="p.sealed || !!p.pending" />
       <div class="compose-writing">
         <div class="compose-field-head">

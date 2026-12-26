@@ -20,7 +20,7 @@ async page => {
   };
   // 用独立的合成列表和受控写回，真实 GET 只读本机演示总览及修改审样本。
   const post = i => ({
-    id: 'test-' + i, title: '审核样本 ' + i, status: 'pending', category: ['画风'], createdAt: Date.now(),
+    id: 'test-' + i, reviewVersion: 'r1', title: '审核样本 ' + i, status: 'pending', category: ['画风'], createdAt: Date.now(),
     perImagePrompts: true, images: [
       { width: 120, height: 176, rawTag: '正向一', negative: '负面一' },
       { width: 120, height: 176, rawTag: '正向二', negative: '负面二', characterPrompts: [{ label:'甲', prompt:'角色词' }] },
@@ -29,6 +29,9 @@ async page => {
   const rows = Array.from({ length: 5 }, (_, i) => post(i));
   rows[0].refEntry = { codexId: 'demo-book', entryId: 'demo-entry', title: '示例画师' };
   rows[1].returnSourceIds = ['c0de0000-0000-4000-8000-000000000001'];
+  rows[1].characterPrompts = [{ label: '乙', prompt: '首图角色' }];
+  rows[1].negative = '首图负面';
+  Object.assign(rows[1].images[1], { characterPrompts: [], negative: '' });
   const writes = [];
   let release, releaseWrite;
   const paused = new Promise(done => { release = done; });
@@ -46,10 +49,12 @@ async page => {
     }
     const body = req.postDataJSON();
     writes.push({ path, body });
-    if (body.amendmentId) return json(route, { items:[], total:0 });
+    if (body.amendmentId) return json(route, { id: body.id, items:[], total:0 });
     if (path === 'batch') {
       const [bad, ...ok] = body.ids;
-      return json(route, { succeeded: ok.map(id => ({ id })), failed: [{ id: bad, error: '模拟状态冲突' }] });
+      check(body.ids.every(id => body.expectedReviewVersions?.[id] === 'r1'), '批量通过缺少审阅版本');
+      return json(route, { succeeded: ok.map(id => ({ id, item: { ...rows.find(one => one.id === id), status: 'approved', reviewVersion: 'r2' } })),
+        failed: [{ id: bad, error: '模拟状态冲突' }] });
     }
     if (!failed && path === 'approve') {
       failed = true;
@@ -58,6 +63,8 @@ async page => {
     }
     if (path === 'reject') await second;
     const item = rows.find(row => row.id === body.id);
+    check(item.reviewVersion === body.expectedReviewVersion, '单篇审核没有绑定到刚才的稿件');
+    item.reviewVersion = 'r' + (Number(item.reviewVersion.slice(1)) + 1);
     Object.assign(item, body.edits);
     if (path === 'approve') item.status = 'approved';
     if (path === 'reject') item.status = 'rejected';
@@ -81,6 +88,12 @@ async page => {
     await tab.getByText('负面一', {exact:true}).waitFor();
     await press('j');
     await focus(1).waitFor();
+    await tab.getByText('乙：首图角色', { exact:true }).waitFor();
+    await press('ArrowRight');
+    await tab.getByText('正向二', { exact:true }).waitFor();
+    check(!await tab.getByText('乙：首图角色', { exact:true }).count()
+      && !await tab.getByText('首图负面', { exact:true }).count(), '逐图清空后仍继承首图');
+    await press('ArrowLeft');
     await press('k');
     await press('n');
     await idle();

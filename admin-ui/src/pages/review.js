@@ -6,7 +6,7 @@ import { pendingSaves, protectRead, writeRevision } from '../queue.js';
 import { bus } from '../bus.js';
 import * as drawer from './drawer.js';
 import * as mergeDialog from './merge-dialog.js';
-import { runItemAction, runEdit, runBatch, actionName } from './parts.js';
+import { runItemAction, runEdit, runBatch, actionName, readyToReview } from './parts.js';
 import { loadAmendments } from './amendments.js';
 
 const BATCH_LIMIT = 100;
@@ -160,15 +160,17 @@ export function decide(action) {
   if (action === 'reject' && !S.rejectOpen) { S.rejectOpen = true; S.rejectReason = ''; return; }
   const reason = action === 'reject' ? S.rejectReason.trim() : '';
   if (action === 'reject' && !reason) return toast('选择或填写退回原因');
+  const label = runItemAction(s, action, { reason });
+  if (!label) return;
   cancelReject();
   S.imgIndex = 0;
   // 点下就入队。不能在离场动画结束后再提交，否则快速连按会重复处理同一篇。
-  toast('已' + runItemAction(s, action, { reason }));
+  toast('正在' + label);
 }
 
 export function batchDo(action, category = '') {
   const items = selectable().filter(item => S.selected.has(item.id));
-  if (!items.length) return;
+  if (!items.length || !readyToReview(items)) return;
   if (action === 'merge') {
     mergeDialog.open(items.map(s => s.id));
     return;
@@ -186,7 +188,7 @@ export function batchDo(action, category = '') {
     runBatch(items.slice(start, start + BATCH_LIMIT), action, { reason, category, status: S.reviewTab });
   }
   S.selected.clear();
-  toast(action === 'move' ? `已移动 ${n} 篇投稿到「${category}」` : `已${label} ${n} 篇投稿`);
+  toast(action === 'move' ? `正在移动 ${n} 篇投稿到「${category}」` : `正在${label} ${n} 篇投稿`);
 }
 
 const keys = { a: 'approve', f: 'feature', n: 'nsfw', r: 'reject' };

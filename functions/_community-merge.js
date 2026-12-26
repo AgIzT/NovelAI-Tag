@@ -356,9 +356,10 @@ export async function mergeSubmissions(env, body = {}) {
   }));
 
   const copiedKeys = await copyObjects(env.STRINGS_BUCKET, pairs, names);
+  let saved;
   try {
     if (ownerLinked) await linkTarget(env, target.id, account.userId);
-    await commitCommunityBatch(env, {
+    saved = await commitCommunityBatch(env, {
       writes: [{ found: target.found, status: 'approved', record }, ...sources],
       extra: mergeLikeStatements(env.COMMUNITY_DB, { opId, targetId: target.id, sourceIds: members.slice(1).map(member => member.id), now }),
       log: {
@@ -376,7 +377,12 @@ export async function mergeSubmissions(env, body = {}) {
     throw error;
   }
   await rebuildCommunityAfterWrite(env);
-  return { target: { record, status: 'approved' }, sources: sources.map(({ record: source }) => ({ record: source, status: 'deleted' })) };
+  return savedMembers(saved);
+}
+
+function savedMembers(saved) {
+  const [target, ...sources] = saved.map(({ record, status, revision }) => ({ record, status, revision }));
+  return { target, sources };
 }
 
 /* ---- 拆回 ---- */
@@ -424,7 +430,7 @@ export async function splitSubmission(env, body = {}) {
     };
   });
 
-  await commitCommunityBatch(env, {
+  const saved = await commitCommunityBatch(env, {
     writes: [{ found: target.found, status: target.status, record: restored }, ...sources],
     extra: splitLikeStatements(env.COMMUNITY_DB, { opId, targetId: id, sourceIds: members.map(member => member.id) }),
     log: {
@@ -438,7 +444,7 @@ export async function splitSubmission(env, body = {}) {
   const [account] = owners ? accountsOf(owners) : [];
   const unlinked = !account || await unlinkTarget(env, id, account.userId);
   await rebuildCommunityAfterWrite(env);
-  return { target: { record: restored, status: target.status }, sources: sources.map(({ record, status }) => ({ record, status })),
+  return { ...savedMembers(saved),
     ...(!unlinked && { warning: `「${restored.title}」还关联着作者账号，到投稿详情里解除` }) };
 }
 

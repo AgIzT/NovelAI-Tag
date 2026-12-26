@@ -13,10 +13,10 @@ import { naiToSd } from './nai-sd.js';
 import { decoratePromptWeights } from './prompt-weights.js';
 import { animateUi, cancelUiMotion } from './ui-motion.js';
 import { flattenCardDepth } from './card-depth.js';
-import { recordRecentEntry } from './history.js';
+import { recentClearVersion, recordRecentEntry } from './history.js';
 import { atlasUrlForRoute, syncUrlState } from './router.js';
 import { findCodexMeta } from './data.js';
-import { communityImagePrompts, isLocalModel } from './community-codex.js';
+import { communityImagePrompts, communitySource, isLocalModel } from './community-codex.js';
 import { entryImages, hasEntryImage, imageItemUrl } from './media.js';
 import {
   entryImageCanUseOriginal,
@@ -108,9 +108,10 @@ function clearLightboxEntryTimers() {
 
 function scheduleRecentEntry(entry) {
   clearTimeout(lbRecentTimer);
+  const epoch = recentClearVersion();
   lbRecentTimer = window.setTimeout(() => {
     lbRecentTimer = 0;
-    if (state.lightbox.entry === entry) recordRecentEntry(entry);
+    if (state.lightbox.entry === entry) recordRecentEntry(entry, epoch);
   }, 1000);
 }
 
@@ -119,8 +120,14 @@ function lightboxEntrySourceId(entry) {
 }
 
 function isLightboxEntryAccessBlocked(entry) {
+  if (staleCommunityEntry(entry)) return true;
   const source = findCodexMeta(lightboxEntrySourceId(entry));
   return isEntryAccessBlocked(entry) || (source?.nsfw === true && !state.allowNsfw);
+}
+
+function staleCommunityEntry(entry) {
+  const stamp = entry?.communityId && state.codex?.communityContentStamp;
+  return Boolean(stamp && stamp !== communitySource.peek()?.communityContentStamp);
 }
 
 function sameLightboxEntry(a, b) {
@@ -577,11 +584,16 @@ function setLightboxDetailsExpanded(expanded, { animate = false } = {}) {
 
 export function openLightbox(entry, index = 0, sourceEl = null, options = {}) {
   const parentScrollY = Math.max(0, window.scrollY || 0);
+  if (entry?.communityId && state.codex?.communityContentStamp) {
+    const installed = state.codex.entries.find(row => row.communityId === entry.communityId);
+    if (!installed || staleCommunityEntry(entry)) { toast('绘集内容已变化，请重新选择', '!'); return; }
+    entry = installed;
+  }
   if (isR18gBlocked(entry)) { showR18gLockedHint(); return; }  // 深链/最近记录等绕过路径的兜底拦截
   if (isLightboxEntryAccessBlocked(entry)) { showNsfwLockedHint(); return; }
   if (!options.allowContentBlocked && isContentBlocked(entry)) {
     syncUrlState({ entry: '', historyMode: 'replace' });
-    promptBlockedEntry(entry, () => openLightbox(entry, index, null, {
+    promptBlockedEntry(entry, target => openLightbox(target, index, null, {
       ...options, allowContentBlocked: true, consumeLayer: true, historyMode: 'push',
     }));
     return;
@@ -647,12 +659,10 @@ export function refreshLightboxAccess(entry = state.lightbox?.entry, { scrub = f
     cancelLightboxPreloads({ keepOriginal: Boolean(entry) && !blocked });
     if (!entry) clearLightboxContent();
   }
-  if (!blocked) {
-    if (scrub) document.dispatchEvent(new CustomEvent('community:detail-access'));
-    return true;
-  }
-  if (state.lightbox?.entry) closeLightbox({ historyMode: 'none', immediate: true });
-  return false;
+  if (blocked && state.lightbox?.entry) closeLightbox({ historyMode: 'none', immediate: true });
+  // 灯箱上方还可能开着「我的投稿」或逐图编辑器，撤权通知不能随灯箱一起消失。
+  if (scrub) document.dispatchEvent(new CustomEvent('community:detail-access'));
+  return !blocked;
 }
 
 export function refreshLightboxNavigation(navigation = null) {
@@ -2194,7 +2204,7 @@ export function renderLightbox() {
     copyImgBtn.onclick = async ev => {
       ev.stopPropagation();
       if (!refreshLightboxAccess(e)) return;
-      await copyLightboxImage($('#lightboxImg'));
+      await copyLightboxImage($('#lightboxImg'), () => seq === lbSeq && state.lightbox?.entry === e && !isLightboxEntryAccessBlocked(e));
     };
   }
   const originalBtn = $('#viewOriginal');
@@ -2312,7 +2322,7 @@ function isPageZoomed() {
   return (window.visualViewport?.scale || 1) > 1.01;
 }
 
-async function copyLightboxImage(img) {
+async function copyLightboxImage(img, current) {
   if (!img || !img.complete || !(img.naturalWidth > 0)) {
     toast('图片尚未加载完成', '!');
     return;
@@ -2324,6 +2334,7 @@ async function copyLightboxImage(img) {
       canvas.height = img.naturalHeight;
       canvas.getContext('2d')?.drawImage(img, 0, 0);
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!current()) { toast('图片或查看权限已变化，复制已取消', 'i'); return; }
       if (blob) {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         toast('已复制图片', '✓');

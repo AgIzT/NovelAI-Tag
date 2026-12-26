@@ -60,14 +60,18 @@ function buildStyleGroup(prefix, names) {
   return [fileName, body];
 }
 
-function bundleStyles() {
+function bundleStyles(linked = []) {
   const [styleCore, coreBody] = buildStyleGroup('first-screen', CORE_STYLES);
   const [styleCommunity, communityBody] = buildStyleGroup('community-online', COMMUNITY_STYLES);
-  return {
-    styleCore,
-    styleCommunity,
-    files: { [styleCore]: coreBody, [styleCommunity]: communityBody },
-  };
+  const files = { [styleCore]: coreBody, [styleCommunity]: communityBody };
+  const panelStyles = {};
+  for (const name of linked.filter(path => path.endsWith('.css'))) {
+    if (!/^[\w-]+\.css$/.test(name)) throw Error('按需样式应在 assets 目录内：' + name);
+    const [versioned, body] = buildStyleGroup('lazy-' + name.slice(0, -4), [name]);
+    files[versioned] = body;
+    panelStyles[name] = versioned;
+  }
+  return { styleCore, styleCommunity, panelStyles, files };
 }
 
 /* 版本号要跟着整个网页走，只改首页或样式也算一版。linked 是脚本里另外取用的样式和后台线程脚本。 */
@@ -100,6 +104,8 @@ function rewriteIndex(html, record) {
   };
   swap(/<script type="module" async src="assets\/first-screen-prewarm\.js"><\/script>/g, [
     `<meta name="site-version" content="${record.version}">`,
+    ...Object.entries(record.panelStyles || {}).map(([name, file]) =>
+      `<meta name="panel-css" content="assets/${name}" data-src="${url(file)}">`),
     ...record.first.map(name => `<link rel="modulepreload" href="${url(name)}">`),
     `<script type="module" async src="${url(record.core)}"></script>`,
   ].join(eol), '数据预热脚本');
@@ -139,7 +145,10 @@ function problems(record) {
   const known = new Set([...Object.keys(record.files), ...Object.keys(record.retired)]);
   if (existsSync(dist)) for (const name of readdirSync(dist)) if (!known.has(name)) found.push(`多出 ${name}`);
   try {
-    const styles = bundleStyles();
+    const styles = bundleStyles(record.linked);
+    if (JSON.stringify(styles.panelStyles) !== JSON.stringify(record.panelStyles)) {
+      found.push('按需样式版本映射已过期');
+    }
     if (record.styleCore !== styles.styleCore || record.styleCommunity !== styles.styleCommunity) {
       found.push('首屏样式改过，合并样式与版本号没有更新');
     }
@@ -263,7 +272,7 @@ function write(previous, published, result) {
     // 日期加指纹：同一天发几次也分得开，跟用户对版本时念得出来。
     version: same ? previous.version : `${today.replaceAll('-', '.')}-${sha(JSON.stringify([Object.keys(digests), page])).slice(0, 4)}`,
     core: result.core, main: result.main,
-    styleCore: result.styleCore, styleCommunity: result.styleCommunity,
+    styleCore: result.styleCore, styleCommunity: result.styleCommunity, panelStyles: result.panelStyles,
     first: result.first, files: digests, retired,
     tool: toolHash(), source: filesHash(result.modules), page, modules: result.modules, linked: result.linked,
   };
@@ -310,14 +319,15 @@ async function run() {
     console.log(`主站产物已是最新，网页版本 ${record.version}。`);
     return;
   }
-  const styles = bundleStyles();
-  const styleDigests = Object.fromEntries(Object.entries(styles.files).map(([name, body]) => [name, sha(body)]));
   if (!found.rebuild && !force) {
+    const styles = bundleStyles(record.linked);
+    const styleDigests = Object.fromEntries(Object.entries(styles.files).map(([name, body]) => [name, sha(body)]));
     const jsDigests = Object.fromEntries(Object.entries(record.files).filter(([name]) => name.endsWith('.js')));
     write(record, published, {
       ...record,
       styleCore: styles.styleCore,
       styleCommunity: styles.styleCommunity,
+      panelStyles: styles.panelStyles,
       files: styles.files,
       digests: { ...jsDigests, ...styleDigests },
     });
@@ -327,6 +337,8 @@ async function run() {
     execSync('npm ci --include=dev --ignore-scripts --no-fund --no-audit --prefer-offline', { cwd: tool, stdio: 'inherit' });
   }
   const result = await bundle();
+  const styles = bundleStyles(result.linked);
+  result.panelStyles = styles.panelStyles;
   const allFiles = { ...result.files, ...styles.files };
   result.styleCore = styles.styleCore;
   result.styleCommunity = styles.styleCommunity;

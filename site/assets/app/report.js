@@ -3,11 +3,12 @@ import { isCodexLocked, isEntryAccessBlocked } from './access.js';
 import { findCodexMeta } from './data.js';
 import { $, clamp } from './utils.js';
 import { toast } from './feedback.js';
-import { openMask, closeMask, trapFocus, bindBackdropDismiss, configureMask } from './modal.js';
+import { openMask, closeMask, trapFocus, bindBackdropDismiss, configureMask, isGlobalShortcutBlocked } from './modal.js';
 import { cancelUiMotion } from './ui-motion.js';
 import { entryImages, imageItemUrl, thumbUrl, hasEntryImage } from './media.js';
 import { entryImageCanUseOriginal } from './original-capability.js';
 import { toastLoadFailure } from './page-version.js';
+import { loadVuePanel } from './vue-panel.js';
 import { readOwnedRecords, rememberOwnedRecord } from './local-ownership.js';
 import { writeClipboardText } from './clipboard.js';
 import { showClipboardFallback } from './clipboard-fallback.js';
@@ -37,10 +38,7 @@ let progress = { phase: 'idle', items: [] };
 
 function prepareReport() {
   if (!request) {
-    request = Promise.all([
-      import('../community/generated/vue-runtime.js'),
-      import('../community/generated/report.js'),
-    ]).then(([, module]) => module);
+    request = loadVuePanel(() => import('../community/generated/report.js'));
     // 按下后取消手势时不打扰用户。下次正式打开可重新请求。
     request.catch(() => { request = null; });
   }
@@ -65,6 +63,10 @@ function updateReport() {
 async function showReport() {
   const report = currentReport;
   if (!isVisible(report) || !refreshReportAccess()) return;
+  // 重试入口下一行就要被隐藏。先同步把焦点交给常驻按钮，不让迟到的回调抢走输入框焦点。
+  if (document.activeElement === $('#feedbackLoadRetry') && !isGlobalShortcutBlocked(null, $('#feedbackPanel'))) {
+    $('#feedbackClose').focus({ preventScroll: true });
+  }
   if (!view) {
     showReportState('pending');
     try {
@@ -90,13 +92,17 @@ function cancelFeedbackTabMotion() {
 export function setupReport() {
   const mask = $('#feedbackPanel');
   if (!mask || document.body.classList.contains('local-edition')) return;
-  configureMask(mask, { onOpen: showReport, onClose: cancelFeedbackTabMotion });
+  configureMask(mask, {
+    canRestore: () => Boolean(currentReport?.session) && refreshReportAccess(),
+    onOpen: showReport, onClose: cancelFeedbackTabMotion,
+  });
   // 脚本尚未就绪时，回车也不能触发表单原生导航。
   $('#feedbackForm')?.addEventListener('submit', event => event.preventDefault());
   $('#feedbackClose')?.addEventListener('click', () => closeMask(mask));
   $('#feedbackLoadRetry')?.addEventListener('click', showReport);
   bindBackdropDismiss(mask, () => closeMask(mask));
   mask.addEventListener('keydown', ev => {
+    if (ev.isComposing || ev.keyCode === 229) return;
     if (ev.key === 'Escape') {
       ev.preventDefault();
       ev.stopPropagation();
@@ -268,7 +274,7 @@ async function submitFeedback(report, { type, description, contact, honeypot }) 
   } catch (error) {
     if (report !== currentReport || !refreshReportAccess()) return;
     console.warn(error);
-    return { ok: false, fallback: buildFallbackText(payload) };
+    return { ok: false, fallback: buildFallbackText(payload), diagnostic: buildFallbackText(payload, true) };
   } finally {
     report.busy = false;
   }
@@ -319,16 +325,18 @@ function defaultTypeFor({ source, imageError }) {
   return 'site_bug';
 }
 
-function buildFallbackText(payload) {
+function buildFallbackText(payload, diagnostic = false) {
   return [
     '【法典图鉴反馈】',
     `类型：${REPORT_TYPES[payload.type] || payload.type}`,
     `类型ID：${payload.type}`,
     `描述：${payload.description}`,
-    `联系方式：${payload.contact || '未填写'}`,
-    '',
-    '【自动打包上下文】',
-    JSON.stringify(payload.context, null, 2),
+    ...(diagnostic ? [
+      `联系方式：${payload.contact || '未填写'}`,
+      '',
+      '【自动打包上下文】',
+      JSON.stringify(payload.context, null, 2),
+    ] : []),
   ].join('\n');
 }
 

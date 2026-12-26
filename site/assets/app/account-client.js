@@ -58,9 +58,9 @@ export function readAccountHint(storage) {
 }
 
 function writeHint(storage, user) {
+  const previous = readAccountHint(storage);
   try {
     const merged = mergeUserProfile(user, storage);
-    const previous = readAccountHint(storage);
     if (previous?.id === merged.id && previous.profileRevision > merged.profileRevision) return;
     const hint = { id: merged.id, uid: merged.uid ?? null, emailMasked: merged.emailMasked };
     if (merged.displayName) hint.displayName = merged.displayName;
@@ -72,13 +72,18 @@ function writeHint(storage, user) {
     }
     safeStorage(storage)?.setItem(ACCOUNT_HINT_KEY, JSON.stringify(hint));
   } catch {}
+  // 服务端会话已经切换。额度不足或静默拒写时，旧账号标记不再能作为离线身份线索。
+  // 仅清理读到的旧值，保留另一页稍后成功写入的新身份。
+  if (previous?.id && previous.id !== user.id && readAccountHint(storage)?.id === previous.id) {
+    clearAccountHint(storage);
+  }
 }
 
 export function clearAccountHint(storage) {
   try { safeStorage(storage)?.removeItem(ACCOUNT_HINT_KEY); } catch {}
 }
 
-async function send(url, { method = 'POST', body, passive = false, renew = false, fetch: fetchImpl = globalThis.fetch, storage } = {}) {
+async function send(url, { method = 'POST', body, passive = false, renew = false, fetch: fetchImpl = globalThis.fetch, storage, signal } = {}) {
   const hintId = readAccountHint(storage)?.id;
   const multipart = body instanceof FormData;
   const headers = method === 'POST' && !multipart ? { 'content-type': 'application/json' } : {};
@@ -87,7 +92,7 @@ async function send(url, { method = 'POST', body, passive = false, renew = false
   let response;
   try {
     response = await fetchImpl(url, {
-      method,
+      method, signal,
       headers,
       body: method === 'POST' ? (multipart ? body : JSON.stringify(body || {})) : undefined,
       cache: 'no-store',
@@ -98,6 +103,7 @@ async function send(url, { method = 'POST', body, passive = false, renew = false
   }
   let data = null;
   try { data = await response.json(); } catch {}
+  if (signal?.aborted) throw new AccountError('CANCELLED', '查询已取消');
   if (response.ok && data?.ok) return data;
   if (response.status === 401) {
     if (readAccountHint(storage)?.id !== hintId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
@@ -291,13 +297,42 @@ export async function deleteAccount(email, code, options = {}) {
   return { snapshotsRemoved: Number(data.snapshotsRemoved) || 0 };
 }
 
-export async function listAccountSubmissions(options = {}) {
+// 待认领角标只看归属键。同账号查询进行中又收到回执时，等这轮分页结束再统一补读。
+// 面板本身有独立的取消与重试周期，不能复用角标请求。
+const claimReads = new Map();
+export function listAccountSubmissions(options = {}) {
+  const user = options.expectedUserId;
+  if (!options.keysOnly || !user || options.signal) return readSubmissionPages(options);
+  const active = claimReads.get(user);
+  if (active) {
+    active.dirty = true;
+    return active.promise;
+  }
+  const entry = { dirty: false };
+  claimReads.set(user, entry);
+  entry.promise = Promise.resolve().then(async () => {
+    try {
+      let rows;
+      do {
+        entry.dirty = false;
+        rows = await readSubmissionPages(options);
+      } while (entry.dirty);
+      return rows;
+    } finally { claimReads.delete(user); }
+  });
+  return entry.promise;
+}
+
+async function readSubmissionPages(options) {
   const submissions = [];
   const cursors = new Set();
   let owner = options.expectedUserId;
   let cursor = '';
   do {
-    const url = URLS.submissions + (cursor ? '?cursor=' + encodeURIComponent(cursor) : '');
+    const query = new URLSearchParams();
+    if (options.keysOnly) query.set('keys', '1');
+    if (cursor) query.set('cursor', cursor);
+    const url = URLS.submissions + (query.toString() ? '?' + query : '');
     const page = await send(url, { ...options, method: 'GET' });
     if (typeof page.userId !== 'string' || !Array.isArray(page.submissions)) {
       throw new AccountError('BAD_RESPONSE', '投稿列表读取失败，重新打开「我的投稿」重试');

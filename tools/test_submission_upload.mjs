@@ -9,6 +9,7 @@ import { makeAccountEnv, signInAs } from './account-test-harness.mjs';
 import { onRequestPost as start, onRequestPut as put } from '../functions/api/submit-upload.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
 import { onRequestPost as owner } from '../functions/api/community-owner.js';
+import { NSFW_ZONE_SETTINGS_KEY, writeNsfwZoneSettings } from '../functions/_community-hub.js';
 import { readRecord } from '../functions/_store.js';
 import { toEntry } from '../functions/_lib.js';
 import { digestHex, submissionIdentity } from '../functions/_community-owner.js';
@@ -222,6 +223,23 @@ const single = async n => [await image(png({ n }), jpg(n))];
   assert.equal((await takeDailySubmission(env, request, '', at + 60_000)).count, 1, '过了 0 点重新算');
 }
 
+// 另一实例关闭分区后，写入不能复用媒体路径上一次读到的「已开启」。
+{
+  const env = { ...makeAccountEnv(), ...makeEnv() };
+  const user = await signInAs(env, 'zone@example.com');
+  const author = client(env, { cookie: user.cookie });
+  await writeNsfwZoneSettings(env.STRINGS_BUCKET, true);
+  await env.STRINGS_BUCKET.put(NSFW_ZONE_SETTINGS_KEY, JSON.stringify({ enabled: false }));
+  const key = crypto.randomUUID();
+  const denied = await author.all(await single(4), { key, fields: { nsfw: '1' } });
+  assert.equal(denied.status, 400, '旧分区意图必须被明确拒绝');
+  assert.equal(await readRecord(env, 'community', (await submissionIdentity(key)).id), null);
+  await writeNsfwZoneSettings(env.STRINGS_BUCKET, true);
+  const accepted = await author.submit(key, [], { nsfw: '1' });
+  assert.equal(accepted.status, 201);
+  assert.equal((await recordOf(env, accepted.id)).nsfw, true, '分区恢复后可以按原意续传');
+}
+
 /* ---- 账号：第 8 篇能投，第 9 篇拦下；旧页面一次传完的方式也算在内 ---- */
 {
   const env = { ...makeAccountEnv(), ...makeEnv() };
@@ -238,6 +256,8 @@ const single = async n => [await image(png({ n }), jpg(n))];
   const ninth = await author.all(await single(50));
   assert.deepEqual([ninth.status, ninth.error], [429, '今天的 8 篇已经投满，明天 0 点后可以继续投']);
   assert.equal((await author.start(crypto.randomUUID(), await single(51), { expectedUserId: 'someone-else' })).code, 'ACCOUNT_CHANGED');
+  assert.equal((await author.start(crypto.randomUUID(), await single(52), { expectedUserId: '' })).code, 'ACCOUNT_CHANGED',
+    '预期游客的上传不能借用已登录会话');
 }
 
 /* ---- 流式认参数和整张识别结果一致，切成多小的块都一样 ---- */

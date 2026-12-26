@@ -1,9 +1,10 @@
 // 投稿的共用判断、逐图提示词、单篇和批量操作。
-import { D, sub, putItems, bumpCount } from '../state.js';
+import { S, D, sub, putItems, bumpCount } from '../state.js';
 import { toast } from '../ui.js';
 import { submissionAction } from '../api.js';
 import { save, laterJobsFor } from '../queue.js';
 import { isLocalModel } from '@site/community/constants.js';
+import { communityImagePrompts } from '@site/app/community-codex.js';
 
 export function suggestsNsfwZone(s) {
   return s.status === 'pending' && !s.nsfw && s.moderation?.suggestZone === 'nsfw';
@@ -25,11 +26,12 @@ export function judgedBy(m) {
 
 export function promptsFor(s, index) {
   const image = s.images?.[index] || {};
-  const perImage = s.perImagePrompts && typeof image.rawTag === 'string';
+  const fields = communityImagePrompts({ tags: s.prompt, negative: s.negative, characterPrompts: s.characterPrompts || [] }, image);
+  const perImage = s.perImagePrompts || 'rawTag' in image || 'negative' in image || 'characterPrompts' in image;
   return {
-    prompt: perImage ? image.rawTag : s.prompt,
-    negative: perImage ? (image.negative ?? '') : s.negative,
-    characters: image.characterPrompts?.length ? image.characterPrompts : (s.characterPrompts || []),
+    prompt: fields.tags,
+    negative: fields.negative,
+    characters: fields.characterPrompts,
     suffix: perImage && s.images.length > 1 ? `（第 ${index + 1} 张）` : '',
   };
 }
@@ -84,19 +86,52 @@ function requestBody(item, action, fromStatus, { reason = '' } = {}) {
 
 function finish(data, job, id) {
   if (data.action === 'purge') { D.items.delete(id); return; }
-  if (data.item && !laterJobsFor(job, id)) putItems([data.item]);
+  if (data.item && !laterJobsFor(job, id)) {
+    if (S.drawerId === id && S.drawerDraft?.reviewVersion === sub(id)?.reviewVersion) {
+      S.drawerDraft.reviewVersion = data.item.reviewVersion;
+    }
+    putItems([data.item]);
+  }
+}
+
+function revertSubmission(error, job, item, rollback) {
+  if (!error.current) return rollback();
+  job.stale = true;
+  if (sub(item.id) !== item || laterJobsFor(job, item.id)) return;
+  setStatus(item, error.current.status);
+  putItems([error.current]);
+}
+
+// 上一次分区或正文修改尚未明确成功时，不能把同一稿件作为独立请求通过。其它稿件仍可连续审核。
+export function readyToReview(items) {
+  const ids = new Set(items.map(item => item.id));
+  const other = S.queue.find(job => job.ids.some(id => ids.has(id)));
+  if (other) {
+    toast(other.state === 'saving' ? '这篇投稿还在保存，请稍后再操作'
+      : S.drawerId ? '请先关闭详情，处理右上角的「未保存」' : '这篇投稿有改动未保存，请先处理右上角的「未保存」');
+    return false;
+  }
+  if (items.some(item => !item.reviewVersion || item.reviewVersion !== sub(item.id)?.reviewVersion)) {
+    toast('投稿已变化，请刷新后重新核对');
+    return false;
+  }
+  return true;
 }
 
 // 单篇动作：立刻改本地，保存排队。返回提示用的动作名。
 export function runItemAction(item, action, options = {}) {
+  if (!readyToReview([item])) return;
   const prev = snapshot(item);
   const label = `${actionName(action, item)}「${item.title}」`;
   const [serverAction, body] = requestBody(item, action, item.status, options);
+  body.expectedReviewVersion = item.reviewVersion;
+  if (options.edits && Object.keys(options.edits).length) body.edits = JSON.parse(JSON.stringify(options.edits));
+  let attempts = 0;
   save(label, {
     ids: [item.id],
     apply: () => applyAction(item, action, options),
-    revert: () => restore(item, prev),
-    request: () => submissionAction(serverAction, body),
+    revert: (error, job) => revertSubmission(error, job, item, () => restore(item, prev)),
+    request: () => submissionAction(serverAction, body, { retry: attempts++ > 0 }),
     done: (data, job) => finish(data, job, item.id),
   });
   return label;
@@ -104,16 +139,24 @@ export function runItemAction(item, action, options = {}) {
 
 // 编辑字段（NSFW、精选、待入典、分类……）：edits 原样发给 update。
 export function runEdit(item, label, edits) {
+  if (!readyToReview([item])) return;
   const status = item.status;
-  const { models, ...plain } = edits;
+  const body = { id: item.id, status, expectedReviewVersion: item.reviewVersion, edits: JSON.parse(JSON.stringify(edits)) };
+  const { models, editFirstImagePrompts, ...plain } = body.edits;
   const local = { ...plain, ...(edits.category && { category: [edits.category] }), ...(typeof edits.tags === 'string' && { tags: edits.tags.split(/[,，]/).map(t => t.trim()).filter(Boolean) }),
     ...(models && { images: item.images.map((image, i) => (models[i] === (image.model || '') ? image : { ...image, model: models[i], checkpoint: '', modelBy: '' })) }) };
+  if (editFirstImagePrompts && item.images.length) {
+    const [first, ...rest] = local.images || item.images;
+    local.images = [{ ...first, ...('prompt' in plain && { rawTag: plain.prompt }),
+      ...('negative' in plain && { negative: plain.negative }) }, ...rest];
+  }
   const prev = Object.fromEntries(Object.keys(local).map(key => [key, item[key]]));
-  save(label, {
+  let attempts = 0;
+  return save(label, {
     ids: [item.id],
     apply: () => Object.assign(item, local),
-    revert: () => Object.assign(item, prev),
-    request: () => submissionAction('update', { id: item.id, status, edits }),
+    revert: (error, job) => revertSubmission(error, job, item, () => Object.assign(item, prev)),
+    request: () => submissionAction('update', body, { retry: attempts++ > 0 }),
     done: (data, job) => finish(data, job, item.id),
   });
 }
@@ -121,28 +164,53 @@ export function runEdit(item, label, edits) {
 const BATCH_SERVER = { move: 'moveCategory' };
 
 export function runBatch(items, action, { reason = '', category = '', status = '' } = {}) {
+  if (!readyToReview(items)) return;
   const prevs = new Map(items.map(item => [item.id, snapshot(item)]));
   const ids = items.map(item => item.id);
   const label = action === 'move' ? `移动 ${ids.length} 篇投稿到「${category}」` : `${actionName(action, items[0])} ${ids.length} 篇投稿`;
   const body = { action: BATCH_SERVER[action] || action, ids, status,
+    expectedReviewVersions: Object.fromEntries(items.map(item => [item.id, item.reviewVersion])),
     ...(action === 'reject' && { publicReason: reason }), ...(action === 'move' && { category }), ...(action === 'restore' && { targetStatus: 'hidden' }) };
+  let remaining = ids;
+  let attempts = 0;
+  const conflicts = new Map();
+  function reviewed(id) {
+    const current = sub(id);
+    return current?.reviewVersion === body.expectedReviewVersions[id] ? current : null;
+  }
+  function rollback(id) {
+    const item = reviewed(id);
+    if (item) restore(item, prevs.get(id));
+  }
+  function accept(data, job) {
+    for (const entry of [...data.succeeded, ...data.failed]) {
+      const { id, item } = entry;
+      if (laterJobsFor(job, id)) continue;
+      if (entry.missing || entry.action === 'purge') {
+        if (sub(id)) setStatus(sub(id), 'purged');
+        D.items.delete(id);
+      } else if (item) {
+        if (sub(id)) setStatus(sub(id), item.status);
+        putItems([item]);
+      } else rollback(id);
+    }
+    for (const row of data.failed) if (!row.unconfirmed) conflicts.set(row.id, row.error);
+    if (conflicts.size) toast(`${conflicts.size} 篇没有${actionName(action, items[0])}：${conflicts.values().next().value}`);
+    else if (attempts > 1 && !data.failed.length) toast(`已核对 ${ids.length} 篇投稿的处理结果`);
+  }
   save(label, {
     ids,
-    apply: () => items.forEach(item => applyAction(item, action, { reason, category })),
-    revert: () => items.forEach(item => restore(item, prevs.get(item.id))),
-    request: () => submissionAction('batch', body),
-    done: (data, job) => {
-      for (const entry of data.succeeded || []) {
-        if (action === 'purge') D.items.delete(entry.id);
-        else if (entry.item && !laterJobsFor(job, entry.id)) putItems([entry.item]);
-      }
-      const failed = data.failed || [];
-      for (const entry of failed) {
-        const item = sub(entry.id) || items.find(one => one.id === entry.id);
-        if (item) restore(item, prevs.get(entry.id));
-      }
-      if (failed.length) toast(`${failed.length} 篇没有${actionName(action, items[0])}：${failed[0].error}`);
+    apply: () => remaining.map(reviewed).filter(Boolean).forEach(item => applyAction(item, action, { reason, category })),
+    revert: (error, job) => {
+      if (!error.partial) return remaining.forEach(rollback);
+      accept(error.partial, job);
+      remaining = error.partial.failed.filter(row => row.unconfirmed).map(row => row.id);
+      job.ids = remaining;
+      job.label = `${actionName(action, items[0])} ${remaining.length} 篇投稿`;
+      if (conflicts.size) job.error = `${conflicts.size} 篇需重新核对，另有 ${job.error}`;
     },
+    request: () => submissionAction('batch', { ...body, ids: remaining }, { retry: attempts++ > 0 }),
+    done: accept,
   });
   return label;
 }

@@ -14,7 +14,7 @@ const initial = () => ({
 export const link = reactive(initial());
 let timer, request;
 
-const brief = s => ({ id: s.id, title: s.title, submitter: s.submitter, authorUrl: s.authorUrl, createdAt: s.createdAt,
+const brief = s => ({ id: s.id, title: s.title, reviewVersion: s.reviewVersion, submitter: s.submitter, authorUrl: s.authorUrl, createdAt: s.createdAt,
   status: s.status, cover: s.cover || cover(s), owner: s.owner || null });
 
 export function close() {
@@ -57,12 +57,12 @@ export async function find() {
   link.searching = true;
   link.error = '';
   try {
-    const data = await v2(posts ? 'link-candidates' : 'accounts', { q: link.query.trim() }, { signal });
+    const data = await v2(posts ? 'link-candidates' : 'accounts', { q: link.query.trim(), ...(!posts && { confirm: 1 }) }, { signal });
     if (signal.aborted) return;
     link.rows = data.items || [];
     link.total = data.total || 0;
     if (data.enabled === false) link.error = '账号功能没有开启';
-    if (!posts && link.account) link.account = link.rows.find(a => a.uid === link.account.uid && !a.deleting) || null;
+    if (!posts) link.account = null; // 相同号码可能已经换人，必须重新点选。
   } catch (e) {
     if (!signal.aborted) link.error = e.message;
   } finally {
@@ -85,6 +85,9 @@ export function confirmLink() {
   const account = link.account;
   if (!link.active || link.step !== 2 || !items.length || items.length > LIMIT || !account || account.deleting) return;
   const uid = account.uid;
+  const body = { uid, confirmation: account.confirmation, ids: items.map(s => s.id),
+    expectedReviewVersions: Object.fromEntries(items.map(s => [s.id, s.reviewVersion])) };
+  if (!body.confirmation || items.some(item => !item.reviewVersion)) return toast('请刷新后重新选择账号和投稿');
   const label = `关联 ${items.length} 篇投稿到 ${accountLabel(account)}`;
   const counts = D.overview?.accounts;
   const before = new Map(items.map(s => [s.id, sub(s.id)?.owner || null]));
@@ -95,22 +98,28 @@ export function confirmLink() {
       items.forEach(s => { const item = sub(s.id); if (item) item.owner = { ...owner }; });
       if (counts?.enabled) counts.linked += items.length;
     },
-    revert: () => {
+    revert: (error, job) => {
       items.forEach(s => { const item = sub(s.id); if (item) item.owner = before.get(s.id); });
       if (counts?.enabled) counts.linked = Math.max(0, counts.linked - items.length);
+      if (error.uncertain || [404, 409].includes(error.status)) {
+        job.stale = true;
+        refreshAccount(uid);
+      }
     },
-    request: () => v2Post('link', { uid, ids: items.map(s => s.id) }),
+    request: () => v2Post('link', body),
     done: data => {
       for (const s of items) {
         const item = sub(s.id);
         if (item) item.owner = data.owners?.[s.id] || null;
+        const author = data.authors?.[s.id];
+        if (item && author && author.reviewVersion === item.reviewVersion) Object.assign(item, author);
       }
       if (counts?.enabled) counts.linked += data.linked.length - items.length;
       const blocked = data.blocked.filter(entry => entry.reason !== 'already');
-      if (blocked.length) toast(`${blocked.length} 篇没有关联：${blocked[0].message}`);
+      toast(blocked.length ? `${blocked.length} 篇没有关联：${blocked[0].message}` : `已${label}`);
       refreshAccount(uid);
     },
   });
   close();
-  toast(`已${label}`);
+  toast('正在' + label);
 }

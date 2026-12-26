@@ -4,6 +4,41 @@ let refs = null;
 let pending = null;
 let lastTrigger = null;
 
+// 菜单主体可能仍在下载，此时触发钮本身就要能关菜单。Tab 从触发钮继续自然移动。
+export function bindRelayMenuKeys(trigger, menu, open, close) {
+  const items = () => [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')]
+    .filter(el => !el.hidden && el.getAttribute?.('aria-disabled') !== 'true'
+      && (typeof getComputedStyle !== 'function' || getComputedStyle(el).display !== 'none'));
+  const keydown = event => {
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    const key = event.key;
+    if (!menu.hidden && (key === 'Escape' || key === 'Tab')) {
+      if (key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
+      close();
+      trigger.focus({ preventScroll: true });
+      return;
+    }
+    if (event.currentTarget === trigger) {
+      if (key === 'ArrowDown' || key === 'ArrowUp') {
+        event.preventDefault();
+        open(key === 'ArrowUp');
+      }
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return;
+    const list = items();
+    if (!list.length) return;
+    event.preventDefault();
+    const at = Math.max(0, list.indexOf(document.activeElement));
+    const next = key === 'Home' ? 0 : key === 'End' ? list.length - 1
+      : (at + (key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+    list[next].focus({ preventScroll: true });
+  };
+  trigger.addEventListener('keydown', keydown);
+  menu.addEventListener('keydown', keydown);
+  return items;
+}
+
 function finish(value, { restoreFocus = true } = {}) {
   if (!pending || !refs) return;
   const { resolve } = pending;
@@ -23,8 +58,8 @@ function finish(value, { restoreFocus = true } = {}) {
    用户以为自己已经放弃了，回来随手点一下「确认」就真执行。
    一律按「取消」收尾（resolve(null)），调用方的 `if (!accepted) return` 会照常生效，
    不会留下悬空的 promise；焦点不还，因为要还回去的那个按钮马上就要被 inert / hidden。 */
-export function cancelRelayAction() {
-  if (!pending) return;
+export function cancelRelayAction(kind) {
+  if (!pending || (kind && pending.kind !== kind)) return;
   finish(null, { restoreFocus: false });
 }
 
@@ -55,7 +90,7 @@ export function setupRelayAction(root = document) {
   });
   refs.cancel.addEventListener('click', () => finish(null));
   refs.root.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     event.stopPropagation();
     finish(null);
@@ -63,6 +98,7 @@ export function setupRelayAction(root = document) {
 }
 
 export function requestRelayAction({
+  kind = '',
   title,
   message = '',
   confirmLabel = '确认',
@@ -98,7 +134,7 @@ export function requestRelayAction({
     refs.input.maxLength = Math.max(1, Number(input.maxLength) || 60);
   }
   refs.root.hidden = false;
-  const promise = new Promise(resolve => { pending = { resolve }; });
+  const promise = new Promise(resolve => { pending = { resolve, kind }; });
   queueMicrotask(() => {
     const target = input ? refs.input : (danger ? refs.cancel : refs.confirm);
     target.focus({ preventScroll: true });

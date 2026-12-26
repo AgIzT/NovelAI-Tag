@@ -54,7 +54,7 @@ async function logout(everywhere) {
   </section>
   <section class="acct-section">
     <div class="acct-section-head">
-      <div><h3>退出登录</h3><p>退出当前设备后，本机收藏不再同步。「退出所有设备」会立即使全部已登录终端下线。</p></div>
+      <div><h3>退出登录</h3><p>退出后显示游客收藏。已关联的账号收藏保留在本机，重新登录此账号后可查看。「退出所有设备」会立即使全部已登录终端下线。</p></div>
     </div>
     <div class="acct-wrap">
       <button class="panel-action is-sm" type="button" data-logout :disabled="busy" @click="logout(false)">退出本设备</button>
@@ -78,7 +78,7 @@ async function logout(everywhere) {
   <section v-else class="acct-section">
     <div class="sec-card is-danger">
       <div class="sec-head">
-        <div><h3>注销账号</h3><p>永久删除云端账号、云端收藏与历史，操作不可撤销。浏览器本地收藏不受影响。</p></div>
+        <div><h3>注销账号</h3><p>永久删除云端账号、云端收藏与历史，操作不可撤销。本机收藏会留在浏览器，退出登录后仍可查看。若合并超限，原游客收藏可在备份面板单独导出。</p></div>
       </div>
       <div class="acct-wrap" data-delete-on-main :hidden="!onMain">
         <a ref="mainLink" class="panel-action is-sm" :href="MAIN_ACCOUNT_URL">前往正式站登录并注销</a>

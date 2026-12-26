@@ -157,13 +157,23 @@ const source = createCommunitySource({ now: () => now, storage: null, fetcher: a
 const [first, concurrent] = await Promise.all([source.load(), source.load()]);
 assert.equal(first, concurrent); assert.equal(count, 1); assert.equal(myLikesCalls, 1);
 await source.load(); assert.equal(count, 1);
+let notifications = 0;
+const stopWatching = source.subscribeContent(() => ++notifications);
+await source.load({ force: true });
+assert.equal(notifications, 0, '相同作品不会重复通知');
 current = { ...raw, entries: [], revision: 'rev-2' };
 await source.load({ force: true }); assert.equal(source.peek().entries.length, 0);
+assert.equal(notifications, 1, '其它读取者也能获知撤回');
+assert.equal(source.peek({ fresh: true }), source.peek());
 assert.equal(myLikesCalls, 1, '已知无点赞 Cookie 的访客在未点赞前不再重复请求 my-likes');
 now += COMMUNITY_REFRESH_MS + 1;
+assert.equal(source.peek({ fresh: true }), null, '静态书上的最近浏览和屏蔽管理不可读取过期作品');
+assert.equal(source.peek().entries.length, 0, '现有列表在切换期间仍可用于比对');
 fail = true;
 await assert.rejects(source.load(), /offline/);
 assert.equal(source.peek(), null, '不能用旧 API、静态 strings 或示例回填下架内容');
+assert.equal(notifications, 2, '失败清空旧快照也要通知');
+stopWatching();
 fail = false; current = raw;
 assert.equal((await source.load()).entries.length, 4);
 

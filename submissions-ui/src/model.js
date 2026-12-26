@@ -39,6 +39,7 @@ function formatShortDate(value) {
 }
 
 function stateLabel(status, mine) {
+  if (status === 'withdrawn' && mine?.publicSyncPending) return '撤回同步中';
   const stage = mine?.stage || (status === 'rejected' && mine?.aiRejected ? 'ai' : '');
   return STAGE_LABELS[status]?.[stage] || labels[status];
 }

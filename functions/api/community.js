@@ -2,8 +2,9 @@
 
 import {
   json, emptyCollection, normalizeImageFile,
-  normCategory, communityCategoriesFromEntries,
+  normCategory, communityCategoriesFromEntries, listCommunityRecords, rebuildCommunityAfterWrite,
 } from '../_lib.js';
+import { scheduleWithdrawalRepair, withdrawalState } from '../_community-withdrawal.js';
 import {
   ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries,
   publicCommunityEntry, nsfwZoneEnabled, COMMUNITY_TOPIC_KEY, COMMUNITY_PUBLIC_CACHE_TTL_S, COMMUNITY_META_CACHE_TTL_S,
@@ -139,6 +140,22 @@ function applyActorLikes(payload, actor) {
   };
 }
 
+// 即使其它机房仍有旧列表缓存，撤回登记换版后也不能继续返回它或答 304。
+// 标记暂不可读时，按权威记录筛掉已不公开的 ID；该降级结果不进公共缓存。
+async function publicVisibility(context) {
+  const { env } = context;
+  if (!env?.STRINGS_BUCKET) return { etag: '', pending: false, keep: () => true };
+  try {
+    const state = await withdrawalState(env);
+    scheduleWithdrawalRepair(context, state, rebuildCommunityAfterWrite);
+    return { ...state, keep: entry => !state.hidden.has(entry?.id) };
+  } catch {
+    const records = await listCommunityRecords(env, 'approved');
+    const visible = new Set(records.filter(record => !record.withdrawnAt).map(record => record.id));
+    return { pending: true, keep: entry => visible.has(entry?.id) };
+  }
+}
+
 // GET /api/community — 主站共创法典的实时来源；不进入不可变法典 release。
 export async function onRequestGet(context = {}) {
   const env = context.env || {};
@@ -160,7 +177,7 @@ export async function onRequestGet(context = {}) {
       const actor = await readActorLikedIds(env, request);
       return json({ available: actor.available, hasActor: actor.hasActor, ids: [...actor.liked], serverNow: Date.now() });
     }
-    return readPreview(env, request, query, bucket, key);
+    return readPreview(env, request, query, bucket, key, context);
   }
   if (view === 'my-likes') {
     const actor = await readActorLikedIds(env, request);
@@ -209,8 +226,9 @@ export async function onRequestGet(context = {}) {
   if (view === 'returns') {
     if (!bucket) return json({ available: false, entries: [] }, 503);
     try {
+      const [zone, visibility] = await Promise.all([nsfwZoneEnabled(env), publicVisibility(context)]);
       return await readReturns(env, bucket, key, query.get('codexId'), [...new Set(query.getAll('entryId').filter(Boolean))],
-        await nsfwZoneEnabled(env));
+        zone, visibility.keep);
     } catch {
       return json({ available: false, entries: [] }, 503);
     }
@@ -219,11 +237,16 @@ export async function onRequestGet(context = {}) {
   const nsfwZone = await nsfwZoneEnabled(env);
   const cache = bucket ? defaultWorkerCache() : null;
   const cacheKey = cache ? communityPublicCacheKey(env, nsfwZone) : '';
-  const [cachedRes, actor] = await Promise.all([
+  const [cachedRes, actor, visibility] = await Promise.all([
     cache ? cache.match(cacheKey).catch(() => null) : null,
     publicOnly ? null : readActorLikedIds(env, request),
+    publicVisibility(context).catch(() => null),
   ]);
-  if (cachedRes) {
+  const cacheCurrent = cachedRes && visibility && !visibility.pending &&
+    (cachedRes.headers.get('x-community-withdrawals') || '') === visibility.etag;
+  if (cachedRes && !cacheCurrent) void cachedRes.body?.cancel?.().catch?.(() => {});
+  if (!visibility) return json({ error: '社区绘集暂时无法加载' }, 503);
+  if (cacheCurrent) {
     const cachedEtag = cachedRes.headers?.get?.('etag') || '';
     if (publicOnly) {
       if (cachedEtag && ifNoneMatchMatches(request, cachedEtag)) {
@@ -247,6 +270,7 @@ export async function onRequestGet(context = {}) {
     communityPreviewManifest(env),
   ]);
   const data = obj && await obj.json().catch(() => null);
+  if (visibility.pending && Array.isArray(data?.entries)) data.entries = data.entries.filter(visibility.keep);
   const normalized = normalizeCommunityData(data, nsfwZone);
   const [counts, authored, stats] = await Promise.all([
     readCommunityLikeCounts(env, normalized.entries),
@@ -271,7 +295,7 @@ export async function onRequestGet(context = {}) {
     cachedAt: builtAt,
   };
   const publicBody = JSON.stringify(publicPayload);
-  const cacheable = Boolean(cache && obj && authored.complete && stats && (!communityLikesAvailable(env) || counts.available));
+  const cacheable = Boolean(cache && obj && !visibility.pending && authored.complete && stats && (!communityLikesAvailable(env) || counts.available));
   const etag = cacheable ? publicCacheEtag(metaStamp, builtAt) : '';
   // 只缓存完整公共体，作者、点赞或作品统计查询失败时不缓存降级结果。
   if (cacheable) {
@@ -280,6 +304,7 @@ export async function onRequestGet(context = {}) {
       headers: {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': `public, max-age=${COMMUNITY_PUBLIC_CACHE_TTL_S}`,
+        ...(visibility.etag && { 'x-community-withdrawals': visibility.etag }),
         etag,
       },
     })).catch(() => {});
@@ -296,7 +321,7 @@ export async function onRequestGet(context = {}) {
 }
 
 // 预览合并只发生在响应中。正式站每次下架、预览审核后重建的变化都从各自最新快照读取。
-async function readPreview(env, request, query, bucket, key) {
+async function readPreview(env, request, query, bucket, key, context) {
   const view = query?.get('view');
   const localSnapshot = async () => {
     if (!bucket) throw new Error('missing preview bucket');
@@ -304,6 +329,7 @@ async function readPreview(env, request, query, bucket, key) {
     if (!obj) return { entries: [], revision: '' };
     const data = await obj.json();
     if (!Array.isArray(data?.entries)) throw new Error('invalid preview collection');
+    if (view !== 'activity') data.entries = data.entries.filter((await publicVisibility(context)).keep);
     return { entries: data.entries, entryAliases: data.entryAliases, revision: obj.etag || data.revision || data.generatedAt || '' };
   };
   const catalog = view === 'activity' || view === 'returns' ? readProductionCatalog() : readFeaturedProductionCatalog(env);
@@ -360,7 +386,7 @@ async function publicReturnEntries(env, entries, nsfwZone = false) {
   return preferCommunityPreviews(authored, previewUrls);
 }
 
-async function readReturns(env, bucket, key, codexId, entryIds, nsfwZone = false) {
+async function readReturns(env, bucket, key, codexId, entryIds, nsfwZone, keep) {
   if (!codexId || !entryIds.length) return json({ available: true, entries: [] });
   const head = await bucket.head(key);
   if (!head) return json({ available: true, entries: [] });
@@ -379,12 +405,12 @@ async function readReturns(env, bucket, key, codexId, entryIds, nsfwZone = false
         const groups = await Promise.all(positions.map(([offset, length]) =>
           readPart(bucket, key, head.etag, rowsStart + offset, length)));
         if (groups.every(Array.isArray)) {
-          return json({ available: true, entries: await publicReturnEntries(env, groups.flat(), nsfwZone) });
+          return json({ available: true, entries: await publicReturnEntries(env, groups.flat().filter(keep), nsfwZone) });
         }
       }
     }
   }
   const snapshot = await (await bucket.get(key))?.json();
   if (!Array.isArray(snapshot?.entries)) throw new Error('invalid collection');
-  return json({ available: true, entries: await publicReturnEntries(env, returnEntries(snapshot.entries, codexId, entryIds), nsfwZone) });
+  return json({ available: true, entries: await publicReturnEntries(env, returnEntries(snapshot.entries, codexId, entryIds).filter(keep), nsfwZone) });
 }

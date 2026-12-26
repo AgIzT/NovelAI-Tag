@@ -29,6 +29,7 @@ async function withAccess(patch, run) {
     allowNsfw: state.allowNsfw,
     allowR18g: state.allowR18g,
     codexes: state.codexes,
+    catalogPending: state.catalogPending,
     codex: state.codex,
   };
   Object.assign(state, {
@@ -90,6 +91,18 @@ await withAccess({ allowNsfw: true, codexes: [{ id: 'adult-book', nsfw: true }] 
 /* ============================================================
    2. snapshotLocked 的 fail-closed
    ============================================================ */
+
+// 书目未到时不能使用上次入库的普通标志放行，且不应阻止手写内容。
+await withAccess({ catalogPending: true }, () => {
+  const saved = { kind: 'entry', codexId: 'old-book', accessKnown: true, access: { nsfw: false } };
+  assert.equal(snapshotLocked(saved), true, '等待目录时不能按旧快照放行');
+  assert.equal(snapshotLocked({ kind: 'block', accessKnown: true }), false, '手写词组仍可用');
+  state.codexes = [{ id: 'old-book', nsfw: true }];
+  state.catalogPending = false;
+  assert.equal(snapshotLocked(saved), true, '当前来源整书已受限');
+  state.codexes = [{ id: 'old-book', nsfw: false }];
+  assert.equal(snapshotLocked(saved), false, '正常书目到达后解除临时锁定');
+});
 
 // 首版数据可能完全没有 access。保留下来的 codexId 仍要继承当前整本 NSFW 门控。
 await withAccess({ codexes: [{ id: 'legacy-nsfw', nsfw: true }] }, () => {

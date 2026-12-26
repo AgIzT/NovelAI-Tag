@@ -8,7 +8,8 @@ const { p, showEntry } = inject('submissions');
 const mine = computed(() => props.item.mine || {});
 const am = computed(() => mine.value.amendment);
 const into = computed(() => mine.value.mergedInto);
-const note = computed(() => STAGE_NOTES[props.item.status + ':' + (mine.value.stage || '')]);
+const note = computed(() => props.item.status === 'withdrawn' && mine.value.publicSyncPending
+  ? '撤回已受理，公开列表正在同步。' : STAGE_NOTES[props.item.status + ':' + (mine.value.stage || '')]);
 const appealed = computed(() => {
   const record = props.item.status === 'approved' ? am.value : mine.value;
   return record?.stage === 'appeal' || (!record?.stage && props.item.status === 'pending') ? record?.appealedAt : null;

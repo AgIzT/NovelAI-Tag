@@ -5,6 +5,7 @@ import { byline, day, when } from '../ui.js';
 import { bus } from '../bus.js';
 import { openOriginal } from '../media.js';
 import { drawerAct, saveEdits, close, actsFor, canSplit, split, splitting } from './drawer.js';
+import { promptsFor } from './parts.js';
 import EntryPicker from './EntryPicker.vue';
 import Photo from '../shared/Photo.vue';
 import Icon from '../shared/Icon.vue';
@@ -25,7 +26,7 @@ const locked = computed(() => {
   return item.anonymous ? '作者选了匿名投稿，署名和主页不能改' : '';
 });
 const image = computed(() => s.value.images[draft.value.coverIndex] || cover(s.value));
-const suffix = computed(() => s.value.perImagePrompts && s.value.images.length > 1 ? '（第 1 张）' : '');
+const suffix = computed(() => promptsFor(s.value, 0).suffix);
 const flags = { featured: '精选', nominate: '待入典', nsfw: 'NSFW' };
 let previous;
 watch(() => S.drawerId, (id, old) => {

@@ -14,7 +14,7 @@ async page => {
     tab.on('pageerror', error => errors.push(error.message));
     const delayed = part === 'back' || part === 'batch';
     const target = new RegExp('/(?:generated|dist)/' + (delayed ? 'favorites' : part) + '(-[0-9a-f]{8})?\\.js$');
-    let requests = 0, release;
+    let requests = 0, failed = 0, offline = !delayed, release;
     const gate = new Promise(resolve => { release = resolve; });
     const check = (ok, why) => { if (!ok) throw Error(part + ' ' + why); };
     await ctx.route('**/*', async route => {
@@ -26,7 +26,7 @@ async page => {
       if (target.test(url.pathname)) {
         requests++;
         if (delayed) await gate;
-        else if (requests === 1) return route.abort('internetdisconnected');
+        else if (offline) return route.abort('internetdisconnected');
       }
       return route.continue();
     });
@@ -72,11 +72,16 @@ async page => {
         check(!await mask.count() && !await tab.locator('#favoritesBatchBar').isVisible(), '过期响应重新打开了整理面板');
         await open();
       } else {
-        await mask.getByRole('button', {name:'重试', exact:true}).click();
+        const retry = mask.getByRole('button', {name:'重试', exact:true});
+        await retry.waitFor();
+        failed = requests;
+        check(failed === 1 || (part === 'vue-runtime' && failed === 2), '离线请求异常 ' + failed);
+        offline = false;
+        await retry.click();
       }
       await mask.locator('[data-quick-pick]').first().waitFor();
       check(await mask.locator('[data-quick-pick]').count() === 5, '挂载缺失或重复');
-      check(requests === (delayed ? 1 : 2), '加载次数异常 ' + requests);
+      check(requests === failed + 1, '加载次数异常 ' + requests);
       check(!loads.some(path => /\/(account|composer|my-submissions)/.test(path)), '误载其他面板');
       await tab.goBack();
       await mask.waitFor({state:'hidden'});

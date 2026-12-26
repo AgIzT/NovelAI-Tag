@@ -224,7 +224,7 @@ export async function readListedRecords(bucket, metadata) {
         console.warn(JSON.stringify({ event: 'malformed_legacy_record', key: meta.key }));
         return null;
       }
-      if (!meta.canonical) return { status: meta.status, record: value };
+      if (!meta.canonical) return { status: meta.status, record: value, etag: object.etag };
       const current = decodeCanonical(value, meta.id, (meta.recordKey || meta.key).split('/')[0]);
       if (meta.recordKey && !matchesMarker(meta, current, object.etag)) {
         if (pendingMarker(meta, current) && !await abortedMarker(bucket, (meta.recordKey || meta.key).split('/')[0], meta)) {
@@ -232,7 +232,7 @@ export async function readListedRecords(bucket, metadata) {
         }
         return null;
       }
-      return current.deleted ? null : { status: current.status, record: current.record };
+      return current.deleted ? null : { status: current.status, record: current.record, revision: current.revision };
     }));
     records.push(...group.filter(Boolean));
   }

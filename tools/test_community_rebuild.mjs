@@ -8,6 +8,10 @@ import { onRequestPost as adminPost } from '../functions/api/admin/community/[[p
 import { onRequestGet as communityGet } from '../functions/api/community.js';
 import { onRequestPost as ownerPost } from '../functions/api/community-owner.js';
 import { digestHex } from '../functions/_community-owner.js';
+import { storeDb } from './store-test-env.mjs';
+import { writeRecord } from '../functions/_store.js';
+import { renderShareResponse } from '../functions/_share.js';
+import { reviewVersion } from '../functions/_admin-community.js';
 
 const KEY = 'community/community.json';
 const ID = 'a0000001';
@@ -82,6 +86,14 @@ function ownerRequest(env, action, fields = {}) {
 
 const ownerEdit = (env, comment = 'revised') => ownerRequest(env, 'edit', { comment });
 
+async function shareTitleVisible(env) {
+  const response = await renderShareResponse({
+    request: new Request('https://example.test/share/community/' + ID),
+    env: { ...env, ASSETS: { fetch: async () => new Response('<html><head><title>首页</title></head><body></body></html>') } },
+  });
+  return (await response.text()).includes('title-' + ID);
+}
+
 // 2026-12-06 起作者改公开稿不再退回待审（改成另存修改）。旧程序留下的「公开过又回到待审」的稿还在库里，
 // 这里直接写出那种状态：权威记录已是待审、公开列表还没重建。
 async function legacyReReview(env) {
@@ -108,7 +120,7 @@ async function undatedCanonical({ version = 2, listed = true, legacyFile = true,
   const canonical = await object.json();
   await bucket.put(key, JSON.stringify({ ...canonical, version }), { customMetadata: object.customMetadata });
   if (!legacyFile) await bucket.delete(`community/${source}/${ID}.json`);
-  return { bucket, env };
+  return { bucket, env, initialVersion: reviewVersion(canonical) };
 }
 
 async function assertListed(env, ids) {
@@ -175,7 +187,8 @@ async function staleWriter({ initial = 'populated', phase = 'put', approve = fal
   if (initial === 'populated') await rebuildCommunity(env);
   if (approve) await seed(bucket, NEW_ID, 'pending');
   const gate = pauseOnce(bucket, phase);
-  const older = (approve ? admin(env, 'approve', { id: NEW_ID }) : rebuildCommunity(env))
+  const older = (approve ? admin(env, 'approve', { id: NEW_ID,
+    expectedReviewVersion: reviewVersion({ etag: bucket.etags.get(`community/pending/${NEW_ID}.json`) }) }) : rebuildCommunity(env))
     .then(value => ({ value }), error => ({ error }));
   try {
     await bounded(gate.arrived);
@@ -201,6 +214,192 @@ function installConflicts(bucket, count = Infinity) {
 }
 
 const cases = [
+  ['an unconfirmed authority write that arrives late cannot bypass the withdrawal guard', async () => {
+    const { bucket, env } = await ownerFixture();
+    const put = bucket.put.bind(bucket);
+    let commit;
+    bucket.put = async (key, value, options) => {
+      if (!commit && key === `community/records/${ID}.json`) {
+        commit = () => put(key, value, options);
+        throw new Error('authority response lost before commit');
+      }
+      return put(key, value, options);
+    };
+    assert.equal((await ownerRequest(env, 'withdraw')).status, 503);
+    await rebuildCommunity(env); // 只读到旧版本，不允许提前结清。
+    await assertListed(env, [ID]);
+    assert.ok(await commit());
+    await assertListed(env, []);
+    assert.equal((await (await ownerRequest(env, 'status')).json()).status, 'withdrawn');
+    assert.equal((await (await bucket.get(KEY)).json()).entries.length, 0);
+  }],
+  ['a lost registration response cannot leave an unattempted withdrawal permanently pending', async () => {
+    const { bucket, env } = await ownerFixture();
+    const marker = 'community/settings/withdrawals-v1.json';
+    const put = bucket.put.bind(bucket);
+    let once = true;
+    bucket.put = async (key, value, options) => {
+      const written = await put(key, value, options);
+      if (once && key === marker) { once = false; throw new Error('lost marker response'); }
+      return written;
+    };
+    assert.equal((await ownerRequest(env, 'withdraw')).status, 503);
+    assert.equal((await findCommunityRecord(env, ID)).status, 'approved');
+    assert.equal((await (await bucket.get(marker)).json()).items.length, 0);
+    await assertListed(env, [ID]);
+  }],
+  ['only one worker repairs an interrupted withdrawal within the retry window', async () => {
+    const { bucket, env } = await ownerFixture();
+    let attempts = 0;
+    bucket.beforeAggregatePut = () => { attempts++; throw new Error('outage'); };
+    assert.equal((await ownerRequest(env, 'withdraw')).status, 202);
+    const tasks = [];
+    const get = () => communityGet({
+      env: { ...env, STRINGS_BUCKET: Object.create(bucket) },
+      request: new Request('https://example.test/api/community?view=public'),
+      waitUntil: task => tasks.push(task),
+    });
+    const now = Date.now;
+    const initial = now();
+    try {
+      Date.now = () => initial + 35_000;
+      const views = await Promise.all([get(), get(), get()]);
+      for (const view of views) assert.deepEqual((await view.json()).entries, []);
+      await Promise.all(tasks);
+      await get();
+      await Promise.all(tasks);
+      assert.equal(attempts, 2, '首次写入失败后，多机房并发只补建一次');
+      bucket.beforeAggregatePut = null;
+      Date.now = () => initial + 70_000;
+      await get();
+      await Promise.all(tasks);
+      assert.equal((await (await bucket.get(KEY)).json()).entries.length, 0, '冷却期结束后可重试');
+    } finally { Date.now = now; }
+  }],
+  ['concurrent first withdrawal registrations and failed cleanup retain both entries until safely resolved', async () => {
+    const { env, bucket } = await ownerFixture();
+    const marker = 'community/settings/withdrawals-v1.json';
+    const first = await findCommunityRecord(env, ID);
+    await bucket.put(`community/approved/${NEW_ID}.json`, JSON.stringify({ ...first.record, id: NEW_ID }));
+    await rebuildCommunity(env);
+    await assertListed(env, [ID, NEW_ID]);
+    const put = bucket.put.bind(bucket);
+    let arrivals = 0, release;
+    const gate = new Promise(resolve => { release = resolve; });
+    let cleanupBlocked = true;
+    bucket.put = async (key, value, options) => {
+      if (key === marker && arrivals < 2) {
+        if (++arrivals === 2) release();
+        await gate;
+      }
+      if (key === marker && cleanupBlocked && !JSON.parse(value).items.length) throw new Error('cleanup unavailable');
+      return put(key, value, options);
+    };
+    failAggregateWrites(bucket, Infinity);
+    const pair = await bounded(Promise.all([ID, NEW_ID].map(id => ownerRequest(env, 'withdraw', { id }))));
+    assert.deepEqual(pair.map(response => response.status), [202, 202]);
+    assert.equal((await (await bucket.get(marker)).json()).items.length, 2, '并发首建没有丢失另一篇');
+    await assertListed(env, []);
+    bucket.beforeAggregatePut = null;
+    await rebuildCommunity(env);
+    assert.equal((await (await bucket.get(marker)).json()).items.length, 2, '标记清理失败仍可接续');
+    cleanupBlocked = false;
+    const tasks = [];
+    await communityGet({ env: { ...env }, request: new Request('https://example.test/api/community?view=public'),
+      waitUntil: task => tasks.push(task) });
+    await Promise.all(tasks);
+    assert.equal((await (await bucket.get(marker)).json()).items.length, 0, '下次公开读取自动补建');
+    await assertListed(env, []);
+  }],
+  ['registration failure never records an unprotected withdrawal', async () => {
+    for (const failure of ['throw', 'conflict']) {
+      const { bucket, env } = await ownerFixture();
+      const put = bucket.put.bind(bucket);
+      bucket.put = async (key, value, options) => {
+        if (key !== 'community/settings/withdrawals-v1.json') return put(key, value, options);
+        if (failure === 'throw') throw new Error('cannot persist intent');
+        return null;
+      };
+      assert.equal((await ownerRequest(env, 'withdraw')).status, 503);
+      assert.equal((await findCommunityRecord(env, ID)).status, 'approved');
+      await assertListed(env, [ID]);
+      bucket.put = put;
+      assert.equal((await ownerRequest(env, 'withdraw')).status, 200);
+      await assertListed(env, []);
+    }
+  }],
+  ...['r2', 'd1'].map(mode => [mode + ' withdrawal survives failed aggregate, warm stale cache and process restart', async () => {
+    const { bucket, env } = fixture();
+    if (mode === 'd1') env.COMMUNITY_DB = storeDb('d1');
+    for (const id of [ID, NEW_ID]) {
+      await writeRecord(env, 'community', id, null, { status: 'approved', record: {
+        ...record(id), ownerDigest: await digestHex(ownerToken), refEntry: { codexId: 'book', entryId: 'entry' },
+      } });
+    }
+    await rebuildCommunity(env);
+    const cache = new Map(), previous = globalThis.caches;
+    globalThis.caches = { default: {
+      async match(key) { return cache.get(key)?.clone(); },
+      async put(key, response) { cache.set(key, response.clone()); },
+      async delete() { return false; }, // 另一机房不会同步清理本地缓存。
+    } };
+    try {
+      await assertListed(env, [ID, NEW_ID]);
+      assert.ok(cache.size, '暖缓存对照');
+      assert.equal(await shareTitleVisible(env), true, '撤回前分享可见');
+      failAggregateWrites(bucket, Infinity);
+      const response = await ownerRequest(env, 'withdraw');
+      const first = await response.json();
+      assert.equal((await findCommunityRecord(env, ID)).record.withdrawnAt > 0, true);
+      const restarted = { ...env };
+      await assertListed(restarted, [NEW_ID]);
+      assert.equal(await shareTitleVisible(restarted), false, '汇总写入失败时实时分享也不能保留旧标题');
+      const head = bucket.head.bind(bucket);
+      try {
+        bucket.head = async key => {
+          if (key === 'community/settings/withdrawals-v1.json') throw new Error('marker read outage');
+          return head(key);
+        };
+        await assertListed(restarted, [NEW_ID]);
+      } finally { bucket.head = head; }
+      assert.deepEqual(await publicIds(restarted, '?view=public'), [NEW_ID]);
+      assert.equal(response.status, 202, '已受理和已同步要分开');
+      assert.equal(first.status, 'withdrawn');
+      assert.equal(first.publicSyncPending, true);
+      assert.equal((await (await ownerRequest(restarted, 'status')).json()).publicSyncPending, true);
+      const raw = await (await bucket.get(KEY)).json();
+      assert.ok(raw.entries.some(row => row.id === ID), '故障期间旧快照仍在，已由公开读路径隔离');
+      bucket.beforeAggregatePut = null;
+      const status = await (await ownerRequest(restarted, 'status')).json();
+      assert.equal(Boolean(status.publicSyncPending), false, '不要求再次执行撤回');
+      assert.deepEqual((await (await bucket.get(KEY)).json()).entries.map(row => row.id), [NEW_ID]);
+      await assertListed(restarted, [NEW_ID]);
+      assert.equal((await ownerRequest(restarted, 'restore')).status, 200);
+      await moveCommunityRecord(restarted, await findCommunityRecord(restarted, ID), 'approved',
+        { fields: { title: '恢复后重新公开' } });
+      cache.clear();
+      await assertListed(restarted, [ID, NEW_ID]);
+      assert.equal((await findCommunityRecord(restarted, ID)).record.title, '恢复后重新公开');
+    } finally {
+      if (previous) globalThis.caches = previous;
+      else delete globalThis.caches;
+    }
+  }]),
+  ['a delayed withdrawal repair does not remove a restored and approved version', async () => {
+    const { bucket, env } = await ownerFixture();
+    failAggregateWrites(bucket, Infinity);
+    await ownerRequest(env, 'withdraw');
+    const gate = pauseOnce(bucket, 'put');
+    const older = ownerRequest(env, 'status');
+    try {
+      await bounded(gate.arrived);
+      assert.equal((await ownerRequest(env, 'restore')).status, 200);
+      await moveCommunityRecord(env, await findCommunityRecord(env, ID), 'approved', { fields: { title: '新版本' } });
+    } finally { gate.release(); }
+    await bounded(older);
+    await assertListed(env, [ID]);
+    assert.equal((await (await bucket.get(KEY)).json()).entries[0].title, '新版本');
+  }],
   ['rejected re-review removes both public views after a failed author rebuild', () =>
     moderatedReReview('reject', { fields: { publishedAt: 123 } })],
   ['deleting a re-review of a legacy publication without timestamps removes both public views', () =>
@@ -291,7 +490,7 @@ const cases = [
     assert.equal(migrated.status, 'rejected');
     assert.equal((await ownerEdit(env)).status, 409);
     await assertListed(env, []);
-    assert.equal((await admin(env, 'publish', { id: ID, status: 'rejected' })).status, 200);
+    assert.equal((await admin(env, 'publish', { id: ID, status: 'rejected', expectedReviewVersion: reviewVersion(migrated) })).status, 200);
     assert.equal((await findCommunityRecord(env, ID)).record.firstPublishedAt, 0);
   }],
   ['owner and stale admin retries preserve snapshot-only evidence before removing it', async () => {
@@ -305,7 +504,7 @@ const cases = [
       assert.equal(saved.version, 3);
       assert.equal(saved.record.wasPublished, true);
       assert.equal(saved.record.comment, 'revised');
-      assert.equal((await admin(env, 'approve', { id: ID })).status, 200);
+      assert.equal((await admin(env, 'approve', { id: ID, expectedReviewVersion: reviewVersion(saved) })).status, 200);
       assert.equal((await findCommunityRecord(env, ID)).record.firstPublishedAt, 0);
     }
   }],
@@ -319,8 +518,9 @@ const cases = [
       assert.equal((await admin(env, 'update', { id: ID, status: 'pending', edits: { comment: 'ordinary edit' } })).status, 200);
       assert.equal(bucket.aggregateAttempts, before);
       assert.equal(snapshotReads, version === 2 && owned ? 1 : 0);
-      assert.equal((await findCommunityRecord(env, ID)).record.wasPublished, undefined);
-      assert.equal((await admin(env, 'approve', { id: ID })).status, 200);
+      const beforeApproval = await findCommunityRecord(env, ID);
+      assert.equal(beforeApproval.record.wasPublished, undefined);
+      assert.equal((await admin(env, 'approve', { id: ID, expectedReviewVersion: reviewVersion(beforeApproval) })).status, 200);
       assert.ok((await findCommunityRecord(env, ID)).record.firstPublishedAt > 0);
     }
   }],
@@ -333,7 +533,7 @@ const cases = [
     assert.equal(kept.version, 2);
   }],
   ['a delayed v2 history migration cannot replay a rejection over a newer approval', async () => {
-    const { env, bucket } = await undatedCanonical({ legacyFile: false });
+    const { env, bucket, initialVersion } = await undatedCanonical({ legacyFile: false });
     const put = bucket.put.bind(bucket);
     let entered, release;
     const arrived = new Promise(resolve => { entered = resolve; });
@@ -349,7 +549,7 @@ const cases = [
     const delayed = admin(env, 'reject', { id: ID });
     try {
       await bounded(arrived);
-      assert.equal((await admin(env, 'approve', { id: ID, edits: { comment: 'current approval' } })).status, 200);
+      assert.equal((await admin(env, 'approve', { id: ID, expectedReviewVersion: initialVersion, edits: { comment: 'current approval' } })).status, 200);
     } finally { release(); }
     assert.equal((await bounded(delayed)).status, 409);
     const latest = await findCommunityRecord(env, ID);

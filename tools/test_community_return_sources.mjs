@@ -13,7 +13,7 @@ import { onRequestPost as oldAdminPost } from '../functions/api/admin/community/
 import { readRecord } from '../functions/_store.js';
 import { findCommunityRecord, moveCommunityRecord } from '../functions/_lib.js';
 import { writeNsfwZoneSettings } from '../functions/_community-hub.js';
-import { runCommunityMutation } from '../functions/_admin-community.js';
+import { runCommunityMutation, reviewVersion } from '../functions/_admin-community.js';
 import { mergeSubmissions, splitSubmission } from '../functions/_community-merge.js';
 import { filterReturnSources, parseReturnSources, validateReturnSources } from '../functions/_community-return-sources.js';
 import { MAX_RETURN_SOURCES } from '../site/assets/community/submission-limits.js';
@@ -54,7 +54,8 @@ const live = async (who, ids, opts) => approve(await send(who, ids, opts));
 async function asOwner(post, action, fields, status = 200) {
   const headers = { authorization: 'Bearer ' + post.ownerToken, 'content-type': 'application/json' };
   const response = await owner({ env, request: new Request(ORIGIN + '/api/community-owner', {
-    method: 'POST', headers, body: JSON.stringify({ action, fields, id: post.id }),
+    method: 'POST', headers, body: JSON.stringify({ action, fields, id: post.id,
+      ...(action === 'discard' && { amendmentId: (await record(post)).amendment.id, amendmentState: 'pending' }) }),
   }) });
   const data = await response.json();
   assert.equal(response.status, status, JSON.stringify(data));
@@ -213,7 +214,7 @@ try {
   await assert.rejects(moveCommunityRecord(env, beforeEdit, 'approved'), { status: 409 });
   assert.deepEqual((await record(child)).returnSourceIds, [source.id], '旧版审核不能覆盖新来源');
   await edit(child, [source.id, anon.id]);
-  await runCommunityMutation(env, 'approve', { id: child.id });
+  await runCommunityMutation(env, 'approve', { id: child.id, expectedReviewVersion: reviewVersion(await findCommunityRecord(env, child.id)) });
   const visible = await entry(child);
   assert.deepEqual(visible.refEntry, refEntry, '法典返图与社区返图共存');
   assert.deepEqual(visible.returnSourceIds, [source.id, anon.id]);
@@ -244,7 +245,7 @@ try {
   assert.deepEqual((await entry(child)).returnSourceIds, [anon.id]);
   await send(bob, [source.id], { expect: 400 });
   await edit(child, [source.id, anon.id]);
-  await runCommunityMutation(env, 'publish', { id: source.id });
+  await runCommunityMutation(env, 'publish', { id: source.id, expectedReviewVersion: reviewVersion(await findCommunityRecord(env, source.id)) });
   assert.deepEqual((await entry(child)).returnSourceIds, [source.id, anon.id]);
   await asOwner(anon, 'withdraw');
   assert.deepEqual((await entry(child)).returnSourceIds, [source.id]);

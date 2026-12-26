@@ -1,10 +1,12 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import { toast } from '@site/app/feedback.js';
 import { useAccount } from './context.js';
 import ActionButton from './ActionButton.vue';
 
-const { preview, account } = defineProps({ preview: Object, account: Object });
+const props = defineProps({ preview: Object, account: Object });
+const { account } = props;
+const preview = shallowRef(props.preview);
 const host = useAccount();
 const { model } = host;
 const mode = ref('merge'), working = ref(false), error = ref('');
@@ -20,14 +22,21 @@ async function confirm() {
   error.value = '';
   host.lock(true);
   try {
-    await host.sync.link({ userId: account.id, mode: mode.value });
+    await host.sync.link({ userId: account.id, mode: mode.value, preview: preview.value });
     if (!host.current() || !account.current()) return;
     const status = host.sync.status();
-    if (['error', 'signed-out'].includes(status.state)) throw Error(status.error?.message || '同步没完成，重试一次');
+    if (['error', 'signed-out'].includes(status.state) || status.rejected) {
+      // 关联已成功时应从账号页重试剩余操作，不重做覆盖或清空镜像。
+      if (host.sync.isLinked(account.id)) { host.account('overview'); return; }
+      throw Error(status.error?.message || '同步没完成，重试一次');
+    }
     host.close();
     toast(cloud.value ? '已用云端收藏覆盖本机' : '已完成合并并开启云端同步');
   } catch (failure) {
-    if (host.current() && account.current()) error.value = failure.message;
+    if (host.current() && account.current()) {
+      if (failure.code === 'REPLACE_PLAN_CHANGED') preview.value = failure.preview;
+      error.value = failure.message;
+    }
   } finally {
     working.value = false;
     host.lock(false);
@@ -46,10 +55,13 @@ async function confirm() {
       <div class="merge-stat"><dt>云端账号</dt><dd>{{ preview.cloud }} 条</dd><small>{{ preview.cloudFolders }} 个收藏夹</small></div>
       <div class="merge-stat is-result"><dt>合并后预计</dt><dd>{{ preview.merged }} 条</dd><small>{{ preview.mergedFolders }} 个夹 · 重合 {{ preview.overlap }} 条</small></div>
     </dl>
+    <p v-if="!cloud && preview.mergedFolders > 100" role="alert" class="inline-error">
+      合并后超过 100 个收藏夹。请先导出备份，减少收藏夹后再合并。
+    </p>
     <div class="radio-cards" role="radiogroup" aria-label="同步方式">
       <label class="radio-card">
         <input v-model="mode" :disabled="working" type="radio" name="accountMergeMode" value="merge" />
-        <div><b>合并两端收藏（推荐）</b><small>保留本机与云端全部条目，同名收藏夹自动合并。</small></div>
+        <div><b>合并两端收藏</b><small>把本机收藏、备注、收藏夹和归属上传到此账号。同名夹自动合并。共用设备请先核对来源。</small></div>
       </label>
       <label class="radio-card">
         <input v-model="mode" :disabled="working" type="radio" name="accountMergeMode" value="cloud" />
@@ -58,7 +70,8 @@ async function confirm() {
     </div>
     <div class="guard-box" data-replace-warn :hidden="!cloud">
       <b>确认放弃本机独有的 {{ preview.localOnly }} 条收藏？</b>
-      <span>覆盖后本机未上传的条目会被云端列表替换。建议先导出本机 JSON 备份。</span>
+      <span v-if="preview.changedNotes">另有 {{ preview.changedNotes }} 条重合收藏的本机备注将被替换。</span>
+      <span>收藏夹、归类和备注也以云端为准。建议先导出本机 JSON 备份。</span>
     </div>
     <div data-progress :hidden="!working">
       <div class="progress-head"><span>正在分批同步收藏…</span><span data-pct>{{ percent }}%</span></div>
@@ -70,7 +83,8 @@ async function confirm() {
   </div>
   <footer class="acct-modal-foot">
     <button class="panel-action is-ghost" type="button" data-export :disabled="working" @click="host.backup">先导出本机 JSON</button>
-    <ActionButton class="panel-action" :class="cloud ? 'is-danger' : 'is-primary'" data-confirm :busy="working" @click="confirm">
+    <ActionButton class="panel-action" :class="cloud ? 'is-danger' : 'is-primary'" data-confirm :busy="working"
+      :disabled="!cloud && preview.mergedFolders > 100" @click="confirm">
       {{ cloud ? '确认用云端覆盖' : '合并并开启同步' }}
     </ActionButton>
   </footer>

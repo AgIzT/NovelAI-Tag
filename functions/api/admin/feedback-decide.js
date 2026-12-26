@@ -116,8 +116,19 @@ async function updateFeedback(context) {
   const progressChanged = currentProgressStatus !== progressStatus;
   const replyChanged = currentReply !== adminReply;
   const publicVisibleChanged = currentPublicVisible !== publicVisible;
+  // 老审核页没有版本字段。新后台用管理端专有版本区分同组的多次保存，旧记录从空版本开始。
+  if (body.expectedEditVersion !== undefined && body.expectedEditVersion !== currentItem.editVersion) {
+    if (statusChanged || progressChanged || replyChanged || publicVisibleChanged) {
+      return json({ ok: false, code: 'FEEDBACK_CHANGED', error: '这条反馈已经更新，请核对两份回复。', item: currentItem }, 409);
+    }
+    // 先前的写入已经成功，仅回执或公开列表更新失败。不要为同一结果再写一个版本。
+    await syncPublicFeedback(env, { upsertRecord: { id } });
+    return json({ ok: true, id, action: action || 'update', status: targetStatus, previousStatus: found.status,
+      progressStatus, previousProgressStatus: currentProgressStatus, item: currentItem });
+  }
   const nextRecord = {
     ...record,
+    editVersion: crypto.randomUUID(),
     status: targetStatus,
     statusUpdatedAt: statusChanged
       ? nowMs

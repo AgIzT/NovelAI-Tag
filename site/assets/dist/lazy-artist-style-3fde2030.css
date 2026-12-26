@@ -1,0 +1,122 @@
+/* 单画师按画风重排（原型）：浏览页不另加样式（目录、结果栏、卡片都是站里原有的），
+   这里只有画师详情——词条详情的信息栏改按画师排，缩略图沿用「画师」一栏的 .artist-tile。只用站内现有变量。 */
+
+/* ---------- 画师详情 ---------- */
+.ap-tags{display:inline-flex;flex-wrap:wrap;gap:5px}
+.ap-tags>span{padding:2px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:11px;font-weight:700;line-height:1.5}
+#lightbox.is-artist:not(.artist-prompts-open) .lightbox-columns>.lightbox-column{display:none}
+#lightbox.is-artist:not(.artist-prompts-open) #tagZhToggle{display:none}
+#lightbox.is-artist #artistStripBlock{display:none}
+#lightbox.is-artist.artist-prompts-open :is(.ap-tag,.ap-details){display:none}
+#lightbox.is-artist.artist-prompts-open.lb-two-columns .lightbox-columns{grid-template-rows:auto minmax(0,1fr)}
+#lightbox.is-artist:not(.artist-prompts-open).lb-two-columns .artist-profile{overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.artist-profile{display:grid;gap:14px;grid-column:1/-1;min-width:0;min-height:0}
+.artist-profile[hidden]{display:none}
+.artist-profile .lightbox-section{margin-top:0}
+.ap-details{display:grid;gap:14px;min-width:0}
+.ap-prompt-toggle{
+  display:inline-flex;align-items:center;gap:6px;justify-self:start;padding:4px 8px 4px 2px;
+  border:0;border-radius:8px;background:transparent;color:var(--muted);
+  font-size:12px;font-weight:700;cursor:pointer;transition:var(--ui-control-transition);
+}
+.ap-prompt-toggle::after{
+  content:"";width:6px;height:6px;margin-top:-3px;border:solid currentColor;border-width:0 1.6px 1.6px 0;
+  rotate:45deg;transition:rotate var(--dur-short) var(--ease-out),margin-top var(--dur-short);
+}
+.ap-prompt-toggle[aria-expanded="true"]{color:var(--accent)}
+.ap-prompt-toggle[aria-expanded="true"]::after{margin-top:3px;rotate:225deg}
+.ap-prompt-toggle:hover{background:var(--tagbg);color:var(--accent)}
+.artist-profile .ap-tag{
+  flex:auto;display:flex;flex-direction:column;gap:6px;min-width:0;padding:6px 6px 6px 12px;
+  border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--tagbg) 78%,var(--panel));
+  font:inherit;color:var(--text);letter-spacing:normal;
+  transition:border-color var(--dur-fast) var(--ease-out),background var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out);
+}
+.artist-profile .ap-tag.is-peeking{
+  padding:9px 10px 10px 12px;border-color:var(--accent);
+  background:color-mix(in srgb,var(--accent-soft) 56%,var(--panel));
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 22%,transparent),var(--shadow);
+}
+#lightbox:not(.native-reader) .artist-profile .ap-tag.is-peeking{position:sticky;top:-18px;z-index:3}
+#lightbox.lb-two-columns:not(.native-reader) .artist-profile .ap-tag.is-peeking{top:0}
+.ap-tag-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;font-size:11px;line-height:1.3}
+.ap-tag-head[hidden]{display:none}
+.ap-peek-status{min-width:0;color:var(--accent);font-weight:800;white-space:nowrap}
+.ap-peek-back{
+  flex:0 1 auto;min-width:0;max-width:52%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  padding:2px 7px;border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line));border-radius:999px;
+  background:color-mix(in srgb,var(--panel) 84%,transparent);color:var(--muted);
+  font-size:11px;font-weight:700;line-height:1.35;cursor:pointer;
+}
+.ap-peek-back:hover{border-color:var(--accent);color:var(--accent)}
+.ap-tag-row{display:flex;align-items:center;gap:8px;min-width:0}
+.artist-profile .ap-tag code{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--text);font:13px/1.4 var(--font-prompt)}
+.ap-copy{
+  flex:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:4px 11px;
+  border:1px solid transparent;border-radius:999px;background:var(--accent);color:var(--on-accent);
+  font-size:12px;font-weight:800;line-height:1.35;white-space:nowrap;cursor:pointer;
+  box-shadow:0 3px 10px var(--accent-glow);
+}
+.ap-copy::before{
+  content:"";width:13px;height:13px;flex:none;background:currentColor;
+  -webkit-mask:var(--ico-clipboard) center/contain no-repeat;
+  mask:var(--ico-clipboard) center/contain no-repeat;
+}
+.ap-copy:hover{filter:brightness(1.05);box-shadow:0 5px 14px color-mix(in srgb,var(--accent) 28%,transparent)}
+.ap-peek-meta{
+  display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding-top:6px;
+  border-top:1px solid color-mix(in srgb,var(--accent) 18%,var(--line));
+}
+.ap-peek-meta[hidden]{display:none}
+.ap-peek-pill{
+  display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;
+  border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 88%,transparent);
+  color:var(--text);font-size:10.5px;font-weight:700;line-height:1.5;font-variant-numeric:tabular-nums;
+}
+.ap-peek-pill.is-muted{color:var(--lb-muted,var(--muted))}
+.ap-peek-pill.is-ok{border-color:color-mix(in srgb,var(--ok) 32%,var(--line));background:var(--ok-soft);color:var(--ok-text)}
+.ap-peek-pill.is-warn{border-color:color-mix(in srgb,var(--warn) 36%,var(--line));background:var(--warn-soft);color:var(--warn-text)}
+/* 预览画风接近时：保留顶部预览卡与下方接近名单清晰，属于原画师的其它分区退弱，避免错当成当前画师 */
+#lightbox.is-artist.artist-peeking .ap-prompt-toggle{opacity:.42}
+#lightbox.is-artist.artist-peeking .ap-details > :not([data-ap-near]){
+  opacity:.42;transition:opacity var(--dur-fast) var(--ease-out);
+}
+#lightbox.is-artist.artist-peeking .ap-details > :not([data-ap-near]):hover{opacity:.78}
+#lightbox.is-artist.artist-peeking [data-ap-specimens] .artist-tile[aria-pressed="true"] .artist-tile-img{
+  border-color:var(--muted);box-shadow:none;
+}
+#lightbox.is-artist.artist-peeking [data-ap-specimens] .artist-tile[aria-pressed="true"] .artist-tile-name{
+  color:var(--lb-muted,var(--muted));
+}
+.ap-style .section-head{justify-content:flex-start;gap:6px}
+.ap-style .section-label{margin-right:4px}
+.ap-path{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0}
+.ap-sep{color:var(--lb-muted,var(--muted));font-size:11px}
+.section-head .ap-link{border:1px solid var(--line);border-radius:999px;background:var(--tagbg);color:var(--accent);font-weight:700}
+.section-head .ap-link:hover{border-color:var(--accent)}
+.ap-desc{margin:6px 0 0;color:var(--text);font-size:12.5px;line-height:1.6}
+.ap-tags{margin-top:2px}
+.ap-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+.ap-stat{display:grid;align-content:start;gap:2px;min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--tagbg) 40%,var(--panel))}
+.ap-rank-stat{grid-column:1/-1}
+.ap-stat dt{color:var(--lb-muted,var(--muted));font-size:11px;font-weight:700}
+.ap-stat dd{margin:0;color:var(--text);font:800 20px/1.25 var(--font-ui);font-variant-numeric:tabular-nums}
+.ap-stat small{color:var(--lb-muted,var(--muted));font-size:10.5px;line-height:1.4;overflow-wrap:anywhere}
+.ap-rank-sample{justify-self:start;padding:0;border:0;background:none;color:var(--accent);font-size:11px;text-align:left;cursor:pointer}
+.ap-rank-sample:hover{text-decoration:underline}
+.ap-section[hidden]{display:none}
+.ap-note{margin:0;color:var(--lb-muted,var(--muted));font-size:11.5px;line-height:1.6}
+/* 手机灯箱（断点同 styles.css 的灯箱窄屏）：底栏已有实色「复制正向」，画师卡里这颗同动作的按钮
+   照灯箱正文复制钮降为描边次钮；按钮按详情动作行 38px 给触控高度。 */
+@media (max-width:600px), (max-width:760px) and (orientation:portrait){
+  .ap-copy{min-height:38px;padding-inline:12px;border-color:var(--line);background:var(--tagbg);color:var(--text);box-shadow:none;font-weight:750}
+  .ap-copy:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);filter:none;box-shadow:none}
+  .artist-profile .ap-tag:not(.is-peeking){padding-block:4px}
+  .ap-prompt-toggle{min-height:38px}
+  .ap-rank-sample{display:inline-flex;align-items:center;min-height:34px}
+}
+@media (prefers-reduced-motion:reduce){
+  .ap-prompt-toggle::after,.artist-profile .ap-tag,#lightbox.is-artist.artist-peeking .ap-details > :not([data-ap-near]){transition:none!important}
+}
+.motion-off :is(.ap-prompt-toggle::after,.artist-profile .ap-tag),
+.motion-off #lightbox.is-artist.artist-peeking .ap-details > :not([data-ap-near]){transition:none!important}

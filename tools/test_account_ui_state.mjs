@@ -18,6 +18,10 @@ const user = { id: 'u', emailMasked: 'ab***@qq.com' };
   const partial = { ...base, error: { code: 'LONG_NOTE', message: '超长备注只保存在本机' } };
   assert.equal(viewState({ user, expired: false, status: partial }), 'partial');
   assert.equal(syncStatusMeta('partial', partial).sub, partial.error.message);
+  const limited = { ...base, error: { code: 'LIMIT', message: '云端收藏夹已满' } };
+  for (const pending of [0, 2]) {
+    assert.equal(viewState({ user, status: { ...limited, pending } }), 'error', '超限不能显示已同步或稍后自动上传');
+  }
   assert.equal(viewState({ user, expired: false, status: { ...base, state: 'syncing' } }), 'syncing');
   assert.equal(viewState({ user, expired: false, status: { ...base, state: 'unlinked' } }), 'unlinked');
   assert.equal(viewState({ user, expired: false, status: { ...base, state: 'error', error: { code: 'SERVER' } } }), 'error');

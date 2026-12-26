@@ -6,6 +6,7 @@
    详情选词可直接加入当前方案，精确片段与完整词条共用素材快照。 */
 
 import { isEntryAccessBlocked, isEntryNsfw, isR18gEntry } from './access.js';
+import { isContentBlocked, subscribeContentBlocking, blockingRevision } from './content-blocking.js';
 import { normalizeSearchMatchText } from './search.js';
 import { inBatches } from './view-work.js';
 import { findCodexMeta } from './data.js';
@@ -13,9 +14,10 @@ import { buildFavoritesCodex } from './fav-codex.js';
 import { subscribeFavoritesChanges } from './favorites-backup.js';
 import { toast } from './feedback.js';
 import { toastLoadFailure } from './page-version.js';
-import { bindOutsideDismiss } from './modal.js';
+import { loadVuePanel } from './vue-panel.js';
+import { bindOutsideDismiss, focusFirstIn } from './modal.js';
 import { hasEntryImage, thumbUrl } from './media.js';
-import { requestRelayAction } from './tag-relay-action.js';
+import { bindRelayMenuKeys, requestRelayAction } from './tag-relay-action.js';
 import { clearInbox, normalizeRelayEntry, relayEntryAccess, removeInboxEntry } from './tag-relay-core.js';
 import {
   isRelayRailOpen,
@@ -37,6 +39,7 @@ import {
   setupRelayCompose,
 } from './tag-relay-compose.js';
 import { snapshotLocked } from './tag-relay-snapshot.js';
+import { reviewStoredList } from './tag-relay-v4.js';
 import { commitRelay, relayInbox, relayState, setupRelayStore, subscribeRelay } from './tag-relay-store.js';
 import { renderRelayList, settleRelayMotion } from './tag-relay-motion.js';
 import { animateUi, cancelUiMotion } from './ui-motion.js';
@@ -252,6 +255,16 @@ function sourceItem(entry, index) {
     inPlan: isEntryInActivePlan(entry, markedSources) };
 }
 
+function displayedSource(key) {
+  const entry = displayedEntries.get(key);
+  if (!entry || snapshotLocked(entry)) return null;
+  if (sourceMode === 'favorites' && entry.shelfRevision !== blockingRevision()) {
+    invalidateFavorites();
+    return null;
+  }
+  return entry;
+}
+
 const sourceCommands = {
   select: setSourceMode,
   find: setFavoriteFind,
@@ -260,12 +273,14 @@ const sourceCommands = {
   more: scheduleMoreFavorites,
   clear: clearRecent,
   add(key, target, negativeOnly) {
-    const entry = displayedEntries.get(key);
-    if (entry && !snapshotLocked(entry)) return addFromShelf(entry, target, { negativeOnly });
+    const entry = displayedSource(key);
+    if (entry) return addFromShelf(entry, target, {
+      negativeOnly, allowed: () => displayedSource(key) === entry,
+    });
   },
   drag(key, event) {
-    const entry = displayedEntries.get(key);
-    if (!entry || snapshotLocked(entry) || !event.dataTransfer) { event.preventDefault(); return; }
+    const entry = displayedSource(key);
+    if (!entry || !event.dataTransfer) { event.preventDefault(); return; }
     // 拖拽需要完整快照。收藏素材可能从未进入最近复制。
     event.dataTransfer.effectAllowed = 'copy';
     event.dataTransfer.setData(RELAY_SOURCE_MIME, JSON.stringify(entry));
@@ -305,7 +320,7 @@ function favoriteSnapshot(entry, codex) {
     path, image,
     access: { nsfw: meta?.nsfw === true || isEntryNsfw(entry), r18g: isR18gEntry({ ...entry, path }) },
   });
-  return snapshot;
+  return { ...snapshot, shelfRevision: blockingRevision() };
 }
 
 // 标题长短决定真实换行，不能按固定列数估高。滚动和键盘焦点靠近末尾时才追加下一段，
@@ -344,7 +359,7 @@ async function filterShelfFavorites({ edited = false, value = '' } = {}) {
     try {
       await inBatches(entries, entry => {
         const title = entry.title?.trim() || entry.id;
-        if (!normalizeSearchMatchText(title).includes(query) || isEntryAccessBlocked(entry)) return;
+        if (!normalizeSearchMatchText(title).includes(query) || isEntryAccessBlocked(entry) || isContentBlocked(entry)) return;
         const path = Array.isArray(entry._srcPath) ? entry._srcPath : entry.path;
         const access = relayEntryAccess(entry, path);
         if (!snapshotLocked({ codexId: entry._srcCodexId, access, accessKnown: entry.accessKnown })) found.push(entry);
@@ -401,10 +416,10 @@ async function loadFavorites() {
       for (const entry of codex.entries) {
         if (delivered.has(entry)) continue;
         delivered.add(entry);
-        entries.push(entry);
+        if (!isContentBlocked(entry)) entries.push(entry);
       }
       favorites = { ...codex, entries };
-    } else favorites = codex;
+    } else favorites = { ...codex, entries: codex.entries.filter(entry => !isContentBlocked(entry)) };
     favoritesFailed = Boolean(codex._favoritesFailedCount);
     if (favoriteQuery) void filterShelfFavorites();
     else if (codex._favoritesPendingSources) renderWarehouse();
@@ -437,6 +452,7 @@ function resetFavorites() {
 }
 
 function invalidateFavorites() {
+  if (sourceMode === 'favorites') displayedEntries.clear();
   resetFavorites();
   if (sourceMode !== 'favorites' || favoritesReloadQueued) return;
   /* storage / CustomEvent listeners run in registration order.主站更新 state.favs
@@ -578,12 +594,14 @@ function bindWarehouse() {
     invalidateFavorites();
   });
   document.addEventListener('community:updated', invalidateFavorites);
+  subscribeContentBlocking(invalidateFavorites);
   bindSourceMenu();
 }
 
 async function clearRecent() {
   const count = relayInbox().length;
   if (!count) return;
+  const review = reviewStoredList(relayState(), 'inbox');
   const accepted = await requestRelayAction({
     title: '清空最近复制？',
     message: `${count} 条素材会移出中转站，已有方案不会受影响。`,
@@ -592,7 +610,7 @@ async function clearRecent() {
     trigger: relayScope().querySelector('#relaySourceMenuBtn'),
   });
   if (!accepted) return;
-  const result = await commitRelay(next => clearInbox(next), { changed: 'inbox' });
+  const result = await commitRelay(next => clearInbox(next), { changed: 'inbox', review });
   if (!result.ok) return;
   toast('已清空最近复制', '✓');
 }
@@ -603,7 +621,6 @@ function bindSourceMenu() {
   const button = scope.querySelector('#relaySourceMenuBtn');
   const menu = scope.querySelector('#relaySourceMenu');
   if (!button || !menu) return;
-  const items = () => [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
   const close = ({ restoreFocus = false } = {}) => {
     if (menu.hidden) return;
     menu.hidden = true;
@@ -621,39 +638,12 @@ function bindSourceMenu() {
     if (menu.hidden) open();
     else close({ restoreFocus: true });
   });
-  button.addEventListener('keydown', event => {
-    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
-    event.preventDefault();
-    open(event.key === 'ArrowUp' ? 'last' : 'first');
-  });
+  const items = bindRelayMenuKeys(button, menu, last => open(last ? 'last' : 'first'), close);
   menu.addEventListener('click', event => {
     if (event.target.closest('[role="menuitem"]')) close();
   });
-  menu.addEventListener('keydown', event => {
-    const list = items();
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      close({ restoreFocus: true });
-      return;
-    }
-    if (!list.length) return;
-    if (event.key === 'Tab') {
-      setTimeout(() => close(), 0);
-      return;
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const current = Math.max(0, list.indexOf(document.activeElement));
-    const next = event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? list.length - 1
-        : (current + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
-    list[next].focus({ preventScroll: true });
-  });
   scope.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || menu.hidden) return;
+    if (event.key !== 'Escape' || menu.hidden || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     event.stopPropagation();
     close({ restoreFocus: true });
@@ -697,10 +687,7 @@ function prepareShelf() {
 let panels, panelRequest, moduleRequest;
 function requestPanels() {
   if (moduleRequest) return moduleRequest;
-  moduleRequest = Promise.all([
-    import('../community/generated/relay.js'),
-    import('../community/generated/vue-runtime.js'),
-  ]).then(([module]) => module);
+  moduleRequest = loadVuePanel(() => import('../community/generated/relay.js'));
   moduleRequest.catch(() => { moduleRequest = null; });
   return moduleRequest;
 }
@@ -746,7 +733,10 @@ export function setupTagRelay() {
   configureRelayCompose({ onSourcesChange: syncShelfInPlanMarks, prepare: prepareWorkspace });
   const warmStyles = () => { void loadTagRelayStyles(); };
   const prepare = () => {
-    revealWhenStylesReady(relayScope(), isTagRelayStylesReady, loadTagRelayStyles);
+    const rail = relayScope();
+    revealWhenStylesReady(rail, isTagRelayStylesReady, loadTagRelayStyles, () => {
+      if (isRelayRailOpen() && rail.getAttribute('aria-modal') === 'true') focusFirstIn(rail);
+    });
     requestPanels();
     prepareWorkspace();
   };

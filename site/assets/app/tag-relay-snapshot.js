@@ -75,6 +75,8 @@ export function snapshotFragment(entry, fragment = {}) {
 /* ⚠ 判分级只看内存里的 state，不要去读 localStorage：ui.js 是在会话内直接改
    state.allowNsfw 的，同标签页的写入根本不触发 storage 事件，读盘会读到过期值。 */
 export function snapshotLocked(snapshot) {
+  // 宽屏可在书目返回前恢复停靠栏。旧快照当时未受限，不代表来源书今天仍未受限。
+  if (state.catalogPending && snapshot?.codexId && snapshot.kind !== 'block') return true;
   /* 首版中转站曾把 access 当成可选字段。正常快照都带它；但若用户本地
      留着那批旧数据，至少还能用 codexId 回查整本 NSFW 标记，不能静默放行。 */
   const sourceMeta = findCodexMeta(snapshot?.codexId);

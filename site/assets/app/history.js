@@ -6,9 +6,10 @@ import { normalizeCodexRoutePath } from './codex-route-compat.js';
 import { firstUnlockedCodex, isCodexLocked, isEntryNsfw, isNsfwPathSegment, isR18gEntry, showNsfwLockedHint, showR18gLockedHint } from './access.js';
 import { toast } from './feedback.js';
 import { yieldToInput } from './view-work.js';
-import { findCodexMeta, fetchCodex, resolveUpdateFilter, updateFilterDefinitions } from './data.js';
+import { findCodexMeta, createReferenceReader, resolveUpdateFilter, updateFilterDefinitions } from './data.js';
 import { canonicalizeAtlasFavorite } from './favorites-backup-core.js';
-import { getBlockingPreferences, isContentBlocked } from './content-blocking.js';
+import { isContentBlocked } from './content-blocking.js';
+import { writeStorageTransaction } from './storage-coordinator.js';
 import { FAVORITES_CODEX_ID } from './fav-codex.js';
 import { SITE_SEARCH_CODEX_ID } from './site-search.js';
 import { getHistoryNavigationVersion, isHistoryRestoreToken } from './browser-history.js';
@@ -109,20 +110,64 @@ export function normalizeLastBrowse(value) {
 }
 
 /* ---------------- 浏览记录 ---------------- */
-export function saveRecentEntries() {
+const recentEpoch = RECENT_STORAGE_KEY + ':cleared';
+
+function readRecentEntries() {
+  return normalizeRecentEntries(JSON.parse(localStorage.getItem(RECENT_STORAGE_KEY) || '[]'));
+}
+
+function refreshRecentEntries() {
+  try { state.recentEntries = readRecentEntries(); } catch { return; }
+  if ($('#historyPanel')?.classList.contains('show')) renderHistoryPanel();
+}
+
+globalThis.window?.addEventListener?.('storage', event => {
+  if (event.key === RECENT_STORAGE_KEY || event.key === null) refreshRecentEntries();
+});
+globalThis.window?.addEventListener?.('pageshow', event => { if (event.persisted) refreshRecentEntries(); });
+globalThis.document?.addEventListener?.('community:updated', event => {
+  if (!event.detail?.likesOnly && $('#historyPanel')?.classList.contains('show')) renderHistoryPanel();
+});
+
+export function recentClearVersion() {
+  try { return localStorage.getItem(recentEpoch); } catch { return null; }
+}
+
+// 锁内只把本次新增的一条合入最新清单。排队时已经发生清空的操作不能再带回旧记录。
+async function changeRecentEntries(item, epoch) {
   try {
-    localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(state.recentEntries));
+    const write = () => {
+      if (item && epoch !== localStorage.getItem(recentEpoch)) { refreshRecentEntries(); return false; }
+      const next = item ? prependRecent(item, readRecentEntries()) : [];
+      if (item) localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
+      else if (!writeStorageTransaction(localStorage, [
+        { key: RECENT_STORAGE_KEY, value: '[]' },
+        { key: recentEpoch, value: Date.now() + ':' + Math.random() },
+      ]).ok) return false;
+      state.recentEntries = next;
+      return true;
+    };
+    const locks = globalThis.window?.navigator?.locks;
+    return locks?.request ? await locks.request(RECENT_STORAGE_KEY, write) : write();
   } catch (error) {
     console.warn('[history] 无法保存最近浏览记录', error);
+    return false;
   }
 }
 
-export function recordRecentEntry(e) {
+export function clearRecentEntries() { return changeRecentEntries(null); }
+
+function prependRecent(item, entries) {
+  return [item, ...entries.filter(old => old.codexId !== item.codexId || old.entryId !== item.entryId)]
+    .slice(0, RECENT_ENTRY_LIMIT);
+}
+
+export function recordRecentEntry(e, epoch = recentClearVersion()) {
   if (!state.codex || !e) return;
+  if (epoch !== recentClearVersion()) { refreshRecentEntries(); return; }
   /* 全部收藏视图里的词条带 _src* 标记：记录归到真实法典，点开记录才能跳回原书原分类 */
   const codexId = e._srcCodexId || state.codex.id;
   const codexTitle = e._srcCodexTitle || state.codex.title;
-  const key = `${codexId}:${e.id}`;
   const item = {
     codexId,
     codexTitle,
@@ -136,11 +181,8 @@ export function recordRecentEntry(e) {
     },
     at: Date.now(),
   };
-  state.recentEntries = [
-    item,
-    ...state.recentEntries.filter(old => `${old.codexId}:${old.entryId}` !== key),
-  ].slice(0, RECENT_ENTRY_LIMIT);
-  saveRecentEntries();
+  state.recentEntries = prependRecent(item, state.recentEntries);
+  return changeRecentEntries(item, epoch);
 }
 
 export function isHistoryItemLocked(item) {
@@ -275,7 +317,7 @@ export function recentEntryForBrowse(snapshot) {
   const item = state.recentEntries.find(recent => recent.entryId === snapshot.entryId
     && (anyCodex || codexKey(recent.codexId) === codexId));
   if (!item || isHistoryItemLocked(item)) return null;
-  return historyContentVisibility(item, getBlockingPreferences()) === 'visible' ? item : null;
+  return checkRecentEntry(item, { fetch: false }).item || null;
 }
 
 export function formatRecentTime(ts) {
@@ -290,36 +332,40 @@ export function formatRecentTime(ts) {
   return new Date(Number(ts)).toLocaleDateString('zh-CN');
 }
 
-const historyBlockingCodexes = new Map();
+let recentSources;
 
-function historyContentVisibility(item, preferences) {
-  if (!preferences.enabled || (!preferences.words.length && !preferences.entries.length)) return 'visible';
+function checkRecentEntry(item, { fetch = true } = {}) {
+  const absent = { visibility: 'absent' };
   let identity;
   try { identity = canonicalizeAtlasFavorite({ codexId: item.codexId, entryId: item.entryId }, state.codexes); }
-  catch { return 'hidden'; }
+  catch { return absent; }
   const snapshot = { id: identity.entryId, _srcCodexId: identity.codexId, title: item.title };
-  if (isContentBlocked(snapshot)) return 'hidden';
-  if (!preferences.words.length) return 'visible';
+  if (isContentBlocked(snapshot)) return { visibility: 'blocked' };
   const meta = findCodexMeta(identity.codexId);
-  if (!meta) return 'hidden';
-  const cached = historyBlockingCodexes.get(meta.id);
-  const codex = state.codex?.id === meta.id && !state.codex._head ? state.codex : cached?.codex;
+  if (!meta) return absent;
+  if (isCodexLocked(meta)) return { visibility: 'restricted' };
+  recentSources ??= createReferenceReader(() => {
+    if ($('#historyPanel')?.classList.contains('show')) renderHistoryPanel();
+  });
+  const { book: codex, failed } = recentSources.read(meta, fetch);
   if (codex) {
     const entry = codex.entries.find(entry => entry.id === identity.entryId);
-    return !entry || isContentBlocked({ ...entry, _srcCodexId: meta.id }) ? 'hidden' : 'visible';
+    if (!entry) return absent;
+    if (isHistoryItemLocked({ ...entry, codexId: meta.id })) return { visibility: 'restricted' };
+    if (isContentBlocked({ ...entry, _srcCodexId: meta.id })) return { visibility: 'blocked' };
+    // 当前来源已核实后也不复用旧缩略图或旧目录。原记录只提供时间与来源身份。
+    return { visibility: 'visible', item: { ...item, ...identity, title: entry.title,
+      codexTitle: meta.title, path: normalizeHistoryPath(entry.path),
+      thumb: hasEntryImage(entry) ? thumbUrl(entry, codex) : '' } };
   }
-  if (cached) return cached.failed ? 'failed' : 'pending';
-  const record = {};
-  historyBlockingCodexes.set(meta.id, record);
-  fetchCodex(meta).then(codex => { record.codex = codex; }, () => { record.failed = true; }).finally(() => {
-    if ($('#historyPanel') && !$('#historyPanel').hidden) renderHistoryPanel();
-  });
-  return 'pending';
+  return { visibility: failed ? 'failed' : 'pending' };
 }
 
-export function renderHistoryPanel() {
-  if ($('#historyPanel')?.hidden) {
-    for (const [key, value] of historyBlockingCodexes) if (value.failed) historyBlockingCodexes.delete(key);
+export function renderHistoryPanel({ opening = false } = {}) {
+  if (opening) {
+    // 重放历史层也走相同入口，不沿用上一次打开时的旧资料。
+    recentSources?.retry();
+    try { state.recentEntries = readRecentEntries(); } catch { /* 本地读取不可用时仍核验内存条目 */ }
   }
   const resume = $('#resumeBrowse');
   const resumeDesc = $('#resumeDesc');
@@ -328,14 +374,15 @@ export function renderHistoryPanel() {
   if (resume) resume.disabled = !state.lastBrowse || Boolean(resumeLocked);
   const clearBtn = $('#clearRecent');
   const clearConfirmBtn = $('#recentClearSubmit');
-  const preferences = getBlockingPreferences();
-  const accessibleEntries = state.recentEntries.filter(item => !isHistoryItemLocked(item));
-  const checked = accessibleEntries.map(item => ({ item, visibility: historyContentVisibility(item, preferences) }));
+  const visible = !$('#historyPanel')?.hidden;
+  const checked = state.recentEntries.map(item => isHistoryItemLocked(item)
+    ? { visibility: findCodexMeta(item.codexId) ? 'restricted' : 'absent' }
+    : checkRecentEntry(item, { fetch: visible }));
   const recentEntries = checked.filter(item => item.visibility === 'visible').map(item => item.item);
   const pending = checked.some(item => item.visibility === 'pending');
   const failed = checked.some(item => item.visibility === 'failed');
-  if (clearBtn) clearBtn.disabled = recentEntries.length === 0;
-  if (clearConfirmBtn) clearConfirmBtn.disabled = recentEntries.length === 0;
+  if (clearBtn) clearBtn.disabled = !state.recentEntries.length;
+  if (clearConfirmBtn) clearConfirmBtn.disabled = !state.recentEntries.length;
 
   const list = $('#recentList');
   if (!list) return;
@@ -343,11 +390,12 @@ export function renderHistoryPanel() {
   if (!recentEntries.length) {
     const empty = document.createElement('div');
     empty.className = 'recent-empty';
-    empty.textContent = state.recentEntries.length
-      ? (pending ? '正在检查最近记录…' : failed ? '部分记录加载失败，重新打开此面板可重试。'
-        : accessibleEntries.length ? '最近记录已被屏蔽，在「更多」的「屏蔽管理」里管理屏蔽清单。'
-          : '最近记录中只有当前已隐藏的限制级内容。开启对应内容权限后可查看。')
-      : '最近还没有打开过词条。点卡片放大图或复制词条后，这里会自动记录。';
+    if (!checked.length) empty.textContent = '最近还没有打开过词条。点卡片放大图或复制词条后，这里会自动记录。';
+    else if (pending) empty.textContent = '正在检查最近记录…';
+    else if (failed) empty.textContent = '部分记录加载失败，重新打开此面板可重试。';
+    else if (checked.every(item => item.visibility === 'blocked')) empty.textContent = '最近记录已被屏蔽，可在「更多」的「屏蔽管理」里查看清单。';
+    else if (checked.every(item => item.visibility === 'restricted')) empty.textContent = '最近记录中只有当前已隐藏的限制级内容。开启对应内容权限后可查看。';
+    else empty.textContent = '最近的记录已不可用或被隐藏。';
     list.appendChild(empty);
     return;
   }

@@ -142,6 +142,7 @@ export async function fetchCodex(meta, { signal, force = false, afterCurrent = f
   const cached = load.then(
     ({ codex, shouldCache }) => {
       request.settled = true;
+      request.codex = codex;
       if (state.codexCache.get(key) === cached) {
         failedCodexReads.delete(key);
         if (!shouldCache) state.codexCache.delete(key);
@@ -179,6 +180,47 @@ export { codexMatches };
 
 export function findCodexMeta(id) {
   return state.codexes.find(c => codexMatches(c, id));
+}
+
+// 历史、屏蔽名单和跨书样张只能使用当前来源，不能把旧标题、旧分级当成最新数据。
+export function loadedSourceCodex(id) {
+  if (id === COMMUNITY_CODEX_ID) {
+    const latest = communitySource.peek({ fresh: true });
+    // 拉取失败时源会主动清空；即使视图尚在刷新也不能退回上次的公开列表。
+    if (!latest || latest.communityStamp !== state.codex?.communityStamp) return latest;
+    if (state.codex?.id !== id || state.codex._communityPending) return latest;
+  }
+  for (const book of [state.codex, state.browseCodex]) {
+    if (book?.id === id && !book._head && book.entries) return book;
+  }
+  return codexLoads.get(state.codexCache?.get(id))?.codex || null;
+}
+
+// 只在需要展示历史资料时核对来源。限流按书计，多个面板仍共享 fetchCodex 的在途请求。
+export function createReferenceReader(refresh) {
+  const jobs = new Map();
+  let active = 0;
+  function read(meta, fetch = true) {
+    const book = loadedSourceCodex(meta.id);
+    if (book) return { book };
+    const job = jobs.get(meta.id);
+    if (job || !fetch || active >= 3) return job || {};
+    const request = {};
+    jobs.set(meta.id, request);
+    active++;
+    fetchCodex(meta).then(value => {
+      // 动态来源只读 communitySource.peek()。手动失效或读取失败后不可复用这里存下的快照。
+      if (meta.id !== COMMUNITY_CODEX_ID) request.book = value;
+    }, () => { request.failed = true; })
+      .finally(() => {
+        active--;
+        if (jobs.get(meta.id) !== request) return;
+        if (!request.failed && (meta.id === COMMUNITY_CODEX_ID || loadedSourceCodex(meta.id))) jobs.delete(meta.id);
+        refresh();
+      });
+    return request;
+  }
+  return { read, retry() { for (const [id, job] of jobs) if (!job.book && job.failed) jobs.delete(id); } };
 }
 
 const cleanUpdateLabel = value => String(value || '').trim().replace(/^本次/, '');

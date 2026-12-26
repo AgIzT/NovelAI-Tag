@@ -67,6 +67,8 @@ const file = (dev, key, name) => dev.edit(draft => core.setFolderMembership(draf
 const unfile = (dev, key, name) => dev.edit(draft => core.setFolderMembership(draft, [key], folderId(dev, name), false));
 const setNote = (dev, key, note) => dev.edit(draft => { draft.items.find(item => item.key === key).note = note; });
 const presetNames = ['角色', '画风', '动作', '场景', '素材参考'];
+const confirmMerge = async (sync, userId) =>
+  sync.link({ userId, mode: 'merge', preview: await sync.previewLink({ userId }) });
 
 // 前端输入整理与服务端逐字一致。
 {
@@ -93,6 +95,18 @@ const presetNames = ['角色', '画风', '动作', '场景', '素材参考'];
   await assert.rejects(frontAccount.currentUser({ fetch: async () => new Response('<html>', { status: 404 }) }), error => error.code === 'UNAVAILABLE');
 }
 
+// Cookie 已换号，写入新登录提示失败，不保留旧账号提示，也不据此加载暂存库。
+for (const silent of [false, true]) {
+  const storage = new MemoryStorage();
+  storage.setItem(frontAccount.ACCOUNT_HINT_KEY, JSON.stringify({ id: 'previous' }));
+  storage.failKey = frontAccount.ACCOUNT_HINT_KEY;
+  if (silent) storage.setItem = () => {};
+  const fetch = async () => Response.json({ ok: true, user: { id: 'next' } });
+  const current = await frontAccount.currentUser({ storage, fetch, getLocks: () => null });
+  assert.equal(current.id, 'next');
+  assert.notEqual(frontAccount.readAccountHint(storage)?.id, 'previous', '写入提示失败后旧账号仍然可见');
+}
+
 // 第一次合并：两台设备各有收藏，按并集合并；预制收藏夹不重复。
 const env = makeAccountEnv();
 const account = await signInAs(env, 'sync-client@example.com');
@@ -113,15 +127,17 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   await pc.sync.start({ userId: pc.userId });
   assert.equal(pc.sync.status().state, 'unlinked', '没合并过的设备不上传');
   assert.equal(pc.requests, 0);
-  assert.deepEqual(await pc.sync.previewLink({ userId: pc.userId }), { local: 2, cloud: 0, merged: 2, overlap: 0, localOnly: 2, localFolders: 6, cloudFolders: 0, mergedFolders: 6 });
+  assert.deepEqual(await pc.sync.previewLink({ userId: pc.userId }), { local: 2, cloud: 0, merged: 2, overlap: 0, localOnly: 2, localFolders: 6, cloudFolders: 0, mergedFolders: 6, changedNotes: 0 });
   assert.equal(pc.sync.isLinked(pc.userId), false);
-  await pc.sync.link({ userId: pc.userId, mode: 'merge' });
+  await assert.rejects(pc.sync.link({ userId: pc.userId }), error => error.code === 'REPLACE_PLAN_CHANGED',
+    '空云端也必须先确认本机要上传的收藏');
+  await confirmMerge(pc.sync, pc.userId);
   assert.equal(pc.sync.status().state, 'idle');
   assert.equal(pc.sync.status().pending, 0);
 
-  assert.deepEqual(await phone.sync.previewLink({ userId: phone.userId }), { local: 2, cloud: 2, merged: 3, overlap: 1, localOnly: 1, localFolders: 6, cloudFolders: 6, mergedFolders: 6 });
+  assert.deepEqual(await phone.sync.previewLink({ userId: phone.userId }), { local: 2, cloud: 2, merged: 3, overlap: 1, localOnly: 1, localFolders: 6, cloudFolders: 6, mergedFolders: 6, changedNotes: 0 });
   assert.equal(pc.sync.isLinked(pc.userId), true);
-  await phone.sync.link({ userId: phone.userId, mode: 'merge' });
+  await confirmMerge(phone.sync, phone.userId);
   await pc.sync.syncNow();
   for (const dev of [pc, phone]) {
     assert.deepEqual(dev.keys(), ['alpha:1', 'alpha:2', 'beta:1']);
@@ -224,7 +240,7 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
     },
   });
   await add(pc, 'beta:3', '断网前');
-  await flaky.link({ userId: pc.userId, mode: 'merge' });
+  await flaky.start({ userId: pc.userId });
   assert.equal(flaky.status().error?.code, 'NETWORK', '服务端已写入，但回复丢了');
   await flaky.syncNow();
   assert.equal(flaky.status().state, 'idle');
@@ -234,12 +250,64 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   assert.equal((await readLiveLibrary(env.USER_DB, account.userId)).items.filter(item => item.key === 'beta:3').length, 1, '没有重复');
 }
 
+// 「只用云端」必须核对写锁内的实际损失，不能只比较预览时的数量。
+{
+  const isolated = makeAccountEnv();
+  const owner = await signInAs(isolated, 'review@example.com');
+  const { userId } = owner;
+  const remote = await device(isolated, owner);
+  await add(remote, 'alpha:same', '云端');
+  await confirmMerge(remote.sync, userId);
+  const local = await device(isolated, owner);
+  await add(local, 'alpha:same', '本机');
+  const replace = preview => local.sync.link({ userId, mode: 'cloud', preview });
+  let preview = await local.sync.previewLink({ userId });
+  assert.equal(preview.changedNotes, 1);
+  async function stale(label) {
+    const prior = local.storage.getItem(core.FAVORITES_LIBRARY_STORAGE_KEY);
+    await assert.rejects(replace(preview), error => {
+      assert.equal(error.code, 'REPLACE_PLAN_CHANGED', label);
+      assert.ok(error.preview, label);
+      preview = error.preview;
+      return true;
+    });
+    assert.equal(local.storage.getItem(core.FAVORITES_LIBRARY_STORAGE_KEY), prior, label);
+    assert.equal(local.storage.getItem(CLOUD_MIRROR_KEY), null, label);
+  }
+  await setNote(local, 'alpha:same', '第二次输入');
+  await stale('重合项只改备注');
+  await add(local, 'beta:first');
+  await stale('新增条目');
+  assert.equal(preview.localOnly, 1);
+  await remove(local, 'beta:first');
+  await add(local, 'beta:other');
+  await stale('数量相同，条目不同');
+  await file(local, 'beta:other', '角色');
+  await stale('只改归属');
+  await local.edit(draft => { draft.folders[0].name = '本机改名'; });
+  await stale('只改夹名');
+  await setNote(remote, 'alpha:same', '云端新备注');
+  await remote.sync.syncNow();
+  await stale('云端内容变化');
+  // 不触发 storage 事件，模拟另一页恰在确认后抢先写入。
+  const peer = store.createLibraryStore({ getStorage: () => local.storage, getLocks: () => null,
+    eventTarget: null, getCodexes: () => codexes, notify() {} });
+  assert.ok((await peer.commitLibrary(draft => core.addLibraryItem(draft, 'alpha:peer', { codexes }))).ok);
+  await stale('拿到写锁后才看到另一页新增');
+  assert.equal(preview.localOnly, 2);
+  await assert.rejects(replace(undefined), error => error.code === 'REPLACE_PLAN_CHANGED');
+  await replace(preview);
+  assert.deepEqual(local.keys(), ['alpha:same']);
+  assert.equal(local.note('alpha:same'), '云端新备注');
+}
+
 // 换账号：镜像按账号区分；另一个账号要重新合并，不串收藏。
 {
   const other = await signInAs(env, 'another@example.com');
   const shared = await device(env, other);
   await add(shared, 'beta:9');
-  await shared.sync.link({ userId: other.userId, mode: 'merge' });
+  await confirmMerge(shared.sync, other.userId);
+  const oldAccountPreview = await shared.sync.previewLink({ userId: other.userId });
   shared.cookie = pc.cookie;
   await shared.sync.start({ userId: pc.userId });
   assert.equal(shared.sync.status().state, 'unlinked', '镜像属于另一个账号');
@@ -247,7 +315,11 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   assert.ok(!(await readLiveLibrary(env.USER_DB, account.userId)).items.some(item => item.key === 'beta:9'));
 
   // 「只用云端」：本机收藏换成云端那份。
-  await shared.sync.link({ userId: pc.userId, mode: 'cloud' });
+  await assert.rejects(shared.sync.link({ userId: pc.userId, mode: 'cloud', preview: oldAccountPreview }),
+    error => error.code === 'ACCOUNT_CHANGED');
+  assert.deepEqual(shared.keys(), [], '换号后上一个账号的收藏不能出现在新账号的预览');
+  assert.equal((await shared.sync.previewLink({ userId: pc.userId })).local, 0);
+  await shared.sync.link({ userId: pc.userId, mode: 'cloud', preview: await shared.sync.previewLink({ userId: pc.userId }) });
   assert.deepEqual(shared.keys(), pc.keys());
   assert.deepEqual(shared.folderNames(), pc.folderNames());
   assert.equal(shared.note('alpha:3'), '整理过的备注');
@@ -261,7 +333,152 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   assert.ok(shared.storage.getItem(CLOUD_MIRROR_KEY));
   assert.deepEqual(await shared.sync.unlink({ force: true }), { ok: true, pending: 1 });
   assert.equal(shared.storage.getItem(CLOUD_MIRROR_KEY), null);
-  assert.ok(shared.keys().includes('beta:10'), '退出后本机收藏原样留下');
+  assert.deepEqual(shared.keys(), [], '账号内容保留在本机，退出切回游客');
+  await add(shared, 'beta:guest', '退出后新增');
+  shared.cookie = other.cookie;
+  await shared.sync.start({ userId: other.userId });
+  assert.deepEqual(shared.keys(), ['beta:9'], '原账号找回之前的本机库');
+  assert.equal(shared.sync.status().guestSaved, true, '重新登录后应说明游客收藏仍单独保存');
+  await shared.sync.start({ userId: other.userId });
+  assert.equal(shared.sync.status().guestSaved, true, '刷新后备份提示仍应说明游客库未并入账号');
+  assert.equal(shared.sync.status().justSavedGuest, false, '刷新不反复提示切库');
+  shared.cookie = pc.cookie;
+  shared.offline = false;
+  await shared.sync.start({ userId: pc.userId });
+  assert.ok(shared.keys().includes('beta:10'), '原账号重新登录后恢复退出前未上传的收藏');
+  assert.ok(!shared.keys().includes('beta:guest'), '游客收藏不能自动带入原账号');
+  assert.equal(shared.sync.status().guestSaved, true, '直接换号后仍记得游客库');
+  assert.equal(shared.sync.status().pending, 0);
+  assert.ok((await readLiveLibrary(env.USER_DB, account.userId)).items.some(item => item.key === 'beta:10'));
+  await shared.sync.unlink();
+  assert.deepEqual(shared.keys(), ['beta:guest']);
+}
+
+// 没有条目、只有夹也要确认。确认期间另一页又改动，旧的同意不能授权上传新增内容。
+{
+  const db = makeAccountEnv();
+  const a = await signInAs(db, 'first@example.com');
+  const b = await signInAs(db, 'second@example.com');
+  const dev = await device(db, a);
+  await newFolder(dev, '前一个人的夹');
+  await dev.sync.start({ userId: a.userId });
+  const stale = await dev.sync.previewLink({ userId: a.userId });
+  await newFolder(dev, '刚创建的夹');
+  await assert.rejects(dev.sync.link({ userId: a.userId, preview: stale }), e => e.code === 'REPLACE_PLAN_CHANGED');
+  assert.equal((await readLiveLibrary(db.USER_DB, a.userId)).folders.length, 0);
+  await confirmMerge(dev.sync, a.userId);
+  await dev.sync.unlink();
+  dev.cookie = b.cookie;
+  await dev.sync.start({ userId: b.userId });
+  assert.equal(dev.sync.status().state, 'unlinked');
+  assert.ok(!dev.folderNames().includes('前一个人的夹'));
+  assert.equal((await readLiveLibrary(db.USER_DB, b.userId)).folders.length, 0);
+  await assert.rejects(dev.sync.link({ userId: b.userId }), e => e.code === 'REPLACE_PLAN_CHANGED');
+  await confirmMerge(dev.sync, b.userId);
+  assert.ok(!(await readLiveLibrary(db.USER_DB, b.userId)).folders.some(f => f.name === '前一个人的夹'));
+  dev.sync.stop();
+}
+
+// 换号前后共用存储。额度不足时保护原始字节，禁止把展示用空库当作删除意图。
+{
+  const db = makeAccountEnv();
+  const a = await signInAs(db, 'account-a@example.com');
+  const b = await signInAs(db, 'account-b@example.com');
+  const dev = await device(db, a);
+  const hint = id => dev.storage.setItem(frontAccount.ACCOUNT_HINT_KEY, JSON.stringify({ id }));
+  hint(a.userId);
+  await add(dev, 'alpha:private', '仅甲可见');
+  await confirmMerge(dev.sync, a.userId);
+  const old = dev.storage.getItem(core.FAVORITES_LIBRARY_STORAGE_KEY);
+  const oldMirror = dev.storage.getItem(CLOUD_MIRROR_KEY);
+  const peer = () => store.createLibraryStore({
+    getStorage: () => dev.storage, getLocks: () => null, eventTarget: null, getCodexes: () => codexes,
+    getAccountId: storage => frontAccount.readAccountHint(storage)?.id, notify() {},
+  });
+  const stale = peer();
+  await stale.ensureLibrary();
+  hint(b.userId);
+  const reopened = peer();
+  await reopened.ensureLibrary({ silent: true });
+  assert.equal(reopened.librarySnapshot().items.length, 0, '账号界面载入前不可展示旧账号的库');
+  dev.storage.failKey = core.FAVORITES_LIBRARY_STORAGE_KEY;
+  dev.cookie = b.cookie;
+  const before = dev.requests;
+  await dev.sync.start({ userId: b.userId });
+  assert.equal(dev.sync.status().error?.code, 'QUOTA');
+  assert.equal(dev.storage.getItem(core.FAVORITES_LIBRARY_STORAGE_KEY), old);
+  assert.equal(dev.storage.getItem(CLOUD_MIRROR_KEY), oldMirror);
+  assert.deepEqual(dev.keys(), []);
+  assert.equal((await dev.edit(draft => { draft.items = []; })).ok, false);
+  assert.equal((await stale.commitLibrary(draft => { draft.items = []; }, { silent: true })).ok, false);
+  await dev.sync.syncNow();
+  assert.equal(dev.sync.status().error?.code, 'QUOTA');
+  assert.equal(dev.requests, before, '切库失败未发同步请求');
+  dev.storage.failKey = '';
+  await dev.sync.syncNow();
+  assert.equal(dev.sync.status().state, 'unlinked');
+  assert.equal(dev.storage.getItem(CLOUD_MIRROR_KEY), null);
+  assert.equal((await stale.commitLibrary(draft => { draft.items = []; }, { silent: true })).ok, false);
+  hint(a.userId);
+  dev.cookie = a.cookie;
+  await dev.sync.start({ userId: a.userId });
+  assert.equal(dev.note('alpha:private'), '仅甲可见');
+  await dev.sync.unlink({ force: true, deleting: true });
+  assert.equal(dev.note('alpha:private'), '仅甲可见', '注销不删除本机收藏');
+  assert.ok(![...dev.storage.values].some(([k,v]) => k.startsWith(CLOUD_MIRROR_KEY) && (k + v).includes(a.userId)));
+}
+
+// 暂存库不能仅凭离线提示打开；等待写锁时账号变化不能短暂显示旧库或跨库写入。
+{
+  const db = makeAccountEnv();
+  const a = await signInAs(db, 'shared-device@example.com');
+  const dev = await device(db, a);
+  await add(dev, 'alpha:owned', '原账号');
+  await confirmMerge(dev.sync, a.userId);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const old = store.createLibraryStore({
+    getStorage: () => dev.storage, getCodexes: () => codexes, eventTarget: null, notify() {},
+    getLocks: () => ({ request: async (_, options, fn) => {
+      entered.resolve();
+      await release.promise;
+      return fn();
+    } }),
+  });
+  old.librarySnapshot();
+  let called = false;
+  const pending = old.commitLibrary(draft => { called = true; draft.items[0].note = '迟到的修改'; });
+  await entered.promise;
+  await dev.sync.unlink();
+  await add(dev, 'alpha:guest', '游客');
+  release.resolve();
+  assert.equal((await pending).reason, 'stale');
+  assert.equal(called, false);
+  dev.storage.setItem(frontAccount.ACCOUNT_HINT_KEY, JSON.stringify({ id: a.userId }));
+  await dev.sync.start({ userId: a.userId, resumeOnly: true });
+  assert.deepEqual(dev.keys(), ['alpha:guest']);
+  await dev.sync.syncNow();
+  assert.deepEqual(dev.keys(), ['alpha:guest'], '离线重试也不能绕过登录核实');
+  await dev.sync.start({ userId: a.userId });
+  assert.deepEqual(dev.keys(), ['alpha:owned']);
+  assert.equal(dev.note('alpha:owned'), '原账号');
+  dev.storage.removeItem(frontAccount.ACCOUNT_HINT_KEY);
+  await dev.sync.enterGuest();
+  assert.deepEqual(dev.keys(), ['alpha:guest']);
+  assert.equal(dev.note('alpha:guest'), '游客');
+  assert.equal(dev.storage.getItem(CLOUD_MIRROR_KEY), null);
+}
+
+// 本机数据损坏时，仍需允许原有的备份救援通道工作，不能把当前游客当成另一个账号隔离。
+{
+  const db = makeAccountEnv();
+  const owner = await signInAs(db, 'recovery@example.com');
+  const dev = await device(db, owner);
+  dev.storage.setItem(core.FAVORITES_LIBRARY_STORAGE_KEY, '{broken');
+  await dev.sync.start({ userId: owner.userId });
+  assert.equal(dev.sync.status().error?.code, 'LIBRARY');
+  assert.equal((await dev.library.ensureLibrary({ silent: true })).reason, 'corrupt');
+  assert.equal(dev.storage.getItem(core.FAVORITES_LIBRARY_STORAGE_KEY), '{broken');
+  assert.equal(dev.requests, 0);
 }
 
 // 切换账号后，已在途的响应不能再改本机收藏、镜像或同步状态。
@@ -270,9 +487,9 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   const next = await signInAs(env, 'switch-after-response@example.com');
   const desktop = await device(env, first);
   const remote = await device(env, first);
-  await desktop.sync.link({ userId: first.userId });
+  await confirmMerge(desktop.sync, first.userId);
   await add(remote, 'alpha:old-account');
-  await remote.sync.link({ userId: first.userId });
+  await confirmMerge(remote.sync, first.userId);
 
   let cookie = first.cookie;
   const server = handlerFetch(env, ROUTES, () => cookie);
@@ -299,8 +516,159 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   assert.equal(shared.status().userId, next.userId);
   assert.equal(shared.status().state, 'unlinked');
   assert.equal(desktop.keys().includes('alpha:old-account'), false);
-  assert.equal(readMirror(desktop.storage).userId, first.userId);
+  assert.equal(readMirror(desktop.storage), null, '旧响应不得重装前一个账号的镜像');
   shared.stop();
+}
+
+// 登录成功但本机账号标记丢失，不能启动同步或读取旧账号内容。
+{
+  const db = makeAccountEnv();
+  const a = await signInAs(db, 'missing-hint-a@example.com'), b = await signInAs(db, 'missing-hint-b@example.com');
+  const dev = await device(db, a);
+  await add(dev, 'alpha:private', '用户甲');
+  await confirmMerge(dev.sync, a.userId);
+  const sync = createFavoritesSync({
+    store: dev.library, getStorage: () => dev.storage, getLocks: () => null, eventTarget: null, requireHint: true,
+    fetch: async () => { throw Error('不应发请求'); },
+  });
+  await sync.start({ userId: b.userId });
+  assert.equal(sync.status().error?.code, 'HINT_REQUIRED');
+  assert.deepEqual(dev.keys(), []);
+  assert.equal(readMirror(dev.storage).userId, a.userId);
+  assert.equal((await dev.edit(draft => { draft.items = []; })).ok, false);
+  assert.equal(JSON.parse(dev.storage.getItem(core.FAVORITES_LIBRARY_STORAGE_KEY)).items[0].note, '用户甲');
+}
+
+// 账号确认合并游客收藏。云端删过同 ID 预制夹，要保留游客新归属，且不复活已删 ID。
+{
+  const db = makeAccountEnv();
+  const owner = await signInAs(db, 'deleted-preset@example.com');
+  const first = await device(db, owner);
+  await confirmMerge(first.sync, owner.userId);
+  const deleted = folderId(first, '角色'), unused = folderId(first, '场景');
+  await first.edit(draft => { core.deleteFolder(draft, deleted); core.deleteFolder(draft, unused); });
+  await first.sync.syncNow();
+  const second = await device(db, owner);
+  await add(second, 'alpha:new', '保留归属');
+  await file(second, 'alpha:new', '角色');
+  const preview = await second.sync.previewLink({ userId: owner.userId });
+  await second.sync.link({ userId: owner.userId, preview });
+  assert.deepEqual(second.pairs(), ['alpha:new@角色']);
+  assert.equal(second.folderNames().includes('场景'), false, '已删的空白预制夹不补回');
+  const id = folderId(second, '角色');
+  assert.ok(id && id !== deleted);
+  const cloud = await readLiveLibrary(db.USER_DB, owner.userId);
+  assert.equal(preview.mergedFolders, cloud.folders.length);
+  assert.deepEqual(cloud.memberships.map(row => row.folderId), [id]);
+  await first.sync.syncNow();
+  assert.deepEqual(first.pairs(), second.pairs());
+  assert.equal(second.sync.status().pending, 0);
+}
+
+// 注销不能让超过合库上限的任意一份本机收藏被困在已注销的账号 ID 下。
+{
+  const db = makeAccountEnv();
+  const owner = await signInAs(db, 'deleted-full@example.com');
+  const dev = await device(db, owner);
+  await add(dev, 'alpha:owned', '保留账号本机内容');
+  await dev.edit(doc => { while (doc.folders.length < 100) core.createFolder(doc, '夹' + doc.folders.length); });
+  await confirmMerge(dev.sync, owner.userId);
+  await dev.sync.unlink({ force: true });
+  await newFolder(dev, '原游客夹');
+  await add(dev, 'alpha:guest', '保留游客本机内容');
+  await file(dev, 'alpha:guest', '原游客夹');
+  await dev.sync.start({ userId: owner.userId });
+  const done = await dev.sync.unlink({ force: true, deleting: true });
+  assert.ok(done.ok && done.guestRecovery);
+  assert.deepEqual(dev.keys(), ['alpha:owned']);
+  assert.equal(dev.folderNames().length, 100);
+  assert.equal(dev.storage.getItem(CLOUD_MIRROR_KEY), null);
+  assert.ok(![...dev.storage.values].some(([k,v]) => k.startsWith(CLOUD_MIRROR_KEY) && (k + v).includes(owner.userId)));
+  const [backup] = backupStore.listGuestRecoveries(dev.storage);
+  const raw = backupStore.exportGuestRecovery(backup, { storage: dev.storage, codexes });
+  const restored = core.parseLibraryBackup(raw, codexes).library;
+  assert.equal(restored.items[0].note, '保留游客本机内容');
+  assert.equal(restored.memberships[0].folderId, restored.folders.find(f => f.name === '原游客夹').id);
+  const next = await signInAs(db, 'other-full@example.com');
+  dev.cookie = next.cookie;
+  await dev.sync.start({ userId: next.userId });
+  await confirmMerge(dev.sync, next.userId);
+  assert.deepEqual(backupStore.listGuestRecoveries(dev.storage), []);
+  assert.throws(() => backupStore.exportGuestRecovery(backup, { storage: dev.storage, codexes }));
+  await dev.sync.unlink({ force: true });
+  assert.equal(backupStore.exportGuestRecovery(backup, { storage: dev.storage, codexes }), raw);
+}
+
+// 即使本机只有新建的空夹，重新登录时也保留游客库提示，不把空夹带入旧账号。
+{
+  const db = makeAccountEnv();
+  const owner = await signInAs(db, 'empty-guest@example.com');
+  const dev = await device(db, owner);
+  await confirmMerge(dev.sync, owner.userId);
+  await dev.sync.unlink();
+  await newFolder(dev, '游客空夹');
+  await dev.sync.start({ userId: owner.userId });
+  assert.equal(dev.sync.status().guestSaved, true);
+  assert.ok(!dev.folderNames().includes('游客空夹'));
+  await dev.sync.unlink();
+  assert.ok(dev.folderNames().includes('游客空夹'));
+}
+
+// 双端并发建到上限。冲突要能解释，删除另一个空夹后重试不丢待传归属。
+{
+  const db = makeAccountEnv();
+  const owner = await signInAs(db, 'folder-race@example.com');
+  const a = await device(db, owner), b = await device(db, owner);
+  await a.edit(doc => { while (doc.folders.length < 99) core.createFolder(doc, '夹' + doc.folders.length); });
+  await confirmMerge(a.sync, owner.userId);
+  await confirmMerge(b.sync, owner.userId);
+  await newFolder(a, '另一台设备');
+  await a.sync.syncNow();
+  await newFolder(b, '本机最后一个夹');
+  await add(b, 'alpha:new');
+  await file(b, 'alpha:new', '本机最后一个夹');
+  const raw = b.storage.getItem(CLOUD_MIRROR_KEY);
+  for (let retry = 0; retry < 2; retry++) {
+    await b.sync.syncNow();
+    assert.equal(b.sync.status().error?.code, 'FOLDER_LIMIT');
+    assert.match(b.sync.status().error.message, /100.*重试/);
+    assert.deepEqual(b.pairs(), ['alpha:new@本机最后一个夹']);
+    assert.equal(await b.sync.pendingCount(), 3);
+    assert.equal(b.storage.getItem(CLOUD_MIRROR_KEY), raw);
+  }
+  await b.edit(doc => core.deleteFolder(doc, folderId(b, '画风')));
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.equal(b.sync.status().error, null);
+  assert.equal(b.sync.status().pending, 0);
+  assert.deepEqual(a.pairs(), ['alpha:new@本机最后一个夹']);
+  assert.equal(a.folderNames().length, 100);
+}
+
+// 同步 401 要同时清登录提示、隔离本机库。重新核实原账号后才恢复。
+{
+  const db = makeAccountEnv();
+  const owner = await signInAs(db, 'expired-active@example.com');
+  const dev = await device(db, owner);
+  const hint = () => dev.storage.setItem(frontAccount.ACCOUNT_HINT_KEY, JSON.stringify({ id: owner.userId }));
+  hint();
+  await add(dev, 'alpha:private', '失效后不显示');
+  await dev.sync.start({ userId: owner.userId });
+  await confirmMerge(dev.sync, owner.userId);
+  dev.cookie = '';
+  await dev.sync.syncNow();
+  assert.equal(dev.sync.status().state, 'signed-out');
+  assert.equal(frontAccount.readAccountHint(dev.storage), null);
+  assert.deepEqual(dev.keys(), []);
+  const reopened = store.createLibraryStore({ getStorage: () => dev.storage, getLocks: () => null,
+    eventTarget: null, getCodexes: () => codexes, getAccountId: storage => frontAccount.readAccountHint(storage)?.id });
+  await reopened.ensureLibrary();
+  assert.equal(reopened.librarySnapshot().items.length, 0);
+  hint();
+  dev.cookie = owner.cookie;
+  await dev.sync.start({ userId: owner.userId });
+  assert.equal(dev.note('alpha:private'), '失效后不显示');
+  dev.sync.stop();
 }
 
 // 自动触发：本机改动后几毫秒内同步；登录失效时停下。
@@ -386,9 +754,9 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   await add(desktop, first, '保留旧投稿的星标');
   await file(desktop, first, '画风');
   await add(mobile, second);
-  await desktop.sync.link({ userId: user.userId, mode: 'merge' });
+  await confirmMerge(desktop.sync, user.userId);
   assert.deepEqual((await readLiveLibrary(env.USER_DB, user.userId)).items.map(item => item.key), [first]);
-  await mobile.sync.link({ userId: user.userId, mode: 'merge' });
+  await confirmMerge(mobile.sync, user.userId);
   await desktop.sync.syncNow();
   for (const dev of [desktop, mobile]) {
     assert.deepEqual(dev.keys(), [first, second]);
@@ -441,10 +809,10 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   const second = await device(env, user);
   await add(first, 'alpha:1');
   await file(first, 'alpha:1', '画风');
-  await first.sync.link({ userId: user.userId });
+  await confirmMerge(first.sync, user.userId);
   await setNote(first, 'alpha:1', '后来加的备注');
   await first.sync.syncNow();
-  await second.sync.link({ userId: user.userId, mode: 'cloud' });
+  await second.sync.link({ userId: user.userId, mode: 'cloud', preview: await second.sync.previewLink({ userId: user.userId }) });
   assert.deepEqual(second.pairs(), ['alpha:1@画风']);
   assert.equal((await readLiveLibrary(env.USER_DB, user.userId)).memberships.length, 1);
 
@@ -491,13 +859,110 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
     for (let i = 0; i < 25; i++) core.addLibraryItem(draft, 'alpha:large-' + i, { codexes, note: valid });
     core.addLibraryItem(draft, 'alpha:ordinary', { codexes });
   });
-  await desktop.sync.link({ userId: user.userId });
+  await confirmMerge(desktop.sync, user.userId);
   const cloud = await readLiveLibrary(env.USER_DB, user.userId);
   assert.equal(cloud.items.length, 27);
   assert.equal(cloud.items.find(item => item.key === 'alpha:large-24')?.note, valid);
   assert.equal(cloud.items.find(item => item.key === 'alpha:oversized')?.note, '');
   assert.equal(desktop.note('alpha:oversized'), oversized);
   assert.equal(desktop.sync.status().error?.code, 'LONG_NOTE');
+}
+
+// 满夹时先释放名额，替换同名夹不改名，成员跨多个上传批次。中途丢回执后两端仍须一致。
+for (const count of [5, 99, 100]) {
+  const db = makeAccountEnv();
+  const owner = await signInAs(db, 'capacity@example.com');
+  const dev = await device(db, owner);
+  const total = count === 100 ? PUSH_CHUNK + 4 : 1;
+  const keys = Array.from({ length: total }, (_, i) => 'alpha:folder-' + i);
+  await dev.edit(draft => {
+    while (draft.folders.length < count) core.createFolder(draft, '夹' + draft.folders.length);
+    for (const key of keys) core.addLibraryItem(draft, key, { codexes });
+  });
+  await confirmMerge(dev.sync, owner.userId);
+  const old = folderId(dev, '画风');
+  await dev.edit(draft => {
+    core.deleteFolder(draft, old);
+    const next = core.createFolder(draft, '画风');
+    core.setFolderMembership(draft, keys, next.id, true);
+  });
+  const id = folderId(dev, '画风');
+  assert.notEqual(id, old);
+  const server = handlerFetch(db, ROUTES, () => owner.cookie);
+  let pushes = 0;
+  const sync = createFavoritesSync({
+    store: dev.library, getStorage: () => dev.storage, getLocks: () => null, eventTarget: null,
+    fetch: async (url, init) => {
+      const response = await server(url, init);
+      if (url.endsWith('/push') && ++pushes === 1 && count === 100) throw Error('第一批已写但回执丢失');
+      return response;
+    },
+  });
+  await sync.start({ userId: owner.userId });
+  if (count === 100) {
+    assert.equal(sync.status().error?.code, 'NETWORK');
+    await sync.syncNow();
+    assert.ok(pushes >= 2);
+  }
+  const cloud = await readLiveLibrary(db.USER_DB, owner.userId);
+  for (const doc of [cloud, dev.snapshot()]) {
+    assert.equal(doc.folders.length, count);
+    assert.equal(doc.folders.find(f => f.id === id)?.name, '画风');
+    assert.deepEqual(doc.memberships.filter(m => m.folderId === id).map(m => m.itemKey).sort(), keys.slice().sort());
+  }
+  assert.equal(sync.status().pending, 0);
+  assert.equal(sync.status().error, null);
+  sync.stop();
+}
+
+// 并发占满名额时本机归属不能随 ignored 回执消失。重试重新计算本轮拒收集合。
+{
+  const db = makeAccountEnv();
+  const owner = await signInAs(db, 'capacity-retry@example.com');
+  const dev = await device(db, owner);
+  await add(dev, 'alpha:1');
+  await confirmMerge(dev.sync, owner.userId);
+  await newFolder(dev, '暂时超限');
+  await file(dev, 'alpha:1', '暂时超限');
+  const server = handlerFetch(db, ROUTES, () => owner.cookie);
+  let full = true, missingParent = false;
+  const sync = createFavoritesSync({
+    store: dev.library, getStorage: () => dev.storage, getLocks: () => null, eventTarget: null,
+    fetch: async (url, init) => {
+      if (full && url.endsWith('/push')) {
+        const { ops } = JSON.parse(init.body);
+        return Response.json({ ok: true, userId: owner.userId, results: ops.map(({ opId, type }) =>
+          ({ opId, status: type === 'folder.put' ? 'limit' : 'ignored' })) });
+      }
+      if (missingParent && url.endsWith('/push')) {
+        const { ops } = JSON.parse(init.body);
+        return Response.json({ ok: true, userId: owner.userId, results: ops.map(({ opId }) => ({ opId, status: 'ignored' })) });
+      }
+      return server(url, init);
+    },
+  });
+  await sync.start({ userId: owner.userId });
+  assert.deepEqual(dev.pairs(), ['alpha:1@暂时超限']);
+  assert.equal(sync.status().error?.code, 'LIMIT');
+  assert.equal(sync.status().pending, 2);
+  assert.equal(await sync.pendingCount(), 2);
+  assert.equal((await sync.unlink()).ok, false);
+  full = false;
+  await sync.syncNow();
+  assert.equal(sync.status().pending, 0);
+  assert.equal(sync.status().error, null);
+  assert.equal((await readLiveLibrary(db.USER_DB, owner.userId)).memberships.length, 1);
+  await file(dev, 'alpha:1', '角色');
+  missingParent = true;
+  await sync.syncNow();
+  assert.equal(sync.status().pending, 1);
+  assert.equal(sync.status().state, 'error', '连续忽略归属后应提示重试');
+  assert.ok(dev.pairs().includes('alpha:1@角色'));
+  missingParent = false;
+  await sync.syncNow();
+  assert.equal((await readLiveLibrary(db.USER_DB, owner.userId)).memberships.length, 2);
+  assert.equal(sync.status().pending, 0);
+  sync.stop();
 }
 
 // 大批量：首次合并 2000 条分批上传，再全部拉回另一台设备。
@@ -509,7 +974,7 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   await a.edit(draft => { for (let i = 0; i < 2000; i += 1) core.addLibraryItem(draft, `alpha:bulk-${i}`, { codexes }); });
   const progress = [];
   const stopProgress = a.sync.subscribe(status => { if (status.progress) progress.push(status.progress); });
-  await a.sync.link({ userId: bulkAccount.userId, mode: 'merge' });
+  await confirmMerge(a.sync, bulkAccount.userId);
   stopProgress();
   assert.equal(a.sync.status().pending, 0);
   assert.equal(a.sync.status().progress, null);
@@ -518,7 +983,7 @@ const phone = await device(env, { ...account, cookie: (await signInAs(env, 'sync
   const pages = [];
   const stopWatching = b.library.subscribeLibrary((doc, meta) => pages.push([doc.items.length, meta.source, meta.more]));
   b.storage.failKey = core.FAVORITES_LIBRARY_STORAGE_KEY;
-  await b.sync.link({ userId: bulkAccount.userId, mode: 'merge' });
+  await confirmMerge(b.sync, bulkAccount.userId);
   assert.equal(b.sync.status().error?.code, 'QUOTA');
   assert.equal(readMirror(b.storage).cursor, 0, '写入失败不能确认云端页');
   assert.deepEqual(pages, [], '失败不得触发界面更新');

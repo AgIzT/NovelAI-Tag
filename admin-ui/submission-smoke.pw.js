@@ -29,13 +29,25 @@ async page => {
     const body = req.postDataJSON();
     writes.push({ path, body });
     if (path === 'link') {
+      check(!!body.confirmation && body.ids.every(id => body.expectedReviewVersions[id]), '关联确认遗漏账号或稿件版本');
       const owners = Object.fromEntries(body.ids.map(id => [id, { uid: body.uid, via: 'admin' }]));
       return route.fulfill({ json: { ok: true, linked: body.ids, blocked: [], owners } });
     }
     if (path === 'topic') return route.fulfill({ json: { ok: true, topic: { ...body, revision: 'second' } } });
-    if (path === 'batch') return route.fulfill({ json: { ok: true, succeeded: body.ids.map(id => ({ id })), failed: [] } });
+    const saved = async id => {
+      const res = await context.request.get(origin + '/api/admin/v2/submission?id=' + encodeURIComponent(id),
+        { headers: { authorization: 'Bearer community-demo' } });
+      const { item } = await res.json();
+      if (path !== 'batch') check(body.expectedReviewVersion === item.reviewVersion, '单篇编辑没有绑定审阅版本');
+      return { ...item, ...body.edits, reviewVersion: 'r' + (Number(item.reviewVersion.slice(1)) + 1),
+        ...(path === 'publish' && { status: 'approved' }) };
+    };
+    if (path === 'batch') {
+      const succeeded = await Promise.all(body.ids.map(async id => ({ id, item: await saved(id) })));
+      return route.fulfill({ json: { ok: true, succeeded, failed: [] } });
+    }
     if (body.edits?.adminNote === '第一次编辑') await pending;
-    return route.fulfill({ json: { ok: true } });
+    return route.fulfill({ json: { ok: true, item: await saved(body.id) } });
   });
   try {
     await tab.goto(origin + '/admin#overview');

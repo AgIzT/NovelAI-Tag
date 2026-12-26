@@ -71,22 +71,32 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   boot.pointer=pointer;window.__atlasBoot=boot;
 }catch(e){}})();</script>
 <!-- 首屏数据预热：独立的小模块，不等主模块图，接着上面的指针把 manifest、启动 JSON 和首屏法典先拉下来。 -->
-<meta name="site-version" content="2026.12.26-547d">
-<link rel="modulepreload" href="assets/dist/first-screen-prewarm-a8483d19.js">
-<link rel="modulepreload" href="assets/dist/main-22ccb536.js">
+<meta name="site-version" content="2026.12.26-daa6">
+<meta name="panel-css" content="assets/account-modal.css" data-src="assets/dist/lazy-account-modal-ef30806d.css">
+<meta name="panel-css" content="assets/artist-style.css" data-src="assets/dist/lazy-artist-style-3fde2030.css">
+<meta name="panel-css" content="assets/birthday.css" data-src="assets/dist/lazy-birthday-e688e853.css">
+<meta name="panel-css" content="assets/community-composer.css" data-src="assets/dist/lazy-community-composer-dc489ce2.css">
+<meta name="panel-css" content="assets/content-blocking.css" data-src="assets/dist/lazy-content-blocking-6584c4c1.css">
+<meta name="panel-css" content="assets/favorites-backup.css" data-src="assets/dist/lazy-favorites-backup-1b830a02.css">
+<meta name="panel-css" content="assets/favorites-library.css" data-src="assets/dist/lazy-favorites-library-55daa1e4.css">
+<meta name="panel-css" content="assets/tag-relay.css" data-src="assets/dist/lazy-tag-relay-c191f653.css">
+<link rel="modulepreload" href="assets/dist/first-screen-prewarm-a9a69f1b.js">
+<link rel="modulepreload" href="assets/dist/main-23b40176.js">
 <link rel="modulepreload" href="assets/dist/rolldown-runtime-fdcf77fe.js">
-<script type="module" async src="assets/dist/first-screen-prewarm-a8483d19.js"></script>
+<script type="module" async src="assets/dist/first-screen-prewarm-a9a69f1b.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap"></noscript>
-<link rel="stylesheet" href="assets/dist/first-screen-6394d7e0.css">
+<link rel="stylesheet" href="assets/dist/first-screen-ab3d335f.css">
 <link rel="stylesheet" href="assets/dist/community-online-1c790b40.css" data-community-online>
 <script>/* 首帧即处于激活态的按需样式（节令生日、直达收藏空间、桌面记忆停靠中转站）在 <head> 同步挂链，零闪烁 */
 (()=>{try{
   const q=new URLSearchParams(location.search),now=new Date(),m=now.getMonth(),d=now.getDate(),add=(id,href)=>{
     if(document.getElementById(id))return;
-    const l=document.createElement('link');l.id=id;l.rel='stylesheet';l.href=href;document.head.appendChild(l);
+    const l=document.createElement('link');l.id=id;l.rel='stylesheet';
+    l.href=document.querySelector('meta[name="panel-css"][content="'+href+'"]')?.dataset.src||href;
+    l.dataset.loaded='loading';l.onload=()=>{l.dataset.loaded='yes'};l.onerror=()=>l.remove();document.head.appendChild(l);
   };
   if((m===9&&d>=27)||q.get('birthday')==='1')add('birthdayStyles','assets/birthday.css');
   if(q.get('fav')==='1'||q.get('view')==='favorites'||q.get('c')==='favorites'||q.get('codex')==='favorites')add('favoritesLibraryStyles','assets/favorites-library.css');
@@ -676,13 +686,17 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <h2 id="blockingTitle" class="settings-title">屏蔽管理</h2>
       <p class="modal-sub">清单仅保存在当前浏览器，清除站点数据后会丢失。</p>
     </div>
+    <div id="blockingReadWarning" class="blocking-pending" role="alert" hidden>
+      <span id="blockingReadMessage"></span>
+      <button id="blockingReadRetry" type="button" class="panel-action is-sm">重新读取</button>
+    </div>
     <div id="blockingPending" class="blocking-pending" role="status">
       <span id="blockingLoading"><span class="ui-loader" aria-hidden="true"></span> 正在加载屏蔽清单…</span>
       <span id="blockingLoadError" hidden>屏蔽清单加载失败</span>
       <button id="blockingRetry" type="button" class="panel-action is-sm" hidden>重新加载</button>
     </div>
     <div id="blockingControls"></div>
-    <div class="blocking-views">
+    <div class="blocking-views" id="blockingViews">
     <section id="blockingWordsPanel" role="tabpanel" aria-labelledby="blockingWordsTab">
       <form id="blockingWordForm" class="blocking-word-form">
         <label for="blockingWordInput">添加词或短语</label>
@@ -1341,6 +1355,6 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   document.addEventListener('codex:loaded', release);
 })();
 </script>
-<script type="module" src="assets/dist/main-22ccb536.js"></script>
+<script type="module" src="assets/dist/main-23b40176.js"></script>
 </body>
 </html>

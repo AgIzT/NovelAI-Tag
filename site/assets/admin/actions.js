@@ -1,7 +1,7 @@
 import {
   $, $$, state, STATUS_LABELS, FEEDBACK_LABELS, currentItems, selectedItem, selectedFeedback,
-  isBatchActionAllowed, feedbackDirectory, feedbackProgressStatus, feedbackProgressInfo, isCatalogItem, batchItems,
-  normalizeCommunityCategory,
+  isBatchActionAllowed, feedbackDirectory, feedbackProgressInfo, isCatalogItem, batchItems,
+  normalizeCommunityCategory, setCommunityItems,
 } from './state.js';
 import {
   token, setToken, clearToken, getCommunity, getStats, mutateCommunity,
@@ -24,6 +24,7 @@ let searchTimer;
 let loadSeq = 0;
 let loadController = null;
 let moderationSwitch = { refresh() {} };
+const failedEdits = new Set();
 
 export function initActions() {
   setParamsRecheckErrorHandler(handleError);
@@ -56,6 +57,10 @@ async function enter() {
 
 function showLogin(message = '') {
   cancelActiveLoad();
+  resetParamsRecheckMemo();
+  resetSelection();
+  resetBatchFailures();
+  failedEdits.clear();
   resetReviewMedia();
   $('#app').hidden = true;
   $('#reloadBtn').hidden = true;
@@ -430,11 +435,12 @@ async function loadCurrent({ feedbackCursor = '' } = {}) {
       if (seq !== loadSeq) return;
       state.previewCatalog = data.previewCatalog === true;
       state.catalogNotice = data.dataNotice || '';
-      state.items = data.items || [];
+      const cleared = setCommunityItems(data.items || []);
+      if (cleared) toast(`${cleared} 篇已变化并取消勾选，请核对后重新选择`);
+      failedEdits.clear();
       if (!state.items.some(item => item.id === state.selectedId)) {
         state.selectedId = shouldAutoOpenDetail() ? state.items[0]?.id || '' : '';
       }
-      pruneSelection();
     }
     resetBatchFailures();
     state.loading = false;
@@ -505,6 +511,10 @@ async function runCommunityAction(action, fromRow = null, trigger = fromRow?.but
     return;
   }
   if (!item || !isCommunityActionAllowed(item.status, action)) return;
+  if (['approve', 'publish'].includes(action) && failedEdits.has(item.id)) {
+    toast('上次修改没有保存，请先保存修改或刷新后重新核对');
+    return;
+  }
 
   const editingThis = item.id === selected?.id;
   // A quick action on the list must not submit or discard unrelated edits in the inspector.
@@ -515,7 +525,7 @@ async function runCommunityAction(action, fromRow = null, trigger = fromRow?.but
   if (editingThis && state.dirty && !savesEdits && !confirmDiscardChanges('此操作不会保存表单里的其他修改，仍要继续吗？')) return;
   if (['delete', 'purge'].includes(action) && !confirm(confirmText(action, item))) return;
 
-  const body = { id: item.id, status: item.status };
+  const body = { id: item.id, status: item.status, expectedReviewVersion: item.reviewVersion || '' };
   if (savesEdits) body.edits = edits;
   if (action === 'reject') {
     const reason = fromRow?.reason || $('#reviewRejectNote')?.value.trim() || $('#reviewRejectReason')?.value.trim();
@@ -537,6 +547,7 @@ async function runCommunityAction(action, fromRow = null, trigger = fromRow?.but
   setBusy(true);
   try {
     const data = await mutateCommunity(action, body);
+    failedEdits.delete(item.id);
     applySingleSuccess(action, item, data, visibleBefore);
     if (keepInspector) {
       if (editingThis && ratingOnly && $('#editNsfw')) {
@@ -550,6 +561,7 @@ async function runCommunityAction(action, fromRow = null, trigger = fromRow?.but
     }
     toast(actionLabel(action));
   } catch (error) {
+    if (action === 'update' && !error.unauthorized) failedEdits.add(item.id);
     handleError(error);
   } finally {
     setBusy(false);
@@ -572,9 +584,15 @@ async function runBatch(action, options = {}) {
     toast('先勾选要操作的内容');
     return;
   }
+  if (['approve', 'publish'].includes(action) && ids.some(id => failedEdits.has(id) || (state.dirty && state.selectedId === id))) {
+    toast('选中的投稿有修改未保存，请先保存或刷新后重新核对');
+    return;
+  }
   if (state.dirty && !confirmDiscardChanges('批量操作会离开当前编辑状态，仍要继续吗？')) return;
 
   const payload = { ...(options.payload || {}) };
+  payload.expectedReviewVersions ??= Object.fromEntries(state.items.filter(item => ids.includes(item.id))
+    .map(item => [item.id, item.reviewVersion || '']));
   if (action === 'moveCategory' && !payload.category) {
     payload.category = $('#batchCategory')?.value || '';
     if (!payload.category) {
@@ -650,29 +668,15 @@ async function runFeedbackAction(action) {
       toast('反馈已删除');
     } else {
       const sourceStatus = item.status || state.feedbackStatus;
-      const targetProgress = feedbackProgressInfo(update.progressStatus);
       const data = await updateFeedback(
         item.id,
         sourceStatus,
         update.progressStatus,
         update.adminReply,
         update.publicVisible,
+        item.editVersion,
       );
-      const saved = data.item || {
-        ...item,
-        status: targetProgress.status,
-        progressStatus: update.progressStatus,
-        adminReply: update.adminReply,
-        publicVisible: update.publicVisible,
-        statusUpdatedAt: sourceStatus === targetProgress.status ? item.statusUpdatedAt : Date.now(),
-        progressStatusUpdatedAt: feedbackProgressStatus(item) === update.progressStatus
-          ? item.progressStatusUpdatedAt
-          : Date.now(),
-        replyUpdatedAt: update.adminReply === (item.adminReply || '') ? item.replyUpdatedAt : Date.now(),
-        publicVisibleUpdatedAt: update.publicVisible === Boolean(item.publicVisible)
-          ? item.publicVisibleUpdatedAt
-          : Date.now(),
-      };
+      const saved = data.item;
       if (saved.status === state.feedbackStatus) {
         state.feedbackItems.splice(index, 1, saved);
         state.selectedFeedbackId = saved.id;
@@ -996,14 +1000,6 @@ function renderWorkspace() {
   renderToolbar();
   renderList();
   renderDetail();
-}
-
-function pruneSelection() {
-  const ids = new Set(batchItems(state.items).map(item => item.id));
-  for (const id of Array.from(state.selectedIds)) {
-    if (!ids.has(id)) state.selectedIds.delete(id);
-  }
-  if (state.lastSelectedId && !ids.has(state.lastSelectedId)) state.lastSelectedId = '';
 }
 
 function resetSelection() {

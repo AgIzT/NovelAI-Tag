@@ -121,7 +121,7 @@ async function parseItxtChunk(data, budget) {
 }
 
 // 返回 [{type, keyword, text}]，另把 eXIf 块的 UserComment 以 keyword 'parameters' 混入（若文本块里没有）
-export async function readPngTextChunks(buffer) {
+export async function readPngTextChunks(buffer, { strict = false } = {}) {
   const raw = new Uint8Array(buffer);
   if (sniffImageKind(raw) !== 'png') return [];
   const view = new DataView(buffer instanceof ArrayBuffer ? buffer : raw.buffer, raw.byteOffset);
@@ -129,6 +129,7 @@ export async function readPngTextChunks(buffer) {
   const inflateBudget = { remaining: PARAMS_INFLATE_LIMITS.totalBytes };
   let exifData = null;
   let offset = 8;
+  let complete = false;
 
   while (offset + 12 <= raw.length) {
     const size = view.getUint32(offset, false);
@@ -143,11 +144,13 @@ export async function readPngTextChunks(buffer) {
     else if (type === 'zTXt') parsed = await parseZtxtChunk(data, inflateBudget);
     else if (type === 'iTXt') parsed = await parseItxtChunk(data, inflateBudget);
     else if (type === 'eXIf') exifData = data;
+    if (strict && ['tEXt', 'iTXt', 'zTXt'].includes(type) && !parsed) throw Error('图片文本块读取未完成');
     if (parsed?.keyword) chunks.push({ type, ...parsed });
 
     offset = dataEnd + 4;
-    if (type === 'IEND') break;
+    if (type === 'IEND') { complete = size === 0; break; }
   }
+  if (strict && !complete) throw Error('PNG 文件不完整');
 
   if (exifData && !chunks.some(c => c.keyword === 'parameters')) {
     const comment = userCommentFromTiff(exifData);
@@ -392,11 +395,11 @@ export function fieldsFromChunks(chunks) {
 }
 
 // 文本块 + EXIF 两条路（隐写要像素，见 readStealthParams，由调用方喂 RGBA）
-export async function extractTextParams(buffer) {
+export async function extractTextParams(buffer, options) {
   const raw = new Uint8Array(buffer);
   const kind = sniffImageKind(raw);
   if (kind === 'png') {
-    const chunks = await readPngTextChunks(buffer);
+    const chunks = await readPngTextChunks(buffer, options);
     if (!chunks.length) return null;
     // eXIf 的 UserComment 不直接当 parameters，交给 exifFields 判断是不是生成参数
     const exif = chunks.find(chunk => chunk.type === 'eXIf');
@@ -451,7 +454,7 @@ function stealthReadBytes(pixels, mode, bitOffset, byteCount) {
 }
 
 // pixels = {data: RGBA 字节数组, width, height}（ImageData 或等价结构）
-export function readStealthPayload(pixels) {
+export function readStealthPayload(pixels, { strict = false } = {}) {
   if (!pixels || !pixels.data || !(pixels.width > 0 && pixels.height > 0)) return null;
   const magicLen = 15;
   for (const mode of ['alpha', 'rgb']) {
@@ -462,25 +465,30 @@ export function readStealthPayload(pixels) {
     const lenBytes = stealthReadBytes(pixels, mode, magicLen * 8, 4);
     const bitLength = ((lenBytes[0] << 24) | (lenBytes[1] << 16) | (lenBytes[2] << 8) | lenBytes[3]) >>> 0;
     const dataOffset = (magicLen + 4) * 8;
-    if (!(bitLength > 0) || bitLength > totalBits - dataOffset || bitLength > 64 * 1024 * 1024) return null;
+    if (!(bitLength > 0) || bitLength > totalBits - dataOffset || bitLength > 64 * 1024 * 1024) {
+      if (strict) throw Error('隐写数据长度无效');
+      return null;
+    }
     const bytes = stealthReadBytes(pixels, mode, dataOffset, Math.ceil(bitLength / 8));
     return { magic, mode, compressed: STEALTH_MAGICS[mode][magic], bytes };
   }
   return null;
 }
 
-export async function readStealthParams(pixels) {
-  const payload = readStealthPayload(pixels);
+export async function readStealthParams(pixels, { strict = false } = {}) {
+  const payload = readStealthPayload(pixels, { strict });
   if (!payload) return null;
   let bytes = payload.bytes;
   if (payload.compressed) {
     bytes = await inflateBytes(bytes, 'gzip');
+    if (!bytes && strict) throw Error('隐写参数解压未完成');
     if (!bytes) return null;
   }
   let text;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
+    if (strict) throw Error('隐写参数解码失败');
     return null;
   }
 
@@ -496,6 +504,7 @@ export async function readStealthParams(pixels) {
         }
       }
     } catch {
+      if (strict) throw Error('隐写参数格式无效');
       // 落回按 parameters 文本处理
     }
   }

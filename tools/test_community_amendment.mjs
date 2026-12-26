@@ -132,11 +132,18 @@ reply = await guest(live, { action: 'edit', fields: { comment: '原说明' } });
 assert.equal(reply.body.amendment, null);
 assert.equal((await record(live.id)).amendment, undefined);
 // 放弃修改
-await guest(live, { action: 'edit', fields: { title: '' } });
+const older = await guest(live, { action: 'edit', fields: { title: '' } });
 assert.deepEqual((await record(live.id)).amendment.fields, { title: '画风分享' }, '标题留空按分类自动命名');
-await guest(live, { action: 'edit', fields: { title: '晨光' } });
+const newer = await guest(live, { action: 'edit', fields: { title: '晨光' } });
 assert.deepEqual((await record(live.id)).amendment.fields, { title: '晨光' });
-assert.equal((await guest(live, { action: 'discard' })).body.amendment, null);
+assert.equal((await guest(live, { action: 'discard' })).status, 409, '缺修改版本的旧确认不得放弃新稿');
+assert.ok(older.body.amendmentId && newer.body.amendmentId && older.body.amendmentId !== newer.body.amendmentId);
+const discard = ({ amendmentId, amendment }) => ({ action: 'discard', amendmentId, amendmentState: amendment.state });
+assert.equal((await guest(live, discard(older.body))).status, 409);
+assert.equal((await guest(live, { action: 'status' })).body.amendmentId, newer.body.amendmentId);
+assert.equal((await guest(live, { action: 'draft' })).body.fields.title, '晨光');
+assert.equal((await guest(live, discard(newer.body))).body.amendment, null);
+assert.equal((await guest(live, discard(newer.body))).status, 409, '已处理的版本不能再放弃');
 assert.equal((await record(live.id)).amendment, undefined);
 
 // ---- 署名：只有投稿时登录、选署名的那个账号能改 ----
@@ -243,11 +250,12 @@ assert.ok(receipt.amendment.appealedAt > 0);
 assert.match(JSON.stringify(sent[0]), /community_amendment_appeal/, '申诉马上推');
 assert.deepEqual((await pullAmendments()).items, [], '申诉过的修改机审不再看');
 assert.equal((await guest(live, { action: 'appeal' })).status, 409);
+assert.equal((await guest(live, { ...discard(receipt), amendmentState: 'rejected' })).status, 409, '申诉后已不是原退回状态');
 admin = await (await v2('amendments')).json();
 assert.ok(admin.items[0].amendment.appeal, '后台看得到申诉');
 
 // 转人工：推提醒
-await guest(live, { action: 'discard' });
+assert.equal((await guest(live, discard(receipt))).status, 200);
 await guest(live, { action: 'edit', fields: { comment: '看不准的说明' } });
 sent.length = 0;
 await env.STRINGS_BUCKET.delete(notices);

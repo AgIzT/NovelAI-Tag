@@ -1,8 +1,6 @@
 /* 个人屏蔽管理弹窗的专有样式（按需加载；卡面 .hide-card-btn 已留在首屏 styles.css）。 */
 
-/* 结果栏入口的几何、字重和过渡都来自 .bar-btn，这里只挂 z 序与面板骨架 */
-#contentBlocking,#blockingReveal{z-index:110}
-#contentBlocking{z-index:111}
+/* 结果栏入口和弹层顺序属于首屏样式，慢网下仍保留可聚焦的关闭控件。 */
 .blocking-panel,.blocking-reveal-panel{padding-bottom:20px}
 .blocking-pending{
   display:flex;align-items:center;justify-content:center;gap:8px;min-height:123px;margin:12px 0 14px;

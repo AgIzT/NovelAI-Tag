@@ -154,9 +154,12 @@ def verify_atlas(cdp, base, out):
       const submitted=await fetch('/api/submit',{method:'POST',body:form});
       const result=await submitted.json();
       if(!submitted.ok) throw Error(result.error || 'local submit failed');
+      const list=await (await fetch('/api/admin/community?status=pending',{headers:{Authorization:'Bearer community-demo'}})).json();
+      const expectedReviewVersion=list.items.find(item=>item.id===result.id)?.reviewVersion;
+      if(!expectedReviewVersion) throw Error('missing review version');
       const approval=await fetch('/api/admin/community/approve',{
         method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer community-demo'},
-        body:JSON.stringify({id:result.id})});
+        body:JSON.stringify({id:result.id,expectedReviewVersion})});
       if(!approval.ok) throw Error('local approval failed');
       return result.id;
     })()""")
@@ -194,9 +197,12 @@ def verify_works(cdp, base, out):
 
     def approve(key):
         result = cdp.eval("""(async id => {
+          const list=await (await fetch('/api/admin/community?status=pending',{headers:{Authorization:'Bearer community-demo'}})).json();
+          const expectedReviewVersion=list.items.find(item=>item.id===id)?.reviewVersion;
+          if(!expectedReviewVersion) throw Error('missing review version');
           const res=await fetch('/api/admin/community/approve',{method:'POST',
             headers:{'content-type':'application/json',Authorization:'Bearer community-demo'},
-            body:JSON.stringify({id})});
+            body:JSON.stringify({id,expectedReviewVersion})});
           return res.ok || await res.text();
         })(""" + json.dumps(key) + ")")
         assert result is True, result

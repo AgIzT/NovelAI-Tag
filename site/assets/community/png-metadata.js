@@ -1,6 +1,6 @@
 // 浏览器端图片参数读取：文本块/EXIF 直接走共享核心，PNG 无文本命中时再走隐写通道
 //（隐写要全图像素，canvas 解码有成本，故放最后且只对 PNG 做）。核心口径见 params-core.js。
-import { extractTextParams, readStealthParams, sniffImageKind } from './params-core.js';
+import { extractTextParams, readPngSize, readStealthParams, sniffImageKind } from './params-core.js';
 
 const MAX_STEALTH_PIXELS = 32 * 1024 * 1024; // 超大图跳过隐写扫描，防卡顿
 
@@ -36,23 +36,34 @@ async function imagePixels(file) {
   }
 }
 
-// 返回 { prompt, negative, source, via } 或 null；via ∈ text / exif / stealth
-export async function readImageParams(file) {
-  if (!file || typeof file.arrayBuffer !== 'function') return null;
-  let buffer;
+// 审核时只有整张 PNG 复检完成且没有检出，才可移除隐写标注。读不到、超限或解码不完整时保留原值。
+export async function inspectImageParams(file, { strict = true } = {}) {
+  const incomplete = { status: 'incomplete' };
   try {
-    buffer = await file.arrayBuffer();
+    const buffer = await file.arrayBuffer();
+    const kind = sniffImageKind(new Uint8Array(buffer));
+    if (!kind) return incomplete;
+    const fromText = await extractTextParams(buffer, { strict }).catch(error => {
+      if (strict) throw error;
+      return null;
+    });
+    if (fromText) return { status: 'found', params: fromText };
+    if (kind !== 'png') return incomplete;
+    const size = readPngSize(buffer);
+    if (strict && (!size || size.width * size.height > MAX_STEALTH_PIXELS)) return incomplete;
+    const pixels = await imagePixels(file);
+    if (!pixels || (strict && (pixels.width !== size.width || pixels.height !== size.height
+      || pixels.data?.length !== size.width * size.height * 4))) return incomplete;
+    const params = await readStealthParams(pixels, { strict });
+    return params ? { status: 'found', params } : { status: 'empty' };
   } catch {
-    return null;
+    return incomplete;
   }
-  const kind = sniffImageKind(new Uint8Array(buffer));
-  if (!kind) return null;
+}
 
-  const fromText = await extractTextParams(buffer).catch(() => null);
-  if (fromText) return fromText;
-
-  if (kind !== 'png') return null;
-  const pixels = await imagePixels(file);
-  if (!pixels) return null;
-  return readStealthParams(pixels).catch(() => null);
+// 投稿沿用原来的宽松识别，返回 { prompt, negative, source, via } 或 null。
+export async function readImageParams(file, { strict = false } = {}) {
+  const result = await inspectImageParams(file, { strict });
+  if (strict && result.status === 'incomplete') throw Error('复检未完成，已保留原图标注');
+  return result.params || null;
 }

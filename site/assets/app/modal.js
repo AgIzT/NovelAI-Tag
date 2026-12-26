@@ -1,6 +1,7 @@
 import { prefersReducedMotion } from './utils.js';
 import {
   closeHistoryLayer,
+  discardHistoryLayer,
   forgetHistoryLayer,
   openHistoryLayer,
   registerHistoryLayer,
@@ -118,8 +119,11 @@ export function bindOutsideDismiss(elements, onDismiss) {
 
 export function focusableIn(root) {
   if (!root) return [];
-  return [...root.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')]
-    .filter(el => el.tabIndex !== -1 && !el.closest('[inert]') && (el.offsetParent !== null || el === document.activeElement));
+  return [...root.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),details > summary:first-of-type,[tabindex]:not([tabindex="-1"])')]
+    .filter(el => el.tabIndex !== -1 && !el.disabled && !el.closest('[inert],[hidden]')
+      && (el.getClientRects?.().length || el.offsetParent != null || el === document.activeElement)
+      && (el.checkVisibility?.({ visibilityProperty: true }) ?? (!el.closest('details:not([open])') || el.tagName === 'SUMMARY'))
+      && (typeof getComputedStyle !== 'function' || getComputedStyle(el).visibility !== 'hidden'));
 }
 
 export function focusFirstIn(root) {
@@ -212,7 +216,11 @@ export function registerMaskHistory(mask) {
   configureMask(mask);
   registerHistoryLayer(mask.id, {
     isOpen: () => mask.classList.contains('show'),
-    open: () => openMaskDirect(mask),
+    open: () => {
+      // 有些页面层依赖一次特定的业务会话。前进时先验会话，不能打开空壳。
+      if (maskOptions.get(mask)?.canRestore?.() === false) return discardHistoryLayer(mask.id);
+      openMaskDirect(mask);
+    },
     close: () => closeMaskDirect(mask),
   });
 }

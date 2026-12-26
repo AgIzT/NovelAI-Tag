@@ -4,6 +4,7 @@ import { toast } from './feedback.js';
 export const pageVersion = () => document.querySelector('meta[name="site-version"]')?.content || '';
 
 const MODULE_ERROR = /dynamically imported module|importing a module script/i;
+const INCOMPATIBLE_EXPORT = /does not provide an export|importing binding name|ambiguous indirect export/i;
 
 async function pageOutdated() {
   const current = pageVersion();
@@ -16,9 +17,10 @@ async function pageOutdated() {
 /* 页面开了很多天才点按需加载的面板，旧脚本可能已经清掉，重试没有用，要刷新。
    其它错误一律用 fallback：投稿填到一半时叫人刷新会丢内容。 */
 export async function toastLoadFailure(error, fallback) {
-  if (MODULE_ERROR.test(error?.message || '') && await pageOutdated().catch(() => false)) {
-    toast('网站已更新，刷新页面后再打开', '!', { label: '刷新', onClick: () => location.reload(), duration: 10_000 });
+  const message = error?.message || '';
+  if (INCOMPATIBLE_EXPORT.test(message) || (MODULE_ERROR.test(message) && await pageOutdated().catch(() => false))) {
+    toast('页面与组件版本不匹配，请先保留输入，再刷新页面', '!', { label: '刷新', onClick: () => location.reload(), duration: 10_000 });
     return;
   }
-  toast(fallback, '!');
+  if (fallback) toast(fallback, '!');
 }

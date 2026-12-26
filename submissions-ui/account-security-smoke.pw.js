@@ -47,6 +47,11 @@ async page => {
       return r.fulfill({ json: { ok: true, userId: user.id, generation: 1, cursor: 0, results } });
     });
     if (failSync) await tab.addInitScript(() => {
+      // 该场景专测已关联账号的待传保护。首次关联另测，不能靠自动导入游客收藏触发失败。
+      localStorage.setItem('fadian-favs-cloud', JSON.stringify({
+        format: 'novelai-tag-favorites-cloud', version: 1, userId: 'demo-actions',
+        generation: 1, cursor: 0, items: {}, folders: {}, members: {}, presetsSeeded: 1,
+      }));
       localStorage.setItem('fadian-favs-v2', JSON.stringify({
         format: 'novelai-tag-favorites-library', version: 2, libraryId: 'local-guard',
         items: [{ key: 'hub_demo:pending', note: '' }], folders: [], memberships: [], presetsSeeded: 1, communityMigrated: true,
@@ -80,7 +85,8 @@ async page => {
         await tap('[data-sync-out]');
         await panel.waitFor({ state: 'hidden' });
         check(logouts.length === 1 && !logouts[0].all && logouts[0].expectedUserId === user.id, '重试同步退出错误');
-        check(await tab.evaluate(() => localStorage.getItem('fadian-favs-v2').includes('hub_demo:pending')), '退出丢了本机收藏');
+        check(await tab.evaluate(() => !localStorage.getItem('fadian-favs-v2').includes('hub_demo:pending')
+          && localStorage.getItem('fadian-favs-cloud:saved:demo-actions')?.includes('hub_demo:pending')), '退出丢失本机收藏或向游客暴露账号内容');
       } else if (scenario === 'all') {
         await tap('[data-logout-all]');
         await tap('[data-guard-slot] [data-cancel]');

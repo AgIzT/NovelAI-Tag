@@ -223,6 +223,7 @@ export function createCommunitySource({
   let lastLikesDegraded = false;
   let clockOffset = 0;
   const pendingLikes = new Map();
+  const contentListeners = new Set();
   let likesDuringLoad = null;
 
   function resolveStorage() {
@@ -389,9 +390,16 @@ export function createCommunitySource({
 
   function loadSnapshot(force) {
     if (!pending && !force && cached && now() - loadedAt < COMMUNITY_REFRESH_MS) return Promise.resolve(cached);
+    const previous = cached;
     pending ??= fetchSnapshot(force).finally(() => {
       likesDuringLoad = null;
       pending = null;
+      // 中转站、历史和返图也会更新共享来源。它们先读到下架或改级时，主列表不能继续用旧版。
+      if (previous && previous.communityContentStamp !== cached?.communityContentStamp) {
+        for (const listener of contentListeners) {
+          try { listener(); } catch (error) { console.warn('[community] 公开列表变更通知失败', error); }
+        }
+      }
     });
     return pending;
   }
@@ -407,7 +415,12 @@ export function createCommunitySource({
   }
 
   return {
-    peek: () => cached,
+    subscribeContent(listener) {
+      contentListeners.add(listener);
+      return () => contentListeners.delete(listener);
+    },
+    // 列表允许沿用旧页直到替换。要展示另一处的历史引用时，只接受仍在有效期内的结果。
+    peek: ({ fresh = false } = {}) => fresh && (pending || now() - loadedAt >= COMMUNITY_REFRESH_MS) ? null : cached,
     peekNsfwZone: () => (cached ? cached.communityFeatures?.nsfwZone === true : metaNsfwZone === true),
     peekTopic: () => cached ? cached.topic : metaTopic,
     async readMeta({ force = false, signal } = {}) {

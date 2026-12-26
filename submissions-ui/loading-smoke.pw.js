@@ -1,5 +1,5 @@
-// 打开面板时的加载顺序：登录过的浏览器等账号投稿和本机凭据都读完再一次显示，没登录的直接显示本机记录，
-// 账号服务没有结果时到时间就退回本机记录。接口响应全部由夹具给出。
+// 登录后优先合并显示。首屏或后续分页过慢时，先显示已核实的本机稿并允许重试。
+// 本机凭据、账号识别与分页服务均使用模拟响应，必须在本机隔离预览运行。
 async page => {
   const url = new URL(page.url());
   if (url.hostname !== '127.0.0.1') throw Error('仅限本机预览');
@@ -11,7 +11,7 @@ async page => {
     createdAt:now - i, thumbnail:'/demo/return.png?' + i }));
 
   // 一次打开：seen 是从面板出现起每次画面变化时的卡片数，重复的只记一次。
-  async function open({ hint, me, list = 900, status = 500 }) {
+  async function open({ hint, me, list = 900, status = 500, slowPage = 0 }) {
     const context = await page.context().browser().newContext({ viewport:{ width:1366, height:900 }, reducedMotion:'reduce' });
     const tab = await context.newPage();
     tab.setDefaultTimeout(12000);
@@ -39,8 +39,11 @@ async page => {
       return route.fulfill(me.status ? { status:me.status, json:{ ok:false, code:me.code } } : { json:{ ok:true, user:me.user } });
     });
     await tab.route('**/api/account/submissions**', async route => {
-      await wait(list);
-      return route.fulfill({ json:{ ok:true, userId:user.id, submissions:cloud } });
+      const params = new URL(route.request().url()).searchParams;
+      const second = params.get('cursor') === 'next';
+      if (!params.has('keys')) await wait(slowPage === (second ? 2 : 1) ? 6800 : list);
+      return route.fulfill({ json:{ ok:true, userId:user.id, submissions:second ? cloud.slice(2) : cloud.slice(0, 2),
+        nextCursor:second ? null : 'next' } });
     });
     await tab.route('**/api/community-owner', async route => {
       const { id } = route.request().postDataJSON();
@@ -55,6 +58,12 @@ async page => {
       const started = Date.now();
       await panel.locator('.msb-card').first().waitFor();
       const firstCards = Date.now() - started;
+      if (slowPage) {
+        check(firstCards < 6300 && await panel.locator('[data-ms-drawer="only-local"]').isVisible(),
+          '账号第 ' + slowPage + ' 页阻塞了本机稿 ' + firstCards);
+        check(await panel.locator('[data-claim-action="retry"]').isVisible() &&
+          !await panel.locator('[data-claim-action="claim"]').count(), '云端未完成时应能重试，不能误认领');
+      }
       await panel.locator('.msb-head [data-owner-action="refresh"][aria-busy="false"]').waitFor();
       await wait(200);
       return { seen:await tab.evaluate(() => window.__seen), firstCards,
@@ -72,7 +81,9 @@ async page => {
   check(guest.firstCards < 1000 && guest.seen.filter(Boolean).join() === '5' && /凭据保存在当前浏览器/.test(guest.claim), '没登录应直接显示本机记录 ' + JSON.stringify(guest));
   const down = await open({ hint:true, me:{ hang:true } });
   check(down.firstCards > 4000 && down.firstCards < 8000 && down.total === '5', '账号没有结果时应退回本机记录 ' + JSON.stringify(down));
-  const errors = [signedIn, slowStatus, guest, down].flatMap(one => one.errors);
+  const slowPages = await Promise.all([1, 2].map(slowPage => open({ hint:true, me:{ user }, list:50, status:100, slowPage })));
+  for (const result of slowPages) check(result.total === '5' && /1 篇投稿未加入账号/.test(result.claim), '分页结束后列表没有收敛');
+  const errors = [signedIn, slowStatus, guest, down, ...slowPages].flatMap(one => one.errors);
   check(!errors.length, errors.join());
-  return { signedIn, slowStatus, guest, down };
+  return { signedIn, slowStatus, guest, down, slowPages };
 }

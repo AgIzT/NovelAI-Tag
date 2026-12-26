@@ -9,6 +9,7 @@ import { toast } from './feedback.js';
 import { isGlobalShortcutBlocked } from './modal.js';
 import { topHistoryLayerId } from './browser-history.js';
 import { isEntryAccessBlocked } from './access.js';
+import { isContentBlocked, subscribeContentBlocking } from './content-blocking.js';
 import { copyText, entryPromptText } from './copy.js';
 import { prepareCopiedEntry, recordCopiedEntry } from './tag-relay-store.js';
 import { snapshotLocked } from './tag-relay-snapshot.js';
@@ -42,8 +43,10 @@ const pickScope = () => bookScope() && !onPhone();
 const inSingleArtistSection = entry => entry?.path?.[0] === SINGLE_ROOT && bookScope();
 const artistCard = entry => (inSingleArtistSection(entry) ? artistOf(entry) : null);
 
+const available = entry => entry && pickScope() && state.artistPicked.get(artistOf(entry)?.index) === entry.id
+  && !isEntryAccessBlocked(entry) && !isContentBlocked(entry);
 function pickedEntries() {
-  return [...state.artistPicked.values()].map(styleBookEntry).filter(entry => entry && !isEntryAccessBlocked(entry));
+  return [...state.artistPicked.values()].map(styleBookEntry).filter(available);
 }
 
 function element(tag, className, text) {
@@ -280,7 +283,7 @@ export function renderArtistPickControls() {
   controls.toggle.textContent = state.artistPicking ? '完成' : '多选';
   controls.toggle.setAttribute('aria-pressed', String(Boolean(state.artistPicking)));
   controls.only.hidden = !only;
-  controls.only.textContent = `只看所选 · ${state.artistPicked.size}`;
+  controls.only.textContent = `只看所选 · ${only ? pickedEntries().length : 0}`;
   controls.only.title = '退出只看所选';
 }
 
@@ -294,11 +297,11 @@ async function copyPicked(trigger) {
     const text = entries.map(entry => entryPromptText(entry)).join(', ');
     const result = await copyText(text, `已复制 ${entries.length} 位画师`, trigger, {
       promptCopy: true,
-      accessGuard: () => entries.every(entry => !isEntryAccessBlocked(entry)),
+      accessGuard: () => entries.every(available),
     });
     if (!result?.ok) return;
     // 复制即入库：每位各记一条，和单张复制一致。
-    for (const entry of entries) await recordCopiedEntry(entry);
+    for (const entry of entries) if (available(entry)) await recordCopiedEntry(entry);
     unsaved = false;
   } finally { busy = false; renderBar(); }
 }
@@ -311,14 +314,15 @@ async function addPickedToPlan(trigger) {
   try {
     const { addSourceToPlan } = await import('./tag-relay-compose.js');
     for (const entry of entries) {
+      if (!available(entry)) continue;
       const snapshot = prepareCopiedEntry(entry);
       if (!snapshot || snapshotLocked(snapshot)) continue;
-      if (await addSourceToPlan(snapshot, { focus: false })) added += 1;
+      if (await addSourceToPlan(snapshot, { focus: false, allowed: () => available(entry) })) added += 1;
     }
   } catch {
     toast('未能加入方案，再点一次重试', '!');
   } finally { busy = false; renderBar(); }
-  if (!added) return;
+  if (!added || !state.artistPicking || !pickScope()) return;
   unsaved = false;
   toast(`已加入当前方案：${added} 位画师`);
   openRelayRail(trigger);
@@ -332,7 +336,7 @@ function renderBar() {
   const wasHidden = bar.hidden;
   bar.hidden = !state.artistPicking || !pickScope();
   if (bar.hidden) { shownPickCount = null; return; }
-  const count = state.artistPicked.size;
+  const count = pickedEntries().length;
   const focused = bar.contains(document.activeElement) ? document.activeElement.dataset.pickAction : null;
   const copy = button('复制', 'panel-action favorites-action is-primary', () => copyPicked(copy));
   const add = button('加入中转站', 'panel-action favorites-action', () => addPickedToPlan(add));
@@ -344,7 +348,7 @@ function renderBar() {
   }
   const done = button('完成', 'panel-action favorites-action', () => endPicking());
   bar.setAttribute('aria-busy', String(busy));
-  const summary = element('strong', '', count ? '' : '点卡片选画师');
+  const summary = element('strong', '', count ? '' : state.artistPicked.size ? '所选画师当前已隐藏' : '点卡片选画师');
   if (count) {
     const number = document.createElement('span');
     setRollingNumber(number, count, shownPickCount);
@@ -368,8 +372,13 @@ export function setupArtistPick() {
   bar.setAttribute('role', 'region');
   bar.setAttribute('aria-label', '多选画师');
   document.body.append(bar);
+  subscribeContentBlocking(() => {
+    if (!state.artistPicking) return;
+    renderBar();
+    syncCards();
+  });
   document.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.key !== 'Escape' || !state.artistPicking) return;
+    if (event.defaultPrevented || event.isComposing || event.key !== 'Escape' || !state.artistPicking) return;
     if (isGlobalShortcutBlocked(event) || topHistoryLayerId()) return;
     event.preventDefault();
     endPicking();

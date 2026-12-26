@@ -4,7 +4,7 @@ import { bus } from './bus.js';
 import { S, D, resetState } from './state.js';
 import { notice, toast } from './ui.js';
 import { clearToken, handleUnauthorized, sessionId, setToken, token, v2 } from './api.js';
-import { pendingSaves, resetQueue } from './queue.js';
+import { unsaved, resetQueue } from './queue.js';
 import { clearMedia, original } from './media.js';
 import { resetParamsCheck } from './params-check.js';
 import { pages, knownPage, route } from './routes.js';
@@ -82,8 +82,7 @@ async function enter(password) {
 }
 
 function logout() {
-  const saving = pendingSaves();
-  if ((saving || S.picks.size) && !confirm('还有未保存的改动' + (S.picks.size ? '，包括 ' + S.picks.size + ' 篇精选草稿' : '') + '。退出会丢失这些改动，仍然退出？')) return;
+  if (unsaved() && !confirm('还有未保存的改动' + (S.picks.size ? '，包括 ' + S.picks.size + ' 篇精选草稿' : '') + '。退出会丢失这些改动，仍然退出？')) return;
   clearToken();
   showLogin();
 }

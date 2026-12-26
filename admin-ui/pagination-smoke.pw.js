@@ -21,7 +21,7 @@ async page => {
   const offsets = [], sizes = [];
   const failOnce = new Set([0, 59]);
   const rows = Array.from({ length: 134 }, (_, i) => ({
-    id: 'p' + i, status: 'pending', title: '分页测试 ' + i, category: ['人物'], nsfw: false,
+    id: 'p' + i, reviewVersion: 'r1', status: 'pending', title: '分页测试 ' + i, category: ['人物'], nsfw: false,
     images: [{ width: 120, height: 176 }], createdAt: Date.now(), prompt: '测试',
   }));
   await tab.route('**/api/**', async route => {
@@ -42,7 +42,9 @@ async page => {
     const batch = body.ids || [body.id];
     sizes.push(batch.length);
     const succeeded = rows.filter(row => batch.includes(row.id)).map(row => {
+      check((body.expectedReviewVersions?.[row.id] || body.expectedReviewVersion) === row.reviewVersion, '分页审核遗漏版本');
       row.status = 'approved';
+      row.reviewVersion = 'r2';
       return { id: row.id, item: row };
     });
     return route.fulfill({ json: { ok: true, ...(body.ids ? { succeeded, failed: [] } : succeeded[0]) } });

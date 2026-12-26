@@ -1,12 +1,14 @@
 import { openMask, closeMask, configureMask, trapFocus, bindBackdropDismiss } from './modal.js';
-import { goBackFrom, isRestoringHistory, topHistoryLayerId } from './browser-history.js';
+import { discardHistoryLayer, goBackFrom, isRestoringHistory, topHistoryLayerId } from './browser-history.js';
 import { toast } from './feedback.js';
 import { COMMUNITY_FAVORITES_STORAGE_KEY } from './favorites-backup-core.js';
-import { FAVORITES_LIBRARY_STORAGE_KEY } from './favorites-library-core.js';
-import { readLibraryFavorites, readFavoritesRecovery } from './favorites-backup-store.js';
+import { FAVORITES_ACCOUNT_SCOPE_KEY, FAVORITES_LIBRARY_STORAGE_KEY } from './favorites-library-core.js';
+import { favoritesBackupScope, readLibraryFavorites, readFavoritesRecovery } from './favorites-backup-store.js';
 import { setupFavoritesOriginMigration } from './favorites-origin-migration.js';
 import { fetchDataJson } from '../data-source.js';
 import { isFavoritesBackupStylesReady, loadFavoritesBackupStyles } from './lazy-styles.js';
+import { loadVuePanel } from './vue-panel.js';
+import { toastLoadFailure } from './page-version.js';
 
 const CHANGE_EVENT = 'novelai-tag:favorites-changed';
 
@@ -44,14 +46,6 @@ export function emitFavoritesChanged(scopes, reason = 'restore') {
 }
 
 // 收栏时只保留入口、跨页通知和旧网址找回。脚本与样式并行，首次打开前不读备份计数。
-function loadPanel() {
-  return Promise.all([
-    // 同源图片可能占满可用连接，先请求体积更大的共享运行时。
-    import('../community/generated/vue-runtime.js'),
-    import('../community/generated/backup.js'),
-  ]).then(([, module]) => module);
-}
-
 export function setupFavoritesBackup(options = {}) {
   const panel = byId('favoritesBackupPanel');
   const triggers = [...document.querySelectorAll('[data-favorites-backup-open]')];
@@ -70,6 +64,23 @@ export function setupFavoritesBackup(options = {}) {
   let visible = false;
   let migrationBusy = false;
   let revision = 0;
+  let account = localEdition ? '' : favoritesBackupScope();
+
+  function checkAccount() {
+    if (localEdition) return false;
+    const next = favoritesBackupScope();
+    if (account === next) return false;
+    account = next;
+    session++;
+    revision++;
+    controller?.retire();
+    controller = null;
+    if (visible) {
+      closeMask(panel, { historyMode: 'none' });
+      discardHistoryLayer(panel.id);
+    }
+    return true;
+  }
 
   const resolveCodexes = async () => {
     if (!codexesPromise) {
@@ -103,7 +114,7 @@ export function setupFavoritesBackup(options = {}) {
 
   function prepare() {
     if (!request) {
-      request = loadPanel();
+      request = loadVuePanel(() => import('../community/generated/backup.js'));
       // 按下后取消手势不弹错误，真正打开时允许重试。
       request.catch(() => { request = null; });
     }
@@ -160,12 +171,14 @@ export function setupFavoritesBackup(options = {}) {
     } catch (error) {
       if (!current()) return;
       console.warn('[收藏备份] 加载失败', error);
+      void toastLoadFailure(error);
       waiting('error');
       retry.focus({ preventScroll: true });
     }
   }
 
   function open(trigger) {
+    checkAccount();
     if (visible) return;
     const opener = trigger && trigger.getClientRects?.().length ? trigger : document.activeElement;
     // 先登记历史层，慢网等待期间也能正常后退。前进重开同样走 onOpen。
@@ -209,6 +222,7 @@ export function setupFavoritesBackup(options = {}) {
   closeButton.addEventListener('click', close);
   bindBackdropDismiss(panel, close);
   panel.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -219,11 +233,17 @@ export function setupFavoritesBackup(options = {}) {
   });
 
   function changed() {
+    if (checkAccount()) return;
     revision += 1;
     if (visible && pending.hidden) return controller?.refresh();
   }
   subscribeFavoritesChanges('atlas', changed);
   if (!localEdition) {
+    window.addEventListener('storage', event => {
+      if (event.key === 'fadian-account-hint' || event.key === FAVORITES_ACCOUNT_SCOPE_KEY || event.key === null) checkAccount();
+    });
+    window.addEventListener('pageshow', checkAccount);
+    document.addEventListener?.('account:changed', checkAccount);
     subscribeFavoritesChanges('community', changed);
     setupFavoritesOriginMigration({
       getCodexes: resolveCodexes,

@@ -25,9 +25,12 @@ async page => {
       form.append('images', img, 'two.png');
       const post = await (await fetch('/api/submit', { method: 'POST', body: form })).json();
       if (!post.ok) throw Error(post.error);
+      const list = await (await fetch('/api/admin/community?status=pending', { headers: { Authorization: 'Bearer community-demo' } })).json();
+      const expectedReviewVersion = list.items.find(item => item.id === post.id)?.reviewVersion;
+      if (!expectedReviewVersion) throw Error('没有读到演示投稿的审阅版本');
       const approved = await fetch('/api/admin/community/approve', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer community-demo' },
-        body: JSON.stringify({ id: post.id }),
+        body: JSON.stringify({ id: post.id, expectedReviewVersion }),
       });
       if (!approved.ok) throw Error('演示稿公开失败 ' + await approved.text());
       localStorage.setItem('fadian-community-owner-v1:' + post.id, JSON.stringify({

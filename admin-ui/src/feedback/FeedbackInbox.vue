@@ -24,7 +24,7 @@ const draft = computed(() => S.fbDraft);
     <FeedbackList :key="view.tab" :view="view" @select="actions.select"
                   @more="actions.more" @reload="actions.reload" />
     <FeedbackDetail v-if="view.item && draft" :key="view.item.id" :item="view.item" :progress="view.progress"
-                    :directory="view.directory" :link="view.link"
+                    :directory="view.directory" :link="view.link" :saving="view.saving"
                     v-model:reply="draft.reply" v-model:visible="draft.public" v-model:stage="draft.progress"
                     @save="actions.save" @copy="actions.copy" @remove="actions.remove" />
     <section v-else class="card empty">{{ view.rows.length ? '选择一条反馈。' : '' }}</section>

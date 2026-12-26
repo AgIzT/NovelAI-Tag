@@ -21,9 +21,19 @@ function discard(id) {
     <span v-else-if="saving" class="save-pill" role="status"><i class="spin"></i>保存中 {{ saving }}</span>
     <div v-if="open && failed.length" class="save-pop">
       <div v-for="job in failed" :key="job.id" class="save-row">
-        <div><b>{{ job.label }}</b><small>{{ job.error }}</small></div>
-        <button class="btn sm" @click="retry(job.id)">重试</button>
-        <button class="btn sm ghost" @click="discard(job.id)">放弃</button>
+        <div>
+          <b>{{ job.label }}</b><small>{{ job.error }}</small>
+          <template v-if="job.conflict">
+            <p style="white-space:pre-wrap;overflow-wrap:anywhere">服务器版本 · {{ job.conflict.server }}</p>
+            <p style="white-space:pre-wrap;overflow-wrap:anywhere">本次草稿 · {{ job.conflict.proposed }}</p>
+            <button class="btn sm" @click="drop(job.id)">保留服务器版本</button>
+            <button class="btn sm danger" @click="retry(job.id, true)">用草稿覆盖</button>
+          </template>
+        </div>
+        <template v-if="!job.conflict">
+          <button v-if="!job.stale" class="btn sm" @click="retry(job.id)">重试</button>
+          <button class="btn sm ghost" @click="discard(job.id)">放弃</button>
+        </template>
       </div>
     </div>
   </div>

@@ -23,7 +23,9 @@ async page => {
     if (writes.length === 1) await held;
     if (writes.length === 2) return route.abort();
     if (writes.length === 3) await retrying;
-    return route.fulfill({ json: { ok: true } });
+    const body = request.postDataJSON();
+    return route.fulfill({ json: { ok: true, item: { ...body, editVersion: 'saved-' + writes.length,
+      status: body.progressStatus === 'completed' ? 'resolved' : 'pending' } } });
   });
   try {
     await tab.goto(url.origin + '/admin#feedback');

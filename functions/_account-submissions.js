@@ -27,24 +27,29 @@ export async function submissionOwnerLink(env, id) {
 }
 
 // 在同一事务检查归属。注销可能在读会话后完成，所以插入还要检查用户存在。
-export async function linkSubmissions(env, ids, userId, via) {
+export async function linkSubmissions(env, ids, userId, via, expectedUid = null, receipts = null) {
   if (!ids.length) return new Map();
   const db = env.USER_DB;
   const placeholders = ids.map(() => '?').join(', ');
   const catalog = env.ACCOUNT_SUBMISSION_CATALOG || null;
+  // 后台跨库复核只能补偿本次实际插入的关联。已由同一账号认领的行不在 RETURNING 中。
+  const collect = via === 'admin' && expectedUid != null && receipts instanceof Map;
   const results = await db.batch([
     db.prepare(`
       WITH links(id) AS (VALUES ${ids.map(() => '(?)').join(', ')})
       INSERT INTO submission_owners (submission_id, user_id, linked_at, via, catalog)
       SELECT links.id, users.id, ?, ?, ? FROM links, users WHERE users.id = ?
         AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = users.id)
+        AND (? IS NULL OR EXISTS (SELECT 1 FROM account_numbers WHERE user_id = users.id AND uid = ?))
       ON CONFLICT (submission_id) DO NOTHING
-    `).bind(...ids, Date.now(), via, catalog, userId),
+      ${collect ? 'RETURNING submission_id, linked_at' : ''}
+    `).bind(...ids, Date.now(), via, catalog, userId, expectedUid, expectedUid),
     db.prepare(`
       SELECT submission_id, user_id FROM submission_owners WHERE submission_id IN (${placeholders})
         AND (catalog IS NULL OR catalog = ?)
     `).bind(...ids, catalog),
   ]);
+  if (collect) for (const row of results[0].results) receipts.set(row.submission_id, { linkedAt: row.linked_at });
   if (via !== 'submit') await invalidateCommunityPublicCache(env);
   return new Map(results.at(-1).results.map(row => [row.submission_id, row.user_id]));
 }
@@ -207,6 +212,19 @@ function submissionAuthor(entry, authors) {
   if (entry.accountByline === true) return owner?.profile || ANONYMOUS_AUTHOR;
   if (owner && !entry.submitter) return { anonymous: true, authorUrl: entry.authorUrl };
   return owner?.profile;
+}
+
+// 作者端只说明当前署名方式。原始投稿意图仍供编辑和历史判断，绝不把账号资料放进凭据回执。
+export async function attachOwnerBylines(env, records, receipts) {
+  const authors = await readSubmissionAuthors(env, records, true);
+  records.forEach((record, index) => {
+    const receipt = receipts[index];
+    const author = submissionAuthor(record, authors);
+    receipt.submittedAnonymous = receipt.anonymous;
+    receipt.publicByline = !authors && !record.anonymizedAt ? 'unavailable'
+      : author?.authorUid ? 'account' : author?.anonymous || !record.submitter ? 'anonymous' : 'custom';
+    receipt.anonymous = receipt.publicByline === 'anonymous' || receipt.publicByline === 'unavailable';
+  });
 }
 
 function applySubmissionAuthor(entry, author) {

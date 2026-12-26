@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { renameFolder, deleteFolder } from '../site/assets/app/favorites-library-core.js';
 
 const state = {
   favoritesView: true, allowNsfw: false, allowR18g: false, favFolder: '', favSource: '', favSort: 'recent',
@@ -103,5 +104,83 @@ assert.deepEqual(afterDelete.memberships.filter(item => item.itemKey === 'a:safe
 assert.ok(afterDelete.items.some(item => item.key === 'new:item'), '保留同时加入的无关收藏');
 assert.ok(afterDelete.items.some(item => item.key === 'old:item'), '恢复本次删除且未被重新收藏的项');
 assert.throws(() => view.restoreFavoriteObjects(afterDelete, { folder: { id: 'other', name: '画风' } }, 'folder'), /撤销未完成：已有同名收藏夹/, '撤销删夹不得覆盖后来创建的同名夹');
+// 用实际开窗和提交入口，仅把遮罩、面板及锁内存储换成内存替身。
+{
+  const masks = new Set(['favoritesDialog', 'favoritesOrganize']);
+  const discarded = [];
+  const sandbox = globalThis.__favoritesViewTest;
+  let model, stored;
+  globalThis.document = {
+    getElementById(id) {
+      if (id === 'favoritesFolderName') return null;
+      return { id, classList: { contains: () => masks.has(id) } };
+    },
+  };
+  Object.assign(sandbox, {
+    openMask() {}, openHistoryLayer() {},
+    closeMask(mask) { masks.delete(mask.id); },
+    discardHistoryLayer(id) { discarded.push(id); },
+    renameFolder, deleteFolder,
+    async commitLibrary(fn) {
+      try {
+        const draft = structuredClone(stored);
+        fn(draft);
+        stored = draft;
+        // 有效写入后停止在重绘之前。真实焦点和撤销另用浏览器验证。
+        return { ok: false, error: { message: '写入完成' } };
+      } catch (error) { return { ok: false, error }; }
+    },
+  });
+  const bridge = `
+    const { openMask, closeMask, openHistoryLayer, discardHistoryLayer, renameFolder, deleteFolder, commitLibrary } = globalThis.__favoritesViewTest;
+    export { openFolderDialog };
+    export function simulate(views, keys) {
+      bound = true;
+      panels = { show: (_, draw) => draw(), views };
+      if (keys) {
+        organizeSession = 1;
+        organizeKeys = keys;
+        folderDialog = { itemKeys: keys.slice(), mode: 'create' };
+      }
+    }
+    export function targets() { return [organizeKeys, folderDialog?.itemKeys]; }
+  `;
+  const actual = await import('data:text/javascript;base64,' + Buffer.from(shim + source + bridge).toString('base64'));
+  {
+    state.favoritesView = true;
+    actual.simulate(null, ['a:safe', 'a:adult']);
+    blocking.blocked = new Set(['a:safe']);
+    blockingListener();
+    assert.deepEqual(actual.targets(), [['a:adult'], ['a:adult']], '跨页屏蔽只移除无效项，子表单保留其余目标');
+    blocking.blocked.add('a:adult');
+    blockingListener();
+    assert.deepEqual(actual.targets(), [[], undefined]);
+    assert.deepEqual(discarded.sort(), ['favoritesDialog', 'favoritesOrganize']);
+    assert.equal(masks.size, 0);
+  }
+  {
+    masks.add('favoritesDialog');
+    actual.simulate({ dialog(value) { model = value; } });
+    for (const mode of ['rename', 'delete']) {
+      for (const change of ['rename', 'membership', 'other']) {
+        stored = structuredClone(doc);
+        actual.openFolderDialog('f1', mode);
+        if (change === 'rename') stored.folders[0].name = '另一页改名';
+        else if (change === 'membership') stored.memberships[0].itemKey = 'b:newest';
+        else stored.folders[1].name = '另一个夹';
+        const before = structuredClone(stored);
+        const result = await model.save('本页新名');
+        if (change !== 'other') {
+          assert.deepEqual(stored, before, mode + ' 不可覆盖同夹新变更 ' + change);
+          assert.match(result?.message || result, /确认/);
+          await model.save('本页新名');
+        }
+        assert.equal(stored.folders.find(f => f.id === 'f1')?.name, mode === 'delete' ? undefined : '本页新名');
+        assert.equal(stored.items.length, doc.items.length);
+      }
+    }
+  }
+  delete globalThis.document;
+}
 console.log('favorites view filters/counts/undo: all tests passed');
 delete globalThis.__favoritesViewTest;

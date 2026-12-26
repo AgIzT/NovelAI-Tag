@@ -8,7 +8,7 @@ const report = computed(() => p.report.map(row => '《' + (row.title || row.id) 
 </script>
 
 <template>
-  <div data-claim-card :class="{ 'is-warn': warn }" :hidden="p.loading || (!warn && p.cloud && !p.pending.length)">
+  <div data-claim-card :class="{ 'is-warn': warn }" :hidden="p.loading || (!warn && p.cloud && !p.slow && !p.pending.length)">
     <template v-if="p.loading"></template>
     <span v-else-if="!p.account.available"><small>凭据保存在当前浏览器，清理浏览器数据后将无法管理投稿。</small></span>
     <template v-else-if="!p.account.user">
@@ -16,9 +16,9 @@ const report = computed(() => p.report.map(row => '《' + (row.title || row.id) 
         <small v-else>登录后可查看账号下的投稿。</small></span>
       <button type="button" class="panel-action ui-press" data-claim-action="login" @click="login">登录</button>
     </template>
-    <template v-else-if="p.cloudError">
-      <span>{{ p.cloudError }}</span>
-      <button type="button" class="panel-action ui-press" data-claim-action="retry" @click="refreshStatus()">重新查询</button>
+    <template v-else-if="p.cloudError || p.slow">
+      <span>{{ p.cloudError || (p.cloudPending ? '账号投稿还在读取中，先显示已有记录。' : '部分投稿还在查询中。') }}</span>
+      <button type="button" class="panel-action ui-press" data-claim-action="retry" @click="refreshStatus(true)">重新查询</button>
     </template>
     <span v-else-if="!p.cloud"><span class="ui-loader" aria-hidden="true"></span>正在读取账号投稿…</span>
     <template v-else-if="p.pending.length">

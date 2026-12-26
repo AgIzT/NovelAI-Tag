@@ -110,10 +110,10 @@ export async function listRecords(env, kind, statuses) {
   if (await storeMode(env) === 'd1') {
     const db = database(env);
     const { results } = await db.prepare(`
-      SELECT status, record FROM ${config.table}
+      SELECT status, record, revision FROM ${config.table}
       WHERE purged_at = 0 AND status IN (${wanted.map(() => '?').join(', ')})
     `).bind(...wanted).all();
-    return results.map(row => ({ status: row.status, record: parseRecord(row.record) }));
+    return results.map(row => ({ status: row.status, revision: row.revision, record: parseRecord(row.record) }));
   }
   const metadata = await listRecordMetadata(env.STRINGS_BUCKET, kind, wanted);
   return readListedRecords(env.STRINGS_BUCKET, metadata);
@@ -240,6 +240,47 @@ async function d1Read(env, kind, id) {
   const record = parseRecord(row.record);
   if (record.id !== id) throw storageError('记录正文不可读取，请核对存储后重试');
   return { ...base, deleted: false, record };
+}
+
+// 账号页一次最多 20 篇，只按已验证归属的 ID 取数。R2 仍走逐稿读取，兼容旧目录与墓碑。
+export async function readSubmissionPage(env, ids) {
+  if (!ids.length) return [];
+  if (await storeMode(env) !== 'd1') return null;
+  const { results } = await database(env).prepare(`
+    SELECT id, status, revision, record FROM submissions
+    WHERE purged_at = 0 AND id IN (${ids.map(() => '?').join(', ')})
+  `).bind(...ids).all();
+  const byId = new Map(results.map(row => {
+    const record = parseRecord(row.record);
+    if (record.id !== row.id) throw storageError('记录正文不可读取，请核对存储后重试');
+    return [row.id, { status: row.status, revision: row.revision, record }];
+  }));
+  return ids.map(id => byId.get(id) || null);
+}
+
+// 公开列表同步异常时只核对当前状态和版本。D1 批量读索引列，R2 仅查权威记录头。
+export async function readWithdrawalVersions(env, ids) {
+  if (await storeMode(env) === 'd1') {
+    const { results } = await database(env).prepare(`
+      SELECT id, status, revision, purged_at, withdrawn_at FROM submissions
+      WHERE id IN (${ids.map(() => '?').join(', ')})
+    `).bind(...ids).all();
+    return new Map(results.map(row => [row.id, { revision: row.revision,
+      public: row.status === 'approved' && !row.purged_at && !row.withdrawn_at }]));
+  }
+  const entries = await Promise.all(ids.map(async id => {
+    try {
+      const object = await env.STRINGS_BUCKET.head(canonicalKey('community', id));
+      if (!object) return [id, null]; // 尚未迁入权威目录的旧稿。
+      const meta = object.customMetadata;
+      if (meta?.schema === 'moderation-v2' && Number(meta.revision) > 0) {
+        return [id, { revision: Number(meta.revision), public: meta.status === 'approved' && meta.deleted === 'false' }];
+      }
+      const row = await readCanonical(env.STRINGS_BUCKET, 'community', id);
+      return [id, { revision: row.revision, public: row.status === 'approved' && !row.deleted && !row.record.withdrawnAt }];
+    } catch { return [id, { revision: 0, public: false }]; }
+  }));
+  return new Map(entries);
 }
 
 const time = value => {

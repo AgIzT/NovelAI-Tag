@@ -1099,6 +1099,26 @@ body.dark .banner-home.is-bilibili:hover{background:rgba(251,114,153,.24);border
 .favorites-migration-feedback[hidden],
 [data-favorites-migration-feedback][hidden]{display:none!important}
 .favorites-backup-primary{flex:none}
+/* 弱网先显示或样式确实失败时，表单仍有遮罩、滚动区域和可到达的关闭键。 */
+.missing-accountModalStyles .acct-modal-mask.show,
+.missing-communityDialogStyles .community-action-mask.show{
+  position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:16px;
+  background:var(--mat-scrim);overflow:auto;overscroll-behavior:contain;
+}
+.missing-accountModalStyles .acct-modal-mask.show{z-index:135}
+.missing-accountModalStyles .acct-modal-panel,
+.missing-communityDialogStyles .community-action-mask.show>[role="dialog"]{
+  box-sizing:border-box;position:relative;max-width:min(100%,680px);max-height:90dvh;
+  padding:16px;background:var(--panel);color:var(--text);overflow:auto;
+}
+.missing-accountModalStyles .acct-modal-close,
+.missing-communityDialogStyles .dialog-close,
+.missing-tagRelayStyles #tagRelayRailClose{min-width:44px;min-height:44px}
+.missing-tagRelayStyles .tag-relay-rail:not(.closed){
+  position:fixed;z-index:68;inset:0 0 0 auto;width:min(100%,420px);overflow:auto;
+  box-sizing:border-box;padding:16px;background:var(--panel);color:var(--text);
+}
+
 /* 遮罩、标题和关闭键立即可用。具体表单和恢复确认仍在按需样式里。 */
 .favorites-backup-mask{
   position:fixed;inset:0;z-index:140;display:grid;place-items:center;padding:20px;
@@ -2030,6 +2050,11 @@ body.top-menu-open :is(.float-btn,.resume-prompt.is-floating){opacity:0;visibili
 #nsfwConfirm,#r18gConfirm{z-index:75}
 #nsfwConfirm.is-stacked{z-index:130}
 #feedbackPanel{z-index:100}
+#blockingReveal{z-index:110}
+#contentBlocking{z-index:111}
+#contentBlocking.awaiting-styles :is(#blockingControls,#blockingViews){visibility:hidden}
+.missing-contentBlockingStyles .blocking-panel{overflow-wrap:anywhere}
+.missing-contentBlockingStyles .blocking-input-row input{max-width:100%}
 .settings-panel{
   position:relative;width:min(560px,100%);max-height:min(660px,90vh);overflow-y:auto;
   border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow-hover);

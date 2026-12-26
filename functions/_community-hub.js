@@ -46,8 +46,9 @@ export async function updateTopic(bucket, body) {
   const tag = cleanLine(body.tag, 30).replace(/^#+/, '');
   if (Boolean(title) !== Boolean(tag)) throw Object.assign(new Error('请同时填写主题与标签，或同时清空'), { status: 400 });
   const current = await readTopic(bucket);
-  if (body.revision != null && body.revision !== current.revision) throw Object.assign(new Error('主题刚刚变化，请刷新'), { status: 409 });
-  const result = await bucket.put(topicKey, JSON.stringify({ title, tag }), {
+  if ((body.revision ?? '') !== current.revision) throw Object.assign(new Error('主题刚刚变化，请刷新'), { status: 409 });
+  // 同名同标签的下一期也要换 ETag，旧窗口不能拿上一期的版本关闭它。
+  const result = await bucket.put(topicKey, JSON.stringify({ title, tag, change: crypto.randomUUID() }), {
     onlyIf: current.revision ? { etagMatches: current.revision } : new Headers({ 'if-none-match': '*' }),
     httpMetadata: { contentType: 'application/json; charset=utf-8' },
   });

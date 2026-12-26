@@ -1,7 +1,9 @@
 import { h, render } from 'vue';
 import { getBlockingPreferences } from '@site/app/content-blocking.js';
 import { isCodexLocked, isEntryAccessBlocked } from '@site/app/access.js';
-import { findCodexMeta } from '@site/app/data.js';
+import { findCodexMeta, createReferenceReader } from '@site/app/data.js';
+import { canonicalizeAtlasStorageKey, createCodexLookup } from '@site/app/favorites-backup-core.js';
+import { state } from '@site/app/state.js';
 import BlockingControls from './BlockingControls.vue';
 import BlockingList from './BlockingList.vue';
 import { createManagerMotion } from './motion.js';
@@ -9,13 +11,23 @@ import { createManagerMotion } from './motion.js';
 const PAGE_SIZE = 40;
 
 // 只把当前允许显示的文字交给组件，标题和读屏名取同一个值。
-function entryRow(item) {
-  const locked = isCodexLocked(findCodexMeta(item.codexId))
-    || isEntryAccessBlocked({ ...item, _srcCodexId: item.codexId });
+function entryRow(item, lookup, sources, visible) {
+  let identity;
+  try { identity = canonicalizeAtlasStorageKey(item.key, lookup); } catch { /* 旧键仍可恢复 */ }
+  const meta = identity && findCodexMeta(identity.codexId);
+  const restricted = isCodexLocked(meta) || isEntryAccessBlocked({ ...item, _srcCodexId: item.codexId });
+  const { book, failed } = meta && !restricted ? sources.read(meta, visible) : {};
+  const current = book?.entries.find(entry => entry.id === identity.entryId);
+  const locked = restricted || (current && isEntryAccessBlocked(current));
+  if (!locked && !current) {
+    const pending = meta && !book && !failed;
+    return { key: item.key, title: pending ? '正在核对卡片…' : '暂时无法查看的卡片',
+      subtitle: failed ? '读取失败，重新打开可重试' : '仍可从清单中恢复' };
+  }
   return {
     key: item.key,
-    title: locked ? '受限卡片' : item.title,
-    subtitle: locked ? '开启相应内容分级后可查看名称' : item.codexTitle,
+    title: locked ? '受限卡片' : current.title,
+    subtitle: locked ? '开启相应内容分级后可查看名称' : meta.title,
   };
 }
 
@@ -31,9 +43,20 @@ export function mountBlocking(mask, showError) {
   let shown = PAGE_SIZE;
   let entryRows = null;
   let prefs;
+  const sources = createReferenceReader(() => {
+    if (mask.classList.contains('show') && tab === 'entries') refresh({ motion: false });
+  });
+  function buildRows() {
+    const lookup = createCodexLookup(state.codexes || []);
+    const visible = tab === 'entries' && mask.classList.contains('show');
+    return prefs.entries.slice(0, shown).map(item => entryRow(item, lookup, sources, visible));
+  }
 
   function select(next) {
-    if (next !== tab) paint(next);
+    if (next !== tab) {
+      if (next === 'entries') entryRows = null;
+      paint(next);
+    }
     mask.querySelector(next === 'words' ? '#blockingWordsTab' : '#blockingEntriesTab').focus({ preventScroll: true });
   }
 
@@ -59,7 +82,7 @@ export function mountBlocking(mask, showError) {
     }
     render(h(BlockingList, { words: true, rows: prefs.words, showError }), words);
     if (tab === 'entries' || entryRows) {
-      entryRows ??= prefs.entries.slice(0, shown).map(entryRow);
+      entryRows ??= buildRows();
       render(h(BlockingList, {
         rows: entryRows,
         more: prefs.entries.length > shown, onMore: more, showError,
@@ -67,10 +90,11 @@ export function mountBlocking(mask, showError) {
     }
   }
 
-  function refresh({ motion = true } = {}) {
+  function refresh({ motion = true, retry = false } = {}) {
+    if (retry) sources.retry();
     prefs = getBlockingPreferences();
     // 已访问的后台页也要立即脱敏。尚未查看的页签不建行。
-    if (entryRows) entryRows = prefs.entries.slice(0, shown).map(entryRow);
+    if (entryRows) entryRows = buildRows();
     paint(tab, motion);
   }
 

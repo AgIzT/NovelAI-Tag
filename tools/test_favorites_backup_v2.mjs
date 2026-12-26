@@ -47,6 +47,23 @@ const replace = createLibraryRestorePlan({ backup: metadataOnly, currentLibrary:
 assert.equal(replace.stats.atlas.added, 0);
 assert.equal(replace.stats.atlas.removed, 0);
 assert.equal(replace.hasChanges, true);
+const preview = library.previewLibraryRestore({ backup: metadataOnly, currentLibrary: result, codexes });
+assert.deepEqual(preview.plans.replace.changes.notes, { added: 0, removed: 0, changed: 1 });
+assert.deepEqual(preview.plans.replace.changes.memberships, { added: 0, removed: 3, changed: 0 });
+assert.deepEqual(preview.plans.replace.changes.folders, { added: 1, removed: 1, changed: 0 },
+  '同名异号的夹在覆盖时会替换身份');
+assert.equal(preview.plans.replace.changes.destructive, true);
+assert.equal(preview.plans.merge.changes.notes.changed, 1);
+assert.equal(preview.plans.merge.changes.destructive, false);
+assert.deepEqual(preview.plans.merge.changes.folders, { added: 0, removed: 0, changed: 0 });
+const onlyFolder = structuredClone(source);
+createFolder(onlyFolder, '空夹', { id: 'fd_empty' });
+const emptyChanges = library.previewLibraryRestore({ backup: parsed, currentLibrary: onlyFolder, codexes }).plans.replace.changes;
+assert.equal(emptyChanges.folders.removed, 1);
+assert.equal(emptyChanges.destructive, true);
+const onlyNote = structuredClone(source);
+onlyNote.items[0].note = '另一句';
+assert.equal(library.previewLibraryRestore({ backup: parsed, currentLibrary: onlyNote, codexes }).plans.replace.changes.destructive, true);
 await adapter.restore({ backup: metadataOnly, mode: 'replace', storage, codexes });
 assert.equal(libraryStore.librarySnapshot().memberships.length, 0);
 assert.equal(libraryStore.librarySnapshot().items[0].note, '另一套配色');

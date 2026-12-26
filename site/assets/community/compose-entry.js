@@ -1,9 +1,11 @@
 import { isMaskOpen, topInteractionLayer } from '../app/modal.js';
+import { getHistoryNavigationVersion } from '../app/browser-history.js';
 import { toastLoadFailure } from '../app/page-version.js';
 
 let initialized = false;
 let overlay = null;
 let dropZone = null;
+let pendingFiles = null;
 const imageType = /^image\/(png|jpe?g|webp)$/i;
 
 async function dialogs() {
@@ -17,7 +19,9 @@ function report(error) {
 }
 
 async function openComposer(options) {
+  const navigation = getHistoryNavigationVersion();
   const {submit} = await dialogs();
+  if (navigation !== getHistoryNavigationVersion()) return;
   submit.openSubmitDialog(options.trigger || document.activeElement, options);
 }
 
@@ -52,9 +56,22 @@ async function accept(files, owner) {
     const {inspectFile} = await import('./inspector.js');
     await inspectFile(files[0]);
   } else if (owner === 'compose') {
+    const navigation = getHistoryNavigationVersion();
     const {submit} = await dialogs();
+    if (navigation !== getHistoryNavigationVersion() || !isMaskOpen(document.getElementById('submitMask'))) return;
     await submit.addFiles(files);
-  } else if (owner === 'open-composer') await openComposer({files});
+  } else if (owner === 'open-composer') {
+    // 面板尚未下载完时可能又粘贴了几张。一次打开只写一层历史，按接收顺序交给同一图像队列。
+    const navigation = getHistoryNavigationVersion();
+    if (pendingFiles && pendingFiles.navigation === navigation) {
+      pendingFiles.files.push(...files);
+      return;
+    }
+    const batch = { navigation, files };
+    pendingFiles = batch;
+    try { await openComposer({ files: batch.files }); }
+    finally { if (pendingFiles === batch) pendingFiles = null; }
+  }
 }
 
 function clearOverlay() {

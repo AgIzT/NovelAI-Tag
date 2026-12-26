@@ -1,10 +1,10 @@
 /* 收藏库唯一写入口。视图能力与法典索引由组合根注入，禁止反向 import 视图。 */
 import { toast } from './feedback.js';
-import { createStorageCoordinator } from './storage-coordinator.js';
+import { createStorageCoordinator, writeStorageTransaction } from './storage-coordinator.js';
 import { ATLAS_FAVORITES_STORAGE_KEY, COMMUNITY_FAVORITES_STORAGE_KEY, readStoredFavorites, readLegacyCommunityFavorites } from './favorites-backup-core.js';
 import { yieldToInput } from './view-work.js';
 import {
-  FAVORITES_LIBRARY_STORAGE_KEY, FAVORITES_LIBRARY_LIMITS,
+  FAVORITES_LIBRARY_STORAGE_KEY, FAVORITES_LIBRARY_LIMITS, FAVORITES_CLOUD_MIRROR_KEY, FAVORITES_ACCOUNT_SCOPE_KEY,
   FavoritesLibraryError, libraryKeys,
   migrateV1Favorites, mergeCommunityFavorites, newLibraryId, normalizeLibrary, parseStoredLibraryDocument, seedPresetFolders, trimLibraryToBudget,
 } from './favorites-library-core.js';
@@ -14,6 +14,8 @@ export const LIBRARY_LOCK_KEY = FAVORITES_LIBRARY_STORAGE_KEY + ':lock';
 export const LIBRARY_SIGNAL_KEY = FAVORITES_LIBRARY_STORAGE_KEY + ':signal';
 // 旧版页面规范化 V2 时会丢弃新字段；独立记账只防止旧键再次迁入，不存第二份收藏。
 export const COMMUNITY_MIGRATION_STORAGE_KEY = 'fadian-community-favorites-migrated-v1';
+// 首屏先读收藏，账号模块稍后才加载。这里只用与 account-client 相同的登录提示做隔离，不能据此关联同步。
+const ACCOUNT_HINT_KEY = 'fadian-account-hint';
 
 export function isQuotaError(error) {
   return error?.name === 'QuotaExceededError' || error?.name === 'NS_ERROR_DOM_QUOTA_REACHED'
@@ -57,6 +59,7 @@ export function createLibraryStore({
   getLocks = () => globalThis.navigator?.locks,
   eventTarget = globalThis.window,
   getCodexes = () => [],
+  getAccountId = null,
   emitFavoritesChanged = () => {},
   openBackup = () => {},
   notify = toast,
@@ -64,6 +67,7 @@ export function createLibraryStore({
   let current = null;
   let backupIndexKey = null;
   let initialized = false;
+  let accountBlocked = false;
   let bound = false;
   let sequence = 0;
   const origin = newLibraryId();
@@ -74,6 +78,23 @@ export function createLibraryStore({
   });
   const withLock = coordinator.run;
   const releaseStorageFence = coordinator.release;
+
+  function canReadAccount(storage, readLegacy = false, libraryId) {
+    if (!getAccountId) return true;
+    try {
+      const raw = storage.getItem(FAVORITES_ACCOUNT_SCOPE_KEY);
+      const scope = raw && JSON.parse(raw);
+      if (raw && libraryId && scope?.libraryId !== libraryId) return false;
+      const owner = raw ? scope?.owner : readLegacy
+        ? JSON.parse(storage.getItem(FAVORITES_CLOUD_MIRROR_KEY) || 'null')?.userId : '';
+      return !owner ? !raw : owner === getAccountId(storage);
+    } catch { return false; }
+  }
+  function hideAccountLibrary() {
+    if (accountBlocked) return;
+    accountBlocked = true;
+    adopt(normalizeLibrary(null), { changed: 'all', source: 'cloud', more: false });
+  }
 
   function setLibraryStoreActions(next = {}) { Object.assign(actions, next); }
   function codexIndex(options = {}) {
@@ -148,9 +169,17 @@ export function createLibraryStore({
     const codexes = codexIndex();
     try {
       if (access.ok) {
+        if (!canReadAccount(access.storage, true)) {
+          accountBlocked = true;
+          return (current = freeze(normalizeLibrary(null)));
+        }
         const raw = access.storage.getItem(FAVORITES_LIBRARY_STORAGE_KEY);
         if (raw !== null) {
           current = parseStoredLibraryDocument(raw, codexes);
+          if (!canReadAccount(access.storage, false, current.libraryId)) {
+            accountBlocked = true;
+            return (current = freeze(normalizeLibrary(null)));
+          }
           initialized = true;
         }
         else if (!initialized) current = readV1(access.storage, codexes);
@@ -279,12 +308,15 @@ export function createLibraryStore({
     };
   }
   async function ensureLibrary(options = {}) {
+    if (accountBlocked) return { ok: false, reason: 'stale', snapshot: current };
     const codexes = codexIndex(options);
     // 快照先建立，只用于迁移失败时继续显示 V1；绝不将这个旧快照作为写入依据。
     librarySnapshot();
     const transaction = await withLock((storage, fence) => {
+      if (accountBlocked || !canReadAccount(storage)) { hideAccountLibrary(); return { ok: false, reason: 'account' }; }
       const read = transactionRead(storage, codexes, null, options.backupCounts);
       if (!read.ok || read.unchanged) return read;
+      if (!canReadAccount(storage, false, read.next.libraryId)) { hideAccountLibrary(); return { ok: false, reason: 'account' }; }
       // 预制夹只播种一次，与迁移同一次原子写入；已播种过的库载入仍是纯读，不改字节。
       const unseeded = !read.next.presetsSeeded;
       let next = read.next;
@@ -310,7 +342,7 @@ export function createLibraryStore({
       return { ...saved, storage, migrated: saved.ok && read.migration };
     });
     if (!transaction.ok) {
-      if (!options.silent) reportFailure(transaction);
+      if (!options.silent && transaction.reason !== 'account') reportFailure(transaction);
       return { ...transaction, snapshot: current };
     }
     return { ok: true, snapshot: current, migrated: transaction.migrated };
@@ -330,10 +362,16 @@ export function createLibraryStore({
       if (prepared) await yieldToInput();
     }
     const transaction = await withLock((storage, fence) => {
+      if (accountBlocked || !canReadAccount(storage)) return { ok: false, reason: 'stale' };
       const read = options.replaceCorrupt
         ? readForCorruptReplacement(storage, codexes, options.expectedCorruptRaw)
         : transactionRead(storage, codexes, prepared);
       if (!read.ok) return read;
+      // 等锁期间换号，旧窗口的操作不能落到新库。损坏库恢复另有原文字节校验。
+      if (!options.replaceCorrupt && ((initialized && snapshot.libraryId !== read.next.libraryId)
+          || !canReadAccount(storage, false, read.next.libraryId))) {
+        return { ok: false, reason: 'stale' };
+      }
       let result;
       try {
         result = mutator(read.next);
@@ -377,11 +415,61 @@ export function createLibraryStore({
   function reloadFromStorage(source) {
     const access = storageAccess();
     if (!access.ok) return;
+    if (!canReadAccount(access.storage, true)) { hideAccountLibrary(); return; }
     const read = transactionRead(access.storage, codexIndex());
     if (!read.ok) { reportFailure(read); return; }
     if (read.migration || read.communityMigration) return;
+    if (!canReadAccount(access.storage, false, read.next.libraryId)) { hideAccountLibrary(); return; }
     initialized = true;
+    accountBlocked = false;
     adopt(read.next, { changed: 'all', source });
+  }
+  // 切换账号与首次关联共用收藏写锁。先读完整旧库，按同一事务保存待传进度、切库、
+  // 更新旧版镜像，最后写传播信号。中途故障恢复之前的字节，不发布部分切换。
+  async function changeLibraryAccount(prepare, { isolateOnFailure = false } = {}) {
+    const codexes = codexIndex();
+    const access = storageAccess();
+    if (isolateOnFailure && (!access.ok || !canReadAccount(access.storage, true))) hideAccountLibrary();
+    const outcome = await withLock((storage, fence) => {
+      const read = transactionRead(storage, codexes);
+      if (!read.ok) return read;
+      const { next, writes: changes = [], preserve, result } = prepare(read.next, storage);
+      const writes = preserve ? [preserve] : [];
+      if ([...writes, ...changes].some(write => write.key !== FAVORITES_CLOUD_MIRROR_KEY && !write.key.startsWith(FAVORITES_CLOUD_MIRROR_KEY + ':'))) {
+        throw new TypeError('Invalid account write');
+      }
+      let library = read.next;
+      if (next) {
+        library = normalizeLibrary({ ...next, migratedFrom: 'v1', communityMigrated: true }, { codexes, strictKeys: true });
+        const budget = trimLibraryToBudget(library);
+        if (budget.overBudget) return { ok: false, reason: 'quota' };
+        writes.push({ key: LIBRARY_STORAGE_KEY, value: budget.json },
+          { key: ATLAS_FAVORITES_STORAGE_KEY, value: JSON.stringify(libraryKeys(library)) },
+          { key: COMMUNITY_MIGRATION_STORAGE_KEY, value: '1' });
+      }
+      // 先存原账号的完整库，新主键回读成功后才替换镜像、释放目标暂存，最后写传播信号。
+      writes.push(...changes);
+      if (writes.length) {
+        writes.push({ key: LIBRARY_SIGNAL_KEY, value: JSON.stringify({ changed: 'all', rev: origin + '-' + ++sequence,
+          ...(fence ? { epoch: fence.epoch, nonce: fence.nonce } : {}) }) });
+        const saved = writeStorageTransaction(storage, writes);
+        if (!saved.ok) return saved;
+      }
+      if (next || accountBlocked || (current && !sameLibraryValue(current, library))) {
+        accountBlocked = false;
+        initialized = true;
+        adopt(library, { changed: 'all', source: 'cloud', more: false });
+        try { actions.emitFavoritesChanged(['atlas'], 'library'); }
+        catch (error) { console.warn('[favorites-library] 变更事件未发出', error); }
+      }
+      return { ok: true, result, written: writes.length > 0 };
+    });
+    if (!outcome.ok && isolateOnFailure && outcome.reason !== 'corrupt'
+        && !['ACCOUNT_CHANGED', 'CANCELLED'].includes(outcome.error?.code)) {
+      // 旧库仍在磁盘。恢复成功以前不向新账号展示或允许改写旧库。
+      hideAccountLibrary();
+    }
+    return outcome;
   }
   function setupLibraryStore() {
     if (bound || !eventTarget?.addEventListener) return;
@@ -389,6 +477,14 @@ export function createLibraryStore({
     eventTarget.addEventListener('storage', event => {
       const access = storageAccess();
       if (!access.ok || event.storageArea !== access.storage) return;
+      if (event.key === ACCOUNT_HINT_KEY) {
+        if (!canReadAccount(access.storage, true)) hideAccountLibrary();
+        return;
+      }
+      if (event.key === FAVORITES_ACCOUNT_SCOPE_KEY && accountBlocked) {
+        reloadFromStorage('storage');
+        return;
+      }
       if (event.key === ATLAS_FAVORITES_STORAGE_KEY) {
         if (initialized) console.info('[favorites-library] 忽略旧版标签页收藏镜像变更');
         return;
@@ -406,14 +502,18 @@ export function createLibraryStore({
     if (initialized) reloadFromStorage('codexes');
   }
   return { setLibraryStoreActions, ensureLibrary, librarySnapshot, commitLibrary, subscribeLibrary, setupLibraryStore,
-    refreshLibraryCodexes };
+    refreshLibraryCodexes, changeLibraryAccount, hideAccountLibrary };
 }
 
-const store = createLibraryStore();
+const store = createLibraryStore({
+  getAccountId: storage => JSON.parse(storage.getItem(ACCOUNT_HINT_KEY) || 'null')?.id,
+});
 export const setLibraryStoreActions = store.setLibraryStoreActions;
 export const ensureLibrary = store.ensureLibrary;
 export const librarySnapshot = store.librarySnapshot;
 export const commitLibrary = store.commitLibrary;
+export const changeLibraryAccount = store.changeLibraryAccount;
+export const hideAccountLibrary = store.hideAccountLibrary;
 export const subscribeLibrary = store.subscribeLibrary;
 export const setupLibraryStore = store.setupLibraryStore;
 export const refreshLibraryCodexes = store.refreshLibraryCodexes;

@@ -178,6 +178,10 @@ function persistState(storage, next, changed, { allowTrim = true, fence } = {}) 
 }
 
 function reportFailure(reason) {
+  if (reason === 'review-changed') {
+    toast('内容已变化，未执行删除。请核对后重新确认', '!');
+    return;
+  }
   if (reason === 'rollback') {
     toast('中转站保存结果未能确认。先手动复制当前输入，再刷新页面检查方案。', '!');
     return;
@@ -262,7 +266,7 @@ export const retryRelayMigration = initializeRelay;
 /* changed 用来告诉视图「脏了哪一块」：inbox / plan / history / all。
    侧栏据此只重绘对应的页签——入库现在挂在复制这条最高频的路径上，
    每次都全量重建 50 张带图卡片会直接压到复制反馈的动效上。 */
-export async function commitRelay(mutator, { changed = 'all', planId, revision, expectedRevision = revision } = {}) {
+export async function commitRelay(mutator, { changed = 'all', planId, revision, expectedRevision = revision, review } = {}) {
   if (rollbackFailure) {
     reportFailure('rollback');
     return failedResult(rollbackFailure);
@@ -279,6 +283,8 @@ export async function commitRelay(mutator, { changed = 'all', planId, revision, 
       return { ok: false, reason: loaded.reason };
     }
     const next = loaded.state;
+    // 打开确认条后还可以切换方案、编辑或在其它页复制。确认范围以写锁内的最新记录为准。
+    if (review && !review(next)) return { ok: false, reason: 'review-changed', next };
     if (planId && expectedRevision !== undefined) {
       const plan = next.plans.find(item => item.id === planId);
       if (!plan || plan.revision !== expectedRevision) {
@@ -306,7 +312,11 @@ export async function commitRelay(mutator, { changed = 'all', planId, revision, 
   if (rollbackFailure) return failedResult(rollbackFailure);
   /* 已确认成功或已确认补偿后才换内存；补偿失败保留旧内存并锁定本页写入。 */
   if (!transaction.ok) {
-    if (transaction.reason === 'conflict' || transaction.reason === 'missing-plan') {
+    if (transaction.reason === 'review-changed') {
+      current = transaction.next;
+      storageIssue = null;
+      publish({ changed: 'all', source: 'conflict', issue: transaction.reason });
+    } else if (transaction.reason === 'conflict' || transaction.reason === 'missing-plan') {
       current = transaction.next;
       storageIssue = null;
       publish({ changed: 'plan', source: 'conflict', issue: transaction.reason, planId: transaction.planId });

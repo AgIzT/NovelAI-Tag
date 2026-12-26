@@ -117,8 +117,14 @@ export function syncSelection() {
     S.fbId = f?.id || null;
     S.fbDraft = null;
   }
-  if (f && !S.fbDraft) S.fbDraft = { progress: progressOf(f), reply: f.adminReply || '', public: !!f.publicVisible };
+  if (f && !S.fbDraft) S.fbDraft = feedbackDraft(f);
 }
+
+function feedbackDraft(f) {
+  return { progress: progressOf(f), reply: f.adminReply || '', public: !!f.publicVisible, editVersion: f.editVersion || '' };
+}
+
+const describe = draft => [PROGRESS[draft.progress][0], draft.public ? '公开' : '仅后台', draft.reply || '无回复'].join(' · ');
 
 export function currentView() {
   const state = slot(S.fbTab);
@@ -132,7 +138,7 @@ export function currentView() {
   return {
     tabs: FB_TABS, tab: S.fbTab, progress: PROGRESS, counts: counts(),
     loaded: state.loaded, loading: state.loading, nextCursor: state.nextCursor, error: state.error,
-    rows, item: rows.find(row => row.id === S.fbId),
+    rows, item: rows.find(row => row.id === S.fbId), saving: busyIds().has(S.fbId),
     directory: directory(ctx), link: entryLink(ctx),
   };
 }
@@ -162,14 +168,16 @@ function fbMove(step) {
 function fbSave() {
   const list = fbList();
   const f = list.find(item => item.id === S.fbId);
-  if (!f) return;
+  if (!f || busyIds().has(f.id)) return;
   const draft = { ...S.fbDraft };
   const group = PROGRESS[draft.progress][2];
   const prev = { status: f.status, progressStatus: f.progressStatus, adminReply: f.adminReply, publicVisible: f.publicVisible };
   const next = { status: group, progressStatus: draft.progress, adminReply: draft.reply, publicVisible: draft.public };
-  const source = { id: f.id, status: f.status };
+  const source = { id: f.id, status: f.status, editVersion: draft.editVersion };
   const index = list.indexOf(f);
   const leaves = group !== S.fbTab;
+  const label = PROGRESS[draft.progress][0];
+  const tab = FB_TABS[group];
   function change(fields, position = 0) {
     shift(f, fields);
     // 即使目标组尚未打开也要接住这条记录，否则保存期间刷新来源组会让它从两边消失。
@@ -183,23 +191,44 @@ function fbSave() {
     if (at < 0) target.items.splice(position, 0, f);
     else target.items[at] = f;
   }
+  // 当前页仍允许继续输入。只替换仍与这次操作一致的草稿。
+  function matchDraft(value) {
+    const current = S.fbDraft;
+    return S.fbId === f.id && current && current.progress === value.progress &&
+      current.reply === value.reply && current.public === value.public;
+  }
   save(`保存反馈「${f.description.slice(0, 12)}…」`, {
-    ids: [f.id],
-    apply: () => change(next),
-    revert: () => change(prev, index),
+    ids: [f.id], replaceKey: 'feedback-update:' + f.id,
+    apply() {
+      if (matchDraft(feedbackDraft(prev))) S.fbDraft = { ...draft };
+      change(next);
+    },
+    revert(error, job) {
+      const server = error.data?.item;
+      if (error.data?.code === 'FEEDBACK_CHANGED' && server?.id === f.id) {
+        const latest = feedbackDraft(server);
+        job.conflict = { server: describe(latest), proposed: describe(draft) };
+        source.editVersion = latest.editVersion;
+        Object.assign(prev, server);
+        if (matchDraft(draft)) S.fbDraft = latest;
+      }
+      change(prev, index);
+    },
     request: () => saveFeedback(source, draft),
-    done: (data, job) => { if (data.item && !laterJobsFor(job, f.id)) Object.assign(f, data.item); },
+    done(data, job) {
+      if (!data.item || laterJobsFor(job, f.id)) return;
+      Object.assign(f, data.item);
+      if (S.fbId === f.id && S.fbDraft) S.fbDraft.editVersion = f.editVersion;
+      toast(leaves ? (label === tab ? `已标为「${label}」` : `已标为「${label}」，移到「${tab}」`)
+        : `已保存 · ${label} · ${draft.public ? '已公开' : '仅后台'}`);
+    },
   });
   if (leaves) {
     const rest = list.filter(item => item !== f);
     S.fbId = (rest[index] || rest[index - 1])?.id || null;
+    S.fbDraft = null;
   }
-  S.fbDraft = null;
-  const label = PROGRESS[draft.progress][0];
-  const tab = FB_TABS[group];
-  toast(leaves ? (label === tab ? `已标为「${label}」` : `已标为「${label}」，移到「${tab}」`)
-    : `已保存 · ${label} · ${draft.public ? '已公开' : '仅后台'}`);
-
+  toast('正在保存反馈');
 }
 
 function fbDelete() {
@@ -216,12 +245,12 @@ function fbDelete() {
     apply: () => { shift(f, gone); holder.items = holder.items.filter(item => item.id !== f.id); },
     revert: () => { shift(gone, f); if (!holder.items.some(item => item.id === f.id)) holder.items.splice(at, 0, f); },
     request: () => deleteFeedback(source),
-    done: () => {},
+    done: () => toast('已删除反馈'),
   });
   const rest = list.filter(item => item !== f);
   S.fbId = (rest[index] || rest[index - 1])?.id || null;
   S.fbDraft = null;
-  toast('已删除反馈');
+  toast('正在删除反馈');
 
 }
 

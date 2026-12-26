@@ -229,6 +229,18 @@ export function selectionCounts(items = currentItems()) {
   };
 }
 
+// 刷新和跨页返回时不能把旧稿的勾选挪给同一 ID 的新正文。
+export function setCommunityItems(items) {
+  const before = new Map(state.items.map(item => [item.id, item.reviewVersion]));
+  const unchanged = new Set(batchItems(items).filter(item => item.reviewVersion && before.get(item.id) === item.reviewVersion)
+    .map(item => item.id));
+  const count = state.selectedIds.size;
+  for (const id of state.selectedIds) if (!unchanged.has(id)) state.selectedIds.delete(id);
+  if (!unchanged.has(state.lastSelectedId)) state.lastSelectedId = '';
+  state.items = items;
+  return count - state.selectedIds.size;
+}
+
 export function isBatchActionAllowed(status, action) {
   return (BATCH_ACTIONS_BY_STATUS[status] || []).includes(action);
 }

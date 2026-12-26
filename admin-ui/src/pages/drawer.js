@@ -6,7 +6,7 @@ import { v2Post } from '../api.js';
 import { markWrite, pendingSaves } from '../queue.js';
 import { recheckParams } from '../params-check.js';
 import { bus } from '../bus.js';
-import { runItemAction, runEdit, actionName } from './parts.js';
+import { runItemAction, runEdit, actionName, promptsFor } from './parts.js';
 
 const ACTS = {
   pending: [['approve', '通过', 'primary'], ['reject', '退回', 'danger'], ['delete', '删除', 'danger']],
@@ -19,9 +19,11 @@ const ACTS = {
 const FIELDS = ['title', 'submitter', 'authorUrl', 'category', 'tags', 'comment', 'prompt', 'negative', 'coverIndex', 'models', 'nsfw', 'featured', 'nominate', 'refEntry', 'adminNote'];
 
 function draftOf(s) {
+  const first = promptsFor(s, 0);
   return {
+    reviewVersion: s.reviewVersion,
     title: s.title || '', submitter: s.submitter || '', authorUrl: s.authorUrl || '', category: catOf(s), tags: (s.tags || []).join(', '),
-    comment: s.comment || '', prompt: s.prompt || '', negative: s.negative || '', coverIndex: s.coverIndex || 0, models: s.images.map(image => image.model || ''),
+    comment: s.comment || '', prompt: first.prompt || '', negative: first.negative || '', coverIndex: s.coverIndex || 0, models: s.images.map(image => image.model || ''),
     nsfw: !!s.nsfw, featured: !!s.featured, nominate: !!s.nominate, refEntry: s.refEntry || null, adminNote: s.adminNote || '',
   };
 }
@@ -32,6 +34,10 @@ const sameRef = (a, b) => (a?.codexId || '') === (b?.codexId || '') && (a?.entry
 function edits(s) {
   const base = draftOf(s);
   const draft = S.drawerDraft;
+  if (!draft || draft.reviewVersion !== s.reviewVersion) {
+    toast('投稿已变化，请重新打开详情核对');
+    return null;
+  }
   const out = {};
   for (const key of FIELDS) {
     // 精选草稿有单独的确认步骤，编辑其他字段时不能顺带提交它。
@@ -41,6 +47,8 @@ function edits(s) {
   }
   if ('tags' in out) out.tags = draft.tags.split(/[,，]/).map(tag => tag.trim()).filter(Boolean);
   if ('refEntry' in out && !out.refEntry) out.refEntry = null;
+  if (out.title !== undefined && !out.title.trim()) delete out.title;
+  if ('prompt' in out || 'negative' in out) out.editFirstImagePrompts = true;
   return out;
 }
 
@@ -86,18 +94,17 @@ export function close() {
   S.drawerDraft = null;
 }
 
-// 先把没保存的修改排进队列，再做状态操作（队列按顺序发，修改先落地）
-export function saveEdits(s, { quiet = false } = {}) {
+export function saveEdits(s) {
   const changed = edits(s);
-  if (changed.title !== undefined && !changed.title.trim()) delete changed.title; // 标题清空不算改动
+  if (!changed) return false;
   if (!Object.keys(changed).length) {
-    if (!quiet) toast('没有改动');
+    toast('没有改动');
     return false;
   }
   const label = `保存「${s.title}」的修改`;
-  runEdit(s, label, changed);
+  if (!runEdit(s, label, changed)) return false;
   S.drawerDraft = draftOf(s);
-  if (!quiet) toast(`已${label}`);
+  toast(`正在${label}`);
   return true;
 }
 
@@ -117,8 +124,8 @@ export function drawerAct(action) {
     if (typed === null) return;
     reason = typed.trim();
   }
-  if (action !== 'purge') saveEdits(s, { quiet: true });
-  runItemAction(s, action, { reason });
-  toast(`已${name}「${s.title}」`);
+  const changed = action === 'purge' ? {} : edits(s);
+  if (!changed || !runItemAction(s, action, { reason, edits: changed })) return;
+  toast(`正在${name}「${s.title}」`);
   close();
 }

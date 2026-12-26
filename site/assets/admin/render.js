@@ -344,7 +344,7 @@ export function renderDetail() {
     const item = selectedItem();
     detail.innerHTML = renderCommunityDetail(item);
     loadProtectedImages(detail);
-    if (item) verifyPendingParams(item); // 隐写声明后台自动复检（异步，内部自兜错误）
+    if (item) verifyPendingParams(item, () => !state.loading && state.view === 'content' && selectedItem() === item);
   }
 }
 

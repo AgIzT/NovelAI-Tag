@@ -40,8 +40,8 @@ async function logout(syncFirst) {
   <div :class="{ 'acct-modal-body': standalone }" :style="standalone ? { paddingTop: '6px' } : undefined" :data-guard="standalone ? '' : undefined">
     <div class="guard-box">
       <b>{{ pending ? '还有 ' + pending + ' 项收藏改动未同步到云端' : '超长备注仅保留在本机' }}</b>
-      <span v-if="pending">直接退出时，这 {{ pending }} 项仍会留在本地。</span>
-      <span v-if="noteWarning">{{ noteWarning }}。退出后仍可在当前浏览器查看。</span>
+      <span v-if="pending">直接退出时，这 {{ pending }} 项仍留在本机，重新登录此账号后继续同步。</span>
+      <span v-if="noteWarning">{{ noteWarning }}。在此浏览器重新登录此账号后可查看。</span>
       <div class="guard-actions">
         <ActionButton v-if="pending" class="panel-action is-primary is-sm" data-sync-out :disabled="!!working" :busy="working === 'sync'" @click="logout(true)">先同步再退出</ActionButton>
         <ActionButton class="panel-action is-sm" data-just-out :disabled="!!working" :busy="working === 'direct'" @click="logout(false)">直接退出</ActionButton>

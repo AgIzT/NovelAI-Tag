@@ -315,7 +315,7 @@ body.dark .favorites-quick-start svg { color: #ffc45b; }
   position: fixed; bottom: 22px; left: 50%; translate: -50% 0; z-index: 75;
   display: flex; align-items: center; gap: 7px; width: max-content; max-width: calc(100vw - 24px);
   box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--mat-frost-line); border-radius: 14px;
-   color: var(--text); 
+   color: var(--text);
   font: 13px/1.4 var(--font-ui);
   transition: opacity var(--dur-short), translate var(--dur-short) var(--ease-out), display var(--dur-short) allow-discrete;
   background:var(--mat-frost-bg);-webkit-backdrop-filter:var(--mat-frost-filter);backdrop-filter:var(--mat-frost-filter);box-shadow:var(--mat-frost-shadow),var(--mat-frost-rim);

@@ -16,12 +16,23 @@ async page => {
   const work = {id:'public', status:'approved', createdAt: 3000, category:'画风', title:'广场的原版', imageCount:2, anonymous:false};
   const local = { id:'local', title:'旧作', status:'pending', createdAt:1500 };
   const fields = { title:work.title, category:work.category, tags:['秋日'], comment:'说明', anonymous:false, coverIndex:0 };
+  const peer = await context.newPage();
+  let user = null;
+  await tab.route('**/api/account/me**', route => user
+    ? route.fulfill({ json: { ok: true, user } })
+    : route.fulfill({ status: 401, json: { code: 'SIGNED_OUT' } }));
+  await tab.route('**/api/sync/**', route => route.fulfill({
+    json: { ok: true, userId: current, cursor: 0, generation: 1, snapshots: [] },
+  }));
   const switchUser = async id => {
     current = id;
-    await tab.evaluate(async id => {
-      const {updateSubmissionAccount} = await import('/assets/app/account-slots.js');
-      updateSubmissionAccount(true, id ? {id, uid:10001, displayName:'作者' + id, avatar:{kind:'preset',preset:'aurora'}} : null);
-    }, id);
+    user = id ? { id, uid: id === 'A' ? 10001 : 10002, displayName: '作者' + id, emailMasked: id + '***@example.org',
+      avatar: { kind: 'preset', preset: 'aurora' }, profileRevision: 1 } : null;
+    await peer.evaluate(account => {
+      if (account) localStorage.setItem('fadian-account-hint', JSON.stringify(account));
+      else localStorage.removeItem('fadian-account-hint');
+    }, user);
+    await tab.waitForFunction(id => window.lastAuthorId === id, id);
   };
   await tab.route('**/api/account/submissions**', async route => {
     const req = route.request(), id = current;
@@ -41,7 +52,7 @@ async page => {
     return route.fulfill({json:{ok:true,userId:id,submissions:id === 'B' ? [work,...(linked ? [local] : [])] : []}});
   });
   await tab.route('**/api/community-owner', async route => {
-    const { id, action, fields: diff } = route.request().postDataJSON();
+    const { id, action, fields: diff, amendmentId, amendmentState } = route.request().postDataJSON();
     if (id === 'local') return route.fulfill({json:{ok:true, ...local}});
     if (action === 'draft') return route.fulfill({json:{
       ok:true,id,status:'approved',scope:'amend',fields:{...fields, ...work.amendment?.draft},published:{...fields},
@@ -54,14 +65,23 @@ async page => {
           diff.category !== '服装穿搭' || diff.coverIndex !== 1 || diff.title !== '修订版') errors.push('错误的修改字段 ' + JSON.stringify(diff));
       work.category = diff.category;
       work.anonymous = true;
+      work.amendmentId = 'first';
       work.amendment = {state:'pending', stage:'manual', fields:['title'], draft:{title:diff.title}};
     } else if (action === 'appeal') {
       work.amendment = {state:'pending', stage:'appeal', fields:['title'], appealedAt:Date.now()};
-    } else if (action === 'discard') work.amendment = null;
+    } else if (action === 'discard') {
+      if (amendmentId !== 'second' || amendmentState !== 'pending') errors.push('放弃修改没有绑定本次确认的版本');
+      work.amendment = null;
+      work.amendmentId = '';
+    }
     else errors.push('意外操作 ' + action);
     return route.fulfill({json:{ok:true,...work}});
   });
   try {
+    await peer.goto(url.origin + '/assets/favorites-library.css');
+    await tab.addInitScript(() => {
+      document.addEventListener('account:changed', e => { window.lastAuthorId = e.detail.user?.id || ''; });
+    });
     await tab.goto(url.origin + '/?c=community');
     await tab.evaluate(() => localStorage.setItem('fadian-community-owner-v1:local', JSON.stringify({
       id:'local',ownerToken:'fixture',title:'旧作',createdAt:Date.now(),
@@ -105,6 +125,11 @@ async page => {
     await action('discard').click();
     await tab.keyboard.press('Escape');
     check(!writes.includes('discard'), '取消放弃仍发出请求');
+    await action('discard').click();
+    work.amendmentId = 'second';
+    await tab.evaluate(() => document.dispatchEvent(new CustomEvent('community:updated')));
+    await action('confirm-discard').waitFor({ state: 'hidden' });
+    check(!writes.includes('discard'), '同状态的新版本沿用了旧确认');
     await action('discard').click();
     await action('confirm-discard').click();
     await panel.getByText('已放弃修改', {exact:true}).waitFor();

@@ -6,11 +6,26 @@ async page => {
   const tab = await ctx.newPage(), form = tab.locator('#submitMask.show');
   const errors = [], starts = [], writes = [], parts = [], claims = [];
   const check = (ok, msg) => { if (!ok) throw Error(msg); };
-  const author = {id:'owner', uid:1042};
-  const signIn = user => tab.evaluate(async user => {
-    const {updateSubmissionAccount} = await import('/assets/app/account-slots.js');
-    updateSubmissionAccount(true, user, async () => null);
-  }, user);
+  const author = { id: 'owner', uid: 1042, emailMasked: 'o***@example.org' };
+  const peer = await ctx.newPage();
+  let account = null, revision = 0;
+  // 让当前页面通过真实的会话刷新路径响应另一个标签页，避免打包版导入一份独立的源码状态。
+  await tab.route('**/api/account/me**', route => account
+    ? route.fulfill({ json: { ok: true, user: account } })
+    : route.fulfill({ status: 401, json: { code: 'SIGNED_OUT' } }));
+  await tab.route('**/api/sync/**', route => route.fulfill({
+    json: { ok: true, userId: author.id, cursor: 0, generation: 1, snapshots: [] },
+  }));
+  const signIn = async user => {
+    account = user ? { ...user, profileRevision: ++revision } : null;
+    await peer.evaluate(user => {
+      if (user) localStorage.setItem('fadian-account-hint', JSON.stringify(user));
+      else localStorage.removeItem('fadian-account-hint');
+    }, account);
+    await tab.waitForFunction(user => user
+      ? document.querySelector('[data-account-btn]') && window.lastComposerUser?.profileRevision === user.profileRevision
+      : !window.lastComposerUser && document.querySelector('[data-login-pill]'), account);
+  };
   const add = n => tab.evaluate(async n => {
     const bag = new DataTransfer();
     const blob = await (await fetch('/demo/return.png')).blob();
@@ -54,7 +69,12 @@ async page => {
     return route.fulfill({json:{ok:true,userId:'owner',submissions:[]}});
   });
   try {
+    await peer.goto(url.origin + '/assets/favorites-library.css');
+    await tab.addInitScript(() => {
+      document.addEventListener('account:changed', event => { window.lastComposerUser = event.detail.user; });
+    });
     await tab.goto(url.origin + '/?c=community');
+    await tab.locator('[data-login-pill]').first().waitFor();
     await tab.locator('#communityCodexActions [data-open-submit]').click();
     await form.locator('#subDrop').waitFor();
     await tab.evaluate(() => {
@@ -78,6 +98,8 @@ async page => {
       await form.locator('#subAccount').isVisible(), '退出登录仍沿用账号署名');
     await click('#subZone [data-zone="nsfw"]');
     check(await form.locator('[data-zone="sfw"]').getAttribute('aria-checked') === 'true', '游客未登录就切换了分区');
+    await tab.locator('#accountDialog.show [data-dialog-close]').click();
+    await tab.locator('#accountDialog.show').waitFor({state:'hidden'});
     await signIn(author);
     await click('[data-mode="batch"]');
     await go.click();

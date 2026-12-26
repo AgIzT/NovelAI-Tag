@@ -48,6 +48,13 @@ const claim = (who, items, extra, origin) => callHandler(claimPost, env, '/api/a
 const action = (who, id, action, comment) => callHandler(owner, env, '/api/community-owner',
   { cookie: who?.cookie, body: { id, action, comment } });
 const dbRows = id => env.USER_DB.rows('SELECT user_id, via FROM submission_owners WHERE submission_id = ?', id);
+async function tokenReceipt(post) {
+  const response = await owner({ env, request: new Request(ORIGIN + '/api/community-owner', {
+    method: 'POST', headers: { authorization: 'Bearer ' + post.ownerToken }, body: JSON.stringify({ id: post.id, action: 'status' }),
+  }) });
+  assert.equal(response.status, 200);
+  return response.json();
+}
 
 async function send(who, key = crypto.randomUUID(), expectedUserId, origin = ORIGIN, fields = {}, target = env) {
   const form = new FormData();
@@ -85,6 +92,8 @@ assert.deepEqual(await send(alice, signedKey), signed, '响应丢失时重放保
 assert.equal((await send(bob, signedKey)).accountLinked, false, '重放不会抢走另一账号的关联');
 assert.equal((await send(bob, crypto.randomUUID(), alice.userId)).code, 'ACCOUNT_CHANGED');
 assert.equal((await send(null, crypto.randomUUID(), alice.userId)).code, 'ACCOUNT_CHANGED');
+assert.equal((await send(alice, crypto.randomUUID(), '', ORIGIN, { anonymous: '1' })).code, 'ACCOUNT_CHANGED',
+  '表单仍按游客匿名时，已登录会话不能被自动采用');
 assert.equal((await send(alice, crypto.randomUUID(), '', 'https://else.example.test')).code, 'CROSS_ORIGIN');
 env.ACCOUNTS_ENABLED = 'false';
 assert.equal((await list(alice)).status, 503);
@@ -214,6 +223,18 @@ assert.deepEqual(dbRows(guest.id), []);
   assert.equal(linkedNominations.find(item => item.id === guestPost.id).submitter, '');
   assert.equal(linkedNominations.find(item => item.id === guestPost.id).authorUid, undefined);
   assert.ok((await list(alice)).body.submissions.some(item => item.id === guestPost.id));
+  const bylines = (await list(alice)).body.submissions;
+  for (const post of [guestPost, historicalSigned, adminLinked]) {
+    for (const row of [bylines.find(item => item.id === post.id), await tokenReceipt(post)]) {
+      assert.equal(row.anonymous, false, '认领和后台关联后作者侧与公开署名一致');
+      assert.equal(row.publicByline, 'account');
+      assert.doesNotMatch(JSON.stringify(row), /@example|authorUid|authorAvatar/);
+    }
+  }
+  assert.equal((await tokenReceipt(guestPost)).submittedAnonymous, true, '保留游客投稿时的原意');
+  assert.equal((await tokenReceipt(guest)).publicByline, 'anonymous', '未认领的游客稿仍匿名');
+  assert.equal((await tokenReceipt(anonPost)).publicByline, 'anonymous', '登录时主动匿名不变');
+  assert.equal((await tokenReceipt(historicalAnonymous)).publicByline, 'anonymous');
   const amended = (await action(alice, guestPost.id, 'edit', '认领后更新说明')).body;
   assert.deepEqual(amended.amendment, { state: 'pending', fields: ['comment'], stage: 'manual', appealedAt: 0 }, '认领后改公开稿的说明另存修改');
   assert.notEqual(amended.comment, '认领后更新说明', '审过之前公开的仍是原说明');
@@ -223,6 +244,7 @@ assert.deepEqual(dbRows(guest.id), []);
     assert.equal((await action(alice, id, 'withdraw')).body.status, 'withdrawn');
     env.USER_DB.sqlite.prepare('DELETE FROM submission_owners WHERE submission_id = ?').run(id);
   }
+  assert.equal((await tokenReceipt(guestPost)).publicByline, 'anonymous', '解除关联后回到原署名');
   assert.equal((await action(bob, bobPost.id, 'withdraw')).body.status, 'withdrawn');
   env.USER_DB.sqlite.prepare('DELETE FROM submission_owners WHERE submission_id = ?').run(bobPost.id);
 }
@@ -278,6 +300,10 @@ assert.equal((await action(bob, guest.id, 'dismiss')).status, 403, '别的账号
 assert.equal((await action(alice, guest.id, 'dismiss')).body.dismissed, true);
 assert.equal((await action(alice, guest.id, 'dismiss')).body.dismissed, true, '重复移除照常返回');
 assert.ok(!(await list(alice)).body.submissions.some(item => item.id === guest.id), '移除后账号列表不再列出');
+const linkedKeys = (await list(alice, '?keys=1')).body.submissions;
+assert.ok(linkedKeys.every(item => Object.keys(item).join() === 'id'), '认领角标只传归属键');
+assert.ok(linkedKeys.some(item => item.id === guest.id), '已移除的关联稿避免重复认领');
+assert.equal((await list(null, '?keys=1')).status, 401);
 assert.ok((await findCommunityRecord(env, guest.id)).record.withdrawnAt, '移除只记时间，记录还在');
 assert.equal((await action(alice, guest.id, 'restore')).status, 409, '移除后不能恢复');
 // 被退回后才撤回的稿只能移除，不能恢复。
@@ -322,6 +348,7 @@ await writeRecord(env, 'community', bobWithdrawn.id, withdrawnFound, {
 assert.equal((await action(bob, bobWithdrawn.id, 'withdraw')).body.status, 'withdrawn');
 const bobDelete = { email: bobEmail, withdrawSubmissions: false };
 assert.equal(await beginAccountDeletion(env, bob.userId, await userEmailHash(env, bob.userId), 'anonymize'), 'anonymize');
+assert.equal((await tokenReceipt(keep)).publicByline, 'anonymous', '注销进行中不能复活旧署名');
 // 在第一批 R2 写入之前，列表、返图与静态入典均不得回退公开旧署名。
 for (const listing of [await publicFeed(), await sourceReturns()]) {
   const deleting = listing.entries.find(entry => entry.id === keep.id);
@@ -342,6 +369,7 @@ try {
     assert.ok(!deleting.authorUid && !deleting.authorAvatar && !deleting.authorUrl);
   }
   assert.equal((await adminCall(adminGet, ['nominations'])).status, 503, '归属查询失败时静态入典应等待重试');
+  assert.equal((await tokenReceipt(keep)).publicByline, 'unavailable', '归属服务故障不推断为原署名');
 } finally {
   env.USER_DB.batch = batch;
 }
@@ -374,6 +402,24 @@ assert.equal((await localReceipt.json()).status, 'approved');
 
 // 模拟分页与中途失败。冻结的新关联不进入注销进行中的批次。
 for (let i = 0; i < 21; i++) assert.equal((await send(alice)).status, 201);
+if (env.COMMUNITY_DB) {
+  const db = env.COMMUNITY_DB, prepare = db.prepare.bind(db);
+  const reads = [];
+  db.prepare = sql => {
+    if (/FROM submissions\b/i.test(sql)) reads.push(sql);
+    return prepare(sql);
+  };
+  try {
+    const ids = await list(alice, '?keys=1');
+    assert.equal(ids.status, 200);
+    assert.equal(reads.length, 0, '只读归属键不触碰投稿表');
+    const records = (await list(alice)).body;
+    assert.equal(reads.length, 1, '每页批量读取一次稿件');
+    assert.deepEqual(records.submissions.map(item => item.id), ids.body.submissions.map(item => item.id));
+    assert.equal((await list(alice, '?cursor=' + encodeURIComponent(records.nextCursor))).status, 200);
+    assert.equal(reads.length, 2);
+  } finally { db.prepare = prepare; }
+}
 const first = await list(alice);
 assert.equal(first.body.submissions.length, 20);
 const second = await list(alice, '?cursor=' + encodeURIComponent(first.body.nextCursor));
@@ -503,6 +549,39 @@ assert.equal((await findCommunityRecord(env, oldId)).status, 'pending');
   }
   assert.equal((await findCommunityRecord(preview, remote.id)).record.submitter, fields.submitter,
     '正式站只处理已经切换来源的正式稿件');
+}
+// 固定规模的孤立账号，检查慢分页场景下单页查询次数与归属键投影。
+if (env.COMMUNITY_DB) {
+  const isolated = makeAccountEnv({ ...storeEnv(), STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: ORIGIN + '/r2' });
+  const author = await signInAs(isolated, 'batch@example.test');
+  const db = isolated.COMMUNITY_DB, prepare = db.prepare.bind(db);
+  let records = 0;
+  db.prepare = sql => {
+    if (/FROM submissions\b/i.test(sql)) records++;
+    return prepare(sql);
+  };
+  const summary = [];
+  for (let count = 1; count <= 21; count++) {
+    const id = count.toString(16).padStart(8, '0');
+    await writeRecord(isolated, 'community', id, null,
+      { status: 'pending', record: { id, title: '检查', prompt: 'test', createdAt: count, images: [] } });
+    await linkSubmissions(isolated, [id], author.userId, 'submit');
+    if (![5, 10, 20, 21].includes(count)) continue;
+    let cursor = '', read = 0;
+    do {
+      records = 0;
+      const path = '/api/account/submissions' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : '');
+      const result = await callHandler(listGet, isolated, path, { method: 'GET', cookie: author.cookie });
+      assert.equal(result.status, 200);
+      assert.equal(records, 1, count + ' 篇账号每页只查一次投稿');
+      assert.equal(result.body.submissions.length, Math.min(count - read, 20));
+      summary.push({ count, rows: result.body.submissions.length, recordQueries: records });
+      read += result.body.submissions.length;
+      cursor = result.body.nextCursor;
+    } while (cursor);
+    assert.equal(read, count);
+  }
+  console.log('account page reads:', JSON.stringify(summary));
 }
 restoreClock();
 console.log('PASS account submissions: automatic links, explicit claims, scoped management, pagination, withdrawing and anonymizing on deletion');

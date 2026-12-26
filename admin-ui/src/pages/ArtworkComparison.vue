@@ -1,9 +1,12 @@
 <script setup>
 import { computed } from 'vue';
 import Photo from '../shared/Photo.vue';
+import { promptsFor } from './parts.js';
 
 const props = defineProps({ item: Object });
-const versions = computed(() => [props.item, props.item.amendment.artwork]);
+const versions = computed(() => [props.item, props.item.amendment.artwork].map(version => ({
+  ...version, images: version.images.map((image, index) => ({ ...image, prompts: promptsFor(version, index) })),
+})));
 </script>
 
 <template>
@@ -15,9 +18,9 @@ const versions = computed(() => [props.item, props.item.amendment.artwork]);
           {{ side && !item.images.some(old => old.file === image.file) ? '· 新图' : '' }}
           {{ image.model || '未指定模型' }}</summary>
         <Photo :image="image" />
-        <p><b>正向　</b>{{ image.rawTag ?? version.prompt }}</p>
-        <p v-if="image.negative ?? version.negative"><b>负面　</b>{{ image.negative ?? version.negative }}</p>
-        <p v-for="(role, index) in image.characterPrompts ?? version.characterPrompts" :key="index">
+        <p><b>正向　</b>{{ image.prompts.prompt }}</p>
+        <p v-if="image.prompts.negative"><b>负面　</b>{{ image.prompts.negative }}</p>
+        <p v-for="(role, index) in image.prompts.characters" :key="index">
           <b>{{ role.label || '角色 ' + (index + 1) }}　</b>{{ role.prompt }}
           <template v-if="role.negative"><br>负面　{{ role.negative }}</template>
         </p>

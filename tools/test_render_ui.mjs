@@ -1851,6 +1851,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   const entryResult = { name: '测试素材', channel: 'positive' };
   const bridge = {
     ready: Promise.resolve(), editor: { insertSource: (entry, options) => { inserted.push({ entry, options }); return entryResult; } },
+    blockingRevision: () => 3,
     snapshotLocked: entry => Boolean(entry.locked), toast: message => sourceMessages.push(message),
     warmTranslations: id => warmed.push(id), flushCompose: async () => { flushed += 1; },
   };
@@ -1858,8 +1859,10 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.equal(await bridge.addSource(null), null);
   assert.equal(await bridge.addSource({ locked: true }), null);
   assert.equal(await bridge.addSource({ channel: 'character-negative' }), null);
+  assert.equal(await bridge.addSource({ shelfRevision: 2 }), null, '禁止把屏蔽前拖起的收藏放入方案');
+  assert.equal(await bridge.addSource({ shelfRevision: 3 }, { allowed: () => false }), null, '等待编辑器时素材已失效');
   assert.equal(inserted.length, 0, '不可见素材与角色负向不能进入全局编辑区');
-  const source = { id: 'entry', codexId: 'book', title: '素材', prompt: 'blue sky', negative: 'lowres' };
+  const source = { id: 'entry', codexId: 'book', title: '素材', prompt: 'blue sky', negative: 'lowres', shelfRevision: 3 };
   const placement = { negativeOnly: true, at: 7, focus: false };
   assert.equal(await bridge.addSource(source, placement), entryResult);
   assert.equal(inserted[0].entry, source, '不能以 key 回查丢掉收藏/选段快照');

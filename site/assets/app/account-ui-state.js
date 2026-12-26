@@ -20,6 +20,7 @@ export function viewState({ user, expired, status: current }) {
   if (current.state === 'unlinked') return 'unlinked';
   if (current.state === 'syncing') return 'syncing';
   if (current.state === 'error') return current.error?.code === 'NETWORK' ? 'pending' : 'error';
+  if (current.error?.code === 'LIMIT' || current.rejected > 0) return 'error';
   if (current.pending > 0) return 'pending';
   if (current.error?.code === 'LONG_NOTE') return 'partial';
   return 'synced';

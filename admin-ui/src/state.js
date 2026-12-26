@@ -3,6 +3,7 @@
 import { reactive } from 'vue';
 import { COMMUNITY_CATEGORIES, normalizeCommunityCategory } from '@site/community/constants.js';
 import { FEEDBACK_PROGRESS } from '@site/app/feedback-progress.js';
+import { toast } from './ui.js';
 
 export const CATS = COMMUNITY_CATEGORIES;
 export const STATUS = { pending: '待审', approved: '已公开', hidden: '已下架', rejected: '已退回', deleted: '已删除' };
@@ -59,7 +60,15 @@ export function resetState() {
 export const sub = id => D.items.get(id);
 
 export function putItems(items) {
-  for (const item of items) if (item?.id) D.items.set(item.id, item);
+  let changed = 0;
+  for (const item of items) if (item?.id) {
+    if (S.selected.has(item.id) && sub(item.id)?.reviewVersion !== item.reviewVersion) {
+      S.selected.delete(item.id);
+      changed++;
+    }
+    D.items.set(item.id, item);
+  }
+  if (changed) toast(`${changed} 篇已更新并取消勾选，请核对后重新选择`);
 }
 
 export function listKey(tab = S.reviewTab, filter = S.filter) {

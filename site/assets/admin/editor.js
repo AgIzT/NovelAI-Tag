@@ -7,6 +7,7 @@ import {
 import { fetchCommunityAsset, mutateCommunity } from './api.js';
 import { reviewImageSource, setReviewImage } from './media.js';
 import { readImageParams } from '../community/png-metadata.js';
+import { communityImagePrompts } from '../app/community-codex.js';
 import { reviewSignals } from './review-signals.js';
 import { renderModerationDetail } from './moderation.js';
 
@@ -21,6 +22,8 @@ export function renderCommunityDetail(item) {
   const catalog = isCatalogItem(item);
   const tags = Array.isArray(item.tags) ? item.tags.join(', ') : String(item.tags || '');
   const hasImagePrompts = images.some(image => 'rawTag' in image || 'negative' in image || 'characterPrompts' in image);
+  const prompts = images.map(image => communityImagePrompts({ tags: item.prompt, negative: item.negative,
+    characterPrompts: item.characterPrompts || [] }, image));
   const promptScope = images.length < 2 ? '' : hasImagePrompts ? '（第 1 张，未单独填写的图共用）' : '（整组共用）';
   const heading = `
     <div class="detail-head">
@@ -53,8 +56,8 @@ export function renderCommunityDetail(item) {
     <div class="review-signals">${reviewSignals(item).map(signal => `<span class="badge ${signal.tone}">${escHtml(signal.text)}</span>`).join('')}</div>
     ${renderModerationDetail(item)}
     ${hasImagePrompts ? `<details class="review-image-prompts"><summary>逐图提示词</summary>${images.map((image, i) =>
-      `<p><b>图 ${i+1} · ${escHtml(image.model || '模型未识别')}</b></p><pre>${escHtml([image.rawTag, image.negative && '负面 · ' + image.negative,
-      ...(image.characterPrompts || []).map(char => [char.label, char.prompt, char.negative && '负面 · ' + char.negative].filter(Boolean).join('\n'))].filter(Boolean).join('\n'))}</pre>`).join('')}</details>` : ''}
+      `<p><b>图 ${i+1} · ${escHtml(image.model || '模型未识别')}</b></p><pre>${escHtml([prompts[i].tags, prompts[i].negative && '负面 · ' + prompts[i].negative,
+      ...prompts[i].characterPrompts.map(char => [char.label, char.prompt, char.negative && '负面 · ' + char.negative].filter(Boolean).join('\n'))].filter(Boolean).join('\n'))}</pre>`).join('')}</details>` : ''}
     <form class="editor-form" id="editorForm">
       <div class="field-row">
         ${field('标题', 'editTitle', 'input', item.title || '', '不填自动生成')}
@@ -348,7 +351,8 @@ if (typeof document !== 'undefined') {
    verified:false 的参数标注来自投稿端浏览器（服务端 CPU 配额解不了全图像素），
    打开详情时在审核端浏览器用同一套识别核心对存储的原图复检，并把结论写回记录：
    检出 → verified:true；未检出 → 移除标注（公开页徽标随之消失）。 */
-const paramsChecked = new Set(); // `${id}:${index}`，成功复检过的本会话不重跑
+const paramsChecked = new Set();
+let paramsSession = 0;
 let paramsRecheckErrorHandler = null;
 
 export function setParamsRecheckErrorHandler(handler) {
@@ -356,35 +360,47 @@ export function setParamsRecheckErrorHandler(handler) {
 }
 
 export function resetParamsRecheckMemo() {
+  paramsSession++;
   paramsChecked.clear();
 }
 
-export function verifyPendingParams(item) {
+export function verifyPendingParams(item, isCurrent = () => true) {
   if (isCatalogItem(item) || !Array.isArray(item?.images)) return;
-  for (const image of item.images) {
-    const index = Number(image && image.index || 0);
-    if (!image || !image.params || image.params.verified || image.params.tampered || !image.origKey) continue;
-    const memoKey = `${item.id}:${index}`;
-    if (paramsChecked.has(memoKey)) continue;
-    paramsChecked.add(memoKey);
-    recheckImageParams(item, image, index).catch(error => {
-      if (error?.unauthorized) {
-        paramsRecheckErrorHandler?.(error);
-        return;
-      }
-      paramsChecked.delete(memoKey); // 失败允许下次打开时重试
-      console.warn('隐写参数复检失败', error);
-    });
-  }
+  const session = paramsSession;
+  const memo = JSON.stringify([item.id, item.reviewVersion, item.images.map(image => image?.origKey)]);
+  if (paramsChecked.has(memo)) return;
+  paramsChecked.add(memo);
+  const current = () => session === paramsSession && isCurrent();
+  return recheckImageParams(item, current).then(() => {
+    if (session === paramsSession) paramsChecked.delete(memo);
+  }).catch(error => {
+    if (session !== paramsSession) return;
+    if (error?.unauthorized) return paramsRecheckErrorHandler?.(error);
+    paramsChecked.delete(memo);
+    if (error.name !== 'AbortError') console.warn('隐写参数复检失败', error);
+  });
 }
 
-async function recheckImageParams(item, image, index) {
-  const blob = await fetchCommunityAsset(image.origKey);
-  const found = await readImageParams(blob);
-  const params = found ? { source: found.source, via: found.via, verified: true, ...(found.derived && { derived: found.derived }) } : null;
-  await mutateCommunity('params', { id: item.id, imageIndex: index, params });
-  image.params = params; // item 是 state 引用，后续重渲染直接生效
-  updateParamsBadgeDom(item.id, index, params);
+async function recheckImageParams(item, current) {
+  for (const [index, image] of item.images.entries()) {
+    if (!image?.params || image.params.verified || image.params.tampered || !image.origKey) continue;
+    const { origKey } = image;
+    const version = item.reviewVersion;
+    const same = () => current() && item.reviewVersion === version && item.images[index]?.origKey === origKey;
+    const blob = await fetchCommunityAsset(origKey);
+    if (!same()) return;
+    const found = await readImageParams(blob, { strict: true }).catch(() => undefined);
+    if (!same()) return;
+    if (found === undefined) continue; // 未完成，不得清空标注。
+    const params = found ? { source: found.source, via: found.via, verified: true, ...(found.derived && { derived: found.derived }) } : null;
+    const { item: saved } = await mutateCommunity('params', { id: item.id, imageIndex: index, origKey,
+      expectedReviewVersion: version || '', params, model: found?.model, checkpoint: found?.checkpoint });
+    if (!same() || !saved.reviewVersion || saved.images?.[index]?.origKey !== origKey) return;
+    item.reviewVersion = saved.reviewVersion;
+    item.images[index] = saved.images[index];
+    item.model = saved.model;
+    updateParamsBadgeDom(item.id, index, saved.images[index].params);
+  }
 }
 
 function updateParamsBadgeDom(itemId, index, params) {

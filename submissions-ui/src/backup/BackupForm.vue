@@ -28,5 +28,15 @@ defineProps({ model: Object, actions: Object });
       </div>
     </dl>
   </section>
+  <section v-for="item in model.guestRecoveries" :key="item.index" class="favorites-backup-section">
+    <div class="favorites-backup-section-heading">
+      <div>
+        <h3>原游客收藏</h3>
+        <p>{{ item.date }} 注销账号时超出合并上限，已单独保留 {{ item.items }} 条收藏和 {{ item.folders }} 个夹。</p>
+      </div>
+      <button class="panel-action favorites-backup-secondary" type="button" :disabled="model.busy"
+        :id="'favoritesGuestExport' + item.index" @click="actions.exportGuest(item)">导出游客 JSON</button>
+    </div>
+  </section>
   <ImportSection :model="model" :actions="actions" />
 </template>

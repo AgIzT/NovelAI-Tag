@@ -1,7 +1,8 @@
 /* 同一个遮罩只占一层历史。账号与同步留在原生入口，首次打开才下载 Vue。 */
 import { bindBackdropDismiss, closeMask, configureMask, openMask, trapFocus } from './modal.js';
 import { animateUi } from './ui-motion.js';
-import { pageVersion, toastLoadFailure } from './page-version.js';
+import { toastLoadFailure } from './page-version.js';
+import { loadVuePanel } from './vue-panel.js';
 import { isAccountModalStylesReady, loadAccountModalStyles, revealWhenStylesReady } from './lazy-styles.js';
 
 const screens = {
@@ -59,7 +60,7 @@ export function createAccountDialog(actions) {
     mask.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return trapFocus(event, mask);
       event.stopPropagation();
-      if (event.isComposing) return;
+      if (event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       if (!active?.locked) (active?.onEscape || close)();
     });
@@ -90,11 +91,16 @@ export function createAccountDialog(actions) {
     async function load() {
       if (!current()) return;
       try {
-        await stylesReady;
-        if (!current()) return;
         if (!module) {
           loading();
-          module = await import('../community/generated/account.js');
+          const [panelModule] = await Promise.all([
+            loadVuePanel(() => import('../community/generated/account.js')),
+            stylesReady,
+          ]);
+          if (!current()) return;
+          module = panelModule;
+        } else {
+          await stylesReady;
           if (!current()) return;
         }
         label(title);
@@ -123,14 +129,16 @@ export function createAccountDialog(actions) {
         loading(load);
         panel.querySelector('[data-account-retry]').focus({ preventScroll: true });
         // 旧标签页的带指纹脚本可能已过保留期。沿用主站的换版提示，不自动刷新。
-        if (pageVersion()) void toastLoadFailure(error, '暂时无法加载账号面板，请重试');
+        void toastLoadFailure(error);
       }
     }
     void load();
     if (!mask.classList.contains('show')) {
       mask.classList.remove('is-stacked');
       revealWhenStylesReady(mask, isAccountModalStylesReady, () => stylesReady);
-      openMask(mask, document.activeElement, { historyMode });
+      const opener = document.activeElement;
+      const fallback = document.getElementById('moreBtn');
+      openMask(mask, opener && opener !== document.body && opener.getClientRects().length ? opener : fallback, { historyMode });
     }
   }
 

@@ -27,7 +27,7 @@ ACCOUNT = {'id': 'composer-account', 'emailMasked': 'dr***@example.org', 'uid': 
 account_signed_in = False
 ACCOUNT_WORKS = {'remote-only'}
 CLAIMS = []
-ADMIN = [dict(fixture_entry(n, f'快审样本 {n}'), status='pending', codexConsentVersion=1, codexConsentAt=123)
+ADMIN = [dict(fixture_entry(n, f'快审样本 {n}'), status='pending', reviewVersion='r1', codexConsentVersion=1, codexConsentAt=123)
          for n in (2, 3, 4)]
 REVIEWS = []
 REVIEW_ASSETS = []
@@ -76,7 +76,7 @@ class Server(Handler):
         if path == '/api/admin/community/stats':
             rows = [*ADMIN, HISTORICAL]
             counts = {s: sum(row['status'] == s for row in rows) for s in ('pending', 'approved', 'rejected')}
-            return self.reply({'previewCatalog': True, 'counts': counts, 'categories': {}, 'images': 3, 'total': len(rows)})
+            return self.reply({'ok': True, 'previewCatalog': True, 'counts': counts, 'categories': {}, 'images': 3, 'total': len(rows)})
         if path == '/api/admin/community':
             status = parse_qs(urlparse(self.path).query).get('status', ['pending'])[0]
             rows = [row for row in ADMIN if row['status'] == status]
@@ -186,17 +186,26 @@ class Server(Handler):
                 assert data['action'] == 'moveCategory' and data['status'] == 'approved'
                 rows = [row for row in ADMIN if row['status'] == 'approved']
                 assert set(data['ids']) == {row['id'] for row in rows}
+                assert data['expectedReviewVersions'] == {row['id']: row['reviewVersion'] for row in rows}
                 for row in rows:
                     row['category'] = [data['category']]
+                    row['reviewVersion'] = 'r' + str(int(row['reviewVersion'][1:]) + 1)
                 REVIEWS.append(data)
-                return self.reply({'ok': True, 'succeeded': [{'id': row['id'], 'item': row} for row in rows]})
+                return self.reply({'ok': True, 'succeeded': [{'id': row['id'], 'item': row} for row in rows], 'failed': []})
             if action == 'topic':
                 if data['revision'] != TOPIC['revision']:
                     return self.reply({'error': '话题刚被修改'}, status=409)
                 TOPIC = dict(data, revision='revision-1')
                 return self.reply({'ok': True, 'topic': TOPIC})
             item = next(row for row in ADMIN if row['id'] == data['id'])
-            item.update(data.get('edits', {}))
+            assert data['expectedReviewVersion'] == item['reviewVersion']
+            item['reviewVersion'] = 'r' + str(int(item['reviewVersion'][1:]) + 1)
+            edits = data.get('edits', {})
+            item.update({k: v for k, v in edits.items() if k != 'editFirstImagePrompts'})
+            if edits.get('editFirstImagePrompts'):
+                for name, prop in [('prompt', 'rawTag'), ('negative', 'negative')]:
+                    if name in edits:
+                        item['images'][0][prop] = edits[name]
             item['status'] = {'approve': 'approved', 'reject': 'rejected'}.get(action, item['status'])
             REVIEWS.append(dict(data, action=action))
             return self.reply({'ok': True, 'item': item})
@@ -344,7 +353,10 @@ def main(out=OUT):
         click('#subGo')
         wait_for(cdp, "!document.querySelector('#subSuccess').hidden", 'batch retry success')
         assert len(POSTS) == 3 and len(JOB) == 2 and POSTS[1]['requestKey'] == POSTS[2]['requestKey'] != POSTS[0]['requestKey']
-        assert 'allowCodex' not in POSTS[0] and POSTS[0]['consent'] == '1' and POSTS[0]['submitter'] == '' and POSTS[0]['authorUrl'] == '' and POSTS[0]['anonymous'] == '0'
+        # 首批两张及失败重试都在登录之前。游客显式匿名，认领后再按当前账号资料显示公开署名。
+        assert all('allowCodex' not in post and post['consent'] == '1' and post['submitter'] == ''
+                   and post['authorUrl'] == '' and post['anonymous'] == '1' and post['expectedUserId'] == ''
+                   for post in POSTS[:3])
         assert json.loads(POSTS[0]['imagesMeta'])[0]['characterPrompts'][1]['negative'] == 'second uc'
         assert POSTS[1]['prompt'] == 'landscape 2 edited' and POSTS[1]['category'] == '构图动作' and POSTS[0]['model'] == 'NAI v4.5'
         click('#subSuccess [data-my-submissions-open]')
@@ -507,9 +519,16 @@ def main(out=OUT):
         settle(cdp)
         assert cdp.eval("!document.querySelector('#accountDialog.show')"), 'late merge preview must not reopen dismissed dialogue'
         seed_files()
-        for index in range(3):
-            assert image_event('body', 'paste', index)
+        # 在面板首次加载前连续收到三次粘贴，不能让第一张打开的历史层吞掉后两张。
+        assert cdp.eval("""[0, 1, 2].every(i => {
+            const data = new DataTransfer();
+            data.items.add(fixtureFiles[i]);
+            const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data });
+            document.body.dispatchEvent(event);
+            return event.defaultPrevented;
+        })""")
         wait_for(cdp, "document.querySelectorAll('#submitMask.show .sub-preview').length===3", 'three-image batch')
+        assert cdp.eval("history.state.layers.filter(layer => layer.id === 'submitMask').length === 1")
         click('[data-mode=batch]')
         fill('[data-batch-index="1"] [data-batch-field=prompt]', 'fixture rejects this work')
         click('#subAnonymous')
@@ -630,6 +649,7 @@ def main(out=OUT):
         assert REVIEWS[-1]['edits']['featured'] and REVIEWS[-1]['edits']['nsfw']
         edits = REVIEWS[-1]['edits']
         assert edits['editFirstImagePrompts'] and edits['coverIndex'] == 1 and edits['negative'] == '' and 'prompt' not in edits
+        assert ADMIN[0]['images'][0]['negative'] == '' and ADMIN[0]['images'][1]['rawTag'] == 'second image detail'
         key('r')
         wait_for(cdp, "document.querySelector('#reviewRejectBox').open", 'reject reason')
         fill('#reviewRejectReason', '请补全提示词后重投')

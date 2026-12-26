@@ -82,6 +82,8 @@ try {
   state.allowNsfw = false;
   state.allowR18g = false;
   state.codexes.push({ id: 'other-codex', title: 'Other Codex' });
+  state.codex.entries = [{ id: 'same-id', title: 'Right book' }];
+  state.browseCodex = { id: 'other-codex', entries: [{ id: 'same-id', title: 'Other book' }] };
   state.recentEntries = [
     { codexId: 'other-codex', entryId: 'same-id', title: 'Other book', path: [], thumb: 'other.jpg', access: {} },
     { codexId: 'test-codex', entryId: 'same-id', title: 'Right book', path: [], thumb: 'right.jpg', access: {} },
@@ -94,6 +96,7 @@ try {
     '收藏视图只记了入口法典，按词条 ID 取最近一条',
   );
   state.codexes.pop();
+  state.browseCodex = null;
   state.recentEntries = [];
 
   // 历史记录即使是旧 shape，也必须从法典元数据、rating / level 与 string path
@@ -128,7 +131,7 @@ try {
   assert.equal(entrySnapshot.access.nsfw, true);
   assert.equal(historyModule.isHistoryItemLocked(entrySnapshot), 'nsfw');
 
-  assert.doesNotThrow(() => historyModule.recordRecentEntry({
+  await assert.doesNotReject(async () => historyModule.recordRecentEntry({
     id: 'entry-1',
     title: 'Entry One',
     path: ['Category'],
@@ -242,6 +245,36 @@ try {
     assert.equal(options.urlState.codex, 'artist_nai45_strings');
     assert.deepEqual(options.urlState.path, ['W.O.F_画风']);
   }
+  // 另一页清空后，迟到的 storage 事件到达前也不能写回清空前的列表。
+  const stored = new Map();
+  globalThis.localStorage = {
+    getItem: key => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, value),
+    removeItem: key => stored.delete(key),
+  };
+  const { RECENT_STORAGE_KEY } = await import('../site/assets/app/state.js');
+  const readRecent = () => JSON.parse(stored.get(RECENT_STORAGE_KEY)).map(item => item.entryId);
+  state.codex = { id: 'book', title: 'Book', entries: [] };
+  state.codexes = [state.codex];
+  state.recentEntries = [];
+  await historyModule.recordRecentEntry({ id: 'one', title: 'one' });
+  assert.deepEqual(readRecent(), ['one']);
+  stored.set(RECENT_STORAGE_KEY, '[]');
+  await historyModule.recordRecentEntry({ id: 'two', title: 'two' });
+  assert.deepEqual(readRecent(), ['two']);
+  const beforeClear = historyModule.recentClearVersion();
+  await historyModule.clearRecentEntries();
+  await historyModule.recordRecentEntry({ id: 'delayed', title: 'delayed' }, beforeClear);
+  assert.deepEqual(readRecent(), [], '清空前开始、清空后到期的灯箱翻页不应再留下记录');
+  await historyModule.recordRecentEntry({ id: 'two', title: 'two' });
+  assert.deepEqual(readRecent(), ['two'], '正常新浏览仍然记录');
+  state.codex.entries = [{ id: 'two', title: 'new', rating: 'nsfw' }];
+  const resume = () => historyModule.recentEntryForBrowse({ codexId: 'book', entryId: 'two' });
+  assert.equal(resume(), null, '旧浏览记录不能展示已改级的词条');
+  state.codex.entries = [{ id: 'two', title: 'new', rating: 'safe' }];
+  assert.equal(resume()?.title, 'new', '历史卡片跟随当前条目');
+  state.codex.entries = [];
+  assert.equal(resume(), null, '来源已下架');
 } finally {
   console.warn = originalWarn;
   globalThis.setTimeout = originalSetTimeout;

@@ -13,31 +13,36 @@ export function dailyReminder(todays) {
     (last.remaining ? `今天还可以投 ${last.remaining} 篇。` : '明天 0 点后可以继续投。');
 }
 
-function saveReceipt(first, body, result) {
+function saveReceipt(first, body, result, deferNotice) {
   const record = { id: result.id, title: body.get('title'), createdAt: Date.now() };
   rememberOwnedRecord(COMMUNITY_SUBMISSIONS_KEY, record);
   if (result.ownerToken) {
     const thumbnail = body.get('nsfw') === '1' || first.nsfw ? '' : first.receiptThumbnail;
     const receipt = { ...record, ownerToken: result.ownerToken, thumbnail };
     first.unlinkedReceipt = result.accountLinked ? null : receipt;
-    first.unsavedReceipt = !saveOwnerRecord(receipt);
+    first.unsavedReceipt = !saveOwnerRecord(receipt, { deferNotice });
   }
   return record;
 }
 
-async function sendOne(p, group, common, expectedUserId, index, total) {
+async function sendOne(p, group, common, expectedUserId, index, total, deferNotice) {
   const split = p.mode === 'batch', first = group[0];
   const entry = split ? first : p.shared;
   const choice = split ? first.returnChoice : p.returnChoice;
   const requestKey = split ? first.requestKey : p.groupKey;
   const retryLabel = p.actionLabel || '提交投稿';
   const frozen = split ? first.frozen : p.frozenGroup;
+  const beforeSend = () => {
+    if ((common.nsfw || frozen?.get('nsfw') === '1') && (!p.zoneOpen || !p.consent)) {
+      throw new Error('NSFW 区设置已变更，请核对分区后重新确认授权');
+    }
+  };
   let body = frozen;
   // 未收到明确结果时，保留原表单、账号和请求键，重试跳过传图。
   if (!body) {
     let sending = false;
     try {
-      await uploadImages(group, { requestKey, expectedUserId, retryLabel,
+      await uploadImages(group, { requestKey, expectedUserId, retryLabel, beforeSend,
         check: today => {
           const left = total - index;
           if (today.remaining >= left) return;
@@ -55,21 +60,23 @@ async function sendOne(p, group, common, expectedUserId, index, total) {
       if (split && sending) first.error = error.message;
       throw error;
     }
+    beforeSend();
     if (!split) p.busyNote = '';
     body = uploadedBody(group, { ...common, title: entry.title || titleFor(first), category: entry.category, requestKey,
       returnSourceIds: choice?.ids });
-    if (expectedUserId !== undefined) body.set('expectedUserId', expectedUserId);
+    body.set('expectedUserId', expectedUserId);
     if (split) first.frozen = body;
     else p.frozenGroup = body;
   }
   try {
+    beforeSend();
     const response = await fetch('/api/submit', { method: 'POST', headers: { 'Idempotency-Key': requestKey }, body })
       .catch(() => { throw new Error(`网络中断了，点「${retryLabel}」重试`); });
     const result = await response.json().catch(() => ({}));
     if (response.ok && result.ok && result.id) {
       for (const item of group) { item.submitted = true; item.frozen = null; item.error = ''; }
       if (result.today) p.todays.push(result.today);
-      return saveReceipt(first, body, result);
+      return saveReceipt(first, body, result, deferNotice);
     }
     // 请求结果不明后不能直接改稿。后台明确图没传完时才解锁，接着补传缺失文件。
     const rejected = typeof result.error === 'string' && response.status >= 400 && response.status < 500 &&
@@ -77,6 +84,10 @@ async function sendOne(p, group, common, expectedUserId, index, total) {
     if ((!frozen && rejected) || result.code === 'UPLOAD_INCOMPLETE') {
       if (split) first.frozen = null;
       else p.frozenGroup = null;
+    }
+    if (result.code === 'NSFW_CLOSED') {
+      p.zoneOpen = false;
+      p.consent = false;
     }
     if (result.code === 'UPLOAD_INCOMPLETE') throw new Error(`图片还没传完，点「${retryLabel}」继续上传`);
     throw new Error(result.error || `提交没成功，点「${retryLabel}」重试`);
@@ -90,18 +101,22 @@ export async function sendDraft(p, { account, nsfw, onSubmitted, onReturnFeedbac
   if (p.busy || p.parsing || !p.files.length) return false;
   const current = p.generation;
   const jobs = p.mode === 'batch' ? p.files.filter(item => !item.submitted).map(item => [item]) : [p.files.slice()];
+  // 未确认账号时界面承诺匿名。两步都明确要求游客身份，有会话的浏览器须先核对署名。
+  const expectedUserId = account.user?.id || '';
   const common = {
-    anonymous: Boolean(account.user && p.anonymous), comment: p.comment.trim(), tags: p.tags.trim(),
-    consent: p.consent, refEntry: p.context.refEntry, nsfw,
+    anonymous: !expectedUserId || p.anonymous, comment: p.comment.trim(), tags: p.tags.trim(),
+    consent: p.consent, refEntry: p.context.refEntry, nsfw: nsfw || p.zone === 'nsfw',
   };
   p.groupKey ||= crypto.randomUUID();
-  const expectedUserId = account.available ? account.user?.id || '' : undefined;
   for (const item of p.files) item.error = '';
   p.error = '';
   p.busy = true;
+  // 仍逐篇持久化，成功、部分失败或关闭后统一通知角标，避免每篇都重新查全部归属。
+  let notifyReceipts;
+  const deferNotice = notify => { notifyReceipts = notify; };
   try {
     for (const [index, group] of jobs.entries()) {
-      const record = await sendOne(p, group, common, expectedUserId, index, jobs.length);
+      const record = await sendOne(p, group, common, expectedUserId, index, jobs.length, deferNotice);
       const choice = p.mode === 'batch' ? group[0].returnChoice : p.returnChoice;
       if (choice?.shown) onReturnFeedback?.(choice.outcome || 'skip');
       onSubmitted?.(record);
@@ -123,5 +138,6 @@ export async function sendDraft(p, { account, nsfw, onSubmitted, onReturnFeedbac
   } finally {
     p.busy = false;
     p.busyNote = '';
+    notifyReceipts?.();
   }
 }

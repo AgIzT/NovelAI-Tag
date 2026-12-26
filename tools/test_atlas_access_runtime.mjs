@@ -71,11 +71,12 @@ class ImageStub extends ElementStub {
 }
 globalThis.HTMLElement = ElementStub;
 globalThis.Image = ImageStub;
+let detailAccessEvents = 0;
 globalThis.document = {
   activeElement: null,
   documentElement: new ElementStub(),
   body: new ElementStub(),
-  dispatchEvent() {},
+  dispatchEvent(event) { if (event.type === 'community:detail-access') detailAccessEvents++; },
   querySelectorAll: selector => selector === '#lightboxInfo pre' ? pres : [],
 };
 globalThis.window = { scrollY: 0, innerWidth: 1280, innerHeight: 800, setTimeout, clearTimeout, scrollTo() {} };
@@ -126,6 +127,7 @@ $('#lightboxCredit').setAttribute('href', 'https://example.test/private');
 state.lightbox = { entry: restricted, images: restricted.images, index: 0 };
 state.allowNsfw = false;
 assert.equal(lightbox.refreshLightboxAccess(undefined, { scrub: true }), false);
+assert.equal(detailAccessEvents, 1, '受限灯箱被关闭时也必须通知上层投稿编辑器撤下预览');
 assert.equal($('#lightbox').hidden, true);
 assert.equal(state.lightbox.entry, null);
 assert.equal(mainImage.src, '');
@@ -143,6 +145,7 @@ state.allowNsfw = true;
 state.allowR18g = false;
 state.lightbox = { entry: restricted, images: restricted.images, index: 0 };
 assert.equal(lightbox.refreshLightboxAccess(undefined, { scrub: true }), true);
+assert.equal(detailAccessEvents, 2, '仍可见的灯箱同样只派发一次撤权通知');
 assert.equal(state.lightbox.entry, restricted, '仅收回重口权限不能清掉仍获准的 R18 灯箱');
 // 仍获准的灯箱：清场不能掐断它正在下载的原图，否则状态停在「加载中」。
 const keptOriginal = new ImageStub();

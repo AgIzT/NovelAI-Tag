@@ -8,6 +8,7 @@ import {
 import { readRecord, writeRecord, listRecords, storeMode, approvedDuplicateCandidates } from './_store.js';
 import { recordIndexPrefix } from './_record-index.js';
 import { readReviewHintIndex, writeReviewHintIndex, removeReviewHintIndex } from './_community-review-hints.js';
+import { finishWithdrawals, withdrawalState } from './_community-withdrawal.js';
 
 // 投稿字段上限（前后端一致）。图片的张数、原图体积和总体积是旧页面一次传完时用的，
 // 现行上限在 site/assets/community/submission-limits.js。
@@ -715,7 +716,9 @@ export async function rebuildCommunity(env) {
   const aggregateKey = 'community/community.json';
   for (let attempt = 1; attempt <= 3; attempt++) {
     // 必须先读发布版本，再扫描记录；否则旧记录可能配上刚下架后的新 ETag。
-    const previous = await bucket.head(aggregateKey);
+    const [previous, withdrawals] = await Promise.all([
+      bucket.head(aggregateKey), withdrawalState(env).catch(() => null),
+    ]);
     // 兼容旧审核器遗留的状态冲突：作者已撤回的作品不得进入任何公开列表或返图。
     const records = (await listCommunityRecords(env, 'approved')).filter(record => !record.withdrawnAt);
     const log = { event: 'community_rebuild', attempt, approvedCount: records.length, readBatches: Math.ceil(records.length / 20) };
@@ -751,6 +754,7 @@ export async function rebuildCommunity(env) {
     if (written) {
       await Promise.all([
         removeReviewHintIndex(bucket, previous?.customMetadata?.reviewHints),
+        finishWithdrawals(env, withdrawals?.settled),
         invalidateCommunityPublicCache(env),
       ]);
       return data;

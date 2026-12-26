@@ -1,12 +1,13 @@
 import { recordSiteEvent } from './site-analytics.js';
 import {
   closeHistoryLayer,
+  discardHistoryLayer,
   forgetHistoryLayer,
   openHistoryLayer,
   registerHistoryLayer,
 } from './browser-history.js';
 import { FAVORITES_BACKUP_LIMITS, FavoritesBackupError } from './favorites-backup-core.js';
-import { restoreLibraryFavorites, serializeLibraryFavorites } from './favorites-backup-store.js';
+import { exportGuestRecovery, favoritesBackupScope, listGuestRecoveries, restoreLibraryFavorites, serializeLibraryFavorites } from './favorites-backup-store.js';
 import { previewLibraryRestore, normalizeLibrary, parseLibraryBackup } from './favorites-library-core.js';
 import { decodeFavoritesTransfer, encodeFavoritesTransfer } from './favorites-transfer.js';
 import { createPickup, redeemPickup } from './favorites-pickup.js';
@@ -90,6 +91,9 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
   let libraryRevision = 0;
   let session = 0;
   let busy = false, operating = '', migrating = false;
+  const scope = localEdition ? '' : favoritesBackupScope();
+  let retired = false;
+  const currentAccount = () => !retired && (localEdition || (scope !== null && scope === favoritesBackupScope()));
   let refreshAfterWrite = false, unseenPickup = false;
   let corruptRecovery = null;
   let exportedCorruptRaw;
@@ -107,6 +111,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
     return !busy && !noChange() && (!corruptRecovery || (mode === 'replace' && exportedCorruptRaw === corruptRecovery.libraryRaw));
   }
   function paint() {
+    if (retired) return;
     const plan = plans?.[mode];
     render({
       confirmation: pendingReplace?.message || '', confirmWarning,
@@ -115,6 +120,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
         stats: plan.stats, name: selectedFileName || '收藏备份.json', date: formatExportedAt(parsedBackup.exportedAt),
       } : null,
       localEdition, error, status, busy, task: operating, empty, pickup,
+      guestRecoveries: localEdition ? [] : listGuestRecoveries().map(item => ({ ...item, date: formatExportedAt(item.at) })),
       count: corruptRecovery ? '无法读取' : String(count), damaged: Boolean(corruptRecovery),
       noTransfer: empty || Boolean(corruptRecovery), emptyTitle: empty ? '暂无收藏可备份' : '',
     }, actions);
@@ -125,6 +131,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
     ? `${count} 条本地收藏格式异常，已跳过。`
     : '';
   const setBusy = value => {
+    if (retired) return;
     operating = value;
     busy = Boolean(operating || migrating);
     panel.setAttribute('aria-busy', String(busy));
@@ -143,6 +150,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
 
   async function readCurrent() {
     const snapshot = await read();
+    if (!currentAccount()) throw new FavoritesBackupError('ACCOUNT_CHANGED', '账号已更换，请重新打开备份面板。');
     acceptSnapshot(snapshot);
     return snapshot;
   }
@@ -171,6 +179,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
 
   const replaceLayerId = 'favorites-replace-confirm';
   function setConfirmOpen(open) {
+    if (retired) return;
     if (open && (!pendingReplace || !visible())) return;
     replaceConfirm.hidden = !open;
     replaceBackground.forEach(element => { element.inert = open; });
@@ -182,7 +191,13 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
 
   registerHistoryLayer(replaceLayerId, {
     isOpen: () => !replaceConfirm.hidden,
-    open: () => setConfirmOpen(true),
+    open: () => {
+      if (!currentAccount() || !visible() || !pendingReplace || mode !== 'replace' || pendingReplace.backup !== parsedBackup) {
+        discardHistoryLayer(replaceLayerId);
+        return;
+      }
+      setConfirmOpen(true);
+    },
     close: () => setConfirmOpen(false),
   });
 
@@ -360,7 +375,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
   }
 
   async function restore({ plan: previewPlan, backup, recoveryRaw }) {
-    if (!previewPlan || busy || !visible()) return;
+    if (!previewPlan || busy || !visible() || !currentAccount()) return;
     if (recoveryRaw !== undefined && exportedCorruptRaw !== recoveryRaw) {
       confirmWarning = recoveryRaw !== corruptRecovery?.libraryRaw
         ? '当前收藏数据已改变，请返回检查最新收藏。'
@@ -373,10 +388,11 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
     setBusy('restore');
     try {
       const { result, plan } = await restoreLibraryFavorites({
-        backup, mode: previewPlan.mode, codexes: await resolveCodexes(), preserveCommunity: localEdition,
+        backup, mode: previewPlan.mode, codexes: await resolveCodexes(), preserveCommunity: localEdition, stillCurrent: currentAccount,
         ...(recoveryRaw === undefined ? {} : { expectedCorruptRaw: recoveryRaw }),
         ...(previewPlan.mode === 'replace' ? { expectedReplaceReview: previewPlan.replaceReview } : {}),
       });
+      if (!currentAccount()) return;
       corruptRecovery = null;
       exportedCorruptRaw = undefined;
       clearPlan();
@@ -393,6 +409,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
       }
       if (visible()) closeButton.focus({ preventScroll: true });
     } catch (e) {
+      if (!currentAccount()) return;
       error = friendlyError(e);
       if (e.code === 'REPLACE_PLAN_CHANGED' && e.details?.current) {
         parsedBackup = backup;
@@ -404,13 +421,13 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
       }
       if (!replaceConfirm.hidden) confirmWarning = error;
     } finally {
-      if (refreshAfterWrite && visible()) {
+      if (refreshAfterWrite && visible() && currentAccount()) {
         setBusy('refresh');
         try { await refreshCounts(); } catch (e) { error = friendlyError(e); }
       }
       refreshAfterWrite = false;
       setBusy('');
-      if (visible() && !replaceConfirm.hidden) byId('favoritesReplaceBack').focus();
+      if (visible() && !replaceConfirm.hidden && currentAccount()) byId('favoritesReplaceBack').focus();
     }
   }
 
@@ -427,7 +444,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
   }
 
   async function runTask(name, work) {
-    if (busy || !visible()) return;
+    if (busy || !visible() || !currentAccount()) return;
     error = status = '';
     setBusy(name);
     try {
@@ -446,6 +463,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
     return runTask('json', async () => {
       const codexes = await resolveCodexes();
       const current = await readCurrent();
+      if (!currentAccount()) return;
       if (corruptRecovery) {
         const recovery = localEdition ? { ...corruptRecovery, communityRaw: null } : corruptRecovery;
         downloadJson(JSON.stringify(recovery, null, 2), { recovery: true });
@@ -464,6 +482,15 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
     });
   }
 
+  function exportGuest(target) {
+    return runTask('json', async () => {
+      const codexes = await resolveCodexes();
+      if (!currentAccount() || !visible()) return;
+      downloadJson(exportGuestRecovery(target, { codexes }));
+      setStatus('已导出原游客收藏，可在下方选择此 JSON 备份恢复。');
+    });
+  }
+
   async function buildTransferText() {
     const codexes = await resolveCodexes();
     const current = await readCurrent();
@@ -477,7 +504,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
 
   async function copyText(trigger) {
     const turn = session;
-    const canWrite = () => visible() && turn === session;
+    const canWrite = () => visible() && turn === session && currentAccount();
     return runTask('text', async () => {
       const built = await buildTransferText();
       if (!built) return;
@@ -500,7 +527,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
     if (!pickup || busy || localEdition) return;
     const code = pickup.code;
     const turn = session;
-    const canWrite = () => visible() && code === pickup?.code && turn === session;
+    const canWrite = () => visible() && code === pickup?.code && turn === session && currentAccount();
     const result = await writeClipboardText(code, { canWrite });
     if (!canWrite()) return;
     if (result.ok) setStatus('取件码已复制。');
@@ -512,8 +539,9 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
     pickup = null;
     await runTask('create', async () => {
       const built = await buildTransferText();
-      if (!built) return;
+      if (!built || !currentAccount()) return;
       const result = await createPickup(built.transfer);
+      if (!currentAccount()) return;
       pickup = { code: result.code, expiry: formatPickupExpiry(result.expiresAt) };
       const { current } = built;
       setStatus(`取件码已生成：收藏 ${current.atlasKeys.length} 条，收藏夹 ${current.library.folders.length} 个。${skippedStatus(current.skippedCount)}`);
@@ -528,10 +556,12 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
     await runTask('redeem', async () => {
       if (!source.trim()) { setError('输入取件码后再取件。'); return; }
       const { code, payload } = await redeemPickup(source);
+      if (!currentAccount()) return;
       input.value = '';
-      await prepareImportText(await decodeFavoritesTransfer(payload), `取件码 ${code}`);
+      const text = await decodeFavoritesTransfer(payload);
+      if (currentAccount()) await prepareImportText(text, `取件码 ${code}`);
     });
-    if (!visible()) return;
+    if (!visible() || !currentAccount()) return;
     if (error && !plans) {
       input.focus();
       shakeInvalid(input);
@@ -576,13 +606,31 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
   }
 
   const actions = {
-    createCode, copyCode, redeem, copyText, exportJson, importFile, importText, selectMode, requestRestore,
+    createCode, copyCode, redeem, copyText, exportJson, exportGuest, importFile, importText, selectMode, requestRestore,
     goBack() { if (!busy) hideConfirm(); },
     confirm() { if (pendingReplace && !replaceConfirm.hidden) return restore(pendingReplace); },
   };
 
   return {
     open, blockClose, status: setStatus, error: setError, refresh: refreshCounts,
+    retire() {
+      // 关闭后可恢复取件结果仅限原会话。换号时清空表单、取件码和预案，迟到的任务不再绘制。
+      session++;
+      libraryRevision++;
+      cancelPreview();
+      clearPlan();
+      pickup = corruptRecovery = null;
+      exportedCorruptRaw = undefined;
+      status = error = '';
+      count = 0; empty = true;
+      if (!replaceConfirm.hidden) { setConfirmOpen(false); discardHistoryLayer(replaceLayerId); }
+      for (const id of ['favoritesImportFile', 'favoritesImportText', 'favoritesPickupInput']) {
+        const input = byId(id);
+        if (input) input.value = '';
+      }
+      setBusy('');
+      retired = true;
+    },
     loading() {
       if (operating === 'opening') return;
       clearPlan();

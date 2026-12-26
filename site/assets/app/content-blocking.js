@@ -5,6 +5,7 @@ import { atlasFavoriteStorageKeys, canonicalizeAtlasStorageKey, createCodexLooku
 import { createStorageCoordinator, writeStorageTransaction } from './storage-coordinator.js';
 import {
   STYLE_CODEX_ID, artistOf, artistNameOf, artistStylesVersion, loadArtistStyles, mayHaveStyle, styleBookEntry,
+  subscribeArtistStyles,
 } from './artist-style.js';
 import {
   BLOCKING_STORAGE_KEY, BLOCKING_WORD_LIMIT, BLOCKING_ENTRY_LIMIT,
@@ -16,6 +17,8 @@ export const BLOCKING_LOCK_KEY = BLOCKING_STORAGE_KEY + ':lock';
 export const BLOCKING_SIGNAL_KEY = BLOCKING_STORAGE_KEY + ':signal';
 const coordinator = createStorageCoordinator({ lockKey: BLOCKING_LOCK_KEY, signalKey: BLOCKING_SIGNAL_KEY });
 let preferences = normalizeBlockingPreferences(null);
+let readError = '';
+let installedRaw;
 let compiled = [];
 let hiddenKeys = new Set();
 const migratingSources = new Set(ATLAS_FAVORITE_OWNER_MIGRATIONS.map(rule => rule.sourceCodexId));
@@ -47,9 +50,8 @@ function install(value, prepared) {
   revision++;
 }
 
-// 画风资料迟到时，一条隐藏记录可能开始覆盖整位画师的其它例图。
 export function blockingRevision() {
-  return revision + artistStylesVersion();   // 两个数都只增不减，和不会重复
+  return revision;
 }
 
 /* v5 画师词典一位画师只出一张卡，屏蔽也按画师算：清单里记着这位画师的任意一张例图，
@@ -76,10 +78,11 @@ function isArtistHidden(entry) {
   return hiddenArtists.size > 0 && hiddenArtists.has(artistOf(entry));
 }
 
-function readPreferences(storage) {
+function readPreferences(storage, skipUnchanged = false) {
   let raw;
   try { raw = storage.getItem(BLOCKING_STORAGE_KEY); }
   catch { return { error: '屏蔽清单无法读取：浏览器不允许本站读取数据，在浏览器设置里允许后重试' }; }
+  if (skipUnchanged && raw === installedRaw && !readError) return { ok: true, unchanged: true };
   if (raw === null) return { ok: true, raw, next: normalizeBlockingPreferences(null) };
   let value;
   try { value = JSON.parse(raw); }
@@ -101,17 +104,26 @@ function readPreferences(storage) {
   return { ok: true, raw, next: normalizeBlockingPreferences(value) };
 }
 
-export function loadContentBlocking() {
+export function loadContentBlocking({ notify = false, skipUnchanged = false } = {}) {
   let result;
-  try { result = readPreferences(localStorage); }
+  try { result = readPreferences(localStorage, skipUnchanged); }
   catch { result = { error: '屏蔽清单无法读取：浏览器不允许本站读取数据，在浏览器设置里允许后重试' }; }
-  if (result.ok) install(result.next);
+  if (result.unchanged) return result;
+  const previousError = readError;
+  readError = result.error || '';
+  // 未知版本或坏数据不覆盖已核实的规则，也不能把首次读失败伪装成空清单。
+  if (result.ok) {
+    installedRaw = result.raw;
+    install(result.next);
+  }
+  if (notify && (result.ok || previousError !== readError)) notifyListeners();
   return result;
 }
 
 // 结果栏只关心是否有规则，换书和搜索时无需归并画师、复制整份隐藏清单。
 export function getBlockingStatus() {
-  return { enabled: preferences.enabled, hasRules: Boolean(preferences.words.length || preferences.entries.length) };
+  return { enabled: preferences.enabled, hasRules: Boolean(preferences.words.length || preferences.entries.length),
+    ...(readError && { error: readError }) };
 }
 
 export function getBlockedWords() {
@@ -136,12 +148,30 @@ export function subscribeContentBlocking(listener) {
   return () => listeners.delete(listener);
 }
 
+function notifyListeners() {
+  for (const listener of listeners) {
+    try { listener(); } catch (error) { console.warn('[content-blocking] 订阅者出错', error); }
+  }
+}
+
+subscribeArtistStyles(() => {
+  if (!preferences.enabled || !hiddenKeys.size) return;
+  // 画风资料迟到时只有画师记录的覆盖范围会变。无关的加载不能拦掉正在拖动的素材。
+  for (const key of hiddenKeys) {
+    if (key.startsWith(STYLE_CODEX_ID + ':')) {
+      revision++;
+      notifyListeners();
+      return;
+    }
+  }
+});
+
 export function receiveBlockingStorage(event) {
   try {
     if (event.storageArea !== localStorage || (event.key !== null && event.key !== BLOCKING_STORAGE_KEY)) return;
   } catch { return; }
   if (event.key === null || event.newValue === null) coordinator.release();
-  if (loadContentBlocking().ok) listeners.forEach(listener => listener());
+  loadContentBlocking({ notify: true, skipUnchanged: true });
 }
 
 function matchWord(entry, rules, matches) {
@@ -168,24 +198,26 @@ async function save(apply) {
   const prepared = await prepareWords(apply(preferences).next);
   const result = await coordinator.run((storage, fence) => {
     const read = readPreferences(storage);
-    if (!read.ok) return { ok: false, ...read };
+    if (!read.ok) return { ok: false, reason: 'read', ...read };
     const changed = apply(read.next);
     if (changed.error) return { ok: false, ...changed };
     const next = normalizeBlockingPreferences(changed.next);
+    const raw = JSON.stringify(next);
     const saved = writeStorageTransaction(storage, [
-      { key: BLOCKING_STORAGE_KEY, value: JSON.stringify(next) },
+      { key: BLOCKING_STORAGE_KEY, value: raw },
       { key: BLOCKING_SIGNAL_KEY, value: JSON.stringify({
         rev: ++sequence, ...(fence ? { epoch: fence.epoch, nonce: fence.nonce } : {}),
       }) },
     ]);
     if (!saved.ok) return saved;
+    readError = '';
+    installedRaw = raw;
     install(next, prepared);
-    for (const listener of listeners) {
-      try { listener(); } catch (error) { console.warn('[content-blocking] 订阅者出错', error); }
-    }
+    notifyListeners();
     return { ok: true, written: true, key: changed.key, artist: changed.artist };
   });
   if (!result.ok) {
+    if (result.reason === 'read') loadContentBlocking({ notify: true, skipUnchanged: true });
     const error = typeof result.error === 'string' ? result.error
       : result.reason === 'lock' ? '另一个标签页正在修改屏蔽清单，重试一次'
         : result.reason === 'rollback' ? '屏蔽清单未保存，刷新页面检查清单后重试'

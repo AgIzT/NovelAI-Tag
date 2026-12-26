@@ -37,9 +37,12 @@ async page => {
         body.append('images',png,'b.png');
         const result = await (await fetch('/api/submit',{method:'POST',body})).json();
         if(!result.id) throw Error(result.error);
+        const list = await (await fetch('/api/admin/community?status=pending', { headers: { Authorization: 'Bearer community-demo' } })).json();
+        const expectedReviewVersion = list.items.find(item => item.id === result.id)?.reviewVersion;
+        if (!expectedReviewVersion) throw Error('没有读到演示投稿的审阅版本');
         const res = await fetch('/api/admin/community/' + (rejected?'reject':'approve'),{
           method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer community-demo'},
-          body:JSON.stringify({id:result.id,publicReason:'请核对第二张图的提示词'})});
+          body:JSON.stringify({id:result.id,expectedReviewVersion,publicReason:'请核对第二张图的提示词'})});
         if(!res.ok) throw Error('本机预览库审核失败');
         localStorage.setItem('fadian-community-owner-v1:'+result.id,JSON.stringify({
           id:result.id,ownerToken:result.ownerToken,createdAt:Date.now(),title:'落日下的海湾',

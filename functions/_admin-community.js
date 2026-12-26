@@ -17,9 +17,16 @@ import { attachAdminAuthors } from './_account-submissions.js';
 import { assertNotMergeLocked } from './_community-merge.js';
 import { isKnownModel } from '../site/assets/community/constants.js';
 
-// 返回给后台的条目带上当前署名：账号资料同步的作者显示账号名，注销中的转匿名（与旧审核页一致）。
-async function adminItem(env, record, status) {
-  return (await attachAdminAuthors(env, [toAdminEntry(env, record, status)]))[0];
+// 审核只认读到正文时的版本。R2 旧目录还没有 revision，首次写入才迁到权威记录的第 1 版。
+export const reviewVersion = row => row.revision ? 'r' + row.revision : 'legacy:' + row.etag;
+
+// 条件写成功一定递增一次。不能另查最新版本并把它配到这次提交的旧正文上。
+async function adminItem(env, record, status, found, written = true) {
+  const item = toAdminEntry(env, record, status);
+  item.reviewVersion = written ? reviewVersion({ revision: Number(found.revision || 0) + 1 }) : reviewVersion(found);
+  // 老式 R2 重审稿可能要先独立补写公开历史，此次操作多跨一版。只在本次管理回执说明。
+  if (found.reviewMigratedFrom) item.reviewMigratedFrom = found.reviewMigratedFrom;
+  return (await attachAdminAuthors(env, [item]))[0];
 }
 
 // 署名跟随账号资料或已转匿名时，后台改署名、主页的那两项不生效，其余照改。
@@ -61,6 +68,14 @@ function editSummary(edits) {
 
 // 跑一个投稿动作并留痕。出错照旧抛出带 status 的错误，由路由转成响应。
 export async function runCommunityMutation(env, action, body = {}) {
+  // 两代人工后台共用同一个入口。旧页面漏传版本时，绝不能默认同意当前正文。
+  const operation = action === 'batch' ? cleanLine(body.action, 40) : action;
+  const restorePublic = operation === 'restore' && cleanLine(body.targetStatus || body.toStatus, 20) === 'approved';
+  if (operation === 'approve' || operation === 'publish' || restorePublic) {
+    if (!(action === 'batch' ? body.expectedReviewVersions : body.expectedReviewVersion)) {
+      throw httpError('缺少审阅版本，请刷新后重新确认', 409);
+    }
+  }
   const data = await mutate(env, action, body);
   await logMutation(env, action, body, data);
   return data;
@@ -103,7 +118,7 @@ async function logMutation(env, action, body, data) {
   if (action === 'reject' && cleanLine(body.publicReason, 200)) summary += `：${cleanLine(body.publicReason, 200)}`;
   if (action === 'unpublish' && cleanLine(body.reason || body.adminNote, 200)) summary += `：${cleanLine(body.reason || body.adminNote, 200)}`;
   if (action === 'moveCategory' || action === 'updateCategory') summary = `移动「${title}」到「${(item.category || [])[0] || ''}」`;
-  if (action === 'update' && editSummary(body.edits)) summary += `：${editSummary(body.edits)}`;
+  if (editSummary(body.edits)) summary += `：${editSummary(body.edits)}`;
   await logOp(env, { action, target: id, summary });
 }
 
@@ -132,12 +147,16 @@ async function mutate(env, action, body, operation) {
 
 // 审核端隐写复检结果落库：params=null 表示复检未检出、移除标注；否则覆盖为复检结论
 async function updateImageParams(env, body, operation) {
-  const found = await requireItem(env, body.id, statusSearch(body.status), operation);
-  const index = Math.floor(Number(body.imageIndex));
+  const found = await requireItem(env, body.id, statusSearch(body.status), operation, body);
+  const index = body.imageIndex;
   const images = found.record.images || [];
-  if (!Number.isFinite(index) || index < 0 || index >= images.length) throw httpError('图片序号无效');
+  if (!Number.isInteger(index) || index < 0 || index >= images.length) throw httpError('图片序号无效');
   // 机审核出原图被改过的图不收复检结论：读得出参数也不能再标回已验证。
-  if (images[index].params?.tampered) return { action: 'params', item: await adminItem(env, found.record, found.status) };
+  if (images[index].params?.tampered) return { action: 'params', item: await adminItem(env, found.record, found.status, found, false) };
+  if (!body.expectedReviewVersion || !images[index].origKey || body.origKey !== images[index].origKey) {
+    throw httpError('图片或投稿版本已变化，请刷新后重新复检', 409);
+  }
+  if (body.params === undefined || (body.params !== null && body.params?.verified !== true)) throw httpError('复检未完成');
   const params = body.params == null ? null : normImageParams(body.params);
   if (body.params != null && !params) throw httpError('参数标注格式无效');
   if (params) {
@@ -145,27 +164,27 @@ async function updateImageParams(env, body, operation) {
     if (isKnownModel(body.model)) setImageModel(found.record, index, body);
   } else {
     delete images[index].params;
-    found.record.perImagePrompts = false;
+    // 逐图提示词也可能由作者手填或由合并生成，单图复检不能撤销整篇的逐图模式。
     // 原图里没有这份参数，跟着它报上来的模型也不算数；作者自己选的留着。
     if (images[index].modelBy !== 'author') setImageModel(found.record, index);
   }
   const saved = await writeCommunityRecord(env, found.status, found.record, found);
   await refreshCommunity(env, operation, found.status === 'approved' || hasPublicHistory(saved));
-  return { action: 'params', item: await adminItem(env, saved, found.status) };
+  return { action: 'params', item: await adminItem(env, saved, found.status, found) };
 }
 
 async function updateItem(env, body, operation) {
-  const found = await requireItem(env, body.id, statusSearch(body.status), operation);
+  const found = await requireItem(env, body.id, statusSearch(body.status), operation, body);
   const result = await applyAdminEdits(env, found.record, body.edits || {});
   if (result.error) throw httpError(result.error);
   result.record.status = found.status;
   const saved = await writeCommunityRecord(env, found.status, result.record, found);
   await refreshCommunity(env, operation, found.status === 'approved' || hasPublicHistory(saved));
-  return { action: 'update', item: await adminItem(env, saved, found.status) };
+  return { action: 'update', item: await adminItem(env, saved, found.status, found) };
 }
 
-async function approveItem(env, body, operation) {
-  const found = await requireItem(env, body.id, ['pending'], operation);
+async function approveItem(env, body, operation, pending) {
+  const found = pending || await requireItem(env, body.id, ['pending'], operation, body);
   const result = await applyAdminEdits(env, found.record, body.edits || {});
   if (result.error) throw httpError(result.error);
   const now = Date.now();
@@ -175,12 +194,13 @@ async function approveItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, true);
-  return { action: 'approve', item: await adminItem(env, record, 'approved') };
+  return { action: 'approve', item: await adminItem(env, record, 'approved', found) };
 }
 
 // 待审、已公开、已下架的稿都能退回，作者看得到退回原因；公开中的退回后从广场撤下。
 async function rejectItem(env, body, operation) {
-  const found = await requireItem(env, body.id, ['pending', 'approved', 'hidden'], operation);
+  const found = await requireItem(env, body.id, ['pending', 'approved', 'hidden'], operation, body);
+  await editBeforeMove(env, found, body.edits);
   const now = Date.now();
   const record = await moveCommunityRecord(env, found, 'rejected', {
     now,
@@ -189,13 +209,13 @@ async function rejectItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, hasPublicHistory(record));
-  return { action: 'reject', item: await adminItem(env, record, 'rejected') };
+  return { action: 'reject', item: await adminItem(env, record, 'rejected', found) };
 }
 
 async function publishItem(env, body, operation) {
-  const found = await requireItem(env, body.id, statusSearch(body.status, ['hidden', 'deleted', 'rejected', 'pending']), operation);
+  const found = await requireItem(env, body.id, statusSearch(body.status, ['hidden', 'deleted', 'rejected', 'pending']), operation, body);
   if (found.record.withdrawnAt) throw httpError('作者已经撤回此投稿', 409);
-  if (found.status === 'pending') return approveItem(env, body, operation);
+  if (found.status === 'pending') return approveItem(env, body, operation, found);
   await assertNotMergeLocked(env, found.record);
   const result = body.edits ? await applyAdminEdits(env, found.record, body.edits) : { record: found.record };
   if (result.error) throw httpError(result.error);
@@ -206,15 +226,16 @@ async function publishItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, true);
-  return { action: 'publish', item: await adminItem(env, record, 'approved') };
+  return { action: 'publish', item: await adminItem(env, record, 'approved', found) };
 }
 
 async function unpublishItem(env, body, operation) {
-  const found = await requireItem(env, body.id, ['approved', 'hidden'], operation);
+  const found = await requireItem(env, body.id, ['approved', 'hidden'], operation, body);
   if (found.status === 'hidden') {
     await refreshCommunity(env, operation, true);
-    return { action: 'unpublish', item: await adminItem(env, found.record, 'hidden') };
+    return { action: 'unpublish', item: await adminItem(env, found.record, 'hidden', found, false) };
   }
+  await editBeforeMove(env, found, body.edits);
   const now = Date.now();
   const record = await moveCommunityRecord(env, found, 'hidden', {
     now,
@@ -222,11 +243,12 @@ async function unpublishItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, true);
-  return { action: 'unpublish', item: await adminItem(env, record, 'hidden') };
+  return { action: 'unpublish', item: await adminItem(env, record, 'hidden', found) };
 }
 
 async function deleteItem(env, body, operation) {
-  const found = await requireItem(env, body.id, statusSearch(body.status, ['pending', 'approved', 'hidden', 'rejected']), operation);
+  const found = await requireItem(env, body.id, statusSearch(body.status, ['pending', 'approved', 'hidden', 'rejected']), operation, body);
+  await editBeforeMove(env, found, body.edits);
   const now = Date.now();
   const record = await moveCommunityRecord(env, found, 'deleted', {
     now,
@@ -234,15 +256,16 @@ async function deleteItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, hasPublicHistory(record));
-  return { action: 'delete', item: await adminItem(env, record, 'deleted') };
+  return { action: 'delete', item: await adminItem(env, record, 'deleted', found) };
 }
 
 async function restoreItem(env, body, operation) {
-  const found = await requireItem(env, body.id, ['deleted'], operation);
+  const found = await requireItem(env, body.id, ['deleted'], operation, body);
   if (found.record.withdrawnAt) throw httpError('作者已经撤回此投稿', 409);
   await assertNotMergeLocked(env, found.record);
   const target = statusParam(body.targetStatus || body.toStatus, 'hidden');
   if (!target || target === 'deleted' || target === 'pending') throw httpError('恢复目标状态无效');
+  await editBeforeMove(env, found, body.edits);
   const now = Date.now();
   const record = await moveCommunityRecord(env, found, target, {
     now,
@@ -250,7 +273,15 @@ async function restoreItem(env, body, operation) {
     rebuild: false,
   });
   await refreshCommunity(env, operation, target === 'approved' || hasPublicHistory(record));
-  return { action: 'restore', status: target, item: await adminItem(env, record, target) };
+  return { action: 'restore', status: target, item: await adminItem(env, record, target, found) };
+}
+
+// 抽屉里的编辑和状态操作共用一次条件写。校验失败时两者都不生效。
+async function editBeforeMove(env, found, edits) {
+  if (!edits) return;
+  const result = await applyAdminEdits(env, found.record, edits);
+  if (result.error) throw httpError(result.error);
+  found.record = result.record;
 }
 
 async function purgeItem(env, body, operation) {
@@ -260,7 +291,7 @@ async function purgeItem(env, body, operation) {
   if (found?.deleted) await cleanupTombstone(env, 'community', found);
   let title = '';
   if (!found?.deleted) {
-    found = await requireItem(env, id, statusSearch(body.status), operation);
+    found = await requireItem(env, id, statusSearch(body.status), operation, body);
     await assertNotMergeLocked(env, found.record);
     title = found.record.title || '';
     found = await writeRecord(env, 'community', id, found, { status: found.status, deleted: true });
@@ -293,7 +324,8 @@ async function batchMutate(env, body) {
   const operation = { deferCommunityRebuild: true, needsCommunityRebuild: false };
   for (const id of ids) {
     try {
-      const result = await mutate(env, action, { ...body, id, ids: undefined }, operation);
+      const expectedReviewVersion = body.expectedReviewVersions === undefined ? undefined : body.expectedReviewVersions?.[id] || '';
+      const result = await mutate(env, action, { ...body, id, ids: undefined, expectedReviewVersion }, operation);
       succeeded.push({ id, ...result });
     } catch (e) {
       failed.push({ id, error: e.message || '操作失败', status: e.status || 503 });
@@ -320,7 +352,7 @@ async function refreshCommunity(env, operation, needed) {
   await rebuildCommunityAfterWrite(env);
 }
 
-async function requireItem(env, id, statuses = COMMUNITY_STATUSES, operation) {
+async function requireItem(env, id, statuses = COMMUNITY_STATUSES, operation, body) {
   const itemId = String(id || '');
   if (!validId(itemId)) throw httpError('无效的内容 id');
   const found = await findCommunityRecord(env, itemId, statuses);
@@ -335,7 +367,13 @@ async function requireItem(env, id, statuses = COMMUNITY_STATUSES, operation) {
     }
     throw httpError('这条投稿不存在或状态已变化，点「刷新」重新加载', 404);
   }
-  return recoverLegacyPublicHistory(env, found);
+  if (body.expectedReviewVersion !== undefined && body.expectedReviewVersion !== reviewVersion(found)) {
+    // 已公开的稿件单改分区、正文或图片参数，版本变化但状态不变。重试仍要修复之前失败的公开列表。
+    await refreshCommunity(env, operation, found.status === 'approved' || hasPublicHistory(found.record));
+    throw httpError('投稿已更新，请刷新后重新核对', 409);
+  }
+  const current = await recoverLegacyPublicHistory(env, found);
+  return current === found ? current : { ...current, reviewMigratedFrom: reviewVersion(found) };
 }
 
 // 套图已被永久删除或拆回后，原来并进去的稿可以照常恢复；恢复时去掉过期的合并标记。

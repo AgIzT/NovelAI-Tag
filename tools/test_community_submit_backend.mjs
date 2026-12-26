@@ -270,7 +270,8 @@ let modelsId;
 
 // ---- 6. 审核通过 → 公开聚合透出 original/params；旧记录零迁移兼容 ----
 {
-  const decideRes = await adminPost(adminContext('POST', 'approve', { id: stealthId }));
+  const { expectedReviewVersion } = await reviewedImage(stealthId, 0, 'pending');
+  const decideRes = await adminPost(adminContext('POST', 'approve', { id: stealthId, expectedReviewVersion }));
   assert.equal(decideRes.status, 200, JSON.stringify(await decideRes.json()));
 
   const publicRes = await communityGet({ env });
@@ -329,9 +330,16 @@ function adminContext(method, path, body, query = '') {
 }
 
 // ---- 7b. 管理端 params 动作：复检结论覆盖 / 移除，approved 触发聚合重建 ----
+async function reviewedImage(id, imageIndex, status) {
+  const list = await adminGet(adminContext('GET', '', undefined, '?status=' + status));
+  const item = (await list.json()).items.find(one => one.id === id);
+  assert.ok(item.reviewVersion && item.images[imageIndex].origKey);
+  return { id, imageIndex, expectedReviewVersion: item.reviewVersion, origKey: item.images[imageIndex].origKey };
+}
 {
+  const expected = await reviewedImage(stealthId, 0, 'approved');
   const verified = await adminPost(adminContext('POST', 'params', {
-    id: stealthId, imageIndex: 0, params: { source: 'NovelAI', via: 'stealth', verified: true },
+    ...expected, params: { source: 'NovelAI', via: 'stealth', verified: true },
   }));
   const verifiedData = await verified.json();
   assert.equal(verified.status, 200, JSON.stringify(verifiedData));
@@ -341,7 +349,8 @@ function adminContext(method, path, body, query = '') {
   let entry = aggregate.entries.find(e => e.id === stealthId);
   assert.equal(entry.images[0].params.verified, true, 'approved 记录复检后应重建公开聚合');
 
-  const removed = await adminPost(adminContext('POST', 'params', { id: stealthId, imageIndex: 0, params: null }));
+  assert.equal((await adminPost(adminContext('POST', 'params', { ...expected, params: null }))).status, 409, '不能拿上一版复检清除新标注');
+  const removed = await adminPost(adminContext('POST', 'params', { ...await reviewedImage(stealthId, 0, 'approved'), params: null }));
   const removedData = await removed.json();
   assert.equal(removed.status, 200, JSON.stringify(removedData));
   assert.equal(removedData.item.images[0].params, null, '复检未检出应移除标注');
@@ -366,7 +375,9 @@ function adminContext(method, path, body, query = '') {
   ], '只动改过的那几张');
   assert.equal(rec.model, 'Illustrious', '首图的模型就是整篇的模型');
 
-  const recheck = (params, extra) => adminPost(adminContext('POST', 'params', { id: modelsId, imageIndex: 2, params, ...extra }));
+  const recheck = async (params, extra) => adminPost(adminContext('POST', 'params', {
+    ...await reviewedImage(modelsId, 2, 'pending'), params, ...extra,
+  }));
   assert.equal((await recheck({ source: 'SD-WEBUI', via: 'stealth', verified: true }, { model: 'NoobAI', checkpoint: 'noob_v1' })).status, 200);
   rec = await pendingRecord(modelsId);
   assert.deepEqual([rec.images[2].model, rec.images[2].checkpoint], ['NoobAI', 'noob_v1']);

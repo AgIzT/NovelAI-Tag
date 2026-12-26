@@ -4,6 +4,20 @@ import * as v4 from '../site/assets/app/tag-relay-v4.js';
 import { ZW, OFF_OPEN, OFF_CLOSE, analyzeOutput } from '../site/assets/app/tag-relay-text.js';
 
 const now = '2026-09-21T00:00:00.000Z', options = { now };
+{
+  const record = { version: 4, plans: [], history: [{ positive: 'A' }], inbox: [{ title: 'A', prompt: 'A' }] };
+  const read = now => v4.loadRelayState({ getItem: () => JSON.stringify(record) }, { now });
+  const first = read(now);
+  const inbox = v4.reviewStoredList(first, 'inbox');
+  const history = v4.reviewStoredList(first, 'history');
+  const again = read('2026-09-23T00:00:00Z');
+  assert.equal(inbox(again) && history(again), true, '同一旧记录补齐时间与 ID 不能让清空永久失效');
+  record.inbox[0].prompt = 'B';
+  assert.equal(inbox(read(now)), false, '等量替换的内容也要重新确认');
+  assert.equal(history(read(now)), true, '无关清单的改变不影响确认');
+  record.history.push({ positive: 'B' });
+  assert.equal(history(read(now)), false, '新成品不能被旧确认清除');
+}
 const access = { nsfw: false, r18g: false };
 // 复用 test_tag_relay_v3 的真实迁移形态，并补入 parts、嵌套权重及未完成尾段。
 const source = { codexId: 'outdoors', entryId: 'equipment', title: 'Hiking equipment, 2025',
