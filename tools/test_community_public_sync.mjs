@@ -330,6 +330,8 @@ test('停写期间旧后台仍可读，公开列表、分享、保护图及反�
     const row = await seed(env);
     await rebuildCommunity(env);
     const { etag } = await browse(env);
+    const active = await browse(env, 'activity');
+    assert.deepEqual([active.dayCount, active.weekCount], [1, 1]);
     await edit(env, row, {}, 'hidden');
     if (rebuilt) await rebuildCommunity(env);
     await setStoreMode({ ...env }, 'freeze');
@@ -342,7 +344,8 @@ test('停写期间旧后台仍可读，公开列表、分享、保护图及反�
       const res = await getCommunity({ env, request, waitUntil: task => jobs.push(task) });
       assert.equal(res.status, 200, view);
       const payload = await res.json();
-      assert.ok(!payload.entries?.length && !payload.metaStamp && !payload.total);
+      if (view === 'activity') assert.deepEqual([payload.dayCount, payload.weekCount], [0, 0]);
+      else assert.ok(!payload.entries?.length && !payload.metaStamp && !payload.total, view);
     }
     assert.match(await card({ ...env }), /noindex/);
     assert.equal((await media({ ...env })).status, 503);
