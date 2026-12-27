@@ -20,6 +20,20 @@ def entry(eid, **fields):
 
 
 class UpdateSamplesTest(unittest.TestCase):
+    def test_legacy_rating_and_book_marker_cannot_be_hidden_by_catalog_or_rating(self):
+        meta = {"id": "book", "updateFilters": [{"id": "2026.10.9", "label": "10.9", "latest": True}]}
+        entries = [entry("normal", isNew=True), entry("excluded", rating="safe", level="r18g", isNew=True)]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "codexes.json").write_text(json.dumps([meta]), encoding="utf-8")
+            (root / "book.json").write_text(json.dumps({"nsfw": True, "entries": entries}), encoding="utf-8")
+            payload, _ = bui.build(root)
+        record = payload["batches"][0]["books"][0]
+        self.assertEqual(record["safeCount"], 0)
+        self.assertEqual(record["samples"], [{"id": "normal", "image": "normal.webp", "nsfw": True}])
+        self.assertEqual(payload["previews"]["book"], record["samples"])
+        self.assertFalse(bui.is_safe_entry(entry("blocked", rating="safe", level="r18")))
+
     def test_adult_book_auto_samples_are_gated_and_keep_asset_identity(self):
         entries = [
             entry("plain", assetRev="rev-a", assetCodexId="source"),

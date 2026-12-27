@@ -68,6 +68,7 @@ R2_RELEASE_INPUTS = (
     "tools/publish_data_r2.py", "tools/publish_data_r2_v2.py", "tools/r2_data_protocol.py",
     "tools/publish_history.py", "tools/publish_takedowns.py",
     "tools/build_artist_styles.py", "tools/artist_style_labels.py", "tools/nai_default_tags.py",
+    "tools/build_share_index.py", "tools/codex_note_pack.py",
     "tools/r2_data_snapshot.py", "tools/r2_local_client.py", "tools/sync_r2.py", "tools/r2_http_pool.py",
     "tools/r2_cas_experiment/store.py", "tools/r2_cas_experiment/publisher.py", "tools/r2_cas_experiment/protocol.py",
 )

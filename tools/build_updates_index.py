@@ -22,6 +22,11 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from .build_share_index import BLOCKED_RATINGS as NSFW_RATINGS, entry_ratings
+else:
+    from build_share_index import BLOCKED_RATINGS as NSFW_RATINGS, entry_ratings
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "site" / "data"
@@ -36,8 +41,6 @@ DATE_ID = re.compile(r"^(\d{4})\.(\d{1,2})\.(\d{1,2})$")
 SAMPLES_PER_BOOK = 4
 # 法典选择器 4 本卷「样张条」：封面之外再并排几张书内样图。
 PREVIEWS_PER_BOOK = 3
-# 对齐前端 access.js 的 isNsfwRating。
-NSFW_RATINGS = {"restricted", "r18", "r18g", "nsfw"}
 
 
 def read_json(path: Path, default: Any = None) -> Any:
@@ -103,7 +106,10 @@ def entry_segments(entry: dict) -> list[str]:
 
 
 def entry_rating(entry: dict) -> str:
-    return str(entry.get("rating") or entry.get("level") or "").strip().lower()
+    markers = entry_ratings(entry)
+    if "r18g" in markers:
+        return "r18g"
+    return next((marker for marker in markers if marker in NSFW_RATINGS), markers[0] if markers else "")
 
 
 def is_r18g_entry(entry: dict) -> bool:
@@ -277,6 +283,8 @@ def build(data_dir: Path, *, previous_path: Path | None = None) -> tuple[dict, l
                 notes.append(f"{codex_id}：读不到词条（外部源或缺文件），该书批次跳过")
             continue
 
+        if book.get("nsfw"):
+            meta = {**meta, "nsfw": True}
         book_previews, preview_notes = pick_previews(meta, entries)
         notes.extend(f"{codex_id} 预览图：{note}" for note in preview_notes)
         if book_previews:

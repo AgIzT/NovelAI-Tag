@@ -22,7 +22,6 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 HEADS = Path(__file__).with_name("build_codex_heads.mjs")
 MIB = 1024 * 1024
-RATINGS = {"", "safe", "general", "sfw", *share.BLOCKED_RATINGS}
 ROUTE = re.compile(r"[A-Za-z0-9_-]+")
 DATA_ERRORS = (OSError, ValueError, TypeError, AttributeError, RuntimeError, KeyError, IndexError, OverflowError)
 
@@ -120,6 +119,8 @@ def check_book(meta, doc, owners, counts, errors):
         return type(n) is int and n > 0
 
     ids, paths = set(), Counter()
+    if issue := share.book_gate_issue(meta, doc):
+        error(issue)
     images = 0
     counts["entries"] += len(entries)
     for number, entry in enumerate(entries, 1):
@@ -140,9 +141,8 @@ def check_book(meta, doc, owners, counts, errors):
             error("词条目录路径异常", where)
         else:
             paths.update(tuple(path[:i]) for i in range(1, len(path) + 1))
-        rating = entry.get("rating") or entry.get("level") or ""
-        if not isinstance(rating, str) or rating.lower() not in RATINGS:
-            error("未识别的分级值，请核对显示规则", where)
+        if issue := share.rating_issue(entry):
+            error(issue, where)
         owner = entry.get("assetCodexId") or cid
         if not valid_route(owner):
             error("媒体所属书 ID 非法", where)

@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { isDeepStrictEqual } from 'node:util';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -70,7 +71,7 @@ function browseOrder(codex) {
     : sortCategoryEntries(visible, codex.tree, codex.categoryOrder);
 }
 
-async function buildHead(meta, mode) {
+async function buildHead(meta, mode, savedFrom) {
   division = mode || 'style';
   const file = `${meta.id}.json`;
   const bytes = readBytes(file);
@@ -107,7 +108,7 @@ async function buildHead(meta, mode) {
   let featured = null;
   if (meta.id === FEATURED_CODEX_ID) {
     const order = featuredOrder(codex.entries);
-    const from = featuredDayIndex() - 1;   // 比发布地晚一天的时区也查得到
+    const from = savedFrom ?? featuredDayIndex() - 1;   // 比发布地晚一天的时区也查得到
     if (order.length) {
       featured = { from, days: Array.from({ length: FEATURED_DAYS }, (_, i) => companions(
         order[(((from + i) % order.length) + order.length) % order.length]).map(entry => entry.id)) };
@@ -219,20 +220,21 @@ function* bookParts(planned) {
   }
 }
 
-function checkHeads(planned) {
+async function checkHeads(planned) {
   const problems = [];
-  const hashes = new Map();
-  const hashOf = name => {
-    if (!hashes.has(name)) hashes.set(name, sha256(readBytes(name)));
-    return hashes.get(name);
-  };
-  for (const { meta, name } of planned) {
+  for (const { meta, mode, name } of planned) {
     const file = join(OUT, name);
     if (!existsSync(file)) { problems.push(`缺少 heads/${name}`); continue; }
     const head = JSON.parse(readFileSync(file, 'utf8'));
-    const expected = [`${meta.id}.json`, ...(style.supportsArtistStyles(meta) ? ['artist_styles.json'] : [])];
-    if (expected.some(path => head.source?.[path] !== hashOf(path))) problems.push(`heads/${name} 与当前数据不一致`);
-    else if (head.featured && featuredDayIndex() - head.featured.from > FEATURED_DAYS - 15) problems.push(`heads/${name} 的今日画师排期快用完`);
+    const from = head?.featured?.from;
+    const today = featuredDayIndex();
+    if (head?.featured && (!Number.isSafeInteger(from) || from > today || today - from > FEATURED_DAYS - 15)) {
+      problems.push(`heads/${name} 的今日画师排期无效或快用完`);
+      continue;
+    }
+    // 保留有效排期的起日，在内存重建同一天的词条、分级成员、目录与样图，不信任自报摘要。
+    const expected = JSON.parse((await buildHead(meta, mode, from)).text);
+    if (!isDeepStrictEqual(head, expected)) problems.push(`heads/${name} 与当前数据不一致`);
   }
   const names = new Set(planned.map(item => item.name));
   for (const { name, text } of bookParts(planned)) {
@@ -248,7 +250,7 @@ const codexes = JSON.parse(readFileSync(join(DATA, 'codexes.json'), 'utf8'));
 state.codexes = codexes;
 const planned = plannedHeads(codexes);
 if (CHECK) {
-  const problems = checkHeads(planned);
+  const problems = await checkHeads(planned);
   for (const problem of problems) console.log(problem);
   if (problems.length) console.log('运行 node tools/build_codex_heads.mjs 重新生成');
   else console.log(`开头数据与当前数据一致，共 ${planned.length} 份`);

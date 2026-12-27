@@ -39,7 +39,7 @@
 | `recent-clear-confirm.js` | 清空最近浏览的确认弹窗 `bindRecentClearConfirm` | 共享弹窗的历史层与焦点 | `history.js`、`modal.js`、`feedback.js` | 点「清空」打开确认，确认后保存并刷新最近浏览列表；取消和返回键只关闭确认 |
 | `path-code.js` | `encodePathCode`、`pathFromCode`；目录路径与地址栏短码互转 | — | — | 编码是纯函数；解码需要法典树，分类改名后旧短码回退到可解析位置 |
 | `codex-route-compat.js` | `normalizeRoutePath`、`normalizeCodexRoutePath`、`decodeCodexPathCode`；并册、改名、迁移后的旧路径兼容 | — | `path-code.js` | 保留只读迁移表；加载、历史恢复与最近浏览共用同一归一逻辑；目录短码依次尝试当前展示树、画风旧名别名和原来源树 |
-| `access.js` | 法典级与词条级 NSFW / R18G 判定、锁定提示 | 上次路径分类和受限来源 ID / 别名集合，权限及等级逐条重验 | `state.js`、`feedback.js` | 所有内容分级入口的单一判断层；调用方不得自行拼另一套门控 |
+| `access.js` | 法典级与词条级 NSFW / R18G 判定、锁定提示。新旧分级字段并存时按更严格的门控判断 | 上次路径分类和受限来源 ID / 别名集合，权限及等级逐条重验 | `state.js`、`feedback.js` | 所有内容分级入口的单一判断层；调用方不得自行拼另一套门控 |
 | `access-view.js` | `prepareAccessView` 预计算权限内候选、目录与条数，`accessibleEntries`、`visibleTree`、`visibleEntryCount`、`accessHiddenCount` 同步取同一结果 | 按词条数组缓存整书与分来源快照的 WeakMap | `state.js`、`utils.js`、`view-work.js`、`access.js`、`codex-head.js`、`category-order.js`、`artist-style.js` | 计算和同步撤权走同一遍历。核对书目、数组长度、目录顺序、权限及画师分法，编辑与权限变更调用 `invalidateAccessViewMemo`。收藏选择和个人屏蔽另算 |
 | `storage-coordinator.js` | `createStorageCoordinator`、`writeStorageTransaction`；本地文档互斥、renderer 传播屏障与原字节补偿 | 最近提交标记锁与缺键信号观察 | — | 同键多次写入逆序逐步补偿。账号切换可在首次补偿失败时保留隔离标记。UUID 读取/调用异常退回随机 token；回调同步且锁内重读，主键后写 signal；本页 signal 严格缺键才释放自身标记，storage 事件、锁内检查及持标记时的观察覆盖清空；读失败不释放，pagehide 停止观察；无完整 Web Locks 时不承诺跨页新鲜度 |
 | `preferences-storage.js` | `readPreference` 安全读；`writePreference` / `writePreferences` 单键与多键保存，返回 bool | — | `feedback.js`、`storage-coordinator.js` | 复用回读和补偿事务；区分配额、访问及补偿失败反馈。调用方保存成功后更新 UI；瞬时历史/跨页事件不反写偏好 |

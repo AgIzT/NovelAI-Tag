@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -41,6 +42,7 @@ class HealthTests(unittest.TestCase):
     def derive(self):
         index, shards, _ = share.build(self.data)
         write_json(self.data / "share-index.json", index)
+        share.clean_share_dir(self.data / "share")
         for name, value in share.split_share_shards(shards).items():
             write_json(self.data / "share" / name, value)
         write_json(self.data / "updates.json", updates.build(self.data)[0])
@@ -119,6 +121,53 @@ class HealthTests(unittest.TestCase):
         for token in ("share/demo.json", "updates.json", "heads/"):
             self.assertIn(token, str(report["errors"]))
         self.assertEqual(json.loads((self.data / "share/demo.json").read_bytes()), {})
+
+    def test_heads_match_generated_cards_and_views_even_with_correct_source_hash(self):
+        self.row["padding"] = "x" * 1_000_000
+        self.row["note"] = [0, "test"]
+        self.book["noteTemplates"] = [["note ", ""]]
+        self.save()
+        self.derive()
+        subprocess.run(["node", str(doctor.HEADS), "--data", str(self.data)],
+                       check=True, capture_output=True, timeout=30)
+        path = self.data / "heads/demo.json"
+        self.assertTrue(self.scan()["ok"])
+        raw = path.read_bytes()
+        head = json.loads(raw)
+        self.assertEqual(head["entries"][0]["note"], "note test")
+        for field, value in (("title", "outdated"), ("rating", "r18"), ("imageWidth", 91)):
+            with self.subTest(field=field):
+                head = json.loads(raw)
+                head["entries"][0][field] = value
+                write_json(path, head)
+                self.assertNotIn("heads/demo.json", doctor.publisher.build_v2_release_plan(self.data).manifest["files"])
+                self.assertIn("heads/", str(self.scan()["errors"]))
+        head = json.loads(raw)
+        head["tiers"]["safe"]["members"] = []
+        write_json(path, head)
+        self.assertIn("heads/", str(self.scan()["errors"]))
+
+    def test_every_declared_rating_and_whole_book_gate_must_agree(self):
+        self.book["nsfw"] = True
+        self.save()
+        self.derive()
+        self.assertIn("整书", str(self.scan()["errors"]))
+        del self.book["nsfw"]
+        self.meta["nsfw"] = True
+        self.save()
+        self.derive()
+        self.assertTrue(self.scan()["ok"], "整书只在书目声明受限是合法的")
+        del self.meta["nsfw"]
+        for rating, level in (("safe", "r18g"), ("r18g", "safe"), ("safe", "unknown"), ("r18", "r18g"), ("safe", False)):
+            with self.subTest(rating=rating, level=level):
+                self.row.update(rating=rating, level=level)
+                self.save()
+                self.derive()
+                self.assertIn("分级", str(self.scan()["errors"]))
+        self.row.update(rating="R18", level="restricted")
+        self.save()
+        self.derive()
+        self.assertTrue(self.scan()["ok"])
 
     def test_translation_search_buckets(self):
         base = self.data / "tag_zh"

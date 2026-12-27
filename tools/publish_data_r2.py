@@ -21,12 +21,16 @@ try:
     from . import publish_history as history, publish_takedowns as guard
     from .r2_data_snapshot import frozen_data_directory
     from .build_artist_styles import validate_style_data
+    from .build_share_index import book_gate_issue, rating_issue
+    from .codex_note_pack import resolve_entry_note
 except ImportError:
     import r2_data_protocol as cas
     import publish_history as history
     import publish_takedowns as guard
     from r2_data_snapshot import frozen_data_directory
     from build_artist_styles import validate_style_data
+    from build_share_index import book_gate_issue, rating_issue
+    from codex_note_pack import resolve_entry_note
 
 try:
     from .sync_r2 import (
@@ -173,6 +177,54 @@ def matches_book_part(name, part, book):
     return True
 
 
+def matches_first_screen(name, head, book, positions):
+    """对照整书校验实际会被前端合入的原文。目录、排序和排期另由 Node 生成器复算。"""
+    if (not same_json_value(head.get("headSchema"), 1)
+            or name not in {f"heads/{book['id']}.json", f"heads/{book['id']}.post.json"}
+            or not same_json_value(head.get("book"), {k: v for k, v in book.items() if k not in ("entries", "noteTemplates")})
+            or not isinstance(head.get("entries"), list) or not isinstance(head.get("tiers"), dict)
+            or not head["tiers"] or not isinstance(positions, dict)):
+        return False
+    entries = book["entries"]
+    selected = set()
+    for rows in (head["entries"], head.get("featuredEntries", [])):
+        if not isinstance(rows, list):
+            return False
+        previous = -1
+        for row in rows:
+            key = row.get("id") if isinstance(row, dict) else None
+            if not isinstance(key, str) or key in selected or positions.get(key, -1) <= previous:
+                return False
+            selected.add(key)
+            previous = positions[key]
+            expected = entries[previous].copy()
+            note = resolve_entry_note(expected.pop("note", None), book.get("noteTemplates"))
+            if note:
+                expected["note"] = note
+            if not same_json_value(expected, row):
+                return False
+    if "featured" in head or head.get("featuredEntries"):
+        schedule = head.get("featured")
+        if (not isinstance(schedule, dict) or type(schedule.get("from")) is not int
+                or not isinstance(schedule.get("days"), list) or not schedule["days"]):
+            return False
+        scheduled = set()
+        for day in schedule["days"]:
+            if not isinstance(day, list) or not day or any(not isinstance(k, str) or k not in selected for k in day):
+                return False
+            scheduled.update(day)
+        if any(row["id"] not in scheduled for row in head.get("featuredEntries", [])):
+            return False
+    covered = set()
+    for tier in head["tiers"].values():
+        members = tier.get("members") if isinstance(tier, dict) else None
+        if (not isinstance(members, list) or any(type(i) is not int or not 0 <= i < len(head["entries"]) for i in members)
+                or members != sorted(set(members)) or (tier.get("visible") and not members)):
+            return False
+        covered.update(members)
+    return len(covered) == len(head["entries"])
+
+
 def collect_release_files(data_dir=DATA_DIR):
     data_dir = Path(data_dir).resolve()
     paths = sorted(data_dir.rglob("*.json"))
@@ -210,6 +262,13 @@ def collect_release_files(data_dir=DATA_DIR):
         body = parsed[filename]
         if not isinstance(body, dict) or body.get("id") != cid:
             raise ValueError(f"codex file id mismatch: {filename}")
+        if issue := book_gate_issue(item, body):
+            raise ValueError(f"{filename} {issue}")
+        if not isinstance(body.get("entries", []), list):
+            raise ValueError(f"{filename} entries 结构异常")
+        for position, row in enumerate(body.get("entries", []), 1):
+            if isinstance(row, dict) and (issue := rating_issue(row)):
+                raise ValueError(f"{filename} 第 {position} 条 {issue}")
 
     styles = parsed.get("artist_styles.json")
     if "artist_styles.json" in parsed:
@@ -227,14 +286,25 @@ def collect_release_files(data_dir=DATA_DIR):
     # heads/ 是从整本切出来的首屏开头。整本或画风资料改过而没重新生成时不能发：会先显示旧内容（含已下架的词条）。
     # 少了它页面照旧读整本，所以只提示、不拦发布。
     current = {item.relative_path: item.sha256 for item in files}
+    positions = {}
     for name in [name for name in relative if name.startswith("heads/")]:
         head = parsed[name]
         source = head.get("source") if isinstance(head, dict) else None
-        if (isinstance(source, dict) and head.get("id") in seen and f"{head['id']}.json" in source
-                and all(path in current and current[path] == digest for path, digest in source.items())
-                and ((".p1-" not in name and "partSchema" not in head)
-                     or matches_book_part(name, head, parsed[head["id"] + ".json"]))):
-            continue
+        cid = head.get("id") if isinstance(head, dict) else None
+        if (isinstance(source, dict) and isinstance(cid, str) and cid in seen and f"{cid}.json" in source
+                and all(path in current and current[path] == digest for path, digest in source.items())):
+            book = parsed[cid + ".json"]
+            if ".p1-" in name or "partSchema" in head:
+                if matches_book_part(name, head, book):
+                    continue
+            else:
+                if cid not in positions:
+                    entries = book.get("entries", [])
+                    index_by_id = {row["id"]: i for i, row in enumerate(entries)
+                                   if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]}
+                    positions[cid] = index_by_id if len(index_by_id) == len(entries) else None
+                if matches_first_screen(name, head, book, positions[cid]):
+                    continue
         print(f"WARNING: {name} 与本次数据对不上，这次不发布；运行 node tools/build_codex_heads.mjs 可重新生成", file=sys.stderr)
         files = [item for item in files if item.relative_path != name]
 

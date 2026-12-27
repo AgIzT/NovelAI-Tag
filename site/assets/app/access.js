@@ -8,7 +8,16 @@ export function isNsfwCodex(c) {
 }
 
 export function entryRating(e) {
-  return String(e?.rating || e?.level || '').toLowerCase();
+  const rating = e?.rating, level = e?.level;
+  if (!Array.isArray(rating) && !Array.isArray(level)) {
+    const current = String(rating || '').trim().toLowerCase();
+    if (!level || current === 'r18g') return current;
+    const legacy = String(level).trim().toLowerCase();
+    return !current || isNsfwRating(legacy) ? legacy : current;
+  }
+  // 与分享索引一致，旧数据同时声明多个值时保留最严格的门控。
+  const values = [rating, level].flat().map(value => String(value || '').trim().toLowerCase());
+  return values.includes('r18g') ? 'r18g' : values.find(isNsfwRating) || values.find(Boolean) || '';
 }
 
 export function isNsfwRating(rating) {

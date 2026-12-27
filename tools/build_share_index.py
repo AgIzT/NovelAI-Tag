@@ -18,6 +18,7 @@ DATA_DIR = ROOT / "site" / "data"
 SHARE_DIR = DATA_DIR / "share"
 SHARE_INDEX = DATA_DIR / "share-index.json"
 BLOCKED_RATINGS = {"restricted", "r18", "r18g", "nsfw"}
+KNOWN_RATINGS = {"", "safe", "general", "sfw", *BLOCKED_RATINGS}
 DESC_LIMIT = 180
 SHARE_BUCKET_HASH = "sha256-mod"
 SHARE_BUCKET_THRESHOLD = 400
@@ -226,6 +227,24 @@ def entry_ratings(entry: dict[str, Any]) -> list[str]:
             if marker:
                 values.append(marker)
     return values
+
+
+def rating_issue(entry: dict[str, Any]) -> str:
+    gates = set()
+    for field in ("rating", "level"):
+        marker = entry.get(field, "")
+        if not isinstance(marker, str) or marker.lower() not in KNOWN_RATINGS:
+            return f"{field} 含未识别的分级值"
+        rating = marker.lower()
+        if rating:
+            gates.add("r18g" if rating == "r18g" else "nsfw" if rating in BLOCKED_RATINGS else "safe")
+    return "rating 与 level 分级冲突" if len(gates) > 1 else ""
+
+
+def book_gate_issue(meta, book):
+    if any("nsfw" in doc and type(doc["nsfw"]) is not bool for doc in (meta, book)):
+        return "整书 nsfw 需为布尔值"
+    return "整书受限但书目未标记" if book.get("nsfw") and not meta.get("nsfw") else ""
 
 
 def is_safe_entry(entry: dict[str, Any]) -> bool:
