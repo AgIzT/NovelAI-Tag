@@ -12,6 +12,7 @@ from unittest import mock
 
 from tools import verify_ui as ui
 with mock.patch.dict(sys.modules, {"verify_ui": ui}):
+    from tools import test_favorites_origin_migration_browser as migration_fixture
     from tools import verify_frontend_loading_recovery as loading_fixture
     from tools import site_shell, history_resume_scenarios
     with mock.patch.dict(sys.modules, {
@@ -26,6 +27,31 @@ DIALOG_EVENT = {"method": "Page.javascriptDialogOpening", "params": {"type": "be
 
 
 class BrowserPortTests(unittest.TestCase):
+    def test_dual_origin_startup_failure_releases_earlier_listeners(self):
+        for run in (migration_fixture.run, migration_fixture.run_library_move):
+            for phase in ("bind", "start"):
+                first, second = mock.Mock(server_port=32101), mock.Mock(server_port=32102)
+                threads = [mock.Mock(), mock.Mock()]
+                error = RuntimeError("second listener failed")
+                if phase == "start":
+                    threads[1].start.side_effect = error
+                with self.subTest(run=run.__name__, phase=phase), \
+                     mock.patch.object(migration_fixture, "find_free_port", side_effect=[32101, 32102]), \
+                     mock.patch.object(migration_fixture, "QuietThreadingHTTPServer",
+                                       side_effect=[first, error if phase == "bind" else second]), \
+                     mock.patch.object(migration_fixture.threading, "Thread", side_effect=threads), \
+                     mock.patch.object(migration_fixture.urllib.request, "urlopen", side_effect=AssertionError):
+                    with self.assertRaisesRegex(RuntimeError, "second listener failed"):
+                        run()
+                    first.server_close.assert_called_once()
+                    if phase == "bind":
+                        threads[0].start.assert_not_called()
+                    else:
+                        first.shutdown.assert_called_once()
+                        threads[0].join.assert_called_once()
+                        second.shutdown.assert_not_called()
+                        second.server_close.assert_called_once()
+
     def test_avoid_ports_rejected_by_the_browser_before_navigation(self):
         with mock.patch.object(ui.socket, "socket") as socket:
             listener = socket.return_value.__enter__.return_value

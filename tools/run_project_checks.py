@@ -598,6 +598,7 @@ CHECKS = (
            "site/assets/app/feedback-progress.js"), r"^feedback list client: PASS \([1-9][0-9]* cases\)$"),
     Check("ui_result_states", "python", ("-B", "-m", "unittest", "tools.test_verify_ui"),
           ("tools/test_verify_ui.py", "tools/verify_ui.py", "tools/verify_history_resume.py", "tools/history_resume_scenarios.py",
+           "tools/test_favorites_origin_migration_browser.py",
            "tools/verify_frontend_loading_recovery.py", "tools/verify_community_codex.py", "tools/build_tag_zh.py",
            "tools/site_shell.py"), parser="unittest",
           write="Synthetic CDP messages, temporary asset fixtures and result reports; no browser or network"),

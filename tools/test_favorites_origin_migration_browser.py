@@ -10,10 +10,11 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from contextlib import ExitStack, contextmanager
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from verify_ui import CDP, find_free_port, navigate, page_ws_url, reload, start_chrome, wait_for
+from verify_ui import CDP, browser_server, find_free_port, navigate, page_ws_url, reload, start_chrome, wait_for
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,8 @@ COMMUNITY_KEY = "community-favorites-v1"
 
 
 class QuietThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = False
+
     def handle_error(self, _request, _client_address) -> None:
         # Headless Chrome may reset keep-alive sockets while popup targets close.
         return
@@ -117,11 +120,24 @@ def make_handler(old_origin: str, new_origin: str):
     return Handler
 
 
-def start_server(origin_port: int, handler) -> tuple[ThreadingHTTPServer, threading.Thread]:
-    server = QuietThreadingHTTPServer(("127.0.0.1", origin_port), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return server, thread
+@contextmanager
+def migration_origins():
+    # 两个地址都要写进桥接页。先绑定并登记清理，再配置处理器、启动线程。
+    with ExitStack() as stack:
+        servers = []
+        for _ in range(2):
+            server = browser_server(QuietThreadingHTTPServer, None)
+            stack.callback(server.server_close)
+            servers.append(server)
+        origins = tuple(f"http://127.0.0.1:{server.server_port}" for server in servers)
+        handler = make_handler(*origins)
+        for server in servers:
+            server.RequestHandlerClass = handler
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            stack.callback(thread.join, timeout=2)
+            stack.callback(server.shutdown)
+        yield origins
 
 
 def finish_browser(cdp, chrome, profile_temp) -> None:
@@ -231,15 +247,11 @@ def wait_for_migration(cdp: CDP, changes: int = 1) -> dict:
 
 
 def run() -> None:
-    old_port = find_free_port()
-    new_port = find_free_port()
-    while new_port == old_port:
-        new_port = find_free_port()
-    old_origin = f"http://127.0.0.1:{old_port}"
-    new_origin = f"http://127.0.0.1:{new_port}"
-    handler = make_handler(old_origin, new_origin)
-    old_server, old_thread = start_server(old_port, handler)
-    new_server, new_thread = start_server(new_port, handler)
+    with migration_origins() as origins:
+        check_legacy_bridge(*origins)
+
+
+def check_legacy_bridge(old_origin: str, new_origin: str) -> None:
     artifact_dir = ROOT / "output" / "playwright" / "favorites-origin-migration"
     artifact_dir.mkdir(parents=True, exist_ok=True)
 
@@ -409,13 +421,7 @@ def run() -> None:
         ]
         check(not runtime_errors, f"browser runtime errors: {runtime_errors!r}")
     finally:
-        try:
-            finish_browser(cdp, chrome, profile_temp)
-        finally:
-            for server, thread in ((old_server, old_thread), (new_server, new_thread)):
-                server.shutdown()
-                server.server_close()
-                thread.join(timeout=2)
+        finish_browser(cdp, chrome, profile_temp)
 
 
 # ---------- 2026-11 新网址找回：V2 收藏库经 202611 页面合并 ----------
@@ -515,15 +521,11 @@ def wait_for_move(cdp: CDP, changes: int) -> dict:
 
 
 def run_library_move() -> None:
-    old_port = find_free_port()
-    new_port = find_free_port()
-    while new_port == old_port:
-        new_port = find_free_port()
-    old_origin = f"http://127.0.0.1:{old_port}"
-    new_origin = f"http://127.0.0.1:{new_port}"
-    handler = make_handler(old_origin, new_origin)
-    old_server, old_thread = start_server(old_port, handler)
-    new_server, new_thread = start_server(new_port, handler)
+    with migration_origins() as origins:
+        check_library_bridge(*origins)
+
+
+def check_library_bridge(old_origin: str, new_origin: str) -> None:
     artifact_dir = ROOT / "output" / "playwright" / "favorites-origin-migration"
     artifact_dir.mkdir(parents=True, exist_ok=True)
 
@@ -631,13 +633,7 @@ def run_library_move() -> None:
         runtime_errors = [event for event in cdp.events if event.get("method") == "Runtime.exceptionThrown"]
         check(not runtime_errors, f"browser runtime errors: {runtime_errors!r}")
     finally:
-        try:
-            finish_browser(cdp, chrome, profile_temp)
-        finally:
-            for server, thread in ((old_server, old_thread), (new_server, new_thread)):
-                server.shutdown()
-                server.server_close()
-                thread.join(timeout=2)
+        finish_browser(cdp, chrome, profile_temp)
 
 
 if __name__ == "__main__":
