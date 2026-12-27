@@ -845,7 +845,8 @@ CHECKS = (
            "site/assets/community/generated/vue-runtime.js", "site/assets/community/png-metadata.js",
            "site/assets/community/params-core.js", "admin-ui/src/queue.js", "admin-ui/src/api.js",
            "admin-ui/src/state.js", "admin-ui/src/ui.js", "admin-ui/src/params-check.js", "admin-ui/src/pages/drawer.js",
-           "admin-ui/src/pages/parts.js", "admin-ui/src/pages/plaza.js", "admin-ui/src/pages/feedback.js")
+           "admin-ui/src/pages/parts.js", "admin-ui/src/pages/plaza.js", "admin-ui/src/pages/feedback.js",
+           "admin-ui/src/pages/settings.js", "admin-ui/src/pages/Settings.vue")
           + ACCOUNT_INPUTS + MODERATION_INPUTS,
           parser="node_test", sqlite=True, timeout=120, read="Admin UI modules, local fixtures, SQLite and in-memory buckets"),
     Check("admin_v2_backend", "node", ("tools/test_admin_v2_backend.mjs",),

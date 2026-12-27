@@ -49,6 +49,13 @@ async function loadOps() {
 
 function accept(key, data) {
   const s = D.settings;
+  if (key === 'rebuild') {
+    const state = data.publicSync;
+    if (typeof state?.tracked !== 'boolean' || (state.tracked && (typeof state.pending !== 'boolean'
+        || (!state.pending && !(Number.isSafeInteger(state.publishedAt) && state.publishedAt > 0))))) {
+      throw new Error('没有收到完整的同步进度');
+    }
+  }
   s[key] = data[fields[key][1]];
   s[key + 'Error'] = '';
   if (key === 'moderation') {
@@ -74,11 +81,25 @@ function readSetting(key, signal) {
   const version = Symbol();
   revisions.set(key, version);
   D.settings[key + 'Error'] = '';
-  v2(fields[key][0], {}, { signal }).then(data => {
-    if (!signal.aborted && revisions.get(key) === version) accept(key, data);
+  let readSignal = signal, cleanup;
+  if (key === 'rebuild') {
+    // 写请求是否成功要等本次核对。超时不重放写入，也不让迟到结果盖过下一次刷新。
+    D.settings.rebuild = null;
+    const check = new AbortController();
+    readSignal = check.signal;
+    const timer = setTimeout(() => {
+      if (!signal.aborted && revisions.get(key) === version) D.settings.rebuildError = '同步状态读取超时';
+      check.abort();
+    }, 15000);
+    const cancel = () => { clearTimeout(timer); check.abort(); };
+    signal.addEventListener('abort', cancel, { once: true });
+    cleanup = () => { clearTimeout(timer); signal.removeEventListener('abort', cancel); };
+  }
+  v2(fields[key][0], {}, { signal: readSignal }).then(data => {
+    if (!readSignal.aborted && revisions.get(key) === version) accept(key, data);
   }).catch(error => {
-    if (!signal.aborted && revisions.get(key) === version) D.settings[key + 'Error'] = error.message;
-  });
+    if (!readSignal.aborted && revisions.get(key) === version) D.settings[key + 'Error'] = error.message;
+  }).finally(cleanup);
 }
 
 export function change(key, mode) {
@@ -123,7 +144,7 @@ export function rebuild() {
   save('重建公开列表', {
     ids: ['settings:rebuild'],
     replaceKey: 'settings:rebuild',
-    apply: () => { revisions.set('rebuild', Symbol()); },
+    apply: () => { revisions.set('rebuild', Symbol()); D.settings.rebuild = null; D.settings.rebuildError = ''; },
     revert: () => { readSetting('rebuild', reads?.signal); },
     request: () => v2Post('rebuild'),
     done: () => { toast('已重建公开列表'); readSetting('rebuild', reads?.signal); loadOps(); },

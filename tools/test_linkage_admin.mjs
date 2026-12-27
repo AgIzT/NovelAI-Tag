@@ -97,6 +97,47 @@ async function settle(until = () => !pendingSaves()) {
   }
   assert.fail('未等到后台完成操作');
 }
+
+test('重建失败后先清掉旧的已同步状态，超时和乱序响应都不恢复旧时间', async t => {
+  const settings = await ui('pages/settings');
+  t.after(() => settings.default.unmount());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const reads = [];
+  inject = path => {
+    if (path.endsWith('/public-sync')) return new Promise(resolve => reads.push(resolve));
+    if (path.endsWith('/rebuild')) return unavailable();
+    return Response.json({ ok: true, items: [] });
+  };
+  const synced = () => Response.json({ ok: true, publicSync: { tracked: true, pending: false, publishedAt: 1000, changed: 0 } });
+  settings.default.load();
+  reads[0](synced());
+  await settle(() => D.settings.rebuild?.tracked);
+  settings.rebuild();
+  await settle(() => reads.length === 2);
+  assert.ok(!D.settings.rebuild, '重新核对期间不得显示上次成功的状态');
+  assert.equal(D.settings.rebuildError, '');
+  t.mock.timers.tick(20000);
+  await tick();
+  assert.ok(D.settings.rebuildError, '未收到响应也应提示核对失败');
+  settings.default.load();
+  reads[2](Response.json({ ok: true, publicSync: { tracked: true, pending: true, changed: 2, publishedAt: 1000 } }));
+  await settle(() => D.settings.rebuild?.pending);
+  reads[1](synced());
+  await tick();
+  assert.equal(D.settings.rebuild.changed, 2);
+  assert.equal(D.settings.rebuildError, '');
+});
+
+test('不完整的同步进度不能显示成已同步', async t => {
+  const settings = await ui('pages/settings');
+  t.after(() => settings.default.unmount());
+  inject = () => Response.json({ ok: true, publicSync: { tracked: true } });
+  settings.default.load();
+  await settle(() => D.settings.rebuild || D.settings.rebuildError);
+  assert.ok(D.settings.rebuildError);
+  assert.ok(!D.settings.rebuild);
+});
+
 async function seed(fields = {}, itemId = id) {
   const record = { id: itemId, title: '原题', prompt: 'first', status: 'pending', nsfw: false, createdAt: 100,
     images: ['a', 'b'].map(name => ({ key: 'community/img/' + itemId + '/' + name + '.webp',
