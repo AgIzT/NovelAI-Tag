@@ -279,6 +279,65 @@ class CollectAssetsCoverTests(unittest.TestCase):
             self.assertEqual(sync_r2.load_json(self.data / "demo.json")["entries"][0]["images"], items)
 
 
+    def test_primary_member_explicit_original_is_independent_of_shared_display(self):
+        self.picture("legacy", "base.jpg")
+        self.picture("legacy", "other.jpg")
+        self.picture("legacy", "thumb.png", original=True)
+        for primary in (None, "thumb.png"):
+            with self.subTest(primary=primary):
+                entry = {"id": "kept", "image": "base.jpg", "assetCodexId": "legacy",
+                         "images": [{"path": "base.jpg", "original": "separate.png"}, {"path": "other.jpg"}]}
+                if primary:
+                    entry["original"] = primary
+                self.book(entries=[entry])
+                missing = set()
+                sync_r2.collect_assets(missing_keys=missing)
+                self.assertIn("originals/legacy/separate.png", missing)
+        self.picture("legacy", "separate.png", original=True)
+        assets, _, _, _ = sync_r2.collect_assets()
+        keys = [(kind, owner, name) for kind, owner, name, *_ in assets]
+        self.assertEqual(keys.count(("image", "legacy", "base.jpg")), 1)
+        self.assertEqual(keys.count(("original", "legacy", "separate.png")), 1)
+        self.assertEqual(keys.count(("original", "legacy", "thumb.png")), 1)
+
+    def test_old_image_spellings_also_collect_the_matching_media(self):
+        for secondary in ("more.jpg", {"url": "more.jpg"}, {"src": "more.jpg"}, {"image": "more.jpg"}):
+            with self.subTest(secondary=secondary):
+                self.book(entries=[{"id": "ok", "image": "base.jpg", "images": [secondary]}])
+                missing = set()
+                sync_r2.collect_assets(missing_keys=missing)
+                self.assertIn("images/demo/more.jpg", missing)
+
+    def test_member_only_book_keeps_entry_owner_and_primary_original_over_inferred_name(self):
+        self.picture("owner", "display.jpg")
+        self.picture("owner", "kept.png", original=True)
+        self.picture("owner", "chosen.png", original=True)
+        for top in ({}, {"image": "display.jpg"}):
+            with self.subTest(top=top):
+                self.book(entries=[{**top, "id": "kept", "assetCodexId": "owner",
+                                    "images": [{"src": "display.jpg", "original": "chosen.png"}]}])
+                assets, _, _, _ = sync_r2.collect_assets(apply_metadata=True)
+                entry = sync_r2.load_json(self.data / "demo.json")["entries"][0]
+                self.assertEqual(entry.get("assetCodexId"), "owner")
+                self.assertEqual(entry.get("original", "chosen.png"), "chosen.png")
+                self.assertEqual([(kind, name) for kind, _, name, *_ in assets],
+                                 [("image", "display.jpg"), ("original", "chosen.png")])
+
+    def test_local_original_is_checked_independently_of_external_preview(self):
+        self.book(entries=[{"id": "ok", "image": "base.jpg",
+                            "images": [{"path": "https://demo.invalid/extra.jpg", "original": "extra.png"}]}])
+        missing = set()
+        sync_r2.collect_assets(missing_keys=missing)
+        self.assertIn("originals/demo/extra.png", missing)
+
+    def test_source_only_data_url_does_not_change_a_local_cover_mode(self):
+        self.picture("demo", "local.jpg")
+        self.book(dataUrl="https://demo.invalid/sample.json", cover="local.jpg")
+        self.write_json("codexes.json", [{"id": "demo"}])
+        assets, _, _, _ = sync_r2.collect_assets()
+        self.assertEqual([item[2] for item in assets], ["local.jpg"])
+
+
 class SyncTakedownTests(unittest.TestCase):
     def setUp(self):
         self.private = use_registry(self)
@@ -291,7 +350,8 @@ class SyncTakedownTests(unittest.TestCase):
 
     def run_sync(self, entry, files, *, media=None, route=None, remote_headers=None, argv=(),
                  mutate_during_list=False, edit_during_probe=False, stale_cache=False,
-                 freeze_input=False, card=False):
+                 freeze_input=False, card=False, remote=None, no_hash=False, warm=False,
+                 edit_after_first=None, windows_lookup=False):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp)
             data = root / "site/data"
@@ -299,6 +359,9 @@ class SyncTakedownTests(unittest.TestCase):
             write_json(data / "demo.json", {"id": "demo", "entries": [entry]})
             write_json(data / "codexes.json", [{"id": "demo", **(route or {})}])
             write_json(data / "media.json", media or {})
+            if edit_after_first:
+                write_json(data / "second.json", {"id": "second", "entries": [{**entry, "id": "kept2", "assetCodexId": "demo"}]})
+                write_json(data / "codexes.json", [{"id": "demo"}, {"id": "second"}])
             for name, body in files.items():
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -308,6 +371,11 @@ class SyncTakedownTests(unittest.TestCase):
                 write_json(root / "sync.json", {"objects": {
                     "originals/demo/ok.png": sync_r2.manifest_entry(path, "a" * 64)
                 }})
+            if warm:
+                image = root / "site/images/demo/one.jpg"
+                write_json(root / "sync.json", {"objects": {
+                    "images/demo/one.jpg": sync_r2.manifest_entry(image, sync_r2.sha256_hex(image))
+                }})
             if freeze_input:
                 write_json(self.private, {**registry(), "frozenReleases": [publish_data_r2.build_release_plan(data).release]})
             before = {p.name: p.read_bytes() for p in data.glob("*.json")}
@@ -316,6 +384,25 @@ class SyncTakedownTests(unittest.TestCase):
                                ("ORIG_DIR", root / "originals"), ("MANIFEST_PATH", root / "sync.json"),
                                ("MEDIA_PATH", data / "media.json")):
                 stack.enter_context(patch.object(sync_r2, key, value))
+            if windows_lookup:
+                # POSIX 上只模拟 Windows 查找名称，不替代实际打开文件和摘要检查。
+                class WindowsCache(type(Path())):
+                    def __truediv__(self, name):
+                        path = super().__truediv__(name)
+                        if not path.exists() and self.is_dir():
+                            return next((p for p in self.iterdir() if ntpath.normcase(p.name) == ntpath.normcase(str(name))), path)
+                        return path
+                stack.enter_context(patch.object(sync_r2, "THUMB_DIR", WindowsCache(root / "site/images")))
+            if edit_after_first:
+                original_write = sync_r2.write_json
+                def interleave(path, *args, **kwargs):
+                    result = original_write(path, *args, **kwargs)
+                    if path == data / "demo.json":
+                        changed = sync_r2.load_json(data / edit_after_first)
+                        (changed[0] if isinstance(changed, list) else changed)["operator"] = "newer edit"
+                        write_json(data / edit_after_first, changed)
+                    return result
+                stack.enter_context(patch.object(sync_r2, "write_json", side_effect=interleave))
             stack.enter_context(patch("sys.argv", ["sync_r2.py", *argv]))
             stack.enter_context(patch.object(sync_r2, "load_config", return_value=cfg))
             stack.enter_context(patch.object(sync_r2, "image_dimensions", return_value=(12, 18)))
@@ -327,14 +414,25 @@ class SyncTakedownTests(unittest.TestCase):
                     write_json(data / "demo.json", {"id": "demo", "entries": [], "operator": "newer edit"})
                 return 206, remote_headers or {}, b"x"
             client.get.side_effect = probe
-            client.list_objects_v2.return_value = {}
+            remote = remote or {}
+            listed = {key: {"size": len(body)} for key, body in remote.items()}
+            client.list_objects_v2.return_value = {k: v for k, v in listed.items() if k.startswith("images/strings/")}
+            def head(key):
+                headers = {"content-length": str(len(remote[key]))}
+                if not no_hash:
+                    headers["x-amz-meta-sha256"] = hashlib.sha256(remote[key]).hexdigest()
+                return 200, headers, b""
+            client.head.side_effect = head
             client.put_file.return_value = (200, {}, b"")
             def list_remote(*_args, **_kwargs):
                 if mutate_during_list:
                     write_json(self.private, {**registry(), "updatedAt": "new decision"})
-                return {}
+                return listed
             stack.enter_context(patch.object(sync_r2, "list_remote_objects", side_effect=list_remote))
             code = sync_r2.main()
+            if edit_after_first:
+                edited = sync_r2.load_json(data / edit_after_first)
+                self.assertEqual((edited[0] if isinstance(edited, list) else edited).get("operator"), "newer edit")
             if edit_during_probe:
                 self.assertEqual(sync_r2.load_json(data / "demo.json").get("operator"), "newer edit")
             unchanged = before == {p.name: p.read_bytes() for p in data.glob("*.json")}
@@ -362,10 +460,78 @@ class SyncTakedownTests(unittest.TestCase):
                 self.assertTrue(unchanged)
 
     def test_case_variant_must_not_hide_a_removed_digest(self):
-        with patch.object(publish_takedowns.os.path, "normcase", ntpath.normcase):
-            code, client, _ = self.run_sync({"id": "ok", "image": "CASE.jpg"}, {"site/images/demo/case.jpg": b"removed"})
+        code, client, _ = self.run_sync({"id": "ok", "image": "CASE.jpg"},
+                                        {"site/images/demo/case.jpg": b"removed"}, windows_lookup=True)
         self.assertEqual(code, 1)
         client.put_file.assert_not_called()
+        client.get.assert_not_called()
+
+    def test_each_deferred_book_index_and_media_write_rechecks_original_bytes(self):
+        for target in ("second.json", "codexes.json", "media.json"):
+            with self.subTest(target=target):
+                code, client, _ = self.run_sync({"id": "ok", "image": "one.jpg"}, {"site/images/demo/one.jpg": b"safe"},
+                                                edit_after_first=target)
+                self.assertEqual(code, 1)
+                client.put_file.assert_not_called()
+
+    def test_same_length_remote_cannot_hide_a_retired_or_unverified_object(self):
+        entry = {"id": "ok", "image": "one.jpg", "original": "ok.png"}
+        files = {"site/images/demo/one.jpg": b"allowed", "originals/demo/ok.png": b"safe"}
+        normal = {"images/demo/one.jpg": b"allowed", "originals/demo/ok.png": b"safe"}
+        for key, extra, opt in (
+                ("images/demo/one.jpg", {}, {}),
+                ("images/demo/one.jpg", {}, {"warm": True}),
+                ("images/strings/a.jpg", {"site/images/strings/a.jpg": b"allowed"}, {}),
+                ("cards/demo/one.webp", {"site/cards/demo/one.webp": b"allowed"}, {"card": True})):
+            for missing in (False, True):
+                with self.subTest(key=key, missing=missing, options=opt):
+                    remote = {**normal, key: b"removed"}
+                    code, client, _ = self.run_sync(entry, {**files, **extra}, remote=remote, no_hash=missing, **opt)
+                    self.assertEqual(code, 1)
+                    client.put_file.assert_not_called()
+        code, client, _ = self.run_sync(entry, files, remote=normal, warm=True)
+        self.assertEqual(code, 0)
+        client.put_file.assert_not_called()
+        client.head.assert_called_once_with("images/demo/one.jpg")
+
+    def test_check_only_reports_a_missing_strings_object_when_books_are_current(self):
+        files = {"site/images/demo/one.jpg": b"safe", "originals/demo/ok.png": b"safe",
+                 "site/images/strings/new.jpg": b"missing"}
+        media = {"images/demo/one.jpg": b"safe", "originals/demo/ok.png": b"safe"}
+        entry = {"id": "ok", "image": "one.jpg", "original": "ok.png"}
+        for remote, expected in ((media, 1), ({**media, "images/strings/new.jpg": b"missing"}, 0)):
+            code, client, _ = self.run_sync(entry, files, remote=remote, argv=("--check-only",))
+            client.put_file.assert_not_called()
+            self.assertEqual(code, expected)
+
+    def test_same_size_missing_cache_with_known_retired_length_requires_complete_digest(self):
+        entry = {"id": "ok", "image": "missing.jpg"}
+        code, client, _ = self.run_sync(entry, {}, remote_headers={"content-range": "bytes 0-0/7"})
+        self.assertEqual(code, 1)
+        client.put_file.assert_not_called()
+        client.get.assert_called_once_with("images/demo/missing.jpg", byte_range="bytes=0-0")
+
+    def test_serialization_and_late_card_prefix_cannot_cover_operator_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "media.json"
+            write_json(path, {})
+            before = {"media.json": sync_r2.sha256_hex(path)}
+            dump = json.dump
+            def during_dump(*args, **kwargs):
+                dump(*args, **kwargs)
+                write_json(path, {"edited": True})
+            with patch.object(sync_r2, "DATA_DIR", root), patch.object(sync_r2, "MEDIA_PATH", path):
+                with patch.object(json, "dump", side_effect=during_dump), self.assertRaisesRegex(RuntimeError, "停止回写"):
+                    sync_r2.write_media({}, revisions=before)
+                self.assertEqual(json.loads(path.read_bytes()), {"edited": True})
+                self.assertEqual(list(root.glob("*.tmp")), [])
+                before["media.json"] = sync_r2.sha256_hex(path)
+                self.assertTrue(sync_r2.write_media({}, revisions=before))
+                write_json(path, {"newer": True})
+                with self.assertRaisesRegex(RuntimeError, "停止回写"):
+                    sync_r2.write_media({}, card_prefix="cards", revisions=before)
+                self.assertEqual(json.loads(path.read_bytes()), {"newer": True})
 
     def test_cached_digest_cannot_hide_a_same_length_inferred_original(self):
         code, client, unchanged = self.run_sync({"id": "ok", "image": "one.jpg"},

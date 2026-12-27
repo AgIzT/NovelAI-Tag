@@ -105,10 +105,13 @@ def read_inventory(client, prefix, version, manifest, registry):
     # The inspector reads routing metadata first, then one file at a time. Bound memory
     # even on archives with large books and many share shards.
     first = ("codexes.json", "media.json")
-    order = [*first, *sorted(set(files) - set(first))]
+    routing = {name: cas.parse_json(body) for name, body in bounded_map(read, first)}
+    order = guard.inspection_order(set(files) - set(first), routing["codexes.json"])
     bodies = bounded_map(read, order)
 
     def consume(expected):
+        if expected in routing:
+            return routing[expected]
         name, body = next(bodies)
         if name != expected:
             raise RuntimeError("unexpected release audit order")
@@ -168,7 +171,11 @@ def write_review(path, review, frozen, version, target, before, after, pending):
     print(f"仅写入本地核验模板 {path}。media 中的空白项必须按完整文件核对，不能填 ETag 或 assetRev 充当 SHA-256。")
 
 
-def verify_media(client, inventories, registry, evidence, unchanged_external):
+def media_identity(info):
+    return (info.get("size"), info.get("etag"), info.get("sha256")) if info else None
+
+
+def verify_media(client, inventories, registry, evidence, unchanged_external, *, observed=None):
     """Signed HEAD only. Never bulk-download originals or fetch release-controlled URLs."""
     keys = set().union(*(inv.media for inv in inventories.values()))
     external = set().union(*(inv.external for inv in inventories.values()))
@@ -191,6 +198,8 @@ def verify_media(client, inventories, registry, evidence, unchanged_external):
             info = client.head_metadata(key)
             if not info or type(info.get("size")) is not int or info["size"] <= 0:
                 return "媒体缺失或为空"
+            if observed is not None:
+                observed[key] = media_identity(info)
             if not info.get("sha256") and info.get("etag") and not proof:
                 pending[key] = {"etag": info["etag"], "size": info["size"], "sha256": ""}
             if not info.get("sha256") and isinstance(proof, dict):
@@ -299,7 +308,8 @@ def change_release(client, prefix, version, release=None, *, menu=False, preview
         if choice.lower() != "y":
             evidence_path = choice
     evidence = read_evidence(evidence_path, review)
-    pending = verify_media(client, inventories, registry, evidence, common)
+    observed = {}
+    pending = verify_media(client, inventories, registry, evidence, common, observed=observed)
     if review_out:
         write_review(review_out, review, frozen, version, target, before, after, pending)
     if inventories[target].errors:
@@ -317,6 +327,15 @@ def change_release(client, prefix, version, release=None, *, menu=False, preview
     for rid, layout in required.items():
         if load_manifest(client, prefix, layout, rid) != manifests[rid]:
             raise RuntimeError("release manifest changed after review")
+    # 指针的条件写只保护指针，不能保证图片也未变化。确认后按目标去重再读，
+    # 比对第一次由存储返回的原始证据（包括需人工补证时的 ETag 和长度）。
+    if after.media:
+        ensure_snapshot()
+        targets = sorted(after.media)
+        print(f"切换前复核目标的 {len(targets)} 个媒体对象。", flush=True)
+        for key, info in zip(targets, bounded_map(client.head_metadata, targets)):
+            if not info or type(info.get("size")) is not int or media_identity(info) != observed.get(key):
+                raise RuntimeError(f"确认后目标媒体已变化，停止切换并重新核验：{key!r}")
     ensure_snapshot()
     if version == "v2":
         return pub.v2_module().activate_prepared_v2(client, manifests[target], prefix, frozen[version])

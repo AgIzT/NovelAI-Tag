@@ -101,7 +101,16 @@ def load_json(path, default=None):
         return json.load(fh)
 
 
-def write_json(path, data, indent=None):
+_NO_CHECK = object()
+
+
+def require_original(path, expected):
+    current = sha256_hex(path) if publish_takedowns.local_path(path).is_file() else None
+    if current != expected:
+        raise RuntimeError(f"同步期间文件发生变化，停止回写：{path.name}")
+
+
+def write_json(path, data, indent=None, *, expected=_NO_CHECK):
     path = Path(path)
     # 大书本身就是紧凑 JSON。补尺寸时保留原分隔符和结尾，避免无关体积增长。
     separators, ending, newline = None, "", None
@@ -124,7 +133,13 @@ def write_json(path, data, indent=None):
         with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as fh:
             json.dump(data, fh, ensure_ascii=False, indent=indent, separators=separators)
             fh.write(ending)
+        # 排队和序列化都可能跨过一次编辑。以原始扫描的字节为准，在原子替换之前再核对。
+        updated = None
+        if expected is not _NO_CHECK:
+            updated = sha256_hex(Path(tmp_name))
+            require_original(path, expected)
         os.replace(tmp_name, path)
+        return updated
     except Exception:
         try:
             os.unlink(tmp_name)
@@ -477,13 +492,13 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
     books = {}
 
     for codex_path, codex in codex_documents():
-        cover_sources.append(codex)
         cid = codex.get("id") or codex_path.stem
         books[cid] = codex
         route = routes.get(cid, {})
         path_mode = route.get("assetPathMode") or codex.get("assetPathMode") or (
-            "relative" if route.get("dataUrl") or codex.get("dataUrl") else "codex"
+            "relative" if route.get("dataUrl") else "codex"
         )
+        cover_sources.append({**codex, "assetPathMode": path_mode})
         def missing_reference(prefix, owner, filename):
             # External/relative books are not stored under our R2 media prefix.
             if missing_keys is None or path_mode == "relative" or not filename:
@@ -497,7 +512,7 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
         for entry in codex.get("entries", []):
             if registry is not None and entry.get("id") in registry.entries:
                 raise RuntimeError("停止同步：词条 ID 命中整条下架登记")
-            image = entry.get("image")
+            image = publish_takedowns.primary_image(entry)
             if not image:
                 for key in ("original", "assetRev", "imageWidth", "imageHeight", "assetCodexId"):
                     if key in entry:
@@ -523,18 +538,27 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
                     entry["imageWidth"], entry["imageHeight"] = dims
                     changed = True
 
-            original_name, original_path, duplicate = first_original(asset_cid, eid, entry.get("original"))
+            members = entry.get("images") or []
+            declared = entry.get("original") or next((item.get("original") for item in members
+                if isinstance(item, dict) and publish_takedowns.member_file(item) == image and item.get("original")), None)
+            # 只有未声明原图的词条才按 ID 推断。旧缓存中同名的文件不能替换词条或首图的明确选择。
+            if declared:
+                external = urllib.parse.urlsplit(declared)
+                original_name, duplicate = declared, False
+                original_path = None if external.netloc or external.scheme else ORIG_DIR / asset_cid / declared
+            else:
+                original_name, original_path, duplicate = first_original(asset_cid, eid)
             if duplicate:
                 issues.append(f"multiple originals for {eid}; using {original_name}")
             original_stat = stat_or_none(original_path) if original_name and original_path else None
             if original_stat is not None:
-                if entry.get("original") != original_name:
+                if not declared:
                     entry["original"] = original_name
                     changed = True
-            elif entry.get("original"):
-                issues.append(f"missing original: {asset_cid}/{entry['original']}")
-                missing_reference(original_prefix, asset_cid, entry["original"])
-            else:
+            elif declared and original_path:
+                issues.append(f"missing original: {asset_cid}/{declared}")
+                missing_reference(original_prefix, asset_cid, declared)
+            elif not declared:
                 issues.append(f"missing original for imaged entry: {eid}")
 
             original_key = key_for(original_prefix, asset_cid, original_name) if original_name else ""
@@ -559,42 +583,45 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
 
             rev_hashes = [thumb_sha, original_sha]
 
-            # 多图副图(entry.images[] 里除主图外的 -02/-03… 图）同样要上传。
-            # 主图逻辑只处理 entry.image；本地多图法典(如 jiegou_yuandian)的副图缩略图
-            # 在 images/、原图在 originals/，这里逐张补进上传队列。
-            members = entry.get("images") or []
+            # 逐图沿用词条归属。与主图共用展示文件时，仍需核对独立指定的原图。
             measure_members = (len(members) > 1 and path_mode != "relative"
                                and not (route.get("dataUrl") or codex.get("dataUrl")))
             for item in members:
-                sec = item.get("path")
+                sec = publish_takedowns.member_file(item)
                 if not sec:
                     continue
+                explicit = item.get("original") if isinstance(item, dict) else None
                 if sec == image:
-                    if measure_members and set_member_dimensions(item, dims):
+                    if measure_members and isinstance(item, dict) and set_member_dimensions(item, dims):
                         changed = True
-                    continue
-                sec_thumb_path = THUMB_DIR / asset_cid / sec
-                sec_orig = item.get("original") or sec
-                sec_orig_path = ORIG_DIR / asset_cid / sec_orig
-                sec_thumb_key = key_for(image_prefix, asset_cid, sec)
-                sec_orig_key = key_for(original_prefix, asset_cid, sec_orig)
-                sec_thumb_stat = stat_or_none(sec_thumb_path)
+                thumb_url = urllib.parse.urlsplit(sec)
+                local_thumb = sec != image and not thumb_url.scheme and not thumb_url.netloc
+                if local_thumb:
+                    sec_thumb_path = THUMB_DIR / asset_cid / sec
+                    sec_thumb_key = key_for(image_prefix, asset_cid, sec)
+                sec_thumb_stat = stat_or_none(sec_thumb_path) if local_thumb else None
                 if sec_thumb_stat is not None:
                     sec_thumb_sha = sha256_cached(
                         sec_thumb_path, sec_thumb_key, manifest_objects, hash_stats, sec_thumb_stat
                     )
                     assets.append(("image", asset_cid, sec, sec_thumb_path, sec_thumb_sha))
                     sec_dims = None
-                    if measure_members:
+                    if measure_members and isinstance(item, dict):
                         sec_dims = (cached_dimensions(manifest_objects.get(sec_thumb_key), sec_thumb_stat)
                                     or image_dimensions(sec_thumb_path))
                         if set_member_dimensions(item, sec_dims):
                             changed = True
                     remember_local(local_meta, sec_thumb_key, sec_thumb_stat, sec_thumb_sha, sec_dims)
                     rev_hashes.append(sec_thumb_sha)
-                else:
+                elif local_thumb:
                     issues.append(f"missing secondary thumbnail: {asset_cid}/{sec}")
                     missing_reference(image_prefix, asset_cid, sec)
+                sec_orig = explicit or sec
+                original_url = urllib.parse.urlsplit(sec_orig)
+                if (sec == image and (not explicit or explicit == original_name)) or original_url.netloc or original_url.scheme:
+                    continue
+                sec_orig_path = ORIG_DIR / asset_cid / sec_orig
+                sec_orig_key = key_for(original_prefix, asset_cid, sec_orig)
                 sec_orig_stat = stat_or_none(sec_orig_path)
                 if sec_orig_stat is not None:
                     sec_orig_sha = sha256_cached(
@@ -605,7 +632,7 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
                     rev_hashes.append(sec_orig_sha)
                 else:
                     issues.append(f"missing secondary original: {asset_cid}/{sec_orig}")
-                    if item.get("original"):
+                    if explicit:
                         missing_reference(original_prefix, asset_cid, sec_orig)
 
             if thumb_sha:
@@ -994,6 +1021,37 @@ def remote_needs_upload(remote_objects, manifest_objects, key, path, sha, local_
     return False, "same size"
 
 
+def verify_reused_media(client, skipped, workers, registry):
+    """同长度不能证明是同一份图。仅复核可能与下架内容等长的跳过项，三种媒体入口共用。"""
+    if not skipped:
+        return
+    registry = registry or publish_takedowns.load_registry()
+    targets = []
+    for key, info in skipped.items():
+        publish_takedowns.check_sync_reference(registry, key, info["sha256"])
+        if info["size"] in registry.sizes or None in registry.sizes:
+            targets.append(key)
+    if not targets:
+        return
+
+    def check(key):
+        info = skipped[key]
+        status, headers, _ = client.head(key)
+        digest = headers.get("x-amz-meta-sha256")
+        if status != 200 or headers.get("content-length") != str(info["size"]) or not digest:
+            raise RuntimeError(f"无法核对远端复用媒体的长度和完整 SHA-256，停止同步：{key}")
+        publish_takedowns.check_sync_reference(registry, key, digest)
+        if digest != info["sha256"]:
+            raise RuntimeError(f"远端复用媒体与本地内容不同，停止同步：{key}")
+
+    limit = max(1, min(workers, len(targets)))
+    print(f"核验 {len(targets)} 个与下架记录等长的远端复用对象", flush=True)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=limit) as pool:
+        for start in range(0, len(targets), limit * 2):
+            list(pool.map(check, targets[start:start + limit * 2]))
+    publish_takedowns.require_unchanged(registry)
+
+
 def put_file_with_retries(client, key, path, sha, cache_control, retries, base_delay, log_retry=None):
     attempts = max(1, int(retries) + 1)
     for attempt in range(1, attempts + 1):
@@ -1067,6 +1125,8 @@ def sync_strings_assets(args, cfg, assets, expected_registry=None):
             continue
         pending.append((key, path, sha))
 
+    if not (args.dry_run or args.check_only):
+        verify_reused_media(client, next_manifest, workers, expected_registry)
     if pending:
         check_pending_uploads(pending, expected_registry)
         print(f"uploading {len(pending)} strings image(s) with {workers} worker(s), {retries} retries", flush=True)
@@ -1178,6 +1238,8 @@ def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None, card_
         pending.append((key, path, sha, meta))
 
     # Pass 2 (parallel): upload only the files that actually need it.
+    if not (args.dry_run or args.check_only):
+        verify_reused_media(client, next_manifest, workers, expected_registry)
     if pending:
         check_pending_uploads(pending, expected_registry)
         print(
@@ -1246,13 +1308,23 @@ def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None, card_
     return counts, failures
 
 
-def write_media(cfg, dry_run=False, card_prefix=None):
+def write_scanned_json(path, data, indent, revisions):
+    if revisions is None:
+        write_json(path, data, indent=indent)
+        return
+    name = path.relative_to(DATA_DIR).as_posix()
+    digest = write_json(path, data, indent=indent, expected=revisions.get(name))
+    # cardPrefix 要等上传完成后才写，不能把刚读到的其他进程的修改当成本次写入。
+    revisions[name] = digest
+
+
+def write_media(cfg, dry_run=False, card_prefix=None, *, revisions=None):
     media = media_from_config(cfg, card_prefix)
     if dry_run:
         return False
     before = load_json(MEDIA_PATH, {}) or {}
     if before != media:
-        write_json(MEDIA_PATH, media, indent=2)
+        write_scanned_json(MEDIA_PATH, media, 2, revisions)
         return True
     return False
 
@@ -1269,9 +1341,13 @@ def verify_missing_media(client, keys, workers=DEFAULT_UPLOAD_WORKERS, registry=
             if status not in (200, 206) or not body:
                 return f"required media is not readable: {key} (status {status})"
             if registry is not None:
-                # Reuse the existing one-byte GET. Old readable objects without
-                # hash metadata remain cache warnings, not verified full hashes.
-                publish_takedowns.check_sync_reference(registry, key, headers.get("x-amz-meta-sha256") or None)
+                # 206 的 Content-Length 只是返回片段的大小，整件长度取自 Content-Range。
+                match = re.fullmatch(r"bytes 0-0/(\d+)", headers.get("content-range", ""), re.I)
+                size = len(body) if status == 200 else int(match[1]) if match else None
+                digest = headers.get("x-amz-meta-sha256") or None
+                if not digest and (None in registry.sizes or size in registry.sizes):
+                    return f"缺少远端媒体的完整 SHA-256，无法排除已下架内容：{key}"
+                publish_takedowns.check_sync_reference(registry, key, digest)
         except Exception as ex:
             return f"required media verification failed: {key}: {describe_request_error(ex)}"
         return None
@@ -1309,7 +1385,8 @@ def main():
 def run_sync(args):
     uploading = not (args.metadata_only or args.dry_run or args.check_only)
     registry = publish_takedowns.load_registry() if uploading else None
-    deferred_writes = [] if uploading else None
+    deferred_writes = None if args.dry_run else []
+    revisions = None
     card_dir = ROOT / "site/cards"
     if registry is not None:
         # Directory entries are inspected without following Windows junctions.
@@ -1327,6 +1404,11 @@ def run_sync(args):
                 }
         if publish_takedowns.frozen_snapshot(registry, {"files": original_data}):
             raise RuntimeError("停止同步：原始数据快照命中冻结版本")
+        revisions = {name: meta["sha256"] for name, meta in original_data.items()}
+    elif deferred_writes is not None:
+        # 仅更新元数据和只检查模式也可能回写尺寸。只锁定会参与回写的顶层输入。
+        revisions = {path.name: sha256_hex(publish_takedowns.local_path(path))
+                     for path in DATA_DIR.glob("*.json")}
 
     need_cfg = not args.metadata_only and not args.dry_run
     cfg = load_config(required=need_cfg)
@@ -1375,20 +1457,18 @@ def run_sync(args):
 
     if registry is not None:
         publish_takedowns.require_unchanged(registry)
+    if deferred_writes is not None:
         # A remote cache check can outlast an edit. Do not write old metadata over
         # a newer book, index or media configuration.
         for path in [*changed_files, MEDIA_PATH]:
-            previous = original_data.get(path.relative_to(DATA_DIR).as_posix())
-            current = sha256_hex(path) if publish_takedowns.local_path(path).is_file() else None
-            if current != (previous or {}).get("sha256"):
-                raise RuntimeError(f"同步期间文件发生变化，停止回写：{path.name}")
+            require_original(path, revisions.get(path.relative_to(DATA_DIR).as_posix()))
         for path, value, indent in deferred_writes:
-            write_json(path, value, indent=indent)
+            write_scanned_json(path, value, indent, revisions)
         deferred_writes.clear()
 
     media_changed = False
     if not args.dry_run:
-        media_changed = write_media(cfg)
+        media_changed = write_media(cfg, revisions=revisions)
 
     print("R2 sync scan")
     print(f"codex assets found: {len(assets)}")
@@ -1436,7 +1516,7 @@ def run_sync(args):
         not args.dry_run and not args.check_only and card_stats is not None
         and card_report.get("planned") and not card_report["fail"] and not card_stats["failed"]
     )
-    if cards_complete and write_media(cfg, card_prefix=card_images.PREFIX):
+    if cards_complete and write_media(cfg, card_prefix=card_images.PREFIX, revisions=revisions):
         print(f"media config updated: cardPrefix {card_images.PREFIX}")
 
     strings_counts, strings_failures = sync_strings_assets(args, cfg, strings_assets, expected_registry=registry)
@@ -1453,7 +1533,7 @@ def run_sync(args):
         print(f"... {len(all_failures) - 20} more failure(s)")
     if all_failures:
         return 1
-    if args.check_only and counts["upload"]:
+    if args.check_only and (counts["upload"] or strings_counts["upload"]):
         print("check-only found missing or changed remote objects.")
         return 1
     return 0 if not issues else 2

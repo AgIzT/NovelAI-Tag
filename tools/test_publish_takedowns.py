@@ -118,6 +118,41 @@ class TakedownTests(unittest.TestCase):
         ]})
         self.assertFalse(self.check()["ok"])
 
+    def test_compact_artist_samples_and_strings_consume_their_physical_media(self):
+        for name, info in (
+            ("artist_index.json", {"book": "demo", "samples": {"x": ["group", "", "", 0]}}),
+            ("artist_index.json", {"book": "other", "samples": {"x": ["kept", "group.jpg", "", 0, "demo"]}}),
+            ("artist_strings.json", {"books": ["demo"], "strings": [[[0, 1], 0, "kept", "group.jpg"]]}),
+            ("artist_strings.json", {"books": ["other"], "strings": [[[0, 1], 0, "group", "", "", "demo"]]}),
+        ):
+            with self.subTest(name=name, info=info):
+                write_json(self.data / name, {"schema": 1, "versions": {"n5": info}})
+                self.assertIn("下架", str(self.check()["errors"]))
+                write_json(self.data / name, {"schema": 1, "versions": {}})
+        write_json(self.data / "artist_strings.json", {"schema": 1, "versions": {"n5":
+                   {"books": ["demo"], "strings": [[[0, 1]], [[1, 2], 0, "group", "other.jpg"]]}}})
+        self.assertTrue(self.check()["ok"])
+        self.assertEqual(self.check()["counts"]["media"], 1)
+
+    def test_legacy_members_inherit_entry_owner_and_book_routing(self):
+        for member in ("group.jpg", {"image": "group.jpg"}, {"url": "group.jpg"}, {"src": "group.jpg"},
+                       {"path": "group.jpg", "assetCodexId": "former"},
+                       {"path": "safe.jpg", "original": "group.png", "assetCodexId": "former"}):
+            with self.subTest(member=member):
+                write_json(self.data / "demo.json", {"id": "demo", "entries": [
+                    {"id": "ok", "image": "front.jpg", "images": [member]}]})
+                self.assertIn("下架", str(self.check()["errors"]))
+        write_json(self.data / "codexes.json", [{"id": "demo", "assetPathMode": "relative",
+                   "baseUrl": "https://fixture.invalid/images/demo"}])
+        write_json(self.data / "demo.json", {"id": "demo", "entries": [
+            {"id": "ok", "assetCodexId": "other", "image": "group.jpg"}]})
+        self.assertIn("下架", str(self.check()["errors"]))
+        # 分书 dataUrl 不等于书目 dataUrl，不能据此把站内路径当成站外而漏查。
+        write_json(self.data / "codexes.json", [{"id": "demo"}])
+        write_json(self.data / "demo.json", {"id": "demo", "dataUrl": "https://source.invalid",
+                   "entries": [{"id": "ok", "image": "group.jpg"}]})
+        self.assertIn("下架", str(self.check()["errors"]))
+
     def test_glossary_tags_and_tutorial_images_are_not_codex_media(self):
         write_json(self.data / "tag_zh/core.json", {"d": {"cover": "封面", "image": "图片"}})
         write_json(self.data / "tutorials.json", {"tutorials": [{"cover": "example.jpg"}]})
@@ -167,6 +202,25 @@ class HistoryTests(unittest.TestCase):
 
     def frozen(self):
         return {key: self.store.get_bytes(key) for key in ("data/current.json", cas.CURRENT_KEY)}
+
+    def test_artist_sample_blocks_new_release_and_prior_rollback(self):
+        write_json(self.data / "artist_index.json", {"schema": 1, "versions": {"n5": {
+            "book": "demo", "samples": {"x": ["group", "", "", 0]}}}})
+        with self.assertRaisesRegex(RuntimeError, "下架"):
+            self.publish()
+        self.assertEqual(self.store.operations, [])
+        previous = registry()
+        previous["cases"][0]["status"] = "withdrawn"
+        write_json(self.private, previous)
+        self.publish()
+        write_json(self.private, registry())
+        write_json(self.data / "artist_index.json", {"schema": 1, "versions": {}})
+        self.publish(value=2)
+        before = self.frozen()
+        for version in ("v1", "v2"):
+            with self.assertRaisesRegex(RuntimeError, "下架"):
+                pub.main(["--format", version, "--rollback", "--preview"])
+        self.assertEqual(self.frozen(), before)
 
     def test_frozen_snapshot_remains_blocked_across_both_layouts_and_fresh_publishes(self):
         self.publish()
@@ -292,6 +346,24 @@ class HistoryTests(unittest.TestCase):
             pub.main(["--format", "v2", "--rollback"])
         self.assertEqual(self.frozen(), before)
 
+    def test_media_substitution_during_confirmation_never_switches_either_pointer(self):
+        key = "images/demo/published.jpg"
+        self.store.put_bytes(key, b"allowed", "immutable")
+        previous = self.publish({"id": "ok", "image": "published.jpg"})
+        self.publish(value=2)
+        before = self.frozen()
+        for version in ("v1", "v2"):
+            for replacement in (b"removed", b"another"):
+                with self.subTest(version=version, replacement=replacement):
+                    self.store.put_bytes(key, b"allowed", "immutable")
+                    def change(_):
+                        self.store.put_bytes(key, replacement, "immutable")
+                        return "ROLLBACK " + version + " " + previous[version]["pointer"]["release"]
+                    with patch.object(pub.history, "ask", side_effect=change):
+                        with self.assertRaisesRegex(RuntimeError, "媒体"):
+                            pub.history.change_release(self.store, "data", version, confirm=True)
+                    self.assertEqual(self.frozen(), before)
+
     def test_historical_media_dedup_signed_metadata_and_exact_manual_evidence(self):
         key = "images/demo/one.jpg"
         self.store.put_bytes(key, b"clean", "immutable")
@@ -327,6 +399,27 @@ class HistoryTests(unittest.TestCase):
         target = first["v2"]["pointer"]["release"]
         with patch("builtins.input", return_value=f"ROLLBACK v2 {target}"):
             self.assertEqual(pub.main(args), 0)
+
+    def test_even_a_new_etag_on_unchanged_target_requires_another_review(self):
+        key = "images/demo/etag.jpg"
+        self.store.put_bytes(key, b"sample", "immutable")
+        target = self.publish({"id": "ok", "image": "etag.jpg"})["v2"]["pointer"]["release"]
+        self.publish(value=1)
+        before = self.frozen()
+        confirmed = False
+        original_head = self.store.head_metadata
+        def metadata(name):
+            info = original_head(name)
+            return {**info, "etag": '"different"'} if name == key and confirmed else info
+        def approve(_):
+            nonlocal confirmed
+            confirmed = True
+            return "ROLLBACK v2 " + target
+        with patch.object(self.store, "head_metadata", side_effect=metadata), patch.object(pub.history, "ask", side_effect=approve):
+            with self.assertRaisesRegex(RuntimeError, "媒体"):
+                pub.history.change_release(self.store, "data", "v2", confirm=True)
+        self.assertTrue(confirmed)
+        self.assertEqual(self.frozen(), before)
 
     def test_external_replacement_needs_evidence_but_identical_group_is_reviewed_once(self):
         url = "https://external.invalid/demo.jpg"

@@ -143,6 +143,24 @@ def check_sync_reference(registry, key, digest=None):
             raise RuntimeError("停止同步：实际媒体 SHA-256 命中下架登记")
 
 
+def member_file(item):
+    """旧式字符串和路径别名与 data.js 的 normalizeImageList 保持同一优先级。"""
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict):
+        return item.get("path") or item.get("image") or item.get("url") or item.get("src")
+    return None
+
+
+def primary_image(entry):
+    if entry.get("image"):
+        return entry["image"]
+    for item in entry.get("images") or ():
+        if path := member_file(item):
+            return path
+    return entry.get("original")
+
+
 def check_source_path(owner, entry_id, entry):
     """Validate before the synchronizer performs a local stat, glob or image read."""
     for component in (owner, entry_id):
@@ -154,8 +172,9 @@ def check_source_path(owner, entry_id, entry):
     check_file(entry.get("image"))
     check_file(entry.get("original"))
     for item in entry.get("images") or ():
-        check_file(item.get("path"))
-        check_file(item.get("original"))
+        check_file(member_file(item))
+        if isinstance(item, dict):
+            check_file(item.get("original"))
 
 
 def v1_content_hash(metadata):
@@ -186,6 +205,12 @@ class Inventory:
     entries: int = 0
 
 
+def inspection_order(names, index):
+    """历史并发读与本地扫描共用顺序。书目和媒体配置先读，随后按书、派生文件分组。"""
+    books = {row["id"] + ".json" for row in index if isinstance(row, dict) and isinstance(row.get("id"), str)}
+    return sorted(names, key=lambda name: (name not in books, name))
+
+
 def inspect_documents(names, read, registry):
     """Read one JSON document at a time, including derived heads, covers and share buckets."""
     index = read("codexes.json")
@@ -210,7 +235,7 @@ def inspect_documents(names, read, registry):
             blocked("命中下架媒体 key")
         result.media.add(key)
 
-    def reference(value, owner, kind="image", primary=False):
+    def reference(value, owner, kind="image", primary=False, *, book=None):
         if not value:
             return
         if isinstance(value, dict):
@@ -233,13 +258,17 @@ def inspect_documents(names, read, registry):
         if not owner:
             blocked("无法确认媒体归属")
             return
-        route = routes.get(owner, {})
-        mode = route.get("assetPathMode") or ("relative" if route.get("dataUrl") else "codex")
+        route = routes.get(book or owner, {})
+        mode = route.get("assetPathMode")
         if mode == "relative":
             relative = str(route.get("assetBaseUrl") or "").rstrip("/") + "/" + value
-            if unquote(urlsplit(relative).path).lstrip("/") in registry.keys:
+            path = unquote(urlsplit(relative).path).lstrip("/")
+            if path in registry.keys or any(path.endswith("/" + key) for key in registry.keys):
                 blocked("命中下架媒体 URL")
-            result.external.add(relative)
+            if base and relative.startswith(base + "/"):
+                remember(unquote(urlsplit(relative[len(base) + 1:]).path))
+            else:
+                result.external.add(relative)
             return
         _safe_key(value)
         _safe_key(owner)
@@ -248,8 +277,36 @@ def inspect_documents(names, read, registry):
             stem = re.sub(r"\.[^./]+$", "", value)
             remember(f"{config['card']}/{owner}/{stem}.webp")
 
-    def visit(value, owner="", parent=""):
+    def artist_samples(document):
+        # 紧凑索引不是字典词条。图片名缺省时两种读端都按「词条 ID.jpg」取图。
+        for info in document.get("versions", {}).values():
+            if name == "artist_index.json":
+                for row in info.get("samples", {}).values():
+                    if not isinstance(row, list) or not row or not isinstance(row[0], str) or not row[0]:
+                        blocked("画师样张记录无效")
+                        continue
+                    book = info.get("book")
+                    image = row[1] if len(row) > 1 else ""
+                    physical = row[4] if len(row) > 4 else ""
+                    reference(image or row[0] + ".jpg", physical or book, book=book)
+            else:
+                books = info.get("books", [])
+                for row in info.get("strings", []):
+                    if isinstance(row, list) and len(row) == 1:  # 无常规样图的串只有成员
+                        continue
+                    if (not isinstance(row, list) or len(row) < 3 or type(row[1]) is not int
+                            or not 0 <= row[1] < len(books) or not isinstance(row[2], str) or not row[2]):
+                        blocked("画风串样图记录无效")
+                        continue
+                    book = books[row[1]]
+                    image = row[3] if len(row) > 3 else ""
+                    physical = row[5] if len(row) > 5 else ""
+                    reference(image or row[2] + ".jpg", physical or book, book=book)
+
+    def visit(value, owner="", parent="", image_owner=""):
         if isinstance(value, str):
+            if parent == "images" and book_media:
+                reference(value, image_owner, book=owner)
             if value in registry.entries:
                 blocked("命中整条下架 ID")
             if value in registry.keys or value in registry.hashes:
@@ -257,37 +314,43 @@ def inspect_documents(names, read, registry):
             return
         if isinstance(value, list):
             for item in value:
-                visit(item, owner, parent)
+                visit(item, owner, parent, image_owner)
             return
         if not isinstance(value, dict):
             return
-        # For a book or a sample, assetCodexId is the physical media owner.
-        cid = value.get("codexId") or owner
+        # 路径模式属于逻辑书，实际目录属于词条。逐图字段不能改写整条的归属。
+        cid = owner if parent == "images" else value.get("codexId") or owner
         if not cid and isinstance(value.get("id"), str) and value["id"] in routes:
             cid = value["id"]
-        physical = value.get("assetCodexId") or cid
+        physical = image_owner if parent == "images" else value.get("assetCodexId") or cid
         # Translation dictionaries can have a literal "cover" tag. Tutorial slide
         # filenames are local presentation assets, not keys under a book's R2 prefix.
         if book_media:
-            if parent == "images":
-                reference(value.get("path"), physical)
-            reference(value.get("image"), physical, primary=parent == "entries")
-            reference(value.get("original"), physical, "original")
-            reference(value.get("cover"), value.get("coverCodexId") or cid)
+            primary = parent in ("entries", "featuredEntries", "rows")
+            image = member_file(value) if parent == "images" else primary_image(value) if primary else value.get("image")
+            reference(image, physical, primary=primary, book=cid)
+            reference(value.get("original"), physical, "original", book=cid)
+            reference(value.get("cover"), value.get("coverCodexId") or cid, book=cid)
         for key, item in value.items():
             if key in registry.entries:
                 blocked("命中整条下架 ID")
-            child_owner = key if parent in ("previews", "codexes") and key in routes else physical
-            visit(item, child_owner, key)
+            child_owner = key if parent in ("previews", "codexes") and key in routes else cid
+            visit(item, child_owner, key, physical if key == "images" else "")
 
-    for name in sorted(names):
+    # 只读一遍各书，先收齐路径模式，避免索引按文件名字母顺序先于对应的书。
+    for name in inspection_order(names, index):
         doc = index if name == "codexes.json" else media if name == "media.json" else read(name)
         cid = name[:-5] if name[:-5] in routes else ""
         if cid:
             if not isinstance(doc, dict) or doc.get("id") != cid or not isinstance(doc.get("entries", []), list):
                 raise ValueError(f"invalid book: {name}")
-            route = routes[cid] = {field: routes[cid].get(field) or doc.get(field)
-                                   for field in ("assetPathMode", "assetBaseUrl", "dataUrl")}
+            meta = routes[cid]
+            route = routes[cid] = {
+                "assetPathMode": meta.get("assetPathMode") or doc.get("assetPathMode")
+                                 or ("relative" if meta.get("dataUrl") else "codex"),
+                "assetBaseUrl": meta.get("assetBaseUrl") or meta.get("baseUrl") or doc.get("assetBaseUrl"),
+                "dataUrl": meta.get("dataUrl") or doc.get("dataUrl"),
+            }
             result.books[cid] = len(doc.get("entries", []))
             result.entries += result.books[cid]
             if route.get("dataUrl"):
@@ -299,6 +362,8 @@ def inspect_documents(names, read, registry):
         elif isinstance(doc, dict) and doc.get("id") == name[:-5] and isinstance(doc.get("entries"), list):
             cid = doc["id"]
         book_media = bool(cid) or name in ("codexes.json", "updates.json", "share-index.json")
+        if name in ("artist_index.json", "artist_strings.json"):
+            artist_samples(doc)
         visit(doc, cid)
     return result
 
