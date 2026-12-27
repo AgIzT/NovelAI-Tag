@@ -11,7 +11,7 @@
 退出码：0 = 无 ERROR；1 = 有 ERROR。WARN 不影响退出码（需要人判断的都算 WARN）。
 
 配套：`docs/经验/文档规整.md` 是完整的定期规整流程，本脚本是其中「1.1 机器可验证项」那一步。
-姊妹脚本 `tools/lint_data.py`（数据体检）尚未落地，见 docs/roadmap.md「统一数据体检」。
+数据体检由 `tools/lint_data.py` 单独执行。可双击 `单项工具/数据体检.bat`，使用说明见 `tools/README.md`。
 """
 from __future__ import annotations
 import argparse
@@ -24,7 +24,7 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPORT = os.path.join(ROOT, 'output', 'docs-lint-report.txt')
-WORKSPACE = os.path.dirname(ROOT)                       # D:\program\NOVEL
+WORKSPACE = os.path.dirname(ROOT)
 LAUNCH = os.path.join(WORKSPACE, '.claude', 'launch.json')
 
 # ── 分区 ────────────────────────────────────────────────────────────────
