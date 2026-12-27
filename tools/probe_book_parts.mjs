@@ -44,7 +44,19 @@ export async function memoryRelease(files) {
   const release = 'r2-' + contentHash;
   const raw = utf8.encode(JSON.stringify({ contentHash, files: items, release, schemaVersion: 2 }) + '\n');
   const manifest = await parseReleaseManifest(raw, release);
-  return { manifest, manifestBytes: raw.length, loadBytes: path => objects.get(path) };
+  const eligible = Object.create(null);
+  const result = { manifest, manifestBytes: raw.length, loadBytes: path => objects.get(path) };
+  // 离线构建阶段只核验一次，不计入读端请求成本。保留坏清单以便验证读端回退。
+  for (const path of Object.keys(items)) {
+    const id = /^probe\/([a-zA-Z0-9_-]+)\/meta\.json$/.exec(path)?.[1];
+    if (!id) continue;
+    try {
+      const full = await readProbeBook(result, id, { fallback: false });
+      const source = files[id + '.json'];
+      if (!source || same(full.book, decode(source))) eligible[id] = release;
+    } catch { /* 不发给稀疏读端，通过整读保留具体报错。 */ }
+  }
+  return { ...result, checkedBooks: Object.freeze(eligible) };
 }
 
 // 顺序只写一次。分片内部按稳定 ID 排序，既没有全书指纹也没有原位置。
@@ -77,7 +89,20 @@ export async function splitBook(source) {
 }
 
 // 全书与稀疏读取共享身份校验。只给出整本或已核实的目标，不能把半本放进整书缓存。
-export async function readProbeBook(release, id, { wanted, signal, fallback = true } = {}) {
+export async function readProbeBook(release, id, options = {}) {
+  const { signal } = options;
+  if (!signal) return readCandidate(release, id, options);
+  signal.throwIfAborted();
+  let cancel;
+  const stopped = new Promise((_, reject) => {
+    cancel = () => reject(signal.reason);
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+  try { return await Promise.race([stopped, readCandidate(release, id, options)]); }
+  finally { signal.removeEventListener('abort', cancel); }
+}
+
+async function readCandidate(release, id, { wanted, signal, fallback = true }) {
   bookId(id);
   const { manifest, loadBytes } = release;
   const whole = id + '.json';
@@ -120,6 +145,7 @@ export async function readProbeBook(release, id, { wanted, signal, fallback = tr
     const groups = new Map();
     const requested = wanted && new Set(wanted);
     if (requested) {
+      check(release.checkedBooks?.[id] === manifest.release, 'unverified sparse book');
       check(requested.size && requested.size <= 8 && [...requested].every(validId), 'invalid sparse selection');
       for (const key of requested) groups.set(bookPart(key, parts.length), new Set());
       check(groups.size <= 4, 'outside sparse budget');
@@ -149,6 +175,9 @@ export async function readProbeBook(release, id, { wanted, signal, fallback = tr
     const entries = selected.map(key => byId.get(key));
     const book = Object.fromEntries(fields.map(k => [k, k === 'entries' ? entries : meta[k]]));
     if (!requested) check(await digest(json(book)) === head.proof, 'reassembled book mismatch');
+    if (!requested && release.checkedBooks) {
+      check(release.checkedBooks[id] === manifest.release, 'reassembled book differs from source');
+    }
     signal?.throwIfAborted();
     return { mode: requested ? 'selection' : 'parts', book };
   } catch (error) {
@@ -222,7 +251,20 @@ export async function compareViews(original, rebuilt, meta) {
   }
 }
 
-// 模拟一次标题修改和一次重排，核对新 release 可完整读取，再按内容摘要统计新增对象。
+// 路径变化不一定产生新对象。空分片等同字节内容即使改名也只计一次。
+export function newBookObjects(before, after) {
+  const known = new Set(Object.values(before).map(item => item.sha256));
+  let objects = 0, bytes = 0;
+  for (const item of Object.values(after)) {
+    if (known.has(item.sha256)) continue;
+    known.add(item.sha256);
+    objects++;
+    bytes += item.size;
+  }
+  return { objects, bytes };
+}
+
+// 修改和重排统一按紧凑 JSON 重编码，单列因体积跨阈值而改变分片数的情况。
 async function delta(before, next) {
   const files = await splitBook(json(next));
   const release = await memoryRelease(files);
@@ -230,7 +272,8 @@ async function delta(before, next) {
   check(result.mode === 'parts' && same(result.book, next), 'changed book mismatch');
   const changed = Object.keys(files).filter(path =>
     before.manifest.files[path]?.sha256 !== release.manifest.files[path].sha256);
-  return { objects: changed.length, bytes: changed.reduce((sum, key) => sum + files[key].length, 0),
+  return { ...newBookObjects(before.manifest.files, release.manifest.files), changedPaths: changed.length,
+    beforeParts: Object.keys(before.manifest.files).length - 2, afterParts: Object.keys(files).length - 2,
     order: changed.includes(partName(next.id, 'order')), metadata: changed.includes(partName(next.id, 'meta')) };
 }
 
@@ -282,8 +325,13 @@ async function existingParts(read, book, source, sourceHash) {
     const data = decode(files[path]);
     if (data.source?.[book.id + '.json'] !== sourceHash) return null;
     check(data.id === book.id && data.partSchema === 1 && data.part === i && same(data.book, meta), 'invalid P1 metadata');
-    for (const [position, row] of data.rows) {
-      check(!seen.has(position) && bookPart(row.id, count) === i && same(entries[position], row), 'P1 row mismatch');
+    let previous = -1;
+    for (const pair of data.rows) {
+      check(Array.isArray(pair) && pair.length === 2, 'invalid P1 row');
+      const [position, row] = pair;
+      check(Number.isSafeInteger(position) && previous < position && position < entries.length && !seen.has(position)
+        && bookPart(row.id, count) === i && same(entries[position], row), 'P1 row mismatch');
+      previous = position;
       seen.add(position);
     }
   }
@@ -343,6 +391,7 @@ async function probe(read, meta, source, runs, stress) {
     whole: { ...sizes([source]), compatible, manifestBytes: baseline?.manifestBytes ?? null },
     existingP1: current && sizes(current),
     candidate: { ...sizes(parts), manifestBytes: candidate.manifestBytes,
+      checkedAtBuild: candidate.checkedBooks[id] === candidate.manifest.release,
       metaBytes: parts[partName(id, 'meta')].length, orderBytes: parts[partName(id, 'order')].length },
     sparse, edit, reorder, semantics, runs, readMs,
     ...(stress && { doubledBody: await doubleBody(book) }),

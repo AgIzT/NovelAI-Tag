@@ -70,9 +70,28 @@ class VerificationOutputTests(unittest.TestCase):
             verifier.write_json(self.source / name, content)
         # Multiple inputs share "{}<LF>" and the first attempted increment also exists.
         (self.source / "strings.json").write_bytes(b"{}\n\n")
-        (self.source / "_SNAPSHOT").write_bytes(b"synthetic-only")
+        marker = verifier.cas.make_manifest(verifier.inventory(self.source))
+        (self.source / "_SNAPSHOT").write_bytes(verifier.cas.json_bytes(marker))
         return ["--source", str(self.source), "--out-dir", str(self.root / "isolated"),
                 "--expected-files", str(len(values))]
+
+    def test_replaced_json_is_rejected_before_any_verification_copy(self):
+        args = self.synthetic_source("ok")
+        (self.source / "about.json").write_bytes(b'{"changed":true}')
+        with patch.object(verifier, "copy_snapshot", side_effect=AssertionError("unexpected copy")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(verifier.main(args), 1)
+        result = json.loads((self.root / "isolated/report.json").read_bytes())
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("_SNAPSHOT", result["error"]["message"])
+        self.assertEqual(result["steps"], {})
+
+    def test_invented_completion_marker_never_enters_publication(self):
+        args = self.synthetic_source("ok")
+        (self.source / "_SNAPSHOT").write_bytes(b"synthetic-only")
+        with patch.object(verifier, "copy_snapshot") as copy, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(verifier.main(args), 1)
+        copy.assert_not_called()
 
     def test_offline_snapshot_uses_isolated_real_cli_with_synthetic_media_and_registry(self):
         args = self.synthetic_source("ok")

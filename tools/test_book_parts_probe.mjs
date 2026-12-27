@@ -111,6 +111,18 @@ await rejected(rebind(path, rows.with(0, rows[1])), /duplicate/);
 await rejected(rebind(path, rows.toReversed()), /unsorted/);
 await rejected(rebind(path, rows.with(0, entries.find(e => bookPart(e.id, 16) !== group))), /wrong/);
 await rejected(rebind(path, decode(changed[path])), /reassembled book/);
+// 变更词条和片表头、重算清单仍不代表数据与原书相同。稀疏通路必须与整读一致。
+{
+  const mixed = rebind(path, decode(changed[path]));
+  const withFallback = await memoryRelease({ ...mixed, [whole]: raw });
+  assert.deepEqual(await read(withFallback, { wanted }), { mode: 'whole', reason: 'rejected', book: source });
+  await assert.rejects(read(await memoryRelease(mixed), { wanted }), /reassembled book|unverified/);
+  const forged = decode(mixed[header]);
+  forged.proof = sha(encode(edit));
+  const wrongProof = await memoryRelease({ ...mixed, [header]: encode(forged), [whole]: raw });
+  assert.equal((await read(wrongProof, { wanted })).mode, 'whole');
+  assert.equal((await read(wrongProof)).mode, 'whole');
+}
 const badHead = decode(all[header]);
 badHead.meta.id = 'other';
 await rejected({ ...all, [header]: encode(badHead) }, /invalid book metadata/);
@@ -151,4 +163,29 @@ await assert.rejects(read({ ...current, loadBytes(p) {
   return current.loadBytes(p);
 } }, { signal: controller.signal }), { name: 'AbortError' });
 assert.equal(fallbackCalls, 0);
+{
+  const { newBookObjects } = await import('./probe_book_parts.mjs');
+  const kept = { sha256: sha(encode([])), size: 2 };
+  const added = { sha256: sha(encode([0])), size: 3 };
+  assert.deepEqual(newBookObjects({ one: kept }, { two: kept, three: added, four: added }), { objects: 1, bytes: 3 });
+}
+{
+  const pending = Promise.withResolvers(), started = Promise.withResolvers();
+  const abort = new AbortController();
+  let settled = false;
+  const reading = read({ ...current, loadBytes(p) {
+    if (p === oldKey) fallbackCalls++;
+    started.resolve();
+    return pending.promise;
+  } }, { signal: abort.signal });
+  const checked = assert.rejects(reading, { name: 'AbortError' }).then(() => { settled = true; });
+  await started.promise;
+  abort.abort();
+  await new Promise(resolve => setImmediate(resolve));
+  const immediate = settled;
+  pending.resolve(current.loadBytes(objectPath(current.manifest.files[header].sha256)));
+  await checked;
+  assert.ok(immediate, '无需等悬挂的读取返回才能取消');
+  assert.equal(fallbackCalls, 0);
+}
 console.log('PASS book parts probe: stable IDs, v2 validation, fallback and reader parity');

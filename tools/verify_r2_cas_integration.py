@@ -196,10 +196,15 @@ def verify(source, out, expected_files, report):
     marker = source / "_SNAPSHOT"
     no_links(marker)
     require(marker.is_file(), "source must be a completed offline experiment snapshot")
-    report["source_marker_sha256"] = pub.sha256_path(marker)
+    body = marker.read_bytes()
+    frozen = cas.parse_manifest_bytes(body)
+    report["source_marker_sha256"] = cas.sha256(body)
+    report["source_release"] = frozen["release"]
+    require(len(frozen["files"]) == expected_files, "_SNAPSHOT file count differs from explicit expected count")
+    require(inventory(source) == frozen["files"], "source JSON differs from _SNAPSHOT")
     input_a, input_b, store = out / "input-a", out / "input-b", out / "local-store"
     files_a = copy_snapshot(source, input_a)
-    require(len(files_a) == expected_files, "source file count differs from explicit expected count")
+    require(files_a == frozen["files"] and marker.read_bytes() == body, "_SNAPSHOT changed during verification copy")
     copy_snapshot(input_a, input_b)
     # Change one file's bytes without changing its JSON value or any real source.
     # Synthetic files can share both the old digest and a newline variant.
@@ -322,7 +327,8 @@ def main(argv=None):
     no_links(out)
     out.mkdir(exist_ok=False)
     no_links(out)
-    dependencies = ["tools/publish_data_r2.py", "tools/publish_data_r2_v2.py", "tools/r2_data_protocol.py",
+    dependencies = ["tools/verify_r2_cas_integration.py", "tools/publish_data_r2.py", "tools/publish_data_r2_v2.py", "tools/r2_data_protocol.py",
+                    "tools/build_share_index.py", "tools/codex_note_pack.py",
                     "tools/r2_data_snapshot.py", "tools/r2_local_client.py", "tools/r2_cas_experiment/store.py",
                     "tools/sync_r2.py", "tools/r2_http_pool.py", "tools/verify_r2_cas_integration.py",
                     "tools/publish_takedowns.py", "tools/publish_history.py",
