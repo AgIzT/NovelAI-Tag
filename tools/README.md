@@ -230,6 +230,8 @@
 - Node · 社区绘集：`test_community_codex.mjs` 核对分级、真实封面与原序逐图参数（quick / ci），`test_community_refresh_runtime.mjs` 核对审核与视图返回竞态、未完成的收藏重建、来源失败数与详情失权撤回，`test_community_codex_backend.mjs` 核对实时分享和旧链接，`test_community_hub_backend.mjs` 核对投稿、授权、撤改、话题、活动与通知（ci）。`test_community_actions.mjs` 核对喜欢回滚、旧稿与管理凭据合并、筛选计数、编辑差异、分级与面板历史（quick / ci）。
 - Node · 共创与后台：`test_admin_community_backend.mjs`、`test_admin_feedback_backend.mjs`、`test_community_backend_low_risk.mjs`、`test_community_frontend.mjs`、`test_community_frontend_low_risk.mjs`、`test_community_likes_backend.mjs`、`test_community_submit_backend.mjs`、`test_community_router_url.mjs`（旧链接跳到主站并复原同一张图，ci）。`test_community_rebuild.mjs` 以真实 handler、内存 R2 和内存 SQLite 的确定性交错验证撤回标记、失败修复与聚合条件写：已成功下架不被旧快照覆盖、首次创建、同毫秒同内容 ETag、重读重试、冲突耗尽错误传播及分页；纳入 runner 的 ci 组，不联网、不写生产，不替代真实 R2 平台验收。
 - `node --test --test-reporter=tap tools/test_linkage_admin.mjs` 使用合成组件、SQLite 和内存存储验证新旧后台审核版本、空回执与混合批次读回、关联目标、逐图编辑、征集及反馈。与 `test_panel_styles.mjs` 一并进入 `ci`，不接生产。
+- Node · 社区兼容。`test_community_nsfw_zone.mjs` 用内存数据库验证分区开关、投稿、展示、改投和后台。`test_community_preview_catalog.mjs` 用临时目录与模拟响应核对预览目录、投票隔离和精选。`test_model_taxonomy.mjs` 只用合成元数据检查模型分类、提示词解析和输入限制，三组均在 ci。
+- Python · 历史查阅。`test_history_launcher.py` 用新建的临时目录、模拟请求和合成字节核对 v1 / v2 锁版、增量归档和多分片媒体还原，不发布归档。
 - Node · 后台切换。`test_admin_retirement.mjs`（ci）核对两代审核入口、操作来源、共用反馈接口、停写和明确回切，仅读写内存。`admin-ui/public-sync-smoke.pw.js` 在本机联调预览的设置页用隔离浏览器验证待同步提示及手动重建。联调需 `--admin`。
 - Node · 公开列表同步：`test_community_public_sync.mjs`（ci）用内存 R2、SQLite 与 `0013` 验证旧库兼容、延后确认、重建冲突、作者署名、撤回与分级、聚合写入结果不明、有界补建、普通轮询、旧缓存、缺绑定、分享和保护图；`community_hub_preview.mjs --admin` 在演示库中启用同步跟踪，设置页可手动重建。
 - Node · 记录存 D1：`test_d1_store.mjs` 验存储开关（r2 / freeze / d1）、停写、乐观锁、永久删除墓碑与重试、图片摘要查重、反馈分页与公开页，并对比改前改后每个后台操作的存储请求次数；`store-test-env.mjs` 让机审、共创广场、后台管理、投稿、账号五套接口测试带 `--store=d1` 再跑一遍（p1 / ci 的 `*_d1` 检查）。只用内存 R2 与 SQLite，不联网。
@@ -307,6 +309,8 @@
 从仓库根运行 `python tools/rollback/community/prepare.py output/community-rollback/bridge --verify`，目标须为新目录。工具从固定的 Git 提交导出旧页面及兼容后端，在本机以内存桶演练新旧版交替读写。开放新版投稿前先部署并保留兼容版本，后续程序回滚使用该部署。适用基线和验证步骤见[共创程序回滚](rollback/community/README.md)。
 
 ## 社区绘集旧稿展示图补传
+
+实现位于 `backfill_community_webp.py`。仅在该项已授权的维护工作中使用，准备阶段会读取正式站，日常项目自检不调用。
 
 - `python -B -m tools.backfill_community_webp --out output/<新目录>` 读取正式绘集公开列表，把本站 JPEG 按最长边 1100 px、WebP 80 生成到本地，并写 `plan.json`。有可读原图时从原图转。经本次授权后，同一命令追加 `--upload` 才会重核公开范围，并对正式 `novelai-strings` 条件首建 `.preview-q80.webp`，逐张核验后登记可用副本。受保护图留在原受保护前缀，登记只作用于公开展示图。原媒体与审核记录保留原键。
 
