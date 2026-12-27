@@ -2,20 +2,22 @@ import hashlib
 import http.client
 import io
 import json
+import os
 import socket
 import tempfile
 import threading
 import time
 import unittest
 import urllib.error
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from tools import preview_server, sync_r2
+from tools import preview_server, sync_r2, publish_data_r2, publish_takedowns
+from tools.test_publish_data_r2 import make_data, registry, use_registry, write_json
 
 
 class MediaMimeTests(unittest.TestCase):
@@ -277,6 +279,176 @@ class CollectAssetsCoverTests(unittest.TestCase):
             self.assertEqual(sync_r2.load_json(self.data / "demo.json")["entries"][0]["images"], items)
 
 
+class SyncTakedownTests(unittest.TestCase):
+    def setUp(self):
+        self.private = use_registry(self)
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.stack.enter_context(patch("socket.socket", side_effect=AssertionError("no network")))
+        self.stack.enter_context(patch("urllib.request.urlopen", side_effect=AssertionError("no network")))
+        self.stack.enter_context(redirect_stdout(io.StringIO()))
+        self.stack.enter_context(redirect_stderr(io.StringIO()))
+
+    def run_sync(self, entry, files, *, media=None, route=None, remote_headers=None, argv=(),
+                 mutate_during_list=False, edit_during_probe=False, stale_cache=False,
+                 freeze_input=False, card=False):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp)
+            data = root / "site/data"
+            make_data(data)
+            write_json(data / "demo.json", {"id": "demo", "entries": [entry]})
+            write_json(data / "codexes.json", [{"id": "demo", **(route or {})}])
+            write_json(data / "media.json", media or {})
+            for name, body in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(body)
+            if stale_cache:
+                path = root / "originals/demo/ok.png"
+                write_json(root / "sync.json", {"objects": {
+                    "originals/demo/ok.png": sync_r2.manifest_entry(path, "a" * 64)
+                }})
+            if freeze_input:
+                write_json(self.private, {**registry(), "frozenReleases": [publish_data_r2.build_release_plan(data).release]})
+            before = {p.name: p.read_bytes() for p in data.glob("*.json")}
+            cfg = {"image_prefix": "images", "original_prefix": "originals", "upload_workers": 1}
+            for key, value in (("ROOT", root), ("DATA_DIR", data), ("THUMB_DIR", root / "site/images"),
+                               ("ORIG_DIR", root / "originals"), ("MANIFEST_PATH", root / "sync.json"),
+                               ("MEDIA_PATH", data / "media.json")):
+                stack.enter_context(patch.object(sync_r2, key, value))
+            stack.enter_context(patch("sys.argv", ["sync_r2.py", *argv]))
+            stack.enter_context(patch.object(sync_r2, "load_config", return_value=cfg))
+            stack.enter_context(patch.object(sync_r2, "image_dimensions", return_value=(12, 18)))
+            cards = [("demo", "one.webp", root / "site/cards/demo/one.webp")] if card else []
+            stack.enter_context(patch.object(sync_r2.card_images, "ensure_cards", return_value=(cards, [], {"failed": 0})))
+            client = stack.enter_context(patch.object(sync_r2, "R2Client")).return_value
+            def probe(*_args, **_kwargs):
+                if edit_during_probe:
+                    write_json(data / "demo.json", {"id": "demo", "entries": [], "operator": "newer edit"})
+                return 206, remote_headers or {}, b"x"
+            client.get.side_effect = probe
+            client.list_objects_v2.return_value = {}
+            client.put_file.return_value = (200, {}, b"")
+            def list_remote(*_args, **_kwargs):
+                if mutate_during_list:
+                    write_json(self.private, {**registry(), "updatedAt": "new decision"})
+                return {}
+            stack.enter_context(patch.object(sync_r2, "list_remote_objects", side_effect=list_remote))
+            code = sync_r2.main()
+            if edit_during_probe:
+                self.assertEqual(sync_r2.load_json(data / "demo.json").get("operator"), "newer edit")
+            unchanged = before == {p.name: p.read_bytes() for p in data.glob("*.json")}
+            return code, client, unchanged
+
+    def test_final_object_set_includes_inferred_originals_strings_cards_and_actual_prefix(self):
+        normal = {"id": "ok", "image": "one.jpg"}
+        selected = {"id": "ok", "image": "group.jpg"}
+        for label, entry, files, options in (
+            ("auto original", {"id": "group", "image": "one.jpg"}, {"originals/demo/group.png": b"any"}, {}),
+            ("inferred secondary", {**normal, "images": [{"path": "sec.jpg"}]},
+             {"originals/demo/sec.jpg": b"retired"}, {}),
+            ("strings", normal, {"site/images/strings/other.jpg": b"removed"}, {}),
+            ("card", normal, {"site/cards/demo/one.webp": b"removed"}, {"card": True}),
+            ("actual prefix", selected, {"site/images/demo/group.jpg": b"any"}, {"media": {"imagePrefix": "moved"}}),
+            ("external local copy", selected, {"site/images/demo/group.jpg": b"any"},
+             {"route": {"assetPathMode": "relative", "assetBaseUrl": "https://fixture.invalid"}}),
+            ("entry only", {**normal, "id": "lost"}, {}, {}),
+        ):
+            with self.subTest(label=label):
+                code, client, unchanged = self.run_sync(entry, {"site/images/demo/one.jpg": b"safe", **files}, **options)
+                self.assertEqual(code, 1)
+                client.put_file.assert_not_called()
+                client.get.assert_not_called()
+                self.assertTrue(unchanged)
+
+    @unittest.skipUnless(os.name == "nt", "Windows case-insensitive local cache")
+    def test_case_variant_must_not_hide_a_removed_digest(self):
+        code, client, _ = self.run_sync({"id": "ok", "image": "CASE.jpg"}, {"site/images/demo/case.jpg": b"removed"})
+        self.assertEqual(code, 1)
+        client.put_file.assert_not_called()
+
+    def test_cached_digest_cannot_hide_a_same_length_inferred_original(self):
+        code, client, unchanged = self.run_sync({"id": "ok", "image": "one.jpg"},
+                {"site/images/demo/one.jpg": b"safe", "originals/demo/ok.png": b"retired"}, stale_cache=True)
+        self.assertEqual(code, 1)
+        self.assertTrue(unchanged)
+        client.put_file.assert_not_called()
+
+    def test_frozen_source_rejected_before_automatic_metadata_rewrites(self):
+        code, client, unchanged = self.run_sync({"id": "ok", "image": "one.jpg"},
+                                                {"site/images/demo/one.jpg": b"safe"}, freeze_input=True)
+        self.assertEqual(code, 1)
+        self.assertTrue(unchanged)
+        client.put_file.assert_not_called()
+
+    def test_edit_during_missing_asset_check_is_never_overwritten(self):
+        code, client, _ = self.run_sync({"id": "ok", "image": "one.jpg", "original": "missing.png"},
+                                       {"site/images/demo/one.jpg": b"safe"}, edit_during_probe=True)
+        self.assertEqual(code, 1)
+        client.put_file.assert_not_called()
+
+    def test_missing_local_reference_blocks_retired_key_or_remote_sha_without_an_extra_request(self):
+        for image, headers, calls in (("group.jpg", {}, 0), ("missing.jpg",
+                {"x-amz-meta-sha256": hashlib.sha256(b"removed").hexdigest()}, 1)):
+            with self.subTest(image=image):
+                code, client, unchanged = self.run_sync({"id": "ok", "image": image}, {}, remote_headers=headers)
+                self.assertEqual(code, 1)
+                self.assertEqual(client.get.call_count, calls)
+                client.put_file.assert_not_called()
+                self.assertTrue(unchanged)
+        code, client, _ = self.run_sync({"id": "group", "image": "still-visible.jpg"}, {})
+        self.assertEqual(code, 2)
+        client.get.assert_called_once_with("images/demo/still-visible.jpg", byte_range="bytes=0-0")
+
+    def test_out_of_scope_input_and_linked_cache_rejected_before_reading_assets(self):
+        original = Path.lstat
+        def linked(path):
+            if path.parts[-2:] == ("site", "images"):
+                return Mock(st_mode=0o40755, st_file_attributes=0x400)
+            return original(path)
+        files = {"site/images/demo/one.jpg": b"safe", "site/images/outside.jpg": b"elsewhere"}
+        with patch.object(sync_r2, "sha256_hex", side_effect=AssertionError("must not read untrusted path")):
+            for row in ({"id": "ok", "image": "../outside.jpg"}, {"id": "../outside", "image": "one.jpg"}):
+                with self.subTest(row=row):
+                    code, client, _ = self.run_sync(row, files)
+                    self.assertEqual(code, 1)
+                    client.put_file.assert_not_called()
+            with patch.object(Path, "lstat", linked):
+                code, client, _ = self.run_sync({"id": "ok", "image": "one.jpg"}, files)
+                self.assertEqual(code, 1)
+                client.put_file.assert_not_called()
+
+    def test_missing_or_changed_registry_rejects_before_put_but_read_only_scan_remains_available(self):
+        entry, files = {"id": "ok", "image": "one.jpg"}, {"site/images/demo/one.jpg": b"safe"}
+        with patch.object(publish_takedowns, "REGISTRY_PATH", self.private.parent / "absent.json"):
+            code, client, unchanged = self.run_sync(entry, files)
+            self.assertEqual(code, 1)
+            self.assertTrue(unchanged)
+            client.put_file.assert_not_called()
+            code, client, unchanged = self.run_sync(entry, files, argv=["--dry-run"])
+            self.assertEqual(code, 2)
+            self.assertTrue(unchanged)
+            client.put_file.assert_not_called()
+        code, client, _ = self.run_sync(entry, files, mutate_during_list=True)
+        self.assertEqual(code, 1)
+        client.put_file.assert_not_called()
+
+    def test_direct_batch_helpers_recheck_actual_uploads(self):
+        cfg = {"image_prefix": "images", "original_prefix": "originals"}
+        args = SimpleNamespace(dry_run=False, check_only=False, verbose=False)
+        path = self.private.parent / "renamed.jpg"
+        path.write_bytes(b"removed")
+        for fn, kind in ((sync_r2.sync_assets, "image"), (sync_r2.sync_strings_assets, "strings-image")):
+            with self.subTest(kind=kind), patch.object(sync_r2, "R2Client") as clients, \
+                    patch.object(sync_r2, "load_manifest", return_value={}), \
+                    patch.object(sync_r2, "write_manifest"), patch.object(sync_r2, "list_remote_objects", return_value={}):
+                clients.return_value.list_objects_v2.return_value = {}
+                clients.return_value.put_file.return_value = (200, {}, b"")
+                with self.assertRaisesRegex(RuntimeError, "下架"):
+                    fn(args, cfg, [(kind, "demo", path.name, path, sync_r2.sha256_hex(path))])
+                clients.return_value.put_file.assert_not_called()
+
+
 class R2IncompleteResponseTests(unittest.TestCase):
     def config(self):
         return {"account_id": "test", "access_key_id": "test", "secret_access_key": "test",
@@ -437,6 +609,9 @@ class LocalServer:
 
 
 class R2NetworkStallTests(unittest.TestCase):
+    def setUp(self):
+        use_registry(self)
+
     def config(self, **extra):
         return {"account_id": "test", "access_key_id": "test", "secret_access_key": "test",
                 "bucket": "test", "image_prefix": "images", "original_prefix": "originals",
@@ -574,6 +749,7 @@ class R2NetworkStallTests(unittest.TestCase):
 
 class CardImageSyncTests(unittest.TestCase):
     def setUp(self):
+        use_registry(self)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)

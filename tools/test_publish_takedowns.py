@@ -2,10 +2,11 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools import publish_data_r2 as pub, publish_takedowns as guard, r2_data_protocol as cas
 from tools.test_publish_data_r2 import FakeClient, make_data, write_json, registry, use_registry
@@ -23,6 +24,37 @@ class TakedownTests(unittest.TestCase):
 
     def check(self):
         return guard.audit_local_data(self.data, registry_path=self.private, media_root=self.root)
+
+    def test_frozen_input_stops_before_metadata_or_index_rebuild_can_change_its_release(self):
+        for build in (pub.build_release_plan, pub.build_v2_release_plan):
+            value = {**registry(), "frozenReleases": [build(self.data).release]}
+            write_json(self.private, value)
+            with self.subTest(version=build.__name__), patch.object(guard, "REGISTRY_PATH", self.private):
+                with self.assertRaisesRegex(RuntimeError, "冻结"):
+                    guard.before_sync(self.root)
+                result = self.check()
+                self.assertFalse(result["ok"])
+                self.assertIn("冻结", str(result["errors"]))
+
+    def test_linked_data_or_registry_never_opened_even_with_a_valid_fixture(self):
+        original = Path.lstat
+        for forbidden in (self.data, self.private):
+            def linked(path):
+                if path == forbidden:
+                    return Mock(st_mode=0o40755, st_file_attributes=0x400)
+                return original(path)
+            with self.subTest(name=forbidden.name), patch.object(Path, "lstat", linked):
+                self.assertFalse(self.check()["ok"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows cache path case folding")
+    def test_local_windows_filename_case_does_not_hide_retired_bytes(self):
+        write_json(self.data / "demo.json", {"id": "demo", "entries": [
+            {"id": "kept", "image": "UPPER.jpg"}
+        ]})
+        path = self.root / "site/images/demo/upper.jpg"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"removed")
+        self.assertFalse(self.check()["ok"])
 
     def test_registry_missing_corrupt_or_unrecognized_fails_closed(self):
         for releases in (None, [], ["bad"], ["r-" + "a" * 20] * 2):

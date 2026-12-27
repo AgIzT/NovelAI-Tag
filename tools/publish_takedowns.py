@@ -7,6 +7,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 from urllib.parse import unquote, urlsplit
 
@@ -37,10 +38,48 @@ def _safe_key(value):
     return value
 
 
+def _reject_link(info):
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        raise ValueError("拒绝跟随符号链接、目录联接或重解析点")
+
+
+def local_path(value):
+    path = Path(value).absolute()
+    if ".." in path.parts:
+        raise ValueError("本地核验路径不能跨越上级目录")
+    for parent in (*reversed(path.parents), path):
+        try:
+            _reject_link(parent.lstat())
+        except FileNotFoundError:
+            break
+    return path
+
+
+def local_files(root, *, required=True):
+    """Inspect each directory entry before descending, also for Windows junctions."""
+    root = local_path(root)
+    if not required and not root.exists():
+        return
+
+    def walk(folder):
+        with os.scandir(folder) as rows:
+            for row in rows:
+                info = row.stat(follow_symlinks=False)
+                _reject_link(info)
+                if stat.S_ISDIR(info.st_mode):
+                    yield from walk(row.path)
+                elif stat.S_ISREG(info.st_mode):
+                    yield row.path
+                else:
+                    raise ValueError("核验对象必须是普通文件")
+
+    yield from walk(root)
+
+
 def load_registry(path=None):
     """Strictly validate the local operator's copy. A missing list is never an empty list."""
     try:
-        body = Path(path or REGISTRY_PATH).read_bytes()
+        body = local_path(path or REGISTRY_PATH).read_bytes()
         value = cas.parse_json(body)
         if (type(value.get("schemaVersion")) is not int or value["schemaVersion"] != 1
                 or value.get("fingerprintAlgorithm") != "sha256-file-bytes-v1"
@@ -90,6 +129,33 @@ def load_registry(path=None):
 def require_unchanged(registry):
     if load_registry().digest != registry.digest:
         raise RuntimeError("下架登记已变化，请重新核验本次计划")
+
+
+def check_sync_reference(registry, key, digest=None):
+    """The synchronizer supplies the actual physical key, not the original JSON field."""
+    _safe_key(key)
+    if key in registry.keys:
+        raise RuntimeError("停止同步：实际媒体 key 命中下架登记")
+    if digest is not None:
+        if not isinstance(digest, str) or not cas.HASH_RE.fullmatch(digest):
+            raise RuntimeError("停止同步：媒体 SHA-256 格式无效")
+        if digest in registry.hashes:
+            raise RuntimeError("停止同步：实际媒体 SHA-256 命中下架登记")
+
+
+def check_source_path(owner, entry_id, entry):
+    """Validate before the synchronizer performs a local stat, glob or image read."""
+    for component in (owner, entry_id):
+        if "/" in _safe_key(component):
+            raise ValueError("媒体归属和词条 ID 不能含目录")
+    def check_file(name):
+        if name and not (isinstance(name, str) and name.lower().startswith(("https://", "http://", "data:"))):
+            _safe_key(name)
+    check_file(entry.get("image"))
+    check_file(entry.get("original"))
+    for item in entry.get("images") or ():
+        check_file(item.get("path"))
+        check_file(item.get("original"))
 
 
 def v1_content_hash(metadata):
@@ -244,18 +310,23 @@ def check_local_media(inventory, registry, media_root):
     folders = {}
     for key in inventory.media:
         folder, name = key.rsplit("/", 1)
-        folders.setdefault(folder, set()).add(name)
+        folders.setdefault(folder, set()).add(os.path.normcase(name))
     # Directory enumeration already supplies lengths on Windows. Avoid one synchronous
     # stat round-trip per original, thumbnail and card.
     for folder, names in folders.items():
-        directory = (root if folder.startswith("originals/") else root / "site") / folder
+        directory = local_path((root if folder.startswith("originals/") else root / "site") / folder)
         try:
             with os.scandir(directory) as entries:
                 for file in entries:
-                    if file.name not in names or not file.is_file():
+                    name = os.path.normcase(file.name)
+                    if name not in names:
                         continue
-                    names.remove(file.name)
-                    size = file.stat().st_size
+                    info = file.stat(follow_symlinks=False)
+                    _reject_link(info)
+                    if not stat.S_ISREG(info.st_mode):
+                        continue
+                    names.remove(name)
+                    size = info.st_size
                     if size <= 0:
                         inventory.errors.add("本地媒体为空")
                     if size not in registry.sizes and None not in registry.sizes:
@@ -273,15 +344,45 @@ def check_local_media(inventory, registry, media_root):
     return missing, checked
 
 
+def inspect_local(directory, registry, *, books_only=False):
+    directory = local_path(directory)
+    paths = {Path(path).relative_to(directory).as_posix(): Path(path)
+             for path in local_files(directory) if path.lower().endswith(".json")}
+    metadata = {}
+
+    def body(name):
+        raw = paths[name].read_bytes()
+        metadata[name] = {"size": len(raw), "sha256": cas.sha256(raw)}
+        return raw
+
+    def read(name):
+        return cas.parse_json(body(name))
+
+    names = paths.keys()
+    if books_only:
+        # Generated indices may be out of date until the BAT rebuilds them.
+        names = {"codexes.json", "media.json"}
+        for name in paths:
+            if "/" not in name and name not in names and not name.startswith("strings"):
+                doc = read(name)
+                if isinstance(doc, dict) and doc.get("id") == name[:-5] and isinstance(doc.get("entries"), list):
+                    names.add(name)
+    result = inspect_documents(names, read, registry)
+    # Compare every original byte before sync changes dimensions, counts or indices.
+    for name in paths.keys() - metadata.keys():
+        body(name)
+    if frozen_snapshot(registry, {"files": metadata}):
+        result.errors.add("原始数据快照命中冻结版本")
+    return result, len(paths)
+
+
 def audit_local_data(data_dir, *, registry_path=None, media_root=None):
     """Public, read-only health check. No config, network, writes, or private case details."""
     counts, warnings, errors = {}, [], []
     try:
-        directory = Path(data_dir)
         registry = load_registry(registry_path)
-        names = {path.relative_to(directory).as_posix() for path in directory.rglob("*.json")}
-        inventory = inspect_documents(names, lambda name: cas.parse_json((directory / name).read_bytes()), registry)
-        counts.update(files=len(names), books=len(inventory.books), entries=inventory.entries,
+        inventory, count = inspect_local(data_dir, registry)
+        counts.update(files=count, books=len(inventory.books), entries=inventory.entries,
                       media=len(inventory.media), external=len(inventory.external))
         if media_root is not None:
             missing, checked = check_local_media(inventory, registry, media_root)
@@ -305,7 +406,7 @@ def check_publish_plan(plan, media_root=None):
 
     def read(name):
         item = files[name]
-        body = item.path.read_bytes()
+        body = local_path(item.path).read_bytes()
         if len(body) != item.size or cas.sha256(body) != item.sha256:
             raise RuntimeError("file changed after planning: " + name)
         return cas.parse_json(body)
@@ -320,19 +421,8 @@ def check_publish_plan(plan, media_root=None):
 
 def before_sync(root):
     """Check source books before the first upload. Derived indices are rebuilt by the BAT."""
-    directory = root / "site/data"
     registry = load_registry()
-
-    def read(name):
-        return cas.parse_json((directory / name).read_bytes())
-
-    names = {"codexes.json", "media.json"}
-    for path in directory.glob("*.json"):
-        if path.name not in names and not path.name.startswith("strings"):
-            doc = read(path.name)
-            if isinstance(doc, dict) and doc.get("id") == path.stem and isinstance(doc.get("entries"), list):
-                names.add(path.name)
-    inventory = inspect_documents(names, read, registry)
+    inventory, _ = inspect_local(root / "site/data", registry, books_only=True)
     check_local_media(inventory, registry, root)
     if inventory.errors:
         raise RuntimeError("停止同步：" + "，".join(sorted(inventory.errors)))

@@ -39,10 +39,11 @@ from pathlib import Path
 from PIL import Image
 
 if __package__:
-    from . import card_images
+    from . import card_images, publish_takedowns
     from .r2_http_pool import HTTPSConnectionPool, proxy_route
 else:
     import card_images
+    import publish_takedowns
     from r2_http_pool import HTTPSConnectionPool, proxy_route
 
 
@@ -340,6 +341,39 @@ def key_for(prefix, cid, filename):
     return posixpath.join(prefix.strip("/"), cid, filename).replace("\\", "/")
 
 
+def upload_key(cfg, kind, cid, filename):
+    if kind == "strings-image":
+        return "images/strings/" + filename
+    if kind == "card":
+        return key_for(card_images.PREFIX, cid, filename)
+    if kind not in ("image", "original"):
+        raise ValueError("unknown asset kind")
+    return key_for(cfg[kind + "_prefix"], cid, filename)
+
+
+def check_sync_assets(registry, cfg, assets, local_meta):
+    for kind, cid, filename, path, sha in assets:
+        key = upload_key(cfg, kind, cid, filename)
+        publish_takedowns.check_sync_reference(registry, key, sha)
+        # Re-read only equal-length candidates. A cached timestamp is insufficient
+        # when matching a retired file that could have been moved or renamed.
+        size = local_meta.get(key, {}).get("size")
+        if size is None:
+            size = path.stat().st_size
+        if size in registry.sizes or None in registry.sizes:
+            publish_takedowns.check_sync_reference(registry, key, sha256_hex(path))
+
+
+def check_pending_uploads(pending, expected_registry):
+    # Remote listing can take a while. Re-read before either worker pool starts,
+    # including direct uses of the batch helpers outside the main CLI.
+    current = publish_takedowns.load_registry()
+    if expected_registry is not None and current.digest != expected_registry.digest:
+        raise RuntimeError("下架登记在同步期间发生变化，请重新核验")
+    for key, _path, sha, *_ in pending:
+        publish_takedowns.check_sync_reference(current, key, sha)
+
+
 def collect_strings_assets():
     assets = []
     strings_dir = THUMB_DIR / "strings"
@@ -423,7 +457,7 @@ def collect_cover_assets(codexes, assets, issues, image_prefix, manifest_objects
 
 
 def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_meta=None, missing_keys=None,
-                   card_jobs=None):
+                   card_jobs=None, registry=None, deferred_writes=None):
     """Scan local media. `local_meta`, if given, receives key -> the manifest entry
     (size, mtime, sha256, thumbnail size) seen during this scan, so the sync step
     need not stat or open the files again. `card_jobs`, if given, receives one
@@ -461,6 +495,8 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
         imaged = 0
 
         for entry in codex.get("entries", []):
+            if registry is not None and entry.get("id") in registry.entries:
+                raise RuntimeError("停止同步：词条 ID 命中整条下架登记")
             image = entry.get("image")
             if not image:
                 for key in ("original", "assetRev", "imageWidth", "imageHeight", "assetCodexId"):
@@ -472,6 +508,8 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
             imaged += 1
             eid = entry.get("id")
             asset_cid = entry.get("assetCodexId") or cid
+            if registry is not None:
+                publish_takedowns.check_source_path(asset_cid, eid, entry)
             thumb_path = THUMB_DIR / asset_cid / image
             thumb_key = key_for(image_prefix, asset_cid, image)
             thumb_stat = stat_or_none(thumb_path)
@@ -581,18 +619,22 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
             changed = True
 
         if changed and apply_metadata:
-            write_json(codex_path, codex)
+            if deferred_writes is None:
+                write_json(codex_path, codex)
+            else:
+                deferred_writes.append((codex_path, codex, None))
             changed_files.append(codex_path)
 
     cover_sources.extend(index)
     collect_cover_assets(
         cover_sources, assets, issues, image_prefix, manifest_objects, hash_stats, missing_keys
     )
-    update_index(apply_metadata=apply_metadata, changed_files=changed_files, books=books)
+    update_index(apply_metadata=apply_metadata, changed_files=changed_files, books=books,
+                 deferred_writes=deferred_writes)
     return assets, issues, changed_files, hash_stats
 
 
-def update_index(apply_metadata=False, changed_files=None, books=None):
+def update_index(apply_metadata=False, changed_files=None, books=None, deferred_writes=None):
     index_path = DATA_DIR / "codexes.json"
     index = load_json(index_path, [])
     changed = False
@@ -610,7 +652,10 @@ def update_index(apply_metadata=False, changed_files=None, books=None):
                     item[key] = codex.get(key)
                     changed = True
     if changed and apply_metadata:
-        write_json(index_path, index, indent=2)
+        if deferred_writes is None:
+            write_json(index_path, index, indent=2)
+        else:
+            deferred_writes.append((index_path, index, 2))
         if changed_files is not None:
             changed_files.append(index_path)
 
@@ -978,7 +1023,7 @@ def put_file_with_retries(client, key, path, sha, cache_control, retries, base_d
     raise AssertionError("unreachable")
 
 
-def sync_strings_assets(args, cfg, assets):
+def sync_strings_assets(args, cfg, assets, expected_registry=None):
     if not assets:
         return {"checked": 0, "upload": 0, "skip": 0, "fail": 0}, []
 
@@ -1004,7 +1049,7 @@ def sync_strings_assets(args, cfg, assets):
 
     pending = []
     for kind, cid, filename, path, sha in assets:
-        key = "images/strings/" + filename
+        key = upload_key(cfg, kind, cid, filename)
         counts["checked"] += 1
         try:
             needs_upload, reason = remote_needs_upload(remote_objects, manifest_objects, key, path, sha)
@@ -1023,6 +1068,7 @@ def sync_strings_assets(args, cfg, assets):
         pending.append((key, path, sha))
 
     if pending:
+        check_pending_uploads(pending, expected_registry)
         print(f"uploading {len(pending)} strings image(s) with {workers} worker(s), {retries} retries", flush=True)
         done = [0]
 
@@ -1064,7 +1110,7 @@ def sync_strings_assets(args, cfg, assets):
     return counts, failures
 
 
-def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None, card_report=None):
+def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None, card_report=None, expected_registry=None):
     """Upload changed assets. Card images are optional: they are counted in
     `card_report` (checked/upload/skip/fail/failures) instead of `counts`, and their
     failures never block the data release or the manifest write."""
@@ -1072,7 +1118,6 @@ def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None, card_
     image_prefix = cfg["image_prefix"]
     original_prefix = cfg["original_prefix"]
     card_prefix = card_images.PREFIX
-    prefix_for = {"image": image_prefix, "original": original_prefix, "card": card_prefix}
     card_counts = {"checked": 0, "upload": 0, "skip": 0, "fail": 0}
     card_failures = []
     card_keys = set()
@@ -1092,7 +1137,7 @@ def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None, card_
     lock = threading.Lock()
     planned = []
     for kind, cid, filename, path, sha in assets:
-        key = key_for(prefix_for.get(kind, original_prefix), cid, filename)
+        key = upload_key(cfg, kind, cid, filename)
         if kind == "card":
             card_keys.add(key)
         planned.append((key, path, sha))
@@ -1134,6 +1179,7 @@ def sync_assets(args, cfg, assets, manifest_objects=None, local_meta=None, card_
 
     # Pass 2 (parallel): upload only the files that actually need it.
     if pending:
+        check_pending_uploads(pending, expected_registry)
         print(
             f"uploading {len(pending)} object(s) with {workers} parallel worker(s), "
             f"{retries} retries",
@@ -1211,7 +1257,7 @@ def write_media(cfg, dry_run=False, card_prefix=None):
     return False
 
 
-def verify_missing_media(client, keys, workers=DEFAULT_UPLOAD_WORKERS):
+def verify_missing_media(client, keys, workers=DEFAULT_UPLOAD_WORKERS, registry=None):
     """A missing local cache is only a warning when the referenced R2 bytes exist.
 
     Read one byte rather than trusting a local manifest or object listing. Explicit
@@ -1219,9 +1265,13 @@ def verify_missing_media(client, keys, workers=DEFAULT_UPLOAD_WORKERS):
     """
     def check(key):
         try:
-            status, _headers, body = client.get(key, byte_range="bytes=0-0")
+            status, headers, body = client.get(key, byte_range="bytes=0-0")
             if status not in (200, 206) or not body:
                 return f"required media is not readable: {key} (status {status})"
+            if registry is not None:
+                # Reuse the existing one-byte GET. Old readable objects without
+                # hash metadata remain cache warnings, not verified full hashes.
+                publish_takedowns.check_sync_reference(registry, key, headers.get("x-amz-meta-sha256") or None)
         except Exception as ex:
             return f"required media verification failed: {key}: {describe_request_error(ex)}"
         return None
@@ -1249,6 +1299,35 @@ def main():
                         help="Retry transient R2 request failures this many times (default %d)." % DEFAULT_REQUEST_RETRIES)
     args = parser.parse_args()
 
+    try:
+        return run_sync(args)
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 1
+
+
+def run_sync(args):
+    uploading = not (args.metadata_only or args.dry_run or args.check_only)
+    registry = publish_takedowns.load_registry() if uploading else None
+    deferred_writes = [] if uploading else None
+    card_dir = ROOT / "site/cards"
+    if registry is not None:
+        # Directory entries are inspected without following Windows junctions.
+        publish_takedowns.local_path(MANIFEST_PATH)
+        for folder in (THUMB_DIR, ORIG_DIR, card_dir):
+            for _ in publish_takedowns.local_files(folder, required=False):
+                pass
+        original_data = {}
+        for name in publish_takedowns.local_files(DATA_DIR):
+            path = Path(name)
+            if path.suffix.lower() == ".json":
+                body = path.read_bytes()
+                original_data[path.relative_to(DATA_DIR).as_posix()] = {
+                    "size": len(body), "sha256": hashlib.sha256(body).hexdigest(),
+                }
+        if publish_takedowns.frozen_snapshot(registry, {"files": original_data}):
+            raise RuntimeError("停止同步：原始数据快照命中冻结版本")
+
     need_cfg = not args.metadata_only and not args.dry_run
     cfg = load_config(required=need_cfg)
     apply_metadata = not args.dry_run
@@ -1263,15 +1342,49 @@ def main():
         local_meta=local_meta,
         missing_keys=missing_keys,
         card_jobs=None if args.metadata_only else card_jobs,
+        registry=registry,
+        deferred_writes=deferred_writes,
     )
+
+    strings_assets = collect_strings_assets()
+    if registry is not None:
+        check_sync_assets(registry, cfg, assets, local_meta)
+        check_sync_assets(registry, cfg, strings_assets, local_meta)
+        for key in missing_keys:
+            publish_takedowns.check_sync_reference(registry, key)
 
     card_stats, card_issues = None, []
     if not args.metadata_only:
         card_ready, card_issues, card_stats = card_images.ensure_cards(
-            card_jobs, generate=not (args.dry_run or args.check_only))
-        assets.extend(collect_card_assets(card_ready, manifest_objects, local_meta, hash_stats))
+            card_jobs, generate=not (args.dry_run or args.check_only), card_dir=card_dir)
+        cards = collect_card_assets(card_ready, manifest_objects, local_meta, hash_stats)
+        if registry is not None:
+            check_sync_assets(registry, cfg, cards, local_meta)
+        assets.extend(cards)
 
-    strings_assets = collect_strings_assets()
+    offline = args.dry_run and not all(cfg.get(k) for k in ("account_id", "access_key_id", "secret_access_key", "bucket"))
+    if missing_keys and not args.metadata_only and not offline:
+        failures = verify_missing_media(R2Client(request_config(cfg, args)), missing_keys,
+                                        args.workers or cfg.get("upload_workers") or DEFAULT_UPLOAD_WORKERS,
+                                        registry=registry)
+        for failure in failures:
+            print(f"- {failure}")
+        if failures:
+            print("required media unavailable; data publication must stop.")
+            return 1
+
+    if registry is not None:
+        publish_takedowns.require_unchanged(registry)
+        # A remote cache check can outlast an edit. Do not write old metadata over
+        # a newer book, index or media configuration.
+        for path in [*changed_files, MEDIA_PATH]:
+            previous = original_data.get(path.relative_to(DATA_DIR).as_posix())
+            current = sha256_hex(path) if publish_takedowns.local_path(path).is_file() else None
+            if current != (previous or {}).get("sha256"):
+                raise RuntimeError(f"同步期间文件发生变化，停止回写：{path.name}")
+        for path, value, indent in deferred_writes:
+            write_json(path, value, indent=indent)
+        deferred_writes.clear()
 
     media_changed = False
     if not args.dry_run:
@@ -1301,22 +1414,13 @@ def main():
         print("metadata-only mode complete.")
         return 0 if not issues else 2
 
-    if args.dry_run and not all(cfg.get(k) for k in ("account_id", "access_key_id", "secret_access_key", "bucket")):
+    if offline:
         print("dry-run skipped remote checks because r2_config.json is incomplete.")
         return 0 if not issues else 2
 
-    if missing_keys:
-        failures = verify_missing_media(R2Client(request_config(cfg, args)), missing_keys,
-                                        args.workers or cfg.get("upload_workers") or DEFAULT_UPLOAD_WORKERS)
-        for failure in failures:
-            print(f"- {failure}")
-        if failures:
-            print("required media unavailable; data publication must stop.")
-            return 1
-
     card_report = {}
     counts, failures = sync_assets(args, cfg, assets, manifest_objects=manifest_objects, local_meta=local_meta,
-                                   card_report=card_report)
+                                   card_report=card_report, expected_registry=registry)
     print("remote sync")
     for key in ("checked", "upload", "skip", "fail"):
         print(f"{key}: {counts[key]}")
@@ -1335,7 +1439,9 @@ def main():
     if cards_complete and write_media(cfg, card_prefix=card_images.PREFIX):
         print(f"media config updated: cardPrefix {card_images.PREFIX}")
 
-    strings_counts, strings_failures = sync_strings_assets(args, cfg, strings_assets)
+    strings_counts, strings_failures = sync_strings_assets(args, cfg, strings_assets, expected_registry=registry)
+    if registry is not None:
+        publish_takedowns.require_unchanged(registry)
     print("strings sync")
     for key in ("checked", "upload", "skip", "fail"):
         print(f"{key}: {strings_counts[key]}")
