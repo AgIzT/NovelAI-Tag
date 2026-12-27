@@ -19,6 +19,9 @@ from .store import SQLiteStore
 from tools import publish_data_r2 as v1
 
 
+REGISTRY_FIXTURE = ROOT / "tools/fixtures/r2_acceptance_registry.json"
+
+
 class LocalV1Client:
     """Run the unmodified v1 algorithm against the same kind of local test store."""
     def __init__(self, store):
@@ -97,8 +100,20 @@ def measure(store, callback, client=None):
 
 
 def run_lab(output, source=None):
+    """Run in a dedicated local process. The guards apply to the CLI and tests alike."""
+    with patch.object(socket, "socket", side_effect=RuntimeError("network forbidden in local experiment")), \
+         patch("tools.sync_r2.load_config", side_effect=RuntimeError("production configuration forbidden")), \
+         patch.object(v1, "load_config", side_effect=RuntimeError("production configuration forbidden")), \
+         patch.object(v1, "R2DataClient", side_effect=RuntimeError("R2 transport forbidden")):
+        return _compare(output, source)
+
+
+def _compare(output, source):
+    # 固定本地验收夹具，不从输入目录或正式登记取值。仅在 v1 实验调用期间替换路径。
+    registry = v1.guard.local_path(REGISTRY_FIXTURE)
     source_files = sorted(Path(__file__).parent.glob("*.py")) + [
         Path(__file__).parent / "reader.mjs", ROOT / "tools" / "publish_data_r2.py", ROOT / "tools" / "sync_r2.py",
+        ROOT / "tools/publish_takedowns.py", registry,
     ]
     source_hashes = {path.relative_to(ROOT).as_posix(): p.sha256(path.read_bytes()) for path in source_files}
     output = safe_output(output, fresh=True)
@@ -132,7 +147,8 @@ def run_lab(output, source=None):
     legacy = LocalV1Client(legacy_store)
     scenarios = []
     for name, plan, old_plan in (("first", a, old_a), ("no_change", a, old_a), ("one_file_change", b, old_b)):
-        old_result = measure(legacy_store, lambda: v1.publish_release(legacy, old_plan), legacy)
+        with patch.object(v1.guard, "REGISTRY_PATH", registry):
+            old_result = measure(legacy_store, lambda: v1.publish_release(legacy, old_plan), legacy)
         result = measure(store, lambda: publish(store, plan))
         # Check all logical bytes after every scenario, not just object counts.
         for logical, body in plan.files.items():
@@ -167,6 +183,7 @@ def run_lab(output, source=None):
         "source_hashes_after": {path.relative_to(ROOT).as_posix(): p.sha256(path.read_bytes()) for path in source_files},
         "scenarios": scenarios, "rollback_after_reopen": rollback,
         "boundaries": ["No production credentials/configuration loaded", "No network transport exists in this prototype",
+                       "Synthetic takedown registry only. No real media or private registry verification.",
                        "v1 and v2 use local SQLite; byte counters describe storage writes, not upload bandwidth",
                        "No claim of R2 latency, SDK connection pooling, live CORS or old-client deployment acceptance",
                        "Full media synchronization and v1 compatibility dual-write cost are outside this JSON model"],
@@ -182,12 +199,7 @@ def main(argv=None):
     parser.add_argument("--output-dir", required=True, type=Path, help="New directory below project output")
     parser.add_argument("--source", type=Path, help="Read local site/data or an isolated output fixture; default synthetic")
     args = parser.parse_args(argv)
-    # Also fail closed if an accidental import/extension later tries to use the network/config loader.
-    with patch.object(socket, "socket", side_effect=RuntimeError("network forbidden in local experiment")), \
-         patch("tools.sync_r2.load_config", side_effect=RuntimeError("production configuration forbidden")), \
-         patch.object(v1, "load_config", side_effect=RuntimeError("production configuration forbidden")), \
-         patch.object(v1, "R2DataClient", side_effect=RuntimeError("R2 transport forbidden")):
-        report = run_lab(args.output_dir, args.source)
+    report = run_lab(args.output_dir, args.source)
     print(json.dumps({"status": report["status"], "files": report["logical_files"],
                       "input_bytes": report["input_bytes"], "report": str(args.output_dir / "report.json")}, ensure_ascii=True))
     return 0

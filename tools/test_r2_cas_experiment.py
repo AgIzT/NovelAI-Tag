@@ -13,7 +13,9 @@ from tools.r2_cas_experiment.publisher import (
     activate, build_plan, freeze_data, publish, read_release, stable_updates,
 )
 from tools.r2_cas_experiment.store import SQLiteStore, PreconditionFailed
-from tools.r2_cas_experiment.lab import main, run_lab
+from tools.r2_cas_experiment.lab import main, run_lab, synthetic_source
+from tools.r2_cas_experiment import lab
+from tools import publish_takedowns
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -275,7 +277,12 @@ class CasExperimentTests(unittest.TestCase):
                 publish(self.store, plan)
 
     def test_lab_compares_same_bytes_and_never_writes_on_noop(self):
-        report = run_lab(self.root / "lab")
+        absent = self.root / "absent.json"
+        with patch.object(publish_takedowns, "REGISTRY_PATH", absent):
+            report = run_lab(self.root / "lab")
+            self.assertEqual(publish_takedowns.REGISTRY_PATH, absent)
+        self.assertIn("tools/fixtures/r2_acceptance_registry.json", report["source_hashes_before"])
+        self.assertEqual(report["source_hashes_before"], report["source_hashes_after"])
         self.assertEqual(report["status"], "PASS")
         self.assertEqual(report["changed_paths"], ["about.json"])
         first, noop, changed = report["scenarios"]
@@ -284,12 +291,45 @@ class CasExperimentTests(unittest.TestCase):
         self.assertGreater(changed["v1"]["result"]["copied"], 0)
         self.assertEqual(changed["v2"]["result"]["copied"], 0)
 
+    def test_lab_rejects_synthetic_retired_media_without_using_a_private_registry(self):
+        source = synthetic_source(self.root / "lab-data")
+        (source / "demo.json").write_bytes(p.json_bytes({
+            "id": "demo", "entries": [{"id": "synthetic-blocked-entry", "image": "one.jpg"}],
+        }))
+        absent = self.root / "private-should-not-be-read.json"
+        with patch.object(publish_takedowns, "REGISTRY_PATH", absent):
+            with self.assertRaisesRegex(RuntimeError, "下架"):
+                run_lab(self.root / "lab-invalid", source)
+            self.assertEqual(publish_takedowns.REGISTRY_PATH, absent)
+            with self.assertRaisesRegex(ValueError, "私有下架登记"):
+                publish_takedowns.load_registry()
+        self.assertFalse((self.root / "lab-invalid/report.json").exists())
+
     def test_cli_rejects_production_flags_and_configuration_sources(self):
         with self.assertRaises(SystemExit):
             main(["--output-dir", str(self.root / "unused"), "--publish"])
         with self.assertRaises(ValueError):
             freeze_data(ROOT, self.root / "forbidden-source")
         self.assertFalse((self.root / "forbidden-source").exists())
+
+    def test_lab_blocks_transport_and_config_for_direct_calls_and_restores_after_error(self):
+        # The outer stubs never touch a real socket or configuration, even if the guard regresses.
+        def check_boundaries(_target):
+            for call in (lab.socket.socket, lab.v1.load_config, lab.v1.R2DataClient):
+                with self.assertRaisesRegex(RuntimeError, "forbidden"):
+                    call()
+            raise ValueError("controlled interruption")
+
+        with patch.object(lab.socket, "socket") as socket_stub, \
+             patch.object(lab.v1, "load_config") as config_stub, \
+             patch.object(lab.v1, "R2DataClient") as client_stub, \
+             patch.object(lab, "synthetic_source", check_boundaries):
+            with self.assertRaisesRegex(ValueError, "controlled interruption"):
+                run_lab(self.root / "lab-guard")
+            self.assertIs(lab.socket.socket, socket_stub)
+            self.assertIs(lab.v1.load_config, config_stub)
+            self.assertIs(lab.v1.R2DataClient, client_stub)
+        self.assertFalse((self.root / "lab-guard/report.json").exists())
 
     def test_canonical_manifest_matches_raw_boundary(self):
         manifest = self.plan("a").manifest

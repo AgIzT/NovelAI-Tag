@@ -343,6 +343,34 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(runner.summarize([])["status"], "BLOCKED")
         self.assertEqual(runner.summarize([])["exit_code"], 2)
 
+    def test_maintenance_inputs_cover_imports_and_the_script_loaded_with_runpy(self):
+        check = next(c for c in runner.selected_checks("p1") if c.id == "python_tool_safety")
+        for name in (*check.inputs, "tools/run_project_checks.py", "tools/convert.py",
+                     "tools/card_images.py", "tools/r2_http_pool.py"):
+            file = self.root / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("one", encoding="utf-8")
+        for folder in ("site/assets", "functions"):
+            (self.root / folder).mkdir(parents=True, exist_ok=True)
+        for name in ("tools/convert.py", "tools/card_images.py", "tools/r2_http_pool.py",
+                     "tools/fixtures/r2_acceptance_registry.json"):
+            with self.subTest(name=name):
+                before = runner.snapshot_inputs(self.root, [check])
+                self.assertFalse(before["errors"])
+                self.assertIn(name, before["files"])
+                (self.root / name).write_text("two", encoding="utf-8")
+                after = runner.snapshot_inputs(self.root, [check])
+                self.assertNotEqual(before["sha256"], after["sha256"])
+        self.assertNotIn("tools/data/image_takedowns.json", check.inputs)
+        self.assertEqual(check.args[-1], "tools.test_python_tool_safety")
+
+    def test_offline_lab_records_the_package_and_the_public_fixture(self):
+        check = next(c for c in runner.selected_checks("r2_cas") if c.id == "r2_cas_local")
+        self.assertIn("tools/r2_cas_experiment/__init__.py", check.inputs)
+        self.assertIn("tools/r2_cas_experiment/reader.mjs", check.inputs)
+        self.assertIn("tools/fixtures/r2_acceptance_registry.json", check.inputs)
+        self.assertNotIn("tools/data/image_takedowns.json", check.inputs)
+
     def test_profiles_do_not_silently_include_private_data_in_ci(self):
         for profile in ["quick", "ci", "windows", "r2_cas", "r2_integration"]:
             self.assertTrue(all(not check.private_data for check in runner.selected_checks(profile)))
