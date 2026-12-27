@@ -412,7 +412,7 @@ class SyncTakedownTests(unittest.TestCase):
             def probe(*_args, **_kwargs):
                 if edit_during_probe:
                     write_json(data / "demo.json", {"id": "demo", "entries": [], "operator": "newer edit"})
-                return 206, remote_headers or {}, b"x"
+                return 206, {"content-range": "bytes 0-0/32"} if remote_headers is None else remote_headers, b"x"
             client.get.side_effect = probe
             remote = remote or {}
             listed = {key: {"size": len(body)} for key, body in remote.items()}
@@ -458,6 +458,38 @@ class SyncTakedownTests(unittest.TestCase):
                 client.put_file.assert_not_called()
                 client.get.assert_not_called()
                 self.assertTrue(unchanged)
+
+    def test_missing_object_without_length_or_digest_cannot_exclude_retired_media(self):
+        for headers in ({}, {"content-range": "bytes 0-0/*"}, {"content-range": "invalid"},
+                        {"content-range": "bytes 0-0/0"}, {"content-range": "bytes 0-1/123"}):
+            with self.subTest(headers=headers):
+                code, client, unchanged = self.run_sync({"id": "ok", "image": "missing.jpg"}, {}, remote_headers=headers)
+                self.assertEqual(code, 1)
+                self.assertTrue(unchanged)
+                client.put_file.assert_not_called()
+        for headers in ({"content-range": "bytes 0-0/100"}, {"x-amz-meta-sha256": hashlib.sha256(b"allowed").hexdigest()}):
+            with self.subTest(headers=headers):
+                code, client, _ = self.run_sync({"id": "ok", "image": "missing.jpg"}, {}, remote_headers=headers)
+                self.assertEqual(code, 2)
+                self.assertEqual(client.get.call_count, 1)
+
+    def test_original_flag_uses_member_path_unless_disabled_or_overridden(self):
+        for primary in (True, False):
+            for flag in (False, True):
+                with self.subTest(primary=primary, flag=flag):
+                    rows = [{"path": "legacy.png", "_hasOriginal": flag}]
+                    if not primary:
+                        rows.insert(0, {"path": "main.jpg"})
+                    entry = {"id": "ok", "image": rows[0]["path"], "images": rows}
+                    code, client, _ = self.run_sync(entry, {})
+                    requested = {c.args[0] for c in client.get.call_args_list}
+                    self.assertEqual(code, 2)
+                    self.assertEqual("originals/demo/legacy.png" in requested, flag)
+                    if primary and flag:
+                        code, client, _ = self.run_sync({**entry, "original": "actual.png"}, {})
+                        checked = {c.args[0] for c in client.get.call_args_list}
+                        self.assertIn("originals/demo/actual.png", checked)
+                        self.assertNotIn("originals/demo/legacy.png", checked)
 
     def test_case_variant_must_not_hide_a_removed_digest(self):
         code, client, _ = self.run_sync({"id": "ok", "image": "CASE.jpg"},

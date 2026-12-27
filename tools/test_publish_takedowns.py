@@ -103,6 +103,28 @@ class TakedownTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertTrue(result["warnings"])
 
+    def test_redundant_codex_id_cannot_change_the_book_route(self):
+        row = {"id": "kept", "codexId": "other", "image": "group.jpg"}
+        for name, field, rows in (("demo.json", "entries", [row]), ("heads/demo.json", "entries", [row]),
+                                  ("heads/demo.p1-0.json", "rows", [[0, row]])):
+            with self.subTest(name=name):
+                write_json(self.data / name, {"id": "demo", field: rows})
+                self.assertFalse(self.check()["ok"])
+                write_json(self.data / name, {"id": "demo", field: []})
+        write_json(self.data / "demo.json", {"id": "demo", "entries": [{**row, "assetCodexId": "other"}]})
+        self.assertTrue(self.check()["ok"])
+
+    def test_member_original_flag_falls_back_to_path_for_visible_originals(self):
+        for primary in (False, True):
+            for flag in (False, True):
+                with self.subTest(primary=primary, flag=flag):
+                    rows = [{"path": "group.png", "_hasOriginal": flag}]
+                    if not primary:
+                        rows.insert(0, {"path": "front.jpg"})
+                    row = {"id": "kept", "image": rows[0]["path"], "images": rows}
+                    write_json(self.data / "demo.json", {"id": "demo", "entries": [row], "hasOriginal": True})
+                    self.assertEqual(self.check()["ok"], not flag)
+
     def test_cross_book_renamed_bytes_and_missing_local_cache(self):
         write_json(self.data / "demo.json", {"id": "demo", "entries": [
             {"id": "new-id", "assetCodexId": "owner", "image": "renamed.jpg"}
@@ -221,6 +243,117 @@ class HistoryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "下架"):
                 pub.main(["--format", version, "--rollback", "--preview"])
         self.assertEqual(self.frozen(), before)
+
+    def historical_files(self, version, book, head=None):
+        # 用旧版本的字节直接建立内存对象，避免先被当前发布器拦截或剔除首屏。
+        blobs = {p.relative_to(self.data).as_posix(): p.read_bytes() for p in self.data.rglob("*.json")}
+        blobs["demo.json"] = pub.json_bytes(book)
+        if head is not None:
+            blobs["heads/demo.json"] = pub.json_bytes({
+                "source": {"demo.json": cas.sha256(blobs["demo.json"])},
+                "id": "demo", "headSchema": 1, "book": {"id": "demo"}, "entries": [head],
+                "tiers": {"safe": {"members": [0]}},
+            })
+        files = {name: {"size": len(body), "sha256": cas.sha256(body)} for name, body in blobs.items()}
+        if version == "v1":
+            digest = guard.v1_content_hash(files)
+            release = "r-" + digest[:20]
+            prefix = f"data/releases/{release}/"
+            data = {"schemaVersion": 1, "release": release, "files": files, "contentHash": digest}
+            self.store.put_bytes(prefix + "manifest.json", pub.json_bytes(data), cas.IMMUTABLE_CACHE)
+            for name, body in blobs.items():
+                self.store.put_bytes(prefix + name, body, cas.IMMUTABLE_CACHE)
+        else:
+            data = cas.make_manifest(files)
+            release = data["release"]
+            self.store.put_bytes(cas.manifest_key(release), cas.json_bytes(data), cas.IMMUTABLE_CACHE)
+            for body in blobs.values():
+                self.store.put_bytes(cas.object_key(cas.sha256(body)), body, cas.IMMUTABLE_CACHE)
+        return release
+
+    def test_old_release_must_meet_book_rating_and_head_contracts_before_activation(self):
+        self.publish()
+        before = self.frozen()
+        safe = {"id": "a", "rating": "safe"}
+        for version in ("v1", "v2"):
+            for label, change, head in (
+                ("整书", {"nsfw": True, "entries": [safe]}, None),
+                ("分级", {"entries": [{**safe, "level": "r18"}]}, None),
+                ("首屏", {"entries": [{**safe, "rating": "r18"}]}, safe),
+            ):
+                with self.subTest(version=version, case=label):
+                    target = self.historical_files(version, {"id": "demo", **change}, head)
+                    self.store.operations.clear()
+                    with self.assertRaisesRegex(RuntimeError, "禁止激活目标"):
+                        pub.history.change_release(self.store, "data", version, target)
+                    self.assertEqual(self.store.operations, [])
+                    self.assertEqual(before, self.frozen())
+
+    def test_can_leave_invalid_old_release_and_activate_matching_head(self):
+        self.publish()
+        row = {"id": "a", "rating": "safe"}
+        for version, key in (("v1", "data/current.json"), ("v2", cas.CURRENT_KEY)):
+            with self.subTest(version=version):
+                bad = self.historical_files(version, {"id": "demo", "entries": [row], "nsfw": True})
+                good = self.historical_files(version, {"id": "demo", "entries": [row]}, row)
+                pointer = self.store.get_json(key)
+                manifest = pub.history.load_manifest(self.store, "data", version, bad)
+                pointer.update(release=bad, contentHash=manifest["contentHash"],
+                               manifest=pointer["manifest"].replace(pointer["release"], bad))
+                self.store.put_bytes(key, pub.json_bytes(pointer), "no-cache")
+                answer = pub.history.change_release(self.store, "data", version, good)
+                self.assertEqual(answer["pointer"]["release"], good)
+                self.assertEqual(self.store.get_json(key)["previousRelease"], bad)
+                with self.assertRaisesRegex(RuntimeError, "禁止激活目标"):
+                    pub.history.change_release(self.store, "data", version)
+
+    def test_shared_small_v2_objects_are_verified_once_per_inventory_not_once_per_path(self):
+        from collections import Counter
+        self.publish()
+        for version, pointer in (("v1", "data/current.json"), ("v2", cas.CURRENT_KEY)):
+            manifest = pub.history.load_manifest(self.store, "data", version, self.store.get_json(pointer)["release"])
+            files = manifest["files"]
+            self.assertLess(len({row["sha256"] for row in files.values()}), len(files))
+            for attempt in range(2):
+                with (self.subTest(version=version, attempt=attempt),
+                      patch.object(self.store, "head_metadata", wraps=self.store.head_metadata) as heads,
+                      patch.object(self.store, "get_bytes", wraps=self.store.get_bytes) as bodies):
+                    result = pub.history.read_inventory(self.store, "data", version, manifest, guard.load_registry())
+                    self.assertFalse(result.errors)
+                    self.assertEqual(result.books, {"demo": 0})
+                    expected = {cas.object_key(row["sha256"]) for row in files.values()} if version == "v2" else {
+                        f"data/releases/{manifest['release']}/{name}" for name in files}
+                    for requests in (heads, bodies):
+                        self.assertEqual(Counter(call.args[0] for call in requests.call_args_list), Counter(expected))
+
+    def test_shared_budget_includes_exact_limit_and_falls_back_above_it(self):
+        self.publish()
+        rid = self.store.get_json(cas.CURRENT_KEY)["release"]
+        manifest = pub.history.load_manifest(self.store, "data", "v2", rid)
+        media = manifest["files"]["media.json"]
+        key = cas.object_key(media["sha256"])
+        uses = sum(row == media for row in manifest["files"].values())
+        self.assertGreater(uses, 1)
+        for budget, expected in ((media["size"] - 1, uses), (media["size"], 1)):
+            with (self.subTest(budget=budget), patch.object(pub.history, "SHARED_BYTES", budget),
+                  patch.object(self.store, "get_bytes", wraps=self.store.get_bytes) as bodies):
+                inventory = pub.history.read_inventory(self.store, "data", "v2", manifest, guard.load_registry())
+                self.assertFalse(inventory.errors)
+                self.assertEqual(sum(call.args[0] == key for call in bodies.call_args_list), expected)
+
+    def test_shared_body_reuse_cannot_hide_size_mismatch_or_skip_validation(self):
+        self.publish()
+        rid = self.store.get_json(cas.CURRENT_KEY)["release"]
+        manifest = pub.history.load_manifest(self.store, "data", "v2", rid)
+        body = manifest["files"]["media.json"]
+        self.assertEqual(body, manifest["files"]["strings.json"])
+        manifest["files"]["strings.json"] = {**body, "size": body["size"] + 1}
+        with self.assertRaises(RuntimeError):
+            pub.history.read_inventory(self.store, "data", "v2", manifest, guard.load_registry())
+        manifest["files"]["strings.json"] = dict(body)
+        self.store.objects[cas.object_key(body["sha256"])]["body"] = b"[]"
+        with self.assertRaisesRegex(RuntimeError, "body verification"):
+            pub.history.read_inventory(self.store, "data", "v2", manifest, guard.load_registry())
 
     def test_frozen_snapshot_remains_blocked_across_both_layouts_and_fresh_publishes(self):
         self.publish()

@@ -152,6 +152,16 @@ def member_file(item):
     return None
 
 
+def member_original(item, overridden=""):
+    """旧套图仅标记有原图时，读端沿用展示文件名。主图以词条显式原图优先。"""
+    if not isinstance(item, dict):
+        return None
+    if item.get("original"):
+        return item["original"]
+    path = member_file(item)
+    return path if item.get("_hasOriginal") and path != overridden else None
+
+
 def primary_image(entry):
     if entry.get("image"):
         return entry["image"]
@@ -208,7 +218,15 @@ class Inventory:
 def inspection_order(names, index):
     """历史并发读与本地扫描共用顺序。书目和媒体配置先读，随后按书、派生文件分组。"""
     books = {row["id"] + ".json" for row in index if isinstance(row, dict) and isinstance(row.get("id"), str)}
-    return sorted(names, key=lambda name: (name not in books, name))
+    def group(name):
+        if name in books:
+            return 0, name, ""
+        if name.startswith("heads/"):
+            book = re.sub(r"(?:\.post|\.p1-[0-9]+)?\.json$", ".json", name[6:])
+            if book in books:
+                return 0, book, name
+        return 1, name, ""
+    return sorted(names, key=group)
 
 
 def inspect_documents(names, read, registry):
@@ -303,7 +321,7 @@ def inspect_documents(names, read, registry):
                     physical = row[5] if len(row) > 5 else ""
                     reference(image or row[2] + ".jpg", physical or book, book=book)
 
-    def visit(value, owner="", parent="", image_owner=""):
+    def visit(value, owner="", parent="", image_owner="", overridden=""):
         if isinstance(value, str):
             if parent == "images" and book_media:
                 reference(value, image_owner, book=owner)
@@ -314,12 +332,12 @@ def inspect_documents(names, read, registry):
             return
         if isinstance(value, list):
             for item in value:
-                visit(item, owner, parent, image_owner)
+                visit(item, owner, parent, image_owner, overridden)
             return
         if not isinstance(value, dict):
             return
         # 路径模式属于逻辑书，实际目录属于词条。逐图字段不能改写整条的归属。
-        cid = owner if parent == "images" else value.get("codexId") or owner
+        cid = owner if fixed_book or parent == "images" else value.get("codexId") or owner
         if not cid and isinstance(value.get("id"), str) and value["id"] in routes:
             cid = value["id"]
         physical = image_owner if parent == "images" else value.get("assetCodexId") or cid
@@ -329,13 +347,17 @@ def inspect_documents(names, read, registry):
             primary = parent in ("entries", "featuredEntries", "rows")
             image = member_file(value) if parent == "images" else primary_image(value) if primary else value.get("image")
             reference(image, physical, primary=primary, book=cid)
-            reference(value.get("original"), physical, "original", book=cid)
+            original = member_original(value, overridden) if parent == "images" else value.get("original")
+            reference(original, physical, "original", book=cid)
             reference(value.get("cover"), value.get("coverCodexId") or cid, book=cid)
         for key, item in value.items():
             if key in registry.entries:
                 blocked("命中整条下架 ID")
             child_owner = key if parent in ("previews", "codexes") and key in routes else cid
-            visit(item, child_owner, key, physical if key == "images" else "")
+            if key == "images":
+                visit(item, child_owner, key, physical, value.get("image") if value.get("original") else "")
+            else:
+                visit(item, child_owner, key)
 
     # 只读一遍各书，先收齐路径模式，避免索引按文件名字母顺序先于对应的书。
     for name in inspection_order(names, index):
@@ -362,6 +384,7 @@ def inspect_documents(names, read, registry):
         elif isinstance(doc, dict) and doc.get("id") == name[:-5] and isinstance(doc.get("entries"), list):
             cid = doc["id"]
         book_media = bool(cid) or name in ("codexes.json", "updates.json", "share-index.json")
+        fixed_book = bool(cid) and not name.startswith("share/")
         if name in ("artist_index.json", "artist_strings.json"):
             artist_samples(doc)
         visit(doc, cid)

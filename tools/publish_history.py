@@ -1,4 +1,5 @@
 """One review and one conditional pointer decision for rollback or historical activation."""
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 import json
@@ -15,6 +16,7 @@ except ImportError:
 
 
 WORKERS = 8
+SHARED_BYTES = 4 * 1024 * 1024
 CANCELLED = 3
 
 
@@ -89,8 +91,15 @@ def read_inventory(client, prefix, version, manifest, registry):
     if not pub.REQUIRED_FILES.issubset(files):
         raise RuntimeError("historical release is missing required JSON")
 
+    shared = {}
+
     def read(name):
         size, digest = files[name]["size"], files[name]["sha256"]
+        if digest in shared:
+            body = shared[digest]
+            if len(body) != size:
+                raise RuntimeError("shared object size mismatch: " + name)
+            return name, body
         if version == "v2":
             key = cas.object_key(digest, prefix)
             pub.v2_module().verify_meta(client, key, size, digest)
@@ -102,23 +111,57 @@ def read_inventory(client, prefix, version, manifest, registry):
             raise RuntimeError("release body verification failed: " + name)
         return name, body
 
+    if version == "v2":
+        # 多个路径可指向同一个不可变对象。先核对重复的小对象，限本次库存，逐路径仍解析和检查。
+        # v1 同摘要也可能是不同地址，不能复用。
+        counts = Counter(item["sha256"] for item in files.values())
+        remaining = SHARED_BYTES
+        chosen = {}
+        for name, item in sorted(files.items(), key=lambda pair: pair[1]["size"]):
+            digest, size = item["sha256"], item["size"]
+            if size > remaining:
+                break
+            if counts[digest] > 1 and digest not in chosen:
+                chosen[digest] = name
+                remaining -= size
+        shared = {files[name]["sha256"]: body for name, body in bounded_map(read, chosen.values())}
+
     # The inspector reads routing metadata first, then one file at a time. Bound memory
     # even on archives with large books and many share shards.
     first = ("codexes.json", "media.json")
     routing = {name: cas.parse_json(body) for name, body in bounded_map(read, first)}
     order = guard.inspection_order(set(files) - set(first), routing["codexes.json"])
     bodies = bounded_map(read, order)
+    books = {meta["id"] + ".json": meta for meta in routing["codexes.json"]}
+    hashes = {name: item["sha256"] for name, item in files.items()}
+    issues, positions = set(), {}
+    book = None
 
     def consume(expected):
+        nonlocal book
         if expected in routing:
             return routing[expected]
         name, body = next(bodies)
         if name != expected:
             raise RuntimeError("unexpected release audit order")
-        return cas.parse_json(body)
+        document = cas.parse_json(body)
+        if name in books:
+            # 紧随本书核验其首屏与分片，只保留当前书，不二次读取对象。
+            positions.clear()
+            book = document
+            try:
+                pub.validate_book(books[name], book)
+            except ValueError as error:
+                issues.add(str(error))
+        elif name.startswith("heads/") and not pub.matches_head(name, document, book, hashes, positions):
+            issues.add(f"{name} 首屏或分片与历史整书不一致")
+        return document
 
     try:
-        return guard.inspect_documents(files, consume, registry)
+        inventory = guard.inspect_documents(files, consume, registry)
+        # 当前或另一侧已有问题仍允许切向正确版本。只对激活目标使用这些阻断项。
+        inventory.errors.update(issues)
+        return inventory
     finally:
         bodies.close()
 

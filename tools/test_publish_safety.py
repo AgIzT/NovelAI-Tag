@@ -44,6 +44,14 @@ class MissingMediaReleaseTests(unittest.TestCase):
                 self.assertIn("data/current.json", client.objects)
                 self.assertTrue(requests, "remote media must actually be read")
 
+    def test_fragment_length_alone_cannot_clear_the_release_gate(self):
+        for missing in ("thumbnail", "original", "secondary", "cover"):
+            with self.subTest(missing=missing):
+                code, client, requests = self.run_chain(missing, remote=True, complete_range=False)
+                self.assertTrue(requests)
+                self.assertEqual(code, 1)
+                self.assertNotIn("data/current.json", client.objects)
+
     def test_optional_original_warning_does_not_block(self):
         code, client, _requests = self.run_chain("optional", remote=False)
         self.assertEqual(code, 2)
@@ -55,7 +63,7 @@ class MissingMediaReleaseTests(unittest.TestCase):
         self.assertIn("data/current.json", client.objects)
         self.assertNotIn("originals/demo/two.jpg", requests)
 
-    def run_chain(self, missing, remote):
+    def run_chain(self, missing, remote, *, complete_range=True):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp)
             data = root / "site" / "data"
@@ -88,7 +96,10 @@ class MissingMediaReleaseTests(unittest.TestCase):
                     pass
                 def get(self, key, **_kwargs):
                     requests.append(key)
-                    return (206, {"content-length": "1"}, b"x") if remote else (404, {}, b"")
+                    headers = {"content-length": "1"}
+                    if complete_range:
+                        headers["content-range"] = "bytes 0-0/32"
+                    return (206, headers, b"x") if remote else (404, {}, b"")
                 def list_objects_v2(self, *_args, **_kwargs):
                     return {}
                 def put_file(self, *_args, **_kwargs):

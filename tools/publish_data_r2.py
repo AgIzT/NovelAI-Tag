@@ -225,6 +225,40 @@ def matches_first_screen(name, head, book, positions):
     return len(covered) == len(head["entries"])
 
 
+def validate_book(meta, body):
+    cid = meta["id"]
+    filename = f"{cid}.json"
+    if not isinstance(body, dict) or body.get("id") != cid:
+        raise ValueError(f"codex file id mismatch: {filename}")
+    if issue := book_gate_issue(meta, body):
+        raise ValueError(f"{filename} {issue}")
+    if not isinstance(body.get("entries", []), list):
+        raise ValueError(f"{filename} entries 结构异常")
+    for position, row in enumerate(body.get("entries", []), 1):
+        if isinstance(row, dict) and (issue := rating_issue(row)):
+            raise ValueError(f"{filename} 第 {position} 条 {issue}")
+
+
+def matches_head(name, head, book, hashes, positions):
+    """发布可跳过失配的预生成文件，历史激活不能修改清单。两者使用同一份匹配规则。"""
+    if not isinstance(book, dict) or not isinstance(head, dict):
+        return False
+    cid = head.get("id")
+    source = head.get("source")
+    if (not isinstance(cid, str) or book.get("id") != cid or not isinstance(source, dict)
+            or f"{cid}.json" not in source
+            or not all(path in hashes and hashes[path] == digest for path, digest in source.items())):
+        return False
+    if ".p1-" in name or "partSchema" in head:
+        return matches_book_part(name, head, book)
+    if cid not in positions:
+        entries = book.get("entries", [])
+        index_by_id = {row["id"]: i for i, row in enumerate(entries)
+                       if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]}
+        positions[cid] = index_by_id if len(index_by_id) == len(entries) else None
+    return matches_first_screen(name, head, book, positions[cid])
+
+
 def collect_release_files(data_dir=DATA_DIR):
     data_dir = Path(data_dir).resolve()
     paths = sorted(data_dir.rglob("*.json"))
@@ -259,16 +293,7 @@ def collect_release_files(data_dir=DATA_DIR):
         filename = f"{cid}.json"
         if filename not in relative:
             raise ValueError(f"codex data file is missing: {filename}")
-        body = parsed[filename]
-        if not isinstance(body, dict) or body.get("id") != cid:
-            raise ValueError(f"codex file id mismatch: {filename}")
-        if issue := book_gate_issue(item, body):
-            raise ValueError(f"{filename} {issue}")
-        if not isinstance(body.get("entries", []), list):
-            raise ValueError(f"{filename} entries 结构异常")
-        for position, row in enumerate(body.get("entries", []), 1):
-            if isinstance(row, dict) and (issue := rating_issue(row)):
-                raise ValueError(f"{filename} 第 {position} 条 {issue}")
+        validate_book(item, parsed[filename])
 
     styles = parsed.get("artist_styles.json")
     if "artist_styles.json" in parsed:
@@ -289,22 +314,10 @@ def collect_release_files(data_dir=DATA_DIR):
     positions = {}
     for name in [name for name in relative if name.startswith("heads/")]:
         head = parsed[name]
-        source = head.get("source") if isinstance(head, dict) else None
         cid = head.get("id") if isinstance(head, dict) else None
-        if (isinstance(source, dict) and isinstance(cid, str) and cid in seen and f"{cid}.json" in source
-                and all(path in current and current[path] == digest for path, digest in source.items())):
-            book = parsed[cid + ".json"]
-            if ".p1-" in name or "partSchema" in head:
-                if matches_book_part(name, head, book):
-                    continue
-            else:
-                if cid not in positions:
-                    entries = book.get("entries", [])
-                    index_by_id = {row["id"]: i for i, row in enumerate(entries)
-                                   if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]}
-                    positions[cid] = index_by_id if len(index_by_id) == len(entries) else None
-                if matches_first_screen(name, head, book, positions[cid]):
-                    continue
+        if (isinstance(cid, str) and cid in seen
+                and matches_head(name, head, parsed[cid + ".json"], current, positions)):
+            continue
         print(f"WARNING: {name} 与本次数据对不上，这次不发布；运行 node tools/build_codex_heads.mjs 可重新生成", file=sys.stderr)
         files = [item for item in files if item.relative_path != name]
 

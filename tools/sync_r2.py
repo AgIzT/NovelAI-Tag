@@ -539,8 +539,9 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
                     changed = True
 
             members = entry.get("images") or []
-            declared = entry.get("original") or next((item.get("original") for item in members
-                if isinstance(item, dict) and publish_takedowns.member_file(item) == image and item.get("original")), None)
+            declared = entry.get("original") or next((original for item in members
+                if publish_takedowns.member_file(item) == image
+                and (original := publish_takedowns.member_original(item))), None)
             # 只有未声明原图的词条才按 ID 推断。旧缓存中同名的文件不能替换词条或首图的明确选择。
             if declared:
                 external = urllib.parse.urlsplit(declared)
@@ -590,7 +591,7 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
                 sec = publish_takedowns.member_file(item)
                 if not sec:
                     continue
-                explicit = item.get("original") if isinstance(item, dict) else None
+                explicit = publish_takedowns.member_original(item, image if entry.get("original") else "")
                 if sec == image:
                     if measure_members and isinstance(item, dict) and set_member_dimensions(item, dims):
                         changed = True
@@ -1345,7 +1346,7 @@ def verify_missing_media(client, keys, workers=DEFAULT_UPLOAD_WORKERS, registry=
                 match = re.fullmatch(r"bytes 0-0/(\d+)", headers.get("content-range", ""), re.I)
                 size = len(body) if status == 200 else int(match[1]) if match else None
                 digest = headers.get("x-amz-meta-sha256") or None
-                if not digest and (None in registry.sizes or size in registry.sizes):
+                if not digest and registry.sizes and (not size or None in registry.sizes or size in registry.sizes):
                     return f"缺少远端媒体的完整 SHA-256，无法排除已下架内容：{key}"
                 publish_takedowns.check_sync_reference(registry, key, digest)
         except Exception as ex:
