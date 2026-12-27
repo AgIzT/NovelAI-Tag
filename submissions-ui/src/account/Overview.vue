@@ -10,7 +10,8 @@ const { model } = host;
 const state = computed(() => model.value.state);
 const pending = computed(() => state.value === 'pending' && model.value.status.pending > 0);
 const last = computed(() => state.value === 'unlinked' ? '待选择'
-  : state.value === 'expired' ? '需重登' : lastSyncedLabel(model.value.status.lastSyncedAt));
+  : state.value === 'expired' ? '需重登'
+  : !model.value.status.lastSyncedAt ? '尚未完成' : lastSyncedLabel(model.value.status.lastSyncedAt));
 const summary = library => ({ items: library.items.length, folders: library.folders.length });
 const counts = shallowRef(summary(librarySnapshot()));
 onScopeDispose(subscribeLibrary(library => { counts.value = summary(library); }));
@@ -21,7 +22,7 @@ let timer;
 function syncBadgeText(state) {
   switch (state) {
     case 'synced': return '云端一致';
-    case 'syncing': return '传输中';
+    case 'syncing': return model.value.status.retryAt ? '等待续传' : '传输中';
     case 'pending': return '待上传';
     case 'partial': return '部分同步';
     case 'unlinked': return '待合并';

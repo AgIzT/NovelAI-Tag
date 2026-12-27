@@ -199,7 +199,7 @@ const invalid = structuredClone(backup);
 invalid.memberships[0].folderId = 'missing';
 expectCode('INVALID_MEMBERSHIP', () => parseLibraryBackup(JSON.stringify(invalid), codexes));
 expectCode('UNSUPPORTED_VERSION', () => parseLibraryBackup(JSON.stringify({ ...backup, version: 3 }), codexes));
-expectCode('FILE_TOO_LARGE', () => parseLibraryBackup(' '.repeat(2 * 1024 * 1024 + 1)));
+expectCode('FILE_TOO_LARGE', () => parseLibraryBackup(' '.repeat(v1.FAVORITES_BACKUP_LIMITS.maxFileBytes + 1)));
 
 // 预制收藏夹：按固定顺序只播种一次；删掉或已有同名都不补，满额即停，覆盖恢复沿用本机记账。
 {

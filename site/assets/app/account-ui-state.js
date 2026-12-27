@@ -31,8 +31,13 @@ export function syncStatusMeta(state, current, { online = true, now = Date.now()
   switch (state) {
     case 'synced':
       return { led: '', title: '已同步', sub: `上次同步：${label}`, pillClass: 'is-synced', pillText: `已同步 · ${label}` };
-    case 'syncing':
-      return { led: 'is-syncing', title: '正在同步…', sub: '上传最新收藏改动', pillClass: 'is-syncing', pillText: '同步中…', loader: true };
+    case 'syncing': {
+      const { progress, retryAt } = current;
+      const title = retryAt ? '稍后自动继续' : '正在同步…';
+      const sub = progress?.total ? `已处理 ${progress.done} / ${progress.total} 项改动`
+        : retryAt ? '等待其他页面完成同步' : '上传最新收藏改动';
+      return { led: 'is-syncing', title, sub, pillClass: 'is-syncing', pillText: retryAt ? '等待续传' : '同步中…', loader: true };
+    }
     case 'pending': {
       const offline = !online || current.error?.code === 'NETWORK';
       const n = current.pending;

@@ -25,8 +25,8 @@ async function confirm() {
     await host.sync.link({ userId: account.id, mode: mode.value, preview: preview.value });
     if (!host.current() || !account.current()) return;
     const status = host.sync.status();
-    if (['error', 'signed-out'].includes(status.state) || status.rejected) {
-      // 关联已成功时应从账号页重试剩余操作，不重做覆盖或清空镜像。
+    if (status.state !== 'idle' || status.rejected) {
+      // 关联已成功时，等待续传或重试都在概览显示。不能再次覆盖、清空镜像或提前报完成。
       if (host.sync.isLinked(account.id)) { host.account('overview'); return; }
       throw Error(status.error?.message || '同步没完成，重试一次');
     }

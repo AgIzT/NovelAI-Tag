@@ -25,14 +25,14 @@ function choose(event) {
     <label class="favorites-backup-file" for="favoritesImportFile">
       <span aria-hidden="true">＋</span>
       <b>选择 JSON 备份文件</b>
-      <small>最大 2 MB，仅在浏览器中读取</small>
+      <small>最大 {{ model.maxFileMB }} MB，仅在浏览器中读取</small>
     </label>
     <input id="favoritesImportFile" class="favorites-backup-file-input" type="file" accept=".json,application/json"
       :disabled="model.busy" @change="choose">
 
     <details class="favorites-transfer">
       <summary>或用文本粘贴</summary>
-      <p>把另一台设备复制出的迁移文本粘贴到这里；也接受完整 JSON。</p>
+      <p>粘贴另一台设备复制出的迁移文本或完整 JSON。超过 2 MB 的 JSON 请用上方文件入口。</p>
       <textarea ref="text" :disabled="model.busy" id="favoritesImportText" rows="4" spellcheck="false" placeholder="NAITAG1.… 或完整 JSON"></textarea>
       <button id="favoritesImportTextBtn" class="panel-action favorites-backup-secondary" type="button"
         :disabled="model.busy" @click="actions.importText(text.value)">从文本检查并恢复</button>

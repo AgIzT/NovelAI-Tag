@@ -1,7 +1,6 @@
 import {
   ATLAS_FAVORITES_STORAGE_KEY,
   COMMUNITY_FAVORITES_STORAGE_KEY,
-  FAVORITES_BACKUP_LIMITS,
   FavoritesBackupError,
   createFavoritesBackup,
   readStoredFavorites,
@@ -15,6 +14,8 @@ import {
 } from './favorites-library-core.js';
 
 export const FAVORITES_MIGRATION_VERSION = 1;
+// 旧网址协议传 V1 载荷或 V2 各键原文，不使用 JSON 备份文件的封装预算。
+const MAX_MIGRATION_BYTES = 2 * 1024 * 1024;
 export const FAVORITES_MIGRATION_PATH = '/_favorites-migration-202607.html';
 export const FAVORITES_MIGRATION_OLD_ORIGIN = 'https://novelai-tag.pages.dev';
 export const FAVORITES_MIGRATION_NEW_ORIGIN = 'https://novelai.quicktagcloud.com';
@@ -207,7 +208,7 @@ export async function createFavoritesMigrationRestore({
     || !Array.isArray(payload.communityIds)) {
     fail('INVALID_MIGRATION_PAYLOAD', '旧网址收藏数据结构无效');
   }
-  if (encodedSize(payload) > FAVORITES_BACKUP_LIMITS.maxFileBytes) {
+  if (encodedSize(payload) > MAX_MIGRATION_BYTES) {
     fail('MIGRATION_TOO_LARGE', '旧网址收藏数据超过 2 MB，无法自动迁移');
   }
 
@@ -242,7 +243,7 @@ export async function createLibraryMigrationRestore({
     if (value !== null && value !== undefined && typeof value !== 'string') {
       fail('INVALID_MIGRATION_PAYLOAD', '旧网址收藏数据结构无效');
     }
-    if (typeof value === 'string' && encodedSize(value) > FAVORITES_BACKUP_LIMITS.maxFileBytes) {
+    if (typeof value === 'string' && encodedSize(value) > MAX_MIGRATION_BYTES) {
       fail('MIGRATION_TOO_LARGE', '旧网址收藏数据超过 2 MB，无法自动迁移');
     }
     raws[field] = typeof value === 'string' && value !== '' ? value : null;
@@ -282,8 +283,7 @@ export async function createLibraryMigrationRestore({
   }
   if (skipped) warnings.push(`${skipped} 条格式异常的收藏已跳过`);
 
-  // 直接组成已解析的备份，不经 2 MB 的备份文本：旧网址收藏库本身最多约 2 MB，换成备份格式会更大，
-  // 最重的用户会被备份文件上限挡住。恢复预案仍会逐项重新校验收藏标识和收藏库（真实数据审计覆盖上限样本）。
+  // 直接组成已解析的备份。恢复预案仍会逐项重新校验收藏标识和收藏库。
   const backup = {
     ...createFavoritesBackup({ atlasKeys: libraryKeys(library), communityIds: community.communityIds, codexes }),
     version: 2,

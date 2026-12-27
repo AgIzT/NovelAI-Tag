@@ -266,15 +266,11 @@ globalThis.fetch = async (url, init = {}) => {
 };
 const serialize = value => backupStore.serializeLibraryFavorites({ library: value, codexes, communityIds: ['community-before'] });
 
-// 在后台预览持有旧快照时，另一标签页删掉一条；返回的摘要和按钮都必须反映新状态。
-{
-  const current = { ...make(Array.from({ length: 500 }, (_, i) => 'alpha:item-' + i)),
-    communityMigrated: true, presetsSeeded: 1 };
-  const ctx = await setup(current);
+async function installPreviewWorker({ delayFirst = false, fail = false } = {}) {
   const workerScript = await readFile(new URL('../site/assets/app/favorites-preview-worker.js', import.meta.url), 'utf8');
   const start = new Function('self', 'parseLibraryBackup', 'previewLibraryRestore',
     workerScript.replace(/^import .*$/m, ''));
-  let resume, opened = 0, closed = 0;
+  const worker = { opened: 0, closed: 0 };
   globalThis.Worker = class {
     constructor(url, opts) {
       assert.equal(opts.type, 'module');
@@ -284,30 +280,103 @@ const serialize = value => backupStore.serializeLibraryFavorites({ library: valu
       this.run = channel.onmessage;
     }
     postMessage(payload) {
+      worker.opened++;
+      if (fail) { this.onerror({ preventDefault() {} }); return; }
       const message = { data: structuredClone(payload) };
-      if (++opened === 1) resume = () => this.run(message);
+      if (delayFirst && worker.opened === 1) worker.resume = () => this.run(message);
       else queueMicrotask(() => this.run(message));
     }
-    terminate() { closed++; }
+    terminate() { worker.closed++; }
   };
+  return worker;
+}
+
+// 在后台预览持有旧快照时，另一标签页删掉一条；返回的摘要和按钮都必须反映新状态。
+{
+  const current = { ...make(Array.from({ length: 500 }, (_, i) => 'alpha:item-' + i)),
+    communityMigrated: true, presetsSeeded: 1 };
+  const ctx = await setup(current);
+  const worker = await installPreviewWorker({ delayFirst: true });
   try {
     const importing = ctx.importText(backupStore.serializeLibraryFavorites({ library: current, codexes }));
     await tick();
-    assert.equal(typeof resume, 'function');
+    assert.equal(typeof worker.resume, 'function');
     const key = library.FAVORITES_LIBRARY_STORAGE_KEY;
     ctx.storage.setItem(key, JSON.stringify({ ...current, items: current.items.slice(1) }));
     for (const fn of window.handlers.get('storage')) fn({ key, storageArea: ctx.storage });
     await tick();
     assert.equal(ctx.doc.nodes.get('favoritesCurrentAtlas').textContent, '499');
-    resume();
+    worker.resume();
     await importing;
     await ctx.waitIdle();
     const restore = ctx.doc.nodes.get('favoritesRestoreBtn');
     assert.equal(restore.disabled, false, '另一页删掉的条目需要允许合并恢复');
-    assert.equal(opened, closed);
+    assert.equal(worker.opened, worker.closed);
     await restore.fire('click');
     await ctx.waitIdle();
     assert.deepEqual(library.libraryKeys(ctx.libraryStore.librarySnapshot()).sort(), library.libraryKeys(current).sort());
+  } finally { delete globalThis.Worker; }
+}
+
+// 同一份超过 2 MiB 的 V2 文件走真实按钮、Worker 预览或离线版降级路径。
+// 合并超本机容量时不能替用户切到覆盖，取消后保留原库，确认后仍保留离线版的社区项。
+for (const localEdition of [false, true]) {
+  const source = { ...make(Array.from({ length: 100 }, (_, i) => 'alpha:large-' + i)),
+    communityMigrated: true, presetsSeeded: 1 };
+  const folder = library.createFolder(source, '大库');
+  library.setFolderMembership(source, ['alpha:large-0'], folder.id, true);
+  const limit = library.FAVORITES_LIBRARY_LIMITS.maxBytes;
+  source.items[0].note = '字'.repeat(Math.floor((limit - Buffer.byteLength(JSON.stringify(source)) - 800) / 3));
+  const sender = await setup(source, localEdition);
+  const send = id => sender.doc.nodes.get(id).fire('click');
+  const requests = pickupRequests.length;
+  for (const button of localEdition ? ['favoritesExportTextBtn'] : ['favoritesExportTextBtn', 'favoritesPickupCreateBtn']) {
+    await send(button);
+    assert.match(sender.doc.nodes.get('favoritesBackupError').textContent, /2 MB.*导出 JSON/);
+    assert.equal(pickupRequests.length, requests, '超限内容不上传');
+  }
+  await send('favoritesExportBtn');
+  const blob = sender.blobs.get(sender.doc.downloads[0].href);
+  assert.ok(blob.size > limit && blob.size <= core.FAVORITES_BACKUP_LIMITS.maxFileBytes);
+  const target = make(['alpha:before']);
+  target.items[0].note = '旧'.repeat(800);
+  const ctx = await setup(target, localEdition);
+  const node = id => ctx.doc.nodes.get(id);
+  const stored = () => ctx.storage.getItem(library.FAVORITES_LIBRARY_STORAGE_KEY);
+  const before = stored();
+  await ctx.importText(await blob.text());
+  assert.match(node('favoritesBackupError').textContent, /2 MB.*JSON/);
+  const file = node('favoritesImportFile');
+  let reads = 0;
+  file.files = [{ size: core.FAVORITES_BACKUP_LIMITS.maxFileBytes + 1, text: () => { reads++; } }];
+  await file.fire('change');
+  assert.equal(reads, 0, '选中文件时先核对字节数');
+  assert.match(node('favoritesBackupError').textContent, /3 MB/);
+  const worker = await installPreviewWorker({ fail: localEdition });
+  try {
+    file.files = [new File([blob], 'large.json')];
+    await file.fire('change');
+    assert.equal(worker.opened, 1);
+    assert.equal(worker.closed, 1);
+    assert.match(node('favoritesBackupError').textContent, /合并.*本机收藏.*2 MB/);
+    assert.ok(node('favoritesRestoreBtn').disabled);
+    assert.equal(stored(), before);
+    ctx.doc.modes[0].checked = false;
+    ctx.doc.modes[1].checked = true;
+    await ctx.doc.modes[1].fire('change');
+    assert.equal(node('favoritesRestoreBtn').disabled, false);
+    await node('favoritesRestoreBtn').fire('click');
+    assert.equal(ctx.doc.activeElement, node('favoritesReplaceBack'));
+    await node('favoritesReplaceBack').fire('click');
+    assert.equal(stored(), before);
+    await node('favoritesRestoreBtn').fire('click');
+    await node('favoritesReplaceConfirmBtn').fire('click');
+    const doc = JSON.parse(stored());
+    assert.equal(doc.libraryId, JSON.parse(before).libraryId);
+    assert.equal(doc.items.length, localEdition ? 101 : 100);
+    assert.equal(doc.items.some(item => item.key === 'community:community-before'), localEdition);
+    assert.ok(doc.items.find(item => item.key === 'alpha:large-0')?.note === source.items[0].note);
+    assert.deepEqual(doc.memberships, source.memberships);
   } finally { delete globalThis.Worker; }
 }
 

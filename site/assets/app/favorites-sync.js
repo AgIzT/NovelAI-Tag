@@ -9,7 +9,7 @@ import { clearAccountHint, readAccountHint } from './account-client.js';
 import {
   FAVORITES_ACCOUNT_SCOPE_KEY as ACCOUNT_SCOPE_KEY, FAVORITES_CLOUD_MIRROR_KEY, createReplaceReview,
   createLibraryBackup, createLibraryRestorePlan, normalizeLibrary, seedPresetFolders, newLibraryId,
-  FAVORITES_LIBRARY_LIMITS, PRESET_FOLDERS, GUEST_RECOVERIES_KEY, guestLibraryKey, parseGuestRecoveries, trimLibraryToBudget,
+  FAVORITES_LIBRARY_LIMITS, PRESET_FOLDERS, GUEST_RECOVERIES_KEY, guestLibraryKey, parseGuestRecoveries,
 } from './favorites-library-core.js';
 import { yieldToInput } from './view-work.js';
 
@@ -27,6 +27,10 @@ const encoder = new TextEncoder();
 const MAX_FOLDER_NAME = 20;
 const MAX_ROUNDS = 5;
 const MAX_PAGES = 1000;
+// 服务端按账号每分钟最多接收 60 批。只按明确的 Retry-After 续传，
+// 连续遭限流或始终拿不到同步锁时交还手动重试，不能变成后台轮询。
+const MAX_RATE_WAITS = 5;
+const MAX_LOCK_RETRIES = 20;
 const DEBOUNCE_MS = 3000;
 // 切回页面、重新联网时，刚同步过（且没有待传改动）就不再发请求：手机上来回切 App 会很频繁。
 const RESYNC_MIN_MS = 30_000;
@@ -44,6 +48,8 @@ const MESSAGES = Object.freeze({
   LONG_NOTE: '超长备注只保存在本机，其他收藏改动可以继续同步',
   LIMIT: '云端收藏已满，超出的改动只保存在本机。腾出空间后重试',
   INCOMPLETE: '部分收藏改动未获云端确认，仍保存在本机。请重试同步',
+  RATE_LIMITED: '收藏同步请求过多，未完成的改动仍在本机，稍后重试',
+  LOCKED: '另一个标签页正在同步收藏，稍后重试',
   FOLDER_LIMIT: '两端合计超过 100 个收藏夹，原有收藏仍在本机。请先导出备份，减少收藏夹后重试',
   LIBRARY: '收藏没同步：收藏数据没能写入，刷新页面后重试',
   SERVER: '收藏没同步：同步服务暂时出错，过一会儿重试',
@@ -142,11 +148,9 @@ function switchAccount(library, storage, id, deleting = false) {
     try {
       const { nextLibrary } = createLibraryRestorePlan({ mode: 'merge', currentLibrary: library,
         backup: { ...createLibraryBackup({ library: guest }), library: guest } });
-      if (!trimLibraryToBudget(nextLibrary).overBudget) {
-        return { next: nextLibrary, writes: [...writes, { key: savedKey('', storage), value: null }] };
-      }
+      return { next: nextLibrary, writes: [...writes, { key: savedKey('', storage), value: null }] };
     } catch (error) {
-      if (!['TOO_MANY_FOLDERS', 'TOO_MANY_ITEMS', 'FILE_TOO_LARGE'].includes(error.code)) throw error;
+      if (!['TOO_MANY_FOLDERS', 'TOO_MANY_ITEMS', 'FILE_TOO_LARGE', 'LIBRARY_TOO_LARGE'].includes(error.code)) throw error;
     }
     // 账号已经注销，不能将任何数据锁进这个账号的暂存区。直接解除当前库的归属，
     // 原游客库保留原始字节，在「收藏备份与恢复」中单独提供 JSON 下载。
@@ -625,6 +629,8 @@ export function createFavoritesSync({
   getStorage = () => globalThis.localStorage,
   getLocks = () => globalThis.navigator?.locks,
   eventTarget = globalThis.document,
+  networkTarget = globalThis,
+  timers = globalThis,
   debounceMs = DEBOUNCE_MS,
   resyncMinMs = RESYNC_MIN_MS,
 } = {}) {
@@ -633,6 +639,7 @@ export function createFavoritesSync({
   let running = null;
   let rerun = false;
   let timer = null;
+  let deferred = null;
   let unsubscribe = null;
   let started = false;
   let controller = new AbortController();
@@ -641,7 +648,7 @@ export function createFavoritesSync({
   // 预览只在本次同步会话有效。完整损失清单留在内存，关窗后可随摘要一起回收。
   const reviews = new WeakMap();
   const listeners = new Set();
-  const state = { state: 'idle', userId: '', pending: 0, lastSyncedAt: 0, error: null, rejected: 0, progress: null };
+  const state = { state: 'idle', userId: '', pending: 0, lastSyncedAt: 0, error: null, rejected: 0, progress: null, retryAt: 0 };
 
   const libraryStore = () => (storePromise ||= import('./favorites-library-store.js'));
   function setState(patch) {
@@ -719,7 +726,7 @@ export function createFavoritesSync({
     offlineResume = false;
     rejected.items.clear();
     rejected.folders.clear();
-    setState({ state: 'signed-out', userId: '', lastSyncedAt: 0, pending: 0, progress: null,
+    setState({ state: 'signed-out', userId: '', lastSyncedAt: 0, pending: 0, progress: null, retryAt: 0,
       error: { code: 'SIGNED_OUT', message: MESSAGES.SIGNED_OUT } });
   }
 
@@ -741,9 +748,18 @@ export function createFavoritesSync({
     checkTask(task);
     if (response.ok && data?.ok) {
       if (data.userId !== task.id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
+      // 缺少有效游标的成功响应不能写进镜像，也不能用来确认覆盖范围。
+      if (url === URLS.pull && (!Number.isSafeInteger(data.generation) || data.generation < 1
+          || !Number.isSafeInteger(data.cursor) || data.cursor < body.since
+          || (data.more && data.cursor === body.since))) throw new FavoritesSyncError('INCOMPLETE');
       return data;
     }
     if (response.status === 409 && (data?.code === 'RESYNC' || data?.code === 'RETRY')) return { conflict: data.code };
+    if (url === URLS.push && response.status === 429 && data?.code === 'RATE_LIMITED') {
+      const seconds = response.headers.get('retry-after');
+      if (/^[1-9]\d?$/.test(seconds) && Number(seconds) <= 60) return { retryMs: Number(seconds) * 1000 };
+      throw new FavoritesSyncError('RATE_LIMITED', MESSAGES.RATE_LIMITED, 429);
+    }
     if (response.status === 401) {
       await expire(task);
       throw new FavoritesSyncError('SIGNED_OUT', MESSAGES.SIGNED_OUT, 401);
@@ -789,12 +805,15 @@ export function createFavoritesSync({
     for (let pages = 0; pages < MAX_PAGES; pages += 1) {
       const page = await api(task, URLS.pull, { since: current.cursor, generation: current.generation });
       checkTask(task);
-      if (page.conflict) {
+      if (page.conflict || (current.generation && page.generation !== current.generation)) {
         // 云端要求整份重拉：镜像清空重来，按「并集」合并，不删本机收藏。
         current = emptyMirror(current.userId);
         writeMirror(getStorage(), current);
         continue;
       }
+      // 上传回执只确认了操作。末页还没追上回执序号时，不能宣称同步完成。
+      if (!page.more && page.cursor < current.awaitingSeq) throw new FavoritesSyncError('INCOMPLETE');
+      if (page.cursor >= current.awaitingSeq) delete current.awaitingSeq;
       const save = await applyRemote(task, current, page);
       checkTask(task);
       if (save) {
@@ -833,12 +852,22 @@ export function createFavoritesSync({
   }
 
   async function cycle(task) {
+    checkTask(task);
+    if (task.retryAt && task.scope) {
+      // 等待期间其它页可以改星、退出或换库。重新取得收藏写锁，核对归属并刷新本页快照。
+      await changeAccount(task, (library, storage) => {
+        if (activeAccount(storage, library).owner !== task.id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
+        return {};
+      });
+    }
     let mirror = readMirror(getStorage());
     checkTask(task);
-    if (!mirror || mirror.userId !== task.id) { setState({ state: 'unlinked', pending: 0 }); return; }
-    rejected.items.clear();
-    rejected.folders.clear();
-    setState({ state: 'syncing', error: null });
+    if (!mirror || mirror.userId !== task.id) { setState({ state: 'unlinked', pending: 0, progress: null, retryAt: 0 }); return; }
+    if (!task.rateWaits) {
+      rejected.items.clear();
+      rejected.folders.clear();
+    }
+    setState({ state: 'syncing', error: null, retryAt: 0 });
     mirror = await pullInto(task, mirror);
     let settledLibrary;
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
@@ -848,18 +877,26 @@ export function createFavoritesSync({
       setState({ pending: ops.length });
       if (!ops.length) { settledLibrary = snapshot; break; }
       // 分批上传时报告进度：首次合并几千条时界面画进度条。
-      let done = 0;
+      const total = (task.done || 0) + ops.length;
       for (const chunk of pushChunks(ops, mirror.generation)) {
-        setState({ progress: { done, total: ops.length } });
+        setState({ progress: { done: task.done || 0, total } });
         const result = await api(task, URLS.push, { generation: mirror.generation, ops: chunk });
         checkTask(task);
         if (result.conflict) break;
+        if (result.retryMs) {
+          task.rateWaits = (task.rateWaits || 0) + 1;
+          if (task.rateWaits > MAX_RATE_WAITS) throw new FavoritesSyncError('RATE_LIMITED');
+          // 不保留旧批次，也不占用同步锁等待。下次从已回读的镜像拉取，再计算剩余改动。
+          defer(task, result.retryMs);
+          return;
+        }
         const removals = absorbResults(mirror, chunk, result.results || [], rejected);
+        if (Number.isSafeInteger(result.seq) && result.seq > mirror.cursor) mirror.awaitingSeq = result.seq;
         writeMirror(getStorage(), mirror);
         await removeLocal(task, removals);
         checkTask(task);
-        done += chunk.length;
-        setState({ progress: { done, total: ops.length } });
+        task.done = (task.done || 0) + chunk.length;
+        setState({ pending: total - task.done, progress: { done: task.done, total } });
       }
       mirror = await pullInto(task, mirror);
     }
@@ -887,14 +924,18 @@ export function createFavoritesSync({
       value = await cycle(task);
     });
     // 另一个标签页正在同步：它会写同一份镜像，本页稍后再来。
-    if (!ran && !task.signal.aborted) schedule(debounceMs);
+    if (!ran && !task.signal.aborted) {
+      task.lockRetries = (task.lockRetries || 0) + 1;
+      if (task.lockRetries > MAX_LOCK_RETRIES) throw new FavoritesSyncError('LOCKED');
+      defer(task, Math.max(250, debounceMs));
+    }
     return value;
   }
 
   function fail(error) {
     const code = error instanceof FavoritesSyncError ? error.code : 'SERVER';
     if (!(error instanceof FavoritesSyncError)) console.warn('[favorites-sync] 同步出错', error);
-    setState({ state: code === 'SIGNED_OUT' ? 'signed-out' : 'error', progress: null, error: { code, message: error?.message || MESSAGES.SERVER } });
+    setState({ state: code === 'SIGNED_OUT' ? 'signed-out' : 'error', progress: null, retryAt: 0, error: { code, message: error?.message || MESSAGES.SERVER } });
     if (code === 'SIGNED_OUT' || code === 'ACCOUNT_CHANGED' || code === 'ACCOUNT_DELETING') stop();
   }
 
@@ -906,8 +947,15 @@ export function createFavoritesSync({
       if (state.state === 'error') return start({ userId, resumeOnly: offlineResume });
       return;
     }
-    if (running) { rerun = true; return running; }
-    const task = syncTask();
+    if (running) { if (!deferred) rerun = true; return running; }
+    const task = deferred || syncTask();
+    if (deferred && (Date.now() < task.retryAt || networkTarget?.navigator?.onLine === false)) {
+      schedule();
+      return;
+    }
+    deferred = null;
+    timers.clearTimeout(timer);
+    timer = null;
     const operation = exclusive(task).catch(error => {
       if (!task.signal.aborted) fail(error);
     }).finally(() => {
@@ -919,9 +967,28 @@ export function createFavoritesSync({
     return running;
   }
 
+  function defer(task, delay) {
+    checkTask(task);
+    rerun = false;
+    task.retryAt = Date.now() + delay;
+    deferred = task;
+    setState({ state: 'syncing', error: null, retryAt: task.retryAt });
+    if (!task.signal.aborted) schedule();
+  }
+
   function schedule(delay = debounceMs) {
-    clearTimeout(timer);
-    timer = setTimeout(() => { timer = null; if (started) syncNow(); }, delay);
+    timers.clearTimeout(timer);
+    if (deferred) {
+      if (networkTarget?.navigator?.onLine === false) { onOffline(); return; }
+      // 本机改动、手动同步和重新聚焦都不能绕过服务端的等待时间。
+      delay = Math.max(0, deferred.retryAt - Date.now());
+    }
+    const signal = controller.signal;
+    timer = timers.setTimeout(() => {
+      if (signal.aborted) return;
+      timer = null;
+      if (started || deferred) return syncNow();
+    }, delay);
     timer?.unref?.();
   }
 
@@ -931,7 +998,16 @@ export function createFavoritesSync({
     if (eventTarget?.visibilityState === 'hidden' || recentlySynced()) return;
     schedule(0);
   };
-  const onOnline = () => { if (!recentlySynced()) schedule(0); };
+  const onOnline = () => {
+    if (deferred) setState({ state: 'syncing', error: null, retryAt: deferred.retryAt });
+    if (!recentlySynced()) schedule(0);
+  };
+  const onOffline = () => {
+    if (!deferred) return;
+    timers.clearTimeout(timer);
+    timer = null;
+    setState({ state: 'error', error: { code: 'NETWORK', message: MESSAGES.NETWORK }, retryAt: 0 });
+  };
 
   // 登录后调用：页面打开、切回页面、联网、本机改动后 3 秒各同步一次；不定时轮询。
   async function start({ userId: id, resumeOnly = false } = {}) {
@@ -949,7 +1025,7 @@ export function createFavoritesSync({
     const task = syncTask(id);
     // 重新登录后再开：先清掉上一次的「登录失效」，否则界面会按旧状态继续显示已过期。
     setState({ userId: id, state: 'syncing', error: null, guestSaved: false, justSavedGuest: false,
-      ...(switched && { pending: 0, progress: null, lastSyncedAt: 0 }) });
+      retryAt: 0, progress: null, ...(switched && { pending: 0, lastSyncedAt: 0 }) });
     try {
       const result = await changeAccount(task, (library, storage) => {
         if (resumeOnly && readMirror(storage)?.userId !== id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
@@ -966,13 +1042,14 @@ export function createFavoritesSync({
       if (meta?.source !== 'local') return;
       // 改动一落盘就更新待同步条数，界面在 3 秒合批期间也能显示「N 项待同步」。
       const mirror = readMirror(getStorage());
-      if (mirror && mirror.userId === userId && state.state !== 'syncing') {
+      if (mirror && mirror.userId === userId && (state.state !== 'syncing' || deferred)) {
         setState({ pending: diffLibrary(library, mirror).length });
       }
       schedule();
     });
     eventTarget?.addEventListener?.('visibilitychange', onVisibility);
-    globalThis.addEventListener?.('online', onOnline);
+    networkTarget?.addEventListener?.('online', onOnline);
+    networkTarget?.addEventListener?.('offline', onOffline);
     return syncNow();
   }
 
@@ -982,12 +1059,14 @@ export function createFavoritesSync({
     running = null;
     rerun = false;
     started = false;
-    clearTimeout(timer);
+    deferred = null;
+    timers.clearTimeout(timer);
     timer = null;
     unsubscribe?.();
     unsubscribe = null;
     eventTarget?.removeEventListener?.('visibilitychange', onVisibility);
-    globalThis.removeEventListener?.('online', onOnline);
+    networkTarget?.removeEventListener?.('online', onOnline);
+    networkTarget?.removeEventListener?.('offline', onOffline);
   }
 
   // 拉一遍整份云端收藏，只用来算数字，不写任何东西。
@@ -1099,7 +1178,7 @@ export function createFavoritesSync({
     offlineResume = false;
     rejected.items.clear();
     rejected.folders.clear();
-    setState({ state: 'unlinked', userId: '', pending: 0, error: null });
+    setState({ state: 'unlinked', userId: '', pending: 0, progress: null, retryAt: 0, error: null });
     return { ok: true, pending, ...(result?.guestRecovery && { guestRecovery: true }) };
   }
 

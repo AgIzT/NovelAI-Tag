@@ -9,11 +9,14 @@ import {
 import { FAVORITES_BACKUP_LIMITS, FavoritesBackupError } from './favorites-backup-core.js';
 import { exportGuestRecovery, favoritesBackupScope, listGuestRecoveries, restoreLibraryFavorites, serializeLibraryFavorites } from './favorites-backup-store.js';
 import { previewLibraryRestore, normalizeLibrary, parseLibraryBackup } from './favorites-library-core.js';
-import { decodeFavoritesTransfer, encodeFavoritesTransfer } from './favorites-transfer.js';
+import { FAVORITES_TRANSFER_MAX_BYTES, decodeFavoritesTransfer, encodeFavoritesTransfer } from './favorites-transfer.js';
 import { createPickup, redeemPickup } from './favorites-pickup.js';
 import { writeClipboardText } from './clipboard.js';
 import { showClipboardFallback } from './clipboard-fallback.js';
 import { shakeInvalid } from './ui-motion.js';
+
+const maxFileMB = FAVORITES_BACKUP_LIMITS.maxFileBytes / (1024 * 1024);
+const fileTooLarge = `备份文件超过 ${maxFileMB} MB，无法处理。`;
 
 function localDateStamp(now = new Date()) {
   const pad = value => String(value).padStart(2, '0');
@@ -23,7 +26,7 @@ function localDateStamp(now = new Date()) {
 function downloadJson(text, { recovery = false } = {}) {
   const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
   if (!recovery && blob.size > FAVORITES_BACKUP_LIMITS.maxFileBytes) {
-    throw new FavoritesBackupError('FILE_TOO_LARGE', '生成的备份超过 2 MB，无法导出。取消一部分收藏后重试');
+    throw new FavoritesBackupError('FILE_TOO_LARGE', fileTooLarge);
   }
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -53,7 +56,7 @@ function friendlyError(error) {
     INVALID_ATLAS_ITEM: '备份中包含无效的法典收藏标识，未进行恢复。',
     INVALID_COMMUNITY_ITEM: '备份中包含无效的共创收藏标识，未进行恢复。',
     TOO_MANY_ITEMS: '备份中的收藏数量超过 30,000 条，未进行恢复。',
-    FILE_TOO_LARGE: '文件超过 2 MB，无法作为收藏备份处理。',
+    FILE_TOO_LARGE: fileTooLarge,
     STORAGE_READ_FAILED: '无法读取当前浏览器收藏，未进行恢复。',
     STORAGE_WRITE_FAILED: '浏览器存储空间不足或不可用，收藏未发生变化。',
     STORAGE_ROLLBACK_FAILED: '收藏写入失败，且无法完整恢复原数据；重新导出当前收藏进行核对。',
@@ -119,7 +122,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
       preview: plan ? {
         stats: plan.stats, name: selectedFileName || '收藏备份.json', date: formatExportedAt(parsedBackup.exportedAt),
       } : null,
-      localEdition, error, status, busy, task: operating, empty, pickup,
+      localEdition, maxFileMB, error, status, busy, task: operating, empty, pickup,
       guestRecoveries: localEdition ? [] : listGuestRecoveries().map(item => ({ ...item, date: formatExportedAt(item.at) })),
       count: corruptRecovery ? '无法读取' : String(count), damaged: Boolean(corruptRecovery),
       noTransfer: empty || Boolean(corruptRecovery), emptyTitle: empty ? '暂无收藏可备份' : '',
@@ -292,7 +295,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
   const prepareImportText = async (text, label, signal) => {
     const bytes = new TextEncoder().encode(String(text || '')).byteLength;
     if (bytes > FAVORITES_BACKUP_LIMITS.maxFileBytes) {
-      throw new FavoritesBackupError('FILE_TOO_LARGE', '备份文本超过 2 MB，无法处理');
+      throw new FavoritesBackupError('FILE_TOO_LARGE', fileTooLarge);
     }
     selectedFileName = label;
     const codexes = await resolveCodexes();
@@ -432,14 +435,14 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
   }
 
   // 每次导出重读当前库。界面的计数和预览都不能替代本次快照。
-  function serialize(current, codexes) {
+  function serialize(current, codexes, maxBytes) {
     if (!current.atlasKeys.length && !current.library.folders.length && (localEdition || !current.communityIds.length)) {
       setStatus(current.skippedCount ? `暂无有效收藏可备份。${skippedStatus(current.skippedCount)}` : '暂无收藏可备份');
       return null;
     }
     return serializeLibraryFavorites({
       library: exportLibrary(current.library), communityIds: localEdition ? [] : current.communityIds,
-      codexes, exportedAt: new Date().toISOString(),
+      codexes, exportedAt: new Date().toISOString(), maxBytes,
     });
   }
 
@@ -498,8 +501,15 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
       setError('当前收藏数据无法读取，使用「导出当前原始数据」保存。');
       return null;
     }
-    const json = serialize(current, codexes);
-    return json ? { transfer: await encodeFavoritesTransfer(json), current } : null;
+    // 文本和取件码共用原有解压上限，仍可先从导出副本中去掉展示快照。
+    try {
+      const json = serialize(current, codexes, FAVORITES_TRANSFER_MAX_BYTES);
+      return json ? { transfer: await encodeFavoritesTransfer(json), current } : null;
+    } catch (error) {
+      if (error.code !== 'FILE_TOO_LARGE') throw error;
+      setError('收藏超过迁移文本的 2 MB 上限，改用「导出 JSON」。');
+      return null;
+    }
   }
 
   async function copyText(trigger) {
@@ -574,7 +584,7 @@ export function createBackupController(panel, { localEdition, readCurrent: read,
     if (busy || !visible()) return;
     resetImport();
     if (file.size > FAVORITES_BACKUP_LIMITS.maxFileBytes) {
-      setError('文件超过 2 MB，无法作为收藏备份读取。');
+      setError(fileTooLarge);
       return;
     }
     return localPreview(() => file.text(), file.name);

@@ -5,7 +5,9 @@ export const COMMUNITY_FAVORITES_STORAGE_KEY = 'community-favorites-v1';
 export const COMMUNITY_CODEX_ID = 'community';
 
 export const FAVORITES_BACKUP_LIMITS = Object.freeze({
-  maxFileBytes: 2 * 1024 * 1024,
+  // V2 把 key 拆成 codexId、entryId，每条固定多 16 字节。3 MiB 可容纳
+  // 2 MiB 本机库、最多 30,000 条的增量和文件头。迁移文本和旧域桥各有独立上限。
+  maxFileBytes: 3 * 1024 * 1024,
   maxTotalItems: 30000,
   maxAtlasFieldLength: 128,
   maxCommunityIdLength: 256,

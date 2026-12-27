@@ -70,7 +70,7 @@ export async function encodeFavoritesTransfer(json, {
   const source = String(json || '').trim();
   const input = new TextEncoder().encode(source);
   if (input.byteLength > FAVORITES_TRANSFER_MAX_BYTES) {
-    throw transferError('TRANSFER_TOO_LARGE', '收藏数据超过 2 MB，无法生成迁移文本。取消一部分收藏后重试');
+    throw transferError('TRANSFER_TOO_LARGE', '收藏超过迁移文本的 2 MB 上限，改用「导出 JSON」。');
   }
   if (!Compression) return source;
   const compressed = new Blob([input]).stream().pipeThrough(new Compression('gzip'));
@@ -85,7 +85,7 @@ export async function decodeFavoritesTransfer(text, {
   const source = String(text || '').trim();
   if (!source.startsWith(FAVORITES_TRANSFER_PREFIX)) {
     if (new TextEncoder().encode(source).byteLength > maxBytes) {
-      throw transferError('TRANSFER_TOO_LARGE', '迁移文本超过 2 MB，无法导入');
+      throw transferError('TRANSFER_TOO_LARGE', '粘贴内容超过 2 MB，改用「选择 JSON 备份文件」。');
     }
     return source;
   }

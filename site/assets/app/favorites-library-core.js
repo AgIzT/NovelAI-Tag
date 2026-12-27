@@ -414,7 +414,7 @@ export function createLibraryBackup({ library, communityIds = [], codexes = [], 
 
 export function parseLibraryBackup(value, codexes = []) {
   if (typeof value !== 'string') throw new FavoritesBackupError('INVALID_JSON', '备份内容必须是 JSON 文本');
-  if (bytes(value) > FAVORITES_BACKUP_LIMITS.maxFileBytes) throw new FavoritesBackupError('FILE_TOO_LARGE', '备份文件不能超过 2 MB');
+  if (bytes(value) > FAVORITES_BACKUP_LIMITS.maxFileBytes) throw new FavoritesBackupError('FILE_TOO_LARGE', '备份文件不能超过 3 MB');
   let raw;
   try { raw = JSON.parse(value.charCodeAt(0) === 0xfeff ? value.slice(1) : value); } catch {
     throw new FavoritesBackupError('INVALID_JSON', '无法解析收藏备份 JSON');
@@ -560,6 +560,11 @@ export function createLibraryRestorePlan({
   }
   // 本地迁移记账属于当前设备；导入旧备份不能使旧键再次参与自动迁移。
   if (current.communityMigrated) nextLibrary.communityMigrated = true;
+  // 文件能读不等于合并后能写。预览和锁内重算均检查完整候选库（含离线保留项），
+  // 只淘汰可再生成的快照。两种模式分别判断，合并超限不能自动改为覆盖。
+  if (trimLibraryToBudget(nextLibrary).overBudget) {
+    fail('LIBRARY_TOO_LARGE', (mode === 'merge' ? '合并' : '覆盖') + '后超过本机收藏的 2 MB 上限，当前收藏未更改。');
+  }
   const folderNames = new Set(current.folders.map(folder => folder.name));
   const nextNames = new Set(nextLibrary.folders.map(folder => folder.name));
   const incomingNames = new Set(incoming.folders.map(folder => folder.name));
