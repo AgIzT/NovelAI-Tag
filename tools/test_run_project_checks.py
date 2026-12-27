@@ -32,6 +32,18 @@ class RunnerTests(unittest.TestCase):
         self.script.write_text(source, encoding="utf-8")
         return runner.execute_check(check or self.check, self.root, self.runtimes, self.env, self.logs)
 
+    def test_panel_sources_are_inputs_only_and_include_nested_components(self):
+        self.script.write_text("print('DONE')", encoding="utf-8")
+        check = replace(self.check, source_trees=("src",))
+        self.assertTrue(runner.check_inputs(check, self.root)[1])
+        folder = self.root / "src" / "demo"
+        folder.mkdir(parents=True)
+        (folder / "entry.js").write_text("throw Error('must not run')", encoding="utf-8")
+        inputs, errors = runner.check_inputs(check, self.root)
+        self.assertEqual((inputs, errors), (["check.py", "src/demo/entry.js"], []))
+        self.assertEqual(check.args, self.check.args)
+        self.assertTrue(runner.check_inputs(replace(check, source_trees=("../",)), self.root)[1])
+
     def test_success_requires_specific_completion_evidence(self):
         success = self.execute("print('DONE')\n")
         silent = self.execute("pass\n")

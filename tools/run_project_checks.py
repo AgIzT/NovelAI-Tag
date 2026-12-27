@@ -55,11 +55,15 @@ class Check:
     read: str = "Listed source files and in-memory public fixtures"
     write: str = "No business files; runner writes report and logs"
     network: str = "None in reviewed test paths; not enforced by an OS sandbox"
+    source_trees: tuple[str, ...] = ()
     credentials: str = "None; child does not inherit credentials or proxy configuration"
     blocked_marker: str = ""
 
 
 # This is the single execution allowlist. Never discover test_* or maintenance tools.
+PANEL_TREES = ("submissions-ui/src", "site/assets/community/generated")
+PANEL_INPUTS = ("admin-ui/build.mjs", "admin-ui/package.json", "admin-ui/package-lock.json",
+                "admin-ui/panels.json", "admin-ui/panels.generated.json", "admin-ui/panels.mjs")
 R2_RELEASE_INPUTS = (
     "tools/publish_data_r2.py", "tools/publish_data_r2_v2.py", "tools/r2_data_protocol.py",
     "tools/publish_history.py", "tools/publish_takedowns.py",
@@ -247,7 +251,7 @@ CHECKS = (
           r"^site bundle: PASS \([\d.]+-[0-9a-f]{4}\)$",
           read="site/index.html, site/assets/dist.json, site/assets/dist/* and every bundled source module; no network"),
     Check("site_bundle_rules", "node", ("tools/test_site_bundle.mjs",),
-          ("tools/test_site_bundle.mjs", "tools/site-shell.mjs", "tools/site_shell.py", "admin-ui/build-site.mjs", "site/_headers"),
+          ("tools/test_site_bundle.mjs", "admin-ui/panels.mjs", "admin-ui/panels.json", "tools/site-shell.mjs", "tools/site_shell.py", "admin-ui/build-site.mjs", "site/_headers"),
           r"^site bundle rules: PASS \(\d+ files\)$",
           read="Bundled site files copied into a temporary Git repository; no network"),
     Check("module_preload", "node", ("tools/test_module_preload.mjs",),
@@ -732,43 +736,19 @@ CHECKS = (
           ("tools/test_community_actions.mjs", "site/assets/app/community-actions.js",
            "site/assets/community/likes.js", "site/assets/community/submissions-host.js",
            "submissions-ui/src/model.js", "submissions-ui/src/edit.js"), r"^community actions: PASS$"),
+    Check("panel_registry", "node", ("tools/test_panel_registry.mjs",),
+          ("tools/test_panel_registry.mjs", "site/assets/admin2/generated/admin.js") + PANEL_INPUTS,
+          r"^panel registry: PASS$",
+          read="Copy the two UI source trees and generated scripts to a local fixture. No build or network.",
+          write="Temporary fixture only", source_trees=PANEL_TREES + ("admin-ui/src", "site/assets/admin2/generated")),
     Check("submissions_ui_bundle", "node", ("admin-ui/build.mjs", "--submissions", "--check"),
-          ("admin-ui/build.mjs", "admin-ui/package.json", "admin-ui/package-lock.json",
-           "submissions-ui/src/entry.js", "submissions-ui/src/Panel.vue", "submissions-ui/src/Drawer.vue",
-           "submissions-ui/src/Editor.vue", "submissions-ui/src/panel.js", "submissions-ui/src/actions.js",
-           "submissions-ui/src/composer/entry.js", "submissions-ui/src/composer/Composer.vue",
-           "submissions-ui/src/composer/controller.js", "submissions-ui/src/composer/delivery.js",
-           "submissions-ui/src/composer/access.js", "submissions-ui/src/composer/draft.js",
-           "submissions-ui/src/Avatar.vue", "submissions-ui/src/account/entry.js", "submissions-ui/src/account/context.js",
-           "submissions-ui/src/account/Account.vue", "submissions-ui/src/account/Overview.vue", "submissions-ui/src/account/History.vue",
-           "submissions-ui/src/account/Merge.vue", "submissions-ui/src/account/Snapshot.vue", "submissions-ui/src/account/Login.vue",
-           "submissions-ui/src/account/login-code.js", "submissions-ui/src/account/Privacy.vue", "submissions-ui/src/account/OtpInput.vue",
-           "submissions-ui/src/account/Security.vue", "submissions-ui/src/account/EmailCode.vue", "submissions-ui/src/account/LogoutGuard.vue",
-           "submissions-ui/src/account/Profile.vue", "submissions-ui/src/account/avatar.js", "submissions-ui/src/account/AvatarPicker.vue",
-           "submissions-ui/src/account/AvatarCanvas.vue", "submissions-ui/src/account/ProfilePreview.vue",
-           "submissions-ui/src/account/ActionButton.vue", "submissions-ui/src/account/DialogHead.vue",
-           "submissions-ui/src/favorites/entry.js", "submissions-ui/src/favorites/Organize.vue",
-           "submissions-ui/src/favorites/FolderDialog.vue", "submissions-ui/src/favorites/QuickReview.vue",
-           "submissions-ui/src/favorites/BatchBar.vue", "submissions-ui/src/favorites/FolderMenu.vue",
-           "submissions-ui/src/hub/entry.js", "submissions-ui/src/hub/HubNav.vue", "submissions-ui/src/hub/HubLead.vue",
-           "submissions-ui/src/hub/ActiveFilters.vue", "submissions-ui/src/hub/CreatorAvatar.vue", "submissions-ui/src/hub/CreatorHeader.vue",
-           "submissions-ui/src/hub/HubNotice.vue", "submissions-ui/src/hub/SortChips.vue", "submissions-ui/src/hub/Spotlight.vue",
-           "submissions-ui/src/hub/ZoneChips.vue", "site/assets/community/generated/hub.js",
-           "submissions-ui/src/report/entry.js", "submissions-ui/src/report/ReportPanel.vue",
-           "submissions-ui/src/report/ReportForm.vue", "submissions-ui/src/report/ProgressCard.vue",
-           "site/assets/app/report.js", "site/assets/app/feedback-progress.js", "site/assets/community/generated/report.js",
-           "submissions-ui/src/blocking/entry.js", "submissions-ui/src/blocking/BlockingControls.vue",
-           "submissions-ui/src/blocking/BlockingList.vue", "submissions-ui/src/blocking/motion.js",
-           "site/assets/app/content-blocking-ui.js",
-           "site/assets/community/generated/blocking.js",
-           "site/assets/app/favorites-view.js", "site/assets/app/favorites-panels.js",
-           "site/assets/app/favorites-quick.js", "site/assets/community/generated/favorites.js",
-           "site/assets/app/account-ui.js", "site/assets/app/account-ui-dialog.js", "site/assets/community/generated/account.js",
-           "site/assets/community/generated/vue-runtime.js", "site/assets/community/generated/composer.js",
-           "site/assets/community/generated/my-submissions.js", "site/assets/community/my-submissions.js",
+          PANEL_INPUTS + (
+           "site/assets/app/report.js", "site/assets/app/feedback-progress.js", "site/assets/app/content-blocking-ui.js",
+           "site/assets/app/favorites-view.js", "site/assets/app/favorites-panels.js", "site/assets/app/favorites-quick.js",
+           "site/assets/app/account-ui.js", "site/assets/app/account-ui-dialog.js", "site/assets/community/my-submissions.js",
            "site/assets/community/submissions-host.js", "site/assets/app/community-actions.js",
            "site/assets/community/owner-records.js", "site/assets/community/dialog-shared.js"),
-          r"^submissions UI bundle: PASS$",
+          r"^submissions UI bundle: PASS$", source_trees=PANEL_TREES,
           read="Verify the gallery, feedback, blocking, account, favorites, relay and submission panels with the shared Vue runtime offline. No install or build."),
     Check("community_favorites", "node", ("tools/test_favorites_community_migration.mjs",),
           ("tools/test_favorites_community_migration.mjs", "site/assets/app/favorites-library-core.js",
@@ -873,6 +853,7 @@ CHECKS = (
           parser="unittest", write="Synthetic local atlas and media in temporary directories only"),
     Check("local_edition", "python", ("-B", "-m", "unittest", "tools.test_build_local_edition"),
           ("tools/test_build_local_edition.py", "tools/build_local_edition.py", "site/index.html",
+           "admin-ui/panels.json", "admin-ui/panels.generated.json",
            "site/assets/app.js", "site/assets/app/startup.js", "site/assets/app/search-results.js"),
           parser="unittest", read="Public site assets and HTML plus synthetic demo data; no private books",
           write="Temporary offline site and archive; no installed application or production writes"),
@@ -932,7 +913,7 @@ PROFILES = {
            "accounts_backend", "account_profile_backend", "account_submissions", "favorites_sync_backend", "favorites_sync_client", "account_ui_state",
            "favorites_backup_ui", "favorites_replace_confirmation", "favorites_capacity",
            "d1_store", "community_moderation_d1", "community_hub_backend_d1", "admin_community_d1", "community_submit_d1", "account_submissions_d1",
-           "admin_v2_backend", "admin_ui_bundle", "submissions_ui_bundle", "community_merge_backend", "community_work_stats", "community_amendment", "community_nsfw_zone"),
+           "admin_v2_backend", "admin_ui_bundle", "submissions_ui_bundle", "panel_registry", "community_merge_backend", "community_work_stats", "community_amendment", "community_nsfw_zone"),
     "windows": ("publish_entrypoints", "audit_entrypoints"),
     "baseline": ("search_benchmark", "search_legacy_comparison"),
 }
@@ -1054,6 +1035,20 @@ def discover_runtimes():
 def check_inputs(check, root):
     inputs = list(check.inputs)
     errors = []
+    # The command allowlist stays fixed. Record all inputs to the panel hashes,
+    # including nested components, without maintaining another list of panels.
+    for tree in check.source_trees:
+        try:
+            pending = [safe_path(root, tree)]
+            while pending:
+                for child in pending.pop().iterdir():
+                    path = safe_path(root, child)
+                    if path.is_dir():
+                        pending.append(path)
+                    elif path.is_file():
+                        inputs.append(path.relative_to(root).as_posix())
+        except (OSError, ValueError) as error:
+            errors.append("source tree unavailable/invalid: " + str(error))
     if check.private_data:
         try:
             index = safe_path(root, "site/data/codexes.json")

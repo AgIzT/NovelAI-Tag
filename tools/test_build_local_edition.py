@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """检查真实生成的本地站点边界，不运行 PyInstaller。"""
+import hashlib
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -11,8 +13,47 @@ from urllib.parse import urlsplit
 
 from tools import build_local_edition as builder
 
+# 独立于构建登记表的发行范围断言，防止误把联网面板标为可离线。
+OFFLINE_MOUNTS = {
+    "favorites.js": "mountFavorites", "backup.js": "mountBackup",
+    "relay.js": "mountRelay", "blocking.js": "mountBlocking",
+}
+
 
 class LocalEditionBuildTests(unittest.TestCase):
+    def test_offline_panels_match_release_scope(self):
+        data = json.loads((builder.ROOT / "admin-ui/panels.json").read_text(encoding="utf-8"))
+        self.assertEqual({p["file"]: p["mount"] for p in data["panels"] if p["offline"]}, OFFLINE_MOUNTS)
+        self.assertEqual({path.name for path in builder.local_panel_files()}, {"vue-runtime.js", *OFFLINE_MOUNTS})
+
+    def test_panel_copy_rejects_invalid_registry_and_changed_sources(self):
+        with tempfile.TemporaryDirectory(prefix="atlas-panel-test-") as temp:
+            root = Path(temp)
+            (root / "admin-ui").mkdir()
+            registry = root / "admin-ui/panels.json"
+            built = root / "admin-ui/panels.generated.json"
+            generated = Path("site/assets/community/generated")
+            shutil.copytree(builder.ROOT / generated, root / generated)
+            original = (builder.ROOT / "admin-ui/panels.json").read_text(encoding="utf-8")
+            metadata = json.loads((builder.ROOT / "admin-ui/panels.generated.json").read_text(encoding="utf-8"))
+            for field, invalid in [("file", "../account.js"), ("file", "vue-runtime.js"),
+                                   ("file", "backup.js"), ("offline", "false"), ("offline", 1)]:
+                with self.subTest(field=field, value=invalid):
+                    data = json.loads(original)
+                    data["panels"][0][field] = invalid
+                    raw = json.dumps(data)
+                    registry.write_text(raw, encoding="utf-8")
+                    built.write_text(json.dumps({**metadata, "registry": hashlib.sha256(raw.encode()).hexdigest()}), encoding="utf-8")
+                    with self.assertRaises(RuntimeError):
+                        builder.local_panel_files(root)
+            registry.write_text(original, encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "登记表"):
+                builder.local_panel_files(root)
+            built.write_text(json.dumps(metadata), encoding="utf-8")
+            (root / generated / "backup.js").write_text("invalid", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "backup.js"):
+                builder.local_panel_files(root)
+
     def test_generated_package_is_local_and_self_contained(self):
         with tempfile.TemporaryDirectory(prefix="atlas-package-test-") as tmp:
             root = Path(tmp)
@@ -35,8 +76,7 @@ class LocalEditionBuildTests(unittest.TestCase):
             self.assertNotIn('data-my-submissions-open', html)
             self.assertFalse((site / 'assets/community/generated/my-submissions.js').exists())
             self.assertFalse((site / 'assets/community/generated/composer.js').exists())
-            self.assertEqual({p.name for p in (site / 'assets/community/generated').iterdir()},
-                             {'vue-runtime.js', 'favorites.js', 'backup.js', 'relay.js', 'blocking.js'})
+            self.assertEqual({p.name for p in (site / 'assets/community/generated').iterdir()}, {'vue-runtime.js', *OFFLINE_MOUNTS})
             self.assertFalse((site / 'assets/community/generated/account.js').exists())
             self.assertFalse((site / 'assets/app/account-ui-dialog.js').exists())
             self.assertFalse((site / 'assets/app/account-client.js').exists())
@@ -106,6 +146,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SourceTextModule } from 'node:vm';
 const modules = new Map();
+const mounts = JSON.parse(process.argv.pop());
 function load(url) {
   const identifier = url.href;
   if (!modules.has(identifier)) modules.set(identifier, new SourceTextModule(readFileSync(url, 'utf8'), { identifier }));
@@ -114,18 +155,12 @@ function load(url) {
 const main = load(new URL('../app.js', process.argv[1]));
 await main.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
 assert.equal(main.status, 'linked');
-const favorites = load(new URL('../community/generated/favorites.js', process.argv[1]));
-await favorites.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
-assert.equal(favorites.status, 'linked');
-assert.ok('mountFavorites' in favorites.namespace);
-const relay = load(new URL('../community/generated/relay.js', process.argv[1]));
-await relay.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
-assert.equal(relay.status, 'linked');
-assert.ok('mountRelay' in relay.namespace);
-const blocking = load(new URL('../community/generated/blocking.js', process.argv[1]));
-await blocking.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
-assert.equal(blocking.status, 'linked');
-assert.ok('mountBlocking' in blocking.namespace);
+for (const [file, mount] of Object.entries(mounts)) {
+  const panel = load(new URL('../community/generated/' + file, process.argv[1]));
+  await panel.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
+  assert.equal(panel.status, 'linked');
+  assert.ok(mount in panel.namespace);
+}
 globalThis.fetch = () => { assert.fail('offline adapters must not request online content'); };
 const local = new Map(await Promise.all(process.argv.slice(1).map(async url => [url.split('/').at(-1), await import(url)])));
 const codex = local.get('community-codex.js');
@@ -151,7 +186,8 @@ assert.equal(refresh.replaceCommunityEntries(demo, { entries: [] }), demo);
 """
             checked = subprocess.run(
                 ["node", "--experimental-vm-modules", "--input-type=module", "-e", check_offline,
-                 *((site / "assets/app" / name).as_uri() for name in builder.LOCAL_COMMUNITY_MODULES)],
+                 *((site / "assets/app" / name).as_uri() for name in builder.LOCAL_COMMUNITY_MODULES),
+                 json.dumps(OFFLINE_MOUNTS)],
                 capture_output=True, text=True, encoding="utf-8",
             )
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)

@@ -1,0 +1,14 @@
+{
+  "runtime": "vue-runtime.js",
+  "panels": [
+    { "entry": "entry.js",           "file": "my-submissions.js", "mount": "mountSubmissions", "offline": false },
+    { "entry": "composer/entry.js",  "file": "composer.js",       "mount": "mountComposer",    "offline": false, "chunk": "submit" },
+    { "entry": "account/entry.js",   "file": "account.js",        "mount": "mountAccount",     "offline": false },
+    { "entry": "favorites/entry.js", "file": "favorites.js",      "mount": "mountFavorites",   "offline": true },
+    { "entry": "relay/entry.js",     "file": "relay.js",          "mount": "mountRelay",       "offline": true },
+    { "entry": "backup/entry.js",    "file": "backup.js",         "mount": "mountBackup",      "offline": true },
+    { "entry": "hub/entry.js",       "file": "hub.js",            "mount": "mountHub",         "offline": false },
+    { "entry": "report/entry.js",    "file": "report.js",         "mount": "mountReport",      "offline": false },
+    { "entry": "blocking/entry.js",  "file": "blocking.js",       "mount": "mountBlocking",    "offline": true }
+  ]
+}

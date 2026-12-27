@@ -13,7 +13,7 @@
 | 表单需要打开就能输入 | [反馈](../site/assets/app/report.js) | [mountReport](src/report/entry.js) | 原生字段持续可用，Vue 接管校验、提交状态和进度，重试保留输入 |
 | 已有页面局部增强 | [绘集](../site/assets/app/community-hub.js) | [mountHub](src/hub/entry.js) | Vue 更新筛选与头部，原生模块保管 URL、列表测量和滚动位置 |
 
-其余入口按 [构建登记表](../admin-ui/build.mjs) 的 `entries` 和 `products` 查找。查跨模块状态和依赖时看[主站模块地图](../site/assets/app/MODULE_MAP.md)。
+其余入口见[面板登记表](../admin-ui/panels.json)。查跨模块状态和依赖时看[主站模块地图](../site/assets/app/MODULE_MAP.md)。
 
 ## 开始写组件前先找现成实现
 
@@ -25,10 +25,10 @@
 
 1. **分清状态归属。** 在 `site/assets/app/` 的业务模块接入打开动作，沿用已有数据源、访问检查、写入和跨页通知。Vue 组件负责表单、列表、校验、等待和错误状态。向组件提供当前可见的数据及动作回调。确需共用站内模块时，按现有 `@site/` 路径导入，让两边读到同一份状态。
 2. **添加组件和挂载函数。** 在 `submissions-ui/src/` 下按功能建目录，放 `entry.js` 和 `.vue` 文件。导出命名的 `mount…` 函数，明确如何更新和释放视图。用 `createApp` 时保留 `unmount()`，用 `render` 时可传 `null` 清空。一起清理监听、计时器和订阅。
-3. **登记编译结果。** 在 `admin-ui/build.mjs` 的主站 `entries` 登记入口名和源文件，在 `products` 登记生成文件名和挂载导出名。预编译器检查导出和共享的 `vue-runtime.js`，额外的产物或动态子包会使检查失败。专用 CSS 放在 `site/assets/` 下，沿用 [tokens.css](../site/assets/tokens.css) 和 [ui-kit.css](../site/assets/ui-kit.css)。
+3. **登记编译结果。** 在 [panels.json](../admin-ui/panels.json) 添加一行。`entry` 是相对 `submissions-ui/src/` 的 `entry.js` 路径，`file` 是不带目录的生成脚本名，`mount` 是具名挂载导出，`offline` 用布尔值明确是否随本地版发行。通常合并后的脚本沿用文件名主干，只有通过另一入口加载时才写 `chunk`，例如投稿器由 `submit` 加载。编译前检查漏登、重名与路径，编译时核对真实导出、共享运行时和产物范围。专用 CSS 放在 `site/assets/` 下，沿用 [tokens.css](../site/assets/tokens.css) 和 [ui-kit.css](../site/assets/ui-kit.css)。
 4. **接入按需加载。** 在用户打开时从原生入口调用 [loadVuePanel](../site/assets/app/vue-panel.js)。例如收藏整理使用 `loadVuePanel(() => import('../community/generated/favorites.js'))`。用静态可分析的路径，让打包器找到入口。组件和共享运行时并行请求，依据组件实际加载结果处理失败。普通法典首屏不静态引入 Vue、生成的组件或后台包。
 5. **让样式和脚本一起准备。** 沿用 [lazy-styles.js](../site/assets/app/lazy-styles.js) 的 `loadStylesheet`。参照 `loadFavoritesLibraryStyles`，使用固定 id、字面量 `new URL('../favorites-library.css', import.meta.url)` 和对应的 `assets/favorites-library.css`。构建器据此生成 `panel-css` 指纹映射。展示等待结束时样式可能还在下载。重开时允许补拉，依赖完整样式的覆盖确认要等真实成功。
-6. **核对使用范围。** 有离线需求时检查[本地版构建清单](../tools/build_local_edition.py)中的组件、依赖和在线功能替身，补[本地版用例](../tools/test_build_local_edition.py)。在线面板避免在离线版留下无效按钮。改了模块职责或依赖，同步更新模块地图。
+6. **核对使用范围。** [本地版构建](../tools/build_local_edition.py)从同一登记表选取 `offline: true` 的面板与运行时。扩大离线范围前先确认所有依赖在包内可用，核对在线功能替身和按钮，再单独更新[本地版测试](../tools/test_build_local_edition.py)里的 `OFFLINE_MOUNTS` 发行白名单。改了模块职责或依赖，同步更新模块地图。
 
 ## 在等待和失败时也能操作
 
@@ -47,8 +47,8 @@ node admin-ui/build.mjs
 node admin-ui/build-site.mjs
 ```
 
-三条命令都支持追加 `--check` 做离线核对。预览读原生源码时，Vue 部分仍要先预编译。Pages 原样发布 `site/`，提交时带上源码、相应的 `generated/`、首页、`site/assets/dist.json` 和 `site/assets/dist/` 产物。
+三条命令都支持追加 `--check` 做离线核对，不需要安装依赖。主站编译器把整组源码摘要、登记表摘要和逐文件摘要写入 [panels.generated.json](../admin-ui/panels.generated.json)，不改写内容相同的脚本。预览读原生源码时，Vue 部分仍要先预编译。Pages 原样发布 `site/`，提交时带上有变化的源码、登记表、生成摘要、相应的 `generated/`、首页、`site/assets/dist.json` 和 `site/assets/dist/` 产物。生成摘要留在仓库维护侧，不放进页面。
 
-- 新增独立入口时，把入口加入[首屏检查](../tools/test_module_preload.mjs)、[打包检查](../tools/test_site_bundle.mjs)和[面板加载回归](panel-loading-smoke.pw.js)。运行 `python -B tools/run_project_checks.py --profile quick` 和 `node tools/test_site_bundle.mjs`。样式重试另测 `node tools/test_panel_styles.mjs`。再对照[工具台账](../tools/README.md)跑相关业务检查。
+- 新增入口后，运行 `node tools/test_panel_registry.mjs`、`node tools/test_module_preload.mjs`、`node tools/test_site_bundle.mjs` 和 `python -B -m unittest tools.test_build_local_edition`。首屏检查会排除整棵 `generated/`，合并检查会逐项核对登记表和实际动态脚本。为新操作补[面板加载回归](panel-loading-smoke.pw.js)。日常自检用 `python -B tools/run_project_checks.py --profile quick`。样式重试另测 `node tools/test_panel_styles.mjs`。再对照[工具台账](../tools/README.md)跑相关业务检查。
 - 用 `node tools/community_hub_preview.mjs --admin --nsfw-zone --port 0` 启动本机演示库。用 Playwright CLI 打开终端给出的 `127.0.0.1` 首页，执行 `playwright-cli run-code --filename=submissions-ui/panel-loading-smoke.pw.js`。给预览命令追加 `--dist`，在新地址复验合并版。用演示数据验证写入，避免连到真实账号。
 - 验收覆盖首次打开、再次打开、脚本或样式首请求失败、慢网中关闭、重试后输入、返回与前进、键盘和手机窄屏。涉及账号或受限内容时增加第二个标签页，在等待期间换号、变更分级或撤回内容，核对界面和实际写入结果。

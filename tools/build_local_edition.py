@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -376,7 +377,43 @@ def create_demo_data(product: Path):
     _write_json(data_dir / "strings_index.json", {"collections": [], "imagedCount": 0})
 
 
-def create_local_site(product: Path):
+def local_panel_files(root: Path = ROOT) -> list[Path]:
+    """本地版只拷登记为离线可用的面板和运行时。核对登记表与已编译文件，不要求安装 Node。"""
+    ui = root / "admin-ui"
+    generated = root / "site/assets/community/generated"
+    registry = (ui / "panels.json").read_text(encoding="utf-8")
+    data = json.loads(registry)
+    built = json.loads((ui / "panels.generated.json").read_text(encoding="utf-8"))
+    if (not isinstance(data, dict) or data.get("runtime") != "vue-runtime.js"
+            or not isinstance(data.get("panels"), list) or not data["panels"]
+            or not isinstance(built, dict) or not isinstance(built.get("files"), dict)
+            or built.get("registry") != hashlib.sha256(registry.encode("utf-8")).hexdigest()):
+        raise RuntimeError("主站面板登记表无效或已改变，请先运行 node admin-ui/build.mjs --submissions")
+    names = {data["runtime"]}
+    selected = [data["runtime"]]
+    for panel in data["panels"]:
+        name = panel.get("file") if isinstance(panel, dict) else None
+        if (not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]*\.js", name)
+                or name in names or not isinstance(panel.get("offline"), bool)):
+            raise RuntimeError("主站面板文件名或离线标志无效：" + str(name))
+        names.add(name)
+        if panel["offline"]:
+            selected.append(name)
+    if names != set(built["files"]):
+        raise RuntimeError("面板登记表与编译清单不一致")
+    paths = []
+    for name in selected:
+        path = generated / name
+        if (not path.is_file() or path.resolve().parent != generated.resolve()
+                or hashlib.sha256(path.read_text(encoding="utf-8").encode("utf-8")).hexdigest() != built["files"][name]):
+            raise RuntimeError("离线面板缺失或被改动，请先核对编译结果：" + name)
+        paths.append(path)
+    return paths
+
+
+def create_local_site(product: Path, panel_files=None):
+    if panel_files is None:
+        panel_files = local_panel_files()
     site = product / "site"
     shutil.copytree(
         ROOT / "site" / "assets",
@@ -393,8 +430,8 @@ def create_local_site(product: Path):
     # 本地收藏、备份、屏蔽管理和中转站与在线版共用面板，账号、投稿和同步入口仍然排除。
     generated = Path("assets/community/generated")
     (site / generated).mkdir()
-    for name in ("favorites.js", "backup.js", "relay.js", "blocking.js", "vue-runtime.js"):
-        shutil.copy2(ROOT / "site" / generated / name, site / generated / name)
+    for path in panel_files:
+        shutil.copy2(path, site / generated / path.name)
     # index.html 用 /favicon.ico 给不认 SVG 图标的浏览器兜底。
     shutil.copy2(ROOT / "site" / "favicon.ico", site / "favicon.ico")
     html = source_index((ROOT / "site" / "index.html").read_text(encoding="utf-8"))
@@ -563,13 +600,14 @@ def main(argv=None):
     parser.add_argument("--date", default=time.strftime("%Y%m%d"), help="发行包日期标识")
     args = parser.parse_args(argv)
 
+    panel_files = local_panel_files()  # 替换上次发行包前先核对来源。
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     product = OUTPUT_ROOT / PRODUCT_NAME
     _safe_remove_tree(product)
     build_root = Path(tempfile.mkdtemp(prefix="build-", dir=OUTPUT_ROOT))
     try:
         product.mkdir(parents=True)
-        create_local_site(product)
+        create_local_site(product, panel_files)
         write_readme(product)
         build_executable(product, build_root)
         zip_path = OUTPUT_ROOT / f"{PRODUCT_NAME}-{args.date}.zip"

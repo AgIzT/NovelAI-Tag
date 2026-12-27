@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sourceIndex } from './site-shell.mjs';
+import { readPanels } from '../admin-ui/panels.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = join(ROOT, 'site');
@@ -21,13 +22,20 @@ for (const style of record.linked.filter(name => name.endsWith('.css'))) {
 }
 
 // 常驻账号入口和按需面板分开。只核对在用版本，旧标签页保留的历史产物不计入。
-for (const name of ['account', 'composer', 'my-submissions', 'favorites', 'backup', 'relay', 'hub', 'report', 'blocking', 'vue-runtime']) {
-  assert.ok(record.modules.includes('community/generated/' + name + '.js'), name + ' 缺少模块记录');
-}
-for (const name of ['account', 'favorites', 'backup', 'relay', 'hub', 'report', 'blocking', 'vue-runtime']) {
+const { panels, runtime } = readPanels();
+const generated = [runtime, ...panels.map(panel => panel.file)].map(file => 'community/generated/' + file);
+assert.deepEqual(record.modules.filter(path => path.startsWith('community/generated/')).sort(), generated.sort(),
+  '主站清单必须覆盖登记的每个面板与共享运行时');
+const scripts = Object.keys(record.files).filter(file => file.endsWith('.js'));
+const lazy = new Set(scripts.flatMap(file => [...readFileSync(join(SITE, 'assets/dist', file), 'utf8')
+  .matchAll(/\bimport\(\s*["'`]\.\/([\w-]+\.js)["'`]\s*\)/g)].map(match => match[1])));
+for (const { file, chunk } of [{ file: runtime }, ...panels]) {
+  // 投稿编辑器沿用原生 submit.js 作为动态入口，面板编译到同一个按需脚本。
+  const name = chunk ?? file.slice(0, -3);
   const matches = Object.keys(record.files).filter(file => new RegExp('^' + name + '-[0-9a-f]+\\.js$').test(file));
   assert.equal(matches.length, 1, name + ' 应为独立的按需脚本');
   assert.ok(!record.first.includes(matches[0]), name + ' 不应进入首屏预加载');
+  assert.ok(lazy.has(matches[0]), file + ' 缺少动态加载入口');
 }
 
 // 还原首页：JS 与 Python 两份规则结果一致，且能认出线上写法。

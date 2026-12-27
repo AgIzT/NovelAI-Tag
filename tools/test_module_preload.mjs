@@ -7,7 +7,7 @@ import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'site');
-const STATIC_IMPORT = /(?:^|[\s;])(?:import|export)\s+(?:[^'"();]*?\sfrom\s+)?['"](\.{1,2}\/[^'"]+)['"]/gm;
+const STATIC_IMPORT = /(?:^|[\s;])(?:import|export)\b\s*(?:[^'"();]*?\bfrom\s*)?['"]((?:\.{1,2}\/|\/assets\/)[^'"]+)['"]/gm;
 
 function stripComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1');
@@ -23,7 +23,8 @@ export function staticGraph(entries, root = ROOT) {
     assert.ok(existsSync(file), `静态 import 指向不存在的文件：${rel}`);
     seen.add(rel);
     for (const match of stripComments(readFileSync(file, 'utf8')).matchAll(STATIC_IMPORT)) {
-      stack.push(posix.normalize(posix.join(posix.dirname(rel), match[1])));
+      const specifier = match[1].split(/[?#]/)[0];
+      stack.push(posix.normalize(specifier.startsWith('/') ? specifier.slice(1) : posix.join(posix.dirname(rel), specifier)));
     }
   }
   return seen;
@@ -58,11 +59,11 @@ assert.deepEqual([...firstScreen].sort(), [...bundle.first].sort(), '首屏静�
 const graph = staticGraph(['assets/first-screen-prewarm.js', 'assets/app.js']);
 const missing = [...graph].filter(rel => !bundle.modules.includes(rel.replace(/^assets\//, ''))).sort();
 assert.deepEqual(missing, [], `这些首屏模块没有打进合并脚本：\n${missing.join('\n')}`);
-for (const lazy of ['assets/community/submit.js', 'assets/community/generated/vue-runtime.js', 'assets/community/generated/favorites.js',
-  'assets/community/generated/relay.js', 'assets/community/generated/backup.js', 'assets/community/generated/hub.js',
-  'assets/community/generated/report.js', 'assets/community/generated/blocking.js',
+// 未登记的新产物也不能混入首屏，覆盖管理后台与整棵 generated 目录。
+for (const path of graph) assert.doesNotMatch(path, /(?:^|\/)generated\/|^assets\/admin2\//, path + ' 应当按需加载');
+for (const lazy of ['assets/community/submit.js',
   'assets/app/feedback-progress.js', 'assets/app/favorites-backup-controller.js',
-  'assets/community/generated/account.js', 'assets/app/account-ui.js', 'assets/app/account-ui-dialog.js', 'assets/app/edit.js']) {
+  'assets/app/account-ui.js', 'assets/app/account-ui-dialog.js', 'assets/app/edit.js']) {
   assert.ok(!graph.has(lazy), `${lazy} 应当按需加载`);
 }
 
@@ -70,6 +71,8 @@ for (const lazy of ['assets/community/submit.js', 'assets/community/generated/vu
 const sample = `import {\n  a,\n  b,\n} from './x.js';\nexport * from "../y.js";\n/* import z from './no.js' */\n// import w from './no2.js'\nconst lazy = () => import('./dyn.js');\nimport './side.js';`;
 const found = [...stripComments(sample).matchAll(STATIC_IMPORT)].map(m => m[1]);
 assert.deepEqual(found, ['./x.js', '../y.js', './side.js']);
+assert.deepEqual([...('import{x}from"/assets/community/generated/x.js";export*from"./y.js"').matchAll(STATIC_IMPORT)].map(m => m[1]),
+  ['/assets/community/generated/x.js', './y.js']);
 
 // 主模块没到时，首个真实输入应能离开开场幕；正式接线后不能再拦截顶栏、覆盖换书提示。
 for (const readyEvent of ['atlas:controls-ready', 'codex:loaded']) {
