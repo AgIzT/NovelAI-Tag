@@ -150,7 +150,7 @@ export function normalizeLibrary(value, { codexes = [], now = new Date(), strict
   const result = {
     format: FAVORITES_LIBRARY_FORMAT, version: FAVORITES_LIBRARY_VERSION,
     libraryId: text(source.libraryId, 128) || newLibraryId(),
-    updatedAt: iso(source.updatedAt) || iso(now),
+    updatedAt: iso(Number.isSafeInteger(source.updatedAt) ? new Date(source.updatedAt) : source.updatedAt) || iso(now),
     folders: [], items: [], memberships: [],
   };
   if (source.migratedFrom === 'v1') result.migratedFrom = 'v1';
@@ -388,6 +388,13 @@ export function trimLibraryToBudget(library, maxBytes = FAVORITES_LIBRARY_LIMITS
   }
   if (trimmed !== beforeBytesTrim) {
     json = JSON.stringify(library);
+    size = bytes(json);
+  }
+  // 同一份满库从 32 位备用 ID 换到 36 位 UUID，额外的连字符不能挤掉用户内容。
+  // 仅在这 4 字节内把本机更新时间等值存成毫秒。内存和导出仍为 ISO 字符串。
+  if (size > maxBytes && size <= maxBytes + 4 && maxBytes === FAVORITES_LIBRARY_LIMITS.maxBytes
+      && library.libraryId?.length === 36 && Number.isFinite(Date.parse(library.updatedAt))) {
+    json = JSON.stringify({ ...library, updatedAt: Date.parse(library.updatedAt) });
     size = bytes(json);
   }
   return { trimmed, bytes: size, overBudget: size > maxBytes, json };

@@ -84,6 +84,47 @@ for (const count of [9000, 18000, maxItems]) {
   console.log('JSON', { count, bytes, size });
 }
 
+// 不支持 randomUUID 的浏览器生成 32 位身份。新设备的 UUID 多四个连字符，
+// 恢复时既要保留新设备身份，也要原样保留用户内容和迁移标志。
+for (const addedAt of [null, now]) {
+  const storage = memory(), destination = memory();
+  storage.setItem(key, JSON.stringify(library.normalizeLibrary({
+    libraryId: '0'.repeat(32), migratedFrom: 'v1', presetsSeeded: 1, communityMigrated: true,
+    items: [{ key: 'alpha:test', addedAt, note: '' }],
+  })));
+  const source = open(storage);
+  await source.ensureLibrary({ silent: true });
+  const saved = await source.commitLibrary(draft => {
+    draft.items[0].note = 'x'.repeat(maxBytes - Buffer.byteLength(JSON.stringify(draft)));
+  }, { silent: true });
+  assert.ok(saved.ok);
+  const raw = storage.getItem(key);
+  assert.equal(Buffer.byteLength(raw), maxBytes);
+  const doc = source.librarySnapshot();
+  const backup = library.parseLibraryBackup(backupStore.serializeLibraryFavorites({ library: doc }));
+  const target = open(destination);
+  const adapter = backupStore.createFavoritesBackupStore(target);
+  const currentLibrary = (await adapter.readCurrent()).library;
+  assert.equal(currentLibrary.libraryId.length, 36);
+  const preview = library.previewLibraryRestore({ backup, currentLibrary });
+  assert.ok(preview.plans.replace, '32 位备用身份的满库可以覆盖恢复到 UUID 设备');
+  await adapter.restore({ backup, mode: 'replace', expectedReplaceReview: preview.plans.replace.replaceReview });
+  const restored = target.librarySnapshot();
+  const stored = destination.getItem(key);
+  assert.ok(Buffer.byteLength(stored) <= maxBytes);
+  assert.deepEqual(library.parseStoredLibraryDocument(stored), restored);
+  assert.equal(restored.libraryId, currentLibrary.libraryId);
+  assert.equal(restored.items[0].note, doc.items[0].note);
+  assert.equal(restored.items[0].addedAt, addedAt);
+  assert.ok(restored.communityMigrated && restored.presetsSeeded && restored.migratedFrom === 'v1');
+  const reopened = open(destination);
+  await reopened.ensureLibrary({ silent: true });
+  assert.deepEqual(reopened.librarySnapshot(), restored);
+  assert.ok(!(await reopened.commitLibrary(draft => { draft.items[0].note += 'x'; }, { silent: true })).ok);
+  assert.ok(destination.getItem(key) === stored);
+  assert.ok(storage.getItem(key) === raw);
+}
+
 // 只有引擎自己的定时器受控，不跳过真实存储事务或浏览器模块的异步让步。
 class Timers {
   next = null;
