@@ -7,7 +7,7 @@ import { onRequestPost as push } from '../functions/api/sync/push.js';
 import { onRequestPost as pull } from '../functions/api/sync/pull.js';
 import { readLiveLibrary } from '../functions/_sync.js';
 import { ACCOUNT_HINT_KEY } from '../site/assets/app/account-client.js';
-import { createFavoritesSync, readMirror } from '../site/assets/app/favorites-sync.js';
+import { applyPage, createFavoritesSync, diffLibrary, emptyMirror, noteHash, readMirror } from '../site/assets/app/favorites-sync.js';
 import { syncStatusMeta, viewState } from '../site/assets/app/account-ui-state.js';
 
 const { library, store, backupStore } = await loadFavoritesTestModules();
@@ -390,6 +390,221 @@ test('多条云端旧键合到同一项，只在最后一条被取消时删除�
   await b.sync.syncNow();
   assert.equal(b.local.librarySnapshot().items.length, 0);
   assert.equal((await cloud()).items.length, 0);
+});
+
+test('拉取回包或获取写锁期间更新书目，旧编号取消不能变成新收藏', async t => {
+  for (const mode of ['response', 'lock', 'in-place', 'prepared']) await t.test(mode, async t => {
+    const { device, cloud } = await fixture(t);
+    const book = { id: 'community' }, options = { codexes: [book] };
+    const a = await device(), b = await device(undefined, options);
+    await a.edit(doc => {
+      library.addLibraryItem(doc, 'community:old', { note: '保留或取消' });
+      library.setFolderMembership(doc, ['community:old'], doc.folders[0].id, true);
+    });
+    await a.link();
+    await b.link();
+    if (mode === 'prepared') await b.edit(doc => {
+      for (let i = 0; i < 1000; i++) doc.items.push({ key: 'other:' + i, note: '', addedAt: null });
+    });
+    await a.edit(doc => { library.removeLibraryItems(doc, ['community:old']); });
+    await a.sync.syncNow();
+    const ready = Promise.withResolvers(), proceed = Promise.withResolvers();
+    let pauseInLock = false;
+    b.storage.locks = { async request(name, opts, run) {
+      if (pauseInLock) { pauseInLock = false; ready.resolve(); await proceed.promise; }
+      return run({ name });
+    } };
+    options.intercept = async (url, init, send) => {
+      const result = await send(url, init);
+      if (url.endsWith('/pull')) {
+        options.intercept = null;
+        if (mode === 'response') { ready.resolve(); await proceed.promise; }
+        else pauseInLock = true;
+      }
+      return result;
+    };
+    b.sent.length = 0;
+    const pending = b.sync.syncNow();
+    await ready.promise;
+    if (mode === 'in-place') book.entryAliases = { old: 'new' };
+    else options.codexes = [{ id: 'community', entryAliases: { old: 'new' } }];
+    b.local.refreshLibraryCodexes();
+    proceed.resolve();
+    await pending;
+    assert.ok(!b.sent.some(op => op.key?.startsWith('community:')));
+    assert.ok(!(await cloud()).items.some(item => item.key.startsWith('community:')));
+    assert.ok(!b.local.librarySnapshot().items.some(item => item.key.startsWith('community:')));
+  });
+});
+
+test('空增量回包期间书目合并编号，不得在计算差异时清除尚未合并的云端备注', async t => {
+  const { device, cloud } = await fixture(t);
+  const book = { id: 'community' }, options = { codexes: [book] };
+  const b = await device(undefined, options);
+  await b.edit(doc => {
+    library.addLibraryItem(doc, 'community:old', { note: '甲'.repeat(10000) });
+    library.addLibraryItem(doc, 'community:new', { note: '乙'.repeat(10000) });
+  });
+  await b.link();
+  const original = (await cloud()).items.map(row => [row.key, row.note]);
+  assert.equal(original.length, 2);
+  b.sent.length = 0;
+  options.intercept = async (url, init, send) => {
+    const result = await send(url, init);
+    if (url.endsWith('/pull')) {
+      options.intercept = null;
+      assert.deepEqual((await result.clone().json()).items, []);
+      book.entryAliases = { old: 'new' };
+      b.local.refreshLibraryCodexes();
+    }
+    return result;
+  };
+  await b.sync.syncNow();
+  assert.deepEqual(b.sent.filter(op => op.type === 'item.del'), []);
+  assert.deepEqual((await cloud()).items.map(row => [row.key, row.note]), original);
+  assert.equal(b.local.librarySnapshot().items[0].note.length, 20007);
+  assert.equal(b.sync.status().error?.code, 'LONG_NOTE');
+});
+
+test('多旧键的同一归属按并集拉取，移除一份不能删掉或复制另一份', async t => {
+  const { device, cloud } = await fixture(t);
+  const a = await device();
+  const b = await device(undefined, { codexes: [{ id: 'community', entryAliases: { left: 'new', right: 'new' } }] });
+  const pair = ['community:left', 'community:right'];
+  await a.edit(doc => {
+    library.addLibraryItem(doc, pair[0], { note: '甲'.repeat(10000) });
+    library.addLibraryItem(doc, pair[1], { note: '乙'.repeat(10000) });
+    library.setFolderMembership(doc, pair, doc.folders[0].id, true);
+  });
+  await a.link();
+  await b.link(null, 'cloud');
+  for (const key of pair) {
+    await a.edit(doc => { library.setFolderMembership(doc, [key], doc.folders[0].id, false); });
+    await a.sync.syncNow();
+    const expected = (await cloud()).memberships;
+    assert.equal(expected.length, key === pair[0] ? 1 : 0);
+    b.sent.length = 0;
+    await b.sync.syncNow();
+    assert.deepEqual(b.sent, []);
+    assert.deepEqual((await cloud()).memberships, expected);
+    assert.equal(b.local.librarySnapshot().memberships.length, expected.length);
+  }
+});
+
+test('云端新旧键各有备注，撤销新键不能连带删除另一份未迁移的旧备注', async t => {
+  const { a, b, cloud, original } = await linkedAlias(t, true);
+  await a.edit(doc => { library.removeLibraryItems(doc, ['community:new']); });
+  await a.sync.syncNow();
+  assert.deepEqual((await cloud()).items.map(row => row.key), ['community:old']);
+  b.sent.length = 0;
+  await b.sync.syncNow();
+  assert.deepEqual((await cloud()).items.map(row => row.key), ['community:old']);
+  assert.equal((await cloud()).items[0].note, original);
+  assert.equal(b.local.librarySnapshot().items[0].note.length, 20007);
+  assert.ok(!b.sent.some(op => op.type === 'item.del'));
+});
+
+test('云端移除一项时，只清除该旧编号独占的归属，其他编号保持原样', async t => {
+  const { device, cloud } = await fixture(t);
+  const a = await device();
+  const b = await device(undefined, { codexes: [{ id: 'community', entryAliases: { left: 'new', right: 'new' } }] });
+  await a.edit(doc => {
+    library.addLibraryItem(doc, 'community:left', { note: '甲'.repeat(10000) });
+    library.addLibraryItem(doc, 'community:right', { note: '乙'.repeat(10000) });
+    library.setFolderMembership(doc, ['community:left'], doc.folders[0].id, true);
+    library.setFolderMembership(doc, ['community:right'], doc.folders[1].id, true);
+  });
+  await a.link();
+  const kept = a.local.librarySnapshot().folders[1].id;
+  await b.link(null, 'cloud');
+  await a.edit(doc => { library.removeLibraryItems(doc, ['community:left']); });
+  await a.sync.syncNow();
+  assert.deepEqual(folderIds(await cloud()), [kept]);
+  b.sent.length = 0;
+  await b.sync.syncNow();
+  assert.deepEqual(folderIds(await cloud()), [kept]);
+  assert.deepEqual(folderIds(b.local.librarySnapshot()), [kept]);
+  assert.deepEqual(b.sent, []);
+});
+
+test('一次上传拆成多批时，中途切换书目须重算未发批次', async t => {
+  const { device, cloud } = await fixture(t);
+  const options = { codexes: [{ id: 'community' }] };
+  const b = await device(undefined, options);
+  await b.link();
+  await b.edit(doc => {
+    for (let i = 0; i < 210; i++) doc.items.push({ key: 'community:x' + i, addedAt: null, note: '' });
+    doc.items.push({ key: 'community:old', addedAt: null, note: '迁移' });
+  });
+  let changed = false;
+  options.intercept = async (url, init, send) => {
+    const result = await send(url, init);
+    if (!changed && url.endsWith('/push')) {
+      changed = true;
+      options.codexes[0].entryAliases = { old: 'new' };
+      b.local.refreshLibraryCodexes();
+    }
+    return result;
+  };
+  b.sent.length = 0;
+  await b.sync.syncNow();
+  assert.ok(changed);
+  assert.equal(b.sync.status().state, 'idle');
+  assert.ok(!b.sent.some(op => op.key === 'community:old'));
+  assert.equal((await cloud()).items.length, 211);
+  assert.equal((await cloud()).items.find(row => row.key === 'community:new')?.note, '迁移');
+});
+
+test('同一收藏的三个编号合并后，任意撤销顺序都保留其余编号的归属并集', () => {
+  const keys = ['x:a', 'x:b', 'x:c'], canonical = keys[2];
+  const folders = [{ id: 'fa', name: 'A', order: 0 }, { id: 'fb', name: 'B', order: 1 }];
+  const has = (mask, i) => Boolean(mask & (1 << i));
+  const longNote = 'X'.repeat(20003);
+  // 每个编号一位，两个夹各用三位。期望值直接从云端最终集合算，不沿用客户端的镜像算法。
+  function check(initial, members, removed, toggled, reverse) {
+    const mirror = emptyMirror('synthetic');
+    const local = { folders: structuredClone(folders), items: [{ key: canonical, note: longNote }], memberships: [] };
+    const surviving = initial & ~removed;
+    const events = [], expected = [];
+    keys.forEach((key, i) => {
+      if (has(initial, i)) mirror.items[key] = { h: noteHash(key), r: 1, ...(key !== canonical && { alias: canonical }) };
+    });
+    folders.forEach(({ id, name, order }) => {
+      mirror.folders[id] = { n: name, o: order };
+      const offset = 3 * order;
+      if ((members >> offset) & initial) local.memberships.push({ itemKey: canonical, folderId: id });
+      if (((members ^ toggled) >> offset) & surviving) expected.push(id);
+      keys.forEach((key, i) => {
+        const present = has(members, offset + i);
+        if (present) mirror.members[key + '\n' + id] = 2;
+        if (has(surviving, i) && has(toggled, offset + i)) events.push({ key, folderId: id, deleted: present });
+      });
+    });
+    keys.forEach((key, i) => { if (has(removed, i)) events.push({ key, deleted: true }); });
+    if (reverse) events.reverse();
+    const page = { items: [], memberships: [], cursor: 120, generation: 1 };
+    events.forEach((row, i) => (row.folderId ? page.memberships : page.items).push({ ...row, seq: i + 10 }));
+    applyPage(local, mirror, page);
+    const detail = JSON.stringify({ initial, members, removed, toggled, reverse });
+    assert.equal(local.items.length, surviving ? 1 : 0, detail);
+    assert.deepEqual(folderIds(local), expected, detail);
+    const ops = diffLibrary(local, mirror);
+    // 仅当新键已存在时才可补齐其尚缺的归属，不能把被动拉取转成另一旧键的写操作。
+    assert.ok(ops.every(op => has(surviving, 2) && op.type === 'member.put' && op.key === canonical), detail);
+  }
+  for (let initial = 1; initial < 8; initial++) {
+    const available = initial | (initial << 3);
+    for (let members = 0; members < 64; members++) {
+      if (members & ~available) continue;
+      for (let removed = 0; removed < 8; removed++) {
+        if (removed & ~initial) continue;
+        for (const toggled of [0, 1, 2, 4, 8, 16, 32, 7, 56, 63, 21, 42]) {
+          if (toggled & ~available) continue;
+          for (const reverse of [false, true]) check(initial, members, removed, toggled, reverse);
+        }
+      }
+    }
+  }
 });
 
 test('只用云端迁移别名，新键写成后丢失回执不会先删原件，重试不重复备注', async t => {

@@ -274,6 +274,7 @@ export function createLibraryStore({
           return { ok: true, unchanged: true };
         }
         const next = prepared && prepared.raw === raw && prepared.snapshot === current
+          && prepared.indexKey && prepared.indexKey === codexIdentityKey(codexes)
           ? prepared.next : parseStoredLibraryDocument(raw, codexes);
         // 兼容早期未标记 V2，只补标记，绝不重读旧镜像。
         return { ok: true, ...migrateCommunity(storage, next, codexes), migration: next.migratedFrom !== 'v1' };
@@ -309,11 +310,11 @@ export function createLibraryStore({
   }
   async function ensureLibrary(options = {}) {
     if (accountBlocked) return { ok: false, reason: 'stale', snapshot: current };
-    const codexes = codexIndex(options);
     // 快照先建立，只用于迁移失败时继续显示 V1；绝不将这个旧快照作为写入依据。
     librarySnapshot();
     const transaction = await withLock((storage, fence) => {
       if (accountBlocked || !canReadAccount(storage)) { hideAccountLibrary(); return { ok: false, reason: 'account' }; }
+      const codexes = codexIndex(options);
       const read = transactionRead(storage, codexes, null, options.backupCounts);
       if (!read.ok || read.unchanged) return read;
       if (!canReadAccount(storage, false, read.next.libraryId)) { hideAccountLibrary(); return { ok: false, reason: 'account' }; }
@@ -349,7 +350,6 @@ export function createLibraryStore({
   }
   async function commitLibrary(mutator, options = {}) {
     const { changed = 'all', silent = false, companionWrites } = options;
-    const codexes = codexIndex(options);
     const snapshot = librarySnapshot();
     // 大库在锁外先完成只读解析，不做迁移、不调用 mutator。拿锁后仍重读原文，
     // 等待期间有本页提交、书目刷新或别页写入，就丢弃预解析结果，按原流程重验。
@@ -357,12 +357,14 @@ export function createLibraryStore({
     if (options.source === 'cloud' && snapshot.items.length >= 1000) {
       try {
         const raw = storageAccess().storage?.getItem(FAVORITES_LIBRARY_STORAGE_KEY);
-        if (raw) prepared = { raw, snapshot, next: parseStoredLibraryDocument(raw, codexes) };
+        const codexes = codexIndex(options);
+        if (raw) prepared = { raw, snapshot, indexKey: codexIdentityKey(codexes), next: parseStoredLibraryDocument(raw, codexes) };
       } catch { /* 存储不可用或损坏由锁内正式读取统一处理。 */ }
       if (prepared) await yieldToInput();
     }
     const transaction = await withLock((storage, fence) => {
       if (accountBlocked || !canReadAccount(storage)) return { ok: false, reason: 'stale' };
+      const codexes = codexIndex(options);
       const read = options.replaceCorrupt
         ? readForCorruptReplacement(storage, codexes, options.expectedCorruptRaw)
         : transactionRead(storage, codexes, prepared);
@@ -430,6 +432,7 @@ export function createLibraryStore({
     return { library, budget: trimLibraryToBudget(library) };
   }
   // 只对参与同步的键解析当前书目，供预览和锁内重验共用。
+  function accountAliasVersion() { return codexIdentityKey(codexIndex()); }
   function accountAliases(keys) {
     const lookup = createCodexLookup(codexIndex());
     const aliases = [];
@@ -551,7 +554,7 @@ export function createLibraryStore({
     if (initialized) reloadFromStorage('codexes');
   }
   return { setLibraryStoreActions, ensureLibrary, librarySnapshot, commitLibrary, subscribeLibrary, setupLibraryStore,
-    refreshLibraryCodexes, prepareAccountLibrary, accountAliases, changeLibraryAccount, hideAccountLibrary };
+    refreshLibraryCodexes, prepareAccountLibrary, accountAliases, accountAliasVersion, changeLibraryAccount, hideAccountLibrary };
 }
 
 const store = createLibraryStore({
@@ -563,6 +566,7 @@ export const librarySnapshot = store.librarySnapshot;
 export const commitLibrary = store.commitLibrary;
 export const prepareAccountLibrary = store.prepareAccountLibrary;
 export const accountAliases = store.accountAliases;
+export const accountAliasVersion = store.accountAliasVersion;
 export const changeLibraryAccount = store.changeLibraryAccount;
 export const hideAccountLibrary = store.hideAccountLibrary;
 export const subscribeLibrary = store.subscribeLibrary;

@@ -319,19 +319,39 @@ export function applyPage(library, mirror, page) {
   let links;
   // 镜像使用实际云端键，本机库使用已归一的键。旧键可能在超长备注整理期间单独存在。
   const localKey = key => index.items.has(key) ? key : mirror.items[key]?.alias || key;
+  // 多个旧键可指向同一条本机归属。按云端实际存在的关系计数，只移除最后一份。
+  let memberCounts;
+  function forgetMember(pair, removeLocal) {
+    if (removeLocal && !memberCounts) {
+      memberCounts = new Map();
+      for (const source of Object.keys(mirror.members)) {
+        const [key, id] = pairParts(source);
+        const target = pairKey(localKey(key), id);
+        memberCounts.set(target, (memberCounts.get(target) || 0) + 1);
+      }
+    }
+    if (memberCounts) {
+      const [key, id] = pairParts(pair);
+      const target = pairKey(localKey(key), id);
+      const count = (memberCounts.get(target) || 0) - Number(Object.hasOwn(mirror.members, pair));
+      memberCounts.set(target, count);
+      if (removeLocal && !count) removeMember(target);
+    }
+    delete mirror.members[pair];
+  }
   let aliases;
   function dropItem(key) {
     const target = localKey(key);
-    if (target === key) return true;
     if (!aliases) {
       aliases = new Map();
-      for (const saved of Object.values(mirror.items)) {
-        if (saved.alias) aliases.set(saved.alias, (aliases.get(saved.alias) || 0) + 1);
+      for (const id of Object.keys(mirror.items)) {
+        const canonical = localKey(id);
+        if (canonical !== id) aliases.set(canonical, (aliases.get(canonical) || 0) + 1);
       }
     }
-    aliases.set(target, aliases.get(target) - 1);
-    // 新键已读回，或另一旧键仍在使用，不把远端清理旧键当成取消整项。
-    return !mirror.items[target] && !aliases.get(target);
+    if (key !== target) aliases.set(target, aliases.get(target) - 1);
+    // 只有最后一个云端编号被取消，才移除整条收藏。其他编号的未迁移备注仍需保留。
+    return !aliases.get(target) && (key === target || !mirror.items[target]);
   }
   function flushMemberships() {
     if (!links) return;
@@ -344,21 +364,18 @@ export function applyPage(library, mirror, page) {
     (links ??= membershipIndex(library, mirror)).local.delete(pair);
     changed = true;
   }
-  function clearMembers(row, removeLocal = true) {
+  function clearMembers(row, removeLocal = true, removeAll = removeLocal) {
     if (!row.deleted && !row.clearedSeq) return;
     links ??= membershipIndex(library, mirror);
     const pairs = row.kind === 'item' ? links.items.get(row.key) : links.folders.get(row.id);
     for (const pair of pairs || []) {
+      // 只清理一个云端编号时，不动其他编号或尚未上传的本机归属。
+      if (row.deleted && !removeAll && !Object.hasOwn(mirror.members, pair)) continue;
       // 重新收藏只清掉云端已知的旧归属，保留还没上传或随后新增的归属。
       if (!row.deleted && !(mirror.members[pair] <= row.clearedSeq)) continue;
-      if (removeLocal) {
-        const [key, folderId] = pairParts(pair);
-        const localPair = pairKey(localKey(key), folderId);
-        if (localPair === pair || !Object.hasOwn(mirror.members, localPair)) removeMember(localPair);
-      }
-      delete mirror.members[pair];
+      forgetMember(pair, removeLocal);
     }
-    if (row.kind === 'item' && row.deleted && removeLocal && row.key !== localKey(row.key)) {
+    if (row.kind === 'item' && row.deleted && removeAll && row.key !== localKey(row.key)) {
       for (const pair of links.items.get(localKey(row.key)) || []) removeMember(pair);
     }
   }
@@ -379,6 +396,9 @@ export function applyPage(library, mirror, page) {
       changed = true;
     }
     links?.track(pair);
+    if (memberCounts && !Object.hasOwn(mirror.members, pair)) {
+      memberCounts.set(localPair, (memberCounts.get(localPair) || 0) + 1);
+    }
     mirror.members[pair] = row.seq;
     return true;
   }
@@ -414,7 +434,7 @@ export function applyPage(library, mirror, page) {
         clearMembers(row);
       } else {
         const remove = Boolean(prev && local && dropItem(row.key));
-        clearMembers(row, remove);
+        clearMembers(row, Boolean(prev && local), remove);
         if (remove) {
           // 按对象记下旧项，页尾一次收拢。即使同键稍后重新加入，也不会误删新项。
           removedItems.add(local);
@@ -482,9 +502,7 @@ export function applyPage(library, mirror, page) {
       if (!row.deleted) {
         if (!applyMember(row, pair)) deferred[pair] = row;
       } else {
-        const localPair = pairKey(localKey(row.key), row.folderId);
-        if (prev && (pair === localPair || !Object.hasOwn(mirror.members, localPair))) removeMember(localPair);
-        delete mirror.members[pair];
+        if (prev) forgetMember(pair, true);
       }
     }
   }
@@ -592,7 +610,13 @@ export function diffLibrary(library, mirror, rejected = { items: new Set(), fold
       ops.push({ type: 'note.set', key: item.key, text: note, baseRev: prev.r });
     }
   }
+  const aliasMembers = new Set();
+  if (viaAlias.size) for (const pair of Object.keys(mirror.members)) {
+    const [key, id] = pairParts(pair), target = retained.get(key);
+    if (viaAlias.has(target)) aliasMembers.add(pairKey(target, id));
+  }
   for (const member of library.memberships) {
+    if (viaAlias.has(member.itemKey) && aliasMembers.has(pairKey(member.itemKey, member.folderId))) continue;
     const key = viaAlias.get(member.itemKey) || member.itemKey;
     const pair = pairKey(key, member.folderId);
     if (!Object.prototype.hasOwnProperty.call(mirror.members, pair) && !rejected.items.has(member.itemKey) && !rejected.folders.has(member.folderId)) {
@@ -719,6 +743,19 @@ export function createFavoritesSync({
   const state = { state: 'idle', userId: '', pending: 0, lastSyncedAt: 0, error: null, rejected: 0, progress: null, retryAt: 0 };
 
   const libraryStore = () => (storePromise ||= import('./favorites-library-store.js'));
+  // 书目可在网络回包、写锁等待或分页之间改变。每轮镜像首次使用和书目变化时全量
+  // 对齐一次，其余页面只补新出现的键。版本记录不随镜像落盘。
+  const aliasVersions = new WeakMap();
+  function alignAliases(library, mirror, added) {
+    if (!library.accountAliases) return false;
+    const version = library.accountAliasVersion?.();
+    const fresh = version != null && aliasVersions.get(mirror) === version;
+    if (fresh && !added?.length) return false;
+    const keys = fresh ? added.map(row => row.key) : Object.keys(mirror.items);
+    const changed = rememberAliases(mirror, library.accountAliases(keys));
+    aliasVersions.set(mirror, version);
+    return changed;
+  }
   function setState(patch) {
     Object.assign(state, patch, { rejected: rejected.items.size + rejected.folders.size });
     const snapshot = status();
@@ -868,7 +905,15 @@ export function createFavoritesSync({
       mirror.cursor = page.cursor;
       mirror.generation = page.generation;
       mirror.presetsSeeded = seeded;
-    } else await commit(task, draft => applyPage(draft, mirror, page), page.more === true);
+    } else {
+      const library = await libraryStore();
+      await commit(task, draft => {
+        alignAliases(library, mirror);
+        const changed = applyPage(draft, mirror, page);
+        alignAliases(library, mirror, page.items);
+        return changed;
+      }, page.more === true);
+    }
     return true;
   }
 
@@ -889,10 +934,6 @@ export function createFavoritesSync({
       const save = await applyRemote(task, current, page);
       checkTask(task);
       if (save) {
-        if (page.items?.length) {
-          const { accountAliases } = await libraryStore();
-          if (accountAliases) rememberAliases(current, accountAliases(page.items.map(row => row.key)));
-        }
         // 当前轮仍持有同步锁，库的写锁已经释放。大镜像单独序列化，换号或退出不得回写。
         const large = (await snapshotLibrary()).items.length >= 1000;
         if (large) await yieldToInput(task.signal);
@@ -945,16 +986,14 @@ export function createFavoritesSync({
       rejected.folders.clear();
     }
     setState({ state: 'syncing', error: null, retryAt: 0 });
-    // 本机已按最新书目改名。必须在消费旧键的取消记录之前对齐，之后它已离开镜像。
-    const { accountAliases } = await libraryStore();
-    if (accountAliases && rememberAliases(mirror, accountAliases(Object.keys(mirror.items)))) {
-      checkTask(task);
-      writeMirror(getStorage(), mirror);
-    }
+    const local = await libraryStore();
     mirror = await pullInto(task, mirror);
     let settledLibrary;
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
-      const snapshot = await snapshotLibrary();
+      checkTask(task);
+      // 空页也可能跨过书目更新。同步读取快照与映射，生成差异前不让出执行权。
+      const snapshot = local.librarySnapshot();
+      if (alignAliases(local, mirror)) writeMirror(getStorage(), mirror);
       const ops = diffLibrary(snapshot, mirror, rejected);
       checkTask(task);
       setState({ pending: ops.length });
@@ -962,6 +1001,8 @@ export function createFavoritesSync({
       // 分批上传时报告进度：首次合并几千条时界面画进度条。
       const total = (task.done || 0) + ops.length;
       for (const chunk of pushChunks(ops, mirror.generation)) {
+        // 前一批在途时换了书目，余下的旧键删除等操作必须按新书目重算。
+        if (local.accountAliasVersion && aliasVersions.get(mirror) !== local.accountAliasVersion()) break;
         setState({ progress: { done: task.done || 0, total } });
         const result = await api(task, URLS.push, { generation: mirror.generation, ops: chunk });
         checkTask(task);
@@ -983,8 +1024,9 @@ export function createFavoritesSync({
       }
       mirror = await pullInto(task, mirror);
     }
-    const library = await snapshotLibrary();
+    const library = local.librarySnapshot();
     checkTask(task);
+    if (alignAliases(local, mirror)) writeMirror(getStorage(), mirror);
     const limited = rejected.items.size || rejected.folders.size;
     const pending = !limited && library === settledLibrary ? 0 : diffLibrary(library, mirror).length;
     const hasLongNote = library.items.some(item => item.note?.length > MAX_NOTE && noteHash(item.note) !== mirror.items[item.key]?.h);
