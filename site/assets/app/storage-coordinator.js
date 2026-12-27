@@ -17,11 +17,16 @@ function isQuotaError(error) {
 }
 
 // 所有旧字节先读取；读失败不能被当成缺键。信号必须作为最后一项传入。
-export function writeStorageTransaction(storage, writes) {
+export function writeStorageTransaction(storage, writes, { stopOnRollbackError = false } = {}) {
   const previous = [];
+  const staged = new Map();
   let attempted = 0;
   try {
-    for (const { key } of writes) previous.push([key, storage.getItem(key)]);
+    // 同一键先标记切换中、再写最终值时，逆序补偿也必须经过该标记。
+    for (const { key, value } of writes) {
+      previous.push([key, staged.has(key) ? staged.get(key) : storage.getItem(key)]);
+      staged.set(key, value);
+    }
     for (const { key, value } of writes) {
       attempted += 1;
       if (value === null) storage.removeItem(key);
@@ -37,7 +42,10 @@ export function writeStorageTransaction(storage, writes) {
         if (raw === null) storage.removeItem(key);
         else storage.setItem(key, raw);
         if (storage.getItem(key) !== raw) throw new Error('rollback readback mismatch');
-      } catch (rollbackError) { rollbackErrors.push({ key, error: rollbackError }); }
+      } catch (rollbackError) {
+        rollbackErrors.push({ key, error: rollbackError });
+        if (stopOnRollbackError) break;
+      }
     }
     return { ok: false, reason: rollbackErrors.length ? 'rollback' : isQuotaError(error) ? 'quota' : 'storage', error, rollbackErrors };
   }

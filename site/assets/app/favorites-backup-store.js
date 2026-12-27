@@ -51,7 +51,7 @@ export function createFavoritesBackupStore(store = defaultStore) {
     let current;
     const committed = await store.commitLibrary(draft => {
       if (stillCurrent && !stillCurrent()) {
-        throw new FavoritesBackupError('ACCOUNT_CHANGED', '账号或恢复窗口已变化，重新打开云端快照。');
+        throw new FavoritesBackupError('ACCOUNT_CHANGED', '账号或恢复窗口已变化，请重新确认要恢复的收藏。');
       }
       current = { communityIds: [], skippedCount: 0, atlasKeys: libraryKeys(draft), library: JSON.parse(JSON.stringify(draft)) };
       // 预览后可能已有另一标签页写入；拿锁后的 draft 才是恢复计划的当前值。
@@ -95,9 +95,9 @@ export function listGuestRecoveries(storage) {
 }
 
 // 资料、昵称变化不结束备份会话。换账号、登录退出或收藏库重新关联时旧预案立即失效。
-export function favoritesBackupScope() {
+export function favoritesBackupScope(storage) {
   try {
-    const storage = browserStorage();
+    storage ??= browserStorage();
     const user = JSON.parse(storage.getItem('fadian-account-hint') || 'null')?.id;
     return JSON.stringify([user || '', storage.getItem(FAVORITES_ACCOUNT_SCOPE_KEY)]);
   } catch { return null; }

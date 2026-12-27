@@ -273,6 +273,32 @@ function resolveDeletedFolder(library, index, folder) {
   }
 }
 
+// 首次合并的两个库没有共同的修改历史。先为同 ID 异名的本机夹腾出编号，再由
+// applyPage 按同名合并。预制夹已经改名或分过类时，不能让云端名称覆盖本机意图。
+function separateLocalFolders(draft, cloud) {
+  const names = new Map(cloud.folders.map(folder => [folder.id, folder.name]));
+  const used = new Set(draft.memberships.map(row => row.folderId));
+  const moved = new Map();
+  draft.folders = draft.folders.filter(folder => {
+    if (!names.has(folder.id) || names.get(folder.id) === folder.name) return true;
+    if (!used.has(folder.id) && unusedPreset(draft, folder)) return false;
+    const next = 'fd_' + newLibraryId();
+    moved.set(folder.id, next);
+    folder.id = next;
+    return true;
+  });
+  for (const row of draft.memberships) if (moved.has(row.folderId)) row.folderId = moved.get(row.folderId);
+}
+
+function rememberAliases(mirror, aliases) {
+  let changed = false;
+  for (const [key, target] of aliases) {
+    const item = mirror.items[key];
+    if (item && item.alias !== target) { item.alias = target; changed = true; }
+  }
+  return changed;
+}
+
 /* ---- 应用云端变化 ---- */
 
 function pageRows(page) {
@@ -335,7 +361,7 @@ export function applyPage(library, mirror, page) {
   for (const row of pageRows(page)) {
     if (row.kind === 'item') {
       const prev = mirror.items[row.key];
-      const local = index.items.get(row.key);
+      const local = index.items.get(row.key) || (!row.deleted && prev?.alias && index.items.get(prev.alias));
       if (!row.deleted) {
         if (!local) {
           // 云端有、本机没有：镜像里没有说明是别的设备新收藏的；有说明本机删了还没上传，先不动。
@@ -358,7 +384,8 @@ export function applyPage(library, mirror, page) {
           const merged = mergeNotes(row.note || '', local.note || '');
           if (merged !== local.note) { setNote(local, merged); changed = true; }
         }
-        mirror.items[row.key] = { h: noteHash(row.note), r: row.noteRev, a: row.addedAt || null, clearedSeq: row.clearedSeq };
+        mirror.items[row.key] = { h: noteHash(row.note), r: row.noteRev, a: row.addedAt || null, clearedSeq: row.clearedSeq,
+          ...(prev?.alias && { alias: prev.alias }) };
         clearMembers(row);
       } else {
         if (prev && local) {
@@ -505,12 +532,32 @@ export function diffLibrary(library, mirror, rejected = { items: new Set(), fold
   const deletedItems = new Set();
   const deletedFolders = new Set();
   for (const id of Object.keys(mirror.folders)) if (!index.folders.has(id)) deletedFolders.add(id);
-  for (const key of Object.keys(mirror.items)) if (!index.items.has(key)) deletedItems.add(key);
+  // 别名是同一收藏的迁移，不是用户取消。新键、完整备注与归属读回后才移除旧键。
+  // 超长备注无法上传时，原云端键仍保留全文，不能以空备注替换。
+  const retained = new Set(), localOnly = new Set();
+  let missingMembers;
+  for (const [key, saved] of Object.entries(mirror.items)) {
+    if (index.items.has(key)) continue;
+    const target = saved.alias && index.items.get(saved.alias);
+    if (target) {
+      missingMembers ??= new Set(library.memberships.filter(row =>
+        !Object.hasOwn(mirror.members, pairKey(row.itemKey, row.folderId))).map(row => row.itemKey));
+      const confirmed = mirror.items[target.key];
+      if (!confirmed && target.note?.length > MAX_NOTE) localOnly.add(target.key);
+      if (!confirmed || mirror.awaitingSeq || confirmed.h !== noteHash(target.note)
+          || missingMembers.has(target.key) || target.note?.length > MAX_NOTE) {
+        retained.add(key);
+        continue;
+      }
+    }
+    deletedItems.add(key);
+  }
   for (const id of deletedFolders) ops.push({ type: 'folder.del', id });
   ops.push(...folderOps.values());
   for (const key of deletedItems) ops.push({ type: 'item.del', key });
   for (const item of library.items) {
     const prev = mirror.items[item.key];
+    if (localOnly.has(item.key)) continue;
     const note = item.note || '';
     if (!prev) {
       if (!rejected.items.has(item.key)) ops.push({ type: 'item.put', key: item.key, addedAt: item.addedAt || null, note: note.length > MAX_NOTE ? '' : note });
@@ -520,6 +567,7 @@ export function diffLibrary(library, mirror, rejected = { items: new Set(), fold
   }
   for (const member of library.memberships) {
     const pair = pairKey(member.itemKey, member.folderId);
+    if (localOnly.has(member.itemKey)) continue;
     if (!Object.prototype.hasOwnProperty.call(mirror.members, pair) && !rejected.items.has(member.itemKey) && !rejected.folders.has(member.folderId)) {
       ops.push({ type: 'member.put', key: member.itemKey, folderId: member.folderId, addedAt: member.addedAt || null });
     }
@@ -527,6 +575,7 @@ export function diffLibrary(library, mirror, rejected = { items: new Set(), fold
   for (const pair of Object.keys(mirror.members)) {
     if (index.pairs.has(pair)) continue;
     const [key, folderId] = pairParts(pair);
+    if (retained.has(key)) continue;
     if (!deletedItems.has(key) && !deletedFolders.has(folderId)) ops.push({ type: 'member.del', key, folderId });
   }
   if ((Number(library.presetsSeeded) || 0) > (Number(mirror.presetsSeeded) || 0)) ops.push({ type: 'presets.set', version: Number(library.presetsSeeded) });
@@ -684,6 +733,7 @@ export function createFavoritesSync({
       expectedScope = change ? change.value : storage.getItem(ACCOUNT_SCOPE_KEY);
       return plan;
     }, { isolateOnFailure });
+    if (outcome.reason === 'rollback') scope = undefined;
     if (outcome.error instanceof FavoritesSyncError) throw outcome.error;
     if (outcome.overBudget) throw new FavoritesSyncError('LIBRARY_TOO_LARGE');
     if (outcome.error?.code === 'TOO_MANY_ITEMS') throw new FavoritesSyncError('TOO_MANY_ITEMS');
@@ -848,14 +898,15 @@ export function createFavoritesSync({
 
   async function cycle(task) {
     checkTask(task);
-    if (task.retryAt && task.scope) {
-      // 等待期间其它页可以改星、退出或换库。重新取得收藏写锁，核对归属并刷新本页快照。
-      await changeAccount(task, (library, storage) => {
-        if (activeAccount(storage, library).owner !== task.id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
-        return {};
+    let mirror;
+    if (task.scope) {
+      // storage 事件可能晚于手动同步。持同步锁后再取得收藏写锁，核对同一轮的库和镜像。
+      mirror = await changeAccount(task, (library, storage) => {
+        const active = activeAccount(storage, library);
+        if (active.owner !== task.id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
+        return { result: active.mirror };
       });
-    }
-    let mirror = readMirror(getStorage());
+    } else mirror = readMirror(getStorage());
     checkTask(task);
     if (!mirror || mirror.userId !== task.id) { setState({ state: 'unlinked', pending: 0, progress: null, retryAt: 0 }); return; }
     if (!task.rateWaits) {
@@ -864,6 +915,11 @@ export function createFavoritesSync({
     }
     setState({ state: 'syncing', error: null, retryAt: 0 });
     mirror = await pullInto(task, mirror);
+    const { accountAliases } = await libraryStore();
+    if (accountAliases && rememberAliases(mirror, accountAliases(Object.keys(mirror.items)))) {
+      checkTask(task);
+      writeMirror(getStorage(), mirror);
+    }
     let settledLibrary;
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
       const snapshot = await snapshotLibrary();
@@ -1066,7 +1122,7 @@ export function createFavoritesSync({
 
   // 首次关联先读完整云端，不写本机。保留原页中的删除标记与序号，合并沿用增量拉取的规则。
   async function fetchCloud(task) {
-    const { librarySnapshot, prepareAccountLibrary } = await libraryStore();
+    const { librarySnapshot, prepareAccountLibrary, accountAliases } = await libraryStore();
     const mirror = emptyMirror(task.id), pages = [];
     const cloud = { ...librarySnapshot(), items: [], folders: [], memberships: [] };
     delete cloud.presetsSeeded;
@@ -1076,13 +1132,14 @@ export function createFavoritesSync({
       if (page.conflict) throw new FavoritesSyncError('SERVER');
       pages.push(page);
       applyPage(cloud, mirror, page);
-      if (!page.more) return { cloud, mirror, pages, prepareAccountLibrary };
+      if (!page.more) return { cloud, mirror, pages, prepareAccountLibrary, accountAliases };
     }
     throw new FavoritesSyncError('SERVER');
   }
 
   function linkCandidate(draft, { cloud, mirror, pages }, mode) {
     if (mode === 'merge') {
+      separateLocalFolders(draft, cloud);
       const merged = emptyMirror(mirror.userId);
       for (const page of pages) applyPage(draft, merged, page);
       return { next: draft, mirror: merged };
@@ -1106,13 +1163,22 @@ export function createFavoritesSync({
     }
   }
 
-  function linkPreview(task, local, remote, loss) {
-    const { cloud, mirror, prepareAccountLibrary } = remote;
+  function linkScope(local, remote) {
+    const { mirror, accountAliases, prepareAccountLibrary } = remote;
+    const aliases = accountAliases(Object.keys(mirror.items));
+    const { library: cloud } = prepareAccountLibrary(remote.cloud);
+    const loss = createReplaceReview({ currentLibrary: local, nextLibrary: cloud });
+    return { aliases, cloud, loss };
+  }
+
+  function linkPreview(task, local, remote, { cloud, aliases, loss }) {
+    const { mirror, prepareAccountLibrary } = remote;
     const draft = { ...local, items: local.items.map(item => ({ ...item })), folders: local.folders.map(folder => ({ ...folder })),
       memberships: local.memberships.map(row => ({ ...row })) };
-    const combined = linkCandidate(draft, remote, 'merge').next;
+    const nextId = task.scope ? local.libraryId : newLibraryId();
+    const combined = linkCandidate({ ...draft, libraryId: nextId }, remote, 'merge').next;
     const merge = assessCandidate(combined, prepareAccountLibrary);
-    const replace = assessCandidate(linkCandidate({ ...local }, remote, 'cloud').next, prepareAccountLibrary);
+    const replace = assessCandidate(linkCandidate({ ...local, libraryId: nextId }, remote, 'cloud').next, prepareAccountLibrary);
     const keys = new Set([...local.items.map(item => item.key), ...cloud.items.map(item => item.key)]);
     const notes = new Map(cloud.items.map(item => [item.key, item.note]));
     const preview = Object.freeze({
@@ -1126,7 +1192,7 @@ export function createFavoritesSync({
       changedNotes: local.items.filter(item => item.note && notes.has(item.key) && notes.get(item.key) !== item.note).length,
     });
     reviews.set(preview, { id: task.id, signal: task.signal, cursor: mirror.cursor, generation: mirror.generation,
-      scope: getStorage().getItem(ACCOUNT_SCOPE_KEY), local: libraryReview(local), loss });
+      scope: getStorage().getItem(ACCOUNT_SCOPE_KEY), local: libraryReview(local), loss, nextId, aliases: JSON.stringify(aliases) });
     return preview;
   }
 
@@ -1139,7 +1205,8 @@ export function createFavoritesSync({
     if (owner && owner !== id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
     task.scope = raw;
     const remote = await fetchCloud(task);
-    return linkPreview(task, local, remote, createReplaceReview({ currentLibrary: local, nextLibrary: remote.cloud }));
+    const prepared = remote.prepareAccountLibrary(local).library;
+    return linkPreview(task, prepared, remote, linkScope(prepared, remote));
   }
 
   // mode 'merge'：本机和云端取并集；'cloud'：本机收藏换成云端那份（界面应先让用户导出备份）。
@@ -1154,20 +1221,22 @@ export function createFavoritesSync({
     if (review && (review.id !== id || review.signal !== task.signal)) throw new FavoritesSyncError('ACCOUNT_CHANGED');
     task.scope = review?.scope ?? null;
     const remote = await fetchCloud(task);
-    const { cloud, mirror } = remote;
+    const { mirror } = remote;
     await changeAccount(task, (draft, storage) => {
       const { owner } = activeAccount(storage, draft);
       if (owner && owner !== id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
       // 两种方式都要核对本机范围。预览后追加的备注也不能未经确认自动上传。
-      const loss = createReplaceReview({ currentLibrary: draft, nextLibrary: cloud });
+      const checked = linkScope(draft, remote);
       if (!review || review.cursor !== mirror.cursor || review.generation !== mirror.generation
-          || review.loss !== loss || review.local !== libraryReview(draft)) {
+          || review.loss !== checked.loss || review.aliases !== JSON.stringify(checked.aliases)
+          || review.local !== libraryReview(draft)) {
         const error = new FavoritesSyncError('REPLACE_PLAN_CHANGED', '本机或云端收藏已变化，请核对更新后的同步范围，再确认一次。');
-        error.preview = linkPreview(task, draft, remote, loss);
+        error.preview = linkPreview(task, draft, remote, checked);
         throw error;
       }
       // 完整候选库、云端游标和账号归属必须一起通过容量检查和回读。失败时仍可改选另一种方式。
-      const candidate = linkCandidate(draft, remote, mode);
+      const candidate = linkCandidate({ ...draft, libraryId: review.nextId }, remote, mode);
+      rememberAliases(candidate.mirror, checked.aliases);
       return { next: candidate.next, writes: accountWrites(id, candidate.next, candidate.mirror) };
     });
     userId = id;
@@ -1213,7 +1282,8 @@ export function createFavoritesSync({
 
   // 浏览器恢复时 Cookie 已过期，或退出时刚好关闭页面。未完成的切库仍按原账号保存。
   async function enterGuest() {
-    const id = readMirror(getStorage())?.userId;
+    const storage = getStorage();
+    const id = readMirror(storage)?.userId || JSON.parse(storage.getItem(ACCOUNT_SCOPE_KEY) || 'null')?.pendingLink?.owner;
     if (!id || readAccountHint(getStorage())) return;
     scope = undefined;
     await unlink({ force: true, expectedUserId: id, stillCurrent: () => !readAccountHint(getStorage()) });
@@ -1221,8 +1291,11 @@ export function createFavoritesSync({
 
   // 这台设备是否已和该账号合并过（有它的镜像）。
   function isLinked(id = userId) {
-    const mirror = readMirror(getStorage());
-    return Boolean(mirror && id && mirror.userId === id);
+    try {
+      const storage = getStorage(), mirror = readMirror(storage);
+      const raw = storage.getItem(ACCOUNT_SCOPE_KEY);
+      return Boolean(mirror && id && mirror.userId === id && (!raw || JSON.parse(raw)?.owner === id));
+    } catch { return false; }
   }
 
   async function listSnapshots() {

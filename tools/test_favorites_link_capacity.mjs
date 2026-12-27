@@ -22,22 +22,24 @@ async function fixture(t) {
     { match: path => path === '/api/sync/push', handler: push },
     { match: path => path === '/api/sync/pull', handler: pull },
   ], () => cookie);
-  const device = async () => {
-    const data = new Map([[ACCOUNT_HINT_KEY, JSON.stringify({ id: userId })]]);
-    const storage = { getItem: k => data.get(k) ?? null, removeItem: k => data.delete(k),
+  const device = async (data = new Map(), options = {}) => {
+    data.set(ACCOUNT_HINT_KEY, JSON.stringify({ id: userId }));
+    const storage = { data, getItem: k => data.get(k) ?? null, removeItem: k => data.delete(k),
       setItem(k, value) {
         if (k === this.fail) throw Object.assign(Error('storage full'), { name: 'QuotaExceededError' });
         data.set(k, String(value));
       } };
     const open = () => store.createLibraryStore({ getStorage: () => storage, getLocks: () => storage.locks,
+      getCodexes: () => options.codexes || [], getAccountId: s => JSON.parse(s.getItem(ACCOUNT_HINT_KEY) || 'null')?.id,
       eventTarget: null, notify() {} });
     const local = open();
-    assert.ok((await local.ensureLibrary({ silent: true })).ok);
+    if (!options.recover) assert.ok((await local.ensureLibrary({ silent: true })).ok);
     const sent = [];
     const sync = createFavoritesSync({ store: local, getStorage: () => storage, requireHint: true,
       getLocks: () => null, eventTarget: null, networkTarget: null, debounceMs: 60_000,
       fetch: (url, init) => {
         if (url.endsWith('/push')) sent.push(...JSON.parse(init.body).ops);
+        if (options.intercept) return options.intercept(url, init, fetch);
         return fetch(url, init);
       } });
     t.after(() => sync.stop());
@@ -63,6 +65,242 @@ function fill(draft, spare = 0) {
   library.addLibraryItem(draft, 'alpha:local');
   draft.items[0].note = 'x'.repeat(maxBytes - Buffer.byteLength(JSON.stringify(draft)) - spare);
 }
+
+test('首次关联任一写入后重开，游客读不到账号收藏，原账号可安全续用', async t => {
+  const { device, cloud } = await fixture(t);
+  const a = await device(), b = await device();
+  await a.edit(doc => { library.addLibraryItem(doc, 'alpha:private', { note: 'cloud-only' }); });
+  await a.link();
+  await b.edit(doc => { library.addLibraryItem(doc, 'alpha:guest', { note: 'guest-only' }); });
+  const snapshots = [];
+  const write = b.storage.setItem.bind(b.storage);
+  b.storage.setItem = (k, value) => {
+    write(k, value);
+    if (k !== store.LIBRARY_LOCK_KEY) snapshots.push([k, new Map(b.storage.data)]);
+  };
+  await b.link();
+  b.sync.stop();
+  assert.ok(snapshots.some(([k]) => k === key));
+  for (const [cut, data] of snapshots) {
+    data.delete(store.LIBRARY_LOCK_KEY);
+    data.delete(ACCOUNT_HINT_KEY);
+    const local = store.createLibraryStore({ getStorage: () => ({ getItem: k => data.get(k) ?? null,
+      setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) }),
+      getLocks: () => null, eventTarget: null, getAccountId: () => '', notify() {} });
+    const visible = () => local.librarySnapshot().items.some(item => item.note === 'cloud-only');
+    assert.ok(!visible(), '游客首屏 ' + cut);
+    await local.ensureLibrary({ silent: true });
+    assert.ok(!visible(), '游客初始化 ' + cut);
+    for (const id of ['', 'other-user']) {
+      const saved = new Map(data);
+      if (id) saved.set(ACCOUNT_HINT_KEY, JSON.stringify({ id }));
+      const target = { getItem: k => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v), removeItem: k => saved.delete(k) };
+      const outsider = store.createLibraryStore({ getStorage: () => target, getLocks: () => null, eventTarget: null,
+        getAccountId: () => id, notify() {} });
+      const sync = createFavoritesSync({ store: outsider, getStorage: () => target, getLocks: () => null,
+        eventTarget: null, networkTarget: null, requireHint: true, fetch: () => assert.fail('不应发起同步') });
+      if (id) await sync.start({ userId: id }); else await sync.enterGuest();
+      assert.ok(!outsider.librarySnapshot().items.some(item => item.note === 'cloud-only'), id + ' / ' + cut);
+      assert.equal(target.getItem(scopeKey), null, '未完成切库应能自动恢复 ' + cut);
+      assert.ok((await outsider.ensureLibrary({ silent: true })).ok, '游客可以继续使用 ' + cut);
+      sync.stop();
+    }
+    const reopened = await device(data, { recover: true });
+    assert.ok(['idle', 'unlinked'].includes(reopened.sync.status().state), cut);
+    assert.ok(reopened.local.librarySnapshot().items.some(item => item.note === 'guest-only'), cut);
+    assert.ok((await cloud()).items.some(item => item.note === 'cloud-only'), '中断不能用旧库误删云端 ' + cut);
+    reopened.sync.stop();
+  }
+});
+
+test('关联后续写入和补偿连续失败，退出后游客不能看到云端私有备注', async t => {
+  const { device, userId, cloud } = await fixture(t);
+  const a = await device();
+  await a.edit(doc => { library.addLibraryItem(doc, 'alpha:private', { note: 'cloud-only' }); });
+  await a.link();
+  for (const stop of [library.FAVORITES_CLOUD_MIRROR_KEY, store.LIBRARY_SIGNAL_KEY]) {
+    const b = await device();
+    await b.edit(doc => { library.addLibraryItem(doc, 'alpha:guest'); });
+    const set = b.storage.setItem.bind(b.storage);
+    let failed = false;
+    b.storage.setItem = (k, v) => {
+      if (k === stop) failed = true;
+      if (failed) throw Object.assign(Error('storage unavailable'), { name: 'SecurityError' });
+      set(k, v);
+    };
+    await assert.rejects(b.link());
+    b.storage.setItem = set;
+    b.storage.removeItem(ACCOUNT_HINT_KEY);
+    await b.sync.unlink({ force: true, expectedUserId: userId });
+    for (const local of [b.local, b.open()]) {
+      await local.ensureLibrary({ silent: true });
+      assert.ok(!local.librarySnapshot().items.some(x => x.key === 'alpha:private'), stop);
+    }
+    assert.ok((await cloud()).items.some(item => item.note === 'cloud-only'));
+  }
+});
+
+test('另一页尚未收到存储事件，普通手动同步也要先读取与镜像对应的最新库', async t => {
+  const { device, cloud } = await fixture(t);
+  const a = await device();
+  await a.link();
+  const b = await device(a.storage.data);
+  await a.edit(doc => { library.addLibraryItem(doc, 'alpha:new', { note: 'A' }); });
+  await a.sync.syncNow();
+  assert.equal((await cloud()).items.length, 1);
+  assert.equal(b.local.librarySnapshot().items.length, 0);
+  await b.sync.syncNow();
+  assert.equal(b.sent.length, 0);
+  assert.equal(b.local.librarySnapshot().items[0].note, 'A');
+  assert.equal((await cloud()).items[0].note, 'A');
+  await a.edit(doc => { library.removeLibraryItems(doc, ['alpha:new']); });
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+  assert.equal(b.sent.length, 0);
+  assert.equal(b.local.librarySnapshot().items.length, 0);
+  assert.equal((await cloud()).items.length, 0);
+});
+
+test('首联时同一 ID 的预制夹在本机改过名，按名称保留归属并核对夹数上限', async t => {
+  const { device, cloud } = await fixture(t);
+  const a = await device(), b = await device();
+  await a.link();
+  await b.edit(doc => {
+    library.renameFolder(doc, doc.folders[0].id, '本机自定');
+    library.addLibraryItem(doc, 'alpha:member');
+    library.setFolderMembership(doc, ['alpha:member'], doc.folders[0].id, true);
+  });
+  const review = await b.preview();
+  assert.equal(review.mergedFolders, 6);
+  assert.equal((await b.link(review)).state, 'idle');
+  const saved = await cloud();
+  assert.equal(saved.folders.find(row => row.id === saved.memberships[0].folderId).name, '本机自定');
+  const c = await device();
+  await c.edit(doc => {
+    library.renameFolder(doc, doc.folders[0].id, '本机自定');
+    library.addLibraryItem(doc, 'alpha:same');
+    library.setFolderMembership(doc, ['alpha:same'], doc.folders[0].id, true);
+    while (doc.folders.length < library.FAVORITES_LIBRARY_LIMITS.maxFolders) library.createFolder(doc, '本机夹' + doc.folders.length);
+  });
+  const full = await c.preview();
+  assert.equal(full.mergedFolders, 101, '同名夹只保留一份');
+  assert.equal(full.mergeError.code, 'FOLDER_LIMIT');
+  await assert.rejects(c.link(full), { code: 'FOLDER_LIMIT' });
+  await c.edit(doc => { library.deleteFolder(doc, doc.folders.at(-1).id); });
+  assert.equal((await c.link()).state, 'idle');
+  const merged = await cloud();
+  const targetId = saved.folders.find(row => row.name === '本机自定').id;
+  assert.deepEqual(merged.memberships.map(row => row.folderId), [targetId, targetId]);
+});
+
+test('首联预览用别名归一后的实际身份，等锁期间别名变化使确认失效', async t => {
+  const { device, cloud } = await fixture(t);
+  const book = { id: 'community' };
+  const a = await device(), b = await device(undefined, { codexes: [book] });
+  await a.edit(doc => { library.addLibraryItem(doc, 'community:old', { note: '旧稿' }); });
+  await a.link();
+  await b.edit(doc => { library.addLibraryItem(doc, 'community:new', { note: '新稿' }); });
+  const first = await b.preview();
+  assert.equal(first.merged, 2);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  b.storage.locks = { async request(name, options, run) {
+    entered.resolve();
+    await release.promise;
+    return run({ name });
+  } };
+  const pending = b.link(first);
+  await entered.promise;
+  book.entryAliases = { old: 'new' };
+  b.local.refreshLibraryCodexes();
+  release.resolve();
+  await assert.rejects(pending, error => error.code === 'REPLACE_PLAN_CHANGED' && error.preview.merged === 1);
+  b.storage.locks = null;
+  assert.deepEqual(b.sent, []);
+  const current = await b.preview();
+  assert.deepEqual([current.cloud, current.merged, current.overlap, current.localOnly, current.changedNotes], [1, 1, 1, 0, 1]);
+  assert.equal((await b.link(current)).state, 'idle');
+  const rows = (await cloud()).items;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].key, 'community:new');
+  assert.match(rows[0].note, /旧稿/);
+  assert.match(rows[0].note, /新稿/);
+  assert.ok(b.sent.findIndex(op => op.type === 'item.put') < b.sent.findIndex(op => op.type === 'item.del'));
+});
+
+test('合并别名后的超长备注在本机留全文，在新键上传前保留原云端备注和归属', async t => {
+  const { device, cloud, userId } = await fixture(t);
+  const book = { id: 'community', entryAliases: { old: 'new' } };
+  const a = await device(), b = await device(undefined, { codexes: [book] });
+  const left = '甲'.repeat(10000), right = '乙'.repeat(10000);
+  await a.edit(doc => {
+    library.addLibraryItem(doc, 'community:old', { note: left });
+    library.setFolderMembership(doc, ['community:old'], doc.folders[0].id, true);
+  });
+  await a.link();
+  await b.edit(doc => { library.addLibraryItem(doc, 'community:new', { note: right }); });
+  const review = await b.preview();
+  assert.equal(review.longNotes, 1);
+  assert.equal((await b.link(review)).error?.code, 'LONG_NOTE');
+  for (const aliases of [undefined, { old: 'new' }]) {
+    book.entryAliases = aliases;
+    await b.sync.start({ userId });
+    assert.equal(b.sync.status().error?.code, 'LONG_NOTE');
+    const saved = await cloud();
+    assert.equal(saved.items.length, 1);
+    assert.equal(saved.items[0].note, left);
+    assert.equal(saved.memberships[0].itemKey, 'community:old');
+    assert.equal(b.local.librarySnapshot().items[0].note.length, 20007);
+  }
+  await b.edit(doc => { doc.items[0].note = '已手动整理'; });
+  await b.sync.syncNow();
+  const saved = await cloud();
+  assert.equal(saved.items.length, 1);
+  assert.equal(saved.items[0].note, '已手动整理');
+  assert.equal(saved.memberships[0].itemKey, 'community:new');
+});
+
+test('只用云端迁移别名，新键写成后丢失回执不会先删原件，重试不重复备注', async t => {
+  const { device, cloud } = await fixture(t);
+  const a = await device();
+  await a.edit(doc => {
+    library.addLibraryItem(doc, 'community:old', { note: '唯一原件' });
+    library.setFolderMembership(doc, ['community:old'], doc.folders[0].id, true);
+  });
+  await a.link();
+  let lost = false;
+  const b = await device(undefined, { codexes: [{ id: 'community', entryAliases: { old: 'new' } }],
+    async intercept(url, options, send) {
+      const response = await send(url, options);
+      if (!lost && url.endsWith('/push')) { lost = true; throw Error('response lost'); }
+      return response;
+    } });
+  assert.equal((await b.link(null, 'cloud')).state, 'error');
+  assert.ok(lost);
+  assert.deepEqual((await cloud()).items.map(item => item.key).sort(), ['community:new', 'community:old']);
+  assert.ok(!b.sent.some(op => op.type === 'item.del'));
+  await b.sync.syncNow();
+  assert.equal(b.sync.status().error, null);
+  const saved = await cloud();
+  assert.deepEqual(saved.items.map(item => item.key), ['community:new']);
+  assert.equal(saved.items[0].note, '唯一原件');
+  assert.equal(saved.memberships.length, 1);
+  assert.equal(saved.memberships[0].itemKey, 'community:new');
+});
+
+test('锁外更换整份书目时，即使只有本机收藏命中别名，也要重新确认同步范围', async t => {
+  const { device } = await fixture(t);
+  const options = { codexes: [{ id: 'community' }] };
+  const b = await device(undefined, options);
+  await b.edit(doc => { library.addLibraryItem(doc, 'community:old', { note: '未确认' }); });
+  const review = await b.preview();
+  b.storage.locks = { async request(name, opts, run) {
+    options.codexes = [{ id: 'community', entryAliases: { old: 'new' } }];
+    return run({ name });
+  } };
+  await assert.rejects(b.link(review), { code: 'REPLACE_PLAN_CHANGED' });
+  assert.equal(b.sent.length, 0);
+  assert.equal(JSON.parse(b.storage.getItem(key)).items[0].key, 'community:old');
+});
 
 test('双方单独可用但合并超限，拒绝关联并保留原库，确认后仍可只用云端', async t => {
   const { device } = await fixture(t);

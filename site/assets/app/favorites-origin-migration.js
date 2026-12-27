@@ -5,11 +5,10 @@ import {
   createFavoritesBackup,
   readStoredFavorites,
 } from './favorites-backup-core.js';
-import { restoreLibraryFavorites } from './favorites-backup-store.js';
+import { favoritesBackupScope, restoreLibraryFavorites } from './favorites-backup-store.js';
 import {
   FavoritesLibraryError,
   libraryKeys,
-  migrateV1Favorites,
   parseStoredLibraryDocument,
 } from './favorites-library-core.js';
 
@@ -190,6 +189,7 @@ export async function createFavoritesMigrationRestore({
   nonce,
   storage,
   codexes = [],
+  stillCurrent,
   restoreFavorites = restoreLibraryFavorites,
 } = {}) {
   if (!isRecord(message)
@@ -218,7 +218,7 @@ export async function createFavoritesMigrationRestore({
     codexes,
     exportedAt: new Date(),
   });
-  const restored = await restoreFavorites({ backup, mode: 'merge', storage, codexes });
+  const restored = await restoreFavorites({ backup, mode: 'merge', storage, codexes, stillCurrent });
   return { backup, warnings: [], ...restored };
 }
 
@@ -229,6 +229,7 @@ export async function createLibraryMigrationRestore({
   nonce,
   storage,
   codexes = [],
+  stillCurrent,
   restoreFavorites = restoreLibraryFavorites,
 } = {}) {
   if (!isRecord(message)
@@ -268,6 +269,7 @@ export async function createLibraryMigrationRestore({
   // 旧域已经并库时，旧共创键只作故障恢复；重读会把已取消的收藏带回新域。
   const community = readRaw(null, library?.communityMigrated ? null : raws.communityRaw);
   let skipped = community.skippedCount;
+  let atlasKeys;
   if (!library) {
     const legacy = readRaw(raws.legacyAtlasRaw, null);
     skipped += legacy.skippedCount;
@@ -279,19 +281,16 @@ export async function createLibraryMigrationRestore({
         ? '旧网址的收藏夹和备注无法读取，只找回了收藏'
         : '旧网址的法典收藏无法读取');
     }
-    library = migrateV1Favorites(legacy.atlasKeys, { codexes });
-  }
+    atlasKeys = legacy.atlasKeys;
+  } else atlasKeys = libraryKeys(library);
   if (skipped) warnings.push(`${skipped} 条格式异常的收藏已跳过`);
 
-  // 直接组成已解析的备份。恢复预案仍会逐项重新校验收藏标识和收藏库。
-  const backup = {
-    ...createFavoritesBackup({ atlasKeys: libraryKeys(library), communityIds: community.communityIds, codexes }),
-    version: 2,
-    folders: library.folders,
-    memberships: library.memberships,
-    library,
-  };
-  const restored = await restoreFavorites({ backup, mode: 'merge', storage, codexes });
+  // 桥版本不代表数据版本。只有 V1 镜像时走原有旧库预算，不为临时导入日期挤掉收藏。
+  const base = createFavoritesBackup({ atlasKeys, communityIds: community.communityIds, codexes });
+  const backup = library
+    ? { ...base, version: 2, folders: library.folders, memberships: library.memberships, library }
+    : base;
+  const restored = await restoreFavorites({ backup, mode: 'merge', storage, codexes, stillCurrent });
   return { backup, warnings, ...restored };
 }
 
@@ -400,6 +399,11 @@ export function setupFavoritesOriginMigration(options = {}) {
 
   const start = async () => {
     if (session) return;
+    const scope = favoritesBackupScope(storage);
+    if (scope === null) {
+      setError('暂时无法核对当前账号，请稍后重试。');
+      return;
+    }
     options.onError?.('');
     setFeedback('正在连接旧网址…');
     setBusy(true);
@@ -420,11 +424,13 @@ export function setupFavoritesOriginMigration(options = {}) {
       version: bridge.version,
     });
 
+    const stillCurrent = () => session?.onMessage === onMessage && favoritesBackupScope(storage) === scope;
     const onMessage = async event => {
       const popup = session?.popup;
-      if (!popup) return;
+      if (!popup || session.onMessage !== onMessage) return;
 
       if (trusted(event, FAVORITES_MIGRATION_MESSAGES.ready)) {
+        if (!stillCurrent()) { cleanup(); return; }
         try {
           popup.postMessage({
             type: FAVORITES_MIGRATION_MESSAGES.request,
@@ -456,13 +462,16 @@ export function setupFavoritesOriginMigration(options = {}) {
 
       try {
         const codexes = await options.getCodexes?.() || [];
+        if (!stillCurrent()) fail('ACCOUNT_CHANGED', '账号或收藏库已切换，重新打开找回窗口。');
         const migrated = await (library ? createLibraryMigrationRestore : createFavoritesMigrationRestore)({
           message: event.data,
           nonce,
           storage,
           codexes,
+          stillCurrent,
           restoreFavorites: options.restoreFavorites,
         });
+        if (!stillCurrent()) fail('ACCOUNT_CHANGED', '账号或收藏库已切换，请核对原账号的收藏。');
         const { all: itemStats, folders } = migrated.plan.stats;
         const foldersAdded = folders?.added || 0;
         const incoming = itemStats.incoming;
@@ -479,6 +488,7 @@ export function setupFavoritesOriginMigration(options = {}) {
         writeMigrationMarker(storage, markerKey, marker);
         options.onChanged?.(['atlas', 'community'], { reason: 'origin-migration', marker });
         await options.refreshCounts?.();
+        if (!stillCurrent()) { if (session?.onMessage === onMessage) cleanup(); return; }
         postResult(migrationResultMessage(bridge, nonce, marker.status, {
           ...marker,
           warnings: migrated.warnings,
@@ -493,6 +503,7 @@ export function setupFavoritesOriginMigration(options = {}) {
         options.onDone?.(summary + notes, marker);
         cleanup();
       } catch (error) {
+        if (session?.onMessage !== onMessage) return;
         postResult(migrationResultMessage(bridge, nonce, 'error', {
           message: error?.message || '找回旧收藏失败',
         }));
@@ -502,6 +513,7 @@ export function setupFavoritesOriginMigration(options = {}) {
     };
 
     const timeoutId = windowApi.setTimeout(() => {
+      if (session?.onMessage !== onMessage) return;
       setError(`连接旧网址超时。允许本站弹出窗口后再点一次，${fallbackHint}`);
       cleanup();
     }, options.timeoutMs || MIGRATION_TIMEOUT_MS);

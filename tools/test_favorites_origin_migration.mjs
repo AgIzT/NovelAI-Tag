@@ -679,6 +679,64 @@ function libraryPayload(nonce, raws = {}) {
 }
 const readLibrary = storage => JSON.parse(storage.getItem(FAVORITES_LIBRARY_STORAGE_KEY));
 
+// 两代消息即使来源、窗口、随机数都正确，也只能写入开始找回时的账号和收藏库。
+for (const bridge of migration.FAVORITES_MIGRATION_BRIDGES) {
+  for (const change of ['login', 'scope']) {
+    const storage = new MemoryStorage(), windowApi = new FakeWindow(storage, bridge.newOrigin);
+    const documentApi = new FakeDocument();
+    const entered = Promise.withResolvers(), release = Promise.withResolvers(), done = Promise.withResolvers();
+    const locks = { async request(name, options, run) {
+      entered.resolve();
+      await release.promise;
+      return run({ name });
+    } };
+    const local = store.createLibraryStore({ getStorage: () => storage, getLocks: () => locks, eventTarget: null });
+    const adapter = backupStore.createFavoritesBackupStore(local);
+    const popup = { postMessage() {} };
+    let nonce, notified = false;
+    const controller = setupFavoritesOriginMigration({
+      window: windowApi, document: documentApi, storage, bridge,
+      restoreFavorites: adapter.restore, getCodexes: () => codexes,
+      onDone: () => { notified = true; }, onBusy: value => { if (!value) done.resolve(); },
+      openWindow(url) {
+        nonce = new URLSearchParams(new URL(url).hash.slice(1)).get('nonce');
+        return popup;
+      },
+    });
+    await controller.start();
+    const data = bridge.version === 1 ? payload(nonce, { atlasKeys: ['alpha:from-old'], communityIds: [] })
+      : libraryPayload(nonce, { libraryRaw: oldLibraryRaw() });
+    dispatchMessage(windowApi, { origin: bridge.oldOrigin, source: popup, data });
+    await entered.promise;
+    if (change === 'login') storage.setItem('fadian-account-hint', JSON.stringify({ id: 'other' }));
+    else storage.setItem(library.FAVORITES_ACCOUNT_SCOPE_KEY, JSON.stringify({ owner: 'other', nonce: 'replacement' }));
+    release.resolve();
+    await done.promise;
+    assert.equal(storage.getItem(FAVORITES_LIBRARY_STORAGE_KEY), null, bridge.id + ' / ' + change);
+    assert.equal(storage.getItem(bridge.markerKey), null);
+    assert.equal(notified, false);
+    assert.equal(windowApi.messageListenerCount, 0);
+  }
+}
+
+// V2 桥回退到 V1 镜像时，只允许省略本轮迁移新造的导入日期。
+for (const libraryRaw of [null, '{']) {
+  const storage = new MemoryStorage();
+  const local = store.createLibraryStore({ getStorage: () => storage, getLocks: () => null, eventTarget: null });
+  assert.ok((await local.ensureLibrary()).ok);
+  const budget = library.FAVORITES_LIBRARY_LIMITS.maxBytes;
+  assert.ok((await local.commitLibrary(doc => {
+    library.addLibraryItem(doc, 'a:old');
+    doc.items[0].note = 'x'.repeat(budget - Buffer.byteLength(JSON.stringify(doc)) - 70);
+  })).ok);
+  const message = libraryPayload('legacy-bridge', { libraryRaw, legacyAtlasRaw: '["a:legacy"]' });
+  await libraryMigrate({ storage, message, nonce: message.nonce });
+  const next = readLibrary(storage);
+  assert.deepEqual(next.items.map(item => item.key), ['a:old', 'a:legacy']);
+  assert.equal(next.items[1].importedAt, undefined);
+  assert.ok(Buffer.byteLength(storage.getItem(FAVORITES_LIBRARY_STORAGE_KEY)) <= budget);
+}
+
 // V2 合并：收藏夹、归类、备注一起过来，别名归一，新网址已有的收藏与同名收藏夹保留。
 {
   const storage = new MemoryStorage({

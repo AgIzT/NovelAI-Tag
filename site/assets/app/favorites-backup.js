@@ -63,6 +63,7 @@ export function setupFavoritesBackup(options = {}) {
   let session = 0;
   let visible = false;
   let migrationBusy = false;
+  let migration;
   let revision = 0;
   let account = localEdition ? '' : favoritesBackupScope();
 
@@ -71,6 +72,7 @@ export function setupFavoritesBackup(options = {}) {
     const next = favoritesBackupScope();
     if (account === next) return false;
     account = next;
+    migration?.cleanup();
     session++;
     revision++;
     controller?.retire();
@@ -245,7 +247,7 @@ export function setupFavoritesBackup(options = {}) {
     window.addEventListener('pageshow', checkAccount);
     document.addEventListener?.('account:changed', checkAccount);
     subscribeFavoritesChanges('community', changed);
-    setupFavoritesOriginMigration({
+    migration = setupFavoritesOriginMigration({
       getCodexes: resolveCodexes,
       onChanged: scopes => emitFavoritesChanged(scopes),
       refreshCounts: changed,
