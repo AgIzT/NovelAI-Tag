@@ -265,7 +265,7 @@
 
 ### 工程风险专项回归
 
-- `test_edit_server.py` 的 `StableEntryIdTest`：导入后删除最高号、删类/全删、计数缺失/落后、分隔符、历史前缀及事务失败的合成数据回归；定向类纳入 ci，完整编辑器回归在 p2 组运行。
+- `test_edit_server.py` 的 `StableEntryIdTest`：导入后删除最高号、删类/全删、计数缺失/落后、分隔符、历史前缀及事务失败的合成数据回归；定向类纳入 ci，完整编辑器与预览服务回归在 p2 组运行。`LocalStartupTest` 只用临时回环端口模拟脚本启动时的并发连接，编辑器和独立本地版共用同一服务类，不发送业务请求。
 - `test_params_inflate_budget.mjs`：两份参数核心镜像、超限丢弃/错误流输出的累计预算、边界与取消/释放；仅合成 PNG 和流，不接媒体或网络。
 - `test_feedback_pagination.mjs`、`test_feedback_pagination_ui.mjs`：全局稳定排序、游标版本冲突、旧记录可达、每请求正文预算，以及实际 admin 模块的翻页/刷新/迁移/取消/草稿保护；UI 测试需 `--experimental-vm-modules`，合成存储、DOM 和 fetch。
 - `test_history_resume.mjs`、`test_tag_relay_rail.mjs`：实际历史/中转站脚本的完整恢复契约、虚拟视图的词条来源、未决导航、迟到回调、断点焦点和历史所有权；rail 另用实际 `ui-motion.js` 与受控 WAAPI 验证开合完成、取消、快速反向和布局锁释放；只用合成状态与受控时序。

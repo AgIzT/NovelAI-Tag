@@ -218,6 +218,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
+    # 源码模式会密集请求模块，默认的 5 个等待位可能在页面启动时拒绝连接。
+    request_queue_size = max(64, socketserver.ThreadingTCPServer.request_queue_size)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

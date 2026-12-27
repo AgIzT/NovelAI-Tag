@@ -171,6 +171,20 @@ def build_sandbox(root):
     _write(os.path.join(data, "codexes.json"), json.dumps(index, ensure_ascii=False, indent=2))
 
 
+class LocalStartupTest(unittest.TestCase):
+    def test_startup_connection_burst_can_wait_for_accept(self):
+        # 先只监听，模拟主线程正处理上一批连接。客户端不发 HTTP 请求，不启动业务处理。
+        import socket
+        from contextlib import ExitStack
+        from preview_server import Server as PreviewServer
+        from edit_server import Server as EditorServer
+        for server_type in (PreviewServer, EditorServer):
+            with self.subTest(server=server_type.__module__), ExitStack() as stack:
+                server = stack.enter_context(server_type(("127.0.0.1", 0), lambda *_: None))
+                for _ in range(16):
+                    stack.enter_context(socket.create_connection(server.server_address, timeout=1))
+
+
 class EditStoreTest(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="edit-server-test-")

@@ -1425,6 +1425,8 @@ def make_handler(store):
 
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
+    # 编辑器和独立本地版都用源码模块，与预览服务一起承接首屏并发连接。
+    request_queue_size = max(64, socketserver.ThreadingTCPServer.request_queue_size)
 
 
 if __name__ == "__main__":
