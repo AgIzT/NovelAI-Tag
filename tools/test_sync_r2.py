@@ -114,8 +114,8 @@ class CollectAssetsCoverTests(unittest.TestCase):
         revision = sync_r2.rev_from_hashes([sync_r2.sha256_hex(p) for p in (thumb, original, secondary, secondary_original)])
         entry = {"id": "demo-0001", "tags": "coat", "image": thumb.name, "original": original.name,
                  "imageWidth": 12, "imageHeight": 18, "assetRev": revision,
-                 "images": [{"path": thumb.name, "original": original.name},
-                            {"path": secondary.name, "original": secondary_original.name}]}
+                 "images": [{"path": thumb.name, "original": original.name, "width": 12, "height": 18},
+                            {"path": secondary.name, "original": secondary_original.name, "width": 12, "height": 18}]}
         self.book(cover=thumb.name, coverRev=revision, entryCount=1, imagedCount=1, entries=[entry])
         self.write_json("codexes.json", [{"id": "demo", "entryCount": 1, "imagedCount": 1,
                                           "cover": secondary.name, "coverRev": revision},
@@ -213,6 +213,68 @@ class CollectAssetsCoverTests(unittest.TestCase):
         assets, issues, _, _ = sync_r2.collect_assets()
         self.assertEqual(assets, [])
         self.assertEqual(issues, ["invalid cover path: demo/../../private.txt"])
+
+    def test_album_dimensions_use_each_display_file_and_preserve_identity(self):
+        # 展示图的存放册可以与词条归属不同，原图比例也不保证一样。
+        a = self.picture("legacy", "a.jpg")
+        b = self.picture("legacy", "b.jpg")
+        Image.new("RGB", (31, 17), "teal").save(b)
+        oa = self.picture("legacy", "a.png", original=True)
+        ob = self.picture("legacy", "b.png", original=True)
+        rev = sync_r2.file_rev([a, oa, b, ob])
+        entry = {"id": "stable", "image": a.name, "original": oa.name, "assetRev": rev,
+                 "assetCodexId": "legacy", "imageWidth": 12, "imageHeight": 18,
+                 "images": [{"path": a.name, "original": oa.name, "width": 1, "height": 2},
+                            {"path": b.name, "original": ob.name, "rawTag": "second", "negative": ""}]}
+        self.book(entryCount=1, imagedCount=1, entries=[entry])
+        path = self.data / "demo.json"
+        before = path.read_bytes()
+        local = {}
+        jobs = []
+        assets, issues, _, _ = sync_r2.collect_assets(local_meta=local, card_jobs=jobs)
+        self.assertEqual((len(assets), len(jobs), issues, path.read_bytes()), (4, 1, [], before))
+        self.assertEqual(local["images/legacy/b.jpg"].get("width"), 31)
+        with patch.object(sync_r2, "image_dimensions", side_effect=AssertionError("unchanged image reopened")):
+            _, _, changed, _ = sync_r2.collect_assets(apply_metadata=True, manifest_objects=local)
+            self.assertEqual(changed, [path])
+            entry["images"][0].update(width=12, height=18)
+            entry["images"][1].update(width=31, height=17)
+            self.assertEqual(sync_r2.load_json(path)["entries"], [entry])
+            self.assertEqual(sync_r2.collect_assets(True, manifest_objects=local)[2], [])
+        Image.new("RGB", (41, 13), "white").save(b)
+        local["images/legacy/b.jpg"]["mtime_ns"] -= 1
+        sync_r2.collect_assets(True, manifest_objects=local)
+        updated = sync_r2.load_json(path)["entries"][0]
+        self.assertEqual(updated["images"][1]["width"], 41)
+        self.assertNotEqual(updated["assetRev"], rev)
+
+    def test_metadata_keeps_book_format_and_final_newline(self):
+        path = self.data / "book.json"
+        for raw in (b'{"x":1}', b'{"x": 1}', b'{"x":1}\r\n', b'{\n  "x": 1\n}\n'):
+            path.write_bytes(raw)
+            sync_r2.write_json(path, {"x": 2})
+            self.assertEqual(path.read_bytes(), raw.replace(b"1", b"2"))
+
+    def test_missing_album_member_never_borrows_cover_dimensions(self):
+        cover = self.picture("demo", "demo-0001.jpg")
+        entry = {"id": "demo-0001", "image": cover.name,
+                 "images": [{"path": cover.name}, {"path": "missing.jpg"}]}
+        self.book(entryCount=1, imagedCount=1, entries=[entry])
+        missing = set()
+        sync_r2.collect_assets(True, missing_keys=missing)
+        result = sync_r2.load_json(self.data / "demo.json")["entries"][0]
+        self.assertEqual(result["images"][1], entry["images"][1])
+        self.assertIn("images/demo/missing.jpg", missing)
+        self.assertEqual(result["images"][0].get("height"), 18)
+
+    def test_single_member_and_relative_album_do_not_gain_local_sizes(self):
+        for name in ("a.png", "b.png"):
+            self.picture("demo", name)
+        for options, items in [({}, [{"path": "a.png"}]),
+                               ({"assetPathMode": "relative"}, [{"path": "a.png"}, {"path": "b.png"}])]:
+            self.book(entries=[{"id": "e", "image": "a.png", "images": items}], **options)
+            sync_r2.collect_assets(True)
+            self.assertEqual(sync_r2.load_json(self.data / "demo.json")["entries"][0]["images"], items)
 
 
 class R2IncompleteResponseTests(unittest.TestCase):

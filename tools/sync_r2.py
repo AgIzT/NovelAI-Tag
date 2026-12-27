@@ -23,6 +23,7 @@ import json
 import mimetypes
 import os
 import posixpath
+import re
 import ssl
 import sys
 import tempfile
@@ -101,12 +102,27 @@ def load_json(path, default=None):
 
 def write_json(path, data, indent=None):
     path = Path(path)
+    # 大书本身就是紧凑 JSON。补尺寸时保留原分隔符和结尾，避免无关体积增长。
+    separators, ending, newline = None, "", None
+    if indent is None and path.is_file():
+        with path.open("rb") as source:
+            start = source.read(96)
+            if re.match(rb'^\{"[^"]+":\S', start):
+                separators = (",", ":")
+            elif start.startswith((b"{\n  ", b"{\r\n  ")):
+                indent = 2
+            if len(start) >= 2:
+                source.seek(-2, os.SEEK_END)
+                tail = source.read()
+                ending = "\n" if tail.endswith(b"\n") else ""
+                newline = "\r\n" if b"\r\n" in (start + tail) else "\n"
     fd, tmp_name = tempfile.mkstemp(
         prefix=path.name + ".", suffix=".tmp", dir=path.parent
     )
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, ensure_ascii=False, indent=indent)
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=indent, separators=separators)
+            fh.write(ending)
         os.replace(tmp_name, path)
     except Exception:
         try:
@@ -160,8 +176,8 @@ def cached_dimensions(cached, stat):
         cached
         and cached.get("size") == stat.st_size
         and cached.get("mtime_ns") == stat.st_mtime_ns
-        and isinstance(cached.get("width"), int)
-        and isinstance(cached.get("height"), int)
+        and type(cached.get("width")) is int and cached["width"] > 0
+        and type(cached.get("height")) is int and cached["height"] > 0
     ):
         return cached["width"], cached["height"]
     return None
@@ -210,6 +226,15 @@ def image_dimensions(path):
             return im.size
     except Exception:
         return None
+
+
+def set_member_dimensions(item, dims):
+    """Record only measured display pixels. A missing file keeps the last known size."""
+    if not dims or (type(item.get("width")) is int and type(item.get("height")) is int
+                    and (item["width"], item["height"]) == dims):
+        return False
+    item["width"], item["height"] = dims
+    return True
 
 
 def guess_type(path):
@@ -499,9 +524,16 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
             # 多图副图(entry.images[] 里除主图外的 -02/-03… 图）同样要上传。
             # 主图逻辑只处理 entry.image；本地多图法典(如 jiegou_yuandian)的副图缩略图
             # 在 images/、原图在 originals/，这里逐张补进上传队列。
-            for item in entry.get("images") or []:
+            members = entry.get("images") or []
+            measure_members = (len(members) > 1 and path_mode != "relative"
+                               and not (route.get("dataUrl") or codex.get("dataUrl")))
+            for item in members:
                 sec = item.get("path")
-                if not sec or sec == image:
+                if not sec:
+                    continue
+                if sec == image:
+                    if measure_members and set_member_dimensions(item, dims):
+                        changed = True
                     continue
                 sec_thumb_path = THUMB_DIR / asset_cid / sec
                 sec_orig = item.get("original") or sec
@@ -514,7 +546,13 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
                         sec_thumb_path, sec_thumb_key, manifest_objects, hash_stats, sec_thumb_stat
                     )
                     assets.append(("image", asset_cid, sec, sec_thumb_path, sec_thumb_sha))
-                    remember_local(local_meta, sec_thumb_key, sec_thumb_stat, sec_thumb_sha)
+                    sec_dims = None
+                    if measure_members:
+                        sec_dims = (cached_dimensions(manifest_objects.get(sec_thumb_key), sec_thumb_stat)
+                                    or image_dimensions(sec_thumb_path))
+                        if set_member_dimensions(item, sec_dims):
+                            changed = True
+                    remember_local(local_meta, sec_thumb_key, sec_thumb_stat, sec_thumb_sha, sec_dims)
                     rev_hashes.append(sec_thumb_sha)
                 else:
                     issues.append(f"missing secondary thumbnail: {asset_cid}/{sec}")
