@@ -682,10 +682,12 @@ CHECKS = (
            "site/assets/app/access.js", "site/assets/app/path-code.js"),
           r"^search benchmark harness: PASS \(public semantics, changed input, distributions, snapshots and comparison guard\)$",
           write="Temporary public synthetic JSON only; no private data or performance improvement claim"),
+    # Windows 的每次 BAT 调用仍由测试独立限时 15 秒。两组各有多次真实 cmd 启动，
+    # 整组分别按 22 次、14 次调用预留时间，另含 30 秒准备与清理。
     Check("publish_entrypoints", "python", ("-B", "-m", "unittest", "tools.test_publish_entrypoints", "tools.test_publish_program"),
           ("tools/test_publish_entrypoints.py", "tools/test_publish_program.py", "tools/publish_program.py", "单项工具/回滚数据.bat",
            "单项工具/发布.bat", "单项工具/发布数据.bat", "单项工具/后台反馈预览.bat", "单项工具/共创联调预览.bat"),
-          parser="unittest", platform="nt", write="Temporary copies and fake executables only; no real publishing", timeout=60),
+          parser="unittest", platform="nt", write="Temporary copies and fake executables only; no real publishing", timeout=360),
     Check("local_data", "python", ("-B", "-m", "unittest", "tools.test_lint_data", "tools.test_data_backup",
                                    "tools.test_build_share_index", "tools.test_build_artist_index", "tools.test_build_tag_zh"),
           ("tools/test_lint_data.py", "tools/lint_data.py", "tools/test_data_backup.py", "tools/data_backup.py",
@@ -698,7 +700,7 @@ CHECKS = (
     Check("audit_entrypoints", "python", ("-B", "-m", "unittest", "tools.test_project_audit_entrypoints"),
           ("tools/test_project_audit_entrypoints.py", "单项工具/工程自检.bat", "单项工具/手机性能回归.bat", "法典图鉴.bat",
            "单项工具/数据体检.bat", "单项工具/数据灾备.bat"),
-          parser="unittest", platform="nt", write="Temporary copies and fake executables only", timeout=60),
+          parser="unittest", platform="nt", write="Temporary copies and fake executables only", timeout=240),
     Check("nai_default_tags", "node", ("tools/test_nai_default_tags.mjs",),
           ("tools/test_nai_default_tags.mjs", "tools/fixtures/nai_default_tags.json",
            "site/assets/app/nai-default-tags.js", "site/assets/app/data.js", "site/assets/app/state.js",
