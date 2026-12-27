@@ -26,6 +26,7 @@ const fields = {
   moderation: ['moderation', 'moderation'],
   amend: ['amendment-moderation', 'amendmentModeration'],
   zone: ['nsfw-zone', 'nsfwZone'],
+  rebuild: ['public-sync', 'publicSync'],
 };
 const revisions = new Map();
 let reads;
@@ -61,17 +62,23 @@ function load() {
   reads = new AbortController();
   const { signal } = reads;
   D.settings ??= { moderation: D.overview?.moderation && { ...D.overview.moderation } };
-  for (const [key, [path]] of Object.entries(fields)) {
+  for (const key of Object.keys(fields)) {
     if (busy(key)) continue;
-    const version = revisions.get(key);
-    D.settings[key + 'Error'] = '';
-    v2(path, {}, { signal }).then(data => {
-      if (!signal.aborted && revisions.get(key) === version) accept(key, data);
-    }).catch(error => {
-      if (!signal.aborted && revisions.get(key) === version) D.settings[key + 'Error'] = error.message;
-    });
+    readSetting(key, signal);
   }
   loadOps();
+}
+
+function readSetting(key, signal) {
+  if (!signal || signal.aborted) return;
+  const version = Symbol();
+  revisions.set(key, version);
+  D.settings[key + 'Error'] = '';
+  v2(fields[key][0], {}, { signal }).then(data => {
+    if (!signal.aborted && revisions.get(key) === version) accept(key, data);
+  }).catch(error => {
+    if (!signal.aborted && revisions.get(key) === version) D.settings[key + 'Error'] = error.message;
+  });
 }
 
 export function change(key, mode) {
@@ -115,10 +122,11 @@ export function rebuild() {
   if (busy('rebuild')) return;
   save('重建公开列表', {
     ids: ['settings:rebuild'],
-    apply: () => {},
-    revert: () => {},
+    replaceKey: 'settings:rebuild',
+    apply: () => { revisions.set('rebuild', Symbol()); },
+    revert: () => { readSetting('rebuild', reads?.signal); },
     request: () => v2Post('rebuild'),
-    done: () => { toast('已重建公开列表'); loadOps(); },
+    done: () => { toast('已重建公开列表'); readSetting('rebuild', reads?.signal); loadOps(); },
   });
 }
 

@@ -13,9 +13,10 @@ import { reviewVersion } from '../functions/_admin-community.js';
 
 const origin = 'https://hub.test';
 // D1 模式与生产同库：永久删除会先清点赞表，缺表时按设计中止（503），所以这里一并建上。
-const ENGAGEMENT_MIGRATIONS = TEST_STORE === 'd1' ? await readMigrations('0001_community_likes.sql', '0002_engagement_tombstones.sql') : '';
+const EXTRA_MIGRATIONS = TEST_STORE === 'd1' ? await readMigrations('0001_community_likes.sql', '0002_engagement_tombstones.sql',
+  '0013_community_public_sync.sql') : '';
 const env = { STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE: origin, ADMIN_TOKEN: 'local-test',
-  ...(TEST_STORE === 'd1' && { COMMUNITY_DB: storeDb('d1', ENGAGEMENT_MIGRATIONS) }) };
+  ...(TEST_STORE === 'd1' && { COMMUNITY_DB: storeDb('d1', EXTRA_MIGRATIONS) }) };
 const key = crypto.randomUUID();
 const approvedAt = Date.now();
 const sampleNow = approvedAt + 20 * 86400000;
@@ -279,7 +280,9 @@ try {
   };
   assert.equal(await anonymizeSubmission(env, await findCommunityRecord(env, anonymous.id)), true);
   await assert.rejects(rebuildCommunityAfterWrite(env), { publicSyncFailed: true });
-  assert.equal((await publicWork()).submitter, retryCredit.submitter);
+  // 已迁移的 D1 在快照修复前先隐藏带旧署名的作品。旧 R2 与未迁移 D1 仍读上次成功的快照。
+  if (TEST_STORE === 'd1') assert.equal(await publicWork(), undefined);
+  else assert.equal((await publicWork()).submitter, retryCredit.submitter);
 } finally { env.STRINGS_BUCKET.put = save; }
 assert.equal(await anonymizeSubmission(env, await findCommunityRecord(env, anonymous.id)), true,
   '匿名已落库而公开列表尚未重建时，重试仍要求重建');

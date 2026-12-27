@@ -81,7 +81,9 @@ ACCOUNT_INPUTS = (
     "functions/api/sync/snapshots/[day].js", "workers/account-mailer/worker.js",
 )
 MODERATION_INPUTS = (
-    "functions/_community-withdrawal.js",
+    "functions/_community-withdrawal.js", "functions/_community-public-sync.js",
+    "functions/_community-fields.js", "functions/_community-return-links.js",
+    "migrations/0013_community_public_sync.sql",
     "tools/memory-r2-test-harness.mjs", "tools/sqlite-d1-test-harness.mjs",
     "site/assets/community/constants.js",
     "functions/_record-store.js", "functions/_record-index.js", "functions/_lib.js", "functions/_community-hub.js", "functions/_community-preview-media.js", "functions/_community-review-hints.js",
@@ -850,6 +852,12 @@ CHECKS = (
            "site/assets/app/site-analytics.js", "submissions-ui/src/model.js", "migrations/0012_community_work_stats.sql")
           + ACCOUNT_INPUTS, r"^PASS community work stats$", sqlite=True,
           read="Synthetic submissions, memory R2 and SQLite :memory: with migration SQL"),
+    Check("community_public_sync", "node", ("--test", "--test-reporter=tap", "tools/test_community_public_sync.mjs"),
+          ("tools/test_community_public_sync.mjs", "functions/_admin-v2.js", "functions/_community-owner.js",
+           "functions/_community-moderation.js", "functions/_account-submissions.js", "functions/_share.js",
+           "functions/api/admin/v2/[[path]].js", "migrations/0012_community_work_stats.sql") + MODERATION_INPUTS,
+          parser="node_test", sqlite=True, timeout=120,
+          read="SQLite triggers, memory R2, old deployments, stale rebuilds, visibility and recovery"),
     Check("community_merge_backend", "node", ("tools/test_community_merge_backend.mjs",),
           ("tools/test_community_merge_backend.mjs", "functions/_community-merge.js", "functions/_store.js",
            "functions/_engagements.js", "functions/_admin-community.js", "functions/_community-owner.js",
@@ -912,7 +920,7 @@ PROFILES = {
            "render_ui", "content_blocking", "blocking_manager_motion", "panel_styles", "linkage_admin", "page_glow", "card_depth", "tag_relay_cache", "tag_relay_access",
            "tag_relay_compose", "tag_relay_rollback", "storage_fence", "codex_matching",
            "data_proxy", "r2_proxy", "share_backend", "site_metrics_backend", "site_search_observation", "site_metrics_production", "birthday_wishes_backend", "birthday_messages_backend",
-           "community_rebuild", "community_submit_recovery", "submission_upload", "community_codex", "community_refresh", "community_share",
+           "community_rebuild", "community_public_sync", "community_submit_recovery", "submission_upload", "community_codex", "community_refresh", "community_share",
            "community_return_matching", "community_return_samples", "community_return_composer", "community_return_sources",
            "community_favorites", "community_legacy_storage", "community_legacy_route", "community_actions",
            "community_hub_backend", "community_moderation", "community_preview_catalog", "community_nominations", "local_edition", "nai_default_tags_community",

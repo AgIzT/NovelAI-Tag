@@ -54,9 +54,21 @@ const selected = key => key === 'zone' ? (s.value.zone.enabled ? 'on' : 'off') :
           <p v-else class="muted" role="status" style="margin:0">正在读取…</p>
         </div>
       </section>
-      <section class="card"><div class="card-head"><h2>维护</h2></div>
+      <section class="card"><div class="card-head"><h2>维护</h2><span class="grow"></span>
+        <span v-if="busy('rebuild')" class="chip dot" role="status">正在重建…</span>
+        <span v-else-if="s.rebuildError" class="chip amber dot" role="alert">同步状态读取失败</span>
+        <span v-else-if="s.rebuild?.tracked" class="chip dot" :class="s.rebuild.pending ? 'amber' : 'green'" role="status">
+          {{ s.rebuild.pending ? (s.rebuild.changed ? s.rebuild.changed + ' 篇待同步' : '待同步') : '已同步' }}
+        </span>
+      </div>
         <div class="card-body" style="display:flex;align-items:center;gap:12px">
-          <span style="flex:1">公开列表和投稿状态对不上时，重建一次公开列表。</span>
+          <span style="flex:1">
+            <template v-if="s.rebuildError">暂时无法核对公开列表，请刷新后再试。</template>
+            <template v-else-if="s.rebuild?.pending">重建公开列表会按最新稿件更新，无需重新审核。</template>
+            <template v-else-if="s.rebuild?.tracked">上次同步于 {{ when(s.rebuild.publishedAt) }}</template>
+            <template v-else-if="s.rebuild">尚未启用同步跟踪，可手动重建公开列表。</template>
+            <template v-else>正在核对公开列表…</template>
+          </span>
           <button class="btn" data-act="rebuild" :disabled="busy('rebuild')" @click="rebuild">重建公开列表</button>
         </div>
       </section>

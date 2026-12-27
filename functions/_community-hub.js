@@ -1,4 +1,4 @@
-import { cleanLine, communityHttpUrl, normalizeImageFile, PROTECTED_COMMUNITY_MEDIA_URL_PREFIX, COMMUNITY_ASSET_KEY_RE } from './_lib.js';
+import { cleanLine, communityHttpUrl, normalizeImageFile, PROTECTED_COMMUNITY_MEDIA_URL_PREFIX, COMMUNITY_ASSET_KEY_RE } from './_community-fields.js';
 
 export const COMMUNITY_TOPIC_KEY = 'community/settings/topic.json';
 const topicKey = COMMUNITY_TOPIC_KEY;

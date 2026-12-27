@@ -295,7 +295,8 @@ const env = makeAccountEnv({
   COMMUNITY_DB:new SqliteD1(await readMigrations(...(adminPreview
     ? ['0001_community_likes.sql','0002_engagement_tombstones.sql','0003_favorites_pickup.sql','0004_submission_guards.sql',
       '0005_site_metrics.sql','0006_birthday_wishes.sql','0007_birthday_messages.sql','0008_community_submit_rate.sql',
-      '0009_submissions_feedback.sql','0010_admin_ops.sql','0011_community_merge.sql','0012_community_work_stats.sql']
+      '0009_submissions_feedback.sql','0010_admin_ops.sql','0011_community_merge.sql','0012_community_work_stats.sql',
+      '0013_community_public_sync.sql']
     : ['0001_community_likes.sql','0002_engagement_tombstones.sql','0004_submission_guards.sql']))),
   ASSETS:{fetch: request=>staticResponse(new URL(request.url).pathname)} });
 if (adminPreview) {

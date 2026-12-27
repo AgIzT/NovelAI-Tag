@@ -19,6 +19,7 @@ import { listAmendmentRecords } from './_store.js';
 import { readAmendmentSettings } from './_community-amendment.js';
 import { mergeLock } from './_community-merge.js';
 import { filterReturnSources } from './_community-return-sources.js';
+import { readPublicSync } from './_community-public-sync.js';
 
 export const PAGE_SIZE = 60;
 const ACCOUNT_PAGE = 50;
@@ -296,9 +297,18 @@ export async function readSubmission(env, id, checkPublic = false) {
   return result;
 }
 
+// 设置页同时核对 R2 标记，避免把被旧程序覆盖或缺失的快照显示成「已同步」。
+export async function publicSyncSummary(env) {
+  const state = await readPublicSync(env);
+  if (!state) return { tracked: false };
+  const head = await env.STRINGS_BUCKET.head('community/community.json');
+  const verified = Number(head?.customMetadata?.publicVersion) === state.publishedVersion;
+  return { tracked: true, pending: state.pending || !verified, changed: state.changed, publishedAt: state.publishedAt };
+}
+
 // 只在保存结果不明时读取汇总，整批共用一次 R2。公开稿比对完整投影，非公开稿确认没有残留。
 async function syncedIds(env, rows) {
-  const snapshot = await env.STRINGS_BUCKET.get('community/community.json');
+  const [snapshot, sync] = await Promise.all([env.STRINGS_BUCKET.get('community/community.json'), readPublicSync(env)]);
   const { entries, entryAliases } = snapshot ? await snapshot.json() : { entries: [] };
   if (!Array.isArray(entries)) return [];
   const projected = new Map();
@@ -313,7 +323,7 @@ async function syncedIds(env, rows) {
   }
   return rows.filter(row => {
     if (row.status !== 'approved') return !byId.has(row.id);
-    return projected.has(row.id) && JSON.stringify(byId.get(row.id)) === JSON.stringify(projected.get(row.id));
+    return !sync?.hidden.has(row.id) && projected.has(row.id) && JSON.stringify(byId.get(row.id)) === JSON.stringify(projected.get(row.id));
   }).map(row => row.id);
 }
 

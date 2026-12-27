@@ -9,6 +9,7 @@
 import { readCanonical, writeCanonical, listRecordMetadata, readListedRecords, countPendingRecords,
   deleteLegacyRecords, canonicalKey, storageError } from './_record-store.js';
 import { cleanRecordMarkers } from './_record-index.js';
+import { missingPublicSync } from './_community-public-sync.js';
 
 export const STORE_MODES = Object.freeze(['r2', 'freeze', 'd1']);
 const MODE_TTL_MS = 1000;
@@ -117,6 +118,32 @@ export async function listRecords(env, kind, statuses) {
   }
   const metadata = await listRecordMetadata(env.STRINGS_BUCKET, kind, wanted);
   return readListedRecords(env.STRINGS_BUCKET, metadata);
+}
+
+// 版本和正文必须是同一份快照。只在已切到 D1 且部署了 0013 时启用；
+// 其它模式仍走旧的 listRecords，缺表以外的错误不能冒充兼容模式。
+export async function readCommunityPublication(env) {
+  if (await storeMode(env) !== 'd1') return null;
+  const db = database(env);
+  let results;
+  try {
+    results = await db.batch([
+      db.prepare(`SELECT version, published_version FROM community_public_sync WHERE singleton = 1
+        AND (SELECT value FROM store_settings WHERE name = 'community_store') = 'd1'`),
+      db.prepare("SELECT id, record FROM submissions WHERE status = 'approved' AND purged_at = 0 AND withdrawn_at = 0"),
+    ]);
+  } catch (error) {
+    if (missingPublicSync(error)) return null;
+    throw error;
+  }
+  const sync = results[0].results[0];
+  if (!sync) throw storageError('公开列表同步状态已变化，请稍后重试');
+  const records = results[1].results.map(row => {
+    const record = parseRecord(row.record);
+    if (row.id !== record.id) throw storageError('记录正文不可读取，请核对存储后重试');
+    return record;
+  });
+  return { version: sync.version, pending: sync.version > sync.published_version, records };
 }
 
 // 有待审修改的已公开投稿（record.amendment.state = pending）。D1 直接查 JSON，R2 扫一遍已公开记录。

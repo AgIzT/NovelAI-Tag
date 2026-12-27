@@ -2,7 +2,7 @@
 
 import { createAtlasDataReader } from './_atlas_data.js';
 import { readCommunityRecord, findCommunityRecord, toEntry, DEFAULT_COMMUNITY_CATEGORY, PROTECTED_COMMUNITY_MEDIA_URL_PREFIX } from './_lib.js';
-import { defaultWorkerCache } from './_community-hub.js';
+import { defaultWorkerCache, safeForActivity } from './_community-hub.js';
 import { findProductionEntry } from './_community-preview.js';
 
 const APP_SHELL_PATH = '/index.html';
@@ -448,9 +448,7 @@ async function resolveCommunityShareCard(context, path) {
   }
   if (!entry) return fallback;
   // 投稿标题不保证是匿名编号；门控稿件连标题都不出，避免分享卡绕过主站分级。
-  const rating = String(entry.rating || entry.level || '').toLowerCase();
-  if (entry.nsfw || ['restricted', 'r18', 'nsfw', 'r18g'].includes(rating)
-      || entry.images?.some(image => image?.label === 'nsfw')) return fallback;
+  if (!safeForActivity(entry)) return fallback;
   const selectedImage = entry.images[Math.min(imageNumber - 1, Math.max(0, entry.images.length - 1))];
   const file = selectedImage?.file;
   const selectedUrl = file?.startsWith(PROTECTED_COMMUNITY_MEDIA_URL_PREFIX) ? new URL(file, origin).href : file;

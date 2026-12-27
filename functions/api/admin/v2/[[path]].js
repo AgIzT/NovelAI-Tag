@@ -14,7 +14,7 @@ import { readAdminReturnSources, editAdminReturnSources } from '../../../_admin-
 import { logOp, listOps } from '../../../_admin-ops.js';
 import {
   overview, listFilters, listSubmissions, readSubmission, readReviewResults, search, accountDetail, listAccounts, linkCandidates, linkToAccount, unlinkFromAccount,
-  decorate, feedbackTabCounts, topicSummary, listAmendments, aiResultFilters, listAiResults, uidStatus, changeUid,
+  decorate, feedbackTabCounts, topicSummary, listAmendments, aiResultFilters, listAiResults, uidStatus, changeUid, publicSyncSummary,
 } from '../../../_admin-v2.js';
 import { decideAmendment, readAmendmentSettings, writeAmendmentSettings } from '../../../_community-amendment.js';
 
@@ -71,6 +71,7 @@ export async function onRequestGet(context) {
     }
     if (route === 'uid') return json({ ok: true, ...await uidStatus(env, params.get('uid'), params.get('to')) });
     if (route === 'link-candidates') return json({ ok: true, items: await linkCandidates(env, params.get('q')) });
+    if (route === 'public-sync') return json({ ok: true, publicSync: await publicSyncSummary(env) });
     if (route === 'ops') return json({ ok: true, items: await listOps(env, params.get('limit')) });
     if (route === 'moderation') return json({ ok: true, ...await moderationSummary(env) });
     if (route === 'amendments') return json({ ok: true, ...await listAmendments(env) });

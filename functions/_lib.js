@@ -1,11 +1,15 @@
 'use strict';
 
 import { communitySnapshot, duplicateHints, invalidateCommunityPublicCache } from './_community-hub.js';
-import { filterReturnSources, returnSources } from './_community-return-sources.js';
+import { filterReturnSources, returnSources } from './_community-return-links.js';
+import { cleanLine, cleanText, communityHttpUrl, normalizeImageFile, validId, PROTECTED_COMMUNITY_MEDIA_PREFIX } from './_community-fields.js';
+export { cleanLine, cleanText, communityHttpUrl, normalizeImageFile, validId, PROTECTED_COMMUNITY_MEDIA_PREFIX,
+  PROTECTED_COMMUNITY_MEDIA_URL_PREFIX, COMMUNITY_ASSET_KEY_RE } from './_community-fields.js';
 import {
   CATEGORY_ALIASES, CHECKPOINT_MAX, COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, communityEntryId, isKnownModel, isLocalModel, resolveCommunityCategory,
 } from '../site/assets/community/constants.js';
-import { readRecord, writeRecord, listRecords, storeMode, approvedDuplicateCandidates } from './_store.js';
+import { readRecord, writeRecord, listRecords, storeMode, approvedDuplicateCandidates, readCommunityPublication } from './_store.js';
+import { confirmPublicSync } from './_community-public-sync.js';
 import { recordIndexPrefix } from './_record-index.js';
 import { readReviewHintIndex, writeReviewHintIndex, removeReviewHintIndex } from './_community-review-hints.js';
 import { finishWithdrawals, withdrawalState } from './_community-withdrawal.js';
@@ -60,15 +64,6 @@ export function publicImageParams(v) {
     verified: params.verified,
     ...(params.verified && params.derived && { derived: params.derived }),
   };
-}
-
-export function communityHttpUrl(value) {
-  const raw = String(value || '').trim();
-  if (!raw || raw.length > 2048) return '';
-  try {
-    const url = new URL(raw);
-    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
-  } catch { return ''; }
 }
 
 export function communityRef(value) {
@@ -142,9 +137,6 @@ export const IMAGE_LABELS = ['gallery', 'face', 'scene', 'nsfw'];
 export { COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, resolveCommunityCategory };
 export const COMMUNITY_STATUSES = ['pending', 'approved', 'hidden', 'rejected', 'deleted'];
 export const DEFAULT_COMMUNITY_STATUS = 'pending';
-export const PROTECTED_COMMUNITY_MEDIA_PREFIX = 'community/protected-img/';
-export const PROTECTED_COMMUNITY_MEDIA_URL_PREFIX = '/r2/' + PROTECTED_COMMUNITY_MEDIA_PREFIX;
-export const COMMUNITY_ASSET_KEY_RE = /^community\/(?:img|protected-img)\/([0-9a-fA-F-]{8,40})\/[\w][\w.-]*$/;
 const PROTECTED_IMAGE_TYPES = new Map([['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['png', 'image/png'], ['webp', 'image/webp']]);
 
 export function protectedCommunityContentType(key) {
@@ -161,9 +153,6 @@ export function categoryQueryValues(category) {
   if (canonical === DEFAULT_COMMUNITY_CATEGORY) values.add('');
   return [...values];
 }
-
-const ABS_URL_RE = /^(?:https?:)?\/\//i;
-const HOST_PATH_RE = /^[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?(?:\/|$)/i;
 
 // 社区专用 R2 桶的公开访问地址，来自 Pages 环境变量 STRINGS_PUBLIC_BASE
 // （线上=新桶的 https://pub-….r2.dev 地址；本地 wrangler dev 在 .dev.vars 设为 /r2，经 functions/r2/ 代理读本地模拟桶）
@@ -185,13 +174,6 @@ export function imageUrl(env, key) {
   const path = String(key);
   const base = path.startsWith(PROTECTED_COMMUNITY_MEDIA_PREFIX) ? '/r2' : publicBase(env);
   return base + '/' + path.split('/').map(encodeURIComponent).join('/');
-}
-
-export function normalizeImageFile(file) {
-  const s = String(file == null ? '' : file).trim();
-  if (!s || ABS_URL_RE.test(s) || s.startsWith('/') || s.startsWith('data:')) return s;
-  if (HOST_PATH_RE.test(s)) return 'https://' + s;
-  return s;
 }
 
 export function json(data, status = 200, headers = {}) {
@@ -251,26 +233,12 @@ export async function requireScopedToken(context, envName) {
   return equalAdminTokenDigests(provided, wanted) ? null : err('审核口令无效', 401);
 }
 
-export function validId(id) {
-  return /^[0-9a-fA-F-]{8,40}$/.test(id);
-}
-
 export function normCommunityStatus(v, fallback = DEFAULT_COMMUNITY_STATUS) {
   const status = cleanLine(v, 20);
   return COMMUNITY_STATUSES.includes(status) ? status : fallback;
 }
 
 /* ---- 字段清洗（投稿与审核编辑共用） ---- */
-const CTRL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
-
-export function cleanLine(v, max) {
-  return String(v == null ? '' : v).replace(CTRL_RE, '').replace(/\s+/g, ' ').trim().slice(0, max);
-}
-
-export function cleanText(v, max) {
-  return String(v == null ? '' : v).replace(CTRL_RE, '').replace(/\r\n?/g, '\n').trim().slice(0, max);
-}
-
 export function normTags(v) {
   const arr = Array.isArray(v) ? v : String(v == null ? '' : v).split(/[,，]/);
   const out = [];
@@ -711,7 +679,7 @@ export function emptyCollection() {
 }
 
 // 重新生成聚合发布文件 community/community.json（每次通过/下架后调用）
-export async function rebuildCommunity(env) {
+export async function rebuildCommunity(env, { pendingOnly = false } = {}) {
   const bucket = env.STRINGS_BUCKET;
   const aggregateKey = 'community/community.json';
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -720,7 +688,9 @@ export async function rebuildCommunity(env) {
       bucket.head(aggregateKey), withdrawalState(env).catch(() => null),
     ]);
     // 兼容旧审核器遗留的状态冲突：作者已撤回的作品不得进入任何公开列表或返图。
-    const records = (await listCommunityRecords(env, 'approved')).filter(record => !record.withdrawnAt);
+    const publication = await readCommunityPublication(env);
+    if (pendingOnly && !publication?.pending) return;
+    const records = (publication?.records ?? await listCommunityRecords(env, 'approved')).filter(record => !record.withdrawnAt);
     const log = { event: 'community_rebuild', attempt, approvedCount: records.length, readBatches: Math.ceil(records.length / 20) };
     if (records.length >= 900) console.warn(JSON.stringify({ ...log, risk: 'internal_subrequest_limit' }));
     else console.log(JSON.stringify(log));
@@ -747,17 +717,21 @@ export async function rebuildCommunity(env) {
     const snapshot = communitySnapshot(data);
     const written = await bucket.put(aggregateKey, snapshot.body, {
       customMetadata: { ...snapshot.metadata, ...(reviewHints && { reviewHints }),
+        ...(publication && { publicVersion: String(publication.version) }),
         ...(returnForwardThrough && { returnForwardThrough: String(returnForwardThrough) }) },
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
       onlyIf: previous ? { etagMatches: previous.etag } : new Headers({ 'if-none-match': '*' }),
     });
     if (written) {
-      await Promise.all([
+      const [current] = await Promise.all([
+        publication ? confirmPublicSync(env, publication.version) : true,
         removeReviewHintIndex(bucket, previous?.customMetadata?.reviewHints),
         finishWithdrawals(env, withdrawals?.settled),
         invalidateCommunityPublicCache(env),
       ]);
-      return data;
+      if (current) return data;
+      // 条件写期间又有稿件变化。和 ETag 冲突一样，重新取头、重读当前正文，最多三轮。
+      continue;
     }
     await removeReviewHintIndex(bucket, reviewHints);
     // 条件写冲突不能复用本轮 records，也不能回退成无条件覆盖。
