@@ -1,31 +1,18 @@
-// 执行 app.js 实际刷新函数，替换 DOM/网络边界以精确控制在途时序。
+import { atlasModule, virtualViewsFixture } from './atlas-module-fixture.mjs';
+import { enterView, replaceViewBook, replaceBrowseBook } from '../site/assets/app/view-state.js';
+import { createViewNavigation } from '../site/assets/app/view-navigation.js';
+import { createBrowseState } from '../site/assets/app/browse-state.js';
+// 加载实际来源与虚拟视图模块，替换 DOM/网络边界以精确控制在途时序。
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { state } from '../site/assets/app/state.js';
 import { isEntryAccessBlocked } from '../site/assets/app/access.js';
 import { normalizeCodex, buildTreeFromEntries } from '../site/assets/app/data.js';
 import { hasEntryImage } from '../site/assets/app/media.js';
 import { adaptCommunityCodex, COMMUNITY_META, COMMUNITY_CODEX_ID } from '../site/assets/app/community-codex.js';
+import * as favoriteBooks from '../site/assets/app/fav-codex.js';
 import { FAVORITES_CODEX_ID, syncFavoriteSourceStatus } from '../site/assets/app/fav-codex.js';
 import { replaceCommunityEntries } from '../site/assets/app/community-refresh.js';
 
-const source = await readFile(new URL('../site/assets/app.js', import.meta.url), 'utf8');
-const start = source.indexOf('let communityRefreshPending = null;');
-const end = source.indexOf('function setupCommunityIntegration()', start);
-assert.ok(start >= 0 && end > start, '应提取实际 app.js 刷新实现');
-const refreshSource = source.slice(start, end);
-const previewStart = source.indexOf('async function prepareFavoritesEntries()');
-const previewEnd = source.indexOf('const favoritesFolderCode', previewStart);
-assert.ok(previewStart >= 0 && previewEnd > previewStart);
-const previewSource = source.slice(previewStart, previewEnd);
-const virtualStart = source.indexOf('let favoritesLoad = null;');
-const virtualEnd = source.indexOf('export async function openRelatedDirectory(', virtualStart);
-assert.ok(virtualStart >= 0 && virtualEnd > virtualStart);
-const virtualSource = source.slice(virtualStart, virtualEnd).replace(/^export /gm, '');
-const favoritesStart = source.indexOf('async function refreshFavoritesView(');
-const favoritesEnd = source.indexOf('async function applyAtlasHistoryRoute(', favoritesStart);
-assert.ok(favoritesStart >= 0 && favoritesEnd > favoritesStart);
-const favoritesSource = source.slice(favoritesStart, favoritesEnd);
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -40,7 +27,7 @@ const book = entries => normalizeCodex(adaptCommunityCodex({ entries, features: 
 const oldBook = () => book([post()]);
 
 const preview = [{ id: 'old', _srcCodexId: COMMUNITY_CODEX_ID }];
-function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBuilt = favorites, cached = next, beforePreview = preview,
+async function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBuilt = favorites, cached = next, beforePreview = preview,
   virtualResult = view, transitionGate = null, onTransition = () => {} } = {}) {
   Object.assign(state, {
     codex: view, codexes: [COMMUNITY_META], browseCodex: view.id === COMMUNITY_CODEX_ID ? view : oldBook(),
@@ -56,7 +43,7 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
   const dependencies = {
     document: { dispatchEvent(event) { events.push(['event', event.type, event.detail]); } },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
-    state, COMMUNITY_META, COMMUNITY_CODEX_ID, isEntryAccessBlocked, buildTreeFromEntries, normalizeCodex,
+    state, ...createBrowseState(state), enterView, replaceViewBook, replaceBrowseBook, syncViewIdentity() {}, updateSearchScopeControl() {}, isCodexLocked: () => false, COMMUNITY_META, COMMUNITY_CODEX_ID, isEntryAccessBlocked, buildTreeFromEntries, normalizeCodex,
     communitySource: { peek: () => currentSnapshot },
     hasEntryImage, replaceCommunityEntries, syncFavoriteSourceStatus, FAVORITES_CODEX_ID, isContentBlocked: () => false,
     findCodexMeta: () => COMMUNITY_META,
@@ -79,7 +66,7 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
     renderLightbox: () => events.push(['lightbox', state.lightbox.entry, state.lightbox.index]),
     window: { scrollY: 0 },
     $: () => ({ textContent: '', value: '' }),
-    pendingCodexLoad: null, cancelInteractiveSearch() {}, cancelSiteSearchObservation() {}, cancelCodexSwitch() {}, invalidateOrganizeRequest() {},
+    viewNavigation: createViewNavigation(), SITE_SEARCH_CODEX_ID: 'site-search', cancelInteractiveSearch() {}, cancelSiteSearchObservation() {}, cancelCodexSwitch() {}, invalidateOrganizeRequest() {},
     beginSiteViewTiming: kind => status => viewTimings.push([kind, status]),
     prepareViewBaseCodex: async () => state.browseCodex || state.codex,
     parseSearchQuery: () => ({ filters: [] }), prepareSearchZh() {}, recordSiteEvent() {},
@@ -94,39 +81,43 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
     },
     buildFavoritesCodex: async options => typeof currentVirtual === 'function' ? currentVirtual(options) : currentVirtual,
     buildSiteSearchCodex: async () => currentVirtual,
-    siteSearchStillWanted: () => true,
-    renderCodexView: (codex, _seq, options) => { options.enterView(); state.codex = codex; },
+    shouldSearchSite: () => true,
+    renderCodexView: (codex, _seq, args) => {
+      enterView(codex, { ...args, baseCodex: dependencies.reconcileCommunityBook(args.baseCodex), urlState: args.options.urlState });
+      args.onEnter?.();
+    },
     setOnlyFavControl() {}, firstUnlockedCodex: () => COMMUNITY_META,
     normalizeCodexRoutePath: (_codex, path) => path || [], codexPickerTitle: () => '',
     historyModeFor: () => 'replace', syncUrlState() {},
+    emptyFavoritesCodex: favoriteBooks.emptyFavoritesCodex,
+    restoreFavoritesRoute() { state.favFolder = ''; state.favSource = ''; state.favSort = 'recent'; },
     syncFavoritesView() {}, refreshLightboxNavigation() {}, notifyCodexDataStatus() {},
-    initialBuilt, beforePreview, favoriteItemsStamp: () => [...state.favs].join(','),
+    libraryKeys: () => [...state.favs], librarySnapshot: () => ({}),
     refreshOpenOrganize: options => events.push(['organize', options]),
   };
-  const api = new Function(...Object.keys(dependencies), `
-    let codexLoadSeq = 1, favoritesBuiltKeys = new Set(initialBuilt), favoritesRefreshSeq = 0;
-    let favoritesPreviewStamp = 'old', favoritesPreviewEntries = beforePreview;
-    ${previewSource}
-    ${refreshSource}
-    ${virtualSource}
-    ${favoritesSource}
-    return {
-      refresh: refreshCommunityView,
-      preparePreview: prepareFavoritesEntries,
-      enterSearch: openSiteSearchView, enterFavorites: openFavoritesView, exitSearch: exitSiteSearchView,
-      refreshFavorites: refreshFavoritesView, stopFavorites: stopFavoritesLoad,
-      switchView: view => { codexLoadSeq += 1; state.codex = view; },
-      builtKeys: () => [...favoritesBuiltKeys],
-      previews: () => ({ stamp: favoritesPreviewStamp, entries: favoritesPreviewEntries }),
-    };
-  `)(...Object.values(dependencies));
+  Object.assign(dependencies, await atlasModule('view-refresh', dependencies));
+  const { createViewSources } = await atlasModule('view-sources', dependencies, ['./pending-search.js']);
+  const sources = createViewSources(dependencies, {
+    favoritesBuiltKeys: new Set(initialBuilt), favoritesPreviewStamp: 'old', favoritesPreviewEntries: beforePreview,
+  });
+  const views = await virtualViewsFixture({ ...dependencies, sources });
+  const api = {
+    refresh: sources.refreshCommunityView,
+    preparePreview: sources.prepareFavoritesEntries,
+    enterSearch: views.openSiteSearchView, enterFavorites: views.openFavoritesView, exitSearch: views.exitSiteSearchView,
+    refreshFavorites: views.refreshFavoritesView, stopFavorites: views.stopFavoritesLoad,
+    beginSwitch() { return dependencies.viewNavigation.begin({ id: 'other' }); },
+    switchView(view) { dependencies.viewNavigation.interrupt(); state.codex = view; },
+    builtKeys: () => [...sources.builtKeys],
+    previews: () => ({ stamp: sources.previewStamp, entries: sources.previewEntries }),
+  };
   return { ...api, events, viewTimings, setResult: value => { pendingResult = value; }, setSnapshot: value => { currentSnapshot = value; } };
 }
 
 // 适配对象和 normalize 后对象字段不同，但同一内容不得重建瀑布流或重载原图。
 {
   const view = oldBook();
-  const test = runtime({ view });
+  const test = await runtime({ view });
   state.lightbox = { entry: view.entries[0], images: view.entries[0].images, index: 1 };
   const lightboxBefore = state.lightbox.entry;
   await test.refresh();
@@ -139,7 +130,7 @@ function runtime({ view = oldBook(), next = oldBook(), favorites = [], initialBu
 // 全站搜索中打开整理层后，共创下架或刷新失败都不能使普通书的收藏失效。
 for (const fresh of [book([]), () => Promise.reject(new Error('offline'))]) {
   const stable = { id: 'saved', _srcCodexId: 'atlas', title: '原书' };
-  const test = runtime({ next: fresh, beforePreview: [stable, ...preview], favorites: ['atlas:saved', 'community:old'] });
+  const test = await runtime({ next: fresh, beforePreview: [stable, ...preview], favorites: ['atlas:saved', 'community:old'] });
   await test.refresh();
   assert.deepEqual(test.previews().entries, [stable]);
   assert.equal(test.events.filter(event => event[0] === 'organize').length, 1);
@@ -150,7 +141,7 @@ for (const fresh of [book([]), null]) {
   const stale = oldBook();
   const stable = { id: 'saved', _srcCodexId: 'atlas', title: '普通书' };
   const pending = deferred();
-  const test = runtime({ next: fresh || (() => Promise.reject(new Error('offline'))), beforePreview: [],
+  const test = await runtime({ next: fresh || (() => Promise.reject(new Error('offline'))), beforePreview: [],
     cached: stale, virtualResult: pending.promise, favorites: ['atlas:saved', 'community:1234abcd'] });
   const loading = test.preparePreview();
   test.setSnapshot(fresh);
@@ -170,7 +161,7 @@ for (const fresh of [book([]), null]) {
   assert.equal(view.communityContentStamp, next.communityContentStamp);
   assert.notEqual(view.communityContentStamp, oldBook().communityContentStamp);
   assert.equal(book([post({ workStats: { views: -1, copies: 2 } })]).entries[0].workStats, null);
-  const test = runtime({ view, next });
+  const test = await runtime({ view, next });
   state.lightbox = { entry: { ...view.entries[0] }, images: view.entries[0].images, index: 1 };
   await test.refresh();
   assert.equal(state.codex, view);
@@ -186,7 +177,7 @@ for (const fresh of [book([]), null]) {
 {
   const view = oldBook();
   const next = book([post({ title: '审核后标题', comment: '审核后说明' })]);
-  const test = runtime({ view, next });
+  const test = await runtime({ view, next });
   state.lightbox = { entry: view.entries[0], images: view.entries[0].images, index: 1 };
   await test.refresh();
   assert.equal(state.codex.entries[0].title, '审核后标题');
@@ -205,7 +196,7 @@ for (const fresh of [book([]), null]) {
 {
   const view = oldBook();
   const next = book([post({ likeCount: 2, liked: true })]);
-  const test = runtime({ view, next });
+  const test = await runtime({ view, next });
   state.lightbox = { entry: view.entries[0], images: view.entries[0].images, index: 1 };
   const lightboxBefore = state.lightbox.entry;
   await test.refresh();
@@ -229,7 +220,7 @@ for (const fresh of [book([]), null]) {
   view.entries[0].liked = true;
   view.entries[0].likeCount = 1;
   const next = book([post({ likeCount: 1, liked: true })]);
-  const test = runtime({ view, next });
+  const test = await runtime({ view, next });
   await test.refresh();
   assert.equal(state.codex, view);
   assert.equal(test.events.some(([name]) => name === 'filter'), false);
@@ -240,7 +231,7 @@ for (const fresh of [book([]), null]) {
 
 for (const fields of [{ nsfw: true }, { images: [{ file: 'https://images.example.test/a.webp', label: 'nsfw' }] }, { rating: 'r18g' }]) {
   const view = oldBook();
-  const test = runtime({ view, next: book([post(fields)]) });
+  const test = await runtime({ view, next: book([post(fields)]) });
   state.lightbox = { entry: view.entries[0], images: view.entries[0].images, index: 1 };
   await test.refresh();
   assert.equal(state.lightbox.entry, null, '审核改级后立即关闭当前失权灯箱');
@@ -251,7 +242,7 @@ for (const fields of [{ nsfw: true }, { images: [{ file: 'https://images.example
 
 for (const failure of [false, true]) {
   const view = oldBook();
-  const test = runtime({ view, next: failure ? () => Promise.reject(new DOMException('Timed out', 'AbortError')) : book([]) });
+  const test = await runtime({ view, next: failure ? () => Promise.reject(new DOMException('Timed out', 'AbortError')) : book([]) });
   state.lightbox = { entry: view.entries[0], images: view.entries[0].images, index: 1 };
   await test.refresh();
   assert.equal(state.codex.entries.length, 0, failure ? '请求超时须撤掉旧内容' : '下架须撤掉旧内容');
@@ -266,10 +257,27 @@ for (const failure of [false, true]) {
   }
 }
 
+// 仍在显示的书必须响应下架。切书尚未落地或已经取消，都不能跳过当前有效快照。
+for (const action of ['waiting', 'cancel', 'stale']) {
+  const request = deferred();
+  const view = oldBook();
+  const withdrawn = book([]);
+  const test = await runtime({ view, next: request.promise, cached: action === 'stale' ? view : withdrawn });
+  state.lightbox.entry = view.entries[0];
+  const refreshing = test.refresh();
+  const navigation = test.beginSwitch();
+  if (action === 'cancel') navigation.controller.abort();
+  request.resolve(withdrawn);
+  await refreshing;
+  assert.equal(state.codex.entries.length, action === 'stale' ? 1 : 0, action);
+  assert.equal(Boolean(state.lightbox.entry), action === 'stale', action);
+  navigation.finish();
+}
+
 // 正在重验时切换到别本，完成只更新在线来源/缓存，不覆盖新视图及其灯箱。
 {
   const request = deferred();
-  const test = runtime({ next: request.promise });
+  const test = await runtime({ next: request.promise });
   const first = test.refresh();
   const duplicate = test.refresh();
   const other = { id: 'other', entries: [{ id: 'other-entry' }] };
@@ -284,7 +292,7 @@ for (const failure of [false, true]) {
 // 轮询已发出后提交资料变更，仍须补一次真正的写后刷新。
 {
   const previousRead = deferred();
-  const test = runtime({ next: previousRead.promise });
+  const test = await runtime({ next: previousRead.promise });
   const polling = test.refresh();
   test.setResult(book([post({ submitter: '新署名' })]));
   const edited = test.refresh({ afterCurrent: true });
@@ -302,7 +310,7 @@ for (const kind of ['site-search', 'favorites']) {
   const other = { id: 'other-entry', _srcCodexId: 'other', path: ['其它书'], images: [] };
   const clone = { ...previous.entries[0], _srcCodexId: COMMUNITY_CODEX_ID };
   const view = { id: kind, view: kind, communityStamp: previous.communityStamp, entries: [other, clone] };
-  const test = runtime({ view, next: book([]), favorites: [], initialBuilt: [`community:${clone.id}`] });
+  const test = await runtime({ view, next: book([]), favorites: [], initialBuilt: [`community:${clone.id}`] });
   await test.refresh();
   assert.deepEqual(state.codex.entries, [other]);
   assert.equal(state.codex.entries[0], other);
@@ -317,7 +325,7 @@ for (const kind of ['site-search', 'favorites']) {
 {
   const fresh = book([]);
   const view = { id: 'site-search', view: 'site-search', communityStamp: fresh.communityStamp, entries: [] };
-  const test = runtime({ view, next: fresh });
+  const test = await runtime({ view, next: fresh });
   assert.equal(state.browseCodex.entries.length, 1);
   await test.refresh();
   assert.equal(state.codex, view, '未变的当前视图不必重建');
@@ -329,7 +337,7 @@ for (const kind of ['site-search', 'favorites']) {
 for (const kind of ['site-search', 'favorites']) {
   const fresh = book([post({ nsfw: true })]);
   const virtual = { id: kind, view: kind, communityStamp: fresh.communityStamp, entries: fresh.entries };
-  const test = runtime({ cached: fresh, virtualResult: virtual });
+  const test = await runtime({ cached: fresh, virtualResult: virtual });
   if (kind === 'site-search') await test.enterSearch();
   else {
     await test.enterFavorites();
@@ -340,7 +348,7 @@ for (const kind of ['site-search', 'favorites']) {
 }
 for (const fresh of [book([]), null]) {
   const view = { id: 'site-search', view: 'site-search', entries: [] };
-  const test = runtime({ view, cached: fresh });
+  const test = await runtime({ view, cached: fresh });
   test.exitSearch();
   assert.equal(state.codex.id, COMMUNITY_CODEX_ID);
   assert.equal(state.codex.entries.length, 0, '退出搜索不依赖轮询，也不得返回下架/失败前的旧稿');
@@ -353,13 +361,43 @@ const virtualBook = (kind, community = oldBook()) => ({
   entries: [{ id: 'other-entry', _srcCodexId: 'other', images: [], path: ['其它书'] },
     ...community.entries.map(entry => ({ ...entry, _srcCodexId: COMMUNITY_CODEX_ID }))],
 });
+// 焦点触发的审核刷新可能刚好跨过虚拟页提交。只有仍属于现行在线快照的响应可以更新新页面。
+for (const kind of ['site-search', 'favorites']) {
+  for (const result of ['withdrawn', 'changed', 'superseded', 'offline']) {
+    const before = oldBook();
+    const gate = deferred();
+    const view = virtualBook(kind, before);
+    const test = await runtime({ view: before, next: gate.promise, cached: before, virtualResult: view,
+      favorites: ['community:1234abcd', 'other:other-entry'] });
+    const updating = test.refresh({ force: false, checkMeta: true });
+    await (kind === 'favorites' ? test.enterFavorites() : test.enterSearch());
+    const active = state.codex.entries.find(item => item.communityId);
+    state.lightbox = { entry: active, images: active.images, index: 1 };
+    const next = result === 'changed' ? book([post({ nsfw: true })]) : book([]);
+    if (result === 'offline') {
+      test.setSnapshot(null);
+      gate.reject(new Error('offline'));
+    } else {
+      test.setSnapshot(result === 'superseded' ? before : next);
+      gate.resolve(next);
+    }
+    await updating;
+    const stale = result === 'superseded';
+    assert.equal(Boolean(state.lightbox.entry), stale, kind + '/' + result);
+    assert.equal(state.codex.entries.filter(e => e.communityId && !isEntryAccessBlocked(e)).length, Number(stale));
+    assert.equal(state.browseCodex.entries.filter(e => !isEntryAccessBlocked(e)).length, Number(stale));
+    assert.equal(state.codex.entries[0], view.entries[0]);
+    assert.equal(test.events.some(([type, event]) => type === 'event' && event === 'community:updated'), !stale);
+  }
+}
+
 // 写后读取晚于收藏或搜索落地时，新视图也要收到已提交的署名。
 for (const kind of ['site-search', 'favorites']) {
   const before = book([post({ submitter: '旧署名' })]);
   const after = book([post({ submitter: '新署名' })]);
   const pending = deferred();
   const view = virtualBook(kind, before);
-  const test = runtime({ view: before, next: pending.promise, cached: before, virtualResult: view, favorites: ['community:1234abcd'] });
+  const test = await runtime({ view: before, next: pending.promise, cached: before, virtualResult: view, favorites: ['community:1234abcd'] });
   const updated = test.refresh({ afterCurrent: true });
   await (kind === 'favorites' ? test.enterFavorites() : test.enterSearch());
   assert.equal(state.codex.entries.find(entry => entry.communityId)?.author, '旧署名');
@@ -372,7 +410,7 @@ for (const kind of ['site-search', 'favorites']) {
 for (const kind of ['site-search', 'favorites']) {
   const waitingBook = deferred();
   const previous = virtualBook(kind);
-  const test = runtime({ virtualResult: waitingBook.promise, cached: oldBook(), favorites: ['community:1234abcd'] });
+  const test = await runtime({ virtualResult: waitingBook.promise, cached: oldBook(), favorites: ['community:1234abcd'] });
   const entering = kind === 'favorites' ? test.enterFavorites() : test.enterSearch();
   test.setSnapshot(book([]));
   waitingBook.resolve(previous);
@@ -389,7 +427,7 @@ for (const kind of ['site-search', 'favorites']) {
     const transition = deferred();
     const arrived = deferred();
     const previous = virtualBook(kind);
-    const test = runtime({ virtualResult: previous, cached: oldBook(), favorites: ['community:1234abcd'],
+    const test = await runtime({ virtualResult: previous, cached: oldBook(), favorites: ['community:1234abcd'],
       transitionGate: transition.promise, onTransition: () => arrived.resolve() });
     const entering = kind === 'favorites' ? test.enterFavorites() : test.enterSearch();
     await arrived.promise;
@@ -410,7 +448,7 @@ for (const kind of ['site-search', 'favorites']) {
 {
   const waitingBook = deferred();
   const previous = virtualBook('favorites');
-  const test = runtime({ view: previous, virtualResult: waitingBook.promise, cached: oldBook(),
+  const test = await runtime({ view: previous, virtualResult: waitingBook.promise, cached: oldBook(),
     initialBuilt: [], favorites: ['community:1234abcd', 'other:other-entry'] });
   const refreshing = test.refreshFavorites();
   test.setSnapshot(book([]));
@@ -423,7 +461,7 @@ for (const kind of ['site-search', 'favorites']) {
 {
   const arrived = deferred(), gate = deferred();
   const target = virtualBook('favorites');
-  const test = runtime({ favorites: ['community:1234abcd'], virtualResult: target,
+  const test = await runtime({ favorites: ['community:1234abcd'], virtualResult: target,
     onTransition: () => arrived.resolve(), transitionGate: gate.promise });
   const entering = test.enterFavorites();
   await arrived.promise;
@@ -434,7 +472,7 @@ for (const kind of ['site-search', 'favorites']) {
 }
 {
   const arrived = deferred(), gate = deferred();
-  const test = runtime({ favorites: ['community:1234abcd'], virtualResult: ({ signal }) => {
+  const test = await runtime({ favorites: ['community:1234abcd'], virtualResult: ({ signal }) => {
     arrived.resolve(signal);
     return gate.promise;
   } });
@@ -455,7 +493,7 @@ for (const retrySources of [true, false]) {
     book([post({ title: '修订', images: post().images.slice(0, 1) })])]) {
     const view = virtualBook('favorites');
     const gate = deferred();
-    const test = runtime({ view, cached: oldBook(), virtualResult: gate.promise,
+    const test = await runtime({ view, cached: oldBook(), virtualResult: gate.promise,
       favorites: ['community:1234abcd', 'other:other-entry'], initialBuilt: [] });
     const applying = test.refreshFavorites({ retrySources });
     const active = view.entries.find(entry => entry.communityId);
@@ -480,7 +518,7 @@ for (const retrySources of [true, false]) {
   const partial = { ...virtualBook('favorites'), _favoritesPendingSources: 1 };
   partial.entries = partial.entries.filter(entry => entry.communityId);
   const gate = deferred();
-  const test = runtime({ view: partial, favorites: ['community:1234abcd', 'other:other-entry'], virtualResult: gate.promise });
+  const test = await runtime({ view: partial, favorites: ['community:1234abcd', 'other:other-entry'], virtualResult: gate.promise });
   state.favs.add('more:new');
   const adding = test.refreshFavorites();
   state.favs.delete('more:new');
@@ -495,7 +533,7 @@ for (const retrySources of [true, false]) {
 {
   const view = virtualBook('favorites');
   const next = book([post({ likeCount: 6, liked: true })]);
-  const test = runtime({ view, favorites: ['community:1234abcd'], cached: next, virtualResult: virtualBook('favorites', next) });
+  const test = await runtime({ view, favorites: ['community:1234abcd'], cached: next, virtualResult: virtualBook('favorites', next) });
   const active = view.entries.find(entry => entry.communityId);
   state.lightbox = { entry: active, images: active.images, index: 1 };
   await test.refreshFavorites({ retrySources: true });
@@ -507,11 +545,72 @@ for (const retrySources of [true, false]) {
   assert.ok(test.events.some(([name, type, detail]) => name === 'event' && type === 'community:updated' && detail?.likesOnly));
 }
 
+// 部分来源缺席的收藏不能推断为已下架；可用内容照常展示，补齐后移除重试。
+for (const source of ['static', 'community']) {
+  const live = source === 'community';
+  const meta = live ? COMMUNITY_META : { id: source, title: 'Book' };
+  const item = live ? '1234abcd' : 'one';
+  const absent = live ? '5678abcd' : 'two';
+  const available = live ? oldBook() : { ...meta, entries: [{ id: item, path: [] }] };
+  const partial = { ...available, ...(live ? { dataNotice: '部分作品仍在加载' } : { dataStatus: '发布回退数据' }) };
+  Object.assign(state, { codexes: [meta], allowNsfw: false, codexCache: new Map(),
+    favs: new Set([source + ':' + item, source + ':' + absent]) });
+  const { buildFavoritesCodex } = await atlasModule('fav-codex', {
+    state, fetchCodex: async () => partial, readBookSelection: async () => null,
+    buildTreeFromEntries, hasEntryImage,
+  }, ['./view-work.js', './favorites-backup-core.js', './access.js', './media.js']);
+  const view = await buildFavoritesCodex();
+  assert.equal(view.entries.length, 1);
+  assert.doesNotMatch(view.dataNotice, /已不存在/);
+  assert.equal(view._favoritesFailedCount, 1);
+  assert.ok(view._sourceDirectoryTrees[0].partial);
+  state.favs.delete(source + ':' + absent);
+  syncFavoriteSourceStatus(view);
+  assert.equal(view._favoritesFailedCount, 0);
+  state.favs.add(source + ':' + absent);
+  syncFavoriteSourceStatus(view);
+  assert.equal(view._favoritesFailedCount, 1);
+  if (live) {
+    const full = replaceCommunityEntries(view, book([post(), post({ id: absent })]));
+    syncFavoriteSourceStatus(full);
+    assert.equal(full._favoritesFailedCount, 0);
+    assert.equal(full.entries.length, 2);
+    const missing = replaceCommunityEntries(full, oldBook());
+    syncFavoriteSourceStatus(missing);
+    assert.match(missing.dataNotice, /1 条收藏的源词条已不存在/);
+    const again = replaceCommunityEntries(missing, partial);
+    syncFavoriteSourceStatus(again);
+    assert.equal(again._favoritesFailedCount, 1);
+    assert.doesNotMatch(again.dataNotice, /已不存在/);
+    const restored = replaceCommunityEntries(again, book([post(), post({ id: absent })]));
+    syncFavoriteSourceStatus(restored);
+    assert.equal(restored.dataNotice, '');
+  }
+}
+
+// 回源期间另页新增的键不在第一份投影范围内，首批缺项不能算上它。
+{
+  const reading = deferred(), gate = deferred();
+  const source = book([post(), post({ id: '5678abcd' })]);
+  Object.assign(state, { codexes: [COMMUNITY_META], codexCache: new Map(), favs: new Set(['community:1234abcd']) });
+  const { buildFavoritesCodex } = await atlasModule('fav-codex', {
+    state, fetchCodex: async () => { reading.resolve(); await gate.promise; return source; },
+    readBookSelection: async () => null, buildTreeFromEntries, hasEntryImage,
+  }, ['./view-work.js', './favorites-backup-core.js', './access.js', './media.js']);
+  const pending = buildFavoritesCodex();
+  await reading.promise;
+  state.favs = new Set([...state.favs, 'community:5678abcd']);
+  gate.resolve();
+  const first = await pending;
+  assert.doesNotMatch(first.dataNotice, /已不存在/);
+  assert.equal((await buildFavoritesCodex()).entries.length, 2);
+}
+
 // 初次成功，聚焦时社区失败，再恢复。其它来源的失败不能被吞掉。
 for (const staticFailure of [false, true]) {
   const view = virtualBook('favorites');
   if (staticFailure) view._favoriteFailures = { items: [{ source: 'B', keys: ['B:1'] }] };
-  const test = runtime({ view, favorites: ['community:1234abcd', 'B:1'],
+  const test = await runtime({ view, favorites: ['community:1234abcd', 'B:1'],
     next: () => { throw new Error('offline'); } });
   await test.refresh();
   assert.equal(state.codex._favoritesFailedCount, 1 + Number(staticFailure));
@@ -530,7 +629,7 @@ for (const staticFailure of [false, true]) {
       { source: 'community', keys: ['community:1234abcd'] }, { source: 'B', keys: ['B:1', 'B:old'] },
     ] }, _favoritesFailedCount: 2 };
   view.entries = view.entries.filter(entry => !entry.communityId);
-  const test = runtime({ view, next: oldBook(), favorites: ['community:1234abcd', 'B:1', 'B:old'] });
+  const test = await runtime({ view, next: oldBook(), favorites: ['community:1234abcd', 'B:1', 'B:old'] });
   await test.refresh();
   assert.ok(state.codex.entries.some(entry => entry.communityId));
   assert.equal(state.codex._favoritesFailedCount, 1);
@@ -551,9 +650,30 @@ for (const staticFailure of [false, true]) {
 // 没有社区来源的收藏视图保持完整原对象；不得因后台已加载社区而注入另一份条目。
 {
   const unrelated = { id: 'favorites', view: 'favorites', communityStamp: '', entries: [{ id: 'other-entry', _srcCodexId: 'other' }] };
-  const test = runtime({ virtualResult: unrelated, cached: oldBook(), favorites: ['other:other-entry'] });
+  const test = await runtime({ virtualResult: unrelated, cached: oldBook(), favorites: ['other:other-entry'] });
   await test.enterFavorites();
   assert.equal(state.codex, unrelated);
+}
+
+// 独立冻结旧收藏墙，再让新库的来源保持未决。旧用户的列表、详情、夹筛选均需立即清空。
+{
+  const view = virtualBook('favorites');
+  const gate = deferred();
+  const test = await runtime({ view, cached: oldBook(), virtualResult: gate.promise,
+    favorites: ['other:other-entry'] });
+  state.lightbox.entry = view.entries[0];
+  state.favFolder = 'private';
+  state.favSource = 'other';
+  state.favs = new Set(['second:new']);
+  const loading = test.refreshFavorites({ libraryChanged: true });
+  assert.deepEqual(state.codex.entries, [], '新库的第一册还没到也不能保留旧收藏候选');
+  assert.deepEqual(test.builtKeys(), []);
+  assert.equal(state.lightbox.entry, null);
+  assert.equal(state.favFolder, '');
+  assert.equal(state.favSource, '');
+  gate.resolve({ ...view, entries: [{ id: 'new', _srcCodexId: 'second' }] });
+  await loading;
+  assert.deepEqual(state.codex.entries.map(row => row.id), ['new']);
 }
 
 console.log('community refresh runtime: PASS');

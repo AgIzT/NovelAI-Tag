@@ -137,7 +137,6 @@ export const state = {
   codex: null,        // 当前法典数据
   browseCodex: null,  // 临时视图背后的真实当前法典
   favoritesView: false,
-  pendingFavoriteSearch: null, // 收藏仍在补书时，留到完整列表再结算当前搜索
   favFolder: '',      // '' 全部、_unsorted 未分类，其余为收藏夹 id
   favSource: '',
   favSort: 'recent',
@@ -161,20 +160,15 @@ export const state = {
   nodes: new Map(),   // index -> DOM node
   colN: 0,
   itemWidth: 0,
-  activePath: [],     // 选中的目录路径
+  activePath: [],     // 目录、搜索返回路径和更新批次统一由 browse-state.js 写入
   searchReturnPath: [],
+  // 已提交的搜索条件和会话由 search-state.js 统一写入。筛选对象、错误从 searchPlan 读取。
   searchHistorySessionId: '',
   query: '',
-  searchDraft: '',
-  searchFilters: [],
   searchFilterValues: [],
-  searchIssues: [],
   searchPlan: null,
-  relatedDirectories: [],
-  relatedDirectoryCount: 0,
-  searchScope: DEFAULT_SEARCH_SCOPE,
+  searchScope: DEFAULT_SEARCH_SCOPE, // 普通浏览偏好。当前操作范围用 currentSearchScope()
   updateFilter: '',
-  onlyFav: false,
   allowNsfw: false,
   allowR18g: false,  // R18G/重口内容默认完全隐藏，需多重确认开启
   communityZone: 'sfw',  // 社区绘集当前分区：sfw 常规区 / nsfw NSFW 区（由 community-hub.js 维护）
@@ -188,8 +182,6 @@ export const state = {
   recentEntries: [],
   lastBrowse: null,
   sourceNoticesShown: new Set(),
-  pendingUrlState: null,
-  suppressUrlSync: false,
   lightbox: {
     entry: null,
     images: [],

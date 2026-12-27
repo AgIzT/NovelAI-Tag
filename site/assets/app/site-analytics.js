@@ -208,8 +208,9 @@ export function createSiteAnalytics({ enabled = false, host = globalThis, sample
   async function start(isCompact) {
     try {
       if (started || !allowed()) return;
+      // 独立本地版也通过 HTTP 浏览，但没有站点统计接口。不要发出探测或排队等待。
+      if (host.document?.body?.classList?.contains('local-edition') || !/^https?:$/.test(host.location?.protocol || '')) return;
       started = true;
-      if (!/^https?:$/.test(host.location?.protocol || '')) return;
       endpoint = new URL('/api/site-metrics', host.location.origin).href;
       // 采样只按本次文档掷一次。配置返回前只留起点，不注册观察器或发送。
       try {

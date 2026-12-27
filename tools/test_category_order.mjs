@@ -1,11 +1,10 @@
+import { resultFixture } from './atlas-module-fixture.mjs';
 // 目录调序与访问树：node tools/test_category_order.mjs（只使用内存夹具）
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { normalizeCategoryOrder, sortCategoryTree, sortCategoryEntries } from '../site/assets/app/category-order.js';
 import { normalizeCodex } from '../site/assets/app/data.js';
 import { state } from '../site/assets/app/state.js';
-import { parseSearchQuery, rankSearchResults } from '../site/assets/app/search.js';
-import { prepareSearchZh } from '../site/assets/app/search-zh.js';
+import { parseSearchQuery } from '../site/assets/app/search.js';
 
 globalThis.window = { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) };
 const { accessHiddenCount, invalidateAccessViewMemo, visibleTree } = await import('../site/assets/app/codex-ui.js');
@@ -118,11 +117,6 @@ assert.equal(accessHiddenCount(), entries.length);
 
 // 回放真实 applyFilter，防止只验排序 helper、却漏掉主站图片列表接线。
 {
-  const source = await readFile(new URL('../site/assets/app.js', import.meta.url), 'utf8');
-  const start = source.indexOf('export function applyFilter(');
-  const end = source.indexOf('\n/* 取消、撤销', start);
-  assert.ok(start >= 0 && end > start);
-  const body = source.slice(start, end).replace('export function', 'function');
   const items = [
     { id: 'a-1', path: ['A'], title: 'first', tags: '' },
     { id: 'b-1', path: ['B'], title: 'second', tags: '' },
@@ -130,33 +124,23 @@ assert.equal(accessHiddenCount(), entries.length);
     { id: 'b-2', path: ['B'], title: 'fourth', tags: '' },
   ];
   const tree = [leaf('B'), leaf('A')];
-  const run = ({ favorites = false, site = false, activePath = [], query = '', input = items } = {}) => {
+  const run = async ({ favorites = false, site = false, activePath = [], query = '', input = items } = {}) => {
     const model = { codex: { entries: input, tree, categoryOrder: [['B'], ['A']] },
       favoritesView: favorites, siteSearchView: site, activePath, updateFilter: '' };
     let rendered;
-    const deps = {
-      state: model, accessibleEntries: () => model.codex.entries, compileSearchState: () => parseSearchQuery(query), prepareSearchZh,
-      cancelSiteSearchObservation() {}, isHeadCodex: () => false, hurryHead() {}, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
-      listSearchDirectories: () => [], searchDirectoryOptions: () => [], virtualView: () => favorites || site,
-      matchSearchPlan: () => true, codexUpdateFilters: () => [], entryMatchesUpdateFilter: () => true,
-      filterFavoritesScope: list => list, isContentBlocked: () => false, filterFavoritesEntries: list => list,
-      sortCategoryEntries, rankSearchResults, pinFeatured: list => list, findRelatedDirectories: () => [],
-      // 单画师按画风重排（原型）：普通法典视图不进单画师分支
-      inSingleSection: () => false, selectStyleEntries: list => list, styleLocation: () => null,
-      sortStyleEntries: list => list, deduplicateStyleEntries: list => list, styleActive: () => false,
-      renderSearchExperience() {}, updateResultBar() {}, syncFavoritesView() {}, renderFavoritesRail() {},
-      renderFavoritesHeader() {}, refreshFavoriteBadges() {}, updateBlockingSummary() {},
-      renderList() { rendered = model.list.map(entry => entry.id); },
-    };
-    new Function(...Object.keys(deps), body + '\nreturn applyFilter;')(...Object.values(deps))();
+    const applyFilter = await resultFixture({
+      state: model, compileSearchState: () => parseSearchQuery(query),
+      renderList(_options, done) { rendered = model.list.map(entry => entry.id); done(); },
+    });
+    applyFilter();
     assert.equal(model.codex.entries, input, '过滤链不能重排源数组');
     return rendered;
   };
-  assert.deepEqual(run(), ['b-1', 'b-2', 'a-1', 'a-2'], '全部图片确实跟随目录顺序');
-  assert.deepEqual(run({ activePath: ['A'] }), ['a-1', 'a-2']);
-  assert.deepEqual(run({ favorites: true }), items.map(entry => entry.id), '收藏页继续沿用收藏排序');
-  assert.deepEqual(run({ site: true }), items.map(entry => entry.id), '全站搜索继续沿用跨书结果排序');
-  assert.deepEqual(run({ query: 'needle', input: [
+  assert.deepEqual(await run(), ['b-1', 'b-2', 'a-1', 'a-2'], '全部图片确实跟随目录顺序');
+  assert.deepEqual(await run({ activePath: ['A'] }), ['a-1', 'a-2']);
+  assert.deepEqual(await run({ favorites: true }), items.map(entry => entry.id), '收藏页继续沿用收藏排序');
+  assert.deepEqual(await run({ site: true }), items.map(entry => entry.id), '全站搜索继续沿用跨书结果排序');
+  assert.deepEqual(await run({ query: 'needle', input: [
     { id: 'a-exact', path: ['A'], title: 'needle', tags: '' },
     { id: 'b-prefix', path: ['B'], title: 'needle extra', tags: '' },
   ] }), ['a-exact', 'b-prefix'], '搜索相关性仍高于目录次序');

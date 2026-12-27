@@ -127,7 +127,16 @@ await blocking.link((specifier, parent) => load(new URL(specifier, parent.identi
 assert.equal(blocking.status, 'linked');
 assert.ok('mountBlocking' in blocking.namespace);
 globalThis.fetch = () => { assert.fail('offline adapters must not request online content'); };
-const [codex, actions, refresh] = await Promise.all(process.argv.slice(1).map(url => import(url)));
+const local = new Map(await Promise.all(process.argv.slice(1).map(async url => [url.split('/').at(-1), await import(url)])));
+const codex = local.get('community-codex.js');
+const actions = local.get('community-actions.js');
+const refresh = local.get('community-refresh.js');
+const hub = local.get('community-hub.js');
+const integration = local.get('community-integration.js');
+integration.setupCommunityIntegration();
+integration.syncCommunityActions();
+assert.equal(hub.communitySelection(), null);
+hub.renderCommunityHub([]);
 assert.equal(codex.COMMUNITY_CODEX_ID, 'community');
 assert.equal(codex.COMMUNITY_META.id, 'community');
 assert.ok(codex.COMMUNITY_REFRESH_MS > 0);

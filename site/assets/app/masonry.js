@@ -494,7 +494,12 @@ export function clearMasonry({ keepHeight = false } = {}) {
   }
 }
 
-export function renderList({ resetScroll = false, initialEntry = '', transition = 'none', preserveAnchor = false, anchor = null, keepPlaced = false, preparedSizes = null, deferBuffer = false } = {}) {
+export function renderList({ resetScroll = false, initialEntry = '', transition = 'none', preserveAnchor = false, anchor = null, keepPlaced = false, preparedSizes = null, deferBuffer = false } = {}, onRendered) {
+  // 退场动画可能被新筛选打断。只让真正挂上列表的那一轮通知搜索完成。
+  const draw = options => {
+    renderListNow(options);
+    onRendered?.();
+  };
   const m = $('#masonry');
   const shouldTransition = canRunFilterTransition(m, transition);
   const seq = ++filterTransitionSeq;
@@ -505,22 +510,23 @@ export function renderList({ resetScroll = false, initialEntry = '', transition 
   if (transition === 'blocking' && !interruptedFilter && m && state.placements.length && !resetScroll) {
     const reading = anchor || (preserveAnchor && window.scrollY > 0 ? captureMasonryAnchor() : null);
     renderBlockingList(m, reading, keepPlaced, preparedSizes, deferBuffer);
+    onRendered?.();
     return;
   }
 
   if (!shouldTransition) {
-    renderListNow({ resetScroll, initialEntry, forceEntry: canForceFilterEntry(transition), preserveAnchor, deferBuffer });
+    draw({ resetScroll, initialEntry, forceEntry: canForceFilterEntry(transition), preserveAnchor, deferBuffer });
     return;
   }
 
   if (!isNearFilterTop()) {
-    renderListNow({ resetScroll, initialEntry, forceEntry: true, preserveAnchor });
+    draw({ resetScroll, initialEntry, forceEntry: true, preserveAnchor });
     return;
   }
 
   const nodes = [...state.nodes.values()].filter(node => node.isConnected);
   if (!nodes.length) {
-    renderListNow({ resetScroll, initialEntry, forceEntry: true, preserveAnchor });
+    draw({ resetScroll, initialEntry, forceEntry: true, preserveAnchor });
     return;
   }
 
@@ -540,7 +546,7 @@ export function renderList({ resetScroll = false, initialEntry = '', transition 
     filterTransitionTimer = 0;
     if (seq !== filterTransitionSeq) return;
     m.classList.remove('is-filtering');
-    renderListNow({ resetScroll, initialEntry, forceEntry: true, preserveAnchor });
+    draw({ resetScroll, initialEntry, forceEntry: true, preserveAnchor });
   }, maxDelay + FILTER_EXIT_MS + FILTER_EXIT_PAD_MS);
 }
 

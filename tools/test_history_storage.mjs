@@ -93,8 +93,13 @@ try {
   assert.equal(
     historyModule.recentEntryForBrowse({ codexId: 'test-codex', entryId: 'same-id', favoritesView: true })?.title,
     'Other book',
-    '收藏视图只记了入口法典，按词条 ID 取最近一条',
+    '旧收藏快照只记了入口法典，提示卡按词条 ID 取最近一条',
   );
+  for (const view of ['favoritesView', 'siteSearchView']) {
+    const snapshot = { codexId: 'other-codex', entrySource: 'test-codex', entryId: 'same-id', [view]: true };
+    assert.equal(historyModule.recentEntryForBrowse(snapshot)?.title, 'Right book', '新快照只认词条的来源书');
+    assert.equal(historyModule.recentEntryForBrowse({ ...snapshot, entrySource: 'removed' }), null);
+  }
   state.codexes.pop();
   state.browseCodex = null;
   state.recentEntries = [];
@@ -217,7 +222,6 @@ try {
   assert.strictEqual(state.lastBrowse, beforeSuppressedPagehide);
 
   // 并册后：继续浏览与最近浏览的同书快速路径、跨书加载路径都保留原来源。
-  state.suppressUrlSync = true;
   const merged = {
     id: 'artist_nai45_personal', aliases: ['artist_nai45_strings'], title: '合并画师词典',
     tree: [{ name: '画风组词典', children: [{ name: 'W.O.F_画风', children: [] }] }],

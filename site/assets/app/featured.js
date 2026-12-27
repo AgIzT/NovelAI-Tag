@@ -109,6 +109,6 @@ export function isPlainFeaturedVisit() {
     if (key !== 'c' || value !== FEATURED_CODEX_ID) return false;
     named = true;
   }
-  // 所长生日那几天，不带书名的直接进站落在所长的书上（app.js），不是这本
+  // 所长生日那几天，不带书名的直接进站落在所长的书上（startup.js），不是这本
   return named || !isBirthday();
 }

@@ -115,6 +115,10 @@ async function fetchStyleData(path, timeoutMs = REQUEST_TIMEOUT_MS, controller =
   }
 }
 
+export function startBookStyles(meta, signal) {
+  return supportsArtistStyles(meta) ? loadArtistStyles({ timeoutMs: 25000, signal }) : null;
+}
+
 export function loadArtistStyles({ timeoutMs = REQUEST_TIMEOUT_MS, signal } = {}) {
   if (signal?.aborted) return Promise.resolve(null);
   if (styles && !styles.partial) return Promise.resolve(styles);

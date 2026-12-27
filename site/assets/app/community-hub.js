@@ -110,13 +110,12 @@ function models(entry) {
 
 const ALL_LOCAL = 'local'; // 网址里的 model=local：全部本地模型
 const modelFilterLabel = value => (value === ALL_LOCAL ? LOCAL_UNKNOWN : modelChoiceLabel(value));
-function matchesModel(entry) {
+function matchesModel(entry, model) {
   const found = models(entry);
-  return filters.model === ALL_LOCAL ? [...found].some(isLocalModel) : found.has(filters.model);
+  return model === ALL_LOCAL ? [...found].some(isLocalModel) : found.has(model);
 }
 
-function randomOrder(id) {
-  let value = seed;
+function randomOrder(id, value) {
   for (const ch of String(id)) value = Math.imul(value ^ ch.charCodeAt(0), 16777619);
   return value >>> 0;
 }
@@ -304,17 +303,9 @@ function hasActiveHubFilter({ ignoreParams = false } = {}) {
   );
 }
 
-function currentFeaturedPick(entries) {
+function currentFeaturedPick(entries, day = Math.floor(Date.now() / 86400000)) {
   const picks = entries.filter(e => e.featured && e.image).sort((a, b) => a.id.localeCompare(b.id));
-  return picks.length ? picks[Math.floor(Date.now() / 86400000) % picks.length] : null;
-}
-
-function activeSpotlightEntry(entries, { hasActiveSearch = false } = {}) {
-  if (filters.sort !== 'latest' || hasActiveHubFilter() || hasActiveSearch || state.query || state.searchFilterValues?.length || state.activePath?.length) {
-    return null;
-  }
-  const featured = currentFeaturedPick(entries);
-  return featured && (!filters.params || hasVerifiedParams(featured)) ? featured : null;
+  return picks.length ? picks[day % picks.length] : null;
 }
 
 function syncMobileSubmitHost() {
@@ -342,36 +333,41 @@ function syncMobileSubmitHost() {
   focused?.focus?.({ preventScroll: true });
 }
 
-function communityScope(entries) {
+// 在筛选之前校正分区和路由。范围、排序和今日精选使用同一份选择，计算期间不重新读取界面。
+export function communitySelection(collection = state.codex?.entries || []) {
   settleZone();
   if (active) normalizeHubFilters();
-  const collection = state.codex?.entries || entries;
-  const received = filters.author && filters.received
-    ? receivedWorks(collection.filter(e => zoneOf(e) === zone && communityAuthorKey(e) === filters.author)) : null;
-  return entries.filter(entry => zoneOf(entry) === zone &&
-    (!filters.category || entry.path.includes(filters.category)) &&
-    (!filters.tag || entry.communityTags?.includes(filters.tag)) &&
-    (received ? received.has(entry.communityId) : !filters.author || communityAuthorKey(entry) === filters.author) &&
-    (!filters.model || matchesModel(entry)) &&
-    (!filters.artist || names(entry).has(filters.artist)) &&
-    (!filters.topic || entry.communityTags?.includes(filters.topic)) &&
-    (!filters.params || hasVerifiedParams(entry)) &&
-    (filters.sort !== 'featured' || isFeaturedPick(entry)));
+  const selected = { ...filters };
+  const section = zone;
+  const received = selected.author && selected.received
+    ? receivedWorks(collection.filter(e => zoneOf(e) === section && communityAuthorKey(e) === selected.author)) : null;
+  const scope = entries => entries.filter(entry => zoneOf(entry) === section &&
+    (!selected.category || entry.path.includes(selected.category)) &&
+    (!selected.tag || entry.communityTags?.includes(selected.tag)) &&
+    (received ? received.has(entry.communityId) : !selected.author || communityAuthorKey(entry) === selected.author) &&
+    (!selected.model || matchesModel(entry, selected.model)) &&
+    (!selected.artist || names(entry).has(selected.artist)) &&
+    (!selected.topic || entry.communityTags?.includes(selected.topic)) &&
+    (!selected.params || hasVerifiedParams(entry)) &&
+    (selected.sort !== 'featured' || isFeaturedPick(entry)));
+
+  const ordering = {
+    sort: selected.sort, seed, day: Math.floor(Date.now() / 86400000),
+    defaultStream: selected.sort === 'latest' && !hasActiveHubFilter() && !state.activePath?.length,
+    searching: Boolean(state.query || state.searchFilterValues?.length),
+  };
+  return { scope, order: (entries, searching) => orderCommunityEntries(entries, ordering, searching) };
 }
 
-export function filterCommunityEntries(entries, codexId, options = {}) {
-  if (codexId !== 'community') return entries;
-  const list = options.scoped ? entries : communityScope(entries);
-  if (options.scopeOnly) return list;
-  renderHub(list);
-  if (filters.sort === 'likes') list.sort((a,b) => b.likeCount - a.likeCount || newest(a,b));
-  else if (filters.sort === 'featured') list.sort((a,b) => featuredTime(b) - featuredTime(a) || newest(a,b));
-  else if (filters.sort === 'random') list.sort((a,b) => randomOrder(a.id) - randomOrder(b.id) || newest(a,b));
+function orderCommunityEntries(entries, { sort, seed, day, defaultStream, searching }, hasActiveSearch = false) {
+  const list = entries.slice();
+  if (sort === 'likes') list.sort((a,b) => b.likeCount - a.likeCount || newest(a,b));
+  else if (sort === 'featured') list.sort((a,b) => featuredTime(b) - featuredTime(a) || newest(a,b));
+  else if (sort === 'random') list.sort((a,b) => randomOrder(a.id, seed) - randomOrder(b.id, seed) || newest(a,b));
   else list.sort(newest);
-  const hasHubFilter = hasActiveHubFilter();
-  if (filters.sort === 'latest' && !hasHubFilter && !options.hasActiveSearch && !state.activePath?.length) {
+  if (defaultStream && !hasActiveSearch) {
     const interleaved = interleaveLatestByAuthor(list);
-    const spot = activeSpotlightEntry(list, options);
+    const spot = !searching && currentFeaturedPick(list, day);
     if (spot && interleaved.length > 1) {
       const idx = interleaved.findIndex(item => item.id === spot.id);
       if (idx >= 0 && idx < interleaved.length - 1) {
@@ -383,6 +379,16 @@ export function filterCommunityEntries(entries, codexId, options = {}) {
   }
   return list;
 }
+
+export function filterCommunityEntries(entries, codexId, options = {}) {
+  if (codexId !== 'community') return entries;
+  const selection = communitySelection(state.codex?.entries || entries);
+  const list = options.scoped ? entries : selection.scope(entries);
+  return options.scopeOnly ? list : selection.order(list, options.hasActiveSearch);
+}
+
+// 等主列表提交后再更新绘集面板，排序计算不再触碰 DOM。
+export { renderHub as renderCommunityHub };
 
 function visibleEntry(entry) {
   return entry && !isEntryAccessBlocked(entry) && !isContentBlocked(entry);

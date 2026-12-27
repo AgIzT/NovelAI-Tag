@@ -347,6 +347,18 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn("verify_performance", runner.PROFILES["ci"], "private browser replay stays local")
         self.assertIn("audit_entrypoints", runner.PROFILES["windows"])
 
+    def test_browse_and_result_checks_keep_their_runtime_inputs(self):
+        ci = {check.id: check for check in runner.selected_checks("ci")}
+        for name in ("browse_state", "view_results"):
+            self.assertIn(name, runner.PROFILES["quick"])
+            self.assertIn(name, ci)
+        for name in ("category_order", "artist_style", "history_resume", "atlas_access_runtime", "community_refresh",
+                     "codex_view_restore", "site_metrics_hooks", "site_search_observation", "frontend_loading_recovery"):
+            self.assertIn("tools/atlas-module-fixture.mjs", ci[name].inputs)
+        self.assertIn("site/assets/app/search-results.js", ci["category_order"].inputs)
+        self.assertIn("site/assets/app/history-route.js", ci["history_resume"].inputs)
+        self.assertIn("site/assets/app/virtual-views.js", ci["community_refresh"].inputs)
+
     def test_ci_keeps_previously_manual_regressions_and_vm_flags(self):
         selected = {check.id: check for check in runner.selected_checks("ci")}
         self.assertTrue({"render_ui", "tag_relay_cache", "tag_relay_compose", "tag_relay_rollback", "storage_fence", "codex_matching",

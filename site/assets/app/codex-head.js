@@ -2,7 +2,7 @@
    tools/build_codex_heads.mjs 按各分级的真实显示顺序切出这一份，并带上整本的目录、条数和更新批次计数，
    所以补齐前后目录、数字和已显示的卡片都不变，后面的词条只往下接。
 
-   未到齐的书带 codex._head，界面据此说明还在加载；到齐后由 app.js 的 land 换成整本。
+   未到齐的书带 codex._head，界面据此说明还在加载；到齐后由 book-loading.js 的 landWholeBook 换成整本。
    本模块不碰列表与目录的渲染，只管读开头、什么时候读整本、失败重试，以及把两份数据接起来。 */
 
 import { state } from './state.js';

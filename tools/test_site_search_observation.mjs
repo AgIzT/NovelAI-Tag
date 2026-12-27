@@ -1,8 +1,13 @@
+import { virtualViewsFixture, bookNavigationFixture, resultFixture, searchControllerFixture } from './atlas-module-fixture.mjs';
+import { createViewNavigation } from '../site/assets/app/view-navigation.js';
+import { createBrowseState } from '../site/assets/app/browse-state.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createSiteAnalytics } from '../site/assets/app/site-analytics.js';
 import { prepareSearchZh } from '../site/assets/app/search-zh.js';
 import { parseSearchQuery } from '../site/assets/app/search.js';
+import { encodePathCode } from '../site/assets/app/path-code.js';
+import { createSearchState } from '../site/assets/app/search-state.js';
 import { waitForConsumer } from '../site/assets/app/view-work.js';
 
 function fixture() {
@@ -105,30 +110,123 @@ function between(text, start, end) {
   return text.slice(left, right);
 }
 function bindFunction(text, deps) {
+  if (deps.state) deps = { ...createSearchState(deps.state), ...deps };
   return new Function(...Object.keys(deps), `return (${text.replace(/^export /, '')});`)(...Object.values(deps));
 }
 
 const app = await source('app.js');
 const ui = await source('app/ui.js');
-const applyBody = between(app, 'export async function applySearch(', '\nfunction searchDirectoryOptions(');
-const filterBody = between(app, 'export function applyFilter(', '\n/* 取消、撤销');
-const observedBody = between(app, 'async function applyObservedSearch(', '\nexport async function applySearch(');
 function filterDependencies(state, plan, analytics) {
   return {
-    state, accessibleEntries: () => state.codex.entries, cancelSiteSearchObservation: () => analytics.cancelSearch(), compileSearchState: () => plan,
-    prepareSearchZh,
-    isHeadCodex: () => false, hurryHead() {}, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
-    listSearchDirectories: () => [], searchDirectoryOptions: () => [], virtualView: () => state.siteSearchView || state.favoritesView,
-    matchSearchPlan: () => true, codexUpdateFilters: () => [], entryMatchesUpdateFilter: () => true,
-    filterFavoritesScope: value => value, isContentBlocked: () => false, filterFavoritesEntries: value => value,
-    sortCategoryEntries: value => value,
-    rankSearchResults: value => value, pinFeatured: value => value, findRelatedDirectories: () => [],
-    // 单画师按画风重排（原型）：普通法典视图不进单画师分支
-    inSingleSection: () => false, selectStyleEntries: list => list, styleLocation: () => null,
-    sortStyleEntries: list => list, deduplicateStyleEntries: list => list, styleActive: () => false,
-    renderSearchExperience() {}, updateResultBar() {}, syncFavoritesView() {}, renderFavoritesRail() {},
-    renderFavoritesHeader() {}, refreshFavoriteBadges() {}, renderList() {}, updateBlockingSummary() {},
+    state, compileSearchState: () => plan,
+    cancelSiteSearchObservation: () => analytics.cancelSearch(),
   };
+}
+
+// 改选后若取消，原查询仍需要译名补算。换页、改词或输入草稿后则不能再补。
+for (const action of ['cancel', 'replace', 'edit', 'draft']) {
+  const state = { codex: { id: 'a', entries: [{ id: 'match', tags: 'cat' }] }, searchScope: 'codex',
+    activePath: [], query: '猫', searchFilterValues: [] };
+  const navigation = createViewNavigation();
+  const input = { value: state.query };
+  let resolve, ready = false;
+  const pending = new Promise(done => { resolve = done; });
+  const events = [];
+  const apply = await resultFixture({
+    state, viewNavigation: navigation, window: { scrollY: 0 }, $: () => input,
+    prepareSearchZh: () => ready ? { translated: new Map([['猫', ['cat']]]) } : { pending },
+  });
+  apply({ onSearchSettled: result => events.push(result) });
+  assert.equal(events[0].pending, true);
+  assert.deepEqual(state.list, []);
+  const request = navigation.begin({ id: 'b' });
+  if (action === 'replace') state.codex = { id: 'b', entries: [] };
+  if (action === 'edit') createSearchState(state).compileSearchState('dog');
+  if (action === 'draft') input.value = 'dog';
+  if (action === 'cancel') request.controller.abort();
+  else request.finish();
+  ready = true;
+  resolve();
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(state.list.map(entry => entry.id), action === 'cancel' ? ['match'] : [], action);
+  assert.equal(events.length, action === 'cancel' ? 2 : 1, action);
+  if (action === 'cancel') assert.equal(events.at(-1).hasResults, true);
+}
+
+// 失败的来源可能含唯一命中。已就绪的另一册仍能独立判断目录已改名或不可访问。
+for (const cause of ['pending', 'missing', 'ready', 'community', 'complete']) {
+  const pathCode = encodePathCode(['Group']);
+  const state = { siteSearchView: true, activePath: [], query: '', searchScope: 'site',
+    searchFilterValues: ['dir:' + (cause === 'community' ? 'community' : 'a') + ':' + pathCode],
+    codex: { id: 'site-search', view: 'site-search', entries: [],
+      _siteSearchComplete: cause === 'complete', _siteSearchPendingSources: Number(cause === 'pending'),
+      _siteSearchFailedSources: Number(!['complete', 'pending'].includes(cause)),
+      communityStamp: cause === 'community' ? 'unavailable' : '',
+      _sourceDirectoryTrees: [{ codexId: cause === 'ready' ? 'a' : cause === 'community' ? 'community' : 'b' }] } };
+  const statuses = [], results = [];
+  const f = fixture(); await f.analytics.start();
+  const observer = f.analytics.beginSearch();
+  const apply = await resultFixture({ state, renderSearchStatus: value => statuses.push(value) });
+  apply({ onSearchSettled(value) { results.push(value); observer(value); } });
+  const invalid = ['ready', 'complete'].includes(cause);
+  assert.deepEqual(state.searchPlan.issues.map(issue => issue.code), invalid ? ['directory_unavailable'] : [], cause);
+  assert.equal(results[0].valid, !invalid, cause);
+  if (cause === 'pending') assert.equal(statuses.at(-1).pending, true);
+  if (cause === 'missing' || cause === 'community') {
+    assert.ok(statuses.at(-1).actions.some(action => action.id === 'reload-site-search'), cause);
+  }
+  await f.tick(900); await f.analytics.flush();
+  assert.deepEqual(f.events(), [], cause + ' must not count as a confirmed empty result');
+  f.analytics.stop();
+}
+
+// 收藏键都能读到，也不能用不完整的来源目录判定筛选条件错误。
+for (const source of ['a', 'community']) {
+  for (const partial of [true, false]) {
+    const state = { favoritesView: true, activePath: [], query: '', searchScope: 'codex',
+      searchFilterValues: ['dir:' + source + ':' + encodePathCode(['Group'])],
+      codex: { id: 'favorites', view: 'favorites', entries: [], _favoritesFailedCount: 0,
+        _sourceDirectoryTrees: [{ codexId: source, partial }, { codexId: 'other', partial: true }] } };
+    const results = [], statuses = [];
+    const apply = await resultFixture({ state, renderSearchStatus: status => statuses.push(status) });
+    apply({ onSearchSettled: value => results.push(value) });
+    assert.equal(state.searchPlan.hasErrors, !partial);
+    if (partial) {
+      assert.equal(results[0].failed, true);
+      assert.doesNotMatch(statuses.at(-1).message, /0 条图片结果|查询条件有误/);
+    }
+  }
+}
+
+// 无法读取整个绘集、译名或最后一本时，不能上报已确认的零命中。正常查空和有命中的部分结果分别保留原语义。
+for (const cause of ['community', 'translation', 'failed', 'partial-hit', 'empty']) {
+  const site = ['failed', 'partial-hit'].includes(cause);
+  const state = { siteSearchView: site, activePath: [], query: 'cat', searchScope: site ? 'site' : 'codex',
+    searchFilterValues: [], codex: { id: cause === 'community' ? 'community' : site ? 'site-search' : 'a',
+      entries: cause === 'partial-hit' ? [{ id: 'one', title: 'cat' }] : [],
+      communityStamp: cause === 'community' ? 'unavailable' : '', _siteSearchFailedSources: Number(site),
+      _siteSearchComplete: !site } };
+  const f = fixture(); await f.analytics.start();
+  const apply = await resultFixture({ state, prepareSearchZh: () => cause === 'translation' ? { failed: true } : null });
+  apply({ onSearchSettled: f.analytics.beginSearch() });
+  await f.tick(900); await f.analytics.flush();
+  assert.deepEqual(f.events(), cause === 'empty' ? [{ name: 'search_empty', detail: 'codex' }]
+    : cause === 'partial-hit' ? [{ name: 'search_success', detail: 'site' }] : [], cause);
+  f.analytics.stop();
+}
+
+for (const site of [true, false]) {
+  const state = { siteSearchView: site, activePath: [], query: 'cat', searchScope: site ? 'site' : 'codex',
+    searchFilterValues: [], codex: site
+      ? { id: 'site-search', view: 'site-search', entries: [], _siteSearchComplete: false, _siteSearchFailedSources: 0 }
+      : { id: 'community', dataSource: 'community', dataNotice: 'partial', entries: [{ title: 'dog' }] } };
+  const statuses = [], results = [];
+  const apply = await resultFixture({ state, renderSearchStatus: status => statuses.push(status),
+    communitySelection: () => ({ scope: list => list, order: list => list }) });
+  apply({ onSearchSettled: value => results.push(value) });
+  assert.equal(results.at(-1).failed, true, '部分来源可用时不能确认查空');
+  assert.doesNotMatch(statuses.at(-1)?.message || '', /0 条图片结果/);
+  if (site) assert.ok(statuses.at(-1).actions.some(action => action.id === 'reload-site-search'));
 }
 
 // 收藏中的慢书可能含有唯一命中。慢于统计窗口也不能显示或记录假零结果。
@@ -143,10 +241,8 @@ for (const delay of [500, 900]) {
     renderSearchStatus: v => statuses.push(v), splitSearchPhrases: () => '', COMMUNITY_CODEX_ID: 'community',
     installRefreshedCodex: next => { state.codex = next; },
     notifyCodexDataStatus() {}, reconcileCommunityView: view => view };
-  deps.renderSearchExperience = bindFunction(between(app, 'function renderSearchExperience(', '\nlet searchFeed ='), deps);
-  const applyFilter = bindFunction(filterBody, deps);
-  const update = bindFunction(between(app, 'function updateFavoriteSources(', '\nexport async function openFavoritesView('),
-    { ...deps, applyFilter });
+  const applyFilter = await resultFixture(deps);
+  const { updateFavoriteSources: update } = await virtualViewsFixture({ ...deps, applyFilter });
   applyFilter({ onSearchSettled: f.analytics.beginSearch() });
   assert.equal(statuses.at(-1)?.pending, true);
   await f.tick(delay); await f.analytics.flush();
@@ -156,6 +252,94 @@ for (const delay of [500, 900]) {
   assert.equal(statuses.at(-1), null);
   assert.deepEqual(f.events(), [{ name: 'search_success', detail: 'favorites' }]);
   f.analytics.stop();
+}
+
+// 全站首查仍在准备时，收藏先补进另一条卡片。取消后显示最新收藏，不残留未落地的词与筛选。
+{
+  const state = { codex: { id: 'favorites', view: 'favorites', entries: [{ id: 'cat', title: 'cat' }] },
+    favoritesView: true, activePath: [], query: '', searchFilterValues: [], searchScope: 'site' };
+  const search = createSearchState(state);
+  const apply = await resultFixture({ state, ...search });
+  apply();
+  search.compileSearchState('dog', ['title:dog'], { preparing: true });
+  state.codex = { ...state.codex, entries: [...state.codex.entries, { id: 'fox', title: 'fox' }] };
+  apply({ transition: 'blocking', updatingSources: true });
+  assert.deepEqual(state.list.map(item => item.id), ['cat', 'fox']);
+  assert.equal(search.requestedSearch().query, 'dog');
+  search.discardPreparedSearch();
+  assert.equal(state.query, '');
+  assert.deepEqual(state.searchFilterValues, []);
+}
+
+// 切换权限后只重启首批未完成的查询。原调用者要等新的结果，不能提前结算首条搜索历史。
+for (const favoritesView of [true, false]) {
+  const codex = { id: favoritesView ? 'favorites' : 'a' };
+  const state = { codex, browseCodex: { id: 'a' }, query: 'dog', favoritesView, searchFilterValues: [],
+    activePath: [], searchScope: 'site', siteSearchView: false };
+  const requests = [], committed = [];
+  const search = createSearchState(state);
+  search.setSearchScope('site');
+  search.compileSearchState(state.query);
+  const deps = {
+    state, ...search, viewNavigation: createViewNavigation(), $: () => ({ value: state.query }),
+    prepareSearchZh: () => null, prepareAccessView: async () => null, stopFavoritesLoad() {},
+    reconcileCommunityView: view => view,
+    startSiteSearchFeed() {
+      const gate = Promise.withResolvers();
+      const feed = {
+        current: () => !feed.stopped, ready: gate.promise,
+        stop() { feed.stopped = true; gate.resolve(null); },
+        publish() { gate.resolve(feed.latest = { id: 'site-search', _siteSearchComplete: true, entries: [{ id: 'hit' }] }); },
+      };
+      requests.push(feed);
+      return feed;
+    },
+    openSiteSearchView: async options => { committed.push(options); state.siteSearchView = true; },
+    cancelSiteSearchObservation() {}, refreshOpenOrganize() {}, invalidateAccessViewMemo() {}, isCodexLocked: () => false, tryDeferredCommunityDetail() {},
+    renderTree() {}, renderCodexHeader() {}, applyFilter() {}, syncUrlState() {},
+  };
+  const controller = await searchControllerFixture(deps);
+  const nav = await bookNavigationFixture({ ...deps, ...controller });
+  let finished = false;
+  const pending = controller.applyInteractiveSearch({ historyMode: 'push', sessionId: 'first' }).then(() => { finished = true; });
+  assert.equal(requests.length, 1);
+  nav.refreshAccessView({ revoked: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(requests[0].stopped && !finished);
+  assert.equal(requests.length, 2);
+  requests[1].publish();
+  await pending;
+  assert.equal(committed.length, 1);
+  assert.equal(committed[0].historyMode, 'push');
+  assert.equal(committed[0].sessionId, 'first');
+  assert.deepEqual(committed[0].snapshot.entries, [{ id: 'hit' }]);
+}
+
+// 不需要下载的本书和已齐全站也可能仍在计算。后来点选收藏时，让收藏先落地或取消。
+for (const site of [false, true]) for (const cancel of [false, true]) {
+  const state = { codex: { id: site ? 'site-search' : 'a', _siteSearchComplete: true }, siteSearchView: site,
+    query: '', searchScope: site ? 'site' : 'codex', searchFilterValues: [] };
+  const search = createSearchState(state);
+  search.compileSearchState('dog', [], { preparing: true });
+  const viewNavigation = createViewNavigation();
+  const ready = Promise.withResolvers();
+  const events = [];
+  const controller = await searchControllerFixture({
+    state, ...search, viewNavigation, window: { scrollY: 0 }, $: () => ({ value: 'dog' }),
+    prepareSearchZh: () => null, prepareAccessView: () => ready.promise,
+    stopFavoritesLoad() { events.push('stop'); }, cancelSiteSearchObservation() {},
+    applyFilter() { events.push('list'); }, syncUrlState() { events.push('history'); },
+  });
+  const loading = controller.applyInteractiveSearch({ historyMode: 'push' });
+  const opening = viewNavigation.begin({ id: 'favorites' });
+  ready.resolve(null);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['stop'], '收藏尚未决时，旧搜索不得提前发布');
+  if (cancel) opening.controller.abort();
+  else { controller.cancelInteractiveSearch(); opening.finish(); }
+  await loading;
+  assert.deepEqual(events, cancel ? ['stop', 'list', 'history'] : ['stop']);
+  assert.equal(state.query, cancel ? 'dog' : '');
 }
 
 // The search box can change before the older request has even entered the site view.
@@ -171,7 +355,7 @@ for (const keepBook of [true, false]) {
     complete: new Promise(() => {}),
   };
   const deps = {
-    state, parseSearchQuery, prepareSearchZh: () => null, hasActiveSearchState: () => true,
+    state, viewNavigation: createViewNavigation(), ...createSearchState(state), parseSearchQuery, prepareSearchZh: () => null,
     $: () => ({ value: state.query, textContent: message, classList: {
       add: value => classes.add(value), remove: value => classes.delete(value),
     } }),
@@ -187,12 +371,15 @@ for (const keepBook of [true, false]) {
     },
     recordSiteEvent() { assert.fail('unexpected search error'); },
   };
-  const actions = new Function(...Object.keys(deps), `
-    let codexLoadSeq = 1, pendingCodexLoad = null;
-    ${between(app, 'let searchFeed = null;', '\nexport function applyFilter(')}
-    return { run: applyInteractiveSearch, choose(settled) { pendingCodexLoad = { seq: ++codexLoadSeq, settled }; },
-      complete(changed) { if (changed) cancelInteractiveSearch(); pendingCodexLoad = null; } };
-  `)(...Object.values(deps));
+  const controller = await searchControllerFixture(deps);
+  const actions = {
+    run: controller.applyInteractiveSearch,
+    choose(settled) {
+      const pending = deps.viewNavigation.begin({ id: 'another' });
+      settled.then(pending.finish);
+    },
+    complete(changed) { if (changed) controller.cancelInteractiveSearch(); },
+  };
   let cancelled = false;
   actions.run({ waitForSources: true }).then(() => { cancelled = true; });
   assert.ok(skeleton && classes.has('is-restoring-search') && message);
@@ -218,12 +405,12 @@ for (const keepBook of [true, false]) {
   const f = fixture(); await f.analytics.start();
   const state = { codex: { entries: [], _siteSearchPendingSources: 1 }, siteSearchView: true,
     activePath: [], updateFilter: '', searchScope: 'site' };
-  const filter = bindFunction(filterBody, filterDependencies(state, parseSearchQuery('cat'), f.analytics));
+  const filter = await resultFixture(filterDependencies(state, parseSearchQuery('cat'), f.analytics));
   const onSearchSettled = f.analytics.beginSearch();
   filter({ onSearchSettled });
   await f.tick(900); await f.analytics.flush();
   assert.deepEqual(f.events(), [], 'no zero-result event while a source is still pending');
-  state.codex = { entries: [{}], _siteSearchComplete: true };
+  state.codex = { entries: [{ id: 'cat', title: 'cat' }], _siteSearchComplete: true };
   filter({ onSearchSettled });
   await f.tick(900); await f.analytics.flush();
   assert.deepEqual(f.events(), [{ name: 'search_success', detail: 'site' }]);
@@ -233,13 +420,14 @@ for (const keepBook of [true, false]) {
 for (const scope of ['codex', 'site', 'favorites']) {
   const f = fixture(); await f.analytics.start();
   const plan = { hasActiveSearch: true, hasErrors: false, filters: [], positiveTerms: [] };
-  const state = { codex: { entries: [{}] }, favoritesView: scope === 'favorites', siteSearchView: scope === 'site', activePath: [], updateFilter: '', searchScope: scope };
-  const filter = bindFunction(filterBody, filterDependencies(state, plan, f.analytics));
-  const apply = bindFunction(applyBody, {
+  const state = { codex: { entries: [{}] }, favoritesView: scope === 'favorites', siteSearchView: scope === 'site', activePath: [],
+    query: 'cat', searchFilterValues: [], updateFilter: '', searchScope: scope === 'codex' ? 'codex' : 'site' };
+  const filter = await resultFixture(filterDependencies(state, plan, f.analytics));
+  const { applyObservedSearch: observed } = await searchControllerFixture({
+    beginSiteSearchObservation: () => f.analytics.beginSearch(),
     state, window: { scrollY: 0 }, cancelSiteSearchObservation: () => f.analytics.cancelSearch(),
-    hasActiveSearchState: () => true, applyFilter: filter, syncUrlState() {}, historyModeFor: () => 'replace',
+    applyFilter: filter, syncUrlState() {},
   });
-  const observed = bindFunction(observedBody, { beginSiteSearchObservation: () => f.analytics.beginSearch(), applySearch: apply });
   await observed(); await f.tick(800); await f.analytics.flush();
   assert.deepEqual(f.events(), [{ name: 'search_success', detail: scope }], 'real search/filter bodies preserve scope and valid completion');
   f.analytics.stop();
@@ -248,36 +436,37 @@ for (const scope of ['codex', 'site', 'favorites']) {
 {
   const f = fixture(); await f.analytics.start();
   const plan = { hasActiveSearch: true, hasErrors: false, filters: [], positiveTerms: [] };
-  const state = { codex: { entries: [] }, favoritesView: false, siteSearchView: false, searchScope: 'site', active: true, activePath: [], updateFilter: '' };
-  const filter = bindFunction(filterBody, filterDependencies(state, plan, f.analytics));
+  const state = { codex: { entries: [] }, favoritesView: false, siteSearchView: false, searchScope: 'site',
+    query: 'cat', searchFilterValues: [], activePath: [], updateFilter: '' };
+  const filter = await resultFixture(filterDependencies(state, plan, f.analytics));
   const pending = [];
   let renders = 0;
   const deps = {
     state, window: { scrollY: 0 }, cancelSiteSearchObservation: () => f.analytics.cancelSearch(),
-    pendingCodexLoad: null, stopFavoritesLoad() {}, cancelInteractiveSearch() {}, cancelCodexSwitch() {}, virtualView: () => state.siteSearchView, invalidateOrganizeRequest() {},
+    viewNavigation: createViewNavigation(), SITE_SEARCH_CODEX_ID: 'site-search', stopFavoritesLoad() {}, cancelInteractiveSearch() {}, cancelCodexSwitch() {}, virtualView: () => state.siteSearchView, invalidateOrganizeRequest() {},
     parseSearchQuery, prepareSearchZh, prepareViewBaseCodex: async () => state.codex,
     syncCommunityBrowseCodex() {}, reconcileCommunityView: codex => codex,
-    normalizeCodexRoutePath: () => [], commitCodexView: (_seq, _options, render) => render(),
+    ...createBrowseState(state), commitCodexView: (_seq, _options, render) => render(),
     showSkeleton() {}, hideSkeleton() {}, setLoading() {}, clearMasonry() {}, setOnlyFavControl() {},
     buildSiteSearchCodex: () => new Promise(resolve => pending.push(resolve)),
-    siteSearchStillWanted: () => state.searchScope === 'site' && state.active,
+    prepareFilter: async () => null, shouldSearchSite: createSearchState(state).shouldSearchSite,
     runCodexViewTransition: async (seq, render) => render(), replaceSkeleton: (seq, render) => render(),
     renderCodexView(codex, seq, args) {
       renders++;
       state.codex = codex;
-      args.enterView();
+      state.siteSearchView = true;
+      args.onEnter?.();
       filter({ onSearchSettled: args.options.onSearchSettled });
     },
     recordSiteEvent() { assert.fail('no data error expected'); },
   };
-  const openBody = between(app, 'export async function openSiteSearchView(', '\nexport function exitSiteSearchView(');
-  const open = new Function(...Object.keys(deps), `let codexLoadSeq = 0; return (${openBody.replace(/^export /, '')});`)(...Object.values(deps));
-  const apply = bindFunction(applyBody, {
+  const { openSiteSearchView: open } = await virtualViewsFixture(deps);
+  const { applySearch: apply, applyObservedSearch: observed } = await searchControllerFixture({
+    beginSiteSearchObservation: () => f.analytics.beginSearch(),
     state, window: { scrollY: 0 }, cancelSiteSearchObservation: () => f.analytics.cancelSearch(),
-    hasActiveSearchState: () => state.active, openSiteSearchView: open, applyFilter: filter,
+    openSiteSearchView: open, applyFilter: filter,
     syncUrlState() {}, historyModeFor: () => 'replace',
   });
-  const observed = bindFunction(observedBody, { beginSiteSearchObservation: () => f.analytics.beginSearch(), applySearch: apply });
   const old = observed();
   await Promise.resolve();
   const latest = observed();
@@ -305,12 +494,12 @@ for (const operation of ['raw-search', 'raw-results', 'invalid-results']) {
   const f = fixture(); await f.analytics.start();
   const plan = { hasActiveSearch: true, hasErrors: false, filters: [], positiveTerms: [] };
   const state = { codex: { entries: [{}] }, favoritesView: false, siteSearchView: false, activePath: [], updateFilter: '' };
-  const filter = bindFunction(filterBody, filterDependencies(state, plan, f.analytics));
+  const filter = await resultFixture(filterDependencies(state, plan, f.analytics));
   const settle = f.analytics.beginSearch();
   filter({ onSearchSettled: settle });
   await f.tick(799);
   if (operation === 'raw-search') {
-    const apply = bindFunction(applyBody, {
+    const { applySearch: apply } = await searchControllerFixture({
       state, window: { scrollY: 0 }, cancelSiteSearchObservation: () => f.analytics.cancelSearch(),
       applyFilter: filter, syncUrlState() {}, historyModeFor: () => 'replace',
     });
@@ -337,8 +526,7 @@ for (const operation of ['raw-search', 'raw-results', 'invalid-results']) {
   const body = text.trim().replace(/^const applySearchConditions = /, '').replace(/;$/, '');
   const clear = bindFunction(body, {
     awaitingBook: false,
-    state, window: { scrollY: 0 }, searchIsActive: () => Boolean(state.query),
-    compileSearchState(query) { state.query = query; return { hasActiveSearch: Boolean(query) }; },
+    state, window: { scrollY: 0 },
     searchInput: { value: state.query }, updateSearchClear() {},
     searchHistoryIntent: { begin: () => ({ needsInitialHistory: false, layered: false, historyMode: 'replace' }) },
     mobileQuery: { matches: false }, topHistoryLayerId: () => '',
@@ -356,24 +544,21 @@ for (const operation of ['raw-search', 'raw-results', 'invalid-results']) {
 
 // Execute navigation entry bodies until their first existing business operation.
 // A sentinel avoids loading content or changing routes while proving early cancellation.
-for (const [start, end] of [
-  ['export async function loadCodex(', '\n/* 换书接力'],
-  ['export async function openFavoritesView(', '\nexport async function openSiteSearchView('],
-  ['export async function openSiteSearchView(', '\nexport function exitSiteSearchView('],
-  ['export function exitSiteSearchView(', '\nexport async function openRelatedDirectory('],
-  ['async function refreshFavoritesView(', '\nasync function applyAtlasHistoryRoute('],
-]) {
+for (const start of ['loadCodex', 'openFavoritesView', 'openSiteSearchView', 'exitSiteSearchView', 'refreshFavoritesView']) {
   for (const observed of [false, true]) {
     const f = fixture(); await f.analytics.start();
     const settle = f.analytics.beginSearch(); settle(result()); await f.tick(799);
     const sentinel = new Error('stop before business action');
-    const action = bindFunction(between(app, start, end), {
+    const deps = {
       cancelSiteSearchObservation: () => f.analytics.cancelSearch(),
       window: { get scrollY() { throw sentinel; } }, state: new Proxy({}, { get() { throw sentinel; } }),
-    });
+    };
+    const action = start === 'loadCodex'
+      ? (await bookNavigationFixture(deps)).loadCodex
+      : (await virtualViewsFixture(deps))[start];
     const options = observed ? { onSearchSettled: settle } : {};
     try {
-      if (start.includes('loadCodex(')) await action('next-book', options);
+      if (start === 'loadCodex') await action('next-book', options);
       else await action(options);
       assert.fail('expected business sentinel');
     } catch (error) { assert.equal(error, sentinel); }
@@ -384,5 +569,4 @@ for (const [start, end] of [
 }
 
 assert.ok(app.includes('cancelSearchObservation: cancelSiteSearchObservation'));
-assert.ok(app.includes('applyFilter({ resetScroll: true, initialEntry, onSearchSettled: options.onSearchSettled, prepared: options.prepared })'));
 console.log('PASS search observation cancellation: 800 ms clear/history, raw search/results, invalid callbacks, navigation, scopes, latest-only completion');

@@ -514,6 +514,37 @@ export function scheduleHistoryScrollCheckpoint(delay = 150) {
   scrollTimer = browserWindow().setTimeout(checkpointHistoryScroll, delay);
 }
 
+function finishHistoryRestore(token) {
+  if (token !== restoreToken) return;
+  restoring = false;
+  const pending = deferredLayerOpens.filter(item => item.token === token);
+  deferredLayerOpens = deferredLayerOpens.filter(item => item.token !== token);
+  for (const item of pending) {
+    if (layerRegistry.get(item.id)?.isOpen?.()) {
+      openHistoryLayer(item.id, { mode: item.mode });
+    }
+  }
+  const invalid = [...invalidLayers];
+  invalidLayers.clear();
+  for (const id of invalid) {
+    if (!layerRegistry.get(id)?.isOpen?.()) discardHistoryLayer(id);
+  }
+}
+
+// 用户在慢速回放期间选择继续编辑当前页，立即释放写锁。旧请求即便不响应取消也不再持有记录。
+export function interruptHistoryRestore() {
+  if (!restoring || !currentEntry) return;
+  const route = captureRoute();
+  const token = restoreToken;
+  const transition = hasDetailRoute(route) ? 'detail' : layerIds(currentEntry).length ? 'layer' : 'route';
+  navigationVersion += 1;
+  writeState('replace', replaceManagedHistoryEntry(currentEntry, {
+    route, transition, emptySearchParent: false, scrollY: currentScrollY(),
+  }));
+  finishHistoryRestore(token);
+  restoreToken += 1;
+}
+
 async function handlePopState(event) {
   navigationVersion += 1;
   pendingBack = false;
@@ -677,20 +708,6 @@ async function handlePopState(event) {
   } catch (error) {
     console.error('[history] 恢复页面状态失败', error);
   } finally {
-    if (token === restoreToken) {
-      restoring = false;
-      const pending = deferredLayerOpens.filter(item => item.token === token);
-      deferredLayerOpens = deferredLayerOpens.filter(item => item.token !== token);
-      for (const item of pending) {
-        if (layerRegistry.get(item.id)?.isOpen?.()) {
-          openHistoryLayer(item.id, { mode: item.mode });
-        }
-      }
-      const invalid = [...invalidLayers];
-      invalidLayers.clear();
-      for (const id of invalid) {
-        if (!layerRegistry.get(id)?.isOpen?.()) discardHistoryLayer(id);
-      }
-    }
+    finishHistoryRestore(token);
   }
 }

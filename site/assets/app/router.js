@@ -2,14 +2,18 @@ import { state } from './state.js';
 import { $ } from './utils.js';
 import { encodePathCode } from './path-code.js';
 import { serializeSearchFilters } from './search.js';
+import { displayedSearchScope, hasActiveSearchRoute, searchFilterValues } from './search-state.js';
 import { resolveAtlasEntryId } from './favorites-backup-core.js';
-import { isEntryAccessBlocked, isR18gBlocked, showNsfwLockedHint, showR18gLockedHint } from './access.js';
+import { firstUnlockedCodex, isCodexLocked, isEntryAccessBlocked, isR18gBlocked, showNsfwLockedHint, showR18gLockedHint } from './access.js';
+import { isContentBlocked } from './content-blocking.js';
+import { setBrowsePath } from './browse-state.js';
 import { landingPathOf } from './artist-style.js';
 import {
   beginLayeredSearch,
   commitHistoryRoute,
   configureBrowserHistory,
   getManagedHistoryEntry,
+  getHistoryNavigationVersion,
   initializeBrowserHistory,
   isRestoringHistory,
 } from './browser-history.js';
@@ -52,7 +56,7 @@ export function readSharePathname(pathname) {
   return { codex: rest[0] || '', entry: rest.slice(1).join('/') };
 }
 
-export function readUrlState() {
+export function readUrlState({ restore } = {}) {
   const params = new URLSearchParams(location.search);
   const hash = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
   const share = readSharePathname(location.pathname);
@@ -71,7 +75,7 @@ export function readUrlState() {
   const hubArtist = (params.get('artist') || '').trim();
   const hubTopic = (params.get('topic') || '').trim();
   const hubParams = params.get('params') === '1';
-  return {
+  const route = {
     codex,
     favorites: params.get('fav') === '1' || params.get('view') === 'favorites' || codex === 'favorites',
     scope: params.get('scope') || '',
@@ -96,6 +100,30 @@ export function readUrlState() {
     ...(hubTopic ? { hubTopic } : {}),
     ...(hubParams ? { hubParams: true } : {}),
   };
+  // 分享和收藏地址有意不携带本机上下文。只有同一托管记录与地址完全相符时才还原。
+  if (!restore || restore.codex !== route.codex || location.hash
+      || atlasUrlForRoute(restore) !== location.pathname + location.search) return route;
+  if (route.entry && (route.favorites || restore.siteSearch) && restore.entrySource) {
+    route.entrySource = String(restore.entrySource);
+  }
+  if (route.favorites) {
+    route.favSource = String(restore.favSource || '');
+    route.favSort = restore.favSort;
+  } else if (restore.siteSearch) {
+    if (Array.isArray(restore.searchReturnPath)) route.searchReturnPath = restore.searchReturnPath.slice();
+  } else if (share.entry) {
+    // 普通详情的短链省略了背景列表。只恢复列表字段，词条与图序仍由地址决定。
+    route.q = String(restore.q || '');
+    route.searchFilters = searchFilterValues(restore);
+    route.scope = restore.scope;
+    route.updateFilter = restore.updateFilter;
+    if (Array.isArray(restore.path)) route.path = restore.path.slice();
+    for (const key of ['hubZone', 'hubSort', 'hubReceived', 'hubCategory', 'hubTag', 'hubAuthor',
+      'hubModel', 'hubArtist', 'hubTopic', 'hubParams']) {
+      if (restore[key]) route[key] = restore[key];
+    }
+  }
+  return route;
 }
 
 function urlImageIndex(value) {
@@ -103,18 +131,23 @@ function urlImageIndex(value) {
   return Number.isFinite(number) ? Math.max(0, Math.trunc(number) - 1) : 0;
 }
 
-export function captureAtlasRoute(entryOverride) {
-  const routeCodex = (state.favoritesView || state.siteSearchView) ? (state.browseCodex?.id || state.codex?.id || '') : (state.codex?.id || '');
+export function captureAtlasRoute(entryOverride, sourceOverride) {
+  const active = state.lightbox.entry;
+  const entry = entryOverride === undefined ? (active?.id || '') : String(entryOverride || '');
+  const source = sourceOverride || (active?.id === entry ? active._srcCodexId : '');
+  const routeCodex = (state.favoritesView || state.siteSearchView) ? (state.browseCodex?.id || firstUnlockedCodex()?.id || '') : (state.codex?.id || '');
   return {
     codex: routeCodex,
     favorites: Boolean(state.favoritesView),
     siteSearch: Boolean(state.siteSearchView),
-    scope: state.searchScope,
+    scope: displayedSearchScope(),
     path: [...(state.activePath || [])],
     searchReturnPath: [...(state.searchReturnPath || [])],
     q: state.query.trim(),
     searchFilters: captureSearchFilterValues(),
-    entry: entryOverride === undefined ? (state.lightbox.entry?.id || '') : String(entryOverride || ''),
+    entry,
+    // 合成页里的 ID 只在来源书内唯一。来源仅存在本机历史中，不写进分享地址。
+    ...(entry && source && (state.favoritesView || state.siteSearchView) ? { entrySource: source } : {}),
     imageIndex: Math.max(0, Number(state.lightbox.index) || 0),
     updateFilter: String(state.updateFilter || ''),
     ...(state.favoritesView ? {
@@ -134,12 +167,7 @@ function captureSearchFilterValues() {
   return serializeSearchFilters(state.searchPlan?.filters || []);
 }
 
-export function hasActiveSearchRoute(route) {
-  return Boolean(
-    String(route?.q || '').trim()
-    || (Array.isArray(route?.searchFilters) && route.searchFilters.length),
-  );
-}
+export { hasActiveSearchRoute };
 
 /* 全站搜索首次构建要异步加载多本法典：首个 push 请求可能被后续输入取消，而后续
    输入按常规只请求 replace。这里根据历史事实补回“第一次进入搜索必须 push”的不变量；
@@ -178,10 +206,14 @@ export function documentTitleForRoute(route, codex = state.codex) {
     : '';
   if (localTitle) return localTitle;
   const entryId = String(route?.entry || '');
-  if (entryId && codex) {
-    const activeEntry = state.lightbox?.entry?.id === entryId ? state.lightbox.entry : null;
-    const entry = activeEntry || codex.entries?.find(candidate => candidate.id === entryId);
-    const entryTitle = String(entry?.title || '').trim();
+  if (entryId && codex && !isCodexLocked(codex)) {
+    const active = state.lightbox?.entry;
+    const displaying = state.codex === codex && active?.id === entryId
+      && (!route.entrySource || route.entrySource === active._srcCodexId);
+    const entry = displaying ? active : resolveDeepLinkEntry(codex, entryId, route.entrySource);
+    // 延迟打开详情和浏览器回放前也会写页签。此时仍需核对来源和词条分级。
+    if (!entry || isEntryAccessBlocked(entry) || (!displaying && isContentBlocked(entry))) return DEFAULT_DOCUMENT_TITLE;
+    const entryTitle = String(entry.title || '').trim();
     // 收藏/全站搜索使用合成法典；词条上的来源标题才是用户真正打开的那本书。
     // 没有来源标记时再退回当前视图标题，兼容旧数据和普通法典。
     const codexTitle = String(entry?._srcCodexTitle || codex.title || '').trim();
@@ -222,12 +254,11 @@ export function atlasUrlForRoute(route) {
     if (route.hubParams) params.set('params', '1');
   }
   const q = String(route.q || '').trim();
-  const searchFilters = Array.isArray(route.searchFilters)
-    ? route.searchFilters.map(value => String(value ?? ''))
-    : [];
+  const searchFilters = searchFilterValues(route);
   if (q) params.set('q', q);
   for (const filter of searchFilters) params.append('f', filter);
-  if (hasActiveSearchRoute({ q, searchFilters })) {
+  // 收藏链接只用 fav=1 表示范围。原来的本书 / 全站偏好仍随托管历史恢复。
+  if (!route.favorites && hasActiveSearchRoute({ q, searchFilters })) {
     params.set('scope', route.siteSearch || route.scope === 'site' ? 'site' : 'codex');
   }
   const path = route.path || [];
@@ -270,12 +301,21 @@ export function syncUrlState(options = {}) {
   const requestedHistoryMode = options.historyMode || 'replace';
   if (!state.codex) return;
   const entryId = entry === undefined ? (state.lightbox.entry?.id || '') : entry;
-  const route = captureAtlasRoute(entryId);
+  const route = captureAtlasRoute(entryId, options.entrySource);
+  if (options.preserveSearch) {
+    // 撤权必须及时改掉失效的底书和目录，但不能把尚未提交的搜索写进返回页。
+    const previous = getManagedHistoryEntry()?.route;
+    if (previous && Boolean(previous.favorites) === route.favorites && Boolean(previous.siteSearch) === route.siteSearch) {
+      route.q = String(previous.q || '');
+      route.searchFilters = searchFilterValues(previous);
+      route.scope = previous.scope;
+    }
+  }
   if (entryId && Number.isFinite(options.imageIndex)) route.imageIndex = Math.max(0, Math.trunc(options.imageIndex));
   const historyMode = resolveAtlasHistoryMode(requestedHistoryMode, route, { transition, sessionId });
   // history restore 会暂时禁止 URL 写入，但灯箱仍在开合；标题不能因此停在上一条词条。
   syncDocumentTitle(route);
-  if (state.suppressUrlSync) return;
+  if (isRestoringHistory()) return;
   commitHistoryRoute({
     mode: historyMode,
     transition,
@@ -304,9 +344,19 @@ function decodeLegacyPathParam(value) {
     .filter(Boolean);
 }
 
-export function resolveDeepLinkEntry(codex, entryId) {
-  if (!codex || !entryId) return null;
+export function resolveDeepLinkEntry(codex, entryId, entrySource = '') {
+  if (!codex?.entries || !entryId) return null;
   const rawId = String(entryId);
+  if (codex.view === 'favorites' || codex.view === 'site-search') {
+    const matches = codex.entries.filter(item => item.id === rawId && (!entrySource || item._srcCodexId === entrySource));
+    if (matches.length === 1) return matches[0];
+    // 旧记录没有来源时，只有当前列表能唯一确定的候选才可恢复。
+    if (matches.length > 1 && !entrySource && codex === state.codex) {
+      const visible = state.list.filter(item => item.id === rawId);
+      if (visible.length === 1) return matches.find(item => item._srcCodexId === visible[0]._srcCodexId) || null;
+    }
+    return null;
+  }
   const aliases = Array.isArray(codex.aliases)
     ? codex.aliases.map(alias => String(alias || '').trim()).filter(Boolean)
     : [];
@@ -340,11 +390,21 @@ export function resolveDeepLinkEntry(codex, entryId) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-export function openEntryDeepLink(entryId, { imageIndex = 0, historyMode = 'none', consumeLayer = false } = {}) {
+export function openEntryDeepLink(entryId, options = {}) {
   if (!state.codex || !entryId) return false;
-  const entry = resolveDeepLinkEntry(state.codex, entryId);
+  const { imageIndex = 0, historyMode = 'none', consumeLayer = false, entrySource,
+    recordRecent = !isRestoringHistory() } = options;
+  const entry = resolveDeepLinkEntry(state.codex, entryId, entrySource);
   if (!entry && state.codex._head && state.codex._head.status !== 'failed') {
-    routerActions.openWhenWhole?.(() => openEntryDeepLink(entryId, { imageIndex, historyMode, consumeLayer }));
+    const version = getHistoryNavigationVersion();
+    const book = state.codex.id;
+    const draft = $('#search')?.value;
+    options.onDeferred?.();
+    routerActions.openWhenWhole?.(() => {
+      // 书没变也可能刚换过目录、搜索或后退。只让发起这次等待的那条记录打开详情。
+      if (state.codex?.id !== book || getHistoryNavigationVersion() !== version || $('#search')?.value !== draft) return;
+      openEntryDeepLink(entryId, { ...options, recordRecent, historyMode: historyMode === 'none' ? 'replace' : historyMode });
+    });
     return false;
   }
   if (!entry) {
@@ -369,15 +429,15 @@ export function openEntryDeepLink(entryId, { imageIndex = 0, historyMode = 'none
      卡片不在当前列表时也改到词条所在目录，并就地改写那条列表记录，关灯箱才落在卡片上。 */
   const landing = historyMode === 'push';
   // 共创的目录由独立筛选器管理；深链不能暗中锁住一个静态目录，使之后的署名筛选漏图。
-  if (state.codex.id !== 'community' && !hasActiveSearchRoute({ q: state.query, searchFilters: state.searchFilterValues })
+  if (!state.favoritesView && state.codex.id !== 'community' && !hasActiveSearchRoute({ q: state.query, searchFilters: state.searchFilterValues })
       && entry.path?.length
       && (!state.activePath.length || (landing && !state.list.some(item => item.id === entry.id)))) {
-    state.activePath = landingPathOf(entry, state.codex);
+    setBrowsePath(landingPathOf(entry, state.codex));
     routerActions.renderTree();
     routerActions.applyFilter({ resetScroll: true });
     if (landing) syncUrlState({ historyMode: 'replace', entry: '', saveBrowse: false });
   }
-  const index = state.list.findIndex(e => e.id === entry.id);
+  const index = state.list.findIndex(e => e.id === entry.id && e._srcCodexId === entry._srcCodexId);
   const placement = index >= 0 ? state.placements[index] : null;
   if (placement) {
     const top = Math.max(0, placement.top + $('#masonry').getBoundingClientRect().top + window.scrollY - 120);
@@ -392,7 +452,7 @@ export function openEntryDeepLink(entryId, { imageIndex = 0, historyMode = 'none
     allowEmpty: true,
     historyMode,
     consumeLayer,
-    recordRecent: !isRestoringHistory(),
+    recordRecent,
   });
   return entry.id;
 }

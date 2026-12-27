@@ -1,17 +1,21 @@
 import { state, RANDOM_RECENT_LIMIT, NSFW_LOCKED_MESSAGE, SIDEBAR_DRAWER_MEDIA } from './state.js';
-import { finishInSlices } from './view-work.js';
+import { accessHiddenCount, visibleEntryCount, visibleTree } from './access-view.js';
+// 兼容已有调用者；新的计算入口直接从 access-view.js 导入。
+export { accessibleEntries, prepareAccessView, invalidateAccessViewMemo, accessHiddenCount, visibleEntryCount, visibleTree } from './access-view.js';
 import { $, esc, samePath, pathStartsWith, relativeDay, updateSearchClear, prefersReducedMotion, safeHttpUrl } from './utils.js';
-import { isCodexLocked, showNsfwLockedHint, showR18gLockedHint, isEntryAccessBlocked, isEntryNsfw, isNsfwPathSegment, isR18gEntry, isR18gName } from './access.js';
-import { codexStatusLabel, codexStatusClass, codexStatusTitle, codexUpdateFilters, updateFilterDefinitions } from './data.js';
+import { viewNavigation } from './view-navigation.js';
+import { activeUpdateFilter, directoryAction, setBrowsePath, setBrowseUpdate } from './browse-state.js';
+import { compileSearchState, hasActiveSearchState } from './search-state.js';
+import { isCodexLocked, showNsfwLockedHint, showR18gLockedHint, isEntryAccessBlocked, isR18gName } from './access.js';
+import { codexStatusLabel, codexUpdateFilters, updateFilterDefinitions } from './data.js';
 import { bannerCardUrl, hasEntryImage, thumbUrl } from './media.js';
 import { toast } from './feedback.js';
 import { bindOutsideDismiss } from './modal.js';
 import { createSelectMenu } from './select-menu.js';
 import { animateUi, cancelUiMotion, createLoader, setRollingNumber } from './ui-motion.js';
-import { headAccessView, retryHead } from './codex-head.js';
+import { retryHead } from './codex-head.js';
 import { originalSectionsOf } from './original-capability.js';
-import { sortCategoryTree } from './category-order.js';
-import { artistOf, artistDivision, artistPickedView, inSingleSection, isSinglePath, styleTreeSkeleton, styleActive, supportsArtistStyles, treePathOf } from './artist-style.js';
+import { artistOf, artistPickedView, inSingleSection, styleActive } from './artist-style.js';
 import { renderArtistPickControls, renderArtistDivisionSwitch } from './artist-pick.js';
 import { isFeaturedEntry } from './featured.js';
 import { isBirthdayCodex } from './birthday.js';
@@ -162,11 +166,6 @@ export function codexBannerCoverEntry(c = {}) {
 }
 const pickerActiveCodex = () => (state.favoritesView || state.siteSearchView) ? state.browseCodex : state.codex;
 const pickerActiveCodexId = () => pickerActiveCodex()?.id || '';
-const hasActiveSearch = () => Boolean(state.searchPlan?.hasActiveSearch || state.query.trim() || state.searchFilterValues?.length);
-const EMPTY_ACCESS_ENTRIES = Object.freeze([]);
-const EMPTY_ACCESS_PATHS = Object.freeze([]);
-let accessViews = new WeakMap();
-let searchGroupViews = new WeakMap();
 let refreshPickerContent = () => {};
 
 const codexUiActions = {
@@ -186,11 +185,6 @@ const codexUiActions = {
 
 export function setCodexUiActions(actions = {}) {
   Object.assign(codexUiActions, actions);
-}
-
-export function invalidateAccessViewMemo() {
-  accessViews = new WeakMap();
-  searchGroupViews = new WeakMap();
 }
 
 /* 自绘法典选择器：PC = 四卷（每类一卷并排，打开的那卷占满，其余收成书脊）；
@@ -371,7 +365,8 @@ export function setupCodexPicker() {
     if (picking?.id === c.id) return;
     menu.querySelectorAll('.is-selecting').forEach(el => el.classList.remove('is-selecting'));
     source?.classList.add('is-selecting');
-    const changed = state.favoritesView || state.siteSearchView || sel.value !== c.id;
+    // 首书未到时 select 会自动选中第一项，不能用它判断已经在看哪一本。
+    const changed = state.favoritesView || state.siteSearchView || state.codex?.id !== c.id;
     if (!changed) {
       close({ focusButton: true });
       return;
@@ -383,19 +378,21 @@ export function setupCodexPicker() {
     picking = request;
     prioritizeBookCover(request);
     source?.setAttribute('aria-busy', 'true');
-    const activate = () => {
-      const consumeLayer = topHistoryLayerId() === 'codex-menu';
+    const getOrigin = () => {
       const item = request.source?.isConnected ? request.source
         : [...menu.querySelectorAll('[data-id]')].find(el => el.dataset.id === c.id);
-      const origin = switchOrigin(c, item);
+      return switchOrigin(c, item);
+    };
+    const activate = () => {
+      const consumeLayer = topHistoryLayerId() === 'codex-menu';
       picking = null;
       menu.classList.add('is-choosing');
       close({ focusButton: true, historyMode: 'none' });
       sel.value = c.id;
-      return { consumeLayer, origin };
+      return { consumeLayer };
     };
     void codexUiActions.loadCodex(c.id, {
-      historyMode: 'push', transition: 'route', signal: request.controller.signal, activate, userSwitch: true,
+      historyMode: 'push', transition: 'route', signal: request.controller.signal, getOrigin, activate, userSwitch: true,
     }).finally(() => {
       if (picking === request) {
         picking = null;
@@ -1050,11 +1047,6 @@ export function updateCodexPickerState({ refreshContent = false } = {}) {
   });
 }
 
-export function accessHiddenCount() {
-  if (!state.codex) return 0;
-  return accessViewSnapshot().hiddenCount;
-}
-
 export function lockedCodexCount() {
   return (state.codexes || []).filter(isCodexLocked).length;
 }
@@ -1072,12 +1064,7 @@ export function syncCodexPickerCounts(codex = state.codex) {
   return true;
 }
 
-export function visibleEntryCount() {
-  const snapshot = accessViewSnapshot();
-  return snapshot.visibleCount ?? Math.max(0, Number(state.codex?.entryCount || 0) - snapshot.hiddenCount);
-}
-
-/* ---------------- ??? ---------------- */
+/* ---------------- 目录与结果栏 ---------------- */
 let treeEnterTimer = 0;
 let resultEnterTimer = 0;
 const treeBranchAnimations = new Map();
@@ -1193,7 +1180,7 @@ export function renderTree({ branches } = {}) {
   nav.innerHTML = '';   // 同时清掉了 .tree-spy 指示条，下面 reset 后由下次滚动更新重建
   resetTreeSpy();
   nav.dataset.codexId = state.codex?.id || '';
-  const searching = hasActiveSearch();
+  const searching = hasActiveSearchState();
   const allActive = (!searching || state.siteSearchView) && !state.activePath.length;
   const all = document.createElement('div');
   all.className = 'tree-row' + (allActive ? ' active' : '');
@@ -1278,7 +1265,7 @@ export function updateReadingSpy(view) {
   // 今日画师是「全部」页的独立首卡，不代表已读到它原来所属的小组。
   // 过了这张卡再按正常目录跟随，避免开头先把侧栏拉到远处再拉回来。
   if (i === 0 && styleActive() && !state.activePath.length && !state.updateFilter
-    && !state.favoritesView && !state.siteSearchView && !hasActiveSearch()
+    && !state.favoritesView && !state.siteSearchView && !hasActiveSearchState()
     && isFeaturedEntry(P[i].entry, state.codex)) {
     if (spy) spy.hidden = true;
     resetTreeSpy();
@@ -1339,196 +1326,6 @@ export function closeCodexPicker(options = {}) {
   closePickerRef?.(options);
 }
 
-export function visibleTree() {
-  return accessViewSnapshot().tree;
-}
-
-// 只缓存分级可见的候选，个人屏蔽、条件和收藏每次仍按实时状态过滤。
-// 每本书保留最近一种权限和分法；离开已释放的虚拟法典不会把词条留在内存中。
-function accessContext(codex, realBook) {
-  const entries = codex?.entries || EMPTY_ACCESS_ENTRIES;
-  return {
-    codex, entries, length: entries.length, catalog: state.codexes,
-    emptyPaths: codex?.emptyCategories || EMPTY_ACCESS_PATHS,
-    categoryOrder: codex?.categoryOrder || EMPTY_ACCESS_PATHS,
-    locked: isCodexLocked(codex), allowNsfw: state.allowNsfw, allowR18g: state.allowR18g,
-    styleStamp: realBook && supportsArtistStyles(codex) && styleActive(codex) && artistDivision(codex),
-  };
-}
-
-function matchesAccessContext(previous, next) {
-  return previous && Object.keys(next).every(key => previous[key] === next[key]);
-}
-
-// 换书时在旧视图之外整理目录，落地时再核对权限。编辑或撤权期间的半成品不能复用。
-export async function prepareAccessView(codex, signal) {
-  if (!(codex?.entries?.length >= 1000)) return;
-  const views = accessViews;
-  const realBook = codex.view !== 'site-search' && codex.view !== 'favorites';
-  const context = accessContext(codex, realBook);
-  if (context.locked) return;
-  const cached = views.get(context.entries);
-  if (matchesAccessContext(cached, context)) return cached.visible;
-  const groups = codex.view === 'site-search' && codex._sourceDirectoryTrees;
-  const view = groups?.length && groups.every(group => group.entries)
-    && groups.reduce((n, group) => n + group.entries.length, 0) === context.length
-    && new Set(groups.map(group => group.entries[0]?.path?.[0])).size === groups.length
-    ? await prepareSearchGroups(context, groups, signal)
-    : await finishInSlices(buildAccessView(context, cached), signal);
-  if (views === accessViews && matchesAccessContext(context, accessContext(codex, realBook))) {
-    views.set(context.entries, { ...context, ...view });
-    return view.visible;
-  }
-}
-
-// 各书的展示分组互不重叠时，权限过滤、目录与锁定计数可以按书复用。
-// 同名分组仍走完整合并。权限切换和编辑与整本缓存一起失效。
-async function prepareSearchGroups(context, groups, signal) {
-  const memo = searchGroupViews;
-  const { catalog, allowNsfw, allowR18g } = context;
-  const parts = [];
-  for (const { entries } of groups) {
-    let part = memo.get(entries);
-    if (!part || part.catalog !== catalog || part.allowNsfw !== allowNsfw || part.allowR18g !== allowR18g) {
-      const view = await finishInSlices(buildAccessView({ ...context, entries }), signal);
-      part = { ...view, catalog, allowNsfw, allowR18g };
-      memo.set(entries, part);
-    }
-    parts.push(part);
-  }
-  return {
-    visible: [].concat(...parts.map(part => part.visible)),
-    hiddenCount: parts.reduce((n, part) => n + part.hiddenCount, 0),
-    tree: parts.flatMap(part => part.tree),
-  };
-}
-
-function accessViewSnapshot() {
-  const context = accessContext(state.codex, !state.favoritesView && !state.siteSearchView);
-  const cached = accessViews.get(context.entries);
-  if (matchesAccessContext(cached, context)) return cached;
-  // 同步入口（特别是撤权）必须当帧完成，不能留下过期卡片。
-  const steps = buildAccessView(context, cached);
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  const snapshot = { ...context, ...step.value };
-  accessViews.set(context.entries, snapshot);
-  return snapshot;
-}
-
-export function accessibleEntries() {
-  return accessViewSnapshot().visible;
-}
-
-function* collectAccessRows({ entries, locked, styleStamp }) {
-  const visible = [];
-  const safeFirst = [], remaining = [];
-  const allArtists = new Set();
-  const visibleArtists = new Set();
-  let others = 0, visibleOthers = 0;
-  for (let i = 0; i < entries.length; i++) {
-    if (i && !(i % 512)) yield;
-    const entry = entries[i];
-    const artist = styleStamp && isSinglePath(entry.path) ? artistOf(entry) : null;
-    if (artist) allArtists.add(artist);
-    else others++;
-    if (locked || isEntryAccessBlocked(entry)) {
-      if (styleStamp) remaining.push(entry);
-      continue;
-    }
-    visible.push(entry);
-    if (artist) visibleArtists.add(artist);
-    else visibleOthers++;
-    if (styleStamp) {
-      const safe = !state.allowNsfw || (!isEntryNsfw(entry) && !entry.path?.some(isNsfwPathSegment));
-      if (safe) safeFirst.push(entry);
-      else remaining.push(entry);
-    }
-  }
-  const visibleCount = visibleArtists.size + visibleOthers;
-  const counts = { visible, hiddenCount: allArtists.size + others - visibleCount };
-  if (styleStamp) counts.visibleCount = visibleCount;
-  return { counts, candidates: styleStamp ? safeFirst.concat(remaining) : entries, safeCount: safeFirst.length };
-}
-
-function* buildAccessView(context, previous) {
-  const { codex, emptyPaths, categoryOrder, locked, allowR18g, styleStamp } = context;
-  if (codex?._head) return headAccessView(codex, locked);
-  // 换分法只改画师的展示路径。目录仍重算，权限、书目、编辑或来源有变化就重选全部代表。
-  const reuse = styleStamp && previous?.styleRows && matchesAccessContext(previous, { ...context, styleStamp: previous.styleStamp });
-  const { counts, candidates, safeCount } = reuse ? previous.styleRows : yield* collectAccessRows(context);
-  if (locked) return { ...counts, tree: [] };
-  const root = new Map();
-  const treeNode = (map, name) => {
-    if (!map.has(name)) map.set(name, { name, count: 0, nsfwCount: 0, explicitNsfw: false, children: new Map() });
-    return map.get(name);
-  };
-  // v5 画师词典按画风重排（原型）：单画师词典下的大类、小组按数据顺序先占位，「未归类」垫底；
-  // 每位画师只计一次，有常规级备用图时不因首选来源受限而锁住整个小组。
-  const skeleton = styleTreeSkeleton(codex);
-  if (skeleton) {
-    const top = treeNode(root, skeleton.name);
-    for (const parent of skeleton.children) {
-      const branch = treeNode(top.children, parent.name);
-      for (const group of parent.children) treeNode(branch.children, group);
-    }
-  }
-  const counted = new Set();
-  const styleRows = reuse ? previous.styleRows : styleStamp ? { counts, candidates: [] } : null;
-  let lastPath;
-  const lastNodes = [];
-  for (let i = 0; i < candidates.length; i++) {
-    if (i && !(i % 512)) yield;
-    const entry = candidates[i];
-    if (!reuse) {
-      if (!allowR18g && i >= safeCount && isR18gEntry(entry)) continue;
-      if (styleStamp) {
-        const key = artistOf(entry)?.canonicalEntryId || entry.id;
-        if (counted.has(key)) continue;
-        counted.add(key);
-        styleRows.candidates.push(entry);
-      }
-    }
-    const entryNsfw = isEntryNsfw(entry);
-    const path = styleStamp ? entry.stylePath || entry.path : skeleton ? treePathOf(entry, codex) : entry.path;
-    if (!Array.isArray(path)) continue;
-    if (!lastPath || !samePath(lastPath, path)) {
-      lastPath = path;
-      lastNodes.length = 0;
-      const explicitNsfwFrom = path.findIndex(isNsfwPathSegment);
-      let level = root;
-      path.forEach((name, index) => {
-        const cur = treeNode(level, name);
-        if (explicitNsfwFrom >= 0 && index >= explicitNsfwFrom) cur.explicitNsfw = true;
-        lastNodes.push(cur);
-        level = cur.children;
-      });
-    }
-    for (const cur of lastNodes) {
-      cur.count += 1;
-      if (entryNsfw) cur.nsfwCount += 1;
-    }
-  }
-  // 本地编辑器登记的空分类（还没有词条）：只保证节点存在，不计数。
-  // 普通法典没有这个字段，行为完全不变。
-  for (const path of emptyPaths || []) {
-    if (!Array.isArray(path) || !path.length) continue;
-    let node = root;
-    for (const name of path) {
-      if (!node.has(name)) node.set(name, { name, count: 0, nsfwCount: 0, explicitNsfw: false, children: new Map() });
-      node = node.get(name).children;
-    }
-  }
-  const toList = map => [...map.values()].map(n => ({
-    name: n.name,
-    count: n.count,
-    /* 混合目录保持可进入；只有纯 NSFW 分支或显式名为 NSFW 的分支才锁。 */
-    locked: Boolean(n.explicitNsfw || (n.count > 0 && n.nsfwCount === n.count)),
-    children: toList(n.children),
-  }));
-  return { ...counts, styleRows, tree: sortCategoryTree(toList(root), categoryOrder) };
-}
-
 /* 整本无原图、但书目声明了 originalSections 的一级目录，在目录行上标「含原图」。 */
 function treeOriginalSections() {
   return state.codex?.hasOriginal ? [] : originalSectionsOf(state.codex);
@@ -1541,7 +1338,7 @@ export function buildNodes(nodes, parent, prefix, depth, branches) {
     const path = prefix.concat(nd.name);
     const item = document.createElement('div');
     const locked = Boolean(nd.locked && !state.allowNsfw);
-    const active = !locked && (!hasActiveSearch() || state.siteSearchView) && samePath(path, state.activePath);
+    const active = !locked && (!hasActiveSearchState() || state.siteSearchView) && samePath(path, state.activePath);
     const activeAncestor = pathStartsWith(state.activePath, path);
     item.className = 'tree-item' + (depth >= 1 && !activeAncestor ? ' collapsed' : '');
     const row = document.createElement('div');
@@ -1595,30 +1392,18 @@ export function buildNodes(nodes, parent, prefix, depth, branches) {
 export function selectPath(path, rowEl) {
   const parentScrollY = Math.max(0, window.scrollY || 0);
   const isMobile = window.matchMedia(SIDEBAR_DRAWER_MEDIA).matches;   // 抽屉侧栏：点完目录收起
-  const routeChanged = !samePath(state.activePath, path) || (!state.siteSearchView && hasActiveSearch());
+  const action = directoryAction(path, hasActiveSearchState());
+  const routeChanged = Boolean(action);
   if (isMobile) codexUiActions.closeMobileSidebar({ consumeLayer: routeChanged });
   if (!routeChanged) return;
+  viewNavigation.stay();
   document.querySelectorAll('.tree-row.active').forEach(r => r.classList.remove('active'));
   rowEl.classList.add('active');
-  if (state.siteSearchView) {
-    // 全站搜索：点目录 = 保留搜索词，把结果收窄到该来源法典/分类（点「全部」回到全站）
-    state.activePath = path;
-    codexUiActions.applyFilter({ resetScroll: true, transition: 'filter' });
-    codexUiActions.syncUrlState({ historyMode: 'push', transition: 'route', consumeLayer: true, parentScrollY });
-    return;
+  if (action === 'clear-search') {
+    codexUiActions.cancelSearchWork();
+    clearSearch();
   }
-  codexUiActions.cancelSearchWork();
-  state.activePath = path;
-  state.query = '';
-  state.searchDraft = '';
-  state.searchFilters = [];
-  state.searchFilterValues = [];
-  state.searchIssues = [];
-  state.searchPlan = null;
-  state.relatedDirectories = [];
-  state.relatedDirectoryCount = 0;
-  $('#search').value = '';
-  updateSearchClear();
+  setBrowsePath(path);
   codexUiActions.applyFilter({ resetScroll: true, transition: 'filter' });
   codexUiActions.syncUrlState({ historyMode: 'push', transition: 'route', consumeLayer: true, parentScrollY });
 }
@@ -1644,11 +1429,6 @@ export function selectPathByPath(path) {
   }
 }
 
-
-function activeUpdateFilter() {
-  return codexUpdateFilters(state.codex).find(filter => filter.id === state.updateFilter) || null;
-}
-
 /* 往期下拉的实例要跨重绘存活：updateResultBar 每次搜索 / 筛选都会跑，
    每次重建等于关掉刚打开的菜单、抖掉焦点。updateSelectKey 记住上次喂进去的选项集，
    只有换书或批次真的变了才重新 setOptions。 */
@@ -1658,10 +1438,8 @@ let updateSelectKey = '';
 /* 胶囊和往期下拉共用的落子动作。胶囊是开关（再点一次退出筛选），
    下拉是选择（取消由列表里的「不筛选」承担），所以 toggle 由调用方声明。 */
 export function setUpdateFilter(id, { toggle = false } = {}) {
-  const requested = String(id || '');
-  const next = toggle && String(state.updateFilter || '') === requested ? '' : requested;
-  if (next === String(state.updateFilter || '')) return;
-  state.updateFilter = next;
+  if (!setBrowseUpdate(id, { toggle })) return;
+  viewNavigation.stay();
   codexUiActions.applyFilter({ resetScroll: true, transition: 'filter' });
   codexUiActions.syncUrlState({ historyMode: 'replace' });
 }
@@ -1744,7 +1522,7 @@ function updateFilterControls() {
   const focusedFilterId = root.contains(document.activeElement)
     ? String(document.activeElement?.dataset?.updateFilter || '')
     : '';
-  const latestOnly = inSingleSection() && !hasActiveSearch();
+  const latestOnly = inSingleSection() && !hasActiveSearchState();
   const filters = (!state.favoritesView && !state.siteSearchView)
     ? codexUpdateFilters(state.codex).filter(filter => !latestOnly || filter.latest)
     : [];
@@ -1808,12 +1586,12 @@ let shownCrumbPath = null;
 let expandedCrumbPath = '';
 const CRUMB_FOLD_MEDIA = '(max-width:600px)';
 
-export function updateResultBar() {
+export function updateResultBar(relatedDirectoryCount = 0) {
   syncSiteSearchHead();
   const searchHead = Boolean(state.siteSearchView);
   // 整本还没到齐：总数是按整本算好的，照常显示；目录和更新批次里到底有几条要等到齐，不拿眼下几条充数
   const head = !state.favoritesView && !state.siteSearchView && !artistPickedView() ? state.codex?._head : null;
-  const rootTotal = head && !hasActiveSearch() && !activeUpdateFilter() && !state.activePath.length;
+  const rootTotal = head && !hasActiveSearchState() && !activeUpdateFilter() && !state.activePath.length;
   const n = rootTotal ? visibleEntryCount() : state.list.length;
   const number = head && !rootTotal ? '<b data-pending>…</b>' : `<b>${n}</b>`;
   const box = $('#resultInfo');
@@ -1822,7 +1600,7 @@ export function updateResultBar() {
   updateFilterControls();
   renderArtistPickControls();
   box.innerHTML = '';
-  const searching = hasActiveSearch();
+  const searching = hasActiveSearchState();
 
   const crumbs = document.createElement('span');
   crumbs.className = 'crumbs';
@@ -1868,7 +1646,7 @@ export function updateResultBar() {
           more.setAttribute('aria-label', `展开中间 ${path.length - 2} 层：${more.title}`);
           more.onclick = () => {
             expandedCrumbPath = pathKey;
-            updateResultBar();
+            updateResultBar(relatedDirectoryCount);
             // 「…」被展开的层级替换掉了，焦点交给展开出来的第一层（前面是「全部」和第一层）
             document.querySelectorAll('#resultInfo .crumbs button.crumb')[2]?.focus({ preventScroll: true });
           };
@@ -1897,7 +1675,7 @@ export function updateResultBar() {
   count.className = searchHead ? 'search-head-count' : 'result-count';
   if (searching) {
     const scope = state.favoritesView ? '收藏内' : '本书';
-    const relatedLabel = state.relatedDirectoryCount ? ` · ${state.relatedDirectoryCount} 个相关目录` : '';
+    const relatedLabel = relatedDirectoryCount ? ` · ${relatedDirectoryCount} 个相关目录` : '';
     // 关键词和筛选都由条件胶囊呈现，这里不再写一遍
     count.innerHTML = searchHead
       ? (!n && state.codex?._siteSearchPendingSources ? '搜索中…' : `<b>${n}</b> 条图片结果${relatedLabel}`)
@@ -1972,7 +1750,7 @@ export function updateResultBar() {
 function renderHeadStatus() {
   const head = !state.favoritesView && !state.siteSearchView && !artistPickedView() ? state.codex?._head : null;
   const failed = head?.status === 'failed';
-  const partial = head && hasActiveSearch() && state.list.length;
+  const partial = head && hasActiveSearchState() && state.list.length;
   const key = head ? `${head.status}:${Boolean(partial)}` : '';
   for (const node of [$('#bookRest'), $('#listTail')]) {
     if (!node || node.dataset.state === key) continue;
@@ -1999,7 +1777,7 @@ function renderHeadStatus() {
 export function updateEmptyState(n) {
   const empty = $('#empty');
   if (!empty) return;
-  if (hasActiveSearch()) {
+  if (hasActiveSearchState()) {
     empty.hidden = true;
     return;
   }
@@ -2016,7 +1794,7 @@ export function updateEmptyState(n) {
 
   const q = state.query.trim();
   const updateFilter = activeUpdateFilter();
-  const hasFilter = Boolean(updateFilter || state.onlyFav || state.activePath.length || q);
+  const hasFilter = Boolean(updateFilter || state.favoritesView || state.activePath.length || q);
   let title = '这里还没有词条';
   let desc = '换个分类或稍后再来看看。';
   const actions = [];
@@ -2044,10 +1822,6 @@ export function updateEmptyState(n) {
     actions.push(state.activePath.length
       ? { label: '查看全书更新', action: 'show-all-updates' }
       : { label: '退出更新筛选', action: 'exit-update-filter' });
-  } else if (state.onlyFav) {
-    title = '收藏夹还是空的';
-    desc = '先在卡片右上角点星标收藏。';
-    actions.push({ label: '查看全部词条', action: 'show-all' });
   } else if (state.activePath.length) {
     title = '这个分类还没有词条';
     desc = '可以返回全部，或从上方横向分类继续逛。';
@@ -2080,43 +1854,29 @@ export function updateEmptyState(n) {
   });
 }
 
+function clearSearch() {
+  compileSearchState('', []);
+  const input = $('#search');
+  if (input) input.value = '';
+  updateSearchClear();
+}
+
 export function handleEmptyAction(action) {
   if (action === 'access-hint') {
     showNsfwLockedHint();
     return;
   }
   if (action === 'clear-search') {
-    state.query = '';
-    state.searchDraft = '';
-    state.searchFilters = [];
-    state.searchFilterValues = [];
-    state.searchIssues = [];
-    state.searchPlan = null;
-    state.relatedDirectories = [];
-    const search = $('#search');
-    if (search) search.value = '';
-    updateSearchClear();
+    clearSearch();
     renderTree();
   } else if (action === 'show-all-updates') {
-    state.activePath = [];
+    setBrowsePath();
     renderTree();
   } else if (action === 'exit-update-filter') {
-    state.updateFilter = '';
+    setBrowseUpdate();
   } else if (action === 'show-all') {
-    state.query = '';
-    state.searchDraft = '';
-    state.searchFilters = [];
-    state.searchFilterValues = [];
-    state.searchIssues = [];
-    state.searchPlan = null;
-    state.relatedDirectories = [];
-    state.activePath = [];
-    state.onlyFav = false;
-    const search = $('#search');
-    if (search) search.value = '';
-    const onlyFav = $('#onlyFav');
-    if (onlyFav) onlyFav.checked = false;
-    updateSearchClear();
+    clearSearch();
+    setBrowsePath();
     renderTree();
   }
   void codexUiActions.applySearch({ resetScroll: true, transition: 'filter' });
@@ -2386,7 +2146,7 @@ export function renderCategoryRail({ animate = true, reveal = true } = {}) {
 export function updateRailActive({ reveal = true } = {}) {
   const rail = $('#chipRail');
   if (!rail) return;
-  const head = (hasActiveSearch() && !state.siteSearchView) ? null : (state.activePath[0] || '');
+  const head = (hasActiveSearchState() && !state.siteSearchView) ? null : (state.activePath[0] || '');
   let activeChip = null;
   rail.querySelectorAll('.rail-chip').forEach(ch => {
     const active = head !== null && (ch.dataset.path || '') === head;

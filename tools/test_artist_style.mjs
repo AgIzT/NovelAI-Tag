@@ -1,3 +1,5 @@
+import { resultFixture } from './atlas-module-fixture.mjs';
+import { calculateViewResults } from '../site/assets/app/view-results.js';
 // 单画师按画风重排（原型）纯逻辑：node tools/test_artist_style.mjs
 // 覆盖：挂数据不改写 codex.tree、展示目录与计数路径、未归类、本地编辑模式下关闭重排、旧来源链接落点、
 // 每位画师一张卡、按 post 排、卡片底行、详情落点、拷贝词条按 ID 认画师、接近名单分片。
@@ -5,10 +7,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { todayFeatured, isFeaturedEntry, pinFeatured, featuredArtistName } from '../site/assets/app/featured.js';
-import { codexUpdateFilters, entryMatchesUpdateFilter } from '../site/assets/app/data.js';
 import { decodeCodexPathCode, normalizeCodexRoutePath } from '../site/assets/app/codex-route-compat.js';
 import { encodePathCode } from '../site/assets/app/path-code.js';
-import { parseSearchQuery, rankSearchResults } from '../site/assets/app/search.js';
+import { parseSearchQuery } from '../site/assets/app/search.js';
 import { state } from '../site/assets/app/state.js';
 
 const data = {
@@ -307,32 +308,23 @@ codex.updateFilters = [
 entries[2].isNew = true;
 entries[3].updateBatches = ['2026.10.7'];
 entries[6].updateBatches = ['2026.10.7'];
-const source = await readFile(new URL('../site/assets/app.js', import.meta.url), 'utf8');
-const start = source.indexOf('export function applyFilter(');
-const end = source.indexOf('\n/* 取消、撤销', start);
-assert.ok(start >= 0 && end > start);
-const body = source.slice(start, end).replace('export function', 'function');
 const blockedIds = new Set();
 let featuredPinCalls = 0;
-const deps = {
-  state, accessibleEntries: () => state.codex.entries, compileSearchState: () => parseSearchQuery(state.query),
-  cancelSiteSearchObservation() {}, isHeadCodex: () => false, hurryHead() {}, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
-  listSearchDirectories: () => [], searchDirectoryOptions: () => [], prepareSearchZh: () => null,
-  virtualView: () => false,
-  matchSearchPlan: () => true, codexUpdateFilters, entryMatchesUpdateFilter,
-  ...style, isContentBlocked: entry => blockedIds.has(entry.id), sortCategoryEntries: list => list,
-  rankSearchResults, pinFeatured: list => {
+const applyFilter = await resultFixture({
+  state, styleActive: style.styleActive, inSingleSection: style.inSingleSection,
+  compileSearchState: () => parseSearchQuery(state.query),
+  isContentBlocked: entry => blockedIds.has(entry.id),
+  calculateViewResults: input => calculateViewResults({ ...input, pin(list) {
     featuredPinCalls += 1;
     return [entries[4], ...list.filter(entry => entry !== entries[4])];
-  }, findRelatedDirectories: () => [],
-  renderSearchExperience() {}, updateResultBar() {}, renderList() {}, updateBlockingSummary() {},
-};
-const applyFilter = new Function(...Object.keys(deps), body + '\nreturn applyFilter;')(...Object.values(deps));
+  } }),
+});
 function runUpdateFilter(path, updateFilter, query = '') {
   state.activePath = path;
   state.updateFilter = updateFilter;
   state.query = query;
-  applyFilter();
+  // 本组固定匹配集合，只让批次、屏蔽、代表图与最终排序发生变化。
+  applyFilter({ prepared: visible => ({ list: visible, ranked: false }) });
   return [state.updateFilter, ids(state.list)];
 }
 
@@ -410,7 +402,7 @@ const spyDeps = {
   } : { getBoundingClientRect: () => ({ top: 0 }) },
   window: { scrollY: 0, innerHeight: 900 }, treeBranchAnimations: { size: 0 },
   spyLastIndex: 0, spyLastPathKey: '', spyLastRowKey: '', spyPointerIn: false,
-  styleActive: () => true, isFeaturedEntry: entry => entry === entries[4], hasActiveSearch: () => false,
+  styleActive: () => true, isFeaturedEntry: entry => entry === entries[4], hasActiveSearchState: () => false,
   artistPickedView: () => false,
   resetTreeSpy: () => { spyResets += 1; }, CSS: { escape: text => text },
 };
@@ -418,7 +410,7 @@ new Function(...Object.keys(spyDeps), readingSpyBody + '\nupdateReadingSpy();')(
 assert.equal(spy.hidden, true);
 assert.equal(spyResets, 1, '离开独立今日卡后，从普通目录重新定位');
 let searchRowQueries = 0;
-spyDeps.hasActiveSearch = () => true;
+spyDeps.hasActiveSearchState = () => true;
 spyDeps.$ = selector => selector === '#tree' ? {
   querySelector(selector) {
     if (selector === '.tree-spy') return spy;

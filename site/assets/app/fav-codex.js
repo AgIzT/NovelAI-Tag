@@ -137,7 +137,9 @@ async function readFavoriteSource(group, signal) {
     found.add(entry.id);
     entries.push(cloneFavEntry(entry, codex, groupName));
   }, signal);
-  return { group, codex, entries, missing: wanted.size - found.size };
+  // 只核对本次读取覆盖的键。等待期间新收藏的作品留给后续合成，不能先报已下架。
+  const missingCommunityIds = codex.id === 'community' ? [...wanted.keys()].filter(id => !found.has(id)) : null;
+  return { group, codex, entries, missing: wanted.size - found.size, missingCommunityIds };
 }
 
 // 先交付已核实的来源，后续快照仍按书目顺序组装。未返回的书不能算作丢失或失败。
@@ -182,6 +184,18 @@ export async function buildFavoritesCodex({ signal, onProgress } = {}) {
   }
 }
 
+// 换库时先交付不含旧来源的空墙。新库还有内容时保留加载提示，不当作确认查空。
+export function emptyFavoritesCodex() {
+  const view = favoritesSnapshot([], new Map(), 0, 0);
+  if (state.favs.size) view._favoritesPendingSources = new Set([...state.favs].map(key => key.split(':', 1)[0])).size;
+  return view;
+}
+
+// 外部源回退和绘集部分可用时，未返回的键仍有可能在原来源中。
+function partialSource(codex) {
+  return codex.dataStatus === '发布回退数据' || (codex.id === 'community' && Boolean(codex.dataNotice));
+}
+
 function favoritesSnapshot(groups, results, lockedCount, missingCount) {
   const sources = groups.map(group => results.get(group)).filter(Boolean);
   const entries = [];
@@ -192,14 +206,24 @@ function favoritesSnapshot(groups, results, lockedCount, missingCount) {
       continue;
     }
     for (const entry of items) entries.push(entry);
-    missingCount += missing;
+    // 绘集可在其它书仍在加载时独立换版，当前缺项在 syncFavoriteSourceStatus 里实时核对。
+    if (codex.id === 'community') continue;
+    if (!partialSource(codex)) missingCount += missing;
+    else if (missing) {
+      const found = new Set(items.map(item => item.id));
+      for (const [id, keys] of group.items) {
+        if (!found.has(id)) failures.push({ source: group.meta.id, keys });
+      }
+    }
   }
 
-  const communityCodex = sources.find(source => source.group.meta.id === 'community')?.codex;
+  const community = sources.find(source => source.group.meta.id === 'community');
+  const communityCodex = community?.codex;
   const view = {
     ...favoritesViewMeta(),
     _favoritesPendingSources: groups.length - results.size,
     _favoriteFailures: { lockedCount, missingCount, items: failures },
+    _missingCommunityIds: community?.missingCommunityIds,
     _communityPending: groups.some(group => group.meta.id === 'community' && !results.has(group)),
     communityStamp: communityCodex?.communityStamp || '',
     communityContentStamp: communityCodex?.communityContentStamp || '',
@@ -218,7 +242,7 @@ function favoritesSnapshot(groups, results, lockedCount, missingCount) {
     // 收藏墙同样是虚拟书名分组；目录建议须回到各来源法典的真实 preorder。
     _sourceDirectoryTrees: sources
       .filter(source => source.codex)
-      .map(source => ({ codexId: source.codex.id, tree: source.codex.tree })),
+      .map(({ codex }) => ({ codexId: codex.id, tree: codex.tree, partial: partialSource(codex) })),
     entries,
     entryCount: entries.length,
     imagedCount: entries.filter(hasEntryImage).length,
@@ -230,16 +254,32 @@ function favoritesSnapshot(groups, results, lockedCount, missingCount) {
 
 // 失败按词条归并，同一词条的多个旧键只计一次。保留原键以支持撤销删除。
 export function syncFavoriteSourceStatus(view) {
-  if (!view._favoriteFailures && view.communityStamp !== 'unavailable') return;
-  const { lockedCount, missingCount, items } = view._favoriteFailures ??= { items: [] };
+  const partialCommunity = view.communityStamp === 'unavailable'
+    || view._sourceDirectoryTrees?.some(source => source.codexId === 'community' && source.partial);
+  if (!view._favoriteFailures && !partialCommunity) return;
+  const { lockedCount, missingCount = 0, items } = view._favoriteFailures ??= { items: [] };
   let failedCount = items.reduce((n, { source, keys }) =>
     view.communityStamp && source === 'community' ? n : n + Number(keys.some(key => state.favs.has(key))), 0);
-  // 后台重验也可能让原先正常的社区变成不可用。只在失败时核对这一册的实时键。
-  if (view.communityStamp === 'unavailable') failedCount += currentCommunityFavorites().size;
+  // 绘集只在整份结果到齐后才有资格判定缺失，不能与部分可用或先前版本的数量叠加。
+  let missing = missingCount;
+  if (view.communityStamp && !view._communityPending) {
+    if (!view._missingCommunityIds) {
+      // 独立换版与重新投影同步完成，此时的收藏就是本次核对范围。
+      const unread = currentCommunityFavorites();
+      for (const entry of view.entries) if (entry._srcCodexId === 'community') unread.delete(entry.id);
+      view._missingCommunityIds = [...unread];
+    }
+    if (view._missingCommunityIds.length) {
+      const current = currentCommunityFavorites();
+      const count = view._missingCommunityIds.filter(id => current.has(id)).length;
+      if (partialCommunity) failedCount += count;
+      else missing += count;
+    }
+  }
   const notices = [];
   if (lockedCount) notices.push(`另有 ${lockedCount} 条收藏在 NSFW 法典中，开启 NSFW 后可见`);
   if (failedCount) notices.push(`${failedCount} 条收藏所在的法典加载失败，可在收藏页重试`);
-  if (missingCount) notices.push(`${missingCount} 条收藏的源词条已不存在`);
+  if (missing) notices.push(`${missing} 条收藏的源词条已不存在`);
   view._favoritesFailedCount = failedCount;
   view.dataNotice = notices.join('；');
 }

@@ -1,6 +1,6 @@
+import { resultFixture } from './atlas-module-fixture.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { prepareSearchZh } from '../site/assets/app/search-zh.js';
 
 // Execute the real, bounded action bodies with in-memory dependencies. This is
 // not a browser integration test and never accesses the user's stored content.
@@ -163,31 +163,37 @@ for (const mode of ['ok', 'store-fail', 'draft-fail', 'download-fail']) {
 }
 
 const appSource = await source('app.js');
-const filterBody = between(appSource, 'export function applyFilter(', '\n/* 取消、撤销');
 for (const [hasErrors, entries] of [[false, [{}]], [false, []], [true, []]]) {
   const trace = [];
   let observation;
   const plan = { hasActiveSearch: true, hasErrors, filters: [], positiveTerms: [] };
   const state = { codex: { entries }, favoritesView: false, siteSearchView: false, activePath: [], updateFilter: '' };
-  const applyFilter = bindFunction(filterBody, {
-    state, accessibleEntries: () => state.codex.entries, compileSearchState: () => plan, prepareSearchZh, isHeadCodex: () => false, hurryHead() {}, isCodexLocked: () => false, isEntryAccessBlocked: () => false,
-    listSearchDirectories: () => [], searchDirectoryOptions: () => [], virtualView: () => false,
-    matchSearchPlan: () => true, codexUpdateFilters: () => [], entryMatchesUpdateFilter: () => true,
-    filterFavoritesScope: value => value, isContentBlocked: () => false, filterFavoritesEntries: value => value,
-    sortCategoryEntries: value => value,
-    rankSearchResults: value => value, pinFeatured: value => value, findRelatedDirectories: () => [],
-    // 单画师按画风重排（原型）：普通法典视图不进单画师分支
-    inSingleSection: () => false, selectStyleEntries: list => list, styleLocation: () => null,
-    sortStyleEntries: list => list, deduplicateStyleEntries: list => list, styleActive: () => false,
-    renderSearchExperience() {}, updateResultBar() {}, syncFavoritesView() {}, renderFavoritesRail() {},
-    renderFavoritesHeader() {}, refreshFavoriteBadges() {}, renderList() { trace.push('render'); }, updateBlockingSummary() {},
+  const applyFilter = await resultFixture({
+    state, compileSearchState: () => plan,
+    renderList(_options, done) { trace.push('render'); done(); },
   });
   applyFilter({ onSearchSettled(value) { observation = value; trace.push('settled'); } });
   assert.deepEqual(trace, ['render', 'settled']);
   assert.deepEqual(observation, { active: true, valid: !hasErrors, hasResults: entries.length > 0, scope: 'codex' });
 }
+// 过渡中的第一轮可能已被新列表替换。只有实际呈现的那轮可以更新屏蔽提示和搜索通知。
+{
+  const state = { codex: { entries: [{ id: 'cat', title: 'cat' }] }, activePath: [], query: 'dog', searchFilterValues: [] };
+  const renders = [], trace = [];
+  const apply = await resultFixture({
+    state, renderList(_options, done) { renders.push(done); },
+    updateBlockingSummary() { trace.push('summary'); },
+  });
+  apply({ onSearchSettled: () => trace.push('old') });
+  state.query = 'cat';
+  apply({ onSearchSettled: result => trace.push(result.hasResults) });
+  assert.deepEqual(trace, []);
+  renders[0]();
+  assert.deepEqual(trace, []);
+  renders[1]();
+  assert.deepEqual(trace, ['summary', true]);
+}
 assert.ok(appSource.includes('applySearch: applyObservedSearch'));
-assert.ok(appSource.includes('applyFilter({ resetScroll: true, initialEntry, onSearchSettled: options.onSearchSettled, prepared: options.prepared })'));
 const copyTextBody = between(favoritesSource, 'async function copyText(', '\n  async function copyCode(');
 assert.ok(copyTextBody.includes('if (!result.ok)'));
 assert.ok(copyTextBody.indexOf("recordSiteEvent('export_success', 'favorites_text')") > copyTextBody.indexOf('if (!result.ok)'));

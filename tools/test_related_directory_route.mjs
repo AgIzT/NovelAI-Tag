@@ -1,55 +1,30 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { state, SEARCH_SCOPE_STORAGE_KEY } from '../site/assets/app/state.js';
+import { createBrowseActions } from '../site/assets/app/browse-actions.js';
+import { enterView } from '../site/assets/app/view-state.js';
 import { encodePathCode } from '../site/assets/app/path-code.js';
 import { normalizeCodexRoutePath } from '../site/assets/app/codex-route-compat.js';
 import { matchSearchPlan, parseSearchQuery } from '../site/assets/app/search.js';
 import { SINGLE_ROOT, STYLE_CODEX_ID } from '../site/assets/app/artist-style.js';
 
-// 可传修复前的 app.js，验证同组真实导航与搜索断言会失败。
-const source = await readFile(process.argv[2] || new URL('../site/assets/app.js', import.meta.url), 'utf8');
-const actionStart = source.indexOf('export async function openRelatedDirectory(');
-const actionEnd = source.indexOf('\nasync function applyObservedSearch(', actionStart);
-const compileStart = source.indexOf('const compileSearchState = ');
-const compileEnd = source.indexOf('\nconst requestedUpdateFilter', compileStart);
-const argsStart = source.indexOf('const codexViewArgs = ');
-const argsEnd = source.indexOf('\n/* 侧栏标题', argsStart);
-assert.ok(actionStart >= 0 && actionEnd > actionStart && compileStart >= 0 && compileEnd > compileStart
-  && argsStart >= 0 && argsEnd > argsStart);
+globalThis.window = { scrollY: 120 };
+globalThis.requestAnimationFrame = callback => callback();
+globalThis.document = { querySelector: () => null };
 
 function harness({ canSave = true, cancel = false } = {}) {
-  const calls = [];
-  const writes = [];
-  const state = { query: 'old query', searchDraft: 'old query', searchFilterValues: ['title:old'], onlyFav: true };
-  const deps = {
-    state, parseSearchQuery, encodePathCode, SINGLE_ROOT, STYLE_CODEX_ID,
-    writePreference: (...args) => { writes.push(args); return canSave; },
-    SEARCH_SCOPE_STORAGE_KEY: 'test-scope',
-    setOnlyFavControl: value => { state.onlyFav = value; },
-    calls, cancel, COMMUNITY_CODEX_ID: 'community',
-    resolveUpdateFilter: () => '', requestedUpdateFilter: () => '',
-    applyUrlSearchScope: route => { state.searchScope = route.scope; },
-    virtualView: () => state.siteSearchView || state.favoritesView,
-    window: { scrollY: 120 },
-    requestAnimationFrame: callback => callback(),
-    $: () => ({ focus() {} }),
-  };
-  const open = new Function(...Object.keys(deps), `
-    ${source.slice(compileStart, compileEnd)}
-    ${source.slice(argsStart, argsEnd)}
-    async function loadCodex(id, options) {
+  const calls = [], writes = [];
+  Object.assign(state, { query: 'old query', searchFilterValues: ['title:old'], favoritesView: true,
+    codex: { id: 'favorites' }, browseCodex: null, siteSearchView: false, searchPlan: null });
+  const { openRelatedDirectory } = createBrowseActions({
+    saveScope: (...args) => { writes.push(args); return canSave; },
+    async loadCodex(id, options) {
       if (cancel || options.activate?.() === false) return;
       calls.push({ id, ...options });
-      const args = codexViewArgs(options, options.parentScrollY);
-      const codex = state.codex = { id };
-      args.enterView(codex);
-      const route = args.resolveUrlState(codex);
-      args.applyViewUrlState(route, codex);
-      compileSearchState(args.resolveQuery(route), route.searchFilters);
-      options.onViewRendered?.();
-    }
-    return (${source.slice(actionStart, actionEnd).replace(/^export /, '')});
-  `)(...Object.values(deps));
-  return { state, calls, writes, open };
+      const codex = id === STYLE_CODEX_ID ? artistBook : { id };
+      options.onViewRendered?.(enterView(codex, options));
+    },
+  });
+  return { state, calls, writes, open: openRelatedDirectory };
 }
 
 const artistBook = {
@@ -82,8 +57,8 @@ const artistBook = {
   assert.deepEqual(test.state.searchFilterValues, route.searchFilters);
   assert.equal(test.state.searchPlan.hasErrors, false);
   assert.equal(test.state.searchScope, 'codex');
-  assert.deepEqual(test.writes, [['test-scope', 'codex']]);
-  assert.equal(test.state.onlyFav, false);
+  assert.deepEqual(test.writes, [[SEARCH_SCOPE_STORAGE_KEY, 'codex']]);
+  assert.equal(test.state.favoritesView, false);
   assert.equal(test.calls[0].parentScrollY, 120);
   // 旧来源书签仍沿用已定的单画师根回退，只有当前主动点选建议携带筛选。
   assert.deepEqual(normalizeCodexRoutePath(artistBook, path), [SINGLE_ROOT]);

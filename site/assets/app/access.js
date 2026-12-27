@@ -91,11 +91,15 @@ export function isR18gBlocked(e) {
   return isR18gEntry(e) && !state.allowR18g;
 }
 
+export function isSourceCodexLocked(entry) {
+  const id = entry?._srcCodexId;
+  return Boolean(id && !state.allowNsfw && lockedSourceCodexIds().has(String(id).trim()));
+}
+
 export function isEntryAccessBlocked(e) {
   /* 收藏墙 / 全站搜索的词条保留真实来源法典。权限收回后，虚拟法典会异步重建，
      但重建前的同步过滤也必须立即挡住整本已锁来源，不能只依赖词条 rating/path。 */
-  const sourceId = String(e?._srcCodexId || '').trim();
-  if (sourceId && lockedSourceCodexIds().has(sourceId)) return true;
+  if (isSourceCodexLocked(e)) return true;
   if (state.allowNsfw && state.allowR18g) return false;
   const flags = pathFlags(e?.path);
   const rating = entryRating(e);

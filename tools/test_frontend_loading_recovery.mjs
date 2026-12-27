@@ -457,6 +457,32 @@ test('AUD-003 a missing book shard is cached without disabling core or another b
   assert.equal(env.calls.length, 3);
 });
 
+test('leaving favorites needs an actual source, even when the first timer fires or a book fails', async () => {
+  for (const failure of [false, true]) {
+    const release = {};
+    const env = await environment(call => new Promise(resolve => {
+      const id = call.url.endsWith('/a.json') ? 'a' : 'b';
+      release[id] = () => resolve(id === 'a' && failure ? response({}, 503) : response(book(id)));
+    }));
+    const { state } = await env.load('app/state.js');
+    const { startSiteSearchFeed } = await env.load('app/site-search.js');
+    state.codexes = [{ id: 'a' }, { id: 'b' }];
+    const feed = startSiteSearchFeed(() => {}, { waitForSource: true });
+    await flush();
+    await env.advance(100);
+    assert.equal(feed.latest, null, '不得仅凭到达计时窗口切出收藏');
+    release.a();
+    await flush();
+    await env.advance(100);
+    if (failure) assert.equal(feed.latest, null, '失败来源不能当作可用的第一册');
+    else assert.equal(feed.latest.entries[0].id, 'a-entry');
+    release.b();
+    await flush();
+    assert.equal((await feed.complete).entries.at(-1).id, 'b-entry');
+    assert.equal(env.timers.size, 0);
+  }
+});
+
 test('interactive search publishes early, retains entry identity and restores catalog order after a slow book', async () => {
   let release;
   const env = await environment(call => call.url.endsWith('/slow.json')
@@ -725,6 +751,30 @@ test('AUD-011 concurrent search builds share requests and clear their deadline',
   assert.equal(env.timers.size, 0);
 });
 
+test('full search releases only its own waiter and never publishes an orphaned build', async () => {
+  const env = await environment((call, calls) => calls.length === 1 ? hanging(call) : response(book('fresh')));
+  const { state } = await env.load('app/state.js');
+  const search = await env.load('app/site-search.js');
+  state.codexes = [{ id: 'slow' }];
+  const first = new AbortController(), second = new AbortController();
+  const a = search.buildSiteSearchCodex({ signal: first.signal });
+  const b = search.buildSiteSearchCodex({ signal: second.signal });
+  await flush();
+  first.abort();
+  await assert.rejects(a, error => error.name === 'AbortError');
+  assert.equal(env.calls.length, 1);
+  assert.equal(env.calls[0].aborted, false);
+  second.abort();
+  await assert.rejects(b, error => error.name === 'AbortError');
+  await flush();
+  assert.equal(env.calls[0].aborted, true);
+  assert.equal(env.timers.size, 0);
+  await assert.rejects(search.buildSiteSearchCodex({ signal: first.signal }), error => error.name === 'AbortError');
+  const fresh = await search.buildSiteSearchCodex();
+  assert.equal(env.calls.length, 2);
+  assert.equal(fresh.entries[0].id, 'fresh-entry');
+});
+
 test('AUD-011 pre-aborted consumer creates no request or cache entry', async () => {
   const env = await environment(() => { throw new Error('must not fetch'); });
   const { state } = await env.load('app/state.js');
@@ -806,25 +856,19 @@ test('AUD-011 cancellation does not start an external snapshot fallback', async 
 });
 
 test('AUD-011 actual applySearch retries an incomplete active site view', async () => {
-  // app.js initializes the entire page at import. Execute its unchanged function
-  // body with the same injected boundary style as test_site_search_observation.
-  const source = readFileSync(path.join(root, 'app.js'), 'utf8');
-  const start = source.indexOf('export async function applySearch(');
-  const end = source.indexOf('\nfunction searchDirectoryOptions(', start);
-  assert.ok(start >= 0 && end > start);
   const calls = [];
-  const context = vm.createContext({
-    state: { siteSearchView: true, searchScope: 'site', codex: { _siteSearchComplete: false } },
-    window: { scrollY: 0 }, cancelSiteSearchObservation() {}, hasActiveSearchState: () => true,
+  const state = { siteSearchView: true, searchScope: 'site', query: 'cat', searchFilterValues: [], codex: { _siteSearchComplete: false } };
+  const { searchControllerFixture } = await import('./atlas-module-fixture.mjs');
+  const { applySearch } = await searchControllerFixture({
+    state, window: { scrollY: 0 }, cancelSiteSearchObservation() {},
     openSiteSearchView: async options => calls.push(['rebuild', options]),
-    applyFilter: () => calls.push(['filter']), syncUrlState() {}, historyModeFor: () => 'replace',
+    applyFilter: () => calls.push(['filter']), syncUrlState() {},
   });
-  vm.runInContext(source.slice(start, end).replace('export ', ''), context);
-  await vm.runInContext('applySearch({onSearchSettled:()=>{}})', context);
+  await applySearch({ onSearchSettled() {} });
   assert.equal(calls[0]?.[0], 'rebuild', 'a new search must retry the missing source, not filter the partial index forever');
   calls.length = 0;
-  vm.runInContext('state.codex._siteSearchComplete=true', context);
-  await vm.runInContext('applySearch({})', context);
+  state.codex._siteSearchComplete = true;
+  await applySearch();
   assert.equal(calls[0]?.[0], 'filter', 'a complete site view keeps the existing cheap filtering path');
 });
 

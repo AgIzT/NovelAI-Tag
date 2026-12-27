@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createViewNavigation } from '../site/assets/app/view-navigation.js';
 import {
   beginLayeredSearch,
   checkpointHistoryScroll,
@@ -694,6 +695,40 @@ for (const closeFirst of [false, true]) {
   assert.equal(calls.applyRoute, 0);
   assert.equal(calls.restoreScroll, 0);
   detailOpen = false; // avoid leaking a deliberately visible registered modal into later cases
+}
+
+// Forward 仍在等面板退场，用户先打开第三本、改去收藏或取消新选择。旧回放不再拥有滚动和历史。
+for (const destination of ['book', 'favorites', 'cancel']) {
+  const gate = deferred();
+  const nav = createViewNavigation();
+  const env = configure('atlas', async route => {
+    if (route.view === 'slow') {
+      const old = nav.begin({ id: 'slow' }, { replay: true });
+      await gate.promise;
+      old.finish();
+      return { ...route, stale: true };
+    }
+  });
+  initializeBrowserHistory();
+  env.window.scrollY = 1777;
+  commitHistoryRoute({ mode: 'push', route: { view: 'slow' } });
+  env.window.history.back();
+  await tick();
+  env.window.scrollY = 0;
+  env.window.history.forward();
+  assert.equal(isRestoringHistory(), true);
+  const next = nav.begin({ id: destination });
+  assert.equal(isRestoringHistory(), false);
+  if (destination === 'cancel') next.controller.abort();
+  else {
+    env.route = { view: destination };
+    assert.equal(commitHistoryRoute({ mode: 'push' }), true);
+    next.finish();
+  }
+  gate.resolve();
+  await tick();
+  assert.deepEqual(getManagedHistoryEntry().route, env.route);
+  assert.equal(env.window.scrollY, 0);
 }
 
 // Every managed popstate invalidates an older async restore, including the

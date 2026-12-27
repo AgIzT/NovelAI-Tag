@@ -1,11 +1,13 @@
-/* 本地法典编辑模式 UI（P0）。仅当 edit_server 在服务本页时由 app.js 动态 import 并 initEditMode()。
+/* 本地法典编辑模式 UI（P0）。仅当 edit_server 在服务本页时由 startup.js 动态 import 并 initEditMode()。
    线上生产探测不到编辑服务，本文件不会被加载。
    与主站的耦合全部走注入的 actions（loadCodex/applyFilter）与既有事件，不反向修改主链路。 */
 import { state } from './state.js';
+import { displayedSearchScope } from './search-state.js';
 import { $, esc } from './utils.js';
 import { toast } from './feedback.js';
 import { renderLightbox, closeLightbox, openLightbox, layoutLightboxFrame } from './lightbox.js';
-import { setCodexUiActions, closeCodexPicker, invalidateAccessViewMemo, syncCodexPickerCounts } from './codex-ui.js';
+import { invalidateAccessViewMemo } from './access-view.js';
+import { setCodexUiActions, closeCodexPicker, syncCodexPickerCounts } from './codex-ui.js';
 import { openMask, closeMask, trapFocus, bindBackdropDismiss } from './modal.js';
 import { fetchDataJson } from '../data-source.js';
 import { invalidateSearchableText } from './search.js';
@@ -428,7 +430,7 @@ async function structuralRefresh({
     path: [...(state.activePath || [])],
     q: state.query || '',
     searchFilters: [...(state.searchFilterValues || [])],
-    scope: state.searchScope || '',
+    scope: displayedSearchScope() || '',
     updateFilter: String(state.updateFilter || ''),
   };
   const scrollY = Math.max(0, window.scrollY || 0);

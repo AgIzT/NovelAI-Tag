@@ -1,3 +1,6 @@
+import { bookNavigationFixture } from './atlas-module-fixture.mjs';
+import { createSearchState } from '../site/assets/app/search-state.js';
+import { createViewNavigation } from '../site/assets/app/view-navigation.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { cancelSiteSearchObservation } from '../site/assets/app/site-analytics.js';
@@ -211,11 +214,6 @@ assert.match(uiSource, /const wasAllowed = state\.allowR18g;/);
 assert.match(uiSource, /refreshContentAccess\(\{ revoked: wasAllowed && !state\.allowR18g \}\)/);
 
 // 换书请求在撤权前启动、之后返回，无论减少动效或接力过渡都不能落地。
-const appSource = await read('app.js');
-const loadStart = appSource.indexOf('export async function loadCodex(');
-const loadEnd = appSource.indexOf('function snapshotCodexIdentity(', loadStart);
-assert.ok(loadStart >= 0 && loadEnd > loadStart);
-const loadSource = appSource.slice(loadStart, loadEnd).replace(/^export /gm, '');
 for (const animated of [false, true]) {
   const response = deferred();
   const events = [];
@@ -224,12 +222,12 @@ for (const animated of [false, true]) {
   state.favoritesView = false;
   state.siteSearchView = false;
   const dependencies = {
-    state, window, isCodexLocked, findCodexMeta,
+    state, window, viewNavigation: createViewNavigation(), isCodexLocked, findCodexMeta,
     cancelSiteSearchObservation,
     FAVORITES_CODEX_ID: 'favorites', SITE_SEARCH_CODEX_ID: 'search', COMMUNITY_CODEX_ID: 'community',
     firstUnlockedCodex: () => safeBook, showNsfwLockedHint() {},
     invalidateOrganizeRequest() {}, invalidateAccessViewMemo() {}, cancelInteractiveSearch() {}, canAnimateSwitch: () => animated,
-    refreshOpenOrganize: options => events.push(['organize', options]),
+    tryDeferredCommunityDetail() {}, refreshOpenOrganize: options => events.push(['organize', options]),
     showBookPending: () => () => {}, stopFavoritesLoad() {},
     $, fetchCodexToShow: (_meta, signal) => {
       signal.addEventListener('abort', () => events.push(['abort-read']));
@@ -245,11 +243,16 @@ for (const animated of [false, true]) {
     snapshotCodexIdentity() {}, closeLightbox() {}, beginSiteViewTiming: () => undefined,
     renderTree: () => events.push(['tree']), renderCodexHeader: () => events.push(['header']),
     applyFilter: () => events.push(['filter']),
+    syncUrlState: options => events.push(['url', options]),
+    syncViewIdentity: () => events.push(['identity']),
+    replaceBrowseBook: book => { state.browseCodex = book; },
+    setReturnPath: () => { state.searchReturnPath = []; },
+    setBrowsePath: () => { state.activePath = []; },
+    accessibleEntries: () => [],
     openFavoritesView: () => { events.push(['favorites']); return new Promise(() => {}); },
     openSiteSearchView: () => { events.push(['search']); return new Promise(() => {}); },
   };
-  const runtime = new Function(...Object.keys(dependencies),
-    `let codexLoadSeq=0,pendingCodexLoad=null,communityDeferredDeepLink=null;\n${loadSource}\nreturn {loadCodex,refreshAccessView};`)(...Object.values(dependencies));
+  const runtime = await bookNavigationFixture(dependencies);
   const loading = runtime.loadCodex('adult');
   state.allowNsfw = false;
   runtime.refreshAccessView({ revoked: true });
@@ -262,9 +265,17 @@ for (const animated of [false, true]) {
   assert.equal(state.codex, safeBook);
   assert.equal(events.some(([name]) => name === 'render'), false, `animated=${animated} 不得落地过期成人书`);
   state.siteSearchView = true;
+  state.browseCodex = adultBook;
+  state.searchReturnPath = ['Old'];
+  state.activePath = ['Private'];
+  state.codex = { id: 'site-search', entries: [{ id: 'one', path: ['Private'], _srcCodexId: 'adult' }] };
   events.length = 0;
   runtime.refreshAccessView({ revoked: true });
   assert.ok(events.findIndex(([name]) => name === 'filter') < events.findIndex(([name]) => name === 'search'));
+  assert.equal(state.browseCodex, null, '即使新来源一直未返回也不能保留受限底书');
+  assert.deepEqual(state.activePath, []);
+  assert.deepEqual(state.searchReturnPath, []);
+  assert.ok(events.some(([name, options]) => name === 'url' && options.historyMode === 'replace' && !options.saveBrowse));
   state.siteSearchView = false;
   state.favoritesView = true;
   events.length = 0;
@@ -289,6 +300,7 @@ globalThis.fetch = url => {
 };
 document.addEventListener = () => {};
 const report = await loadModule('app/report.js', {
+  displayedSearchScope: createSearchState(state).displayedSearchScope,
   state, $, isCodexLocked, isEntryAccessBlocked, findCodexMeta,
   clamp: (n, min, max) => Math.min(max, Math.max(min, n)),
   toast: text => messages.push(text), cancelUiMotion() {},

@@ -1,7 +1,9 @@
+import { createBrowseState } from '../site/assets/app/browse-state.js';
 // 调用实际 UI 绑定和偏好 setter，故障时保持屏、盘与控件一致。
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as states from '../site/assets/app/state.js';
+import { createSearchState } from '../site/assets/app/search-state.js';
 
 const moduleUrl = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 let moduleId = 0;
@@ -122,7 +124,7 @@ Object.defineProperty(globalThis, 'localStorage', {
   },
 });
 const toasts = [];
-const deps = { ...states, $, toast: message => toasts.push(message), prefersReducedMotion: () => true };
+const deps = { ...states, ...createSearchState(states.state), $, toast: message => toasts.push(message), prefersReducedMotion: () => true };
 let preferences = {};
 try {
   const { writeStorageTransaction } = await load('app/storage-coordinator.js');
@@ -138,8 +140,10 @@ let sidebarHistoryOpen = false;
 let deferSidebarPopstate = false;
 let pendingSidebarPopstate = null;
 const layers = new Map();
+let searchActions;
 const ui = await load('app/ui.js', { ...deps, ...preferences, ...zh, ...uiMotion,
-  isNsfwPathSegment: value => value === 'R18', isR18gName: value => value === 'R18G',
+  setSearchUiActions: actions => { searchActions = actions; },
+  ...createBrowseState(states.state),
   closeMask: mask => { mask.hidden = true; },
   relayoutForPanelChange: change => change(),
   registerHistoryLayer: (name, layer) => layers.set(name, layer),
@@ -314,6 +318,72 @@ switchSidebarWidth(1100);
 const saved = [...disk]; fault = { kind: 'property' };
 assert.doesNotThrow(() => ui.bindUI()); fault = null;
 assert.deepEqual([...disk], saved);
+
+// 顶栏与零结果入口都走有会话的搜索。偏好写失败时不改变范围或提交新请求。
+for (const via of ['button', 'empty']) {
+  const model = states.state;
+  const requests = [];
+  Object.assign(model, { codex: { id: 'favorites' }, favoritesView: true, siteSearchView: false });
+  deps.applyUrlSearchScope({ favorites: true, scope: 'codex' });
+  deps.setSearchSession('existing-session');
+  deps.compileSearchState('dog', ['has:image']);
+  $('#search').value = 'dog';
+  ui.updateSearchScopeControl();
+  ui.setUiActions({ applySearch: async options => { requests.push(options); } });
+  const change = () => via === 'button' ? $('#searchScopeBtn').onclick() : searchActions.runStatusAction({ id: 'scope-site' });
+  disk.set('fadian-search-scope', 'codex');
+  fault = { kind: 'quota', key: 'fadian-search-scope' };
+  await change();
+  fault = null;
+  assert.equal(requests.length, 0);
+  assert.equal(model.searchScope, 'codex');
+  assert.equal($('#searchScopeBtn').dataset.scope, 'favorites');
+  await change();
+  assert.equal(requests.length, 1);
+  const [options] = requests;
+  assert.equal(deps.currentSearchScope(), 'site');
+  assert.equal(options.timingScope, 'site');
+  assert.equal(options.sessionId, 'existing-session');
+  assert.equal(options.historyMode, 'replace');
+  assert.equal(options.interactive, true);
+  assert.equal(model.favoritesView, true, '收到结果前不抢先清掉收藏墙');
+  assert.equal(model.query, 'dog');
+  assert.deepEqual(model.searchFilterValues, ['has:image']);
+  assert.equal(disk.get('fadian-search-scope'), 'site');
+}
+
+// 在收藏内先选范围再输入，不能产生空搜索或中间换书，组字过程中不抢输入。
+{
+  const requests = [];
+  ui.setUiActions({ loadCodex: () => assert.fail('empty scope switch must not navigate'),
+    applySearch: async options => { requests.push(options); } });
+  deps.applyUrlSearchScope({ favorites: true });
+  deps.compileSearchState('', []);
+  const input = $('#search');
+  input.value = '';
+  ui.updateSearchScopeControl();
+  const control = $('#searchScopeBtn');
+  input.handlers.get('compositionstart')();
+  control.onclick();
+  assert.equal(control.dataset.scope, 'favorites');
+  input.handlers.get('compositionend')({ currentTarget: input, timeStamp: 0 });
+  control.onclick();
+  assert.equal(control.dataset.scope, 'site');
+  control.onclick();
+  assert.equal(control.dataset.scope, 'favorites');
+  assert.equal(requests.length, 0);
+  control.onclick();
+  input.value = 'title:dog';
+  input.handlers.get('keydown')({ key: 'Enter', preventDefault() {} });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].timingScope, 'site');
+  assert.equal(requests[0].historyMode, 'push');
+  assert.deepEqual(deps.requestedSearch().searchFilterValues, ['title:dog']);
+  assert.deepEqual(states.state.searchFilterValues, [], '全站首批尚未落地，原收藏墙没有新筛选');
+  deps.commitPreparedSearch();
+  assert.equal(states.state.query, '');
+  assert.deepEqual(states.state.searchFilterValues, ['title:dog']);
+}
 
 // 浏览器连补偿也拒绝时不能声称已恢复原字节，给出重新加载核对的反馈。
 const brokenDisk = new Map([['mode', 'light'], ['mirror', '0']]);

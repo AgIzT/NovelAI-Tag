@@ -14,6 +14,7 @@ import { decoratePromptWeights } from './prompt-weights.js';
 import { animateUi, cancelUiMotion } from './ui-motion.js';
 import { flattenCardDepth } from './card-depth.js';
 import { recentClearVersion, recordRecentEntry } from './history.js';
+import { viewNavigation } from './view-navigation.js';
 import { atlasUrlForRoute, syncUrlState } from './router.js';
 import { findCodexMeta } from './data.js';
 import { communityImagePrompts, communitySource, isLocalModel } from './community-codex.js';
@@ -603,6 +604,7 @@ export function openLightbox(entry, index = 0, sourceEl = null, options = {}) {
     ? sourceImages
     : (options.allowEmpty ? [{ _editPlaceholder: true }] : []);
   if (!images.length) return;
+  if ((options.historyMode || 'push') === 'push') viewNavigation.stay();
   clearLightboxEntryTimers();
   if (options.recordRecent !== false) recordRecentEntry(entry);
   state.lightbox = {

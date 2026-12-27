@@ -57,7 +57,7 @@ function waitForCodex(promise, key, signal) {
 }
 
 /* 社区绘集的旧 ID → 套图 ID 只在读到投稿列表后才知道。抄到书目里社区那一项上，收藏的星标、收藏墙和备份
-   就能按同一套 entryAliases 认出旧收藏；变了再通知收藏库按新书目重新归一（app.js 接线）。 */
+   就能按同一套 entryAliases 认出旧收藏；变了再通知收藏库按新书目重新归一（favorites-updates.js 接线）。 */
 let communityAliasesChanged = () => {};
 export function onCommunityAliasesChange(callback) { communityAliasesChanged = callback; }
 

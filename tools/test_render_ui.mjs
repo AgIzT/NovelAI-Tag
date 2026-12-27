@@ -324,6 +324,26 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
 // 冷全站搜索尚在异步汇总时切回当前法典，范围切换会抢先写下本 session 的首条记录；
 // 之后继续输入只能 replace。较早的全站请求即使稍后才退出，也不得让 pending 复活。
 {
+  const mobile = createSearchHistoryIntentTracker();
+  const first = mobile.begin({ previous: false, next: true, mobileLayered: true });
+  mobile.interrupt();
+  assert.equal(mobile.settle({ ...first, sessionMatches: true,
+    beginLayeredSearch() { assert.fail('输入法组字期间不得提交未落地的搜索'); } }), false);
+  assert.ok(mobile.pending, '组字不会消耗当前搜索的首次历史');
+}
+{
+  const mobile = createSearchHistoryIntentTracker();
+  const first = mobile.begin({ previous: false, next: true, mobileLayered: true });
+  const last = mobile.begin({ previous: true, next: true, mobileLayered: true });
+  const layers = [];
+  const settle = (intent, addr) => mobile.settle({ ...intent, sessionMatches: true,
+    beginLayeredSearch: () => { layers.push(addr); return true; } });
+  settle(first, 'favorites');
+  assert.equal(mobile.pending, true, '较早的收藏搜索被撤销后不能消耗全站首条历史');
+  settle(last, 'site');
+  assert.deepEqual(layers, ['site']);
+  assert.equal(mobile.pending, false);
+
   const tracker = createSearchHistoryIntentTracker();
   let releaseColdSearch;
   const coldSearchGate = new Promise(resolve => { releaseColdSearch = resolve; });
@@ -1354,7 +1374,6 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     lightbox: state.lightbox,
     favoritesView: state.favoritesView,
     siteSearchView: state.siteSearchView,
-    suppressUrlSync: state.suppressUrlSync,
     title: document.title,
     bodyDataset: document.body.dataset,
   };
@@ -1364,7 +1383,6 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   state.lightbox = { entry: first, images: [], index: 0 };
   state.favoritesView = false;
   state.siteSearchView = false;
-  state.suppressUrlSync = true;
   document.title = '服务端注入的旧标题';
   document.body.dataset = { localTitle: '法典图鉴本地版 v1.5.0' };
 
@@ -1372,6 +1390,14 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.equal(document.title, '第一条 · 测试法典 | 法典图鉴');
   syncUrlState({ entry: second.id, historyMode: 'none', saveBrowse: false });
   assert.equal(document.title, '第二条 · 测试法典 | 法典图鉴');
+  const allowed = state.allowNsfw;
+  state.allowNsfw = false;
+  for (const [book, row] of [[{}, { rating: 'nsfw' }], [{ nsfw: true }, {}]]) {
+    const codex = { id: 'other', title: 'Source', entries: [{ id: 'blocked-title', title: 'Private', ...row }], ...book };
+    assert.equal(documentTitleForRoute({ entry: 'blocked-title' }, codex), '法典图鉴 · NovelAI 提示词',
+      '延迟打开之前先按当前权限核对标签页标题');
+  }
+  state.allowNsfw = allowed;
   syncUrlState({ entry: '', historyMode: 'none', saveBrowse: false });
   assert.equal(document.title, '法典图鉴 · NovelAI 提示词');
 
@@ -1407,7 +1433,6 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     lightbox: previous.lightbox,
     favoritesView: previous.favoritesView,
     siteSearchView: previous.siteSearchView,
-    suppressUrlSync: previous.suppressUrlSync,
   });
   document.title = previous.title;
 }
@@ -1571,7 +1596,8 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(indexSource, /id="sdPositivePreview"[^>]*aria-pressed="false"[^>]*hidden/);
   assert.match(indexSource, /id="sdNegativePreview"[^>]*aria-pressed="false"[^>]*hidden/);
   assert.match(lightboxSource, /renderPromptBlock\(pre, naiToSd\(source\)\)/);
-  assert.match(appSource, /state\.allowNsfw = readPreference\(NSFW_STORAGE_KEY\) === '1';[\s\S]*if \(state\.allowNsfw\) writePreference\(ADULT_CONFIRMATION_STORAGE_KEY, '1'/);
+  const startupSource = await readFile(new URL('../site/assets/app/startup.js', import.meta.url), 'utf8');
+  assert.match(startupSource, /state\.allowNsfw = readPreference\(NSFW_STORAGE_KEY\) === '1';[\s\S]*if \(state\.allowNsfw\) writePreference\(ADULT_CONFIRMATION_STORAGE_KEY, '1'/);
   assert.match(uiSource, /key: ADULT_CONFIRMATION_STORAGE_KEY, value: '1'/);
   assert.match(indexSource, /class="search-match-chip" hidden/);
   assert.match(masonrySource, /hiddenSearchMatch\(e, highlightTerms\)/);
@@ -1604,15 +1630,16 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   ].map(path => readFile(new URL(path, import.meta.url), 'utf8')));
   assert.match(indexSource, /id="communityModeRail"[\s\S]*?id="communityHubEntry"[^>]*>社区绘集<\/button>/);
   assert.doesNotMatch(hubSource + hubStyle, /dayCount|view=activity|hub-live-dot/);
-  assert.match(appSource, /法典与共创里暂时没有「\$\{query\}」/);
-  assert.doesNotMatch(appSource + uiSource + hubSource, /community[-:]browse|查看全部共创/);
+  const searchPresentation = await readFile(new URL('../site/assets/app/search-presenter.js', import.meta.url), 'utf8');
+  assert.match(searchPresentation, /法典与共创里暂时没有「\$\{query\}」/);
+  assert.doesNotMatch(appSource + searchPresentation + uiSource + hubSource, /community[-:]browse|查看全部共创/);
   assert.doesNotMatch(announcementsSource + updatesSource, /hasUnreadCommunityActivity|communityUpdateRow|data-community-activity|\/api\/community/);
   assert.doesNotMatch(codexUiSource, /hub-picker|实时投稿|makeSubmitDoor|data-open-submit/);
   assert.match(codexUiSource, /createManagementDoor\?\.\(\)/);
   assert.match(editSource, /function createManagementDoor\(\) \{\s*if \(!enabled\) return null/);
   assert.doesNotMatch(indexSource + hubStyle, /communityTopSubmit|communityRelaySubmit|hub-activity|hub-picker|hub-submit\b/);
   assert.doesNotMatch(relayComposeSource, /community:compose|communityRelaySubmit|晒出?成品/);
-  assert.doesNotMatch(appSource + uiSource, /community-submit-search/);
+  assert.doesNotMatch(appSource + searchPresentation + uiSource, /community-submit-search/);
   assert.doesNotMatch(codexUiSource, /a\.href = '\/strings\.html';/);
   assert.doesNotMatch(codexUiSource, /这里是大家的画风串/);
   assert.match(localEditionBuilderSource, /html = _remove_online_elements\(html\)/);
@@ -1628,11 +1655,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(indexSource, /id="searchFilterBtn"[\s\S]*aria-haspopup="dialog"[\s\S]*aria-controls="searchFilterPanel"/);
   assert.match(indexSource, /id="searchFilterPanel"[^>]*role="dialog"[^>]*aria-modal="false"[^>]*hidden/);
   assert.match(indexSource, /id="searchSyntaxHint"[\s\S]*path:[\s\S]*has:image[\s\S]*fav:true/);
-  const scopeButtonHandler = uiSource.match(/searchScopeBtn\.onclick = \(\) => \{[\s\S]*?\n    \};/)?.[0] || '';
-  assert.match(scopeButtonHandler, /void applySearchConditions\(\)/, '范围切换必须复用统一搜索历史入口');
-  assert.doesNotMatch(scopeButtonHandler, /uiActions\.applySearch/, '范围切换不得绕过 searchHistory pending 状态');
-  assert.match(uiSource, /action\?\.id === 'scope-site'[\s\S]*await applySearchConditions\(\)/, '零结果范围动作也必须复用统一搜索历史入口');
-  assert.match(appSource, /syncUrlState\(\{\s*historyMode: historyModeFor\(options\),\s*transition: options\.transition \|\| 'route',\s*sessionId: options\.sessionId,/, '冷全站首次提交必须保留搜索 session');
+  // 两个范围入口的会话、写入失败和最终结果分别由 test_settings_storage、verify_history_resume 实际触发。
   assert.match(stylesSource, /\.search-filter-panel\{[\s\S]*position:absolute[\s\S]*overflow:auto/);
   const searchPanelStyle = stylesSource.match(/\.search-filter-panel\{[^}]+\}/)?.[0] || '';
   assert.match(searchPanelStyle, /transform:translateX\(-50%\)/, '筛选横向居中由定位 transform 独占');
@@ -1682,7 +1705,8 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(codexUiSource, /className = `bar-btn update-filter-btn\$\{filter\.latest \? ' is-latest' : ''\}`/);
   assert.match(codexUiSource, /if \(filter\.latest\) \{[\s\S]*mark\.textContent = 'NEW'/);
   assert.match(uiSource, /closest\?\.\('\[data-update-filter\]'\)/);
-  assert.match(appSource, /entryMatchesUpdateFilter\(entry, updateFilter\)/);
+  const viewResults = await readFile(new URL('../site/assets/app/view-results.js', import.meta.url), 'utf8');
+  assert.match(viewResults, /entryMatchesUpdateFilter\(entry, updateFilter\)/);
   assert.doesNotMatch(`${appSource}\n${codexUiSource}\n${historySource}\n${uiSource}`, /state\.onlyImaged|setOnlyImaged/);
   assert.match(announcementsSource, /function markVisibleAnnouncementsRead\(\) \{[\s\S]*try \{\s*localStorage\.setItem/);
   assert.equal((announcementsSource.match(/loaded = true/g) || []).length, 1);
@@ -1776,7 +1800,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(masonrySource, /node\.style\.transform = 'translate3d\(var\(--card-x\), calc\(var\(--card-y\) \+ var\(--entry-offset, 0px\)\), 0\) var\(--card-tilt,\)'/);
   const lightboxDepthSource = await readFile(new URL('../site/assets/app/lightbox.js', import.meta.url), 'utf8');
   assert.match(lightboxDepthSource, /export function flyIn\(sourceEl\) \{[\s\S]*?flattenCardDepth\(sourceEl\);\s*const from = sourceImageRect\(sourceEl\);/);
-  const appDepthSource = await readFile(new URL('../site/assets/app.js', import.meta.url), 'utf8');
+  const appDepthSource = await readFile(new URL('../site/assets/app/startup.js', import.meta.url), 'utf8');
   assert.match(appDepthSource, /setupPageGlow\(\{[^}]*\}\);[\s\S]{0,120}setupCardDepth\(\);/);
   assert.ok(bundledModules.includes('app/card-depth.js'));
   assert.match(stylesSource, /\.masonry>\.card\.depth-live:not\(\.card-retiring\)\{\s*--card-tilt:perspective\(900px\) rotateX\(var\(--depth-rx,0deg\)\) rotateY\(var\(--depth-ry,0deg\)\) scale\(var\(--depth-s,1\)\);/);
@@ -2011,7 +2035,6 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     activePath: state.activePath,
     query: state.query,
     searchFilterValues: state.searchFilterValues,
-    suppressUrlSync: state.suppressUrlSync,
     favoritesView: state.favoritesView,
     siteSearchView: state.siteSearchView,
   };
@@ -2025,7 +2048,6 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   state.activePath = [];
   state.query = '';
   state.searchFilterValues = ['has:image'];
-  state.suppressUrlSync = true;
   state.favoritesView = false;
   state.siteSearchView = false;
   setRouterActions({
@@ -2042,6 +2064,13 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.equal(openEntryDeepLink(entry.id), entry.id);
   assert.deepEqual(state.activePath, entry.path, '无搜索深链仍按原行为定位词条目录');
   assert.equal(filterApplications, 1);
+
+  state.favoritesView = true;
+  state.activePath = [];
+  assert.equal(openEntryDeepLink(entry.id), entry.id);
+  assert.deepEqual(state.activePath, [], '收藏内打开详情不写入原书目录');
+  assert.equal(filterApplications, 1, '收藏按夹和来源筛选，打开详情不重新过滤');
+  state.favoritesView = false;
 
   // 手机能打开的无图详情，刷新与前进使用的路由入口也必须能恢复。
   const textEntry = { id: 'book-text', title: '无图词条', path: ['文字'], tags: 'test prompt' };
@@ -2075,7 +2104,6 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     lightbox: state.lightbox,
     activePath: state.activePath,
     query: state.query,
-    suppressUrlSync: state.suppressUrlSync,
     favoritesView: state.favoritesView,
     siteSearchView: state.siteSearchView,
   };
@@ -2097,7 +2125,6 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   state.lightbox = { entry: null, images: [], index: 0 };
   state.activePath = [];
   state.query = '';
-  state.suppressUrlSync = true;
   state.favoritesView = false;
   state.siteSearchView = false;
   setRouterActions({
@@ -2135,7 +2162,6 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   state.lightbox = previous.lightbox;
   state.activePath = previous.activePath;
   state.query = previous.query;
-  state.suppressUrlSync = previous.suppressUrlSync;
   state.favoritesView = previous.favoritesView;
   state.siteSearchView = previous.siteSearchView;
   setRouterActions({
@@ -2144,55 +2170,6 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     applyFilter: () => {},
     updateVirtualCards: () => {},
   });
-}
-
-// A hidden/interrupted transition rejects ready independently of finished.
-// Replay the actual helper and observe Node's unhandled-rejection boundary.
-{
-  const source = await readFile(new URL('../site/assets/app.js', import.meta.url), 'utf8');
-  const start = source.indexOf('async function runCodexViewTransition(');
-  const end = source.indexOf('\nexport async function init()', start);
-  assert.ok(start >= 0 && end > start, 'codex transition helper must be present');
-  const unhandled = [];
-  const capture = reason => unhandled.push(reason);
-  process.on('unhandledRejection', capture);
-  try {
-    for (const failRender of [false, true]) {
-      const classes = new Set();
-      const aborted = new Error('Transition was aborted: Document hidden');
-      const renderError = new Error('synthetic render failure');
-      let renders = 0;
-      const context = {
-        codexLoadSeq: 1,
-        prefersReducedMotion: () => false,
-        setTimeout: callback => queueMicrotask(callback),
-        document: {
-          documentElement: { classList: { add: name => classes.add(name), remove: name => classes.delete(name) } },
-          startViewTransition(render) {
-            const updateCallbackDone = Promise.resolve().then(render);
-            return {
-              ready: Promise.reject(aborted),
-              finished: updateCallbackDone.then(() => { throw aborted; }),
-              updateCallbackDone,
-            };
-          },
-        },
-      };
-      runInNewContext(source.slice(start, end) + ';globalThis.run = runCodexViewTransition;', context);
-      const result = context.run(1, () => {
-        renders += 1;
-        if (failRender) throw renderError;
-      }, { wasSwitching: true, transition: 'route' });
-      if (failRender) await assert.rejects(result, error => error === renderError);
-      else await result;
-      await new Promise(resolve => setImmediate(resolve));
-      assert.equal(renders, 1, 'skipped animation still renders exactly once');
-      assert.equal(classes.has('vt-codex'), false, 'aborted transition clears its CSS state');
-    }
-  } finally {
-    process.off('unhandledRejection', capture);
-  }
-  assert.deepEqual(unhandled, [], 'transition ready rejection must not escape to the page');
 }
 
 {

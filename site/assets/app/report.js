@@ -1,4 +1,5 @@
 import { state } from './state.js';
+import { displayedSearchScope } from './search-state.js';
 import { isCodexLocked, isEntryAccessBlocked } from './access.js';
 import { findCodexMeta } from './data.js';
 import { $, clamp } from './utils.js';
@@ -192,10 +193,10 @@ export function buildFeedbackContext({ source = 'global', entry = null, imageInd
       searchFilters: params.getAll('f').length ? params.getAll('f') : [...(state.searchFilterValues || [])],
       entry: params.get('entry') || hash.get('entry') || state.lightbox?.entry?.id || '',
       updateFilter: String(state.updateFilter || ''),
-      onlyFav: Boolean(state.onlyFav),
+      onlyFav: Boolean(state.favoritesView),
       favoritesView: Boolean(state.favoritesView),
       siteSearchView: Boolean(state.siteSearchView),
-      searchScope: state.searchScope || '',
+      searchScope: displayedSearchScope() || '',
     },
     codex: {
       id: codex.id || '',

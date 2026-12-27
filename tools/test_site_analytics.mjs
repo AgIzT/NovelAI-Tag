@@ -55,6 +55,18 @@ assert.equal(SITE_ANALYTICS_ENABLED, true);
   assert.equal(f.timers.size, 0);
   assert.equal(f.listeners.size, 0);
 }
+{
+  const f = fixture();
+  f.host.document.body = { classList: { contains: name => name === 'local-edition' } };
+  const analytics = createSiteAnalytics({ enabled: true, host: f.host });
+  await analytics.start();
+  analytics.record('copy_success', 'prompt');
+  assert.equal(analytics.canReport(true), false);
+  await analytics.flush();
+  assert.equal(f.calls.length, 0, '独立本地版不探测在线统计开关');
+  assert.equal(f.listeners.size, 0);
+  assert.equal(f.timers.size, 0);
+}
 for (const nav of [{ globalPrivacyControl: true }, { doNotTrack: '1' }, { doNotTrack: 'yes' }]) {
   const f = fixture(nav);
   const analytics = createSiteAnalytics({ enabled: true, host: f.host });

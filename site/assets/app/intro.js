@@ -5,7 +5,7 @@
      ② 典籍双页与书脊  index.html 静态首帧即盖住页面（左「法典」、右「图鉴」），书脊细线与右下角百分比
                       按平滑渐近曲线推进；数据不来就自然减速等待，绝不卡死也不虚假跳满
      ③ 今日画师名字行  只在直接进站时显示（featured.js 的 isPlainFeaturedVisit）：右侧副标 artist: 乱跳，
-                      app.js 拿到首屏真放在第一格的今日画师后调 setIntroFeatured()，约 0.22s 内逐字定住
+                      startup.js 拿到首屏真放在第一格的今日画师后调 setIntroFeatured()，约 0.22s 内逐字定住
      ③' 生日插页卡     只在所长生日（birthday.js）：中缝中央浮出一张典藏竖卡，封面解码后翻面亮相，
                       翻完停够 BIRTHDAY_HOLD_MS 才允许开卷，开卷前先上浮淡出
    开卷（intro-reveal）：
@@ -99,7 +99,7 @@ export function markIntroDataReady() {
   });
 }
 
-/** 开场脚本本体。app.js 在 init() 最开头调，不等任何网络请求。 */
+/** 开场脚本本体。startup.js 在 init() 最开头调，不等任何网络请求。 */
 export function startIntro() {
   if (!isIntroArmed()) return;
   settled = new Promise(resolve => { settleNow = resolve; });
@@ -239,7 +239,7 @@ function startTodayScramble() {
   timers.push(scrambleTimer);
 }
 
-/** app.js 在首次视图渲染后调：首屏第一格真是今日画师就把名字定住，否则（被屏蔽、深链进别处等）淡出名字行。 */
+/** startup.js 在首次视图渲染后调：首屏第一格真是今日画师就把名字定住，否则（被屏蔽、深链进别处等）淡出名字行。 */
 export function setIntroFeatured(artist) {
   const line = $('#introToday');
   const name = $('#introTodayName');
@@ -296,7 +296,7 @@ function startBirthdayCard() {
   })();
 }
 
-/** app.js 拿到 codexes.json 后调：给生日插页卡正面换上图。没有图就让翻面不再等。 */
+/** startup.js 拿到 codexes.json 后调：给生日插页卡正面换上图。没有图就让翻面不再等。 */
 export function setIntroBirthdayCover(url, styleAttr = '') {
   const slot = bday.card?.querySelector('.ibd-img');
   if (finished || !slot) return;

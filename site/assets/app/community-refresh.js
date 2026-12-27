@@ -24,13 +24,14 @@ export function replaceCommunityEntries(view, community, { isFavorite = () => tr
       _siteSearchFailedSources: staticFailures + Number(Boolean(notice)),
       dataNotice: [staticNotice, notice].filter(Boolean).join('；'),
     }),
+    ...(view.view === 'favorites' && { _missingCommunityIds: null }),
     _communityPending: false,
     communityStamp: community.communityStamp,
     communityContentStamp: community.communityContentStamp || '',
     entries: [...view.entries.filter(entry => entry._srcCodexId !== COMMUNITY_CODEX_ID), ...entries],
     _sourceDirectoryTrees: [
       ...(view._sourceDirectoryTrees || []).filter(source => source.codexId !== COMMUNITY_CODEX_ID),
-      { codexId: COMMUNITY_CODEX_ID, tree: community.tree, ...(view.view === 'site-search' && { entries }) },
+      { codexId: COMMUNITY_CODEX_ID, tree: community.tree, partial: Boolean(notice), ...(view.view === 'site-search' && { entries }) },
     ],
   };
 }

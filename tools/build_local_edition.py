@@ -140,7 +140,12 @@ export function prepareCommunityHub() {}
 export async function prepareCommunityArtists() {}
 export function captureCommunityRouteState() { return {}; }
 export function applyCommunityRouteState() {}
+export function communitySelection() { return null; }
+export function renderCommunityHub() {}
 export function filterCommunityEntries(entries) { return entries; }
+""",
+    "community-integration.js": """export function setupCommunityIntegration() {}
+export function syncCommunityActions() {}
 """,
     "community-links.js": """export function communityLinksHeight() { return 0; }
 export function paintCommunityLinks() {}

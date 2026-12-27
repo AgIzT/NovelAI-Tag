@@ -305,11 +305,12 @@ window.ready=true;
             value = cdp.eval("""(async()=>{
               const api=await import('/assets/admin/api.js');const original=window.fetch;const runs=[];
               try {
-                let calls=0;window.fetch=async()=>{calls++;return Response.json(calls<3?{indexing:true}:{ok:true,items:[{id:'fixture'}]},{status:calls<3?202:200})};
+                const indexing=()=>Response.json({ok:true,indexing:true,items:[]},{status:202});
+                let calls=0;window.fetch=async()=>++calls<3?indexing():Response.json({ok:true,items:[{id:'fixture'}]});
                 const recovered=await api.getFeedback('pending');runs.push({name:'202 recovery',calls,ids:recovered.items.map(x=>x.id)});
-                calls=0;window.fetch=async()=>{calls++;return Response.json({indexing:true},{status:202})};
+                calls=0;window.fetch=async()=>{calls++;return indexing()};
                 try{await api.getFeedback('pending');runs.push({name:'202 bound',calls,error:''})}catch(e){runs.push({name:'202 bound',calls,error:e.message})}
-                calls=0;const controller=new AbortController();window.fetch=async()=>{calls++;controller.abort();return Response.json({indexing:true},{status:202})};
+                calls=0;const controller=new AbortController();window.fetch=async()=>{calls++;controller.abort();return indexing()};
                 try{await api.getFeedback('pending',{signal:controller.signal});runs.push({name:'202 abort',calls,error:''})}catch(e){runs.push({name:'202 abort',calls,error:e.name})}
               } finally { window.fetch=original; }
               return runs;
@@ -323,12 +324,14 @@ window.ready=true;
             cdp.command("Page.navigate", {"url": url.replace("/harness", "/full-app")})
             wait_for(cdp, "document.querySelector('#codexTitle')?.textContent==='Fixture OK'", "actual app bootstrap")
             cdp.eval("""(async()=>{window.app=await import('/assets/app.js');window.appState=(await import('/assets/app/state.js')).state;
-              appState.query='cat';appState.searchScope='site';window.firstSearch=app.applySearch({transition:'none'});return true})()""")
+              window.searchState=await import('/assets/app/search-state.js');
+              searchState.compileSearchState('cat',[]);searchState.setSearchScope('site');
+              window.firstSearch=app.applySearch({transition:'none'});return true})()""")
             time.sleep(11)
             value = cdp.eval("({view:appState.siteSearchView,ids:appState.codex.entries.map(e=>e.id),complete:appState.codex._siteSearchComplete})")
             record("AUD-011 real app renders partial result", value, value["view"] and value["ids"] == ["ok-entry"] and value["complete"] is False)
             controls["slow_ok"] = True
-            cdp.eval("appState.query='cat';app.applySearch({transition:'none'}).then(()=>true)")
+            cdp.eval("searchState.compileSearchState('cat',[]);app.applySearch({transition:'none'}).then(()=>true)")
             value = cdp.eval("({view:appState.siteSearchView,ids:appState.codex.entries.map(e=>e.id),complete:appState.codex._siteSearchComplete})")
             record("AUD-011 actual applySearch recovers existing partial view", value, value["view"] and value["ids"] == ["ok-entry", "slow-entry"] and value["complete"] is True)
 
@@ -355,7 +358,7 @@ window.ready=true;
             wait_for(cdp, "document.querySelector('#codexTitle')?.textContent==='Fixture OK'", "progressive search bootstrap")
             cdp.eval("""(async()=>{
               window.live=(await import('/assets/app/state.js')).state;
-              live.searchScope='site';
+              (await import('/assets/app/search-state.js')).setSearchScope('site');
               const original=fetch;
               window.slowReads=0;
               window.fetch=async(...args)=>{
@@ -399,7 +402,8 @@ window.ready=true;
             wait_for(cdp, "document.querySelector('#codexTitle')?.textContent==='Fixture OK'", "community recovery bootstrap")
             value = cdp.eval("""(async()=>{
               const {state}=await import('/assets/app/state.js');
-              state.query='cat';state.searchScope='site';
+              const searchState=await import('/assets/app/search-state.js');
+              searchState.compileSearchState('cat',[]);searchState.setSearchScope('site');
               await (await import('/assets/app.js')).applySearch({transition:'none'});
               return {complete:state.codex._siteSearchComplete,failed:state.codex._siteSearchFailedSources,
                 ids:state.list.map(e=>e.id),retry:!!document.querySelector('#searchStatusActions button')};

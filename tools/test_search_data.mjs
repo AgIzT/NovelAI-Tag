@@ -31,7 +31,89 @@ const {
 } = await import(moduleUrl('site-search.js'));
 const { buildFavoritesCodex } = await import(moduleUrl('fav-codex.js'));
 const { state } = await import(moduleUrl('state.js'));
+const { createSearchState, hasActiveSearchRoute, searchFilterValues } = await import(moduleUrl('search-state.js'));
+
+{
+  const model = { searchFilterValues: [], searchScope: 'codex' };
+  const search = createSearchState(model);
+  const applied = search.compileSearchState('cat', ['has:image']);
+  search.setSearchSession('previous');
+  search.compileSearchState('dog', [], { preparing: true });
+  search.setSearchSession('waiting', { preparing: true });
+  search.compileSearchState('sky', [], { preparing: true });
+  search.discardPreparedSearch();
+  assert.equal(model.query, 'cat');
+  assert.equal(model.searchHistorySessionId, 'previous');
+  assert.deepEqual(model.searchFilterValues, ['has:image']);
+  assert.strictEqual(model.searchPlan, applied);
+  search.compileSearchState('dog', [], { preparing: true });
+  assert.equal(model.query, 'cat', '等待时保留当前列表的条件');
+  assert.equal(search.requestedSearch().query, 'dog');
+  search.compileSearchState(model.query, model.searchFilterValues, { repaint: true });
+  assert.equal(model.query, 'cat');
+  assert.equal(search.requestedSearch().query, 'dog', '补齐旧列表不应提交或取消新的搜索');
+  search.commitPreparedSearch();
+  search.compileSearchState();
+  search.discardPreparedSearch();
+  assert.equal(model.query, 'dog', '已进入实际筛选后不回退');
+}
+
 const { renderSearchFilters, setSearchUiActions, setupSearchUi } = await import(moduleUrl('search-ui.js'));
+
+// 已提交的条件、范围和历史都读同一个模型，未提交的草稿不参与重新筛选。
+{
+  const model = { query: '', searchFilterValues: [], searchScope: 'site', favoritesView: false };
+  const search = createSearchState(model);
+  assert.equal(search.hasActiveSearchState(), false);
+  assert.equal(search.shouldSearchSite(), false, '预选全站不应开始读其它书');
+  const filters = ['has:image'];
+  const plan = search.compileSearchState('dog, title:dog', filters);
+  assert.equal(model.query, 'dog');
+  assert.deepEqual(model.searchFilterValues, ['has:image', 'title:dog']);
+  assert.equal(model.searchPlan, plan);
+  assert.equal(search.hasActiveSearchState(), true);
+  assert.equal(search.shouldSearchSite(), true);
+  filters.push('fav:true');
+  assert.deepEqual(search.compileSearchState().filterValues, ['has:image', 'title:dog']);
+  assert.notEqual(model.searchPlan, plan, '迟到的译名不能借旧计划覆盖重算结果');
+  assert.equal(search.compileSearchState('title:', []).hasErrors, true);
+  assert.equal(model.query, 'title:');
+  search.compileSearchState('title:cat', [], { canonicalize: false });
+  assert.equal(model.query, 'title:cat');
+  const invalid = { q: '', searchFilters: [''] };
+  assert.equal(hasActiveSearchRoute(invalid), true);
+  assert.equal(search.compileSearchState(invalid.q, searchFilterValues(invalid)).hasErrors, true);
+  assert.deepEqual(model.searchFilterValues, ['']);
+  assert.equal(search.hasActiveSearchState(), true);
+  search.applyUrlSearchScope(invalid);
+  assert.equal(search.currentSearchScope(), 'codex', '旧链接缺少范围时只在本书内搜索');
+  search.compileSearchState('', []);
+  assert.equal(search.hasActiveSearchState(), false);
+  assert.equal(model.searchPlan.issues.length, 0);
+  assert.equal(model.searchPlan.filters.length, 0);
+  for (const scope of ['site', 'codex']) {
+    model.favoritesView = true;
+    search.applyUrlSearchScope({ favorites: true, q: 'dog', scope });
+    assert.equal(search.currentSearchScope(), 'favorites', '旧收藏链接仍只在收藏内查找');
+    assert.equal(search.nextSearchScope(), 'site');
+    search.setSearchScope(search.nextSearchScope());
+    assert.equal(search.currentSearchScope(), 'site');
+    assert.equal(search.nextSearchScope(), 'favorites');
+    search.compileSearchState('sky', []);
+    assert.equal(search.currentSearchScope(), 'site', '等待首批时改词继续在全站查找');
+    assert.equal(search.shouldSearchSite(), true);
+    search.setSearchScope(search.nextSearchScope());
+    assert.equal(search.currentSearchScope(), 'favorites');
+    assert.equal(search.shouldSearchSite(), false);
+    assert.equal(model.searchScope, 'site', '收藏内选择不写成普通法典的偏好');
+    search.setSearchScope('site');
+    search.applyUrlSearchScope({ favorites: true, q: 'dog', scope });
+    assert.equal(search.currentSearchScope(), 'favorites', '历史恢复不继承上次未完成的全站请求');
+    search.applyUrlSearchScope({ favorites: true, q: 'cat' });
+    model.favoritesView = false;
+    assert.equal(search.currentSearchScope(), scope);
+  }
+}
 
 // ASCII 快路必须与完整归一一致。换行是边界，不能与下划线或横向空格一并折叠。
 for (const value of [

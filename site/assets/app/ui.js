@@ -1,5 +1,5 @@
 import { state, ADULT_CONFIRMATION_STORAGE_KEY, DENSITY_PRESETS, DENSITY_STORAGE_KEY, THEME_STORAGE_KEY, DEFAULT_THEME, THEMES, FONT_STORAGE_KEY, FONTS, DARK_MODE_STORAGE_KEY, LEGACY_DARK_STORAGE_KEY, DARK_MODES, NSFW_STORAGE_KEY, R18G_STORAGE_KEY, SEARCH_SCOPE_STORAGE_KEY, CARD_ZOOM_STORAGE_KEY, PAGE_GLOW_STORAGE_KEY } from './state.js';
-import { normalizeDensity, densityConfig, normalizeSearchScope, SIDEBAR_DRAWER_MEDIA } from './state.js';
+import { normalizeDensity, densityConfig, SIDEBAR_DRAWER_MEDIA } from './state.js';
 import { $, updateSearchClear, updateScrollProgress, prefersReducedMotion } from './utils.js';
 import { dismissToast, toast } from './feedback.js';
 import { pageVersion } from './page-version.js';
@@ -8,11 +8,13 @@ import { animateUi, bindChipRail, setPanelOpen, settlePanelMotion, shakeInvalid 
 import { ATLAS_ICONS, pulseIcon } from './icons.js';
 import { bindRecentClearConfirm } from './recent-clear-confirm.js';
 import { setPageGlowEnabled, syncPageGlow } from './page-glow.js';
-import { firstUnlockedCodex, isNsfwPathSegment, isR18gName } from './access.js';
+import { firstUnlockedCodex } from './access.js';
+import { clearRestrictedPaths } from './browse-state.js';
 import { closeBannerAbout, normalizeAboutGroup, renderCodexArchive, renderTree, randomExplore, setCodexUiActions, setUpdateFilter, updateCodexPickerState, updateReadingSpy } from './codex-ui.js';
 import { openBlockingManager, refreshBlockingAccess } from './content-blocking-ui.js';
 import { beginAtlasLayeredSearch, syncUrlState } from './router.js';
 import { parseSearchFilter, parseSearchQuery, removeSearchQueryTerm, serializeSearchFilter, splitSearchPhrases } from './search.js';
+import { compileSearchState, requestedSearch, currentSearchScope, hasActiveSearchState, nextSearchScope, setSearchScope, setSearchSession } from './search-state.js';
 import { closeSearchFilterPanel, renderSearchStatus, setSearchUiActions, setupSearchUi } from './search-ui.js';
 import { renderHistoryPanel, resumeLastBrowse, openRecentEntry, scheduleBrowseStateSave } from './history.js';
 import { captureMasonryAnchor, restoreMasonryAnchor, relayoutVisible, refreshCardPrompts, refreshCopyHints, updateVirtualCards, scheduleVirtualUpdate, scheduleRelayout, relayoutForPanelChange } from './masonry.js';
@@ -69,6 +71,7 @@ export function setUiActions(actions = {}) {
    收在一个小状态机里，确保输入、chip 和范围切换共用同一份 push/replace 语义。 */
 export function createSearchHistoryIntentTracker() {
   let pending = false;
+  let revision = 0;
   return {
     begin({ previous, next, mobileLayered = false } = {}) {
       if (!next) pending = false;
@@ -76,12 +79,15 @@ export function createSearchHistoryIntentTracker() {
       const needsInitialHistory = Boolean(next && pending);
       const layered = Boolean(needsInitialHistory && mobileLayered);
       return {
+        revision: ++revision,
         needsInitialHistory,
         layered,
         historyMode: needsInitialHistory ? (layered ? 'none' : 'push') : 'replace',
       };
     },
-    settle({ needsInitialHistory, layered, sessionMatches, siteViewReady = true, beginLayeredSearch } = {}) {
+    settle({ revision: completed, needsInitialHistory, layered, sessionMatches, siteViewReady = true, beginLayeredSearch } = {}) {
+      // 同一搜索会话内的快速切范围也会使上次操作过期，不能把收藏夹地址留给新全站列表。
+      if (completed !== revision) return false;
       if (needsInitialHistory && layered && pending && sessionMatches && siteViewReady) {
         if (beginLayeredSearch?.()) pending = false;
       } else if (needsInitialHistory && !layered && sessionMatches) {
@@ -89,6 +95,8 @@ export function createSearchHistoryIntentTracker() {
       }
       return !pending;
     },
+    // 未提交的语法和输入法草稿也会中止旧调用，但下一次真正提交仍需登记首条历史。
+    interrupt() { revision++; },
     get pending() { return pending; },
   };
 }
@@ -101,11 +109,14 @@ export function updateDensityControls() {
   }
 }
 
+const searchScopeNames = { codex: '当前法典', site: '全站', favorites: '收藏' };
+
 export function updateSearchScopeControl() {
   const btn = $('#searchScopeBtn');
   if (!btn) return;
-  const site = state.searchScope === 'site';
-  const text = site ? '全站' : '本书';
+  const scope = currentSearchScope();
+  const name = searchScopeNames[scope];
+  const text = scope === 'codex' ? '本书' : name;
   let label = btn.querySelector('.search-scope-label');
   const changed = Boolean(label && label.textContent !== text);
   if (!label) {
@@ -118,9 +129,9 @@ export function updateSearchScopeControl() {
     { opacity: 0, translate: '0 4px' },
     { opacity: 1, translate: '0 0' },
   ], { duration: 180 });
-  btn.dataset.scope = state.searchScope;
-  btn.title = site ? '当前搜索范围：全站。点击切到当前法典' : '当前搜索范围：当前法典。点击切到全站';
-  btn.setAttribute('aria-label', site ? '搜索范围：全站' : '搜索范围：当前法典');
+  btn.dataset.scope = scope;
+  btn.title = `当前搜索范围：${name}。点击切到${searchScopeNames[nextSearchScope()]}`;
+  btn.setAttribute('aria-label', `搜索范围：${name}`);
 }
 
 export function applyDensity(value, { render = true, announce = false, persist = true } = {}) {
@@ -235,32 +246,23 @@ export function bindUI() {
   };
   const nextSearchSessionId = () => `search-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   const searchHistoryIntent = createSearchHistoryIntentTracker();
-  const searchIsActive = () => Boolean(state.query.trim() || state.searchFilterValues.length);
-  const compileSearchState = (query, filterValues, { canonicalize = true } = {}) => {
-    const plan = parseSearchQuery(query, filterValues);
-    state.query = canonicalize && plan.canCanonicalize ? plan.canonicalQuery : String(query || '');
-    state.searchDraft = state.query;
-    state.searchFilters = [...plan.filters];
-    state.searchFilterValues = [...plan.filterValues];
-    state.searchIssues = [...plan.issues];
-    state.searchPlan = plan;
-    return plan;
-  };
-  const applySearchConditions = async ({ query = state.query, filterValues = state.searchFilterValues } = {}, { canonicalize = true, startedAt = performance.now() } = {}) => {
+  const applySearchConditions = async ({ query = requestedSearch().query, filterValues = requestedSearch().searchFilterValues } = {},
+    { canonicalize = true, startedAt = performance.now() } = {}) => {
     uiActions.cancelSearchObservation();
     if (awaitingBook && !state.codex) {
       earlySearch = () => applySearchConditions({ query, filterValues }, { canonicalize, startedAt });
       return parseSearchQuery(query, filterValues);
     }
     const parentScrollY = Math.max(0, window.scrollY || 0);
-    const previous = searchIsActive();
-    const plan = compileSearchState(query, filterValues, { canonicalize });
+    const scope = currentSearchScope();
+    const previous = hasActiveSearchState(requestedSearch());
+    const plan = compileSearchState(query, filterValues, { canonicalize, preparing: true });
     const next = plan.hasActiveSearch;
-    searchInput.value = state.query;
+    searchInput.value = requestedSearch().query;
     updateSearchClear();
     const firstQuery = Boolean(next && !previous);
     if (firstQuery) {
-      state.searchHistorySessionId = nextSearchSessionId();
+      setSearchSession(nextSearchSessionId(), { preparing: true });
     }
     // 全站法典异步汇总期间，较早查询可能被更新查询取消。直到某一轮真正写入首条
     // search 记录前，后续查询也必须保留 push 意图，不能提前退化成 replace。
@@ -272,11 +274,11 @@ export function bindUI() {
     const { needsInitialHistory, layered, historyMode } = historyIntent;
     if (!next) uiActions.cancelSearchWork();
     if (!next && previous && !mobileQuery.matches && goBackFromSearch()) return plan;
-    const sessionId = state.searchHistorySessionId || getManagedHistoryEntry()?.sessionId || undefined;
+    const sessionId = requestedSearch().searchHistorySessionId || getManagedHistoryEntry()?.sessionId || undefined;
     await uiActions.applySearch({
       interactive: true,
       startedAt, clearTiming: previous && !next,
-      timingScope: state.favoritesView ? 'favorites' : state.searchScope === 'site' ? 'site' : 'codex',
+      timingScope: scope,
       resetScroll: true,
       transition: next ? 'search' : 'route',
       historyMode,
@@ -288,10 +290,10 @@ export function bindUI() {
       sessionMatches: layered
         ? sessionId === state.searchHistorySessionId
         : getManagedHistoryEntry()?.sessionId === sessionId,
-      siteViewReady: state.searchScope !== 'site' || state.siteSearchView || state.favoritesView,
+      siteViewReady: scope !== 'site' || state.siteSearchView,
       beginLayeredSearch: () => beginAtlasLayeredSearch(sessionId),
     });
-    if (!next && !getManagedHistoryEntry()?.sessionId) state.searchHistorySessionId = '';
+    if (!next && !getManagedHistoryEntry()?.sessionId) setSearchSession('');
     return plan;
   };
   const pendingSyntax = value => {
@@ -304,18 +306,19 @@ export function bindUI() {
     return new RegExp(`(?:^|\\s)-?${field}:${valuePattern}$`, 'i').test(raw)
       || /(?:^|\s)-(?:"[^"]*"|'[^']*'|[^\s]+)$/.test(raw);
   };
+  let searchComposing = false;
+  const changeSearchScope = async next => {
+    if (searchComposing) return;
+    if (next !== 'favorites' && !writePreference(SEARCH_SCOPE_STORAGE_KEY, next)) return;
+    setSearchScope(next);
+    updateSearchScopeControl();
+    if (hasActiveSearchState(requestedSearch())) await applySearchConditions();
+    else if (!state.favoritesView) syncUrlState({ historyMode: 'replace' });
+  };
   updateSearchScopeControl();
   if (searchScopeBtn) {
     searchScopeBtn.onclick = () => {
-      const next = normalizeSearchScope(state.searchScope === 'site' ? 'codex' : 'site');
-      if (!writePreference(SEARCH_SCOPE_STORAGE_KEY, next)) return;
-      state.searchScope = next;
-      updateSearchScopeControl();
-      if (searchIsActive()) {
-        void applySearchConditions();
-      } else {
-        syncUrlState({ historyMode: 'replace' });
-      }
+      void changeSearchScope(nextSearchScope());
       searchInput.focus();
     };
   }
@@ -336,13 +339,11 @@ export function bindUI() {
       }
     });
   }
-  let searchComposing = false;
   const scheduleSearchInput = (value, { commitSyntax = /\s$/.test(String(value || '')), startedAt = performance.now() } = {}) => {
     clearTimeout(st);
     st = setTimeout(() => {
       if (searchComposing || searchInput.value !== value) return;
       if (!commitSyntax && pendingSyntax(value)) {
-        state.searchDraft = String(value || '');
         renderSearchStatus({ kind: 'info', message: '继续输入，或按 Enter 添加筛选条件' });
         return;
       }
@@ -357,6 +358,7 @@ export function bindUI() {
   searchInput.addEventListener('compositionstart', () => {
     searchComposing = true;
     keepDraft();
+    searchHistoryIntent.interrupt();
     uiActions.cancelSearchObservation();
     uiActions.cancelSearchWork(true);
     clearTimeout(st);
@@ -368,6 +370,7 @@ export function bindUI() {
   });
   searchInput.oninput = e => {
     keepDraft();
+    searchHistoryIntent.interrupt();
     uiActions.cancelSearchObservation();
     uiActions.cancelSearchWork(true);
     updateSearchClear();
@@ -388,7 +391,7 @@ export function bindUI() {
     }, () => {});
   });
   searchInput.addEventListener('blur', () => {
-    if (searchComposing || searchInput.value === state.query) return;
+    if (searchComposing || searchInput.value === requestedSearch().query) return;
     clearTimeout(st);
     void applySearchConditions({ query: searchInput.value }, { canonicalize: true });
   });
@@ -416,7 +419,7 @@ export function bindUI() {
     if (!parsed.filter) throw new Error(parsed.issues[0]?.message || '筛选条件无效');
     const nextFilter = parsed.filter;
     const serialized = serializeSearchFilter(nextFilter);
-    let values = [...state.searchFilterValues];
+    let values = [...requestedSearch().searchFilterValues];
     const parsedValues = values.map(value => parseSearchFilter(value));
     if (parsedValues.some(item => item.filter && serializeSearchFilter(item.filter) === serialized)) return true;
     const singleValueFields = new Set(['directory', 'has', 'fav', 'codex', 'type']);
@@ -434,7 +437,7 @@ export function bindUI() {
     return true;
   };
   const removeSearchFilter = async (filter, index) => {
-    const values = [...state.searchFilterValues];
+    const values = [...requestedSearch().searchFilterValues];
     const value = filter?.invalid ? String(filter.value ?? '') : serializeSearchFilter(filter);
     // 全站索引尚在加载时，前一次删除已改状态而 chips 可能还未重绘；按身份复核旧索引。
     const currentIndex = values[index] === value ? index : values.indexOf(value);
@@ -474,7 +477,7 @@ export function bindUI() {
       if (action?.id === 'split-phrases') {
         if (searchComposing) return;
         clearTimeout(st);
-        const plan = parseSearchQuery(searchInput.value, state.searchFilterValues);
+        const plan = parseSearchQuery(searchInput.value, requestedSearch().searchFilterValues);
         const query = splitSearchPhrases(plan);
         if (query) await applySearchConditions({ query, filterValues: plan.filterValues }, { canonicalize: true });
       } else if (action?.id === 'clear-filters') {
@@ -482,10 +485,7 @@ export function bindUI() {
       } else if (action?.id === 'clear-all') {
         await clearAllSearch();
       } else if (action?.id === 'scope-site') {
-        if (!writePreference(SEARCH_SCOPE_STORAGE_KEY, 'site')) return;
-        state.searchScope = 'site';
-        updateSearchScopeControl();
-        await applySearchConditions();
+        await changeSearchScope('site');
       } else if (action?.id === 'reload-site-search') {
         // 结束本轮后再试缺失来源，已投影的静态书走缓存。
         uiActions.cancelSearchWork();
@@ -699,7 +699,7 @@ export function bindUI() {
   if (cardZoomToggle) cardZoomToggle.onchange = e => applyCardZoom(e.target.checked);
   applyCardZoom(readPreference(CARD_ZOOM_STORAGE_KEY) === '1', { persist: false });
 
-  /* 背景动效：作用于各皮肤的浅色档（page-glow.js）。关掉回到静态光晕；动画本身由 app.js 启动时按同一偏好起好 */
+  /* 背景动效：作用于各皮肤的浅色档（page-glow.js）。关掉回到静态光晕；动画本身由 startup.js 启动时按同一偏好起好 */
   const pageGlowToggle = $('#pageGlowToggle');
   let pageGlowOn = readPreference(PAGE_GLOW_STORAGE_KEY) !== '0';
   const applyPageGlow = on => {
@@ -1035,7 +1035,6 @@ export function bindUI() {
     document.body.classList.toggle('nsfw-unlocked', state.allowNsfw);
     if (nsfwToggle) nsfwToggle.checked = state.allowNsfw;
     if (!state.allowNsfw) setR18gAccess(false, { persist: false, refresh: false });  // 两档同次保存，关闭后只清场一次
-    if (!state.allowNsfw && (state.activePath || []).some(isNsfwPathSegment)) state.activePath = [];
     updateR18gToggleState();
     refreshContentAccess({ revoked: !state.allowNsfw });
     // 刚开启：词条详情里的社区返图按新的可见范围重查（收回时 refreshLightboxAccess 已经清过）。
@@ -1126,7 +1125,7 @@ export function bindUI() {
     state.allowR18g = next;
     document.body.classList.toggle('r18g-unlocked', state.allowR18g);
     if (r18gToggle) r18gToggle.checked = state.allowR18g;
-    if (!state.allowR18g && (state.activePath || []).some(isR18gName)) state.activePath = [];  // 关闭时若停在 r18g 分类则退回全部
+    if (!state.allowR18g) clearRestrictedPaths();
     // 本来就关着（如别的标签页开 NSFW 时补读 R18G）不算撤权，不清场。
     if (refresh) refreshContentAccess({ revoked: wasAllowed && !state.allowR18g });
     if (announce) toast(state.allowR18g ? '已开启 R18G / 重口' : 'R18G / 重口内容已隐藏');

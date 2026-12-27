@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { atlasModule } from './atlas-module-fixture.mjs';
 import { loadFavoritesTestModules } from './favorites-library-test-loader.mjs';
 
-const favoritesUrl = new URL('../site/assets/app/favorites.js', import.meta.url);
 const state = {
   codex: { id: 'alpha' },
   codexes: [{ id: 'alpha', aliases: ['old_alpha'] }],
@@ -24,49 +23,36 @@ const storage = {
   removeItem: key => bytes.delete(key),
 };
 const { library, store: stores } = await loadFavoritesTestModules();
+let writing;
 const store = stores.createLibraryStore({ getStorage: () => storage, getCodexes: () => state.codexes,
-  getLocks: () => ({ request: async (_name, _options, fn) => fn({}) }), notify: (...args) => messages.push(args) });
+  getLocks: () => ({ request: async (_name, _options, fn) => {
+    if (writing) {
+      writing.enter.resolve();
+      await writing.release.promise;
+    }
+    return fn({});
+  } }), notify: (...args) => messages.push(args) });
 await store.ensureLibrary();
 const animations = [];
-globalThis.__favoritesRuntimeTest = { state, lookupSources, lookupArguments, emittedChanges, messages, library, store, stores, animations };
-
-const coreImport = /import \{\s*atlasFavoriteKey,\s*atlasFavoriteStorageKeys,\s*createCodexLookup,\s*\} from '\.\/favorites-backup-core\.js';/;
-const favoritesSource = (await readFile(favoritesUrl, 'utf8'))
-  .replace("import { state } from './state.js';", 'const state = globalThis.__favoritesRuntimeTest.state;')
-  .replace("import { toast } from './feedback.js';", 'const toast = (...args) => globalThis.__favoritesRuntimeTest.messages.push(args);')
-  .replace("import { addLibraryItem, libraryKeys, removeLibraryItems } from './favorites-library-core.js';",
-    'const { addLibraryItem, libraryKeys, removeLibraryItems } = globalThis.__favoritesRuntimeTest.library;')
-  .replace("import { commitLibrary, librarySnapshot, undoFailureMessage } from './favorites-library-store.js';",
-    'const { commitLibrary, librarySnapshot } = globalThis.__favoritesRuntimeTest.store; '
-      + 'const { undoFailureMessage } = globalThis.__favoritesRuntimeTest.stores;')
-  .replace(
-    "import { emitFavoritesChanged } from './favorites-backup.js';",
-    'const emitFavoritesChanged = (scopes, reason) => globalThis.__favoritesRuntimeTest.emittedChanges.push({ scopes, reason });',
-  )
-  .replace(
-    "import { findCodexMeta } from './data.js';",
-    'const findCodexMeta = id => state.codexes.find(codex => codex.id === id || (codex.aliases || []).includes(id));',
-  )
-  .replace("import { playFavoriteBurst, playFavoriteRelease } from './fav-fx.js';",
-    'const playFavoriteBurst = element => globalThis.__favoritesRuntimeTest.animations.push({ kind: "burst", element }); '
-      + 'const playFavoriteRelease = element => globalThis.__favoritesRuntimeTest.animations.push({ kind: "release", element });')
-  .replace(coreImport, `
-const ATLAS_FAVORITES_STORAGE_KEY = 'fadian-favs';
-const createCodexLookup = codexes => {
-  const lookup = { source: codexes };
-  globalThis.__favoritesRuntimeTest.lookupSources.push(codexes);
-  return lookup;
-};
-const atlasFavoriteKey = (favorite, lookup) => favorite.codexId + ':' + favorite.entryId;
-const atlasFavoriteStorageKeys = (favorite, lookup) => {
-  globalThis.__favoritesRuntimeTest.lookupArguments.push(lookup);
-  return [favorite.codexId + ':' + favorite.entryId];
-};`);
-assert.doesNotMatch(favoritesSource, /^import /m, '测试替身未覆盖 favorites.js 的全部依赖');
-
-const favorites = await import(
-  `data:text/javascript;base64,${Buffer.from(favoritesSource).toString('base64')}`
-);
+const toast = (...args) => messages.push(args);
+const access = await atlasModule('access', { state, toast, NSFW_LOCKED_MESSAGE: '', R18G_LOCKED_MESSAGE: '' });
+const favorites = await atlasModule('favorites', {
+  ...access, state, toast, ...library, ...store, undoFailureMessage: stores.undoFailureMessage,
+  emitFavoritesChanged: (scopes, reason) => emittedChanges.push({ scopes, reason }),
+  findCodexMeta: id => state.codexes.find(c => c.id === id || c.aliases?.includes(id)),
+  playFavoriteBurst: element => animations.push({ kind: 'burst', element }),
+  playFavoriteRelease: element => animations.push({ kind: 'release', element }),
+  createCodexLookup(codexes) {
+    lookupSources.push(codexes);
+    return { source: codexes };
+  },
+  atlasFavoriteKey: favorite => favorite.codexId + ':' + favorite.entryId,
+  atlasFavoriteStorageKeys(favorite, lookup) {
+    lookupArguments.push(lookup);
+    return [favorite.codexId + ':' + favorite.entryId];
+  },
+  isContentBlocked: () => false, communitySource: { peek: () => null },
+});
 const entry = { id: 'alpha-1' };
 
 assert.deepEqual(favorites.favKeys(entry), ['alpha:alpha-1']);
@@ -115,6 +101,7 @@ assert.equal(lookupArguments.at(-1).source, reloadedCodexes);
   state.list = [entry];
   state.nodes = new Map([[0, { querySelector: selector => selector === '.fav-btn' ? cardButton : null }]]);
   state.favoritesView = true;
+  state.lightbox = { entry };
   let refreshes = 0;
   favorites.setFavoritesActions({ refreshFavoritesView: () => { refreshes += 1; } });
   globalThis.localStorage = { setItem() {} };
@@ -155,6 +142,69 @@ assert.equal(lookupArguments.at(-1).source, reloadedCodexes);
   assert.equal(lightboxButton.getAttribute('aria-label'), '收藏');
   assert.equal(lightboxButton.textContent, '☆');
   state.lightbox = { entry: null };
+  state.favoritesView = false;
+  let filtered = 0;
+  favorites.setFavoritesActions({ applyFilter: () => { filtered++; } });
+  await favorites.toggleFav(entry);
+  assert.equal(filtered, 0, '无收藏筛选时只改星标');
+  state.searchPlan = { fav: false };
+  await favorites.toggleFav(entry);
+  assert.equal(filtered, 1, '只看未收藏也要重算列表');
+  state.searchPlan.fav = true;
+  state.lightbox.entry = entry;
+  await favorites.toggleFav(entry, null, { deferViewRefresh: true });
+  assert.equal(filtered, 1);
+  state.lightbox.entry = null;
+  assert.equal(favorites.flushDeferredFavoritesViewRefresh(), true);
+  assert.equal(filtered, 2, '从详情返回后只刷新一次收藏筛选');
+  assert.equal(favorites.flushDeferredFavoritesViewRefresh(), false);
+}
+
+// 等待写锁时切到另一本有同名 ID 的书，不能误改新按钮或记错快照来源。撤权也不能回显标题。
+{
+  const first = { id: 'alpha', title: 'Book A' }, second = { id: 'beta', title: 'Book B' };
+  Object.assign(state, { codexes: [first, second], codex: first, searchPlan: {}, list: [], nodes: new Map(), placements: [] });
+  const delayed = async (entry, change) => {
+    writing = { enter: Promise.withResolvers(), release: Promise.withResolvers() };
+    const saving = favorites.toggleFav(entry);
+    await writing.enter.promise;
+    change();
+    writing.release.resolve();
+    const result = await saving;
+    writing = null;
+    assert.ok(result.ok);
+    return messages.at(-1);
+  };
+  const item = { id: 'common', title: 'A item' };
+  const button = { set textContent(_) { assert.fail('另一册同 ID 的按钮不应收到更新'); } };
+  const placeB = () => {
+    state.codex = second;
+    state.list = [{ id: 'common', title: 'B item' }];
+    state.placements = [{ entry: state.list[0] }];
+    state.nodes = new Map([[0, { querySelector: () => button }]]);
+  };
+  const added = await delayed(item, placeB);
+  assert.equal(store.librarySnapshot().items.find(x => x.key === 'alpha:common').snap.srcTitle, 'Book A');
+  assert.equal(added[2].label, '整理');
+  state.nodes.clear();
+  await favorites.toggleFav(state.list[0]);
+  state.codex = first;
+  const removed = await delayed(item, placeB);
+  assert.equal(removed[2].label, '撤销');
+  assert.equal(await removed[2].onClick(), true);
+  assert.equal(state.favs.has('alpha:common'), true);
+  assert.equal(state.favs.has('beta:common'), true);
+  for (const byBook of [false, true]) {
+    Object.assign(state, { codex: first, allowNsfw: true, allowR18g: false });
+    first.nsfw = byBook;
+    const gated = { id: 'gated-' + byBook, title: 'Restricted title', rating: byBook ? 'safe' : 'nsfw' };
+    messages.length = 0;
+    await delayed(gated, () => { state.allowNsfw = false; state.codex = second; });
+    assert.doesNotMatch(JSON.stringify(messages), /Restricted title/);
+  }
+  first.nsfw = false;
+  state.codex = first;
+  state.nodes.clear();
 }
 
 // 落盘失败时不换内存、不发成功事件、不改星标、不弹成功提示。
@@ -176,6 +226,5 @@ assert.equal(animations.length, animationCount, '落盘失败不播点亮动效'
 assert.equal(messages.some(([message]) => message.startsWith('已收藏')), false);
 assert.match(messages.at(-1)[0], /^收藏未保存：浏览器存储已满。/);
 assert.equal((await favorites.saveFavs()).ok, false);
-delete globalThis.__favoritesRuntimeTest;
 
 console.log('favorites runtime: all tests passed');

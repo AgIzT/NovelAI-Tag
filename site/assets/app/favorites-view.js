@@ -1,5 +1,10 @@
 /* 收藏夹界面。来源和权限仍由活词条决定，snap 不参与展示或计数。 */
 import { state } from './state.js';
+import { encodePathCode } from './path-code.js';
+import { setBrowsePath } from './browse-state.js';
+import { hasPartialFavoriteSources } from './pending-search.js';
+import { compileSearchState, hasActiveSearchState } from './search-state.js';
+import { updateSearchClear } from './utils.js';
 import { isEntryAccessBlocked } from './access.js';
 import { isContentBlocked, subscribeContentBlocking } from './content-blocking.js';
 import { thumbUrl } from './media.js';
@@ -134,6 +139,20 @@ function moveControls(className = 'panel-action is-primary') {
   return [start, feedback];
 }
 function library() { return librarySnapshot(); }
+
+export const favoritesFolderCode = (folder = state.favFolder) => folder === '_unsorted' ? '_unsorted'
+  : encodePathCode([library().folders.find(item => item.id === folder)?.name].filter(Boolean));
+const resolveFavoriteFolder = code => code === '_unsorted' ? code
+  : library().folders.find(folder => encodePathCode([folder.name]) === code)?.id || '';
+
+let folderHistoryActive = false;
+export function restoreFavoritesRoute(route) {
+  folderHistoryActive = false;
+  state.favFolder = resolveFavoriteFolder(route?.folderCode || '');
+  state.favSource = route?.favSource || '';
+  state.favSort = ['recent', 'oldest', 'title'].includes(route?.favSort) ? route.favSort : 'recent';
+}
+
 function folders() { return [...library().folders].sort((a, b) => a.order - b.order || compareText(a.id, b.id)); }
 
 /* 一个索引服务全部计数；每次来源、权限、屏蔽或库变更后才重新计算。 */
@@ -189,8 +208,7 @@ export function countVisible(keys) {
   const visible = visibleIndex();
   return [...new Set(keys || [])].reduce((total, key) => total + Number(visible.has(key)), 0);
 }
-function inCurrentFolder(index, key) {
-  const id = state.favFolder;
+function inCurrentFolder(index, key, id = state.favFolder) {
   return !id || (id === '_unsorted' ? !index.assigned.has(key) : index.members.get(id)?.has(key));
 }
 function folderCount(id) {
@@ -201,33 +219,45 @@ function folderTitle() {
   if (state.favFolder === '_unsorted') return '未分类';
   return library().folders.find(folder => folder.id === state.favFolder)?.name || '全部';
 }
+// 同一轮复用同一份库索引和夹、来源、排序选择。先取屏蔽前范围，最后只对可见项排序。
+export function favoriteSelection() {
+  const index = viewIndex();
+  const { favFolder, favSource, favSort } = state;
+  const keyOf = entry => index.keys.get(entry) ?? entryKey(entry);
+  function scope(list) {
+    return list.filter(entry => {
+      const key = keyOf(entry);
+      return index.dates.has(key) && inCurrentFolder(index, key, favFolder)
+        && (!favSource || entry._srcCodexId === favSource);
+    });
+  }
+  function order(list) {
+    const rows = [];
+    for (const entry of list) {
+      const key = keyOf(entry);
+      if (!index.visible.has(key)) continue;
+      rows.push({ entry, key, value: favSort === 'title' ? String(entry.title || '') : index.dates.get(key) });
+    }
+    rows.sort(({ key: a, value: left }, { key: b, value: right }) => {
+      if (favSort === 'title') return left.localeCompare(right, 'zh-CN') || compareText(a, b);
+      if (!left || !right) return left ? -1 : right ? 1 : compareText(a, b);
+      return (favSort === 'oldest' ? compareText(left, right) : compareText(right, left)) || compareText(a, b);
+    });
+    return rows.map(row => row.entry);
+  }
+  return { scope, order };
+}
+
 export function filterFavoritesEntries(list) {
   if (!state.favoritesView) return list;
-  const index = viewIndex();
-  // 排序可比较同一卡片数十次，只为本轮候选各取一次键和时间，旧收藏仍放在有时间的条目之后。
-  const rows = [];
-  const sort = state.favSort;
-  for (const entry of list) {
-    const key = index.keys.get(entry) ?? entryKey(entry);
-    if (!index.visible.has(key) || !inCurrentFolder(index, key) || (state.favSource && entry._srcCodexId !== state.favSource)) continue;
-    rows.push({ entry, key, value: sort === 'title' ? String(entry.title || '') : index.dates.get(key) });
-  }
-  rows.sort(({ key: a, value: left }, { key: b, value: right }) => {
-    if (sort === 'title') return left.localeCompare(right, 'zh-CN') || compareText(a, b);
-    if (!left || !right) return left ? -1 : right ? 1 : compareText(a, b);
-    return (sort === 'oldest' ? compareText(left, right) : compareText(right, left)) || compareText(a, b);
-  });
-  return rows.map(row => row.entry);
+  const selection = favoriteSelection();
+  return selection.order(selection.scope(list));
 }
-/* 屏蔽前的业务范围，不借可见索引提前丢掉待统计的屏蔽项。 */
+
 export function filterFavoritesScope(list) {
-  if (!state.favoritesView) return list;
-  const index = viewIndex();
-  return list.filter(entry => {
-    const key = index.keys.get(entry) ?? entryKey(entry);
-    return index.dates.has(key) && inCurrentFolder(index, key) && (!state.favSource || entry._srcCodexId === state.favSource);
-  });
+  return state.favoritesView ? favoriteSelection().scope(list) : list;
 }
+
 // 估高对整份列表执行，只查关系是否存在。实际挂载的少量卡片再按夹栏顺序取名称。
 export function hasFolderBadge(entry) {
   const index = viewIndex();
@@ -252,7 +282,10 @@ function cover(id) {
   return img;
 }
 function routeChanged({ historyMode = 'replace', consumeLayer = false } = {}) {
-  actions.updateRoute({ historyMode, consumeLayer });
+  if (historyMode === 'folder') {
+    actions.updateRoute({ historyMode: folderHistoryActive ? 'replace' : 'push', transition: 'filter', consumeLayer });
+    folderHistoryActive = true;
+  } else actions.updateRoute({ historyMode, consumeLayer });
 }
 function refreshList() {
   if (state.favoritesView) actions.applyFilter({ transition: 'filter' });
@@ -293,7 +326,7 @@ async function changeFolder(id) {
   if (id && id !== '_unsorted' && !library().folders.some(folder => folder.id === id)) id = '';
   clearSelectionDirect();
   state.favFolder = id;
-  state.activePath = [];
+  setBrowsePath();
   routeChanged({ historyMode: 'folder' });
   refreshList();
 }
@@ -429,7 +462,7 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
   const sourceScroll = sourceRail.scrollLeft;
   const index = viewIndex();
   const all = folderCount(state.favFolder);
-  const hasFilter = Boolean(state.query || state.favSource || state.searchFilterValues?.length);
+  const hasFilter = Boolean(state.favSource || hasActiveSearchState());
   const shown = hasFilter ? countVisible((state.list || []).map(entry => index.keys.get(entry) ?? entryKey(entry))) : all;
   // 头部控件只创建一次；来源、排序与归属更新不会重播入场或丢失键盘焦点。
   if (!header.firstElementChild) {
@@ -497,7 +530,7 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
   count.setAttribute('role', 'status');
   const failed = state.codex?._favoritesFailedCount;
   let retry = header.querySelector('.favorites-retry-sources');
-  if (failed && !pending) {
+  if ((failed || hasPartialFavoriteSources(state.codex)) && !pending) {
     if (!retry) {
       retry = button('', 'panel-action favorites-retry-sources', async () => {
         retry.disabled = true;
@@ -514,7 +547,7 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
       });
       header.append(retry);
     }
-    if (!retry.disabled) retry.textContent = failed + ' 条收藏加载失败，重试';
+    if (!retry.disabled) retry.textContent = failed ? failed + ' 条收藏加载失败，重试' : '来源不完整，重试';
   } else retry?.remove();
   const selection = header.querySelector('.favorites-selection-toggle');
   const quick = header.querySelector('.favorites-quick-start');
@@ -604,8 +637,10 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
     }
     if (library().items.length && (hasFilter || state.favFolder)) {
       const add = button(hasFilter ? '清除筛选' : '从全部收藏中选择', 'panel-action', async () => {
-        state.favSource = ''; state.query = ''; state.searchFilterValues = [];
+        state.favSource = '';
+        compileSearchState('', []);
         const search = byId('search'); if (search) search.value = '';
+        updateSearchClear();
         if (hasFilter) { routeChanged(); refreshList(); }
         else { await changeFolder(''); beginSelection(); }
       });
@@ -1475,7 +1510,7 @@ export function setupFavoritesView() {
     if (folderDialog?.id && !library().folders.some(folder => folder.id === folderDialog.id)
         && layerOpen(IDS.dialog) && !mutationBusy) closeLayer(IDS.dialog);
     syncFavoritesView();
-    // 云端写入由 app.js 在合并分页后按新列表统一重算，避免先画一次计数错位的旧列表。
+    // 云端写入由 favorites-updates.js 在合并分页后按新列表统一重算，避免先画一次计数错位的旧列表。
     if (state.favoritesView && detail?.source !== 'cloud') { renderFavoritesRail(); renderFavoritesHeader(); }
     if (layerOpen(IDS.organize)) {
       if (!organizeKeys.some(key => library().items.some(item => item.key === key))) {

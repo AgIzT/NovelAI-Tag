@@ -141,6 +141,7 @@ import { emptyDraft } from '../submissions-ui/src/composer/draft.js';
     const {
       interleaveLatestByAuthor,
       filterCommunityEntries,
+      communitySelection,
       applyCommunityRouteState,
     } = await import('../site/assets/app/community-hub.js');
 
@@ -211,6 +212,14 @@ import { emptyDraft } from '../submissions-ui/src/composer/draft.js';
         burst.map(e => e.id),
         '激活搜索时应保留严格时间序',
       );
+      // 先取本轮的条件，随后即使路由和作者已变化，重算同一批候选仍应得到原来的顺序和范围。
+      const latest = communitySelection();
+      applyCommunityRouteState({ hubSort: 'latest', hubAuthor: 'uid:1001' });
+      assert.deepEqual(latest.order(latest.scope(burst)).map(e => e.id),
+        ['z-a1', 'y-a2', 'b1', 'c1', 'd1', 'x-a3', 'e1', 'f1', 'g1', 'w-a4', 'v-a5', 'u-a6']);
+      const author = communitySelection();
+      applyCommunityRouteState({ hubSort: 'likes' });
+      assert.deepEqual(author.scope(burst).map(e => e.id), ['z-a1', 'y-a2', 'x-a3', 'w-a4', 'v-a5', 'u-a6']);
       applyCommunityRouteState({ hubSort: 'latest', hubCategory: '整图分享' });
       assert.deepEqual(
         filterCommunityEntries(burst, 'community').map(e => e.id),

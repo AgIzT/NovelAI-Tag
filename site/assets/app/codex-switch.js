@@ -13,7 +13,7 @@
    回顶、换身份、渲染这些主线程上的变化都落在旧内容已经淡成潜影之后。
 
    性能预算同开场（不是禁令，想改先实测手机帧率）：没做全屏 blur/filter，模糊只给首排焦点图（预算见 masonry.js introFocusCount）。
-   减少动效、motion=off 时不走这里，由 app.js loadCodex 的原路处理。 */
+   减少动效、motion=off 时不走这里，由 book-navigation.js 的 loadCodex 的原路处理。 */
 
 import { $, prefersReducedMotion } from './utils.js';
 import { animateUi } from './ui-motion.js';
@@ -142,7 +142,8 @@ export function beginCodexSwitch({ origin = null, arrive, snapshotIdentity, isCu
     /* 数据赶在回顶之前就到了（秒到）：先让回顶、新横幅这一帧画出来，下一帧再渲染整本书。
        同一个任务里做的话，大书约 80ms 的渲染会把回顶这一帧也拖后，封面已经飞到了、横幅却还没出现。 */
     if (performance.now() - ctl.arrivedAt < 50) await afterPaint();
-    if (!ctl.alive || !isCurrent()) return;
+    if (!ctl.alive) return;
+    if (!isCurrent()) { ctl.abort(); return; }
     const text = $('#codexBanner .bp-text');
     if (sampled && text) {
       text.classList.add('is-sampling');
@@ -150,7 +151,8 @@ export function beginCodexSwitch({ origin = null, arrive, snapshotIdentity, isCu
     }
     holdSwitchEntries();
     try {
-      render();
+      // 准备完成后仍可能因偏好写入失败放弃打开，恢复先行展示的书名和横幅。
+      if (render() === false) { ctl.abort(); return; }
     } catch (error) {
       ctl.abort();
       throw error;

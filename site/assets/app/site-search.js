@@ -5,7 +5,7 @@ import { hasEntryImage, entryImages, assetUrl } from './media.js';
 import { getDataSource } from '../data-source.js';
 import { COMMUNITY_CODEX_ID } from './community-codex.js';
 import { replaceCommunityEntries } from './community-refresh.js';
-import { inBatches } from './view-work.js';
+import { inBatches, waitForConsumer } from './view-work.js';
 import { samePath } from './utils.js';
 
 export const SITE_SEARCH_CODEX_ID = 'site-search';
@@ -90,12 +90,14 @@ function cloneSearchEntry(e, codex, path) {
 }
 
 // 每次进入搜索校验在线来源，静态书仍按同一个 release 与权限快照复用。
-export async function buildSiteSearchCodex() {
+export async function buildSiteSearchCodex({ signal } = {}) {
+  signal?.throwIfAborted();
   const meta = state.codexes.find(book => book.id === COMMUNITY_CODEX_ID);
-  if (!meta) return buildStaticSearch();
+  if (!meta) return buildStaticSearch(signal);
   const key = currentBuildKey();
-  const [base, live] = await Promise.all([buildStaticSearch(), fetchCodex(meta).catch(() => null)]);
-  if (!sameBuildKey(key, currentBuildKey())) return buildSiteSearchCodex();
+  const [base, live] = await Promise.all([buildStaticSearch(signal), fetchCodex(meta, { signal }).catch(() => null)]);
+  signal?.throwIfAborted();
+  if (!sameBuildKey(key, currentBuildKey())) return buildSiteSearchCodex({ signal });
   return withCommunity(base, live);
 }
 
@@ -119,29 +121,38 @@ function withCommunity(base, live) {
   return view;
 }
 
-async function buildStaticSearch() {
+// 回放、深链与其它视图可能同时需要同一份全站快照。每个入口单独释放等待。
+async function buildStaticSearch(signal) {
+  signal?.throwIfAborted();
   const key = currentBuildKey();
   if (sameBuildKey(siteSearchMemo?.key, key)) return siteSearchMemo.codex;
-  if (sameBuildKey(siteSearchInFlight?.key, key)) return siteSearchInFlight.promise;
-  siteSearchInFlight?.controller.abort();
+  if (!sameBuildKey(siteSearchInFlight?.key, key)) {
+    siteSearchInFlight?.controller.abort();
+    siteSearchInFlight = startStaticBuild(key);
+  }
+  const request = siteSearchInFlight;
+  const codex = await waitForConsumer(request.promise, request, signal, () => {
+    if (siteSearchInFlight === request) siteSearchInFlight = null;
+  });
+  signal?.throwIfAborted();
+  return codex && request.generation === siteSearchGeneration && sameBuildKey(key, currentBuildKey())
+    ? codex : buildStaticSearch(signal);
+}
 
-  const generation = siteSearchGeneration;
+function startStaticBuild(key) {
   const controller = new AbortController();
+  const request = { key, controller, consumers: 0, settled: false, generation: siteSearchGeneration };
   const timeout = setTimeout(() => controller.abort(new DOMException('全站搜索加载超时', 'TimeoutError')), BUILD_TIMEOUT_MS);
-  const promise = buildSiteSearchCodexFresh(controller.signal).then(({ codex, complete }) => {
-    if (generation !== siteSearchGeneration || !sameBuildKey(key, currentBuildKey())) {
-      return buildStaticSearch();
-    }
-    if (complete) {
-      siteSearchMemo = { key, codex };
-    }
+  request.promise = buildSiteSearchCodexFresh(controller.signal).then(({ codex, complete }) => {
+    if (siteSearchInFlight !== request || !sameBuildKey(key, currentBuildKey())) return null;
+    if (complete) siteSearchMemo = { key, codex };
     return codex;
   }).finally(() => {
+    request.settled = true;
     clearTimeout(timeout);
-    if (siteSearchInFlight?.promise === promise) siteSearchInFlight = null;
+    if (siteSearchInFlight === request) siteSearchInFlight = null;
   });
-  siteSearchInFlight = { key, promise, controller };
-  return promise;
+  return request;
 }
 
 async function buildSiteSearchCodexFresh(signal) {
@@ -150,9 +161,9 @@ async function buildSiteSearchCodexFresh(signal) {
   const sources = await Promise.all(openMetas.map(async meta => {
     try {
       const codex = await fetchCodex(meta, { signal });
-      return await projectSource(meta, codex);
+      return await projectSource(meta, codex, signal);
     } catch (ex) {
-      console.warn(ex);
+      if (!signal.aborted) console.warn(ex);
       return { meta, codex: null };
     }
   }));
@@ -227,7 +238,9 @@ function assembleStaticSearch(lockedMetas, sources, pending = 0) {
       links: [],
       hasOriginal: sources.some(s => s.codex?.hasOriginal),
       // 相关目录排序必须沿用每本真实法典的 preorder；合成 tree 含书名虚拟分组，不能用于此处。
-      _sourceDirectoryTrees: available.map(({ codex, entries }) => ({ codexId: codex.id, tree: codex.tree, entries })),
+      _sourceDirectoryTrees: available.map(({ codex, entries }) => ({
+        codexId: codex.id, tree: codex.tree, entries, partial: codex.dataStatus === '发布回退数据',
+      })),
       entries,
       entryCount: entries.length,
       imagedCount: sources.reduce((n, source) => n + (source.imaged || 0), 0),
@@ -238,7 +251,7 @@ function assembleStaticSearch(lockedMetas, sources, pending = 0) {
 
 // 交互搜索与关键字解耦。用户改词只替换筛选任务，不重下书；离开时取消本轮的等待者。
 // 普通搜索链接也可先出首批；必须精确定位的入口等 complete，避免过早判定目标不存在。
-export function startSiteSearchFeed(onUpdate, { preferCached = false } = {}) {
+export function startSiteSearchFeed(onUpdate, { preferCached = false, waitForSource = false } = {}) {
   activeFeed?.stop();
   const key = currentBuildKey();
   const generation = siteSearchGeneration;
@@ -298,6 +311,12 @@ export function startSiteSearchFeed(onUpdate, { preferCached = false } = {}) {
       }
     }
     const count = pending();
+    // 收藏页尚可操作，首个计时窗口到期不能冒充已有数据。所有来源结束仍须交付空集或失败提示。
+    if (count && waitForSource && !feed.latest) {
+      const usableLive = live && (!live.dataNotice || live.entries.length);
+      const usableStatic = snapshot._sourceDirectoryTrees.some(source => !source.partial || source.entries.length);
+      if (!usableLive && !usableStatic) return;
+    }
     if (live !== undefined) snapshot = withCommunity(snapshot, live);
     if (count) {
       const communityPending = Boolean(community && live === undefined);

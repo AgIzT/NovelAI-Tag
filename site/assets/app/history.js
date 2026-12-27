@@ -1,17 +1,20 @@
 import { state, RECENT_ENTRY_LIMIT, RECENT_STORAGE_KEY, LAST_BROWSE_STORAGE_KEY } from './state.js';
-import { $, esc, updateSearchClear, updateScrollProgress } from './utils.js';
+import { readPreference } from './preferences-storage.js';
+import { $, safeJsonParse, updateSearchClear, updateScrollProgress } from './utils.js';
 import { hasEntryImage, thumbUrl } from './media.js';
 import { captureAtlasRoute, syncUrlState } from './router.js';
-import { normalizeCodexRoutePath } from './codex-route-compat.js';
+import { compileSearchState, displayedSearchScope, hasActiveSearchRoute, searchFilterValues, setSearchScope } from './search-state.js';
+import { restoreBrowsePath, setBrowseUpdate, requestedUpdateFilter } from './browse-state.js';
 import { firstUnlockedCodex, isCodexLocked, isEntryNsfw, isNsfwPathSegment, isR18gEntry, showNsfwLockedHint, showR18gLockedHint } from './access.js';
 import { toast } from './feedback.js';
 import { yieldToInput } from './view-work.js';
-import { findCodexMeta, createReferenceReader, resolveUpdateFilter, updateFilterDefinitions } from './data.js';
+import { findCodexMeta, createReferenceReader, updateFilterDefinitions } from './data.js';
 import { canonicalizeAtlasFavorite } from './favorites-backup-core.js';
 import { isContentBlocked } from './content-blocking.js';
 import { writeStorageTransaction } from './storage-coordinator.js';
 import { FAVORITES_CODEX_ID } from './fav-codex.js';
 import { SITE_SEARCH_CODEX_ID } from './site-search.js';
+import { viewNavigation } from './view-navigation.js';
 import { getHistoryNavigationVersion, isHistoryRestoreToken } from './browser-history.js';
 
 const historyActions = {
@@ -35,19 +38,10 @@ function normalizeHistoryPath(value) {
   return parts.map(part => String(part || '').trim()).filter(Boolean);
 }
 
-function normalizeSearchFilterValues(value) {
-  return (Array.isArray(value) ? value : [])
-    .map(item => String(item ?? ''));
-}
-
-function hasSnapshotSearch(snapshot) {
-  return Boolean(String(snapshot?.q || '').trim() || normalizeSearchFilterValues(snapshot?.searchFilters).length);
-}
-
 function snapshotSearchDesc(snapshot) {
   const q = String(snapshot?.q || '').trim();
   if (q) return `搜索 “${q}”`;
-  const count = normalizeSearchFilterValues(snapshot?.searchFilters).length;
+  const count = searchFilterValues(snapshot).length;
   return count ? `筛选 ${count} 项` : '';
 }
 
@@ -87,9 +81,10 @@ export function normalizeLastBrowse(value) {
     codexId: String(value.codexId),
     codexTitle: String(value.codexTitle || value.codexId),
     path: normalizeHistoryPath(value.path),
+    searchReturnPath: normalizeHistoryPath(value.searchReturnPath),
     q: String(value.q || ''),
-    searchFilters: normalizeSearchFilterValues(value.searchFilters),
-    updateFilter: String(value.updateFilter || (value.onlyNew ? 'latest' : '')),
+    searchFilters: searchFilterValues(value),
+    updateFilter: requestedUpdateFilter(value),
     onlyFav: Boolean(value.onlyFav),
     favoritesView: Boolean(value.favoritesView || value.favMode || value.onlyFav || value.codexId === FAVORITES_CODEX_ID),
     siteSearchView: Boolean(value.siteSearchView || value.searchView || value.codexId === SITE_SEARCH_CODEX_ID),
@@ -99,6 +94,7 @@ export function normalizeLastBrowse(value) {
     favSource: String(value.favSource || ''),
     favSort: ['recent', 'oldest', 'title'].includes(value.favSort) ? value.favSort : 'recent',
     entryId: String(value.entryId || ''),
+    ...(value.entryId && value.entrySource ? { entrySource: String(value.entrySource) } : {}),
     imageIndex: Math.max(0, Math.floor(Number(value.imageIndex) || 0)),
     access: {
       nsfw: value.access?.nsfw === true || value.nsfw === true || value.sourceNsfw === true || isHistoryNsfw(value),
@@ -107,6 +103,11 @@ export function normalizeLastBrowse(value) {
     scrollY: Math.max(0, Number(value.scrollY) || 0),
     at: Number(value.at) || Date.now(),
   };
+}
+
+export function restoreStoredHistory() {
+  state.recentEntries = normalizeRecentEntries(safeJsonParse(readPreference(RECENT_STORAGE_KEY), []));
+  state.lastBrowse = normalizeLastBrowse(safeJsonParse(readPreference(LAST_BROWSE_STORAGE_KEY), null));
 }
 
 /* ---------------- 浏览记录 ---------------- */
@@ -219,19 +220,22 @@ export function currentBrowseSnapshot(entryId = state.lightbox.entry?.id || '', 
     codexTitle: favoritesView ? '全部收藏' : (siteSearchView ? '全站搜索' : routeCodex.title),
     favoritesView,
     siteSearchView,
-    searchScope: state.searchScope,
+    searchScope: displayedSearchScope(),
     ...(favoritesView ? {
       favFolder: String(state.favFolder || ''),
       folderCode: historyActions.favoritesFolderCode(state.favFolder),
       favSource: String(state.favSource || ''),
       favSort: state.favSort || 'recent',
     } : {}),
-    path: state.activePath || [],
+    path: [...(state.activePath || [])],
+    ...(siteSearchView ? { searchReturnPath: [...(state.searchReturnPath || [])] } : {}),
     q: state.query.trim(),
-    searchFilters: normalizeSearchFilterValues(state.searchFilterValues),
+    searchFilters: [...state.searchFilterValues],
     updateFilter: String(state.updateFilter || ''),
     onlyFav: favoritesView,
     entryId,
+    ...((favoritesView || siteSearchView) && entryId && entry?.id === entryId && entry._srcCodexId
+      ? { entrySource: entry._srcCodexId } : {}),
     imageIndex: entryId ? Math.max(0, Math.floor(Number(state.lightbox.index) || 0)) : 0,
     access: {
       nsfw: entryMeta?.nsfw === true || isHistoryNsfw({ ...entry, path: entryPath }) || routeCodex?.nsfw === true,
@@ -282,13 +286,13 @@ window.addEventListener?.('pagehide', checkpointBrowseState);
 /* 上次位置拆成「在哪本书 / 哪个视图」和「里面的哪儿」两段；面板一行字与首页卡片共用。
    shortContext 用选择器短标题，给卡片里要和路径挤一行的场合。 */
 export function browsePlace(snapshot) {
-  const detailOf = () => (hasSnapshotSearch(snapshot) ? snapshotSearchDesc(snapshot) : (snapshot.path?.length ? snapshot.path.join(' › ') : ''));
+  const detailOf = () => (hasActiveSearchRoute(snapshot) ? snapshotSearchDesc(snapshot) : (snapshot.path?.length ? snapshot.path.join(' › ') : ''));
   if (snapshot.favoritesView) return { context: '全部收藏', shortContext: '全部收藏', detail: detailOf() };
-  if (snapshot.siteSearchView || (snapshot.searchScope === 'site' && hasSnapshotSearch(snapshot))) {
+  if (snapshot.siteSearchView || (snapshot.searchScope === 'site' && hasActiveSearchRoute(snapshot))) {
     return { context: '全站搜索', shortContext: '全站搜索', detail: detailOf() };
   }
   const meta = findCodexMeta(snapshot.codexId) || {};
-  const requested = String(snapshot.updateFilter || (snapshot.onlyNew ? 'latest' : ''));
+  const requested = requestedUpdateFilter(snapshot);
   const updateFilter = updateFilterDefinitions(meta).find(filter => requested === 'latest' ? filter.latest : filter.id === requested);
   const filterLabel = updateFilter ? ` · ${updateFilter.label}` : '';
   return {
@@ -310,12 +314,12 @@ export function browseDesc(snapshot) {
 /* 上次停在某个词条上时，从最近浏览里取它的标题和缩略图；命中屏蔽或还在核对就当没有。 */
 export function recentEntryForBrowse(snapshot) {
   if (!snapshot?.entryId) return null;
-  /* 最近浏览按「法典 + 词条」区分；收藏与全站搜索的快照只记了入口法典，词条来自哪本书不知道，只能按词条找 */
-  const anyCodex = snapshot.favoritesView || snapshot.siteSearchView;
+  const virtual = snapshot.favoritesView || snapshot.siteSearchView;
   const codexKey = id => findCodexMeta(id)?.id || id;
-  const codexId = codexKey(snapshot.codexId);
+  const codexId = codexKey(virtual ? snapshot.entrySource : snapshot.codexId);
+  // 旧虚拟快照没有来源，只在提示卡上沿用最近浏览的顺序。真正打开时仍需唯一定位。
   const item = state.recentEntries.find(recent => recent.entryId === snapshot.entryId
-    && (anyCodex || codexKey(recent.codexId) === codexId));
+    && ((virtual && !codexId) || codexKey(recent.codexId) === codexId));
   if (!item || isHistoryItemLocked(item)) return null;
   return checkRecentEntry(item, { fetch: false }).item || null;
 }
@@ -445,31 +449,18 @@ export function renderHistoryPanel({ opening = false } = {}) {
   }
 }
 
-export function applyBrowseControls(snapshot) {
-  const requested = String(snapshot.updateFilter || (snapshot.onlyNew ? 'latest' : ''));
-  const sameCodex = state.codex && (state.codex.id === snapshot.codexId || (state.codex.aliases || []).includes(snapshot.codexId));
-  state.updateFilter = (!snapshot.favoritesView && !snapshot.siteSearchView)
-    ? (sameCodex ? resolveUpdateFilter(state.codex, requested) : requested)
-    : '';
-  state.onlyFav = Boolean(snapshot.favoritesView || snapshot.onlyFav);
-  const onlyFav = $('#onlyFav');
-  if (onlyFav) onlyFav.checked = state.onlyFav;
-}
-
 export function applyBrowseState(snapshot, options = {}) {
-  state.searchScope = snapshot.searchScope === 'site' ? 'site' : 'codex';
+  setSearchScope(snapshot.searchScope === 'site' ? 'site' : 'codex');
   historyActions.updateSearchScopeControl();
-  state.activePath = normalizeCodexRoutePath(state.codex, snapshot.path || [], snapshot.codexId);
-  state.query = snapshot.q || '';
-  state.searchFilterValues = normalizeSearchFilterValues(snapshot.searchFilters);
+  restoreBrowsePath(snapshot.path, snapshot.codexId);
+  setBrowseUpdate(requestedUpdateFilter(snapshot));
+  compileSearchState(snapshot.q || '', searchFilterValues(snapshot));
   const search = $('#search');
   if (search) search.value = state.query;
   updateSearchClear();
   historyActions.renderTree();
   suppressBrowseStateSave();
   historyActions.applyFilter({ resetScroll: true });
-  if (search) search.value = state.query;
-  updateSearchClear();
   syncUrlState({
     historyMode: options.historyMode || 'replace',
     transition: options.transition || (snapshot.entryId ? 'detail' : 'route'),
@@ -559,7 +550,7 @@ export async function resumeLastBrowse(options = {}) {
     return;
   }
   const wantsFavorites = Boolean(snapshot.favoritesView || snapshot.onlyFav || snapshot.codexId === FAVORITES_CODEX_ID);
-  const wantsSiteSearch = Boolean(snapshot.siteSearchView || (!wantsFavorites && snapshot.searchScope === 'site' && hasSnapshotSearch(snapshot)));
+  const wantsSiteSearch = Boolean(snapshot.siteSearchView || (!wantsFavorites && snapshot.searchScope === 'site' && hasActiveSearchRoute(snapshot)));
   const requestedCodexId = snapshot.codexId === FAVORITES_CODEX_ID
     ? (state.browseCodex?.id || firstUnlockedCodex()?.id || '')
     : (snapshot.codexId === SITE_SEARCH_CODEX_ID ? (state.browseCodex?.id || firstUnlockedCodex()?.id || '') : snapshot.codexId);
@@ -575,12 +566,14 @@ export async function resumeLastBrowse(options = {}) {
     codex: requestedCodexId, path: snapshot.path, q: snapshot.q,
     searchFilters: snapshot.searchFilters, entry: snapshot.entryId,
     scope: snapshot.searchScope, imageIndex: snapshot.imageIndex,
+    ...((wantsFavorites || wantsSiteSearch) && snapshot.entrySource ? { entrySource: snapshot.entrySource } : {}),
     updateFilter: snapshot.updateFilter,
   };
   if (meta && isCodexLocked(meta)) {
     showNsfwLockedHint();
     return;
   }
+  viewNavigation.stay();
   if (wantsFavorites) {
     if (!await renderBrowseIntent(current, historyActions.openFavoritesView, {
       browseCodexId: targetId,
@@ -593,6 +586,7 @@ export async function resumeLastBrowse(options = {}) {
     if (!await renderBrowseIntent(current, historyActions.openSiteSearchView, {
       browseCodexId: targetId,
       urlState: { ...urlState, codex: targetId, scope: 'site' },
+      searchReturnPath: snapshot.searchReturnPath || [],
       ...finalHistory,
     })) return;
   } else if (!state.codex || state.codex.id !== targetId || state.favoritesView || state.siteSearchView) {
@@ -601,10 +595,11 @@ export async function resumeLastBrowse(options = {}) {
       ...finalHistory,
     })) return;
   } else {
-    applyBrowseControls(snapshot);
     applyBrowseState(snapshot, finalHistory);
   }
-  if (snapshot.entryId && historyActions.openEntryDeepLink(snapshot.entryId, { imageIndex: snapshot.imageIndex })) {
+  if (snapshot.entryId && historyActions.openEntryDeepLink(snapshot.entryId, {
+    imageIndex: snapshot.imageIndex, ...(urlState.entrySource ? { entrySource: urlState.entrySource } : {}),
+  })) {
     syncUrlState({ historyMode: 'replace', saveBrowse: false });
   }
   if (!snapshot.entryId) {
@@ -633,6 +628,7 @@ export async function openRecentEntry(item, options = {}) {
   }
   /* landOnCard：先记一条「目标目录、定位到卡片」，再在其上记详情。关灯箱停在这张卡片，
      再退一步才回原处。不传时目录切换与详情合成一条（画师栏跳词条：关掉回到来时的灯箱）。 */
+  viewNavigation.stay();
   const landOnCard = Boolean(options.landOnCard);
   const urlState = { codex: item.codexId, path: item.path || [], q: '', entry: landOnCard ? '' : item.entryId };
   const finalHistory = {
@@ -648,13 +644,9 @@ export async function openRecentEntry(item, options = {}) {
     if (!await renderBrowseIntent(current, options => historyActions.loadCodex(targetId, options), { urlState, ...finalHistory })) return;
     if (state.codex?.id === targetId && !state.favoritesView && !state.siteSearchView) openDetail();
   } else {
-    state.query = '';
-    state.searchFilters = [];
-    state.searchFilterValues = [];
-    state.searchIssues = [];
-    state.activePath = normalizeCodexRoutePath(state.codex, item.path || [], item.codexId);
-    state.onlyFav = false;
-    applyBrowseControls({ onlyFav: false });
+    compileSearchState('', []);
+    restoreBrowsePath(item.path, item.codexId);
+    setBrowseUpdate();
     const search = $('#search');
     if (search) search.value = '';
     updateSearchClear();

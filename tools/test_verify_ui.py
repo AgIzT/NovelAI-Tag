@@ -6,11 +6,19 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 from tools import verify_ui as ui
 with mock.patch.dict(sys.modules, {"verify_ui": ui}):
     from tools import verify_frontend_loading_recovery as loading_fixture
+    from tools import site_shell, history_resume_scenarios
+    with mock.patch.dict(sys.modules, {
+        "site_shell": site_shell, "verify_frontend_loading_recovery": loading_fixture,
+        "history_resume_scenarios": history_resume_scenarios,
+    }):
+        from tools import verify_history_resume as history_fixture
+        from tools import verify_community_codex as community_fixture
 
 
 DIALOG_EVENT = {"method": "Page.javascriptDialogOpening", "params": {"type": "beforeunload"}}
@@ -78,6 +86,22 @@ class LoadingFixtureBoundaryTests(unittest.TestCase):
         frozen.write_bytes(b"frozen module")
         self.assertEqual(self.request("/assets/app/demo.js", "before"), ([200], b"frozen module"))
 
+    def test_history_baseline_never_mixes_index_or_dependencies(self):
+        (self.root / "site/index.html").write_bytes(b"current index")
+        bundle = io.BytesIO()
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.writestr("site/index.html", b"old index")
+            archive.writestr("site/assets/app/old.js", b"old dependency")
+        with mock.patch.object(history_fixture.subprocess, "check_output", return_value=bundle.getvalue()):
+            index, read = history_fixture.site_source(self.root, "frozen")
+        self.assertEqual(index, b"old index")
+        self.assertEqual(read("/assets/app/old.js"), b"old dependency")
+        self.assertIsNone(read("/assets/app/demo.js"))
+        index, read = history_fixture.site_source(self.root, "")
+        self.assertEqual(index, b"current index")
+        self.assertEqual(read("/assets/app/demo.js"), b"current module")
+        self.assertIsNone(read("/assets/app/old.js"))
+
     def test_asset_reparse_point_is_not_read(self):
         original = Path.lstat
         def reparse(path, *args, **kwargs):
@@ -86,6 +110,27 @@ class LoadingFixtureBoundaryTests(unittest.TestCase):
             return original(path, *args, **kwargs)
         with mock.patch.object(Path, "lstat", reparse):
             self.assertEqual(self.request("/assets/app/demo.js"), ([404], b""))
+
+
+class CommunityFixtureDiagnosticsTests(unittest.TestCase):
+    def test_only_failed_local_modules_and_styles_have_paths(self):
+        def event(name, key, **extra):
+            return {"method": "Network." + name, "params": {"requestId": key, **extra}}
+
+        events = []
+        for key, url in enumerate((
+            "http://127.0.0.1:8000/assets/app.js?ignored=1", "http://127.0.0.1:8000/assets/common.css",
+            "http://127.0.0.1:8000/assets/skipped.js", "http://127.0.0.1:8000/api/sample",
+            "https://example.test/assets/third-party.js",
+        )):
+            events.append(event("requestWillBeSent", key, request={"url": url}))
+            if key == 1:
+                events.append(event("responseReceived", key, response={"status": 404}))
+            else:
+                events.append(event("loadingFailed", key, canceled=key == 2, errorText="net::ERR_FAILED"))
+        self.assertEqual(community_fixture.failed_assets(events), [
+            {"path": "/assets/app.js", "error": "net::ERR_FAILED"}, {"path": "/assets/common.css", "status": 404},
+        ])
 
 
 class ScriptedWebSocket:

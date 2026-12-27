@@ -1,26 +1,50 @@
 """Isolated full-app history/rail regression with synthetic loopback data only.
 
 Own server/profile; exact origin Fetch gate plus dead proxy and CSP. Baseline
-assets come from git HEAD, never another checkout or real site/data.
+index and assets come from one named commit, never a mix with the working tree.
 """
 import argparse
 import hashlib
+import io
 import json
 import re
 import stat
 import subprocess
 import threading
 import traceback
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+from history_resume_scenarios import check_navigation_boundaries
 from verify_ui import CDP, disable_motion, find_chrome, find_free_port, navigate, page_ws_url, reload, wait_for
 from verify_frontend_loading_recovery import asset_source
 from site_shell import source_index
 
 ROOT = Path(__file__).resolve().parents[1]
-CHANGED = {'site/assets/app.js', 'site/assets/app/history.js', 'site/assets/app/browser-history.js', 'site/assets/app/tag-relay-rail.js'}
+
+
+def site_source(root, commit):
+    if not commit:
+        def read_asset(path):
+            source = asset_source(root, path)
+            return source.read_bytes() if source is not None else None
+        return (root / 'site/index.html').read_bytes(), read_asset
+
+    # 固定首页和整棵依赖，包括旧版独有的文件。缺失一律返回 404，不向工作区借文件。
+    # 忽略机器的自动换行设置，使记录的摘要可直接对照提交中的文件。
+    raw = subprocess.check_output(
+        ['git', '-c', 'core.autocrlf=false', 'archive', '--format=zip', '-0', commit, '--',
+         'site/index.html', 'site/assets'], cwd=root)
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        files = {
+            item.filename.removeprefix('site'): archive.read(item)
+            for item in archive.infolist()
+            if item.filename.startswith('site/assets/') and not item.is_dir()
+            and not stat.S_ISLNK(item.external_attr >> 16)
+        }
+        return archive.read('site/index.html'), files.get
 
 
 def fresh_output(root, raw):
@@ -46,6 +70,7 @@ def main():
     parser.add_argument('--source', choices=['baseline', 'fixed'], default='fixed')
     parser.add_argument('--baseline', help='Required immutable git commit/ref with --source baseline')
     parser.add_argument('--out-dir', required=True)
+    parser.add_argument('--only-views', action='store_true', help='Only exercise navigation and in-place view updates')
     args = parser.parse_args()
     if args.source == 'baseline' and (not args.baseline or args.baseline.startswith('-')):
         parser.error('--source baseline requires --baseline <git commit/ref>')
@@ -65,12 +90,19 @@ def main():
                 **{'/data/' + key + '.json': value for key, value in books.items()}}
     encoded = {key: json.dumps(value, ensure_ascii=False).encode() for key, value in fixtures.items()}
     hashes, requests, blocked = {}, [], set()
-    baseline = {path: subprocess.check_output(['git', 'show', baseline_ref + ':' + path], cwd=ROOT) for path in CHANGED} if args.source == 'baseline' else {}
-    html = re.sub(rb'<link\b[^>]*https://[^>]*>', b'', source_index((ROOT / 'site/index.html').read_bytes()))
+    index, read_asset = site_source(ROOT, baseline_ref)
+    hashes['site/index.html'] = hashlib.sha256(index).hexdigest()
+    html = re.sub(rb'<link\b[^>]*https://[^>]*>', b'', source_index(index))
     html = html.replace(b'<head>', b'<head><base href="/">', 1)
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            try:
+                self.serve_path()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass  # Navigation can cancel a previous document's requests, including 404s.
+
+        def serve_path(self):
             path = urlparse(self.path).path
             requests.append(path)
             content_type = 'application/json'
@@ -81,12 +113,11 @@ def main():
             elif path == '/fixture.svg':
                 payload, content_type = b'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="navy"/></svg>', 'image/svg+xml'
             elif path.startswith('/assets/'):
-                source = asset_source(ROOT, path)
-                if source is None:
+                payload = read_asset(path)
+                if payload is None:
                     self.send_error(404)
                     return
                 relative = 'site/' + path.lstrip('/')
-                payload = baseline.get(relative, source.read_bytes())
                 hashes[relative] = hashlib.sha256(payload).hexdigest()
                 content_type = 'text/css' if path.endswith('.css') else 'text/javascript'
             else:
@@ -98,15 +129,16 @@ def main():
             self.send_header('Content-Security-Policy', "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'")
             self.send_header('Content-Length', str(len(payload)))
             self.end_headers()
-            try:
-                self.wfile.write(payload)
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                pass
+            self.wfile.write(payload)
 
         def log_message(self, *args):
             pass
 
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    class FixtureServer(ThreadingHTTPServer):
+        # 源码版会并发读取整张模块图，连续导航时上一页的连接可能还没退出。
+        request_queue_size = 128
+
+    server = FixtureServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f'http://127.0.0.1:{server.server_port}/'
     port = find_free_port()
@@ -125,16 +157,18 @@ def main():
         checks.append({'name': name, 'status': 'PASS' if passed else 'FAIL', 'observed': value})
         print(name + ': ' + checks[-1]['status'], flush=True)
 
-    def setup():
+    def setup(*, mobile=False):
         cdp.command('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}]})
-        cdp.command('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 820, 'deviceScaleFactor': 1, 'mobile': False})
+        # 直接用目标视口进站。载入后再缩窄会把常驻侧栏转换成额外的返回层。
+        width, height = (390, 844) if mobile else (1440, 820)
+        cdp.command('Emulation.setDeviceMetricsOverride', {'width': width, 'height': height, 'deviceScaleFactor': 1, 'mobile': mobile})
         navigate(cdp, base + '?c=a')
         wait_for(cdp, "document.querySelectorAll('.card').length > 0", 'fixture cards')
         attach()
 
     def attach():
         cdp.eval("""(async()=>{window.s=(await import('/assets/app/state.js')).state;window.h=await import('/assets/app/history.js');
-          window.app=await import('/assets/app.js');window.r=await import('/assets/app/router.js');window.lb=await import('/assets/app/lightbox.js');
+          window.bh=await import('/assets/app/browser-history.js');window.app=await import('/assets/app.js');window.r=await import('/assets/app/router.js');window.lb=await import('/assets/app/lightbox.js');
           window.rail=await import('/assets/app/tag-relay-rail.js');window.modal=await import('/assets/app/modal.js');
           window.store=await import('/assets/app/favorites-library-store.js');window.core=await import('/assets/app/favorites-library-core.js');
           window.nativeTimer=window.setTimeout.bind(window);window.heldTimers=[];
@@ -171,7 +205,12 @@ def main():
         cdp.command('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}]})
         disable_motion(cdp)
         cdp.command('Page.addScriptToEvaluateOnNewDocument', {'source': "try{localStorage.setItem('fadian-onboarding-v1-done','1');localStorage.setItem('fadian-tag-relay-rail','closed')}catch(e){}"})
-        env = {'browser': cdp.command('Browser.getVersion'), 'viewports': [[1440, 820], [1100, 820]], 'motion': 'off', 'prefersReducedMotion': True}
+        env = {'browser': cdp.command('Browser.getVersion'), 'viewports': [[1440, 820], [1100, 820], [390, 844]], 'motion': 'off', 'prefersReducedMotion': True}
+        if args.only_views:
+            check_view_updates(cdp, setup, seed_favorites, record)
+            if any(check['status'] != 'PASS' for check in checks):
+                raise SystemExit(1)
+            return
         setup()
         value = cdp.eval("""(async()=>{s.searchScope='codex';s.query='cat';app.applyFilter({transition:'none'});const saved=h.currentBrowseSnapshot('');
           s.query='';s.searchScope='site';app.applyFilter({transition:'none'});s.lastBrowse=saved;await h.resumeLastBrowse();
@@ -213,6 +252,55 @@ def main():
           lb.closeLightbox({historyMode:'none',immediate:true});s.lastBrowse=saved;await h.resumeLastBrowse();drain();
           return {saved:saved.imageIndex,index:s.lightbox.index,entry:s.lightbox.entry?.id,routeIndex:history.state.route.imageIndex}})()""")
         record('pack fourth image resumes', value, value.get('saved') == 3 and value['index'] == 3 and value['routeIndex'] == 3)
+
+        # Saved contains cats only. A real site search must find dogs in both source books.
+        for trigger, mobile in [('empty', False), ('scope', False), ('scope', True)]:
+            setup(mobile=mobile)
+            seed_favorites()
+            value = cdp.eval("""(async()=>{
+              window.setTimeout=nativeTimer;
+              const {encodePathCode}=await import('/assets/app/path-code.js');
+              const $=id=>document.getElementById(id), frame=()=>new Promise(requestAnimationFrame);
+              const wait=async ok=>{const end=performance.now()+3500;while(!ok()&&performance.now()<end)await frame()};
+              const mobile=innerWidth<600;
+              await app.openFavoritesView({transition:'none',urlState:{favorites:true,codex:'a',
+                folderCode:encodePathCode(['Saved']),favSource:'b',favSort:'title',scope:'codex'}});
+              const parent=history.state.id, control=$('searchScopeBtn'), input=$('search');
+              if(mobile)$('mobileSearchBtn').click();
+              input.value='dog, title:dog, has:image';
+              input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+              await wait(()=>history.state.route.q==='dog' && (mobile?history.state.layers.length===1:true));
+              const action=[...$('searchStatusActions').children].find(b=>b.textContent==='切换到全站搜索');
+              const before={scope:control.dataset.scope,empty:!s.list.length,offered:!!action,
+                layers:history.state.layers.map(layer=>layer.id)};
+              const historyLength=history.length;
+              const target=""" + json.dumps(trigger) + """==='scope'?control:action;
+              target?.click();
+              await wait(()=>s.siteSearchView && !s.codex._siteSearchPendingSources && history.state.route.siteSearch);
+              const siteQuery=location.search,params=new URLSearchParams(siteQuery);
+              const site={scope:control.dataset.scope,view:s.siteSearchView,checked:$('onlyFav').checked,
+                favorites:history.state.route.favorites,private:params.has('fav')||params.has('fd'),
+                q:params.get('q'),f:params.getAll('f'),urlScope:params.get('scope'),input:input.value,
+                books:[...new Set(s.list.map(e=>e._srcCodexId))].sort(),count:s.list.length,extra:history.length-historyLength};
+              if(mobile){await pop();await frame()}
+              const stable=s.siteSearchView && history.state.layers.length===0 && !document.body.classList.contains('search-mode');
+              await pop();
+              await wait(()=>s.favoritesView && s.list.length===2 && !s.query);
+              const back={parent:history.state.id===parent,folder:s.favFolder,source:s.favSource,sort:s.favSort,
+                scope:control.dataset.scope,checked:$('onlyFav').checked,input:input.value,count:s.list.length};
+              await forward();
+              await wait(()=>s.siteSearchView && s.list.length===24 && !bh.isRestoringHistory());
+              const restored=s.siteSearchView && control.dataset.scope==='site' && input.value==='dog'
+                && s.list.length===24 && location.search===siteQuery;
+              return {before,site,stable,back,restored};
+            })()""", timeout=15)
+            record('favorites to site via ' + trigger + (' mobile' if mobile else ' desktop'), value,
+                   value == {'before': {'scope': 'favorites', 'empty': True, 'offered': True, 'layers': ['mobile-search'] if mobile else []},
+                             'site': {'scope': 'site', 'view': True, 'checked': False, 'favorites': False, 'private': False,
+                                      'q': 'dog', 'f': ['title:dog', 'has:image'], 'urlScope': 'site', 'input': 'dog',
+                                      'books': ['a', 'b'], 'count': 24, 'extra': 0}, 'stable': True, 'restored': True,
+                             'back': {'parent': True, 'folder': 'folder-42', 'source': 'b', 'sort': 'title',
+                                      'scope': 'favorites', 'checked': True, 'input': '', 'count': 2}})
 
         setup()
         seed_favorites()
@@ -328,7 +416,7 @@ def main():
             setup()
             seed_favorites()
             cdp.eval("""(async()=>{await app.openFavoritesView({transition:'none'});s.codexCache.delete('b');
-              window.controlSnapshot=()=>({onlyFav:s.onlyFav,checked:document.querySelector('#onlyFav').checked,filter:s.updateFilter,
+              window.controlSnapshot=()=>({onlyFav:s.favoritesView,checked:document.querySelector('#onlyFav').checked,filter:s.updateFilter,
                 input:document.querySelector('#search').value,title:document.querySelector('#codexTitle').textContent,
                 count:document.querySelectorAll('.card').length,route:history.state.route});window.controlsBefore=controlSnapshot();return true})()""")
             if mode in ['cancelled-resume', 'successful-resume']:
@@ -411,7 +499,7 @@ def main():
             elif origin == 'site':
                 cdp.eval("app.openSiteSearchView({transition:'none',urlState:{codex:'a',scope:'site',q:'cat'}})")
             cdp.eval("""(()=>{window.virtualSnapshot=()=>({codex:s.codex.id,browse:s.browseCodex?.id||'',favorites:s.favoritesView,site:s.siteSearchView,
-              onlyFav:s.onlyFav,checked:document.querySelector('#onlyFav').checked,title:document.querySelector('#codexTitle').textContent,
+              onlyFav:s.favoritesView,checked:document.querySelector('#onlyFav').checked,title:document.querySelector('#codexTitle').textContent,
               input:document.querySelector('#search').value,scope:s.searchScope,returnPath:s.searchReturnPath,path:s.activePath,
               source:s.favSource,sort:s.favSort,folder:s.favFolder,url:location.href,route:history.state.route,list:s.list.map(e=>e.id),
               cards:document.querySelectorAll('.card').length});window.originalVirtual=virtualSnapshot();return true})()""")
@@ -691,6 +779,8 @@ def main():
             cdp.command('Emulation.setEmulatedMedia', {'features': [{'name':'prefers-reduced-motion','value':'no-preference'}]})
             cdp.eval("""(async()=>{
               s.favs=new Set(['b:b-1']);s.searchScope='site';window.gated=false;
+              // 新版把在途条件与已显示列表分开，旧基线直接写入 state。两者都要等同一筛选进入退场。
+              const request=(await import('/assets/app/search-state.js')).requestedSearch || (()=>s);
               const raw=fetch, held=new Promise(resolve=>{window.continueB=resolve});
               window.fetch=async(...a)=>{if(String(a[0]).endsWith('/b.json'))await held;return raw(...a)};
               const el=id=>document.getElementById(id);
@@ -699,7 +789,7 @@ def main():
               const field=el('searchFilterField');field.value='title';field.dispatchEvent(new Event('change',{bubbles:true}));
               el('searchFilterValue').value='cat';
               window.setTimeout=(fn,ms,...args)=>{
-                if(!gated && ms===280 && s.searchFilterValues?.length && el('searchFilterPanel').getClientRects().length){
+                if(!gated && ms===280 && request().searchFilterValues?.includes('title:cat') && el('searchFilterPanel').getClientRects().length){
                   window.gated=true;
                   nativeTimer(()=>{el('searchFilterClose').click();el('onlyFav').click();},20);
                 }
@@ -737,6 +827,7 @@ def main():
                 reads,same:history.state.id===keepSearchId,checked:document.querySelector('#onlyFav').checked}})()""")
             record('cancelling favorites keeps partial search alive via ' + cancel, value,
                    value=={'rows':24,'view':True,'pending':0,'reads':1,'same':True,'checked':False})
+        check_view_updates(cdp, setup, seed_favorites, record)
     except Exception:
         (out / 'fatal.txt').write_text(traceback.format_exc(), encoding='utf-8')
         raise
@@ -755,6 +846,157 @@ def main():
     if any(check['status'] != 'PASS' for check in checks):
         raise SystemExit(1)
     print(f'history/rail browser: PASS ({len(checks)} cases)', flush=True)
+
+
+def check_view_updates(cdp, setup, seed_favorites, record):
+    """Real storage events on synthetic books. Keep reading context when access changes."""
+    for view in ('favorites', 'site'):
+        setup()
+        seed_favorites()
+        value = cdp.eval("""(async()=>{
+          window.setTimeout=nativeTimer;
+          const {encodePathCode}=await import('/assets/app/path-code.js');
+          const access=value=>{
+            localStorage.setItem('fadian-nsfw-ok',value);
+            window.dispatchEvent(new StorageEvent('storage',{key:'fadian-nsfw-ok',newValue:value,storageArea:localStorage}));
+          };
+          const favorite=""" + json.dumps(view == 'favorites') + """;
+          access('1');
+          const urlState={codex:'a',q:'cat',searchFilters:['has:image']};
+          if(favorite)await app.openFavoritesView({transition:'none',urlState:{...urlState,favorites:true,
+             folderCode:encodePathCode([store.librarySnapshot().folders.find(f=>f.id==='folder-42').name]),favSource:'b',favSort:'title'}});
+          else {
+            await app.openSiteSearchView({transition:'none',urlState:{...urlState,scope:'site'}});
+            const path=s.list.find(e=>e._srcCodexId==='b').path.slice(0,1);
+            const {selectPath}=await import('/assets/app/codex-ui.js');
+            selectPath(path,document.createElement('div'));
+          }
+          const before=s.codex, url=location.href, id=history.state.id, length=history.length, path=[...s.activePath];
+          const original=await s.codexCache.get('b');
+          const entry=s.list.find(e=>e.id==='b-1');
+          const count=s.list.length;
+          original.entries.find(e=>e.id===entry.id).rating='nsfw';
+          entry.rating='nsfw';
+          access('0');
+          const hidden=()=>!s.list.some(e=>e.id===entry.id);
+          const immediate=hidden();
+          const end=performance.now()+3500;
+          while(s.codex===before && performance.now()<end)await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+          return {count,immediate,hidden:hidden(),updated:s.codex!==before,
+            stable:history.state.id===id&&history.length===length&&location.href===url,
+            path:JSON.stringify(path)===JSON.stringify(s.activePath),
+            q:s.query,input:document.querySelector('#search').value,f:s.searchFilterValues,
+            favorite:s.favoritesView,site:s.siteSearchView,
+            folder:s.favFolder,sort:favorite?s.favSort:'',source:s.favSource,remaining:s.list.length};
+        })()""", timeout=9)
+        favorite = view == 'favorites'
+        record(view + ' access change preserves context and immediately removes restricted rows', value, value == {
+            'count': 2 if favorite else 12, 'immediate': True, 'hidden': True, 'updated': True,
+            'stable': True, 'path': True, 'q': 'cat', 'input': 'cat', 'f': ['has:image'],
+            'favorite': favorite, 'site': not favorite, 'folder': 'folder-42' if favorite else '',
+            'sort': 'title' if favorite else '', 'source': 'b' if favorite else '', 'remaining': 1 if favorite else 11,
+        })
+
+    for view in ('book', 'site'):
+        setup()
+        seed_favorites()
+        value = cdp.eval("""(async()=>{
+          window.setTimeout=nativeTimer;
+          const {toggleFav}=await import('/assets/app/favorites.js');
+          const site=""" + json.dumps(view == 'site') + """;
+          const filter=async saved=>{
+            const urlState={codex:'a',scope:site?'site':'codex',q:'',searchFilters:['fav:'+saved]};
+            if(site)await app.openSiteSearchView({transition:'none',urlState});
+            else await app.loadCodex('a',{transition:'none',urlState});
+          };
+          await filter(true);
+          const id=history.state.id, length=history.length;
+          const has=()=>s.list.some(entry=>entry.id==='a-1');
+          const before=has();
+          await toggleFav(s.list.find(entry=>entry.id==='a-1'),null);
+          const hidden=!has(), stable=history.state.id===id&&history.length===length;
+          await filter(false);
+          const restored=s.list.find(entry=>entry.id==='a-1');
+          if(!restored) return {before,hidden,stable,missing:true};
+          lb.openLightbox(restored,0,null,{allowEmpty:true,historyMode:'none'});
+          await toggleFav(restored,null,{deferViewRefresh:true});
+          const held=has()&&s.lightbox.entry?.id==='a-1';
+          lb.closeLightbox({historyMode:'none',immediate:true});
+          return {before,hidden,stable,held,removed:!has()};
+        })()""", timeout=9)
+        record(view + ' favorite filters follow local star and deferred detail close', value, value == {
+            'before': True, 'hidden': True, 'stable': True, 'held': True, 'removed': True,
+        })
+
+    setup()
+    value = cdp.eval("""(async()=>{
+      window.setTimeout=nativeTimer;
+      await app.loadCodex('a',{transition:'none',urlState:{codex:'a',path:['Group']}});
+      await app.openSiteSearchView({transition:'none',urlState:{codex:'a',scope:'site',q:'cat'}});
+      const snap=h.normalizeLastBrowse(h.currentBrowseSnapshot());
+      await app.loadCodex('b',{transition:'none'});
+      s.lastBrowse=snap;
+      await h.resumeLastBrowse();
+      const restored={base:s.browseCodex.id,query:s.query,site:s.siteSearchView,count:s.list.length};
+      const {compileSearchState}=await import('/assets/app/search-state.js');
+      compileSearchState('',[]);
+      document.querySelector('#search').value='';
+      await app.applySearch({transition:'none',historyMode:'replace'});
+      return {restored,base:s.codex.id,path:s.activePath,urlPath:history.state.route.path,
+        returned:!s.siteSearchView&&!s.favoritesView&&!bh.isRestoringHistory()};
+    })()""")
+    record('resumed whole-site search exits to the original book directory', value, value == {
+        'restored': {'base': 'a', 'query': 'cat', 'site': True, 'count': 24},
+        'base': 'a', 'path': ['Group'], 'urlPath': ['Group'], 'returned': True,
+    })
+
+    setup()
+    cdp.command('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': 'no-preference'}]})
+    value = cdp.eval("""(async()=>{
+      window.setTimeout=nativeTimer;
+      document.documentElement.classList.remove('motion-off');
+      const input=document.getElementById('search'), wall=document.getElementById('masonry');
+      const {compileSearchState,setSearchScope}=await import('/assets/app/search-state.js');
+      const settled=[];
+      setSearchScope('codex');
+      const query=term=>{
+        input.value=term;
+        compileSearchState(term,[]);
+        app.applyFilter({transition:'filter',onSearchSettled:result=>{
+          settled.push({term,scope:result.scope,hasResults:result.hasResults,visible:!wall.classList.contains('is-filtering')
+            && s.placements[0]?.entry===s.list[0] && !!s.nodes.get(0)?.isConnected});
+        }});
+      };
+      scrollTo(0,0);
+      query('cat');
+      const leaving=wall.classList.contains('is-filtering');
+      query('dog');
+      const early=settled.length;
+      await new Promise(resolve=>nativeTimer(resolve,550));
+      return {leaving,early,settled,count:s.list.length};
+    })()""")
+    record('interrupted filter animation settles only the mounted result', value, value == {
+        'leaving': True, 'early': 0, 'count': 12,
+        'settled': [{'term': 'dog', 'scope': 'codex', 'hasResults': True, 'visible': True}],
+    })
+
+    setup()
+    value = cdp.eval("""(async()=>{
+      window.setTimeout=nativeTimer;
+      const historyId=history.state.id, book=s.codex;
+      let ready=0,loaded=0;
+      document.addEventListener('atlas:controls-ready',()=>ready++);
+      document.addEventListener('codex:loaded',()=>loaded++);
+      const a=app.init(), b=app.init();
+      await Promise.all([a,b]);
+      return {shared:a===b,sameBook:book===s.codex,sameRoute:historyId===history.state.id,ready,loaded};
+    })()""")
+    record('repeat init reuses the original page and subscriptions', value, value == {
+        'shared': True, 'sameBook': True, 'sameRoute': True, 'ready': 0, 'loaded': 0,
+    })
+
+    check_navigation_boundaries(cdp, setup, seed_favorites, record)
 
 
 if __name__ == '__main__':

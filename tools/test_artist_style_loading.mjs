@@ -1,5 +1,6 @@
 // Real data-source loader with synthetic releases; no real data or external requests.
 import assert from 'node:assert/strict';
+import { atlasModule } from './atlas-module-fixture.mjs';
 import { createHash } from 'node:crypto';
 
 const book = () => ({
@@ -34,6 +35,19 @@ try {
   fail = false;
   assert.equal(await retry.attachArtistStyles(book()), true, 'temporary root failure is retried');
   assert.ok(urls.every(url => url.endsWith('/data/artist_styles.json')), 'root uses the shared release data source');
+
+  // 直接续读全站搜索时，画师书只作底书。冷启动也要先挂好展示树，才能恢复二级画风目录。
+  const styles = await fresh();
+  const target = book();
+  const state = { codex: { id: 'other' } };
+  const { prepareViewBaseCodex } = await atlasModule('view-state', {
+    state, ...styles, findCodexMeta: () => target, fetchCodex: async () => target,
+  }, ['./browse-state.js', './search-state.js', './access.js', './codex-route-compat.js']);
+  const returned = await prepareViewBaseCodex({ browseCodexId: target.id });
+  assert.strictEqual(returned, target);
+  assert.ok(styles.styleActive(returned));
+  assert.deepEqual(returned.entries[0].stylePath, ['单画师词典', '平涂', '细线平涂']);
+  assert.equal(state.codex.id, 'other', '准备底书不应切换正在显示的列表');
 
   for (const [name, change] of [
     ['bad parent', data => { data.groups[0].parent = 99; }],
@@ -105,4 +119,4 @@ try {
 } finally {
   console.warn = originalWarn;
 }
-console.log('artist style loading: PASS (12 cases)');
+console.log('artist style loading: PASS (13 cases)');

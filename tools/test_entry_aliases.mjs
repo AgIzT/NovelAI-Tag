@@ -92,7 +92,6 @@ state.nodes = new Map();
 state.lightbox = { entry: null, images: [], index: 0 };
 state.activePath = [];
 state.query = '';
-state.suppressUrlSync = true;
 state.favoritesView = false;
 state.siteSearchView = false;
 state.allowNsfw = true;

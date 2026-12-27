@@ -80,6 +80,32 @@ def svg_image(path):
       <text x="48" y="860" fill="#fff" font-family="sans-serif" font-size="20" letter-spacing="5">COMMUNITY / {number:02d}</text></svg>'''.encode()
 
 
+# 源码入口在连续导航时并行读取整张模块图，允许上一页连接与新页短暂重叠。
+class FixtureServer(ThreadingHTTPServer):
+    request_queue_size = 128
+
+
+def failed_assets(events):
+    # 只记录本地脚本和样式路径，不留查询参数、请求头或响应正文。
+    paths = {}
+    failures = []
+    for event in events:
+        params = event.get('params', {})
+        method = event.get('method')
+        key = params.get('requestId')
+        if method == 'Network.requestWillBeSent':
+            uri = urlparse(params['request']['url'])
+            if uri.hostname == '127.0.0.1' and uri.path.startswith('/assets/') and uri.path.endswith(('.js', '.css')):
+                paths[key] = uri.path
+            else:
+                paths.pop(key, None)
+        elif method == 'Network.loadingFailed' and key in paths and not params.get('canceled'):
+            failures.append({'path': paths[key], 'error': params.get('errorText')})
+        elif method == 'Network.responseReceived' and key in paths and params['response']['status'] >= 400:
+            failures.append({'path': paths[key], 'status': params['response']['status']})
+    return failures
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT / 'site'), **kwargs)
@@ -192,7 +218,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server = FixtureServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f'http://127.0.0.1:{server.server_port}/'
     chrome = start_chrome(OUT / str(int(time.time())), find_free_port())
@@ -229,13 +255,15 @@ def main():
 
         def check(name, function):
             started = time.time()
+            event_start = len(cdp.events)
             try:
                 result = function() or {}
                 check_no_errors(cdp)
                 results.append({'name': name, 'ok': True, 'seconds': round(time.time() - started, 2), 'detail': result})
                 print(f'PASS {name}', flush=True)
             except Exception as error:
-                detail = {'error': str(error), 'trace': traceback.format_exc()}
+                detail = {'error': str(error), 'trace': traceback.format_exc(),
+                          'failedAssets': failed_assets(cdp.events[event_start:])}
                 try:
                     detail['dom'] = cdp.eval("({url:location.href,text:document.body.innerText.slice(0,900),errors:window.__qaErrors||[]})")
                     screenshot(cdp, OUT, 'failure-' + str(len(results)))
@@ -822,6 +850,19 @@ def main():
                     return [selector, (selector === '#main' ? [x,y,width] : [x,y,width,height]).map(Math.round)];
                   }))""")
 
+            def toggle_and_wait(selector, opened):
+                click(selector)
+                # 抽屉关闭由浏览器回退驱动。下一次导航前同时核实层、焦点隔离与实际显示状态。
+                wait_for(cdp, f"""(async () => {{
+                    const {{ SIDEBAR_DRAWER_MEDIA }} = await import('/assets/app/state.js');
+                    const opened = {json.dumps(opened)};
+                    const sidebar = document.querySelector('#sidebar');
+                    const layer = history.state?.layers?.some(item => item.id === 'mobile-sidebar') || false;
+                    return !!sidebar && sidebar.classList.contains('closed') === !opened
+                        && sidebar.inert === !opened && (sidebar.offsetWidth > 0) === opened
+                        && layer === (matchMedia(SIDEBAR_DRAWER_MEDIA).matches && opened);
+                }})()""", 'sidebar and history agree', timeout=3)
+
             for width in (1920, 720, 390):
                 viewport(width, 844)
                 cdp.eval("localStorage.removeItem('fadian-sidebar')")
@@ -829,16 +870,19 @@ def main():
                 wait_for(cdp, "document.querySelector('#communityHubEntry')?.textContent.trim() === '社区绘集'", 'community selector')
                 assert cdp.eval("document.querySelector('#communityHubEntry').childElementCount === 0")
                 initial = bounds()
-                click('#menuBtn')
+                opened = initial['#sidebar'][2] > 0
+                toggle_and_wait('#menuBtn', not opened)
                 toggled = bounds()
                 assert toggled['#sidebar'] != initial['#sidebar'], (width, initial, toggled)
-                click('#menuBtn')
+                toggle_and_wait('#menuBtn', opened)
+                assert bounds() == initial, (width, initial, bounds())
                 click('#communityHubEntry')
                 wait_state("state.codex.id === 'community'", 'entered gallery')
                 assert bounds() == initial, (width, initial, bounds())
-                click('[data-hub-drawer]' if width <= 600 else '#menuBtn')
+                toggle_and_wait('[data-hub-drawer]' if width <= 600 else '#menuBtn', not opened)
                 assert bounds() == toggled, (width, toggled, bounds())
-                click('#menuBtn')
+                toggle_and_wait('#menuBtn', opened)
+                assert bounds() == initial, (width, initial, bounds())
                 click('#codexBtn')
                 wait_state("state.codex.id === 'sample'", 'returned to atlas')
                 assert bounds() == initial, (width, initial, bounds())
