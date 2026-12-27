@@ -355,6 +355,13 @@ def check_mobile_first_search(cdp, setup, seed_favorites, record):
             ok = (ok and d['result']['layers'] == ['mobile-search'] and not d['close']['layers']
                   and last['id'] == d['before']['id'] and last['folder'] == 'folder-42' and last['size'] == 2 and not last['site'])
         record('mobile first search ' + action, d, ok)
+        if action in ('draft', 'composition'):
+            # 此时搜索层仍打开，直接切回桌面会触发异步 history.back()，与下一次导航竞争。
+            # 在原有草稿断言之后完成一次真实返回，不重试新页面。
+            wait_for(cdp, "history.state.layers.at(-1)?.id === 'mobile-search'", 'mobile search layer')
+            cdp.eval('pop()')
+            wait_for(cdp, """!bh.isRestoringHistory() && !document.body.classList.contains('search-mode')
+                && !history.state.layers.some(layer => layer.id === 'mobile-search')""", 'mobile search closed')
 
 
 def check_duplicate(cdp, base, fresh, record):
