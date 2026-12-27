@@ -371,6 +371,29 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("tools/fixtures/r2_acceptance_registry.json", check.inputs)
         self.assertNotIn("tools/data/image_takedowns.json", check.inputs)
 
+    def test_node_checks_include_source_and_fixture_dependencies_outside_site_scripts(self):
+        by_id = {c.id: c for c in runner.CHECKS}
+        with self.subTest(name="admin_ui_bundle"):
+            self.assertIn("admin-ui/src", by_id["admin_ui_bundle"].source_trees)
+        dependencies = {
+            "community_frontend": "submissions-ui/src/return-choice.js",
+            "community_frontend_low_risk": "submissions-ui/src/return-choice.js",
+            "community_actions": "submissions-ui/src/composer/access.js",
+            "community_return_composer": "submissions-ui/src/model.js",
+            "community_favorites": "tools/favorites-library-test-loader.mjs",
+            "community_rebuild": "migrations/0009_submissions_feedback.sql",
+            "community_work_stats": "tools/store-test-env.mjs",
+            "community_return_sources": "migrations/0012_community_work_stats.sql",
+            "submission_upload": "migrations-users/0009_retired_numbers.sql",
+            "linkage_admin": "admin-ui/src/pages/review.js",
+            "community_merge_backend": "admin-ui/src/pages/merge-dialog.js",
+            "site_bundle_rules": "site/assets/dist.json",
+            "render_ui": "tools/site-shell.mjs",
+        }
+        for name, path in dependencies.items():
+            with self.subTest(name=name):
+                self.assertIn(path, by_id[name].inputs)
+
     def test_profiles_do_not_silently_include_private_data_in_ci(self):
         for profile in ["quick", "ci", "windows", "r2_cas", "r2_integration"]:
             self.assertTrue(all(not check.private_data for check in runner.selected_checks(profile)))
@@ -386,6 +409,20 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("performance_budget", runner.PROFILES["quick"])
         self.assertNotIn("verify_performance", runner.PROFILES["ci"], "private browser replay stays local")
         self.assertIn("audit_entrypoints", runner.PROFILES["windows"])
+
+    def test_dynamic_public_fixtures_are_recorded_without_business_media(self):
+        by_id = {c.id: c for c in runner.CHECKS}
+        for name, path in [
+            ("r2_cas_local", "tools/r2_cas_experiment/__main__.py"),
+            ("r2_platform_cli_safety", "workers/r2-data-compat/worker.js"),
+            ("local_data", "tools/fixtures/tag_zh_keys.json"),
+            ("local_edition", "site/favicon.ico"),
+        ]:
+            with self.subTest(name=name):
+                self.assertIn(path, by_id[name].inputs)
+        for check in runner.CHECKS:
+            for path in (*check.inputs, *check.source_trees):
+                self.assertFalse((path + "/").startswith(("originals/", "site/images/", "site/cards/")), path)
 
     def test_browse_and_result_checks_keep_their_runtime_inputs(self):
         ci = {check.id: check for check in runner.selected_checks("ci")}
