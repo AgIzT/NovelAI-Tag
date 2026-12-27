@@ -258,10 +258,6 @@ body.dark .codex-btn:hover,body.dark .codex-btn.open{border-color:var(--accent)}
   font-size:13px;cursor:pointer;
   transition:translate var(--dur-fast),box-shadow var(--dur-fast),border-color var(--dur-fast),background var(--dur-fast),scale var(--dur-medium) var(--ease-spring);
 }
-/* 新书不再靠底色发光突出（渐变已废）：一枚纯黑 V5 药丸就够，书卡本体保持静态 */
-.ci-n5-chip{flex:none;border-radius:999px;padding:2px 8px;background:#1d1d1f;color:#fff;
-  font-size:10px;font-weight:900;letter-spacing:.02em;line-height:1.5}
-body.dark .ci-n5-chip{background:#f5f5f7;color:#1d1d1f}
 .ci-cover{position:relative;flex:none;overflow:hidden;background:var(--tagbg)}
 .ci-ph{position:absolute;inset:0;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent-soft),var(--tagbg));color:var(--accent)}
 .ci-ph svg{width:26px;height:26px;opacity:.45}
@@ -310,8 +306,7 @@ body.dark .ci-n5-chip{background:#f5f5f7;color:#1d1d1f}
 .codex-item.active .ci-ring i{background:var(--accent-soft)}
 .codex-item.locked .ci-ring{background:conic-gradient(var(--muted) calc(var(--p) * 1%),var(--line) 0);opacity:.55}
 .codex-item.locked .ci-ring i{background:var(--tagbg)}
-/* 状态签四档（2026-08-27 二次调整）：不引第二个强调色，改让**形态**携带语义——
-     墨底白字 ＝ 版本标识（.ci-n5-chip，见上）
+/* 书卡状态签用描边与填充区分含义：
      墨色描边 ＝ 需要留神的门（NSFW / 未解锁）
      浅色实底 ＝ 该能力「在」（含原图）
      细灰描边 ＝ 中性事实（无原图）

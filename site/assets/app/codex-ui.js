@@ -75,10 +75,6 @@ const isRecentlyUpdated = c => {
 };
 /* 外部数据源：书与图都托管在别人站上（只用来打「外部源」小标） */
 const isExternalCodex = c => /^https?:/i.test(String(c?.dataUrl || ''));
-/* NovelAI V5 首波两本新法典：书卡保留纯黑 V5 药丸标识（限时上线版面已于 2026-09-17 退役）。 */
-const N5_LAUNCH_CODEX_IDS = new Set(['artist_nai5_personal', 'nai5_community_pack']);
-
-export const isN5LaunchCodex = c => N5_LAUNCH_CODEX_IDS.has(c?.id || '');
 
 /* 模型例图优先展示模型来源；其余书沿用原图能力签。 */
 const codexExampleLabel = c => {
@@ -666,7 +662,6 @@ export function setupCodexPicker() {
   const makeRealItem = (c, variant) => {
     const locked = isCodexLocked(c);
     const active = pickerActiveCodexId() === c.id;
-    const n5Featured = isN5LaunchCodex(c);
     const pct = codexImagedPct(c);
     const count = Number(c.entryCount || 0);
     const cover = codexCoverUrl(c);
@@ -680,7 +675,7 @@ export function setupCodexPicker() {
     item.setAttribute('aria-disabled', locked ? 'true' : 'false');
     /* 锁定状态不写进 aria-label：解锁后只改类不重建，写了会残留成过期描述；由 aria-disabled + title 表达 */
     item.setAttribute('aria-label',
-      `${codexPickerTitle(c)}，${c.author || '未知作者'}，${count} 条词条，配图率 ${pct}%${n5Featured ? '，V5 新上线' : ''}`);
+      `${codexPickerTitle(c)}，${c.author || '未知作者'}，${count} 条词条，配图率 ${pct}%`);
     if (active) item.setAttribute('aria-current', 'true');
     if (locked) item.title = NSFW_LOCKED_MESSAGE;
     const ring = `<span class="ci-ring" style="--p:${pct}" title="配图率 ${pct}%" aria-hidden="true"><i></i></span>`;
@@ -689,8 +684,7 @@ export function setupCodexPicker() {
       `<span class="ci-main">` +
       // 书名一行排不下时省略；悬停给出书的全名
       `<span class="ci-head"><span class="ci-name" title="${esc(c.title || codexPickerTitle(c))}">${esc(codexPickerTitle(c))}</span>` +
-      (active ? '<span class="ci-now">当前</span>' : '') +
-      (n5Featured ? '<span class="ci-n5-chip">V5</span>' : '') + `</span>` +
+      (active ? '<span class="ci-now">当前</span>' : '') + `</span>` +
       renderCodexSub(c) +
       `<span class="ci-tags">${renderCodexChips(c)}</span>` +
       `</span>`;

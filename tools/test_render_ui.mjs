@@ -155,7 +155,6 @@ const {
   accessHiddenCount,
   codexBannerCoverEntry,
   invalidateAccessViewMemo,
-  isN5LaunchCodex,
   lockedCodexCount,
   normalizeAboutGroup,
   railRevealDelta,
@@ -1167,10 +1166,6 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
 
 // 法典书卡状态签：原图能力必显，NSFW 第二；外部源与更新日期写进副标题；旧 R18 文案不得回流。
 {
-  assert.equal(isN5LaunchCodex({ id: 'artist_nai5_personal' }), true);
-  assert.equal(isN5LaunchCodex({ id: 'nai5_community_pack' }), true);
-  assert.equal(isN5LaunchCodex({ id: 'artist_nai45_personal' }), false);
-
   const full = renderCodexChips({
     hasOriginal: true,
     nsfw: true,
@@ -1227,8 +1222,8 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.doesNotMatch(chipStyles, /\.data-pill\.has-orig\{color:#356b64/, '横幅原图签不得回到绿底');
   assert.doesNotMatch(chipStyles, /\.ci-chip\.orig\{display:none\}/, '窄屏也必须保留原图状态签');
 
-  // V5 书卡靠纯黑药丸标识，不再用底色渐变；已截止（2026-09-17）的限时上线宣传版面已退役。
-  assert.match(chipStyles, /\.ci-n5-chip\{[^}]*background:#1d1d1f;color:#fff/);
+  // V5 上线活动已结束，书卡不再单独标记版本或播报上新。
+  assert.doesNotMatch(chipStyles, /\.ci-n5-chip/, '移除书卡的 V5 角标样式');
   assert.doesNotMatch(chipStyles, /\.codex-item\.n5-highlight/, 'V5 书卡不再用底色渐变突出');
   assert.doesNotMatch(chipStyles, /\.n5-launch-panel|\.n5-launch-notice/, '已过期的 V5 上线活动版面已从首屏样式退役');
   const menuRule = chipStyles.slice(chipStyles.indexOf('.codex-menu{'), chipStyles.indexOf('}', chipStyles.indexOf('.codex-menu{')));
@@ -1237,7 +1232,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(menuRule, /backdrop-filter:var\(--mat-frost-filter\)/, '选择器面板用统一的磨砂模糊');
 
   const codexUiSource = await readFile(new URL('../site/assets/app/codex-ui.js', import.meta.url), 'utf8');
-  assert.match(codexUiSource, /class="ci-n5-chip">V5</);
+  assert.doesNotMatch(codexUiSource, /ci-n5-chip|V5 新上线/, '书卡不显示 V5 角标，也不向读屏器播报过期活动');
   assert.doesNotMatch(codexUiSource, /\.n5-launch-panel|\.n5-launch-notice/, '已过期的 V5 上线活动 DOM 构建已退役');
   assert.doesNotMatch(codexUiSource, /NOVELAI 5/, '对外文案统一叫 V5');
 
