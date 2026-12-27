@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import base64
 import json
+import subprocess
 import tempfile
 import threading
+import time
 import urllib.parse
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from verify_ui import CDP, find_free_port, page_ws_url, start_chrome, wait_for
+from verify_ui import CDP, find_free_port, navigate, page_ws_url, reload, start_chrome, wait_for
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,14 +124,35 @@ def start_server(origin_port: int, handler) -> tuple[ThreadingHTTPServer, thread
     return server, thread
 
 
-def navigate(cdp: CDP, url: str) -> None:
-    cdp.command("Page.navigate", {"url": url}, timeout=10)
-    wait_for(
-        cdp,
-        "document.readyState === 'complete' || document.readyState === 'interactive'",
-        f"document ready at {url}",
-        timeout=10,
-    )
+def finish_browser(cdp, chrome, profile_temp) -> None:
+    # 直接终止主进程时，Chrome 的缓存子进程可能仍占用 Windows 文件。
+    if cdp is not None:
+        try:
+            cdp.command("Browser.close", timeout=2)
+        except (OSError, RuntimeError):
+            pass  # 浏览器允许在回执前关闭连接。
+        finally:
+            cdp.close()
+    if chrome is not None:
+        try:
+            chrome.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            chrome.terminate()
+            try:
+                chrome.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                chrome.kill()
+                chrome.wait(timeout=5)
+    if profile_temp is not None:
+        for attempt in range(5):
+            try:
+                profile_temp.cleanup()
+                break
+            except OSError as error:
+                # Python 3.10 清理仍在释放的文件时，可能把共享冲突再包装成 WinError 267。
+                if getattr(error, "winerror", None) not in (32, 145, 267) or attempt == 4:
+                    raise
+                time.sleep(0.1 * (2 ** attempt))
 
 
 def click(cdp: CDP, selector: str) -> None:
@@ -386,22 +409,13 @@ def run() -> None:
         ]
         check(not runtime_errors, f"browser runtime errors: {runtime_errors!r}")
     finally:
-        if cdp is not None:
-            cdp.close()
-        if chrome is not None:
-            chrome.terminate()
-            try:
-                chrome.wait(timeout=5)
-            except Exception:
-                chrome.kill()
-        if profile_temp is not None:
-            profile_temp.cleanup()
-        old_server.shutdown()
-        new_server.shutdown()
-        old_server.server_close()
-        new_server.server_close()
-        old_thread.join(timeout=2)
-        new_thread.join(timeout=2)
+        try:
+            finish_browser(cdp, chrome, profile_temp)
+        finally:
+            for server, thread in ((old_server, old_thread), (new_server, new_thread)):
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
 
 
 # ---------- 2026-11 新网址找回：V2 收藏库经 202611 页面合并 ----------
@@ -567,7 +581,7 @@ def run_library_move() -> None:
         check(first["legacyMarker"] is None, "pages.dev marker must stay untouched")
         check(first["done"].startswith("已找回旧收藏：新增 3 条"), f"done message: {first['done']!r}")
 
-        cdp.command("Page.reload")
+        reload(cdp)
         wait_for(cdp, "window.__migrationReady === true", "move harness after reload")
         cdp.eval("localStorage.removeItem('novelai-tag-favorites-origin-migration-202611'); true")
         click(cdp, "#moveStart")
@@ -617,22 +631,13 @@ def run_library_move() -> None:
         runtime_errors = [event for event in cdp.events if event.get("method") == "Runtime.exceptionThrown"]
         check(not runtime_errors, f"browser runtime errors: {runtime_errors!r}")
     finally:
-        if cdp is not None:
-            cdp.close()
-        if chrome is not None:
-            chrome.terminate()
-            try:
-                chrome.wait(timeout=5)
-            except Exception:
-                chrome.kill()
-        if profile_temp is not None:
-            profile_temp.cleanup()
-        old_server.shutdown()
-        new_server.shutdown()
-        old_server.server_close()
-        new_server.server_close()
-        old_thread.join(timeout=2)
-        new_thread.join(timeout=2)
+        try:
+            finish_browser(cdp, chrome, profile_temp)
+        finally:
+            for server, thread in ((old_server, old_thread), (new_server, new_thread)):
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
 
 
 if __name__ == "__main__":

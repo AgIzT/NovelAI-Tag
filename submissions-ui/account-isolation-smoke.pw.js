@@ -10,11 +10,13 @@ async page => {
     });
     const tab = await ctx.newPage(), errors = [], pushes = [];
     let who = 'A', offline = false;
+    const resumed = Promise.withResolvers();
+    let holdRead = false;
     const user = () => ({ id: 'demo-' + who, uid: who === 'A' ? 22 : 33, emailMasked: who + '***@example.com', profileRevision: 1 });
     const check = (ok, reason) => { if (!ok) throw Error((mobile ? '手机' : '桌面') + ' ' + reason); };
     tab.setDefaultTimeout(8000);
     tab.on('pageerror', error => errors.push(error.message));
-    await ctx.route('**/*', route => {
+    await ctx.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin !== origin) return route.abort();
       const ok = json => route.fulfill({ json: { ok: true, ...json } });
@@ -28,6 +30,7 @@ async page => {
       if (path === '/api/account/submissions') return ok({ userId: user().id, submissions: [] });
       if (path.startsWith('/api/sync/')) {
         const { ops = [] } = req.postDataJSON() || {};
+        if (holdRead && path === '/api/sync/pull' && who === 'B') await resumed.promise;
         if (!who || req.headers()['x-expected-user-id'] !== user().id) errors.push('账号不符');
         if (ops.length) pushes.push({ who, ops });
         return ok({ userId: user().id, generation: 1, cursor: 0, more: false,
@@ -115,6 +118,13 @@ async page => {
         await peer.locator('#accountDialog.show [data-tab="overview"]').waitFor();
         await tab.bringToFront();
         await account();
+        const settled = target => target.locator('.more-account-sync.is-synced').waitFor({ state: 'attached' });
+        await Promise.all([settled(tab), settled(peer)]);
+        const reading = ctx.waitForEvent('request', {
+          predicate: req => new URL(req.url()).pathname === '/api/sync/pull' && req.headers()['x-expected-user-id'] === 'demo-B',
+          timeout: 8000,
+        });
+        holdRead = true;
         who = 'B';
         const resume = () => tab.evaluate(() => window.dispatchEvent(new Event('online')));
         const switched = (target, id) => target.waitForFunction(id => {
@@ -125,9 +135,12 @@ async page => {
             && document.querySelector('.more-account-card .ap-tag')?.textContent === 'UID ' + (id === 'A' ? '22' : '33');
         }, id);
         await resume();
-        await switched(tab, 'B');
-        await switched(peer, 'B');
+        // 界面和库归属先切换，账号的第一轮同步仍可能在途。先核对隔离，再放行读取。
+        await Promise.all([reading, switched(tab, 'B'), switched(peer, 'B')]);
         check(!JSON.stringify(await read()).includes('收藏夹-A'), '被动换号后保留旧库');
+        holdRead = false;
+        resumed.resolve();
+        await Promise.all([settled(tab), settled(peer)]);
         // 服务端已退出。主动查询的标签页与停在后台的页都不得显示账号收藏。
         who = '';
         await resume();
@@ -149,7 +162,7 @@ async page => {
       }
       check(!errors.length, errors.join());
       results.push({ mobile, onlyFolder: mobile, requests: pushes.length, recovered: true });
-    } finally { await ctx.close(); }
+    } finally { resumed.resolve(); await ctx.close(); }
   }
   return results;
 }
