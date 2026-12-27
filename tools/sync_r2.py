@@ -591,7 +591,7 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
                 sec = publish_takedowns.member_file(item)
                 if not sec:
                     continue
-                explicit = publish_takedowns.member_original(item, image if entry.get("original") else "")
+                explicit = publish_takedowns.member_original(item, entry.get("image") if entry.get("original") else "")
                 if sec == image:
                     if measure_members and isinstance(item, dict) and set_member_dimensions(item, dims):
                         changed = True

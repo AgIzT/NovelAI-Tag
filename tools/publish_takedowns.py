@@ -337,7 +337,11 @@ def inspect_documents(names, read, registry):
         if not isinstance(value, dict):
             return
         # 路径模式属于逻辑书，实际目录属于词条。逐图字段不能改写整条的归属。
-        cid = owner if fixed_book or parent == "images" else value.get("codexId") or owner
+        if name == "updates.json":
+            # 更新索引在 books 行选择逻辑书，样图只允许 assetCodexId 改变物理目录。
+            cid = str(value.get("codexId") or "").strip() if parent == "books" else owner
+        else:
+            cid = owner if fixed_book or parent == "images" else value.get("codexId") or owner
         if not cid and isinstance(value.get("id"), str) and value["id"] in routes:
             cid = value["id"]
         physical = image_owner if parent == "images" else value.get("assetCodexId") or cid
@@ -346,6 +350,8 @@ def inspect_documents(names, read, registry):
         if book_media:
             primary = parent in ("entries", "featuredEntries", "rows")
             image = member_file(value) if parent == "images" else primary_image(value) if primary else value.get("image")
+            if name == "updates.json" and isinstance(image, str):
+                image = image.strip()
             reference(image, physical, primary=primary, book=cid)
             original = member_original(value, overridden) if parent == "images" else value.get("original")
             reference(original, physical, "original", book=cid)

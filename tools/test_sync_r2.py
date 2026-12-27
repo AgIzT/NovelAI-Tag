@@ -491,6 +491,16 @@ class SyncTakedownTests(unittest.TestCase):
                         self.assertIn("originals/demo/actual.png", checked)
                         self.assertNotIn("originals/demo/legacy.png", checked)
 
+    def test_inferred_primary_does_not_override_legacy_same_name_original(self):
+        entry = {"id": "ok", "original": "lead.png", "images": [
+            {"path": "hero.jpg", "_hasOriginal": True}, {"path": "other.png"}]}
+        code, client, _ = self.run_sync(entry, {})
+        self.assertEqual(code, 2)
+        checked = {call.args[0] for call in client.get.call_args_list}
+        self.assertIn("originals/demo/lead.png", checked)
+        self.assertIn("originals/demo/hero.jpg", checked)
+        self.assertNotIn("originals/demo/other.png", checked)
+
     def test_case_variant_must_not_hide_a_removed_digest(self):
         code, client, _ = self.run_sync({"id": "ok", "image": "CASE.jpg"},
                                         {"site/images/demo/case.jpg": b"removed"}, windows_lookup=True)

@@ -125,6 +125,16 @@ class TakedownTests(unittest.TestCase):
                     write_json(self.data / "demo.json", {"id": "demo", "entries": [row], "hasOriginal": True})
                     self.assertEqual(self.check()["ok"], not flag)
 
+    def test_updates_sample_uses_parent_book_and_trimmed_filename(self):
+        for sample, ok in (({"image": "group.jpg", "codexId": "other"}, False),
+                           ({"image": " group.jpg "}, False),
+                           ({"image": "group.jpg", "assetCodexId": "other"}, True)):
+            for data in ({"previews": {"demo": [sample]}},
+                         {"batches": [{"books": [{"codexId": " demo ", "samples": [sample]}]}]}):
+                with self.subTest(data=data):
+                    write_json(self.data / "updates.json", data)
+                    self.assertEqual(self.check()["ok"], ok)
+
     def test_cross_book_renamed_bytes_and_missing_local_cache(self):
         write_json(self.data / "demo.json", {"id": "demo", "entries": [
             {"id": "new-id", "assetCodexId": "owner", "image": "renamed.jpg"}
