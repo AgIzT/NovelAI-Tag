@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import uuid
+from unittest.mock import patch
 
 if __package__:
     from . import publish_data_r2 as pub, publish_data_r2_v2 as v2
@@ -33,6 +34,7 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "output"
+REGISTRY_FIXTURE = ROOT / "tools/fixtures/r2_acceptance_registry.json"
 BUCKET_RE = re.compile(r"novelai-tag-r2-acceptance-20261021-[0-9a-f]{8}")
 PREFIX_RE = re.compile(r"acceptance/run-[0-9a-f]{32}")
 STEPS = ("conditional_create", "if_match", "cas_race", "aba", "immutable",
@@ -40,7 +42,8 @@ STEPS = ("conditional_create", "if_match", "cas_race", "aba", "immutable",
 SOURCES = ("tools/verify_r2_platform_s3.py", "tools/test_verify_r2_platform_s3.py",
            "tools/sync_r2.py", "tools/r2_http_pool.py", "tools/publish_data_r2.py",
            "tools/publish_data_r2_v2.py", "tools/r2_data_protocol.py",
-           "tools/r2_data_snapshot.py")
+           "tools/r2_data_snapshot.py", "tools/publish_history.py", "tools/publish_takedowns.py",
+           "tools/fixtures/r2_acceptance_registry.json")
 
 
 class GuardError(RuntimeError):
@@ -214,8 +217,22 @@ class MeasuredR2Client(sync_r2.R2Client):
             raise
 
 
-class DataClient(pub.R2DataClient):
+class DataClient:
+    """Use the signed S3 methods only. The test bucket has no public site or CORS route."""
+    _put_with_retries = pub.R2DataClient._put_with_retries
+    head_metadata = pub.R2DataClient.head_metadata
+    put_file = pub.R2DataClient.put_file
+    copy_file = pub.R2DataClient.copy_file
+    put_bytes = pub.R2DataClient.put_bytes
+    create_bytes = pub.R2DataClient.create_bytes
+    get_bytes = pub.R2DataClient.get_bytes
+    get_json = pub.R2DataClient.get_json
+    get_json_snapshot = pub.R2DataClient.get_json_snapshot
+    put_pointer = pub.R2DataClient.put_pointer
+
     def __init__(self, raw):
+        require(type(raw) is MeasuredR2Client and BUCKET_RE.fullmatch(raw.bucket)
+                and raw.bucket == raw._allowed_bucket, "only the guarded acceptance transport is allowed")
         self.raw = raw
         self.retries = 0
         self.retry_base_delay = 0
@@ -258,6 +275,53 @@ def synthetic_input(out, version):
         (directory / name).write_bytes(body)
         hashes[name] = {"sha256": digest(body), "size": len(body)}
     return directory, hashes
+
+
+def verify_publication(client, evidence, out, report):
+    require(type(client) is DataClient and type(client.raw) is MeasuredR2Client
+            and client.raw.evidence is evidence and PREFIX_RE.fullmatch(evidence.prefix)
+            and client.raw.bucket == client.raw._allowed_bucket and BUCKET_RE.fullmatch(client.raw.bucket),
+            "synthetic publication requires a guarded acceptance bucket and run prefix")
+    no_links(REGISTRY_FIXTURE)
+    no_links(out)
+    require(out.is_dir() and out.resolve() != OUTPUT.resolve() and out.resolve().is_relative_to(OUTPUT.resolve()),
+            "acceptance inputs must be confined to the verified output")
+    # Exact in-repository fixture only, scoped to generated JSON on the guarded test
+    # transport. Neither the production publisher CLI nor its client is available here.
+    with patch.object(pub, "R2DataClient", side_effect=GuardError("production client forbidden")), \
+            patch.object(pub, "main", side_effect=GuardError("production CLI forbidden")), \
+            patch.object(pub.guard, "REGISTRY_PATH", REGISTRY_FIXTURE):
+        prefix = evidence.prefix
+        report["history_fixture"] = {"registry": REGISTRY_FIXTURE.name,
+                                     "public_site_checked": False, "real_media_verified": False}
+        data_a, hashes_a = synthetic_input(out, "a")
+        data_b, hashes_b = synthetic_input(out, "b")
+        report["synthetic_inputs"] = {"a": hashes_a, "b": hashes_b}
+        v1a, v2a = pub.build_release_plan(data_a), pub.build_v2_release_plan(data_a)
+        v2b = pub.build_v2_release_plan(data_b)
+        publication_prefix = prefix + "/publication"
+        pub.publish_dual_release(client, v1a, v2a, publication_prefix, workers=2)
+        pointers = [client.get_bytes(key) for key in (publication_prefix + "/current.json", cas.current_key(publication_prefix))]
+        before = len(evidence.requests)
+        same = pub.publish_dual_release(client, v1a, v2a, publication_prefix, workers=2)
+        writes = [event for event in evidence.requests[before:] if event["method"] == "PUT"]
+        check(not writes and same["v1"]["unchanged"] and same["v2"]["unchanged"], "unchanged dual wrote objects")
+        pub.publish_v2_release(client, v2b, publication_prefix, workers=2)
+        pointer = client.get_json(cas.current_key(publication_prefix))
+        check(pointer["previousRelease"] == v2a.release, "rollback target differs from prior release")
+        before = len(evidence.requests)
+        pub.activate_v2_release(client, publication_prefix, pointer["previousRelease"])
+        rollback_writes = [event["key"] for event in evidence.requests[before:] if event["method"] == "PUT"]
+        check(rollback_writes == [cas.current_key(publication_prefix)], "rollback wrote immutable content")
+        check(client.get_json(cas.current_key(publication_prefix))["release"] == v2a.release, "rollback failed")
+        pub.activate_v2_release(client, publication_prefix, v2b.release)
+        check(client.get_bytes(publication_prefix + "/current.json") == pointers[0], "v2 activation changed v1 pointer")
+        for plan in (v2a, v2b):
+            v2.load_manifest(client, publication_prefix, plan.release)
+            for item in plan.files:
+                check(client.get_bytes(cas.object_key(item.sha256, publication_prefix)) == item.path.read_bytes(), "historical release bytes differ")
+        return {"v1_a": v1a.release, "v2_a": v2a.release, "v2_b": v2b.release,
+                "unchanged_dual_puts": 0, "rollback_pointer_only": True}
 
 
 def run_acceptance(cfg, resources, out, report):
@@ -370,36 +434,7 @@ def run_acceptance(cfg, resources, out, report):
             return {"first": first, "second": second, "conflict_unchanged": True}
         step("immutable", immutable)
 
-        def publication():
-            data_a, hashes_a = synthetic_input(out, "a")
-            data_b, hashes_b = synthetic_input(out, "b")
-            report["synthetic_inputs"] = {"a": hashes_a, "b": hashes_b}
-            v1a, v2a = pub.build_release_plan(data_a), pub.build_v2_release_plan(data_a)
-            v2b = pub.build_v2_release_plan(data_b)
-            publication_prefix = prefix + "/publication"
-            pub.publish_dual_release(client, v1a, v2a, publication_prefix, workers=2)
-            pointers = [client.get_bytes(key) for key in (publication_prefix + "/current.json", cas.current_key(publication_prefix))]
-            before = len(evidence.requests)
-            same = pub.publish_dual_release(client, v1a, v2a, publication_prefix, workers=2)
-            writes = [event for event in evidence.requests[before:] if event["method"] == "PUT"]
-            check(not writes and same["v1"]["unchanged"] and same["v2"]["unchanged"], "unchanged dual wrote objects")
-            pub.publish_v2_release(client, v2b, publication_prefix, workers=2)
-            pointer = client.get_json(cas.current_key(publication_prefix))
-            check(pointer["previousRelease"] == v2a.release, "rollback target differs from prior release")
-            before = len(evidence.requests)
-            pub.activate_v2_release(client, publication_prefix, pointer["previousRelease"])
-            rollback_writes = [event["key"] for event in evidence.requests[before:] if event["method"] == "PUT"]
-            check(rollback_writes == [cas.current_key(publication_prefix)], "rollback wrote immutable content")
-            check(client.get_json(cas.current_key(publication_prefix))["release"] == v2a.release, "rollback failed")
-            pub.activate_v2_release(client, publication_prefix, v2b.release)
-            check(client.get_bytes(publication_prefix + "/current.json") == pointers[0], "v2 activation changed v1 pointer")
-            for plan in (v2a, v2b):
-                v2.load_manifest(client, publication_prefix, plan.release)
-                for item in plan.files:
-                    check(client.get_bytes(cas.object_key(item.sha256, publication_prefix)) == item.path.read_bytes(), "historical release bytes differ")
-            return {"v1_a": v1a.release, "v2_a": v2a.release, "v2_b": v2b.release,
-                    "unchanged_dual_puts": 0, "rollback_pointer_only": True}
-        step("dual_publish_noop_rollback", publication)
+        step("dual_publish_noop_rollback", lambda: verify_publication(client, evidence, out, report))
 
         key = prefix + "/conditions/create.json"
         def tls_sequential():
@@ -464,6 +499,7 @@ def main(argv=None):
     require(args.credentials_source is not None, "--run requires an explicit --credentials-source")
     no_links(args.credentials_source)
     require(args.credentials_source.absolute() != args.resources.absolute(), "credentials and resources must be separate inputs")
+    no_links(REGISTRY_FIXTURE)
     cfg = credentials_for(args.credentials_source, resources)
     # All guards precede creation of output or construction of a network client.
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,7 @@
 """Output isolation regression; no browser, production clients or real data."""
 import contextlib
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -49,6 +50,57 @@ class VerificationOutputTests(unittest.TestCase):
         with patch.object(verifier, "no_links", reject), self.assertRaisesRegex(ValueError, "reparse"):
             verifier.main(["--source", str(self.source), "--out-dir", str(out)])
         self.assertFalse(out.exists())
+
+    def test_live_data_and_traversal_never_reach_the_fixture_registry(self):
+        for path in (verifier.ROOT / "site/data", verifier.OUTPUT / "../site/data"):
+            out = self.root / "not-created"
+            with self.subTest(path=path), patch.object(verifier, "verify") as work, \
+                    self.assertRaisesRegex(RuntimeError, "isolated output snapshot"):
+                verifier.main(["--source", str(path), "--out-dir", str(out)])
+            work.assert_not_called()
+            self.assertFalse(out.exists())
+
+    def synthetic_source(self, entry_id):
+        values = {name: {} for name in verifier.pub.REQUIRED_FILES}
+        values.update({"codexes.json": [{"id": "demo"}], "share-index.json": {"codexes": {}},
+                       "demo.json": {"id": "demo", "entries": [{"id": entry_id, "image": "one.jpg",
+                                     "images": [{"path": "https://external.invalid/photo.jpg"}]}]},
+                       "about.json": {}})
+        for name, content in values.items():
+            verifier.write_json(self.source / name, content)
+        # Multiple inputs share "{}<LF>" and the first attempted increment also exists.
+        (self.source / "strings.json").write_bytes(b"{}\n\n")
+        (self.source / "_SNAPSHOT").write_bytes(b"synthetic-only")
+        return ["--source", str(self.source), "--out-dir", str(self.root / "isolated"),
+                "--expected-files", str(len(values))]
+
+    def test_offline_snapshot_uses_isolated_real_cli_with_synthetic_media_and_registry(self):
+        args = self.synthetic_source("ok")
+        absent = self.root / "no-private-registry.json"
+        with patch.object(verifier.pub.guard, "REGISTRY_PATH", absent), \
+                patch("builtins.input", side_effect=AssertionError("no interactive input")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(verifier.main(args), 0)
+            self.assertEqual(verifier.pub.guard.REGISTRY_PATH, absent)
+        report = json.loads((self.root / "isolated/report.json").read_bytes())
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["history_fixture"]["synthetic_media_heads"], 1)
+        self.assertEqual(report["history_fixture"]["unchanged_external_references"], 1)
+        self.assertFalse(report["history_fixture"]["real_media_or_private_registry_verified"])
+        self.assertEqual(report["steps"]["03_one_changed_v2"]["result"]["uploaded"], 1)
+        self.assertEqual(report["steps"]["03_one_changed_v2"]["result"]["reused"],
+                         report["steps"]["01_first_dual"]["result"]["v2"]["uploaded"])
+        for label in ("06_cli_v2_rollback", "07_cli_v2_activate"):
+            self.assertEqual(report["steps"][label]["write_operations"], {"pointer": 1})
+        self.assertTrue(report["source_unchanged"])
+
+    def test_isolated_registry_still_blocks_its_own_frozen_identity(self):
+        args = self.synthetic_source("synthetic-blocked-entry")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(verifier.main(args), 1)
+        report = json.loads((self.root / "isolated/report.json").read_bytes())
+        self.assertIn("prohibited synthetic reference", report["error"]["message"])
+        self.assertEqual(report["steps"], {})
 
 
 if __name__ == "__main__":

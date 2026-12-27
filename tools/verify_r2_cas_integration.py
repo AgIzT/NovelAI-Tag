@@ -33,6 +33,7 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "output"
+REGISTRY_FIXTURE = ROOT / "tools/fixtures/r2_acceptance_registry.json"
 
 
 def require(condition, message):
@@ -94,6 +95,16 @@ class MeasuredLocalDataClient(r2_local_client.LocalDataClient):
         super().__init__(directory)
         self.write_events = []
         self._event_lock = threading.Lock()
+        self.synthetic_media = set()
+        self.external_group = ""
+
+    def head_metadata(self, key):
+        # This harness measures a JSON-only SQLite store. Media are never copied,
+        # fetched or counted as writes. Only exact fixture references get synthetic HEADs.
+        if key in self.synthetic_media:
+            body = ("synthetic-offline-media/" + key).encode("utf-8")
+            return {"size": len(body), "sha256": cas.sha256(body)}
+        return super().head_metadata(key)
 
     def _event(self, operation, key, body):
         with self._event_lock:
@@ -167,9 +178,15 @@ def read_all(client, report, label, files, input_dir, v1_release, v2_release):
                                     "inventory_hash": inventory_hash(files)}
 
 
-def cli(client, store, arguments):
+def cli(client, store, arguments, *, target=None):
     # Keep the actual CLI rollback/activate/check path, supplying the same local adapter.
-    with patch.object(r2_local_client, "LocalDataClient", return_value=client):
+    require(type(client) is MeasuredLocalDataClient, "historical checks require the isolated SQLite client")
+    answer = ""
+    if target and client.external_group:
+        action = "ROLLBACK" if "--rollback" in arguments else "ACTIVATE"
+        answer = f"{action} v2 {target} {client.external_group}"
+    with patch.object(r2_local_client, "LocalDataClient", return_value=client), \
+            patch.object(pub.history, "ask", return_value=answer):
         value = pub.main(["--local-store", str(store), *arguments])
     require(value == 0, "local CLI action failed")
     return {"exit_code": value}
@@ -177,6 +194,7 @@ def cli(client, store, arguments):
 
 def verify(source, out, expected_files, report):
     marker = source / "_SNAPSHOT"
+    no_links(marker)
     require(marker.is_file(), "source must be a completed offline experiment snapshot")
     report["source_marker_sha256"] = pub.sha256_path(marker)
     input_a, input_b, store = out / "input-a", out / "input-b", out / "local-store"
@@ -184,8 +202,14 @@ def verify(source, out, expected_files, report):
     require(len(files_a) == expected_files, "source file count differs from explicit expected count")
     copy_snapshot(input_a, input_b)
     # Change one file's bytes without changing its JSON value or any real source.
+    # Synthetic files can share both the old digest and a newline variant.
+    digests_a = {item["sha256"] for item in files_a.values()}
+    about = (input_b / "about.json").read_bytes()
+    extra = b"\n"
+    while cas.sha256(about + extra) in digests_a:
+        extra += b"\n"
     with (input_b / "about.json").open("ab") as stream:
-        stream.write(b"\n")
+        stream.write(extra)
     files_b = inventory(input_b)
     require([key for key in files_a if files_a[key] != files_b[key]] == ["about.json"],
             "incremental fixture must change only about.json")
@@ -194,7 +218,7 @@ def verify(source, out, expected_files, report):
     report["input"] = {"source": str(source), "a": str(input_a), "b": str(input_b),
                        "files": len(files_a), "bytes_a": sum(value["size"] for value in files_a.values()),
                        "inventory_sha256_a": inventory_hash(files_a), "inventory_sha256_b": inventory_hash(files_b),
-                       "change": "append one newline to output/input-b/about.json; JSON value unchanged"}
+                       "change": f"append {len(extra)} newline(s) to output/input-b/about.json; JSON value unchanged"}
     atlas_source = (ROOT / "functions/_atlas_data.js").read_text(encoding="utf-8")
     match = re.search(r"const MAX_OBJECT_BYTES = (\d+) \* 1024 \* 1024;", atlas_source)
     require(match is not None, "backend object size guard cannot be identified")
@@ -206,11 +230,23 @@ def verify(source, out, expected_files, report):
     require(report["maximum_json"]["within_backend_limit"], "largest JSON exceeds backend object size guard")
     require(not store.exists(), "refusing to reuse previous local verification store")
     client = MeasuredLocalDataClient(store)
+    references = pub.guard.inspect_documents(
+        files_a, lambda name: cas.parse_json((input_a / name).read_bytes()), pub.guard.load_registry())
+    require(not references.errors, "source contains a prohibited synthetic reference")
+    require(all(key.startswith(("images/", "originals/", "cards/")) for key in references.media),
+            "synthetic media cannot overlap JSON storage or use unknown prefixes")
+    client.synthetic_media = references.media
+    if references.external:
+        client.external_group = cas.sha256(cas.json_bytes(sorted(references.external)))[:12]
+    report["history_fixture"] = {
+        "registry": REGISTRY_FIXTURE.name, "synthetic_media_heads": len(references.media),
+        "unchanged_external_references": len(references.external),
+        "real_media_or_private_registry_verified": False,
+    }
     first = step(client, report, "01_first_dual", lambda: publish_dual(client, input_a, files_a))
     a1 = first["result"]["v1"]["pointer"]["release"]
     a2 = first["result"]["v2"]["pointer"]["release"]
-    unique_a = len({value["sha256"] for value in files_a.values()})
-    require(first["result"]["v2"]["uploaded"] == unique_a, "first release did not upload all unique blobs")
+    require(first["result"]["v2"]["uploaded"] == len(digests_a), "first release did not upload all unique blobs")
     read_all(client, report, "01_dual_a", files_a, input_a, a1, a2)
     pointers = [client.get_bytes(key) for key in ("data/current.json", cas.CURRENT_KEY)]
     same = step(client, report, "02_unchanged_dual", lambda: publish_dual(client, input_a, files_a))
@@ -224,7 +260,8 @@ def verify(source, out, expected_files, report):
             return pub.publish_v2_release(client, pub.build_v2_release_plan(frozen))
     changed = step(client, report, "03_one_changed_v2", publish_b_v2)
     b2 = changed["result"]["pointer"]["release"]
-    require(changed["result"]["uploaded"] == 1 and changed["result"]["reused"] == unique_a - 1,
+    digests_b = {item["sha256"] for item in files_b.values()}
+    require(changed["result"]["uploaded"] == 1 and changed["result"]["reused"] == len(digests_a & digests_b),
             "single changed JSON did not create exactly one blob")
     require(changed["writes_by_category"]["v2_blob"]["operations"] == 1, "unexpected v2 blob writes")
     require(client.get_bytes("data/current.json") == pointers[0], "v2 publication moved legacy pointer")
@@ -241,12 +278,13 @@ def verify(source, out, expected_files, report):
     same_b = step(client, report, "05_unchanged_dual_b", lambda: publish_dual(client, input_b, files_b))
     require(not same_b["write_events"] and same_b["store_metrics_delta"]["bytes_written"] == 0,
             "unchanged changed-snapshot dual wrote objects")
-    rolled = step(client, report, "06_cli_v2_rollback", lambda: cli(client, store, ["--format", "v2", "--rollback"]))
+    rolled = step(client, report, "06_cli_v2_rollback", lambda: cli(
+        client, store, ["--format", "v2", "--rollback"], target=a2))
     pointer = client.get_json(cas.CURRENT_KEY)
     require(pointer["release"] == a2 and pointer["previousRelease"] == b2, "rollback pointer is incorrect")
     require(rolled["write_operations"] == {"pointer": 1}, "rollback rewrote immutable content")
     activated = step(client, report, "07_cli_v2_activate", lambda: cli(client, store,
-                     ["--format", "v2", "--activate-release", b2]))
+                     ["--format", "v2", "--activate-release", b2], target=b2))
     require(client.get_json(cas.CURRENT_KEY)["release"] == b2, "reactivation failed")
     require(activated["write_operations"] == {"pointer": 1}, "reactivation rewrote immutable content")
     step(client, report, "08_cli_check_both_formats", lambda: cli(client, store, ["--format", "dual", "--check-current"]))
@@ -275,8 +313,11 @@ def main(argv=None):
             "all verification writes must stay below this worktree output")
     require(source != out and not out.is_relative_to(source) and not source.is_relative_to(out),
             "verification output must be separate from its read-only source")
-    require(any(parent.name == "output" for parent in source.parents), "source must be an isolated output snapshot")
+    require(".." not in source.parts and any(parent.name == "output" for parent in source.resolve().parents)
+            and not source.resolve().is_relative_to((ROOT / "site/data").resolve()),
+            "source must be an isolated output snapshot")
     require(not out.exists() and not out.is_symlink(), "refusing to reuse a verification output directory")
+    no_links(REGISTRY_FIXTURE)
     out.parent.mkdir(parents=True, exist_ok=True)
     no_links(out)
     out.mkdir(exist_ok=False)
@@ -284,7 +325,8 @@ def main(argv=None):
     dependencies = ["tools/publish_data_r2.py", "tools/publish_data_r2_v2.py", "tools/r2_data_protocol.py",
                     "tools/r2_data_snapshot.py", "tools/r2_local_client.py", "tools/r2_cas_experiment/store.py",
                     "tools/sync_r2.py", "tools/r2_http_pool.py", "tools/verify_r2_cas_integration.py",
-                    "functions/_atlas_data.js"]
+                    "tools/publish_takedowns.py", "tools/publish_history.py",
+                    "tools/fixtures/r2_acceptance_registry.json", "functions/_atlas_data.js"]
     report = {"status": "RUNNING", "environment": {"python": sys.version, "platform": platform.platform()},
               "scope": "offline frozen JSON, SQLite only; no R2, no production configuration",
               "source_sha256": {name: pub.sha256_path(ROOT / name) for name in dependencies},
@@ -295,6 +337,9 @@ def main(argv=None):
             for owner, name in ((socket, "socket"), (socket, "create_connection"), (urllib.request, "urlopen"),
                                 (pub, "R2DataClient"), (pub, "load_config"), (sync_r2, "R2Client"), (sync_r2, "load_config")):
                 stack.enter_context(patch.object(owner, name, side_effect=AssertionError("network/production configuration forbidden")))
+            # No caller-controlled registry path. This override lives only inside
+            # the block where all sockets and production clients are forbidden.
+            stack.enter_context(patch.object(pub.guard, "REGISTRY_PATH", REGISTRY_FIXTURE))
             verify(source, out, args.expected_files, report)
     except BaseException as error:
         report["status"] = "FAIL"

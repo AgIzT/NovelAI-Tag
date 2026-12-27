@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import socket
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 import urllib.request
@@ -161,6 +162,78 @@ class PlatformSafetyTests(unittest.TestCase):
                 verifier.MeasuredR2Client({**cfg, **fields}, self.resources, evidence, "blocked")
         with self.assertRaises(verifier.GuardError):
             verifier.Evidence("data")
+
+    def test_isolated_data_adapter_rejects_non_acceptance_clients_and_runtime_retargeting(self):
+        with self.assertRaises(verifier.GuardError):
+            verifier.DataClient(object())
+        raw, evidence = self.raw()
+        client = verifier.DataClient(raw)
+        raw.bucket = "production-assets"
+        with self.assertRaises(verifier.GuardError):
+            verifier.verify_publication(client, evidence, self.directory, {})
+        self.assertEqual(evidence.requests, [])
+
+    def test_history_in_acceptance_scope_uses_signed_storage_only_and_restores_private_path(self):
+        raw, evidence = self.raw()
+        client = verifier.DataClient(raw)
+        store = {}
+        lock = threading.Lock()
+
+        def transport(method, key, body=b"", headers=None, query=None, timeout=None):
+            with lock:
+                headers = {name.lower(): value for name, value in (headers or {}).items()}
+                if method == "PUT":
+                    previous = store.get(key)
+                    if headers.get("if-none-match") == "*" and previous:
+                        return 412, {}, b""
+                    if "if-match" in headers and (not previous or previous[0]["etag"] != headers["if-match"]):
+                        return 412, {}, b""
+                    meta = {name: headers[name] for name in
+                            ("content-length", "content-type", "cache-control", "x-amz-meta-sha256")}
+                    meta["etag"] = '"' + verifier.digest(body) + '"'
+                    store[key] = meta, body
+                    return 200, {}, b""
+                if key not in store:
+                    return 404, {}, b""
+                meta, content = store[key]
+                return 200, meta, content if method == "GET" else b""
+
+        report = {}
+        absent = self.directory / "absent.json"
+        with patch.object(verifier.pub.guard, "REGISTRY_PATH", absent), \
+                patch.object(verifier.sync_r2.R2Client, "_request_once", side_effect=transport), \
+                patch("builtins.input", side_effect=AssertionError("no interactive production prompts")), \
+                redirect_stdout(io.StringIO()):
+            result = verifier.verify_publication(client, evidence, self.directory, report)
+            self.assertEqual(verifier.pub.guard.REGISTRY_PATH, absent)
+            # Exercise the exact sync writer and HEAD parser with synthetic bytes.
+            media = self.directory / "demo.jpg"
+            media.write_bytes(b"synthetic demo")
+            key = evidence.prefix + "/photo.jpg"
+            sha = verifier.digest(media.read_bytes())
+            raw.put_file(key, media, sha, "no-store")
+            metadata = client.head_metadata(key)
+            self.assertEqual(metadata["sha256"], sha)
+            self.assertEqual(metadata["size"], media.stat().st_size)
+        self.assertEqual(result["unchanged_dual_puts"], 0)
+        self.assertTrue(result["rollback_pointer_only"])
+        self.assertFalse(report["history_fixture"]["public_site_checked"])
+        self.assertTrue(all(event["key"].startswith(evidence.prefix + "/") for event in evidence.requests))
+        v1 = evidence.prefix + "/publication/current.json"
+        v2 = evidence.prefix + "/publication/v2/current.json"
+        self.assertEqual(json.loads(store[v1][1])["release"], result["v1_a"])
+        self.assertEqual(json.loads(store[v2][1])["release"], result["v2_b"])
+        self.assertEqual(sum(event["key"] == v1 and event["method"] == "PUT" for event in evidence.requests), 1)
+        self.assertEqual(sum(event["key"] == v2 and event["method"] == "PUT" for event in evidence.requests), 4)
+
+    def test_acceptance_fixture_scope_is_restored_after_failure(self):
+        raw, evidence = self.raw()
+        previous = verifier.pub.guard.REGISTRY_PATH
+        with patch.object(verifier, "synthetic_input", side_effect=RuntimeError("synthetic failure")), \
+                self.assertRaisesRegex(RuntimeError, "synthetic failure"):
+            verifier.verify_publication(verifier.DataClient(raw), evidence, self.directory, {})
+        self.assertEqual(previous, verifier.pub.guard.REGISTRY_PATH)
+        self.assertEqual(evidence.requests, [])
 
     def test_method_query_and_key_scope_guards_run_before_transport(self):
         raw, evidence = self.raw()

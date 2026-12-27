@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "fingerprintAlgorithm": "sha256-file-bytes-v1",
+  "frozenReleases": ["r-12345678901234567890"],
+  "cases": [
+    {
+      "caseId": "synthetic-r2-acceptance-only",
+      "status": "active",
+      "members": [
+        {
+          "entryId": "synthetic-blocked-entry",
+          "scope": "entry",
+          "assets": [
+            {
+              "kind": "image",
+              "r2Key": "images/synthetic/blocked.jpg",
+              "bytes": 21,
+              "sha256": "c3d07ab72c6aea583f5c7f87fba698fa29ad21d553653918ac4ff9832b79334d"
+            },
+            {
+              "kind": "original",
+              "r2Key": "originals/synthetic/blocked.png",
+              "bytes": 24,
+              "sha256": "ebfe9aa292da722522d658a45090040252f9a1859e86326cffc0a469717d6994"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
