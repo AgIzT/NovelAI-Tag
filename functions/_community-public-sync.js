@@ -1,14 +1,16 @@
 // D1 进度只描述 community/community.json。稿件提交和变更登记由 0013 同事务完成，
 // 重试只从当前稿件重建，不重放审核、撤回、合并或机审写入。
 const REPAIR_INTERVAL_MS = 30_000;
-const untracked = new WeakMap();
 export const COMMUNITY_PUBLIC_KEY = 'community/community.json';
 
 // 记录读写和公开入口共用证据。旧程序可能覆盖掉对象标记，同一实例仍记得已跟踪的桶。
 // 只防止把开关缺失当成旧部署，不替代明确的存储开关。
 const trackedBuckets = new WeakSet();
+export function rememberPublicTracking(bucket) {
+  if (bucket) trackedBuckets.add(bucket);
+}
 export function trackedPublicBucket(bucket, head) {
-  if (head?.customMetadata?.publicVersion) trackedBuckets.add(bucket);
+  if (head?.customMetadata?.publicVersion) rememberPublicTracking(bucket);
   return trackedBuckets.has(bucket);
 }
 
@@ -36,10 +38,9 @@ export function checkPublicProgress(row, previous) {
 }
 
 // 正常读取只查开关与单行进度。仅在有待办时取暂不安全的旧稿 ID，不读取投稿正文。
-export async function readPublicSync(env, { cacheMissing = false } = {}) {
+export async function readPublicSync(env) {
   const db = env?.COMMUNITY_DB;
   if (!db?.prepare || !db.batch) return null;
-  if (cacheMissing && untracked.get(db) > Date.now() && !trackedPublicBucket(env.STRINGS_BUCKET)) return null;
   let row;
   try {
     row = await db.prepare(`
@@ -58,13 +59,9 @@ export async function readPublicSync(env, { cacheMissing = false } = {}) {
       if (mode === 'd1') await requireUntrackedPublication(env);
     }
   }
-  if (!row) {
-    // 旧库沿用存储开关的一秒容差。不缓存已启用的进度，也不把 D1 故障当成未迁移。
-    if (cacheMissing) untracked.set(db, Date.now() + 1000);
-    return null;
-  }
-  untracked.delete(db);
-  if (env.STRINGS_BUCKET) trackedBuckets.add(env.STRINGS_BUCKET);
+  // 迁移和首次重建可能刚在另一实例完成。不能用上一轮的缺表结果放过下架。
+  if (!row) return null;
+  rememberPublicTracking(env.STRINGS_BUCKET);
   // 表已存在且开关明确指向 D1 时，缺少进度行是存储异常，不能当成尚未迁移。
   checkPublicProgress(row);
   return {
@@ -82,12 +79,21 @@ export async function confirmPublicSync(env, version) {
     db.prepare(`
       UPDATE community_public_sync SET published_version = ?, published_at = ?,
         retry_at = CASE WHEN version = ? THEN 0 ELSE retry_at END
-      WHERE singleton = 1 AND published_version <= ? AND version >= ? RETURNING version
+      WHERE singleton = 1 AND published_version <= ? AND version >= ?
+        AND (SELECT value FROM store_settings WHERE name = 'community_store') = 'd1'
+      RETURNING version
     `).bind(version, Date.now(), version, version, version),
     db.prepare(`DELETE FROM community_public_changes
-      WHERE version <= (SELECT published_version FROM community_public_sync WHERE singleton = 1)`),
+      WHERE version <= ? AND EXISTS (
+        SELECT 1 FROM community_public_sync WHERE singleton = 1 AND published_version = ?
+          AND (SELECT value FROM store_settings WHERE name = 'community_store') = 'd1'
+      )`).bind(version, version),
   ]);
-  return !progress.results.length || progress.results[0].version === version;
+  if (progress.results.length) return progress.results[0].version === version;
+  // 更晚的确认先完成是正常竞争。进度丢失、回退或开关切走不能报成功。
+  const latest = await readPublicSync(env);
+  if (latest && latest.publishedVersion >= version) return true;
+  throw Object.assign(new Error('公开列表同步进度已变化，请核对后重试'), { status: 503 });
 }
 
 export function schedulePublicRepair(context, state, rebuild) {

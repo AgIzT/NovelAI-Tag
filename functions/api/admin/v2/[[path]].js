@@ -22,12 +22,16 @@ const NOT_D1 = '新后台在存储切到 D1 后启用，切换前继续用旧后
 const FEEDBACK_STATUSES = new Set(['pending', 'resolved', 'ignored']);
 const logOp = (env, entry) => writeOp(env, { ...entry, source: 'v2' });
 
-async function guard(context) {
+async function guard(context, fresh = false) {
   const denied = await requireAdmin(context);
   if (denied) return denied;
   const noStorage = requireStorage(context.env);
   if (noStorage) return noStorage;
-  const mode = await storeMode(context.env);
+  return checkD1(context.env, fresh);
+}
+
+async function checkD1(env, fresh) {
+  const mode = await storeMode(env, { fresh });
   if (mode !== 'd1') return json({ ok: false, error: NOT_D1, storeMode: mode }, 409);
   return null;
 }
@@ -96,11 +100,14 @@ export async function onRequestGet(context) {
 
 export async function onRequestPost(context) {
   try {
-    const blocked = await guard(context);
+    const blocked = await guard(context, true);
     if (blocked) return blocked;
     const { env } = context;
     let body;
     try { body = await context.request.json(); } catch { return err('请求格式错误'); }
+    // 请求体可能晚到。开关变化后，不能写设置，也不能继续清理上一次留下的墓碑。
+    const changed = await checkD1(env, true);
+    if (changed) return changed;
     body = body && typeof body === 'object' ? body : {};
     const route = routeName(context);
     if (route === 'return-sources') return json({ ok: true, ...await editAdminReturnSources(env, body) });

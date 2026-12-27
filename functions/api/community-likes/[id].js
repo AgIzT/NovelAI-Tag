@@ -2,6 +2,7 @@
 
 import { err, json, readCommunityRecord, validId } from '../../_lib.js';
 import { findProductionEntry } from '../../_community-preview.js';
+import { requireWritable } from '../../_store.js';
 import {
   communityLikesAvailable, consumeCommunityLikeRateLimit, createLikeActor,
   errorMessage, isSameOriginWrite, readCommunityLikeCount, readLikeActor,
@@ -28,6 +29,7 @@ async function handleLikeWrite(context, targetLiked) {
   let actorId;
   let setCookie = '';
   try {
+    const mode = await requireWritable(env);
     actorId = await readLikeActor(request, env);
     if (targetLiked && !actorId) {
       const actor = await createLikeActor(env, request);
@@ -52,6 +54,7 @@ async function handleLikeWrite(context, targetLiked) {
       return json({ ok: true, id, liked: false, likeCount });
     }
 
+    await requireWritable(env, mode);
     const result = await setCommunityLike(env, id, actorId, targetLiked);
     if (targetLiked && result.tombstoned) return err('该投稿不存在或当前不可互动', 404);
     return json(

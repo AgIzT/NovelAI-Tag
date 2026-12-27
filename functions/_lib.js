@@ -8,7 +8,7 @@ export { cleanLine, cleanText, communityHttpUrl, normalizeImageFile, validId, PR
 import {
   CATEGORY_ALIASES, CHECKPOINT_MAX, COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, communityEntryId, isKnownModel, isLocalModel, resolveCommunityCategory,
 } from '../site/assets/community/constants.js';
-import { readRecord, writeRecord, listRecords, storeMode, requireWritable, frozenError, approvedDuplicateCandidates, readCommunityPublication } from './_store.js';
+import { readRecord, writeRecord, listRecords, storeMode, requireWritable, requireTombstoneStore, frozenError, approvedDuplicateCandidates, readCommunityPublication } from './_store.js';
 import { COMMUNITY_PUBLIC_KEY, confirmPublicSync } from './_community-public-sync.js';
 import { recordIndexPrefix } from './_record-index.js';
 import { readReviewHintIndex, writeReviewHintIndex, removeReviewHintIndex } from './_community-review-hints.js';
@@ -450,10 +450,14 @@ export async function readJsonBatch(bucket, keys) {
   return out;
 }
 
-export async function deleteImages(env, id) {
+export async function deleteImages(env, found) {
+  const id = found.id;
   const keys = (await Promise.all(['community/img/', PROTECTED_COMMUNITY_MEDIA_PREFIX]
     .map(prefix => listAll(env.STRINGS_BUCKET, `${prefix}${id}/`)))).flat();
-  if (keys.length) await env.STRINGS_BUCKET.delete(keys);
+  if (keys.length) {
+    await requireTombstoneStore(env, found);
+    await env.STRINGS_BUCKET.delete(keys);
+  }
 }
 
 export function communityRecordKey(status, id) {

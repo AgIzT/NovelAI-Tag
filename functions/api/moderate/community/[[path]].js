@@ -25,7 +25,7 @@ import { queueCommunityNotification, sendModerationAlert } from '../../../_commu
 import { APPEAL_REASON } from '../../../_community-owner.js';
 import { amendmentCandidates, applyAmendmentResult, finishAmendmentRun, readAmendmentSettings, mergeAmendment } from '../../../_community-amendment.js';
 import { moderationItem, moderationProtocolFor } from '../../../_community-moderation.js';
-import { listAmendmentRecords } from '../../../_store.js';
+import { listAmendmentRecords, requireWritable } from '../../../_store.js';
 
 const TOKEN_ENV = 'COMMUNITY_MODERATOR_TOKEN';
 const MAX_ITEMS = 10;
@@ -37,6 +37,9 @@ export async function onRequestGet(context) {
   const noStorage = requireStorage(context.env);
   if (noStorage) return noStorage;
 
+  // 迁移备份不能成为机审队列或审核图片来源。独立心跳仍允许报告服务状态。
+  try { await requireWritable(context.env); }
+  catch (error) { return err(error.message, error.status || 503); }
   const route = routeName(context);
   if (route === 'asset') return pendingAsset(context);
   if (route === 'amendments') return amendmentQueue(context);
@@ -77,6 +80,8 @@ export async function onRequestPost(context) {
   }
   let body;
   try { body = await context.request.json(); } catch { return err('请求格式错误'); }
+  try { await requireWritable(context.env); }
+  catch (error) { return err(error.message, error.status || 503); }
   if (route === 'downgrade') return downgrade(context, body);
   if (route === 'amendments') return amendmentResults(context, body);
   if (route === 'originals') return originalMarks(context, body);

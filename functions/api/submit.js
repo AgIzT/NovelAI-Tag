@@ -179,7 +179,11 @@ export async function onRequestPost(context) {
     return json({ ok: true, id: identity.id, ownerToken: identity.token, accountLinked,
       ...(today && { today: { count: today.count, limit: today.limit, remaining: today.remaining } }) }, 201, sessionHeaders(session));
   }
-  if (identity && await priorSubmission(env, identity)) return success();
+  let store;
+  try {
+    store = await requireWritable(env);
+    if (identity && await priorSubmission(env, identity)) return success();
+  } catch (error) { return err(error.message || '投稿服务暂时不可用，稍后重试', error.status || 503); }
   const contentLength = Number(request.headers.get('content-length') || 0);
   const multipartAllowance = 8 * 1024 * 1024;
   if (contentLength > LIMITS.totalBytes + multipartAllowance) {
@@ -188,7 +192,6 @@ export async function onRequestPost(context) {
   // 待审区容量保险丝，防恶意灌水撑爆存储。放在读表单、解析原图之前：队列已满时不再花力气处理上传内容
   let pendCount;
   try {
-    await requireWritable(env);
     pendCount = await countPending(env, 'community', LIMITS.pendingMax);
   }
   catch (error) { return err(error.message || '投稿服务暂时不可用，稍后重试', error.status || 503); }
@@ -348,6 +351,8 @@ export async function onRequestPost(context) {
 
   // 每日篇数放在所有校验之后：填错被退回的那次不算数，只有真要落库的投稿才计次。
   const userId = session?.userId || '';
+  try { await requireWritable(env, store); }
+  catch (error) { return err(error.message, error.status || 503); }
   const today = await takeDailySubmission(env, request, userId);
   if (today && !today.allowed) return json({ ok: false, error: dailyLimitMessage(userId, today.limit) }, 429, { 'retry-after': String(today.retryAfter) });
 
@@ -365,10 +370,10 @@ export async function onRequestPost(context) {
   } catch (error) {
     // 确定没写进去的不算一篇：包括同一篇同时到了两次、另一次已经写成的。
     if (error.notStored) await returnDailySubmission(env, request, userId);
-    if (requestKey && await priorSubmission(env, identity)) return success();
-    if (requestKey && /already exists/.test(error.message)) return err('相同投稿正在处理，请稍后重试', 409);
     // 存储正在维护：确定没写进去、图已收回，直接告诉投稿人。
     if (error.frozen) return err(error.message, error.status);
+    if (requestKey && await priorSubmission(env, identity)) return success();
+    if (requestKey && /already exists/.test(error.message)) return err('相同投稿正在处理，请稍后重试', 409);
     throw error;
   }
   if (manifest) {

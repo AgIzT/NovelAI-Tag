@@ -9,7 +9,7 @@ import {
   toAdminEntry, findCommunityRecord, writeCommunityRecord,
   moveCommunityRecord, applyCommunityEdits, hasPublicHistory, rebuildCommunity, rebuildCommunityAfterWrite, recoverLegacyPublicHistory, deleteImages,
 } from './_lib.js';
-import { readRecord, writeRecord, cleanupTombstone, deleteLegacyCopies } from './_store.js';
+import { readRecord, writeRecord, cleanupTombstone, deleteLegacyCopies, requireTombstoneStore } from './_store.js';
 import { purgeCommunityLikes } from './_engagements.js';
 import { writeModerationSettings } from './_community-moderation.js';
 import { logOp } from './_admin-ops.js';
@@ -301,6 +301,7 @@ async function purgeItem(env, body, operation) {
   // 先封存权威状态并撤下公开投影，再清理；失败保留无正文墓碑，同 ID 可重试。
   await refreshCommunity(env, operation, true);
   // D1 已绑定时先清互动；清理失败必须中止，避免 R2 永久删除后留下孤儿计数。
+  await requireTombstoneStore(env, found);
   try {
     await purgeCommunityLikes(env, id);
   } catch (error) {
@@ -311,8 +312,8 @@ async function purgeItem(env, body, operation) {
     }));
     throw httpError('记录已封存，互动数据清理失败；请重试永久删除', 503);
   }
-  await deleteImages(env, id);
-  await deleteLegacyCopies(env, 'community', id, COMMUNITY_STATUSES);
+  await deleteImages(env, found);
+  await deleteLegacyCopies(env, 'community', found, COMMUNITY_STATUSES);
   return { action: 'purge', id: id, status: found.status, ...(title && { title }) };
 }
 

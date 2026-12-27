@@ -23,7 +23,7 @@ async function protectedCommunityImage(env, request, key) {
   const bucket = env.STRINGS_BUCKET;
   let object;
   try {
-    const current = await readRecord(env, 'community', id);
+    const current = await readRecord(env, 'community', id, { publicRead: true });
     // 已并进套图的稿（已删除、带 mergedInto）和待审稿一样，只给作者本人看封面。
     const merged = current?.status === 'deleted' && Boolean(current.record?.mergedInto?.id);
     if (!current || current.deleted || !(merged || ['approved', 'pending'].includes(current.status))) return unavailable();

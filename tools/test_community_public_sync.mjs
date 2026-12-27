@@ -16,6 +16,8 @@ import { onRequestGet as getAdmin, onRequestPost as postAdmin } from '../functio
 import { onRequestPost as oldAdmin } from '../functions/api/admin/community/[[path]].js';
 import { renderShareResponse } from '../functions/_share.js';
 import { onRequestGet as getMedia } from '../functions/r2/[[key]].js';
+import { onRequestGet as getFeedback } from '../functions/api/feedback-public.js';
+import { syncPublicFeedback } from '../functions/_feedback.js';
 import { createCommunitySource, COMMUNITY_META_POLL_MS } from '../site/assets/app/community-codex.js';
 
 const SYNC = await readMigrations('0013_community_public_sync.sql');
@@ -315,6 +317,204 @@ async function historicalMedia(t, { tracked = true } = {}) {
   };
   return { env, bucket, reads, noDb: { ...env, COMMUNITY_DB: undefined } };
 }
+
+test('停写期间旧后台仍可读，公开列表、分享、保护图及反馈均不继承旧库可见性', async t => {
+  for (const rebuilt of [false, true]) {
+    const { env, bucket } = await historicalMedia(t, { tracked: false });
+    const item = { id: C, status: 'resolved', progressStatus: 'completed', description: 'old-feedback', publicVisible: true, createdAt: 1000 };
+    await writeRecord(env, 'feedback', C, null, { status: 'resolved', record: item });
+    await syncPublicFeedback(env, { upsertRecord: item, upsertStatus: item.status });
+    assert.equal((await (await getFeedback({ env })).json()).items.length, 1);
+    await setStoreMode(env, 'd1');
+    await writeRecord(env, 'feedback', C, null, { status: 'resolved', record: { ...item, publicVisible: false } });
+    const row = await seed(env);
+    await rebuildCommunity(env);
+    const { etag } = await browse(env);
+    await edit(env, row, {}, 'hidden');
+    if (rebuilt) await rebuildCommunity(env);
+    await setStoreMode({ ...env }, 'freeze');
+    assert.equal((await readRecord({ ...env }, 'community', A)).record.title, OLD_TITLE);
+    const before = new Map(bucket.etags);
+    const jobs = [];
+    for (const view of ['public', 'returns', 'activity', 'meta']) {
+      const request = new Request(ORIGIN + '/api/community?view=' + view + '&codexId=sample&entryId=entry',
+        { headers: { 'if-none-match': etag } });
+      const res = await getCommunity({ env, request, waitUntil: task => jobs.push(task) });
+      assert.equal(res.status, 200, view);
+      const payload = await res.json();
+      assert.ok(!payload.entries?.length && !payload.metaStamp && !payload.total);
+    }
+    assert.match(await card({ ...env }), /noindex/);
+    assert.equal((await media({ ...env })).status, 503);
+    assert.equal((await getFeedback({ env })).status, 503);
+    assert.deepEqual(jobs, []);
+    assert.deepEqual(bucket.etags, before);
+    await setStoreMode({ ...env }, 'r2');
+    assert.ok((await card(env)).includes(OLD_TITLE));
+    assert.equal((await media(env)).status, 200);
+    assert.equal((await (await getFeedback({ env })).json()).items.length, 1);
+  }
+});
+
+test('重建已确认跟踪后，即使旧写入擦掉标记，本实例缺开关也不能恢复旧库', async t => {
+  const { noDb, bucket } = await historicalMedia(t);
+  const previous = await bucket.get(KEY);
+  await bucket.put(KEY, await previous.text(), { onlyIf: { etagMatches: previous.etag } });
+  assert.ok(!(await bucket.head(KEY)).customMetadata?.publicVersion);
+  assert.match(await card(noDb), /noindex/);
+  assert.equal((await media(noDb)).status, 503);
+  assert.equal((await getFeedback({ env: noDb })).status, 503);
+});
+
+test('R2 写入后丢失或倒退的同步进度不能被后台记成成功重建', async t => {
+  for (const fault of ['DELETE FROM community_public_sync', 'UPDATE community_public_sync SET version=1']) {
+    const env = fixture(t), db = env.COMMUNITY_DB;
+    await seed(env);
+    const execute = db.batch.bind(db);
+    db.batch = async statements => {
+      if (/UPDATE community_public_sync SET published_version/.test(statements[0].sql)) {
+        db.batch = execute;
+        db.sqlite.exec(fault);
+      }
+      return execute(statements);
+    };
+    await admin(env, 'rebuild', {}, { code: 503 });
+    assert.equal((await env.STRINGS_BUCKET.head(KEY)).customMetadata.publicVersion, '2');
+    assert.equal(db.rows('SELECT * FROM admin_ops').length, 0);
+    assert.equal(db.rows('SELECT * FROM community_public_changes').length, 1);
+  }
+});
+
+test('切换存储时游客凭据不会误报永久删除，恢复后仍可核对', async t => {
+  const { digestHex } = await import('../functions/_community-owner.js');
+  const { onRequestPost: owner } = await import('../functions/api/community-owner.js');
+  const env = fixture(t), secret = '3'.repeat(64);
+  await edit(env, await seed(env), { ownerDigest: await digestHex(secret) });
+  async function status() {
+    const request = new Request(ORIGIN + '/api/community-owner', { method: 'POST',
+      headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: A, action: 'status' }) });
+    const res = await owner({ env, request });
+    const body = await res.json();
+    assert.notEqual(body.code, 'GONE');
+    return [res.status, body.status];
+  }
+  assert.deepEqual(await status(), [200, 'approved']);
+  await setStoreMode({ ...env }, 'freeze');
+  assert.equal((await status())[0], 503);
+  await setStoreMode(env, 'freeze');
+  assert.equal((await status())[0], 503);
+  await setStoreMode(env, 'd1');
+  assert.deepEqual(await status(), [200, 'approved']);
+});
+
+test('上传清单不能授权维护期间继续上传缩略图和原图', async t => {
+  const { digestHex } = await import('../functions/_community-owner.js');
+  const { onRequestPost, onRequestPut } = await import('../functions/api/submit-upload.js');
+  const env = fixture(t), url = ORIGIN + '/api/submit-upload';
+  const data = new Uint8Array([255, 216, 255, 224, 0, 4, 1, 2, 255, 217]);
+  const file = { size: data.length, ext: 'jpg', sha256: await digestHex(data) };
+  const headers = { 'idempotency-key': crypto.randomUUID(), 'cf-connecting-ip': '192.0.2.30' };
+  const start = await onRequestPost({ env, request: new Request(url, { method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ images: [{ original: file, preview: file }] }) }) });
+  assert.equal(start.status, 200);
+  await setStoreMode({ ...env }, 'freeze');
+  const before = new Map(env.STRINGS_BUCKET.etags);
+  for (const kind of ['preview', 'original']) {
+    const res = await onRequestPut({ env, request: new Request(url, { method: 'PUT',
+      headers: { ...headers, 'x-upload-part': '0.' + kind, 'content-length': String(data.length) }, body: data }) });
+    assert.equal(res.status, 503);
+    assert.deepEqual(env.STRINGS_BUCKET.etags, before);
+  }
+});
+
+test('刚迁移并重建，旧库探测缓存不能遮住随后发生的下架', async t => {
+  const env = fixture(t, { migrated: false });
+  const a = await seed(env);
+  await rebuildCommunity(env);
+  const { etag } = await browse(env);
+  env.COMMUNITY_DB.sqlite.exec(SYNC);
+  await rebuildCommunity(env);
+  await edit(env, a, {}, 'hidden');
+  assert.equal((await browse(env, 'public', { etag })).entries.length, 0);
+  assert.equal((await browse(env, 'meta')).metaStamp, '');
+});
+
+test('进度首次核对时对象尚不存在，读头后出现的无版本快照不能放出旧稿', async t => {
+  for (const view of ['public', 'returns', 'activity']) {
+    const env = fixture(t, { mode: 'r2', migrated: false }), bucket = env.STRINGS_BUCKET;
+    await seed(env);
+    await rebuildCommunity(env);
+    const previous = await bucket.get(KEY);
+    await setStoreMode(env, 'd1');
+    await seed(env, A, 'hidden');
+    env.COMMUNITY_DB.sqlite.exec(SYNC);
+    await bucket.delete(KEY);
+    const head = bucket.head.bind(bucket);
+    let replaced = false;
+    bucket.head = async key => {
+      const current = await head(key);
+      if (key === KEY && !replaced) {
+        replaced = true;
+        assert.equal(current, null);
+        await bucket.put(key, await previous.text(), { customMetadata: previous.customMetadata,
+          onlyIf: new Headers({ 'if-none-match': '*' }) });
+      }
+      return current;
+    };
+    for (let i = 0; i < 2; i++) {
+      const result = await browse(env, view);
+      assert.equal(result.entries?.length ?? result.weekCount, 0, view);
+    }
+    assert.ok(replaced);
+  }
+});
+
+test('新后台不沿用热缓存中的 D1 写权限，读取请求体期间切换也要拦截', async t => {
+  for (const mode of ['freeze', 'r2']) {
+    const { env, bucket } = await historicalMedia(t);
+    const db = env.COMMUNITY_DB;
+    db.sqlite.exec(await readMigrations('0001_community_likes.sql', '0002_engagement_tombstones.sql'));
+    await writeRecord(env, 'community', A, await readRecord(env, 'community', A), { status: 'deleted', deleted: true });
+    const before = new Map(bucket.etags);
+    for (const duringBody of [true, false]) {
+      for (const [route, body] of [['nsfw-zone', { enabled: true }], ['submissions/batch', { action: 'purge', ids: [A] }]]) {
+        await setStoreMode(env, 'd1');
+        assert.equal(await storeMode(env), 'd1');
+        const switchMode = () => setStoreMode({ ...env }, mode);
+        if (!duringBody) await switchMode();
+        const request = new Request(ORIGIN + '/api/admin/v2/' + route, { method: 'POST',
+          headers: { authorization: 'Bearer test-only', 'content-type': 'application/json' } });
+        request.json = async () => { if (duringBody) await switchMode(); return body; };
+        const response = await postAdmin({ env, request, params: { path: route.split('/') } });
+        assert.equal(response.status, 409);
+        assert.equal((await response.json()).storeMode, mode);
+        assert.equal(db.rows('SELECT COUNT(*) n FROM engagement_tombstones')[0].n, 0);
+        assert.deepEqual(bucket.etags, before);
+      }
+    }
+  }
+});
+
+test('已封存的稿件在列出图片时切回备份，旧删除操作不能清掉共享图片', async t => {
+  const { env, bucket } = await historicalMedia(t);
+  env.COMMUNITY_DB.sqlite.exec(await readMigrations('0001_community_likes.sql', '0002_engagement_tombstones.sql'));
+  await writeRecord(env, 'community', A, await readRecord(env, 'community', A), { status: 'deleted', deleted: true });
+  const list = bucket.list.bind(bucket);
+  let switched = false;
+  bucket.list = async options => {
+    const result = await list(options);
+    if (MEDIA_KEY.startsWith(options.prefix) && options.prefix.includes(A)) {
+      switched = true;
+      await setStoreMode({ ...env }, 'r2');
+    }
+    return result;
+  };
+  await admin(env, 'submissions/purge', { id: A }, { code: 409 });
+  assert.ok(switched);
+  assert.equal(await (await media(env)).text(), 'old-r2-media');
+});
 
 test('分享卡丢失绑定后不能读取旧 R2 正文，也不能借旧目录绕开撤权', async t => {
   const { env, noDb, reads } = await historicalMedia(t);

@@ -2,7 +2,7 @@
 
 import { json, err, requireAdmin, cleanLine, validId } from '../../_lib.js';
 import {
-  normalizeFeedbackStatus, findFeedback, sanitizeAdminFeedbackRecord, readPublicFeedback,
+  normalizeFeedbackStatus, findFeedback, sanitizeAdminFeedbackRecord, readLegacyFeedbackProjection,
 } from '../../_feedback.js';
 import { storeMode } from '../../_store.js';
 import { adminFeedbackList } from '../../_feedback-list.js';
@@ -24,7 +24,7 @@ export async function onRequestGet(context) {
       const item = sanitizeAdminFeedbackRecord(found.record, found.status);
       let publicSynced = await storeMode(env) === 'd1';
       if (!publicSynced) {
-        const entry = (await readPublicFeedback(env)).items.find(one => one.id === id);
+        const entry = (await readLegacyFeedbackProjection(env)).items.find(one => one.id === id);
         publicSynced = item.publicVisible
           ? entry?.progressStatus === item.progressStatus && entry.adminReply === item.adminReply
           : !entry;

@@ -42,7 +42,11 @@ export async function onRequestPost(context) {
     return fail(409, 'ACCOUNT_CHANGED', '登录账号已变更，确认投稿账号后重试');
   }
   // 上次其实已经投成了（响应丢了）：不用再传，直接去取结果。
-  if (await priorSubmission(env, identity)) return json({ ok: true, submitted: true, missing: [] });
+  let mode;
+  try {
+    mode = await requireWritable(env);
+    if (await priorSubmission(env, identity)) return json({ ok: true, submitted: true, missing: [] });
+  } catch (error) { return err(error.message || '投稿服务暂时不可用，稍后重试', error.status || 503); }
   const { images, error, status } = parseUploadList(body.images);
   if (error) return err(error, status);
 
@@ -50,7 +54,6 @@ export async function onRequestPost(context) {
   const today = await peekDailySubmissions(env, request, userId);
   if (today && today.remaining < 1) return err(dailyLimitMessage(userId, today.limit), 429);
   try {
-    await requireWritable(env);
     if (await countPending(env, 'community', LIMITS.pendingMax) >= LIMITS.pendingMax) return err(FULL_MESSAGE, 429);
   } catch (problem) { return err(problem.message || '投稿服务暂时不可用，稍后重试', problem.status || 503); }
 
@@ -60,6 +63,8 @@ export async function onRequestPost(context) {
   if (!previous && open >= (userId ? DAILY_SUBMISSIONS.account : DAILY_SUBMISSIONS.guest) + 2) {
     return err('有太多投稿还没传完，先完成之前的投稿，或 24 小时后再投', 429);
   }
+  try { await requireWritable(env, mode); }
+  catch (error) { return err(error.message, error.status || 503); }
   if (!await writeManifest(env, { id: identity.id, actor, images, previous })) return err('这篇投稿换图次数太多，重新打开投稿表单后再投', 429);
   const stale = expired.filter(id => id !== identity.id);
   if (stale.length) {
@@ -97,16 +102,20 @@ export async function onRequestPut({ request, env }) {
       const bytes = new Uint8Array(await request.arrayBuffer());
       if (bytes.byteLength !== part.size || await digestHex(bytes) !== part.sha256) return err(`${name}没传完整，重试一次`);
       if (sniffImageKind(bytes) !== part.ext) return err(`${name}不是有效的 JPEG/PNG/WebP 图片，重新选择这张图`);
+      await requireWritable(env);
       await bucket.put(partKey(identity.id, part), bytes, options);
       return json({ ok: true });
     }
+    await requireWritable(env);
     scanner = new ParamsScanner();
     await bucket.put(partKey(identity.id, part), scanThrough(request.body, part.size, scanner), options);
     const found = await scanner.result();
     if (found.kind !== part.ext) throw new ImageStreamError('type mismatch');
+    await requireWritable(env);
     await bucket.put(paramsKey(identity.id, part), JSON.stringify(found), { httpMetadata: { contentType: 'application/json; charset=utf-8' } });
     return json({ ok: true });
   } catch (error) {
+    if (error.canonicalNotAttempted) return err(error.message, error.status || 503);
     if (/not an image|type mismatch/.test((scanner?.error || error).message)) {
       return err(`${name}不是有效的 JPEG/PNG/WebP 图片，重新选择这张图`);
     }

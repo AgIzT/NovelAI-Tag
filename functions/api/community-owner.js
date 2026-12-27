@@ -7,7 +7,7 @@ import { amendmentMode, applyApprovedEdit, applyPendingEdit, notifyAmendment, pa
 import { attachOwnerBylines, submissionOwner, submissionOwnerLink, submissionSession } from '../_account-submissions.js';
 import { readNsfwZoneSettings, safeForActivity, zoneNsfwEntry } from '../_community-hub.js';
 import { sessionHeaders } from '../_account.js';
-import { countPending } from '../_store.js';
+import { countPending, requireWritable } from '../_store.js';
 import { attachWorkStats } from '../_work-stats.js';
 import { returnSources, validateReturnSources } from '../_community-return-sources.js';
 import { reservePendingSlot, releasePendingSlot, dailyLimitMessage, takeDailySubmission, returnDailySubmission } from '../_submission_guards.js';
@@ -27,7 +27,10 @@ export async function onRequestPost(context) {
   try {
     const session = token ? null : await submissionSession(env, request);
     if (!token && !session) return err('缺少本次投稿的管理凭据', 403);
+    // 停写时旧备份未必包含当前投稿。绝不能因此让游客清掉唯一的管理凭据。
+    const mode = await requireWritable(env);
     let found = await findCommunityRecord(env, body.id);
+    if (!found) await requireWritable(env, mode);
     // 永久删除后没有凭据可核对；单独回 GONE，前端据此清掉本机凭据，不再当成可加入账号的稿。
     if (!found) return json({ ok: false, code: 'GONE', error: '这篇投稿已被永久删除' }, 410);
     let account = session;

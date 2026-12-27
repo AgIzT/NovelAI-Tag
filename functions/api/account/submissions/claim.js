@@ -3,6 +3,7 @@ import { accountDeleting, accountDeletionMode, accountsReady, crossOrigin, fail,
 import { linkSubmissions } from '../../../_account-submissions.js';
 import { matchesOwnerToken } from '../../../_community-owner.js';
 import { findCommunityRecord, json, requireStorage, validId } from '../../../_lib.js';
+import { readSubmissionPage, requireWritable } from '../../../_store.js';
 
 export async function onRequestPost({ env, request }) {
   if (!accountsReady(env)) return unavailable();
@@ -22,16 +23,18 @@ export async function onRequestPost({ env, request }) {
     if (unavailableStorage) return unavailableStorage;
     const checked = [];
     const digests = new Map();
+    const candidates = [...new Set(items.filter(item => typeof item?.id === 'string' && validId(item.id)
+      && typeof item.ownerToken === 'string' && /^[a-f0-9]{64}$/.test(item.ownerToken)).map(item => item.id))];
+    const batch = await readSubmissionPage(env, candidates);
+    if (batch) batch.forEach((found, index) => digests.set(candidates[index], found?.record.ownerDigest));
+    else for (const id of candidates) digests.set(id, (await findCommunityRecord(env, id))?.record.ownerDigest);
     for (const item of items) {
       const id = typeof item?.id === 'string' ? item.id : '';
-      let valid = false;
-      if (validId(id) && typeof item.ownerToken === 'string' && /^[a-f0-9]{64}$/.test(item.ownerToken)) {
-        if (!digests.has(id)) digests.set(id, (await findCommunityRecord(env, id))?.record.ownerDigest);
-        valid = await matchesOwnerToken(item.ownerToken, digests.get(id));
-      }
+      const valid = await matchesOwnerToken(item?.ownerToken, digests.get(id));
       checked.push({ id, valid });
     }
     const ids = [...new Set(checked.filter(row => row.valid).map(row => row.id))];
+    if (candidates.length) await requireWritable(env, batch ? 'd1' : 'r2');
     const owners = await linkSubmissions(env, ids, session.userId, 'claim');
     if (ids.some(id => !owners.has(id))) {
       if (await accountDeletionMode(env, session.userId)) return accountDeleting();

@@ -2,7 +2,7 @@
 
 import { readCanonical, listRecordMetadata, readListedRecords, storageError } from './_record-store.js';
 import { cleanLine, cleanText, listAll } from './_lib.js';
-import { readRecord, storeMode, listPublicFeedback, frozenError } from './_store.js';
+import { readRecord, storeMode, publicStoreMode, listPublicFeedback, frozenError } from './_store.js';
 
 export const FEEDBACK_STATUSES = Object.freeze(['pending', 'resolved', 'ignored']);
 export const FEEDBACK_REPLY_LIMIT = 2000;
@@ -120,13 +120,21 @@ export async function syncPublicFeedback(env, options) {
 }
 
 export async function readPublicFeedback(env) {
-  if (await storeMode(env) === 'd1') {
+  if (await publicStoreMode(env) === 'd1') {
     const items = (await listPublicFeedback(env))
       .map(({ record, status }) => sanitizePublicFeedbackRecord(record, status)).filter(Boolean)
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, FEEDBACK_PUBLIC_LIMIT);
+    await publicStoreMode(env, 'd1');
     return { updatedAt: Date.now(), items };
   }
+  const result = await readLegacyFeedbackProjection(env);
+  await publicStoreMode(env, 'r2');
+  return result;
+}
+
+// 管理员在停写期仍需核对旧备份中的反馈回执。
+export async function readLegacyFeedbackProjection(env) {
   const object = await env.STRINGS_BUCKET.get(FEEDBACK_PUBLIC_INDEX_KEY);
   let index = null;
   if (object) try { index = await object.json(); } catch { index = null; }

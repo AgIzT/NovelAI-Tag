@@ -2,14 +2,14 @@
 
 // 投稿与反馈记录的存储入口。按 COMMUNITY_DB.store_settings 的 community_store 分派：
 //   r2      读写 R2 权威记录（_record-store.js，旧实现）
-//   freeze  读 R2，写入一律暂停（搬迁到 D1 的那几分钟用）
+//   freeze  旧后台核对 R2 备份，暂停写入，备份不得作为公开或账号授权依据
 //   d1      读写 D1 的 submissions / feedback 表（0009 迁移）
 // 旧站缺少绑定或 0009 时兼容 R2。已跟踪的桶若丢失开关，拒绝把旧 R2 重新当成权威。
 
 import { readCanonical, writeCanonical, listRecordMetadata, readListedRecords, countPendingRecords,
   deleteLegacyRecords, canonicalKey, storageError } from './_record-store.js';
 import { cleanRecordMarkers } from './_record-index.js';
-import { COMMUNITY_PUBLIC_KEY, checkPublicProgress, missingPublicSync, trackedPublicBucket, requireUntrackedPublication } from './_community-public-sync.js';
+import { COMMUNITY_PUBLIC_KEY, checkPublicProgress, missingPublicSync, rememberPublicTracking, trackedPublicBucket, requireUntrackedPublication } from './_community-public-sync.js';
 
 export const STORE_MODES = Object.freeze(['r2', 'freeze', 'd1']);
 const MODE_TTL_MS = 1000;
@@ -46,13 +46,16 @@ async function readSetting(env, fresh = false) {
   if (!db) return null;
   const cached = modeCache.get(env);
   if (!fresh && cached?.db === db && Date.now() - cached.at < MODE_TTL_MS) return cached;
-  let value;
+  let value, missingTable = false;
   try {
     value = await db.prepare("SELECT value FROM store_settings WHERE name = 'community_store'").first('value');
   } catch (error) {
-    if (!/no such table/i.test(String(error?.message || error))) throw storageError('存储开关暂时读不到，稍后再试');
+    if (!/no such table:\s*(?:main\.)?store_settings\b/i.test(String(error?.message || error))) {
+      throw storageError('存储开关暂时读不到，稍后再试');
+    }
+    missingTable = true;
   }
-  const setting = { db, mode: STORE_MODES.includes(value) ? value : null, at: Date.now() };
+  const setting = { db, mode: STORE_MODES.includes(value) ? value : null, missingTable, at: Date.now() };
   modeCache.set(env, setting);
   return setting;
 }
@@ -73,6 +76,13 @@ export async function storeMode(env, { fresh = false } = {}) {
   throw notAttempted('稿件存储暂时无法确认，稍后再试', 503);
 }
 
+// 只有 0009 之前且已验过聚合头的旧站能跳过进度查询。缺开关行、仅缺 0013 均不适用。
+export function cachedLegacyStore(env) {
+  const cached = modeCache.get(env);
+  return cached?.missingTable && cached.db === database(env) && Date.now() - cached.at < MODE_TTL_MS
+    && cached.legacyBucket === env.STRINGS_BUCKET && !trackedPublicBucket(env.STRINGS_BUCKET);
+}
+
 // 工具和测试改开关后立即生效；线上改开关最多 1 秒后各请求跟上。
 export async function setStoreMode(env, mode, now = Date.now()) {
   if (!STORE_MODES.includes(mode)) throw new Error('存储开关只能是 r2、freeze 或 d1');
@@ -90,10 +100,22 @@ export function frozenError() {
 
 const notAttempted = (message, status) => Object.assign(storageError(message, status), { canonicalNotAttempted: true });
 
-// 传图、占名额、扣频率之前，以及真正写入时，都不能借用上一请求缓存的切换授权。
-export async function requireWritable(env) {
+// 公开读取、传图、占名额、扣频率和写入前均不能借用上一请求的授权。
+// 停写时供管理和迁移核对的旧记录不代表当前仍准许公开。
+async function activeStoreMode(env, expected) {
   const mode = await storeMode(env, { fresh: true });
   if (mode === 'freeze') throw frozenError();
+  if (expected && mode !== expected) throw notAttempted('存储刚切换，请刷新后重试', 409);
+  return mode;
+}
+export { activeStoreMode as publicStoreMode, activeStoreMode as requireWritable };
+
+// 墓碑重试可能跳过 writeRecord，跨库切换后不能凭旧墓碑清除共享的图片和互动。
+export async function requireTombstoneStore(env, found) {
+  const mode = await activeStoreMode(env);
+  if (!found?.deleted || Boolean(found.d1) !== (mode === 'd1')) {
+    throw notAttempted('存储刚切换，请刷新后重试', 409);
+  }
   return mode;
 }
 
@@ -101,16 +123,17 @@ export async function requireWritable(env) {
 
 // 读一条记录，含永久删除留下的墓碑（deleted: true）。没有返回 null。
 // 返回 { id, status, record, revision, deleted, canonical: true, ... }；D1 的另带 d1: true。
-export async function readRecord(env, kind, id) {
+export async function readRecord(env, kind, id, { publicRead = false } = {}) {
   kindOf(kind);
-  if (await storeMode(env) === 'd1') return d1Read(env, kind, id);
+  const mode = publicRead ? await activeStoreMode(env) : await storeMode(env);
+  if (mode === 'd1') return d1Read(env, kind, id);
   return readCanonical(env.STRINGS_BUCKET, kind, id);
 }
 
 // found 是本次编辑实际读到的版本（新建传 null）。版本已变返回 409，不覆盖别人的写入。
 export async function writeRecord(env, kind, id, found, payload) {
   kindOf(kind);
-  const mode = await requireWritable(env);
+  const mode = await activeStoreMode(env);
   if (mode === 'd1') {
     if (found && !found.d1) throw notAttempted('存储刚切换，请刷新后重试', 409);
     return d1Write(env, kind, id, found, payload);
@@ -147,12 +170,12 @@ function publicationRecords(rows) {
 }
 
 // 仅在进度或快照版本无法确认时读正文核对。与开关同一事务，不能退回旧 R2 记录。
-export async function readApprovedForVerification(env) {
+export async function readApprovedForVerification(env, frozen = false) {
   const db = database(env);
   const [mode, rows] = await db.batch([
     db.prepare("SELECT value FROM store_settings WHERE name = 'community_store'"), db.prepare(APPROVED_RECORDS),
   ]);
-  if (mode.results[0]?.value !== 'd1') throw storageError('公开列表存储已变化，请稍后重试');
+  if (mode.results[0]?.value !== (frozen ? 'freeze' : 'd1')) throw storageError('公开列表存储已变化，请稍后重试');
   return publicationRecords(rows.results);
 }
 
@@ -176,6 +199,7 @@ export async function readCommunityPublication(env, previous) {
   }
   const sync = results[0].results[0];
   if (!sync) throw storageError('公开列表同步状态已变化，请稍后重试');
+  rememberPublicTracking(env.STRINGS_BUCKET);
   checkPublicProgress(sync, previous);
   const records = publicationRecords(results[1].results);
   return { version: sync.version, pending: sync.version > sync.published_version, records };
@@ -221,20 +245,19 @@ export async function recordUnchanged(env, kind, found) {
       AND (SELECT value FROM store_settings WHERE name = 'community_store') = 'd1'`).bind(found.id).first();
     return Boolean(row && !row.purged_at && row.revision === found.revision);
   }
-  if (await storeMode(env, { fresh: true }) === 'd1') return false;
   const head = await env.STRINGS_BUCKET.head(canonicalKey(kind, found.id));
-  return head?.etag === found.etag;
+  return head?.etag === found.etag && await activeStoreMode(env) === 'r2';
 }
 
 // 永久删除后的 R2 旧目录收尾；D1 里墓碑就是一行，没有可收的。
 export async function cleanupTombstone(env, kind, found) {
-  if (found?.d1) return;
+  if (await requireTombstoneStore(env, found) === 'd1') return;
   await cleanRecordMarkers(env.STRINGS_BUCKET, kind, found);
 }
 
-export async function deleteLegacyCopies(env, kind, id, statuses) {
-  if (await storeMode(env) === 'd1') return;
-  await deleteLegacyRecords(env.STRINGS_BUCKET, kind, id, statuses);
+export async function deleteLegacyCopies(env, kind, found, statuses) {
+  if (await requireTombstoneStore(env, found) === 'd1') return;
+  await deleteLegacyRecords(env.STRINGS_BUCKET, kind, found.id, statuses);
 }
 
 // 与 hashes 相同的已公开投稿（不含 excludeIds），每个摘要最多 6 篇。只在 d1 下可用，r2 返回 null。
@@ -306,10 +329,10 @@ async function d1Read(env, kind, id) {
   return { ...base, deleted: false, record };
 }
 
-// 账号页一次最多 20 篇，只按已验证归属的 ID 取数。R2 仍走逐稿读取，兼容旧目录与墓碑。
+// 账号页一次最多 20 篇，认领一次最多 50 篇。R2 仍走逐稿读取，兼容旧目录与墓碑。
 export async function readSubmissionPage(env, ids) {
   if (!ids.length) return [];
-  if (await storeMode(env) !== 'd1') return null;
+  if (await activeStoreMode(env) !== 'd1') return null;
   const { results } = await database(env).prepare(`
     SELECT id, status, revision, record FROM submissions
     WHERE purged_at = 0 AND id IN (${ids.map(() => '?').join(', ')})

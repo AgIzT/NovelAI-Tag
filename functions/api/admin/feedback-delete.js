@@ -30,10 +30,10 @@ export async function onRequestPost(context) {
       found = await findFeedback(env, id, status);
       if (!found) return err('这条反馈不存在或状态已变化，点「刷新反馈」重新加载', 404);
       excerpt = cleanLine(found.record?.description, 20);
-      await writeRecord(env, 'feedback', id, found, { status: found.status, deleted: true });
+      found = await writeRecord(env, 'feedback', id, found, { status: found.status, deleted: true });
     }
     await syncPublicFeedback(env, { removeIds: [id] });
-    await deleteLegacyCopies(env, 'feedback', id, FEEDBACK_STATUSES);
+    await deleteLegacyCopies(env, 'feedback', found, FEEDBACK_STATUSES);
   } catch (error) { return err(error.message || '反馈清理失败，请重试删除', error.status || 503); }
   console.log(JSON.stringify({
     event: 'feedback_deleted',

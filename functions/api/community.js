@@ -6,7 +6,7 @@ import {
   mergeAliases, toEntry,
 } from '../_lib.js';
 import { COMMUNITY_PUBLIC_KEY as PUBLIC_KEY, readPublicSync, schedulePublicRepair, trackedPublicBucket } from '../_community-public-sync.js';
-import { readApprovedForVerification, storeMode } from '../_store.js';
+import { cachedLegacyStore, readApprovedForVerification, storeMode, frozenError } from '../_store.js';
 import { scheduleWithdrawalRepair, withdrawalState } from '../_community-withdrawal.js';
 import {
   ACTIVITY_PREFIX, INDEX_PREFIX, ROWS_PREFIX, RETURN_INDEX_VERSION, activitySummary, compactActivity, readTopic, returnEntries,
@@ -147,16 +147,21 @@ function applyActorLikes(payload, actor) {
 async function publicationForRead(context) {
   const { env } = context;
   const bucket = env.STRINGS_BUCKET;
+  if (cachedLegacyStore(env)) return null;
   let state;
-  try { state = await readPublicSync(env, { cacheMissing: true }); }
+  try { state = await readPublicSync(env); }
   catch {
     // 旧 R2、未迁移快照沿用撤回登记。已知 D1 权威时，不能用空隐藏集放行旧稿。
-    const [mode, head] = await Promise.all([storeMode(env).catch(() => null), bucket.head(PUBLIC_KEY)]);
+    const [mode, head] = await Promise.all([storeMode(env, { fresh: true }).catch(() => null), bucket.head(PUBLIC_KEY)]);
+    if (mode === 'freeze') throw frozenError();
     const verify = mode === 'd1' || (!mode && trackedPublicBucket(bucket, head));
     return { head, pending: true, unavailable: true, verify, hidden: new Set() };
   }
   if (!state) {
-    await storeMode(env);
+    if (await storeMode(env, { fresh: true }) === 'freeze') {
+      // 不继承旧目录的授权。只保留仍与 D1 一致的公开投影，不答 304，也不派发补建写入。
+      return { head: await bucket.head(PUBLIC_KEY), frozen: true, pending: true, verify: true, hidden: new Set() };
+    }
     return null;
   }
   const head = await bucket.head(PUBLIC_KEY);
@@ -171,13 +176,15 @@ async function publicationForRead(context) {
 // 进度查询失败、版本对不上、范围读取期间换版时，只显示能与 D1 逐篇核对的旧公开投影。
 // 同一 ID 也可能已经换图、转区或匿名。无法核实时由调用方报暂不可用，主站会撤下旧快照。
 async function readSnapshot(env, visibility) {
+  // 首次迁移还没有已确认的对象。读头后才出现的对象没有经过授权核对，下一轮再读。
+  if (visibility.published === '0' && !visibility.head) return { obj: null, data: null };
   const obj = await env.STRINGS_BUCKET?.get(PUBLIC_KEY);
   const data = obj && await obj.json().catch(() => null);
   const verify = visibility.verify || (visibility.published && visibility.head && visibility.head.etag !== obj?.etag);
   if ((verify || visibility.head) && !Array.isArray(data?.entries)) throw new Error('invalid community snapshot');
   if (!verify) return { obj, data };
   visibility.pending = true;
-  const records = (await readApprovedForVerification(env)).filter(record => !record.withdrawnAt);
+  const records = (await readApprovedForVerification(env, visibility.frozen)).filter(record => !record.withdrawnAt);
   const aliases = mergeAliases(records);
   const live = records.map(record => toEntry(env, record));
   filterReturnSources(live, aliases);
@@ -192,7 +199,7 @@ async function publicVisibility(context) {
   if (!env?.STRINGS_BUCKET) return { etag: '', published: '', pending: false, keep: () => true };
   const [sync, state] = await Promise.all([publicationForRead(context), withdrawalState(env).catch(() => null)]);
   const safe = entry => !sync?.hidden.has(entry?.id);
-  const publication = { head: sync?.head, verify: sync?.verify, published: String(sync?.publishedVersion ?? '') };
+  const publication = { head: sync?.head, frozen: sync?.frozen, verify: sync?.verify, published: String(sync?.publishedVersion ?? '') };
   if (state) {
     if (!sync?.pending || (sync.unavailable && !sync.verify)) scheduleWithdrawalRepair(context, state, rebuildCommunityAfterWrite);
     return { ...publication, etag: state.etag,
@@ -422,7 +429,7 @@ async function readPreview(env, request, query, bucket, context) {
 
 async function readActivity(env, visibility) {
   const key = PUBLIC_KEY, bucket = env.STRINGS_BUCKET;
-  const head = visibility.head || await bucket.head(key);
+  const head = visibility.head || (visibility.published ? null : await bucket.head(key));
   const length = Number(head?.customMetadata?.activityBytes || 0);
   if (length && head.etag && !visibility.pending) {
     const compact = await readPart(bucket, key, head.etag, ACTIVITY_PREFIX.length, length);
@@ -448,7 +455,7 @@ async function publicReturnEntries(env, entries, nsfwZone = false) {
 async function readReturns(env, bucket, key, codexId, entryIds, nsfwZone, visibility) {
   if (!codexId || !entryIds.length) return json({ available: true, entries: [] });
   const { keep } = visibility;
-  const head = visibility.head || await bucket.head(key);
+  const head = visibility.head || (visibility.published ? null : await bucket.head(key));
   if (!head && !visibility.verify) return json({ available: true, entries: [] });
   const activityBytes = Number(head?.customMetadata?.activityBytes);
   const indexBytes = Number(head?.customMetadata?.returnIndexBytes);

@@ -7,6 +7,7 @@ import { ownerReviewStage } from './_community-moderation.js';
 import { findCommunityRecord, hasPublicHistory, imageUrl, normalizeImageFile, rebuildCommunityAfterWrite, recoverLegacyPublicHistory,
   writeCommunityRecord } from './_lib.js';
 import { communityEntryId } from '../site/assets/community/constants.js';
+import { requireWritable } from './_store.js';
 
 const AUTHOR_QUERY_BATCH = 80;
 
@@ -104,10 +105,16 @@ export async function settleAccountBatch(env, userId, afterId, mode) {
   if (page.some(({ catalog }) => catalog && !catalogs.has(catalog))) {
     throw new Error('submission catalog unavailable');
   }
+  // 旧备份未收录的稿件不能算作已经处理。每批按涉及的存储核对，不能跨库推进注销游标。
+  const targetsFor = catalog => catalog ? [catalogs.get(catalog)] : [...catalogs.values()];
+  const modes = new Map();
+  for (const target of new Set(page.flatMap(row => targetsFor(row.catalog)))) {
+    modes.set(target, await requireWritable(target));
+  }
   const syncPublic = new Set();
   try {
     for (const { submission_id: id, catalog } of page) {
-      const targets = catalog ? [catalogs.get(catalog)] : [...catalogs.values()];
+      const targets = targetsFor(catalog);
       const matches = (await Promise.all(targets.map(async target => ({
         target, found: await findCommunityRecord(target, id),
       })))).filter(match => match.found);
@@ -126,6 +133,7 @@ export async function settleAccountBatch(env, userId, afterId, mode) {
     const failed = rebuilds.find(result => result.status === 'rejected');
     if (failed) throw failed.reason;
   }
+  for (const [target, expected] of modes) await requireWritable(target, expected);
   return { count: page.length, next: results.length > page.length ? page.at(-1).submission_id : '' };
 }
 
