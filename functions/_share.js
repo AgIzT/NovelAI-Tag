@@ -4,6 +4,7 @@ import { createAtlasDataReader } from './_atlas_data.js';
 import { readCommunityRecord, findCommunityRecord, toEntry, DEFAULT_COMMUNITY_CATEGORY, PROTECTED_COMMUNITY_MEDIA_URL_PREFIX } from './_lib.js';
 import { defaultWorkerCache, safeForActivity } from './_community-hub.js';
 import { findProductionEntry } from './_community-preview.js';
+import { storeMode } from './_store.js';
 
 const APP_SHELL_PATH = '/index.html';
 /* 这条路由返回的是 App 外壳本体：浏览器侧必须每次回源校验（跟静态 / 一致），
@@ -430,6 +431,7 @@ async function resolveCommunityShareCard(context, path) {
 
   let entry;
   try {
+    const fromD1 = context.env.COMMUNITY_DB && await storeMode(context.env) === 'd1';
     let record = await readCommunityRecord(context.env, 'approved', path.entryId);
     // 后台合并成套图后被并掉的旧 ID：出套图的卡，链接也指向套图。
     if (!record) {
@@ -441,6 +443,8 @@ async function resolveCommunityShareCard(context, path) {
         target = new URL(deepLinkUrl(origin, 'community', into.id));
       }
     }
+    // 读取旧目录、并稿来源期间可能刚完成迁移。D1 已接管时不能发出旧 R2 卡片。
+    if (record && !fromD1 && await storeMode(context.env, { fresh: true }) === 'd1') return fallback;
     entry = record ? toEntry(context.env, record) : await findProductionEntry(context.env, path.entryId);
   } catch (error) {
     console.warn('community share read failed', error);

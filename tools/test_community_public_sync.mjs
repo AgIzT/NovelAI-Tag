@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { readMigrations } from './sqlite-d1-test-harness.mjs';
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
 import { storeDb } from './store-test-env.mjs';
-import { readRecord, writeRecord, commitCommunityBatch, setStoreMode } from '../functions/_store.js';
+import { readRecord, writeRecord, commitCommunityBatch, setStoreMode, storeMode, requireWritable } from '../functions/_store.js';
 import { normalizeCommunityRecord, rebuildCommunity, rebuildCommunityAfterWrite } from '../functions/_lib.js';
 import { readPublicSync } from '../functions/_community-public-sync.js';
 import { withdrawSubmission } from '../functions/_community-owner.js';
@@ -13,7 +13,10 @@ import { withdrawalState } from '../functions/_community-withdrawal.js';
 import { prepareModerationPublication, repairModerationPublications } from '../functions/_community-moderation.js';
 import { onRequestGet as getCommunity } from '../functions/api/community.js';
 import { onRequestGet as getAdmin, onRequestPost as postAdmin } from '../functions/api/admin/v2/[[path]].js';
+import { onRequestPost as oldAdmin } from '../functions/api/admin/community/[[path]].js';
 import { renderShareResponse } from '../functions/_share.js';
+import { onRequestGet as getMedia } from '../functions/r2/[[key]].js';
+import { createCommunitySource, COMMUNITY_META_POLL_MS } from '../site/assets/app/community-codex.js';
 
 const SYNC = await readMigrations('0013_community_public_sync.sql');
 const BASE = await readMigrations('0010_admin_ops.sql', '0012_community_work_stats.sql');
@@ -97,6 +100,431 @@ function cacheFixture(t) {
   t.after(() => { if (prev) Object.defineProperty(globalThis, 'caches', prev); else delete globalThis.caches; });
   return cache;
 }
+
+// 已经打开的页面，使用真正的内存缓存、ETag、meta 探测与全量回退。
+function openSource(getEnv, jobs) {
+  let now = Date.now();
+  const source = createCommunitySource({
+    storage: null, now: () => now,
+    fetcher: (url, init) => getCommunity({ env: getEnv(), request: new Request(url, init), waitUntil: p => jobs.push(p) }),
+  });
+  return { source, poll() { now += COMMUNITY_META_POLL_MS; return source.load({ checkMeta: true }); } };
+}
+
+test('已打开的页面命中旧 meta 缓存后，首轮轮询仍能撤下旧稿、接续补建', async t => {
+  const env = fixture(t), jobs = [];
+  cacheFixture(t);
+  const a = await seed(env);
+  await seed(env, B);
+  await rebuildCommunity(env);
+  const { source, poll } = openSource(() => env, jobs);
+  assert.equal((await source.load()).entries.length, 2);
+  await Promise.all(jobs);
+  assert.ok((await browse(env, 'meta')).metaStamp);
+  env.STRINGS_BUCKET.fault = 'fail';
+  await edit(env, a, {}, 'hidden');
+  const next = await poll();
+  assert.deepEqual(next.entries.map(item => item.id), [B]);
+  assert.equal(next.communityMetaStamp, '');
+  await Promise.all(jobs);
+  assert.equal(env.STRINGS_BUCKET.attempts, 2, '状态轮询与公开读共用一个补建机会');
+  env.STRINGS_BUCKET.fault = '';
+  env.COMMUNITY_DB.sqlite.exec('UPDATE community_public_sync SET retry_at = 0');
+  await poll();
+  await Promise.all(jobs);
+  await checkCurrent(env);
+  const restored = await poll();
+  assert.ok(restored.communityMetaStamp);
+  assert.equal((await browse(env, 'meta')).metaStamp, restored.communityMetaStamp);
+});
+
+test('已跟踪的 D1 暂不可用时不恢复旧稿，已加载页面清场并可自动恢复', async t => {
+  const env = fixture(t), jobs = [];
+  cacheFixture(t);
+  const a = await seed(env);
+  await seed(env, B);
+  await rebuildCommunity(env);
+  let active = env;
+  const { source, poll } = openSource(() => active, jobs);
+  assert.equal((await source.load()).entries.length, 2);
+  await Promise.all(jobs);
+  await browse(env, 'meta');
+  await edit(env, a, { rating: 'r18g' });
+  active = { ...env, COMMUNITY_DB: { prepare() { throw Error('offline'); }, batch() { throw Error('offline'); } } };
+  for (const query of ['public', 'returns&codexId=sample&entryId=entry', 'activity']) {
+    const request = new Request(ORIGIN + '/api/community?view=' + query);
+    const response = await getCommunity({ env: active, request });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('etag'), null);
+    assert.ok(!(await response.text()).includes(a.record.title));
+  }
+  await assert.rejects(poll(), /503/);
+  assert.equal(source.peek(), null, '不能把旧列表或故障空列表当作有效资料');
+  active = env;
+  assert.deepEqual((await poll()).entries.map(item => item.id), [B]);
+  await Promise.all(jobs);
+  await checkCurrent(env);
+});
+
+test('确认后旧程序重新写入过期快照，自动隔离、限时补建且不要求重新审核', async t => {
+  const env = fixture(t), jobs = [], bucket = env.STRINGS_BUCKET;
+  const a = await seed(env);
+  await seed(env, B);
+  await rebuildCommunity(env);
+  const old = await (await bucket.get(KEY)).text();
+  await edit(env, a, {}, 'hidden');
+  await rebuildCommunity(env);
+  await checkCurrent(env);
+  await MemoryR2.prototype.put.call(bucket, KEY, old);
+  bucket.fault = 'fail';
+  assert.equal((await admin(env, 'public-sync')).publicSync.pending, true);
+  const views = ['meta', 'public', 'returns', 'activity'];
+  const [meta, list, returns, activity] = await Promise.all(views.map(view => browse(env, view, { jobs })));
+  assert.equal(meta.metaStamp, '');
+  assert.deepEqual(list.entries.map(item => item.id), [B]);
+  assert.equal(list.etag, null);
+  assert.deepEqual(returns.entries.map(item => item.id), [B]);
+  assert.equal(activity.weekCount, 1);
+  await Promise.all(jobs);
+  assert.equal(bucket.attempts, 3);
+  assert.equal((await readPublicSync(env)).pending, true);
+  await browse(env, 'public', { jobs });
+  await Promise.all(jobs);
+  assert.equal(bucket.attempts, 3, '旧快照不绕过补建冷却');
+  bucket.fault = '';
+  env.COMMUNITY_DB.sqlite.exec('UPDATE community_public_sync SET retry_at = 0');
+  await browse(env, 'meta', { jobs });
+  await Promise.all(jobs);
+  await checkCurrent(env);
+  assert.equal(bucket.attempts, 4);
+  assert.deepEqual((await browse(env)).entries.map(item => item.id), [B]);
+  assert.equal((await readRecord(env, 'community', A)).revision, 2);
+});
+
+test('已确认的聚合丢失不能按正常空列表缓存，修复后同一页面可继续读', async t => {
+  const env = fixture(t), jobs = [], bucket = env.STRINGS_BUCKET;
+  cacheFixture(t);
+  await seed(env);
+  await rebuildCommunity(env);
+  const { source, poll } = openSource(() => env, jobs);
+  await source.load();
+  await Promise.all(jobs);
+  await bucket.delete(KEY);
+  bucket.fault = 'fail';
+  await assert.rejects(poll(), /503/);
+  await Promise.all(jobs);
+  assert.equal(source.peek(), null);
+  assert.equal((await readPublicSync(env)).pending, true);
+  bucket.fault = '';
+  await admin(env, 'rebuild', {});
+  assert.deepEqual((await poll()).entries.map(item => item.id), [A]);
+  await Promise.all(jobs);
+  await checkCurrent(env);
+});
+
+test('进度单行缺失和读取对象期间旧版本覆盖都不能放行已下架稿', async t => {
+  const env = fixture(t), bucket = env.STRINGS_BUCKET;
+  const a = await seed(env);
+  await seed(env, B);
+  await rebuildCommunity(env);
+  const old = await (await bucket.get(KEY)).text();
+  await edit(env, a, {}, 'hidden');
+  const get = bucket.get.bind(bucket);
+  await rebuildCommunity(env);
+  bucket.get = async (key, options) => {
+    if (key === KEY) {
+      bucket.get = get;
+      await MemoryR2.prototype.put.call(bucket, KEY, old);
+    }
+    return get(key, options);
+  };
+  const list = await browse(env);
+  assert.equal(list.metaStamp, '');
+  assert.deepEqual(list.entries.map(item => item.id), [B]);
+  env.COMMUNITY_DB.sqlite.exec('DELETE FROM community_public_sync');
+  await assert.rejects(readPublicSync(env));
+  for (const view of ['public', 'returns']) {
+    assert.deepEqual((await browse(env, view)).entries.map(item => item.id), [B]);
+  }
+});
+
+test('同一实例已识别 D1 后，旧快照覆盖同时进度离线也不能退回旧稿', async t => {
+  const env = fixture(t), bucket = env.STRINGS_BUCKET;
+  const a = await seed(env);
+  await rebuildCommunity(env);
+  await browse(env);
+  const old = await (await bucket.get(KEY)).text();
+  await edit(env, a, {}, 'hidden');
+  await rebuildCommunity(env);
+  await MemoryR2.prototype.put.call(bucket, KEY, old);
+  const offline = { ...env, COMMUNITY_DB: { prepare() { throw Error('offline'); }, batch() { throw Error('offline'); } } };
+  const response = await getCommunity({ env: offline, request: new Request(ORIGIN + '/api/community?view=public') });
+  assert.equal(response.status, 503);
+  assert.ok(!(await response.text()).includes(a.record.title));
+});
+
+test('绑定丢失时只要聚合仍带 D1 标记，就不能当作独立 R2 部署', async t => {
+  const env = fixture(t);
+  const a = await seed(env);
+  await rebuildCommunity(env);
+  await edit(env, a, {}, 'hidden');
+  const noDb = { STRINGS_BUCKET: env.STRINGS_BUCKET };
+  for (const view of ['public', 'returns&codexId=sample&entryId=entry', 'activity']) {
+    const request = new Request(ORIGIN + '/api/community?view=' + view);
+    const response = await getCommunity({ env: noDb, request });
+    assert.equal(response.status, 503);
+    assert.ok(!(await response.text()).includes(a.record.title));
+  }
+});
+
+const MEDIA_KEY = 'community/protected-img/' + A + '/1.png';
+const OLD_TITLE = 'old-r2-only';
+
+function media(env) {
+  return getMedia({ env, params: { key: MEDIA_KEY.split('/') }, request: new Request(ORIGIN + '/r2/' + MEDIA_KEY) });
+}
+
+async function card(env, id = A) {
+  const response = await renderShareResponse({ env, request: new Request(ORIGIN + '/share/community/' + id) });
+  assert.ok(response.headers.get('cache-control').includes('no-store'));
+  return response.text();
+}
+
+// R2 同时留下现用记录与更早的分目录记录，D1 中同 ID 已下架。
+async function historicalMedia(t, { tracked = true } = {}) {
+  const env = fixture(t, { mode: 'r2' }), bucket = env.STRINGS_BUCKET;
+  const legacy = await edit(env, await seed(env), { title: OLD_TITLE, images: [{ key: MEDIA_KEY }] });
+  await bucket.put(MEDIA_KEY, 'old-r2-media');
+  await bucket.put('community/approved/' + B + '.json', JSON.stringify({ ...legacy.record, id: B }));
+  await rebuildCommunity(env);
+  if (tracked) {
+    await setStoreMode(env, 'd1');
+    await edit(env, await seed(env), {}, 'hidden');
+    await rebuildCommunity(env);
+  }
+  const reads = { head: 0, get: 0, media: 0 };
+  const get = bucket.get.bind(bucket), head = bucket.head.bind(bucket);
+  bucket.get = (key, options) => {
+    if (key === KEY) reads.get++;
+    if (key === MEDIA_KEY) reads.media++;
+    return get(key, options);
+  };
+  bucket.head = key => {
+    if (key === KEY) reads.head++;
+    return head(key);
+  };
+  return { env, bucket, reads, noDb: { ...env, COMMUNITY_DB: undefined } };
+}
+
+test('分享卡丢失绑定后不能读取旧 R2 正文，也不能借旧目录绕开撤权', async t => {
+  const { env, noDb, reads } = await historicalMedia(t);
+  for (const id of [A, B]) {
+    for (const target of [env, noDb]) {
+      const html = await card(target, id);
+      assert.ok(!html.includes(OLD_TITLE) && !html.includes(MEDIA_KEY), id);
+      assert.match(html, /noindex/);
+    }
+  }
+  assert.equal(reads.get, 0);
+});
+
+test('保护图丢失绑定后不能凭旧 R2 正文提供，读取正文前即拒绝', async t => {
+  const { env, noDb, reads } = await historicalMedia(t);
+  assert.equal((await media(env)).status, 404);
+  const result = await media(noDb);
+  assert.equal(result.status, 503);
+  assert.equal(result.headers.get('cache-control'), 'private, no-store');
+  assert.ok(!(await result.text()).includes('old-r2-media'));
+  assert.equal(reads.media, 0);
+  assert.equal(reads.get, 0);
+});
+
+test('旧 R2 站点与明确回退 R2 均可读分享和保护图，不下载聚合', async t => {
+  for (const tracked of [false, true]) {
+    const { env, noDb, reads } = await historicalMedia(t, { tracked });
+    const target = tracked ? env : noDb;
+    if (tracked) await setStoreMode(env, 'r2');
+    for (const id of [A, B]) assert.ok((await card(target, id)).includes(OLD_TITLE));
+    const result = await media(target);
+    assert.equal(result.status, 200);
+    assert.equal(await result.text(), 'old-r2-media');
+    assert.equal(reads.get, 0);
+    if (tracked) assert.equal(reads.head, 0);
+  }
+});
+
+test('空开关不能冒充明确回退，旧快照覆盖也不能抹掉同一实例的跟踪证据', async t => {
+  const { env, bucket, noDb, reads } = await historicalMedia(t);
+  await browse(env);
+  const snapshot = await (await bucket.get(KEY)).text();
+  await MemoryR2.prototype.put.call(bucket, KEY, snapshot);
+  env.COMMUNITY_DB.sqlite.exec("DELETE FROM store_settings WHERE name = 'community_store'");
+  const unset = { ...env }; // 新请求独立读取开关
+  const initial = reads.get;
+  for (const target of [unset, noDb]) {
+    assert.match(await card(target), /noindex/);
+    assert.equal((await media(target)).status, 503);
+    const response = await getCommunity({ env: target, request: new Request(ORIGIN + '/api/community?view=public') });
+    assert.equal(response.status, 503);
+  }
+  assert.equal(reads.get, initial);
+});
+
+test('真实 D1 分享与图片不必取聚合，取图时若从旧 R2 切到 D1 则停止交付', async t => {
+  const { env, bucket, reads } = await historicalMedia(t);
+  const current = await readRecord(env, 'community', A);
+  const live = await edit(env, current, { images: [{ key: MEDIA_KEY }] }, 'approved');
+  assert.ok((await card(env)).includes(live.record.title));
+  assert.equal((await media(env)).status, 200);
+  await edit(env, live, {}, 'hidden');
+  await setStoreMode(env, 'r2');
+  bucket.afterGet = async key => { if (key === MEDIA_KEY) await setStoreMode(env, 'd1'); };
+  assert.equal((await media(env)).status, 404);
+  assert.equal(reads.head + reads.get, 0);
+});
+
+test('旧 R2 分享取到正文时已切为 D1，不能发出旧卡', async t => {
+  const { env, bucket, reads } = await historicalMedia(t);
+  await setStoreMode(env, 'r2');
+  bucket.afterGet = async key => {
+    if (key === 'community/records/' + A + '.json') await setStoreMode(env, 'd1');
+  };
+  const html = await card(env);
+  assert.ok(!html.includes(OLD_TITLE));
+  assert.match(html, /noindex/);
+  assert.equal(reads.head + reads.get, 0);
+});
+
+test('保护图离开 D1 或授权复核故障时均取消已打开的图片流', async t => {
+  for (const failed of [false, true]) {
+    const { env, bucket } = await historicalMedia(t);
+    await edit(env, await readRecord(env, 'community', A), { images: [{ key: MEDIA_KEY }] }, 'approved');
+    let cancelled = false;
+    const get = bucket.get.bind(bucket);
+    bucket.get = async (key, options) => {
+      const object = await get(key, options);
+      if (key !== MEDIA_KEY) return object;
+      if (failed) env.COMMUNITY_DB = { prepare() { throw Error('offline'); }, batch() {} };
+      else await setStoreMode(env, 'r2');
+      return { ...object, body: new ReadableStream({ cancel() { cancelled = true; } }) };
+    };
+    assert.equal((await media(env)).status, failed ? 503 : 404);
+    assert.equal(cancelled, true);
+  }
+});
+
+function manualRebuild(env) {
+  const action = 'rebuild-public-index';
+  const request = new Request(ORIGIN + '/api/admin/community/' + action, {
+    method: 'POST', headers: { authorization: 'Bearer test-only', 'content-type': 'application/json' }, body: '{}',
+  });
+  return oldAdmin({ env, request, params: { path: [action] } });
+}
+
+test('跟踪站点缺绑定时旧后台不能拿同 ID 的 R2 旧稿重建、消除版本证据', async t => {
+  const { noDb, env, bucket } = await historicalMedia(t);
+  const before = new Map(bucket.etags);
+  assert.equal((await manualRebuild(noDb)).status, 503);
+  await assert.rejects(rebuildCommunity(noDb), error => error.status === 503);
+  await assert.rejects(rebuildCommunityAfterWrite(noDb), error => error.publicSyncFailed);
+  assert.deepEqual(bucket.etags, before);
+  assert.deepEqual((await browse(env)).entries, []);
+});
+
+test('跟踪站点缺绑定时不得直接写入旧记录或绕过入口预检', async t => {
+  const { noDb, env, bucket } = await historicalMedia(t);
+  const before = new Map(bucket.etags);
+  await assert.rejects(seed(noDb, C), error => error.canonicalNotAttempted && error.status === 503);
+  await assert.rejects(requireWritable(noDb), error => error.status === 503);
+  await assert.rejects(storeMode(noDb), error => error.status === 503);
+  await assert.rejects(readRecord(noDb, 'community', A), error => error.status === 503);
+  await admin(noDb, 'rebuild', {}, { code: 503 });
+  assert.deepEqual(bucket.etags, before);
+  assert.equal((await readRecord(env, 'community', A)).status, 'hidden');
+});
+
+test('明确回退后即使仍有 D1 标记，旧后台也能从指定 R2 写入并重建', async t => {
+  const { env, bucket } = await historicalMedia(t);
+  await setStoreMode(env, 'r2');
+  await requireWritable(env);
+  await seed(env, C);
+  assert.equal((await manualRebuild(env)).status, 200);
+  assert.equal((await bucket.head(KEY)).customMetadata.publicVersion, undefined);
+  assert.deepEqual((await browse(env)).entries.map(row => row.id).sort(), [A, B, C]);
+});
+
+test('写入前开关为空不能借用已缓存的回退授权，freeze 仍允许旧读、禁止写', async t => {
+  for (const attempt of [requireWritable, env => seed(env, C)]) {
+    const { env, bucket } = await historicalMedia(t);
+    await setStoreMode(env, 'r2');
+    assert.equal(await storeMode(env), 'r2');
+    env.COMMUNITY_DB.sqlite.exec("DELETE FROM store_settings WHERE name = 'community_store'");
+    const before = new Map(bucket.etags);
+    await assert.rejects(attempt(env), error => error.status === 503);
+    await setStoreMode(env, 'freeze');
+    assert.equal((await readRecord(env, 'community', A)).record.title, OLD_TITLE);
+    await assert.rejects(attempt(env), error => error.frozen);
+    assert.deepEqual(bucket.etags, before);
+  }
+});
+
+async function loseSyncTable(t) {
+  const env = fixture(t), bucket = env.STRINGS_BUCKET;
+  const a = await seed(env);
+  await seed(env, B);
+  await rebuildCommunity(env);
+  await edit(env, a, {}, 'hidden');
+  const [progress] = env.COMMUNITY_DB.rows('SELECT * FROM community_public_sync');
+  env.COMMUNITY_DB.sqlite.exec('DROP TABLE community_public_sync');
+  return { env, bucket, progress };
+}
+
+test('进度表缺失但聚合有标记，列表、活动和返图核对正文，不能放行旧稿', async t => {
+  const { env } = await loseSyncTable(t);
+  const jobs = [];
+  for (const view of ['public', 'returns']) {
+    const data = await browse(env, view, { jobs });
+    assert.deepEqual(data.entries.map(row => row.id), [B]);
+    assert.equal(data.etag, null);
+  }
+  assert.equal((await browse(env, 'activity')).weekCount, 1);
+  assert.equal((await browse(env, 'meta')).metaStamp, '');
+  assert.deepEqual(jobs, []);
+});
+
+test('进度表缺失时后台不可清掉已发布版本，修复进度后可重建', async t => {
+  const { env, bucket, progress } = await loseSyncTable(t);
+  const before = new Map(bucket.etags);
+  await admin(env, 'rebuild', {}, { code: 503 });
+  assert.equal((await manualRebuild(env)).status, 503);
+  await admin(env, 'public-sync', undefined, { code: 503 });
+  assert.deepEqual(bucket.etags, before);
+  env.COMMUNITY_DB.sqlite.exec(SYNC);
+  // 单独重建表会把版本号重置为 1，可能比原快照、未结变更都旧。恢复测试使用原进度备份。
+  await admin(env, 'rebuild', {}, { code: 503 });
+  const jobs = [];
+  assert.deepEqual((await browse(env, 'public', { jobs })).entries.map(row => row.id), [B]);
+  assert.deepEqual(jobs, []);
+  assert.deepEqual(bucket.etags, before);
+  env.COMMUNITY_DB.sqlite.prepare('UPDATE community_public_sync SET version=?, published_version=?, published_at=?, retry_at=?')
+    .run(progress.version, progress.published_version, progress.published_at, progress.retry_at);
+  await admin(env, 'rebuild', {});
+  await checkCurrent(env);
+  assert.deepEqual((await browse(env)).entries.map(row => row.id), [B]);
+});
+
+test('即便没有未结变更，聚合序号高于 D1 版本也不触发降版重建', async t => {
+  const env = fixture(t), jobs = [];
+  await seed(env);
+  await rebuildCommunity(env);
+  const before = new Map(env.STRINGS_BUCKET.etags);
+  env.COMMUNITY_DB.sqlite.exec('UPDATE community_public_sync SET version=1,published_version=0');
+  assert.deepEqual(env.COMMUNITY_DB.rows('SELECT * FROM community_public_changes'), []);
+  assert.deepEqual((await browse(env, 'public', { jobs })).entries.map(row => row.id), [A]);
+  assert.deepEqual(jobs, []);
+  await admin(env, 'rebuild', {}, { code: 503 });
+  assert.deepEqual(env.STRINGS_BUCKET.etags, before);
+});
 
 test('未迁移、旧 R2 及 freeze 不开启 D1 修复，迁移后首次核对已有快照', async t => {
   const env = fixture(t, { migrated: false });
@@ -197,16 +625,24 @@ test('下架与分级变更后写失败，旧缓存、304、范围返图、活�
   await checkCurrent(env);
 });
 
-test('作者撤回登记在 D1 不可用时继续挡住旧稿，恢复时两套标记合并补建', async t => {
+test('作者撤回登记在进度查询失败时继续挡住旧稿，恢复时两套标记合并补建', async t => {
   const env = fixture(t), bucket = env.STRINGS_BUCKET;
   const a = await seed(env);
   await seed(env, B);
+  const c = await seed(env, C);
   await rebuildCommunity(env);
   await withdrawSubmission(env, a);
+  await edit(env, c, { anonymous: true });
   bucket.fault = 'fail';
   await assert.rejects(rebuildCommunityAfterWrite(env), err => err.status === 503 && err.publicSyncFailed);
   assert.equal((await withdrawalState(env)).hidden.has(A), true);
-  const offline = { ...env, COMMUNITY_DB: { prepare() { throw Error('offline'); }, batch() { throw Error('offline'); } } };
+  const offline = { ...env, COMMUNITY_DB: {
+    prepare(sql) {
+      if (/community_public_sync/.test(sql)) throw Error('progress unavailable');
+      return env.COMMUNITY_DB.prepare(sql);
+    },
+    batch: statements => env.COMMUNITY_DB.batch(statements),
+  } };
   const cache = cacheFixture(t);
   for (const view of ['public', 'returns']) {
     assert.deepEqual((await browse(offline, view)).entries.map(item => item.id), [B]);
@@ -219,7 +655,23 @@ test('作者撤回登记在 D1 不可用时继续挡住旧稿，恢复时两套�
   assert.equal(bucket.attempts, 3);
   assert.equal((await withdrawalState(env)).pending, false);
   await checkCurrent(env);
-  assert.deepEqual((await browse(env)).entries.map(item => item.id), [B]);
+  assert.deepEqual((await browse(env)).entries.map(item => item.id).sort(), [B, C]);
+});
+
+test('旧库和 R2 权威在 D1 故障时仍沿用撤回登记，不把降级结果写进缓存', async t => {
+  const cache = cacheFixture(t);
+  for (const mode of ['r2', 'd1']) {
+    const env = fixture(t, { mode, migrated: false });
+    const a = await seed(env);
+    await seed(env, B);
+    await rebuildCommunity(env);
+    await withdrawSubmission(env, a);
+    const offline = { ...env, COMMUNITY_DB: { prepare() { throw Error('offline'); }, batch() { throw Error('offline'); } } };
+    for (const view of ['public', 'returns']) {
+      assert.deepEqual((await browse(offline, view)).entries.map(item => item.id), [B]);
+    }
+  }
+  assert.equal(cache.size, 0);
 });
 
 test('匿名化后隐藏旧署名直至重建完成，未迁移 D1 沿用旧快照语义', async t => {

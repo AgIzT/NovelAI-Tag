@@ -21,6 +21,7 @@ async function protectedCommunityImage(env, request, key) {
   const contentType = protectedCommunityContentType(key);
   if (!id || !contentType) return unavailable();
   const bucket = env.STRINGS_BUCKET;
+  let object;
   try {
     const current = await readRecord(env, 'community', id);
     // 已并进套图的稿（已删除、带 mergedInto）和待审稿一样，只给作者本人看封面。
@@ -39,16 +40,18 @@ async function protectedCommunityImage(env, request, key) {
       const session = await readSession(env, request);
       if (!session || await submissionOwner(env, id) !== session.userId) return unavailable();
     }
-    const object = await bucket.get(key);
+    object = await bucket.get(key);
     if (!object) return unavailable();
     // 取图期间发生下架、撤回或替换时，旧版本失去授权。
-    if (!await recordUnchanged(env, 'community', current)) {
-      await object.body?.cancel?.();
-      return unavailable();
-    }
-    return new Response(object.body, { headers: { ...protectedHeaders, 'content-type': contentType } });
+    if (!await recordUnchanged(env, 'community', current)) return unavailable();
+    const response = new Response(object.body, { headers: { ...protectedHeaders, 'content-type': contentType } });
+    object = null; // 已移交给响应
+    return response;
   } catch {
     return unavailable('temporarily unavailable', 503);
+  } finally {
+    // 授权复核拒绝或存储故障都不留下敞开的对象流。
+    if (object?.body?.cancel) await object.body.cancel().catch(() => {});
   }
 }
 

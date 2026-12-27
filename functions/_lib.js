@@ -8,8 +8,8 @@ export { cleanLine, cleanText, communityHttpUrl, normalizeImageFile, validId, PR
 import {
   CATEGORY_ALIASES, CHECKPOINT_MAX, COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, communityEntryId, isKnownModel, isLocalModel, resolveCommunityCategory,
 } from '../site/assets/community/constants.js';
-import { readRecord, writeRecord, listRecords, storeMode, frozenError, approvedDuplicateCandidates, readCommunityPublication } from './_store.js';
-import { confirmPublicSync } from './_community-public-sync.js';
+import { readRecord, writeRecord, listRecords, storeMode, requireWritable, frozenError, approvedDuplicateCandidates, readCommunityPublication } from './_store.js';
+import { COMMUNITY_PUBLIC_KEY, confirmPublicSync } from './_community-public-sync.js';
 import { recordIndexPrefix } from './_record-index.js';
 import { readReviewHintIndex, writeReviewHintIndex, removeReviewHintIndex } from './_community-review-hints.js';
 import { finishWithdrawals, withdrawalState } from './_community-withdrawal.js';
@@ -681,17 +681,16 @@ export function emptyCollection() {
 // 重新生成聚合发布文件 community/community.json（每次通过/下架后调用）
 export async function rebuildCommunity(env, { pendingOnly = false } = {}) {
   const bucket = env.STRINGS_BUCKET;
-  const aggregateKey = 'community/community.json';
+  const aggregateKey = COMMUNITY_PUBLIC_KEY;
   // 机审、账号清理和撤回补建也能进入这里。freeze 读的是迁移前的旧记录，绝不能拿它发布。
-  const mode = await storeMode(env);
-  if (mode === 'freeze') throw frozenError();
+  const mode = await requireWritable(env);
   for (let attempt = 1; attempt <= 3; attempt++) {
     // 必须先读发布版本，再扫描记录；否则旧记录可能配上刚下架后的新 ETag。
     const [previous, withdrawals] = await Promise.all([
       bucket.head(aggregateKey), withdrawalState(env).catch(() => null),
     ]);
     // 兼容旧审核器遗留的状态冲突：作者已撤回的作品不得进入任何公开列表或返图。
-    const publication = await readCommunityPublication(env);
+    const publication = await readCommunityPublication(env, previous);
     if (pendingOnly && !publication?.pending) return;
     const records = (publication?.records ?? await listCommunityRecords(env, 'approved')).filter(record => !record.withdrawnAt);
     const log = { event: 'community_rebuild', attempt, approvedCount: records.length, readBatches: Math.ceil(records.length / 20) };
@@ -718,7 +717,7 @@ export async function rebuildCommunity(env, { pendingOnly = false } = {}) {
     };
     // 顶栏的近期过审计数和画师返图目录按范围读取，与公开作品共享同一版快照。
     const snapshot = communitySnapshot(data);
-    if (await storeMode(env) !== mode) throw frozenError();
+    if (await storeMode(env, { fresh: true }) !== mode) throw frozenError();
     const written = await bucket.put(aggregateKey, snapshot.body, {
       customMetadata: { ...snapshot.metadata, ...(reviewHints && { reviewHints }),
         ...(publication && { publicVersion: String(publication.version) }),

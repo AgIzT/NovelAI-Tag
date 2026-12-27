@@ -4,12 +4,12 @@
 //   r2      读写 R2 权威记录（_record-store.js，旧实现）
 //   freeze  读 R2，写入一律暂停（搬迁到 D1 的那几分钟用）
 //   d1      读写 D1 的 submissions / feedback 表（0009 迁移）
-// 没绑 COMMUNITY_DB 或没跑 0009 时按 r2 处理。读不到开关时报错，不猜：猜错会让写入落到另一边。
+// 旧站缺少绑定或 0009 时兼容 R2。已跟踪的桶若丢失开关，拒绝把旧 R2 重新当成权威。
 
 import { readCanonical, writeCanonical, listRecordMetadata, readListedRecords, countPendingRecords,
   deleteLegacyRecords, canonicalKey, storageError } from './_record-store.js';
 import { cleanRecordMarkers } from './_record-index.js';
-import { missingPublicSync } from './_community-public-sync.js';
+import { COMMUNITY_PUBLIC_KEY, checkPublicProgress, missingPublicSync, trackedPublicBucket, requireUntrackedPublication } from './_community-public-sync.js';
 
 export const STORE_MODES = Object.freeze(['r2', 'freeze', 'd1']);
 const MODE_TTL_MS = 1000;
@@ -41,21 +41,36 @@ function database(env) {
   return db && typeof db.prepare === 'function' && typeof db.batch === 'function' ? db : null;
 }
 
-export async function storeMode(env) {
+async function readSetting(env, fresh = false) {
   const db = database(env);
-  if (!db) return 'r2';
+  if (!db) return null;
   const cached = modeCache.get(env);
-  if (cached && Date.now() - cached.at < MODE_TTL_MS) return cached.mode;
+  if (!fresh && cached?.db === db && Date.now() - cached.at < MODE_TTL_MS) return cached;
   let value;
   try {
     value = await db.prepare("SELECT value FROM store_settings WHERE name = 'community_store'").first('value');
   } catch (error) {
     if (!/no such table/i.test(String(error?.message || error))) throw storageError('存储开关暂时读不到，稍后再试');
-    value = 'r2';
   }
-  const mode = STORE_MODES.includes(value) ? value : 'r2';
-  modeCache.set(env, { mode, at: Date.now() });
-  return mode;
+  const setting = { db, mode: STORE_MODES.includes(value) ? value : null, at: Date.now() };
+  modeCache.set(env, setting);
+  return setting;
+}
+
+// 只有在缺绑定、缺开关时才查询聚合头。明确切回 R2 的站点不受旧版本标记影响。
+export async function storeMode(env, { fresh = false } = {}) {
+  const setting = await readSetting(env, fresh);
+  if (setting?.mode) return setting.mode;
+  const bucket = env.STRINGS_BUCKET;
+  if (!trackedPublicBucket(bucket)) {
+    // 已绑定但未迁移的旧库仅在原开关缓存的一秒内复用检查结果。无绑定时没有可复用的开关。
+    if (setting?.legacyBucket === bucket) return 'r2';
+    if (!trackedPublicBucket(bucket, await bucket?.head?.(COMMUNITY_PUBLIC_KEY))) {
+      if (setting) setting.legacyBucket = bucket;
+      return 'r2';
+    }
+  }
+  throw notAttempted('稿件存储暂时无法确认，稍后再试', 503);
 }
 
 // 工具和测试改开关后立即生效；线上改开关最多 1 秒后各请求跟上。
@@ -75,9 +90,11 @@ export function frozenError() {
 
 const notAttempted = (message, status) => Object.assign(storageError(message, status), { canonicalNotAttempted: true });
 
-// 写入接口在做任何准备（传图、占名额、扣频率）之前先问一下，维护期间直接回绝。
+// 传图、占名额、扣频率之前，以及真正写入时，都不能借用上一请求缓存的切换授权。
 export async function requireWritable(env) {
-  if (await storeMode(env) === 'freeze') throw frozenError();
+  const mode = await storeMode(env, { fresh: true });
+  if (mode === 'freeze') throw frozenError();
+  return mode;
 }
 
 /* ---- 对外接口：调用方只认这几个，不直接碰 R2 记录或 D1 表 ---- */
@@ -93,8 +110,7 @@ export async function readRecord(env, kind, id) {
 // found 是本次编辑实际读到的版本（新建传 null）。版本已变返回 409，不覆盖别人的写入。
 export async function writeRecord(env, kind, id, found, payload) {
   kindOf(kind);
-  const mode = await storeMode(env);
-  if (mode === 'freeze') throw frozenError();
+  const mode = await requireWritable(env);
   if (mode === 'd1') {
     if (found && !found.d1) throw notAttempted('存储刚切换，请刷新后重试', 409);
     return d1Write(env, kind, id, found, payload);
@@ -120,29 +136,48 @@ export async function listRecords(env, kind, statuses) {
   return readListedRecords(env.STRINGS_BUCKET, metadata);
 }
 
+const APPROVED_RECORDS = "SELECT id, record FROM submissions WHERE status = 'approved' AND purged_at = 0 AND withdrawn_at = 0";
+
+function publicationRecords(rows) {
+  return rows.map(row => {
+    const record = parseRecord(row.record);
+    if (row.id !== record.id) throw storageError('记录正文不可读取，请核对存储后重试');
+    return record;
+  });
+}
+
+// 仅在进度或快照版本无法确认时读正文核对。与开关同一事务，不能退回旧 R2 记录。
+export async function readApprovedForVerification(env) {
+  const db = database(env);
+  const [mode, rows] = await db.batch([
+    db.prepare("SELECT value FROM store_settings WHERE name = 'community_store'"), db.prepare(APPROVED_RECORDS),
+  ]);
+  if (mode.results[0]?.value !== 'd1') throw storageError('公开列表存储已变化，请稍后重试');
+  return publicationRecords(rows.results);
+}
+
 // 版本和正文必须是同一份快照。只在已切到 D1 且部署了 0013 时启用；
 // 其它模式仍走旧的 listRecords，缺表以外的错误不能冒充兼容模式。
-export async function readCommunityPublication(env) {
+export async function readCommunityPublication(env, previous) {
   if (await storeMode(env) !== 'd1') return null;
   const db = database(env);
   let results;
   try {
     results = await db.batch([
-      db.prepare(`SELECT version, published_version FROM community_public_sync WHERE singleton = 1
+      db.prepare(`SELECT version, published_version, (SELECT MAX(version) FROM community_public_changes) AS latest_change
+        FROM community_public_sync WHERE singleton = 1
         AND (SELECT value FROM store_settings WHERE name = 'community_store') = 'd1'`),
-      db.prepare("SELECT id, record FROM submissions WHERE status = 'approved' AND purged_at = 0 AND withdrawn_at = 0"),
+      db.prepare(APPROVED_RECORDS),
     ]);
   } catch (error) {
-    if (missingPublicSync(error)) return null;
-    throw error;
+    if (!missingPublicSync(error)) throw error;
+    await requireUntrackedPublication(env, previous);
+    return null;
   }
   const sync = results[0].results[0];
   if (!sync) throw storageError('公开列表同步状态已变化，请稍后重试');
-  const records = results[1].results.map(row => {
-    const record = parseRecord(row.record);
-    if (row.id !== record.id) throw storageError('记录正文不可读取，请核对存储后重试');
-    return record;
-  });
+  checkPublicProgress(sync, previous);
+  const records = publicationRecords(results[1].results);
   return { version: sync.version, pending: sync.version > sync.published_version, records };
 }
 
@@ -182,9 +217,11 @@ export async function recordRevision(env, kind, id) {
 // found 读到之后记录有没有再被改过（取受保护图片期间用）。
 export async function recordUnchanged(env, kind, found) {
   if (found?.d1) {
-    const row = await database(env).prepare(`SELECT revision, purged_at FROM ${kindOf(kind).table} WHERE id = ?`).bind(found.id).first();
+    const row = await database(env).prepare(`SELECT revision, purged_at FROM ${kindOf(kind).table} WHERE id = ?
+      AND (SELECT value FROM store_settings WHERE name = 'community_store') = 'd1'`).bind(found.id).first();
     return Boolean(row && !row.purged_at && row.revision === found.revision);
   }
+  if (await storeMode(env, { fresh: true }) === 'd1') return false;
   const head = await env.STRINGS_BUCKET.head(canonicalKey(kind, found.id));
   return head?.etag === found.etag;
 }
@@ -424,7 +461,7 @@ const GUARD_FAILED = /NOT NULL constraint failed: admin_ops\.summary/i;
 // 任何一条记录已被改过，summary 取 NULL 违反 NOT NULL，整批回滚，返回 409。extra 是附属语句（挪赞等），
 // 接在记录之后执行。watch 是只核对版本、不写入的来源稿。只在 d1 下可用。
 export async function commitCommunityBatch(env, { writes, watch = [], extra = [], log }) {
-  if (await storeMode(env) !== 'd1') throw notAttempted('此操作需要 D1 存储', 409);
+  if (await storeMode(env, { fresh: true }) !== 'd1') throw notAttempted('此操作需要 D1 存储', 409);
   if (!writes.length || writes.some(({ found }) => !found?.d1 || found.deleted)) throw notAttempted('记录版本无效', 409);
   const db = database(env);
   const opId = crypto.randomUUID();
