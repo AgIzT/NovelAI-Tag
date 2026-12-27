@@ -16,6 +16,9 @@ class ProgramTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+        (self.root / ".git").mkdir()
+        self.index = self.root / ".git/index"
+        self.index.write_bytes(b"original index")
         self.file = self.root / "源 !& (demo).js"
         self.file.write_text("reviewed", encoding="utf-8")
         self.changes = f" M {self.file.name}\0"
@@ -26,6 +29,8 @@ class ProgramTests(unittest.TestCase):
         self.remote = "origin"
         self.calls = []
         self.changed_tree = False
+        self.trees = 0
+        self.staged_oid = "approved"
         self.hook_change = False
         self.guard = False
         self.answer = self.approve
@@ -62,12 +67,22 @@ class ProgramTests(unittest.TestCase):
         if args[0] == "status":
             return self.changes
         if args[0] == "write-tree":
-            return "unreviewed" if index is None and self.changed_tree else "tree"
+            self.trees += 1
+            return "unreviewed" if self.changed_tree and self.trees > 1 else "tree"
+        if args[0] == "ls-files":
+            return f"100644 {self.staged_oid} 0\t{self.file.name}\0"
+        if args[0] == "hash-object":
+            self.assertEqual(args[1], "--path=" + self.file.name)
+            self.assertEqual(stdin, b"reviewed")
+            return "approved"
         if args[0] == "commit":
             self.assertIsNotNone(index)
             self.head = "c" * 40
             return "synthetic commit"
-        if args[0] in ("add", "read-tree", "push", "merge-base"):
+        if args[0] == "add":
+            (index or self.index).write_bytes(b"reviewed tree")
+            return ""
+        if args[0] in ("push", "merge-base"):
             return ""
         self.fail("unexpected Git operation: " + repr(args))
 
@@ -86,13 +101,14 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(self.run_program(), 0)
         self.assertIn(self.file.name, self.output.getvalue())
         actions = self.actions()
-        self.assertEqual([args[0] for args, *_ in actions], ["add", "add", "commit", "push"])
-        for args, index, stdin in actions[:2]:
-            self.assertNotIn("-A", args)
-            self.assertIn("--pathspec-file-nul", args)
-            self.assertEqual(stdin, (self.file.name + "\0").encode())
-        self.assertIsNotNone(actions[0][1])
-        self.assertIsNone(actions[1][1])
+        self.assertEqual([args[0] for args, *_ in actions], ["add", "commit", "push"])
+        args, index, stdin = actions[0]
+        self.assertNotIn("-A", args)
+        self.assertIn("--pathspec-file-nul", args)
+        self.assertEqual(stdin, (self.file.name + "\0").encode())
+        self.assertIsNotNone(index)
+        self.assertEqual(actions[1][1], index)
+        self.assertEqual(self.index.read_bytes(), b"reviewed tree")
         self.assertEqual(actions[-1][0][-1], "c" * 40 + ":refs/heads/main")
 
     def test_cancel_and_existing_staging_are_untouched(self):
@@ -125,11 +141,15 @@ class ProgramTests(unittest.TestCase):
         self.changed_tree = True
         with self.assertRaisesRegex(RuntimeError, "暂存结果"):
             self.run_program()
-        self.assertEqual([op[0][0] for op in self.actions()], ["add", "add"])
+        self.assertEqual([op[0][0] for op in self.actions()], ["add"])
+        self.assertEqual(self.index.read_bytes(), b"original index")
 
     def test_protected_paths_block_untracked_and_previously_committed_private_data(self):
         for path in ("site/data/xx.json", "SITE/Data/secret.json", "docs/记录.md", "r2_config.json",
-                     "tools/data/image_takedowns.json", "AGENTS.md", "output/test.html", ".dev.vars"):
+                     "tools/data/image_takedowns.json", "AGENTS.md", "output/test.html", ".dev.vars",
+                     "tools/githooks/blocklist.local.txt", "admin-ui/.env.local", "sub/.DEV.VARS.TEST",
+                     "tools/R2_CONFIG.JSON", "sub/.r2_sync_manifest.json", "sub/.wrangler/state/work",
+                     ".claude/config.json", "sub/CLAUDE.md", "local/publish.log", "copy/output/test"):
             with self.subTest(path=path):
                 self.changes = f"?? {path}\0"
                 with self.assertRaisesRegex(RuntimeError, "私有文件"):
@@ -140,6 +160,51 @@ class ProgramTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "私有文件"):
             self.run_program()
         self.assertEqual(self.actions(), [])
+
+    def test_private_path_in_earlier_commit_is_checked_even_with_no_new_files(self):
+        self.changes = ""
+        self.existing = "abc existing"
+        for name in ("tools/githooks/blocklist.local.txt", "admin-ui/.env", "tools/.dev.vars.preview"):
+            self.pending = name + "\0"
+            with self.assertRaisesRegex(RuntimeError, "私有文件"):
+                self.run_program()
+        program.protect(("r2_config.example.json", "workers/r2-data-compat/config.example.jsonc", "tools/store-test-env.mjs"))
+        self.assertEqual(self.actions(), [])
+
+    def test_concurrent_same_path_staging_survives_last_check(self):
+        review = program.plan()
+        def concurrent_stage():
+            current = original()
+            self.index.write_bytes(b"user staged a different copy")
+            return current
+        original = program.plan
+        with patch.object(program, "plan", side_effect=concurrent_stage):
+            with self.assertRaisesRegex(RuntimeError, "暂存"):
+                program.commit_approved(review)
+        self.assertEqual(self.index.read_bytes(), b"user staged a different copy")
+        self.assertFalse(self.index.with_suffix(".lock").exists())
+        self.assertFalse(any(args[0] in ("commit", "push") for args, *_ in self.calls))
+
+    def test_late_exclusive_index_lock_is_never_removed_by_publisher(self):
+        review = program.plan()
+        lock = self.index.with_suffix(".lock")
+        def concurrent_lock():
+            current = original()
+            lock.write_bytes(b"someone else's lock")
+            return current
+        original = program.plan
+        with patch.object(program, "plan", side_effect=concurrent_lock):
+            with self.assertRaisesRegex(RuntimeError, "暂存"):
+                program.commit_approved(review)
+        self.assertEqual(lock.read_bytes(), b"someone else's lock")
+        self.assertEqual(self.index.read_bytes(), b"original index")
+
+    def test_temporary_index_must_match_the_reviewed_blob(self):
+        self.staged_oid = "unreviewed"
+        with self.assertRaisesRegex(RuntimeError, "确认内容"):
+            self.run_program()
+        self.assertEqual(self.index.read_bytes(), b"original index")
+        self.assertFalse(any(args[0] in ("commit", "push") for args, *_ in self.calls))
 
     def test_post_add_guard_and_post_hook_tree_check_stop_push(self):
         self.guard = True

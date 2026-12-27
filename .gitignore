@@ -61,6 +61,9 @@ docs/
 
 # 投稿后端本地开发（wrangler 本地模拟与假密钥，不进仓库）
 .dev.vars
+.dev.vars.*
+.env
+.env.*
 .wrangler/
 node_modules/
 
