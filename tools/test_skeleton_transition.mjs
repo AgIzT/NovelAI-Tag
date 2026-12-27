@@ -128,7 +128,7 @@ assert.equal(main.classList.contains('skeleton-visible'), false);
 
 const stylesSource = await readFile(new URL('../site/assets/styles.css', import.meta.url), 'utf8');
 const chipRailSkeletonHeights = [...stylesSource.matchAll(
-  /\.main\.skeleton-visible \.chip-rail:empty\{[^}]*min-height:(\d+)px/g,
+  /\.main\.skeleton-visible \.chip-rail:is\(:empty,\.intro-done \[inert\]\)\{[^}]*min-height:(\d+)px/g,
 )].map(match => Number(match[1]));
 assert.deepEqual(chipRailSkeletonHeights, [46, 46], '基础与移动端骨架 chip rail 高度必须同为 46px');
 

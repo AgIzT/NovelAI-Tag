@@ -77,6 +77,7 @@ export async function bookNavigationFixture(deps) {
     renderCodexHeader: unexpected, renderBannerIdentity: unexpected, renderArtistProfile: unexpected,
     canAnimateSwitch: unexpected, beginCodexSwitch: unexpected, cancelCodexSwitch: unexpected,
     showBookPending: unexpected, suppressBrowseStateSave: unexpected,
+    prepareIntroHeader: unexpected, yieldToInput: unexpected,
     ...deps,
   };
   const { createBookNavigation } = await atlasModule('book-navigation', inputs);

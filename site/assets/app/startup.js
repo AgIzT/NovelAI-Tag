@@ -190,6 +190,7 @@ async function openFirstView({
       const initialSeq = viewNavigation.seq + 1;
       let initialDetail, earlySearch;
       const initialOptions = {
+        intro: !resuming && !wantsFavorites && !wantsSiteSearch && !restorePosition,
         historyMode: resuming ? 'replace' : 'none', saveBrowse: false,
         onViewRendered: rendered => {
           if (rendered?.entry) initialDetail = {

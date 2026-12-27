@@ -113,8 +113,8 @@ export function createViewRenderer({ stopFavoritesLoad, reconcileCommunityBook, 
     if (!options.keepSearchInput && !firstDraft) $('#search').value = state.query;
     updateSearchClear();
     syncFavoritesView();
-    renderTree();
-    if (!state.favoritesView) renderCodexHeader({ keepIdentity });
+    renderTree({ stagedIntro: Boolean(options.takeIntroHeader) });
+    if (!state.favoritesView) renderCodexHeader({ keepIdentity, takeIntroHeader: options.takeIntroHeader });
     if (options.saveBrowse === false) suppressBrowseStateSave(2000);
     // 从另一册直接开详情时，首批直接挂目标卡周围的节点，避免先渲染页首再整批卸下。
     const initialEntry = options.transition === 'detail' && !virtualView() && state.activePath.length

@@ -13,7 +13,7 @@ import { toast } from './feedback.js';
 import { bindOutsideDismiss } from './modal.js';
 import { createSelectMenu } from './select-menu.js';
 import { animateUi, cancelUiMotion, createLoader, setRollingNumber } from './ui-motion.js';
-import { retryHead } from './codex-head.js';
+import { headAccessView, retryHead } from './codex-head.js';
 import { originalSectionsOf } from './original-capability.js';
 import { artistOf, artistPickedView, inSingleSection, styleActive } from './artist-style.js';
 import { renderArtistPickControls, renderArtistDivisionSwitch } from './artist-pick.js';
@@ -1164,7 +1164,7 @@ export function refreshSearchNavigation() {
   }
 }
 
-export function renderTree({ branches } = {}) {
+export function renderTree({ branches, stagedIntro = false } = {}) {
   if (state.favoritesView) return;
   const nav = $('#tree');
   const shouldAnimate = nav.dataset.codexId !== (state.codex?.id || '');
@@ -1185,10 +1185,13 @@ export function renderTree({ branches } = {}) {
   buildNodes(visibleTree(), nav, [], 0, branches);
   renderArtistDivisionSwitch(nav);
   if (shouldAnimate) {
-    /* 只给可见行编错峰序号——折叠子树里的行不占号，否则可见行延迟带空洞、节奏乱掉 */
-    const visibleRows = [...nav.querySelectorAll('.tree-row')].filter(row => row.offsetParent !== null);
-    visibleRows.forEach((row, i) => row.style.setProperty('--tree-i', String(Math.min(i, 18))));
-    void nav.offsetWidth;
+    // 首开时折起的侧栏是 display:none，没有可见行可编号，也没旧动画需要强制重启。
+    if (!stagedIntro || !nav.closest('.sidebar.closed:not(.is-panel-closing)')) {
+      /* 只给可见行编错峰序号——折叠子树里的行不占号，否则可见行延迟带空洞、节奏乱掉 */
+      const visibleRows = [...nav.querySelectorAll('.tree-row')].filter(row => row.offsetParent !== null);
+      visibleRows.forEach((row, i) => row.style.setProperty('--tree-i', String(Math.min(i, 18))));
+      void nav.offsetWidth;
+    }
     nav.classList.add('tree-entering');
     /* 错峰播完即摘类：之后展开折叠分类时不再带着陈旧延迟补播入场动画 */
     treeEnterTimer = window.setTimeout(() => nav.classList.remove('tree-entering'), 720);
@@ -2075,13 +2078,49 @@ export function renderBannerIdentity(c, { awaitingCover = false } = {}) {
   if (awaitingCover) banner.querySelector('.banner-cover')?.classList.add('awaiting-cover');
 }
 
-export function renderCodexHeader({ keepIdentity = false } = {}) {
+// 只预排首书的静态部分。首书还没接管页面，不能提前改 state、暴露可点的分类或写历史。
+export function prepareIntroHeader(codex, signal) {
+  if (!document.documentElement.classList.contains('intro-arm') || isBirthdayCodex(codex)) return;
+  const banner = $('#codexBanner');
+  const rail = $('#chipRail');
+  if (!banner || !rail || [banner, rail].some(el => el.hasChildNodes() || el.inert)) return;
+  const view = headAccessView(codex, isCodexLocked(codex));
+  const originalClass = banner.className;
+  const release = keep => {
+    for (const el of [banner, rail]) {
+      if (!keep) el.replaceChildren();
+      el.inert = false;
+    }
+    if (!keep) {
+      banner.className = originalClass;
+      delete banner.dataset.identity;
+    }
+  };
+  const discard = () => release(false);
+  signal.addEventListener('abort', discard, { once: true });
+  // 跳过开场时，骨架样式把还没交接的两块视为空壳，直到卡片一起就绪。
+  banner.inert = rail.inert = true;
+  fillBanner(banner, codex);
+  renderCategoryRail({ view });
+  return current => {
+    if (signal.aborted) return false;
+    // 等待期间可能切换分级。目录来自开头包的分级快照，变化时按新权限重新画。
+    const keep = current === codex && banner.dataset.identity === codex.id
+      && view.tree === visibleTree() && view.visibleCount === visibleEntryCount();
+    signal.removeEventListener('abort', discard);
+    release(keep);
+    return keep;
+  };
+}
+
+export function renderCodexHeader({ keepIdentity = false, takeIntroHeader } = {}) {
   const c = state.codex;
   const banner = $('#codexBanner');
   if (!banner) return;
   closeBannerAbout();
   document.querySelectorAll('.banner-pop').forEach(pop => pop.remove());
   syncSiteSearchHead();
+  const prepared = takeIntroHeader?.(c);
   if (state.siteSearchView) {
     banner.replaceChildren();
     banner.dataset.identity = '';
@@ -2091,17 +2130,17 @@ export function renderCodexHeader({ keepIdentity = false } = {}) {
     banner.querySelector('.banner-about-btn')?.remove();
     const fill = banner.querySelector('.bp-fill');
     if (fill) fill.style.width = `${bannerImagedPct(c)}%`;
-  } else {
+  } else if (!prepared) {
     fillBanner(banner, c);
   }
   if (!state.siteSearchView) renderBannerAbout(c, banner);
-  renderCategoryRail();
+  if (!prepared) renderCategoryRail();
   /* 结果栏只在换书时一次性淡入（renderCodexHeader 只在 loadCodex/换书渲染时调）；搜索/筛选/就地刷新的高频更新保持瞬时 */
   const resultBar = document.querySelector('.result-bar');
   if (resultBar) {
     clearTimeout(resultEnterTimer);
     resultBar.classList.remove('result-entering');
-    void resultBar.offsetWidth;
+    if (!prepared) void resultBar.offsetWidth; // 首次淡入没有上一次动画要重启
     resultBar.classList.add('result-entering');
     resultEnterTimer = window.setTimeout(() => resultBar.classList.remove('result-entering'), 420);
   }
@@ -2109,7 +2148,7 @@ export function renderCodexHeader({ keepIdentity = false } = {}) {
 
 /* 顶部横向分类轨道（chip rail）。animate=false 用于就地刷新（如收藏视图内取消收藏后重算计数），
    避免 chipIn 入场错峰在每次删收藏时重放。 */
-export function renderCategoryRail({ animate = true, reveal = true } = {}) {
+export function renderCategoryRail({ animate = true, reveal = true, view } = {}) {
   if (state.favoritesView) return;
   const rail = $('#chipRail');
   if (!rail) return;
@@ -2127,8 +2166,8 @@ export function renderCategoryRail({ animate = true, reveal = true } = {}) {
     if (!animate) chip.style.animation = 'none';
     rail.appendChild(chip);
   };
-  mkChip('全部', [], visibleEntryCount(), 'var(--accent)');
-  for (const nd of visibleTree()) {
+  mkChip('全部', [], view?.visibleCount ?? visibleEntryCount(), 'var(--accent)');
+  for (const nd of view?.tree ?? visibleTree()) {
     if (!state.allowR18g && isR18gName(nd.name)) continue;  // 隐藏 R18G/重口 胶囊
     let h = 0;
     for (const ch of nd.name) h = (h * 31 + ch.codePointAt(0)) % 360;

@@ -213,6 +213,59 @@ const uiSource = await read('app/ui.js');
 assert.match(uiSource, /const wasAllowed = state\.allowR18g;/);
 assert.match(uiSource, /refreshContentAccess\(\{ revoked: wasAllowed && !state\.allowR18g \}\)/);
 
+// 首书只预排书头。让出主线程时仍未接管输入、历史和列表，回来要重新检查这次请求。
+for (const action of ['draft', 'switch', 'revoke', 'noIntro', 'whole']) {
+  const first = { id: 'first', _head: action === 'whole' ? null : {} };
+  const next = { id: 'next' };
+  const local = { codex: null };
+  const pause = deferred();
+  const seen = [];
+  let locked = false, draft = '';
+  const nav = await bookNavigationFixture({
+    state: local, window: { scrollY: 0 }, viewNavigation: createViewNavigation(),
+    findCodexMeta: id => id === first.id ? first : next,
+    fetchCodexToShow: async meta => meta, isCodexLocked: book => locked && book === first,
+    cancelSiteSearchObservation() {}, invalidateOrganizeRequest() {}, stopFavoritesLoad() {},
+    cancelInteractiveSearch() {}, cancelCodexSwitch() {}, setLoading() {}, showSkeleton() {}, hideSkeleton() {},
+    replaceSkeleton() {}, beginSiteViewTiming() {}, tryDeferredCommunityDetail() {},
+    runCodexViewTransition: (_seq, render) => render(),
+    commitCodexView: (_seq, _options, render) => render(),
+    prepareIntroHeader(book, signal) {
+      assert.equal(book, first);
+      seen.push('prepare');
+      const discard = () => seen.push('discard');
+      signal.addEventListener('abort', discard, { once: true });
+      return () => { signal.removeEventListener('abort', discard); seen.push('claim'); };
+    },
+    yieldToInput: () => pause.promise,
+    renderCodexView(book, _seq, { options }) {
+      options.takeIntroHeader?.(book);
+      local.codex = book;
+      seen.push(book.id);
+    },
+  });
+  const pending = nav.loadCodex(first.id, {
+    intro: action !== 'noIntro',
+    activate: () => { seen.push('input:' + draft); },
+  });
+  await Promise.resolve();
+  if (action === 'whole' || action === 'noIntro') {
+    await pending;
+    assert.deepEqual(seen, ['input:', 'first']);
+    continue;
+  }
+  assert.deepEqual(seen, ['prepare']);
+  assert.equal(local.codex, null);
+  draft = 'changed';
+  if (action === 'switch') await nav.loadCodex(next.id);
+  if (action === 'revoke') locked = true;
+  pause.resolve();
+  await pending;
+  if (action === 'draft') assert.deepEqual(seen, ['prepare', 'input:changed', 'claim', 'first']);
+  if (action === 'switch') assert.deepEqual(seen, ['prepare', 'discard', 'next']);
+  if (action === 'revoke') assert.deepEqual(seen, ['prepare', 'discard']);
+}
+
 // 换书请求在撤权前启动、之后返回，无论减少动效或接力过渡都不能落地。
 for (const animated of [false, true]) {
   const response = deferred();

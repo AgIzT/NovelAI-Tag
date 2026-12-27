@@ -36,6 +36,7 @@ def check_navigation_boundaries(cdp, setup, seed_favorites, record):
     check_locked(cdp, base, fresh, seed_favorites, record)
     check_slow(cdp, fresh, record)
     check_first_drafts(cdp, base, fresh, seed_favorites, record)
+    check_intro_handoff(cdp, base, record)
     check_mobile_first_search(cdp, setup, seed_favorites, record)
     # 最后再创建两个来源的同名键，以免影响其他用例统计收藏数量。
     check_duplicate(cdp, base, fresh, record)
@@ -295,6 +296,89 @@ def check_first_drafts(cdp, base, fresh, seed_favorites, record):
             })()""")
             record('initial favorites takeover ' + ('composition' if compose else 'draft'), d,
                    d['before'] == d['after'] and d['favorites'] and d.get('route') and not d['query'])
+
+
+def check_intro_handoff(cdp, base, record):
+    # 用真实开场和合成开头包，把首书停在书头预排与原子接管之间。
+    setup = """(()=>{
+      localStorage.removeItem('fadian-motion');
+      localStorage.setItem('fadian-search-scope','codex');
+      const raw=fetch;
+      window.fetch=async (input,...rest)=>{
+        if(!String(input?.url||input).includes('/data/heads/a.json'))return raw(input,...rest);
+        const {entries,...book}=await (await raw('/data/a.json')).json();
+        const tier={members:[0,1,2,3],visible:24,hidden:0,tree:[{name:'Group',count:24,children:[]}]};
+        return Response.json({headSchema:1,id:'a',book,entries:entries.slice(0,4),tiers:{safe:tier,nsfw:tier,r18g:tier}});
+      };
+      const post=scheduler.postTask.bind(scheduler);
+      scheduler.postTask=(fn,options)=>{
+        if(window.releaseIntro||!document.getElementById('codexBanner')?.inert)return post(fn,options);
+        return new Promise(resolve=>window.releaseIntro=()=>resolve(fn()));
+      };
+      window.loadedBooks=[];
+      document.addEventListener('codex:loaded',e=>loadedBooks.push(e.detail.codex.id));
+    })()"""
+    cdp.command('Emulation.setDeviceMetricsOverride', {'width': 390, 'height': 844, 'deviceScaleFactor': 2, 'mobile': True})
+    cdp.command('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': 'no-preference'}]})
+    try:
+        with before_page(cdp, setup):
+            for action in ('skip', 'switch', 'search', 'compose', 'clear'):
+                navigate(cdp, base + '?c=a')
+                wait_for(cdp, '!!window.releaseIntro', 'intro header staged')
+                value = cdp.eval("""(async action=>{
+                  const {state:s}=await import('/assets/app/state.js'), $=id=>document.getElementById(id);
+                  const next=()=>new Promise(requestAnimationFrame), wait=async ok=>{
+                    const end=performance.now()+4000;while(!ok()&&performance.now()<end)await next();
+                  };
+                  const staged=!s.codex&&!s.list.length&&!loadedBooks.length&&$('codexBanner').inert&&$('chipRail').inert;
+                  window.dispatchEvent(new KeyboardEvent('keydown',{key:'Shift'}));
+                  await next();
+                  const placeholder=el=>el.inert&&el.offsetHeight>0&&getComputedStyle(el,'::before').content==='""'&&
+                    [...el.children].every(child=>getComputedStyle(child).display==='none');
+                  const covered=!$('introStage')&&!$('skeletonGrid').hidden&&$('skeletonGrid').getBoundingClientRect().height>0&&
+                    placeholder($('codexBanner'))&&placeholder($('chipRail'));
+                  const field=$('search'),type=(text,isComposing=false)=>{
+                    field.value=text;field.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing}));
+                  };
+                  if(action==='switch'){
+                    $('codexBtn').click();
+                    $('codexMenu').querySelector('.codex-item[data-id="b"]').click();
+                    await wait(()=>s.codex?.id==='b');
+                  }else if(action!=='skip'){
+                    $('mobileSearchBtn').click();await next();
+                    if(action==='compose'){
+                      field.dispatchEvent(new CompositionEvent('compositionstart'));type('拼音',true);
+                    }else{
+                      type('dog');field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+                      if(action==='clear')$('searchClear').click();
+                      else type('cat');
+                      await new Promise(r=>setTimeout(r,240));
+                    }
+                  }
+                  releaseIntro();
+                  await (await import('/assets/app.js')).init();
+                  await wait(()=>s.codex&&!s.codex._head);
+                  const composed=action!=='compose'||(field.value==='拼音'&&!s.query);
+                  if(action==='compose'){
+                    field.value='cat';field.dispatchEvent(new CompositionEvent('compositionend'));
+                  }
+                  const searching=action==='search'||action==='compose';
+                  await wait(()=>!s.codex?._head&&s.list.length===(searching?12:24)&&$('skeletonGrid').hidden);
+                  return {staged,covered,composed,book:s.codex?.id,route:history.state?.route?.codex,
+                    loaded:[...new Set(loadedBooks)],draft:field.value,query:s.query,urlQuery:history.state?.route?.q,size:s.list.length,
+                    mounted:!!$('masonry').querySelector('.card')&&$('skeletonGrid').hidden,
+                    unlocked:!$('chipRail').inert&&!$('codexBanner').inert&&!$('masonry').inert,
+                    identity:$('codexBanner').dataset.identity,complete:!s.codex?._head};
+                })(""" + json.dumps(action) + """)""")
+                book = 'b' if action == 'switch' else 'a'
+                query = 'cat' if action in ('search', 'compose') else ''
+                record('intro handoff ' + action, value, value == {
+                    'staged': True, 'covered': True, 'composed': True, 'book': book, 'route': book,
+                    'loaded': [book], 'draft': query, 'query': query, 'urlQuery': query, 'size': 12 if query else 24,
+                    'mounted': True, 'unlocked': True, 'identity': book, 'complete': True,
+                })
+    finally:
+        cdp.command('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}]})
 
 
 def check_mobile_first_search(cdp, setup, seed_favorites, record):

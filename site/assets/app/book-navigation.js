@@ -3,6 +3,7 @@ import { $ } from './utils.js';
 import { cancelSiteSearchObservation, beginSiteViewTiming } from './site-analytics.js';
 import { setLoading, showSkeleton, hideSkeleton, replaceSkeleton, toast } from './feedback.js';
 import { viewNavigation } from './view-navigation.js';
+import { yieldToInput } from './view-work.js';
 import { isCodexLocked, firstUnlockedCodex, showNsfwLockedHint } from './access.js';
 import { findCodexMeta } from './data.js';
 import { COMMUNITY_CODEX_ID } from './community-codex.js';
@@ -17,7 +18,7 @@ import { setBrowsePath, setReturnPath } from './browse-state.js';
 import { replaceBrowseBook } from './view-state.js';
 import { codexPickerTitle, commitCodexView, runCodexViewTransition, tryDeferredCommunityDetail, setOnlyFavControl, syncViewIdentity } from './view-render.js';
 import { accessibleEntries, invalidateAccessViewMemo } from './access-view.js';
-import { updateCodexPickerState, renderTree, renderCodexHeader, renderBannerIdentity } from './codex-ui.js';
+import { updateCodexPickerState, renderTree, prepareIntroHeader, renderCodexHeader, renderBannerIdentity } from './codex-ui.js';
 import { renderArtistProfile } from './artist-style-ui.js';
 import { canAnimateSwitch, beginCodexSwitch, cancelCodexSwitch, showBookPending } from './codex-switch.js';
 import { suppressBrowseStateSave } from './history.js';
@@ -110,10 +111,20 @@ export function createBookNavigation({
         options = { ...options, prepared };
       }
       controller.signal.throwIfAborted();
-      if (!request.current() || isCodexLocked(meta) || isCodexLocked(codex)) return;
+      const current = () => request.current() && !isCodexLocked(meta) && !isCodexLocked(codex);
+      if (!current()) return;
+      // 合拢的开场下先排书头。跳过时仍有骨架，改选、组字和输入沿用首书未到时的处理。
+      if (options.intro && !state.codex && codex._head) {
+        const takeIntroHeader = prepareIntroHeader(codex, controller.signal);
+        if (takeIntroHeader) {
+          showSkeleton(seq, { delay: 0, minVisible: 0 });
+          await yieldToInput(controller.signal);
+          if (!current()) return;
+          options = { ...options, takeIntroHeader };
+        }
+      }
       clearTimeout(timeout);
       const sampled = dismiss();
-      const current = () => request.current() && !isCodexLocked(meta) && !isCodexLocked(codex);
       const render = (keepIdentity = false) => {
         // 转场等待期间仍能改选。用户的首屏输入、搜索范围和旧搜索任务都只在确定落地时接管。
         if (!current()) return false;

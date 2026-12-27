@@ -866,36 +866,38 @@ body.dark .codex-door-wrap{border-color:rgba(255,255,255,.1)}
 .main.skeleton-visible.is-restoring-search :is(.masonry,.result-bar,.empty){
   visibility:hidden;max-height:0;overflow:hidden;
 }
-.main.skeleton-visible .codex-banner:not(:empty),
-.main.skeleton-visible .chip-rail:not(:empty),
+/* 首书预排时仍在幕布下正常布局。中途跳过才隐藏未交接的内容，沿用空书头的骨架。 */
+.intro-done .main.skeleton-visible :is(.codex-banner,.chip-rail)[inert] > *{display:none}
+.main.skeleton-visible .codex-banner:not(:empty,[inert]),
+.main.skeleton-visible .chip-rail:not(:empty,[inert]),
 .main.skeleton-visible .result-bar{
   opacity:.72;
 }
 .main.skeleton-visible .codex-banner:empty{
   display:flex;   /* 高度交给 .codex-banner 的 min-height 地板，与成品恒等 */
 }
-.main.skeleton-visible .codex-banner:empty::before,
-.main.skeleton-visible .codex-banner:empty::after,
-.main.skeleton-visible .chip-rail:empty::before{
+.main.skeleton-visible .codex-banner:is(:empty,.intro-done [inert])::before,
+.main.skeleton-visible .codex-banner:is(:empty,.intro-done [inert])::after,
+.main.skeleton-visible .chip-rail:is(:empty,.intro-done [inert])::before{
   content:"";display:block;animation:skeletonPulse 1.28s ease-in-out infinite;
 }
-.main.skeleton-visible .codex-banner:empty::before{
+.main.skeleton-visible .codex-banner:is(:empty,.intro-done [inert])::before{
   flex:none;width:84px;height:112px;border-radius:10px;
   background:linear-gradient(90deg,var(--tagbg),var(--tagbg-hover),var(--tagbg));
 }
-.main.skeleton-visible .codex-banner:empty::after{
+.main.skeleton-visible .codex-banner:is(:empty,.intro-done [inert])::after{
   flex:1;min-width:0;height:50px;border-radius:12px;
   background:
     linear-gradient(90deg,var(--tagbg),var(--tagbg-hover),var(--tagbg)) 0 0/42% 16px no-repeat,
     linear-gradient(90deg,var(--tagbg),var(--tagbg-hover),var(--tagbg)) 0 26px/70% 10px no-repeat,
     linear-gradient(90deg,var(--tagbg),var(--tagbg-hover),var(--tagbg)) 0 42px/58% 8px no-repeat;
 }
-.main.skeleton-visible .chip-rail:empty{
+.main.skeleton-visible .chip-rail:is(:empty,.intro-done [inert]){
   /* 46px = 实测成品高度（375px 46 / 1280px 44）。原来占 37 会在胶囊渲染出来时长高 7~9px，
      把下面的 #masonry 整体推一下——RUM 里 #masonry 是最大 CLS 来源，它本身不动，是被上面顶的。 */
   display:flex;min-height:46px;overflow:hidden;
 }
-.main.skeleton-visible .chip-rail:empty::before{
+.main.skeleton-visible .chip-rail:is(:empty,.intro-done [inert])::before{
   flex:none;width:78px;height:31px;border-radius:999px;
   background:var(--tagbg);
   box-shadow:90px 0 0 var(--tagbg-hover),180px 0 0 var(--tagbg),272px 0 0 var(--tagbg-hover);
@@ -1983,9 +1985,9 @@ body.density-compact .hide-card-btn svg{width:14px;height:14px}
   }
   .more-menu,.codex-menu,.banner-pop,.card-img-wrap.is-loading::before,.card-img-wrap.is-handoff::before,.card.copied,
   .skeleton-thumb,.skeleton-line,
-  .main.skeleton-visible .codex-banner:empty::before,
-  .main.skeleton-visible .codex-banner:empty::after,
-  .main.skeleton-visible .chip-rail:empty::before,
+  .main.skeleton-visible .codex-banner:is(:empty,.intro-done [inert])::before,
+  .main.skeleton-visible .codex-banner:is(:empty,.intro-done [inert])::after,
+  .main.skeleton-visible .chip-rail:is(:empty,.intro-done [inert])::before,
   .topbar,.sidebar,.main,.float-actions,
   .banner-cover,.banner-info,.banner-about-btn{animation:none}
   ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}
@@ -4151,8 +4153,8 @@ a.lightbox-credit:hover{text-decoration:underline}
   /* meta 锁单行：作者名长短不一时也不换行，保证全法典横幅同高 */
   .banner-meta{flex-wrap:nowrap;overflow:hidden}
   .banner-meta .data-pill{flex:none}
-  .main.skeleton-visible .codex-banner:empty::before{width:48px;height:64px;border-radius:9px}
-  .main.skeleton-visible .codex-banner:empty::after{
+  .main.skeleton-visible .codex-banner:is(:empty,.intro-done [inert])::before{width:48px;height:64px;border-radius:9px}
+  .main.skeleton-visible .codex-banner:is(:empty,.intro-done [inert])::after{
     height:38px;
     background:
       linear-gradient(90deg,var(--tagbg),var(--tagbg-hover),var(--tagbg)) 0 1px/54% 14px no-repeat,
@@ -4184,8 +4186,8 @@ a.lightbox-credit:hover{text-decoration:underline}
   }
   /* 浅色档有页面光晕：白色蒙层静止时会切出一条白带，吸顶压到图片上才需要它（.is-stuck 见 ui.js） */
   body:not(.dark) .chip-rail:not(.is-stuck){background:transparent;border-bottom-color:transparent}
-  .main.skeleton-visible .chip-rail:empty{min-height:46px}
-  .main.skeleton-visible .chip-rail:empty::before{
+  .main.skeleton-visible .chip-rail:is(:empty,.intro-done [inert]){min-height:46px}
+  .main.skeleton-visible .chip-rail:is(:empty,.intro-done [inert])::before{
     width:70px;height:29px;
     box-shadow:82px 0 0 var(--tagbg-hover),164px 0 0 var(--tagbg),246px 0 0 var(--tagbg-hover);
   }
