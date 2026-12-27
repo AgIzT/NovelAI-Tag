@@ -257,19 +257,31 @@ export function libraryKeys(library) {
   return (library?.items || []).map(item => item.key);
 }
 
-export function migrateV1Favorites(atlasKeys = [], { codexes = [], now = new Date(), libraryId } = {}) {
-  if (isRecord(atlasKeys) && atlasKeys.version === 2) return normalizeLibrary(atlasKeys, { codexes, now });
-  return normalizeLibrary({
-    libraryId, updatedAt: iso(now),
-    items: [...atlasKeys].map(key => ({ key, addedAt: null, importedAt: iso(now), note: '' })),
-  }, { codexes, now });
+// V1 只记录身份。容量紧张时不补这次生成的逐项导入时间，已有的时间和备注原样保留。
+function fitLegacyDates(library, existing) {
+  if (!library.items.length) return library;
+  const candidate = { ...library, migratedFrom: 'v1', communityMigrated: true, folders: [...library.folders] };
+  seedPresetFolders(candidate);
+  if (bytes(candidate) > FAVORITES_LIBRARY_LIMITS.maxBytes) {
+    for (const item of library.items) if (!existing?.has(item.key)) delete item.importedAt;
+  }
+  return library;
 }
 
-export function mergeCommunityFavorites(library, communityIds = [], { codexes = [], now = new Date() } = {}) {
+export function migrateV1Favorites(atlasKeys = [], { codexes = [], now = new Date(), libraryId } = {}) {
+  if (isRecord(atlasKeys) && atlasKeys.version === 2) return normalizeLibrary(atlasKeys, { codexes, now });
+  return fitLegacyDates(normalizeLibrary({
+    libraryId, updatedAt: iso(now),
+    items: [...atlasKeys].map(key => ({ key, addedAt: null, importedAt: iso(now), note: '' })),
+  }, { codexes, now }));
+}
+
+export function mergeCommunityFavorites(library, communityIds = [], { codexes = [], now = new Date(), freshV1 = false } = {}) {
   const existing = new Set(libraryKeys(library));
   const items = communityFavoriteKeys(communityIds).filter(key => !existing.has(key))
     .map(key => ({ key, addedAt: null, importedAt: iso(now), note: '' }));
-  return normalizeLibrary({ ...library, items: [...library.items, ...items] }, { codexes, now });
+  const merged = normalizeLibrary({ ...library, items: [...library.items, ...items] }, { codexes, now });
+  return items.length ? fitLegacyDates(merged, freshV1 ? null : existing) : merged;
 }
 
 function unifiedBackup(backup, codexes) {
@@ -567,6 +579,7 @@ export function createLibraryRestorePlan({
   }
   // 本地迁移记账属于当前设备；导入旧备份不能使旧键再次参与自动迁移。
   if (current.communityMigrated) nextLibrary.communityMigrated = true;
+  if (backup.version === 1) fitLegacyDates(nextLibrary, new Set(keys));
   // 文件能读不等于合并后能写。预览和锁内重算均检查完整候选库（含离线保留项），
   // 只淘汰可再生成的快照。两种模式分别判断，合并超限不能自动改为覆盖。
   if (trimLibraryToBudget(nextLibrary).overBudget) {

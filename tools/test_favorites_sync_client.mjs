@@ -965,13 +965,19 @@ for (const count of [5, 99, 100]) {
   sync.stop();
 }
 
-// 大批量：首次合并 2000 条分批上传，再全部拉回另一台设备。
+// 大批量：首次合并 2000 条分批上传，再全部拉回已关联设备。首联写入失败见 test_favorites_link_capacity。
 {
   const bulkEnv = makeAccountEnv();
   const bulkAccount = await signInAs(bulkEnv, 'bulk@example.com');
   const a = await device(bulkEnv, bulkAccount);
   const b = await device(bulkEnv, { ...bulkAccount, cookie: (await signInAs(bulkEnv, 'bulk@example.com')).cookie });
-  await a.edit(draft => { for (let i = 0; i < 2000; i += 1) core.addLibraryItem(draft, `alpha:bulk-${i}`, { codexes }); });
+  await confirmMerge(b.sync, bulkAccount.userId);
+  const beforePull = readMirror(b.storage).cursor;
+  await a.edit(draft => {
+    for (let i = 0; i < 2000; i += 1) core.addLibraryItem(draft, `alpha:bulk-${i}`, { codexes });
+    // 两整页收藏，最后一页还有归属，确保只有最后一次更新交给界面收尾。
+    core.setFolderMembership(draft, ['alpha:bulk-1999'], draft.folders[0].id, true);
+  });
   const progress = [];
   const stopProgress = a.sync.subscribe(status => { if (status.progress) progress.push(status.progress); });
   await confirmMerge(a.sync, bulkAccount.userId);
@@ -983,13 +989,14 @@ for (const count of [5, 99, 100]) {
   const pages = [];
   const stopWatching = b.library.subscribeLibrary((doc, meta) => pages.push([doc.items.length, meta.source, meta.more]));
   b.storage.failKey = core.FAVORITES_LIBRARY_STORAGE_KEY;
-  await confirmMerge(b.sync, bulkAccount.userId);
+  await b.sync.syncNow();
   assert.equal(b.sync.status().error?.code, 'QUOTA');
-  assert.equal(readMirror(b.storage).cursor, 0, '写入失败不能确认云端页');
+  assert.equal(readMirror(b.storage).cursor, beforePull, '写入失败不能确认云端页');
   assert.deepEqual(pages, [], '失败不得触发界面更新');
   b.storage.failKey = '';
   await b.sync.syncNow();
   assert.equal(b.snapshot().items.length, 2000);
+  assert.deepEqual(b.pairs(), ['alpha:bulk-1999@角色']);
   assert.deepEqual(pages[0].slice(1), ['cloud', true]);
   assert.deepEqual(pages.at(-1), [2000, 'cloud', false]);
   const settled = b.snapshot();

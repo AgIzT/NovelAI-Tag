@@ -11,13 +11,14 @@ const host = useAccount();
 const { model } = host;
 const mode = ref('merge'), working = ref(false), error = ref('');
 const cloud = computed(() => mode.value === 'cloud');
+const capacity = computed(() => cloud.value ? preview.value.cloudError : preview.value.mergeError);
 const percent = computed(() => {
   const progress = model.value.status.progress;
   return progress?.total ? Math.round(100 * progress.done / progress.total) : 0;
 });
 
 async function confirm() {
-  if (working.value || !account.current()) return;
+  if (working.value || capacity.value || !account.current()) return;
   working.value = true;
   error.value = '';
   host.lock(true);
@@ -25,9 +26,13 @@ async function confirm() {
     await host.sync.link({ userId: account.id, mode: mode.value, preview: preview.value });
     if (!host.current() || !account.current()) return;
     const status = host.sync.status();
-    if (status.state !== 'idle' || status.rejected) {
+    if (status.state !== 'idle' || status.rejected || status.pending || status.error) {
       // 关联已成功时，等待续传或重试都在概览显示。不能再次覆盖、清空镜像或提前报完成。
-      if (host.sync.isLinked(account.id)) { host.account('overview'); return; }
+      if (host.sync.isLinked(account.id)) {
+        host.account('overview');
+        if (status.error?.code === 'LONG_NOTE') toast(status.error.message, '!');
+        return;
+      }
       throw Error(status.error?.message || '同步没完成，重试一次');
     }
     host.close();
@@ -55,9 +60,6 @@ async function confirm() {
       <div class="merge-stat"><dt>云端账号</dt><dd>{{ preview.cloud }} 条</dd><small>{{ preview.cloudFolders }} 个收藏夹</small></div>
       <div class="merge-stat is-result"><dt>合并后预计</dt><dd>{{ preview.merged }} 条</dd><small>{{ preview.mergedFolders }} 个夹 · 重合 {{ preview.overlap }} 条</small></div>
     </dl>
-    <p v-if="!cloud && preview.mergedFolders > 100" role="alert" class="inline-error">
-      合并后超过 100 个收藏夹。请先导出备份，减少收藏夹后再合并。
-    </p>
     <div class="radio-cards" role="radiogroup" aria-label="同步方式">
       <label class="radio-card">
         <input v-model="mode" :disabled="working" type="radio" name="accountMergeMode" value="merge" />
@@ -68,6 +70,8 @@ async function confirm() {
         <div><b>用云端覆盖本机</b><small>放弃当前浏览器里未同步的 {{ preview.localOnly }} 条收藏。</small></div>
       </label>
     </div>
+    <p v-if="capacity" role="alert" class="inline-error">{{ cloud ? '云端收藏' : '合并后' }}{{ capacity.message }}</p>
+    <p v-else-if="!cloud && preview.longNotes" role="status">合并后有 {{ preview.longNotes }} 条超长备注仅保存在本机，收藏和归类仍会同步。</p>
     <div class="guard-box" data-replace-warn :hidden="!cloud">
       <b>确认放弃本机独有的 {{ preview.localOnly }} 条收藏？</b>
       <span v-if="preview.changedNotes">另有 {{ preview.changedNotes }} 条重合收藏的本机备注将被替换。</span>
@@ -84,7 +88,7 @@ async function confirm() {
   <footer class="acct-modal-foot">
     <button class="panel-action is-ghost" type="button" data-export :disabled="working" @click="host.backup">先导出本机 JSON</button>
     <ActionButton class="panel-action" :class="cloud ? 'is-danger' : 'is-primary'" data-confirm :busy="working"
-      :disabled="!cloud && preview.mergedFolders > 100" @click="confirm">
+      :disabled="!!capacity" @click="confirm">
       {{ cloud ? '确认用云端覆盖' : '合并并开启同步' }}
     </ActionButton>
   </footer>

@@ -50,7 +50,9 @@ const MESSAGES = Object.freeze({
   INCOMPLETE: '部分收藏改动未获云端确认，仍保存在本机。请重试同步',
   RATE_LIMITED: '收藏同步请求过多，未完成的改动仍在本机，稍后重试',
   LOCKED: '另一个标签页正在同步收藏，稍后重试',
-  FOLDER_LIMIT: '两端合计超过 100 个收藏夹，原有收藏仍在本机。请先导出备份，减少收藏夹后重试',
+  FOLDER_LIMIT: '超过 100 个收藏夹，原有收藏仍在本机。请先导出备份，减少收藏夹后重试',
+  TOO_MANY_ITEMS: `超过本机收藏的 ${FAVORITES_LIBRARY_LIMITS.maxItems} 条上限。请先导出备份，减少收藏后重试`,
+  LIBRARY_TOO_LARGE: '超过本机收藏的 2 MB 上限。请先导出备份，减少收藏、归类或缩短备注后重试',
   LIBRARY: '收藏没同步：收藏数据没能写入，刷新页面后重试',
   SERVER: '收藏没同步：同步服务暂时出错，过一会儿重试',
 });
@@ -269,16 +271,6 @@ function resolveDeletedFolder(library, index, folder) {
   } else {
     adoptFolderId(library, index, folder, 'fd_' + newLibraryId());
   }
-}
-
-function mergedFolderCount(local, cloud, deletedFolders) {
-  const ids = new Set(cloud.folders.map(folder => folder.id));
-  const names = new Set(cloud.folders.map(folder => folder.name));
-  for (const folder of local.folders) {
-    if (ids.has(folder.id) || (deletedFolders.has(folder.id) && unusedPreset(local, folder))) continue;
-    names.add(folder.name);
-  }
-  return names.size;
 }
 
 /* ---- 应用云端变化 ---- */
@@ -693,6 +685,9 @@ export function createFavoritesSync({
       return plan;
     }, { isolateOnFailure });
     if (outcome.error instanceof FavoritesSyncError) throw outcome.error;
+    if (outcome.overBudget) throw new FavoritesSyncError('LIBRARY_TOO_LARGE');
+    if (outcome.error?.code === 'TOO_MANY_ITEMS') throw new FavoritesSyncError('TOO_MANY_ITEMS');
+    if (outcome.error?.code === 'TOO_MANY_FOLDERS') throw new FavoritesSyncError('FOLDER_LIMIT');
     if (!outcome.ok) throw new FavoritesSyncError(outcome.reason === 'quota' ? 'QUOTA' : 'LIBRARY');
     // 放锁后先核对本次写入的身份，不能把另一页刚切换的会话当成本次结果。
     task.scope = expectedScope;
@@ -1069,31 +1064,65 @@ export function createFavoritesSync({
     networkTarget?.removeEventListener?.('offline', onOffline);
   }
 
-  // 拉一遍整份云端收藏，只用来算数字，不写任何东西。
+  // 首次关联先读完整云端，不写本机。保留原页中的删除标记与序号，合并沿用增量拉取的规则。
   async function fetchCloud(task) {
-    let mirror = emptyMirror(task.id);
-    const deletedFolders = new Set();
-    const cloud = { ...await snapshotLibrary(), items: [], folders: [], memberships: [] };
+    const { librarySnapshot, prepareAccountLibrary } = await libraryStore();
+    const mirror = emptyMirror(task.id), pages = [];
+    const cloud = { ...librarySnapshot(), items: [], folders: [], memberships: [] };
     delete cloud.presetsSeeded;
-    for (let pages = 0; pages < MAX_PAGES; pages += 1) {
+    while (pages.length < MAX_PAGES) {
       const page = await api(task, URLS.pull, { since: mirror.cursor, generation: mirror.generation });
       checkTask(task);
       if (page.conflict) throw new FavoritesSyncError('SERVER');
-      for (const row of page.folders || []) if (row.deleted) deletedFolders.add(row.id);
+      pages.push(page);
       applyPage(cloud, mirror, page);
-      if (!page.more) return { cloud, mirror, deletedFolders };
+      if (!page.more) return { cloud, mirror, pages, prepareAccountLibrary };
     }
     throw new FavoritesSyncError('SERVER');
   }
 
-  function linkPreview(task, local, cloud, mirror, loss, deletedFolders) {
+  function linkCandidate(draft, { cloud, mirror, pages }, mode) {
+    if (mode === 'merge') {
+      const merged = emptyMirror(mirror.userId);
+      for (const page of pages) applyPage(draft, merged, page);
+      return { next: draft, mirror: merged };
+    }
+    draft.items = cloud.items;
+    draft.folders = orderedFolders(cloud).map((folder, order) => ({ ...folder, order }));
+    draft.memberships = cloud.memberships;
+    if (Number(mirror.presetsSeeded) > (Number(draft.presetsSeeded) || 0)) draft.presetsSeeded = mirror.presetsSeeded;
+    return { next: draft, mirror };
+  }
+
+  function assessCandidate(next, prepare) {
+    try {
+      const { library, budget } = prepare(next);
+      return { code: budget.overBudget ? 'LIBRARY_TOO_LARGE' : '',
+        longNotes: library.items.filter(item => item.note?.length > MAX_NOTE).length };
+    } catch (error) {
+      if (error.code === 'TOO_MANY_FOLDERS') return { code: 'FOLDER_LIMIT' };
+      if (error.code === 'TOO_MANY_ITEMS') return { code: 'TOO_MANY_ITEMS' };
+      throw error;
+    }
+  }
+
+  function linkPreview(task, local, remote, loss) {
+    const { cloud, mirror, prepareAccountLibrary } = remote;
+    const draft = { ...local, items: local.items.map(item => ({ ...item })), folders: local.folders.map(folder => ({ ...folder })),
+      memberships: local.memberships.map(row => ({ ...row })) };
+    const combined = linkCandidate(draft, remote, 'merge').next;
+    const merge = assessCandidate(combined, prepareAccountLibrary);
+    const replace = assessCandidate(linkCandidate({ ...local }, remote, 'cloud').next, prepareAccountLibrary);
     const keys = new Set([...local.items.map(item => item.key), ...cloud.items.map(item => item.key)]);
     const notes = new Map(cloud.items.map(item => [item.key, item.note]));
     const preview = Object.freeze({
       local: local.items.length, cloud: cloud.items.length, merged: keys.size,
       overlap: local.items.length + cloud.items.length - keys.size, localOnly: keys.size - cloud.items.length,
       localFolders: local.folders.length, cloudFolders: cloud.folders.length,
-      mergedFolders: mergedFolderCount(local, cloud, deletedFolders),
+      mergedFolders: combined.folders.length,
+      ...(merge.code && { mergeError: { code: merge.code, message: MESSAGES[merge.code] } }),
+      ...(replace.code && { cloudError: { code: replace.code, message: MESSAGES[replace.code] } }),
+      ...(merge.longNotes && { longNotes: merge.longNotes }),
       changedNotes: local.items.filter(item => item.note && notes.has(item.key) && notes.get(item.key) !== item.note).length,
     });
     reviews.set(preview, { id: task.id, signal: task.signal, cursor: mirror.cursor, generation: mirror.generation,
@@ -1109,8 +1138,8 @@ export function createFavoritesSync({
     const { owner, raw } = activeAccount(getStorage(), local);
     if (owner && owner !== id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
     task.scope = raw;
-    const { cloud, mirror, deletedFolders } = await fetchCloud(task);
-    return linkPreview(task, local, cloud, mirror, createReplaceReview({ currentLibrary: local, nextLibrary: cloud }), deletedFolders);
+    const remote = await fetchCloud(task);
+    return linkPreview(task, local, remote, createReplaceReview({ currentLibrary: local, nextLibrary: remote.cloud }));
   }
 
   // mode 'merge'：本机和云端取并集；'cloud'：本机收藏换成云端那份（界面应先让用户导出备份）。
@@ -1124,7 +1153,8 @@ export function createFavoritesSync({
     const review = reviews.get(preview);
     if (review && (review.id !== id || review.signal !== task.signal)) throw new FavoritesSyncError('ACCOUNT_CHANGED');
     task.scope = review?.scope ?? null;
-    const { cloud, mirror, deletedFolders } = await fetchCloud(task);
+    const remote = await fetchCloud(task);
+    const { cloud, mirror } = remote;
     await changeAccount(task, (draft, storage) => {
       const { owner } = activeAccount(storage, draft);
       if (owner && owner !== id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
@@ -1133,20 +1163,12 @@ export function createFavoritesSync({
       if (!review || review.cursor !== mirror.cursor || review.generation !== mirror.generation
           || review.loss !== loss || review.local !== libraryReview(draft)) {
         const error = new FavoritesSyncError('REPLACE_PLAN_CHANGED', '本机或云端收藏已变化，请核对更新后的同步范围，再确认一次。');
-        error.preview = linkPreview(task, draft, cloud, mirror, loss, deletedFolders);
+        error.preview = linkPreview(task, draft, remote, loss);
         throw error;
       }
-      if (mode === 'merge') {
-        if (mergedFolderCount(draft, cloud, deletedFolders) > FAVORITES_LIBRARY_LIMITS.maxFolders) {
-          throw new FavoritesSyncError('FOLDER_LIMIT');
-        }
-        return { writes: accountWrites(id, draft, emptyMirror(id)) };
-      }
-      draft.items = cloud.items;
-      draft.folders = orderedFolders(cloud).map((folder, order) => ({ ...folder, order }));
-      draft.memberships = cloud.memberships;
-      if (Number(mirror.presetsSeeded) > (Number(draft.presetsSeeded) || 0)) draft.presetsSeeded = mirror.presetsSeeded;
-      return { next: draft, writes: accountWrites(id, draft, mirror) };
+      // 完整候选库、云端游标和账号归属必须一起通过容量检查和回读。失败时仍可改选另一种方式。
+      const candidate = linkCandidate(draft, remote, mode);
+      return { next: candidate.next, writes: accountWrites(id, candidate.next, candidate.mirror) };
     });
     userId = id;
     setState({ userId: id });

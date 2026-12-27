@@ -154,12 +154,12 @@ export function createLibraryStore({
     };
     return migrateV1Favorites(readStoredFavorites(atlasOnly, codexes).atlasKeys, { codexes });
   }
-  function migrateCommunity(storage, next, codexes) {
+  function migrateCommunity(storage, next, codexes, freshV1 = false) {
     const recorded = storage.getItem(COMMUNITY_MIGRATION_STORAGE_KEY) === '1';
     if (next.communityMigrated) return { next, communityMigration: false, markerMigration: !recorded };
     const keys = recorded
       ? [] : readLegacyCommunityFavorites(storage);
-    next = mergeCommunityFavorites(next, keys.map(key => key.slice('community:'.length)), { codexes });
+    next = mergeCommunityFavorites(next, keys.map(key => key.slice('community:'.length)), { codexes, freshV1 });
     next.communityMigrated = true;
     return { next, communityMigration: !recorded };
   }
@@ -282,7 +282,7 @@ export function createLibraryStore({
       const next = initialized ? normalizeLibrary({
         libraryId: current?.libraryId, items: [], folders: [], memberships: [], communityMigrated: true,
       }, { codexes }) : readV1(storage, codexes);
-      return { ok: true, ...migrateCommunity(storage, next, codexes), migration: !initialized };
+      return { ok: true, ...migrateCommunity(storage, next, codexes, !initialized), migration: !initialized };
     } catch (error) {
       return { ok: false, reason: error instanceof FavoritesLibraryError || error?.code === 'CORRUPT' ? 'corrupt' : 'storage', error };
     }
@@ -424,6 +424,11 @@ export function createLibraryStore({
     accountBlocked = false;
     adopt(read.next, { changed: 'all', source });
   }
+  // 首次关联预览和写入都使用当前书目的身份映射、迁移标志和同一份本机容量预算。
+  function prepareAccountLibrary(next, codexes = codexIndex()) {
+    const library = normalizeLibrary({ ...next, migratedFrom: 'v1', communityMigrated: true }, { codexes, strictKeys: true });
+    return { library, budget: trimLibraryToBudget(library) };
+  }
   // 切换账号与首次关联共用收藏写锁。先读完整旧库，按同一事务保存待传进度、切库、
   // 更新旧版镜像，最后写传播信号。中途故障恢复之前的字节，不发布部分切换。
   async function changeLibraryAccount(prepare, { isolateOnFailure = false } = {}) {
@@ -440,9 +445,10 @@ export function createLibraryStore({
       }
       let library = read.next;
       if (next) {
-        library = normalizeLibrary({ ...next, migratedFrom: 'v1', communityMigrated: true }, { codexes, strictKeys: true });
-        const budget = trimLibraryToBudget(library);
-        if (budget.overBudget) return { ok: false, reason: 'quota' };
+        const prepared = prepareAccountLibrary(next, codexes);
+        library = prepared.library;
+        const { budget } = prepared;
+        if (budget.overBudget) return { ok: false, reason: 'quota', overBudget: true };
         writes.push({ key: LIBRARY_STORAGE_KEY, value: budget.json },
           { key: ATLAS_FAVORITES_STORAGE_KEY, value: JSON.stringify(libraryKeys(library)) },
           { key: COMMUNITY_MIGRATION_STORAGE_KEY, value: '1' });
@@ -502,7 +508,7 @@ export function createLibraryStore({
     if (initialized) reloadFromStorage('codexes');
   }
   return { setLibraryStoreActions, ensureLibrary, librarySnapshot, commitLibrary, subscribeLibrary, setupLibraryStore,
-    refreshLibraryCodexes, changeLibraryAccount, hideAccountLibrary };
+    refreshLibraryCodexes, prepareAccountLibrary, changeLibraryAccount, hideAccountLibrary };
 }
 
 const store = createLibraryStore({
@@ -512,6 +518,7 @@ export const setLibraryStoreActions = store.setLibraryStoreActions;
 export const ensureLibrary = store.ensureLibrary;
 export const librarySnapshot = store.librarySnapshot;
 export const commitLibrary = store.commitLibrary;
+export const prepareAccountLibrary = store.prepareAccountLibrary;
 export const changeLibraryAccount = store.changeLibraryAccount;
 export const hideAccountLibrary = store.hideAccountLibrary;
 export const subscribeLibrary = store.subscribeLibrary;

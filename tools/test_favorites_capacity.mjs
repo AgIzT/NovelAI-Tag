@@ -84,6 +84,40 @@ for (const count of [9000, 18000, maxItems]) {
   console.log('JSON', { count, bytes, size });
 }
 
+// V1 没有逐项时间。首次转换不应因系统补出的时间戳卡死，已在 V2 中的真实元数据要保留。
+{
+  const keys = Array.from({ length: maxItems }, (_, i) => 'alpha:' + String(i).padStart(5, '0'));
+  const legacy = memory();
+  legacy.setItem(core.ATLAS_FAVORITES_STORAGE_KEY, JSON.stringify(keys));
+  const source = open(legacy);
+  assert.ok((await source.ensureLibrary({ silent: true })).ok, '原有 3 万条旧收藏能完成首次迁移');
+  const migrated = source.librarySnapshot();
+  assert.deepEqual(library.libraryKeys(migrated), keys);
+  assert.ok(migrated.presetsSeeded && migrated.communityMigrated && migrated.migratedFrom === 'v1');
+  assert.ok(Buffer.byteLength(legacy.getItem(key)) <= maxBytes);
+  const exported = backupStore.serializeLibraryFavorites({ library: migrated });
+  assert.deepEqual(library.libraryKeys(library.parseLibraryBackup(exported).library), keys);
+
+  const v1 = JSON.stringify(core.createFavoritesBackup({ atlasKeys: keys, exportedAt: now }));
+  const backup = library.parseLibraryBackup(v1);
+  const other = memory();
+  other.setItem(key, JSON.stringify(library.normalizeLibrary({
+    libraryId: 'previous', migratedFrom: 'v1', presetsSeeded: 1, communityMigrated: true,
+    items: [{ key: keys[0], importedAt: now, note: '保留既有备注' }],
+  })));
+  const target = open(other), adapter = backupStore.createFavoritesBackupStore(target);
+  for (const mode of ['replace', 'merge']) {
+    const currentLibrary = (await adapter.readCurrent()).library;
+    const preview = library.previewLibraryRestore({ backup, currentLibrary });
+    assert.ok(preview.plans[mode], mode);
+    await adapter.restore({ backup, mode, expectedReplaceReview: preview.plans.replace.replaceReview });
+    const restored = target.librarySnapshot();
+    assert.deepEqual(library.libraryKeys(restored), keys);
+    assert.equal(restored.items[0].importedAt, now);
+    assert.equal(restored.items[0].note, '保留既有备注');
+  }
+}
+
 // 不支持 randomUUID 的浏览器生成 32 位身份。新设备的 UUID 多四个连字符，
 // 恢复时既要保留新设备身份，也要原样保留用户内容和迁移标志。
 for (const addedAt of [null, now]) {
