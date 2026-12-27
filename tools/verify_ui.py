@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as _dt
+import errno
 import hashlib
 import http.client
 import json
@@ -90,10 +91,31 @@ def wait_url(url: str, timeout: float = 10.0) -> bool:
     return False
 
 
+def _bind_loopback(bind):
+    # Windows 动态端口可能落在浏览器拒绝导航的 6666、10080 等端口。
+    # 只重试绑定冲突，不重试导航、断言或性能样本。
+    for _ in range(20):
+        address = ("127.0.0.1", random.randrange(20000, 60000))
+        try:
+            return bind(address)
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE and getattr(error, "winerror", None) not in (10048, 10013):
+                raise
+    raise RuntimeError("无法分配本地浏览器测试端口")
+
+
+def browser_server(server_type, handler):
+    """在构造时直接绑定回环地址，避免先探测再启动测试服务的竞争窗口。"""
+    return _bind_loopback(lambda address: server_type(address, handler))
+
+
 def find_free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
+    """外部程序需要显式端口号，探测后释放，由子进程实际绑定。"""
+    def reserve(address):
+        with socket.socket() as s:
+            s.bind(address)
+            return address[1]
+    return _bind_loopback(reserve)
 
 
 def start_preview(base_url: str, *, community: bool = False, dist: bool = False) -> subprocess.Popen | None:

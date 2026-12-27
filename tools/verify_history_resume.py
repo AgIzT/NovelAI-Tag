@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from history_resume_scenarios import check_navigation_boundaries
-from verify_ui import CDP, disable_motion, find_chrome, find_free_port, navigate, page_ws_url, reload, wait_for
+from verify_ui import browser_server, CDP, disable_motion, find_chrome, find_free_port, navigate, page_ws_url, reload, wait_for
 from verify_frontend_loading_recovery import asset_source
 from site_shell import source_index
 
@@ -138,7 +138,7 @@ def main():
         # 源码版会并发读取整张模块图，连续导航时上一页的连接可能还没退出。
         request_queue_size = 128
 
-    server = FixtureServer(('127.0.0.1', 0), Handler)
+    server = browser_server(FixtureServer, Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f'http://127.0.0.1:{server.server_port}/'
     port = find_free_port()

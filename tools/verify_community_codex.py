@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from site_shell import source_index
-from verify_ui import (CDP, ROOT, check_no_errors, disable_motion, find_free_port,
+from verify_ui import (browser_server, CDP, ROOT, check_no_errors, disable_motion, find_free_port,
                        install_error_capture, navigate, page_ws_url, screenshot,
                        settle, start_chrome, wait_for)
 
@@ -218,7 +218,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    server = FixtureServer(('127.0.0.1', 0), Handler)
+    server = browser_server(FixtureServer, Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f'http://127.0.0.1:{server.server_port}/'
     chrome = start_chrome(OUT / str(int(time.time())), find_free_port())

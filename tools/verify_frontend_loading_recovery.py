@@ -19,7 +19,7 @@ if __package__:
     from .site_shell import source_index
 else:
     from site_shell import source_index
-from verify_ui import CDP, find_chrome, find_free_port, navigate, page_ws_url, wait_for
+from verify_ui import browser_server, CDP, find_chrome, find_free_port, navigate, page_ws_url, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
 BEFORE = ROOT / "output/audit-remaining-20261018/before"
@@ -175,7 +175,7 @@ window.ready=true;
         def log_message(self, *args):
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = browser_server(ThreadingHTTPServer, Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/harness"
     port = find_free_port()

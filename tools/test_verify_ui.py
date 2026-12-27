@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """UI 测试驱动的 beforeunload 消息顺序回归；不启动浏览器。"""
+import errno
 import json
 import io
 from pathlib import Path
@@ -22,6 +23,34 @@ with mock.patch.dict(sys.modules, {"verify_ui": ui}):
 
 
 DIALOG_EVENT = {"method": "Page.javascriptDialogOpening", "params": {"type": "beforeunload"}}
+
+
+class BrowserPortTests(unittest.TestCase):
+    def test_avoid_ports_rejected_by_the_browser_before_navigation(self):
+        with mock.patch.object(ui.socket, "socket") as socket:
+            listener = socket.return_value.__enter__.return_value
+            # 此主机曾把 6666 作为系统动态端口返回，首页导航因此直接失败。
+            listener.getsockname.return_value = ("127.0.0.1", 6666)
+            port = ui.find_free_port()
+            self.assertTrue(20000 <= port < 60000)
+            listener.bind.assert_called_once_with(("127.0.0.1", port))
+
+    def test_only_binding_conflicts_are_retried_and_attempts_are_bounded(self):
+        for error in (OSError(errno.EADDRINUSE, "busy"), OSError("reserved")):
+            if error.errno is None:
+                error.winerror = 10013
+            with self.subTest(error=error), mock.patch.object(ui.socket, "socket") as socket:
+                listener = socket.return_value.__enter__.return_value
+                listener.bind.side_effect = [error, None]
+                self.assertTrue(20000 <= ui.find_free_port() < 60000)
+                self.assertEqual(listener.bind.call_count, 2)
+        for code, expected, attempts in ((errno.EADDRINUSE, RuntimeError, 20), (errno.EMFILE, OSError, 1)):
+            with self.subTest(code=code), mock.patch.object(ui.socket, "socket") as socket:
+                listener = socket.return_value.__enter__.return_value
+                listener.bind.side_effect = OSError(code, "fixture")
+                with self.assertRaises(expected):
+                    ui.find_free_port()
+                self.assertEqual(listener.bind.call_count, attempts)
 
 
 class LoadingFixtureBoundaryTests(unittest.TestCase):

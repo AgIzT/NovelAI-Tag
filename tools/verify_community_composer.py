@@ -14,7 +14,7 @@ from email.parser import BytesParser
 from email import policy
 
 from verify_community_codex import Fixtures, Handler, fixture_entry
-from verify_ui import (CDP, ROOT, find_free_port, start_chrome, page_ws_url, navigate,
+from verify_ui import (browser_server, CDP, ROOT, find_free_port, start_chrome, page_ws_url, navigate,
                        install_error_capture, disable_motion, wait_for, check_no_errors, screenshot, settle)
 
 OUT = ROOT / 'output' / 'playwright' / 'community-composer'
@@ -215,7 +215,7 @@ class Server(Handler):
 def main(out=OUT):
     global account_signed_in
     out.mkdir(parents=True, exist_ok=True)
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Server)
+    server = browser_server(ThreadingHTTPServer, Server)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f'http://127.0.0.1:{server.server_port}'
     port = find_free_port()

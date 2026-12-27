@@ -20,13 +20,13 @@ from pathlib import Path
 
 if __package__:
     from .verify_frontend_loading_recovery import asset_source
-    from .verify_ui import find_chrome
+    from .verify_ui import browser_server, find_chrome
     from .r2_data_protocol import json_bytes, make_manifest, object_key
     from .r2_data_snapshot import no_links
     from .site_shell import source_index
 else:
     from verify_frontend_loading_recovery import asset_source
-    from verify_ui import find_chrome
+    from verify_ui import browser_server, find_chrome
     from r2_data_protocol import json_bytes, make_manifest, object_key
     from r2_data_snapshot import no_links
     from site_shell import source_index
@@ -188,7 +188,7 @@ def main():
         def log_message(self, *args):
             pass
 
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server = browser_server(ThreadingHTTPServer, Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     origin = f'http://{HOST}:{server.server_port}'
     loopback = f'http://127.0.0.1:{server.server_port}'

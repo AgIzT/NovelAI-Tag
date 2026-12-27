@@ -1156,7 +1156,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     # Only site/assets plus the in-memory fixture are served, never private repository files.
     handler = functools.partial(FixtureHandler, directory=str(ROOT / "site"))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server = ui.browser_server(ThreadingHTTPServer, handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{server.server_port}/"

@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from verify_ui import CDP, find_free_port, page_ws_url, start_chrome, wait_for, wait_url
+from verify_ui import browser_server, CDP, find_free_port, page_ws_url, start_chrome, wait_for, wait_url
 
 BASELINE = "c04f6f14703bca690e65fa2c0022bacdf406830a"
 SNAPSHOT = """(()=>({
@@ -98,7 +98,7 @@ window.ready=true;
         def log_message(self, *args):
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = browser_server(ThreadingHTTPServer, Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/harness"
     port = find_free_port()
