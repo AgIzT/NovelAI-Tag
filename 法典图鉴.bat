@@ -34,6 +34,7 @@ echo     22. 管理后台预览（从反馈进入）
 echo     23. 手机性能回归
 echo.
 echo   数据维护
+echo     24. 数据体检         25. 数据灾备
 echo     14. 生成中文对照     15. 补译中文对照 ^(付费^)
 echo     16. 清理默认标签     12. 清理输出
 echo     13. 互动数据库迁移 ^(生产 D1^)
@@ -69,6 +70,8 @@ if "%c%"=="20" goto act_community_preview
 if "%c%"=="21" goto act_history
 if "%c%"=="22" goto act_feedback_preview
 if "%c%"=="23" goto act_performance
+if "%c%"=="24" goto act_data_check
+if "%c%"=="25" goto act_data_backup
 if "%c%"=="0" goto end
 goto menu
 
@@ -150,6 +153,14 @@ goto menu
 
 :act_history
 call :window "fadian-history" "历史版本.bat"
+goto menu
+
+:act_data_check
+call :run "数据体检.bat"
+goto menu
+
+:act_data_backup
+call :run "数据灾备.bat"
 goto menu
 
 :act_performance

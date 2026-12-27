@@ -82,6 +82,37 @@ class AuditEntrypointTests(unittest.TestCase):
         self.assertIn(b"BLOCKED", completed.stdout)
         self.assertFalse(self.log.exists())
 
+    def test_data_check_and_backup_keep_code_page_and_return_status(self):
+        menu = (ROOT / "法典图鉴.bat").read_bytes().decode("gbk")
+        for number, label, entry, expected in (
+            ("24", "data_check", "数据体检.bat", r"-B -X utf8 tools\lint_data.py"),
+            ("25", "data_backup", "数据灾备.bat", r"-B -X utf8 tools\data_backup.py menu"),
+        ):
+            self.assertIn(f'if "%c%"=="{number}" goto act_{label}', menu)
+            self.assertIn(f':act_{label}\r\ncall :run "{entry}"\r\ngoto menu', menu)
+            shutil.copyfile(ROOT / "单项工具" / entry, self.single / "action.bat")
+            wrapper = self.root / "invoke.cmd"
+            wrapper.write_text(
+                '@echo off\nchcp 936 >nul\ncall single\\action.bat --inner\n'
+                'set "RC=%ERRORLEVEL%"\nchcp > codepage.txt\nexit /b %RC%\n',
+                encoding="ascii",
+            )
+            for code in (0, 1, 3):
+                self.env["FAKE_RESULT"] = str(code)
+                completed = self.execute(str(wrapper))
+                self.assertEqual(completed.returncode, code, completed.stderr)
+                self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
+                self.assertEqual(self.log.read_text(encoding="ascii").splitlines()[-1], expected)
+
+    def test_menu_delegations_and_standalone_actions_cover_all_tools(self):
+        menu = (ROOT / "法典图鉴.bat").read_bytes().decode("gbk")
+        names = re.findall(r'(?mi)^call :(?:run|window "[^"]+") "([^"]+\.bat)"', menu)
+        self.assertEqual(len(set(names)), len(names))
+        standalone = {"发信实测.bat", "屏蔽功能预览.bat", "设置人机验证密钥.bat", "设置官方生图密钥.bat",
+                      "设置翻译密钥.bat", "设置账号密钥.bat", "账号数据库迁移.bat"}
+        self.assertEqual(set(names) | standalone, {p.name for p in (ROOT / "单项工具").glob("*.bat")})
+        self.assertFalse(set(names) & standalone)
+
     def test_menu_action_delegates_to_single_action(self):
         menu = self.root / "menu.bat"
         source = (ROOT / "法典图鉴.bat").read_bytes()

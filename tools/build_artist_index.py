@@ -161,8 +161,8 @@ def directory_order(tree) -> dict[tuple, int]:
     return order
 
 
-def build_samples(book_id: str):
-    data = read_json(DATA / f"{book_id}.json")
+def build_samples(book_id: str, *, data_dir=None):
+    data = read_json((data_dir or DATA) / f"{book_id}.json")
     paths: dict[tuple, int] = {}
     firsts: dict[str, dict] = {}
     counts: Counter = Counter()
@@ -210,14 +210,14 @@ def round_weight(weight: float):
     return 1 if abs(weight - 1) < 0.005 else math.floor(weight * 100 + 0.5) / 100
 
 
-def build_strings(codexes: list[dict]) -> dict:
+def build_strings(codexes: list[dict], *, data_dir=None) -> dict:
     """各版本的画风串表。成员写成画师序号，倍率不是 1 的写 [序号, 倍率]；
     串记录 [成员, 书序号, 词条 id, 图片, assetRev, assetCodexId, 常规级配图数]，
     图片等于「id.jpg」、assetCodexId 等于书 id 时写空值，末尾空值省掉；没有常规级配图的只剩 [成员]。"""
     found: dict[str, dict[tuple, dict]] = {version: {} for version in BOOKS}
     for meta in codexes:
         version = codex_model(meta)
-        path = DATA / f"{meta['id']}.json"
+        path = (data_dir or DATA) / f"{meta['id']}.json"
         if not version or not path.exists():
             continue
         data = read_json(path)
@@ -274,18 +274,24 @@ def write_if_changed(path: Path, payload) -> int:
     return len(body)
 
 
-def main() -> int:
-    codexes = read_json(DATA / "codexes.json")
-    versions = {version: build_samples(book) for version, book in BOOKS.items()}
+def build_indices(codexes, data_dir):
+    versions = {version: build_samples(book, data_dir=data_dir) for version, book in BOOKS.items()}
     models = {}
     for meta in codexes:
         model = codex_model(meta)
         if model:
             models[str(meta["id"])] = model
-    size = write_if_changed(OUT_FILE, {"schema": SCHEMA, "versions": versions, "codexModel": dict(sorted(models.items()))})
-    strings = build_strings(codexes)
-    strings_size = write_if_changed(STRINGS_FILE, {"schema": SCHEMA, "versions": strings})
-    write_report(codexes, versions, size)
+    return ({"schema": SCHEMA, "versions": versions, "codexModel": dict(sorted(models.items()))},
+            {"schema": SCHEMA, "versions": build_strings(codexes, data_dir=data_dir)})
+
+
+def main() -> int:
+    codexes = read_json(DATA / "codexes.json")
+    index, facets = build_indices(codexes, DATA)
+    size = write_if_changed(OUT_FILE, index)
+    strings_size = write_if_changed(STRINGS_FILE, facets)
+    strings = facets["versions"]
+    write_report(codexes, index["versions"], size)
     print(f"已写 {OUT_FILE.relative_to(ROOT)}（{size / 1024:.0f} KB）")
     print(f"已写 {STRINGS_FILE.relative_to(ROOT)}（{strings_size / 1024:.0f} KB；"
           + "，".join(f"{v} {len(info['strings'])} 串" for v, info in strings.items()) + "）")

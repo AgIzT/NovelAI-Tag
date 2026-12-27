@@ -380,10 +380,11 @@ def build_entry(entry: dict[str, Any], codex: dict[str, Any], media: dict[str, A
     }
 
 
-def build() -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+def build(data_dir: Path | None = None) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    data_dir = DATA_DIR if data_dir is None else data_dir
     warnings: list[str] = []
-    codexes = read_json(DATA_DIR / "codexes.json", [])
-    media = read_json(DATA_DIR / "media.json", {})
+    codexes = read_json(data_dir / "codexes.json", [])
+    media = read_json(data_dir / "media.json", {})
     if not isinstance(codexes, list):
         warnings.append("codexes.json is not a list")
         codexes = []
@@ -415,7 +416,7 @@ def build() -> tuple[dict[str, Any], dict[str, Any], list[str]]:
         for alias in aliases:
             index["aliases"][alias] = codex_id
 
-        data = read_json(DATA_DIR / f"{codex_id}.json", {})
+        data = read_json(data_dir / f"{codex_id}.json", {})
         if not isinstance(data, dict):
             data = {}
             warnings.append(f"codex data missing or invalid: {codex_id}")
