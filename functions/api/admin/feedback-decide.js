@@ -1,7 +1,7 @@
 'use strict';
 
 import { json, err, requireAdmin, validId, cleanLine, cleanText } from '../../_lib.js';
-import { readRecord, writeRecord } from '../../_store.js';
+import { readRecord, writeRecord, requireWritable } from '../../_store.js';
 import {
   FEEDBACK_REPLY_LIMIT,
   defaultFeedbackProgressStatus,
@@ -28,6 +28,8 @@ async function updateFeedback(context) {
   if (denied) return denied;
   const { request, env } = context;
   if (!env.STRINGS_BUCKET) return err('服务端未绑定存储桶 STRINGS_BUCKET', 503);
+  // 同结果重试会跳过 writeRecord，直接修复公开投影，也必须遵守停写。
+  await requireWritable(env);
 
   let body;
   try { body = await request.json(); } catch { return err('请求格式错误'); }

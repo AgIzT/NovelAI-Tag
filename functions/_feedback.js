@@ -2,7 +2,7 @@
 
 import { readCanonical, listRecordMetadata, readListedRecords, storageError } from './_record-store.js';
 import { cleanLine, cleanText, listAll } from './_lib.js';
-import { readRecord, storeMode, listPublicFeedback } from './_store.js';
+import { readRecord, storeMode, listPublicFeedback, frozenError } from './_store.js';
 
 export const FEEDBACK_STATUSES = Object.freeze(['pending', 'resolved', 'ignored']);
 export const FEEDBACK_REPLY_LIMIT = 2000;
@@ -113,7 +113,9 @@ export async function findFeedback(env, id, preferredStatus = '') {
 
 // 公开进度列表：R2 下维护 feedback/public.json；D1 下公开页直接查表，这里不用做事。
 export async function syncPublicFeedback(env, options) {
-  if (await storeMode(env) === 'd1') return null;
+  const mode = await storeMode(env);
+  if (mode === 'freeze') throw frozenError();
+  if (mode === 'd1') return null;
   return updatePublicFeedbackIndex(env.STRINGS_BUCKET, options);
 }
 

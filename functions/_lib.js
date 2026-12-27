@@ -8,7 +8,7 @@ export { cleanLine, cleanText, communityHttpUrl, normalizeImageFile, validId, PR
 import {
   CATEGORY_ALIASES, CHECKPOINT_MAX, COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, communityEntryId, isKnownModel, isLocalModel, resolveCommunityCategory,
 } from '../site/assets/community/constants.js';
-import { readRecord, writeRecord, listRecords, storeMode, approvedDuplicateCandidates, readCommunityPublication } from './_store.js';
+import { readRecord, writeRecord, listRecords, storeMode, frozenError, approvedDuplicateCandidates, readCommunityPublication } from './_store.js';
 import { confirmPublicSync } from './_community-public-sync.js';
 import { recordIndexPrefix } from './_record-index.js';
 import { readReviewHintIndex, writeReviewHintIndex, removeReviewHintIndex } from './_community-review-hints.js';
@@ -682,6 +682,9 @@ export function emptyCollection() {
 export async function rebuildCommunity(env, { pendingOnly = false } = {}) {
   const bucket = env.STRINGS_BUCKET;
   const aggregateKey = 'community/community.json';
+  // 机审、账号清理和撤回补建也能进入这里。freeze 读的是迁移前的旧记录，绝不能拿它发布。
+  const mode = await storeMode(env);
+  if (mode === 'freeze') throw frozenError();
   for (let attempt = 1; attempt <= 3; attempt++) {
     // 必须先读发布版本，再扫描记录；否则旧记录可能配上刚下架后的新 ETag。
     const [previous, withdrawals] = await Promise.all([
@@ -697,7 +700,7 @@ export async function rebuildCommunity(env, { pendingOnly = false } = {}) {
     // 同内容、同毫秒的重建也必须改变对象字节，防止 ETag 重复放行旧快照。
     const revision = crypto.randomUUID();
     // D1 下查重直接查 submission_images 表，不再另存加密查重索引。
-    const reviewHints = await storeMode(env) === 'd1' ? '' : await writeReviewHintIndex(env, revision, records);
+    const reviewHints = mode === 'd1' ? '' : await writeReviewHintIndex(env, revision, records);
     records.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     const entries = records.map(r => toEntry(env, r));
     const categories = communityCategoriesFromEntries(entries);
@@ -715,6 +718,7 @@ export async function rebuildCommunity(env, { pendingOnly = false } = {}) {
     };
     // 顶栏的近期过审计数和画师返图目录按范围读取，与公开作品共享同一版快照。
     const snapshot = communitySnapshot(data);
+    if (await storeMode(env) !== mode) throw frozenError();
     const written = await bucket.put(aggregateKey, snapshot.body, {
       customMetadata: { ...snapshot.metadata, ...(reviewHints && { reviewHints }),
         ...(publication && { publicVersion: String(publication.version) }),

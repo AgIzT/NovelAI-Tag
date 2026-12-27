@@ -11,7 +11,7 @@ import {
 import { getCommunityLikesStats } from '../../../_engagements.js';
 import { moderationStatus, serveCommunityAsset } from '../../../_community-moderation.js';
 import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList, statusParam, reviewVersion } from '../../../_admin-community.js';
-import { listRecords } from '../../../_store.js';
+import { listRecords, requireWritable } from '../../../_store.js';
 import { attachAdminAuthors } from '../../../_account-submissions.js';
 
 export async function onRequestGet(context) {
@@ -65,19 +65,21 @@ export async function onRequestPost(context) {
   try { body = await context.request.json(); } catch { return err('请求格式错误'); }
   const route = routeName(context) || cleanLine(body && body.action, 40);
   try {
+    // freeze 仍能读旧 R2 记录，不能据此重建公开列表或改动机审与征集设置。
+    await requireWritable(context.env);
     if (route === 'preview-feature' && usesProductionCatalog(context.env)) {
       return json({ ok: true, action: route, item: await updatePreviewFeature(context.env, body) });
     }
     if (route === 'moderation') {
-      await setModerationMode(context.env, cleanLine(body?.mode, 20));
+      await setModerationMode(context.env, cleanLine(body?.mode, 20), 'legacy');
       return json({ ok: true, action: route, moderation: await moderationStatus(context.env) });
     }
     if (route === 'rebuild-public-index') {
-      await rebuildPublicList(context.env);
+      await rebuildPublicList(context.env, 'legacy');
       return json({ ok: true, action: route });
     }
     if (!COMMUNITY_MUTATIONS.has(route)) return err('未知管理操作', 404);
-    const data = await runCommunityMutation(context.env, route, body || {});
+    const data = await runCommunityMutation(context.env, route, body || {}, 'legacy');
     return json({ ok: true, ...data });
   } catch (e) {
     return err(e.message || '操作失败', e.status || 503);

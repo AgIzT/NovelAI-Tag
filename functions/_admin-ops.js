@@ -12,13 +12,23 @@ function database(env) {
 
 const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-export async function logOp(env, { action, target = '', summary, detail = null }, now = Date.now()) {
+// 只记录实际处理请求的接口代次。历史行不补猜，操作列表也不返回 detail。
+// 批量操作最多 100 个 40 字符 ID 加退回理由；直接截断 JSON 会使来源和整批编号都无法解析。
+function opDetail(detail, source) {
+  const tagged = source === 'legacy' || source === 'v2';
+  if (!tagged && detail == null) return null;
+  const value = JSON.stringify(tagged ? { ...detail, source } : detail);
+  if (value.length <= 6000) return value;
+  return JSON.stringify({ ...(tagged && { source }), truncated: true });
+}
+
+export async function logOp(env, { action, target = '', summary, detail = null, source }, now = Date.now()) {
   const db = database(env);
   if (!db) return;
   try {
     await db.batch([
       db.prepare('INSERT INTO admin_ops (at, action, target, summary, detail) VALUES (?, ?, ?, ?, ?)')
-        .bind(now, text(action, 40), text(target, 80), text(summary, 300), detail == null ? null : JSON.stringify(detail).slice(0, 4000)),
+        .bind(now, text(action, 40), text(target, 80), text(summary, 300), opDetail(detail, source)),
       db.prepare('DELETE FROM admin_ops WHERE id <= (SELECT MAX(id) FROM admin_ops) - ?').bind(KEEP_ROWS),
     ]);
   } catch (error) {

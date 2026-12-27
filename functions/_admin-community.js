@@ -67,7 +67,7 @@ function editSummary(edits) {
 }
 
 // 跑一个投稿动作并留痕。出错照旧抛出带 status 的错误，由路由转成响应。
-export async function runCommunityMutation(env, action, body = {}) {
+export async function runCommunityMutation(env, action, body = {}, source) {
   // 两代人工后台共用同一个入口。旧页面漏传版本时，绝不能默认同意当前正文。
   const operation = action === 'batch' ? cleanLine(body.action, 40) : action;
   const restorePublic = operation === 'restore' && cleanLine(body.targetStatus || body.toStatus, 20) === 'approved';
@@ -77,25 +77,25 @@ export async function runCommunityMutation(env, action, body = {}) {
     }
   }
   const data = await mutate(env, action, body);
-  await logMutation(env, action, body, data);
+  await logMutation(env, action, body, data, source);
   return data;
 }
 
-export async function setModerationMode(env, mode) {
+export async function setModerationMode(env, mode, source) {
   await writeModerationSettings(env.STRINGS_BUCKET, mode);
-  await logOp(env, { action: 'moderation', summary: `切换机审为「${MODERATION_NAMES[mode] || mode}」` });
+  await logOp(env, { source, action: 'moderation', summary: `切换机审为「${MODERATION_NAMES[mode] || mode}」` });
 }
 
-export async function rebuildPublicList(env) {
+export async function rebuildPublicList(env, source) {
   await rebuildCommunity(env);
-  await logOp(env, { action: 'rebuild', summary: '重建公开列表' });
+  await logOp(env, { source, action: 'rebuild', summary: '重建公开列表' });
 }
 
-async function logMutation(env, action, body, data) {
+async function logMutation(env, action, body, data, source) {
   if (action === 'params') return;
   if (action === 'topic') {
     const topic = data.topic || {};
-    await logOp(env, { action, summary: topic.title ? `征集话题改为「${topic.title}」#${topic.tag}` : '关闭本期征集' });
+    await logOp(env, { source, action, summary: topic.title ? `征集话题改为「${topic.title}」#${topic.tag}` : '关闭本期征集' });
     return;
   }
   if (action === 'batch') {
@@ -106,7 +106,7 @@ async function logMutation(env, action, body, data) {
       ? `移动 ${ids.length} 篇投稿到「${cleanLine(body.category, 60)}」`
       : `${edits || ACTION_NAMES[data.batchAction] || data.batchAction} ${ids.length} 篇投稿`;
     const reason = data.batchAction === 'reject' ? cleanLine(body.publicReason, 200) : '';
-    await logOp(env, { action: `batch:${data.batchAction}`, target: ids.length === 1 ? ids[0] : '',
+    await logOp(env, { source, action: `batch:${data.batchAction}`, target: ids.length === 1 ? ids[0] : '',
       summary: name + (reason ? `：${reason}` : '') + (data.failed.length ? `（${data.failed.length} 篇未成功）` : ''),
       detail: { ids, failed: data.failed.map(item => item.id) } });
     return;
@@ -119,7 +119,7 @@ async function logMutation(env, action, body, data) {
   if (action === 'unpublish' && cleanLine(body.reason || body.adminNote, 200)) summary += `：${cleanLine(body.reason || body.adminNote, 200)}`;
   if (action === 'moveCategory' || action === 'updateCategory') summary = `移动「${title}」到「${(item.category || [])[0] || ''}」`;
   if (editSummary(body.edits)) summary += `：${editSummary(body.edits)}`;
-  await logOp(env, { action, target: id, summary });
+  await logOp(env, { source, action, target: id, summary });
 }
 
 async function mutate(env, action, body, operation) {

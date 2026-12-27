@@ -11,7 +11,7 @@ import { moderationStatus, countRelayFailedHolds, requestModerationRerun, MODERA
 import { invalidateCommunityPublicCache, readNsfwZoneSettings, writeNsfwZoneSettings } from '../../../_community-hub.js';
 import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList, reviewVersion } from '../../../_admin-community.js';
 import { readAdminReturnSources, editAdminReturnSources } from '../../../_admin-return-sources.js';
-import { logOp, listOps } from '../../../_admin-ops.js';
+import { logOp as writeOp, listOps } from '../../../_admin-ops.js';
 import {
   overview, listFilters, listSubmissions, readSubmission, readReviewResults, search, accountDetail, listAccounts, linkCandidates, linkToAccount, unlinkFromAccount,
   decorate, feedbackTabCounts, topicSummary, listAmendments, aiResultFilters, listAiResults, uidStatus, changeUid, publicSyncSummary,
@@ -20,6 +20,7 @@ import { decideAmendment, readAmendmentSettings, writeAmendmentSettings } from '
 
 const NOT_D1 = '新后台在存储切到 D1 后启用，切换前继续用旧后台';
 const FEEDBACK_STATUSES = new Set(['pending', 'resolved', 'ignored']);
+const logOp = (env, entry) => writeOp(env, { ...entry, source: 'v2' });
 
 async function guard(context) {
   const denied = await requireAdmin(context);
@@ -106,7 +107,7 @@ export async function onRequestPost(context) {
     if (route.startsWith('submissions/')) {
       const action = route.slice('submissions/'.length);
       if (!COMMUNITY_MUTATIONS.has(action) || action === 'topic') return err('未知管理操作', 404);
-      const data = await runCommunityMutation(env, action, body);
+      const data = await runCommunityMutation(env, action, body, 'v2');
       return json({ ok: true, ...await withOwners(env, data) });
     }
     // 合并、拆回的操作记录和记录本身同批写入（见 _community-merge.js），这里不再另记。
@@ -139,7 +140,7 @@ export async function onRequestPost(context) {
       return json({ ok: true, ...result });
     }
     if (route === 'moderation') {
-      await setModerationMode(env, cleanLine(body.mode, 20));
+      await setModerationMode(env, cleanLine(body.mode, 20), 'v2');
       return json({ ok: true, ...await moderationSummary(env) });
     }
     if (route === 'moderation/rerun') {
@@ -171,9 +172,9 @@ export async function onRequestPost(context) {
       await logOp(env, { action: 'nsfw-zone', summary: settings.enabled ? '开放 NSFW 区' : '关闭 NSFW 区' });
       return json({ ok: true, nsfwZone: await nsfwZoneSummary(env) });
     }
-    if (route === 'topic') return json({ ok: true, ...await runCommunityMutation(env, 'topic', body) });
+    if (route === 'topic') return json({ ok: true, ...await runCommunityMutation(env, 'topic', body, 'v2') });
     if (route === 'rebuild') {
-      await rebuildPublicList(env);
+      await rebuildPublicList(env, 'v2');
       return json({ ok: true });
     }
     return err('未知管理操作', 404);

@@ -1,7 +1,7 @@
 'use strict';
 
 import { json, err, requireAdmin, validId, cleanLine } from '../../_lib.js';
-import { readRecord, writeRecord, cleanupTombstone, deleteLegacyCopies } from '../../_store.js';
+import { readRecord, writeRecord, cleanupTombstone, deleteLegacyCopies, requireWritable } from '../../_store.js';
 import { syncPublicFeedback, findFeedback, FEEDBACK_STATUSES } from '../../_feedback.js';
 import { logOp } from '../../_admin-ops.js';
 
@@ -22,6 +22,8 @@ export async function onRequestPost(context) {
 
   let excerpt = '';
   try {
+    // 墓碑重试无需再写正文，清理旧副本前单独挡住维护状态。
+    await requireWritable(env);
     let found = await readRecord(env, 'feedback', id);
     if (found?.deleted) await cleanupTombstone(env, 'feedback', found);
     if (!found?.deleted) {
