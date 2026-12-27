@@ -2,7 +2,7 @@
 from contextlib import redirect_stdout
 import io
 import json
-import os
+import ntpath
 from pathlib import Path
 import tempfile
 import unittest
@@ -46,7 +46,6 @@ class TakedownTests(unittest.TestCase):
             with self.subTest(name=forbidden.name), patch.object(Path, "lstat", linked):
                 self.assertFalse(self.check()["ok"])
 
-    @unittest.skipUnless(os.name == "nt", "Windows cache path case folding")
     def test_local_windows_filename_case_does_not_hide_retired_bytes(self):
         write_json(self.data / "demo.json", {"id": "demo", "entries": [
             {"id": "kept", "image": "UPPER.jpg"}
@@ -54,7 +53,9 @@ class TakedownTests(unittest.TestCase):
         path = self.root / "site/images/demo/upper.jpg"
         path.parent.mkdir(parents=True)
         path.write_bytes(b"removed")
-        self.assertFalse(self.check()["ok"])
+        # 即使测试主机是 POSIX，也执行 Windows 的文件名比较，真实目录、大小和摘要仍走原流程。
+        with patch.object(guard.os.path, "normcase", ntpath.normcase):
+            self.assertFalse(self.check()["ok"])
 
     def test_registry_missing_corrupt_or_unrecognized_fails_closed(self):
         for releases in (None, [], ["bad"], ["r-" + "a" * 20] * 2):

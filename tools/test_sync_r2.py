@@ -2,7 +2,7 @@ import hashlib
 import http.client
 import io
 import json
-import os
+import ntpath
 import socket
 import tempfile
 import threading
@@ -361,9 +361,9 @@ class SyncTakedownTests(unittest.TestCase):
                 client.get.assert_not_called()
                 self.assertTrue(unchanged)
 
-    @unittest.skipUnless(os.name == "nt", "Windows case-insensitive local cache")
     def test_case_variant_must_not_hide_a_removed_digest(self):
-        code, client, _ = self.run_sync({"id": "ok", "image": "CASE.jpg"}, {"site/images/demo/case.jpg": b"removed"})
+        with patch.object(publish_takedowns.os.path, "normcase", ntpath.normcase):
+            code, client, _ = self.run_sync({"id": "ok", "image": "CASE.jpg"}, {"site/images/demo/case.jpg": b"removed"})
         self.assertEqual(code, 1)
         client.put_file.assert_not_called()
 
