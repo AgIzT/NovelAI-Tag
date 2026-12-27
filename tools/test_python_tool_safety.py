@@ -154,7 +154,9 @@ class SyncR2SafetyTests(unittest.TestCase):
             remote = {key: {"size": asset_path.stat().st_size}}
             cached = {key: {"sha256": sha}}
 
-            with patch.object(sync_r2, "MANIFEST_PATH", manifest_path), \
+            registry = Path(__file__).with_name("fixtures") / "r2_acceptance_registry.json"
+            with patch.object(sync_r2.publish_takedowns, "REGISTRY_PATH", registry), \
+                    patch.object(sync_r2, "MANIFEST_PATH", manifest_path), \
                     patch.object(sync_r2, "R2Client"), \
                     patch.object(sync_r2, "list_remote_objects", return_value=remote):
                 counts, failures = sync_r2.sync_assets(
@@ -269,14 +271,29 @@ class LocalServerSafetyTests(unittest.TestCase):
         )
         for module, path in cases:
             with self.subTest(module=module.__name__), isolated_server(module) as (port, _paths):
+                # 服务器先按请求头拒绝。等响应后再决定是否发送正文，避免 Windows
+                # 在对端已关连接时仍发送第二段数据，掩盖真正的响应状态。
+                headers = {"Origin": "https://evil.example", "Content-Type": "text/plain", "Content-Length": "2"}
                 status, body = post(
                     port,
                     path,
-                    b"{}",
-                    {"Origin": "https://evil.example", "Content-Type": "text/plain"},
+                    None,
+                    {**headers, "Expect": "100-continue"},
                 )
                 self.assertEqual(status, 403)
-                self.assertIn("ok", body.decode("utf-8"))
+                self.assertIs(json.loads(body)["ok"], False)
+
+                # 另验原有完整正文已到达的场景。真实处理器必须在读取正文前返回相同的拒绝结果。
+                handler = module.Handler.__new__(module.Handler)
+                handler.command, handler.path, handler.request_version = "POST", path, "HTTP/1.1"
+                handler.requestline = "POST " + path + " HTTP/1.1"
+                handler.headers = headers
+                handler.rfile, handler.wfile = io.BytesIO(b"{}"), io.BytesIO()
+                handler.do_POST()
+                response, payload = handler.wfile.getvalue().split(b"\r\n\r\n", 1)
+                self.assertIn(b" 403 ", response.splitlines()[0])
+                self.assertEqual(handler.rfile.tell(), 0)
+                self.assertEqual(json.loads(payload), json.loads(body))
 
     def test_missing_origin_allows_valid_local_requests_in_temporary_directories(self):
         with isolated_server(imgserver) as (port, paths):
