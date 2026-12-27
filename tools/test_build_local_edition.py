@@ -22,6 +22,33 @@ OFFLINE_MOUNTS = {
 
 
 class LocalEditionBuildTests(unittest.TestCase):
+    def test_windows_reparse_point_never_resolved_replaced_or_cleaned(self):
+        # Python 3.10 没有 Path.is_junction。只模拟 Windows 文件属性，绝不创建联接。
+        with tempfile.TemporaryDirectory(prefix="atlas-path-test-") as temp:
+            root = Path(temp)
+            product = root / builder.PRODUCT_NAME
+            product.mkdir()
+            original = Path.lstat
+            blocked = product
+            def junction(path):
+                info = original(path)
+                if path == blocked:
+                    from types import SimpleNamespace
+                    return SimpleNamespace(st_mode=info.st_mode, st_file_attributes=0x400)
+                return info
+            with (patch.object(builder, "OUTPUT_ROOT", root), patch.object(Path, "lstat", junction),
+                  patch.object(builder.shutil, "rmtree") as remove, patch.object(builder, "create_local_site") as build,
+                  patch.object(builder, "build_executable", side_effect=AssertionError("must stop before build"))):
+                with self.assertRaisesRegex(RuntimeError, "链接"):
+                    builder._safe_remove_tree(product)
+                remove.assert_not_called()
+                for blocked in (product, root, builder.ROOT / "submissions-ui/src",
+                                builder.ROOT / "admin-ui/panels.json", builder.ROOT / "site/assets/community/generated"):
+                    with self.subTest(path=blocked.name), self.assertRaisesRegex(RuntimeError, "链接"):
+                        builder.main(["--date", "test"])
+                build.assert_not_called()
+                remove.assert_not_called()
+
     def test_offline_panels_match_release_scope(self):
         data = json.loads((builder.ROOT / "admin-ui/panels.json").read_text(encoding="utf-8"))
         self.assertEqual({p["file"]: p["mount"] for p in data["panels"] if p["offline"]}, OFFLINE_MOUNTS)
