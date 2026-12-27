@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from tools import publish_data_r2 as publisher, sync_r2
-from tools.test_publish_data_r2 import FakeClient, make_data, write_json
+from tools.test_publish_data_r2 import FakeClient, make_data, write_json, use_registry
 
 
 class AtomicFakeClient(FakeClient):
@@ -26,6 +26,9 @@ class AtomicFakeClient(FakeClient):
 
 
 class MissingMediaReleaseTests(unittest.TestCase):
+    def setUp(self):
+        use_registry(self)
+
     def test_missing_required_media_stops_before_release_activation(self):
         for missing in ("thumbnail", "original", "secondary", "cover"):
             with self.subTest(missing=missing):
@@ -111,6 +114,7 @@ class MissingMediaReleaseTests(unittest.TestCase):
 
 class PointerOverlapTests(unittest.TestCase):
     def setUp(self):
+        use_registry(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -152,8 +156,11 @@ class PointerOverlapTests(unittest.TestCase):
     def test_first_publisher_cannot_overwrite_another_first_publisher(self):
         client = AtomicFakeClient()
         client.objects = {key: value.copy() for key, value in self.client.objects.items() if key != "data/current.json"}
-        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "conflict"):
-            publisher.publish_release(client, self.next, public_check=lambda _plan: publisher.publish_release(client, self.old))
+        with tempfile.TemporaryDirectory() as other:
+            make_data(Path(other))
+            concurrent = publisher.build_release_plan(other)
+            with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "conflict"):
+                publisher.publish_release(client, self.next, public_check=lambda _plan: publisher.publish_release(client, concurrent))
         self.assertEqual(client.get_json("data/current.json")["release"], self.old.release)
 
     def test_rollback_uses_the_snapshot_that_selected_its_target(self):
@@ -166,7 +173,7 @@ class PointerOverlapTests(unittest.TestCase):
                 publisher.publish_release(client, self.next)
             return real_load(client, prefix, release)
         with patch.object(publisher, "load_config", return_value={}), patch.object(publisher, "R2DataClient", return_value=self.client), patch.object(publisher, "load_remote_manifest", side_effect=load), redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "conflict"):
-            publisher.main(["--rollback"])
+            publisher.main(["--format", "v1", "--rollback"])
         self.assertEqual(self.client.get_json("data/current.json")["release"], self.next.release)
 
     def test_same_release_decisions_change_etag_even_at_the_same_time(self):

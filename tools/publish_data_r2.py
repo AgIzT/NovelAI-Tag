@@ -18,10 +18,13 @@ from pathlib import Path
 
 try:
     from . import r2_data_protocol as cas
+    from . import publish_history as history, publish_takedowns as guard
     from .r2_data_snapshot import frozen_data_directory
     from .build_artist_styles import validate_style_data
 except ImportError:
     import r2_data_protocol as cas
+    import publish_history as history
+    import publish_takedowns as guard
     from r2_data_snapshot import frozen_data_directory
     from build_artist_styles import validate_style_data
 
@@ -265,22 +268,14 @@ def collect_release_files(data_dir=DATA_DIR):
 
 def build_release_plan(data_dir=DATA_DIR):
     files = collect_release_files(data_dir)
-    digest = hashlib.sha256()
-    for item in files:
-        digest.update(item.relative_path.encode("utf-8"))
-        digest.update(b"\0")
-        digest.update(item.sha256.encode("ascii"))
-        digest.update(b"\n")
-    content_hash = digest.hexdigest()
+    metadata = {item.relative_path: {"sha256": item.sha256, "size": item.size} for item in files}
+    content_hash = guard.v1_content_hash(metadata)
     release = f"r-{content_hash[:20]}"
     manifest = {
         "schemaVersion": SCHEMA_VERSION,
         "release": release,
         "contentHash": content_hash,
-        "files": {
-            item.relative_path: {"sha256": item.sha256, "size": item.size}
-            for item in files
-        },
+        "files": metadata,
     }
     return ReleasePlan(release, content_hash, files, manifest, json_bytes(manifest))
 
@@ -305,6 +300,9 @@ def build_pointer(plan_or_manifest, previous_release="", published_at=None):
 
 class R2DataClient:
     def __init__(self, cfg):
+        self.public_base = str(cfg.get("data_public_base_url") or cfg.get("public_base_url") or "").rstrip("/")
+        self.site_origin = str(cfg.get("site_origin") or DEFAULT_SITE_ORIGIN).rstrip("/")
+        self.media_root = ROOT
         self.raw = R2Client(request_config(cfg, argparse.Namespace(
             request_timeout=None,
             request_retries=None,
@@ -341,11 +339,12 @@ class R2DataClient:
         status, headers, body = self.raw.head(key)
         if status == 404:
             return None
-        if status >= 400:
+        if status != 200:
             raise RuntimeError(f"HEAD failed {key}: {status} {body[:200]!r}")
         return {
             "size": int(headers.get("content-length") or 0),
             "sha256": headers.get("x-amz-meta-sha256") or "",
+            "etag": headers.get("etag") or "",
             "cache_control": headers.get("cache-control") or "",
             "content_type": headers.get("content-type") or "",
         }
@@ -391,6 +390,24 @@ class R2DataClient:
         value, _etag = self.get_json_snapshot(key)
         return value
 
+    def check_history_public(self, prefix, frozen, manifest):
+        """Historical activation must agree with the public and same-origin views."""
+        plan = ReleasePlan(manifest["release"], manifest["contentHash"], (), manifest, b"")
+        check_public_release(self.public_base, self.site_origin, prefix, plan)
+        public = self.public_base if self.public_base.endswith("/" + prefix) else self.public_base + "/" + prefix
+        for layout, (pointer, _etag) in frozen.items():
+            if not pointer:
+                continue
+            path = "/current.json" if layout == "v1" else "/v2/current.json"
+            for base in (public, self.site_origin + "/data"):
+                request = urllib.request.Request(base + path, headers={
+                    "Origin": self.site_origin, "Cache-Control": "no-cache",
+                    "User-Agent": "NovelAI-Tag-Data-Publisher/1.0",
+                })
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    if cas.parse_json(response.read()) != pointer:
+                        raise RuntimeError(f"{layout} 公网、同源代理与存储指针不一致，请重新核对")
+
     def get_json_snapshot(self, key):
         # The value and its validator must come from one GET, never GET + HEAD.
         status, headers, body = self.raw.get(key)
@@ -399,8 +416,8 @@ class R2DataClient:
         if status != 200:
             raise RuntimeError(f"GET failed {key}: {status} {body[:200]!r}")
         try:
-            return json.loads(body.decode("utf-8")), headers.get("etag")
-        except (UnicodeError, json.JSONDecodeError) as ex:
+            return cas.parse_json(body), headers.get("etag")
+        except (UnicodeError, ValueError) as ex:
             raise RuntimeError(f"invalid remote JSON {key}: {ex}") from ex
 
     def put_pointer(self, key, body, expected_etag):
@@ -421,9 +438,9 @@ class R2DataClient:
 
 def pointer_snapshot(client, key):
     value, etag = client.get_json_snapshot(key)
-    if value is None:
+    if value is None and etag is None:
         return {}, None
-    if not isinstance(value, dict) or not etag:
+    if not isinstance(value, dict) or not value or not etag:
         raise RuntimeError("current pointer is invalid or has no ETag; refusing unconditional activation")
     return value, etag
 
@@ -477,8 +494,8 @@ def check_public_release(base_url, site_origin, data_prefix, plan, timeout=30, r
                 time.sleep(wait)
     if allow_origin not in ("*", site_origin):
         raise RuntimeError(f"R2 CORS does not allow {site_origin}: {allow_origin or '<missing>'}")
-    remote = cas.parse_manifest_bytes(body) if plan.manifest.get("schemaVersion") == 2 else json.loads(body.decode("utf-8"))
-    if remote.get("release") != plan.release or remote.get("contentHash") != plan.content_hash:
+    remote = cas.parse_manifest_bytes(body) if plan.manifest.get("schemaVersion") == 2 else cas.parse_json(body)
+    if remote != plan.manifest:
         raise RuntimeError("public manifest does not match the release just uploaded")
 
 
@@ -595,7 +612,9 @@ def activate_prepared_release(client, plan, data_prefix, frozen, skip_unchanged=
 
 def publish_release(client, plan, data_prefix=DEFAULT_DATA_PREFIX, public_check=None,
                     workers=DEFAULT_RELEASE_WORKERS):
+    registry = guard.check_publish_plan(plan, getattr(client, "media_root", None))
     counts, frozen = prepare_release(client, plan, data_prefix, public_check, workers)
+    guard.require_unchanged(registry)
     return {**counts, **activate_prepared_release(client, plan, data_prefix, frozen)}
 
 
@@ -617,20 +636,10 @@ def verify_manifest_files(client, data_prefix, release, manifest):
 
 
 def activate_release(client, data_prefix, release, expected_snapshot=None):
-    data_prefix = normalize_prefix(data_prefix)
-    current_key = f"{data_prefix}/current.json"
-    current, expected_etag = expected_snapshot if expected_snapshot is not None else pointer_snapshot(client, current_key)
-    manifest = load_remote_manifest(client, data_prefix, release)
-    if "codexes.json" not in manifest["files"]:
-        raise RuntimeError("release manifest is missing codexes.json")
-    verify_manifest_files(client, data_prefix, release, manifest)
-    pointer = build_pointer(manifest, previous_release=previous_release_for(current, release))
-    pointer_bytes = json_bytes(pointer)
-    client.put_pointer(current_key, pointer_bytes, expected_etag)
-    verified = client.get_json(current_key) or {}
-    if verified != pointer:
-        raise RuntimeError("current pointer verification failed")
-    return pointer
+    result = history.change_release(client, data_prefix, "v1", release, expected_snapshot=expected_snapshot)
+    if not result:
+        raise RuntimeError("取消激活，未写入指针")
+    return result["pointer"]
 
 
 def check_current_release(client, data_prefix=DEFAULT_DATA_PREFIX):
@@ -675,6 +684,10 @@ def main(argv=None):
     actions.add_argument("--check-current", action="store_true", help="Verify the active remote release.")
     actions.add_argument("--activate-release", metavar="RELEASE", help="Activate an existing release after validation.")
     actions.add_argument("--rollback", action="store_true", help="Activate current.json previousRelease.")
+    actions.add_argument("--rollback-menu", action="store_true", help="Show both pointers and choose a single rollback.")
+    parser.add_argument("--preview", action="store_true", help="Review a historical decision without writing.")
+    parser.add_argument("--media-evidence", type=Path, help="Private exact-media evidence for a historical review.")
+    parser.add_argument("--review-out", type=Path, help="With --preview, save a new local evidence template below output/.")
     parser.add_argument("--skip-public-check", action="store_true", help="Skip public custom-domain CORS verification.")
     parser.add_argument("--format", choices=("v1", "v2", "dual"), default=None,
                         help="Explicit release layout (remote publish otherwise uses config, default v1).")
@@ -682,7 +695,16 @@ def main(argv=None):
     parser.add_argument("--local-store", type=Path, help="Use SQLite below project output; never load R2 configuration.")
     args = parser.parse_args(argv)
 
-    local_action = args.publish or not any((args.check_current, args.activate_release, args.rollback))
+    historical = args.activate_release is not None or args.rollback or args.rollback_menu
+    if historical and not args.rollback_menu and args.format not in ("v1", "v2"):
+        raise ValueError("activate/rollback require an explicit single format")
+    if historical and args.skip_public_check:
+        raise ValueError("historical activation cannot skip public verification")
+    if not historical and (args.preview or args.media_evidence):
+        raise ValueError("--preview and --media-evidence require rollback or historical activation")
+    if args.review_out and not args.preview:
+        raise ValueError("--review-out requires --preview")
+    local_action = not args.check_current and not historical
     requested = args.format or "v1"
     source = args.data_dir or DATA_DIR
     plan = (build_v2_release_plan(source) if requested == "v2" else
@@ -692,7 +714,7 @@ def main(argv=None):
         print(f"release: {plan.release}")
         print(f"files: {len(plan.files)}")
         print(f"bytes: {total_size}")
-    if not any((args.publish, args.check_current, args.activate_release, args.rollback)):
+    if not any((args.publish, args.check_current, historical)):
         if requested == "dual":
             print("v2 release: " + build_v2_release_plan(source).release)
         print("plan only; pass --publish to upload and activate")
@@ -702,8 +724,6 @@ def main(argv=None):
     layout = args.format or cfg.get("data_release_format") or "v1"
     if layout not in ("v1", "v2", "dual"):
         raise ValueError("unsupported data_release_format")
-    if layout == "dual" and (args.rollback or args.activate_release):
-        raise ValueError("activate/rollback require an explicit single format")
     site_origin = str(cfg.get("site_origin") or DEFAULT_SITE_ORIGIN).rstrip("/")
     data_prefix = normalize_prefix(cfg.get("data_prefix") or DEFAULT_DATA_PREFIX)
     if args.local_store:
@@ -726,28 +746,16 @@ def main(argv=None):
             if layout == "dual" and manifests[0] != manifests[1]:
                 raise RuntimeError("dual active releases contain different snapshots")
             return 0
-        if args.activate_release:
-            if layout == "v2":
-                pointer = activate_v2_release(client, data_prefix, args.activate_release)["pointer"]
-            else:
-                pointer = activate_release(client, data_prefix, args.activate_release)
-            print(f"activated release: {pointer['release']}")
-            return 0
-        if args.rollback:
-            if layout == "v2":
-                frozen = v2_module().snapshot(client, data_prefix)
-            else:
-                frozen = pointer_snapshot(client, f"{data_prefix}/current.json")
-            target = frozen[0].get("previousRelease") or ""
-            if not target:
-                raise ValueError("current pointer has no previousRelease")
-            if layout == "v2":
-                manifest = v2_module().load_manifest(client, data_prefix, target)
-                v2_module().verify_manifest_files(client, data_prefix, manifest)
-                pointer = v2_module().activate_prepared_v2(client, manifest, data_prefix, frozen)["pointer"]
-            else:
-                pointer = activate_release(client, data_prefix, target, expected_snapshot=frozen)
-            print(f"rolled back to: {pointer['release']}")
+        if historical:
+            result = history.change_release(client, data_prefix, layout, args.activate_release,
+                                            menu=args.rollback_menu, preview=args.preview,
+                                            confirm=not args.local_store, evidence_path=args.media_evidence,
+                                            review_out=args.review_out)
+            if not result:
+                print("已取消，未切换指针。")
+                return history.CANCELLED
+            if not args.preview:
+                print("activated release: " + result["pointer"]["release"])
             return 0
 
         public_check = None
@@ -777,6 +785,9 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, RuntimeError) as ex:
+    except KeyboardInterrupt:
+        print("操作中断。如果已经确认写入，请先核对两侧实际指针，勿直接重试。", file=sys.stderr)
+        sys.exit(1)
+    except (ValueError, RuntimeError, OSError, KeyError, TypeError) as ex:
         print(f"ERROR: {ex}", file=sys.stderr)
         sys.exit(1)

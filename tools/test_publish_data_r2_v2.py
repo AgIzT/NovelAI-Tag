@@ -12,13 +12,14 @@ from unittest.mock import patch
 from tools import publish_data_r2 as pub
 from tools import r2_data_protocol as cas
 from tools.r2_local_client import LocalDataClient
-from tools.test_publish_data_r2 import make_data
+from tools.test_publish_data_r2 import make_data, use_registry
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class V2PublishTests(unittest.TestCase):
     def setUp(self):
+        use_registry(self)
         parent = ROOT / "output" / "v2-tests"
         parent.mkdir(parents=True, exist_ok=True)
         self.temp = tempfile.TemporaryDirectory(dir=parent)
@@ -156,6 +157,7 @@ class V2PublishTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "conflict"):
             pub.publish_v2_release(self.client, c, public_check=concurrent)
         self.assertEqual(self.client.get_json(cas.CURRENT_KEY)["release"], a.release)
+        make_data(self.data)  # The repeated no-op plan must still point at its own original bytes.
         with self.assertRaisesRegex(RuntimeError, "conflict"):
             pub.publish_v2_release(self.client, a, public_check=concurrent)
 

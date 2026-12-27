@@ -22,7 +22,7 @@ class PublishBatchTests(unittest.TestCase):
         self.batch_dir = self.root / "single"
         self.batch_dir.mkdir()
         source = Path(__file__).resolve().parents[1] / "单项工具"
-        for name in ("发布.bat", "发布数据.bat", "后台反馈预览.bat", "共创联调预览.bat"):
+        for name in ("发布.bat", "发布数据.bat", "回滚数据.bat", "后台反馈预览.bat", "共创联调预览.bat"):
             shutil.copy2(source / name, self.batch_dir / name)
         self.log = self.root / "calls.log"
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + str(Path(os.environ["SystemRoot"]) / "System32"),
@@ -37,6 +37,10 @@ class PublishBatchTests(unittest.TestCase):
             'exit /b 0\n', encoding="ascii")
         (self.bin / "python.cmd").write_text(
             '@echo off\necho python %*>>"%CALL_LOG%"\n'
+            'if "%~1"=="tools\\publish_program.py" if "%~2"=="--check-index" exit /b 0\n'
+            'if "%~1"=="tools\\publish_program.py" if defined ACTION_EXIT exit /b %ACTION_EXIT%\n'
+            'if "%~1"=="tools\\publish_data_r2.py" if defined ACTION_EXIT exit /b %ACTION_EXIT%\n'
+            'if "%~1"=="tools\\publish_takedowns.py" if defined REGISTRY_EXIT exit /b %REGISTRY_EXIT%\n'
             'if "%~1"=="tools\\sync_r2.py" if defined SYNC_EXIT exit /b %SYNC_EXIT%\n'
             'if "%~1"=="tools\\build_share_index.py" if defined BUILD_EXIT exit /b %BUILD_EXIT%\n'
             'if "%~1"=="tools\\build_artist_styles.py" if defined STYLE_EXIT exit /b %STYLE_EXIT%\n'
@@ -54,12 +58,38 @@ class PublishBatchTests(unittest.TestCase):
     def test_program_publish_never_uploads_data(self):
         code, calls = self.run_batch("发布.bat")
         self.assertEqual(code, 0)
-        self.assertLess(calls.index("node admin-ui\\build.mjs"), calls.index("git add -A"))
+        self.assertLess(calls.index("--check-index"), calls.index("node admin-ui\\build.mjs"))
         # 合并主站脚本要用到刚生成的投稿面板，排在它后面。
         self.assertLess(calls.index(r"node admin-ui\build.mjs --submissions"), calls.index(r"node admin-ui\build-site.mjs"))
-        self.assertLess(calls.index(r"node admin-ui\build-site.mjs"), calls.index("git add -A"))
-        self.assertIn("git push", calls)
-        self.assertNotIn("python", calls)
+        self.assertLess(calls.index(r"node admin-ui\build-site.mjs"), calls.rindex("publish_program.py"))
+        self.assertNotIn("git ", calls)
+        self.assertNotIn("publish_data_r2", calls)
+        self.assertNotIn("sync_r2", calls)
+        self.assertNotIn("4 hours", (self.batch_dir / "发布.bat").read_text("ascii"))
+        self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
+
+    def test_program_and_rollback_restore_gbk_and_preserve_cancellation_and_failure(self):
+        for name in ("回滚数据.bat", "发布.bat"):
+            for rc in (0, 3, 1):
+                with self.subTest(name=name, rc=rc):
+                    self.log.write_text("", encoding="utf-8")
+                    self.env["ACTION_EXIT"] = str(rc)
+                    code, calls = self.run_batch(name)
+                    self.assertEqual(code, rc)
+                    self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
+                    if name == "回滚数据.bat":
+                        self.assertEqual(calls.splitlines(), [
+                            "python --version", r'python "tools\publish_data_r2.py" --rollback-menu'])
+                    else:
+                        self.assertEqual(calls.splitlines()[-1], r'python "tools\publish_program.py"')
+                        self.assertNotIn("git ", calls)
+
+    def test_takedown_guard_stops_before_sync(self):
+        self.env["REGISTRY_EXIT"] = "1"
+        code, calls = self.run_batch("发布数据.bat")
+        self.assertEqual(code, 1)
+        self.assertIn("publish_takedowns.py", calls)
+        self.assertNotIn("sync_r2.py", calls)
         self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
 
     def test_failed_admin_build_stops_before_staging(self):
@@ -120,7 +150,7 @@ class PublishBatchTests(unittest.TestCase):
         code, calls = self.run_batch("发布数据.bat")
         self.assertEqual(code, 0)
         positions = [calls.index(action) for action in
-                     ("build_artist_styles.py", "sync_r2.py", "build_updates_index.py", "build_share_index.py",
+                     ("build_artist_styles.py", "publish_takedowns.py", "sync_r2.py", "build_updates_index.py", "build_share_index.py",
                       "build_tag_zh.py", "build_artist_index.py", "--publish")]
         self.assertEqual(positions, sorted(positions))
         self.assertNotIn("git", calls)

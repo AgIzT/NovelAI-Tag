@@ -59,6 +59,10 @@ class FakeClient:
         self.objects[key] = source if self.copy_ignores_headers else {**source, "cache": cache_control}
         self.operations.append(("copy", key))
 
+    def get_bytes(self, key):
+        item = self.objects.get(key)
+        return item["body"] if item else None
+
     def get_json(self, key):
         item = self.objects.get(key)
         return json.loads(item["body"].decode("utf-8")) if item else None
@@ -133,7 +137,38 @@ def make_artist_styles(root):
     return data, shard
 
 
+def registry():
+    return {
+        "schemaVersion": 1, "fingerprintAlgorithm": "sha256-file-bytes-v1",
+        "frozenReleases": ["r-" + "1" * 20],
+        "cases": [{
+            "caseId": "synthetic", "status": "active", "members": [
+                {"entryId": eid, "scope": scope, "assets": [
+                    {"kind": kind, "r2Key": f"{kind}s/demo/{eid}.{ext}",
+                     "bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+                    for kind, ext, content in (("image", "jpg", b"removed"), ("original", "png", b"retired"))
+                ]} for eid, scope in (("lost", "entry"), ("group", "image_member"))
+            ],
+        }],
+    }
+
+
+def use_registry(test):
+    from tools import publish_takedowns
+    tmp = tempfile.TemporaryDirectory()
+    test.addCleanup(tmp.cleanup)
+    path = Path(tmp.name) / "registry.json"
+    write_json(path, registry())
+    private = patch.object(publish_takedowns, "REGISTRY_PATH", path)
+    private.start()
+    test.addCleanup(private.stop)
+    return path
+
+
 class PublishDataR2Tests(unittest.TestCase):
+    def setUp(self):
+        use_registry(self)
+
     def test_book_parts_must_match_the_exact_source_rows(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -297,12 +332,15 @@ class PublishDataR2Tests(unittest.TestCase):
             make_data(root)
             plan = build_release_plan(root)
             client = FakeClient()
-            seed_pointer(client, ROLLBACK_TARGET)
+            write_json(root / "about.json", {"before": True})
+            earlier = build_release_plan(root)
+            publish_release(client, earlier)
+            make_data(root)
             publish_release(client, plan)
             # 发布数据.bat 之后再跑发布.bat 会重发同一批数据，回滚目标不能被抹掉。
             again = publish_release(client, plan)
-            self.assertEqual(again["pointer"]["previousRelease"], ROLLBACK_TARGET)
-            self.assertEqual(activate_release(client, "data", plan.release)["previousRelease"], ROLLBACK_TARGET)
+            self.assertEqual(again["pointer"]["previousRelease"], earlier.release)
+            self.assertEqual(activate_release(client, "data", plan.release)["previousRelease"], earlier.release)
 
     def test_rollback_and_forward_ping_pong(self):
         with tempfile.TemporaryDirectory() as tmp:

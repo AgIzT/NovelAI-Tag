@@ -143,16 +143,18 @@ def activate_prepared_v2(client, manifest, prefix, frozen):
 
 
 def publish_v2_release(client, plan, data_prefix="data", public_check=None, workers=8):
+    guard = legacy().guard
+    registry = guard.check_publish_plan(plan, getattr(client, "media_root", None))
     counts, frozen = prepare_v2_release(client, plan, data_prefix, public_check, workers)
+    guard.require_unchanged(registry)
     return {**counts, **activate_prepared_v2(client, plan.manifest, data_prefix, frozen)}
 
 
 def activate_v2_release(client, data_prefix, release):
-    prefix = cas.data_prefix(data_prefix)
-    frozen = snapshot(client, prefix)
-    manifest = load_manifest(client, prefix, cas.valid_release(release))
-    verify_manifest_files(client, prefix, manifest)
-    return activate_prepared_v2(client, manifest, prefix, frozen)
+    result = legacy().history.change_release(client, data_prefix, "v2", cas.valid_release(release))
+    if not result:
+        raise RuntimeError("取消激活，未写入指针")
+    return result
 
 
 def check_current_v2_release(client, data_prefix="data"):
@@ -169,13 +171,16 @@ def publish_dual_release(client, v1_plan, v2_plan, data_prefix="data", public_ch
     v1_files = {item.relative_path: {"sha256": item.sha256, "size": item.size} for item in v1_plan.files}
     if v1_files != v2_plan.manifest["files"]:
         raise ValueError("dual plans must describe the exact same frozen input")
+    registry = old.guard.check_publish_plan(v1_plan, getattr(client, "media_root", None))
     v1_frozen = old.pointer_snapshot(client, data_prefix + "/current.json")
     v2_frozen = snapshot(client, data_prefix)
     v1_counts, _ = old.prepare_release(client, v1_plan, data_prefix, public_check, workers, v1_frozen)
     v2_counts, _ = prepare_v2_release(client, v2_plan, data_prefix, public_check, workers, v2_frozen)
     # Both complete formats exist before either decision. They are two independent CAS writes.
+    old.guard.require_unchanged(registry)
     v2_result = activate_prepared_v2(client, v2_plan.manifest, data_prefix, v2_frozen)
     try:
+        old.guard.require_unchanged(registry)
         v1_result = old.activate_prepared_release(client, v1_plan, data_prefix, v1_frozen, skip_unchanged=True)
     except Exception as ex:
         raise RuntimeError("dual activation incomplete: v2 decision completed; v1 outcome must be checked before retry") from ex

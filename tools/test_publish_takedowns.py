@@ -1,0 +1,315 @@
+"""Synthetic public tests for the private registry and the history gate."""
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tools import publish_data_r2 as pub, publish_takedowns as guard, r2_data_protocol as cas
+from tools.test_publish_data_r2 import FakeClient, make_data, write_json, registry, use_registry
+
+
+class TakedownTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.data = self.root / "site" / "data"
+        self.private = self.root / "private.json"
+        write_json(self.private, registry())
+        make_data(self.data)
+
+    def check(self):
+        return guard.audit_local_data(self.data, registry_path=self.private, media_root=self.root)
+
+    def test_registry_missing_corrupt_or_unrecognized_fails_closed(self):
+        for releases in (None, [], ["bad"], ["r-" + "a" * 20] * 2):
+            write_json(self.private, {**registry(), "frozenReleases": releases})
+            self.assertFalse(self.check()["ok"])
+        for value in (None, {}, {**registry(), "cases": []}, {**registry(), "schemaVersion": True}):
+            write_json(self.private, value)
+            self.assertFalse(self.check()["ok"])
+        for field, value in (("scope", "unknown"), ("entryId", ""), ("assets", [])):
+            bad = registry()
+            bad["cases"][0]["members"][0][field] = value
+            write_json(self.private, bad)
+            self.assertFalse(self.check()["ok"])
+        for field, value in (("sha256", "deadbeef"), ("r2Key", "images/../x"), ("kind", "other")):
+            bad = registry()
+            bad["cases"][0]["members"][0]["assets"][0][field] = value
+            write_json(self.private, bad)
+            self.assertFalse(self.check()["ok"])
+        self.private = self.root / "absent.json"
+        self.assertFalse(self.check()["ok"])
+
+    def test_removed_entry_and_exact_keys_in_all_read_paths(self):
+        for name, payload in (
+            ("demo.json", {"id": "demo", "entries": [{"id": "lost"}]}),
+            ("demo.json", {"id": "demo", "entries": [{"id": "other", "image": "group.jpg"}]}),
+            ("demo.json", {"id": "demo", "entries": [{"id": "other", "images": [{"path": "group.jpg"}]}]}),
+            ("demo.json", {"id": "demo", "entries": [{"id": "other", "original": "group.png"}]}),
+            ("codexes.json", [{"id": "demo", "coverCodexId": "demo", "cover": "group.jpg"}]),
+            ("share/demo.json", {"id": "demo", "entries": {"lost": {"title": "removed"}}}),
+            ("share/demo/01.json", {"entries": {"other": {"image": {"url": "https://fixture.invalid/images/demo/gr%6Fup.jpg?v=1"}}}}),
+            ("heads/demo.json", {"id": "demo", "rows": [[0, {"id": "other", "image": "group.jpg"}]]}),
+            ("updates.json", {"previews": {"demo": [{"image": "group.jpg"}]}}),
+        ):
+            with self.subTest(name=name, payload=payload):
+                make_data(self.data)
+                write_json(self.data / name, payload)
+                self.assertFalse(self.check()["ok"])
+                write_json(self.data / name, {})
+        make_data(self.data)
+        write_json(self.data / "demo.json", {"id": "demo", "entries": [
+            {"id": "group", "image": "other.jpg", "images": [{"path": "other.jpg"}]},
+            {"id": "other", "assetCodexId": "other", "image": "group.jpg"},
+        ]})
+        result = self.check()
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["warnings"])
+
+    def test_cross_book_renamed_bytes_and_missing_local_cache(self):
+        write_json(self.data / "demo.json", {"id": "demo", "entries": [
+            {"id": "new-id", "assetCodexId": "owner", "image": "renamed.jpg"}
+        ]})
+        path = self.root / "site/images/owner/renamed.jpg"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"removed")
+        self.assertFalse(self.check()["ok"])
+        path.write_bytes(b"unrelated")
+        self.assertTrue(self.check()["ok"])
+        write_json(self.data / "demo.json", {"id": "demo", "entries": [
+            {"id": "other", "image": "../owner/renamed.jpg"},
+        ]})
+        self.assertFalse(self.check()["ok"])
+
+    def test_glossary_tags_and_tutorial_images_are_not_codex_media(self):
+        write_json(self.data / "tag_zh/core.json", {"d": {"cover": "封面", "image": "图片"}})
+        write_json(self.data / "tutorials.json", {"tutorials": [{"cover": "example.jpg"}]})
+        write_json(self.data / "tutorials/book.json", {"slides": [{"image": "local.jpg"}]})
+        self.assertTrue(self.check()["ok"])
+        self.assertEqual(self.check()["counts"]["media"], 0)
+
+
+class MemoryStore(FakeClient):
+    def head_metadata(self, key):
+        meta = super().head_metadata(key)
+        if meta:
+            meta.update(content_type=cas.JSON_TYPE, etag='"seen"')
+        return meta
+
+    def create_bytes(self, key, body, cache):
+        if key in self.objects:
+            return 412
+        self.put_bytes(key, body, cache)
+        return 200
+
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.private = use_registry(self)
+        self.data = self.root / "data"
+        self.store = MemoryStore()
+        make_data(self.data)
+        self.stdout = io.StringIO()
+        for mock in (patch.object(guard, "ROOT", self.root), patch.object(pub, "load_config", return_value={
+                "data_release_format": "dual"}), patch.object(pub, "R2DataClient", return_value=self.store),
+                patch("socket.socket", side_effect=AssertionError("real network forbidden")),
+                patch("urllib.request.urlopen", side_effect=AssertionError("real public access forbidden"))):
+            mock.start()
+            self.addCleanup(mock.stop)
+        capture = redirect_stdout(self.stdout)
+        capture.__enter__()
+        self.addCleanup(capture.__exit__, None, None, None)
+
+    def publish(self, entry=None, *, value=0):
+        write_json(self.data / "demo.json", {"id": "demo", "entries": [entry] if entry else []})
+        write_json(self.data / "about.json", {"value": value})
+        return pub.publish_dual_release(self.store, pub.build_release_plan(self.data), pub.build_v2_release_plan(self.data))
+
+    def frozen(self):
+        return {key: self.store.get_bytes(key) for key in ("data/current.json", cas.CURRENT_KEY)}
+
+    def test_frozen_snapshot_remains_blocked_across_both_layouts_and_fresh_publishes(self):
+        self.publish()
+        earlier = {k: self.store.get_json(k)["release"] for k in self.frozen()}
+        self.publish(value=2)
+        before = self.frozen()
+        for rid in earlier.values():
+            write_json(self.private, {**registry(), "frozenReleases": [rid]})
+            for version in ("v1", "v2"):
+                with self.assertRaisesRegex(RuntimeError, "冻结"):
+                    pub.main(["--format", version, "--rollback", "--preview"])
+            with self.assertRaisesRegex(RuntimeError, "冻结"):
+                self.publish()
+            self.assertEqual(self.frozen(), before)
+
+    def test_dual_requires_a_choice_and_read_only_preview_never_writes(self):
+        self.publish()
+        self.publish(value=2)
+        before = self.frozen()
+        self.store.operations.clear()
+        for options in (["--rollback"], ["--format", "dual", "--rollback"],
+                        ["--format", "v1", "--rollback", "--skip-public-check"],
+                        ["--publish", "--preview"], ["--rollback-menu", "--review-out", "bad.json"]):
+            with self.assertRaises(ValueError):
+                pub.main(options)
+        self.assertEqual(pub.main(["--format", "v2", "--rollback", "--preview"]), 0)
+        text = self.stdout.getvalue()
+        for marker in ("v1 current=", "v2 current=", "previous=", "目标=", "旧客户端", "法典变更", "媒体 key"):
+            self.assertIn(marker, text)
+        for answers in ([""], ["dual"], ["1", "ROLLBACK"], ["2", "ROLLBACK v1 wrong"]):
+            with patch("builtins.input", side_effect=answers):
+                self.assertEqual(pub.main(["--rollback-menu"]), 3)
+        self.assertEqual(self.frozen(), before)
+        self.assertEqual(self.store.operations, [])
+
+    def test_menu_and_cli_switch_one_side_only_with_the_exact_target(self):
+        first = self.publish()
+        second = self.publish(value=1)
+        for number, version, key, other in (("1", "v1", "data/current.json", cas.CURRENT_KEY),
+                                             ("2", "v2", cas.CURRENT_KEY, "data/current.json")):
+            with self.subTest(version=version):
+                old, new = first[version]["pointer"]["release"], second[version]["pointer"]["release"]
+                unchanged = self.store.get_bytes(other)
+                self.store.operations.clear()
+                with patch("builtins.input", side_effect=[number, f"ROLLBACK {version} {old}"]):
+                    self.assertEqual(pub.main(["--rollback-menu"]), 0)
+                self.assertEqual(self.store.operations, [("put", key)])
+                self.assertEqual(self.store.get_bytes(other), unchanged)
+                self.assertEqual(self.store.get_json(key)["release"], old)
+                self.assertEqual(self.store.get_json(key)["previousRelease"], new)
+                with patch("builtins.input", return_value=f"ACTIVATE {version} {new}"):
+                    self.assertEqual(pub.main(["--format", version, "--activate-release", new]), 0)
+                self.assertEqual(self.store.get_json(key)["release"], new)
+
+    def test_no_previous_wrong_layout_and_corrupt_manifest_are_rejected(self):
+        first = self.publish()
+        before = self.frozen()
+        for layout in ("v1", "v2"):
+            with self.assertRaisesRegex(ValueError, "previousRelease"):
+                pub.main(["--format", layout, "--rollback"])
+        with self.assertRaisesRegex(ValueError, "invalid"):
+            pub.main(["--format", "v2", "--activate-release", first["v1"]["pointer"]["release"]])
+        manifest = "data/" + first["v1"]["pointer"]["manifest"]
+        bad = self.store.get_json(manifest)
+        bad["files"]["about.json"]["sha256"] = "a" * 64
+        self.store.put_bytes(manifest, pub.json_bytes(bad), cas.IMMUTABLE_CACHE)
+        with self.assertRaisesRegex(RuntimeError, "identity"):
+            pub.activate_release(self.store, "data", first["v1"]["pointer"]["release"])
+        self.assertEqual(self.frozen(), before)
+
+    def test_dirty_or_unverified_historical_target_blocked_in_both_layouts(self):
+        for entry in ({"id": "lost"}, {"id": "other", "images": [{"path": "group.jpg"}]},
+                      {"id": "other", "image": "missing.jpg"}, {"id": "other", "image": "renamed.jpg"}):
+            with self.subTest(entry=entry):
+                old = registry()
+                old["cases"][0]["status"] = "withdrawn"
+                write_json(self.private, old)
+                previous = self.publish(entry)
+                write_json(self.private, registry())
+                self.publish()
+                self.store.put_bytes("images/demo/renamed.jpg", b"removed", "immutable")
+                before = self.frozen()
+                for version in ("v1", "v2"):
+                    target = previous[version]["pointer"]["release"]
+                    with self.assertRaisesRegex(RuntimeError, "禁止激活"):
+                        pub.main(["--format", version, "--rollback"])
+                    with self.assertRaisesRegex(RuntimeError, "禁止激活"):
+                        pub.main(["--format", version, "--activate-release", target])
+                    self.assertEqual(self.frozen(), before)
+
+    def test_dirty_data_and_absent_registry_stop_before_any_publish_or_history_write(self):
+        with self.assertRaisesRegex(RuntimeError, "下架"):
+            self.publish({"id": "lost"})
+        self.assertEqual(self.store.operations, [])
+        self.publish()
+        self.publish(value=1)
+        self.store.operations.clear()
+        with patch.object(guard, "REGISTRY_PATH", self.root / "absent.json"):
+            for operation in (lambda: self.publish(value=2), lambda: pub.main(["--format", "v1", "--rollback"]),
+                              lambda: pub.main(["--format", "v2", "--rollback"])):
+                with self.assertRaisesRegex(ValueError, "登记"):
+                    operation()
+        self.assertEqual(self.store.operations, [])
+
+    def test_confirmation_cannot_cover_another_pointer_decision_or_changed_registry(self):
+        self.publish()
+        self.publish(value=1)
+        before = self.frozen()
+        def concurrent(_prompt):
+            current = self.store.get_json(cas.CURRENT_KEY)
+            current["operationId"] = "a" * 32
+            self.store.put_bytes(cas.CURRENT_KEY, cas.json_bytes(current), "no-store")
+            return "ROLLBACK v1 " + self.store.get_json("data/current.json")["previousRelease"]
+        with patch("builtins.input", side_effect=concurrent), self.assertRaisesRegex(RuntimeError, "conflict"):
+            pub.main(["--format", "v1", "--rollback"])
+        self.assertEqual(self.store.get_bytes("data/current.json"), before["data/current.json"])
+        self.assertNotEqual(self.store.get_bytes(cas.CURRENT_KEY), before[cas.CURRENT_KEY])
+        before = self.frozen()
+        def edit(_prompt):
+            write_json(self.private, {**registry(), "updatedAt": "changed"})
+            return "ROLLBACK v2 " + self.store.get_json(cas.CURRENT_KEY)["previousRelease"]
+        with patch("builtins.input", side_effect=edit), self.assertRaisesRegex(RuntimeError, "登记已变化"):
+            pub.main(["--format", "v2", "--rollback"])
+        self.assertEqual(self.frozen(), before)
+
+    def test_historical_media_dedup_signed_metadata_and_exact_manual_evidence(self):
+        key = "images/demo/one.jpg"
+        self.store.put_bytes(key, b"clean", "immutable")
+        self.store.objects[key]["sha256"] = ""
+        first = self.publish({"id": "ok", "image": "one.jpg", "images": [{"path": "one.jpg"}]})
+        self.publish()
+        before = self.frozen()
+        self.store.operations.clear()
+        review = self.root / "output/proof.json"
+        with patch.object(self.store, "head_metadata", wraps=self.store.head_metadata) as head, \
+                self.assertRaisesRegex(RuntimeError, "禁止激活"):
+            pub.main(["--format", "v2", "--rollback", "--preview", "--review-out", str(review)])
+        self.assertEqual(sum(call.args[0] == key for call in head.call_args_list), 1)
+        self.assertEqual(self.store.operations, [])
+        proof = json.loads(review.read_bytes())
+        self.assertEqual(proof["media"][key], {"size": 5, "etag": '"seen"', "sha256": ""})
+        args = ["--format", "v2", "--rollback", "--media-evidence", str(review)]
+        with self.assertRaises(FileExistsError):
+            pub.main(["--format", "v2", "--rollback", "--preview", "--review-out", str(review)])
+        with self.assertRaisesRegex(ValueError, "output"):
+            pub.main(["--format", "v2", "--rollback", "--preview", "--review-out", str(self.root / "unsafe.json")])
+        write_json(review, {**proof, "review": "stale"})
+        with self.assertRaisesRegex(ValueError, "未绑定"):
+            pub.main(args)
+        proof["media"][key]["sha256"] = cas.sha256(b"clean")
+        proof["media"][key]["etag"] = '"stale"'
+        write_json(review, proof)
+        with self.assertRaisesRegex(RuntimeError, "禁止激活"):
+            pub.main(args)
+        self.assertEqual(self.frozen(), before)
+        proof["media"][key]["etag"] = '"seen"'
+        write_json(review, proof)
+        target = first["v2"]["pointer"]["release"]
+        with patch("builtins.input", return_value=f"ROLLBACK v2 {target}"):
+            self.assertEqual(pub.main(args), 0)
+
+    def test_external_replacement_needs_evidence_but_identical_group_is_reviewed_once(self):
+        url = "https://external.invalid/demo.jpg"
+        entry = {"id": "one", "image": url}
+        self.publish(entry)
+        self.publish(entry, value=1)
+        with patch("builtins.input", side_effect=lambda prompt: prompt.split("「")[1].split("」")[0]) as answer:
+            self.assertEqual(pub.main(["--format", "v1", "--rollback"]), 0)
+        self.assertEqual(answer.call_count, 1)
+        self.assertIn("外部引用未变化", self.stdout.getvalue())
+        self.publish({"id": "one", "image": "https://other.invalid/a.jpg"})
+        before = self.frozen()
+        with self.assertRaisesRegex(RuntimeError, "禁止激活"):
+            pub.main(["--format", "v2", "--rollback"])
+        self.assertEqual(self.frozen(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
