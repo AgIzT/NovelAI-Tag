@@ -97,7 +97,7 @@
 | `pack_import_core.py` | 图片型来源导入的公共内核：清洗、哈希、元数据、目录树、并行处理、原图/展示图写入与校验 | 库文件，不单独运行 |
 | `nai_default_tags.py` | 主正向复制文本的 NAI 默认尾段清理；与前端 `nai-default-tags.js` 共用边界夹具，重复组、混序和额外重复单项一并剥离；前文权重、负面、角色词及原图参数不变 | 纯函数库，不单独运行 |
 | `clean_nai_default_tags.py` | 按当前书目清理主 `tags/rawTags` 与逐图 `rawTag/rawTags` 的完整默认尾段；双击 `单项工具/清理默认标签.bat`（总控台第 16 项）；脚本默认预演，`--verify <manifest>` 做字节逆向和幂等复验 | 默认只写 `output/default-tags-cleanup-<日期>/` 计划；`--apply` 先备份并冻结恢复清单后原子写数据，必要时移走对应解构 DOCX 防重转覆盖；不联网、不上传、不发布 |
-| `build_local_edition.py` | `单项工具/打包本地版.bat` 的内核：按白名单生成独立本地发行包 + ZIP（见本地私有文档 `docs/decisions/独立本地发行版.md`） | 不改仓库数据；默认写 `output/local-edition/` |
+| `build_local_edition.py` | `单项工具/打包本地版.bat` 的内核：离线复算面板源码摘要，按白名单在临时目录生成发行包和 ZIP，压缩与面板复核后替换，失败恢复旧目录（见本地私有文档 `docs/decisions/独立本地发行版.md`） | 不改仓库数据；默认写 `output/local-edition/` |
 | `local_edition_version.py` | 构建器与本地启动器共用的本地版版本号 | 库文件，不单独运行 |
 | `local_launcher.py` | 本地发行版启动器，被 `build_local_edition.py` 打包成 EXE 随发行包分发 | 启动即补建发行根目录及缺失的 `codexes.json` / `media.json`，随后开启可写编辑服务并默认打开浏览器；源码直跑会以仓库根为发行根，仓库内禁止日常直接运行 |
 | `backfill_pack_character_prompts.py` | 从原图幂等回填图包的 NAI V4 角色提示词（2026-08-31 两本并册后默认只跑合并册；逐条取原图本来就走 `assetCodexId`） | 默认不改正式数据，但会覆盖写 `output/pack_character_prompts/report.json`；`--apply` 才另写正式 JSON |

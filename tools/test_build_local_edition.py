@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -52,6 +53,29 @@ class LocalEditionBuildTests(unittest.TestCase):
             built.write_text(json.dumps(metadata), encoding="utf-8")
             (root / generated / "backup.js").write_text("invalid", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "backup.js"):
+                builder.local_panel_files(root)
+
+    def test_offline_build_rejects_stale_source_even_when_generated_scripts_are_untouched(self):
+        with tempfile.TemporaryDirectory(prefix="atlas-panel-source-") as temp:
+            root = Path(temp)
+            ui = root / "admin-ui"
+            ui.mkdir()
+            for name in ("build.mjs", "package.json", "package-lock.json", "panels.mjs", "panels.json", "panels.generated.json"):
+                shutil.copy2(builder.ROOT / "admin-ui" / name, ui / name)
+            for directory in ("submissions-ui/src", "site/assets/community/generated"):
+                shutil.copytree(builder.ROOT / directory, root / directory)
+            def node_check():
+                return subprocess.run(["node", "admin-ui/build.mjs", "--submissions", "--check"], cwd=root,
+                                      capture_output=True, timeout=30).returncode
+            self.assertEqual(node_check(), 0)
+            self.assertEqual(len(builder.local_panel_files(root)), len(OFFLINE_MOUNTS) + 1)
+            source = root / "submissions-ui/src/backup/ImportSection.vue"
+            data = source.read_text(encoding="utf-8")
+            source.write_bytes(data.replace("\n", "\r\n").encode("utf-8"))
+            self.assertEqual(len(builder.local_panel_files(root)), len(OFFLINE_MOUNTS) + 1)
+            source.write_bytes((data + "\n<!-- changed -->\n").encode("utf-8"))
+            self.assertNotEqual(node_check(), 0)
+            with self.assertRaisesRegex(RuntimeError, "源码"):
                 builder.local_panel_files(root)
 
     def test_generated_package_is_local_and_self_contained(self):
@@ -213,6 +237,49 @@ assert.equal(refresh.replaceCommunityEntries(demo, { entries: [] }), demo);
                     self.assertNotIn("..", path.parts)
                     self.assertEqual(path.parts[0], builder.PRODUCT_NAME)
                     self.assertEqual(archive.read(info), (root / path).read_bytes())
+
+    def test_failed_executable_or_archive_build_preserves_previous_edition(self):
+        for failing in ("build_executable", "create_zip"):
+            with self.subTest(failing=failing), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                product = root / builder.PRODUCT_NAME
+                product.mkdir()
+                previous = product / "previous.txt"
+                previous.write_bytes(b"kept")
+                archive = root / (builder.PRODUCT_NAME + "-20261227.zip")
+                archive.write_bytes(b"previous archive")
+                with patch.object(builder, "OUTPUT_ROOT", root), patch.object(builder, "build_executable") as exe, \
+                        patch.object(builder, "create_zip") as zip_build:
+                    (exe if failing == "build_executable" else zip_build).side_effect = RuntimeError("injected")
+                    with self.assertRaisesRegex(RuntimeError, "injected"):
+                        builder.main(["--date", "20261227"])
+                self.assertEqual(previous.read_bytes(), b"kept")
+                self.assertEqual(archive.read_bytes(), b"previous archive")
+                self.assertEqual(set(root.iterdir()), {product, archive})
+
+    def test_archive_replace_error_rolls_back_directory_then_build_can_retry(self):
+        with tempfile.TemporaryDirectory(prefix="local-release-test-") as temp:
+            root = Path(temp)
+            product = root / builder.PRODUCT_NAME
+            product.mkdir()
+            old = product / "prior.txt"
+            old.write_bytes(b"prior")
+            archive = root / (builder.PRODUCT_NAME + "-20261227.zip")
+            archive.write_bytes(b"old zip")
+            def fake_exe(staged, build_root):
+                (staged / "fixture.exe").write_bytes(b"new")
+            with patch.object(builder, "OUTPUT_ROOT", root), patch.object(builder, "build_executable", fake_exe):
+                with patch.object(builder.os, "replace", side_effect=PermissionError("archive locked")) as replace:
+                    with self.assertRaisesRegex(PermissionError, "archive locked"):
+                        builder.main(["--date", "20261227"])
+                    self.assertEqual(replace.call_args.args[1], archive)
+                self.assertEqual(archive.read_bytes(), b"old zip")
+                self.assertEqual(old.read_bytes(), b"prior")
+                builder.main(["--date", "20261227"])
+            self.assertEqual(set(root.iterdir()), {product, archive})
+            with zipfile.ZipFile(archive) as zipped:
+                self.assertEqual(zipped.read(builder.PRODUCT_NAME + "/fixture.exe"), b"new")
+            self.assertEqual((product / "fixture.exe").read_bytes(), b"new")
 
 
 if __name__ == "__main__":

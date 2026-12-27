@@ -202,6 +202,8 @@ def _remove_online_elements(html: str) -> str:
 
 
 def _safe_remove_tree(path: Path):
+    if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+        raise RuntimeError(f"拒绝清理链接目录：{path}")
     path = path.resolve()
     allowed = OUTPUT_ROOT.resolve()
     if path == allowed or allowed not in path.parents:
@@ -377,6 +379,26 @@ def create_demo_data(product: Path):
     _write_json(data_dir / "strings_index.json", {"collections": [], "imagedCount": 0})
 
 
+def panel_source_hash(root: Path) -> str:
+    """与 admin-ui/build.mjs 的 sourceHash 使用相同路径、UTF-16 排序及 CRLF 归一规则。"""
+    ui = root / "admin-ui"
+    source = root / "submissions-ui/src"
+    inputs = ["build.mjs", "package.json", "package-lock.json", "panels.json", "panels.mjs"]
+    try:
+        files = []
+        for path in source.rglob("*"):
+            if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+                raise RuntimeError(f"面板源码不能包含链接：{path.name}")
+            if path.is_file():
+                files.append("../submissions-ui/src/" + path.relative_to(source).as_posix())
+        inputs.extend(sorted(files, key=lambda name: name.encode("utf-16-be")))
+        hashes = [[name, hashlib.sha256((ui / name).read_bytes().replace(b"\r\n", b"\n")).hexdigest()]
+                  for name in inputs]
+    except OSError as error:
+        raise RuntimeError("无法核对主站面板源码和构建脚本") from error
+    return hashlib.sha256(json.dumps(hashes, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
 def local_panel_files(root: Path = ROOT) -> list[Path]:
     """本地版只拷登记为离线可用的面板和运行时。核对登记表与已编译文件，不要求安装 Node。"""
     ui = root / "admin-ui"
@@ -408,6 +430,8 @@ def local_panel_files(root: Path = ROOT) -> list[Path]:
                 or hashlib.sha256(path.read_text(encoding="utf-8").encode("utf-8")).hexdigest() != built["files"][name]):
             raise RuntimeError("离线面板缺失或被改动，请先核对编译结果：" + name)
         paths.append(path)
+    if built.get("source") != panel_source_hash(root):
+        raise RuntimeError("主站面板源码与编译结果不一致，请先运行 node admin-ui/build.mjs --submissions")
     return paths
 
 
@@ -599,19 +623,51 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="构建法典图鉴独立本地版")
     parser.add_argument("--date", default=time.strftime("%Y%m%d"), help="发行包日期标识")
     args = parser.parse_args(argv)
+    if not args.date or re.search(r'[\x00-\x1f/\\:*?"<>|]', args.date):
+        parser.error("发行包日期标识不能包含路径或文件名保留字符")
 
     panel_files = local_panel_files()  # 替换上次发行包前先核对来源。
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     product = OUTPUT_ROOT / PRODUCT_NAME
-    _safe_remove_tree(product)
+    zip_path = OUTPUT_ROOT / f"{PRODUCT_NAME}-{args.date}.zip"
+    for target in (OUTPUT_ROOT, product, zip_path):
+        if target.is_symlink() or (hasattr(target, "is_junction") and target.is_junction()):
+            raise RuntimeError(f"发行包不能替换链接：{target.name}")
     build_root = Path(tempfile.mkdtemp(prefix="build-", dir=OUTPUT_ROOT))
+    staged = build_root / PRODUCT_NAME
+    archive = build_root / zip_path.name
+    # 旧包暂存在独立位置。即使异常恢复也失败，清理本轮构建目录不会删掉旧包。
+    previous = OUTPUT_ROOT / ("previous-" + build_root.name)
     try:
-        product.mkdir(parents=True)
-        create_local_site(product, panel_files)
-        write_readme(product)
-        build_executable(product, build_root)
-        zip_path = OUTPUT_ROOT / f"{PRODUCT_NAME}-{args.date}.zip"
-        create_zip(product, zip_path)
+        staged.mkdir()
+        create_local_site(staged, panel_files)
+        write_readme(staged)
+        build_executable(staged, build_root)
+        create_zip(staged, archive)
+        with zipfile.ZipFile(archive) as package:
+            if package.testzip() is not None:
+                raise RuntimeError("发行包压缩校验失败")
+        fresh = local_panel_files()
+        copied = staged / "site/assets/community/generated"
+        if fresh != panel_files or any((copied / path.name).read_bytes() != path.read_bytes() for path in fresh):
+            raise RuntimeError("打包期间面板发生变化，请重新打包")
+        if product.exists():
+            if not product.is_dir() or previous.exists():
+                raise RuntimeError("无法暂存旧版目录，未替换发行包")
+            product.rename(previous)
+        try:
+            staged.rename(product)
+            try:
+                os.replace(archive, zip_path)
+            except BaseException:
+                product.rename(staged)
+                raise
+        except BaseException:
+            if previous.exists():
+                previous.rename(product)
+            raise
+        if previous.exists():
+            _safe_remove_tree(previous)
     finally:
         _safe_remove_tree(build_root)
 
