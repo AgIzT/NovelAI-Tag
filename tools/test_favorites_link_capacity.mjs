@@ -259,6 +259,139 @@ test('合并别名后的超长备注在本机留全文，在新键上传前保�
   assert.equal(saved.memberships[0].itemKey, 'community:new');
 });
 
+async function linkedAlias(t, both = false) {
+  const { device, cloud, userId } = await fixture(t);
+  const a = await device(), options = { codexes: [{ id: 'community', entryAliases: { old: 'new' } }] };
+  const b = await device(undefined, options);
+  const original = '旧'.repeat(10000);
+  const other = '新'.repeat(10000);
+  await a.edit(doc => {
+    library.addLibraryItem(doc, 'community:old', { note: original });
+    library.setFolderMembership(doc, ['community:old'], doc.folders[0].id, true);
+    if (both) {
+      library.addLibraryItem(doc, 'community:new', { note: other });
+      library.setFolderMembership(doc, ['community:new'], doc.folders[1].id, true);
+    }
+  });
+  await a.link();
+  if (!both) await b.edit(doc => {
+    library.addLibraryItem(doc, 'community:new', { note: other });
+    library.setFolderMembership(doc, ['community:new'], doc.folders[1].id, true);
+  });
+  assert.equal((await b.link()).error?.code, 'LONG_NOTE');
+  const ids = b.local.librarySnapshot().folders.map(x => x.id);
+  return { a, b, ids, cloud, original, options, userId };
+}
+
+const folderIds = doc => doc.memberships.map(row => row.folderId).sort();
+
+test('唯一云端旧键被取消后，异名本机项和归属一同消失，不能用空备注复活', async t => {
+  const { a, b, cloud } = await linkedAlias(t);
+  await a.edit(doc => { library.removeLibraryItems(doc, ['community:old']); });
+  await a.sync.syncNow();
+  assert.equal((await cloud()).items.length, 0);
+  b.sent.length = 0;
+  await b.sync.syncNow();
+  const saved = await cloud();
+  assert.deepEqual([saved.items.length, saved.memberships.length], [0, 0]);
+  assert.deepEqual([b.local.librarySnapshot().items.length, b.local.librarySnapshot().memberships.length], [0, 0]);
+  assert.equal(b.sent.length, 0);
+  assert.equal(b.sync.status().state, 'idle');
+});
+
+test('等待整理超长备注时，两端可用不同键互改归属，重连也不回滚旧归属', async t => {
+  const { a, b, cloud, ids, userId, original, options } = await linkedAlias(t);
+  let saved = await cloud();
+  assert.deepEqual(folderIds(saved), ids.slice(0, 2).sort());
+  assert.equal(saved.items[0].note, original);
+  assert.ok(saved.memberships.every(row => row.itemKey === 'community:old'));
+  await a.edit(doc => {
+    library.setFolderMembership(doc, ['community:old'], ids[0], false);
+    library.setFolderMembership(doc, ['community:old'], ids[2], true);
+  });
+  await a.sync.syncNow();
+  options.codexes[0].entryAliases = undefined;
+  await b.sync.start({ userId });
+  assert.deepEqual(folderIds(b.local.librarySnapshot()), [ids[1], ids[2]].sort());
+  assert.equal(b.sync.status().error?.code, 'LONG_NOTE');
+  await b.edit(doc => {
+    library.setFolderMembership(doc, ['community:new'], ids[1], false);
+    library.setFolderMembership(doc, ['community:new'], ids[3], true);
+  });
+  await b.sync.syncNow();
+  saved = await cloud();
+  assert.deepEqual(folderIds(saved), [ids[2], ids[3]].sort());
+  assert.equal(saved.items[0].note, original);
+  await a.sync.syncNow();
+  assert.deepEqual(folderIds(a.local.librarySnapshot()), [ids[2], ids[3]].sort());
+  options.codexes[0].entryAliases = { old: 'new' };
+  await b.edit(doc => { doc.items[0].note = '整理完毕'; });
+  await b.sync.syncNow();
+  saved = await cloud();
+  assert.deepEqual(saved.items.map(row => [row.key, row.note]), [['community:new', '整理完毕']]);
+  assert.deepEqual(folderIds(saved), [ids[2], ids[3]].sort());
+  assert.ok(saved.memberships.every(row => row.itemKey === 'community:new'));
+  assert.equal(b.sync.status().state, 'idle');
+});
+
+test('云端新键已存在时，另一端清理旧键不会连带清空新键', async t => {
+  const { a, b, cloud, ids } = await linkedAlias(t, true);
+  await a.edit(doc => { library.removeLibraryItems(doc, ['community:old']); });
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+  const saved = await cloud();
+  assert.deepEqual(saved.items.map(row => row.key), ['community:new']);
+  assert.ok(saved.memberships.some(row => row.itemKey === 'community:new' && row.folderId === ids[1]));
+  assert.equal(b.local.librarySnapshot().items[0].key, 'community:new');
+});
+
+test('切换书目后首次拉取先识别刚生效的别名，旧键已取消时不再上传新键', async t => {
+  const { device, cloud } = await fixture(t);
+  const book = { id: 'community' };
+  const a = await device(), b = await device(undefined, { codexes: [book] });
+  await a.edit(doc => {
+    library.addLibraryItem(doc, 'community:old', { note: '跨版本' });
+    library.setFolderMembership(doc, ['community:old'], doc.folders[0].id, true);
+  });
+  await a.link();
+  await b.link();
+  await a.edit(doc => { library.removeLibraryItems(doc, ['community:old']); });
+  await a.sync.syncNow();
+  book.entryAliases = { old: 'new' };
+  b.local.refreshLibraryCodexes();
+  await b.edit(doc => { doc.items[0].note = '本机刚做的整理'; });
+  assert.deepEqual(b.local.librarySnapshot().items.map(row => row.key), ['community:new']);
+  b.sent.length = 0;
+  await b.sync.syncNow();
+  assert.equal((await cloud()).items.length, 0);
+  assert.equal(b.local.librarySnapshot().items.length, 0);
+  assert.deepEqual(b.sent, []);
+});
+
+test('多条云端旧键合到同一项，只在最后一条被取消时删除本机项', async t => {
+  const { device, cloud } = await fixture(t);
+  const a = await device();
+  const b = await device(undefined, { codexes: [{ id: 'community', entryAliases: { left: 'new', right: 'new' } }] });
+  await a.edit(doc => {
+    library.addLibraryItem(doc, 'community:left', { note: '甲'.repeat(10000) });
+    library.addLibraryItem(doc, 'community:right', { note: '乙'.repeat(10000) });
+    library.setFolderMembership(doc, ['community:left', 'community:right'], doc.folders[0].id, true);
+  });
+  await a.link();
+  assert.equal((await b.link(null, 'cloud')).error?.code, 'LONG_NOTE');
+  await a.edit(doc => { library.removeLibraryItems(doc, ['community:left']); });
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+  assert.equal(b.local.librarySnapshot().items.length, 1);
+  assert.equal(b.local.librarySnapshot().memberships.length, 1);
+  assert.equal((await cloud()).items[0].key, 'community:right');
+  await a.edit(doc => { library.removeLibraryItems(doc, ['community:right']); });
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+  assert.equal(b.local.librarySnapshot().items.length, 0);
+  assert.equal((await cloud()).items.length, 0);
+});
+
 test('只用云端迁移别名，新键写成后丢失回执不会先删原件，重试不重复备注', async t => {
   const { device, cloud } = await fixture(t);
   const a = await device();
