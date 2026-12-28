@@ -1,10 +1,11 @@
 import { t as uiText } from './ui-language.js';
+import { BIRTHDAY_COLORS as COLORS } from './birthday-decor.js';
+import { sendWish, wishPageFull } from './birthday-wishes.js';
 /* 所长生日的小动效（birthday.js 判定当天才用得上）：
    - 礼花：一点处「噗」地冒一圈气，喷出一簇纸屑，先冲出去再打着转落下、淡出；节点用完即删。
-   - 生日帽、彩旗：纯标记 + CSS（styles.css「所长生日」段），这里只给 HTML。
+   - 随 birthday-wall.js 一起按需取，不进首屏脚本；生日帽和彩旗的标记在 birthday-decor.js。
    礼花只在完整动效（html[data-motion=full]）时放；减弱动效 / 关动效时一律不放，静态装饰照常显示。 */
 
-const COLORS = ['var(--bday)', 'var(--accent)', '#ff8fb1', '#57c3ef', '#7fcf78', '#b597ff'];
 const SHAPES = ['is-rect', 'is-dot', 'is-strip'];
 
 export function canCelebrate() {
@@ -165,21 +166,61 @@ export function flipPartyHat(avatar) {
   ], { duration: 620, easing: 'cubic-bezier(.3,.7,.4,1)' });
 }
 
-/** 生日帽：条纹圆锥 + 顶上一颗绒球，CSS 负责摆到头像头顶 */
-export const PARTY_HAT_HTML =
-  '<span class="bd-hat" aria-hidden="true"><i class="bd-hat-cone"></i><i class="bd-hat-pom"></i></span>';
+/* ---------- 横幅生日签 ---------- */
 
-/** 彩旗：一根下垂的细绳挂七面小三角旗，每面旗绕绳上的挂点轻轻摆 */
-export function buntingSVG() {
-  const flags = [];
-  const n = 7;
-  for (let i = 0; i < n; i++) {
-    const t = (i + 0.5) / n;
-    const x = 2 + t * 216;                       // 绳子是 M2 2 Q110 30 218 2：x 随 t 线性，y = 2 + 56t(1−t)
-    const y = 2 + 56 * t * (1 - t);
-    const color = COLORS[i % COLORS.length];
-    flags.push(`<path class="bb-flag" style="--i:${i};fill:${color}" d="M${(x - 9).toFixed(1)} ${y.toFixed(1)}L${(x + 9).toFixed(1)} ${y.toFixed(1)}L${x.toFixed(1)} ${(y + 15).toFixed(1)}Z"/>`);
-  }
-  return '<svg class="banner-bunting" viewBox="0 0 220 34" aria-hidden="true">' +
-    '<path class="bb-string" d="M2 2Q110 30 218 2"/>' + flags.join('') + '</svg>';
+/** 从生日签往右上方「噗噗」放两下。 */
+export function celebrateBanner(banner) {
+  const pill = banner.querySelector('.banner-bday');
+  if (!pill || !banner.isConnected) return;
+  const layer = innerConfettiLayer(banner);
+  const b = banner.getBoundingClientRect();
+  const p = pill.getBoundingClientRect();
+  const x = p.right - b.left - 4;
+  const y = p.top - b.top + p.height / 2;
+  // 横幅矮：角度压平、往右边空着的那片喷，别大半从顶边飞出去被裁掉
+  burstConfetti(layer, x, y, { angle: -28, spread: 30, count: 12, reach: b.height * 1.15, fall: b.height * 0.5 });
+  window.setTimeout(() => burstConfetti(layer, x, y, { angle: -16, spread: 30, count: 12, reach: b.height * 1.65, fall: b.height * 0.45 }), 170);
+}
+
+const bannerCombo = createWishCombo();
+export function wishFromBanner(banner) {
+  const pill = banner.querySelector('.banner-bday');
+  if (!pill || !banner.isConnected) return;
+  const counted = sendWish();
+  const layer = innerConfettiLayer(banner);
+  const b = banner.getBoundingClientRect();
+  const p = pill.getBoundingClientRect();
+  bannerCombo({
+    target: pill, layer, x: p.right - b.left + 8, y: p.top - b.top + p.height / 2, side: true, counted, full: wishPageFull(),
+    burst: () => burstConfetti(layer, p.right - b.left - 4, p.top - b.top + p.height / 2,
+      { angle: -26, spread: 44, count: 7, reach: b.height * 0.9, fall: b.height * 0.45 }),
+    big: () => celebrateBanner(banner),
+  });
+}
+
+/* ---------- 法典选择器卷头 ---------- */
+
+/** 头像两侧各放一下。 */
+export function celebratePicker(menu) {
+  const avatar = [...menu.querySelectorAll('.bd-avatar')].find(el => el.getClientRects().length);
+  if (!avatar) return;
+  const r = avatar.getBoundingClientRect();
+  const layer = viewportConfettiLayer();
+  const y = r.top + r.height * 0.55;
+  const shot = { spread: 40, count: 12, reach: 70 + r.height * 0.4, fall: 110 };
+  burstConfetti(layer, r.left - 2, y, { ...shot, angle: -62 });
+  window.setTimeout(() => burstConfetti(layer, r.right + 2, y, { ...shot, angle: -118 }), 180);
+}
+
+const pickerCombo = createWishCombo();
+export function wishFromPicker(menu, avatar) {
+  const counted = sendWish();
+  const r = avatar.getBoundingClientRect();
+  const layer = viewportConfettiLayer();
+  pickerCombo({
+    target: avatar, layer, x: r.right - r.width * 0.12, y: r.top + r.height * 0.1, counted, full: wishPageFull(),
+    burst: () => burstConfetti(layer, r.left + r.width / 2, r.top + r.height * 0.35,
+      { angle: -90, spread: 110, count: 7, reach: 40 + r.height * 0.3, fall: 90 }),
+    big: () => { celebratePicker(menu); flipPartyHat(avatar); },
+  });
 }

@@ -104,7 +104,7 @@ export function setupBookCompletion({ applyFilter, prepareFilter }) {
       const visible = await prepareAccessView(full, signal);
       if (visible && state.codex === head) {
         const order = preparedArtistOrder(visible, full) || visible;
-        preparedSizes = await prepareBookSizes(pinFeatured(order, full), signal);
+        preparedSizes = await prepareBookSizes(pinFeatured(order, full), signal, full);
         await yieldToInput(signal);
       }
     }

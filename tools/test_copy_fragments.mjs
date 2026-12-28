@@ -44,7 +44,7 @@ const dependencies = {
   isEntryAccessBlocked: () => false,
   isR18gEntry: () => false,
   showNsfwLockedHint() {}, showR18gLockedHint() {},
-  findCodexMeta: () => null,
+  findCodexMeta: () => null, namedEntry: entry => entry,
 };
 const { copyText, copyEntry, combinedPrompt, entryPromptText } = new Function(
   ...Object.keys(dependencies),

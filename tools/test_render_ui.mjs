@@ -1581,7 +1581,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
 
   assert.doesNotMatch(dataSource, /export async function load(?:CodexIndex|Media|About)\b/);
   assert.match(masonrySource, /import \{ updateReadingSpy \} from '\.\/codex-ui\.js';/);
-  assert.match(lightboxSource, /const reuseThumbs = lbThumbEntry === e[\s\S]*if \(!reuseThumbs\) \{\s*thumbs\.innerHTML = '';/);
+  assert.match(lightboxSource, /const reuseThumbs = \(group \? lbThumbState === group : lbThumbEntry === e[\s\S]*if \(!reuseThumbs\) \{\s*thumbs\.innerHTML = '';/);
   assert.match(lightboxSource, /&& lbThumbState === lb/);
   assert.match(lightboxSource, /const safeCreditUrl = safeHttpUrl\(creditUrl\)/);
   assert.match(lightboxSource, /historyMode: 'replace', transition: 'detail'/);
@@ -1595,7 +1595,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(startupSource, /state\.allowNsfw = readPreference\(NSFW_STORAGE_KEY\) === '1';[\s\S]*if \(state\.allowNsfw\) writePreference\(ADULT_CONFIRMATION_STORAGE_KEY, '1'/);
   assert.match(uiSource, /key: ADULT_CONFIRMATION_STORAGE_KEY, value: '1'/);
   assert.match(indexSource, /class="search-match-chip" hidden/);
-  assert.match(masonrySource, /hiddenSearchMatch\(e, highlightTerms\)/);
+  assert.match(masonrySource, /hiddenSearchMatch\(e, currentHighlightTerms\(\)\)/);
   assert.match(indexSource, /class="zoom-btn(?: [^"]+)?"[^>]*type="button"[^>]*aria-label="放大查看"/);
   const lightboxRootLock = stylesSource.match(/html\.lightbox-open\s*\{([^}]+)\}/)?.[1] || '';
   const lightboxBodyLock = stylesSource.match(/body\.lightbox-open\s*\{([^}]+)\}/)?.[1] || '';

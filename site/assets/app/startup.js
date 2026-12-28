@@ -20,6 +20,7 @@ import { captureAtlasRoute, configureAtlasHistory, hasActiveSearchRoute, initial
 import { codexPickerTitle } from './view-render.js';
 import { setupCodexPicker, setupAbout, setupTreeSpy, codexCoverUrl, codexCoverStyle } from './codex-ui.js';
 import { supportsArtistStyles } from './artist-style.js';
+import { cardEntries } from './entry-links.js';
 import { bindArtistStyleUi } from './artist-style-ui.js';
 import { bindUI, applyDensity, setUiActions } from './ui.js';
 import { readPreference, writePreference } from './preferences-storage.js';
@@ -139,7 +140,7 @@ export async function startAtlas({
     announceControlsReady();
     setupCommunityIntegration();
     bindArtistStyleUi();
-    watchEditModeForStyles(refreshArtistDirectory);
+    watchEditMode(refreshArtistDirectory, applyFilter);
     setupContentBlocking();
     setupFavoritesView();
     bindFavoritesBackup();
@@ -307,15 +308,16 @@ function maybeLoadEditMode(loadCodex, applyFilter) {
 
 /* 本地编辑模式开关时，v5 画师词典要在画风目录与真实来源目录之间切换（artist-style.js 的 styleActive）。
    edit.js 只切 body.edit-mode，不重画目录；不重画的话，编辑器的「新建分类」会挂到画风目录行上写进数据。
-   当前目录属于另一套时退回「单画师词典」。 */
-function watchEditModeForStyles(refreshArtistDirectory) {
+   当前目录属于另一套时退回「单画师词典」。
+   附属词条平时收在母条的卡里，编辑时要各自成卡（entry-links.js），卡数变了就重排。 */
+function watchEditMode(refreshArtistDirectory, applyFilter) {
   let editing = document.body.classList.contains('edit-mode');
   new MutationObserver(() => {
     const now = document.body.classList.contains('edit-mode');
     if (now === editing) return;
     editing = now;
     if (now) hurryHead();
-    if (!supportsArtistStyles(state.codex) || state.favoritesView || state.siteSearchView) return;
-    refreshArtistDirectory();
+    if (supportsArtistStyles(state.codex) && !state.favoritesView && !state.siteSearchView) refreshArtistDirectory();
+    else if (cardEntries(state.list).length !== state.placements.length) applyFilter({ preserveAnchor: true });
   }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }

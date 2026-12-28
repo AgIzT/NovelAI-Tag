@@ -166,7 +166,7 @@ async function historyRestorer(deps) {
     updateSearchClear: unexpected, applyCommunityRouteState: unexpected, COMMUNITY_CODEX_ID: 'community',
     openEntryDeepLink: unexpected, isEntryAccessBlocked: unexpected, isContentBlocked: unexpected,
     renderTree: unexpected, updateSearchScopeControl: unexpected, openLightbox: unexpected, closeLightbox: unexpected,
-    resolveUpdateFilter: (_, value) => value, ...deps,
+    locateCard: unexpected, resolveUpdateFilter: (_, value) => value, ...deps,
   });
   return createHistoryRestorer(deps);
 }

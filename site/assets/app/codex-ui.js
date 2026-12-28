@@ -21,8 +21,8 @@ import { artistOf, artistPickedView, inSingleSection, styleActive } from './arti
 import { renderArtistPickControls, renderArtistDivisionSwitch } from './artist-pick.js';
 import { isFeaturedEntry } from './featured.js';
 import { isBirthdayCodex } from './birthday.js';
-import { burstConfetti, canCelebrate, innerConfettiLayer, viewportConfettiLayer, buntingSVG, PARTY_HAT_HTML, createWishCombo, flipPartyHat } from './birthday-fx.js';
-import { watchWishVisibility, sendWish, wishTotal, wishPageFull, formatWishes } from './birthday-wishes.js';
+import { buntingSVG, PARTY_HAT_HTML } from './birthday-decor.js';
+import { watchWishVisibility, sendWish, wishTotal, formatWishes } from './birthday-wishes.js';
 import {
   closeHistoryLayer,
   forgetHistoryLayer,
@@ -174,6 +174,7 @@ const codexUiActions = {
   closeMobileSidebar: () => {},
   openLightbox: () => {},
   updateVirtualCards: () => {},
+  locateCard: entry => state.list.indexOf(entry),
   loadUpdates: async () => [],
   openUpdateBatch: async () => {},
   isContentBlocked: () => false,
@@ -493,16 +494,6 @@ export function setupCodexPicker() {
       ('<span class="bd-actions"><button type="button" class="bd-wish" tabindex="-1">' + uiMsg('送上祝福{0}', wishCountHTML()) + '</button>') +
       ('<button type="button" class="bd-wall-btn" tabindex="-1">' + uiText('生日贺卡') + '</button></span></span></span>');
   };
-  const celebratePicker = () => {
-    const avatar = [...menu.querySelectorAll('.bd-avatar')].find(el => el.getClientRects().length);
-    if (!avatar) return;
-    const r = avatar.getBoundingClientRect();
-    const layer = viewportConfettiLayer();
-    const y = r.top + r.height * 0.55;
-    const shot = { spread: 40, count: 12, reach: 70 + r.height * 0.4, fall: 110 };
-    burstConfetti(layer, r.left - 2, y, { ...shot, angle: -62 });
-    window.setTimeout(() => burstConfetti(layer, r.right + 2, y, { ...shot, angle: -118 }), 180);
-  };
   let birthdayEnterTimer = 0;
   const celebratePickerOpen = () => {
     if (!birthdayPicker()) return;
@@ -510,23 +501,15 @@ export function setupCodexPicker() {
     menu.classList.add('bd-enter');
     window.clearTimeout(birthdayEnterTimer);
     birthdayEnterTimer = window.setTimeout(() => menu.classList.remove('bd-enter'), 1000);
-    window.setTimeout(() => { if (!menu.hidden) celebratePicker(); }, 320);
+    window.setTimeout(() => { if (!menu.hidden) birthdayWall?.celebratePicker(menu); }, 320);
   };
-  const pickerCombo = createWishCombo();
   menu.addEventListener('click', ev => {
     const wallButton = ev.target.closest('.bd-wall-btn');
     if (wallButton) { void birthdayWall?.openBirthdayWall(wallButton, birthdayBookStats()); return; }
     const avatar = ev.target.closest('.bd-avatar, .bd-wish')?.closest('.vol-bday, .metro-bday')?.querySelector('.bd-avatar');
     if (!avatar) return;
-    const counted = sendWish();
-    const r = avatar.getBoundingClientRect();
-    const layer = viewportConfettiLayer();
-    pickerCombo({
-      target: avatar, layer, x: r.right - r.width * 0.12, y: r.top + r.height * 0.1, counted, full: wishPageFull(),
-      burst: () => burstConfetti(layer, r.left + r.width / 2, r.top + r.height * 0.35,
-        { angle: -90, spread: 110, count: 7, reach: 40 + r.height * 0.3, fall: 90 }),
-      big: () => { celebratePicker(); flipPartyHat(avatar); },
-    });
+    if (birthdayWall) birthdayWall.wishFromPicker(menu, avatar);
+    else sendWish();
   });
 
   const recentHTML = t => {
@@ -1914,7 +1897,7 @@ export function rememberRandomEntry(entry) {
 }
 
 export function openRandomEntry(entry) {
-  const index = state.list.findIndex(e => e.id === entry.id);
+  const index = codexUiActions.locateCard(entry);
   const placement = index >= 0 ? state.placements[index] : null;
   if (placement) {
     const top = Math.max(0, placement.top + $('#masonry').getBoundingClientRect().top + window.scrollY - 120);
@@ -1939,19 +1922,6 @@ const bannerImagedPct = c => (c.entryCount ? Math.round((c.imagedCount / c.entry
 
 /* 所长生日那天（birthday.js）：作者后面挂一枚「生日快乐」，宽横幅右上角挂一串彩旗。
    进这本书时从生日签往右上方「噗噗」放两下礼花（开场还在播就等它落幕），之后点生日签再放一次。 */
-function celebrateBanner(banner) {
-  const pill = banner.querySelector('.banner-bday');
-  if (!pill || !banner.isConnected) return;
-  const layer = innerConfettiLayer(banner);
-  const b = banner.getBoundingClientRect();
-  const p = pill.getBoundingClientRect();
-  const x = p.right - b.left - 4;
-  const y = p.top - b.top + p.height / 2;
-  // 横幅矮：角度压平、往右边空着的那片喷，别大半从顶边飞出去被裁掉
-  burstConfetti(layer, x, y, { angle: -28, spread: 30, count: 12, reach: b.height * 1.15, fall: b.height * 0.5 });
-  window.setTimeout(() => burstConfetti(layer, x, y, { angle: -16, spread: 30, count: 12, reach: b.height * 1.65, fall: b.height * 0.45 }), 170);
-}
-
 /* 生日贺卡封面上的「几本法典 · 多少条词条」：所长名下的书（birthday.js 按 author 认） */
 function birthdayBookStats() {
   const books = (state.codexes || []).filter(isBirthdayCodex);
@@ -1966,7 +1936,8 @@ function wishCountHTML() {
 
 /* 第一次画出生日入口时才读总数、挂监听（模块加载时不碰 document，测试里也能裸导入）。
    之后每 30 秒的刷新只在横幅生日签或选择器里那颗按钮露在视口里时才读。 */
-let watchingWishes = false, birthdayWall;
+// birthdayWall：贺卡和礼花（birthday-wall.js），取到之前点生日签照样计数，只是不放礼花
+let watchingWishes = false, birthdayWall, birthdayReady;
 const wishEntryOnScreen = () => [...document.querySelectorAll('.banner-bday, .bd-wish')].some(el => {
   const r = el.getBoundingClientRect();
   return r.width > 0 && r.bottom > 0 && r.top < window.innerHeight;
@@ -1977,10 +1948,10 @@ function watchWishes() {
   document.addEventListener('birthday:wishes', updateWishCounts);
   watchWishVisibility(wishEntryOnScreen);
   // 未启用生日活动时无需请求贺卡或活动文案。墙状态返回后才显示入口。
-  void import('./birthday-wall.js').then(module => {
-    birthdayWall = module;
-    return module.loadBirthdayWall();
-  }).catch(error => console.warn('[birthday] 贺卡暂不可用', error));
+  const loading = import('./birthday-wall.js');
+  birthdayReady = loading.then(module => { birthdayWall = module; }, () => {});
+  void loading.then(module => module.loadBirthdayWall())
+    .catch(error => console.warn('[birthday] 贺卡暂不可用', error));
 }
 
 function updateWishCounts(ev) {
@@ -1995,28 +1966,15 @@ function updateWishCounts(ev) {
     const text = formatWishes(total);
     if (count.textContent === text) return;
     count.textContent = text;
-    if (canCelebrate()) count.animate([{ scale: 1.25 }, { scale: 1 }], { duration: 220, easing: 'cubic-bezier(.3,1.4,.5,1)' });
-  });
-}
-
-const bannerCombo = createWishCombo();
-function wishFromBanner(banner) {
-  const pill = banner.querySelector('.banner-bday');
-  if (!pill || !banner.isConnected) return;
-  const counted = sendWish();
-  const layer = innerConfettiLayer(banner);
-  const b = banner.getBoundingClientRect();
-  const p = pill.getBoundingClientRect();
-  bannerCombo({
-    target: pill, layer, x: p.right - b.left + 8, y: p.top - b.top + p.height / 2, side: true, counted, full: wishPageFull(),
-    burst: () => burstConfetti(layer, p.right - b.left - 4, p.top - b.top + p.height / 2,
-      { angle: -26, spread: 44, count: 7, reach: b.height * 0.9, fall: b.height * 0.45 }),
-    big: () => celebrateBanner(banner),
+    if (birthdayWall?.canCelebrate()) count.animate([{ scale: 1.25 }, { scale: 1 }], { duration: 220, easing: 'cubic-bezier(.3,1.4,.5,1)' });
   });
 }
 
 function scheduleBannerCelebration(banner, id) {
-  const fire = () => window.setTimeout(() => { if (banner.dataset.identity === id) celebrateBanner(banner); }, 480);
+  const fire = () => window.setTimeout(async () => {
+    await birthdayReady;
+    if (banner.dataset.identity === id) birthdayWall?.celebrateBanner(banner);
+  }, 480);
   if (document.documentElement.classList.contains('intro-arm')) document.addEventListener('intro:settle', fire, { once: true });
   else fire();
 }
@@ -2052,7 +2010,7 @@ function fillBanner(banner, c, { pending = false } = {}) {
   banner.dataset.identity = c.id;
   if (birthday) {
     watchWishes();
-    banner.querySelector('.banner-bday').onclick = () => wishFromBanner(banner);
+    banner.querySelector('.banner-bday').onclick = () => { if (birthdayWall) birthdayWall.wishFromBanner(banner); else sendWish(); };
     banner.querySelector('.banner-wall').onclick = ev => { void birthdayWall?.openBirthdayWall(ev.currentTarget, birthdayBookStats()); };
     if (previousIdentity !== c.id) scheduleBannerCelebration(banner, c.id);
   }

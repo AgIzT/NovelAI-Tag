@@ -112,7 +112,7 @@ export async function resultFixture(deps) {
     $: () => null, cancelSiteSearchObservation() {}, viewNavigation: { seq: 1 },
     isCodexLocked: () => false, hurryHead() {}, listSearchDirectories: () => [], virtualView: () => state.siteSearchView || state.favoritesView,
     accessibleEntries: () => state.codex.entries, inSingleSection: () => false, styleActive: () => false,
-    isContentBlocked: () => false, favoriteSelection: () => ({ scope: list => list, order: list => list }),
+    isContentBlocked: () => false, isCardBlocked: deps.isContentBlocked || (() => false), favoriteSelection: () => ({ scope: list => list, order: list => list }),
     communitySelection: () => { throw new Error('未预期的绘集入口'); }, renderCommunityHub() {},
     captureMasonryAnchor: () => null, restoreMasonryAnchor() {}, updateResultBar() {}, syncFavoritesView() {},
     renderFavoritesRail() {}, renderFavoritesHeader() {}, refreshFavoriteBadges() {},

@@ -447,7 +447,7 @@ function execDocument(result) {
     readFile(new URL('../site/assets/app/MODULE_MAP.md', import.meta.url), 'utf8'),
   ]);
   assert.match(copySource, /label: '再复制负面'/);
-  assert.match(copySource, /const message = `\$\{uiText\(negative \? '已复制正向' : '已复制'\)\}\$\{charNote\}：\$\{e\.title\}`/);
+  assert.match(copySource, /const message = `\$\{uiText\(negative \? '已复制正向' : '已复制'\)\}\$\{charNote\}：\$\{copied\.title\}`/);
   assert.match(copySource, /playCopySample\(node, formatted\.text, uiText\(options\.sampleLabel \|\| sampleLabelFrom\(message\)\), \{[\s\S]*flyTo:/);
   /* 入库必须排在动效之前：芯片抛不抛向中转站取决于这次到底存没存进去 */
   assert.match(copySource, /const relaySnapshot = [^;]*prepareCopiedEntry\(options\.entry\)[^;]*;[\s\S]*await writeClipboardText/);
@@ -483,12 +483,12 @@ function execDocument(result) {
     readFile(new URL('../site/assets/styles.css', import.meta.url), 'utf8'),
     readFile(new URL('../site/index.html', import.meta.url), 'utf8'),
   ]);
-  assert.match(copySource, /return copyText\(entryPromptText\(e\), message, node/);
+  assert.match(copySource, /const text = entryPromptText\(copied\);[\s\S]*?return copyText\(text, message, node/);
   // 灯箱的「复制正向」保持只给正面段（那里角色词是分块展示的，语义不含糊）；套图非封面图给该图自己的正向
   assert.match(lightboxSource, /copyText\(positive, `\$\{uiText\('已复制正向'\)\}\$\{noteFor\(prompts\.ownTags\)\}：\$\{e\.title\}`/);
   assert.match(copySource, /uiMsg\('（含 \{0\} 组角色词）', charCount\)/);
   // 卡片和灯箱的「全部」都要在只有角色词、没有负面时出现，文案也不能再写死「正向+负面」
-  assert.match(masonrySource, /allBtn\.hidden = !e\.negative && !charPrompts\.length/);
+  assert.match(masonrySource, /allBtn\.hidden = \(!e\.negative && !charPrompts\.length\) \|\| Boolean\(group\?\.parts\.length\)/);
   assert.match(lightboxSource, /\$\('#copyAll'\)\.hidden = !negative && !characterPrompts\.length/);
   for (const source of [masonrySource, lightboxSource]) {
     assert.match(source, /uiMsg\('已复制\{0\}(?:\{1\})?：\{\d\}', combinedPromptLabel\(\w+\)/);

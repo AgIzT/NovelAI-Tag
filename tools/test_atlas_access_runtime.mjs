@@ -109,6 +109,8 @@ const lightbox = await loadModule('app/lightbox.js', {
   // 替身元素没有 animate()，真实 animateUi 此时返回 null、cancelUiMotion 无事可做。
   animateUi: () => null, cancelUiMotion() {},
   resetArtistProfile() {},
+  // 夹具词条没有附属，按需的附属界面不会取。
+  linkUi: () => null, entryGroup: () => null, isCardBlocked: () => false, memberTitle: entry => entry.title, namedEntry: entry => entry,
   // 夹具词条不属于画风书，真实实现走普通目录路径这一支。
   lightboxPathText: entry => (entry?.path || []).join(' › '),
 }, 'export const lightboxTest = { setOriginalPreload: image => { lbOriginalPreload = image; } };');

@@ -13,6 +13,7 @@ import { prepareCopiedEntry, prepareCopiedFragment, recordPreparedCopiedEntry, r
 import { snapshotLocked } from './tag-relay-snapshot.js';
 import { isEntryAccessBlocked, isR18gEntry, showNsfwLockedHint, showR18gLockedHint } from './access.js';
 import { findCodexMeta } from './data.js';
+import { namedEntry } from './entry-links.js';
 
 export { fmtSdWeight, naiToSd } from './nai-sd.js';
 
@@ -59,23 +60,26 @@ export function combinedPromptLabel(e) {
   return parts.join('+');
 }
 
-export async function copyEntry(e, node) {
+/* copied 是真正写进剪贴板的那份，默认就是词条本身；带上服装时是接好的整条（entry-links.js 的 withParts），
+   最近浏览和阅读位置仍记在词条上。 */
+export async function copyEntry(e, node, copied = namedEntry(e)) {
   recordRecentEntry(e);
   saveBrowseStateNow(e?.id, e);
-  const negative = String(e.negative || '').trim();
-  const charCount = (e.characterPrompts || []).length;
+  const text = entryPromptText(copied);
+  const negative = String(copied.negative || '').trim();
+  const charCount = (copied.characterPrompts || []).length;
   // 提示这条含角色词：既解释「为什么比卡片上看到的多」，也引导想精确填槽的人去开灯箱
   const charNote = charCount ? uiMsg('（含 {0} 组角色词）', charCount) : '';
-  const message = `${uiText(negative ? '已复制正向' : '已复制')}${charNote}：${e.title}`;
-  return copyText(entryPromptText(e), message, node, {
-    entry: e,
+  const message = `${uiText(negative ? '已复制正向' : '已复制')}${charNote}：${copied.title}`;
+  return copyText(text, message, node, {
+    entry: copied,
     sampleLabel: '已复制正向',
-    fragment: { text: entryPromptText(e), channel: 'positive', scope: 'merged-positive' },
+    fragment: { text, channel: 'positive', scope: 'merged-positive' },
     followUp: negative ? {
       label: '再复制负面',
-      text: e.negative,
-      message: `${uiText('已复制负面')}：${e.title}`,
-      fragment: { text: e.negative, channel: 'negative', scope: 'negative' },
+      text: copied.negative,
+      message: `${uiText('已复制负面')}：${copied.title}`,
+      fragment: { text: copied.negative, channel: 'negative', scope: 'negative' },
     } : null,
   });
 }

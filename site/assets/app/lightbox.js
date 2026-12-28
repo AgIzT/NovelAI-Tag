@@ -55,6 +55,7 @@ import {
 import { bindArtistStripControls, closeArtistPeek, renderArtistStrip, resetArtistStrip, stepSamplePeek } from './artist-strip.js';
 import { renderArtistProfile, resetArtistProfile, lightboxPathText } from './artist-style-ui.js';
 import { sameStyleArtist } from './artist-style.js';
+import { entryGroup, isCardBlocked, linkUi, loadLinkUi, memberTitle, namedEntry } from './entry-links.js';
 
 /* ---------------- 灯箱（沉浸浮影 + 原位展开） ---------------- */
 let lbSeq = 0;
@@ -151,7 +152,7 @@ function navigableEntries(list) {
     return saved.entries;
   }
   const entries = list.filter(candidate =>
-    hasEntryImage(candidate) && !isEntryAccessBlocked(candidate) && !isContentBlocked(candidate));
+    hasEntryImage(candidate) && !isEntryAccessBlocked(candidate) && !isCardBlocked(candidate));
   if (list === state.list) navigationLists.set(list, { codex, codexes, allowNsfw, allowR18g, revision, communityAliases, entries });
   return entries;
 }
@@ -165,6 +166,11 @@ export function lightboxNavigationContext(entry = state.lightbox.entry, list = s
   if (index < 0) index = entries.findIndex(candidate => sameLightboxEntry(candidate, entry));
   // 查看同一画师的另一张例图时，翻页仍接着画师卡走。
   if (index < 0) index = entries.findIndex(candidate => sameStyleArtist(candidate, entry));
+  // 搜索只命中母条时，从它那里换到的版本不在结果里，翻页接着同组那条走。
+  if (index < 0) {
+    const members = entryGroup(entry)?.members;
+    if (members) index = entries.findIndex(candidate => members.includes(candidate));
+  }
   if (index < 0) return { entries: [], index: -1, position: 0, total: 0 };
   // 整本还没到齐：后面还有多少条不知道，也不能从最后一张绕回第一张
   return { entries, index, position: index + 1, total: entries.length, ...(list === state.list && state.codex?._head && { partial: true }) };
@@ -367,12 +373,16 @@ function rememberLightboxAspect(key, image) {
   if (lbAspectCache.size > LB_ASPECT_CACHE_MAX) lbAspectCache.delete(lbAspectCache.keys().next().value);
 }
 
+const hasThumbStrip = lb => lb.images.length > 1 || Boolean(lb.group);
+
 export function layoutLightboxFrame() {
   const lbEl = $('#lightbox');
   const lb = state.lightbox;
   const item = lb?.images?.[lb.index];
   const img = $('#lightboxImg');
-  const aspect = lb?.entry
+  const members = lb?.group?.members;
+  // 一组里有横有竖时按最宽的那张留位置，换版本时右边的词不会挪来挪去
+  const aspect = members ? Math.max(...members.map(entry => lightboxImageAspect(entry, entryImages(entry)[0], 0))) : lb?.entry
     ? (lightboxImageAspect(lb.entry, item, lbAspectCache.get(lightboxAspectKey(lb.entry, item)))
       || (img?.naturalHeight ? img.naturalWidth / img.naturalHeight : 0))
     : 0;
@@ -390,10 +400,11 @@ export function layoutLightboxFrame() {
     return;
   }
   const prompts = lightboxImagePrompts(lb.entry, lb.images, lb.index);
-  const rich = Boolean(String(prompts.negative || '').trim() || prompts.characterPrompts?.length);
+  const hasSide = item => Boolean(String(item.negative || '').trim() || item.characterPrompts?.length);
+  const rich = members ? members.some(hasSide) : hasSide(prompts);
   const layout = solo
     ? lightboxSoloLayout({ width, rich })
-    : lightboxWideLayout({ width, height, aspect, rich, thumbs: lb.images.length > 1 });
+    : lightboxWideLayout({ width, height, aspect, rich, thumbs: hasThumbStrip(lb) });
   lbEl.style.setProperty('--lb-wide-left', `${layout.edge}px`);
   lbEl.style.setProperty('--lb-wide-info', `${layout.info}px`);
   lbEl.style.setProperty('--lb-wide-right', `${layout.right}px`);
@@ -631,7 +642,7 @@ export function openLightbox(entry, index = 0, sourceEl = null, options = {}) {
   clearFlyClones();
   lb.classList.remove('flying');
   syncLightboxInfoFold(lb, images.every(item => item._editPlaceholder === true));
-  lb.classList.toggle('has-thumbs', images.length > 1);
+  lb.classList.toggle('has-thumbs', images.length > 1 || Boolean(entryGroup(entry)));
   lb.classList.toggle('page-zoomed', isPageZoomed());
   // 首帧直接落在宽屏几何上：排版期间停掉图片区与信息栏的位置过渡，is-open 那一刻再恢复
   lb.classList.add('lb-settling');
@@ -706,10 +717,11 @@ export function refreshLightboxNavigation(navigation = null) {
       return;
     }
     const word = direction < 0 ? '上一' : '下一';
-    const label = target.crossEntry ? uiText(word + '条') + '：' + target.entry.title : uiText(word + '张');
+    const crossCard = target.crossEntry && !lb.group?.members.includes(target.entry);
+    const label = crossCard ? uiText(word + '条') + '：' + memberTitle(target.entry) : uiText(word + '张');
     button.setAttribute('aria-label', label);
     button.title = label;
-    if (target.crossEntry) button.dataset.navLabel = label;
+    if (crossCard) button.dataset.navLabel = label;
     else button.removeAttribute('data-nav-label');
   };
   configureNavButton($('#lightboxPrev'), getLightboxStepTarget(-1, lb, state.list, nav), -1);
@@ -742,6 +754,8 @@ function clearLightboxContent() {
   closeLightboxMore();
   cancelUiMotion($('#copyPositiveDock'));
   dockSelection = null;
+  copyWholeSet = null;
+  linkUi()?.renderDetailLinks(null);
   syncLightboxFollowUp();
   resetArtistStrip();
   resetArtistProfile();
@@ -885,12 +899,12 @@ export function stepLightbox(delta) {
   const previousIndex = previous.index;
   const target = getLightboxStepTarget(delta, previous, state.list);
   if (!target) return false;
-  if (target.crossEntry && (isEntryAccessBlocked(target.entry) || isContentBlocked(target.entry))) return false;
+  if (target.crossEntry && (isEntryAccessBlocked(target.entry) || isCardBlocked(target.entry))) return false;
   const previousSource = lbSourceImg;
   if (target.crossEntry) {
     clearTimeout(lbRecentTimer);
     lbRecentTimer = 0;
-    state.lightbox = { entry: target.entry, images: target.images, index: target.index };
+    state.lightbox = { entry: target.entry, images: target.images, index: target.index, link: previous.link };
     lbSourceImg = null;  // 已离开首张卡片，关闭时不能再飞回错误来源。
     clearFlyClones();
     $('#lightbox').classList.remove('flying');
@@ -916,18 +930,20 @@ export function stepLightbox(delta) {
   return true;
 }
 
-/* 画师详情里换同一位画师的另一张例图：像「下一条」那样换词条，不重开灯箱。
+/* 画师详情里换同一位画师的另一张例图、附属词条里换版本：像「下一条」那样换词条，不重开灯箱。
    anchor() 返回被点的那个元素；重画后把它放回点击前的位置，读到哪里还在哪里。 */
-export function switchLightboxEntry(entry, { anchor = null } = {}) {
+export function switchLightboxEntry(entry, { anchor = null, index = 0 } = {}) {
   const lb = $('#lightbox');
   const previous = state.lightbox;
   const images = entryImages(entry);
   if (lb.hidden || !previous?.entry || !images.length) return false;
+  const links = previous.link?.group.members.includes(entry) ? linkUi() : null;
+  links?.holdPanel(true);
   const before = anchor?.()?.getBoundingClientRect().top;
   const previousSource = lbSourceImg;
   clearTimeout(lbRecentTimer);
   lbRecentTimer = 0;
-  state.lightbox = { entry, images, index: 0 };
+  state.lightbox = { entry, images, index: Math.min(index, images.length - 1), link: previous.link };
   lbSourceImg = null;  // 卡片上是另一张例图，关闭时不能飞回去
   clearFlyClones();
   lb.classList.remove('flying');
@@ -941,6 +957,7 @@ export function switchLightboxEntry(entry, { anchor = null } = {}) {
     return false;
   }
   if (Number.isFinite(before)) keepLightboxAnchor(anchor(), before);
+  links?.fadeSwitch(state.lightbox.link?.base !== previous.link.base);
   syncUrlState({ entry: entry.id, historyMode: 'replace', transition: 'detail' });
   scheduleRecentEntry(entry);
   return true;
@@ -1098,6 +1115,8 @@ function selectionCopyLabel(selection) {
    免得选完顺手点底栏把全文复制走；退出选择或换词条后恢复。几个框同时在选时，最近打开或点过 tag 的框
    接管底栏；它退出就交给另一个还在选的框，全都退出才恢复。 */
 let dockSelection = null;
+/* 带上了服装时，底栏和部件条的主按钮都复制整套 */
+let copyWholeSet = null;
 
 function liveSelection(selection) {
   return Boolean(selection?.active && selection.bar.isConnected);
@@ -1123,10 +1142,10 @@ function syncSelectionDock() {
     };
   } else {
     const copyPositive = $('#copyPositive');
-    dock.hidden = Boolean(copyPositive?.hidden);
+    dock.hidden = !copyWholeSet && Boolean(copyPositive?.hidden);
     dock.disabled = false;
-    dock.textContent = uiText('复制正向');
-    dock.onclick = copyPositive?.onclick || null;
+    dock.textContent = uiText(copyWholeSet ? '复制整套' : '复制正向');
+    dock.onclick = copyWholeSet ? event => { event.stopPropagation(); copyWholeSet(dock); } : copyPositive?.onclick || null;
   }
   if (dock.textContent !== previousLabel && dock.getClientRects().length) {
     cancelUiMotion(dock);
@@ -1289,7 +1308,7 @@ function stopPromptSelection(pre) {
   if (selection === dockSelection) syncSelectionDock();
 }
 
-function bindPromptSelection(pre, text, { entry, channel = 'positive', characterIndex, label = '' } = {}) {
+export function bindPromptSelection(pre, text, { entry, channel = 'positive', characterIndex, label = '' } = {}) {
   if (!pre) return;
   const previous = promptSelections.get(pre);
   cancelUiMotion(previous?.bar);
@@ -1413,7 +1432,7 @@ function bindPromptSelection(pre, text, { entry, channel = 'positive', character
   };
 }
 
-function renderPromptBlock(pre, text, { highlighted = false, codexId } = {}) {
+export function renderPromptBlock(pre, text, { highlighted = false, codexId } = {}) {
   if (!pre) return;
   cancelUiMotion(pre);
   const source = String(text || '');
@@ -1456,6 +1475,8 @@ const promptFoldToggles = new WeakMap();
 const promptFoldKept = new WeakMap();  // 命中撑开后又手动收起的那段原文，重画时不再撑开
 const promptFoldPending = new Set();
 let promptFoldObserver = null;
+
+export const forgetPromptFold = pre => promptFoldObserver?.unobserve(pre);
 let promptFoldFrame = 0;
 
 function promptFoldKind(pre) {
@@ -1556,7 +1577,7 @@ function entryHasPromptText(entry) {
 
 /* 只有一个开关（在正向提示词标题栏），全部提示词框一起变。对照表第一次要下载，
    先按原文出、到货再原位换成对照排版；这期间换了词条就丢弃这次结果。 */
-function syncTagZhForEntry(entry, seq) {
+function syncTagZhForEntry(entry, seq, shown = entry) {
   const toggle = $('#tagZhToggle');
   const hasPrompt = entryHasPromptText(entry);
   if (toggle) {
@@ -1567,7 +1588,7 @@ function syncTagZhForEntry(entry, seq) {
   const codexId = lightboxEntrySourceId(entry);
   if (isTagZhComplete(codexId)) return;
   loadTagZh(codexId).then(() => {
-    if (seq !== lbSeq || !sameLightboxEntry(state.lightbox?.entry, entry)) return;
+    if (seq !== lbSeq || !sameLightboxEntry(state.lightbox?.entry, shown)) return;
     if (toggle) toggle.hidden = isTagZhUnavailable();
     rerenderPromptBlocks();
   });
@@ -1583,7 +1604,8 @@ export function renderCharacterPrompts(entry, { prompts: source = entry?.charact
   block.hidden = !prompts.length;
   if (!prompts.length) return;
 
-  const addPromptBox = (parent, labelText, prompt, message, channel, characterIndex) => {
+  // own 是词条自己的那段；接上服装时 prompt 是接好的全文，框里仍分两段显示
+  const addPromptBox = (parent, labelText, prompt, message, channel, characterIndex, own = prompt) => {
     if (!String(prompt || '').trim()) return;
     const head = document.createElement('div');
     head.className = 'section-head';
@@ -1610,16 +1632,16 @@ export function renderCharacterPrompts(entry, { prompts: source = entry?.charact
     };
     head.append(label, copy);
     const content = document.createElement('pre');
-    renderPromptBlock(content, prompt, { highlighted: true, codexId: lightboxEntrySourceId(entry) });
+    renderPromptBlock(content, own, { highlighted: true, codexId: lightboxEntrySourceId(entry) });
     parent.append(head, content);
-    bindPromptSelection(content, prompt, { entry, channel, characterIndex, label: fragmentLabel });
+    bindPromptSelection(content, own, { entry, channel, characterIndex, label: fragmentLabel });
   };
 
   for (const [characterIndex, item] of prompts.entries()) {
     const prompt = document.createElement('section');
     prompt.className = 'character-prompt';
     const label = String(item.label || 'char').trim() || 'char';
-    addPromptBox(prompt, label, item.prompt, uiMsg('已复制 {0}', label), 'character-positive', characterIndex);
+    addPromptBox(prompt, label, item.prompt, uiMsg('已复制 {0}', label), 'character-positive', characterIndex, item.own);
     if (String(item.negative || '').trim()) {
       const negative = document.createElement('div');
       negative.className = 'character-prompt-negative';
@@ -1878,6 +1900,130 @@ function timeOriginal(src) {
   lbOriginalTiming = src ? { src, done: beginSiteDetailTiming() } : null;
 }
 
+/* 正向、角色词、负面和它们的复制按钮。带上或摘下服装时只重画这一段，图片和阅读位置不动。 */
+export function renderLightboxWords(seq = lbSeq) {
+  const lb = state.lightbox;
+  const shown = lb.entry;
+  const { link } = lb;
+  // 看服装图时词不换，仍是母条或刚看过的那一版
+  const source = link ? link.base : shown;
+  const prompts = source === shown ? lightboxImagePrompts(source, lb.images, lb.index)
+    : lightboxImagePrompts(source, entryImages(source), 0);
+  const merged = link && linkUi().mergedWords(link);
+  // 复制和中转站认的那份：附属带母条名，带上服装时是接好的整条
+  const e = merged ? merged.entry : namedEntry(source);
+  const own = prompts.tags;
+  const positive = merged ? merged.tags : own;
+  const { negative } = prompts;
+  const characterPrompts = merged ? merged.characterPrompts : prompts.characterPrompts;
+  const exampleModel = String((e.communityId && (lb.images[lb.index]?.model ?? e.model))
+    || findCodexMeta(lightboxEntrySourceId(e))?.exampleModel || '').trim();
+  const differsFromCard = e.communityId && (positive !== e.tags || negative !== e.negative || characterPrompts !== e.characterPrompts);
+  const perImage = lb.images.length > 1 && (prompts.ownTags || prompts.ownNegative || prompts.ownCharacters || differsFromCard);
+  const imageLabel = lb.images.length > 1 ? uiMsg('第 {0} 张', lb.index + 1) : '';
+  // 只有这张图自己的那一段才带「第 N 张」：中转站标题、复制提示都按段区分
+  const labelFor = own => (own ? imageLabel : '');
+  const noteFor = own => (own && imageLabel ? `（${imageLabel}）` : '');
+  const hasPositive = Boolean(own.trim());
+  stopPromptSelection($('#lightboxTags'));
+  stopPromptSelection($('#lightboxNegative'));
+  clearTagZhDetails($('#lightboxInfo'));
+  if (hasPositive) renderPromptBlock($('#lightboxTags'), own, { highlighted: true });
+  else forgetPromptBlock($('#lightboxTags'), uiText('暂无站内可复制 tags。'));
+  renderCharacterPrompts(e, { prompts: characterPrompts, imageLabel: labelFor(prompts.ownCharacters) });
+  if (negative) renderPromptBlock($('#lightboxNegative'), negative);
+  else forgetPromptBlock($('#lightboxNegative'), '');
+  $('#lightboxNote').textContent = e.note || '';
+  $('#negativeBlock').hidden = !negative;
+  $('#noteBlock').hidden = !e.note;
+  setCoverSourceLabel($('#negativeBlock'), prompts.negativeFromCover);
+  setCoverSourceLabel($('#characterPromptsBlock'), prompts.charactersFromCover);
+
+  const bindSdPreview = (button, pre, source, { highlighted = false } = {}) => {
+    if (!button || !pre) return;
+    const available = Boolean(state.sdMode && String(source || '').trim());
+    button.hidden = !available;
+    button.setAttribute('aria-pressed', 'false');
+    pre.classList.remove('sd-previewing');
+    button.onclick = available ? event => {
+      event.stopPropagation();
+      stopPromptSelection(pre);
+      const enabled = button.getAttribute('aria-pressed') !== 'true';
+      button.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+      pre.classList.toggle('sd-previewing', enabled);
+      clearTagZhDetails(pre.parentElement);
+      if (enabled) renderPromptBlock(pre, naiToSd(source));
+      else renderPromptBlock(pre, source, { highlighted });
+    } : null;
+  };
+  bindSdPreview($('#sdPositivePreview'), $('#lightboxTags'), own, { highlighted: true });
+  bindSdPreview($('#sdNegativePreview'), $('#lightboxNegative'), negative);
+  bindPromptSelection($('#lightboxTags'), own, { entry: e, channel: 'positive', label: labelFor(prompts.ownTags) });
+  bindPromptSelection($('#lightboxNegative'), negative, { entry: e, channel: 'negative', label: labelFor(prompts.ownNegative) });
+  linkUi()?.renderDetailLinks(link, merged);
+  syncTagZhForEntry(e, seq, shown);
+  renderArtistStrip(source, own, lightboxEntrySourceId(source));
+  // v5 画师词典的单画师词条改用画师版式（画风、post、辨识度、例图、画风接近、出现在画风串），提示词区块由 CSS 收起
+  renderArtistProfile(source);
+
+  $('#copyPositive').hidden = !positive.trim();
+  $('#copyPositive').title = uiText(state.sdMode ? '将以 Stable Diffusion 格式复制' : isLocalModel(exampleModel) ? '复制原文' : '复制 NovelAI 原文');
+  $('#copyPositive').onclick = async ev => {
+    ev.stopPropagation();
+    if (!refreshLightboxAccess(shown)) return;
+    const result = await copyText(positive, `${uiText('已复制正向')}${noteFor(prompts.ownTags)}：${e.title}`, ev.currentTarget, {
+      entry: e,
+      fragment: { text: positive, channel: 'positive', scope: 'positive', label: labelFor(prompts.ownTags) },
+      followUp: negative.trim() ? {
+        label: uiText('再复制负面'),
+        text: negative,
+        message: `${uiText('已复制负面')}${noteFor(prompts.ownNegative)}：${e.title}`,
+        fragment: { text: negative, channel: 'negative', scope: 'negative', label: labelFor(prompts.ownNegative) },
+      } : null,
+    });
+    if (result.ok && negative.trim() && seq === lbSeq && !$('#lightbox').hidden) {
+      lbNegativeFollowUpSeq = seq;
+      syncLightboxFollowUp();
+    }
+  };
+  // 手机底栏的「复制正向」与小节里的同一个动作，复制反馈落在被点的那个按钮上
+  const dockCopy = $('#copyPositiveDock');
+  if (dockCopy) dockCopy.title = $('#copyPositive').title;
+  // 换词条时各框都已退出选择（角色词框是重建的），底栏回到「复制正向」
+  dockSelection = null;
+  copyWholeSet = merged?.copy;
+  $('#lightbox').classList.toggle('lb-with-parts', Boolean(merged));
+  syncSelectionDock();
+  $('#copyNegative').hidden = !negative;
+  $('#copyNegative').title = uiText(state.sdMode ? '将以 Stable Diffusion 格式复制' : isLocalModel(exampleModel) ? '复制原文' : '复制 NovelAI 原文');
+  $('#copyNegative').onclick = ev => {
+    ev.stopPropagation();
+    if (!refreshLightboxAccess(shown)) return;
+    copyText(negative, `${uiText('已复制负面')}${noteFor(prompts.ownNegative)}：${e.title}`, ev.currentTarget, {
+      entry: e,
+      fragment: { text: negative, channel: 'negative', scope: 'negative', label: labelFor(prompts.ownNegative) },
+      sampleLabel: '已复制负面',
+    });
+  };
+  /* 「复制全部」只在手机「⋯」里（电脑由样式藏掉，瀑布流卡片上有「全部」），给要一次粘贴正负面的人。
+     内容与面板显示一致：这张图有自己的正向 / 负面 / 角色词就用它的，其余取顶层；
+     中转站按「词条 · 第 N 张」单独成卡，不顶掉整条词条那张。 */
+  const shownEntry = perImage
+    ? {
+      ...e, tags: positive, negative, characterPrompts,
+      title: `${e.title} · ${imageLabel}`, relayKey: `${relayKeyFor(e)}:image:${lb.index + 1}`,
+    }
+    : e;
+  $('#copyAll').hidden = !negative && !characterPrompts.length;
+  $('#copyAll').onclick = ev => {
+    ev.stopPropagation();
+    if (!refreshLightboxAccess(shown)) return;
+    copyText(combinedPrompt(shownEntry), uiMsg('已复制{0}{1}：{2}', combinedPromptLabel(shownEntry), noteFor(perImage), e.title),
+      visibleLightboxAnchor(ev.currentTarget), { entry: shownEntry });
+  };
+  return prompts;
+}
+
 export function renderLightbox() {
   const lb = state.lightbox;
   const e = lb.entry;
@@ -1887,8 +2033,12 @@ export function renderLightbox() {
     refreshLightboxAccess(e);
     return;
   }
+  lb.group = entryGroup(e);
+  lb.link = linkUi()?.detailLink(e, lb.link) || null;
   const emptyImage = item._editPlaceholder === true;
   const seq = ++lbSeq;
+  // 从链接直接打开时，附属的界面代码可能还在路上：缩略条的位置先留着，到了再画
+  if (lb.group && !linkUi()) void loadLinkUi().then(ready => { if (ready && seq === lbSeq && !$('#lightbox').hidden) renderLightbox(); });
   lbNegativeFollowUpSeq = 0;
   if (lbOriginalPreload) {
     lbOriginalPreload.onload = null;
@@ -1915,7 +2065,7 @@ export function renderLightbox() {
   lbRoot.classList.remove('is-orig-loading', 'is-orig-just-ready');
   const img = $('#lightboxImg');
   const stage = $('#lightboxStage');
-  $('#lightbox').classList.toggle('has-thumbs', lb.images.length > 1);
+  $('#lightbox').classList.toggle('has-thumbs', hasThumbStrip(lb));
   stage.classList.toggle('edit-empty', emptyImage);
   syncLightboxInfoFold($('#lightbox'), emptyImage);
   layoutLightboxFrame();
@@ -1939,8 +2089,6 @@ export function renderLightbox() {
   const unverifiedUpload = Boolean(e.communityId && hasOriginal && item.params?.verified !== true);
   const readableOriginal = hasOriginal && !unverifiedUpload && !document.body.classList.contains('local-edition');
   const derivedOriginal = readableOriginal && e.communityId ? String(item.params?.derived || '') : '';
-  const exampleModel = String((e.communityId && (item?.model ?? e.model))
-    || findCodexMeta(lightboxEntrySourceId(e))?.exampleModel || '').trim();
   timeOriginal(hasOriginal && origSrc !== thumbSrc && !deferOriginal ? origSrc : '');
   const presentOriginal = status => {
     if (seq === lbSeq && (status === 'ready' || status === 'failed')) lbOriginalTiming?.done?.(status);
@@ -2038,16 +2186,18 @@ export function renderLightbox() {
     showImage();
   }
 
-  $('#lightboxTitle').textContent = e.title;
+  $('#lightboxTitle').textContent = memberTitle(e);
   const setMenuLabel = (button, text) => {
     const label = button?.querySelector?.('.lb-mi-label') || button;
     if (label) label.textContent = text;
   };
   const hideButton = $('#hideLightbox');
   if (hideButton) {
-    hideButton.disabled = isContentBlocked(e);
+    // 附属和母条是同一张卡，不想看就整张收走
+    const card = lb.group?.anchor || e;
+    hideButton.disabled = isContentBlocked(card);
     setMenuLabel(hideButton, hideButton.disabled ? uiText('已屏蔽') : uiText('不想看'));
-    hideButton.onclick = () => hideCard(e);
+    hideButton.onclick = () => hideCard(card);
   }
   const nav = lightboxNavigationContext(e, state.list);
   refreshLightboxNavigation(nav);
@@ -2076,108 +2226,7 @@ export function renderLightbox() {
     creditEl.removeAttribute('href');
   }
 
-  const prompts = lightboxImagePrompts(e, lb.images, lb.index);
-  const { tags: positive, negative, characterPrompts } = prompts;
-  const differsFromCard = e.communityId && (positive !== e.tags || negative !== e.negative || characterPrompts !== e.characterPrompts);
-  const perImage = lb.images.length > 1 && (prompts.ownTags || prompts.ownNegative || prompts.ownCharacters || differsFromCard);
-  const imageLabel = lb.images.length > 1 ? uiMsg('第 {0} 张', lb.index + 1) : '';
-  // 只有这张图自己的那一段才带「第 N 张」：中转站标题、复制提示都按段区分
-  const labelFor = own => (own ? imageLabel : '');
-  const noteFor = own => (own && imageLabel ? `（${imageLabel}）` : '');
-  const hasPositive = Boolean(positive.trim());
-  stopPromptSelection($('#lightboxTags'));
-  stopPromptSelection($('#lightboxNegative'));
-  clearTagZhDetails($('#lightboxInfo'));
-  if (hasPositive) renderPromptBlock($('#lightboxTags'), positive, { highlighted: true });
-  else forgetPromptBlock($('#lightboxTags'), uiText('暂无站内可复制 tags。'));
-  renderCharacterPrompts(e, { prompts: characterPrompts, imageLabel: labelFor(prompts.ownCharacters) });
-  if (negative) renderPromptBlock($('#lightboxNegative'), negative);
-  else forgetPromptBlock($('#lightboxNegative'), '');
-  $('#lightboxNote').textContent = e.note || '';
-  $('#negativeBlock').hidden = !negative;
-  $('#noteBlock').hidden = !e.note;
-  setCoverSourceLabel($('#negativeBlock'), prompts.negativeFromCover);
-  setCoverSourceLabel($('#characterPromptsBlock'), prompts.charactersFromCover);
-
-  const bindSdPreview = (button, pre, source, { highlighted = false } = {}) => {
-    if (!button || !pre) return;
-    const available = Boolean(state.sdMode && String(source || '').trim());
-    button.hidden = !available;
-    button.setAttribute('aria-pressed', 'false');
-    pre.classList.remove('sd-previewing');
-    button.onclick = available ? event => {
-      event.stopPropagation();
-      stopPromptSelection(pre);
-      const enabled = button.getAttribute('aria-pressed') !== 'true';
-      button.setAttribute('aria-pressed', enabled ? 'true' : 'false');
-      pre.classList.toggle('sd-previewing', enabled);
-      clearTagZhDetails(pre.parentElement);
-      if (enabled) renderPromptBlock(pre, naiToSd(source));
-      else renderPromptBlock(pre, source, { highlighted });
-    } : null;
-  };
-  bindSdPreview($('#sdPositivePreview'), $('#lightboxTags'), positive, { highlighted: true });
-  bindSdPreview($('#sdNegativePreview'), $('#lightboxNegative'), negative);
-  bindPromptSelection($('#lightboxTags'), positive, { entry: e, channel: 'positive', label: labelFor(prompts.ownTags) });
-  bindPromptSelection($('#lightboxNegative'), negative, { entry: e, channel: 'negative', label: labelFor(prompts.ownNegative) });
-  syncTagZhForEntry(e, seq);
-  renderArtistStrip(e, positive, lightboxEntrySourceId(e));
-  // v5 画师词典的单画师词条改用画师版式（画风、post、辨识度、例图、画风接近、出现在画风串），提示词区块由 CSS 收起
-  renderArtistProfile(e);
-
-  $('#copyPositive').hidden = !hasPositive;
-  $('#copyPositive').title = uiText(state.sdMode ? '将以 Stable Diffusion 格式复制' : isLocalModel(exampleModel) ? '复制原文' : '复制 NovelAI 原文');
-  $('#copyPositive').onclick = async ev => {
-    ev.stopPropagation();
-    if (!refreshLightboxAccess(e)) return;
-    const result = await copyText(positive, `${uiText('已复制正向')}${noteFor(prompts.ownTags)}：${e.title}`, ev.currentTarget, {
-      entry: e,
-      fragment: { text: positive, channel: 'positive', scope: 'positive', label: labelFor(prompts.ownTags) },
-      followUp: negative.trim() ? {
-        label: uiText('再复制负面'),
-        text: negative,
-        message: `${uiText('已复制负面')}${noteFor(prompts.ownNegative)}：${e.title}`,
-        fragment: { text: negative, channel: 'negative', scope: 'negative', label: labelFor(prompts.ownNegative) },
-      } : null,
-    });
-    if (result.ok && negative.trim() && seq === lbSeq && !$('#lightbox').hidden) {
-      lbNegativeFollowUpSeq = seq;
-      syncLightboxFollowUp();
-    }
-  };
-  // 手机底栏的「复制正向」与小节里的同一个动作，复制反馈落在被点的那个按钮上
-  const dockCopy = $('#copyPositiveDock');
-  if (dockCopy) dockCopy.title = $('#copyPositive').title;
-  // 换词条时各框都已退出选择（角色词框是重建的），底栏回到「复制正向」
-  dockSelection = null;
-  syncSelectionDock();
-  $('#copyNegative').hidden = !negative;
-  $('#copyNegative').title = uiText(state.sdMode ? '将以 Stable Diffusion 格式复制' : isLocalModel(exampleModel) ? '复制原文' : '复制 NovelAI 原文');
-  $('#copyNegative').onclick = ev => {
-    ev.stopPropagation();
-    if (!refreshLightboxAccess(e)) return;
-    copyText(negative, `${uiText('已复制负面')}${noteFor(prompts.ownNegative)}：${e.title}`, ev.currentTarget, {
-      entry: e,
-      fragment: { text: negative, channel: 'negative', scope: 'negative', label: labelFor(prompts.ownNegative) },
-      sampleLabel: '已复制负面',
-    });
-  };
-  /* 「复制全部」只在手机「⋯」里（电脑由样式藏掉，瀑布流卡片上有「全部」），给要一次粘贴正负面的人。
-     内容与面板显示一致：这张图有自己的正向 / 负面 / 角色词就用它的，其余取顶层；
-     中转站按「词条 · 第 N 张」单独成卡，不顶掉整条词条那张。 */
-  const shownEntry = perImage
-    ? {
-      ...e, tags: positive, negative, characterPrompts,
-      title: `${e.title} · ${imageLabel}`, relayKey: `${relayKeyFor(e)}:image:${lb.index + 1}`,
-    }
-    : e;
-  $('#copyAll').hidden = !negative && !characterPrompts.length;
-  $('#copyAll').onclick = ev => {
-    ev.stopPropagation();
-    if (!refreshLightboxAccess(e)) return;
-    copyText(combinedPrompt(shownEntry), uiMsg('已复制{0}{1}：{2}', combinedPromptLabel(shownEntry), noteFor(perImage), e.title),
-      visibleLightboxAnchor(ev.currentTarget), { entry: shownEntry });
-  };
+  const prompts = renderLightboxWords(seq);
   /* 逐图时正向框显示的就是这张图的 raw tag，按钮与「复制正向」重复。 */
   $('#copyRawTag').hidden = !item.rawTag || prompts.ownTags;
   $('#copyRawTag').onclick = ev => {
@@ -2274,33 +2323,47 @@ export function renderLightbox() {
   }
 
   const thumbs = $('#lightboxThumbs');
-  const reuseThumbs = lbThumbEntry === e
+  // 有附属时一组列在一起，每张下面写名字；换到另一张是换词条，条子本身不重建
+  const group = lb.link?.group;
+  const strip = group
+    ? group.members.flatMap(entry => entryImages(entry).map((image, i) => ({ entry, image, i })))
+    : lb.images.map((image, i) => ({ entry: e, image, i }));
+  const reuseThumbs = (group ? lbThumbState === group : lbThumbEntry === e
     && lbThumbImages === lb.images
-    && lbThumbState === lb
-    && thumbs.childElementCount === lb.images.length;
+    && lbThumbState === lb)
+    && thumbs.childElementCount === strip.length;
   if (!reuseThumbs) {
     thumbs.innerHTML = '';
     lbThumbEntry = e;
     lbThumbImages = lb.images;
-    lbThumbState = lb;
+    lbThumbState = group || lb;
   }
-  thumbs.hidden = lb.images.length < 2;
+  thumbs.hidden = strip.length < 2;
   if (!thumbs.hidden) {
     if (!reuseThumbs) {
-      lb.images.forEach((image, i) => {
+      strip.forEach(({ entry, image, i }) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'lightbox-thumb ui-press';
-        btn.title = uiMsg('第 {0} 张', i + 1);
+        btn.title = group ? entry.title : uiMsg('第 {0} 张', i + 1);
         const ti = document.createElement('img');
         ti.alt = '';
         ti.loading = 'lazy';
-        const aspectKey = lightboxAspectKey(e, image);
+        const aspectKey = lightboxAspectKey(entry, image);
         ti.addEventListener('load', () => rememberLightboxAspect(aspectKey, ti), { once: true });
         ti.src = aspectKey;
         btn.appendChild(ti);
+        if (group) {
+          linkUi().nameThumb(btn, group, entry, lightboxImageAspect(entry, image, 0));
+        }
         btn.onclick = ev => {
           ev.stopPropagation();
+          if (group) {
+            if (state.lightbox.entry !== entry || state.lightbox.index !== i) {
+              switchLightboxEntry(entry, { anchor: () => $('#lightboxLinks'), index: i });
+            }
+            return;
+          }
           if (lb.index === i) return;
           lb.index = i;
           renderLightbox();
@@ -2310,7 +2373,7 @@ export function renderLightbox() {
       });
     }
     thumbs.querySelectorAll('.lightbox-thumb').forEach((btn, i) => {
-      btn.classList.toggle('active', i === lb.index);
+      btn.classList.toggle('active', strip[i].entry === e && strip[i].i === lb.index);
     });
     const act = thumbs.querySelector('.lightbox-thumb.active');
     if (act) act.scrollIntoView({ block: 'nearest', inline: 'nearest' });

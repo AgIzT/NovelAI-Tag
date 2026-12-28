@@ -20,7 +20,7 @@ import { createBookNavigation } from './app/book-navigation.js';
 import { setupBookCompletion, whenWholeBook } from './app/book-loading.js';
 import { createViewSources } from './app/view-sources.js';
 import { favoritesFolderCode, setFavoritesViewActions, decorateFavoriteCard, hasFolderBadge, openOrganize, restoreFavoriteObjects, toggleFavoritesFolders } from './app/favorites-view.js';
-import { updateVirtualCards, setMasonryActions } from './app/masonry.js';
+import { updateVirtualCards, locateCard, setMasonryActions } from './app/masonry.js';
 import { openLightbox, closeLightbox, switchLightboxEntry, refreshLightboxNavigation } from './app/lightbox.js';
 import { copyEntry } from './app/copy.js';
 import { openReportDialog } from './app/report.js';
@@ -38,6 +38,7 @@ import { setupArtistPick, setArtistPickActions, decorateArtistPickCard, leanArti
 import { dismissResumePrompt } from './app/resume-prompt.js';
 import { createHistoryRestorer } from './app/history-route.js';
 import { isContentBlocked, getBlockingStatus, getBlockedWords } from './app/content-blocking.js';
+import { isCardBlocked } from './app/entry-links.js';
 import { hideCard, setBlockingUiActions } from './app/content-blocking-ui.js';
 
 const sources = createViewSources({ applyFilter, syncCommunityActions });
@@ -90,6 +91,7 @@ setRouterActions({
   applyFilter,
   openLightbox,
   updateVirtualCards,
+  locateCard,
   openWhenWhole: open => {
     toast(uiText('正在加载这条词条…'), '');
     whenWholeBook(() => { if (!state.lightbox?.entry) open(); });
@@ -108,6 +110,7 @@ setCodexUiActions({
   syncUrlState,
   openLightbox,
   updateVirtualCards,
+  locateCard,
   /* 法典选择器卷头的「最近新增」走同一条跳转，并和顶栏一样把这一批记为已读 */
   loadUpdates,
   bookPreviews,
@@ -209,7 +212,7 @@ setBlockingUiActions({
   recheckCommunity: () => refreshCommunityView({ afterCurrent: true }),
   refresh() {
     const entry = state.lightbox?.entry;
-    if (entry && isContentBlocked(entry)) {
+    if (entry && isCardBlocked(entry)) {
       closeLightbox({ historyMode: 'replace', immediate: true });
     } else if (entry && $('#lightbox')?.classList.contains('is-artist')) {
       renderArtistProfile(entry);

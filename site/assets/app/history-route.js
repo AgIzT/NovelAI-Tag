@@ -16,6 +16,7 @@ import { suppressBrowseStateSave } from './history.js';
 import { updateSearchScopeControl } from './ui.js';
 import { renderTree } from './codex-ui.js';
 import { openLightbox, closeLightbox } from './lightbox.js';
+import { locateCard } from './masonry.js';
 
 const hasOwnRouteField = (route, key) => Object.prototype.hasOwnProperty.call(route || {}, key);
 const canonicalListContext = route => {
@@ -102,7 +103,7 @@ function restoreDetailOnly(route, { departing, target }) {
   const matches = state.list.filter(entry => entry.id === route.entry && (!route.entrySource || entry._srcCodexId === route.entrySource));
   if (matches.length !== 1 || isEntryAccessBlocked(matches[0]) || isContentBlocked(matches[0])) return null;
   const entry = matches[0];
-  const node = state.nodes.get(state.list.indexOf(entry));
+  const node = state.nodes.get(locateCard(entry));
   openLightbox(entry, Math.max(0, Number(route.imageIndex) || 0), node?.querySelector('.card-img') || null, {
     allowEmpty: true, historyMode: 'none', recordRecent: false,
   });

@@ -14,11 +14,12 @@ import { AVATAR_PRESETS, avatarInitial, findAvatarPreset, isDefaultDisplayName }
 import { currentHighlightTerms, currentPromptHighlightTerms, hiddenSearchMatch, renderHighlightedText } from './search.js';
 import { hasEntryImage, entryImages, thumbUrl, cardUrl, imageItemUrl, localAssetUrl, cacheBustUrl, CARD_SPAN_MIN_ASPECT } from './media.js';
 import { copyText, combinedPrompt, combinedPromptLabel, entryPromptText } from './copy.js';
-import { isFav } from './favorites.js';
+import { isFav, setFavoriteButtonState } from './favorites.js';
 import { updateReadingSpy } from './codex-ui.js';
 import { animateUi, cancelUiMotion, rhythmTiming } from './ui-motion.js';
 import { isFeaturedEntry } from './featured.js';
 import { artistOf, styleActive, styleCardLine, stylePathText, supportsArtistStyles } from './artist-style.js';
+import { cardEntries, cardFace, cardIndexOf, entryGroup, linkUi, loadLinkUi, memberTitle, setCardFace } from './entry-links.js';
 
 const masonryActions = {
   openLightbox: () => {},
@@ -186,7 +187,7 @@ export function syncCardDblclickHint(cfg = densityConfig()) {
   }
 }
 
-function cancelPendingCardCopy(node = null) {
+export function cancelPendingCardCopy(node = null) {
   if (!pendingCardCopy) return;
   if (node && pendingCardCopy.node !== node) return;
   clearTimeout(pendingCardCopy.timer);
@@ -308,7 +309,7 @@ function renderBlockingList(m, anchor, keepPlaced, preparedSizes, deferBuffer) {
   m.classList.toggle('is-blocking-update', animate);
   if (animate) void m.offsetWidth;
   computeLayout({ previous, keepPlaced, preparedSizes });
-  const remaining = new Set(state.list);
+  const remaining = new Set(cardEntries(state.list));
   for (const [entry, node] of nodes) {
     if (!node || remaining.has(entry)) continue;
     if (deferBuffer) {
@@ -451,8 +452,9 @@ export function captureMasonryAnchor() {
 export function restoreMasonryAnchor(anchor) {
   if (!anchor) return false;
   const m = $('#masonry');
-  const placement = state.placements.find(p => p.entry.id === anchor.entryId
-    && (!anchor.source || anchor.source === p.entry._srcCodexId));
+  const isAnchor = entry => entry.id === anchor.entryId && (!anchor.source || anchor.source === entry._srcCodexId);
+  const placement = state.placements.find(p => isAnchor(p.entry))
+    || state.placements[cardIndexOf(state.list?.find(isAnchor))];   // 收在别的卡里的附属词条
   if (!m || !placement) return false;
   const mTop = m.getBoundingClientRect().top + window.scrollY;
   const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
@@ -696,10 +698,11 @@ function placementsInRange(rangeTop, rangeBottom) {
 
 /* 接上整本前分批估高，先不动屏幕上的卡和排位。输入或布局改变时放弃未用的估算，
    已有实测高度的旧卡仍走原来的尺寸判定。 */
-export async function prepareBookSizes(entries, signal) {
-  if (!(entries?.length >= 1000) || state.favoritesView || state.siteSearchView) return null;
+export async function prepareBookSizes(list, signal, book = state.codex) {
+  if (!(list?.length >= 1000) || state.favoritesView || state.siteSearchView) return null;
   const { cfg, n, itemWidth } = layoutMetrics();
   const codex = state.codex;
+  const entries = cardEntries(list, book);
   const sdMode = state.sdMode;
   const styled = styleActive(codex);
   const sizeFor = cardSizer(cfg, itemWidth);
@@ -733,6 +736,7 @@ function cardSizer(cfg, itemWidth) {
       tagsHeight: retained?.tagsHeight ?? body.tagsHeight,
       badgeHeight,
       bodyMetrics: body,
+      ...(retained?.core !== undefined && { core: retained.core }),   // 换过面的卡：标题和提示词合起来的高度
     };
   };
 }
@@ -741,13 +745,15 @@ export function computeLayout({ previous, preserveColumns = false, keepPlaced = 
   if (!resizeInPlace) stopColumnMotions();
   discardResizePreview();
   const { m, cfg, n, itemWidth } = layoutMetrics();
+  // 排的是卡片：附属词条收在母条那张里，其余位置与结果列表一一对应
+  const cards = cardEntries(state.list);
   const retainColumns = preserveColumns && state.colN === n && state.itemWidth === itemWidth;
   const replayOrder = resizeInPlace && state.colN === n && lastLayoutConfig === cfg
-    && state.placementOrder.length === state.list.length && state.placements.length === state.list.length
-    && state.placements.every(p => p.entry === state.list[p.index]);
+    && state.placementOrder.length === cards.length && state.placements.length === cards.length
+    && state.placements.every(p => p.entry === cards[p.index]);
   const colHeights = Array.from({ length: n }, () => 0);
   const columns = Array.from({ length: n }, () => []);
-  const placements = new Array(state.list.length);
+  const placements = new Array(cards.length);
   const order = [];
   let hasSpans = false;
   let mayReorder = false;
@@ -758,7 +764,7 @@ export function computeLayout({ previous, preserveColumns = false, keepPlaced = 
     && preparedSizes.styled === styleActive() && !state.favoritesView && !state.siteSearchView
     ? preparedSizes.sizes : null;
 
-  const sized = replayOrder ? null : state.list.map((entry, i) => {
+  const sized = replayOrder ? null : cards.map((entry, i) => {
     const measured = previous?.get(entry);
     const saved = ready?.[i];
     if (!measured && saved?.entry === entry && bodyMetricsCache.get(entry)?.value === saved.bodyMetrics) return saved;
@@ -1075,8 +1081,8 @@ export function applyCardImageLoadPolicy(node, placement, {
 export function refreshCardPrompts() {
   const anchor = captureMasonryAnchor();
   const highlightTerms = currentPromptHighlightTerms();
-  for (const [index, node] of state.nodes) {
-    const entry = state.list[index];
+  for (const node of state.nodes.values()) {
+    const entry = node._entry;
     if (!entry?.characterPrompts?.length) continue;
     renderHighlightedText(node.querySelector('.card-tags'), entryPromptText(entry), highlightTerms);
   }
@@ -1158,6 +1164,7 @@ export function updateVirtualCards(force = false, firstScreen = false, deferBuff
       if ((force && !filling) || resizePreview || !observeCompactBody(node, placement, cfg)) calibrations.push({ node, placement });
     } else if (force) {
       updateCardPosition(node, placement);
+      syncCardGroup(node, placement);
       const old = retained?.get(placement.entry);
       const measured = old && old.width === placement.width && old.bodyMetrics === placement.bodyMetrics
         && !placement.badgeHeight && !placement.entry.communityId && old.span === placement.span;
@@ -1168,6 +1175,7 @@ export function updateVirtualCards(force = false, firstScreen = false, deferBuff
       node._imageJob.retier(placement.width);
       applyCardImageLoadPolicy(node, placement);
     }
+    if (node._pipJob) node._pipJob.placement = placement;
     const nearViewport = placement.top + placement.height >= entryTop && placement.top <= entryBottom;
     if (node.dataset.entryPending === '1' && nearViewport) {
       delete node.dataset.entryPending;
@@ -1248,20 +1256,118 @@ if (typeof document !== 'undefined') {
   });
 }
 
+/* 卡片上跟着词条走的内容分两段画，中间共创卡要改结构。附属组的卡换面时重画这两段，节点不换。 */
+export function paintCardText(node, e, group) {
+  renderHighlightedText(node.querySelector('.card-title'), faceTitle(e, group), currentHighlightTerms());
+  renderHighlightedText(node.querySelector('.card-tags'), entryPromptText(e), currentPromptHighlightTerms());
+  // 单画师各层（原型）的底行写 post 与辨识度；其它视图里单画师卡的路径改成和侧栏一致的画风路径
+  node.querySelector('.card-path').textContent = styleCardLine(e) || stylePathText(e) || e.path.join(' › ');
+}
+
+export function paintCardState(node, e, group) {
+  const hiddenMatch = hiddenSearchMatch(e, currentHighlightTerms());
+  const hiddenMatchChip = node.querySelector('.search-match-chip');
+  if (hiddenMatchChip) {
+    hiddenMatchChip.hidden = !hiddenMatch;
+    hiddenMatchChip.textContent = hiddenMatch ? uiMsg('命中：{0}', hiddenMatch.label) : '';
+    hiddenMatchChip.title = hiddenMatch ? hiddenMatch.excerpt : '';
+  }
+  const members = group?.members || [e];
+  node.querySelector('.badge-new').hidden = !members.some(item => item.isNew);
+  const featured = members.some(item => isFeaturedEntry(item, state.codex));
+  const featuredBadge = node.querySelector('.badge-featured');
+  if (featuredBadge) featuredBadge.hidden = !featured;
+  node.classList.toggle('is-featured', featured);   // 卡片描边流光（styles.css），节点回收时跟着摘掉
+
+  const hasImage = hasEntryImage(e);
+  const charPrompts = Array.isArray(e.characterPrompts) ? e.characterPrompts : [];
+  const imageCount = entryImages(e).length;
+  const charTitle = charPrompts.length
+    ? uiMsg('含 {0} 组角色词：{1}', charPrompts.length, charPrompts.map(item => item.label).join(' / '))
+    : '';
+  const charBadge = node.querySelector('.badge-char');
+  if (charBadge) {
+    const hasImageRoles = e.communityId && e.images?.some(image => image.characterPrompts?.length);
+    charBadge.hidden = !(hasImage && (charPrompts.length || hasImageRoles));
+    if (e.communityId) charBadge.textContent = uiText('角色词');
+    charBadge.title = charTitle;
+  }
+  const charChip = node.querySelector('.badge-char-chip');
+  if (charChip) {
+    charChip.hidden = hasImage || !charPrompts.length;
+    charChip.title = charTitle;
+  }
+  const countBadge = node.querySelector('.badge-count');
+  if (countBadge) {
+    countBadge.hidden = imageCount <= 1;
+    const count = countBadge.querySelector('.badge-count-n');
+    if (count) {
+      count.textContent = e.communityId
+        ? uiMsg('{0} 图', imageCount)
+        : String(imageCount);
+    }
+    if (e.communityId && imageCount > 1) {
+      countBadge.title = uiMsg('{0} 张{1}', imageCount, e.perImagePrompts ? uiText('套图（每张带独立提示词）') : uiText('套图'));
+    }
+  }
+  const negChip = node.querySelector('.badge-neg-chip');
+  if (negChip) negChip.hidden = hasImage || !(e.negative && String(e.negative).trim());
+  const negBtn = node.querySelector('.copy-negative');
+  if (negBtn) negBtn.hidden = !e.negative;
+  // 能带上服装的卡，「全部」的位置让给「带服装」
+  const allBtn = node.querySelector('.copy-all');
+  if (allBtn) allBtn.hidden = (!e.negative && !charPrompts.length) || Boolean(group?.parts.length);
+
+  setFavoriteButtonState(node.querySelector('.fav-btn'), isFav(e));
+  const detailBtn = node.querySelector('.card-detail-btn');
+  if (detailBtn) detailBtn.setAttribute('aria-label', uiText('查看详情：') + faceTitle(e, group));
+  syncCopyHint(node, e);
+}
+
+const faceTitle = (e, group) => (group && e !== group.anchor ? memberTitle(e, group) : cardTitleOf(e));
+
+/* ---------------- 附属词条：一张卡几面 ---------------- */
+
+/* 角上小图和换面在 card-links.js，按需取：还没到时卡片照常显示，到了再补上。 */
+function syncLinks(node) {
+  const ui = linkUi();
+  if (ui) ui.syncCard(node);
+  else void loadLinkUi().then(ready => { if (node.isConnected) ready?.syncCard(node); });
+}
+
+/* 屏蔽、补书、改密度之后：组里的成员可能变了，正翻着的那面可能没了，小图大小也要跟着列宽走。 */
+function syncCardGroup(node, placement) {
+  const group = entryGroup(placement.entry);
+  if (!group && !node._group) return;
+  node._group = group;
+  paintCardState(node, node._entry, group);
+  syncLinks(node);
+}
+
+/** 词条在哪张卡上（state.placements 的下标，不在墙上为 -1）。附属词条收在卡里时，先把卡翻到它那一面。 */
+export function locateCard(entry) {
+  const index = cardIndexOf(entry);
+  const anchor = state.placements[index]?.entry;
+  const face = anchor && entryGroup(anchor)?.members.find(item => item.id === entry.id);
+  if (face) {
+    setCardFace(anchor, face);
+    const node = state.nodes.get(index);
+    if (node) syncLinks(node);
+  }
+  return index;
+}
+
 export function makeCard(placement) {
-  const e = placement.entry;
-  const title = cardTitleOf(e);
+  const group = entryGroup(placement.entry);
+  const e = cardFace(placement.entry, group);
   const node = $('#cardTpl').content.firstElementChild.cloneNode(true);
   node._entry = e;
+  node._group = group;
   node.dataset.index = String(placement.index);
   const currentEntry = () => node._entry || e;
   updateCardPosition(node, placement);
 
-  const highlightTerms = currentHighlightTerms();
-  renderHighlightedText(node.querySelector('.card-title'), title, highlightTerms);
-  renderHighlightedText(node.querySelector('.card-tags'), entryPromptText(e), currentPromptHighlightTerms());
-  // 单画师各层（原型）的底行写 post 与辨识度；其它视图里单画师卡的路径改成和侧栏一致的画风路径
-  node.querySelector('.card-path').textContent = styleCardLine(e) || stylePathText(e) || e.path.join(' › ');
+  paintCardText(node, e, group);
   if (e.communityId) {
     node.classList.add('hub-card');
     node.classList.toggle('hub-is-pick', Boolean(e.featured));
@@ -1422,56 +1528,11 @@ export function makeCard(placement) {
     }
     if (like) foot.append(like);
   }
-  const hiddenMatch = hiddenSearchMatch(e, highlightTerms);
-  const hiddenMatchChip = node.querySelector('.search-match-chip');
-  if (hiddenMatchChip && hiddenMatch) {
-    hiddenMatchChip.hidden = false;
-    hiddenMatchChip.textContent = uiMsg('命中：{0}', hiddenMatch.label);
-    hiddenMatchChip.title = hiddenMatch.excerpt;
-  }
-  if (e.isNew) node.querySelector('.badge-new').hidden = false;
-  const featured = isFeaturedEntry(e, state.codex);
-  if (featured) node.querySelector('.badge-featured').hidden = false;
-  node.classList.toggle('is-featured', featured);   // 卡片描边流光（styles.css），节点回收时跟着摘掉
-
+  paintCardState(node, e, group);
   const hasImage = hasEntryImage(e);
-  const hasNegative = !!(e.negative && String(e.negative).trim());
-  const charPrompts = Array.isArray(e.characterPrompts) ? e.characterPrompts : [];
-  const imageCount = entryImages(e).length;
-  const charTitle = charPrompts.length
-    ? uiMsg('含 {0} 组角色词：{1}', charPrompts.length, charPrompts.map(item => item.label).join(' / '))
-    : '';
-  const charBadge = node.querySelector('.badge-char');
-  if (charBadge) {
-    const hasImageRoles = e.communityId && e.images?.some(image => image.characterPrompts?.length);
-    charBadge.hidden = !(hasImage && (charPrompts.length || hasImageRoles));
-    if (e.communityId) charBadge.textContent = uiText('角色词');
-    charBadge.title = charTitle;
-  }
-  const charChip = node.querySelector('.badge-char-chip');
-  if (charChip) {
-    charChip.hidden = hasImage || !charPrompts.length;
-    charChip.title = charTitle;
-  }
-  const countBadge = node.querySelector('.badge-count');
-  if (countBadge) {
-    countBadge.hidden = imageCount <= 1;
-    const count = countBadge.querySelector('.badge-count-n');
-    if (count) {
-      count.textContent = e.communityId
-        ? uiMsg('{0} 图', imageCount)
-        : String(imageCount);
-    }
-    if (e.communityId && imageCount > 1) {
-      countBadge.title = uiMsg('{0} 张{1}', imageCount, e.perImagePrompts ? uiText('套图（每张带独立提示词）') : uiText('套图'));
-    }
-  }
-  const negChip = node.querySelector('.badge-neg-chip');
-  if (negChip) negChip.hidden = hasImage || !hasNegative;
 
   const negBtn = node.querySelector('.copy-negative');
   if (negBtn) {
-    negBtn.hidden = !e.negative;
     negBtn.onclick = ev => {
       ev.stopPropagation();
       cancelPendingCardCopy(node);
@@ -1485,7 +1546,6 @@ export function makeCard(placement) {
   }
   const allBtn = node.querySelector('.copy-all');
   if (allBtn) {
-    allBtn.hidden = !e.negative && !charPrompts.length;
     allBtn.onclick = ev => {
       ev.stopPropagation();
       cancelPendingCardCopy(node);
@@ -1495,11 +1555,6 @@ export function makeCard(placement) {
   }
 
   const fav = node.querySelector('.fav-btn');
-  const faved = isFav(e);
-  fav.textContent = faved ? '★' : '☆';
-  fav.classList.toggle('on', faved);
-  fav.title = faved ? uiText('取消收藏') : uiText('收藏', 'add');
-  fav.setAttribute('aria-label', fav.title);
   fav.onclick = ev => { ev.stopPropagation(); cancelPendingCardCopy(node); masonryActions.toggleFav(currentEntry(), fav); };
 
   const reportBtn = node.querySelector('.report-card-btn');
@@ -1509,7 +1564,7 @@ export function makeCard(placement) {
     ev.stopPropagation();
     cancelPendingCardCopy(node);
     // 保存成功后的订阅刷新负责退场；错误时保留原卡，来源也不会被迟到回调改写。
-    masonryActions.hideCard(currentEntry());
+    masonryActions.hideCard(node._group?.anchor || currentEntry());
   };
   if (reportBtn) {
     reportBtn.onclick = ev => {
@@ -1529,11 +1584,11 @@ export function makeCard(placement) {
   if (hasImage) {
     setupImage(node, placement);
     if (node.classList.contains('hub-has-multi')) syncCommunityMultiCard(node, placement);
+    if (group) syncLinks(node);
   } else {
     node.classList.add('no-img');
   }
 
-  syncCopyHint(node, e);
   const openDetail = (explicitIndex = null) => {
     cancelPendingCardCopy(node);
     const cur = currentEntry();
@@ -1547,7 +1602,6 @@ export function makeCard(placement) {
   node._openDetailAt = openDetail;
   const detailBtn = node.querySelector('.card-detail-btn');
   if (detailBtn) {
-    detailBtn.setAttribute('aria-label', uiText('查看详情：') + title);
     detailBtn.onclick = ev => {
       ev.stopPropagation();
       openDetail();
@@ -1622,9 +1676,8 @@ function syncCopyHint(node, e) {
 }
 
 export function refreshCopyHints() {
-  for (const [index, node] of state.nodes) {
-    const entry = state.list[index];
-    if (entry) syncCopyHint(node, entry);
+  for (const node of state.nodes.values()) {
+    if (node._entry) syncCopyHint(node, node._entry);
   }
   syncCardDblclickHint();
 }
@@ -1737,6 +1790,7 @@ function syncCommunityMultiCard(node, placement) {
 }
 
 export function updateCardPosition(node, placement) {
+  node._placement = placement;
   node.style.width = `${placement.width}px`;
   node.style.height = `${placement.height}px`;
   node.style.setProperty('--card-x', `${placement.left}px`);
@@ -2054,6 +2108,7 @@ function measureCardHeights(cards, cfg = densityConfig()) {
       strip: card.node.querySelector('.hub-multi-thumbs'),
       wrap: card.node.querySelector('.card-img-wrap'),
       body: card.node.querySelector('.card-body'),
+      row: card.placement.core === undefined ? null : card.node.querySelector('.card-title-row'),
     });
   }
 
@@ -2073,6 +2128,8 @@ function measureCardHeights(cards, cfg = densityConfig()) {
       tagsHeight = naturalTagsBoxHeight; // 共创的摘要由 CSS 按密度档位截断或收起，直接取真实盒高。
     } else if ((cfg.hideImageTags && hasEntryImage(entry)) || masonryActions.leanCard(entry)) {
       tagsHeight = 0;
+    } else if (card.row) {
+      tagsHeight = Math.max(0, card.placement.core - layoutHeight(card.row));   // 换过面的卡，总高保持原样
     } else if (card.tags) {
       tagsHeight = clamp(naturalTagsHeight, cfg.minTagHeight, cfg.maxTagHeight);
     }
@@ -2105,7 +2162,7 @@ function measureCardHeights(cards, cfg = densityConfig()) {
 
 /* 测高读布局高度，不读 getBoundingClientRect：悬停的卡带着倾斜和缩放（card-depth.js），外包框会大出几像素，
    超过校准阈值就会把列挪一下再挪回。全站 box-sizing:border-box，平卡两种读法数值相同。 */
-function layoutHeight(el) {
+export function layoutHeight(el) {
   return parseFloat(getComputedStyle(el).height) || 0;
 }
 
@@ -2245,7 +2302,7 @@ function endPlaceholderHandoff(wrap) {
 }
 
 export function setupImage(node, placement) {
-  const e = placement.entry;
+  const e = node._entry || placement.entry;
   const wrap = node.querySelector('.card-img-wrap');
   const img = node.querySelector('.card-img');
   const retryBtn = node.querySelector('.img-retry');
@@ -2260,7 +2317,8 @@ export function setupImage(node, placement) {
 
   wrap.hidden = false;
   wrap.style.height = `${placement.imageHeight}px`;
-  img.alt = cardTitleOf(e);
+  img.alt = faceTitle(e, node._group);
+  if (node._group) linkUi()?.fitCardFace(node, placement.entry, e);
 
   const markLoading = () => {
     endPlaceholderHandoff(wrap);
@@ -2280,6 +2338,7 @@ export function setupImage(node, placement) {
     }
     wrap.classList.remove('is-loading', 'is-error');
     img.classList.add('is-loaded');
+    if (node._group) linkUi()?.syncCardBack(node);
     if (retryBtn) retryBtn.hidden = true;
   };
   const markError = () => {
@@ -2405,6 +2464,7 @@ export function cleanupCard(node) {
     cardImageQueue.cancel(node._imageJob);
     node._imageJob = null;
   }
+  linkUi()?.dropCardLinks(node);
   const img = node.querySelector('.card-img');
   if (!img) return;
   const wrap = node.querySelector('.card-img-wrap');

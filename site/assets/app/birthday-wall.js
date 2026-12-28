@@ -1,8 +1,12 @@
 import { t as uiText, uiMsg, loadUiGroup } from './ui-language.js';
 import { esc } from './utils.js';
 import { bindBackdropDismiss, closeMask, openMask, trapFocus } from './modal.js';
-import { PARTY_HAT_HTML, buntingSVG, burstConfetti, createWishCombo, flipPartyHat, innerConfettiLayer } from './birthday-fx.js';
+import { PARTY_HAT_HTML, buntingSVG } from './birthday-decor.js';
+import { burstConfetti, createWishCombo, flipPartyHat, innerConfettiLayer } from './birthday-fx.js';
 import { formatWishes, sendWish, wishPageFull, wishTotal } from './birthday-wishes.js';
+
+// 横幅和选择器里的礼花也从这个按需文件取
+export * from './birthday-fx.js';
 
 /* 所长生日祝福墙（后端 functions/api/birthday-messages.js）：先审后发，样子是一张对折的生日贺卡。
    - 第一次画出生日入口时读一次墙的状态；墙开着才给 html 挂 .bday-wall，横幅和选择器里的「生日贺卡」入口靠它显示。

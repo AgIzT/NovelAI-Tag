@@ -14,7 +14,8 @@
    - 登记不当场分配名额，等同一批卡片都建完（同一任务末尾的微任务，仍在绘制之前）再统一排序分配：
      虚拟列表往下滚时先建的是视口上方的卡，当场分配会让它们在可见卡登记之前抢走预取名额。
 
-   任务对象由调用方提供：{ placement: { top, height, imageHeight, index }, start(), stop() }。
+   任务对象由调用方提供：{ placement: { top, height, imageHeight, index }, start(), stop(), minor? }。
+   minor 是卡片角上的小图（card-links.js），同一档里排在主图后面。
    placement 用 masonry 内部坐标，可随重排替换；图片在卡片顶部，没有 imageHeight 时按整张卡算。
    start() 负责真正赋 src，stop() 负责取消在飞的请求。 */
 
@@ -38,6 +39,7 @@ function classify(job, band) {
 
 function compareJobs(a, b) {
   return a.rank.tier - b.rank.tier
+    || Number(Boolean(a.job.minor)) - Number(Boolean(b.job.minor))
     || a.rank.distance - b.rank.distance
     || (Number(a.job.placement?.index) || 0) - (Number(b.job.placement?.index) || 0);
 }

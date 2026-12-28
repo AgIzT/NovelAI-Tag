@@ -15,7 +15,7 @@ import { reconcileBrowseUpdate } from './browse-state.js';
 import { accessibleEntries } from './access-view.js';
 import { updateResultBar } from './codex-ui.js';
 import { inSingleSection, styleActive } from './artist-style.js';
-import { isContentBlocked } from './content-blocking.js';
+import { isCardBlocked } from './entry-links.js';
 import { updateBlockingSummary } from './content-blocking-ui.js';
 import { renderSearchExperience } from './search-presenter.js';
 
@@ -77,7 +77,7 @@ export function applyFilter(options = {}) {
   const results = calculateViewResults({
     ...conditions, codex, entries, mode, prepared, activePath: state.activePath,
     artistStyles: styleActive(codex), picked: state.artistPickOnly ? state.artistPicked : null,
-    favoriteKeys: state.favs, blocked: isContentBlocked,
+    favoriteKeys: state.favs, blocked: isCardBlocked,
     collection: favoritesView ? favoriteSelection() : inHub ? communitySelection() : null,
   });
 

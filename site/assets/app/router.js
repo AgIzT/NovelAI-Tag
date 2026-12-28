@@ -25,6 +25,7 @@ const routerActions = {
   applyFilter: () => {},
   openLightbox: () => {},
   updateVirtualCards: () => {},
+  locateCard: entry => state.list.findIndex(e => e.id === entry.id && e._srcCodexId === entry._srcCodexId),
   applyHistoryRoute: async () => {},
   restoreHistoryScroll: async () => {},
   favoritesFolderCode: () => '',
@@ -438,7 +439,7 @@ export function openEntryDeepLink(entryId, options = {}) {
     routerActions.applyFilter({ resetScroll: true });
     if (landing) syncUrlState({ historyMode: 'replace', entry: '', saveBrowse: false });
   }
-  const index = state.list.findIndex(e => e.id === entry.id && e._srcCodexId === entry._srcCodexId);
+  const index = routerActions.locateCard(entry);
   const placement = index >= 0 ? state.placements[index] : null;
   if (placement) {
     const top = Math.max(0, placement.top + $('#masonry').getBoundingClientRect().top + window.scrollY - 120);

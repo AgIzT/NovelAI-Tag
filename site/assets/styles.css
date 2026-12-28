@@ -1651,6 +1651,53 @@ body.dark .card:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 32%,t
   }
   .zoom-btn svg{width:17px;height:17px}
 }
+/* ---------- 附属词条的卡片入口（card-links.js） ----------
+   角上小图的大小由脚本按它自己的横竖比例算；点一下，小图放大铺满图框（.card-ghost），卡片换到那一面。 */
+.card-pip{
+  position:absolute;right:9px;bottom:9px;z-index:6;padding:0;line-height:1.3;cursor:pointer;
+  border:2px solid rgba(255,255,255,.88);border-radius:9px;background:var(--tagbg);
+  box-shadow:0 4px 14px rgba(10,14,30,.34);
+  transition:scale var(--dur-medium) var(--ease-spring),border-color var(--dur-fast);
+}
+/* 不止一张：左上露出两层纸边 */
+.card-pip.is-many{box-shadow:-4px -4px 0 -1px rgba(222,226,238,.96),-4px -4px 3px -1px rgba(10,14,30,.5),-8px -8px 0 -2px rgba(178,184,204,.94),0 4px 14px rgba(10,14,30,.4)}
+.card-pip img{position:absolute;inset:0;width:100%;height:100%;border-radius:7px;object-fit:cover;display:block;opacity:0;transition:opacity var(--dur-medium) ease}
+.card-pip img.is-loaded{opacity:1}
+.card-pip span{
+  position:absolute;left:0;right:0;bottom:0;padding:12px 2px 4px;border-radius:0 0 7px 7px;text-align:center;white-space:nowrap;
+  color:#fff;font:700 11px/1.3 var(--font-ui);background:linear-gradient(transparent,rgba(8,10,20,.78));
+}
+.card-pip i{
+  position:absolute;right:3px;top:3px;padding:1px 5px;border-radius:6px;color:#fff;background:rgba(8,10,20,.66);
+  font:700 10px/1.4 var(--font-ui);font-variant-numeric:tabular-nums;
+}
+:is(.card-pip,.card-chip) i:empty{display:none}
+/* 标题自己写了警告的只写字，点开才看得到图 */
+.card-pip.is-text{background:rgba(28,31,44,.92)}
+.card-pip.is-text span{inset:0;display:grid;place-items:center;padding:4px;border-radius:7px;background:none;white-space:normal}
+:is(.card-pip,.card-chip):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (hover:hover) and (pointer:fine){.card-pip:hover{scale:1.05;border-color:#fff}}
+/* 手机三列图墙的角上放不下小图，只留字；点按范围比字大一圈 */
+.card-chip{
+  position:absolute;right:0;bottom:0;z-index:6;display:flex;align-items:flex-end;justify-content:flex-end;
+  min-width:44px;min-height:40px;padding:0 5px 5px 0;border:0;background:none;cursor:pointer;line-height:1.3;
+}
+.card-chip i{order:-1;margin-right:-4px;padding:2px 9px 2px 6px;border-radius:7px 0 0 7px;color:#fff;font:700 10px/1.6 var(--font-ui);background:rgba(8,10,20,.6)}
+.card-chip span{
+  padding:2px 7px;border-radius:7px;color:#fff;font:700 11px/1.45 var(--font-ui);white-space:nowrap;
+  background:var(--mat-onimage-bg);-webkit-backdrop-filter:var(--mat-onimage-filter);backdrop-filter:var(--mat-onimage-filter);box-shadow:var(--mat-onimage-shadow);
+}
+.card-ghost{position:absolute;z-index:5;object-fit:cover;pointer-events:none}
+.card-under{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
+/* 横竖和母条不一样的那面整张放进原来的图框，空处用同一张图虚化垫底 */
+.card-back{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;scale:1.25;filter:blur(16px) brightness(.72) saturate(1.1);pointer-events:none}
+.card-back:not([src]){visibility:hidden}
+.is-flipping .card-back:not(.is-was){z-index:4}
+.masonry .card .card-img-wrap.is-off .card-img{position:relative;object-fit:contain}
+.card-img-wrap:is(.is-flipping,.is-fading) .card-img{position:relative}
+.card-img-wrap.is-flipping .card-img{transition:none}
+.card-face-name,.card-with{white-space:nowrap}
+
 /* 结果栏上方一次性双击引导胶囊：位于卡片正上方（结果栏中部空档），带脉冲图标与向下指引箭头 */
 .result-bar:has(.card-dblclick-hint) .result-bar-actions{margin-left:0}
 .card-dblclick-hint{
@@ -3563,6 +3610,83 @@ a.lightbox-credit:hover{text-decoration:underline}
 .character-prompt pre{background:var(--glass)}
 .character-prompt-negative{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
 .character-prompt-negative .section-label{color:var(--neg-ink)}
+/* ---------- 附属词条：版本与部件（detail-links.js） ----------
+   版本是下划线切换，和标题行的「中文对照」同一种样子；部件一条一行：点标题看词，右边单独复制或带上。 */
+.lb-versions{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin:12px 0 14px}
+.lb-versions .section-label{margin-right:6px}
+.lb-version{
+  position:relative;min-height:34px;padding:5px 7px 7px;border:0;border-radius:7px;background:none;cursor:pointer;
+  color:var(--muted);font:700 12.5px/1.4 var(--font-ui);white-space:nowrap;
+}
+.lb-version::after{
+  content:"";position:absolute;left:7px;right:7px;bottom:3px;height:2px;border-radius:999px;background:var(--accent);transform:scaleX(0);opacity:0;
+  transition:transform var(--dur-medium) var(--ease-spring),opacity var(--dur-fast);
+}
+.lb-version:hover{background:var(--tagbg);color:var(--text)}
+.lb-version[aria-pressed="true"]{color:var(--accent);font-weight:800;background:none}
+.lb-version[aria-pressed="true"]::after{transform:scaleX(1);opacity:1}
+.lb-version:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lb-part{
+  margin:12px 0 14px;border:1px solid var(--line);border-radius:12px;background:var(--tagbg);
+  transition:border-color var(--dur-short),background var(--dur-short);
+}
+.lb-versions + .lb-part{margin-top:-6px}
+.lb-part + .lb-part{margin-top:-6px}
+.lb-part.is-on{border-color:color-mix(in srgb,var(--accent) 42%,var(--line));background:color-mix(in srgb,var(--accent-soft) 60%,var(--tagbg))}
+.lb-part-row{display:flex;align-items:center;gap:8px;min-height:48px;padding:5px 11px 5px 5px}
+.lb-part-main{
+  flex:1;min-width:0;display:grid;gap:1px;padding:4px 7px;border:0;border-radius:8px;background:none;color:var(--text);
+  text-align:left;cursor:pointer;font:inherit;
+}
+.lb-part-main b{display:flex;align-items:center;gap:7px;font:750 13px/1.4 var(--font-ui)}
+.lb-part-main b::after{
+  content:"";flex:none;width:5px;height:5px;margin-top:-3px;border:solid var(--muted);border-width:0 1.6px 1.6px 0;rotate:45deg;
+  transition:rotate var(--dur-short) var(--ease-out),margin-top var(--dur-short);
+}
+.lb-part-main[aria-expanded="true"] b::after{rotate:225deg;margin-top:3px}
+.lb-part.is-on .lb-part-main b::after{display:none}
+.lb-part-line{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--lb-muted,var(--muted));font:11.5px/1.45 var(--font-prompt)}
+.lb-part.is-on .lb-part-line{color:var(--accent);font-family:var(--font-ui);font-weight:650}
+.lb-part-copy{
+  flex:none;min-height:30px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--text);
+  font:700 12px/1.4 var(--font-ui);cursor:pointer;white-space:nowrap;transition:var(--ui-control-transition);
+}
+.lb-part-copy:hover{border-color:var(--accent);color:var(--accent)}
+.lb-part.is-on .lb-part-copy{border-color:transparent;background:var(--accent);color:var(--on-accent);box-shadow:0 3px 10px var(--accent-glow)}
+.lb-part-switch{flex:none;display:flex;align-items:center;gap:7px;min-height:40px;cursor:pointer;font:700 12px/1.4 var(--font-ui);color:var(--text)}
+.lb-part-fold{display:grid;grid-template-rows:0fr;transition:grid-template-rows var(--dur-medium) var(--ease-out)}
+.lb-part.is-open .lb-part-fold{grid-template-rows:1fr}
+.lb-part-full{overflow:hidden;min-height:0;padding:0 12px;visibility:hidden;transition:visibility 0s var(--dur-medium)}
+.lb-part.is-open .lb-part-full{visibility:visible;transition-delay:0s}
+.lb-part-full::after{content:"";display:block;height:11px}
+.lb-part-full .section-head:not(:first-child){margin-top:9px}
+.lb-part-full pre{background:var(--glass)}
+/* 两列排版里这一块不随列滚动，词很长时自己滚，不把下面两列挤没 */
+.lightbox.lb-two-columns .lightbox-info:not(.has-edit-panel) > .lb-links{max-height:55%;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+
+/* 接进来的那段词 */
+.lb-added{margin-top:7px;padding:4px 8px 8px;border-radius:10px;background:var(--accent-soft)}
+.lb-added-from{color:var(--accent);font:700 10.5px/1.5 var(--font-ui);-webkit-user-select:none;user-select:none}
+.lb-added > .lb-added-from{display:block;padding:1px 2px 2px}
+.lightbox-section .lb-added pre{padding:0 2px;border:0;border-radius:0;background:none}
+.section-label .lb-added-from{margin-left:8px}
+.character-prompt.lb-fresh pre{background:var(--accent-soft)}
+/* 带上以后「复制整套」是主按钮，「复制正向」让一级 */
+.lb-with-parts .section-head button#copyPositive{
+  border:1px solid color-mix(in srgb,var(--accent) 38%,var(--line));background:var(--accent-soft);color:var(--accent);box-shadow:none;
+}
+@media (max-width:600px), (max-width:760px) and (orientation:portrait){
+  .lb-versions{margin-top:0}
+  .lb-version{min-height:40px;padding:8px 9px 9px}
+  .lb-part{margin-top:2px}
+  .lb-part-copy{min-height:36px}
+  /* 底栏已经是「复制整套」，这里不再重复 */
+  .lb-part.is-on .lb-part-copy{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  .card-pip,.card-pip img,.lb-part,.lb-part-fold,.lb-part-full,.lb-part-main b::after,.lb-version::after{transition:none}
+}
+
 /* 画师串拆解：五列缩略图，倍率与版本角标叠在图上；点开的样张盖在大图位置 */
 .artist-strip-count{margin-left:3px;font-weight:600;opacity:.75}
 .section-head .artist-version{--seg-count:2;flex:none;gap:2px;padding:2px;border-radius:10px}
@@ -3689,6 +3813,13 @@ a.lightbox-credit:hover{text-decoration:underline}
 .lightbox-thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .lightbox-thumb:hover{opacity:1}
 .lightbox-thumb.active{border-color:var(--accent);opacity:1}
+/* 有附属时一组列在一起，每张下面写名字，横图占宽一点 */
+.lightbox-thumb.is-named{position:relative;width:54px;height:66px}
+.lightbox-thumb.is-named.is-wide{width:88px}
+.lightbox-thumb.is-named span{
+  position:absolute;left:0;right:0;bottom:0;padding:10px 0 3px;color:#fff;text-align:center;white-space:nowrap;
+  font:700 10.5px/1.3 var(--font-ui);background:linear-gradient(transparent,rgba(8,10,20,.76));
+}
 .lb-circle{
   position:absolute;z-index:4;display:grid;place-items:center;cursor:pointer;
   border:1px solid var(--mat-frost-line);color:var(--text);
@@ -3865,13 +3996,14 @@ a.lightbox-credit:hover{text-decoration:underline}
   .lightbox-actions.has-negative-followup [data-community-like-host]{display:none}
   .lightbox-actions.has-negative-followup > :is(#copyPositiveDock,#copyNegativeDock){flex:1 1 auto}
   /* 手机吸底已有「复制正向」，正文框头和画师卡里同一动作的复制钮不再重复显示；
-     选 tag 时底栏改成「复制所选」，正文这颗以轻描边次钮回来，负责复制全文。 */
-  #lightbox:has(#copyPositiveDock:not([hidden])):not(:has(#lightboxInfo pre.prompt-selecting)) #lightboxInfo :is(.lightbox-column-main .section-head button#copyPositive,.ap-copy){display:none}
+     选 tag 时底栏改成「复制所选」，正文这颗以轻描边次钮回来，负责复制全文；
+     带上服装时底栏改成「复制整套」，这颗同样回来，只复制正向。 */
+  #lightbox:not(.lb-with-parts):has(#copyPositiveDock:not([hidden])):not(:has(#lightboxInfo pre.prompt-selecting)) #lightboxInfo :is(.lightbox-column-main .section-head button#copyPositive,.ap-copy){display:none}
   /* 正文复制钮藏起后，正向标题行只剩小节名和三个开关（约 240px）。lb-prompt 容器里「开 SD 时折到第二行」
      是按开关加复制钮的宽度定的，这里撤掉那道强制换行，三个开关回到标题右侧。 */
   @container lb-prompt (min-width:250px) and (max-width:336px){
-    #lightbox:has(#copyPositiveDock:not([hidden])):not(:has(#lightboxInfo pre.prompt-selecting)) .section-head:has(> #copyPositive)::after{content:none}
-    #lightbox:has(#copyPositiveDock:not([hidden])):not(:has(#lightboxInfo pre.prompt-selecting)) .section-head:has(> #copyPositive){justify-content:flex-end}
+    #lightbox:not(.lb-with-parts):has(#copyPositiveDock:not([hidden])):not(:has(#lightboxInfo pre.prompt-selecting)) .section-head:has(> #copyPositive)::after{content:none}
+    #lightbox:not(.lb-with-parts):has(#copyPositiveDock:not([hidden])):not(:has(#lightboxInfo pre.prompt-selecting)) .section-head:has(> #copyPositive){justify-content:flex-end}
   }
   .lightbox-column-main .section-head button#copyPositive{
     border:1px solid var(--line);background:var(--tagbg);color:var(--text);box-shadow:none;font-weight:750;
