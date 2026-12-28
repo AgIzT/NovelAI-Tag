@@ -75,20 +75,27 @@ class LocalSite(http.server.BaseHTTPRequestHandler):
 
 
 @contextmanager
-def chrome():
+def chrome(*, local_pin=None):
     port = find_free_port()
     with tempfile.TemporaryDirectory(prefix='atlas-perf-', ignore_cleanup_errors=True) as profile:
         flags = [find_chrome(), '--headless=new', '--no-first-run', '--no-default-browser-check',
                  '--no-proxy-server', '--disable-background-networking', '--disable-sync', '--disable-default-apps',
                  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars',
                  '--remote-debugging-port=' + str(port), '--user-data-dir=' + profile, 'about:blank']
+        if local_pin:
+            # 两个 .localhost 测试源只允许回环。只信任本轮临时证书的公钥，不动系统证书。
+            i = next(i for i, arg in enumerate(flags) if arg.startswith('--host-resolver-rules'))
+            flags[i] = ('--host-resolver-rules=MAP atlas.localhost 127.0.0.1, MAP media.localhost 127.0.0.1, '
+                        'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')
+            flags.insert(1, '--ignore-certificate-errors-spki-list=' + local_pin)
         proc = subprocess.Popen(flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cdp = None
         try:
             cdp = CDP(page_ws_url(port, proc))
             cdp.command('Page.enable')
             cdp.command('Network.enable')
-            cdp.command('Network.setBlockedURLs', {'urls': ['https://*', 'ws://*', 'wss://*']})
+            blocked = ['http://*', '*googleapis*', '*gstatic*', '*quicktagcloud*', '*cdnjs*', '*cloudflare*'] if local_pin else ['https://*']
+            cdp.command('Network.setBlockedURLs', {'urls': [*blocked, 'ws://*', 'wss://*']})
             cdp.command('Network.setCacheDisabled', {'cacheDisabled': True})
             yield cdp
         finally:

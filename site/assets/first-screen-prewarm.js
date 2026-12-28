@@ -43,8 +43,7 @@ async function prewarmFirstScreen() {
   });
   // 外部数据源的书走自己的地址，不在 release 里
   if (!meta?.id || meta.dataUrl) return;
-  // 大书先要开头那一小份，到手或等到上限就接着下整本，低优先级，让路给脚本和首屏的图；
-  // 等出图后才开始的话，整本会比原来晚到一倍。没有开头的书和旧发布照旧预热整本
+  // 只给可以用开头出图的访问错峰。定位词条、恢复滚动等仍直接要整本。
   if (headFitsVisit(globalThis.location, globalThis.history?.state)) {
     const path = headDataPath(meta.id, stored('fadian-artist-division'));
     const head = (await prewarmDataFiles([path]))[path];
@@ -54,6 +53,12 @@ async function prewarmFirstScreen() {
         if (error?.name === 'AbortError') throw error;
         return null;
       }));
+      // HTTP/2 下 low 仍会分走入口脚本的带宽。主程序开始执行就放行，不必等首图。
+      // 两个模块谁先到都可以。主程序加载异常时也不能无限占着预热任务。
+      if (!boot.mainReady) {
+        await waitForHead(new Promise(resolve => { boot.resumePrewarm = resolve; }), 3600);
+        delete boot.resumePrewarm;
+      }
       await prewarmDataFiles([`${meta.id}.json`, ...(meta.id === STYLE_BOOK_ID ? ['artist_styles.json'] : [])], { priority: 'low' });
       return;
     }

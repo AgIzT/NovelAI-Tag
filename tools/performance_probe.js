@@ -1,5 +1,7 @@
 // 仅由 verify_performance.py 注入隔离浏览器。固定动作和计时数据不进入站点脚本。
-if (location.hostname === '127.0.0.1') {
+if (location.hostname === '127.0.0.1' || location.hostname === 'atlas.localhost') {
+  const profile = window.__weakProfile;
+  const firstBook = profile?.book || 'suozhang';
   const $ = selector => document.querySelector(selector);
   const now = () => performance.now();
   const lab = window.__lab = { timings: {}, tasks: [], errors: 0, samples: [], requests: 0, data: {}, screen: '' };
@@ -25,9 +27,11 @@ if (location.hostname === '127.0.0.1') {
         if (options.credentials !== 'omit' || options.referrerPolicy !== 'no-referrer' || batch.events.length > 16) lab.errors++;
         for (const e of batch.events) {
           if (e.name.startsWith('perf2_')) lab.samples.push([e.name.slice(6), e.detail]);
+          else if (profile && (e.name === 'diag1' || e.name === 'frontend_error')) profile.events.push([e.name, e.detail]);
         }
       }
-      return Response.json({enabled: true, performance: 1, accepted: true});
+      return Response.json({enabled: true, performance: 1, accepted: true},
+        profile ? { headers: { 'x-atlas-diagnostics': profile.version } } : {});
     }
     if (url.origin === location.origin && url.pathname.startsWith('/api/')) {
       if (url.pathname === '/api/community') return Response.json({available:true,entries:[],items:[],nsfwZone:false});
@@ -87,8 +91,8 @@ if (location.hostname === '127.0.0.1') {
       lab.data.fav = c.entries.length;
       return;
     }
-    if (c.id !== 'suozhang' && c.id !== 'raven_composition') return;
-    if ((lab.phase === 'boot') !== (c.id === 'suozhang')) return;
+    if (c.id !== firstBook && c.id !== 'raven_composition') return;
+    if ((lab.phase === 'boot') !== (c.id === firstBook)) return;
     lab.loaded = true;
     lab.full = !c._head;
     if (lab.full) lab.data[lab.phase] = c.entries.length;

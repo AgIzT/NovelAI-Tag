@@ -955,6 +955,14 @@ try {
     globalThis.localStorage = { getItem: key => key === 'fadian-artist-division' ? 'post' : null };
     const second = calls.length;
     await import('../site/assets/first-screen-prewarm.js#catalog-default');
+    const boot = globalThis.__atlasBoot;
+    for (let waited = 0; waited < 2000 && !boot.resumePrewarm; waited += 10) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.ok(boot.resumePrewarm, '开头先到应为入口脚本保留带宽');
+    assert.equal(calls.some(item => item.url === objectUrl('c.json')), false);
+    boot.mainReady = true;
+    boot.resumePrewarm();
     for (let waited = 0; waited < 2000 && !calls.slice(second).some(item => item.url === objectUrl('c.json')); waited += 10) {
       await new Promise(resolve => setTimeout(resolve, 10));
     }

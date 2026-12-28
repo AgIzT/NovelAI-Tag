@@ -60,6 +60,11 @@ export async function startAtlas({
   loadCodex, openFavoritesView, applyFilter, applyInteractiveSearch, bindFavoritesBackup, setupCommunityIntegration,
   refreshArtistDirectory,
 }) {
+  const boot = globalThis.__atlasBoot;
+  if (boot) {
+    boot.mainReady = true;
+    boot.resumePrewarm?.();
+  }
   let controlsReady = false;
   function announceControlsReady() {
     if (controlsReady) return;

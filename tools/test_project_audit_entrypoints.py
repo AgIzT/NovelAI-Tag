@@ -75,6 +75,16 @@ class AuditEntrypointTests(unittest.TestCase):
         cmd = "-B -X utf8 tools\\verify_performance.py"
         self.assertEqual(self.log.read_text(encoding="ascii").splitlines(), [cmd + " --create-baseline", cmd, cmd])
 
+    def test_weak_network_does_not_create_or_replace_standard_baseline(self):
+        shutil.copyfile(ROOT / "单项工具" / "手机性能回归.bat", self.entry)
+        for option in ("--weak", "--compare"):
+            for result in (0, 1, 2):
+                self.env["FAKE_RESULT"] = str(result)
+                self.assertEqual(self.execute(f"{self.entry} --no-pause {option}").returncode, result)
+        cmd = r"-B -X utf8 tools\verify_weak_network.py"
+        self.assertEqual(self.log.read_text(encoding="ascii").splitlines(),
+                         [cmd] * 3 + [cmd + " --runs 3 --before origin/main"] * 3)
+
     def test_missing_python_is_blocked_without_running_checks(self):
         self.env.pop("PYTHON_EXE")
         completed = self.execute(str(self.entry) + " --no-pause")

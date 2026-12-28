@@ -997,6 +997,9 @@ export const cardImageQueue = createImageQueue({
   limitWhileScrolling: () => state.colN === 3 && lastLayoutConfig?.mobile && state.density === 'compact',
   canPrefetch: (distance, band) => {
     if (typeof document !== 'undefined' && document.readyState !== 'complete') return false;
+    // 分批搜索时列表还会改排。先把带宽留给未到的书与屏内图，避免反复预取下一批就换掉的卡。
+    // 滚进屏内的任务不走这个判断，最后一本成功或失败后都由下一轮布局恢复预取。
+    if (state.codex?._siteSearchPendingSources) return false;
     // 整本还在路上时预留接近一屏，翻一页能接上，不把整个虚拟缓冲区的图都下完。
     if (state.codex?._head?.status !== 'loading') return true;
     return distance <= (band.bottom - band.top) * 0.85;

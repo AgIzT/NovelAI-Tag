@@ -266,4 +266,30 @@ function harness({ visibleLimit = 2, prefetchLimit = 1, stalledMs = 1000, canPre
   h.queue.pump();
   assert.deepEqual(h.started, ['prev', 'next', 'far']);
 }
+// 使用瀑布流实际接线。初始视口原点为 0，穿过原点的图进入可见分支。
+{
+  globalThis.window = { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) };
+  const { cardImageQueue: queue } = await import('../site/assets/app/masonry.js');
+  const { state } = await import('../site/assets/app/state.js');
+  const started = [];
+  const job = name => ({ placement: { top: 800, height: 40 }, start() { started.push(name); }, stop() {} });
+  try {
+    state.codex = { _siteSearchPendingSources: 2 };
+    const next = job('next'), far = job('far');
+    queue.request(next);
+    queue.request(far);
+    await Promise.resolve();
+    assert.deepEqual(started, []);
+    next.placement.top = -10;
+    queue.pump();
+    assert.deepEqual(started, ['next']);
+    queue.finish(next);
+    state.codex = { _siteSearchFailedSources: 1 };
+    queue.pump();
+    assert.deepEqual(started, ['next', 'far'], '部分失败也不能永久禁止预取');
+  } finally {
+    queue.clear();
+    delete globalThis.window;
+  }
+}
 console.log('image queue scheduling: PASS');

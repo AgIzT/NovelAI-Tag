@@ -607,6 +607,11 @@ export function setupSearchUi() {
   const form = el('searchFilterForm');
   if (!panel || !trigger || !form) return;
   setupDone = true;
+  // 只重试仍显示在当前结果上的失败片，沿用按钮的输入法和草稿保护。
+  window.addEventListener('online', () => {
+    const retry = renderedStatusActions.find(action => action.id === 'retry-search-zh');
+    if (retry) void searchUiActions.runStatusAction(retry);
+  });
   panel.inert = panel.hidden;
   renderBuilderFields();
   updateFilterCount(0);

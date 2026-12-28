@@ -4,6 +4,7 @@ import { onRequest } from '../functions/api/site-metrics/report.js';
 import { onRequestGet as adminGet } from '../functions/api/admin/site-metrics.js';
 import { SqliteD1, readMigrations } from './sqlite-d1-test-harness.mjs';
 import { cleanSiteMetrics } from './site-metrics-maintenance/worker.js';
+import { onRequestGet, onRequestPost } from '../functions/api/site-metrics.js';
 
 const now = Date.parse('2026-10-12T12:00:00Z');
 const originalNow = Date.now;
@@ -43,6 +44,40 @@ try {
   assert.equal(body.totals.copy_success, 2);
   assert.equal(body.capturedAtUtc, '2026-10-12T12:00:00.000Z');
   assert.deepEqual(Object.keys(body).sort(), ['capturedAtUtc','daily','enabled','retentionDays','searchHitRate','startedDay','totals']);
+  const ctx = { env: { ...env, COMMUNITY_DB: db } };
+  const endpoint = 'https://metrics.example.test/api/site-metrics';
+  const config = await onRequestGet({ ...ctx, request: new Request(endpoint) });
+  const version = config.headers.get('x-atlas-diagnostics');
+  assert.match(version, /^\d{4}\.\d\d\.\d\d-[a-f0-9]{4}$/);
+  const send = (...details) => onRequestPost({ ...ctx, request: new Request(endpoint, {
+    method: 'POST', headers: { origin: new URL(endpoint).origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ v: 1, events: details.map(detail => ({ name: 'diag1', detail })) }),
+  }) });
+  const report = (day, key = token) => {
+    const req = request('', 'GET', key);
+    req.headers.set('x-atlas-report', 'diagnostics-v1');
+    if (day) req.headers.set('x-atlas-day', day);
+    return onRequest({ ...ctx, request: req });
+  };
+  assert.equal((await send('first.boot.private')).status, 400);
+  assert.equal((await report(null, 'b'.repeat(43))).status, 401);
+  assert.equal((await report('2026-02-30')).status, 400);
+  assert.equal((await report('2026-10-13')).status, 400);
+  assert.equal((await report('2026-07-14')).status, 400);
+  assert.equal((await send('page.code', 'first.boot.type', 'search.zh_timeout', 'search.zh_timeout')).status, 200);
+  assert.deepEqual((await (await report()).json()).rows, ['first.boot.type', 'page.code', 'search.zh_timeout']
+    .map((category, i) => ({ category, count: i === 2 ? 2 : 1, minuteUtc: 720, serverVersion: version })));
+  Date.now = () => now + 15 * 60000;
+  assert.equal((await send('old.page.code')).status, 200);
+  assert.equal((await (await report()).json()).rows.at(-1).minuteUtc, 735);
+  Date.now = () => Date.parse('2026-10-12T01:44:59Z');
+  assert.equal((await send('page.resource')).status, 200);
+  assert.equal((await (await report()).json()).rows[0].minuteUtc, 90, '按 15 分钟段数值排序');
+  assert.equal((await (await report('2026-10-11')).json()).rows.length, 0);
+  Date.now = () => now;
+  const old = await (await onRequest({ ...ctx, request: request() })).json();
+  assert.deepEqual(old.daily, body.daily, 'legacy daily consumers receive no diagnostic rows');
+  assert.deepEqual(old.totals, body.totals);
   await cleanSiteMetrics({ METRICS_DB: db }, now);
   assert.deepEqual(db.rows('SELECT * FROM unrelated_community'), [{ id: 'keep' }]);
   await assert.rejects(cleanSiteMetrics({ METRICS_DB: { batch: async () => [{ success: false }], prepare: () => ({ bind: () => ({}) }) } }), /transaction failed/);

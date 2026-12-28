@@ -4,7 +4,7 @@ import { inBatches, waitForConsumer, yieldToInput } from './view-work.js';
 import { stripTrailingSlash } from './utils.js';
 import { hasEntryImage } from './media.js';
 import { toast } from './feedback.js';
-import { fetchDataJson, fetchDataJsonBatch, fetchDataJsonResult, getDataSource } from '../data-source.js';
+import { bookBody, fetchDataJson, fetchDataJsonBatch, fetchDataJsonResult, getDataSource } from '../data-source.js';
 import { normalizeCategoryOrder, sortCategoryTree } from './category-order.js';
 import { stripNaiDefaultTags } from './nai-default-tags.js';
 import { codexMatches } from './initial-codex.js';
@@ -49,6 +49,10 @@ export async function loadAboutData() {
 // Map 也收着网络还没返回的 Promise，不能凭 has 判断已经能参与搜索。
 export function isCodexReady(meta) {
   return codexLoads.get(state.codexCache.get(meta.id || meta.dataUrl))?.settled === true;
+}
+
+export function codexReadProgress(meta) {
+  return codexLoads.get(state.codexCache.get(meta.id || meta.dataUrl))?.progress;
 }
 
 function waitForCodex(promise, key, signal) {
@@ -97,7 +101,8 @@ export async function fetchCodex(meta, { signal, force = false, afterCurrent = f
   }
   const key = meta.id || meta.dataUrl;
   if (state.codexCache.has(key)) return waitForCodex(state.codexCache.get(key), key, signal);
-  const request = { controller: new AbortController(), consumers: 0, settled: false };
+  const progress = {};
+  const request = { controller: new AbortController(), consumers: 0, settled: false, progress };
   const requestSignal = request.controller.signal;
   const load = (async () => {
     let data;
@@ -105,11 +110,11 @@ export async function fetchCodex(meta, { signal, force = false, afterCurrent = f
     let shouldCache = true;
     try {
       if (meta.dataUrl) {
-        data = await fetchJson(meta.dataUrl, 'no-store', requestSignal);
+        data = await fetchJson(meta.dataUrl, 'no-store', requestSignal, progress);
       } else {
         // 即使上游误给 503 附上长缓存，用户重试也要真的发请求。成功书仍共享原请求与缓存。
         const cache = failedCodexReads.has(key) ? 'reload' : 'default';
-        const result = await fetchDataJsonResult(`${meta.id}.json`, { signal: requestSignal, cache, ready });
+        const result = await fetchDataJsonResult(`${meta.id}.json`, { signal: requestSignal, cache, ready, progress });
         data = result.data;
         sourceMeta = releaseMeta(meta, result);
       }
@@ -120,8 +125,8 @@ export async function fetchCodex(meta, { signal, force = false, afterCurrent = f
       shouldCache = false;
       const fallbackPath = localDataPath(meta.fallbackDataUrl);
       data = fallbackPath
-        ? await fetchDataJson(fallbackPath, { signal: requestSignal })
-        : await fetchJson(meta.fallbackDataUrl, 'default', requestSignal);
+        ? await fetchDataJson(fallbackPath, { signal: requestSignal, progress })
+        : await fetchJson(meta.fallbackDataUrl, 'default', requestSignal, progress);
       sourceMeta = {
         ...meta,
         sourceDataUrl: meta.dataUrl,
@@ -164,10 +169,11 @@ export async function fetchCodex(meta, { signal, force = false, afterCurrent = f
   return waitForCodex(cached, key, signal);
 }
 
-export async function fetchJson(url, cache = 'default', signal) {
+export async function fetchJson(url, cache = 'default', signal, progress) {
+  if (progress) progress.transfer = {};
   return fetch(url, { cache, ...(signal ? { signal } : {}) }).then(r => {
     if (!r.ok) throw new Error(`Failed to load codex: ${url}`);
-    return r.json();
+    return bookBody(r, progress?.transfer).json();
   });
 }
 

@@ -23,7 +23,7 @@ async function environment(handler, hostname = 'localhost') {
   const timers = new Map();
   const calls = [];
   const context = vm.createContext({
-    URL, URLSearchParams, AbortController, DOMException, Response, Promise, TextEncoder,
+    URL, URLSearchParams, AbortController, DOMException, Response, Promise, TextEncoder, TransformStream,
     console: { warn() {}, error() {}, log() {} },
     Date: class extends Date { static now() { return now; } },
     setTimeout(fn, delay) { const id = ++nextTimer; timers.set(id, { fn, at: now + delay }); return id; },
@@ -54,7 +54,7 @@ async function environment(handler, hostname = 'localhost') {
     for (const [id, timer] of timers) if (timer.at <= now) { timers.delete(id); timer.fn(); }
     await flush();
   }
-  return { load, calls, advance, timers };
+  return { load, calls, advance, timers, context };
 }
 
 function hanging(call) {
@@ -67,7 +67,7 @@ function hanging(call) {
 const cases = [];
 const test = (name, run) => cases.push({ name, run });
 
-test('Chinese search: exact buckets, shared deadline and explicit retry', async () => {
+test('Chinese search: exact buckets, shared download deadline and explicit retry', async () => {
   let attempts = 0;
   const env = await environment(call => {
     attempts++;
@@ -86,6 +86,8 @@ test('Chinese search: exact buckets, shared deadline and explicit retry', async 
   await flush();
   assert.equal(env.calls.length, 1);
   await env.advance(2000);
+  assert.equal(env.calls[0].aborted, false, '2s is too short for slow shared bandwidth');
+  await env.advance(6000);
   await Promise.all([first.pending, same.pending]);
   assert.equal(env.calls[0].aborted, true);
   assert.equal(zh.prepareSearchZh(plan).failed, true);
@@ -95,6 +97,164 @@ test('Chinese search: exact buckets, shared deadline and explicit retry', async 
   const missing = search.parseSearchQuery('长头发');
   await zh.prepareSearchZh(missing).pending;
   assert.equal(zh.prepareSearchZh(missing).translated.size, 0);
+});
+
+test('Chinese search: queue time is separate, the next fresh search recovers after a bounded failure', async () => {
+  const replies = [];
+  const env = await environment(call => new Promise(resolve => {
+    replies.push((status = 200) => resolve(response({ schema: 1, bucket: call.url.slice(-7, -5), terms: {} }, status)));
+  }));
+  const zh = await env.load('app/search-zh.js');
+  const terms = [...new Map([...'白发女孩蓝眼天空猫狗山川'].map(t => [zh.searchZhBucket(t), t])).values()].slice(0, 5);
+  const plan = { positiveTerms: terms };
+  const first = zh.prepareSearchZh(plan);
+  await flush();
+  assert.equal(replies.length, 4);
+  assert.ok(env.calls.every(c => c.options.priority === 'high'));
+  await env.advance(7500);
+  for (const reply of replies.slice(0, 4)) reply();
+  await flush();
+  assert.equal(replies.length, 5);
+  await env.advance(2200);
+  assert.equal(env.calls[4].aborted, false);
+  replies[4](503);
+  await first.pending;
+  const inputAt = env.context.Date.now();
+  assert.equal(zh.prepareSearchZh(plan, { inputAt }).failed, true);
+  await env.advance(10000);
+  assert.equal(zh.prepareSearchZh(plan).failed, true, 'a repaint alone must not reissue the request');
+  assert.equal(zh.prepareSearchZh(plan, { inputAt }).failed, true, 'a late directory refresh is still the original input');
+  const retry = zh.prepareSearchZh(plan, { inputAt: env.context.Date.now() });
+  await flush();
+  assert.equal(replies.length, 6);
+  assert.equal(env.calls[4].url, env.calls[5].url);
+  replies[5]();
+  await retry.pending;
+  assert.equal(zh.prepareSearchZh(plan).failed, false);
+  assert.equal(env.timers.size, 0);
+});
+
+test('Chinese search: an expired ninth shard never starts later and retry uses a free slot', async () => {
+  const env = await environment(hanging);
+  const zh = await env.load('app/search-zh.js');
+  const terms = [...new Map([...'白发女孩蓝眼天空猫狗山川红黄绿'].map(t => [zh.searchZhBucket(t), t])).values()].slice(0, 9);
+  assert.equal(terms.length, 9);
+  const first = zh.prepareSearchZh({ positiveTerms: terms });
+  await flush();
+  assert.equal(env.calls.length, 4);
+  await env.advance(8000);
+  assert.equal(env.calls.length, 8);
+  await env.advance(4000);
+  const ninth = { positiveTerms: terms.slice(-1) };
+  assert.equal(zh.prepareSearchZh(ninth).failed, true);
+  await env.advance(4000);
+  await first.pending;
+  assert.equal(env.calls.length, 8);
+  assert.ok(env.calls.every(c => c.aborted));
+  const next = zh.prepareSearchZh(ninth, { retry: true });
+  await flush();
+  assert.equal(env.calls.length, 9);
+  await env.advance(8000);
+  await next.pending;
+  assert.equal(env.timers.size, 0);
+});
+
+test('Chinese search: held new downloads never hold cached results, survive retyping or outlive cancellation', async () => {
+  for (const mode of ['cancel', 'release', 'timeout']) {
+    const env = await environment(call => response(book(call.url.endsWith('/a.json') ? 'a' : 'b')));
+    const { state } = await env.load('app/state.js');
+    const data = await env.load('app/data.js');
+    const search = await env.load('app/site-search.js');
+    state.codexes = [{ id: 'a' }, { id: 'b' }];
+    await data.fetchCodex(state.codexes[0]);
+    let resolve;
+    const translation = new Promise(r => { resolve = r; });
+    const feed = search.startSiteSearchFeed(() => {}, { preferCached: true, translation });
+    await flush();
+    assert.equal(feed.latest.entries[0].title, 'a');
+    feed.release();
+    await env.advance(1799);
+    assert.equal(env.calls.length, 1);
+    if (mode === 'cancel') feed.stop();
+    if (mode === 'timeout') await env.advance(1);
+    else resolve();
+    await flush();
+    const full = await feed.complete;
+    assert.equal(env.calls.length, mode === 'cancel' ? 1 : 2);
+    if (mode === 'cancel') assert.equal(full, null);
+    else assert.equal(full._siteSearchComplete, true);
+    assert.equal(env.timers.size, 0);
+  }
+});
+
+test('book deadline: progress, separate post-download grace, hard stop and shared consumer ownership', async () => {
+  for (const mode of ['active', 'stall', 'hard', 'processing', 'slow-processing', 'shared']) {
+    let reply;
+    const env = await environment(call => new Promise((resolve, reject) => {
+      call.options.signal.addEventListener('abort', () => reject(call.options.signal.reason));
+      reply = () => resolve(response(book('slow')));
+    }));
+    const { state } = await env.load('app/state.js');
+    const data = await env.load('app/data.js');
+    const search = await env.load('app/site-search.js');
+    const meta = { id: 'slow' };
+    state.codexes = [meta];
+    const shared = mode === 'shared' && data.fetchCodex(meta);
+    const feed = search.startSiteSearchFeed(() => {});
+    await flush();
+    const progress = data.codexReadProgress(meta);
+    await env.advance(59856);
+    if (mode !== 'shared') progress.transfer.last = 59856;
+    if (mode.includes('processing')) progress.transfer.end = 59856;
+    await env.advance(144);
+    if (mode === 'shared') {
+      assert.equal((await feed.complete)._siteSearchFailedSources, 1);
+      assert.equal(env.calls[0].aborted, false);
+      reply();
+      assert.equal((await shared).id, 'slow');
+    } else {
+      assert.equal(env.calls[0].aborted, false);
+      if (mode === 'hard') {
+        for (const at of [75000, 90000, 105000]) {
+          progress.transfer.last = at - 10;
+          await env.advance(15000);
+        }
+      } else if (mode === 'stall' || mode === 'slow-processing') await env.advance(15000);
+      else { await env.advance(300); reply(); }
+      const ok = mode === 'active' || mode === 'processing';
+      assert.equal((await feed.complete)._siteSearchComplete, ok, mode);
+      assert.equal(env.calls[0].aborted, !ok, mode);
+      assert.equal(state.codexCache.has('slow'), ok);
+    }
+    assert.equal(env.timers.size, 0);
+  }
+});
+
+test('book deadline: real streamed response continues past a minute without a second GET', async () => {
+  let stream;
+  const env = await environment(() => new Response(new ReadableStream({ start(c) { stream = c; } })));
+  const { state } = await env.load('app/state.js');
+  const data = await env.load('app/data.js');
+  const search = await env.load('app/site-search.js');
+  state.codexes = [{ id: 'stream' }];
+  const feed = search.startSiteSearchFeed(() => {});
+  await flush();
+  const request = data.codexReadProgress(state.codexes[0]);
+  await env.advance(57000);
+  const content = new TextEncoder().encode(JSON.stringify(book('stream')));
+  stream.enqueue(content.slice(0, 9));
+  await new Promise(setImmediate);
+  assert.equal(request.transfer.last, 57000, 'progress must come from the actual response body');
+  await env.advance(5000);
+  assert.equal(env.calls[0].aborted, false);
+  stream.enqueue(content.slice(9));
+  stream.close();
+  const result = await feed.complete;
+  assert.equal(request.transfer.end, 62000);
+  assert.equal(result._siteSearchComplete, true);
+  assert.equal(result.entries[0].title, 'stream');
+  assert.equal(env.calls.length, 1);
+  assert.equal(env.timers.size, 0);
 });
 
 test('Chinese search: missing old index differs from a missing new shard', async () => {

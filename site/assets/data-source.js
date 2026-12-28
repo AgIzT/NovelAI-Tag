@@ -73,8 +73,23 @@ async function fetchJsonUrl(url, cache, signal) {
   return (await fetchResponse(url, cache, signal)).json();
 }
 
-async function fetchBytesUrl(url, cache, signal, priority) {
-  return new Uint8Array(await (await fetchResponse(url, cache, signal, priority)).arrayBuffer());
+// 只跟踪整书。流仍由浏览器消费一次，不累积第二份正文。所有等待者共用同一份进度。
+export function bookBody(response, transfer) {
+  if (!transfer || !response.body?.pipeThrough || typeof TransformStream !== 'function') return response;
+  return new Response(response.body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      if (chunk.byteLength) transfer.last = Date.now();
+      controller.enqueue(chunk);
+    },
+    flush() { transfer.end = Date.now(); },
+  })));
+}
+
+async function fetchBytesUrl(url, cache, signal, priority, transfer) {
+  const response = await fetchResponse(url, cache, signal, priority);
+  const bytes = await bookBody(response, transfer).arrayBuffer();
+  if (transfer) transfer.end = Date.now(); // 不支持流观察的浏览器也区分解析阶段
+  return new Uint8Array(bytes);
 }
 
 function remoteHostAllowed(config) {
@@ -253,13 +268,14 @@ function awaitShared(promise, signal) {
   });
 }
 /* ready：字节到手后先等它，再占主线程校验和解析。 */
-async function readSource(path, source, cache, signal, { ready, priority } = {}) {
+async function readSource(path, source, cache, signal, { ready, priority, progress } = {}) {
   signal?.throwIfAborted();
+  if (progress) progress.transfer = {};
   if (!source.v2) {
     const url = joinBase(source.baseUrl, path);
     const response = await fetchResponse(url, cache, signal, priority);
     await ready?.();
-    return { data: await response.json(), url };
+    return { data: await bookBody(response, progress?.transfer).json(), url };
   }
   const manifest = await loadManifest(source, signal);
   signal?.throwIfAborted();
@@ -271,7 +287,7 @@ async function readSource(path, source, cache, signal, { ready, priority } = {})
   const url = meta && !source.degraded
     ? joinBase(source.dataBaseUrl, objectPath(meta.sha256))
     : joinBase(source.baseUrl, logical);
-  const load = () => loadObjectBytes(url, source, cache, signal, priority);
+  const load = () => loadObjectBytes(url, source, cache, signal, priority, progress);
   const whenReady = async value => {
     await ready?.();
     signal?.throwIfAborted();
@@ -342,22 +358,24 @@ async function readInWorker(worker, manifest, logical, bytes, signal) {
   }
 }
 
-function loadObjectBytes(url, source, cache, signal, priority) {
+function loadObjectBytes(url, source, cache, signal, priority, progress) {
   signal?.throwIfAborted();
   if (source.mode === 'r2' && cache === 'default') {
     const warm = prewarmedObjects.get(url);
     if (warm) {
       prewarmedObjects.delete(url);
       clearTimeout(warm.timer);
+      if (progress) progress.transfer = warm.transfer;
       // 已经归唯一认领者管理，切书、放弃迟到的开头时也要释放它占用的连接。
       return awaitShared(warm.promise, signal).catch(() => {
         if (signal?.aborted) warm.controller.abort();
         signal?.throwIfAborted();
-        return fetchBytesUrl(url, cache, signal, priority);
+        if (progress) progress.transfer = {};
+        return fetchBytesUrl(url, cache, signal, priority, progress?.transfer);
       });
     }
   }
-  return fetchBytesUrl(url, cache, signal, priority);
+  return fetchBytesUrl(url, cache, signal, priority, progress?.transfer);
 }
 
 /* 只给首屏数据预热用：在公网 R2 的 v2 release 上提前发出这些逻辑文件的对象请求，不解析、不校验。
@@ -374,9 +392,10 @@ export async function prewarmDataFiles(paths, { priority } = {}) {
     const url = joinBase(source.dataBaseUrl, objectPath(meta.sha256));
     if (!prewarmedObjects.has(url)) {
       const controller = new AbortController();
-      const promise = fetchBytesUrl(url, 'default', controller.signal, priority);
+      const transfer = meta.size >= 1024 * 1024 ? {} : undefined;
+      const promise = fetchBytesUrl(url, 'default', controller.signal, priority, transfer);
       promise.catch(() => {});
-      const warm = { promise, controller, timer: 0 };
+      const warm = { promise, controller, transfer, timer: 0 };
       prewarmedObjects.set(url, warm);
       warm.timer = setTimeout(() => {
         if (prewarmedObjects.get(url) !== warm) return;
@@ -448,18 +467,18 @@ export async function hasReleaseFile(path, options) {
   return info === null ? null : Boolean(info);
 }
 
-export async function fetchDataJsonResult(path, { cache = 'default', allowFallback = true, signal, ready, priority } = {}) {
+export async function fetchDataJsonResult(path, { cache = 'default', allowFallback = true, signal, ready, priority, progress } = {}) {
   signal?.throwIfAborted();
   const source = await awaitShared(initializeDataSource(), signal);
   signal?.throwIfAborted();
   try {
-    return { ...await readSource(path, source, cache, signal, { ready, priority }), source: sourceLabel(source), release: source.release };
+    return { ...await readSource(path, source, cache, signal, { ready, priority, progress }), source: sourceLabel(source), release: source.release };
   } catch (error) {
     signal?.throwIfAborted();
     if (source.mode !== 'r2' || !allowFallback || error.code === 'missing_logical_file') throw error;
     const proxy = DEMOTING_PATHS.has(normalizeKey(path)) ? proxySourceForRelease(source, error) : sameReleaseProxy(source);
     console.warn(`R2 data file unavailable; using the Pages proxy: ${path}`, error);
-    return { ...await readSource(path, proxy, 'no-store', signal, { ready, priority }), source: 'proxy-fallback', release: source.release, error };
+    return { ...await readSource(path, proxy, 'no-store', signal, { ready, priority, progress }), source: 'proxy-fallback', release: source.release, error };
   }
 }
 

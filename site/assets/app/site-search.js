@@ -1,16 +1,20 @@
 import { t as uiText, uiMsg } from './ui-language.js';
 import { state } from './state.js';
-import { fetchCodex, buildTreeFromEntries, isCodexReady } from './data.js';
+import { fetchCodex, buildTreeFromEntries, isCodexReady, codexReadProgress } from './data.js';
 import { isCodexLocked } from './access.js';
 import { hasEntryImage, entryImages, assetUrl } from './media.js';
 import { getDataSource } from '../data-source.js';
-import { COMMUNITY_CODEX_ID } from './community-codex.js';
+import { COMMUNITY_CODEX_ID, communitySource } from './community-codex.js';
 import { replaceCommunityEntries } from './community-refresh.js';
 import { inBatches, waitForConsumer } from './view-work.js';
 import { samePath } from './utils.js';
+import { recordSiteEvent } from './site-analytics.js';
 
 export const SITE_SEARCH_CODEX_ID = 'site-search';
 const BUILD_TIMEOUT_MS = 10000;
+const READ_MS = 60000;
+const MAX_DOWNLOAD_MS = 105000;
+const GRACE_MS = 15000;
 
 let siteSearchMemo = null;
 let siteSearchInFlight = null;
@@ -252,7 +256,7 @@ function assembleStaticSearch(lockedMetas, sources, pending = 0) {
 
 // 交互搜索与关键字解耦。用户改词只替换筛选任务，不重下书；离开时取消本轮的等待者。
 // 普通搜索链接也可先出首批；必须精确定位的入口等 complete，避免过早判定目标不存在。
-export function startSiteSearchFeed(onUpdate, { preferCached = false, waitForSource = false } = {}) {
+export function startSiteSearchFeed(onUpdate, { preferCached = false, waitForSource = false, translation } = {}) {
   activeFeed?.stop();
   const key = currentBuildKey();
   const generation = siteSearchGeneration;
@@ -268,7 +272,7 @@ export function startSiteSearchFeed(onUpdate, { preferCached = false, waitForSou
   let firstDownload = cachedWaiting.size > 0;
   // 先让手头的书算出首批。新书照常下载，但不要三本同时解析、抢占这次输入。
   // 只在缓存里有普通书时短暂让路，改词、切走或首批意外卡住也不会拖住共享请求。
-  let resume, grace;
+  let resume, grace, releaseNetwork;
   const initial = cachedWaiting.size
     ? new Promise(resolve => { resume = resolve; }) : null;
   const release = () => {
@@ -287,6 +291,7 @@ export function startSiteSearchFeed(onUpdate, { preferCached = false, waitForSou
     current,
     stop() {
       release();
+      releaseNetwork?.();
       if (activeFeed === feed) activeFeed = null;
       clearTimeout(timer);
       controller.abort();
@@ -355,16 +360,39 @@ export function startSiteSearchFeed(onUpdate, { preferCached = false, waitForSou
     const deadline = new AbortController();
     const abort = () => deadline.abort();
     signal.addEventListener('abort', abort, { once: true });
-    const timeout = setTimeout(abort, 60000);
+    // 截止只约束这个搜索消费者。普通读满一分钟后，仅为仍在收字节的书续期；
+    // 整本收完后给校验、后台解析和整理独立的收尾时间。
+    const start = Date.now();
+    let progress, timeout, reason = 'book_read';
+    const check = () => {
+      const now = Date.now(), body = progress?.transfer;
+      const until = body?.end != null ? body.end + GRACE_MS
+        : Math.min(start + MAX_DOWNLOAD_MS, (body?.last ?? start) + GRACE_MS);
+      if (until > now) timeout = setTimeout(check, until - now);
+      else {
+        reason = body?.end != null ? 'book_process' : now >= start + MAX_DOWNLOAD_MS ? 'book_limit' : 'book_stall';
+        abort();
+      }
+    };
+    timeout = setTimeout(check, READ_MS);
     try {
-      const codex = await fetchCodex(meta, { signal: deadline.signal,
+      const loading = fetchCodex(meta, { signal: deadline.signal,
         ...(wait && resume && { ready: () => initial }) });
+      progress = codexReadProgress(meta);
+      const codex = await loading;
+      clearTimeout(timeout);
       if (!current()) return;
-      if (meta === community) live = codex;
-      else parts.set(meta, await projectSource(meta, codex, signal));
+      if (meta === community) {
+        live = codex;
+        if (live.dataNotice) recordSiteEvent('diag1', 'search.community');
+      } else {
+        if (codex.dataStatus === '发布回退数据') recordSiteEvent('diag1', 'search.external');
+        parts.set(meta, await projectSource(meta, codex, signal));
+      }
     } catch (error) {
       if (!current()) return;
       console.warn(error);
+      recordSiteEvent('diag1', meta === community ? 'search.community' : 'search.' + reason);
       if (meta === community) live = null;
       else parts.set(meta, { meta, codex: null });
     } finally {
@@ -376,9 +404,18 @@ export function startSiteSearchFeed(onUpdate, { preferCached = false, waitForSou
       if (wait && parts.get(meta)?.codex) firstDownload = false;
     }
   }
-  // 缓存命中无需占用下载位。优先读小书，避免弱网下所有连接都被大包占满。
-  if (community) void read(community);
+  // 已缓存的书马上出结果。只有新发起的下载为本次中文对照让路，慢片也只等一小段。
+  const network = translation && new Promise(resolve => {
+    const timer = setTimeout(resolve, 1800);
+    releaseNetwork = () => { clearTimeout(timer); resolve(); };
+    translation.then(releaseNetwork, releaseNetwork);
+  });
+  if (community) {
+    if (network && !communitySource.peek({ fresh: true })) void network.then(() => current() && read(community));
+    else void read(community);
+  }
   if (!base) {
+    // 缓存命中无需占用下载位。优先读小书，避免弱网下所有连接都被大包占满。
     const queue = [];
     for (const meta of books) {
       if (state.codexCache.has(meta.id)) void read(meta);
@@ -386,6 +423,7 @@ export function startSiteSearchFeed(onUpdate, { preferCached = false, waitForSou
     }
     queue.sort((a, b) => Number(a.type === 'pack') - Number(b.type === 'pack') || a.entryCount - b.entryCount);
     const worker = async () => {
+      if (network) await network;
       while (queue.length && current()) await read(queue.shift(), true);
     };
     for (let i = 0; i < 3; i++) void worker();

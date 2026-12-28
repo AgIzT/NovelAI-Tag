@@ -1,4 +1,5 @@
 import { enabledFlag } from './_engagements.js';
+import bundle from '../site/assets/dist.json' with { type: 'json' };
 import { parseSiteMetrics, validSiteMetric } from '../site/assets/site-metrics-contract.js';
 import {
   PERF_PAGE_DAYS, PERF_ROW_LIMIT, PERF2_ROW_LIMIT, PERF_SAMPLE_PERCENT,
@@ -6,6 +7,7 @@ import {
 } from '../site/assets/performance-contract.js';
 
 export const SITE_METRIC_BODY_BYTES = 2048;
+export const SITE_METRIC_BUILD = bundle.version;
 export const SITE_METRIC_RETENTION_DAYS = 90;
 export const SITE_METRIC_GLOBAL_REQUEST_LIMIT = 240;
 // 纯性能包不能用掉最后 60 个写入名额。越限的第一次还要占一格作为拒绝标记。
@@ -144,6 +146,11 @@ export async function writeSiteMetrics(env, events, now = Date.now(), country = 
     if (validSiteMetric(event.name, event.detail)) product = true;
     else if (!sitePerformanceEnabled(env) || !validPerformanceEvent(event.name, event.detail)) continue;
     else event = withPerformanceLine(event, country);
+    // 只接受协议中固定的类别。版本和 15 分钟段从服务端取，不能由请求决定维度。
+    if (event.name === 'diag1') {
+      const slot = Math.floor(now % DAY_MS / 900000);
+      event = { ...event, detail: `${slot}|${SITE_METRIC_BUILD}|${event.detail}` };
+    }
     const key = `${event.name}:${event.detail}`;
     const item = grouped.get(key) || { ...event, count: 0 };
     item.count += 1;
@@ -190,6 +197,28 @@ export async function writeSiteMetrics(env, events, now = Date.now(), country = 
   }
 }
 
+// 与旧产品报表隔离。每次只读一个 UTC 日，沿用现有报表鉴权、保留窗口和清理任务。
+export async function readDiagnostics(env, now, day) {
+  const today = new Date(now).toISOString().slice(0, 10);
+  day ??= today;
+  if (!/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(Date.parse(day))
+    || new Date(day).toISOString().slice(0, 10) !== day || day < siteMetricCutoff(now) || day > today) {
+    return { error: 'Invalid report day' };
+  }
+  const db = siteMetricBinding(env);
+  if (!db || !await siteMetricsAvailable(env, now)) return { enabled: false };
+  try {
+    const { results, success } = await db.prepare(`SELECT detail, event_count FROM site_metric_counts
+      WHERE day = ? AND name = 'diag1' ORDER BY CAST(detail AS INTEGER), detail`).bind(day).all();
+    if (success === false) throw new Error('Diagnostic report unavailable');
+    const rows = results.map(({ detail, event_count: count }) => {
+      const [slot, serverVersion, category] = detail.split('|');
+      return { minuteUtc: Number(slot) * 15, serverVersion, category, count };
+    });
+    return { enabled: true, version: 1, day, rows };
+  } catch { return { enabled: false, unavailable: true }; }
+}
+
 export async function readSiteMetricsReport(env, now = Date.now()) {
   const db = siteMetricBinding(env);
   if (!db || !await siteMetricsAvailable(env)) return { enabled: false };
@@ -197,7 +226,7 @@ export async function readSiteMetricsReport(env, now = Date.now()) {
     const results = await db.batch([
       db.prepare('SELECT started_day FROM site_metric_meta WHERE singleton = 1'),
       db.prepare(`SELECT day, name, detail, event_count FROM site_metric_counts
-        WHERE day >= ? AND name NOT GLOB 'perf[0-9]_*' ORDER BY day, name, detail`).bind(siteMetricCutoff(now)),
+        WHERE day >= ? AND name <> 'diag1' AND name NOT GLOB 'perf[0-9]_*' ORDER BY day, name, detail`).bind(siteMetricCutoff(now)),
     ]);
     if (results.some(result => result.success === false)) return { enabled: false };
     const daily = results[1].results || [];

@@ -38,6 +38,9 @@ export function createSiteAnalytics({ enabled = false, host = globalThis, sample
   let endpoint = '';
   let searchObservation = null;
   let searchTimer = null;
+  let diagnostics = false;
+  let loaded = false;
+  const seen = new Set();
 
   function cancelSearch() {
     monitor?.cancelSearch();
@@ -98,7 +101,7 @@ export function createSiteAnalytics({ enabled = false, host = globalThis, sample
           if (length > 256) { await reader.cancel(); throw new Error('Metrics response too large'); }
           chunks.push(new TextDecoder().decode(value));
         }
-        return { ok: true, data: JSON.parse(chunks.join('')) };
+        return { ok: true, data: JSON.parse(chunks.join('')), version: response.headers.get('x-atlas-diagnostics') };
       } finally { reader.releaseLock(); }
     } finally {
       host.clearTimeout(timeout);
@@ -133,6 +136,10 @@ export function createSiteAnalytics({ enabled = false, host = globalThis, sample
   function record(name, detail) {
     try {
       if (!allowed() || !ready || !validSiteMetric(name, detail)) return;
+      if (name === 'diag1') {
+        if (diagnostics === false) return;
+        detail = diagnostics + detail;
+      }
       const now = host.Date.now();
       eventTimes = eventTimes.filter(time => time > now - MINUTE_MS);
       if (eventTimes.length >= EVENT_LIMIT || queue.length >= QUEUE_LIMIT) return;
@@ -142,18 +149,43 @@ export function createSiteAnalytics({ enabled = false, host = globalThis, sample
     } catch { /* Metrics must never break a product action. */ }
   }
 
+  // 仅本页的固定分类，既不保留异常对象，也不读取错误文本或资源地址。
+  // 原报表每类每页最多一次；新报表另记受影响页面、异常类型首次和首次重复。
+  function pageError(detail, family) {
+    const page = detail === 'resource' ? 'page.resource' : 'page.code';
+    if (!seen.has(page)) {
+      seen.add(page);
+      record('diag1', page);
+    }
+    if (!seen.has('category:' + detail)) {
+      seen.add('category:' + detail);
+      record('frontend_error', detail);
+    }
+    if (seen.has('repeat:' + family)) return;
+    const repeat = seen.has(family);
+    seen.add(repeat ? 'repeat:' + family : family);
+    const stage = searchObservation?.running ? 'search' : loaded ? 'view' : 'boot';
+    record('diag1', (repeat ? 'repeat.' : 'first.') + stage + '.' + family);
+  }
+
   function beginSearch(startedAt, clear = false, scope) {
     try {
       cancelSearch();
       if (!allowed() || !ready) return () => {};
-      const observation = {};
+      const observation = { running: true };
       searchObservation = observation;
       const measure = monitor?.beginSearch(startedAt, clear, scope);
       return (result = {}) => {
         try {
           if (searchObservation !== observation) return;
           if (!allowed()) return;
+          // 结果落定后即恢复浏览阶段。清空和失败也会结束等待，不依赖成功计数的防抖定时器。
+          observation.running = result.pending && !clear;
           measure?.(result);
+          if (!observation.counted && !result.pending && result.scope === 'site' && (result.failed || result.degraded)) {
+            observation.counted = true;
+            record('diag1', result.hasResults ? 'search.partial' : 'search.uncertain');
+          }
           if (result.pending || result.failed || clear) {
             if (searchTimer !== null) host.clearTimeout(searchTimer);
             searchTimer = null;
@@ -218,19 +250,24 @@ export function createSiteAnalytics({ enabled = false, host = globalThis, sample
           monitor = createSitePerformance({ host, record: recordPerformance, allowed, isCompact });
         }
       } catch { /* 浏览器或抽样异常不影响产品计数。 */ }
+      listen(host.document, 'codex:loaded', () => { loaded = true; });
       const response = await request({ method: 'GET' });
       if (!allowed() || !response.ok || response.data.enabled !== true) { stop(); return; }
       ready = true;
+      if (response.version) diagnostics = response.version === host.document?.querySelector?.('meta[name="site-version"]')?.content ? '' : 'old.';
       if (response.data.performance === 1) monitor?.start();
       else stopPerformance();
       listen(host, 'error', event => {
         // Read no resource URL, filename, stack or message.
         try {
-          record('frontend_error', event.target && event.target !== host ? 'resource'
-            : event.error?.name === 'SyntaxError' ? 'syntax' : 'runtime');
+          if (event.target && event.target !== host) return pageError('resource', 'resource');
+          const name = event.error?.name;
+          const family = name === 'TypeError' ? 'type' : name === 'ReferenceError' ? 'reference'
+            : name === 'RangeError' ? 'range' : name === 'SyntaxError' ? 'syntax' : name ? 'other' : 'unknown';
+          pageError(family === 'syntax' ? 'syntax' : 'runtime', family);
         } catch { /* A hostile error getter must not recurse through this listener. */ }
       }, true);
-      listen(host, 'unhandledrejection', () => record('frontend_error', 'promise'));
+      listen(host, 'unhandledrejection', () => pageError('promise', 'promise'));
       listen(host.document, 'visibilitychange', () => {
         if (host.document.visibilityState === 'hidden') void flush();
       });

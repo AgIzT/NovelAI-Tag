@@ -46,6 +46,80 @@ function fixture(nav = {}) {
 assert.equal(SITE_ANALYTICS_ENABLED, true);
 {
   const f = fixture();
+  const active = new Map();
+  f.host.document.addEventListener = (name, cb) => active.set(name, cb);
+  f.host.document.querySelector = () => ({ content: 'test-build' });
+  f.host.fetch = async (url, options) => {
+    f.calls.push({ url, options });
+    return Response.json({ enabled: true }, { headers: { 'x-atlas-diagnostics': 'test-build' } });
+  };
+  const analytics = createSiteAnalytics({ enabled: true, host: f.host });
+  await analytics.start();
+  const event = { target: f.host, error: { name: 'TypeError', message: 'private', stack: 'private' } };
+  for (let i = 0; i < 6240; i++) {
+    f.listeners.get('error')(event);
+    await f.tick(1000);
+  }
+  const batches = () => f.calls.slice(1).flatMap(c => JSON.parse(c.options.body).events);
+  const storm = batches();
+  assert.equal(f.calls.length, 2, '持续 104 分钟的同类错误只需一批');
+  assert.deepEqual(storm.map(e => e.detail), ['page.code', 'runtime', 'first.boot.type', 'repeat.boot.type']);
+  active.get('codex:loaded')();
+  f.listeners.get('error')({ target: f.host, error: { name: 'ReferenceError' } });
+  f.listeners.get('error')({ target: f.host, error: { name: 'private' } });
+  f.listeners.get('error')({ target: { src: 'private' } });
+  f.listeners.get('error')({ target: { src: 'private' } });
+  const update = analytics.beginSearch(0, false, 'site');
+  f.listeners.get('unhandledrejection')({ reason: 'private' });
+  const partial = { scope: 'site', active: true, valid: true, hasResults: true, degraded: true };
+  update(partial);
+  update(partial);
+  await f.tick(900);
+  analytics.record('copy_success', 'text');
+  await analytics.flush();
+  const all = batches();
+  for (const detail of ['page.code', 'runtime', 'first.view.reference', 'first.view.other', 'first.search.promise',
+    'resource', 'page.resource', 'first.view.resource', 'repeat.view.resource', 'search.partial']) {
+    assert.equal(all.filter(e => e.detail === detail).length, 1, detail);
+  }
+  assert.ok(all.some(e => e.name === 'search_success'));
+  assert.ok(all.some(e => e.name === 'copy_success'));
+  assert.equal(JSON.stringify(all).includes('private'), false);
+  analytics.stop();
+  console.log('104 minute repeated error simulation:', JSON.stringify({ received: 6240, events: storm.length, batches: 1 }));
+}
+{
+  const f = fixture();
+  const active = new Map();
+  f.host.document.addEventListener = (name, fn) => active.set(name, fn);
+  f.host.document.querySelector = () => ({ content: 'page-version' });
+  f.host.fetch = async (url, options) => {
+    f.calls.push({ url, options });
+    return Response.json({ enabled: true }, { headers: { 'x-atlas-diagnostics': 'another-version' } });
+  };
+  const analytics = createSiteAnalytics({ enabled: true, host: f.host });
+  await analytics.start();
+  active.get('codex:loaded')();
+  const error = name => f.listeners.get('error')({ target: f.host, error: { name } });
+  const update = analytics.beginSearch(0, false, 'site');
+  update({ scope: 'site', valid: true, active: true, pending: true });
+  error('TypeError');
+  update({ scope: 'site', valid: true, active: true, failed: true });
+  error('ReferenceError');
+  analytics.beginSearch(0, true, 'site')({ scope: 'codex', valid: true, active: false });
+  error('RangeError');
+  await analytics.flush();
+  const details = JSON.parse(f.calls[1].options.body).events.map(e => e.detail);
+  for (const label of ['first.search.type', 'search.uncertain', 'first.view.reference', 'first.view.range']) {
+    assert.ok(details.includes('old.' + label), label);
+  }
+  analytics.stop();
+}
+for (const detail of ['first.boot.type.private', 'page.code\n','search.raw', 'first.search.https://example.org', '60|2026|page.code']) {
+  assert.equal(parseSiteMetrics({ v: 1, events: [{ name: 'diag1', detail }] }), null);
+}
+{
+  const f = fixture();
   const analytics = createSiteAnalytics({ host: f.host });
   await analytics.start();
   analytics.record('copy_success', 'prompt');

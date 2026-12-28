@@ -4,6 +4,7 @@ import errno
 import unittest
 from unittest.mock import Mock, patch
 from tools.verify_performance import compare, environment, local_server, readable_result, summarize, SCENARIOS, DELTA
+from tools import verify_weak_network as weak
 
 
 def example():
@@ -96,6 +97,61 @@ class ComparisonTests(unittest.TestCase):
                 if change == 'median':
                     c['median']['switch_ready'] = 4
                 compare(self.current,other)
+
+
+class WeakNetworkTests(unittest.TestCase):
+    @staticmethod
+    def trial(**metrics):
+        return {'metrics': dict(boot_ready=1000, boot_image=1100, **metrics),
+                'env': {'browser': 'fake'}, 'samples': [['site_full', 'pu.s.n.c.15']],
+                'outcome': 'complete', 'hits': 7}
+
+    def test_incomplete_search_is_not_success_even_with_results(self):
+        r = self.trial(site_first=450, site_full=1234, zh=700)
+        self.assertEqual(weak.issues(r, 'early'), [])
+        r['samples'][0][1] = 'pu.s.n.c.failed'
+        self.assertTrue(weak.issues(r, 'early'))
+        self.assertNotIn('site_full', weak.summarize([r]))
+        r['samples'][0][1] = 'pu.s.n.c.timeout'
+        self.assertNotIn('site_full', weak.summarize([r]))
+        self.assertIn('site_first', weak.summarize([r]))
+        r['outcome'] = 'partial'
+        r['metrics'].pop('site_full')
+        self.assertTrue(weak.issues(r, 'search'))
+        self.assertNotIn('site_full', weak.summarize([r, self.trial(site_full=1)]))
+
+    def test_hit_counts_agree_for_recovered_and_complete_queries_only(self):
+        old = self.trial()
+        old.update(hits=2, outcome='partial')
+        groups = {'early-0.8M': {'case': 'early', 'before': [old], 'after': [self.trial()]},
+                  'search-2M': {'case': 'search', 'before': [self.trial()], 'after': [self.trial()]},
+                  'book_retry': {'case': 'book_retry', 'before': [], 'after': [self.trial()]},
+                  'cold-2M': {'case': 'cold', 'before': [], 'after': [{'hits': None, 'outcome': None}]}}
+        self.assertEqual(weak.hit_counts(groups), [7])
+        groups['book_retry']['after'][0]['hits'] = 6
+        self.assertEqual(weak.hit_counts(groups), [6, 7])
+        groups['early-0.8M']['after'][0]['hits'] = 2
+        self.assertEqual(weak.hit_counts(groups), [2, 6, 7])
+
+    def test_recovery_checks_live_results_and_one_diagnostic_for_each_fault(self):
+        run = self.trial()
+        run['events'] = [['diag1', 'search.partial'], ['diag1', 'search.zh_read']]
+        self.assertEqual(weak.issues(run, 'recovery'), [])
+        self.assertTrue(weak.issues(run, 'book_retry'))
+        run['events'].append(['diag1', 'search.partial'])
+        self.assertTrue(weak.issues(run, 'recovery'))
+        run.update(outcome='partial')
+        self.assertTrue(weak.issues(run, 'retype'))
+
+    def test_paired_comparisons_use_both_thresholds_and_reject_unpaired_runs(self):
+        before = [self.trial(zh=500, allImages=2000) for _ in range(3)]
+        after = [self.trial(zh=999, allImages=2500) for _ in range(3)]
+        self.assertEqual(weak.compare(before, after), ['allImages'])
+        with self.assertRaises(ValueError):
+            weak.compare(before[:2], after[:2])
+        after[0]['env'] = {}
+        with self.assertRaises(ValueError):
+            weak.compare(before, after)
 
 
 if __name__ == '__main__':

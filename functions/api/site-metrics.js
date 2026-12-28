@@ -3,7 +3,7 @@ import { isSameOriginWrite } from '../_engagements.js';
 import { defaultWorkerCache } from '../_community-hub.js';
 import { parseSiteMetrics } from '../../site/assets/site-metrics-contract.js';
 import {
-  readSiteMetricBody, siteMetricBinding, siteMetricPrivacyBlocked,
+  readSiteMetricBody, siteMetricBinding, siteMetricPrivacyBlocked, SITE_METRIC_BUILD,
   siteMetricsAvailable, sitePerformanceEnabled, SITE_METRICS_CACHE_TTL_S, writeSiteMetrics,
 } from '../_site_metrics.js';
 
@@ -21,7 +21,8 @@ export async function onRequestGet(context = {}) {
   }
   const cache = defaultWorkerCache();
   // 旧的能力缓存只代表基础表可用。性能开关每次从当前绑定读取，关停不等缓存过期。
-  const enabledResponse = () => json(sitePerformanceEnabled(env) ? { enabled: true, performance: 1 } : { enabled: true });
+  const enabledResponse = () => json(sitePerformanceEnabled(env) ? { enabled: true, performance: 1 } : { enabled: true },
+    200, { 'x-atlas-diagnostics': SITE_METRIC_BUILD });
   const cached = cache ? await cache.match(SITE_METRICS_ENABLED_CACHE_KEY).catch(() => null) : null;
   if (cached) {
     return enabledResponse();

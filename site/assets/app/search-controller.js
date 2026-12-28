@@ -19,7 +19,7 @@ import { prepareAccessView } from './access-view.js';
 import { refreshSearchNavigation } from './codex-ui.js';
 import { prepareBlocking } from './content-blocking.js';
 
-export async function prepareFilter(codex, site, signal, plan = parseSearchQuery(state.query, state.searchFilterValues)) {
+export async function prepareFilter(codex, site, signal, plan = parseSearchQuery(state.query, state.searchFilterValues), inputAt) {
   if (!plan.hasActiveSearch) return;
   const directory = plan.filters.find(filter => filter.field === 'directory');
   if (!directory) prepareSearchZh(plan);
@@ -27,7 +27,7 @@ export async function prepareFilter(codex, site, signal, plan = parseSearchQuery
   if (!visible) return;
   const nodes = await prepareSearchDirectories(codex, site || codex.view === 'favorites', visible, signal);
   if (directory && !nodes.some(node => node.codexId === directory.codexId && node.pathCode === directory.pathCode)) return;
-  const zh = prepareSearchZh(plan);
+  const zh = prepareSearchZh(plan, { inputAt });
   if (zh?.translated.size) plan = { ...plan, translatedTerms: zh.translated };
   const prepared = await prepareSearchMatches(visible, plan, codex, signal);
   await prepareBlocking(prepared?.(visible, plan)?.list, codex, signal);
@@ -122,9 +122,13 @@ export function createSearchController({
     };
     try {
       const plan = parseSearchQuery(query, searchFilterValues);
+      const directory = plan.filters.some(filter => filter.field === 'directory');
+      // 同一次输入的所有批次共用时间戳，迟到的目录也不能被当作用户又搜了一次。
+      const inputAt = Date.now();
+      const translation = !directory && prepareSearchZh(plan, { inputAt });
       if (!needsSources) {
         const codex = !site && state.siteSearchView ? state.browseCodex : state.codex;
-        const prepared = plan.hasActiveSearch ? await prepareFilter(codex, site, signal, plan) : null;
+        const prepared = plan.hasActiveSearch ? await prepareFilter(codex, site, signal, plan, inputAt) : null;
         while (current() && newerSelection()) await waitForConsumer(viewNavigation.pending.settled, null, signal);
         if (current()) {
           commitPreparedSearch();
@@ -132,11 +136,10 @@ export function createSearchController({
         }
         return;
       }
-      // 中文对照有独立截止，先发起，避免排在大书后面耗尽等待时间。
-      if (!plan.filters.some(filter => filter.field === 'directory')) prepareSearchZh(plan);
       searchFeed ??= startSiteSearchFeed(() => searchTask?.refresh?.(), {
         waitForSource: state.favoritesView,
-        preferCached: !options.waitForSources && !plan.filters.some(filter => filter.field === 'directory'),
+        preferCached: !options.waitForSources && !directory,
+        translation: translation?.pending,
       });
       feed = searchFeed;
       // 定位到指定词条、目录或原滚动位置前不能显示底书卡片。保留底书节点，取消后可立即恢复。
@@ -153,7 +156,7 @@ export function createSearchController({
         : feed.latest || await waitForConsumer(feed.ready, null, signal);
       if (!snapshot || !current()) return;
       const codex = reconcileCommunityView(snapshot);
-      const prepared = await prepareFilter(codex, true, signal, plan);
+      const prepared = await prepareFilter(codex, true, signal, plan, inputAt);
       feed.release?.();
       // 点选新书或收藏会暂缓首批提交。等面板退出时也可能发生改选。
       // 新选择落地会取消任务；改选撤销时沿用已准备的结果，不再重新下载或匹配。
@@ -190,7 +193,7 @@ export function createSearchController({
           while (snapshot !== feed.latest) {
             snapshot = feed.latest;
             const next = reconcileCommunityView(snapshot);
-            const prepared = await prepareFilter(next, true, signal);
+            const prepared = await prepareFilter(next, true, signal, undefined, inputAt);
             if (!current() || !state.siteSearchView) return;
             // 分批计算时又到了一册，只提交最新数据。
             if (snapshot !== feed.latest) continue;

@@ -19,6 +19,8 @@ function exactKeys(value, keys) {
 }
 
 export function validSiteMetric(name, detail) {
+  if (name === 'diag1') return typeof detail === 'string' && detail.length <= 48
+    && /^(?:old\.)?(?:page\.(?:code|resource)|(?:first|repeat)\.(?:boot|view|search)\.(?:type|reference|range|syntax|unknown|other|promise|resource)|search\.(?:zh_read|zh_timeout|zh_queue|book_read|book_stall|book_limit|book_process|community|external|partial|uncertain))$/.test(detail);
   return typeof name === 'string' && typeof detail === 'string'
     && Object.hasOwn(SITE_METRIC_DETAILS, name)
     && SITE_METRIC_DETAILS[name].includes(detail);
