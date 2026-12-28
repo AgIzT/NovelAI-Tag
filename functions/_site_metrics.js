@@ -1,5 +1,5 @@
 import { enabledFlag } from './_engagements.js';
-import bundle from '../site/assets/dist.json' with { type: 'json' };
+import siteBuild from './_site_build.cjs';
 import { parseSiteMetrics, validSiteMetric } from '../site/assets/site-metrics-contract.js';
 import {
   PERF_PAGE_DAYS, PERF_ROW_LIMIT, PERF2_ROW_LIMIT, PERF_SAMPLE_PERCENT,
@@ -7,7 +7,7 @@ import {
 } from '../site/assets/performance-contract.js';
 
 export const SITE_METRIC_BODY_BYTES = 2048;
-export const SITE_METRIC_BUILD = bundle.version;
+export const SITE_METRIC_BUILD = siteBuild;
 export const SITE_METRIC_RETENTION_DAYS = 90;
 export const SITE_METRIC_GLOBAL_REQUEST_LIMIT = 240;
 // 纯性能包不能用掉最后 60 个写入名额。越限的第一次还要占一格作为拒绝标记。

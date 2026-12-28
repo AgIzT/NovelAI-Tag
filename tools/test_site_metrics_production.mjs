@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { requireSiteMetricsRead } from '../functions/_site_metrics_read.js';
 import { onRequest } from '../functions/api/site-metrics/report.js';
 import { onRequestGet as adminGet } from '../functions/api/admin/site-metrics.js';
@@ -49,6 +50,11 @@ try {
   const config = await onRequestGet({ ...ctx, request: new Request(endpoint) });
   const version = config.headers.get('x-atlas-diagnostics');
   assert.match(version, /^\d{4}\.\d\d\.\d\d-[a-f0-9]{4}$/);
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  assert.equal(version, JSON.parse(read('../site/assets/dist.json')).version);
+  // Node 和新版 Wrangler 都能通过，Pages 的 Functions 构建器仍会在 with 处报语法错误。
+  assert.ok(!/from\s*['"][^'"]+\.json['"]\s*with\s*\{/.test(read('../functions/_site_metrics.js')),
+    'Pages Wrangler 3 不支持 JSON import 属性');
   const send = (...details) => onRequestPost({ ...ctx, request: new Request(endpoint, {
     method: 'POST', headers: { origin: new URL(endpoint).origin, 'content-type': 'application/json' },
     body: JSON.stringify({ v: 1, events: details.map(detail => ({ name: 'diag1', detail })) }),
