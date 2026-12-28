@@ -75,11 +75,15 @@ assert.deepEqual([...('import{x}from"/assets/community/generated/x.js";export*fr
   ['/assets/community/generated/x.js', './y.js']);
 
 // 主模块没到时，首个真实输入应能离开开场幕；正式接线后不能再拦截顶栏、覆盖换书提示。
-for (const readyEvent of ['atlas:controls-ready', 'codex:loaded']) {
+for (const [readyEvent, failedEntry] of [
+  ['atlas:controls-ready'], ['codex:loaded'],
+  ['atlas:controls-ready', entries[1]], ['codex:loaded', 'assets/app.js'],
+]) {
   const code = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
     .find(match => match[1].includes('atlas:controls-ready'));
   assert.ok(code && code.index < html.indexOf(`src="assets/dist/${bundle.main}"`));
   const document = new EventTarget();
+  document.baseURI = 'https://example.invalid/';
   let reloads = 0;
   const navType = readyEvent === 'atlas:controls-ready' ? 'navigate' : 'reload';
   const mismatch = () => Object.assign(new Event('error'), {
@@ -105,6 +109,26 @@ for (const readyEvent of ['atlas:controls-ready', 'codex:loaded']) {
   let timer;
   new Function('document', 'setTimeout', 'clearTimeout', code[1])(
     document, fn => (timer = fn), fn => { if (timer === fn) timer = null; });
+  // 统计脚本也可能是非 async 模块。它加载失败时开场必须仍能正常结算并交接整书。
+  const scriptError = src => {
+    const event = new Event('error');
+    const target = { matches: () => true, getAttribute: name => name === 'src' ? src : null };
+    Object.defineProperty(event, 'target', { value: target });
+    document.defaultView.dispatchEvent(event);
+  };
+  scriptError('https://metrics.invalid/beacon.js');
+  scriptError('assets/other.js');
+  document.defaultView.dispatchEvent(Object.assign(mismatch(), { filename: 'https://metrics.invalid/assets/beacon.js' }));
+  assert.equal(reloads, 0, '第三方模块的导出错误不触发整页重载');
+  assert.equal(classes.has('intro-arm'), true, '旁路模块失败不能提前拆掉开场');
+  assert.equal(pending.hidden, true);
+  if (failedEntry) {
+    scriptError(failedEntry);
+    assert.equal(classes.has('intro-arm'), false);
+    assert.equal(pending.hidden, false);
+    assert.match(document.getElementById('bookPendingText').textContent, /失败/);
+    continue;
+  }
   document.dispatchEvent(new Event('pointerdown'));
   assert.equal(classes.has('intro-arm'), false);
   assert.equal(pending.hidden, false);

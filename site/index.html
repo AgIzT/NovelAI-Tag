@@ -71,7 +71,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   boot.pointer=pointer;window.__atlasBoot=boot;
 }catch(e){}})();</script>
 <!-- 首屏数据预热：独立的小模块，不等主模块图，接着上面的指针把 manifest、启动 JSON 和首屏法典先拉下来。 -->
-<meta name="site-version" content="2026.12.28-148f">
+<meta name="site-version" content="2026.12.28-0e7e">
 <meta name="panel-css" content="assets/account-modal.css" data-src="assets/dist/lazy-account-modal-e48cb12c.css">
 <meta name="panel-css" content="assets/artist-style.css" data-src="assets/dist/lazy-artist-style-3fde2030.css">
 <meta name="panel-css" content="assets/birthday.css" data-src="assets/dist/lazy-birthday-e688e853.css">
@@ -1366,8 +1366,12 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   // 发布交界时，旧依赖可能缺少新入口需要的导出。只在首次导航、尚无输入时自动重验一次。
   // 断网、持续混版或浏览器无法识别的模块错误均留下手动重试入口，避免循环刷新。
   const onModuleError = event => {
-    const mismatch = event.filename?.includes('/assets/') && /does not provide an export named/.test(event.message);
-    if (failed || (!mismatch && !event.target?.matches?.('script[type="module"]:not([async])'))) return;
+    // 统计等附加模块也可能同步加载。误拆已启动的开场会让整本一直等待开卷结束。
+    const entryFailed = event.target?.matches?.('script[type="module"]:not([async])')
+      && /^assets\/(?:app|dist\/main-[0-9a-f]+)\.js$/.test(event.target.getAttribute('src'));
+    const mismatch = event.filename?.startsWith(new URL('assets/', document.baseURI).href)
+      && /does not provide an export named/.test(event.message);
+    if (failed || (!mismatch && !entryFailed)) return;
     failed = true;
     clearTimeout(timer);
     skipEarly();
