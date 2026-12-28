@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 /* 首访开场「典籍开卷」（Folio Split）：等数据时双页合拢 + 书脊推进，开幕时左右对开 + 内容显影。
 
    等数据（html.intro-arm）：
@@ -275,7 +276,7 @@ function startBirthdayCard() {
   card.className = 'intro-bday';
   card.innerHTML =
     '<div class="intro-bday-face"><span class="ibd-img"></span>' +
-    `<span class="ibd-body"><b>所长生日快乐</b><span class="ibd-meta"><span class="ibd-pill">${esc(BIRTHDAY_LABEL)}</span>` +
+    ('<span class="ibd-body"><b>' + uiText('所长生日快乐') + '</b><span class="ibd-meta"><span class="ibd-pill">' + (esc(BIRTHDAY_LABEL)) + '</span>') +
     `<small>${esc(BIRTHDAY_AUTHOR)}</small></span></span></div>` +
     `<i class="intro-bday-back" data-mark="${esc(BIRTHDAY_LABEL)}"><b>法典<span>图鉴</span></b></i>`;
   stage.append(card);

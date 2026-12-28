@@ -1,3 +1,4 @@
+import { t as uiText } from '../app/ui-language.js';
 import { stripNaiDefaultTags } from '../app/nai-default-tags.js';
 import { fullPromptKey, returnZone, workPrompts } from './return-relations.js';
 
@@ -96,7 +97,7 @@ export function matchReturnWorks(entries, draft, { uid, owned, visible = () => t
       hit = score >= RETURN_THRESHOLD;
     }
     out.push({
-      id: item.id, title: item.title, author: item.author || '匿名', nsfw: returnZone(item),
+      id: item.id, title: item.title, author: item.author || uiText('匿名'), nsfw: returnZone(item),
       ...(linked.has(item.id) && { linkedIds: linked.get(item.id) }),
       img: returnZone(item) ? '' : item.image || '', date: published(item), hit, full, score,
     });

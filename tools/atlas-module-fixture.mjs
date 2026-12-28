@@ -14,7 +14,7 @@ export async function atlasModule(name, bindings, real = []) {
   const expose = names => 'const { ' + names.join(', ') + ' } = globalThis.' + slot + ';\n';
   const hooks = registerHooks({
     resolve(specifier, context, next) {
-      if (context.parentURL === entry && specifier.startsWith('.') && !real.includes(specifier)) {
+      if (context.parentURL === entry && specifier.startsWith('.') && specifier !== './ui-language.js' && !real.includes(specifier)) {
         return { url: source, shortCircuit: true };
       }
       return next(specifier, context);

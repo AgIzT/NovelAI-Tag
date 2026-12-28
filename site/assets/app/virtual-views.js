@@ -1,3 +1,4 @@
+import { t as uiText, loadUiGroup } from './ui-language.js';
 import { state } from './state.js';
 import { $ } from './utils.js';
 import { viewNavigation } from './view-navigation.js';
@@ -66,6 +67,7 @@ export function createVirtualViews({
   }
 
   async function openFavoritesView(options = {}) {
+    void loadUiGroup('library');
     if (!options.onSearchSettled) cancelSiteSearchObservation();
     const parentScrollY = options.parentScrollY ?? Math.max(0, window.scrollY || 0);
     // 切入收藏前仍可取消。搜索首批和补书都保留到真正落地再关闭。
@@ -79,7 +81,7 @@ export function createVirtualViews({
     if (timing) signal.addEventListener('abort', () => timing('cancel'), { once: true });
     // 首批可用前沿用原列表，用户仍可选书、取消或改搜其它内容。
     const dismiss = !options.isCurrent && !options.refreshAccess && state.codex
-      ? showBookPending({ title: '我的收藏' }, controller) : () => {};
+      ? showBookPending({ title: uiText('我的收藏') }, controller) : () => {};
     let landed = false;
     try {
       const baseCodex = await prepareViewBaseCodex({ ...options, signal });
@@ -142,7 +144,7 @@ export function createVirtualViews({
       if (current()) {
         timing?.(ex?.name === 'TimeoutError' ? 'timeout' : 'failed');
         console.error(ex);
-        setLoading('加载失败，刷新页面重试');
+        setLoading(uiText('加载失败，刷新页面重试'));
       }
     } finally {
       dismiss();
@@ -200,7 +202,7 @@ export function createVirtualViews({
         console.error(ex);
         options.onSearchSettled?.({ failed: true, active: true, valid: true, scope: 'site' });
         recordSiteEvent('frontend_error', 'search_data');
-        setLoading('全站搜索加载失败，刷新页面重试');
+        setLoading(uiText('全站搜索加载失败，刷新页面重试'));
       }
     } finally {
       request.finish();

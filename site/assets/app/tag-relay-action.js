@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 /* 中转站内的轻量确认 / 命名条，留在侧栏文档流里。危险操作初始聚焦「取消」。 */
 
 let refs = null;
@@ -101,7 +102,7 @@ export function requestRelayAction({
   kind = '',
   title,
   message = '',
-  confirmLabel = '确认',
+  confirmLabel = uiText('确认'),
   danger = false,
   input = null,
   trigger = document.activeElement,
@@ -122,15 +123,15 @@ export function requestRelayAction({
     trigger.setAttribute('aria-controls', refs.root.id);
     trigger.setAttribute('aria-expanded', 'true');
   }
-  refs.title.textContent = String(title || '确认操作');
+  refs.title.textContent = String(title || uiText('确认操作'));
   refs.message.textContent = String(message || '');
   refs.message.hidden = !message;
-  refs.confirm.textContent = String(confirmLabel || '确认');
+  refs.confirm.textContent = String(confirmLabel || uiText('确认'));
   refs.confirm.classList.toggle('is-danger', Boolean(danger));
   refs.inputWrap.hidden = !input;
   refs.input.value = input ? String(input.value || '') : '';
   if (input) {
-    refs.inputLabel.textContent = String(input.label || '名称');
+    refs.inputLabel.textContent = String(input.label || uiText('名称'));
     refs.input.maxLength = Math.max(1, Number(input.maxLength) || 60);
   }
   refs.root.hidden = false;

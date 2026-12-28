@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 import { esc, relativeDay, safeJsonParse } from './utils.js';
 import { fetchDataJson } from '../data-source.js';
 import { findCodexMeta } from './data.js';
@@ -95,7 +96,7 @@ export function markBatchBookRead(batchId, codexId) {
 export function renderUpdatesList(container) {
   if (!container) return;
   if (!batches.length) {
-    container.innerHTML = '<div class="announcement-empty">暂无更新记录</div>';
+    container.innerHTML = ('<div class="announcement-empty">' + uiText('暂无更新记录') + '</div>');
     return;
   }
   container.innerHTML = batches.map(batch => `
@@ -125,22 +126,9 @@ export function renderUpdatesDigest(container, { limit = 3 } = {}) {
     if (rows.length >= limit) break;
   }
   const hero = digest.entries > 0
-    ? `<div class="update-pop-eyebrow">自你上次访问</div>
-       <div class="update-pop-big">${digest.entries}<small>条新增</small></div>
-       <div class="update-pop-sub">${digest.books} 本法典更新 · 最近 ${esc(formatBatchDate(digest.latestDate))}</div>`
-    : `<div class="update-pop-eyebrow">更新动态</div>
-       <div class="update-pop-big is-quiet">暂无新更新</div>
-       <div class="update-pop-sub">${digest.hasAny ? `最近一次 ${esc(formatBatchDate(digest.latestDate))}` : '暂无更新记录'}</div>`;
-  container.innerHTML = `
-    <div class="update-pop-hero">${hero}</div>
-    ${rows.length ? `<div class="update-pop-list">${rows.join('')}</div>` : ''}
-    <div class="update-pop-foot">
-      <button type="button" class="update-pop-more" data-updates-open="updates">查看全部更新记录</button>
-      <div class="update-pop-links">
-        <button type="button" data-updates-open="announcements">公告<i class="update-pop-dot" data-updates-ann-dot hidden></i></button>
-        <button type="button" data-updates-open="feedback">反馈进度</button>
-      </div>
-    </div>`;
+    ? ('<div class="update-pop-eyebrow">' + uiText('自你上次访问') + '</div>\n       <div class="update-pop-big">' + (digest.entries) + '<small>' + uiText('条新增') + '</small></div>\n       <div class="update-pop-sub">' + uiMsg('{0} 本法典更新 · 最近 {1}', digest.books, esc(formatBatchDate(digest.latestDate))) + '</div>')
+    : ('<div class="update-pop-eyebrow">' + uiText('更新动态') + '</div>\n       <div class="update-pop-big is-quiet">' + uiText('暂无新更新') + '</div>\n       <div class="update-pop-sub">' + (digest.hasAny ? uiMsg('最近一次 {0}', esc(formatBatchDate(digest.latestDate))) : uiText('暂无更新记录')) + '</div>');
+  container.innerHTML = ('\n    <div class="update-pop-hero">' + (hero) + '</div>\n    ' + (rows.length ? `<div class="update-pop-list">${rows.join('')}</div>` : '') + '\n    <div class="update-pop-foot">\n      <button type="button" class="update-pop-more" data-updates-open="updates">' + uiText('查看全部更新记录') + '</button>\n      <div class="update-pop-links">\n        <button type="button" data-updates-open="announcements">' + uiText('公告') + '<i class="update-pop-dot" data-updates-ann-dot hidden></i></button>\n        <button type="button" data-updates-open="feedback">' + uiText('反馈进度') + '</button>\n      </div>\n    </div>');
 }
 
 /* 面板和气泡每次打开都重画，解锁后下次打开就是真实封面。未解锁时不出 img，连请求也不发。 */
@@ -158,9 +146,11 @@ function updateRow(batch, book, { showDate = false } = {}) {
   const meta = findCodexMeta(book.codexId);
   const title = meta?.title || book.title || book.codexId;
   const unread = !isRead(batch.id, book.codexId);
+  const updateName = String(book.label || '').replace(/^(\d{1,2}\.\d{1,2})更新$/, (_, day) =>
+    uiMsg('{0}更新', day));
   const sub = showDate
-    ? `${esc(formatBatchDate(batch.date))} · ${esc(book.label || '更新')}`
-    : esc(book.label || '更新');
+    ? `${esc(formatBatchDate(batch.date))} · ${esc(updateName || uiText('更新'))}`
+    : esc(updateName || uiText('更新'));
   return `
     <button type="button" class="update-row${unread ? ' is-unread' : ''}"
             data-update-batch="${esc(batch.id)}" data-update-codex="${esc(book.codexId)}">
@@ -306,5 +296,5 @@ function normalizeDirs(list) {
 function formatBatchDate(iso) {
   const parts = String(iso || '').split('-');
   if (parts.length !== 3) return String(iso || '');
-  return `${Number(parts[1])} 月 ${Number(parts[2])} 日`;
+  return uiMsg('{0} 月 {1} 日', Number(parts[1]), Number(parts[2]));
 }

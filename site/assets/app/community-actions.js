@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { toast } from './feedback.js';
 import { closeMask } from './modal.js';
 import { getHistoryNavigationVersion, topHistoryLayerId } from './browser-history.js';
@@ -57,7 +58,7 @@ function renderLightboxLike(entry) {
 export async function ensureDialogs() {
   const styles = import('../community/dialog-shared.js').then(dialogs => dialogs.loadDialogStyles());
   if (!dialogsPromise) {
-    dialogsPromise = loadVuePanel(() => import('../community/submit.js')).then(async submit => {
+    dialogsPromise = loadVuePanel(() => import('../community/submit.js'), 'compose').then(async submit => {
       // 旧标签页可能仍拿到依赖 HTML 模板的旧版 submit.js。
       if (!submit.mountSubmitDialog) await (await import('../community/submit-dialog.js')).mountSubmitDialog();
       submit.initSubmitDialog({
@@ -90,7 +91,7 @@ async function composeFromSubmissions(button, current = () => true) {
   } catch (error) {
     if (!active()) return;
     console.warn('投稿表单加载失败', error);
-    await toastLoadFailure(error, '暂时无法打开，稍后重试');
+    await toastLoadFailure(error, uiText('暂时无法打开，稍后重试'));
   } finally {
     opening = false;
     setButtonBusy(button, false);
@@ -102,7 +103,7 @@ function ensureSubmissions() {
   if (!submissionsPromise) {
     submissionsPromise = Promise.all([
       import('../community/submissions-host.js'),
-      loadVuePanel(() => import('../community/generated/my-submissions.js')),
+      loadVuePanel(() => import('../community/generated/my-submissions.js'), 'mine'),
     ]).then(([submissions, ui]) => {
       submissions.initMySubmissions({
         mount: ui.mountSubmissions,
@@ -111,7 +112,7 @@ function ensureSubmissions() {
         async openEdit(trigger, edit) {
           const { submit } = await ensureDialogs();
           if (!edit.active()) return;
-          if (!submit.openOwnerEditor) throw new Error('投稿面板已更新，请刷新页面后重试');
+          if (!submit.openOwnerEditor) throw new Error(uiText('投稿面板已更新，请刷新页面后重试'));
           submit.openOwnerEditor(trigger, edit);
         },
         openEntry: async (entry, options) => {
@@ -119,7 +120,7 @@ function ensureSubmissions() {
             return await actions.openEntry(entry, options);
           } catch (error) {
             console.warn('共创投稿详情打开失败', error);
-            toast('暂时无法打开这条投稿，稍后重试', '!');
+            toast(uiText('暂时无法打开这条投稿，稍后重试'), '!');
             return false;
           }
         },
@@ -165,7 +166,7 @@ async function openAction(button, kind) {
   } catch (error) {
     if (navigation !== getHistoryNavigationVersion()) return;
     console.warn('共创法典入口加载失败', error);
-    await toastLoadFailure(error, '暂时无法打开，稍后重试');
+    await toastLoadFailure(error, uiText('暂时无法打开，稍后重试'));
   } finally {
     opening = false;
     setButtonBusy(button, false);

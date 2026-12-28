@@ -5,7 +5,8 @@ import { assessEdit, draftFrom, editPayload } from '../submissions-ui/src/edit.j
 import { listAccountSubmissions } from '../site/assets/app/account-client.js';
 import { sendDraft } from '../site/assets/community/compose-send.js';
 
-const moduleUrl = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+const labelURL = new URL('../site/assets/app/ui-language.js', import.meta.url).href;
+const moduleUrl = source => `data:text/javascript;base64,${Buffer.from("import {t as uiText, uiMsg} from " + JSON.stringify(labelURL) + ";\n" + source).toString('base64')}`;
 const stripImports = source => source.replace(/^import .*?;\r?\n/gm, '');
 const buttons = [];
 const notices = [];

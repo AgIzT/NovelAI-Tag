@@ -1,3 +1,5 @@
+import { uiMsg } from './ui-language.js';
+import { t as uiText, uiCount, isKorean } from './ui-language.js';
 import { state, RANDOM_RECENT_LIMIT, NSFW_LOCKED_MESSAGE, SIDEBAR_DRAWER_MEDIA } from './state.js';
 import { accessHiddenCount, visibleEntryCount, visibleTree } from './access-view.js';
 // 兼容已有调用者；新的计算入口直接从 access-view.js 导入。
@@ -7,7 +9,7 @@ import { viewNavigation } from './view-navigation.js';
 import { activeUpdateFilter, directoryAction, setBrowsePath, setBrowseUpdate } from './browse-state.js';
 import { compileSearchState, hasActiveSearchState } from './search-state.js';
 import { isCodexLocked, showNsfwLockedHint, showR18gLockedHint, isEntryAccessBlocked, isR18gName } from './access.js';
-import { codexStatusLabel, codexUpdateFilters, updateFilterDefinitions } from './data.js';
+import { codexStatusLabel, codexStatusTitle, codexUpdateFilters, updateFilterDefinitions } from './data.js';
 import { bannerCardUrl, hasEntryImage, thumbUrl } from './media.js';
 import { toast } from './feedback.js';
 import { bindOutsideDismiss } from './modal.js';
@@ -21,7 +23,6 @@ import { isFeaturedEntry } from './featured.js';
 import { isBirthdayCodex } from './birthday.js';
 import { burstConfetti, canCelebrate, innerConfettiLayer, viewportConfettiLayer, buntingSVG, PARTY_HAT_HTML, createWishCombo, flipPartyHat } from './birthday-fx.js';
 import { watchWishVisibility, sendWish, wishTotal, wishPageFull, formatWishes } from './birthday-wishes.js';
-import { loadBirthdayWall, openBirthdayWall } from './birthday-wall.js';
 import {
   closeHistoryLayer,
   forgetHistoryLayer,
@@ -50,17 +51,17 @@ export const LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentCo
    ⚠ 2026-08-31 类型名统一成两字并新增「构图」（装构图/服装/场景，成员曾塞在画风串里）。
    「构图」这个名字与将来的服装类典存在已知张力，是维护者定案，别改名——见 docs/decisions/法典重归类.md。 */
 const CODEX_TYPES = [
-  { id: 'codex', name: '法典', sub: '按分类查词条', icon: 'book' },
-  { id: 'string', name: '画风', sub: '画师词典与画风串', icon: 'palette' },
-  { id: 'composition', name: '构图', sub: '构图 · 服装 · 场景', icon: 'grid' },
-  { id: 'pack', name: '图包', sub: '社区原图与生成参数', icon: 'image', placeholders: [
-    { title: '精选构图图包', meta: '原图直出 · 含 NAI 生成参数' },
+  { id: 'codex', get name() { return uiText('法典'); }, get sub() { return uiText('按分类查词条'); }, icon: 'book' },
+  { id: 'string', get name() { return uiText('画风'); }, get sub() { return uiText('画师词典与画风串'); }, icon: 'palette' },
+  { id: 'composition', get name() { return uiText('构图'); }, get sub() { return uiText('构图 · 服装 · 场景'); }, icon: 'grid' },
+  { id: 'pack', get name() { return uiText('图包'); }, get sub() { return uiText('社区原图与生成参数'); }, icon: 'image', placeholders: [
+    { get title() { return uiText('精选构图图包'); }, get meta() { return uiText('原图直出 · 含 NAI 生成参数'); } },
   ] },
 ];
 
 /* 电脑端每类是一卷：书脊与卷头都写「卷一 / 卷二…」 */
 const VOLUME_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
-const volumeLabel = index => `卷${VOLUME_NUMERALS[index] || index + 1}`;
+const volumeLabel = index => isKorean() ? uiCount('卷{count}', index + 1) : uiMsg('卷{0}', VOLUME_NUMERALS[index] || index + 1);
 const RECENT_UPDATE_MS = 7 * 24 * 3600 * 1000;
 
 const codexType = c => (c && c.type) || 'codex';
@@ -79,14 +80,14 @@ const isExternalCodex = c => /^https?:/i.test(String(c?.dataUrl || ''));
 /* 模型例图优先展示模型来源；其余书沿用原图能力签。 */
 const codexExampleLabel = c => {
   const model = String(c?.exampleModel || '').trim();
-  return model ? `${model}模型例图` : '';
+  return model ? uiMsg('{0}模型例图', model) : '';
 };
 
 // 书目只声明原图的提供范围。参数是否可读由单张图片的状态说明。
 function codexOriginalInfo(c) {
   const sections = c.hasOriginal ? [] : originalSectionsOf(c);
-  const label = c.hasOriginal ? '含原图' : sections.length ? '部分含原图' : '仅缩略图';
-  const detail = sections.length ? `仅「${sections.join('」「')}」含原图` : '';
+  const label = c.hasOriginal ? uiText('含原图') : sections.length ? uiText('部分含原图') : uiText('仅缩略图');
+  const detail = sections.length ? uiMsg('仅「{0}」含原图', sections.join('」「')) : '';
   return { label, detail };
 }
 
@@ -115,10 +116,10 @@ export function renderCodexSub(c = {}) {
   const version = c.version === '外部源' ? '' : String(c.version || '');
   const updateLabel = local ? '' : updateFilterDefinitions(c).find(filter => filter.latest)?.label || '';
   const parts = [
-    updateLabel ? `<em class="ci-upd">${esc(updateLabel)}</em>` : esc(version),
-    !local && isExternalCodex(c) ? '外部源' : '',
+    updateLabel ? `<em class="ci-upd">${esc(updateLabel.replace(/^(\d{1,2}\.\d{1,2})更新$/, (_, day) => uiMsg('{0}更新', day)))}</em>` : esc(version),
+    !local && isExternalCodex(c) ? uiText('外部源') : '',
   ].filter(Boolean);
-  return `<span class="ci-sub ci-sub-split"><span class="ci-by">${esc(c.author || '未知作者')}</span>` +
+  return `<span class="ci-sub ci-sub-split"><span class="ci-by">${esc(c.author || uiText('未知作者'))}</span>` +
     (parts.length ? `<span class="ci-when"> · ${parts.join(' · ')}</span>` : '') + '</span>';
 }
 
@@ -486,11 +487,11 @@ export function setupCodexPicker() {
   const birthdayPicker = () => (state.codexes || []).some(isBirthdayCodex);
   const birthdayHTML = cls => {
     watchWishes();
-    return `<span class="${cls}"><button type="button" class="bd-avatar" tabindex="-1" aria-label="送上祝福">` +
+    return ('<span class="' + (cls) + '"><button type="button" class="bd-avatar" tabindex="-1" aria-label="' + uiText('送上祝福') + '">') +
       `<img src="assets/birthday/suozhang-avatar.webp" alt="" decoding="async">${PARTY_HAT_HTML}</button>` +
-      `<span class="bd-text"><b>生日快乐</b><small>法典创作者 · 所长</small>` +
-      `<span class="bd-actions"><button type="button" class="bd-wish" tabindex="-1">送上祝福${wishCountHTML()}</button>` +
-      '<button type="button" class="bd-wall-btn" tabindex="-1">生日贺卡</button></span></span></span>';
+      ('<span class="bd-text"><b>' + uiText('生日快乐') + '</b><small>' + uiText('法典创作者 · 所长') + '</small>') +
+      ('<span class="bd-actions"><button type="button" class="bd-wish" tabindex="-1">' + uiMsg('送上祝福{0}', wishCountHTML()) + '</button>') +
+      ('<button type="button" class="bd-wall-btn" tabindex="-1">' + uiText('生日贺卡') + '</button></span></span></span>');
   };
   const celebratePicker = () => {
     const avatar = [...menu.querySelectorAll('.bd-avatar')].find(el => el.getClientRects().length);
@@ -514,7 +515,7 @@ export function setupCodexPicker() {
   const pickerCombo = createWishCombo();
   menu.addEventListener('click', ev => {
     const wallButton = ev.target.closest('.bd-wall-btn');
-    if (wallButton) { void openBirthdayWall(wallButton, birthdayBookStats()); return; }
+    if (wallButton) { void birthdayWall?.openBirthdayWall(wallButton, birthdayBookStats()); return; }
     const avatar = ev.target.closest('.bd-avatar, .bd-wish')?.closest('.vol-bday, .metro-bday')?.querySelector('.bd-avatar');
     if (!avatar) return;
     const counted = sendWish();
@@ -539,7 +540,7 @@ export function setupCodexPicker() {
     const total = books.reduce((sum, book) => sum + book.shown, 0);
     const [, month, day] = String(batch.date).split('-').map(Number);
     const when = `${month}.${day}`;
-    const what = books.length > 1 ? `${codexPickerTitle(lead.meta)} 等 ${books.length} 本` : codexPickerTitle(lead.meta);
+    const what = books.length > 1 ? uiMsg('{0} 等 {1} 本', codexPickerTitle(lead.meta), books.length) : codexPickerTitle(lead.meta);
     const target = codexId => `data-recent-codex="${esc(codexId)}" data-recent-batch="${esc(batch.id)}"`;
     const samples = books
       .flatMap(book => book.samples.map(sample => ({ ...sample, book })))
@@ -551,13 +552,13 @@ export function setupCodexPicker() {
     if (samples.length) {
       visual = `<span class="vol-collage vr-fan" style="--k:${samples.length}">` + samples.map((sample, j) =>
         `<button type="button" class="vc-card vr-card" style="--j:${j}" tabindex="-1" ${target(sample.book.codexId)} ` +
-        `aria-label="${esc(codexPickerTitle(sample.book.meta))} ${when} 新增">` +
+        'aria-label="' + uiMsg('{0} {1} 新增', esc(codexPickerTitle(sample.book.meta)), when) + '">' +
         `<img src="${esc(thumbUrl({ image: sample.image, assetRev: sample.assetRev, assetCodexId: sample.assetCodexId }, sample.book.meta))}" alt="" loading="lazy" decoding="async"></button>`).join('') +
         `</span>`;
     } else if (dirs.length) {
       const top = dirs[0][1];
-      visual = `<button type="button" class="vr-dist" tabindex="-1" ${target(lead.codexId)} aria-label="${esc(what)} ${when} 新增分布">` +
-        `<span class="vr-dist-k">新增分布</span>` +
+      visual = ('<button type="button" class="vr-dist" tabindex="-1" ' + (target(lead.codexId)) + ' aria-label="' + uiMsg('{0} {1} 新增分布', esc(what), when) + '">') +
+        ('<span class="vr-dist-k">' + uiText('新增分布') + '</span>') +
         dirs.map(([name, count], i) =>
           `<span class="vr-row" style="--i:${i};--w:${Math.max(6, Math.round(count / top * 100))}%">` +
           `<span class="vr-name">${esc(name)}</span><b>${count.toLocaleString()}</b><span class="vr-bar"></span></span>`).join('') +
@@ -565,14 +566,14 @@ export function setupCodexPicker() {
     } else {
       visual = `<span class="vol-collage vr-fan" style="--k:3">` +
         `<span class="vc-card vr-blank" style="--j:0"></span><span class="vc-card vr-blank" style="--j:1"></span>` +
-        `<button type="button" class="vc-card vr-card vr-num" style="--j:2" tabindex="-1" ${target(lead.codexId)} aria-label="${esc(what)} ${when} 新增">` +
-        `${TYPE_ICONS.image}<i>待配图</i></button></span>`;
+        ('<button type="button" class="vc-card vr-card vr-num" style="--j:2" tabindex="-1" ' + (target(lead.codexId)) + ' aria-label="' + uiMsg('{0} {1} 新增', esc(what), when) + '">') +
+        ((TYPE_ICONS.image) + '<i>' + uiText('待配图') + '</i></button></span>');
     }
     return `<span class="vol-recent">` +
       `<button type="button" class="vr-cap" ${target(lead.codexId)}>` +
-      `<span class="vr-k">最近新增</span><b>+${total.toLocaleString()}<i>条</i></b>` +
+      ('<span class="vr-k">' + uiText('最近新增') + '</span><b>+' + (total.toLocaleString()) + '<i>' + uiText('条') + '</i></b>') +
       `<span class="vr-sub">${when} · ${esc(codexPickerTitle(lead.meta))}` +
-      (books.length > 1 ? ` <span class="vr-more">等 ${books.length} 本</span>` : '') + `</span></button>` +
+      (books.length > 1 ? (' <span class="vr-more">' + uiMsg('等 {0} 本', books.length) + '</span>') : '') + `</span></button>` +
       visual + `</span>`;
   };
 
@@ -675,16 +676,16 @@ export function setupCodexPicker() {
     item.setAttribute('aria-disabled', locked ? 'true' : 'false');
     /* 锁定状态不写进 aria-label：解锁后只改类不重建，写了会残留成过期描述；由 aria-disabled + title 表达 */
     item.setAttribute('aria-label',
-      `${codexPickerTitle(c)}，${c.author || '未知作者'}，${count} 条词条，配图率 ${pct}%`);
+      uiMsg('{0}，{1}，{2} 条词条，配图率 {3}%', codexPickerTitle(c), c.author || uiText('未知作者'), count, pct));
     if (active) item.setAttribute('aria-current', 'true');
-    if (locked) item.title = NSFW_LOCKED_MESSAGE;
-    const ring = `<span class="ci-ring" style="--p:${pct}" title="配图率 ${pct}%" aria-hidden="true"><i></i></span>`;
-    const stat = `<span class="ci-n"><b>${count.toLocaleString()}</b><i>条</i></span>${ring}`;
+    if (locked) item.title = uiText(NSFW_LOCKED_MESSAGE);
+    const ring = ('<span class="ci-ring" style="--p:' + (pct) + '" title="' + uiMsg('配图率 {0}%', pct) + '" aria-hidden="true"><i></i></span>');
+    const stat = ('<span class="ci-n"><b>' + (count.toLocaleString()) + '</b><i>' + uiText('条') + '</i></span>' + (ring));
     const main =
       `<span class="ci-main">` +
       // 书名一行排不下时省略；悬停给出书的全名
       `<span class="ci-head"><span class="ci-name" title="${esc(c.title || codexPickerTitle(c))}">${esc(codexPickerTitle(c))}</span>` +
-      (active ? '<span class="ci-now">当前</span>' : '') + `</span>` +
+      (active ? ('<span class="ci-now">' + uiText('当前') + '</span>') : '') + `</span>` +
       renderCodexSub(c) +
       `<span class="ci-tags">${renderCodexChips(c)}</span>` +
       `</span>`;
@@ -707,16 +708,16 @@ export function setupCodexPicker() {
       `<span class="ci-main">` +
       `<span class="ci-head"><span class="ci-name">${esc(ph.title)}</span></span>` +
       `<span class="ci-sub">${esc(ph.meta || '')}</span>` +
-      `<span class="ci-tags"><span class="ci-soon-chip">占位册</span></span>` +
+      ('<span class="ci-tags"><span class="ci-soon-chip">' + uiText('占位册') + '</span></span>') +
       `</span>`;
-    item.onclick = () => toast(`「${t.name}」即将上线`, '');
+    item.onclick = () => toast(uiMsg('「{0}」即将上线', t.name), '');
     return item;
   };
 
   const makeSoonBanner = t => {
     const b = document.createElement('div');
     b.className = 'codex-soon-banner';
-    b.innerHTML = `${TYPE_ICONS.clock}<span><b>${esc(t.name)}</b> 即将上线 —— 下面是预览，一切内容均为占位，非实际内容。</span>`;
+    b.innerHTML = ((TYPE_ICONS.clock) + '<span><b>' + (esc(uiText(t.name))) + '</b> ' + uiText('即将上线 —— 下面是预览，一切内容均为占位，非实际内容。') + '</span>');
     return b;
   };
 
@@ -768,12 +769,12 @@ export function setupCodexPicker() {
       spine.dataset.type = t.id;
       spine.title = t.sub;
       spine.setAttribute('aria-controls', `codexVol-${t.id}`);
-      spine.setAttribute('aria-label', `${volumeLabel(index)} ${t.name}，${typeCount(t)} 本`);
+      spine.setAttribute('aria-label', uiMsg('{0} {1}，{2} 本', volumeLabel(index), t.name, typeCount(t)));
       spine.innerHTML =
         `<span class="vs-no">${volumeLabel(index)}</span>` +
         `<span class="vs-ico">${TYPE_ICONS[t.icon]}</span>` +
-        `<span class="vs-name">${esc(t.name)}</span>` +
-        `<span class="vs-n">${t.soon ? '<span class="codex-soon-tag">占位</span>' : `<b>${t.real.length}</b>本`}</span>` +
+        `<span class="vs-name">${esc(uiText(t.name))}</span>` +
+        `<span class="vs-n">${t.soon ? ('<span class="codex-soon-tag">' + uiText('占位') + '</span>') : ('<b>' + (t.real.length) + '</b>' + uiText('本'))}</span>` +
         `<span class="vs-thumbs" aria-hidden="true">${t.real.slice(0, 3).map(c => miniCover(c, 'vs-thumb')).join('')}</span>`;
       spine.onclick = () => setActive(t.id, { fromSpine: spine });
       const body = document.createElement('div');
@@ -788,9 +789,9 @@ export function setupCodexPicker() {
       head.className = 'vol-head';
       head.innerHTML =
         `<span class="vh-text"><span class="vh-no">${volumeLabel(index)}</span>` +
-        `<span class="vh-name">${TYPE_ICONS[t.icon]}<b>${esc(t.name)}</b></span>` +
+        `<span class="vh-name">${TYPE_ICONS[t.icon]}<b>${esc(uiText(t.name))}</b></span>` +
         `<span class="vh-sub">${esc(t.sub)}</span>` +
-        (t.soon ? '' : `<span class="vh-stats"><span><b>${t.real.length}</b> 本 · <b>${typeEntries(t).toLocaleString()}</b> 条词条</span> · <span>圆环＝配图率</span></span>`) +
+        (t.soon ? '' : ('<span class="vh-stats"><span><b>' + (t.real.length) + '</b> ' + uiText('本 ·') + ' <b>' + (typeEntries(t).toLocaleString()) + '</b> ' + uiText('条词条') + '</span> · <span>' + uiText('圆环＝配图率') + '</span></span>')) +
         `</span>` + recentHTML(t);
       const grid = document.createElement('div');
       grid.className = 'vol-grid';
@@ -894,7 +895,7 @@ export function setupCodexPicker() {
       line.style.setProperty('--li', index);
       line.innerHTML =
         `<div class="metro-badge" style="--i:${order}"><span class="mb-pill">${TYPE_ICONS[t.icon]}` +
-        `<b>${esc(t.name)}</b><span class="mb-n">${t.soon ? '占位' : `${t.real.length} 本`}</span></span>` +
+        `<b>${esc(uiText(t.name))}</b><span class="mb-n">${t.soon ? uiText('占位') : uiMsg('{0} 本', t.real.length)}</span></span>` +
         `<span class="mb-sub">${esc(t.sub)}</span></div>`;
       if (t.real.some(isBirthdayCodex)) line.insertAdjacentHTML('beforeend', birthdayHTML('metro-bday'));
       if (t.soon) line.appendChild(makeSoonBanner(t));
@@ -1032,7 +1033,7 @@ export function updateCodexPickerState({ refreshContent = false } = {}) {
     it.setAttribute('aria-disabled', locked ? 'true' : 'false');
     if (active) it.setAttribute('aria-current', 'true');
     else it.removeAttribute('aria-current');
-    if (locked) it.title = NSFW_LOCKED_MESSAGE;
+    if (locked) it.title = uiText(NSFW_LOCKED_MESSAGE);
     else it.removeAttribute('title');
   });
   // 书脊小封面与卷头拼贴只跟锁态走
@@ -1072,7 +1073,7 @@ function syncTreeBranchState(item, expanded) {
   kids.setAttribute('aria-hidden', String(!expanded));
   const arrow = row.querySelector('.tw-arrow');
   arrow.setAttribute('aria-expanded', String(expanded));
-  arrow.setAttribute('aria-label', `${expanded ? '收起' : '展开'}目录：${row.querySelector('.tw-name').textContent}`);
+  arrow.setAttribute('aria-label', uiMsg('{0}目录：{1}', expanded ? uiText('收起') : uiText('展开'), row.querySelector('.tw-name').textContent));
 }
 
 function cancelTreeBranchMotion(kids) {
@@ -1127,7 +1128,7 @@ export function setTreeBranchExpanded(item, expanded, { animate = true } = {}) {
 function bindTreeSelection(row, action) {
   const name = row.querySelector('.tw-name');
   name.setAttribute('role', 'button');
-  name.setAttribute('aria-label', `选择目录：${name.textContent}`);
+  name.setAttribute('aria-label', uiMsg('选择目录：{0}', name.textContent));
   name.setAttribute('aria-disabled', row.getAttribute('aria-disabled') || 'false');
   name.tabIndex = 0;
   row.onclick = action;
@@ -1179,7 +1180,7 @@ export function renderTree({ branches, stagedIntro = false } = {}) {
   const all = document.createElement('div');
   all.className = 'tree-row' + (allActive ? ' active' : '');
   all.dataset.path = '';
-  all.innerHTML = `<span class="tw-arrow"></span><span class="tw-name">全部</span><span class="tw-count">${visibleEntryCount()}</span>`;
+  all.innerHTML = ('<span class="tw-arrow"></span><span class="tw-name">' + uiText('全部') + '</span><span class="tw-count">' + (visibleEntryCount()) + '</span>');
   bindTreeSelection(all, () => selectPath([], all));
   nav.appendChild(all);
   buildNodes(visibleTree(), nav, [], 0, branches);
@@ -1343,13 +1344,13 @@ export function buildNodes(nodes, parent, prefix, depth, branches) {
     row.dataset.path = path.join('\u0001');
     row.dataset.locked = locked ? '1' : '';
     row.setAttribute('aria-disabled', locked ? 'true' : 'false');
-    if (locked) row.title = NSFW_LOCKED_MESSAGE;
+    if (locked) row.title = uiText(NSFW_LOCKED_MESSAGE);
     const hasKids = nd.children && nd.children.length;
     row.innerHTML =
       `<span class="tw-arrow">${hasKids ? '▾' : ''}</span>` +
       `<span class="tw-name">${esc(nd.name)}</span>` +
       (originalSections.includes(nd.name)
-        ? '<span class="tw-orig">含原图</span>' : '') +
+        ? ('<span class="tw-orig">' + uiText('含原图') + '</span>') : '') +
       `<span class="tw-count">${nd.count}</span>`;
     if (hasKids) {
       const arrow = row.querySelector('.tw-arrow');
@@ -1457,14 +1458,14 @@ function updateFilterChip(filter) {
   const label = document.createElement('span');
   const batch = /^(.+)更新$/.exec(filter.label);
   label.textContent = batch ? batch[1] : filter.label;
-  if (batch) label.append(Object.assign(document.createElement('span'), { className: 'result-wide-only', textContent: '更新' }));
+  if (batch) label.append(Object.assign(document.createElement('span'), { className: 'result-wide-only', textContent: uiText('更新') }));
   btn.append(label, Object.assign(document.createElement('span'), { textContent: '·' }));
   const count = document.createElement('strong');
   count.textContent = String(filter.count);
   btn.appendChild(count);
-  btn.title = active ? `退出${filter.label}筛选` : `只看${filter.label}标记的词条`;
+  btn.title = active ? uiMsg('退出{0}筛选', filter.label) : uiMsg('只看{0}标记的词条', filter.label);
   btn.setAttribute('aria-label',
-    `${filter.latest ? 'NEW ' : ''}${filter.label} · ${filter.count}${active ? '，当前已开启' : '，点击筛选'}`);
+    `${filter.latest ? 'NEW ' : ''}${filter.label} · ${filter.count}${active ? uiText('，当前已开启') : uiText('，点击筛选')}`);
   return btn;
 }
 
@@ -1477,7 +1478,7 @@ function pastUpdatesMenu(past) {
   const active = activeId ? past.find(filter => filter.id === activeId) : null;
   /* 「不筛选」只在选中往期时才给：没选中时它会顶掉触发按钮上「往期 · N 期」这句邀请。 */
   const options = [
-    ...(active ? [{ value: '', label: '不筛选' }] : []),
+    ...(active ? [{ value: '', label: uiText('不筛选') }] : []),
     ...past.map(filter => ({
       value: filter.id,
       label: `${filter.label} · ${filter.count}`,
@@ -1496,11 +1497,11 @@ function pastUpdatesMenu(past) {
     updateSelectKey = key;
     updateSelect.setOptions(options);
   }
-  updateSelect.setLabel(`往期 · ${past.length} 期`);
+  updateSelect.setLabel(uiCount('往期 · {count} 期', past.length));
   updateSelect.setValue(activeId);
   updateSelect.setTriggerLabel(active
-    ? `往期更新：${active.label} · ${active.count} 条，当前已开启，可更换或取消`
-    : `往期更新，共 ${past.length} 期，点击选择`);
+    ? uiMsg('往期更新：{0} · {1} 条，当前已开启，可更换或取消', active.label, active.count)
+    : uiMsg('往期更新，共 {0} 期，点击选择', past.length));
   updateSelect.element.classList.toggle('is-active', Boolean(active));
   return updateSelect;
 }
@@ -1621,10 +1622,10 @@ export function updateResultBar(relatedDirectoryCount = 0) {
     return s;
   };
   if (searching && !state.siteSearchView) {
-    addChip('全部', [], false);
+    addChip(uiText('全部'), [], false);
     shownCrumbPath = null;
   } else {
-    addChip(searchHead ? '全站' : '全部', [], state.activePath.length === 0);
+    addChip(uiText(searchHead ? '全站' : '全部'), [], state.activePath.length === 0);
     const path = state.activePath;
     const pathKey = JSON.stringify(path);
     /* 手机上三层起把中间几层收成「…」，点开后这条路径保持展开；电脑上宽度够，长名字靠截断 */
@@ -1640,7 +1641,7 @@ export function updateResultBar(relatedDirectoryCount = 0) {
           more.className = 'crumb crumb-more';
           more.textContent = '…';
           more.title = path.slice(1, -1).join(' › ');
-          more.setAttribute('aria-label', `展开中间 ${path.length - 2} 层：${more.title}`);
+          more.setAttribute('aria-label', uiMsg('展开中间 {0} 层：{1}', path.length - 2, more.title));
           more.onclick = () => {
             expandedCrumbPath = pathKey;
             updateResultBar(relatedDirectoryCount);
@@ -1672,26 +1673,26 @@ export function updateResultBar(relatedDirectoryCount = 0) {
   count.className = searchHead ? 'search-head-count' : 'result-count';
   if (searching) {
     const scope = state.favoritesView ? '收藏内' : '本书';
-    const relatedLabel = relatedDirectoryCount ? ` · ${relatedDirectoryCount} 个相关目录` : '';
+    const relatedLabel = relatedDirectoryCount ? ` · ${esc(uiCount('{count} 个相关目录', relatedDirectoryCount))}` : '';
     // 关键词和筛选都由条件胶囊呈现，这里不再写一遍
     count.innerHTML = searchHead
-      ? (!n && state.codex?._siteSearchPendingSources ? '搜索中…' : `<b>${n}</b> 条图片结果${relatedLabel}`)
-      : (head && !n ? '搜索中…' : `<b>${n}</b> <span class="result-count-unit">条图片结果</span><span class="result-count-meta"> · ${scope}搜索${relatedLabel}</span>`);
+      ? (!n && state.codex?._siteSearchPendingSources ? uiText('搜索中…') : `<b>${n}</b> ${esc(uiText('条图片结果'))}${relatedLabel}`)
+      : (head && !n ? uiText('搜索中…') : `<b>${n}</b> <span class="result-count-unit">${esc(uiText('条图片结果'))}</span><span class="result-count-meta"> · ${esc(uiText(scope + '搜索'))}${relatedLabel}</span>`);
   } else if (state.favoritesView) {
-    count.innerHTML = `<b>${n}</b> <span class="result-count-unit">条</span><span class="result-count-meta"> · 收藏</span>`;
+    count.innerHTML = ('<b>' + (n) + '</b> <span class="result-count-unit">' + (esc(uiText('条'))) + '</span><span class="result-count-meta"> ' + uiText('· 收藏') + '</span>');
   } else if (activeUpdateFilter()) {
     const filter = activeUpdateFilter();
     const imaged = state.list.filter(hasEntryImage).length;
     count.innerHTML = head
-      ? `${number} <span class="result-count-unit">条</span><span class="result-count-meta"> · ${esc(filter.label)}</span>`
-      : `<b>${n}</b> <span class="result-count-unit">条</span><span class="result-count-meta"> · ${esc(filter.label)} · ${imaged} 已配图</span>`;
+      ? `${number} <span class="result-count-unit">${esc(uiText('条'))}</span><span class="result-count-meta"> · ${esc(filter.label)}</span>`
+      : ('<b>' + (n) + '</b> <span class="result-count-unit">' + (esc(uiText('条'))) + '</span><span class="result-count-meta"> ' + uiMsg('· {0} · {1} 已配图', esc(filter.label), imaged) + '</span>');
   } else if (state.activePath.length) {
-    count.innerHTML = `${number} <span class="result-count-unit">条</span>`;
+    count.innerHTML = `${number} <span class="result-count-unit">${esc(uiText('条'))}</span>`;
   } else {
     count.classList.add('result-root-count');
     count.innerHTML = state.codex?.id === 'community'
-      ? `共 <b>${n}</b> <span class="result-count-unit">${state.communityZone === 'nsfw' ? '组 NSFW 作品' : '组共创作品'}</span>`
-      : `<b>${n}</b> <span class="result-count-unit">条</span>`;
+      ? (uiText('共') + ' <b>' + (n) + '</b> <span class="result-count-unit">' + (state.communityZone === 'nsfw' ? uiText('组 NSFW 作品') : uiText('组共创作品')) + '</span>')
+      : `<b>${n}</b> <span class="result-count-unit">${esc(uiText('条'))}</span>`;
     setRollingNumber(count.querySelector('b'), n, shownResultCount);
     shownResultCount = n;
     box.appendChild(count);
@@ -1719,8 +1720,9 @@ export function updateResultBar(relatedDirectoryCount = 0) {
     hiddenHint.type = 'button';
     hiddenHint.className = 'access-hidden-hint';
     // 外层再包一层：提示本身是 inline-flex，直接放会把「另有 」后面的空格吃掉
-    hiddenHint.innerHTML = `<span><span class="result-wide-only">另有 </span>${hiddenCount} 条受限<span class="result-wide-only">内容</span></span>`;
-    hiddenHint.title = '查看解锁说明';
+    if (isKorean()) hiddenHint.textContent = uiCount('{count} 条受限', hiddenCount);
+    else hiddenHint.innerHTML = ('<span><span class="result-wide-only">' + uiText('另有') + ' </span>' + uiMsg('{0} 条受限', hiddenCount) + '<span class="result-wide-only">' + uiText('内容') + '</span></span>');
+    hiddenHint.title = uiText('查看解锁说明');
     hiddenHint.onclick = showAccessLockedHint;
     box.appendChild(hiddenHint);
   }
@@ -1732,8 +1734,8 @@ export function updateResultBar(relatedDirectoryCount = 0) {
     const lockedHint = document.createElement('button');
     lockedHint.type = 'button';
     lockedHint.className = 'access-hidden-hint search-head-locked';
-    lockedHint.textContent = `${lockedBooks} 本受限法典未纳入搜索`;
-    lockedHint.title = '查看解锁说明';
+    lockedHint.textContent = uiCount('{count} 本受限法典未纳入搜索', lockedBooks);
+    lockedHint.title = uiText('查看解锁说明');
     lockedHint.onclick = showNsfwLockedHint;
     $('#searchFilterSummary')?.after(lockedHint);
   }
@@ -1758,14 +1760,14 @@ function renderHeadStatus() {
     node.classList.toggle('is-failed', failed);
     const text = document.createElement('span');
     text.className = 'book-pending-copy';
-    text.textContent = (partial && node.id === 'bookRest' ? '已显示部分结果，' : '') + (failed ? '其余词条加载失败' : '正在加载其余词条…');
+    text.textContent = (partial && node.id === 'bookRest' ? uiText('已显示部分结果，') : '') + (failed ? uiText('其余词条加载失败') : uiText('正在加载其余词条…'));
     if (!failed) node.append(createLoader());
     node.append(text);
     if (!failed) continue;
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.className = 'bar-btn';
-    retry.textContent = '重新加载';
+    retry.textContent = uiText('重新加载');
     retry.onclick = retryHead;
     node.append(retry);
   }
@@ -1792,50 +1794,50 @@ export function updateEmptyState(n) {
   const q = state.query.trim();
   const updateFilter = activeUpdateFilter();
   const hasFilter = Boolean(updateFilter || state.favoritesView || state.activePath.length || q);
-  let title = '这里还没有词条';
-  let desc = '换个分类或稍后再来看看。';
+  let title = uiText('这里还没有词条');
+  let desc = uiText('换个分类或稍后再来看看。');
   const actions = [];
 
   if (q) {
-    title = state.searchPlan?.isSyntax ? '没有符合条件的筛选结果' : '没有找到匹配词条';
+    title = state.searchPlan?.isSyntax ? uiText('没有符合条件的筛选结果') : uiText('没有找到匹配词条');
     desc = state.siteSearchView
-      ? '试试换个关键词，或切到“本书”只在当前法典里找。'
+      ? uiText('试试换个关键词，或切到“本书”只在当前法典里找。')
       : (state.searchPlan?.isSyntax
-        ? '删掉一两个筛选条件，或加一个普通关键词继续缩小范围。'
-        : '试试换个关键词，或清空搜索回到当前法典。');
-    actions.push({ label: '清空搜索', action: 'clear-search' });
+        ? uiText('删掉一两个筛选条件，或加一个普通关键词继续缩小范围。')
+        : uiText('试试换个关键词，或清空搜索回到当前法典。'));
+    actions.push({ label: uiText('清空搜索'), action: 'clear-search' });
     if (state.siteSearchView && lockedCodexCount() > 0) {
-      desc += ' 部分受限法典尚未解锁，因此没有纳入本次搜索。';
-      actions.push({ label: '查看未解锁范围', action: 'access-hint' });
+      desc += (' ' + uiText('部分受限法典尚未解锁，因此没有纳入本次搜索。'));
+      actions.push({ label: uiText('查看未解锁范围'), action: 'access-hint' });
     }
   } else if (state.favoritesView && !state.activePath.length) {
-    title = '收藏夹还是空的';
-    desc = '逛任意法典时点卡片右上角的星标，收藏就会集中到这里。';
+    title = uiText('收藏夹还是空的');
+    desc = uiText('逛任意法典时点卡片右上角的星标，收藏就会集中到这里。');
   } else if (updateFilter) {
-    title = state.activePath.length ? `这个分类没有${updateFilter.label}` : `${updateFilter.label}暂无可显示词条`;
+    title = state.activePath.length ? uiMsg('这个分类没有{0}', updateFilter.label) : uiMsg('{0}暂无可显示词条', updateFilter.label);
     desc = state.activePath.length
-      ? `可以查看全书的${updateFilter.label}，或从上方分类继续筛选。`
-      : `退出${updateFilter.label}筛选后，可以继续浏览全部词条。`;
+      ? uiMsg('可以查看全书的{0}，或从上方分类继续筛选。', updateFilter.label)
+      : uiMsg('退出{0}筛选后，可以继续浏览全部词条。', updateFilter.label);
     actions.push(state.activePath.length
-      ? { label: '查看全书更新', action: 'show-all-updates' }
-      : { label: '退出更新筛选', action: 'exit-update-filter' });
+      ? { label: uiText('查看全书更新'), action: 'show-all-updates' }
+      : { label: uiText('退出更新筛选'), action: 'exit-update-filter' });
   } else if (state.activePath.length) {
-    title = '这个分类还没有词条';
-    desc = '可以返回全部，或从上方横向分类继续逛。';
-    actions.push({ label: '返回全部', action: 'show-all' });
+    title = uiText('这个分类还没有词条');
+    desc = uiText('可以返回全部，或从上方横向分类继续逛。');
+    actions.push({ label: uiText('返回全部'), action: 'show-all' });
   } else if (state.codex?.id === 'community' && !state.favoritesView && !state.siteSearchView) {
     const allLocked = accessHiddenCount() > 0 && !state.codex.entries.some(e => !isEntryAccessBlocked(e));
     if (allLocked) {
-      title = '当前无可浏览的共创作品';
-      desc = '现有共创作品属于分级受限内容，开启对应权限后即可浏览。';
-      actions.push({ label: '查看解锁说明', action: 'access-hint' });
+      title = uiText('当前无可浏览的共创作品');
+      desc = uiText('现有共创作品属于分级受限内容，开启对应权限后即可浏览。');
+      actions.push({ label: uiText('查看解锁说明'), action: 'access-hint' });
     } else {
-      title = '当前筛选下还没有作品';
+      title = uiText('当前筛选下还没有作品');
       desc = '';
-      actions.push({ label: '查看全部作品', hubReset: true });
+      actions.push({ label: uiText('查看全部作品'), hubReset: true });
     }
   } else if (!hasFilter) {
-    desc = '当前法典暂未提供可显示的词条数据。';
+    desc = uiText('当前法典暂未提供可显示的词条数据。');
   }
 
   empty.innerHTML =
@@ -1882,12 +1884,12 @@ export function handleEmptyAction(action) {
 export function randomExplore() {
   if (!state.codex) return;
   if (!state.list.length) {
-    toast(state.codex._head && state.codex._head.status !== 'failed' ? '正在加载其余词条…' : '当前结果为空，换个筛选再试试', '!');
+    toast(state.codex._head && state.codex._head.status !== 'failed' ? uiText('正在加载其余词条…') : uiText('当前结果为空，换个筛选再试试'), '!');
     return;
   }
   const candidates = state.list.filter(hasEntryImage);
   if (!candidates.length) {
-    toast('当前筛选下没有可随机探索的配图词条', '!');
+    toast(uiText('当前筛选下没有可随机探索的配图词条'), '!');
     return;
   }
   const recent = new Set(state.recentRandomIds);
@@ -1923,7 +1925,7 @@ export function openRandomEntry(entry) {
     const node = index >= 0 ? state.nodes.get(index) : null;
     const img = node?.querySelector('.card-img');
     codexUiActions.openLightbox(entry, 0, img || null);
-    toast(`随机到了：${entry.title}`, '');
+    toast(uiMsg('随机到了：{0}', entry.title), '');
   });
 }
 
@@ -1964,7 +1966,7 @@ function wishCountHTML() {
 
 /* 第一次画出生日入口时才读总数、挂监听（模块加载时不碰 document，测试里也能裸导入）。
    之后每 30 秒的刷新只在横幅生日签或选择器里那颗按钮露在视口里时才读。 */
-let watchingWishes = false;
+let watchingWishes = false, birthdayWall;
 const wishEntryOnScreen = () => [...document.querySelectorAll('.banner-bday, .bd-wish')].some(el => {
   const r = el.getBoundingClientRect();
   return r.width > 0 && r.bottom > 0 && r.top < window.innerHeight;
@@ -1974,7 +1976,11 @@ function watchWishes() {
   watchingWishes = true;
   document.addEventListener('birthday:wishes', updateWishCounts);
   watchWishVisibility(wishEntryOnScreen);
-  void loadBirthdayWall();
+  // 未启用生日活动时无需请求贺卡或活动文案。墙状态返回后才显示入口。
+  void import('./birthday-wall.js').then(module => {
+    birthdayWall = module;
+    return module.loadBirthdayWall();
+  }).catch(error => console.warn('[birthday] 贺卡暂不可用', error));
 }
 
 function updateWishCounts(ev) {
@@ -2023,18 +2029,18 @@ function fillBanner(banner, c, { pending = false } = {}) {
   const original = codexOriginalInfo(c);
   const originalPill = document.body.classList.contains('local-edition') ? '' : exampleLabel ?
     `<span class="data-pill model-example" title="${esc(original.detail || original.label)}">${esc(exampleLabel)}</span>` :
-    `<span class="data-pill ${c.hasOriginal || original.detail ? 'has-orig' : 'no-orig'}"${original.detail ? ` title="${esc(original.detail)}"` : ''}>${original.label}</span>`;
+    `<span class="data-pill ${c.hasOriginal || original.detail ? 'has-orig' : 'no-orig'}"${original.detail ? ` title="${esc(original.detail)}"` : ''}>${esc(uiText(original.label))}</span>`;
   const home = authorHomepage(c);
   // 卷号与分类色同选择器四卷：cat-* 类取 styles.css 里那套由强调色转色相的分类辅助色
   const typeIndex = Math.max(0, CODEX_TYPES.findIndex(t => t.id === codexType(c)));
   banner.classList.remove(...CODEX_TYPES.map(t => `cat-${t.id}`));
   banner.classList.add(`cat-${CODEX_TYPES[typeIndex].id}`);
-  const head = `<div class="banner-eyebrow"><b>${volumeLabel(typeIndex)}</b><span>${esc(CODEX_TYPES[typeIndex].name)}</span></div>` +
+  const head = `<div class="banner-eyebrow"><b>${esc(volumeLabel(typeIndex))}</b><span>${esc(uiText(CODEX_TYPES[typeIndex].name))}</span></div>` +
     `<div class="banner-title">${esc(c.title)}</div>` +
     (c.author ? `<div class="banner-author" title="${esc(c.author)}">${esc(c.author)}` +
-      `${birthday ? `<button type="button" class="banner-bday" title="送上祝福">生日快乐${wishCountHTML()}</button>` +
-        '<button type="button" class="banner-wall">生日贺卡</button>' : ''}</div>` : '') +
-    `<div class="banner-meta">${c.version ? `<span class="banner-version"><small>版本</small>${esc(c.version)}</span>` : ''}` +
+      `${birthday ? ('<button type="button" class="banner-bday" title="' + uiText('送上祝福') + '">' + uiMsg('生日快乐{0}', wishCountHTML()) + '</button>') +
+        ('<button type="button" class="banner-wall">' + uiText('生日贺卡') + '</button>') : ''}</div>` : '') +
+    `<div class="banner-meta">${c.version ? `<span class="banner-version"><small>${esc(uiText('版本'))}</small>${esc(c.version)}</span>` : ''}` +
     `${originalPill}${home ? renderAuthorHomepage(home) : ''}</div>`;
   banner.innerHTML =
     `<div class="banner-cover${pending ? ' no-enter' : ''}">${cover ? `<img alt=""${codexCoverStyle(c)}>` : ''}</div>` +
@@ -2042,12 +2048,12 @@ function fillBanner(banner, c, { pending = false } = {}) {
     (birthday ? buntingSVG() : '') +
     // 进度行直接挂在横幅下（不进 .banner-info）：字栏入场动画带位移，会临时成为绝对定位的参照，沉底的进度线会跟着跳
     `<div class="banner-progress${pending ? ' is-pending' : ''}"><div class="bp-track"><div class="bp-fill" style="width:${bannerImagedPct(c)}%"></div></div>` +
-    `<span class="bp-text">${pending ? '' : `${c.imagedCount} / ${c.entryCount} 已配图`}</span></div>`;
+    `<span class="bp-text">${pending ? '' : `${c.imagedCount} / ${c.entryCount} ${esc(uiText('已配图'))}`}</span></div>`;
   banner.dataset.identity = c.id;
   if (birthday) {
     watchWishes();
     banner.querySelector('.banner-bday').onclick = () => wishFromBanner(banner);
-    banner.querySelector('.banner-wall').onclick = ev => { void openBirthdayWall(ev.currentTarget, birthdayBookStats()); };
+    banner.querySelector('.banner-wall').onclick = ev => { void birthdayWall?.openBirthdayWall(ev.currentTarget, birthdayBookStats()); };
     if (previousIdentity !== c.id) scheduleBannerCelebration(banner, c.id);
   }
   /* 先绑事件再赋 src，避免缓存命中或小图缺失时漏掉渐显和回退。 */
@@ -2159,14 +2165,14 @@ export function renderCategoryRail({ animate = true, reveal = true, view } = {})
     chip.className = 'rail-chip' + (locked ? ' locked' : '');
     chip.dataset.path = path.join('\u0001');
     chip.setAttribute('aria-disabled', locked ? 'true' : 'false');
-    if (locked) chip.title = NSFW_LOCKED_MESSAGE;
+    if (locked) chip.title = uiText(NSFW_LOCKED_MESSAGE);
     chip.innerHTML = `<span class="rc-dot" style="background:${hue}"></span>${esc(label)}${state.siteSearchView ? '' : `<span class="rc-n">${count}</span>`}`;
     chip.onclick = () => locked ? showNsfwLockedHint() : selectPathByPath(path);
     chip.style.setProperty('--chip-i', String(Math.min(rail.childElementCount, 12)));   // 错峰序号=插入位置，封顶防长尾
     if (!animate) chip.style.animation = 'none';
     rail.appendChild(chip);
   };
-  mkChip('全部', [], view?.visibleCount ?? visibleEntryCount(), 'var(--accent)');
+  mkChip(uiText('全部'), [], view?.visibleCount ?? visibleEntryCount(), 'var(--accent)');
   for (const nd of view?.tree ?? visibleTree()) {
     if (!state.allowR18g && isR18gName(nd.name)) continue;  // 隐藏 R18G/重口 胶囊
     let h = 0;
@@ -2247,9 +2253,9 @@ function authorHomepage(c) {
 
 function renderAuthorHomepage(home) {
   const bili = home.platform === 'bilibili';
-  const title = `在新标签页打开 ${home.name} 的${bili ? ' B 站' : ''}主页`;
+  const title = uiMsg('在新标签页打开 {0} 的{1}主页', home.name, bili ? (' ' + uiText('B 站')) : '');
   return `<a class="banner-home${bili ? ' is-bilibili' : ''}" href="${esc(home.url)}" target="_blank" rel="noopener" title="${esc(title)}" aria-label="${esc(title)}">` +
-    `${bili ? BILIBILI_ICON : EXT_ICON}<span>${bili ? '前往作者B站主页' : '前往作者主页'}</span>${ARROW_ICON}</a>`;
+    `${bili ? BILIBILI_ICON : EXT_ICON}<span>${bili ? uiText('前往作者B站主页') : uiText('前往作者主页')}</span>${ARROW_ICON}</a>`;
 }
 
 function positionBannerPop(pop, banner) {
@@ -2312,8 +2318,8 @@ export function renderBannerAbout(c, banner) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'banner-about-btn';
-  btn.title = '关于本法典';
-  btn.setAttribute('aria-label', '关于本法典');
+  btn.title = uiText('关于本法典');
+  btn.setAttribute('aria-label', uiText('关于本法典'));
   btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.25"/><path d="M12 11v4.5"/><path d="M12 8.25h.01"/></svg>';
 
   const pop = document.createElement('div');
@@ -2322,18 +2328,18 @@ export function renderBannerAbout(c, banner) {
 
   const typeMeta = CODEX_TYPES.find(t => t.id === codexType(c)) || CODEX_TYPES[0];
   const original = codexOriginalInfo(c);
-  const origShort = [original.detail, c.exampleModel && `例图由 ${c.exampleModel} 生成`].filter(Boolean).join(' · ');
+  const origShort = [original.detail, c.exampleModel && uiMsg('例图由 {0} 生成', c.exampleModel)].filter(Boolean).join(' · ');
   const validLinks = safeExternalLinks(links);
   const homeLinks = contributors
     .map(p => contributorHomepage(p))
     .filter(Boolean)
-    .map(h => ({ label: `${h.name}${h.platform === 'bilibili' ? ' · B 站主页' : ' · 主页'}`, url: h.url, bili: h.platform === 'bilibili' }));
+    .map(h => ({ label: `${h.name}${h.platform === 'bilibili' ? (' ' + uiText('· B 站主页')) : (' ' + uiText('· 主页'))}`, url: h.url, bili: h.platform === 'bilibili' }));
   const quickLinks = [...homeLinks, ...validLinks].slice(0, 2);
 
   let html =
     `<div class="bp-head">` +
-      `<span class="bp-tag is-type">${esc(typeMeta.name)}</span>` +
-      `<span class="bp-tag">${original.label}</span>` +
+      `<span class="bp-tag is-type">${esc(uiText(typeMeta.name))}</span>` +
+      `<span class="bp-tag">${esc(uiText(original.label))}</span>` +
       (c.version ? `<span class="bp-ver">${esc(c.version)}</span>` : '') +
     `</div>` +
     `<div class="bp-summary">` +
@@ -2341,14 +2347,14 @@ export function renderBannerAbout(c, banner) {
       (origShort ? `<div class="bp-note">${esc(origShort)}</div>` : '') +
     `</div>`;
   if (c.dataNotice) {
-    html += `<div class="bp-warn">${esc(c.dataNotice)}</div>`;
+    html += `<div class="bp-warn">${esc(codexStatusTitle(c))}</div>`;
   }
   if (quickLinks.length) {
     html += `<div class="bp-links">${quickLinks.map(l =>
       `<a class="bp-link${l.bili ? ' is-bilibili' : ''}" href="${esc(l.url)}" target="_blank" rel="noopener"><span>${esc(l.label || l.url)}</span>${EXT_ICON}</a>`
     ).join('')}</div>`;
   }
-  const archiveHint = contributors.length > 2 ? `查看完整档案 · ${contributors.length} 位贡献者` : '查看完整档案';
+  const archiveHint = contributors.length > 2 ? uiMsg('查看完整档案 · {0} 位贡献者', contributors.length) : uiText('查看完整档案');
   html += `<button class="bp-archive ui-press" type="button"><span>${esc(archiveHint)}</span>${ARROW_ICON}</button>`;
 
   pop.innerHTML = html;
@@ -2383,27 +2389,27 @@ function normalizeArchiveDuty(raw) {
   const text = String(raw || '').trim();
   if (!text) return '';
   if (/CC\s*BY/i.test(text)) return 'CC BY 4.0';
-  if (/原作者/.test(text)) return text.includes('维护') ? '原作者 · 维护' : (text.includes('编撰') ? '原作者 · 编撰' : '原作者');
-  if (/原图/.test(text) && /参数/.test(text)) return '原图 · 参数';
-  if (/原图/.test(text) && /标签/.test(text)) return '标签 · 原图';
-  if (/原图/.test(text)) return '原图提供';
-  if (/词条整理/.test(text) && /配图/.test(text)) return '词条 · 配图';
-  if (/素材收集/.test(text) && /配图/.test(text)) return '素材 · 配图';
-  if (/标签/.test(text) && /配图/.test(text)) return '标签 · 配图';
-  if (/标签整理/.test(text) && /例图/.test(text)) return '整理 · 例图';
-  if (/提示词/.test(text) && /例图/.test(text)) return '提示词 · 例图';
-  if (/配图数据提供/.test(text)) return '配图提供';
-  if (/整理者/.test(text)) return '整理者';
-  if (/图包整理/.test(text)) return '图包整理';
-  if (/素材来源/.test(text)) return '素材来源';
+  if (/原作者/.test(text)) return text.includes('维护') ? uiText('原作者 · 维护') : (text.includes('编撰') ? uiText('原作者 · 编撰') : uiText('原作者'));
+  if (/原图/.test(text) && /参数/.test(text)) return uiText('原图 · 参数');
+  if (/原图/.test(text) && /标签/.test(text)) return uiText('标签 · 原图');
+  if (/原图/.test(text)) return uiText('原图提供');
+  if (/词条整理/.test(text) && /配图/.test(text)) return uiText('词条 · 配图');
+  if (/素材收集/.test(text) && /配图/.test(text)) return uiText('素材 · 配图');
+  if (/标签/.test(text) && /配图/.test(text)) return uiText('标签 · 配图');
+  if (/标签整理/.test(text) && /例图/.test(text)) return uiText('整理 · 例图');
+  if (/提示词/.test(text) && /例图/.test(text)) return uiText('提示词 · 例图');
+  if (/配图数据提供/.test(text)) return uiText('配图提供');
+  if (/整理者/.test(text)) return uiText('整理者');
+  if (/图包整理/.test(text)) return uiText('图包整理');
+  if (/素材来源/.test(text)) return uiText('素材来源');
   return text.replace(/\s*\/\s*/g, ' · ');
 }
 
 function formatArchiveAuthors(authorStr) {
   const names = String(authorStr || '').split(/\s*\/\s*/).map(s => s.trim()).filter(Boolean);
-  if (!names.length) return '社区整理';
+  if (!names.length) return uiText('社区整理');
   if (names.length <= 3) return names.join('、');
-  return `${names.slice(0, 3).join('、')} 等 ${names.length} 位作者`;
+  return uiMsg('{0} 等 {1} 位作者', names.slice(0, 3).join('、'), names.length);
 }
 
 function buildArchiveSourcesAndContribs(c) {
@@ -2462,23 +2468,23 @@ export function renderCodexArchive() {
   const batches = updateFilterDefinitions(c);
 
   const entrySub = pct === 100
-    ? '全部已配图'
-    : `已配图 ${c.imagedCount.toLocaleString()} · ${pct}%`;
+    ? uiText('全部已配图')
+    : uiMsg('已配图 {0} · {1}%', c.imagedCount.toLocaleString(), pct);
   const isExternalVer = c.version === '外部源';
-  const verVal = isExternalVer ? '外部同步' : (c.version || '未标注');
+  const verVal = isExternalVer ? uiText('外部同步') : (c.version || uiText('未标注'));
   const verSub = isExternalVer
-    ? '实时拉取外部源'
-    : (batches.length > 1 ? `累计 ${batches.length} 期更新` : '当前收录版本');
+    ? uiText('实时拉取外部源')
+    : (batches.length > 1 ? uiMsg('累计 {0} 期更新', batches.length) : uiText('当前收录版本'));
 
   const metrics = [
-    ['收录词条', `${c.entryCount.toLocaleString()} 条`, entrySub],
-    ['最近更新', verVal, verSub],
-    ['例图', original.label],
+    [uiText('收录词条'), uiMsg('{0} 条', c.entryCount.toLocaleString()), entrySub],
+    [uiText('最近更新'), verVal, verSub],
+    [uiText('例图'), original.label],
   ];
 
   const alerts = [];
-  if (c.dataNotice) alerts.push(['状态说明', c.dataNotice]);
-  if (c.dataError) alerts.push(['加载提示', c.dataError]);
+  if (c.dataNotice) alerts.push([uiText('状态说明'), codexStatusTitle(c)]);
+  if (c.dataError) alerts.push([uiText('加载提示'), c.dataError]);
 
   const { contribs, standaloneSources } = buildArchiveSourcesAndContribs(c);
   const contribGridClass = contribs.length <= 1 ? ' is-single' : '';
@@ -2489,7 +2495,7 @@ export function renderCodexArchive() {
       (cover ? `<div class="archive-cover"><img src="${esc(cover)}" alt=""${codexCoverStyle(c)}></div>` : '') +
       `<div class="archive-hero-main">` +
         `<div class="archive-eyebrow">` +
-          `<span class="archive-tag is-type">${esc(typeMeta.name)}</span>` +
+          `<span class="archive-tag is-type">${esc(uiText(typeMeta.name))}</span>` +
           (c.exampleModel ? `<span class="archive-tag">${esc(c.exampleModel)}</span>` : '') +
           (c.nsfw ? `<span class="archive-tag is-nsfw">18+</span>` : '') +
         `</div>` +
@@ -2504,11 +2510,11 @@ export function renderCodexArchive() {
     (alerts.length ? `<div class="archive-alerts">${alerts.map(([k, v]) =>
       `<div class="archive-alert"><b>${esc(k)}</b><span>${esc(v)}</span></div>`
     ).join('')}</div>` : '') +
-    (standaloneSources.length ? `<div class="archive-section"><h3>收录来源</h3><ul class="archive-source-list">${standaloneSources.map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>` : '') +
-    (contribs.length ? `<div class="archive-section"><div class="archive-sec-head"><h3>收录与致谢</h3>${contribs.length > 2 ? `<span>共 ${contribs.length} 项</span>` : ''}</div><div class="archive-chips${contribGridClass}">${contribs.map(item => {
+    (standaloneSources.length ? ('<div class="archive-section"><h3>' + uiText('收录来源') + '</h3><ul class="archive-source-list">' + (standaloneSources.map(s => `<li>${esc(s)}</li>`).join('')) + '</ul></div>') : '') +
+    (contribs.length ? ('<div class="archive-section"><div class="archive-sec-head"><h3>' + uiText('收录与致谢') + '</h3>' + (contribs.length > 2 ? ('<span>' + uiMsg('共 {0} 项', contribs.length) + '</span>') : '') + '</div><div class="archive-chips' + (contribGridClass) + '">' + (contribs.map(item => {
       const badges = [
         item.duty ? `<span class="ac-duty">${esc(item.duty)}</span>` : '',
-        item.noOrig ? '<span class="ac-noorig">无原图</span>' : '',
+        item.noOrig ? ('<span class="ac-noorig">' + uiText('无原图') + '</span>') : '',
       ].filter(Boolean).join('');
       const inner =
         `<div class="ac-top"><span class="ac-name">${esc(item.name)}${item.home ? ARROW_ICON : ''}</span>${badges ? `<span class="ac-badges">${badges}</span>` : ''}</div>` +
@@ -2516,11 +2522,11 @@ export function renderCodexArchive() {
       return item.home
         ? `<a class="archive-contrib is-link${item.home.platform === 'bilibili' ? ' is-bilibili' : ''}" href="${esc(item.home.url)}" target="_blank" rel="noopener">${inner}</a>`
         : `<div class="archive-contrib">${inner}</div>`;
-    }).join('')}</div></div>` : '') +
-    (links.length ? `<div class="archive-section"><h3>相关链接</h3><div class="archive-links${links.length === 1 ? ' is-single' : ''}">${links.map(l => `<a class="archive-link" href="${esc(l.url)}" target="_blank" rel="noopener"><span>${esc(l.label || l.url)}</span>${EXT_ICON}</a>`).join('')}</div></div>` : '') +
+    }).join('')) + '</div></div>') : '') +
+    (links.length ? ('<div class="archive-section"><h3>' + uiText('相关链接') + '</h3><div class="archive-links' + (links.length === 1 ? ' is-single' : '') + '">' + (links.map(l => `<a class="archive-link" href="${esc(l.url)}" target="_blank" rel="noopener"><span>${esc(l.label || l.url)}</span>${EXT_ICON}</a>`).join('')) + '</div></div>') : '') +
     `<footer class="archive-foot">` +
-      `<p>词条与例图版权归原作者所有，本站仅作整理与索引。</p>` +
-      `<div class="archive-meta-line"><span>数据源：${esc(codexStatusLabel(c))}</span>${dataSourceUrl ? `<a href="${esc(dataSourceUrl)}" target="_blank" rel="noopener">查看源地址</a>` : ''}</div>` +
+      ('<p>' + uiText('词条与例图版权归原作者所有，本站仅作整理与索引。') + '</p>') +
+      ('<div class="archive-meta-line"><span>' + uiMsg('数据源：{0}', esc(uiText(codexStatusLabel(c)))) + '</span>' + (dataSourceUrl ? ('<a href="' + (esc(dataSourceUrl)) + '" target="_blank" rel="noopener">' + uiText('查看源地址') + '</a>') : '') + '</div>') +
     `</footer>`;
 }
 
@@ -2533,7 +2539,7 @@ export function normalizeAboutGroup(raw) {
   const desc = String(raw.desc || '').trim();
   const url = safeHttpUrl(raw.url) || '';
   if (!number && !url) return null;
-  return { name: name || 'QQ 交流群', number, desc, url };
+  return { name: name || uiText('QQ 交流群'), number, desc, url };
 }
 
 let tipIndex = 0;
@@ -2552,20 +2558,20 @@ export function resolveAboutTips(about = {}, {
     : desktopTips.map(line => {
       const text = String(line || '');
       if (text.includes('电脑上单击卡片')) {
-        return '点按卡片直接打开详情，可一键复制整条提示词，也能点选单个标签按需挑词复制。';
+        return uiText('点按卡片直接打开详情，可一键复制整条提示词，也能点选单个标签按需挑词复制。');
       }
       if (text.includes('拖进 NovelAI')) {
-        return '有原图的词条可在详情里保存原图；在「更多 → 读图查参数」里选图就能直接解析生成参数。';
+        return uiText('有原图的词条可在详情里保存原图；在「更多 → 读图查参数」里选图就能直接解析生成参数。');
       }
       if (text.includes('取件码') && !text.includes('云同步')) {
-        return '收藏保存在当前浏览器；换设备或清缓存前，可在收藏页登录云同步或用「取件码」迁移。';
+        return uiText('收藏保存在当前浏览器；换设备或清缓存前，可在收藏页登录云同步或用「取件码」迁移。');
       }
       return text;
     });
   if (!phone && coarse && !cardZoom) {
     return rawTouch.map(line => (
       String(line || '').startsWith('点按卡片直接打开详情')
-        ? '点按卡片复制提示词，点封面右上角放大镜可开详情挑词复制；在「设置」里也可改成点卡直接放大。'
+        ? uiText('点按卡片复制提示词，点封面右上角放大镜可开详情挑词复制；在「设置」里也可改成点卡直接放大。')
         : line
     ));
   }
@@ -2586,17 +2592,17 @@ export function setupAbout() {
     phone: Boolean(phoneMedia?.matches),
     coarse: Boolean(coarseMedia?.matches),
     cardZoom: Boolean(state.cardZoom),
-  });
+  }).map(tip => uiText(tip));
   let tips = activeTips();
   const group = localEdition ? null : normalizeAboutGroup(about.group);
 
   const intro = $('#aboutIntro');
-  if (intro) intro.textContent = about.intro || '';
+  if (intro) intro.textContent = uiText(about.intro) || '';
 
   const groupMenuBtn = $('#groupMenuBtn');
   const groupMenuSub = $('#groupMenuSub');
   if (groupMenuBtn) groupMenuBtn.hidden = !group;
-  if (groupMenuSub) groupMenuSub.textContent = group ? (group.number ? `群号 ${group.number}` : group.name) : '';
+  if (groupMenuSub) groupMenuSub.textContent = group ? (group.number ? uiMsg('群号 {0}', group.number) : group.name) : '';
 
   const aboutGroupSection = $('#aboutGroupSection');
   const aboutGroupName = $('#aboutGroupName');
@@ -2605,7 +2611,7 @@ export function setupAbout() {
   if (aboutGroupName) aboutGroupName.textContent = group ? group.name : '';
   if (aboutGroupMeta) {
     aboutGroupMeta.textContent = group
-      ? [group.number ? `QQ 群 ${group.number}` : '', group.desc].filter(Boolean).join(' · ')
+      ? [group.number ? uiMsg('QQ 群 {0}', group.number) : '', uiText(group.desc)].filter(Boolean).join(' · ')
       : '';
   }
 
@@ -2614,9 +2620,9 @@ export function setupAbout() {
   const groupNumberBox = $('#groupNumberBox');
   const groupNumberValue = $('#groupNumberValue');
   const groupJoinLink = $('#groupJoinLink');
-  if (groupTitle) groupTitle.textContent = group ? group.name : 'QQ 交流群';
+  if (groupTitle) groupTitle.textContent = group ? group.name : uiText('QQ 交流群');
   if (groupDesc) {
-    groupDesc.textContent = group?.desc || '';
+    groupDesc.textContent = uiText(group?.desc) || '';
     groupDesc.hidden = !group?.desc;
   }
   if (groupNumberBox) groupNumberBox.hidden = !group?.number;
@@ -2644,8 +2650,8 @@ export function setupAbout() {
       el.className = 'about-link';
       if (real) { el.href = url; el.target = '_blank'; el.rel = 'noopener'; }
       el.innerHTML =
-        `<span class="al-text"><span class="al-label">${esc(l.label)}</span>` +
-        `<span class="al-desc">${esc(l.desc || (real ? url : '链接待补充'))}</span></span>` +
+        `<span class="al-text"><span class="al-label">${esc(uiText(l.label))}</span>` +
+        `<span class="al-desc">${esc(uiText(l.desc) || (real ? url : uiText('链接待补充')))}</span></span>` +
         (real ? `<span class="al-ext">${EXT_ICON}</span>` : '');
       linkBox.appendChild(el);
     }

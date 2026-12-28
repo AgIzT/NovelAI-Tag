@@ -1,5 +1,5 @@
 <script>
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
+const dateFormat = new Intl.DateTimeFormat(globalThis.document?.documentElement?.lang === 'ko' ? 'ko-KR' : 'zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
 
 function publicDate(value) {
   const date = new Date(Number(value));
@@ -12,7 +12,7 @@ function publicDate(value) {
 import { computed, ref } from 'vue';
 import { feedbackProgressMeta, feedbackProgressFlow, isFeedbackProgressClosed } from '@site/app/feedback-progress.js';
 
-const props = defineProps({ item: Object, owned: Boolean });
+const props = defineProps({ item: Object, owned: Boolean, tr: Function });
 const expanded = ref(false);
 const progress = computed(() => feedbackProgressMeta(props.item.progressStatus));
 const flow = computed(() => feedbackProgressFlow(props.item.progressStatus));
@@ -53,27 +53,27 @@ function publicProgressTone(status) {
   <details class="feedback-public-card" :class="{ 'is-owned': owned }" @toggle="expanded = $event.currentTarget.open">
     <summary>
       <span class="feedback-public-card-top">
-        <span class="feedback-public-type">{{ item.typeLabel || item.type || '反馈' }}<b v-if="owned">本设备提交</b></span>
-        <span class="feedback-public-status" :class="publicProgressTone(item.progressStatus)">{{ progress.label }}</span>
+        <span class="feedback-public-type">{{ tr(item.typeLabel || item.type || '反馈') }}<b v-if="owned">{{ tr('本设备提交') }}</b></span>
+        <span class="feedback-public-status" :class="publicProgressTone(item.progressStatus)">{{ tr(progress.label) }}</span>
       </span>
-      <span class="feedback-public-description">{{ item.description || '无反馈内容' }}</span>
+      <span class="feedback-public-description">{{ item.description || tr('无反馈内容') }}</span>
       <span class="feedback-public-card-meta">
         <span v-if="context">{{ context }}</span>
-        <time :datetime="updated.iso">更新于 {{ updated.label }}</time>
+        <time :datetime="updated.iso">{{ tr('更新于') }} {{ tr(updated.label) }}</time>
       </span>
     </summary>
     <div v-if="expanded" class="feedback-public-card-body">
-      <ol v-if="flow" class="feedback-flow" aria-label="处理进度">
+      <ol v-if="flow" class="feedback-flow" :aria-label="tr('处理进度')">
         <li v-for="(step, index) in flow.steps" :key="step.key" :class="stepClass(index)">
-          <span class="feedback-flow-dot" aria-hidden="true"></span><span class="feedback-flow-label">{{ step.label }}</span>
+          <span class="feedback-flow-dot" aria-hidden="true"></span><span class="feedback-flow-label">{{ tr(step.label) }}</span>
         </li>
       </ol>
-      <p v-if="progress.description" class="feedback-public-progress-copy">{{ progress.description }}</p>
-      <div v-if="item.adminReply" class="feedback-public-reply"><b>维护者回复</b><p>{{ item.adminReply }}</p></div>
+      <p v-if="progress.description" class="feedback-public-progress-copy">{{ tr(progress.description) }}</p>
+      <div v-if="item.adminReply" class="feedback-public-reply"><b>{{ tr('维护者回复') }}</b><p>{{ item.adminReply }}</p></div>
       <div v-else-if="isFeedbackProgressClosed(item.progressStatus)" class="feedback-public-reply is-empty">
-        <b>维护者回复</b><p>已结案，维护者暂未留下公开说明。</p>
+        <b>{{ tr('维护者回复') }}</b><p>{{ tr('已结案，维护者暂未留下公开说明。') }}</p>
       </div>
-      <small>反馈提交于 {{ publicDate(item.createdAt).label }}</small>
+      <small>{{ tr('反馈提交于') }} {{ tr(publicDate(item.createdAt).label) }}</small>
     </div>
   </details>
 </template>

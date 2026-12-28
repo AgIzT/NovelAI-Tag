@@ -5,7 +5,7 @@ import { isFeedbackProgressClosed } from '@site/app/feedback-progress.js';
 import ReportForm from './ReportForm.vue';
 import ProgressCard from './ProgressCard.vue';
 
-const props = defineProps({ session: Object, progress: Object });
+const props = defineProps({ session: Object, progress: Object, tr: Function });
 const submitTab = ref(null);
 const progressTab = ref(null);
 const progressView = ref(null);
@@ -78,49 +78,49 @@ const list = computed(() => {
 </script>
 
 <template>
-  <div class="seg-tabs feedback-tabs" role="tablist" aria-label="反馈功能"
+  <div class="seg-tabs feedback-tabs" role="tablist" :aria-label="tr('反馈功能')"
     :style="{ '--seg-index': tab === 'progress' ? 1 : 0 }" @keydown="navigate">
     <button id="feedbackSubmitTab" ref="submitTab" class="feedback-tab" type="button" role="tab"
       :aria-selected="tab === 'submit'" aria-controls="feedbackSubmitView" :tabindex="tab === 'submit' ? 0 : -1"
-      data-feedback-tab="submit" @click="select('submit')">提交反馈</button>
+      data-feedback-tab="submit" @click="select('submit')">{{ tr('提交反馈') }}</button>
     <button id="feedbackProgressTab" ref="progressTab" class="feedback-tab" type="button" role="tab"
       :aria-selected="tab === 'progress'" aria-controls="feedbackProgressView" :tabindex="tab === 'progress' ? 0 : -1"
-      data-feedback-tab="progress" :title="counts.all ? `已公开 ${counts.all} 条 · 已结案 ${counts.closed} 条` : undefined"
-      @click="select('progress')">处理进度 <span id="feedbackPublicCount" :hidden="!counts.all">{{ counts.all ? counts.closed + '/' + counts.all : '' }}</span></button>
+      data-feedback-tab="progress" :title="counts.all ? tr('已公开 {all} 条 · 已结案 {closed} 条', counts) : undefined"
+      @click="select('progress')">{{ tr('处理进度') }} <span id="feedbackPublicCount" :hidden="!counts.all">{{ counts.all ? counts.closed + '/' + counts.all : '' }}</span></button>
   </div>
-  <ReportForm :key="session.id" :session="session" @accepted="readOwned" />
+  <ReportForm :key="session.id" :session="session" :tr="tr" @accepted="readOwned" />
   <section id="feedbackProgressView" ref="progressView" class="feedback-tab-panel feedback-progress-view" role="tabpanel"
     aria-labelledby="feedbackProgressTab" :hidden="tab !== 'progress'">
     <div class="feedback-progress-intro">
       <div>
-        <b>公开处理进度</b>
-        <span>这里只展示由维护者确认公开的反馈、处理进度和回复。</span>
+        <b>{{ tr('公开处理进度') }}</b>
+        <span>{{ tr('这里只展示由维护者确认公开的反馈、处理进度和回复。') }}</span>
       </div>
-      <button id="feedbackProgressRefresh" type="button" aria-label="刷新处理进度" title="刷新处理进度"
+      <button id="feedbackProgressRefresh" type="button" :aria-label="tr('刷新处理进度')" :title="tr('刷新处理进度')"
         :disabled="loading" :aria-busy="loading || undefined" @click="session.refresh"><span aria-hidden="true">↻</span></button>
     </div>
-    <div class="feedback-progress-filters" role="group" aria-label="筛选处理进度">
+    <div class="feedback-progress-filters" role="group" :aria-label="tr('筛选处理进度')">
       <button v-for="(label, key) in filters" :key="key" type="button" :data-feedback-filter="key"
         :aria-pressed="filter === key" @click="filter = key">
-        <span>{{ label }}</span><b :data-filter-count="key" :hidden="!counts.all">{{ counts[key] }}</b>
+        <span>{{ tr(label) }}</span><b :data-filter-count="key" :hidden="!counts.all">{{ counts[key] }}</b>
       </button>
     </div>
     <div id="feedbackPublicList" class="feedback-public-list" aria-live="polite" :aria-busy="loading || undefined">
       <div v-if="loading" class="feedback-public-state is-loading">
-        <span class="ui-loader" aria-hidden="true"></span><span>正在加载公开处理进度…</span>
+        <span class="ui-loader" aria-hidden="true"></span><span>{{ tr('正在加载公开处理进度…') }}</span>
       </div>
       <div v-else-if="progress.phase === 'error'" class="feedback-public-state is-error">
-        <b>处理进度加载失败</b><span>点「重新加载」重试。</span>
-        <button type="button" data-feedback-retry @click="session.refresh">重新加载</button>
+        <b>{{ tr('处理进度加载失败') }}</b><span>{{ tr('点「重新加载」重试。') }}</span>
+        <button type="button" data-feedback-retry @click="session.refresh">{{ tr('重新加载') }}</button>
       </div>
       <template v-else-if="visited">
         <div v-if="!list.items.length" class="feedback-public-state">
-          {{ counts.all ? '当前筛选下没有公开反馈。' : '还没有公开反馈。由维护者确认公开后，会显示在这里。' }}
-          <small v-if="owned.size">本设备提交过 {{ owned.size }} 条，其中 {{ list.publicCount }} 条已公开。</small>
+          {{ tr(counts.all ? '当前筛选下没有公开反馈。' : '还没有公开反馈。由维护者确认公开后，会显示在这里。') }}
+          <small v-if="owned.size">{{ tr('本设备提交过 {n} 条，其中 {m} 条已公开。', { n: owned.size, m: list.publicCount }) }}</small>
         </div>
         <template v-else>
-          <div v-if="owned.size" class="feedback-public-owned-summary">本设备提交过 {{ owned.size }} 条，其中 {{ list.publicCount }} 条已公开；记录仅保存在当前浏览器。</div>
-          <ProgressCard v-for="item in list.items" :key="item.id" :item="item" :owned="owned.has(String(item.id))" />
+          <div v-if="owned.size" class="feedback-public-owned-summary">{{ tr('本设备提交过 {n} 条，其中 {m} 条已公开。', { n: owned.size, m: list.publicCount }) }} {{ tr('记录仅保存在当前浏览器。') }}</div>
+          <ProgressCard v-for="item in list.items" :key="item.id" :item="item" :tr="tr" :owned="owned.has(String(item.id))" />
         </template>
       </template>
     </div>

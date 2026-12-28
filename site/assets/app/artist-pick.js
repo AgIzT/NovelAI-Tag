@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 /* 挑画师：侧栏「单画师词典」下面的分法开关（画风 / post），以及画师墙上的多选、底部操作条与「只看所选」。
    这面墙怎么排一直由侧栏目录决定，所以排序不做成结果栏里的开关，而是目录的另一种分法：换分法时目录和墙一起换。
    不另存一份名单：复制照常进中转站素材，加入方案交给中转站，调权重也在那边。
@@ -195,8 +196,8 @@ function endPicking({ silent = false } = {}) {
   if (silent) { syncCards(); renderBar(); return; }
   refreshAll({ list: wasOnly });
   if (offerRestore) {
-    toast(`已退出多选，清空 ${kept.size} 位`, '✓', {
-      label: '恢复',
+    toast(uiMsg('已退出多选，清空 {0} 位', kept.size), '✓', {
+      label: uiText('恢复'),
       duration: 6_000,
       onClick: () => {
         if (!pickScope() || state.artistPicking) return;
@@ -229,10 +230,10 @@ export function renderArtistDivisionSwitch(nav) {
   const current = artistDivision(state.codex);
   const line = element('div', 'tree-division');
   line.setAttribute('role', 'group');
-  line.setAttribute('aria-label', '单画师词典的分法');
-  line.append(element('span', 'tree-division-label', '按'));
+  line.setAttribute('aria-label', uiText('单画师词典的分法'));
+  line.append(element('span', 'tree-division-label', uiText('按')));
   for (const mode of ARTIST_DIVISIONS) {
-    const node = button(DIVISION_LABELS[mode], 'tree-division-btn', event => {
+    const node = button(uiText(DIVISION_LABELS[mode]), 'tree-division-btn', event => {
       event.stopPropagation();
       if (mode === artistDivision(state.codex)) return;
       actions.changeDivision(mode);
@@ -260,8 +261,8 @@ export function renderArtistDivisionSwitch(nav) {
 /* ---------- 结果栏里的控件 ---------- */
 
 function buildControls(root) {
-  const toggle = button('多选', 'bar-btn artist-pick-toggle', () => (state.artistPicking ? endPicking() : beginPicking()));
-  toggle.title = '按住 Ctrl 或 ⌘ 点卡片，也能从那一张开始多选';
+  const toggle = button(uiText('多选'), 'bar-btn artist-pick-toggle', () => (state.artistPicking ? endPicking() : beginPicking()));
+  toggle.title = uiText('按住 Ctrl 或 ⌘ 点卡片，也能从那一张开始多选');
   const only = button('', 'bar-btn update-filter-btn artist-pick-only', () => setPickOnly(false));
   only.setAttribute('aria-pressed', 'true');
   root.replaceChildren(toggle, only);
@@ -280,11 +281,11 @@ export function renderArtistPickControls() {
   root.hidden = false;
   if (!controls || controls.root !== root) controls = buildControls(root);
   const only = state.artistPickOnly && state.artistPicked.size > 0;
-  controls.toggle.textContent = state.artistPicking ? '完成' : '多选';
+  controls.toggle.textContent = state.artistPicking ? uiText('完成') : uiText('多选');
   controls.toggle.setAttribute('aria-pressed', String(Boolean(state.artistPicking)));
   controls.only.hidden = !only;
-  controls.only.textContent = `只看所选 · ${only ? pickedEntries().length : 0}`;
-  controls.only.title = '退出只看所选';
+  controls.only.textContent = uiMsg('只看所选 · {0}', only ? pickedEntries().length : 0);
+  controls.only.title = uiText('退出只看所选');
 }
 
 /* ---------- 底部操作条 ---------- */
@@ -295,7 +296,7 @@ async function copyPicked(trigger) {
   busy = true; renderBar();
   try {
     const text = entries.map(entry => entryPromptText(entry)).join(', ');
-    const result = await copyText(text, `已复制 ${entries.length} 位画师`, trigger, {
+    const result = await copyText(text, uiMsg('已复制 {0} 位画师', entries.length), trigger, {
       promptCopy: true,
       accessGuard: () => entries.every(available),
     });
@@ -320,11 +321,11 @@ async function addPickedToPlan(trigger) {
       if (await addSourceToPlan(snapshot, { focus: false, allowed: () => available(entry) })) added += 1;
     }
   } catch {
-    toast('未能加入方案，再点一次重试', '!');
+    toast(uiText('未能加入方案，再点一次重试'), '!');
   } finally { busy = false; renderBar(); }
   if (!added || !state.artistPicking || !pickScope()) return;
   unsaved = false;
-  toast(`已加入当前方案：${added} 位画师`);
+  toast(uiMsg('已加入当前方案：{0} 位画师', added));
   openRelayRail(trigger);
 }
 
@@ -338,21 +339,21 @@ function renderBar() {
   if (bar.hidden) { shownPickCount = null; return; }
   const count = pickedEntries().length;
   const focused = bar.contains(document.activeElement) ? document.activeElement.dataset.pickAction : null;
-  const copy = button('复制', 'panel-action favorites-action is-primary', () => copyPicked(copy));
-  const add = button('加入中转站', 'panel-action favorites-action', () => addPickedToPlan(add));
-  const only = button('只看所选', 'panel-action favorites-action', () => setPickOnly(!state.artistPickOnly));
+  const copy = button(uiText('复制'), 'panel-action favorites-action is-primary', () => copyPicked(copy));
+  const add = button(uiText('加入中转站'), 'panel-action favorites-action', () => addPickedToPlan(add));
+  const only = button(uiText('只看所选'), 'panel-action favorites-action', () => setPickOnly(!state.artistPickOnly));
   only.setAttribute('aria-pressed', String(Boolean(state.artistPickOnly)));
   for (const node of [copy, add, only]) {
     node.disabled = !count;
     node.setAttribute('aria-disabled', String(busy || !count));
   }
-  const done = button('完成', 'panel-action favorites-action', () => endPicking());
+  const done = button(uiText('完成'), 'panel-action favorites-action', () => endPicking());
   bar.setAttribute('aria-busy', String(busy));
-  const summary = element('strong', '', count ? '' : state.artistPicked.size ? '所选画师当前已隐藏' : '点卡片选画师');
+  const summary = element('strong', '', count ? '' : state.artistPicked.size ? uiText('所选画师当前已隐藏') : uiText('点卡片选画师'));
   if (count) {
     const number = document.createElement('span');
     setRollingNumber(number, count, shownPickCount);
-    summary.append('已选 ', number, ' 位');
+    summary.append((uiText('已选') + ' '), number, (' ' + uiText('位')));
   }
   shownPickCount = count || null;
   bar.replaceChildren(summary, copy, add, only, done);
@@ -370,7 +371,7 @@ export function setupArtistPick() {
   bar.id = 'artistPickBar';
   bar.hidden = true;
   bar.setAttribute('role', 'region');
-  bar.setAttribute('aria-label', '多选画师');
+  bar.setAttribute('aria-label', uiText('多选画师'));
   document.body.append(bar);
   subscribeContentBlocking(() => {
     if (!state.artistPicking) return;

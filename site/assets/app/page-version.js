@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { toast } from './feedback.js';
 
 /* 网页版本号由 admin-ui/build-site.mjs 写进首页。本地预览读原始模块，没有版本号。 */
@@ -19,7 +20,7 @@ async function pageOutdated() {
 export async function toastLoadFailure(error, fallback) {
   const message = error?.message || '';
   if (INCOMPATIBLE_EXPORT.test(message) || (MODULE_ERROR.test(message) && await pageOutdated().catch(() => false))) {
-    toast('页面与组件版本不匹配，请先保留输入，再刷新页面', '!', { label: '刷新', onClick: () => location.reload(), duration: 10_000 });
+    toast(uiText('页面与组件版本不匹配，请先保留输入，再刷新页面'), '!', { label: uiText('刷新'), onClick: () => location.reload(), duration: 10_000 });
     return;
   }
   if (fallback) toast(fallback, '!');

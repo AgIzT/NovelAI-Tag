@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 /* 法典的「开头」：大书先读几十张卡的一小份（heads/<书>.json）立刻出图，整本随后在后台补齐。
    tools/build_codex_heads.mjs 按各分级的真实显示顺序切出这一份，并带上整本的目录、条数和更新批次计数，
    所以补齐前后目录、数字和已显示的卡片都不变，后面的词条只往下接。
@@ -177,7 +178,7 @@ async function run(current) {
   clearTimeout(current.timer);
   const controller = new AbortController();
   current.controller = controller;
-  const timeout = setTimeout(() => controller.abort(new DOMException('读取整本超时', 'TimeoutError')), ATTEMPT_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(new DOMException(uiText('读取整本超时'), 'TimeoutError')), ATTEMPT_TIMEOUT_MS);
   try {
     const meta = findCodexMeta(current.head.id) || current.head;
     const full = await actions.load(meta, { head: current.head, signal: controller.signal });

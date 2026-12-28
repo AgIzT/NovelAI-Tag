@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 /* 收藏夹界面。来源和权限仍由活词条决定，snap 不参与展示或计数。 */
 import { state } from './state.js';
 import { encodePathCode } from './path-code.js';
@@ -15,7 +16,7 @@ import { bindBackdropDismiss, bindOutsideDismiss, focusFirstIn, trapFocus, confi
 import { createSelectMenu } from './select-menu.js';
 import { registerHistoryLayer, openHistoryLayer, closeHistoryLayer, forgetHistoryLayer, discardHistoryLayer, topHistoryLayerId } from './browser-history.js';
 import { librarySnapshot, commitLibrary, subscribeLibrary, undoFailureMessage } from './favorites-library-store.js';
-import { createFolder, renameFolder, deleteFolder, removeLibraryItems, setFolderMembership, FavoritesLibraryError } from './favorites-library-core.js';
+import { PRESET_FOLDERS, createFolder, renameFolder, deleteFolder, removeLibraryItems, setFolderMembership, FavoritesLibraryError } from './favorites-library-core.js';
 import { favoritesMigrationOffer } from './favorites-origin-migration.js';
 import { accountSlot } from './account-slots.js';
 import { createFavoritesPanels } from './favorites-panels.js';
@@ -129,7 +130,7 @@ function moveOffer() {
   return document.body.classList.contains('local-edition') ? null : favoritesMigrationOffer();
 }
 function moveControls(className = 'panel-action is-primary') {
-  const start = button('找回旧收藏', className);
+  const start = button(uiText('找回旧收藏'), className);
   start.dataset.favoritesMigrationStart = '';
   const feedback = element('p', 'favorites-move-feedback');
   feedback.dataset.favoritesMigrationFeedback = '';
@@ -214,10 +215,15 @@ function inCurrentFolder(index, key, id = state.favFolder) {
 function folderCount(id) {
   return viewIndex().counts.get(id || '') || 0;
 }
+// 只改变预制夹的显示值，保留排序、存储、文件、URL 及用户改名后的原值。
+function folderLabel(folder) {
+  if (!folder) return '';
+  return PRESET_FOLDERS.some(row => row.id === folder.id && row.name === folder.name) ? uiText(folder.name) : folder.name;
+}
 function folderTitle() {
-  if (!state.favFolder) return '全部';
-  if (state.favFolder === '_unsorted') return '未分类';
-  return library().folders.find(folder => folder.id === state.favFolder)?.name || '全部';
+  if (!state.favFolder) return uiText('全部');
+  if (state.favFolder === '_unsorted') return uiText('未分类');
+  return folderLabel(library().folders.find(folder => folder.id === state.favFolder)) || uiText('全部');
 }
 // 同一轮复用同一份库索引和夹、来源、排序选择。先取屏蔽前范围，最后只对可见项排序。
 export function favoriteSelection() {
@@ -265,7 +271,7 @@ export function hasFolderBadge(entry) {
 }
 export function folderBadges(entry) {
   const ids = new Set(viewIndex().itemFolders.get(entryKey(entry)) || []);
-  return folders().filter(folder => ids.has(folder.id)).map(folder => ({ id: folder.id, name: folder.name }));
+  return folders().filter(folder => ids.has(folder.id)).map(folder => ({ id: folder.id, name: folderLabel(folder) }));
 }
 function coverUrl(id) {
   const entry = viewIndex().covers.get(id);
@@ -343,7 +349,7 @@ function folderRow(id, title, system = false) {
   row.append(open);
   if (!system) {
     const more = button('⋯', 'favorites-folder-more ui-press', () => openMenu(id, more));
-    more.setAttribute('aria-label', '管理「' + title + '」');
+    more.setAttribute('aria-label', uiText('管理「') + title + '」');
     more.setAttribute('aria-haspopup', 'menu');
     row.append(more);
     row.addEventListener('dragover', event => {
@@ -394,13 +400,13 @@ export function renderFavoritesRail({ updatingSources = false } = {}) {
   const activeMore = active?.classList.contains('favorites-folder-more');
   const activeCreate = active?.classList.contains('favorites-new-button');
   if (!byId('favoritesMenu').hidden && rail.contains(menuTrigger)) closeMenu();
-  rail.replaceChildren(element('div', 'favorites-section-title', '收藏空间'), folderRow('', '全部', true), folderRow('_unsorted', '未分类', true));
+  rail.replaceChildren(element('div', 'favorites-section-title', uiText('收藏空间')), folderRow('', uiText('全部'), true), folderRow('_unsorted', uiText('未分类'), true));
   const heading = element('div', 'favorites-section-head');
-  heading.append(element('span', 'favorites-section-title', '我的收藏夹'));
-  const create = button('＋ 新建', 'bar-btn favorites-new-button', () => openFolderDialog('', 'create', create));
+  heading.append(element('span', 'favorites-section-title', uiText('我的收藏夹')));
+  const create = button(uiText('＋ 新建'), 'bar-btn favorites-new-button', () => openFolderDialog('', 'create', create));
   heading.append(create);
   rail.append(heading);
-  for (const folder of folders()) rail.append(folderRow(folder.id, folder.name));
+  for (const folder of folders()) rail.append(folderRow(folder.id, folderLabel(folder)));
   rail.scrollTop = scroll;
   if (activeRow !== undefined) {
     const row = [...rail.querySelectorAll('[data-folder-id]')].find(node => node.dataset.folderId === activeRow);
@@ -410,8 +416,8 @@ export function renderFavoritesRail({ updatingSources = false } = {}) {
 }
 function sortSelect() {
   sortMenu = createSelectMenu({
-    label: '收藏排序', value: state.favSort || 'recent', className: 'favorites-sort is-pill',
-    options: [{ value: 'recent', label: '最近收藏' }, { value: 'oldest', label: '最早收藏' }, { value: 'title', label: '按标题' }],
+    label: uiText('收藏排序'), value: state.favSort || 'recent', className: 'favorites-sort is-pill',
+    options: [{ value: 'recent', label: uiText('最近收藏') }, { value: 'oldest', label: uiText('最早收藏') }, { value: 'title', label: uiText('按标题') }],
     onChange: value => { state.favSort = value; routeChanged(); refreshList(); },
   });
   return sortMenu.element;
@@ -440,11 +446,11 @@ function showOrganizeGuide(header, index) {
       '<path d="M2 21V8h8l2.5 3H21v10Z" fill="var(--accent-soft)"/>' +
       '<path d="M24 15h7m-4-3-3 3 3 3" stroke-linecap="round"/>' +
       '<g><rect x="35" y="4" width="15" height="20" rx="3" fill="var(--card)"/><path d="m36 18 5-6 3 4 2-2 3 4"/><circle cx="46" cy="9" r="1"/></g></svg>' +
-      '<span class="fav-guide-drop">把卡片拖到左侧收藏夹，松手即可加入。</span>' +
-      '<span class="fav-guide-create">在左侧新建收藏夹，再把卡片拖进去。</span></span>' +
-    '<span class="fav-guide-tap">' + FOLDER_ICON + '点卡片上的文件夹图标，选择收藏夹。</span>' +
-    '<span class="fav-guide-batch">' + FOLDER_ICON + '选好卡片，点下方「加入收藏夹」。</span>';
-  guide.append(button('知道了', 'ui-press', dismissOrganizeGuide));
+      ('<span class="fav-guide-drop">' + uiText('把卡片拖到左侧收藏夹，松手即可加入。') + '</span>') +
+      ('<span class="fav-guide-create">' + uiText('在左侧新建收藏夹，再把卡片拖进去。') + '</span></span>') +
+    '<span class="fav-guide-tap">' + FOLDER_ICON + (uiText('点卡片上的文件夹图标，选择收藏夹。') + '</span>') +
+    '<span class="fav-guide-batch">' + FOLDER_ICON + (uiText('选好卡片，点下方「加入收藏夹」。') + '</span>');
+  guide.append(button(uiText('知道了'), 'ui-press', dismissOrganizeGuide));
   header.append(guide);
   // 首次真正有收藏可看时才记。存储不可写时，本次打开页面也只提示一次。
   guideSeen = true;
@@ -470,10 +476,10 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
     const title = element('div', 'favorites-heading');
     title.append(element('h1'), element('span', 'favorites-count'));
     const more = button('⋯', 'favorites-head-more bar-btn', () => openMenu(state.favFolder, more));
-    more.setAttribute('aria-label', '管理当前收藏夹');
+    more.setAttribute('aria-label', uiText('管理当前收藏夹'));
     more.setAttribute('aria-haspopup', 'menu');
     title.append(more);
-    const quick = button('快速整理', 'bar-btn favorites-quick-start', () => {
+    const quick = button(uiText('快速整理'), 'bar-btn favorites-quick-start', () => {
       if (!state.favoritesView || state.favFolder !== '_unsorted' || state.favSelecting) return;
       const index = viewIndex();
       const keys = state.list.map(entryKey).filter(key => index.visible.has(key) && !index.assigned.has(key));
@@ -490,11 +496,11 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
       '<rect x="7" y="3" width="14" height="14" rx="3"/><path d="m11 10 2 2 4-4M3 8v10a3 3 0 0 0 3 3h10"/></svg><span></span>';
     const organize = element('div', 'favorites-organize-actions');
     organize.setAttribute('role', 'group');
-    organize.setAttribute('aria-label', '整理收藏');
+    organize.setAttribute('aria-label', uiText('整理收藏'));
     organize.append(quick, batch);
     const storage = element('div', 'favorites-storage');
     storage.setAttribute('role', 'group');
-    storage.setAttribute('aria-label', '同步与备份');
+    storage.setAttribute('aria-label', uiText('同步与备份'));
     const syncPill = accountSlot('sync-pill', { tag: 'button', className: 'sync-pill' });
     syncPill.type = 'button';
     storage.append(syncPill);
@@ -513,11 +519,11 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
   let moveBar = header.querySelector('.favorites-move-bar');
   if (moveInHeader && !moveBar) {
     moveBar = element('div', 'favorites-move-bar');
-    const text = element('span', 'favorites-move-text', '以前在 ');
+    const text = element('span', 'favorites-move-text', (uiText('以前在') + ' '));
     text.append(
       element('span', 'favorites-move-host', new URL(move.oldOrigin).host),
-      element('span', 'favorites-move-host-short', '旧网址'),
-      ' 收藏过？',
+      element('span', 'favorites-move-host-short', uiText('旧网址')),
+      (' ' + uiText('收藏过？')),
     );
     moveBar.append(text, ...moveControls('panel-action is-primary is-sm'));
     header.append(moveBar);
@@ -526,7 +532,7 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
   header.querySelector('h1').textContent = folderTitle();
   const pending = state.codex?._favoritesPendingSources;
   const count = header.querySelector('.favorites-heading .favorites-count');
-  count.textContent = (hasFilter ? shown + ' / ' + all : all) + ' 项' + (pending ? ' · 另有 ' + pending + ' 本加载中' : '');
+  count.textContent = (hasFilter ? shown + ' / ' + all : all) + (' ' + uiText('项')) + (pending ? (' ' + uiText('· 另有') + ' ') + pending + (' ' + uiText('本加载中')) : '');
   count.setAttribute('role', 'status');
   const failed = state.codex?._favoritesFailedCount;
   let retry = header.querySelector('.favorites-retry-sources');
@@ -534,12 +540,12 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
     if (!retry) {
       retry = button('', 'panel-action favorites-retry-sources', async () => {
         retry.disabled = true;
-        retry.textContent = '正在重新加载…';
+        retry.textContent = uiText('正在重新加载…');
         try {
           await actions.refreshFavoritesView({ retrySources: true });
         } catch (error) {
           console.warn('重试收藏来源失败', error);
-          toast('收藏来源暂时无法读取，请稍后重试', '!');
+          toast(uiText('收藏来源暂时无法读取，请稍后重试'), '!');
         } finally {
           retry.disabled = false;
           if (state.favoritesView) renderFavoritesHeader({ updatingSources: true });
@@ -547,14 +553,14 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
       });
       header.append(retry);
     }
-    if (!retry.disabled) retry.textContent = failed ? failed + ' 条收藏加载失败，重试' : '来源不完整，重试';
+    if (!retry.disabled) retry.textContent = failed ? failed + (' ' + uiText('条收藏加载失败，重试')) : uiText('来源不完整，重试');
   } else retry?.remove();
   const selection = header.querySelector('.favorites-selection-toggle');
   const quick = header.querySelector('.favorites-quick-start');
   // 批量操作期间保留原来的按钮位置，即使最后一项已经移出未分类。
   if (!state.favSelecting || state.favFolder !== '_unsorted') quick.hidden = state.favFolder !== '_unsorted' || !state.list?.length;
   quick.disabled = Boolean(state.favSelecting);
-  selection.querySelector('span').textContent = state.favSelecting ? '完成整理' : '批量整理';
+  selection.querySelector('span').textContent = state.favSelecting ? uiText('完成整理') : uiText('批量整理');
   selection.setAttribute('aria-pressed', String(Boolean(state.favSelecting)));
   // 一条收藏都没有时，排序、批量整理和来源都没有作用对象；整理到一半删光时仍要留着「完成整理」
   const nothingYet = !library().items.length && !state.favSelecting;
@@ -562,7 +568,7 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
   sourceRail.classList.toggle('is-library-empty', nothingYet);
   header.querySelector('.favorites-head-more').hidden = !state.favFolder || state.favFolder === '_unsorted';
   sortMenu?.setValue(state.favSort || 'recent');
-  const sources = new Map([['', { name: '全部来源', count: all }]]);
+  const sources = new Map([['', { name: uiText('全部来源'), count: all }]]);
   for (const [key, entry] of index.visible) {
     if (!inCurrentFolder(index, key)) continue;
     const id = entry._srcCodexId || '';
@@ -600,9 +606,9 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
   }
   for (const chip of previous.values()) chip.remove();
   const empty = byId('empty');
-  const emptyMessage = pending ? '正在加载其余收藏…' : failed ? '部分来源加载失败，可在上方重试。'
-    : !library().items.length ? '还没有收藏。点卡片标题旁的 ☆ 收藏词条。'
-    : hasFilter ? '没有匹配的收藏。' : state.favFolder === '_unsorted' ? '收藏都已归类。' : '这个收藏夹还没有内容。';
+  const emptyMessage = pending ? uiText('正在加载其余收藏…') : failed ? uiText('部分来源加载失败，可在上方重试。')
+    : !library().items.length ? uiText('还没有收藏。点卡片标题旁的 ☆ 收藏词条。')
+    : hasFilter ? uiText('没有匹配的收藏。') : state.favFolder === '_unsorted' ? uiText('收藏都已归类。') : uiText('这个收藏夹还没有内容。');
   const moveInEmpty = !library().items.length ? move : null;
   const emptyKey = moveInEmpty ? emptyMessage + '\n' + moveInEmpty.id : emptyMessage;
   // 打开备份面板这类操作也会走到这里。内容没变就不重建，否则焦点回不到刚点的按钮
@@ -611,8 +617,8 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
     if (moveInEmpty) {
       const offer = element('div', 'favorites-move');
       offer.append(
-        element('b', '', `以前在 ${new URL(moveInEmpty.oldOrigin).host} 收藏过？`),
-        element('p', '', '用同一个浏览器点「找回旧收藏」，收藏、收藏夹和备注会合并到这里。'),
+        element('b', '', uiMsg('以前在 {0} 收藏过？', new URL(moveInEmpty.oldOrigin).host)),
+        element('p', '', uiText('用同一个浏览器点「找回旧收藏」，收藏、收藏夹和备注会合并到这里。')),
         ...moveControls(),
       );
       empty.append(offer);
@@ -622,21 +628,21 @@ export function renderFavoritesHeader({ updatingSources = false } = {}) {
     empty.firstElementChild.dataset.favoritesEmpty = emptyKey;
     if (!library().items.length) {
       // 账号功能开着时换成说明云同步的一句，没开时就是原文
-      empty.append(accountSlot('empty-note', { tag: 'p', fallback: '收藏保存在本机浏览器，换设备用取件码或备份文件恢复。' }));
+      empty.append(accountSlot('empty-note', { tag: 'p', fallback: uiText('收藏保存在本机浏览器，换设备用取件码或备份文件恢复。') }));
       const next = element('div', 'empty-actions');
       const login = accountSlot('empty-login', { tag: 'button', className: 'is-account-primary' });
       login.type = 'button';
-      login.textContent = '登录同步云端';
+      login.textContent = uiText('登录同步云端');
       // 提示说的下一步要去法典里点星标，这里没有卡片可点
       next.append(
         login,
-        button('返回法典', '', () => byId('onlyFav')?.click()),
-        button('恢复收藏', '', event => actions.openBackup(event.currentTarget)),
+        button(uiText('返回法典'), '', () => byId('onlyFav')?.click()),
+        button(uiText('恢复收藏'), '', event => actions.openBackup(event.currentTarget)),
       );
       empty.append(next);
     }
     if (library().items.length && (hasFilter || state.favFolder)) {
-      const add = button(hasFilter ? '清除筛选' : '从全部收藏中选择', 'panel-action', async () => {
+      const add = button(hasFilter ? uiText('清除筛选') : uiText('从全部收藏中选择'), 'panel-action', async () => {
         state.favSource = '';
         compileSearchState('', []);
         const search = byId('search'); if (search) search.value = '';
@@ -802,7 +808,7 @@ function openMenu(id, trigger) {
 export function restoreFavoriteObjects(doc, snapshot, kind) {
   if (snapshot.folder) {
     if (doc.folders.some(folder => folder.id === snapshot.folder.id || folder.name === snapshot.folder.name)) {
-      throw new FavoritesLibraryError('UNDO_CONFLICT', '撤销未完成：已有同名收藏夹');
+      throw new FavoritesLibraryError('UNDO_CONFLICT', uiText('撤销未完成：已有同名收藏夹'));
     }
     createFolder(doc, snapshot.folder.name, { id: snapshot.folder.id });
     Object.assign(doc.folders.find(folder => folder.id === snapshot.folder.id), clone(snapshot.folder));
@@ -819,7 +825,7 @@ export function restoreFavoriteObjects(doc, snapshot, kind) {
     if (!items.has(membership.itemKey) || recreated.has(membership.itemKey)) continue;
     if (!folderIds.has(membership.folderId)) {
       if (kind === 'folder') continue;
-      throw new FavoritesLibraryError('UNDO_CONFLICT', '撤销未完成：原收藏夹已删除');
+      throw new FavoritesLibraryError('UNDO_CONFLICT', uiText('撤销未完成：原收藏夹已删除'));
     }
     const key = JSON.stringify([membership.itemKey, membership.folderId]);
     if (!relations.has(key)) {
@@ -830,9 +836,9 @@ export function restoreFavoriteObjects(doc, snapshot, kind) {
 }
 function undoToast(message, snapshot, kind) {
   const libraryId = library().libraryId;
-  toast(message, '✓', { label: '撤销', failureMessage: '撤销未完成', onClick: async () => {
+  toast(message, '✓', { label: uiText('撤销'), failureMessage: uiText('撤销未完成'), onClick: async () => {
     const result = await commitLibrary(doc => {
-      if (doc.libraryId !== libraryId) throw new FavoritesLibraryError('UNDO_CONFLICT', '收藏库已切换，无法撤销这一步');
+      if (doc.libraryId !== libraryId) throw new FavoritesLibraryError('UNDO_CONFLICT', uiText('收藏库已切换，无法撤销这一步'));
       return restoreFavoriteObjects(doc, snapshot, kind);
     }, { changed: 'all', silent: true });
     if (!result.ok) { toast(undoFailureMessage(result), '!'); return false; }
@@ -888,17 +894,17 @@ async function saveFolder(dialog, name) {
   try {
     result = await commitLibrary(doc => {
       if (dialog !== folderDialog || dialog.libraryId !== doc.libraryId || !layerOpen(IDS.dialog)) {
-        throw new FavoritesLibraryError('FOLDER_MISSING', '收藏库或窗口已变化，请重新打开。');
+        throw new FavoritesLibraryError('FOLDER_MISSING', uiText('收藏库或窗口已变化，请重新打开。'));
       }
       if (mode !== 'create') {
         const current = folderReview(doc, id);
-        if (!current) throw new FavoritesLibraryError('FOLDER_MISSING', '这个收藏夹已删除。');
+        if (!current) throw new FavoritesLibraryError('FOLDER_MISSING', uiText('这个收藏夹已删除。'));
         if (current.stamp !== dialog.review.stamp) {
-          const changed = current.name !== dialog.review.name ? '名称已更改' : '归属或创建时间已变化';
+          const changed = current.name !== dialog.review.name ? uiText('名称已更改') : uiText('归属或创建时间已变化');
           dialog.review = current;
           dialog.initial = current.name;
           throw new FavoritesLibraryError('FOLDER_CHANGED',
-            '收藏夹' + changed + '，现在是「' + current.name + '」，共 ' + current.count + ' 项。请重新确认。');
+            uiText('收藏夹') + changed + uiText('，现在是「') + current.name + (uiText('」，共') + ' ') + current.count + (' ' + uiText('项。请重新确认。')));
         }
       }
       if (mode === 'delete') return deleteFolder(doc, id);
@@ -910,7 +916,7 @@ async function saveFolder(dialog, name) {
     }, { changed: itemKeys.length ? 'all' : 'folders' });
   } finally { mutationBusy = false; }
   if (result.error?.code === 'FOLDER_CHANGED') return { message: result.error.message, name: dialog.initial };
-  if (!result.ok) return result.error?.message || '未能保存收藏夹';
+  if (!result.ok) return result.error?.message || uiText('未能保存收藏夹');
   if (mode === 'delete' && state.favFolder === id) { state.favFolder = ''; routeChanged(); }
   if (mode === 'create' && itemKeys.length && dialog === folderDialog) {
     organizeSession++;
@@ -921,16 +927,16 @@ async function saveFolder(dialog, name) {
     const selector = itemKeys.length ? '[data-folder-check]' : '[data-folder-id]';
     const createdRow = [...document.querySelectorAll(selector)].find(row => (row.dataset.folderCheck || row.dataset.folderId) === result.result.id);
     if (createdRow) openers.set(IDS.dialog, itemKeys.length ? createdRow : createdRow.querySelector('.favorites-folder-open'));
-    if (!layerOpen(IDS.quick)) toast('已新建「' + result.result.name + '」' + (itemKeys.length ? '，加入 ' + itemKeys.length + ' 项' : ''));
-  } else if (mode === 'delete') undoToast('已删除「' + dialog.initial + '」', result.result, 'folder');
-  else { routeChanged(); toast('已重命名收藏夹'); }
+    if (!layerOpen(IDS.quick)) toast(uiText('已新建「') + result.result.name + '」' + (itemKeys.length ? (uiText('，加入') + ' ') + itemKeys.length + (' ' + uiText('项')) : ''));
+  } else if (mode === 'delete') undoToast(uiText('已删除「') + dialog.initial + '」', result.result, 'folder');
+  else { routeChanged(); toast(uiText('已重命名收藏夹')); }
   if (dialog === folderDialog && layerOpen(IDS.dialog)) closeLayer(IDS.dialog);
 }
 // 等待跨标签页写锁期间也可能撤权。持锁后再核验，目标变化时整次拒绝。
 function requireVisibleTargets(keys, current = true) {
   const visible = visibleIndex();
   if (!current || keys.some(key => !visible.has(key))) {
-    throw new FavoritesLibraryError('ITEM_MISSING', '部分收藏当前不可用，请重新选择。');
+    throw new FavoritesLibraryError('ITEM_MISSING', uiText('部分收藏当前不可用，请重新选择。'));
   }
 }
 async function joinFolder(keys, folderId, on, { drop = false } = {}) {
@@ -949,9 +955,9 @@ async function joinFolder(keys, folderId, on, { drop = false } = {}) {
   renderOrganizeList();
   if (drop) dismissOrganizeGuide();
   if (on && !layerOpen(IDS.quick)) {
-    if (!added.length) toast('已在「' + name + '」中');
-    else toast('已加入「' + name + '」' + (keys.length > 1 ? ' ' + added.length + ' 项' : ''), '✓',
-      drop ? { label: '撤销', onClick: () => undoQuickMemberships(added, refreshContent) } : null);
+    if (!added.length) toast(uiText('已在「') + name + uiText('」中'));
+    else toast(uiText('已加入「') + name + '」' + (keys.length > 1 ? ' ' + added.length + (' ' + uiText('项')) : ''), '✓',
+      drop ? { label: uiText('撤销'), onClick: () => undoQuickMemberships(added, refreshContent) } : null);
   }
   return true;
 }
@@ -965,7 +971,7 @@ export async function openOrganize(keys, trigger = document.activeElement, { sho
   } catch (error) {
     if (request !== organizeRequestSeq) return;
     console.warn('[favorites] 整理所需来源暂未读到', error);
-    toast('收藏来源加载失败，重新点「整理」重试', '!');
+    toast(uiText('收藏来源加载失败，重新点「整理」重试'), '!');
     return;
   }
   if (request !== organizeRequestSeq) return;
@@ -1017,8 +1023,8 @@ async function toggleMembership(folderId, on) {
     refreshContent();
     dismissOrganizeGuide();
     if (request === organizeRequestSeq) closeLayer(IDS.organize);
-    if (result.result) toast('已加入「' + name + '」', '✓', {
-      label: '撤销', onClick: () => undoQuickMemberships([result.result], refreshContent),
+    if (result.result) toast(uiText('已加入「') + name + '」', '✓', {
+      label: uiText('撤销'), onClick: () => undoQuickMemberships([result.result], refreshContent),
     });
   } finally {
     mutationBusy = false;
@@ -1044,7 +1050,7 @@ function renderOrganizeList() {
     key: organizeSession, shortcut, count, busy: mutationBusy,
     title: index.visible.get(organizeKeys[0])?.title || '',
     folders: rows.map(({ id, name }) => ({
-      id, name, total: index.counts.get(id) || 0, selected: selected.get(id) || 0, cover: coverUrl(id),
+      id, name: folderLabel({id, name}), originalName: name, total: index.counts.get(id) || 0, selected: selected.get(id) || 0, cover: coverUrl(id),
     })),
     motion: favoriteMotion, toggle: toggleMembership,
     create: (query, trigger) => openFolderDialog('', 'create', trigger, organizeKeys.slice(), query),
@@ -1172,13 +1178,13 @@ async function changeSelection(action) {
       if (!result.ok) return;
       refreshContent();
       const count = result.result.memberships.length;
-      if (count) undoToast('已从「' + name + '」移出 ' + count + ' 项', result.result, 'memberships');
+      if (count) undoToast(uiText('已从「') + name + (uiText('」移出') + ' ') + count + (' ' + uiText('项')), result.result, 'memberships');
     } else {
       const result = await commitLibrary(doc => removeLibraryItems(doc, chosen), { changed: 'items' });
       if (!result.ok) return;
       await refreshItems();
       const count = result.result.items.length;
-      if (count) undoToast('已取消收藏 ' + count + ' 项', result.result, 'items');
+      if (count) undoToast((uiText('已取消收藏') + ' ') + count + (' ' + uiText('项')), result.result, 'items');
     }
   } finally {
     // 等锁期间可能已经退出又开始下一轮。只按此刻的选择刷新，不能复写旧选择。
@@ -1242,7 +1248,7 @@ export function refreshFavoriteBadges() {
   const ordered = folders();
   for (const card of document.querySelectorAll('.favorite-library-card[data-favorite-key]')) {
     const ids = new Set(index.itemFolders.get(card.dataset.favoriteKey) || []);
-    const badges = ordered.filter(folder => ids.has(folder.id)).map(folder => ({ id: folder.id, name: folder.name }));
+    const badges = ordered.filter(folder => ids.has(folder.id)).map(folder => ({ id: folder.id, name: folderLabel(folder) }));
     const signature = badgeSignature(badges);
     if (card.dataset.badgeSignature === signature) continue;
     const previous = new Set((card.dataset.badgeSignature || '').split('').filter(Boolean).map(part => part.split('')[0]));
@@ -1258,7 +1264,7 @@ export function decorateFavoriteCard(card, entry) {
   checkbox.setAttribute('role', 'checkbox');
   checkbox.tabIndex = -1;
   checkbox.setAttribute('aria-hidden', 'true');
-  checkbox.setAttribute('aria-label', '选择「' + String(entry.title || '') + '」');
+  checkbox.setAttribute('aria-label', uiText('选择「') + String(entry.title || '') + '」');
   checkbox.setAttribute('aria-checked', String(Boolean(state.favSelected?.has(entryKey(entry)))));
   checkbox.hidden = !state.favSelecting;
   checkbox.textContent = state.favSelected?.has(entryKey(entry)) ? '✓' : '';
@@ -1269,8 +1275,8 @@ export function decorateFavoriteCard(card, entry) {
   });
   organize.insertAdjacentHTML('afterbegin', FOLDER_ICON);
   organize.setAttribute('aria-haspopup', 'dialog');
-  organize.setAttribute('aria-label', '整理「' + String(entry.title || '') + '」到收藏夹');
-  organize.title = '整理到收藏夹';
+  organize.setAttribute('aria-label', uiText('整理「') + String(entry.title || '') + uiText('」到收藏夹'));
+  organize.title = uiText('整理到收藏夹');
   const image = card.querySelector('.card-img-wrap');
   if (image && !card.classList.contains('no-img')) image.append(organize);
   else card.querySelector('.card-title-row')?.append(organize);
@@ -1302,7 +1308,7 @@ export function syncFavoritesView() {
     const next = selectedKeys();
     const removed = (state.favSelected?.size || 0) - next.length;
     state.favSelected = new Set(next);
-    if (removed > 0) toast('已取消选择 ' + removed + ' 项筛选外的收藏');
+    if (removed > 0) toast((uiText('已取消选择') + ' ') + removed + (' ' + uiText('项筛选外的收藏')));
   }
   document.body.classList.toggle('favorites-library-view', active);
   for (const id of ['favoritesRail', 'favoritesHeader', 'favoritesSources']) {
@@ -1311,7 +1317,7 @@ export function syncFavoritesView() {
   if (active) placeRail();
   const menu = byId('menuBtn');
   if (menu) {
-    menu.title = active ? '收藏夹' : '目录';
+    menu.title = active ? uiText('收藏夹') : uiText('目录');
     menu.setAttribute('aria-label', menu.title);
     if (active && narrow) {
       menu.setAttribute('aria-controls', IDS.drawer);
@@ -1387,7 +1393,7 @@ export function setupFavoritesView() {
     const rail = element('nav', 'favorites-library-rail');
     rail.id = 'favoritesRail';
     rail.hidden = true;
-    rail.setAttribute('aria-label', '收藏夹');
+    rail.setAttribute('aria-label', uiText('收藏夹'));
     sidebar.append(rail);
   }
   const main = byId('main');
@@ -1395,19 +1401,19 @@ export function setupFavoritesView() {
     const header = byId('favoritesHeader') || element('section', 'favorites-library-header');
     header.id = 'favoritesHeader'; header.hidden = true;
     const sources = byId('favoritesSources') || element('nav', 'favorites-sources');
-    sources.id = 'favoritesSources'; sources.hidden = true; sources.setAttribute('aria-label', '收藏来源');
+    sources.id = 'favoritesSources'; sources.hidden = true; sources.setAttribute('aria-label', uiText('收藏来源'));
     bindChipRail(sources);
     byId('codexBanner')?.after(header, sources);
   }
-  const drawer = makeMask(IDS.drawer, 'favorites-drawer-mask', '收藏夹');
+  const drawer = makeMask(IDS.drawer, 'favorites-drawer-mask', uiText('收藏夹'));
   const drawerHead = element('header', 'favorites-drawer-head');
-  const drawerTitle = element('h2', 'settings-title', '收藏夹'); drawerTitle.id = IDS.drawer + 'Title';
-  drawerHead.append(drawerTitle, button('完成', 'panel-action', () => closeLayer(IDS.drawer)));
+  const drawerTitle = element('h2', 'settings-title', uiText('收藏夹')); drawerTitle.id = IDS.drawer + 'Title';
+  drawerHead.append(drawerTitle, button(uiText('完成'), 'panel-action', () => closeLayer(IDS.drawer)));
   const drawerRail = element('div', 'favorites-drawer-rail'); drawerRail.id = 'favoritesDrawerRail';
   drawer.append(drawerHead, drawerRail);
-  const quick = makeMask(IDS.quick, 'favorites-quick-mask', '快速整理');
+  const quick = makeMask(IDS.quick, 'favorites-quick-mask', uiText('快速整理'));
   review = createQuickReview({
-    index: viewIndex, folders, refresh: refreshContent, more: openOrganize,
+    index: viewIndex, folders: () => folders().map(row => ({ ...row, name: folderLabel(row) })), refresh: refreshContent, more: openOrganize,
     close: () => closeLayer(IDS.quick),
     draw(model) {
       if (!panels.views) return;
@@ -1416,8 +1422,8 @@ export function setupFavoritesView() {
       panels.views.quick(model && { ...model, motion: favoriteMotion });
     },
   });
-  const organize = makeMask(IDS.organize, 'favorites-organize-mask', '整理到收藏夹');
-  const dialog = makeMask(IDS.dialog, 'favorites-folder-dialog-mask', '收藏夹');
+  const organize = makeMask(IDS.organize, 'favorites-organize-mask', uiText('整理到收藏夹'));
+  const dialog = makeMask(IDS.dialog, 'favorites-folder-dialog-mask', uiText('收藏夹'));
   const menu = element('div', 'more-menu favorites-menu'); menu.id = 'favoritesMenu'; menu.hidden = true; menu.setAttribute('role', 'menu');
   menu.setAttribute('data-modal-root', '');
   menu.addEventListener('keydown', event => {
@@ -1435,7 +1441,7 @@ export function setupFavoritesView() {
   });
   document.body.append(menu);
   bindOutsideDismiss(() => menu.hidden ? [] : [menu, menuTrigger], closeMenu);
-  const bar = element('div', 'favorites-batch-bar'); bar.id = 'favoritesBatchBar'; bar.hidden = true; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', '批量整理');
+  const bar = element('div', 'favorites-batch-bar'); bar.id = 'favoritesBatchBar'; bar.hidden = true; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', uiText('批量整理'));
   document.body.append(bar);
   panels = createFavoritesPanels({ organize, dialog, quick, menu, batch: bar });
   registerHistoryLayer(IDS.selection, {
@@ -1505,7 +1511,7 @@ export function setupFavoritesView() {
     if (organizeFolder && organizeFolder !== '_unsorted' && !library().folders.some(folder => folder.id === organizeFolder)
         && layerOpen(IDS.organize)) {
       closeLayer(IDS.organize);
-      toast('收藏夹已删除', '!');
+      toast(uiText('收藏夹已删除'), '!');
     }
     if (folderDialog?.id && !library().folders.some(folder => folder.id === folderDialog.id)
         && layerOpen(IDS.dialog) && !mutationBusy) closeLayer(IDS.dialog);
@@ -1515,7 +1521,7 @@ export function setupFavoritesView() {
     if (layerOpen(IDS.organize)) {
       if (!organizeKeys.some(key => library().items.some(item => item.key === key))) {
         closeLayer(IDS.organize);
-        toast('收藏已取消', '!');
+        toast(uiText('收藏已取消'), '!');
       } else renderOrganizeList();
     }
   });

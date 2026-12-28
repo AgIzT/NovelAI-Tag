@@ -1,3 +1,4 @@
+import { t as uiText } from '../../../site/assets/app/ui-language.js';
 import { createApp, effectScope, h, provide, shallowRef, watch } from 'vue';
 import Composer from './Composer.vue';
 import { createComposer } from './controller.js';
@@ -52,10 +53,18 @@ export function mountComposer(root, bridge) {
   }
   return {
     get p() { return current.value.p; },
+    hasPendingSubmission() {
+      // 收起弹窗后，已选文件和未提交的修改仍可能只保存在本页。
+      const draft = normal.p;
+      if (draft.remaining || draft.parsing || draft.busy || draft.binding) return true;
+      const edit = current.value !== normal ? current.value : suspended?.view;
+      return Boolean(edit && edit !== normal && !edit.p.saved && edit.bridge.edit.current()
+        && (edit.p.busy || edit.p.parsing || edit.dirty.value));
+    },
     open(options) { release(); normal.open(options); },
     close, resume,
     openEdit(edit) {
-      if (!edit.canPreview || !bridge.revokeEdit) throw new Error('投稿面板已更新，请刷新页面后重试');
+      if (!edit.canPreview || !bridge.revokeEdit) throw new Error(uiText('投稿面板已更新，请刷新页面后重试'));
       release();
       scope = effectScope();
       current.value = scope.run(() => {

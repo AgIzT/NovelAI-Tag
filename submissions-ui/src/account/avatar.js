@@ -1,3 +1,4 @@
+import { t as uiText } from '@site/app/ui-language.js';
 import { shallowReactive } from 'vue';
 import { clampCropState, exportCroppedAvatar, loadAvatarImageFile } from '@site/app/account-profile.js';
 
@@ -27,7 +28,7 @@ export function useAvatar(initial, current) {
         editor.image = image;
         editor.crop = centered();
       } catch (failure) {
-        if (current() && ticket === read) editor.error = failure.message || '图片读取失败';
+        if (current() && ticket === read) editor.error = failure.message || uiText('图片读取失败');
       } finally {
         if (ticket === read) editor.reading = false;
       }

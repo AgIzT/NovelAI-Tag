@@ -20,6 +20,7 @@ SOURCE_STYLES = (
 )
 
 RULES = (
+    (re.compile(r"assets/dist/ui-ko-([a-z]+)-[0-9a-f]{8}\.json"), r"assets/ui-locales/ko/\1.json"),
     (re.compile(r'^[ \t]*<meta name="panel-css" content="assets/[\w-]+\.css" data-src="assets/dist/lazy-[\w-]+\.css">[ \t]*\r?\n', re.M), ""),
     (re.compile(r'^[ \t]*<meta name="site-version" content="[^"]*">[ \t]*\r?\n', re.M), ""),
     (re.compile(r'^[ \t]*<link rel="modulepreload"[^>]*href="assets/dist/[^"]+">[ \t]*\r?\n', re.M), ""),

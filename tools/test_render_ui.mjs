@@ -1626,7 +1626,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(indexSource, /id="communityModeRail"[\s\S]*?id="communityHubEntry"[^>]*>社区绘集<\/button>/);
   assert.doesNotMatch(hubSource + hubStyle, /dayCount|view=activity|hub-live-dot/);
   const searchPresentation = await readFile(new URL('../site/assets/app/search-presenter.js', import.meta.url), 'utf8');
-  assert.match(searchPresentation, /法典与共创里暂时没有「\$\{query\}」/);
+  assert.match(searchPresentation, /法典与共创里暂时没有「\{query\}」/);
   assert.doesNotMatch(appSource + searchPresentation + uiSource + hubSource, /community[-:]browse|查看全部共创/);
   assert.doesNotMatch(announcementsSource + updatesSource, /hasUnreadCommunityActivity|communityUpdateRow|data-community-activity|\/api\/community/);
   assert.doesNotMatch(codexUiSource, /hub-picker|实时投稿|makeSubmitDoor|data-open-submit/);
@@ -1641,8 +1641,8 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(localEditionBuilderSource, /body\.local-edition #onboardingBtn,/);
   // 社区绘集按分区显示，不再提示「另有 N 条受限内容」
   assert.match(codexUiSource, /const hiddenCount = \(!state\.siteSearchView && !state\.favoritesView && state\.codex\?\.id !== 'community'\) \? accessHiddenCount\(\) : 0;/);
-  assert.match(codexUiSource, /\$\{hiddenCount\}/);
-  assert.match(codexUiSource, /\$\{lockedBooks\}/);
+  assert.match(codexUiSource, /uiCount\('\{count\} 条受限', hiddenCount\)/);
+  assert.match(codexUiSource, /uiCount\('\{count\} 本受限法典未纳入搜索', lockedBooks\)/);
   assert.match(codexUiSource, /查看未解锁范围[\s\S]*access-hint/);
   assert.match(reportSource, /image && entryImageCanUseOriginal\(entry, image\)/);
   assert.match(lightboxSource, /return entryImageCanUseOriginal\(entry, item\);/);
@@ -1655,7 +1655,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   const searchPanelStyle = stylesSource.match(/\.search-filter-panel\{[^}]+\}/)?.[0] || '';
   assert.match(searchPanelStyle, /transform:translateX\(-50%\)/, '筛选横向居中由定位 transform 独占');
   assert.doesNotMatch(searchPanelStyle, /animation:settingsIn/, '筛选动效不得覆盖横向定位');
-  assert.match(indexSource, /class="result-bar-head">\s*<span id="resultInfo"><\/span>\s*<button id="searchClearAllBtn"/, '清除全部固定在结果首行，不独占空条件行');
+  assert.match(indexSource, /class="result-bar-head">\s*<span id="resultInfo"><\/span>\s*<button data-ui id="searchClearAllBtn"/, '清除全部固定在结果首行，不独占空条件行');
   assert.match(stylesSource, /@media \(max-width:600px\)\{[\s\S]*\.search-filter-panel\{[\s\S]*100dvh/);
   assert.match(uiSource, /searchInput\.addEventListener\('compositionstart'/);
   assert.match(uiSource, /searchInput\.addEventListener\('compositionend'/);
@@ -1769,8 +1769,8 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(masonrySource, /estimateTagLines\(entryPromptText\(e\), contentWidth, cfg\)/);
   assert.match(masonrySource, /renderHighlightedText\(node\.querySelector\('\.card-tags'\), entryPromptText\(e\), currentPromptHighlightTerms\(\)\)/);
   const indexSource = await readFile(new URL('../site/index.html', import.meta.url), 'utf8');
-  assert.match(indexSource, /<span class="badge-char" hidden[ >]/);
-  assert.match(indexSource, /<span class="badge-char-chip" hidden[ >]/);
+  assert.match(indexSource, /<span data-ui class="badge-char" hidden[ >]/);
+  assert.match(indexSource, /<span data-ui class="badge-char-chip" hidden[ >]/);
   assert.match(masonrySource, /charBadge\.hidden = !\(hasImage && \(charPrompts\.length \|\| hasImageRoles\)\)/);
   assert.match(masonrySource, /hasImageRoles = e\.communityId && e\.images\?\.some\(image => image\.characterPrompts\?\.length\)/);
   assert.match(masonrySource, /charChip\.hidden = hasImage \|\| !charPrompts\.length/);
@@ -1868,7 +1868,9 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   const inserted = [], sourceMessages = [], warmed = [];
   let flushed = 0;
   const entryResult = { name: '测试素材', channel: 'positive' };
+  const { t: uiText, uiMsg } = await import('../site/assets/app/ui-language.js');
   const bridge = {
+    uiText, uiMsg,
     ready: Promise.resolve(), editor: { insertSource: (entry, options) => { inserted.push({ entry, options }); return entryResult; } },
     blockingRevision: () => 3,
     snapshotLocked: entry => Boolean(entry.locked), toast: message => sourceMessages.push(message),
@@ -1910,7 +1912,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.ok(zoneHeadStart > 0); assert.doesNotMatch(zoneHeadBlock, /data-block-tool/);
   assert.doesNotMatch(indexSource, /relayBlockBar|relayBlockTools|relayBlockMenu|relayInspector/);
   assert.match(editorSource, /element\('div', 'relay-token-panel'\)/);
-  assert.match(editorSource, /button\('删除',[\s\S]*remove\(/);
+  assert.match(editorSource, /button\(uiText\('删除'\),[\s\S]*remove\(/);
   assert.match(editorSource, /button\('×1',[\s\S]*'清除权重'/);
   assert.match(editorSource, /button\(name, foldSelection\)/);
   assert.match(editorSource, /reorderToken/);
@@ -2008,7 +2010,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   const syncBody = composeSource.slice(syncStart, composeSource.indexOf('function renderManager', syncStart));
   assert.match(syncBody, /if \(draft\.dirty\) \{ draft\.issue = stored \? 'conflict' : 'missing-plan'; renderSaveState\(\); \}/);
   assert.match(composeSource, /const drafts = new Map\(\)/);
-  assert.match(composeSource, /action\('另存副本',[^\n]*saveDraftAsCopy\(draft\)/);
+  assert.match(composeSource, /action\(uiText\('另存副本'\),[^\n]*saveDraftAsCopy\(draft\)/);
   const copyStart = composeSource.indexOf('async function saveDraftAsCopy(');
   const copyBody = composeSource.slice(copyStart, composeSource.indexOf('function renderSaveState(', copyStart));
   assert.match(copyBody, /structuredClone\(draft\.plan\)/, '另存动作必须保存独立快照');
@@ -2016,7 +2018,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.ok(generationGuard, '删除原草稿前必须先处理等待期间的新 generation');
   assert.match(generationGuard[1], /return false;\s*$/, 'generation 不同的整个分支必须在删除前退出');
   assert.doesNotMatch(generationGuard[1], /drafts\.delete\(/, '新 generation 分支不能删除原草稿');
-  assert.match(composeSource, /action\('载入已保存版本',[\s\S]*requestRelayAction\([\s\S]*drafts\.delete\(activeId\)/);
+  assert.match(composeSource, /action\(uiText\('载入已保存版本'\),[\s\S]*requestRelayAction\([\s\S]*drafts\.delete\(activeId\)/);
 }
 
 // filter-only 搜索仍是完整搜索上下文；详情深链不得因为 q 为空就擅自附加词条目录。

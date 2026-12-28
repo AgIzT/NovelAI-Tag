@@ -1,7 +1,10 @@
 <script setup>
+import { panelLanguage } from './panel-language.js';
 import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { combineCandidates, linkedSources, markReturnChoice, sourceSelected, toggleSource } from './return-choice.js';
 
+// 投稿器与我的投稿共用相同的参考来源控件，跟随实际的宿主面板回退。
+const { uiText } = panelLanguage(inject('composer', null) ? 'compose' : 'mine');
 const props = defineProps({
   choice: Object, modelValue: Array, images: Array, nsfw: Boolean, pure: Boolean, disabled: Boolean,
   excludeId: String, before: Number,
@@ -90,39 +93,39 @@ onBeforeUnmount(() => { clearTimeout(timer); close(); });
 
 <template>
   <div class="return-sources">
-    <div v-if="hits.length && !disabled" class="return-question" role="group" aria-label="返图询问">
-      <button type="button" class="return-suggestion ui-press" aria-label="查看参考作品" @click="open">
+    <div v-if="hits.length && !disabled" class="return-question" role="group" :aria-label="uiText('返图询问')">
+      <button type="button" class="return-suggestion ui-press" :aria-label="uiText('查看参考作品')" @click="open">
         <img v-if="!hits[0].nsfw && hits[0].img" :src="hits[0].img" alt="">
         <span v-else-if="hits[0].nsfw" class="return-veil">NSFW</span>
         <span class="return-caption">
-          <b>创作时参考了{{ hits.length > 1 ? '其中的作品' : '这篇作品' }}吗？</b>
-          <small v-if="hits.length > 1">有 {{ hits.length }} 篇相关作品，可自行选择</small>
+          <b>{{ uiText('创作时参考了') }}{{ hits.length > 1 ? uiText('其中的作品') : uiText('这篇作品') }}{{ uiText('吗？') }}</b>
+          <small v-if="hits.length > 1">{{ uiText('有') }} {{ hits.length }} {{ uiText('篇相关作品，可自行选择') }}</small>
           <small v-else>《{{ hits[0].title }}》 · {{ hits[0].author }}</small>
         </span>
       </button>
       <div class="return-buttons">
-        <button type="button" class="panel-action is-sm is-primary ui-press" data-return-yes @click="choose">添加为返图</button>
-        <button type="button" class="panel-action is-sm ui-press" data-return-no @click="apply([], true)">没有参考</button>
+        <button type="button" class="panel-action is-sm is-primary ui-press" data-return-yes @click="choose">{{ uiText('添加为返图') }}</button>
+        <button type="button" class="panel-action is-sm ui-press" data-return-no @click="apply([], true)">{{ uiText('没有参考') }}</button>
       </div>
     </div>
-    <small v-if="exact && !disabled" class="return-exact">已找到同串作品。提示词相同会平级展示，不会自动标注来源。</small>
+    <small v-if="exact && !disabled" class="return-exact">{{ uiText('已找到同串作品。提示词相同会平级展示，不会自动标注来源。') }}</small>
     <div class="return-selection">
       <span v-for="(item, i) in linked" :key="item.id" class="return-chip">
-        <span>返图自《{{ item.title }}》</span>
-        <button type="button" :disabled="disabled" class="ui-press" :aria-label="'移除参考来源 ' + (i + 1)"
+        <span>{{ uiText('返图自《') }}{{ item.title }}》</span>
+        <button type="button" :disabled="disabled" class="ui-press" :aria-label="(uiText('移除参考来源') + ' ') + (i + 1)"
           @click="apply(toggleSource(selected, item))">×</button>
       </span>
       <button type="button" class="return-add ui-press" data-return-open :disabled="disabled" @click="open">
-        {{ linked.length ? '管理参考来源' : '＋ 添加参考来源' }}
+        {{ linked.length ? uiText('管理参考来源') : uiText('＋ 添加参考来源') }}
       </button>
-      <small v-if="!linked.length">选填</small>
+      <small v-if="!linked.length">{{ uiText('选填') }}</small>
     </div>
-    <dialog ref="dialog" class="return-dialog" aria-label="选择参考作品" aria-modal="true" @keydown.stop @click.self="close" @close="isOpen = false">
+    <dialog ref="dialog" class="return-dialog" :aria-label="uiText('选择参考作品')" aria-modal="true" @keydown.stop @click.self="close" @close="isOpen = false">
       <div class="return-dialog-content">
-        <div class="return-bar"><b>参考作品</b><button type="button" aria-label="关闭来源选择" class="return-close ui-press" @click="close">×</button></div>
-        <input type="search" v-model="query" autocomplete="off" aria-label="搜索参考作品" placeholder="搜索作品标题或作者"
+        <div class="return-bar"><b>{{ uiText('参考作品') }}</b><button type="button" :aria-label="uiText('关闭来源选择')" class="return-close ui-press" @click="close">×</button></div>
+        <input type="search" v-model="query" autocomplete="off" :aria-label="uiText('搜索参考作品')" :placeholder="uiText('搜索作品标题或作者')"
           @input="count = 20" @keydown.enter.prevent>
-        <small>可多选，只勾选实际参考的作品。同串不需要指定来源。</small>
+        <small>{{ uiText('可多选，只勾选实际参考的作品。同串不需要指定来源。') }}</small>
         <div v-if="isOpen" class="return-results sleek-scroll">
           <button type="button" v-for="item in results.slice(0, count)" :key="item.id" :aria-pressed="sourceSelected(draft, item)"
             :disabled="!sourceSelected(draft, item) && draft.length + (item.linkedIds?.length || 1) > RETURN_LIMIT"
@@ -130,20 +133,20 @@ onBeforeUnmount(() => { clearTimeout(timer); close(); });
             <img v-if="!item.nsfw && item.img" :src="item.img" alt="" loading="lazy">
             <span v-else-if="item.nsfw" class="return-veil">NSFW</span>
             <span class="return-caption"><b>{{ item.title }}</b>
-              <small>{{ item.author }}{{ item.full ? ' · 同串作品' : item.hit ? ' · 可能相关' : '' }}</small>
+              <small>{{ item.author }}{{ item.full ? (' ' + uiText('· 同串作品')) : item.hit ? (' ' + uiText('· 可能相关')) : '' }}</small>
             </span>
             <span class="return-tick" aria-hidden="true">✓</span>
           </button>
-          <button v-if="count < results.length" type="button" class="return-add ui-press" @click="count += 20">显示更多</button>
-          <small v-else-if="!results.length">{{ entries ? '没有可选的作品' : '正在读取作品…' }}
-            <button v-if="!entries?.length && entries" type="button" class="return-add" @click="refresh">重试</button>
+          <button v-if="count < results.length" type="button" class="return-add ui-press" @click="count += 20">{{ uiText('显示更多') }}</button>
+          <small v-else-if="!results.length">{{ entries ? uiText('没有可选的作品') : uiText('正在读取作品…') }}
+            <button v-if="!entries?.length && entries" type="button" class="return-add" @click="refresh">{{ uiText('重试') }}</button>
           </small>
         </div>
         <div class="return-bar"><small>{{ draft.length }} / {{ RETURN_LIMIT }}</small>
           <div class="return-buttons">
-            <button type="button" class="panel-action is-sm ui-press" @click="close">取消</button>
+            <button type="button" class="panel-action is-sm ui-press" @click="close">{{ uiText('取消') }}</button>
             <button type="button" class="panel-action is-sm is-primary ui-press" data-return-save
-              :disabled="disabled || draft.length > RETURN_LIMIT" @click="save">完成</button>
+              :disabled="disabled || draft.length > RETURN_LIMIT" @click="save">{{ uiText('完成') }}</button>
           </div>
         </div>
       </div>

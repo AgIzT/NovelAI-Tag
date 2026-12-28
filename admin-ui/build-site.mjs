@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { execFileSync, execSync } from 'node:child_process';
+import { uiPacks } from './ui-packs.mjs';
 import { sourceIndex } from '../tools/site-shell.mjs';
 
 const tool = import.meta.dirname;
@@ -39,7 +40,7 @@ const slash = path => path.replaceAll('\\', '/');
 const text = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const sha = data => createHash('sha256').update(data).digest('hex');
 const readRecord = () => (existsSync(recordFile) ? JSON.parse(text(recordFile)) : null);
-const toolHash = () => sha(JSON.stringify(['build-site.mjs', 'package-lock.json', '../tools/site-shell.mjs'].map(name => sha(text(join(tool, name))))));
+const toolHash = () => sha(JSON.stringify(['build-site.mjs', 'ui-packs.mjs', 'package-lock.json', '../tools/site-shell.mjs'].map(name => sha(text(join(tool, name))))));
 
 /* 只认真正打进产物的模块。新模块要进来，必须先有一个已登记的模块去 import 它，所以这份清单不会漏。 */
 function filesHash(paths) {
@@ -71,7 +72,8 @@ function bundleStyles(linked = []) {
     files[versioned] = body;
     panelStyles[name] = versioned;
   }
-  return { styleCore, styleCommunity, panelStyles, files };
+  const packs = uiPacks(assets);
+  return { styleCore, styleCommunity, panelStyles, files: { ...files, ...packs.files }, ui: packs.ui };
 }
 
 /* 版本号要跟着整个网页走，只改首页或样式也算一版。linked 是脚本里另外取用的样式和后台线程脚本。 */
@@ -97,6 +99,11 @@ function rewriteIndex(html, record) {
   const url = name => `assets/dist/${name}`;
   const eol = html.includes('\r\n') ? '\r\n' : '\n';
   let out = sourceIndex(html).replace(/^[ \t]*<link rel="modulepreload"[^>]*href="assets\/[^"]+">[ \t]*\r?\n/gm, '');
+  for (const [name, file] of Object.entries(record.ui)) {
+    const from = 'assets/ui-locales/ko/' + name + '.json';
+    if (!out.includes(from)) throw Error('缺少语言包引用 ' + name);
+    out = out.replaceAll(from, url(file));
+  }
   const swap = (pattern, value, what) => {
     let count = 0;
     out = out.replace(pattern, () => { count += 1; return value; });
@@ -136,7 +143,7 @@ function problems(record) {
   // 到这里都没问题就不必调 rolldown 重编 JS；余下（含合并 CSS、换版本号、补旧文件或清多余项）只用原生 Node 即可完成。
   const rebuild = found.length > 0;
   for (const [name, digest] of Object.entries(record.files)) {
-    if (!name.endsWith('.css')) continue;
+    if (!name.endsWith('.css') && !name.endsWith('.json')) continue;
     const file = join(dist, name);
     if (!existsSync(file)) found.push(`缺少 ${name}`);
     else if (sha(text(file)) !== digest) found.push(`${name} 被改动过`);
@@ -146,6 +153,7 @@ function problems(record) {
   if (existsSync(dist)) for (const name of readdirSync(dist)) if (!known.has(name)) found.push(`多出 ${name}`);
   try {
     const styles = bundleStyles(record.linked);
+    if (JSON.stringify(styles.ui) !== JSON.stringify(record.ui) || Object.values(styles.ui).some(f => !record.files[f])) found.push('界面译文已更新');
     if (JSON.stringify(styles.panelStyles) !== JSON.stringify(record.panelStyles)) {
       found.push('按需样式版本映射已过期');
     }
@@ -272,7 +280,7 @@ function write(previous, published, result) {
     // 日期加指纹：同一天发几次也分得开，跟用户对版本时念得出来。
     version: same ? previous.version : `${today.replaceAll('-', '.')}-${sha(JSON.stringify([Object.keys(digests), page])).slice(0, 4)}`,
     core: result.core, main: result.main,
-    styleCore: result.styleCore, styleCommunity: result.styleCommunity, panelStyles: result.panelStyles,
+    styleCore: result.styleCore, styleCommunity: result.styleCommunity, panelStyles: result.panelStyles, ui: result.ui,
     first: result.first, files: digests, retired,
     tool: toolHash(), source: filesHash(result.modules), page, modules: result.modules, linked: result.linked,
   };
@@ -328,6 +336,7 @@ async function run() {
       styleCore: styles.styleCore,
       styleCommunity: styles.styleCommunity,
       panelStyles: styles.panelStyles,
+      ui: styles.ui,
       files: styles.files,
       digests: { ...jsDigests, ...styleDigests },
     });
@@ -339,6 +348,7 @@ async function run() {
   const result = await bundle();
   const styles = bundleStyles(result.linked);
   result.panelStyles = styles.panelStyles;
+  result.ui = styles.ui;
   const allFiles = { ...result.files, ...styles.files };
   result.styleCore = styles.styleCore;
   result.styleCommunity = styles.styleCommunity;

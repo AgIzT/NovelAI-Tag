@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 import { state } from './state.js';
 import { entryImages, hasEntryImage } from './media.js';
 import { favKeys, isFav } from './favorites.js';
@@ -283,7 +284,7 @@ function scanQuery(input) {
   return {
     tokens: phrases,
     issue: quote
-      ? searchIssue('unclosed_quote', '引号没有闭合，补全后再搜索', source)
+      ? searchIssue('unclosed_quote', uiText('引号没有闭合，补全后再搜索'), source)
       : null,
   };
 }
@@ -298,27 +299,27 @@ function cleanFilterValue(value) {
   const first = raw[0];
   if (first !== '"' && first !== "'") return { value: raw, issue: null };
   if (raw.length < 2 || raw.at(-1) !== first) {
-    return { value: '', issue: searchIssue('unclosed_quote', '筛选值的引号没有闭合', raw) };
+    return { value: '', issue: searchIssue('unclosed_quote', uiText('筛选值的引号没有闭合'), raw) };
   }
   return { value: raw.slice(1, -1).trim(), issue: null };
 }
 
 function normalizeFilterObject(filter) {
   if (!filter || typeof filter !== 'object') {
-    return { filter: null, issue: searchIssue('invalid_filter', '筛选条件格式无效') };
+    return { filter: null, issue: searchIssue('invalid_filter', uiText('筛选条件格式无效')) };
   }
   const field = filter.field === 'directory' ? 'directory' : canonicalField(filter.field);
   if (!field) {
-    return { filter: null, issue: searchIssue('unknown_filter', `未知筛选字段：${filter.field || ''}`, filter.field) };
+    return { filter: null, issue: searchIssue('unknown_filter', uiMsg('未知筛选字段：{0}', filter.field || ''), filter.field) };
   }
   if (field === 'directory') {
     if (filter.op && filter.op !== 'include') {
-      return { filter: null, issue: searchIssue('invalid_operator', '精确目录筛选只能使用包含操作') };
+      return { filter: null, issue: searchIssue('invalid_operator', uiText('精确目录筛选只能使用包含操作')) };
     }
     const codexId = String(filter.codexId || '').trim();
     const pathCode = normalizeSearchText(filter.pathCode);
     if (!codexId || !pathCode) {
-      return { filter: null, issue: searchIssue('empty_filter', '精确目录筛选缺少法典或目录短码') };
+      return { filter: null, issue: searchIssue('empty_filter', uiText('精确目录筛选缺少法典或目录短码')) };
     }
     return {
       filter: { field: 'directory', op: 'include', value: '', codexId, pathCode },
@@ -331,25 +332,25 @@ function normalizeFilterObject(filter) {
   if (field === 'has') {
     const key = typeof filter.value === 'boolean' ? filter.value : HAS_VALUES.get(normalizeSearchText(filter.value));
     if (typeof key !== 'boolean') {
-      return { filter: null, issue: searchIssue('invalid_enum', '图片筛选只能是“有图”或“无图”', filter.value) };
+      return { filter: null, issue: searchIssue('invalid_enum', uiText('图片筛选只能是“有图”或“无图”'), filter.value) };
     }
     return { filter: { field, op, value: key }, issue: null };
   }
   if (field === 'fav') {
     const key = typeof filter.value === 'boolean' ? filter.value : FAV_VALUES.get(normalizeSearchText(filter.value));
     if (typeof key !== 'boolean') {
-      return { filter: null, issue: searchIssue('invalid_enum', '收藏筛选只能是“已收藏”或“未收藏”', filter.value) };
+      return { filter: null, issue: searchIssue('invalid_enum', uiText('收藏筛选只能是“已收藏”或“未收藏”'), filter.value) };
     }
     return { filter: { field, op, value: key }, issue: null };
   }
   const value = String(filter.value ?? '').trim();
   if (!value) {
-    return { filter: null, issue: searchIssue('empty_filter', '筛选条件缺少值', filter.field) };
+    return { filter: null, issue: searchIssue('empty_filter', uiText('筛选条件缺少值'), filter.field) };
   }
   if (field === 'type') {
     const type = TYPE_VALUES.get(normalizeSearchText(value));
     if (!type) {
-      return { filter: null, issue: searchIssue('invalid_enum', '类型只能是法典、画风、构图或图包', value) };
+      return { filter: null, issue: searchIssue('invalid_enum', uiText('类型只能是法典、画风、构图或图包'), value) };
     }
     return { filter: { field, op, value: type }, issue: null };
   }
@@ -359,7 +360,7 @@ function normalizeFilterObject(filter) {
 function parseFilterToken(rawValue, { unknownAsText = false, quoted = false } = {}) {
   const raw = normalizeInput(rawValue).trim();
   if (!raw) {
-    return { filter: null, issue: searchIssue('empty_filter', '筛选条件不能为空', rawValue), unknown: false };
+    return { filter: null, issue: searchIssue('empty_filter', uiText('筛选条件不能为空'), rawValue), unknown: false };
   }
   const excluded = raw.startsWith('-');
   const body = excluded ? raw.slice(1) : raw;
@@ -369,23 +370,23 @@ function parseFilterToken(rawValue, { unknownAsText = false, quoted = false } = 
       const value = body.trim();
       return value
         ? { filter: { field: 'default', op: 'exclude', value }, issue: null, unknown: false }
-        : { filter: null, issue: searchIssue('empty_filter', '排除条件缺少值', raw), unknown: false };
+        : { filter: null, issue: searchIssue('empty_filter', uiText('排除条件缺少值'), raw), unknown: false };
     }
     return unknownAsText
       ? { filter: null, issue: null, unknown: true }
-      : { filter: null, issue: searchIssue('invalid_filter', '筛选条件应为“字段:值”', raw), unknown: false };
+      : { filter: null, issue: searchIssue('invalid_filter', uiText('筛选条件应为“字段:值”'), raw), unknown: false };
   }
   const rawField = body.slice(0, colon).trim();
   const field = canonicalField(rawField);
   if (!field) {
     return unknownAsText
       ? { filter: null, issue: null, unknown: true }
-      : { filter: null, issue: searchIssue('unknown_filter', `未知筛选字段：${rawField}`, raw), unknown: false };
+      : { filter: null, issue: searchIssue('unknown_filter', uiMsg('未知筛选字段：{0}', rawField), raw), unknown: false };
   }
   const remainder = body.slice(colon + 1);
   if (field === 'directory') {
     if (excluded) {
-      return { filter: null, issue: searchIssue('invalid_operator', '精确目录筛选不能使用排除操作', raw), unknown: false };
+      return { filter: null, issue: searchIssue('invalid_operator', uiText('精确目录筛选不能使用排除操作'), raw), unknown: false };
     }
     const splitAt = remainder.indexOf(':');
     const codexId = splitAt === -1 ? '' : remainder.slice(0, splitAt).trim();
@@ -396,10 +397,10 @@ function parseFilterToken(rawValue, { unknownAsText = false, quoted = false } = 
   const cleaned = quoted ? { value: remainder.trim(), issue: null } : cleanFilterValue(remainder);
   if (cleaned.issue) return { filter: null, issue: cleaned.issue, unknown: false };
   if (!cleaned.value) {
-    return { filter: null, issue: searchIssue('empty_filter', `${rawField} 筛选缺少值`, raw), unknown: false };
+    return { filter: null, issue: searchIssue('empty_filter', uiMsg('{0} 筛选缺少值', rawField), raw), unknown: false };
   }
   if ((field === 'has' || field === 'fav') && excluded) {
-    return { filter: null, issue: searchIssue('invalid_operator', `${rawField} 筛选不能使用排除操作`, raw), unknown: false };
+    return { filter: null, issue: searchIssue('invalid_operator', uiMsg('{0} 筛选不能使用排除操作', rawField), raw), unknown: false };
   }
   const result = normalizeFilterObject({
     field,
@@ -453,7 +454,7 @@ function appendFilter(filter, filters, seen, conflicts, issues) {
   if (conflictIdentity) {
     const previous = conflicts.get(conflictIdentity);
     if (previous && previous !== filter.op) {
-      issues.push(searchIssue('conflicting_filter', '同一个条件不能同时包含和排除', filter.value));
+      issues.push(searchIssue('conflicting_filter', uiText('同一个条件不能同时包含和排除'), filter.value));
     } else {
       conflicts.set(conflictIdentity, filter.op);
     }
@@ -461,7 +462,7 @@ function appendFilter(filter, filters, seen, conflicts, issues) {
   if (filter.field === 'has' || filter.field === 'fav' || filter.field === 'directory') {
     const previous = filters.find(candidate => candidate.field === filter.field);
     if (previous && filterIdentity(previous) !== identity) {
-      issues.push(searchIssue('conflicting_filter', `${filter.field === 'has' ? '图片' : filter.field === 'fav' ? '收藏' : '目录'}筛选存在冲突`, serializeSearchFilter(filter)));
+      issues.push(searchIssue('conflicting_filter', uiMsg('{0}筛选存在冲突', filter.field === 'has' ? uiText('图片') : filter.field === 'fav' ? uiText('收藏') : uiText('目录')), serializeSearchFilter(filter)));
     }
   }
   seen.add(identity);
@@ -593,12 +594,12 @@ export function parseSearchQuery(raw, filterValues = []) {
     if (token.quotedAtStart) {
       parsed = token.value
         ? { filter: null, issue: null, unknown: true }
-        : { filter: null, issue: searchIssue('empty_text_condition', '搜索短语不能为空'), unknown: false };
+        : { filter: null, issue: searchIssue('empty_text_condition', uiText('搜索短语不能为空')), unknown: false };
     } else if (token.quoted && token.quotePrefix === '-') {
       const value = token.value.slice(1).trim();
       parsed = value
         ? { filter: { field: 'default', op: 'exclude', value }, issue: null, unknown: false }
-        : { filter: null, issue: searchIssue('empty_filter', '排除条件缺少值'), unknown: false };
+        : { filter: null, issue: searchIssue('empty_filter', uiText('排除条件缺少值')), unknown: false };
     } else {
       parsed = parseFilterToken(token.value, { unknownAsText: true, quoted: token.quoted });
     }
@@ -627,7 +628,7 @@ export function parseSearchQuery(raw, filterValues = []) {
 
   const uniquePositiveTerms = uniqueTerms(positiveTerms);
   if (input && !uniquePositiveTerms.length && extractedFilterCount === 0 && !issues.length) {
-    issues.push(searchIssue('empty_search', '输入至少一个关键词或筛选条件', rawInput));
+    issues.push(searchIssue('empty_search', uiText('输入至少一个关键词或筛选条件'), rawInput));
   }
   const textConditionKeys = new Set(uniquePositiveTerms.map(term => `default\u0000include\u0000${term}`));
   for (const filter of filters) {
@@ -637,7 +638,7 @@ export function parseSearchQuery(raw, filterValues = []) {
   if (textConditionKeys.size > SEARCH_TEXT_CONDITION_LIMIT) {
     issues.push(searchIssue(
       'too_many_text_conditions',
-      `最多添加 ${SEARCH_TEXT_CONDITION_LIMIT} 个文本条件，当前有 ${textConditionKeys.size} 个`,
+      uiMsg('最多添加 {0} 个文本条件，当前有 {1} 个', SEARCH_TEXT_CONDITION_LIMIT, textConditionKeys.size),
       textConditionKeys.size,
     ));
   }
@@ -906,10 +907,10 @@ export function hiddenSearchMatch(entry, terms = currentHighlightTerms()) {
   const unresolved = needles.filter(term => !searchTextIncludes(visible, term));
   if (!unresolved.length) return null;
   const fields = [
-    ['负面提示词', [entry?.negative, characterNegativeText(entry)].filter(Boolean).join('\n')],
-    ['备注', entry?.note],
-    ['原始提示词', rawTagText(entry)],
-    ['路径', entryActualPath(entry).join(' › ')],
+    [uiText('负面提示词'), [entry?.negative, characterNegativeText(entry)].filter(Boolean).join('\n')],
+    [uiText('备注'), entry?.note],
+    [uiText('原始提示词'), rawTagText(entry)],
+    [uiText('路径'), entryActualPath(entry).join(' › ')],
   ];
   for (const [label, value] of fields) {
     const raw = String(value || '').replace(/\s+/g, ' ').trim();

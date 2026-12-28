@@ -1,3 +1,4 @@
+import { uiLocale, t as uiText } from './ui-language.js';
 import { state, NSFW_LOCKED_MESSAGE } from './state.js';
 import { esc, safeHttpUrl } from './utils.js';
 import { collectArtistNames, promptArtists } from './artist-core.js';
@@ -412,7 +413,7 @@ export function prepareCommunityHub() {
   if (hubModule) return;
   if (loadingHub) return loadingHub;
   hubLoadFailed = false;
-  loadingHub = loadVuePanel(() => import('../community/generated/hub.js')).then(module => {
+  loadingHub = loadVuePanel(() => import('../community/generated/hub.js'), 'hub').then(module => {
     hubModule = module;
   }, error => {
     hubLoadFailed = error;
@@ -464,7 +465,7 @@ function creatorHeader(all, likes) {
   if (!total.length) return null;
   const works = total.filter(entry => zoneOf(entry) === zone);
   const entry = works[0] || total[0];
-  const name = entry.author || '匿名';
+  const name = entry.author || uiText('匿名');
   let url = safeHttpUrl(entry.authorUrl);
   if (!entry.authorUid) {
     const urls = new Set(total.map(item => safeHttpUrl(item.authorUrl)).filter(Boolean));
@@ -493,14 +494,14 @@ function spotlight(list) {
   const index = entry.coverIndex || 0;
   const params = entry.images?.[index]?.params;
   const verified = params?.verified === true;
-  const paramFeature = params?.derived === 'inpaint' ? '重绘原图含参数'
-    : params?.derived === 'upscale' ? '放大原图含参数' : '原图含生成参数';
+  const paramFeature = params?.derived === 'inpaint' ? uiText('重绘原图含参数')
+    : params?.derived === 'upscale' ? uiText('放大原图含参数') : uiText('原图含生成参数');
   return {
     id: entry.id, title: entry.title, cover: safeHttpUrl(entry.image), verified,
     author: entry.author, authorKey: communityAuthorKey(entry), avatar: creatorAvatar(entry),
     url: safeHttpUrl(entry.authorUrl), tags: lightboxImagePrompts(entry, entry.images, index).tags,
     features: [entry.model, verified && paramFeature,
-      entry.perImagePrompts && entry.images?.length > 1 && entry.images.length + ' 张套图逐图留参'].filter(Boolean),
+      entry.perImagePrompts && entry.images?.length > 1 && entry.images.length + (' ' + uiText('张套图逐图留参'))].filter(Boolean),
   };
 }
 
@@ -520,17 +521,17 @@ function renderPendingHub(lead, entries) {
   status.setAttribute('role', hubLoadFailed ? 'alert' : 'status');
   if (hubLoadFailed) {
     status.className = 'hub-notice is-partial';
-    status.textContent = '绘集筛选加载失败';
+    status.textContent = uiText('绘集筛选加载失败');
     const reload = document.createElement('button');
     reload.type = 'button';
     reload.className = 'hub-chip hub-notice-retry ui-press';
     reload.dataset.hubReload = '';
-    reload.textContent = '重试';
+    reload.textContent = uiText('重试');
     status.append(reload);
     void toastLoadFailure(hubLoadFailed);
   } else {
     status.className = 'hub-loading';
-    status.textContent = '正在加载绘集筛选…';
+    status.textContent = uiText('正在加载绘集筛选…');
     const topic = zone === 'sfw' && state.codex.topic;
     status.classList.toggle('has-topic', Boolean(topic?.tag && topic.title && !filters.author));
     status.classList.toggle('has-creator', Boolean(filters.author));
@@ -552,11 +553,11 @@ function renderHub(entries = state.list) {
   document.body.classList.toggle('community-unavailable', notice?.kind === 'unavailable');
   document.body.classList.toggle('community-empty-square', notice?.kind === 'empty');
   const modelLabel = filters.model && modelFilterLabel(filters.model);
-  const activeFilters = [filters.category, filters.tag, modelLabel, filters.artist, filters.topic, filters.params && '含原图参数'].filter(Boolean);
+  const activeFilters = [uiText(filters.category), filters.tag, modelLabel, filters.artist, filters.topic, filters.params && uiText('含原图参数')].filter(Boolean);
   const creator = creatorHeader(all, likes);
   const campaign = !creator && topic?.tag && topic.title ? { title: topic.title, count: participating } : null;
   const zones = zoneEnabled() ? {
-    current: zone, lock: state.allowNsfw ? '' : NSFW_LOCKED_MESSAGE,
+    current: zone, lock: state.allowNsfw ? '' : uiText(NSFW_LOCKED_MESSAGE),
     safe, adult: all.length - safe,
   } : null;
   if (!hubView) {
@@ -565,7 +566,7 @@ function renderHub(entries = state.list) {
   }
   hubView.update({
     filters: { ...filters }, total: list.length, topic: topic?.tag, notice, zones, zone,
-    sorts: sorts.filter(([id]) => id !== 'likes' || likes), facets, count: entries.length,
+    sorts: sorts.filter(([id]) => id !== 'likes' || likes).map(([id, name]) => [id, uiText(name)]), facets, count: entries.length,
     modelLabel, drawerOpen: !$('sidebar').classList.contains('closed'),
     labels: activeFilters, showFilters: Boolean(activeFilters.length || (filters.author && !creator)),
     creator, campaign, spotlight: spotlight(list),
@@ -605,17 +606,17 @@ function showView(value) {
   const label = $('communityAtlasBack');
   if (label) {
     const { meta } = returnBook();
-    label.textContent = meta?.selectorTitle || meta?.title || '法典库';
+    label.textContent = meta?.selectorTitle || meta?.title || uiText('法典库');
     label.hidden = !active;
   }
   if (atlas) {
     atlas.setAttribute('aria-pressed', String(!active));
-    const title = active ? label?.textContent : state.favoritesView ? '我的收藏' : state.siteSearchView ? '全站搜索'
+    const title = active ? label?.textContent : state.favoritesView ? uiText('我的收藏') : state.siteSearchView ? uiText('全站搜索')
       : state.codex?.selectorTitle || state.codex?.title;
-    atlas.setAttribute('aria-label', active ? '返回法典库：' + (title || '法典库') : '选择法典');
-    atlas.title = title || '法典库';
+    atlas.setAttribute('aria-label', active ? uiText('返回法典库：') + (title || uiText('法典库')) : uiText('选择法典'));
+    atlas.title = title || uiText('法典库');
     const compact = $('communityAtlasCompact');
-    if (compact) compact.textContent = (title || '法典库').replace(/NovelAI\s*/ig, '').replace(/^v(?=\d)/, 'V').replace(/(画师)词典$/, '$1');
+    if (compact) compact.textContent = (title || uiText('法典库')).replace(/NovelAI\s*/ig, '').replace(/^v(?=\d)/, 'V').replace(/(画师)词典$/, '$1');
   }
   // 常规换书由 ResizeObserver 跟随最终宽度；同宽切换模式也要移动高亮。
   if (modeChanged) requestAnimationFrame(placeModeIndicator);
@@ -725,7 +726,7 @@ async function hubClick(event) {
     try {
       await (el.id === 'communityHubEntry' ? browse() : actions.refresh());
       if (retrying && active && isUnavailableCommunity(state.codex)) {
-        toast('仍然无法连接共创服务，请稍后再试', '!');
+        toast(uiText('仍然无法连接共创服务，请稍后再试'), '!');
       }
     } finally { setButtonBusy(el, false); }
     return;
@@ -840,7 +841,7 @@ export function initCommunityHub(options) {
     });
   });
   document.addEventListener('atlas:community-view', e => showView(e.detail.active));
-  document.addEventListener('click', event => { void hubClick(event).catch(() => toast('暂时无法打开共创内容', '!')); });
+  document.addEventListener('click', event => { void hubClick(event).catch(() => toast(uiText('暂时无法打开共创内容'), '!')); });
   document.addEventListener('community:updated', event => {
     if (event?.detail?.likesOnly && filters.author) renderHub();
     if (!event?.detail?.likesOnly && lightboxContext) void updateReturns(lightboxContext, true);
@@ -923,8 +924,8 @@ function allowedSource(source, meta, ref) {
 
 function styleSourceRibbon({ node, item, refEntry }) {
   const meta = sourceBook(refEntry);
-  const label = '↩ 法典返图';
-  node.textContent = meta ? '↩ 返图自《' + (meta.selectorTitle || meta.title) + '》' : label;
+  const label = uiText('↩ 法典返图');
+  node.textContent = meta ? uiText('↩ 返图自《') + (meta.selectorTitle || meta.title) + '》' : label;
   node.disabled = !meta;
   node.removeAttribute('title');
   node.onclick = null;
@@ -937,14 +938,14 @@ function styleSourceRibbon({ node, item, refEntry }) {
       const original = allowedSource(await fetchCodex(meta), meta, refEntry);
       if (!available() || !original) { node.textContent = label; node.disabled = true; return; }
       await openRecentEntry({ codexId: meta.id, entryId: original.id, path: original.path });
-    } catch { toast('暂时读不到来源词条', '!'); }
+    } catch { toast(uiText('暂时读不到来源词条'), '!'); }
   };
   // 冷开广场只展示已解锁的书名，不为一面卡片预载整本书。
   const cached = state.codexCache.get(meta.id);
   if (cached) void cached.then(source => {
     if (!available()) return;
     const original = allowedSource(source, meta, refEntry);
-    node.textContent = original ? '↩ 返图自《' + original.title + '》' : label;
+    node.textContent = original ? uiText('↩ 返图自《') + original.title + '》' : label;
     node.disabled = !original;
   }).catch(() => {});
 }
@@ -962,27 +963,27 @@ function paintCommunityCredit(entry, index) {
     metaEl.textContent = '';
   }
   if (!show) return;
-  const name = entry.author || '匿名';
+  const name = entry.author || uiText('匿名');
   const authorKey = communityAuthorKey(entry);
   const home = safeHttpUrl(entry.authorUrl);
   const image = entry.images?.[index];
   const byline = entry.author && authorKey
     ? '<button type="button" class="hub-detail-author" data-hub-filter="author" data-value="' + esc(authorKey) + '">' +
-      creatorAvatarHtml(entry, 'hub-chip-avatar') + '<span>' + esc(name) + '</span></button>' : '<span>匿名投稿</span>';
+      creatorAvatarHtml(entry, 'hub-chip-avatar') + '<span>' + esc(name) + '</span></button>' : ('<span>' + uiText('匿名投稿') + '</span>');
   const model = image ? image.model : entry.model;
-  const meta = [entry.path?.at(-1), model && image?.modelBy === 'author' ? model + '（作者填写）' : model, image?.checkpoint,
-    image?.promptEdited && '提示词由作者编辑'];
+  const meta = [uiText(entry.path?.at(-1)), model && image?.modelBy === 'author' ? model + uiText('（作者填写）') : model, image?.checkpoint,
+    image?.promptEdited && uiText('提示词由作者编辑')];
   const published = Number(entry.firstPublishedAt);
   const fromProduction = entry.catalogSource === 'production-public';
   const date = published || (fromProduction && Number(entry.createdAt));
   if (date > 0 && Number.isFinite(new Date(date).getTime())) {
-    meta.push(new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' }).format(date) + (published ? ' 公开' : ' 投稿'));
+    meta.push(new Intl.DateTimeFormat(uiLocale(), { month: 'short', day: 'numeric' }).format(date) + (published ? (' ' + uiText('公开')) : (' ' + uiText('投稿'))));
   }
-  if (fromProduction) meta.push('正式站公开作品');
+  if (fromProduction) meta.push(uiText('正式站公开作品'));
   const metaText = meta.filter(Boolean).join(' · ');
   // 顶栏左侧只留作者身份与主页链接，不再把分类/模型/日期塞进同一行截断；元信息沉到标题下方与序号合一。
   if (box) {
-    box.innerHTML = byline + (home ? '<a href="' + esc(home) + '" target="_blank" rel="noopener">主页 ↗</a>' : '');
+    box.innerHTML = byline + (home ? '<a href="' + esc(home) + ('" target="_blank" rel="noopener">' + uiText('主页 ↗') + '</a>') : '');
   }
   if (metaEl && metaText) {
     metaEl.textContent = metaText;
@@ -1045,8 +1046,8 @@ function paintReturnTiles(tiles = returnTiles, nsfwTiles = returnNsfwTiles) {
   if (!fold) return;
   fold.hidden = !returnNsfwTiles.length;
   draw(fold, returnNsfwTiles.length ? '<button type="button" class="hub-return-fold ui-press" data-return-nsfw aria-expanded="' +
-    returnNsfwOpen + '"><span>另有 ' + returnNsfwTiles.length + ' 组 NSFW 返图 <small>来自「NSFW 区」</small></span><b>' +
-    (returnNsfwOpen ? '收起' : '展开') + '</b></button>' +
+    returnNsfwOpen + ('"><span>' + uiText('另有') + ' ') + returnNsfwTiles.length + (' ' + uiText('组 NSFW 返图') + ' <small>' + uiText('来自「NSFW 区」') + '</small></span><b>') +
+    (returnNsfwOpen ? uiText('收起') : uiText('展开')) + '</b></button>' +
     (returnNsfwOpen ? '<div class="artist-strip hub-return-nsfw-strip">' + returnNsfwTiles.join('') + '</div>' : '') : '');
 }
 
@@ -1072,13 +1073,13 @@ function paintWorkDetail(entry) {
   const action = (key, text) => '<button type="button" class="hub-detail-source ui-press" data-hub-' + key + '="' +
     id + '">' + text + '</button>';
   const links = (sources.length ? link(sources[0]) : '') +
-    (sources.length > 1 ? action('sources', '全部来源 ' + sources.length + ' ↓') : '') +
-    (returns.length ? action('returns', returns.length + ' 篇返图 ↓') : '');
+    (sources.length > 1 ? action('sources', (uiText('全部来源') + ' ') + sources.length + ' ↓') : '') +
+    (returns.length ? action('returns', returns.length + (' ' + uiText('篇返图 ↓'))) : '');
   draw(bar, links);
   bar.hidden = !links;
   const tile = item => {
     const src = safeHttpUrl(item.image);
-    const author = esc(item.author || '匿名');
+    const author = esc(item.author || uiText('匿名'));
     const title = esc(item.title);
     return '<button type="button" class="artist-tile ui-press" data-hub-related="' + esc(item.communityId) +
       '" title="' + title + ' · ' + author + '"><span class="artist-tile-img">' +
@@ -1091,13 +1092,13 @@ function paintWorkDetail(entry) {
     const sectionId = peer ? 'hubRelatedPeers' : 'hubRelatedReturns';
     return '<section id="' + sectionId + '"><div class="section-head"><div class="section-label">' + label +
       ' <span class="artist-strip-count">' + items.length + '</span></div></div>' +
-      (peer ? '<small>至少一张图的正负面和角色词相同，各自独立署名。</small>' : '') +
+      (peer ? ('<small>' + uiText('至少一张图的正负面和角色词相同，各自独立署名。') + '</small>') : '') +
       '<div class="artist-strip">' + artistStripContents(items.map(tile), expandedLinks.has(key), 'data-hub-expand-links="' + key + '"') +
       '</div></section>';
   };
-  const markup = (sources.length > 1 ? '<section id="hubRelatedSources"><div class="section-label">参考来源</div>' +
+  const markup = (sources.length > 1 ? ('<section id="hubRelatedSources"><div class="section-label">' + uiText('参考来源') + '</div>') +
     sources.map(link).join('') + '</section>' : '') +
-    strip('returns', '社区返图', returns) + strip('peers', '使用相同提示词的其他作品', peers);
+    strip('returns', uiText('社区返图'), returns) + strip('peers', uiText('使用相同提示词的其他作品'), peers);
   draw(gallery, markup);
   gallery.hidden = !markup;
 }
@@ -1182,13 +1183,13 @@ async function updateReturns(context, force = false) {
       const link = document.createElement('a');
       link.href = '/?c=' + encodeURIComponent(meta.id) + '&entry=' + encodeURIComponent(original.id);
       link.className = 'hub-detail-source';
-      link.textContent = '↩ 灵感来自《' + original.title + '》';
+      link.textContent = uiText('↩ 灵感来自《') + original.title + '》';
       link.onclick = event => {
         if (!current() || !allowedSource(sourceBookData, meta, entry.refEntry)) { event.preventDefault(); return; }
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         void openRecentEntry({ codexId: meta.id, entryId: original.id, path: original.path })
-          .catch(() => toast('暂时读不到来源词条', '!'));
+          .catch(() => toast(uiText('暂时读不到来源词条'), '!'));
       };
       source.replaceChildren(link);
       source.hidden = false;

@@ -53,7 +53,11 @@ assert.equal(python.stdout, source, 'site_shell.py 与 site-shell.mjs 的结果�
 assert.match(record.version, /^\d{4}\.\d{2}\.\d{2}-[0-9a-f]{4}$/);
 assert.match(readFileSync(join(SITE, '_headers'), 'utf8').replaceAll('\r\n', '\n'),
   /^\/assets\/dist\/\*\n {2}Cache-Control: public, max-age=31536000, immutable$/m);
-for (const name of Object.keys(record.files)) assert.match(name, /-[0-9a-f]{8}\.(?:js|css)$/);
+for (const name of Object.keys(record.files)) assert.match(name, /(?:-[0-9a-f]{8}\.(?:js|css)$|^ui-ko-(?:base|help|account|compose|mine|relay|hub|tools|backup|library|blocking|events|report)-[0-9a-f]{8}\.json$)/);
+for (const [group,file] of Object.entries(record.ui)) {
+  assert.ok(record.files[file] && html.includes('assets/dist/' + file));
+  assert.ok(source.includes('assets/ui-locales/ko/' + group + '.json'));
+}
 
 // 旧文件保留：在临时仓库里造一个「已推送的上一版」，改动首页后重新生成。
 const tmp = mkdtempSync(join(tmpdir(), 'site-bundle-'));
@@ -69,7 +73,7 @@ try {
   mkdirSync(dist, { recursive: true });
   cpSync(join(SITE, 'index.html'), join(site, 'index.html'));
   const styles = [...source.matchAll(/<link rel="stylesheet" href="assets\/([^"]+)"/g)].map(match => match[1]);
-  for (const path of [...record.modules, ...record.linked, ...styles, ...Object.keys(record.files).map(name => 'dist/' + name)]) {
+  for (const path of [...record.modules, ...record.linked, ...styles, ...Object.keys(record.ui).map(name => 'ui-locales/ko/' + name + '.json'), ...Object.keys(record.files).map(name => 'dist/' + name)]) {
     cpSync(join(SITE, 'assets', path), join(site, 'assets', path));
   }
   const recordFile = join(site, 'assets/dist.json');
@@ -120,6 +124,31 @@ try {
   assert.ok(oldStyle in lazy.retired);
   assert.ok(existsSync(join(dist, oldStyle)));
   assert.equal(lazy.main, restyled.main);
+  assert.equal(build('--check').status, 0);
+
+  // 只修正一条韩语不重编脚本，不影响其它语言包，已经打开的旧页仍能取回旧词表。
+  const accountFile = join(site, 'assets/ui-locales/ko/account.json');
+  const accountWords = JSON.parse(readFileSync(accountFile, 'utf8'));
+  const accountWord = '永久注销账号';
+  assert.ok(accountWords[accountWord]);
+  accountWords[accountWord] += ' (테스트)';
+  writeFileSync(accountFile, JSON.stringify(accountWords, null, 2) + '\n');
+  assert.match(build('--check').stderr, /界面译文已更新/);
+  done = build();
+  assert.equal(done.status, 0, done.stderr);
+  const localized = JSON.parse(readFileSync(recordFile, 'utf8'));
+  assert.notEqual(localized.version, lazy.version);
+  assert.deepEqual(localized.first, lazy.first);
+  assert.equal(localized.main, lazy.main);
+  assert.equal(localized.styleCore, lazy.styleCore);
+  assert.equal(localized.styleCommunity, lazy.styleCommunity);
+  assert.deepEqual(localized.panelStyles, lazy.panelStyles);
+  assert.deepEqual(Object.keys(lazy.ui).filter(k => lazy.ui[k] !== localized.ui[k]), ['account']);
+  assert.deepEqual(Object.keys(lazy.files).filter(k => lazy.files[k] !== localized.files[k]), [lazy.ui.account]);
+  assert.ok(lazy.ui.account in localized.retired);
+  assert.ok(existsSync(join(dist, lazy.ui.account)));
+  assert.equal(JSON.parse(readFileSync(join(dist, localized.ui.account), 'utf8'))[accountWord], accountWords[accountWord]);
+  assert.ok(readFileSync(join(site, 'index.html'), 'utf8').includes('assets/dist/' + localized.ui.account));
   assert.equal(build('--check').status, 0);
 
   // 源码改了没重新打包，核对必须拦下。

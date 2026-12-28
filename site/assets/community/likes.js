@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from '../app/ui-language.js';
 import { toast } from '../app/feedback.js';
 import { setRollingNumber } from '../app/ui-motion.js';
 import { atlasIcon, pulseIcon } from '../app/icons.js';
@@ -32,7 +33,7 @@ function patchLikeButton(button, entry) {
   const pending = pendingEntries.has(entryKey(entry));
 
   button.setAttribute('aria-pressed', String(liked));
-  button.setAttribute('aria-label', `${liked ? '取消喜欢' : '喜欢'}，当前 ${count} 个喜欢`);
+  button.setAttribute('aria-label', uiMsg('{0}，当前 {1} 个喜欢', liked ? uiText('取消喜欢') : uiText('喜欢'), count));
   button.setAttribute('aria-busy', String(pending));
   // 保持键盘焦点；同稿的所有入口共用 pendingEntries 防止重复提交。
   button.setAttribute('aria-disabled', String(pending));
@@ -97,7 +98,7 @@ function showFirstLikeInfo() {
   } catch {
     // 提示标记不是点赞状态，存储失败不影响互动。
   }
-  toast('喜欢会计入作品的喜欢数。', '');
+  toast(uiText('喜欢会计入作品的喜欢数。'), '');
 }
 
 export async function toggleCommunityLike(entry, options = {}) {
@@ -125,7 +126,7 @@ export async function toggleCommunityLike(entry, options = {}) {
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.ok !== true) throw new Error(`HTTP ${response.status}`);
-    if (result.id != null && String(result.id) !== key) throw new Error('点赞响应作品不匹配');
+    if (result.id != null && String(result.id) !== key) throw new Error(uiText('点赞响应作品不匹配'));
 
     entry.liked = Boolean(result.liked);
     entry.likeCount = normalizeLikeCount(result.likeCount);
@@ -135,10 +136,10 @@ export async function toggleCommunityLike(entry, options = {}) {
     entry.liked = previous.liked;
     entry.likeCount = previous.likeCount;
     if (response?.status === 429) {
-      toast('点赞频率太高啦，请稍后再试', '');
+      toast(uiText('点赞频率太高啦，请稍后再试'), '');
     } else {
       console.warn('共创法典喜欢操作失败', error);
-      toast('喜欢操作未完成，稍后重试', '!');
+      toast(uiText('喜欢操作未完成，稍后重试'), '!');
     }
   } finally {
     pendingEntries.delete(key);

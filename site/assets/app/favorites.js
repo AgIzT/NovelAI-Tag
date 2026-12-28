@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { state } from './state.js';
 import { toast } from './feedback.js';
 import { isCodexLocked, isEntryAccessBlocked } from './access.js';
@@ -91,8 +92,8 @@ export function setFavoriteButtonState(btn, on) {
   if (!btn) return;
   btn.textContent = on ? '★' : '☆';
   btn.classList.toggle('on', on);
-  btn.title = on ? '取消收藏' : '收藏';
-  btn.setAttribute('aria-label', on ? '取消收藏' : '收藏');
+  btn.title = on ? uiText('取消收藏') : uiText('收藏', 'add');
+  btn.setAttribute('aria-label', btn.title);
   btn.setAttribute('aria-pressed', String(on));
 }
 
@@ -178,10 +179,10 @@ export async function toggleFav(e, btn, options = {}) {
   syncRenderedFavoriteButtons(k, on);
   refreshAfterStar({ transition: 'filter' }, options.deferViewRefresh);
   const action = on
-    ? { label: '整理', onClick: () => sameLibrary() && favoriteActions.openOrganize([k], btn) }
-    : { label: '撤销', onClick: async () => {
+    ? { label: uiText('整理'), onClick: () => sameLibrary() && favoriteActions.openOrganize([k], btn) }
+    : { label: uiText('撤销'), onClick: async () => {
       const restored = await commitLibrary(draft => {
-        if (libraryId !== draft.libraryId) throw new Error('收藏库已切换');
+        if (libraryId !== draft.libraryId) throw new Error(uiText('收藏库已切换'));
         return favoriteActions.restoreRemoved(draft, outcome.result.removed);
       }, { changed: 'items', silent: true });
       if (!restored.ok) { toast(undoFailureMessage(restored), '!'); return false; }
@@ -198,7 +199,7 @@ export async function toggleFav(e, btn, options = {}) {
   const source = findCodexMeta(book.id);
   const ref = live && { ...live, _srcCodexId: book.id };
   const visible = source && !isCodexLocked(source) && ref && !isEntryAccessBlocked(ref) && !isContentBlocked(ref);
-  const label = on ? '已收藏' : '已取消收藏';
+  const label = uiText(on ? '已收藏' : '已取消收藏');
   toast(visible && live.title ? label + '：' + live.title : label, '✓', visible || !on ? action : undefined);
   return outcome;
 }

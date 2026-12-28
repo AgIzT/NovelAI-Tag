@@ -125,6 +125,7 @@ async function setup(initialLibrary, localEdition = false, overrides = {}) {
     },
     './favorites-origin-migration.js': { setupFavoritesOriginMigration() {} },
     '../data-source.js': { fetchDataJson: async () => codexes },
+    './ui-language.js': await import('../site/assets/app/ui-language.js'),
     './favorites-transfer.js': transferModule,
     './favorites-pickup.js': pickupModule,
     './clipboard.js': { writeClipboardText: async () => ({ ok: true }) },
@@ -133,10 +134,10 @@ async function setup(initialLibrary, localEdition = false, overrides = {}) {
     ...overrides,
   };
   const rewrite = code => code.replace(/import\s*\{([\s\S]*?)\}\s*from\s*'([^']+)';/g,
-    (_, imports, path) => 'const {' + imports + '} = globalThis.__backupUiModules[' + JSON.stringify(path) + '];');
+    (_, imports, path) => 'const {' + imports.replace(/\s+as\s+/g, ': ') + '} = globalThis.__backupUiModules[' + JSON.stringify(path) + '];');
   const inline = code => 'data:text/javascript;base64,' + Buffer.from(code + '\n//' + sequence++).toString('base64');
   // 使用真实的预编译组件与共享 Vue，只有浏览器外壳和存储替换为内存夹具。
-  const entry = entrySource.replace('"./vue-runtime.js"', JSON.stringify(runtime))
+  const entry = entrySource.replace('"../../app/ui-language.js"', JSON.stringify(new URL('../site/assets/app/ui-language.js',import.meta.url).href)).replace('"./vue-runtime.js"', JSON.stringify(runtime))
     .replace('"../../app/favorites-backup-controller.js"', JSON.stringify(inline(rewrite(controllerSource))));
   const rewritten = rewrite(source)
     .replace("import('../community/generated/backup.js')", 'import(' + JSON.stringify(inline(entry)) + ')');

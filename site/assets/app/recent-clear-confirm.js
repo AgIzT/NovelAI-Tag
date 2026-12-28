@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { renderHistoryPanel, clearRecentEntries } from './history.js';
 import { toast } from './feedback.js';
 import { bindBackdropDismiss, closeMask, configureMask, focusFirstIn, openMask, trapFocus } from './modal.js';
@@ -26,7 +27,7 @@ export function bindRecentClearConfirm(mask, historyPanel) {
     const saved = await clearRecentEntries();
     if (!saved) {
       confirm.disabled = false;
-      toast('浏览记录未清空，请检查本机存储后重试', '!');
+      toast(uiText('浏览记录未清空，请检查本机存储后重试'), '!');
       return;
     }
     renderHistoryPanel();

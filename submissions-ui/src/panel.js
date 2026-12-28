@@ -1,3 +1,4 @@
+import { t as uiText } from '@site/app/ui-language.js';
 import { computed, nextTick, reactive, ref, shallowReactive, shallowRef, watch } from 'vue';
 import { listAccountSubmissions, readAccountHint } from '@site/app/account-client.js';
 import { loginForSubmissions, submissionAccountState } from '@site/app/account-slots.js';
@@ -170,10 +171,10 @@ export function createPanel(root, bridge) {
             if (linked.has(row.id)) continue;
             if (error.code === 'GONE') {
               drop(row.id);
-              gone.push(row.title || '未命名投稿');
+              gone.push(row.title || uiText('未命名投稿'));
             } else {
               failed = true;
-              if (!p.statuses.has(row.id)) p.statuses.set(row.id, { error: '状态暂不可用' });
+              if (!p.statuses.has(row.id)) p.statuses.set(row.id, { error: uiText('状态暂不可用') });
             }
           }
         }
@@ -203,9 +204,9 @@ export function createPanel(root, bridge) {
       }
       await readReceipts();
       if (!valid()) return;
-      if (gone.length) notify(gone.map(title => '《' + title + '》').join('') + '已被永久删除，已从列表移除');
-      else if (announce && failed) notify('部分投稿状态暂不可用，请稍后重试', 'warn');
-      else if (announce && !p.cloudError && !p.message) notify('已刷新投稿状态', 'ok');
+      if (gone.length) notify(gone.map(title => '《' + title + '》').join('') + uiText('已被永久删除，已从列表移除'));
+      else if (announce && failed) notify(uiText('部分投稿状态暂不可用，请稍后重试'), 'warn');
+      else if (announce && !p.cloudError && !p.message) notify(uiText('已刷新投稿状态'), 'ok');
     } finally {
       if (valid()) {
         clearTimeout(statusTimer);

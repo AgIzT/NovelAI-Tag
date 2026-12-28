@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { state } from './state.js';
 import { inBatches, yieldToInput } from './view-work.js';
 import { findCodexMeta } from './data.js';
@@ -81,13 +82,13 @@ function isArtistHidden(entry) {
 function readPreferences(storage, skipUnchanged = false) {
   let raw;
   try { raw = storage.getItem(BLOCKING_STORAGE_KEY); }
-  catch { return { error: '屏蔽清单无法读取：浏览器不允许本站读取数据，在浏览器设置里允许后重试' }; }
+  catch { return { error: uiText('屏蔽清单无法读取：浏览器不允许本站读取数据，在浏览器设置里允许后重试') }; }
   if (skipUnchanged && raw === installedRaw && !readError) return { ok: true, unchanged: true };
   if (raw === null) return { ok: true, raw, next: normalizeBlockingPreferences(null) };
   let value;
   try { value = JSON.parse(raw); }
-  catch { return { error: '屏蔽清单无法读取，原数据已保留；刷新页面后重试' }; }
-  if (value?.version !== 1) return { error: '屏蔽清单来自更新版本，刷新页面后重试' };
+  catch { return { error: uiText('屏蔽清单无法读取，原数据已保留；刷新页面后重试') }; }
+  if (value?.version !== 1) return { error: uiText('屏蔽清单来自更新版本，刷新页面后重试') };
   // 归一化只用于合法清单；不能把损坏字段裁掉后当成空底本保存。
   if (!value || typeof value !== 'object' || Array.isArray(value)
       || (value.enabled !== undefined && typeof value.enabled !== 'boolean')
@@ -99,7 +100,7 @@ function readPreferences(storage, skipUnchanged = false) {
         || ['codexId', 'title', 'codexTitle', 'rating'].some(key => item[key] !== undefined && typeof item[key] !== 'string')
         || (item.specimens !== undefined && !validSpecimenKeys(item.specimens))
         || (item.path !== undefined && (!Array.isArray(item.path) || item.path.some(part => typeof part !== 'string'))))) {
-    return { error: '屏蔽清单无法读取，原数据已保留；刷新页面后重试' };
+    return { error: uiText('屏蔽清单无法读取，原数据已保留；刷新页面后重试') };
   }
   return { ok: true, raw, next: normalizeBlockingPreferences(value) };
 }
@@ -107,7 +108,7 @@ function readPreferences(storage, skipUnchanged = false) {
 export function loadContentBlocking({ notify = false, skipUnchanged = false } = {}) {
   let result;
   try { result = readPreferences(localStorage, skipUnchanged); }
-  catch { result = { error: '屏蔽清单无法读取：浏览器不允许本站读取数据，在浏览器设置里允许后重试' }; }
+  catch { result = { error: uiText('屏蔽清单无法读取：浏览器不允许本站读取数据，在浏览器设置里允许后重试') }; }
   if (result.unchanged) return result;
   const previousError = readError;
   readError = result.error || '';
@@ -219,10 +220,10 @@ async function save(apply) {
   if (!result.ok) {
     if (result.reason === 'read') loadContentBlocking({ notify: true, skipUnchanged: true });
     const error = typeof result.error === 'string' ? result.error
-      : result.reason === 'lock' ? '另一个标签页正在修改屏蔽清单，重试一次'
-        : result.reason === 'rollback' ? '屏蔽清单未保存，刷新页面检查清单后重试'
-          : result.reason === 'quota' ? '屏蔽清单未保存：浏览器存储已满。在「浏览记录」里清空最近浏览，或在中转站清空「成品记录」后重试'
-            : '屏蔽清单未保存：浏览器不允许本站保存数据，在浏览器设置里允许后重试';
+      : result.reason === 'lock' ? uiText('另一个标签页正在修改屏蔽清单，重试一次')
+        : result.reason === 'rollback' ? uiText('屏蔽清单未保存，刷新页面检查清单后重试')
+          : result.reason === 'quota' ? uiText('屏蔽清单未保存：浏览器存储已满。在「浏览记录」里清空最近浏览，或在中转站清空「成品记录」后重试')
+            : uiText('屏蔽清单未保存：浏览器不允许本站保存数据，在浏览器设置里允许后重试');
     return { ...result, error };
   }
   return { ok: true, ...(result.key ? { key: result.key } : {}), ...(result.artist ? { artist: result.artist } : {}) };
@@ -287,7 +288,7 @@ export function isContentBlocked(entry) { return Boolean(contentBlockReason(entr
 
 export async function hideContentEntry(entry) {
   const keys = contentBlockingKeys(entry);
-  if (!keys.length) return { error: '无法识别这张卡片的来源，刷新后重试' };
+  if (!keys.length) return { error: uiText('无法识别这张卡片的来源，刷新后重试') };
   const source = findCodexMeta(entry._srcCodexId || state.codex?.id) || state.codex;
   const record = { key: keys[0], codexId: source?.id || '', title: entry.title,
     codexTitle: source?.title || '', rating: entry.rating || entry.level || '', path: entry._srcPath || entry.path || [] };
@@ -304,9 +305,9 @@ export async function hideContentEntry(entry) {
   return save(current => {
     if (artist ? current.entries.some(item => recordArtist(item) === artist)
       : current.entries.some(item => recordKeys(item).some(key => keys.includes(key)))) {
-      return { error: artist ? '这位画师已在屏蔽清单中' : '这张卡片已在屏蔽清单中' };
+      return { error: artist ? uiText('这位画师已在屏蔽清单中') : uiText('这张卡片已在屏蔽清单中') };
     }
-    if (current.entries.length >= BLOCKING_ENTRY_LIMIT) return { error: '已达到 5000 张卡片上限，在「屏蔽管理」里恢复部分卡片后重试' };
+    if (current.entries.length >= BLOCKING_ENTRY_LIMIT) return { error: uiText('已达到 5000 张卡片上限，在「屏蔽管理」里恢复部分卡片后重试') };
     return { next: { ...current, entries: [record, ...current.entries] }, key: record.key, artist: artist ? record.title : '' };
   });
 }
@@ -323,12 +324,12 @@ export function restoreContentEntry(key) {
 
 export async function addBlockedWords(input) {
   const words = String(input || '').split(/[\n,，]+/).map(normalizeBlockedWord).filter(Boolean);
-  if (!words.length) return { error: '填写要屏蔽的词或短语' };
-  if (words.some(word => word.length > 80)) return { error: '每个词或短语最多 80 个字符' };
+  if (!words.length) return { error: uiText('填写要屏蔽的词或短语') };
+  if (words.some(word => word.length > 80)) return { error: uiText('每个词或短语最多 80 个字符') };
   return save(current => {
     const all = [...new Set([...current.words, ...words])];
-    if (all.length > BLOCKING_WORD_LIMIT) return { error: '最多添加 100 个屏蔽词，移除部分词后重试' };
-    if (all.length === current.words.length) return { error: '这些词已在屏蔽清单中' };
+    if (all.length > BLOCKING_WORD_LIMIT) return { error: uiText('最多添加 100 个屏蔽词，移除部分词后重试') };
+    if (all.length === current.words.length) return { error: uiText('这些词已在屏蔽清单中') };
     return { next: { ...current, words: all } };
   });
 }

@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 /* 收藏云同步（浏览器端，不含界面）。服务端规则见 functions/_sync.js。
    本机另存一份云端状态的精简镜像（CLOUD_MIRROR_KEY，备注只存摘要）。每次同步：
    1. 拉取云端变化，同时写进收藏和镜像；
@@ -40,21 +41,21 @@ const PENDING_SEQ = Number.MAX_SAFE_INTEGER;
 const URLS = Object.freeze({ push: '/api/sync/push', pull: '/api/sync/pull', snapshots: '/api/sync/snapshots' });
 
 const MESSAGES = Object.freeze({
-  NETWORK: '收藏没同步：网络连接失败，联网后会再同步',
-  QUOTA: '收藏没同步：浏览器存储已满。在「浏览记录」里清空最近浏览，或在中转站清空「成品记录」后重试',
-  SIGNED_OUT: '登录已失效，重新登录后继续同步',
-  ACCOUNT_CHANGED: '登录账号已切换，请重新打开账号面板',
-  HINT_REQUIRED: '浏览器未能保存账号标记，收藏同步已暂停。请检查存储空间后重新登录',
-  LONG_NOTE: '超长备注只保存在本机，其他收藏改动可以继续同步',
-  LIMIT: '云端收藏已满，超出的改动只保存在本机。腾出空间后重试',
-  INCOMPLETE: '部分收藏改动未获云端确认，仍保存在本机。请重试同步',
-  RATE_LIMITED: '收藏同步请求过多，未完成的改动仍在本机，稍后重试',
-  LOCKED: '另一个标签页正在同步收藏，稍后重试',
-  FOLDER_LIMIT: '超过 100 个收藏夹，原有收藏仍在本机。请先导出备份，减少收藏夹后重试',
-  TOO_MANY_ITEMS: `超过本机收藏的 ${FAVORITES_LIBRARY_LIMITS.maxItems} 条上限。请先导出备份，减少收藏后重试`,
-  LIBRARY_TOO_LARGE: '超过本机收藏的 2 MB 上限。请先导出备份，减少收藏、归类或缩短备注后重试',
-  LIBRARY: '收藏没同步：收藏数据没能写入，刷新页面后重试',
-  SERVER: '收藏没同步：同步服务暂时出错，过一会儿重试',
+  get NETWORK() { return uiText('收藏没同步：网络连接失败，联网后会再同步'); },
+  get QUOTA() { return uiText('收藏没同步：浏览器存储已满。在「浏览记录」里清空最近浏览，或在中转站清空「成品记录」后重试'); },
+  get SIGNED_OUT() { return uiText('登录已失效，重新登录后继续同步'); },
+  get ACCOUNT_CHANGED() { return uiText('登录账号已切换，请重新打开账号面板'); },
+  get HINT_REQUIRED() { return uiText('浏览器未能保存账号标记，收藏同步已暂停。请检查存储空间后重新登录'); },
+  get LONG_NOTE() { return uiText('超长备注只保存在本机，其他收藏改动可以继续同步'); },
+  get LIMIT() { return uiText('云端收藏已满，超出的改动只保存在本机。腾出空间后重试'); },
+  get INCOMPLETE() { return uiText('部分收藏改动未获云端确认，仍保存在本机。请重试同步'); },
+  get RATE_LIMITED() { return uiText('收藏同步请求过多，未完成的改动仍在本机，稍后重试'); },
+  get LOCKED() { return uiText('另一个标签页正在同步收藏，稍后重试'); },
+  get FOLDER_LIMIT() { return uiText('超过 100 个收藏夹，原有收藏仍在本机。请先导出备份，减少收藏夹后重试'); },
+  get TOO_MANY_ITEMS() { return uiMsg('超过本机收藏的 {0} 条上限。请先导出备份，减少收藏后重试', FAVORITES_LIBRARY_LIMITS.maxItems); },
+  get LIBRARY_TOO_LARGE() { return uiText('超过本机收藏的 2 MB 上限。请先导出备份，减少收藏、归类或缩短备注后重试'); },
+  get LIBRARY() { return uiText('收藏没同步：收藏数据没能写入，刷新页面后重试'); },
+  get SERVER() { return uiText('收藏没同步：同步服务暂时出错，过一会儿重试'); },
 });
 
 export class FavoritesSyncError extends Error {
@@ -1035,7 +1036,7 @@ export function createFavoritesSync({
     const incomplete = issue === 'INCOMPLETE' || issue === 'LIMIT';
     setState({ state: incomplete ? 'error' : 'idle', pending, progress: null, lastSyncedAt: incomplete ? state.lastSyncedAt : Date.now(),
       error: issue ? { code: issue, message: issue === 'LIMIT' && rejected.folders.size
-        ? '云端收藏夹已满，新增的夹和归属只保存在本机。减少收藏夹后重试' : MESSAGES[issue] } : null });
+        ? uiText('云端收藏夹已满，新增的夹和归属只保存在本机。减少收藏夹后重试') : MESSAGES[issue] } : null });
   }
 
   async function exclusive(task) {
@@ -1287,7 +1288,7 @@ export function createFavoritesSync({
   async function link({ userId: id, mode = 'merge', preview } = {}) {
     if (offlineResume) throw new FavoritesSyncError('NETWORK');
     if (typeof id !== 'string' || !id) throw new FavoritesSyncError('SIGNED_OUT');
-    if (mode !== 'merge' && mode !== 'cloud') throw new FavoritesSyncError('SERVER', '同步方式无效');
+    if (mode !== 'merge' && mode !== 'cloud') throw new FavoritesSyncError('SERVER', uiText('同步方式无效'));
     if (userId && userId !== id) throw new FavoritesSyncError('ACCOUNT_CHANGED');
     const task = syncTask(id);
     checkTask(task);
@@ -1304,7 +1305,7 @@ export function createFavoritesSync({
       if (!review || review.cursor !== mirror.cursor || review.generation !== mirror.generation
           || review.loss !== checked.loss || review.aliases !== JSON.stringify(checked.aliases)
           || review.local !== libraryReview(draft)) {
-        const error = new FavoritesSyncError('REPLACE_PLAN_CHANGED', '本机或云端收藏已变化，请核对更新后的同步范围，再确认一次。');
+        const error = new FavoritesSyncError('REPLACE_PLAN_CHANGED', uiText('本机或云端收藏已变化，请核对更新后的同步范围，再确认一次。'));
         error.preview = linkPreview(task, draft, remote, checked);
         throw error;
       }
@@ -1378,7 +1379,7 @@ export function createFavoritesSync({
 
   // 返回收藏库形状的对象，交给现有恢复预览（合并 / 覆盖）；恢复后的改动由下一次同步上传。
   async function readSnapshot(day) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day))) throw new FavoritesSyncError('NOT_FOUND', '这一天没有云端历史');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day))) throw new FavoritesSyncError('NOT_FOUND', uiText('这一天没有云端历史'));
     return (await api(syncTask(), `${URLS.snapshots}/${day}`, null, 'GET')).library;
   }
 

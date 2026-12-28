@@ -28,7 +28,9 @@ let doc = {
 };
 let blockingListener = () => {};
 let blocking = { blocked: new Set(['a:blocked']) };
-globalThis.__favoritesViewTest = {
+import { PRESET_FOLDERS } from '../site/assets/app/favorites-library-core.js';
+import { t as uiText, uiMsg } from '../site/assets/app/ui-language.js';
+globalThis.__favoritesViewTest = { PRESET_FOLDERS, uiText, uiMsg,
   state,
   librarySnapshot: () => doc,
   subscribeContentBlocking: callback => { blockingListener = callback; },
@@ -36,7 +38,7 @@ globalThis.__favoritesViewTest = {
   isEntryAccessBlocked: entry => entry.rating === 'r18' && !state.allowNsfw,
 };
 const source = (await readFile(new URL('../site/assets/app/favorites-view.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '');
-const shim = 'class FavoritesLibraryError extends Error { constructor(code, message) { super(message); this.code = code; } }\nconst createFolder = (doc, name, options) => doc.folders.push({ id: options.id, name });\nconst { state, librarySnapshot, subscribeContentBlocking, isContentBlocked, isEntryAccessBlocked } = globalThis.__favoritesViewTest;\n';
+const shim = 'class FavoritesLibraryError extends Error { constructor(code, message) { super(message); this.code = code; } }\nconst createFolder = (doc, name, options) => doc.folders.push({ id: options.id, name });\nconst { state, PRESET_FOLDERS, uiText, uiMsg, librarySnapshot, subscribeContentBlocking, isContentBlocked, isEntryAccessBlocked } = globalThis.__favoritesViewTest;\n';
 const view = await import('data:text/javascript;base64,' + Buffer.from(shim + source + '\nexport { folderCount, viewIndex };').toString('base64'));
 const keys = doc.items.map(item => item.key);
 const counts = () => ['', '_unsorted', 'f1', 'f2', 'deleted'].map(id => view.folderCount(id));

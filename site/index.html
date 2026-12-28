@@ -71,24 +71,45 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   boot.pointer=pointer;window.__atlasBoot=boot;
 }catch(e){}})();</script>
 <!-- 首屏数据预热：独立的小模块，不等主模块图，接着上面的指针把 manifest、启动 JSON 和首屏法典先拉下来。 -->
-<meta name="site-version" content="2026.12.28-e505">
-<meta name="panel-css" content="assets/account-modal.css" data-src="assets/dist/lazy-account-modal-ef30806d.css">
+<meta name="site-version" content="2026.12.28-35ca">
+<meta name="panel-css" content="assets/account-modal.css" data-src="assets/dist/lazy-account-modal-e48cb12c.css">
 <meta name="panel-css" content="assets/artist-style.css" data-src="assets/dist/lazy-artist-style-3fde2030.css">
 <meta name="panel-css" content="assets/birthday.css" data-src="assets/dist/lazy-birthday-e688e853.css">
-<meta name="panel-css" content="assets/community-composer.css" data-src="assets/dist/lazy-community-composer-dc489ce2.css">
+<meta name="panel-css" content="assets/community-composer.css" data-src="assets/dist/lazy-community-composer-03bb50d4.css">
 <meta name="panel-css" content="assets/content-blocking.css" data-src="assets/dist/lazy-content-blocking-6584c4c1.css">
-<meta name="panel-css" content="assets/favorites-backup.css" data-src="assets/dist/lazy-favorites-backup-1b830a02.css">
+<meta name="panel-css" content="assets/favorites-backup.css" data-src="assets/dist/lazy-favorites-backup-5775f787.css">
 <meta name="panel-css" content="assets/favorites-library.css" data-src="assets/dist/lazy-favorites-library-55daa1e4.css">
-<meta name="panel-css" content="assets/tag-relay.css" data-src="assets/dist/lazy-tag-relay-c191f653.css">
+<meta name="panel-css" content="assets/tag-relay.css" data-src="assets/dist/lazy-tag-relay-f86fbd50.css">
 <link rel="modulepreload" href="assets/dist/first-screen-prewarm-81779bb0.js">
-<link rel="modulepreload" href="assets/dist/main-e6b98534.js">
+<link rel="modulepreload" href="assets/dist/main-adb6a3f9.js">
 <link rel="modulepreload" href="assets/dist/rolldown-runtime-fdcf77fe.js">
 <script type="module" async src="assets/dist/first-screen-prewarm-81779bb0.js"></script>
+<script id="uiLocale" data-help="assets/dist/ui-ko-help-5dcee6ba.json" data-account="assets/dist/ui-ko-account-8c5598ac.json" data-compose="assets/dist/ui-ko-compose-bbd670d5.json" data-mine="assets/dist/ui-ko-mine-794dd72b.json" data-relay="assets/dist/ui-ko-relay-97a860a4.json" data-hub="assets/dist/ui-ko-hub-ed9eb00d.json" data-tools="assets/dist/ui-ko-tools-82877c6e.json" data-backup="assets/dist/ui-ko-backup-e9b1ee1c.json" data-library="assets/dist/ui-ko-library-cd5c5f00.json" data-blocking="assets/dist/ui-ko-blocking-e7256a49.json" data-events="assets/dist/ui-ko-events-29f729e9.json" data-base="assets/dist/ui-ko-base-4fcee672.json" data-report="assets/dist/ui-ko-report-ada48fbe.json">
+(()=>{
+  const urls=document.currentScript.dataset, pending={};
+  const ui=window.__atlasUi={load(group){
+    return pending[group]??=fetch(new URL(urls[group],document.baseURI),{priority:group==='base'?'low':'auto',signal:globalThis.AbortSignal?.timeout?.(group==='base'?8000:3500)})
+      .then(r=>{if(!r.ok)throw Error('UI');return r.json()})
+      .then(d=>{
+        if(!d||Array.isArray(d)||!Object.keys(d).length||typeof d!=='object'||Object.values(d).some(t=>typeof t!=='string'||!t.trim()||/[<>&"]/.test(t)))throw Error('UI');
+        if(group==='base'&&!d['设置']||group==='report'&&!d['提交反馈'])throw Error('UI');
+        if(urls[group].includes('/ui-ko-')&&d._ui!==group+':'+(Object.keys(d).length-1))throw Error('UI');
+        delete d._ui;
+        return ui[group]=Object.assign(Object.create(null),d);
+      }).catch(()=>{delete pending[group];return null});
+  }};
+  let saved;
+  try{saved=localStorage.getItem('fadian-ui-locale')}catch{}
+  ui.mode=saved==='ko'||saved==='zh-CN'?saved:'auto';
+  ui.wantsKorean=mode=>mode==='ko'||(mode==='auto'&&/^ko(?:-|$)/i.test(globalThis.navigator?.languages?.[0]||globalThis.navigator?.language));
+  if(ui.wantsKorean(ui.mode)){document.documentElement.lang='ko';ui.requested=ui.load('base')}
+})();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap"></noscript>
-<link rel="stylesheet" href="assets/dist/first-screen-49b49714.css">
+<link rel="stylesheet" href="assets/dist/first-screen-7231dfdf.css">
 <link rel="stylesheet" href="assets/dist/community-online-1c790b40.css" data-community-online>
 <script>/* 首帧即处于激活态的按需样式（节令生日、直达收藏空间、桌面记忆停靠中转站）在 <head> 同步挂链，零闪烁 */
 (()=>{try{
@@ -173,92 +194,92 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 </div>
 <div id="scrollProgress" class="scroll-progress" aria-hidden="true"></div>
 <header class="topbar">
-  <button id="menuBtn" class="icon-btn menu-btn" type="button" title="目录" aria-label="目录">
+  <button data-ui id="menuBtn" class="icon-btn menu-btn" type="button" title="目录" aria-label="目录">
     <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><rect class="ic-tint" x="3.5" y="4.5" width="17" height="15" rx="3"/><path class="ic-menu-top" d="M4.5 6h15"/><path class="ic-menu-mid" d="M4.5 12h15"/><path class="ic-menu-bot" d="M4.5 18h15"/></svg>
   </button>
   <div class="brand">法典<span>图鉴</span></div>
 
-  <div class="codex-pick hub-mode-rail" id="communityModeRail" role="group" aria-label="选择浏览视图">
+  <div data-ui class="codex-pick hub-mode-rail" id="communityModeRail" role="group" aria-label="选择浏览视图">
     <span class="hub-mode-indicator" data-community-online aria-hidden="true"></span>
     <select id="codexSelect" class="codex-native" aria-hidden="true" tabindex="-1"></select>
     <button id="codexBtn" class="codex-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="codexMenu">
-      <span id="codexBtnText">加载中…</span>
-      <span id="communityAtlasBack" data-community-online hidden>法典库</span>
-      <span id="communityAtlasCompact" data-community-online aria-hidden="true">法典库</span>
-      <span id="communityAtlasNarrow" data-community-online aria-hidden="true">法典库</span>
+      <span data-ui id="codexBtnText">加载中…</span>
+      <span data-ui id="communityAtlasBack" data-community-online hidden>法典库</span>
+      <span data-ui id="communityAtlasCompact" data-community-online aria-hidden="true">法典库</span>
+      <span data-ui id="communityAtlasNarrow" data-community-online aria-hidden="true">法典库</span>
       <svg class="codex-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </button>
-    <button id="communityHubEntry" data-community-online class="hub-entry ui-press" type="button" aria-pressed="false">社区绘集</button>
-    <div id="codexMenu" class="codex-menu" role="dialog" aria-label="选择内容类型和法典" hidden></div>
+    <button data-ui id="communityHubEntry" data-community-online class="hub-entry ui-press" type="button" aria-pressed="false">社区绘集</button>
+    <div data-ui id="codexMenu" class="codex-menu" role="dialog" aria-label="选择内容类型和法典" hidden></div>
   </div>
 
   <div class="search-wrap">
-    <button id="searchScopeBtn" class="search-scope" type="button" aria-label="搜索范围：全站" title="当前搜索范围：全站。点击切到当前法典">全站</button>
-    <input id="search" type="search" placeholder="搜索标题或标签，多个条件用逗号分隔" autocomplete="off" aria-describedby="searchHelp">
-    <span id="searchHelp" class="sr-only">搜索标题、标签和角色正向提示词。空格保留在短语内，多个条件用逗号分开，结果需要同时满足。</span>
-    <button id="searchClear" class="search-clear" type="button" aria-label="清空搜索" title="清空搜索" hidden>
+    <button data-ui id="searchScopeBtn" class="search-scope" type="button" aria-label="搜索范围：全站" title="当前搜索范围：全站。点击切到当前法典">全站</button>
+    <input data-ui id="search" type="search" placeholder="搜索标题或标签，多个条件用逗号分隔" autocomplete="off" aria-describedby="searchHelp">
+    <span data-ui id="searchHelp" class="sr-only">搜索标题、标签和角色正向提示词。空格保留在短语内，多个条件用逗号分开，结果需要同时满足。</span>
+    <button data-ui id="searchClear" class="search-clear" type="button" aria-label="清空搜索" title="清空搜索" hidden>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>
     </button>
     <button id="searchFilterBtn" class="search-filter-trigger" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="searchFilterPanel">
       <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><rect class="ic-tint" x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M4 6h16M4 12h16M4 18h16"/><circle class="ic-knob ic-knob-1" cx="9" cy="6" r="2.1"/><circle class="ic-knob ic-knob-2" cx="15" cy="12" r="2.1"/><circle class="ic-knob ic-knob-3" cx="10" cy="18" r="2.1"/></svg>
-      <span>筛选</span>
+      <span data-ui>筛选</span>
       <b id="searchFilterCount" class="search-filter-count" aria-hidden="true" hidden>0</b>
     </button>
-    <button id="searchExit" class="search-exit" type="button" aria-label="退出搜索" title="退出搜索">
+    <button data-ui id="searchExit" class="search-exit" type="button" aria-label="退出搜索" title="退出搜索">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
     </button>
     <section id="searchFilterPanel" class="search-filter-panel" role="dialog" aria-modal="false" aria-labelledby="searchFilterTitle" hidden>
       <header class="search-filter-head">
         <div>
-          <strong id="searchFilterTitle">筛选搜索结果</strong>
-          <p>可按目录、备注、负面提示词等字段添加条件。</p>
+          <strong data-ui-open id="searchFilterTitle">筛选搜索结果</strong>
+          <p data-ui>可按目录、备注、负面提示词等字段添加条件。</p>
         </div>
-        <button id="searchFilterClose" class="search-filter-close" type="button" aria-label="关闭筛选面板" title="关闭筛选面板">
+        <button data-ui-open id="searchFilterClose" class="search-filter-close" type="button" aria-label="关闭筛选面板" title="关闭筛选面板">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>
         </button>
       </header>
       <form id="searchFilterForm" class="search-filter-form" novalidate>
         <label>
-          <span>字段</span>
-          <select id="searchFilterField" name="field" aria-label="筛选字段"></select>
+          <span data-ui>字段</span>
+          <select data-ui-open id="searchFilterField" name="field" aria-label="筛选字段"></select>
         </label>
         <label>
-          <span>条件</span>
-          <select id="searchFilterOperator" name="operator" aria-label="筛选条件"></select>
+          <span data-ui>条件</span>
+          <select data-ui-open id="searchFilterOperator" name="operator" aria-label="筛选条件"></select>
         </label>
         <label class="search-filter-value-wrap">
-          <span>值</span>
-          <input id="searchFilterValue" name="value" type="text" autocomplete="off" placeholder="输入筛选内容">
-          <select id="searchFilterValueSelect" name="valueOption" aria-label="筛选值" hidden></select>
+          <span data-ui>值</span>
+          <input data-ui-open id="searchFilterValue" name="value" type="text" autocomplete="off" placeholder="输入筛选内容">
+          <select data-ui-open id="searchFilterValueSelect" name="valueOption" aria-label="筛选值" hidden></select>
         </label>
-        <button id="searchFilterAdd" class="search-filter-add" type="submit">添加条件</button>
+        <button data-ui-open id="searchFilterAdd" class="search-filter-add" type="submit">添加条件</button>
       </form>
       <div id="searchSyntaxHint" class="search-filter-examples" aria-labelledby="searchExamplesTitle">
-        <span id="searchExamplesTitle">写法示例</span>
+        <span data-ui-open id="searchExamplesTitle">写法示例</span>
         <div>
-          <button type="button" data-search-example="long hair, blue eyes"><code>long hair, blue eyes</code><small>同时包含</small></button>
-          <button type="button" data-search-example="long hair"><code>long hair</code><small>完整短语</small></button>
-          <button type="button" data-search-example="-背景"><code>-背景</code><small>排除内容</small></button>
-          <button type="button" data-search-example="path:构图"><code>path:构图</code><small>目录文字</small></button>
-          <button type="button" data-search-example="has:image"><code>has:image</code><small>只看有图</small></button>
-          <button type="button" data-search-example="fav:true"><code>fav:true</code><small>只看收藏</small></button>
+          <button type="button" data-search-example="long hair, blue eyes"><code>long hair, blue eyes</code><small data-ui>同时包含</small></button>
+          <button type="button" data-search-example="long hair"><code>long hair</code><small data-ui>完整短语</small></button>
+          <button type="button" data-search-example="-背景"><code>-背景</code><small data-ui>排除内容</small></button>
+          <button type="button" data-search-example="path:构图"><code>path:构图</code><small data-ui>目录文字</small></button>
+          <button type="button" data-search-example="has:image"><code>has:image</code><small data-ui>只看有图</small></button>
+          <button type="button" data-search-example="fav:true"><code>fav:true</code><small data-ui>只看收藏</small></button>
         </div>
       </div>
       <p id="searchFilterFeedback" class="search-filter-feedback" role="status" aria-live="polite"></p>
       <footer class="search-filter-footer">
-        <span>多个条件会同时生效</span>
-        <button id="searchFilterClearAll" type="button">清除全部</button>
+        <span data-ui>多个条件会同时生效</span>
+        <button data-ui-open id="searchFilterClearAll" type="button">清除全部</button>
       </footer>
     </section>
   </div>
 
-  <button id="mobileSearchBtn" class="icon-btn mobile-search-btn" type="button" title="搜索" aria-label="搜索">
+  <button data-ui id="mobileSearchBtn" class="icon-btn mobile-search-btn" type="button" title="搜索" aria-label="搜索">
     <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><g class="ic-lens"><circle class="ic-tint" cx="10.8" cy="10.8" r="6.8"/><circle cx="10.8" cy="10.8" r="6.8"/></g><path class="ic-handle" d="m19.8 19.8-4.1-4.1"/></svg>
   </button>
 
   <div class="topbar-actions">
-    <label class="icon-btn filter-btn is-gold" title="我的收藏">
-      <input type="checkbox" id="onlyFav" aria-label="我的收藏">
+    <label data-ui class="icon-btn filter-btn is-gold" title="我的收藏">
+      <input data-ui type="checkbox" id="onlyFav" aria-label="我的收藏">
       <span class="filter-icon" aria-hidden="true">
         <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true">
           <path class="ic-tint" d="m12 3.4 2.55 5.16 5.7.83-4.12 4.02.97 5.68L12 16.4l-5.1 2.69.97-5.68L3.75 9.39l5.7-.83L12 3.4Z"/>
@@ -266,64 +287,64 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         </svg>
       </span>
     </label>
-    <button id="sdBadge" class="sd-badge" type="button" title="正在以 Stable Diffusion 格式复制 · 点此关闭" hidden>SD权重开启</button>
+    <button data-ui id="sdBadge" class="sd-badge" type="button" title="正在以 Stable Diffusion 格式复制 · 点此关闭" hidden>SD权重开启</button>
     <div class="announce-wrap">
-      <button id="announcementsBtn" class="icon-btn announce-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="updatesPopover" title="动态：更新 · 公告 · 反馈" aria-label="动态">
+      <button data-ui id="announcementsBtn" class="icon-btn announce-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="updatesPopover" title="动态：更新 · 公告 · 反馈" aria-label="动态">
         <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><g class="ic-bell-body"><path class="ic-tint" d="M6 9a6 6 0 0 1 12 0c0 4.4 1.8 6 2.5 7H3.5c.7-1 2.5-2.6 2.5-7Z"/><path d="M12 2.5v1.3"/><path d="M6 9a6 6 0 0 1 12 0c0 4.4 1.8 6 2.5 7H3.5c.7-1 2.5-2.6 2.5-7Z"/></g><path class="ic-bell-clapper" d="M9.6 19a2.4 2.4 0 0 0 4.8 0"/></svg>
         <i id="announcementsDot" class="announce-dot" hidden></i>
         <b id="updatesCount" class="announce-count" hidden></b>
       </button>
-      <div id="updatesPopover" class="updates-popover" role="dialog" aria-label="最近动态" hidden></div>
+      <div data-ui id="updatesPopover" class="updates-popover" role="dialog" aria-label="最近动态" hidden></div>
     </div>
-    <button id="themeBtn" class="icon-btn theme-btn" type="button" title="深色 / 浅色" aria-label="切换深色模式"></button>
-    <button id="settingsBtn" class="icon-btn settings-top-btn" type="button" title="设置" aria-label="设置">
+    <button data-ui id="themeBtn" class="icon-btn theme-btn" type="button" title="深色 / 浅色" aria-label="切换深色模式"></button>
+    <button data-ui id="settingsBtn" class="icon-btn settings-top-btn" type="button" title="设置" aria-label="设置">
       <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><g class="ic-gear"><circle class="ic-tint" cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></g></svg>
     </button>
     <div class="more-wrap">
-      <button id="moreBtn" class="icon-btn more-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu" title="更多" aria-label="更多">
+      <button data-ui id="moreBtn" class="icon-btn more-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu" title="更多" aria-label="更多">
         <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><circle class="ic-solid ic-dot-1" cx="6" cy="12" r="1.75"/><circle class="ic-solid ic-dot-2" cx="12" cy="12" r="1.75"/><circle class="ic-solid ic-dot-3" cx="18" cy="12" r="1.75"/></svg>
       </button>
       <div id="moreMenu" class="more-menu" role="menu" hidden>
-        <div class="more-group" role="group" aria-label="内容与工具">
-          <button id="communityInspectorMenu" data-community-online class="more-item" type="button" role="menuitem"><svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><circle class="ic-tint" cx="11.5" cy="11.5" r="3.8"/><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="11.5" cy="11.5" r="3.5"/><path d="m16 16-2-2"/></svg><span><b>读图查参数</b><small>在本机读取原图提示词</small></span></button>
+        <div data-ui-open class="more-group" role="group" aria-label="内容与工具">
+          <button id="communityInspectorMenu" data-community-online class="more-item" type="button" role="menuitem"><svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><circle class="ic-tint" cx="11.5" cy="11.5" r="3.8"/><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="11.5" cy="11.5" r="3.5"/><path d="m16 16-2-2"/></svg><span><b data-ui>读图查参数</b><small data-ui>在本机读取原图提示词</small></span></button>
           <button id="tagRelayMenuLink" class="more-item" type="button" role="menuitem">
             <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><g class="ic-relay-card"><rect class="ic-tint" x="6.5" y="3.8" width="11" height="6.8" rx="1.6"/><rect x="6.5" y="3.8" width="11" height="6.8" rx="1.6"/><path d="M9.5 7.2h5"/></g><g class="ic-relay-tray"><path class="ic-tint" d="M3.8 13.5h16.4v4a2.3 2.3 0 0 1-2.3 2.3H6.1a2.3 2.3 0 0 1-2.3-2.3v-4Z"/><path d="M3.8 13.5v4a2.3 2.3 0 0 0 2.3 2.3h11.8a2.3 2.3 0 0 0 2.3-2.3v-4"/></g></svg>
-            <span><b>Tag 中转站</b><small>打开组合工作台</small></span>
+            <span><b data-ui>Tag 中转站</b><small data-ui>打开组合工作台</small></span>
           </button>
           <button id="historyBtn" class="more-item" type="button" role="menuitem">
             <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><circle class="ic-tint" cx="12.5" cy="12" r="7.5"/><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>
-            <span><b>浏览记录</b><small>继续上次浏览 · 最近浏览</small></span>
+            <span><b data-ui>浏览记录</b><small data-ui>继续上次浏览 · 最近浏览</small></span>
           </button>
           <button id="blockingMenuBtn" class="more-item" type="button" role="menuitem">
             <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><circle class="ic-tint" cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/></svg>
-            <span><b>屏蔽管理</b><small>屏蔽词与单独隐藏的卡片</small></span>
+            <span><b data-ui>屏蔽管理</b><small data-ui>屏蔽词与单独隐藏的卡片</small></span>
           </button>
         </div>
-        <div class="more-group more-group-compact" role="group" aria-label="偏好">
+        <div data-ui-open class="more-group more-group-compact" role="group" aria-label="偏好">
           <button id="settingsMenuBtn" class="more-item topbar-compact-action" type="button" role="menuitem">
             <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><g class="ic-gear"><circle class="ic-tint" cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></g></svg>
-            <span><b>设置</b></span>
+            <span><b data-ui>设置</b></span>
           </button>
           <button id="themeMenuBtn" class="more-item topbar-compact-action" type="button" role="menuitem">
             <svg class="ai-ico theme-morph" viewBox="0 0 24 24" aria-hidden="true"><g class="ic-theme-moon"><path class="ic-tint" d="M20 14.5A7.8 7.8 0 0 1 9.5 4a8.2 8.2 0 1 0 10.5 10.5Z"/><path d="M20 14.5A7.8 7.8 0 0 1 9.5 4a8.2 8.2 0 1 0 10.5 10.5Z"/></g><path class="ic-theme-spark" d="M17.5 4.2v2.6M16.2 5.5h2.6"/><g class="ic-theme-sun"><circle class="ic-tint" cx="12" cy="12" r="4.4"/><circle cx="12" cy="12" r="4.4"/></g><path class="ic-theme-rays" d="M12 2.4v2M12 19.6v2M2.4 12h2M19.6 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M5.2 18.8l1.4-1.4M17.4 6.6l1.4-1.4"/></svg>
-            <span><b>切换深色模式</b></span>
+            <span><b data-ui>切换深色模式</b></span>
           </button>
         </div>
-        <div class="more-group" role="group" aria-label="帮助与反馈">
+        <div data-ui-open class="more-group" role="group" aria-label="帮助与反馈">
           <button id="onboardingBtn" class="more-item" type="button" role="menuitem">
             <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><path class="ic-tint" d="M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z"/><path d="M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z"/><path d="M17 8h2a2 2 0 0 1 2 2v10h-4M9 9h4M9 13h4"/></svg>
-            <span><b>使用引导</b><small>重看复制、搜索与反馈说明</small></span>
+            <span><b data-ui>使用引导</b><small data-ui>重看复制、搜索与反馈说明</small></span>
           </button>
           <button id="shortcutBtn" class="more-item" type="button" role="menuitem">
             <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><rect class="ic-tint" x="3" y="5" width="18" height="14" rx="2"/><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9h.01M11 9h.01M15 9h.01M18 13h.01M6 13h8M8 17h8"/></svg>
-            <span><b>快捷键</b><small>查看当前可用操作</small></span>
+            <span><b data-ui>快捷键</b><small data-ui>查看当前可用操作</small></span>
           </button>
           <button id="globalReportBtn" class="more-item" type="button" role="menuitem">
             <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><path class="ic-tint" d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="M8 9h8M8 13h5"/></svg>
-            <span><b>反馈与进度</b><small>提交反馈 · 查看处理进展</small></span>
+            <span><b data-ui>反馈与进度</b><small data-ui>提交反馈 · 查看处理进展</small></span>
           </button>
         </div>
-        <div class="more-group" role="group" aria-label="关于">
+        <div data-ui-open class="more-group" role="group" aria-label="关于">
           <button id="groupMenuBtn" class="more-item" type="button" role="menuitem" hidden>
             <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true">
               <path class="ic-tint" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2Z"/>
@@ -333,11 +354,11 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
               <path d="M22 21v-2a4 4 0 0 0-3-3.8"/>
               <path d="M16 3.5a3.5 3.5 0 0 1 0 7"/>
             </svg>
-            <span><b>QQ 交流群</b><small id="groupMenuSub"></small></span>
+            <span><b data-ui>QQ 交流群</b><small id="groupMenuSub"></small></span>
           </button>
           <button id="aboutBtn" class="more-item" type="button" role="menuitem">
             <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><circle class="ic-tint" cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="9"/><path d="M12 11.5v5"/><path d="M12 8h.01"/></svg>
-            <span><b>关于本站</b><small id="aboutMenuSub">友链、技巧和鸣谢</small></span>
+            <span><b data-ui>关于本站</b><small data-ui-open id="aboutMenuSub">友链、技巧和鸣谢</small></span>
           </button>
         </div>
       </div>
@@ -351,50 +372,50 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <span id="codexTitle" class="codex-title"></span>
     </div>
     <nav id="tree" class="tree"></nav>
-    <nav id="communityHubNav" data-community-online aria-label="社区绘集筛选" hidden></nav>
+    <nav data-ui id="communityHubNav" data-community-online aria-label="社区绘集筛选" hidden></nav>
     <div id="sbFoot" class="sb-foot" hidden>
-      <button id="sbTip" class="sb-tip" type="button" title="换一条小贴士">
+      <button data-ui id="sbTip" class="sb-tip" type="button" title="换一条小贴士">
         <span class="sb-tip-ico" aria-hidden="true">💡</span>
         <span id="sbTipText" class="sb-tip-text"></span>
       </button>
     </div>
   </aside>
-  <button id="sidebarBackdrop" class="sidebar-backdrop" type="button" tabindex="-1" aria-label="关闭目录"></button>
+  <button data-ui id="sidebarBackdrop" class="sidebar-backdrop" type="button" tabindex="-1" aria-label="关闭目录"></button>
 
   <main class="main" id="main">
     <aside class="favorites-migration-banner" data-favorites-migration-banner hidden>
       <div class="favorites-migration-banner-copy">
-        <b>换到新域名后收藏为空？</b>
-        <span>如果你以前使用 pages.dev 收藏过内容，可以从原浏览器找回。</span>
+        <b data-l10n="library">换到新域名后收藏为空？</b>
+        <span data-l10n="library">如果你以前使用 pages.dev 收藏过内容，可以从原浏览器找回。</span>
         <small data-favorites-migration-feedback hidden></small>
       </div>
       <div class="favorites-migration-banner-actions">
-        <button class="panel-action is-primary favorites-backup-primary" type="button" data-favorites-migration-start>找回旧收藏</button>
-        <button class="panel-action favorites-migration-dismiss" type="button" data-favorites-migration-dismiss aria-label="关闭旧收藏找回提示">以后不提示</button>
+        <button data-l10n="library" class="panel-action is-primary favorites-backup-primary" type="button" data-favorites-migration-start>找回旧收藏</button>
+        <button data-l10n="library" class="panel-action favorites-migration-dismiss" type="button" data-favorites-migration-dismiss aria-label="关闭旧收藏找回提示">以后不提示</button>
       </div>
     </aside>
     <div id="codexBanner" class="codex-banner"></div>
-    <section id="communityHubLead" data-community-online aria-label="社区绘集" hidden></section>
+    <section data-ui id="communityHubLead" data-community-online aria-label="社区绘集" hidden></section>
     <div id="chipRail" class="chip-rail"></div>
     <div class="result-bar">
       <div class="result-bar-head">
         <span id="resultInfo"></span>
-        <button id="searchClearAllBtn" class="bar-btn search-clear-all" type="button" hidden>清除全部</button>
+        <button data-ui id="searchClearAllBtn" class="bar-btn search-clear-all" type="button" hidden>清除全部</button>
       </div>
       <div id="searchFilterSummary" class="search-filter-summary" hidden>
-        <div id="searchFilterChips" class="search-filter-chips" role="list" aria-label="当前搜索筛选"></div>
+        <div data-ui id="searchFilterChips" class="search-filter-chips" role="list" aria-label="当前搜索筛选"></div>
       </div>
       <div class="result-bar-actions">
-        <span id="communityCodexActions" data-community-online hidden><button class="hub-chip ui-press" type="button" data-open-submit>＋ <span class="pointer-fine-text">拖图 / 粘贴投稿</span><span class="pointer-coarse-text">选图投稿</span></button></span>
-        <button id="blockingResultBtn" class="bar-btn blocking-result-btn" type="button" hidden>屏蔽管理</button>
+        <span id="communityCodexActions" data-community-online hidden><button class="hub-chip ui-press" type="button" data-open-submit>＋ <span data-ui class="pointer-fine-text">拖图 / 粘贴投稿</span><span data-ui class="pointer-coarse-text">选图投稿</span></button></span>
+        <button data-ui id="blockingResultBtn" class="bar-btn blocking-result-btn" type="button" hidden>屏蔽管理</button>
         <div id="updateFilterControls" class="update-filter-controls" hidden></div>
         <div id="artistPickControls" class="artist-pick-controls" hidden></div>
-        <button id="favoritesViewBackupBtn" class="bar-btn favorites-backup-result-btn favorites-view-backup-btn" type="button" data-favorites-backup-open aria-label="备份与恢复收藏" hidden>
+        <button data-l10n="library" id="favoritesViewBackupBtn" class="bar-btn favorites-backup-result-btn favorites-view-backup-btn" type="button" data-favorites-backup-open aria-label="备份与恢复收藏" hidden>
           <svg class="favorites-view-backup-icon" aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v12m-5-5 5 5 5-5"/></svg>
-          <span>备份<span class="favorites-restore-label">与恢复</span></span>
+          <span data-l10n="library">备份<span data-l10n="library" class="favorites-restore-label">与恢复</span></span>
         </button>
         <!-- 收藏页头初始化时将这两个入口移到同步状态旁。云端历史只在登录后显示。 -->
-        <button class="bar-btn favorites-cloud-history-btn" type="button" data-account-slot="history-btn" hidden>云端历史</button>
+        <button data-l10n="library" class="bar-btn favorites-cloud-history-btn" type="button" data-account-slot="history-btn" hidden>云端历史</button>
       </div>
     </div>
     <section id="searchStatus" class="search-status" hidden>
@@ -405,7 +426,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
     <section id="searchRelatedDirectories" class="search-related" aria-labelledby="searchRelatedTitle" hidden>
       <header>
         <div>
-          <strong id="searchRelatedTitle">相关目录</strong>
+          <strong data-ui id="searchRelatedTitle">相关目录</strong>
           <span id="searchRelatedCount"></span>
         </div>
       </header>
@@ -432,25 +453,25 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   <!-- Tag 中转站侧栏：素材与编排**同屏**，不再分页签。
        原先是「复制 → 切素材 → 点加入 → 切编排」四步两切换，用户在切过去之前对方案里有什么毫无预期。
        现在编排在上、素材在下，方案名提到栏头，全程可见；点素材芯片即加入。 -->
-  <aside id="tagRelayRail" class="tag-relay-rail closed" aria-label="Tag 中转站">
+  <aside data-l10n="relay" id="tagRelayRail" class="tag-relay-rail closed" aria-label="Tag 中转站">
     <header class="tag-relay-rail-head">
-      <h2 id="tagRelayRailTitle">中转站</h2>
+      <h2 data-l10n="relay" id="tagRelayRailTitle">中转站</h2>
       <div id="relayPlanPicker" class="tag-relay-plan-picker">
         <!-- 原生 select 只保留为状态值桥；可见交互由下方自定义 listbox 承担，避免系统下拉样式割裂。 -->
         <select id="relayPlanSelect" hidden tabindex="-1" aria-hidden="true"></select>
         <!-- 公共 select-menu.js 在这里挂载可见方案选择器。 -->
       </div>
       <div class="tag-relay-plan-menu-wrap">
-        <button id="relayPlanMenuBtn" class="ui-press tag-relay-plan-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="方案操作">⋯</button>
+        <button data-l10n="relay" id="relayPlanMenuBtn" class="ui-press tag-relay-plan-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="方案操作">⋯</button>
         <div id="relayPlanMenu" class="tag-relay-plan-menu" role="menu" hidden>
-          <span id="relayPlanPending" class="tag-relay-output-pending" role="status">正在加载方案操作…</span>
+          <span data-l10n="relay" id="relayPlanPending" class="tag-relay-output-pending" role="status">正在加载方案操作…</span>
         </div>
       </div>
       <!-- 素材条数只在素材分区的页签上留一处。原先栏头这一份紧挨着方案的「· N」（块数），
            两个含义不同的数字并排，第一眼谁也读不出哪个是哪个。 -->
       <span class="tag-relay-rail-gap" aria-hidden="true"></span>
-      <button id="relayPanelRetry" class="ui-press tag-relay-secondary" type="button" hidden>重试加载</button>
-      <button id="tagRelayRailClose" class="ui-press tag-relay-rail-close" type="button" aria-label="收起中转站">×</button>
+      <button data-l10n="relay" id="relayPanelRetry" class="ui-press tag-relay-secondary" type="button" hidden>重试加载</button>
+      <button data-l10n="relay" id="tagRelayRailClose" class="ui-press tag-relay-rail-close" type="button" aria-label="收起中转站">×</button>
     </header>
 
     <!-- 「清空最近复制 / 清空复制历史 / 删除方案」三条不可撤销操作都走这里。
@@ -459,28 +480,28 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
          ⚠ 不加 aria-modal：它是嵌在栏内的确认条，不劫持焦点，也没有遮罩。 -->
     <form id="relayInlineAction" class="tag-relay-inline-action" hidden role="alertdialog" aria-labelledby="relayInlineActionTitle" aria-describedby="relayInlineActionMessage">
       <div class="tag-relay-inline-action-copy">
-        <b id="relayInlineActionTitle">确认操作</b>
+        <b data-l10n="relay" id="relayInlineActionTitle">确认操作</b>
         <p id="relayInlineActionMessage"></p>
       </div>
       <label id="relayInlineActionInputWrap" hidden>
-        <span id="relayInlineActionInputLabel">名称</span>
+        <span data-l10n="relay" id="relayInlineActionInputLabel">名称</span>
         <input id="relayInlineActionInput" type="text" maxlength="60" autocomplete="off">
       </label>
       <div class="tag-relay-inline-action-buttons">
-        <button id="relayInlineActionCancel" class="ui-press tag-relay-secondary" type="button">取消</button>
-        <button id="relayInlineActionConfirm" class="ui-press tag-relay-primary" type="submit">确认</button>
+        <button data-l10n="relay" id="relayInlineActionCancel" class="ui-press tag-relay-secondary" type="button">取消</button>
+        <button data-l10n="relay" id="relayInlineActionConfirm" class="ui-press tag-relay-primary" type="submit">确认</button>
       </div>
     </form>
 
-    <section id="tagRelayPaneCompose" class="tag-relay-zone tag-relay-zone-plan" data-rail-pane="compose" aria-label="编排">
+    <section data-l10n="relay" id="tagRelayPaneCompose" class="tag-relay-zone tag-relay-zone-plan" data-rail-pane="compose" aria-label="编排">
       <div class="tag-relay-zone-head">
         <!-- 分区要有名字：原先这里的「标题」是统计文字「N 个块」，素材区的「标题」是两个页签，
              两个区第一眼分不出哪个是工作台、哪个是货架。 -->
-        <span class="tag-relay-band">当前方案</span>
+        <span data-l10n="relay" class="tag-relay-band">当前方案</span>
         <p id="relayPlanStats" class="tag-relay-zone-title" aria-live="polite"></p>
         <div class="relay-zone-actions">
-          <button id="relayEnableAllBtn" class="ui-press relay-zone-link" type="button" hidden>全部启用</button>
-          <button id="relayClearChannelBtn" class="ui-press relay-zone-link is-danger" type="button" hidden>清空</button>
+          <button data-l10n="relay" id="relayEnableAllBtn" class="ui-press relay-zone-link" type="button" hidden>全部启用</button>
+          <button data-l10n="relay" id="relayClearChannelBtn" class="ui-press relay-zone-link is-danger" type="button" hidden>清空</button>
         </div>
       </div>
       <!-- 文本、折叠表与原生输入行为由编辑器管理。 -->
@@ -491,21 +512,21 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
     <footer class="tag-relay-output">
       <!-- 正向复制保留主按钮；手机的次要输出操作收在「更多」中。 -->
       <button id="relayCopyPositive" class="ui-press tag-relay-primary tag-relay-copy-main" type="button">
-        <span>复制正向提示词</span>
+        <span data-l10n="relay">复制正向提示词</span>
         <em id="relayCopyPositiveHint" class="tag-relay-copy-hint"></em>
       </button>
-      <button id="relayOutputMoreToggle" class="ui-press tag-relay-secondary relay-output-more-toggle" type="button" aria-expanded="false" aria-controls="relayOutputMore">更多</button>
-      <div id="relayOutputMore" class="relay-output-more" aria-label="更多输出操作">
-        <span id="relayOutputPending" class="tag-relay-output-pending" role="status">正在加载输出选项…</span>
+      <button data-l10n="relay" id="relayOutputMoreToggle" class="ui-press tag-relay-secondary relay-output-more-toggle" type="button" aria-expanded="false" aria-controls="relayOutputMore">更多</button>
+      <div data-l10n="relay" id="relayOutputMore" class="relay-output-more" aria-label="更多输出操作">
+        <span data-l10n="relay" id="relayOutputPending" class="tag-relay-output-pending" role="status">正在加载输出选项…</span>
       </div>
       <!-- 成品记录（原「复制历史」）：改名是因为素材页签也叫「最近复制」，两个都含"复制"、
            一个装词条一个装成品方案，名字给不出任何区分线索。面板向上展开，紧挨自己的入口。 -->
-      <section id="relayCopyHistory" class="tag-relay-history" aria-label="成品记录" hidden>
+      <section data-l10n="relay" id="relayCopyHistory" class="tag-relay-history" aria-label="成品记录" hidden>
         <header>
-          <b>成品记录</b>
+          <b data-l10n="relay">成品记录</b>
           <div>
-            <button class="ui-press" id="relayHistoryClear" type="button">清空</button>
-            <button class="ui-press" id="relayHistoryClose" type="button" aria-label="关闭成品记录">×</button>
+            <button data-l10n="relay" class="ui-press" id="relayHistoryClear" type="button">清空</button>
+            <button data-l10n="relay" class="ui-press" id="relayHistoryClose" type="button" aria-label="关闭成品记录">×</button>
           </div>
         </header>
         <div id="relayHistoryList" class="tag-relay-history-list"></div>
@@ -515,103 +536,117 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
     <div class="tag-relay-zone-split" role="separator" aria-orientation="horizontal"></div>
 
     <!-- 桌面 is-peek 默认只露两行；手机通过单行素材入口展开抽屉。 -->
-    <section id="tagRelayPaneWarehouse" class="tag-relay-zone tag-relay-zone-source is-peek" data-rail-pane="warehouse" aria-label="素材">
+    <section data-l10n="relay" id="tagRelayPaneWarehouse" class="tag-relay-zone tag-relay-zone-source is-peek" data-rail-pane="warehouse" aria-label="素材">
       <button id="relayMobileSources" class="ui-press relay-mobile-sources" type="button" aria-expanded="false" aria-controls="relaySourceDrawer">
-        <b>素材</b><span id="relayMobileSourceCount">复制过的词条会出现在这里</span><span aria-hidden="true">⌃</span>
+        <b data-l10n="relay">素材</b><span data-l10n="relay" id="relayMobileSourceCount">复制过的词条会出现在这里</span><span aria-hidden="true">⌃</span>
       </button>
       <div id="relaySourceDrawer" class="relay-source-drawer">
-        <span id="relaySourcePending" class="tag-relay-output-pending" role="status">正在加载素材…</span>
+        <span data-l10n="relay" id="relaySourcePending" class="tag-relay-output-pending" role="status">正在加载素材…</span>
       </div>
     </section>
 
   </aside>
-  <button id="tagRelayRailBackdrop" class="tag-relay-rail-backdrop" type="button" tabindex="-1" aria-label="收起中转站"></button>
+  <button data-l10n="relay" id="tagRelayRailBackdrop" class="tag-relay-rail-backdrop" type="button" tabindex="-1" aria-label="收起中转站"></button>
 </div>
 
-<div class="float-actions" aria-label="快捷操作">
-  <button id="tagRelayBtn" class="float-btn tag-relay-float-btn ui-press" type="button" title="打开 Tag 中转站" aria-label="打开 Tag 中转站" aria-expanded="false" aria-controls="tagRelayRail">
+<div data-ui class="float-actions" aria-label="快捷操作">
+  <button data-ui id="tagRelayBtn" class="float-btn tag-relay-float-btn ui-press" type="button" title="打开 Tag 中转站" aria-label="打开 Tag 中转站" aria-expanded="false" aria-controls="tagRelayRail">
     <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><g class="ic-relay-card"><rect class="ic-tint" x="6.5" y="3.8" width="11" height="6.8" rx="1.6"/><rect x="6.5" y="3.8" width="11" height="6.8" rx="1.6"/><path d="M9.5 7.2h5"/></g><g class="ic-relay-tray"><path class="ic-tint" d="M3.8 13.5h16.4v4a2.3 2.3 0 0 1-2.3 2.3H6.1a2.3 2.3 0 0 1-2.3-2.3v-4Z"/><path d="M3.8 13.5v4a2.3 2.3 0 0 0 2.3 2.3h11.8a2.3 2.3 0 0 0 2.3-2.3v-4"/></g></svg>
     <span id="tagRelayCount" class="tag-relay-count" hidden>0</span>
   </button>
-  <button id="randomBtn" class="float-btn random-btn ui-press" type="button" title="随机探索当前结果" aria-label="随机探索当前结果">
+  <button data-ui id="randomBtn" class="float-btn random-btn ui-press" type="button" title="随机探索当前结果" aria-label="随机探索当前结果">
     <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><g class="ic-dice"><rect class="ic-tint" x="3.5" y="3.5" width="17" height="17" rx="3.5"/><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><circle class="ic-solid" cx="8.5" cy="8.5" r="1.25"/><circle class="ic-solid" cx="12" cy="12" r="1.25"/><circle class="ic-solid" cx="15.5" cy="15.5" r="1.25"/></g></svg>
   </button>
-  <button id="backTop" class="float-btn back-top ui-press" type="button" title="回到顶部" aria-label="回到顶部">
+  <button data-ui id="backTop" class="float-btn back-top ui-press" type="button" title="回到顶部" aria-label="回到顶部">
     <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 5h13"/><g class="ic-top-arrow"><circle class="ic-tint" cx="12" cy="14" r="5.5"/><path d="M12 19.5V9.5"/><path d="m7.5 13.8 4.5-4.5 4.5 4.5"/></g></svg>
   </button>
 </div>
 
 
 <div id="settings" class="settings-mask settings-drawer-mask" hidden>
-  <div class="settings-panel settings-drawer" role="dialog" aria-modal="true" aria-label="设置">
+  <div data-ui-open class="settings-panel settings-drawer" role="dialog" aria-modal="true" aria-label="设置">
     <div class="settings-drawer-grabber" aria-hidden="true"></div>
     <header class="settings-drawer-head">
-      <h2 class="settings-title">设置</h2>
-      <button id="settingsClose" class="settings-close" type="button" aria-label="关闭">×</button>
+      <h2 data-ui-open class="settings-title">设置</h2>
+      <button data-ui-open id="settingsClose" class="settings-close" type="button" aria-label="关闭">×</button>
     </header>
     <div class="settings-drawer-body">
       <div data-account-slot="settings-summary" hidden></div>
       <section class="settings-section" aria-labelledby="settingsSecAppearance">
-        <h3 id="settingsSecAppearance" class="settings-section-title">外观与主题</h3>
+        <h3 data-ui-open id="settingsSecAppearance" class="settings-section-title">外观与主题</h3>
         <div class="settings-group">
           <div class="set-block">
             <div class="set-block-head">
-              <span class="set-name">深浅色</span>
-              <span class="set-sub-hint">跟随系统自动切日夜</span>
+              <span data-ui-open class="set-name">深浅色</span>
+              <span data-ui-open class="set-sub-hint">跟随系统自动切日夜</span>
             </div>
-            <div id="darkModeControl" class="seg-control" role="group" aria-label="深浅色">
-              <button class="seg-option" type="button" data-dark-mode="auto" aria-pressed="false">跟随系统</button>
-              <button class="seg-option" type="button" data-dark-mode="light" aria-pressed="false">浅色</button>
-              <button class="seg-option" type="button" data-dark-mode="dark" aria-pressed="false">深色</button>
+            <div data-ui-open id="darkModeControl" class="seg-control" role="group" aria-label="深浅色">
+              <button data-ui-open class="seg-option" type="button" data-dark-mode="auto" aria-pressed="false">跟随系统</button>
+              <button data-ui-open class="seg-option" type="button" data-dark-mode="light" aria-pressed="false">浅色</button>
+              <button data-ui-open class="seg-option" type="button" data-dark-mode="dark" aria-pressed="false">深色</button>
             </div>
           </div>
 
           <div class="set-block">
             <div class="set-block-head">
-              <span class="set-name">界面风格</span>
-              <span class="set-sub-hint">整站换肤 · 深浅色通用</span>
+              <span data-ui-open class="set-name">界面风格</span>
+              <span data-ui-open class="set-sub-hint">整站换肤 · 深浅色通用</span>
             </div>
-            <div id="themeControl" class="theme-control" role="group" aria-label="界面风格">
-              <button class="theme-option" type="button" data-theme="dream" aria-pressed="true"><span class="theme-swatch" aria-hidden="true"><i></i></span><span class="theme-name">梦境</span><span class="theme-check" aria-hidden="true">✓</span></button>
-              <button class="theme-option" type="button" data-theme="teal" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"><i></i></span><span class="theme-name">青翠</span><span class="theme-check" aria-hidden="true">✓</span></button>
-              <button class="theme-option" type="button" data-theme="sakura" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"><i></i></span><span class="theme-name">樱粉</span><span class="theme-check" aria-hidden="true">✓</span></button>
-              <button class="theme-option" type="button" data-theme="amber" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"><i></i></span><span class="theme-name">暖金</span><span class="theme-check" aria-hidden="true">✓</span></button>
-              <button class="theme-option" type="button" data-theme="indigo" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"><i></i></span><span class="theme-name">靛蓝</span><span class="theme-check" aria-hidden="true">✓</span></button>
-              <button class="theme-option" type="button" data-theme="ink" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"><i></i></span><span class="theme-name">素墨</span><span class="theme-check" aria-hidden="true">✓</span></button>
+            <div data-ui-open id="themeControl" class="theme-control" role="group" aria-label="界面风格">
+              <button class="theme-option" type="button" data-theme="dream" aria-pressed="true"><span class="theme-swatch" aria-hidden="true"><i></i></span><span data-ui-open class="theme-name">梦境</span><span class="theme-check" aria-hidden="true">✓</span></button>
+              <button class="theme-option" type="button" data-theme="teal" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"><i></i></span><span data-ui-open class="theme-name">青翠</span><span class="theme-check" aria-hidden="true">✓</span></button>
+              <button class="theme-option" type="button" data-theme="sakura" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"><i></i></span><span data-ui-open class="theme-name">樱粉</span><span class="theme-check" aria-hidden="true">✓</span></button>
+              <button class="theme-option" type="button" data-theme="amber" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"><i></i></span><span data-ui-open class="theme-name">暖金</span><span class="theme-check" aria-hidden="true">✓</span></button>
+              <button class="theme-option" type="button" data-theme="indigo" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"><i></i></span><span data-ui-open class="theme-name">靛蓝</span><span class="theme-check" aria-hidden="true">✓</span></button>
+              <button class="theme-option" type="button" data-theme="ink" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"><i></i></span><span data-ui-open class="theme-name">素墨</span><span class="theme-check" aria-hidden="true">✓</span></button>
             </div>
           </div>
 
           <div class="set-divider" aria-hidden="true"></div>
 
+          <div id="languageBox" class="set-block">
+            <div class="set-block-head">
+              <span data-ui-open id="uiLangLabel" class="set-name">界面语言</span>
+              <span data-ui-open class="set-sub-hint">站内界面功能翻译</span>
+            </div>
+            <div class="seg-control" role="group" aria-labelledby="uiLangLabel" id="languageOptions" aria-describedby="languageStatus">
+              <button data-ui-open class="seg-option" type="button" data-lang="auto" aria-pressed="true">跟随浏览器</button>
+              <button class="seg-option" type="button" data-lang="zh-CN" lang="zh-CN" aria-pressed="false">简体中文</button>
+              <button class="seg-option" type="button" data-lang="ko" lang="ko" aria-pressed="false">한국어</button>
+            </div>
+            <div id="languageStatus" class="settings-note" role="status" hidden></div>
+            <div class="lang-choices" hidden></div>
+          </div>
+
           <div class="set-block">
             <div class="set-block-head">
-              <span class="set-name">站内字体</span>
-              <span class="set-sub-hint">提示词框保持等宽</span>
+              <span data-ui-open class="set-name">站内字体</span>
+              <span data-ui-open class="set-sub-hint">提示词框保持等宽</span>
             </div>
-            <div id="fontControl" class="font-control" role="group" aria-label="站内字体">
-              <button class="font-option" type="button" data-font="" aria-pressed="true"><span class="font-sample" aria-hidden="true">Aa 典</span><span class="font-label">默认</span></button>
-              <button class="font-option" type="button" data-font="classic" aria-pressed="false"><span class="font-sample" aria-hidden="true">书 卷</span><span class="font-label">典籍</span></button>
-              <button class="font-option" type="button" data-font="terminal" aria-pressed="false"><span class="font-sample" aria-hidden="true">&gt;_ 词</span><span class="font-label">终端</span></button>
+            <div data-ui-open id="fontControl" class="font-control" role="group" aria-label="站内字体">
+              <button class="font-option" type="button" data-font="" aria-pressed="true"><span data-ui-open class="font-sample" aria-hidden="true">Aa 典</span><span data-ui-open class="font-label">默认</span></button>
+              <button class="font-option" type="button" data-font="classic" aria-pressed="false"><span data-ui-open class="font-sample" aria-hidden="true">书 卷</span><span data-ui-open class="font-label">典籍</span></button>
+              <button class="font-option" type="button" data-font="terminal" aria-pressed="false"><span data-ui-open class="font-sample" aria-hidden="true">&gt;_ 词</span><span data-ui-open class="font-label">终端</span></button>
             </div>
           </div>
 
           <div class="set-block">
             <div class="set-block-head">
-              <span class="set-name">卡片密度</span>
-              <span class="set-sub-hint">调整图片大小与摘要长度</span>
+              <span data-ui-open class="set-name">卡片密度</span>
+              <span data-ui-open class="set-sub-hint">调整图片大小与摘要长度</span>
             </div>
-            <div id="densityControl" class="density-control" role="group" aria-label="卡片密度">
+            <div data-ui-open id="densityControl" class="density-control" role="group" aria-label="卡片密度">
               <button class="density-option" type="button" data-density="comfort" aria-pressed="false">
                 <svg viewBox="0 0 26 18" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="11" height="16" rx="2.5" opacity=".88"/><rect x="14" y="1" width="11" height="10" rx="2.5" opacity=".48"/><rect x="14" y="13" width="11" height="4" rx="1.5" opacity=".48"/></svg>
-                <span>舒适</span>
+                <span data-ui>舒适</span>
               </button>
               <button class="density-option" type="button" data-density="standard" aria-pressed="true">
                 <svg viewBox="0 0 26 18" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="7" height="11" rx="2" opacity=".88"/><rect x="9.5" y="1" width="7" height="16" rx="2" opacity=".55"/><rect x="18" y="1" width="7" height="8" rx="2" opacity=".88"/><rect x="1" y="14" width="7" height="3" rx="1.2" opacity=".4"/><rect x="18" y="11" width="7" height="6" rx="1.5" opacity=".45"/></svg>
-                <span>标准</span>
+                <span data-ui>标准</span>
               </button>
               <button class="density-option" type="button" data-density="compact" aria-pressed="false">
                 <svg viewBox="0 0 26 18" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="5" height="8" rx="1.4" opacity=".88"/><rect x="7.3" y="1" width="5" height="11" rx="1.4" opacity=".55"/><rect x="13.6" y="1" width="5" height="7" rx="1.4" opacity=".88"/><rect x="20" y="1" width="5" height="10" rx="1.4" opacity=".55"/><rect x="1" y="11" width="5" height="6" rx="1.4" opacity=".45"/><rect x="7.3" y="14" width="5" height="3" rx="1" opacity=".4"/><rect x="13.6" y="10" width="5" height="7" rx="1.4" opacity=".45"/><rect x="20" y="13" width="5" height="4" rx="1" opacity=".4"/></svg>
-                <span>紧凑</span>
+                <span data-ui>紧凑</span>
               </button>
             </div>
           </div>
@@ -620,88 +655,88 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 
           <div class="set-row glow-set-row">
             <div class="set-info">
-              <div class="set-name">背景动效 <span class="set-hint-pill glow-dark-hint">浅色模式生效</span></div>
-              <div class="set-desc">浅色下，页面背景的光晕缓慢浮动；电脑上会跟随鼠标。</div>
+              <div data-ui-open id="pageGlowToggleName" class="set-name">背景动效 <span data-ui-open class="set-hint-pill glow-dark-hint">浅色模式生效</span></div>
+              <div data-ui-open class="set-desc">浅色下，页面背景的光晕缓慢浮动；电脑上会跟随鼠标。</div>
             </div>
-            <label class="switch live"><input type="checkbox" id="pageGlowToggle" checked><i></i></label>
+            <label class="switch live"><input type="checkbox" aria-labelledby="pageGlowToggleName" id="pageGlowToggle" checked><i></i></label>
           </div>
         </div>
       </section>
 
       <section class="settings-section" aria-labelledby="settingsSecBrowsing">
-        <h3 id="settingsSecBrowsing" class="settings-section-title">浏览与复制</h3>
+        <h3 data-ui-open id="settingsSecBrowsing" class="settings-section-title">浏览与复制</h3>
         <div class="settings-group settings-group-rows">
           <div class="set-row card-zoom-set-row">
             <div class="set-info">
-              <div class="set-name">点击卡片放大</div>
-              <div class="set-desc">开启后单击卡片打开词条详情；关闭时单击复制，双击卡片放大进入详情。</div>
+              <div data-ui-open id="cardZoomToggleName" class="set-name">点击卡片放大</div>
+              <div data-ui-open class="set-desc">开启后单击卡片打开词条详情；关闭时单击复制，双击卡片放大进入详情。</div>
             </div>
-            <label class="switch live"><input type="checkbox" id="cardZoomToggle"><i></i></label>
+            <label class="switch live"><input type="checkbox" aria-labelledby="cardZoomToggleName" id="cardZoomToggle"><i></i></label>
           </div>
           <div class="set-row">
             <div class="set-info">
-              <div class="set-name">SD 权重格式 <span class="set-code-chip">{} → (tag:权重)</span></div>
-              <div class="set-desc">开启后会把 NovelAI 的 <code>{}</code>/<code>[]</code>/数字权重自动转成 Stable Diffusion 的 <code>(tag:权重)</code>。</div>
+              <div data-ui-open id="sdModeToggleName" class="set-name">SD 权重格式 <span data-ui-open class="set-code-chip">{} → (tag:权重)</span></div>
+              <div data-ui-open class="set-desc">开启后会把 NovelAI 的 <code>{}</code>/<code>[]</code>/数字权重自动转成 Stable Diffusion 的 <code data-ui-open>(tag:权重)</code>。</div>
             </div>
-            <label class="switch live"><input type="checkbox" id="sdModeToggle"><i></i></label>
+            <label class="switch live"><input type="checkbox" aria-labelledby="sdModeToggleName" id="sdModeToggle"><i></i></label>
           </div>
           <div class="set-row">
             <div class="set-info">
-              <div class="set-name">tag 中文对照</div>
-              <div class="set-desc">在详情里每个 tag 下方标注中文译名，虚线下划线的是机翻，仅供参考。</div>
+              <div data-ui-open id="tagZhSettingToggleName" class="set-name">tag 中文对照</div>
+              <div data-ui-open class="set-desc">在详情里每个 tag 下方标注中文译名，虚线下划线的是机翻，仅供参考。</div>
             </div>
-            <label class="switch live"><input type="checkbox" id="tagZhSettingToggle" checked><i></i></label>
+            <label class="switch live"><input type="checkbox" aria-labelledby="tagZhSettingToggleName" id="tagZhSettingToggle" checked><i></i></label>
           </div>
         </div>
       </section>
 
       <section class="settings-section" aria-labelledby="settingsSecSafety">
-        <h3 id="settingsSecSafety" class="settings-section-title">内容分级</h3>
+        <h3 data-ui-open id="settingsSecSafety" class="settings-section-title">内容分级</h3>
         <div class="settings-safety-box">
           <div class="set-row nsfw-set-row">
             <div class="set-info">
-              <div class="set-name">显示 NSFW 内容 <span class="safety-badge safety-badge-off">已隐藏</span><span class="safety-badge safety-badge-on">已开启 18+</span></div>
-              <div class="set-desc">开启后显示成人向目录与条目。</div>
+              <div data-ui-open id="nsfwToggleName" class="set-name">显示 NSFW 内容 <span data-ui-open class="safety-badge safety-badge-off">已隐藏</span><span data-ui-open class="safety-badge safety-badge-on">已开启 18+</span></div>
+              <div data-ui-open class="set-desc">开启后显示成人向目录与条目。</div>
             </div>
-            <label class="switch live switch-danger"><input type="checkbox" id="nsfwToggle"><i></i></label>
+            <label class="switch live switch-danger"><input type="checkbox" aria-labelledby="nsfwToggleName" id="nsfwToggle"><i></i></label>
           </div>
           <div class="set-row r18g-set-row safety-child">
             <div class="set-info">
-              <div class="set-name">显示 R18G / 重口内容 <span class="set-hint-pill r18g-lock-hint">需先开启 NSFW</span></div>
-              <div class="set-desc">包含猎奇极端内容。</div>
+              <div data-ui-open id="r18gToggleName" class="set-name">显示 R18G / 重口内容 <span data-ui-open class="set-hint-pill r18g-lock-hint">需先开启 NSFW</span></div>
+              <div data-ui-open class="set-desc">包含猎奇极端内容。</div>
             </div>
-            <label class="switch live switch-danger"><input type="checkbox" id="r18gToggle"><i></i></label>
+            <label class="switch live switch-danger"><input type="checkbox" aria-labelledby="r18gToggleName" id="r18gToggle"><i></i></label>
           </div>
         </div>
       </section>
-      <p class="inline-hint account-settings-note" data-account-slot="settings-note" hidden>设置仅保存在当前浏览器，不随账号同步。</p>
+      <p data-ui-open class="inline-hint account-settings-note" data-account-slot="settings-note" hidden>设置仅保存在当前浏览器，不随账号同步。</p>
     </div>
   </div>
 </div>
 
 <div id="contentBlocking" class="settings-mask" hidden>
   <div class="settings-panel blocking-panel" role="dialog" aria-modal="true" aria-labelledby="blockingTitle">
-    <button id="blockingClose" class="settings-close" type="button" aria-label="关闭屏蔽管理">×</button>
+    <button data-l10n="blocking" id="blockingClose" class="settings-close" type="button" aria-label="关闭屏蔽管理">×</button>
     <div class="modal-head">
-      <h2 id="blockingTitle" class="settings-title">屏蔽管理</h2>
-      <p class="modal-sub">清单仅保存在当前浏览器，清除站点数据后会丢失。</p>
+      <h2 data-l10n="blocking" id="blockingTitle" class="settings-title">屏蔽管理</h2>
+      <p data-l10n="blocking" class="modal-sub">清单仅保存在当前浏览器，清除站点数据后会丢失。</p>
     </div>
     <div id="blockingReadWarning" class="blocking-pending" role="alert" hidden>
       <span id="blockingReadMessage"></span>
-      <button id="blockingReadRetry" type="button" class="panel-action is-sm">重新读取</button>
+      <button data-l10n="blocking" id="blockingReadRetry" type="button" class="panel-action is-sm">重新读取</button>
     </div>
     <div id="blockingPending" class="blocking-pending" role="status">
-      <span id="blockingLoading"><span class="ui-loader" aria-hidden="true"></span> 正在加载屏蔽清单…</span>
-      <span id="blockingLoadError" hidden>屏蔽清单加载失败</span>
-      <button id="blockingRetry" type="button" class="panel-action is-sm" hidden>重新加载</button>
+      <span data-l10n="blocking" id="blockingLoading"><span class="ui-loader" aria-hidden="true"></span> 正在加载屏蔽清单…</span>
+      <span data-l10n="blocking" id="blockingLoadError" hidden>屏蔽清单加载失败</span>
+      <button data-l10n="blocking" id="blockingRetry" type="button" class="panel-action is-sm" hidden>重新加载</button>
     </div>
     <div id="blockingControls"></div>
     <div class="blocking-views" id="blockingViews">
     <section id="blockingWordsPanel" role="tabpanel" aria-labelledby="blockingWordsTab">
       <form id="blockingWordForm" class="blocking-word-form">
-        <label for="blockingWordInput">添加词或短语</label>
-        <div class="blocking-input-row"><input id="blockingWordInput" type="text" maxlength="8000" autocomplete="off" placeholder="例如：蜘蛛，spider" aria-describedby="blockingWordHint blockingWordError"><button class="panel-action is-primary" type="submit">添加</button></div>
-        <p id="blockingWordHint" class="blocking-hint">多个词用逗号分隔。标题或正向提示词命中任意一项即隐藏；英文按整词匹配，中文按短语匹配。</p>
+        <label data-l10n="blocking" for="blockingWordInput">添加词或短语</label>
+        <div class="blocking-input-row"><input data-l10n="blocking" id="blockingWordInput" type="text" maxlength="8000" autocomplete="off" placeholder="例如：蜘蛛，spider" aria-describedby="blockingWordHint blockingWordError"><button data-l10n="blocking" class="panel-action is-primary" type="submit">添加</button></div>
+        <p data-l10n="blocking" id="blockingWordHint" class="blocking-hint">多个词用逗号分隔。标题或正向提示词命中任意一项即隐藏；英文按整词匹配，中文按短语匹配。</p>
         <p id="blockingWordError" class="blocking-error" role="alert" hidden></p>
       </form>
       <div id="blockingPreview" class="blocking-preview" hidden aria-hidden="true" inert></div>
@@ -714,97 +749,97 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 </div>
 <div id="blockingReveal" class="settings-mask" hidden>
   <div class="settings-panel blocking-reveal-panel" role="dialog" aria-modal="true" aria-labelledby="blockingRevealTitle">
-    <button id="blockingRevealClose" class="settings-close" type="button" aria-label="关闭屏蔽提示">×</button>
-    <h2 id="blockingRevealTitle" class="settings-title">此卡片已屏蔽</h2>
+    <button data-ui-open id="blockingRevealClose" class="settings-close" type="button" aria-label="关闭屏蔽提示">×</button>
+    <h2 data-ui-open id="blockingRevealTitle" class="settings-title">此卡片已屏蔽</h2>
     <p id="blockingRevealReason" class="modal-sub"></p>
     <div class="blocking-reveal-actions">
-      <button id="blockingRevealCancel" class="panel-action" type="button">返回浏览</button>
-      <button id="blockingRevealManage" class="panel-action" type="button">管理屏蔽</button>
-      <button id="blockingRevealOnce" class="panel-action is-primary" type="button">仅本次查看</button>
+      <button data-ui-open id="blockingRevealCancel" class="panel-action" type="button">返回浏览</button>
+      <button data-ui-open id="blockingRevealManage" class="panel-action" type="button">管理屏蔽</button>
+      <button data-ui-open id="blockingRevealOnce" class="panel-action is-primary" type="button">仅本次查看</button>
     </div>
   </div>
 </div>
 
 <div id="nsfwConfirm" class="settings-mask" data-nosnippet hidden>
   <div class="settings-panel nsfw-panel" role="dialog" aria-modal="true" aria-labelledby="nsfwConfirmTitle">
-    <button id="nsfwCancelX" class="settings-close" type="button" aria-label="关闭">×</button>
-    <div class="nsfw-kicker" aria-hidden="true"><span>18+</span>成人向分区</div>
-    <h2 id="nsfwConfirmTitle" class="settings-title">解锁成人向内容</h2>
+    <button data-ui-open id="nsfwCancelX" class="settings-close" type="button" aria-label="关闭">×</button>
+    <div data-ui-open class="nsfw-kicker" aria-hidden="true"><span>18+</span>成人向分区</div>
+    <h2 data-ui-open id="nsfwConfirmTitle" class="settings-title">解锁成人向内容</h2>
     <div class="nsfw-points">
       <div class="nsfw-point">
-        <b>包含范围</b>
-        <span>开启后会显示成人向、裸露与性相关的提示词及例图。</span>
+        <b data-ui-open>包含范围</b>
+        <span data-ui-open>开启后会显示成人向、裸露与性相关的提示词及例图。</span>
       </div>
       <div class="nsfw-point">
-        <b>确认条件</b>
-        <span>请确认你已满 18 周岁、所处环境适宜浏览，并自行承担使用责任。</span>
+        <b data-ui-open>确认条件</b>
+        <span data-ui-open>请确认你已满 18 周岁、所处环境适宜浏览，并自行承担使用责任。</span>
       </div>
     </div>
-    <p class="nsfw-footnote">随时可在设置中关闭，关闭后会立即隐藏相关内容。</p>
+    <p data-ui-open class="nsfw-footnote">随时可在设置中关闭，关闭后会立即隐藏相关内容。</p>
     <div class="nsfw-actions">
-      <button id="nsfwCancel" class="nsfw-secondary" type="button">暂不开启</button>
-      <button id="nsfwAccept" class="nsfw-primary" type="button">已满 18 岁，开启</button>
+      <button data-ui-open id="nsfwCancel" class="nsfw-secondary" type="button">暂不开启</button>
+      <button data-ui-open id="nsfwAccept" class="nsfw-primary" type="button">已满 18 岁，开启</button>
     </div>
   </div>
 </div>
 
 <div id="r18gConfirm" class="settings-mask" data-nosnippet hidden>
   <div class="settings-panel r18g-panel" role="dialog" aria-modal="true" aria-labelledby="r18gConfirmTitle">
-    <button id="r18gCancelX" class="settings-close" type="button" aria-label="关闭">×</button>
+    <button data-ui-open id="r18gCancelX" class="settings-close" type="button" aria-label="关闭">×</button>
     <div class="r18g-icon" aria-hidden="true">⚠</div>
-    <h2 id="r18gConfirmTitle" class="settings-title">⚠ 重口 / R18G 内容警告</h2>
+    <h2 data-ui-open id="r18gConfirmTitle" class="settings-title">⚠ 重口 / R18G 内容警告</h2>
     <p class="settings-note r18g-note" id="r18gWarnText"></p>
     <div class="nsfw-actions">
-      <button id="r18gBack" class="nsfw-secondary" type="button">退出</button>
-      <button id="r18gNext" class="nsfw-primary danger" type="button">继续</button>
+      <button data-ui-open id="r18gBack" class="nsfw-secondary" type="button">退出</button>
+      <button data-ui-open id="r18gNext" class="nsfw-primary danger" type="button">继续</button>
     </div>
   </div>
 </div>
 
 <div id="shortcutHelp" class="settings-mask" hidden>
-  <div class="settings-panel shortcut-panel" role="dialog" aria-modal="true" aria-label="快捷键">
-    <button id="shortcutClose" class="settings-close" type="button" aria-label="关闭">×</button>
-    <h2 class="settings-title">快捷键与操作</h2>
-    <div class="shortcut-group-label">键盘导航</div>
+  <div data-ui-open class="settings-panel shortcut-panel" role="dialog" aria-modal="true" aria-label="快捷键">
+    <button data-ui-open id="shortcutClose" class="settings-close" type="button" aria-label="关闭">×</button>
+    <h2 data-ui-open class="settings-title">快捷键与操作</h2>
+    <div data-ui-open class="shortcut-group-label">键盘导航</div>
     <div class="shortcut-list">
-      <div><kbd>/</kbd><span>聚焦搜索</span></div>
-      <div><kbd>?</kbd><span>打开快捷键</span></div>
-      <div><kbd>G</kbd><span>回到顶部</span></div>
-      <div><kbd>Esc</kbd><span>关闭弹窗 / 词条详情</span></div>
-      <div><kbd>←</kbd><kbd>→</kbd><span>词条详情里切图</span></div>
+      <div><kbd>/</kbd><span data-ui-open>聚焦搜索</span></div>
+      <div><kbd>?</kbd><span data-ui-open>打开快捷键</span></div>
+      <div><kbd>G</kbd><span data-ui-open>回到顶部</span></div>
+      <div><kbd>Esc</kbd><span data-ui-open>关闭弹窗 / 词条详情</span></div>
+      <div><kbd>←</kbd><kbd>→</kbd><span data-ui-open>词条详情里切图</span></div>
     </div>
-    <div class="shortcut-group-label">卡片与选词</div>
+    <div data-ui-open class="shortcut-group-label">卡片与选词</div>
     <div class="shortcut-list">
-      <div><kbd class="kbd-word">双击</kbd><span>放大卡片进入详情</span></div>
-      <div><kbd class="kbd-word">Ctrl</kbd><i class="kbd-plus">+</i><kbd class="kbd-word">点卡</kbd><span>多选画师（v5 词典）</span></div>
-      <div><kbd class="kbd-word">Shift</kbd><i class="kbd-plus">+</i><kbd class="kbd-word">点击</kbd><span>详情内连选一段 tag</span></div>
+      <div><kbd data-ui-open class="kbd-word">双击</kbd><span data-ui-open>放大卡片进入详情</span></div>
+      <div><kbd class="kbd-word">Ctrl</kbd><i class="kbd-plus">+</i><kbd data-ui-open class="kbd-word">点卡</kbd><span data-ui-open>多选画师（v5 词典）</span></div>
+      <div><kbd class="kbd-word">Shift</kbd><i class="kbd-plus">+</i><kbd data-ui-open class="kbd-word">点击</kbd><span data-ui-open>详情内连选一段 tag</span></div>
     </div>
   </div>
 </div>
 
 <div id="historyPanel" class="settings-mask" hidden>
-  <div class="settings-panel history-panel" role="dialog" aria-modal="true" aria-label="浏览记录">
-    <button id="historyClose" class="settings-close" type="button" aria-label="关闭">×</button>
+  <div data-ui-open class="settings-panel history-panel" role="dialog" aria-modal="true" aria-label="浏览记录">
+    <button data-ui-open id="historyClose" class="settings-close" type="button" aria-label="关闭">×</button>
     <div class="modal-head">
-      <h2 class="settings-title">浏览记录</h2>
-      <p class="modal-sub">仅保存在当前浏览器，不会上传。</p>
+      <h2 data-ui-open class="settings-title">浏览记录</h2>
+      <p data-ui-open class="modal-sub">仅保存在当前浏览器，不会上传。</p>
     </div>
     <div class="history-resume-card">
       <div class="history-resume">
         <div>
-          <b>继续上次浏览</b>
-          <small id="resumeDesc">暂无可恢复的位置</small>
+          <b data-ui-open>继续上次浏览</b>
+          <small data-ui-open id="resumeDesc">暂无可恢复的位置</small>
         </div>
-        <button class="ui-press" id="resumeBrowse" type="button">继续</button>
+        <button data-ui-open class="ui-press" id="resumeBrowse" type="button">继续</button>
       </div>
       <div class="history-resume-setting">
-        <span id="resumePromptLabel">打开网站时提示继续上次</span>
+        <span data-ui-open id="resumePromptLabel">打开网站时提示继续上次</span>
         <label class="switch live"><input type="checkbox" id="resumePromptToggle" aria-labelledby="resumePromptLabel"><i></i></label>
       </div>
     </div>
     <div class="history-head">
-      <span>最近浏览</span>
-      <button class="ui-press" id="clearRecent" type="button" aria-haspopup="dialog">清空</button>
+      <span data-ui-open>最近浏览</span>
+      <button data-ui-open class="ui-press" id="clearRecent" type="button" aria-haspopup="dialog">清空</button>
     </div>
     <div id="recentList" class="recent-list"></div>
   </div>
@@ -812,11 +847,11 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 
 <div id="recentClearConfirm" class="settings-mask" hidden>
   <div class="settings-panel history-clear-panel" role="alertdialog" aria-modal="true" aria-labelledby="recentClearTitle" aria-describedby="recentClearMessage">
-    <h2 id="recentClearTitle" class="settings-title">清空最近浏览？</h2>
-    <p id="recentClearMessage" class="modal-sub">此操作会删除当前浏览器的全部最近浏览记录。</p>
+    <h2 data-ui-open id="recentClearTitle" class="settings-title">清空最近浏览？</h2>
+    <p data-ui-open id="recentClearMessage" class="modal-sub">此操作会删除当前浏览器的全部最近浏览记录。</p>
     <div class="history-clear-actions">
-      <button id="recentClearCancel" class="panel-action" type="button">取消</button>
-      <button id="recentClearSubmit" class="panel-action is-danger" type="button">确认清空</button>
+      <button data-ui-open id="recentClearCancel" class="panel-action" type="button">取消</button>
+      <button data-ui-open id="recentClearSubmit" class="panel-action is-danger" type="button">确认清空</button>
     </div>
   </div>
 </div>
@@ -827,17 +862,17 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <div class="favorites-backup-title-row">
         <span class="favorites-backup-mark" aria-hidden="true">⇄</span>
         <div>
-          <h2 id="favoritesBackupTitle">收藏备份与恢复</h2>
-          <p id="favoritesBackupIntro">备份包含收藏、收藏夹、归类和备注。生成取件码、导出 JSON 文件或复制迁移文本，可在另一台设备恢复。</p>
+          <h2 data-l10n="backup" id="favoritesBackupTitle">收藏备份与恢复</h2>
+          <p data-l10n="backup" id="favoritesBackupIntro">备份包含收藏、收藏夹、归类和备注。生成取件码、导出 JSON 文件或复制迁移文本，可在另一台设备恢复。</p>
         </div>
       </div>
-      <button id="favoritesBackupClose" class="favorites-backup-close ui-press" type="button" aria-label="关闭收藏备份弹窗">×</button>
+      <button data-l10n="backup" id="favoritesBackupClose" class="favorites-backup-close ui-press" type="button" aria-label="关闭收藏备份弹窗">×</button>
     </header>
 
     <div id="favoritesBackupPending" role="status" hidden>
       <span class="ui-loader" aria-hidden="true"></span>
-      <span id="favoritesBackupMessage">正在加载收藏备份…</span>
-      <button id="favoritesBackupRetry" type="button" class="panel-action ui-press" hidden>重试加载</button>
+      <span data-l10n="backup" id="favoritesBackupMessage">正在加载收藏备份…</span>
+      <button data-l10n="backup" id="favoritesBackupRetry" type="button" class="panel-action ui-press" hidden>重试加载</button>
     </div>
     <div class="favorites-backup-body">
       <!-- 账号云端同步：账号功能开着时由 account-ui.js 填内容。 -->
@@ -846,10 +881,10 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <section class="favorites-backup-section favorites-move-section" aria-labelledby="favoritesMoveTitle" data-favorites-migration-offer hidden>
         <div class="favorites-backup-section-heading">
           <div>
-            <h3 id="favoritesMoveTitle">从旧网址找回</h3>
-            <p>在同一个浏览器里读取 novelai.quicktagcloud.com 的收藏、收藏夹和备注，与当前收藏合并。</p>
+            <h3 data-l10n="backup" id="favoritesMoveTitle">从旧网址找回</h3>
+            <p data-l10n="backup">在同一个浏览器里读取 novelai.quicktagcloud.com 的收藏、收藏夹和备注，与当前收藏合并。</p>
           </div>
-          <button class="panel-action is-primary favorites-backup-primary" type="button" data-favorites-migration-start>找回旧收藏</button>
+          <button data-l10n="backup" class="panel-action is-primary favorites-backup-primary" type="button" data-favorites-migration-start>找回旧收藏</button>
         </div>
         <p class="favorites-migration-feedback" data-favorites-migration-feedback role="status" aria-live="polite" hidden></p>
       </section>
@@ -860,13 +895,13 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <section class="favorites-backup-section favorites-migration-section" aria-labelledby="favoritesMigrationTitle" hidden>
         <div class="favorites-backup-section-heading">
           <div>
-            <h3 id="favoritesMigrationTitle">从旧 pages.dev 找回</h3>
-            <p>在原设备和原浏览器中读取旧域收藏，并与当前收藏合并。</p>
+            <h3 data-l10n="backup" id="favoritesMigrationTitle">从旧 pages.dev 找回</h3>
+            <p data-l10n="backup">在原设备和原浏览器中读取旧域收藏，并与当前收藏合并。</p>
           </div>
-          <button class="panel-action is-primary favorites-backup-primary" type="button" data-favorites-migration-start>找回旧收藏</button>
+          <button data-l10n="backup" class="panel-action is-primary favorites-backup-primary" type="button" data-favorites-migration-start>找回旧收藏</button>
         </div>
         <p class="favorites-migration-feedback" data-favorites-migration-feedback role="status" aria-live="polite" hidden></p>
-        <a class="favorites-migration-fallback" data-favorites-migration-fallback href="https://novelai-tag.pages.dev/_favorites-migration-202607.html?bridge=20260721" target="_blank" rel="noopener">自动迁移失败？手动打开救援页下载 JSON</a>
+        <a data-l10n="backup" class="favorites-migration-fallback" data-favorites-migration-fallback href="https://novelai-tag.pages.dev/_favorites-migration-202607.html?bridge=20260721" target="_blank" rel="noopener">自动迁移失败？手动打开救援页下载 JSON</a>
       </section>
     </div>
 
@@ -877,12 +912,12 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 </div>
 
 <div id="about" class="settings-mask" hidden>
-  <div class="settings-panel about-panel" role="dialog" aria-modal="true" aria-label="关于本站">
-    <button id="aboutClose" class="settings-close" type="button" aria-label="关闭">×</button>
+  <div data-ui-open class="settings-panel about-panel" role="dialog" aria-modal="true" aria-label="关于本站">
+    <button data-ui-open id="aboutClose" class="settings-close" type="button" aria-label="关闭">×</button>
     <div class="modal-head">
       <div class="about-heading">
         <div class="about-brand-line">法典<span>图鉴</span></div>
-        <a class="about-repo bar-btn" data-community-online href="https://github.com/AgIzT/NovelAI-Tag" target="_blank" rel="noopener">
+        <a data-ui-open class="about-repo bar-btn" data-community-online href="https://github.com/AgIzT/NovelAI-Tag" target="_blank" rel="noopener">
           <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.2-6-2.6M15 22v-3.9a3.4 3.4 0 0 0-1-2.6c3.2-.4 6.5-1.6 6.5-7A5.4 5.4 0 0 0 19 4a5 5 0 0 0-.1-3.5S17.7.1 15 2a13.4 13.4 0 0 0-6 0C6.3.1 5.1.5 5.1.5A5 5 0 0 0 5 4a5.4 5.4 0 0 0-1.5 3.5c0 5.4 3.3 6.6 6.5 7a3.4 3.4 0 0 0-1 2.6V22"/></svg>
           GitHub 仓库
         </a>
@@ -890,7 +925,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <p id="aboutIntro" class="about-intro"></p>
     </div>
     <div id="aboutGroupSection" hidden>
-      <div class="about-sub">交流群</div>
+      <div data-ui-open class="about-sub">交流群</div>
       <button id="aboutGroupCard" class="about-link about-group-card ui-press" type="button">
         <span class="al-text">
           <span id="aboutGroupName" class="al-label"></span>
@@ -901,9 +936,9 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         </span>
       </button>
     </div>
-    <div class="about-sub">友情链接</div>
+    <div data-ui-open class="about-sub">友情链接</div>
     <div id="aboutLinks" class="about-links"></div>
-    <div class="about-sub">使用技巧</div>
+    <div data-ui-open class="about-sub">使用技巧</div>
     <div class="about-tips-card">
       <ul id="aboutTips" class="about-tips"></ul>
     </div>
@@ -913,48 +948,48 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 
 <div id="groupPanel" class="settings-mask" hidden>
   <div class="settings-panel group-panel" role="dialog" aria-modal="true" aria-labelledby="groupPanelTitle">
-    <button id="groupClose" class="settings-close" type="button" aria-label="关闭">×</button>
+    <button data-ui-open id="groupClose" class="settings-close" type="button" aria-label="关闭">×</button>
     <div class="modal-head">
-      <h2 id="groupPanelTitle" class="settings-title">QQ 交流群</h2>
+      <h2 data-ui-open id="groupPanelTitle" class="settings-title">QQ 交流群</h2>
       <p id="groupPanelDesc" class="modal-sub" hidden></p>
     </div>
     <div id="groupNumberBox" class="group-number-box" hidden>
       <div class="group-number-copy">
-        <span class="group-number-label">QQ 群号</span>
+        <span data-ui-open class="group-number-label">QQ 群号</span>
         <code id="groupNumberValue" class="group-number-value"></code>
       </div>
-      <button id="groupCopyBtn" class="panel-action is-primary" type="button">复制群号</button>
+      <button data-ui-open id="groupCopyBtn" class="panel-action is-primary" type="button">复制群号</button>
     </div>
     <div class="group-panel-actions">
-      <button id="groupCancelBtn" class="panel-action" type="button">关闭</button>
-      <a id="groupJoinLink" class="panel-action group-join-link" target="_blank" rel="noopener" hidden>打开 QQ 加群</a>
+      <button data-ui-open id="groupCancelBtn" class="panel-action" type="button">关闭</button>
+      <a data-ui-open id="groupJoinLink" class="panel-action group-join-link" target="_blank" rel="noopener" hidden>打开 QQ 加群</a>
     </div>
   </div>
 </div>
 
 <div id="codexArchive" class="settings-mask" hidden>
-  <div class="settings-panel archive-panel" role="dialog" aria-modal="true" aria-label="法典档案">
-    <button id="archiveClose" class="settings-close" type="button" aria-label="关闭">×</button>
-    <h2 class="settings-title">法典档案</h2>
+  <div data-ui-open class="settings-panel archive-panel" role="dialog" aria-modal="true" aria-label="法典档案">
+    <button data-ui-open id="archiveClose" class="settings-close" type="button" aria-label="关闭">×</button>
+    <h2 data-ui-open class="settings-title">法典档案</h2>
     <div id="archiveBody" class="archive-body"></div>
   </div>
 </div>
 
 <div id="announcementsPanel" class="settings-mask" hidden>
-  <div class="settings-panel announcements-panel" role="dialog" aria-modal="true" aria-label="公告">
-    <button id="announcementsClose" class="settings-close" type="button" aria-label="关闭">×</button>
+  <div data-ui-open class="settings-panel announcements-panel" role="dialog" aria-modal="true" aria-label="公告">
+    <button data-ui-open id="announcementsClose" class="settings-close" type="button" aria-label="关闭">×</button>
     <div class="panel-kicker">
       <span class="panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 5a2 2 0 0 1 4 0v1a5 5 0 0 1 4 4.9v3.2l1.4 2.4A1 1 0 0 1 18.5 18h-13a1 1 0 0 1-.9-1.5L6 14.1v-3.2A5 5 0 0 1 10 6z"/><path d="M9.5 19a2.5 2.5 0 0 0 5 0"/></svg></span>
-      <h2 class="settings-title">动态</h2>
+      <h2 data-ui-open class="settings-title">动态</h2>
     </div>
-    <div class="seg-tabs announcements-tabs" role="tablist" aria-label="动态分类">
-      <button class="announcements-tab" type="button" role="tab" aria-selected="false" aria-controls="announcementsUpdatesView" tabindex="-1" data-announcements-tab="updates" id="announcementsUpdatesTab">更新<i class="announcements-tab-dot" data-tab-dot="updates" hidden></i></button>
-      <button class="announcements-tab" type="button" role="tab" aria-selected="true" aria-controls="announcementsNoticeView" tabindex="0" data-announcements-tab="announcements" id="announcementsNoticeTab">公告<i class="announcements-tab-dot" data-tab-dot="announcements" hidden></i></button>
-      <button class="announcements-tab" type="button" role="tab" aria-selected="false" aria-controls="announcementsFeedbackView" tabindex="-1" data-announcements-tab="feedback" id="announcementsFeedbackTab">反馈</button>
+    <div data-ui-open class="seg-tabs announcements-tabs" role="tablist" aria-label="动态分类">
+      <button data-ui-open class="announcements-tab" type="button" role="tab" aria-selected="false" aria-controls="announcementsUpdatesView" tabindex="-1" data-announcements-tab="updates" id="announcementsUpdatesTab">更新<i class="announcements-tab-dot" data-tab-dot="updates" hidden></i></button>
+      <button data-ui-open class="announcements-tab" type="button" role="tab" aria-selected="true" aria-controls="announcementsNoticeView" tabindex="0" data-announcements-tab="announcements" id="announcementsNoticeTab">公告<i class="announcements-tab-dot" data-tab-dot="announcements" hidden></i></button>
+      <button data-ui-open class="announcements-tab" type="button" role="tab" aria-selected="false" aria-controls="announcementsFeedbackView" tabindex="-1" data-announcements-tab="feedback" id="announcementsFeedbackTab">反馈</button>
     </div>
     <div class="announcements-views">
     <section id="announcementsUpdatesView" class="announcements-view" role="tabpanel" aria-labelledby="announcementsUpdatesTab" hidden>
-      <p class="announcements-view-note">法典与图包的内容更新，按日期倒序。点任意一行查看该书这批新增词条。</p>
+      <p data-ui-open class="announcements-view-note">法典与图包的内容更新，按日期倒序。点任意一行查看该书这批新增词条。</p>
       <div id="updatesList" class="updates-list"></div>
     </section>
     <section id="announcementsNoticeView" class="announcements-view" role="tabpanel" aria-labelledby="announcementsNoticeTab">
@@ -965,14 +1000,14 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         <span class="announcements-foot-ico" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="m9 11 2 2 4-4"/></svg>
         </span>
-        <span class="announcements-foot-copy"><b>反馈处理进度</b><small>公开的处理与回复</small></span>
+        <span class="announcements-foot-copy"><b data-ui-open>反馈处理进度</b><small data-ui-open>公开的处理与回复</small></span>
         <svg class="announcements-foot-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
       </button>
       <button id="announcementsFeedbackSubmit" class="announcements-foot" type="button">
         <span class="announcements-foot-ico" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="M8 9h8M8 13h5"/></svg>
         </span>
-        <span class="announcements-foot-copy"><b>提交反馈</b><small>卡片内容、图片、复制问题，或者功能建议</small></span>
+        <span class="announcements-foot-copy"><b data-ui-open>提交反馈</b><small data-ui-open>卡片内容、图片、复制问题，或者功能建议</small></span>
         <svg class="announcements-foot-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
       </button>
     </section>
@@ -981,51 +1016,51 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 </div>
 
 <div id="feedbackPanel" class="settings-mask" hidden>
-  <div class="settings-panel feedback-panel" role="dialog" aria-modal="true" aria-label="反馈与进度">
-    <button id="feedbackClose" class="settings-close" type="button" aria-label="关闭">×</button>
+  <div data-report-ui class="settings-panel feedback-panel" role="dialog" aria-modal="true" aria-label="反馈与进度">
+    <button data-report-ui id="feedbackClose" class="settings-close" type="button" aria-label="关闭">×</button>
     <div class="panel-kicker feedback-kicker">
       <span class="panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="M8 9h8M8 13h5"/></svg></span>
       <div>
-        <h2 class="settings-title">反馈与进度</h2>
+        <h2 data-report-ui class="settings-title">反馈与进度</h2>
       </div>
     </div>
     <div id="feedbackPending" class="feedback-pending" role="status">
       <span class="ui-loader" aria-hidden="true"></span>
-      <span>正在加载反馈面板…</span>
+      <span data-report-ui>正在加载反馈面板…</span>
     </div>
     <div id="feedbackLoadError" class="feedback-public-state is-error" role="status" hidden>
-      <b>反馈面板加载失败</b>
-      <button id="feedbackLoadRetry" type="button">重新加载</button>
+      <b data-report-ui>反馈面板加载失败</b>
+      <button data-report-ui id="feedbackLoadRetry" type="button">重新加载</button>
     </div>
     <div id="feedbackContent" hidden></div>
     <section id="feedbackSubmitView" class="feedback-tab-panel" role="tabpanel" aria-labelledby="feedbackSubmitTab">
-      <p class="settings-note">会自动带上当前页面、法典和词条上下文，不会上传截图、收藏列表或浏览历史。</p>
+      <p data-report-ui class="settings-note">会自动带上当前页面、法典和词条上下文，不会上传截图、收藏列表或浏览历史。</p>
       <form id="feedbackForm" class="feedback-form">
         <label class="feedback-field">
-          <span>类型</span>
+          <span data-report-ui>类型</span>
           <select id="feedbackType" required>
-            <option value="site_bug">站点 Bug / 使用问题</option>
-            <option value="card_content">卡片内容错误</option>
-            <option value="image_error">图片加载 / 配图问题</option>
-            <option value="copy_error">复制结果问题</option>
-            <option value="suggestion">建议 / 想法</option>
+            <option data-report-ui value="site_bug">站点 Bug / 使用问题</option>
+            <option data-report-ui value="card_content">卡片内容错误</option>
+            <option data-report-ui value="image_error">图片加载 / 配图问题</option>
+            <option data-report-ui value="copy_error">复制结果问题</option>
+            <option data-report-ui value="suggestion">建议 / 想法</option>
           </select>
         </label>
         <label class="feedback-field">
-          <span>描述</span>
-          <textarea id="feedbackDesc" maxlength="1000" rows="5" placeholder="简单说一下你遇到的问题，或希望优化加入的功能。" required></textarea>
+          <span data-report-ui>描述</span>
+          <textarea data-report-ui id="feedbackDesc" maxlength="1000" rows="5" placeholder="简单说一下你遇到的问题，或希望优化加入的功能。" required></textarea>
         </label>
         <label class="feedback-field">
-          <span>联系方式 <small class="field-live">选填</small></span>
-          <input id="feedbackContact" maxlength="120" placeholder="QQ / 邮箱等">
-          <small class="feedback-field-hint">仅提供给维护者方便后续交流，始终不会公开在处理进度中。</small>
+          <span data-report-ui>联系方式 <small data-report-ui class="field-live">选填</small></span>
+          <input data-report-ui id="feedbackContact" maxlength="120" placeholder="QQ / 邮箱等">
+          <small data-report-ui class="feedback-field-hint">仅提供给维护者方便后续交流，始终不会公开在处理进度中。</small>
         </label>
         <label class="feedback-hp" aria-hidden="true">
-          <span>请留空</span>
+          <span data-report-ui>请留空</span>
           <input id="feedbackHoneypot" tabindex="-1" autocomplete="off">
         </label>
         <div class="feedback-context">
-          <b>将随反馈一同提交</b>
+          <b data-report-ui>将随反馈一同提交</b>
           <pre id="feedbackContextPreview"></pre>
         </div>
       </form>
@@ -1034,15 +1069,15 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 </div>
 
 <div id="onboarding" class="settings-mask" hidden>
-  <div class="settings-panel onboarding-panel" role="dialog" aria-modal="true" aria-label="首次引导">
+  <div data-ui-open class="settings-panel onboarding-panel" role="dialog" aria-modal="true" aria-label="首次引导">
     <div class="onboarding-top">
       <span id="onboardingStep" class="onboarding-step">1 / 4</span>
-      <button id="onboardingSkip" class="onboarding-skip" type="button">跳过</button>
+      <button data-ui-open id="onboardingSkip" class="onboarding-skip" type="button">跳过</button>
     </div>
     <div class="onboarding-row">
       <div id="onboardingScene" class="onboarding-scene" aria-hidden="true"></div>
       <div class="onboarding-text">
-        <h2 id="onboardingTitle" class="settings-title">看图，点一下就复制</h2>
+        <h2 data-ui-open id="onboardingTitle" class="settings-title">看图，点一下就复制</h2>
         <p id="onboardingBody" class="onboarding-body"></p>
       </div>
     </div>
@@ -1053,8 +1088,8 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <i class="onboarding-dot"></i>
     </div>
     <div class="nsfw-actions">
-      <button id="onboardingBack" class="nsfw-secondary" type="button" disabled>上一步</button>
-      <button id="onboardingNext" class="panel-action is-primary onboarding-next" type="button">下一步</button>
+      <button data-ui-open id="onboardingBack" class="nsfw-secondary" type="button" disabled>上一步</button>
+      <button data-ui-open id="onboardingNext" class="panel-action is-primary onboarding-next" type="button">下一步</button>
     </div>
   </div>
 </div>
@@ -1065,22 +1100,22 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
     <span id="bookPendingText" role="status" aria-live="polite"></span>
     <span id="bookPendingStep" aria-hidden="true" hidden></span>
   </span>
-  <button type="button" class="bar-btn" id="bookPendingCancel">取消</button>
+  <button data-ui type="button" class="bar-btn" id="bookPendingCancel">取消</button>
 </div>
 <div id="bookRest" class="book-pending book-rest" role="status" aria-live="polite" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="词条详情" hidden>
-  <button id="lightboxClose" class="lb-circle lightbox-close ui-press" type="button" aria-label="关闭">
+<div data-ui id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="词条详情" hidden>
+  <button data-ui-open id="lightboxClose" class="lb-circle lightbox-close ui-press" type="button" aria-label="关闭">
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>
   </button>
-  <button id="lightboxImageToggle" class="lb-image-toggle ui-press" type="button" aria-controls="lightboxStage" aria-expanded="true">收起图片</button>
+  <button data-ui-open id="lightboxImageToggle" class="lb-image-toggle ui-press" type="button" aria-controls="lightboxStage" aria-expanded="true">收起图片</button>
   <div id="lightboxScroll" class="lightbox-scroll">
   <div id="lightboxMedia" class="lightbox-media">
-  <button id="lightboxPrev" class="lb-circle lightbox-nav lightbox-prev ui-press" type="button" aria-label="上一张">
+  <button data-ui-open id="lightboxPrev" class="lb-circle lightbox-nav lightbox-prev ui-press" type="button" aria-label="上一张">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
   </button>
-  <button id="lightboxNext" class="lb-circle lightbox-nav lightbox-next ui-press" type="button" aria-label="下一张">
+  <button data-ui-open id="lightboxNext" class="lb-circle lightbox-nav lightbox-next ui-press" type="button" aria-label="下一张">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
   </button>
   <div class="lightbox-stage" id="lightboxStage">
@@ -1088,15 +1123,15 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
       <span class="lightbox-orig-orbit"></span>
       <span class="lightbox-orig-flash"></span>
     </div>
-    <img id="lightboxImg" alt="例图">
+    <img data-ui id="lightboxImg" alt="例图">
     <div id="lightboxOriginalStatus" class="lightbox-original-status" role="status" aria-live="polite" hidden></div>
     <div id="lightboxNotice" class="lightbox-notice" role="status" aria-live="polite"></div>
     <figure id="artistPeek" class="artist-peek" hidden>
       <img id="artistPeekImg" alt="">
-      <button id="artistPeekPrev" class="lb-circle artist-peek-nav artist-peek-prev ui-press" type="button" aria-label="上一位" hidden>
+      <button data-ui-open id="artistPeekPrev" class="lb-circle artist-peek-nav artist-peek-prev ui-press" type="button" aria-label="上一位" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
       </button>
-      <button id="artistPeekNext" class="lb-circle artist-peek-nav artist-peek-next ui-press" type="button" aria-label="下一位" hidden>
+      <button data-ui-open id="artistPeekNext" class="lb-circle artist-peek-nav artist-peek-next ui-press" type="button" aria-label="下一位" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
       </button>
       <figcaption class="artist-peek-bar">
@@ -1106,15 +1141,15 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
           <span id="artistPeekMeta" class="artist-peek-meta" hidden></span>
         </span>
         <span class="artist-peek-actions">
-          <button class="ui-press" id="artistPeekCopy" type="button" hidden>复制</button>
-          <button class="ui-press" id="artistPeekOpen" type="button">打开词条</button>
-          <button class="ui-press" id="artistPeekClose" type="button">回到原图</button>
+          <button data-ui-open class="ui-press" id="artistPeekCopy" type="button" hidden>复制</button>
+          <button data-ui-open class="ui-press" id="artistPeekOpen" type="button">打开词条</button>
+          <button data-ui-open class="ui-press" id="artistPeekClose" type="button">回到原图</button>
         </span>
       </figcaption>
     </figure>
   </div>
   <div id="lightboxThumbs" class="lightbox-thumbs" hidden></div>
-  <button id="lightboxFold" class="lb-fold ui-press" type="button" title="收起 / 展开信息栏" aria-label="收起或展开信息栏">
+  <button data-ui-open id="lightboxFold" class="lb-fold ui-press" type="button" title="收起 / 展开信息栏" aria-label="收起或展开信息栏">
     <svg class="lb-fold-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
     <svg class="ai-ico lb-fold-panel" viewBox="0 0 24 24" aria-hidden="true"><rect class="ic-tint ic-pane-fill" x="14.2" y="4.5" width="6.6" height="15" rx="1.8"/><rect x="3.2" y="4.5" width="17.6" height="15" rx="2.5"/><path class="ic-pane-div" d="M14.2 4.5v15"/></svg>
   </button>
@@ -1127,45 +1162,45 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
             <div id="lightboxPathLine" class="lightbox-path-line" hidden></div>
           </div>
           <div class="lightbox-actions" id="lightboxActions">
-            <button class="ui-press" id="favoriteLightbox" type="button" aria-label="收藏" aria-pressed="false">☆</button>
-            <button class="ui-press" id="copyPositiveDock" type="button">复制正向</button>
-            <button class="ui-press" id="copyNegativeDock" type="button" hidden>复制负面</button>
+            <button data-ui-open class="ui-press" id="favoriteLightbox" type="button" aria-label="收藏" aria-pressed="false">☆</button>
+            <button data-ui-open class="ui-press" id="copyPositiveDock" type="button">复制正向</button>
+            <button data-ui-open class="ui-press" id="copyNegativeDock" type="button" hidden>复制负面</button>
             <span data-community-like-host hidden></span>
-            <button class="ui-press lightbox-more" id="lightboxMore" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false" aria-controls="lightboxActionsMinor" commandfor="lightboxActionsMinor" command="toggle-popover">
+            <button data-ui-open class="ui-press lightbox-more" id="lightboxMore" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false" aria-controls="lightboxActionsMinor" commandfor="lightboxActionsMinor" command="toggle-popover">
               <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><circle class="ic-solid ic-dot-1" cx="6" cy="12" r="1.75"/><circle class="ic-solid ic-dot-2" cx="12" cy="12" r="1.75"/><circle class="ic-solid ic-dot-3" cx="18" cy="12" r="1.75"/></svg>
             </button>
             <div class="lightbox-actions-minor" id="lightboxActionsMinor" popover="auto">
               <div class="lb-menu-list" focusgroup="menu nomemory" aria-labelledby="lightboxMore">
                 <button class="ui-press" id="shareLightbox" type="button">
                   <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 1 0-7.07-7.07L11.4 4.5"/><path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 1 0 7.07 7.07l1.42-1.42"/></svg></span>
-                  <span class="lb-mi-label">复制链接</span>
-                  <span class="lb-mi-hint" aria-hidden="true">分享</span>
+                  <span data-ui-open class="lb-mi-label">复制链接</span>
+                  <span data-ui-open class="lb-mi-hint" aria-hidden="true">分享</span>
                 </button>
                 <button class="ui-press" id="copyImageLightbox" type="button" hidden>
                   <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="m5 17 4.4-4.2a1.5 1.5 0 0 1 2.1 0L14 15.2l1.8-1.8a1.5 1.5 0 0 1 2.1 0L20 15.5"/></svg></span>
-                  <span class="lb-mi-label">复制图片</span>
+                  <span data-ui-open class="lb-mi-label">复制图片</span>
                 </button>
                 <button class="ui-press" id="copyAll" type="button">
                   <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><path d="m12 3.5 8.5 4.5L12 12.5 3.5 8 12 3.5Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16 8.5 4.5 8.5-4.5"/></svg></span>
-                  <span class="lb-mi-label">复制全部</span>
+                  <span data-ui-open class="lb-mi-label">复制全部</span>
                 </button>
-                <button class="ui-press" id="copyRawTag" type="button" title="复制当前这张图的原始提示词">
+                <button data-ui-open class="ui-press" id="copyRawTag" type="button" title="复制当前这张图的原始提示词">
                   <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><path d="M8.5 8V5.5A1.5 1.5 0 0 1 10 4h8.5A1.5 1.5 0 0 1 20 5.5V14a1.5 1.5 0 0 1-1.5 1.5H16"/><rect x="4" y="8" width="12" height="12" rx="2"/></svg></span>
-                  <span class="lb-mi-label">复制原始提示词</span>
+                  <span data-ui-open class="lb-mi-label">复制原始提示词</span>
                 </button>
                 <hr class="lb-menu-sep">
                 <button class="ui-press" id="organizeLightbox" type="button" hidden>
                   <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4.2l2 2.2h6.8a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/></svg></span>
-                  <span class="lb-mi-label">整理到收藏夹</span>
+                  <span data-ui-open class="lb-mi-label">整理到收藏夹</span>
                 </button>
                 <hr class="lb-menu-sep">
                 <button class="ui-press is-muted-item" id="reportLightbox" type="button">
                   <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><path d="M5 4v16.5"/><path d="M5 5.5h11.2l-1.8 4 1.8 4H5"/></svg></span>
-                  <span class="lb-mi-label">反馈此图</span>
+                  <span data-ui-open class="lb-mi-label">反馈此图</span>
                 </button>
                 <button class="ui-press is-muted-item is-danger-item" id="hideLightbox" type="button">
                   <span class="lb-mi-ico" aria-hidden="true"><svg class="ai-ico" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.2 9.5-6.2 9.5 6.2 9.5 6.2-3.5 6.2-9.5 6.2S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.6"/><path d="M4 4l16 16"/></svg></span>
-                  <span class="lb-mi-label">不想看</span>
+                  <span data-ui-open class="lb-mi-label">不想看</span>
                 </button>
               </div>
             </div>
@@ -1195,7 +1230,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
               <div id="lightboxTip" class="lightbox-tip"></div>
             </div>
           </div>
-          <button class="ui-press lightbox-orig-btn" id="viewOriginal" type="button">查看原图</button>
+          <button data-ui-open class="ui-press lightbox-orig-btn" id="viewOriginal" type="button">查看原图</button>
         </div>
       </div>
       <div class="lightbox-columns">
@@ -1203,17 +1238,17 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         <div class="lightbox-column lightbox-column-main">
           <div class="lightbox-section">
             <div class="section-head">
-              <div class="section-label">正向提示词</div>
-              <button id="tagZhToggle" class="tag-zh-toggle ui-press" type="button" aria-pressed="true" title="在每个 tag 下方标注中文译名；复制内容不受影响">中文对照</button>
-              <button id="sdPositivePreview" class="sd-preview-toggle ui-press" type="button" aria-pressed="false" hidden>SD 预览</button>
-              <button class="ui-press" id="copyPositive" type="button">复制正向</button>
+              <div data-ui-open class="section-label">正向提示词</div>
+              <button data-ui-open id="tagZhToggle" class="tag-zh-toggle ui-press" type="button" aria-pressed="true" title="在每个 tag 下方标注中文译名；复制内容不受影响">中文对照</button>
+              <button data-ui-open id="sdPositivePreview" class="sd-preview-toggle ui-press" type="button" aria-pressed="false" hidden>SD 预览</button>
+              <button data-ui-open class="ui-press" id="copyPositive" type="button">复制正向</button>
             </div>
             <pre id="lightboxTags"></pre>
           </div>
           <div id="artistStripBlock" class="lightbox-section" hidden>
             <div class="section-head">
-              <div class="section-label">画师 <span id="artistStripCount" class="artist-strip-count"></span></div>
-              <div id="artistVersion" class="seg-tabs artist-version" role="radiogroup" aria-label="样张版本" hidden>
+              <div data-ui-open class="section-label">画师 <span id="artistStripCount" class="artist-strip-count"></span></div>
+              <div data-ui-open id="artistVersion" class="seg-tabs artist-version" role="radiogroup" aria-label="样张版本" hidden>
                 <button type="button" role="radio" data-version="n45" aria-checked="false">v4.5</button>
                 <button type="button" role="radio" data-version="n5" aria-checked="false">v5</button>
               </div>
@@ -1221,10 +1256,10 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
             <div id="artistStrip" class="artist-strip"></div>
             <div id="artistStripMissing" class="artist-strip-missing" hidden></div>
           </div>
-          <section id="communityReturns" data-community-online class="lightbox-section ap-section" aria-label="社区返图" hidden>
+          <section data-ui-open id="communityReturns" data-community-online class="lightbox-section ap-section" aria-label="社区返图" hidden>
             <div class="section-head">
-              <div class="section-label" hidden>社区返图 <span class="artist-strip-count"></span></div>
-              <button type="button" id="communityReturnAction" class="ap-link ui-press">用这位画师返图</button>
+              <div data-ui-open class="section-label" hidden>社区返图 <span class="artist-strip-count"></span></div>
+              <button data-ui-open type="button" id="communityReturnAction" class="ap-link ui-press">用这位画师返图</button>
             </div>
             <div class="artist-strip" hidden></div>
             <div class="hub-return-nsfw" hidden></div>
@@ -1232,26 +1267,26 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
         </div>
         <div class="lightbox-column lightbox-column-side">
           <div id="characterPromptsBlock" class="lightbox-section" hidden>
-            <div class="section-label">角色提示词</div>
+            <div data-ui-open class="section-label">角色提示词</div>
             <div id="lightboxCharacterPrompts" class="character-prompts"></div>
           </div>
           <div id="negativeBlock" class="lightbox-section">
             <div class="section-head">
-              <div class="section-label">负面提示词</div>
-              <button id="sdNegativePreview" class="sd-preview-toggle ui-press" type="button" aria-pressed="false" hidden>SD 预览</button>
-              <button class="ui-press" id="copyNegative" type="button">复制负面</button>
+              <div data-ui-open class="section-label">负面提示词</div>
+              <button data-ui-open id="sdNegativePreview" class="sd-preview-toggle ui-press" type="button" aria-pressed="false" hidden>SD 预览</button>
+              <button data-ui-open class="ui-press" id="copyNegative" type="button">复制负面</button>
             </div>
             <pre id="lightboxNegative"></pre>
           </div>
           <div id="noteBlock" class="lightbox-section">
-            <div class="section-label">备注</div>
+            <div data-ui-open class="section-label">备注</div>
             <pre id="lightboxNote"></pre>
           </div>
           <div id="communityRemixBar" data-community-online class="lightbox-remix-bar" hidden>
-            <span>用这组提示词创作你的返图</span>
-            <button type="button" id="communityRemixBtn" class="lightbox-remix-btn ui-press">去投稿 →</button>
+            <span data-ui>用这组提示词创作你的返图</span>
+            <button data-ui type="button" id="communityRemixBtn" class="lightbox-remix-btn ui-press">去投稿 →</button>
           </div>
-          <section id="communityRelatedGallery" data-community-online class="lightbox-section" aria-label="作品关联" hidden></section>
+          <section data-ui-open id="communityRelatedGallery" data-community-online class="lightbox-section" aria-label="作品关联" hidden></section>
         </div>
       </div>
     </aside>
@@ -1260,37 +1295,37 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 
 <template id="cardTpl">
   <article class="card">
-    <button class="card-detail-btn ui-press" type="button">查看详情</button>
+    <button data-ui class="card-detail-btn ui-press" type="button">查看详情</button>
     <div class="card-img-wrap" hidden>
       <img class="card-img" loading="lazy" alt="">
       <div class="card-badges">
-        <span class="badge-featured" hidden>今日画师</span>
-        <span class="badge-char" hidden>角色词</span>
+        <span data-ui class="badge-featured" hidden>今日画师</span>
+        <span data-ui class="badge-char" hidden>角色词</span>
         <span class="badge-count" hidden><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M2 4.25A2.25 2.25 0 014.25 2h6.5A2.25 2.25 0 0113 4.25V5.5H9.25A3.75 3.75 0 005.5 9.25V13H4.25A2.25 2.25 0 012 10.75z"/><path d="M9.25 7A2.25 2.25 0 007 9.25v6.5A2.25 2.25 0 009.25 18h6.5A2.25 2.25 0 0018 15.75v-6.5A2.25 2.25 0 0015.75 7z"/></svg><span class="badge-count-n">1</span></span>
       </div>
-      <button class="zoom-btn ui-press" type="button" title="放大查看" aria-label="放大查看">
+      <button data-ui class="zoom-btn ui-press" type="button" title="放大查看" aria-label="放大查看">
         <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><g class="ic-lens"><circle class="ic-tint" cx="10.8" cy="10.8" r="6.8"/><circle cx="10.8" cy="10.8" r="6.8"/></g><path class="ic-handle" d="m19.8 19.8-4.1-4.1"/></svg>
       </button>
-      <button class="img-retry ui-press" type="button" hidden>重试</button>
+      <button data-ui class="img-retry ui-press" type="button" hidden>重试</button>
     </div>
     <div class="card-body">
       <div class="card-title-row">
         <h3 class="card-title"></h3>
         <span class="badge-new" hidden>NEW</span>
-        <span class="badge-neg-chip" hidden title="含负面提示词">负面</span>
-        <span class="badge-char-chip" hidden title="含角色词">角色词</span>
-        <button class="fav-btn" type="button" title="收藏" aria-label="收藏">☆</button>
-        <button class="hide-card-btn" type="button" title="不想看" aria-label="不想看，隐藏此卡片"><svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><g class="ic-eye"><path class="ic-tint" d="M2.5 12s3.5-6.2 9.5-6.2 9.5 6.2 9.5 6.2-3.5 6.2-9.5 6.2S2.5 12 2.5 12Z"/><path d="M2.5 12s3.5-6.2 9.5-6.2 9.5 6.2 9.5 6.2-3.5 6.2-9.5 6.2S2.5 12 2.5 12Z"/><circle class="ic-pupil" cx="12" cy="12" r="2.6"/></g><path class="ic-slash" pathLength="1" d="M4 4l16 16"/></svg></button>
+        <span data-ui class="badge-neg-chip" hidden title="含负面提示词">负面</span>
+        <span data-ui class="badge-char-chip" hidden title="含角色词">角色词</span>
+        <button data-ui class="fav-btn" type="button" title="收藏" aria-label="收藏">☆</button>
+        <button data-ui class="hide-card-btn" type="button" title="不想看" aria-label="不想看，隐藏此卡片"><svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true"><g class="ic-eye"><path class="ic-tint" d="M2.5 12s3.5-6.2 9.5-6.2 9.5 6.2 9.5 6.2-3.5 6.2-9.5 6.2S2.5 12 2.5 12Z"/><path d="M2.5 12s3.5-6.2 9.5-6.2 9.5 6.2 9.5 6.2-3.5 6.2-9.5 6.2S2.5 12 2.5 12Z"/><circle class="ic-pupil" cx="12" cy="12" r="2.6"/></g><path class="ic-slash" pathLength="1" d="M4 4l16 16"/></svg></button>
       </div>
       <div class="card-tags"></div>
       <div class="card-foot">
         <span class="search-match-chip" hidden></span>
         <span class="card-path"></span>
         <span class="card-actions">
-          <button class="mini-copy copy-negative ui-press" type="button" hidden>负面</button>
-          <button class="mini-copy copy-all ui-press" type="button" hidden>全部</button>
-          <button class="mini-copy report-card-btn ui-press" type="button" title="反馈此卡片" aria-label="反馈此卡片">!</button>
-          <span class="copy-hint">点击复制</span>
+          <button data-ui class="mini-copy copy-negative ui-press" type="button" hidden>负面</button>
+          <button data-ui class="mini-copy copy-all ui-press" type="button" hidden>全部</button>
+          <button data-ui class="mini-copy report-card-btn ui-press" type="button" title="反馈此卡片" aria-label="反馈此卡片">!</button>
+          <span data-ui class="copy-hint">点击复制</span>
         </span>
       </div>
     </div>
@@ -1309,8 +1344,10 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
     .map(id => document.getElementById(id)).filter(Boolean);
   const show = event => {
     event?.preventDefault();
-    document.getElementById('bookPendingText').textContent = failed ? '页面资源加载失败，请重试' : '正在加载法典，请稍候';
-    retry.textContent = '重新加载';
+    const line = failed ? '页面资源加载失败，请重试' : '正在加载法典，请稍候';
+    const copy = globalThis.__atlasUi?.base;
+    document.getElementById('bookPendingText').textContent = copy?.[line] || line;
+    retry.textContent = copy?.['重新加载'] || '重新加载';
     retry.onclick = () => location.reload();
     bar.hidden = false;
   };
@@ -1349,12 +1386,13 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
     for (const el of controls) el.removeEventListener('click', show);
     bar.hidden = true;
     retry.onclick = null;
-    retry.textContent = label;
+    retry.textContent = globalThis.__atlasUi?.base?.[label] || label;
   };
   document.addEventListener('atlas:controls-ready', release);
   document.addEventListener('codex:loaded', release);
 })();
 </script>
-<script type="module" src="assets/dist/main-e6b98534.js"></script>
+<script type="module" src="assets/dist/main-adb6a3f9.js"></script>
+<button id="uiFallback" class="toast" type="button" hidden lang="ko" aria-live="polite"></button>
 </body>
 </html>

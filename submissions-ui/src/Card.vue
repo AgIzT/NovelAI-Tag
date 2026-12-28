@@ -1,6 +1,9 @@
 <script setup>
+import { panelLanguage } from './panel-language.js';
 import { inject } from 'vue';
 import WorkStats from './WorkStats.vue';
+
+const { uiText } = panelLanguage('mine');
 defineProps({ item: { type: Object, required: true } });
 const { p, openDrawer } = inject('submissions');
 </script>
@@ -18,14 +21,14 @@ const { p, openDrawer } = inject('submissions');
       </em>
       <span v-if="(p.catalog.zoneOpen && item.row.accountOwned && item.row.nsfw) || item.imageCount > 1" class="msb-media-badges">
         <span v-if="p.catalog.zoneOpen && item.row.accountOwned && item.row.nsfw" class="msb-media-pill is-nsfw">NSFW</span>
-        <span v-if="item.imageCount > 1" class="msb-media-pill">{{ item.imageCount }} 图</span>
+        <span v-if="item.imageCount > 1" class="msb-media-pill">{{ item.imageCount }} {{ uiText('图') }}</span>
       </span>
     </span>
     <!-- 旧标签页可能已加载上一版弹窗样式，标题和入口仍需分列。 -->
     <span class="msb-card-title-wrap" style="display: flex; justify-content: space-between">
       <span class="msb-card-title" :title="item.title">{{ item.title }}</span>
       <span class="msb-card-hint" style="flex: none">
-        {{ item.status === 'merged' || !item.known ? '查看' : '管理' }}
+        {{ item.status === 'merged' || !item.known ? uiText('查看') : uiText('管理') }}
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
           stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="m6 3 5 5-5 5"/></svg>
       </span>

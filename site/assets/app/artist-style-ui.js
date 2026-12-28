@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 /* 单画师按画风重排（原型）的画师详情：单画师词条打开时，词条详情的信息栏改按画师排（#lightbox.is-artist）。
    浏览页不另加界面：目录、结果栏、卡片都是站里原有的，分类只体现在侧栏目录和卡片顺序上。
    数据与列表逻辑在 artist-style.js；切目录、打开词条、关详情经 setStyleUiActions 注入（app.js 提供），不反向静态依赖 codex-ui / lightbox。 */
@@ -178,7 +179,7 @@ function syncPromptPanel() {
   const toggle = $('#artistProfile')?.querySelector('[data-ap-prompts]');
   if (toggle) {
     toggle.setAttribute('aria-expanded', String(open));
-    toggle.textContent = `${open ? '收起' : '展开'}完整提示词与中文对照`;
+    toggle.textContent = uiMsg('{0}完整提示词与中文对照', open ? uiText('收起') : uiText('展开'));
   }
 }
 let profileTiles = new Map();   // data-key → 点击动作
@@ -198,7 +199,7 @@ export function artistStripContents(items, open, toggleAttr) {
   const folded = !open && items.length > STRIP_COLLAPSED;
   const shown = folded ? items.slice(0, STRIP_COLLAPSED - 1) : items;
   const more = items.length > STRIP_COLLAPSED
-    ? `<button type="button" class="artist-tile artist-tile-more ui-press" ${toggleAttr} aria-expanded="${!folded}"${folded ? ` aria-label="展开全部 ${items.length} 项"` : ''}>${folded ? `+${items.length - shown.length}` : '收起'}</button>`
+    ? `<button type="button" class="artist-tile artist-tile-more ui-press" ${toggleAttr} aria-expanded="${!folded}"${folded ? 'aria-label="' + uiMsg('展开全部 {0} 项', items.length) + '"' : ''}>${folded ? `+${items.length - shown.length}` : uiText('收起')}</button>`
     : '';
   return shown.join('') + more;
 }
@@ -246,7 +247,7 @@ function specimensHtml(entry, artist) {
       else closeArtistPeek();
     },
   }));
-  return `<div class="lightbox-section ap-section" data-ap-specimens><div class="section-head"><div class="section-label">例图 <span class="artist-strip-count">${items.length}</span></div></div>${stripHtml('specimens', items)}</div>`;
+  return ('<div class="lightbox-section ap-section" data-ap-specimens><div class="section-head"><div class="section-label">' + uiText('例图') + ' <span class="artist-strip-count">' + (items.length) + '</span></div></div>' + (stripHtml('specimens', items)) + '</div>');
 }
 
 function stylePathHtml(group, parent) {
@@ -260,41 +261,37 @@ function stylePathHtml(group, parent) {
 /* weight：undefined = 画风串表还在加载；null = 没出现在画风串里 */
 function weightStatHtml(weight) {
   const value = weight === undefined ? '…' : weight ? String(Number(weight.median.toFixed(2))) : '—';
-  const note = weight === undefined ? '' : weight ? `${formatCount(weight.count)} 条画风串的中位数` : '没出现在画风串里';
-  return `<div class="ap-stat" data-ap-weight><dt>常用权重</dt><dd>${esc(value)}</dd><small>${esc(note)}</small></div>`;
+  const note = weight === undefined ? '' : weight ? uiMsg('{0} 条画风串的中位数', formatCount(weight.count)) : uiText('没出现在画风串里');
+  return ('<div class="ap-stat" data-ap-weight><dt>' + uiText('常用权重') + '</dt><dd>' + (esc(value)) + '</dd><small>' + (esc(note)) + '</small></div>');
 }
 
 /* 「NAI v5 画得像吗」：画师识别模型（Kaloscope）看这位画师的一张 v5 例图，在它认识的画师里把这位排到第几名。
    第 1 名 = 模型第一个想到的就是这位，说明 v5 画出了这位的画风；名次靠后时原因有两种，分不开，所以写「不确定」而不写「不像」。 */
 function rankStatHtml(artist) {
-  const title = 'NAI v5 画得像吗';
+  const title = uiText('NAI v5 画得像吗');
   const sample = styleBookEntry(artist.rankSampleId);
   if (!showable(sample) || !artist.rank) {
-    return `<div class="ap-stat ap-rank-stat"><dt>${title}</dt><dd>未评估</dd><small>这位画师还没有可展示的评估例图</small></div>`;
+    return ('<div class="ap-stat ap-rank-stat"><dt>' + (title) + '</dt><dd>' + uiText('未评估') + '</dd><small>' + uiText('这位画师还没有可展示的评估例图') + '</small></div>');
   }
   const key = `rank:${sample.id}`;
   const source = specimenSource(sample);
-  const guess = artist.seenAs || '另一位画师';
-  const verdict = artist.rank === 1 ? '像' : artist.rank <= 10 ? '接近' : '不确定';
+  const guess = artist.seenAs || uiText('另一位画师');
+  const verdict = artist.rank === 1 ? uiText('像') : artist.rank <= 10 ? uiText('接近') : uiText('不确定');
   const basis = artist.rank === 1
-    ? '画师识别模型看这张 v5 例图，第一个想到的就是这位画师。'
-    : `画师识别模型看这张 v5 例图，把这位画师排在第 ${formatCount(artist.rank)} 名，最先想到的是 ${guess}。`;
-  const caveat = artist.rank > 10 ? '可能是 v5 没学会这位的画风，也可能是识别模型不认识这位。' : '';
+    ? uiText('画师识别模型看这张 v5 例图，第一个想到的就是这位画师。')
+    : uiMsg('画师识别模型看这张 v5 例图，把这位画师排在第 {0} 名，最先想到的是 {1}。', formatCount(artist.rank), guess);
+  const caveat = artist.rank > 10 ? uiText('可能是 v5 没学会这位的画风，也可能是识别模型不认识这位。') : '';
   profileTiles.set(key, () => {
     if (sample.id !== state.lightbox?.entry?.id) switchStyleExample(sample, key);
     else closeArtistPeek();
   });
   return `<div class="ap-stat ap-rank-stat"><dt>${title}</dt><dd>${verdict}</dd>
     <small>${esc(basis)}${esc(caveat)}</small>
-    <button type="button" class="ap-rank-sample ui-press" data-ap-key="${esc(key)}">${esc(source ? `看评估用的例图（${source}）` : '看评估用的例图')}</button></div>`;
+    <button type="button" class="ap-rank-sample ui-press" data-ap-key="${esc(key)}">${esc(source ? uiMsg('看评估用的例图（{0}）', source) : uiText('看评估用的例图'))}</button></div>`;
 }
 
 function statsHtml(artist, weight) {
-  return `<dl class="ap-stats">
-    <div class="ap-stat"><dt>post 数</dt><dd>${artist.post == null ? '—' : formatCount(artist.post)}</dd><small>Danbooru 作品数</small></div>
-    ${weightStatHtml(weight)}
-    ${rankStatHtml(artist)}
-  </dl>`;
+  return ('<dl class="ap-stats">\n    <div class="ap-stat"><dt>' + uiText('post 数') + '</dt><dd>' + (artist.post == null ? '—' : formatCount(artist.post)) + '</dd><small>' + uiText('Danbooru 作品数') + '</small></div>\n    ' + (weightStatHtml(weight)) + '\n    ' + (rankStatHtml(artist)) + '\n  </dl>');
 }
 
 function stringsOf(artist, index) {
@@ -341,7 +338,7 @@ function copyNearArtist(near, rep, button) {
   const tag = nearTagText(rep, near);
   if (!tag) return;
   const name = artistNameOf(repEntry(near)) || artistNameOf(rep);
-  return copyText(tag, `已复制画师：${name}`, button, {
+  return copyText(tag, uiMsg('已复制画师：{0}', name), button, {
     entry: nearCopyEntry(rep),
     fragment: { text: tag, channel: 'positive', scope: 'positive' },
     accessGuard: () => showable(rep),
@@ -368,18 +365,18 @@ function syncPeekTagCard(peek = currentPeekState()) {
   if (activeNear) {
     const item = activeNear.item;
     if (head) head.hidden = false;
-    if (label) label.textContent = `正在预览画风接近 · ${activeNear.index + 1} / ${activeNear.total}`;
+    if (label) label.textContent = uiMsg('正在预览画风接近 · {0} / {1}', activeNear.index + 1, activeNear.total);
     if (back) {
-      back.textContent = originName ? `回到 ${originName}` : '回到原画师';
-      back.title = originName ? `退出预览，回到 ${originName}` : '退出预览';
+      back.textContent = originName ? uiMsg('回到 {0}', originName) : uiText('回到原画师');
+      back.title = originName ? uiMsg('退出预览，回到 {0}', originName) : uiText('退出预览');
     }
     if (code) {
       code.textContent = item.tag || item.name || '';
       code.title = item.tag || item.name || '';
     }
     if (copyBtn) {
-      copyBtn.textContent = '复制此画师';
-      copyBtn.title = state.sdMode ? '将以 Stable Diffusion 格式复制' : '复制当前预览画师';
+      copyBtn.textContent = uiText('复制此画师');
+      copyBtn.title = state.sdMode ? uiText('将以 Stable Diffusion 格式复制') : uiText('复制当前预览画师');
     }
     const near = Number.isInteger(item.artistIndex) ? artistByIndex(item.artistIndex) : null;
     const summary = near ? summaryForNear(near) : { pills: [], text: item.metaText || '' };
@@ -402,8 +399,8 @@ function syncPeekTagCard(peek = currentPeekState()) {
     code.title = originTag;
   }
   if (copyBtn) {
-    copyBtn.textContent = '复制正向';
-    copyBtn.title = state.sdMode ? '将以 Stable Diffusion 格式复制' : '复制 NovelAI 原文';
+    copyBtn.textContent = uiText('复制正向');
+    copyBtn.title = state.sdMode ? uiText('将以 Stable Diffusion 格式复制') : uiText('复制 NovelAI 原文');
   }
 }
 
@@ -421,7 +418,7 @@ function paintNear(box, indexes) {
       key: `near:${near.index}`, kind: 'near', artistIndex: near.index,
       src: entryThumb(rep), tile: entryTileImage(rep),
       name, tag,
-      source: source ? `例图来源 ${source}` : '',
+      source: source ? uiMsg('例图来源 {0}', source) : '',
       metaText: summary.text,
       onCopy: button => copyNearArtist(near, rep, button),
       onOpen: () => openStyleExample(rep, 'push'),
@@ -432,7 +429,7 @@ function paintNear(box, indexes) {
     onOpen: () => toggleSamplePeek(item, peeks),
   }));
   box.innerHTML = items.length
-    ? `<div class="section-head"><div class="section-label">画风接近 <span class="artist-strip-count">${items.length}</span></div></div>${stripHtml('near', items)}`
+    ? ('<div class="section-head"><div class="section-label">' + uiText('画风接近') + ' <span class="artist-strip-count">' + (items.length) + '</span></div></div>' + (stripHtml('near', items)))
     : '';
   box.hidden = !items.length;
 }
@@ -455,7 +452,7 @@ function paintStrings(box, list) {
     });
   });
   box.innerHTML = items.length
-    ? `<div class="section-head"><div class="section-label">出现在画风串 <span class="artist-strip-count">${formatCount(list.length)}</span></div></div>${stripHtml('strings', items)}`
+    ? ('<div class="section-head"><div class="section-label">' + uiText('出现在画风串') + ' <span class="artist-strip-count">' + (formatCount(list.length)) + '</span></div></div>' + (stripHtml('strings', items)))
     : '';
   box.hidden = !items.length;
 }
@@ -508,31 +505,7 @@ export function renderArtistProfile(entry) {
   const strings = stringsIndex === undefined ? undefined : stringsOf(artist, stringsIndex);
   const weight = strings === undefined ? undefined : weightOf(strings);
   const tags = group.tags.filter(tag => tag !== '辨识度高' && tag !== '辨识度低');
-  box.innerHTML = `
-    <div class="ap-tag" data-ap-tag>
-      <div class="ap-tag-head" data-ap-peek-head hidden>
-        <span class="ap-peek-status" data-ap-peek-label></span>
-        <button type="button" class="ui-press ap-peek-back" data-ap-peek-back></button>
-      </div>
-      <div class="ap-tag-row">
-        <code data-ap-tag-code title="${esc(originTag)}">${esc(originTag)}</code>
-        <button type="button" class="ui-press ap-copy" data-ap-copy>复制正向</button>
-      </div>
-      <div class="ap-peek-meta" data-ap-peek-meta hidden></div>
-    </div>
-    <button type="button" class="ui-press ap-prompt-toggle" data-ap-prompts aria-expanded="${expanded.prompts}" aria-controls="lightboxTags lightboxNegative lightboxCharacterPrompts lightboxNote">展开完整提示词与中文对照</button>
-    <div class="ap-details">
-    <div class="lightbox-section ap-section ap-style">
-      <div class="section-head"><div class="section-label">画风</div>${stylePathHtml(group, parent)}</div>
-      ${tags.length ? `<div class="ap-tags">${tags.map(tag => `<span>${esc(tag)}</span>`).join('')}</div>` : ''}
-      <p class="ap-desc">${esc(group.desc)}</p>
-    </div>
-    ${statsHtml(artist, weight)}
-    ${specimensHtml(entry, artist)}
-    <div class="lightbox-section ap-section" data-ap-near hidden></div>
-    <div class="lightbox-section ap-section" data-ap-strings hidden></div>
-    ${entry.note ? `<p class="ap-note">${esc(entry.note)}</p>` : ''}
-    </div>`;
+  box.innerHTML = ('\n    <div class="ap-tag" data-ap-tag>\n      <div class="ap-tag-head" data-ap-peek-head hidden>\n        <span class="ap-peek-status" data-ap-peek-label></span>\n        <button type="button" class="ui-press ap-peek-back" data-ap-peek-back></button>\n      </div>\n      <div class="ap-tag-row">\n        <code data-ap-tag-code title="' + (esc(originTag)) + '">' + (esc(originTag)) + '</code>\n        <button type="button" class="ui-press ap-copy" data-ap-copy>' + uiText('复制正向') + '</button>\n      </div>\n      <div class="ap-peek-meta" data-ap-peek-meta hidden></div>\n    </div>\n    <button type="button" class="ui-press ap-prompt-toggle" data-ap-prompts aria-expanded="' + (expanded.prompts) + '" aria-controls="lightboxTags lightboxNegative lightboxCharacterPrompts lightboxNote">' + uiText('展开完整提示词与中文对照') + '</button>\n    <div class="ap-details">\n    <div class="lightbox-section ap-section ap-style">\n      <div class="section-head"><div class="section-label">' + uiText('画风') + '</div>' + (stylePathHtml(group, parent)) + '</div>\n      ' + (tags.length ? `<div class="ap-tags">${tags.map(tag => `<span>${esc(tag)}</span>`).join('')}</div>` : '') + '\n      <p class="ap-desc">' + (esc(group.desc)) + '</p>\n    </div>\n    ' + (statsHtml(artist, weight)) + '\n    ' + (specimensHtml(entry, artist)) + '\n    <div class="lightbox-section ap-section" data-ap-near hidden></div>\n    <div class="lightbox-section ap-section" data-ap-strings hidden></div>\n    ' + (entry.note ? `<p class="ap-note">${esc(entry.note)}</p>` : '') + '\n    </div>');
   box.hidden = false;
   syncPromptPanel();
   syncPeekTagCard();
@@ -648,7 +621,7 @@ function profileApplies(entry) {
 export function lightboxPathText(entry) {
   if (profileApplies(entry)) {
     const source = specimenSource(originalOf(entry));
-    return source ? `例图来源 ${source}` : '';
+    return source ? uiMsg('例图来源 {0}', source) : '';
   }
   return stylePathText(entry) || (entry?.path || []).join(' › ');
 }

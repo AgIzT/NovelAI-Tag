@@ -2,6 +2,7 @@ import { createBrowseState } from '../site/assets/app/browse-state.js';
 // 调用实际 UI 绑定和偏好 setter，故障时保持屏、盘与控件一致。
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import * as labels from '../site/assets/app/ui-language.js';
 import * as states from '../site/assets/app/state.js';
 import { createSearchState } from '../site/assets/app/search-state.js';
 
@@ -11,12 +12,12 @@ async function load(path, dependencies = {}) {
   const names = new Set();
   const source = (await readFile(new URL(`../site/assets/${path}`, import.meta.url), 'utf8'))
     .replace(/^import\s*\{([\s\S]*?)\}\s*from\s*'[^']+';/gm, (_all, list) => {
-      list.split(',').map(name => name.trim()).filter(Boolean).forEach(name => names.add(name));
+      list.split(',').map(name => name.trim()).filter(Boolean).forEach(name => names.add(name.split(/\s+as\s+/).at(-1)));
       return '';
     });
   assert.doesNotMatch(source, /^import /m);
   const key = `__settings${++moduleId}`;
-  globalThis[key] = Object.fromEntries([...names].map(name => [name, dependencies[name] ?? (() => {})]));
+  globalThis[key] = Object.fromEntries([...names].map(name => [name, dependencies[name] ?? (name === 'uiText' ? labels.t : labels[name]) ?? (() => {})]));
   return import(moduleUrl(`const {${[...names].join(',')}} = globalThis.${key};\n${source}`));
 }
 class Element {

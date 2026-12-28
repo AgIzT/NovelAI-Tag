@@ -1,3 +1,5 @@
+import { uiMsg } from './ui-language.js';
+import { t as uiText, uiCount } from './ui-language.js';
 import { state } from './state.js';
 import { isCodexLocked } from './access.js';
 import { findCodexMeta } from './data.js';
@@ -34,7 +36,7 @@ function searchFilterViewModels(directoryOptions) {
         field: 'invalid',
         invalid: true,
         issue: parsed.issues[0],
-        label: `无效条件：${raw || '（空值）'}`,
+        label: uiMsg('无效条件：{0}', raw || uiText('（空值）')),
         value: raw,
       };
     }
@@ -67,33 +69,33 @@ export function renderSearchExperience({ plan, directoryNodes, searchZh, progres
   const pending = (active || state.siteSearchView) && progress.pending;
   const head = active && progress.head;
   const { missingBooks, partial } = progress;
-  const zhNotice = searchZh?.pending ? '正在补充中文对照匹配…'
-    : (searchZh?.failed ? '部分中文对照未加载。' : '');
-  const missingNotice = missingBooks ? `结果不完整：${missingBooks} 本法典没有加载完。`
-    : partial && !pending ? '部分来源尚未加载完整。' : '';
+  const zhNotice = searchZh?.pending ? uiText('正在补充中文对照匹配…')
+    : (searchZh?.failed ? uiText('部分中文对照未加载。') : '');
+  const missingNotice = missingBooks ? uiMsg('结果不完整：{0} 本法典没有加载完。', missingBooks)
+    : partial && !pending ? uiText('部分来源尚未加载完整。') : '';
   const retryActions = [];
-  if (partial && state.siteSearchView) retryActions.push({ id: 'reload-site-search', label: '重新加载' });
-  if (searchZh?.failed && !searchZh.pending) retryActions.push({ id: 'retry-search-zh', label: '重试中文对照' });
+  if (partial && state.siteSearchView) retryActions.push({ id: 'reload-site-search', label: uiText('重新加载') });
+  if (searchZh?.failed && !searchZh.pending) retryActions.push({ id: 'retry-search-zh', label: uiText('重试中文对照') });
   if (head && !plan?.hasErrors && !state.list.length) {
     // 还没查完不能说没有结果；底部和列表位置已经写着在加载
     renderSearchStatus(null);
   } else if (pending && !plan?.hasErrors) {
     const last = state.codex._siteSearchLastTitle;
-    const message = last ? `正在搜索「${last}」…` : `正在搜索剩余 ${pending} 本法典…`;
+    const message = last ? uiText('正在搜索「{book}」…').replace('{book}', () => last) : uiCount('正在搜索剩余 {count} 本法典…', pending);
     renderSearchStatus({
       kind: 'info', pending: true,
-      message: state.list.length ? '已显示部分结果，' + message : message,
+      message: state.list.length ? uiText('已显示部分结果，') + message : message,
       detail: zhNotice,
     });
   } else if (plan?.hasErrors) {
     renderSearchStatus({
       kind: 'error',
-      message: '查询条件有误。',
+      message: uiText('查询条件有误。'),
       detail: plan.issues.map(issue => issue.message).filter(Boolean).join('；'),
-      actions: [{ id: 'clear-all', label: '清空整个搜索', primary: true }],
+      actions: [{ id: 'clear-all', label: uiText('清空整个搜索'), primary: true }],
     });
   } else if (active && progress.favoritesFailed) {
-    renderSearchStatus({ kind: 'info', message: '部分收藏还未读到，可在上方重试。', detail: zhNotice });
+    renderSearchStatus({ kind: 'info', message: uiText('部分收藏还未读到，可在上方重试。'), detail: zhNotice });
   } else if (active && state.list.length === 0) {
     if (progress.communityFailed) {
       renderSearchStatus(null);
@@ -102,15 +104,15 @@ export function renderSearchExperience({ plan, directoryNodes, searchZh, progres
     const count = relatedDirectoryCount;
     const siteEmpty = state.siteSearchView && !partial && !zhNotice && !count && findCodexMeta(COMMUNITY_CODEX_ID);
     const actions = retryActions.map((action, index) => ({ ...action, primary: index === 0 }));
-    if (splitSearchPhrases(plan)) actions.push({ id: 'split-phrases', label: '拆词搜索' });
-    if (state.searchFilterValues.length) actions.push({ id: 'clear-filters', label: '清除筛选条件' });
-    actions.push({ id: 'clear-all', label: '清空整个搜索', primary: !retryActions.length });
-    if (currentSearchScope() !== 'site' && !state.siteSearchView) actions.push({ id: 'scope-site', label: '切换到全站搜索' });
+    if (splitSearchPhrases(plan)) actions.push({ id: 'split-phrases', label: uiText('拆词搜索') });
+    if (state.searchFilterValues.length) actions.push({ id: 'clear-filters', label: uiText('清除筛选条件') });
+    actions.push({ id: 'clear-all', label: uiText('清空整个搜索'), primary: !retryActions.length });
+    if (currentSearchScope() !== 'site' && !state.siteSearchView) actions.push({ id: 'scope-site', label: uiText('切换到全站搜索') });
     if (siteEmpty) {
       const query = state.query.trim();
       renderSearchStatus({
         kind: 'empty',
-        title: query ? `法典与共创里暂时没有「${query}」` : '法典与共创里暂时没有符合筛选条件的作品',
+        title: query ? uiText('法典与共创里暂时没有「{query}」').replace('{query}', () => query) : uiText('法典与共创里暂时没有符合筛选条件的作品'),
         actions,
       });
       return;
@@ -118,10 +120,10 @@ export function renderSearchExperience({ plan, directoryNodes, searchZh, progres
     renderSearchStatus({
       kind: 'empty',
       message: missingBooks
-        ? `已加载的法典里没有结果，还有 ${missingBooks} 本没有加载完。`
-        : (zhNotice || partial ? '已加载的数据中没有匹配结果。' : `0 条图片结果${count ? `，找到 ${count} 个相关目录` : ''}。`),
-      detail: [!missingBooks && missingNotice, zhNotice, count ? '可打开下方相关目录，或调整搜索条件。'
-        : (partial || zhNotice ? '' : '调整关键词或减少筛选条件。')].filter(Boolean).join(' '),
+        ? uiMsg('已加载的法典里没有结果，还有 {0} 本没有加载完。', missingBooks)
+        : (zhNotice || partial ? uiText('已加载的数据中没有匹配结果。') : uiMsg('0 条图片结果{0}。', count ? uiMsg('，找到 {0} 个相关目录', count) : '')),
+      detail: [!missingBooks && missingNotice, zhNotice, count ? uiText('可打开下方相关目录，或调整搜索条件。')
+        : (partial || zhNotice ? '' : uiText('调整关键词或减少筛选条件。'))].filter(Boolean).join(' '),
       actions,
       pending: Boolean(searchZh?.pending),
     });

@@ -235,3 +235,18 @@ label.favorites-backup-file:has(+ .favorites-backup-file-input:focus-visible){ou
   .favorites-backup-dialog,
   label.favorites-backup-file{transition:none!important}
 }
+
+html:lang(ko) .favorites-import-summary:empty::before{content:"미리보기 만드는 중…"}
+
+html:lang(ko) .favorites-backup-dialog{overflow:clip}
+html:lang(ko) :is(.favorites-backup-header p,.favorites-backup-stat span){word-break:keep-all;overflow-wrap:anywhere}
+@media(max-width:390px){
+  html:lang(ko) .favorites-backup-mark{display:none}
+  html:lang(ko) .favorites-backup-header{padding-block:14px 10px}
+  html:lang(ko) .favorites-backup-title-row h2{letter-spacing:0}
+}
+
+@media(max-width:390px){
+  html:lang(ko) [data-account-slot="backup-cloud"] .acct-slot-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;justify-items:stretch}
+  html:lang(ko) [data-account-slot="backup-cloud"] .acct-slot-bar .panel-action{width:100%}
+}

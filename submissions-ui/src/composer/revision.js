@@ -1,3 +1,4 @@
+import { t as uiText } from '@site/app/ui-language.js';
 import { computed } from 'vue';
 import { state } from '@site/app/state.js';
 import { toast } from '@site/app/feedback.js';
@@ -41,11 +42,11 @@ export function createRevision(p, bridge, focus) {
     p.files.some((item, i) => item.originalRow?.index !== i || item.model !== item.originalRow.model || promptChanged(item)))));
   const editNote = computed(() => {
     if (!edit) return '';
-    if (edit.data.status !== 'approved') return '保留原投稿记录';
+    if (edit.data.status !== 'approved') return uiText('保留原投稿记录');
     const review = p.files.some(item => !item.originalRow || promptChanged(item) || item.model !== item.originalRow.model)
       || Object.keys(revisionFields(p)).some(key => ['title', 'comment', 'tags'].includes(key));
-    if (review || !dirty.value || edit.data.hasArtworkReview) return '图文修改不会立即公开，更新前仍展示原版';
-    return '保存后立即更新';
+    if (review || !dirty.value || edit.data.hasArtworkReview) return uiText('图文修改不会立即公开，更新前仍展示原版');
+    return uiText('保存后立即更新');
   });
 
   function openEdit() {
@@ -73,8 +74,8 @@ export function createRevision(p, bridge, focus) {
     return edit.current() && edit.canPreview() && (!edit.data.nsfw || state.allowNsfw);
   }
   async function saveEdit() {
-    if (!editAllowed()) { p.error = '投稿状态或账号变了，这次修改没有保存。'; return; }
-    if (!dirty.value) { p.error = '还没有修改内容'; return; }
+    if (!editAllowed()) { p.error = uiText('投稿状态或账号变了，这次修改没有保存。'); return; }
+    if (!dirty.value) { p.error = uiText('还没有修改内容'); return; }
     const files = p.files.filter(item => !item.originalRow);
     const fields = revisionFields(p);
     const payload = { fields, artworks: p.files.map(artworkRow), coverIndex: p.coverIndex, editVersion: edit.data.editVersion };
@@ -84,26 +85,26 @@ export function createRevision(p, bridge, focus) {
       if (files.length) {
         const beforeSend = () => {
           if (!p.opened || generation !== p.generation || !editAllowed() || !p.consent) {
-            throw new Error('投稿状态、账号或分区变了，这次修改没有保存。');
+            throw new Error(uiText('投稿状态、账号或分区变了，这次修改没有保存。'));
           }
         };
         payload.uploadKey = p.groupKey;
         payload.consent = p.consent;
         await uploadImages(files, { editing: true, beforeSend, requestKey: p.groupKey, expectedUserId: p.account.user?.id || '', retryLabel: p.actionLabel,
-          onProgress: (n, total) => { p.busyNote = '上传 ' + n + '/' + total; } });
+          onProgress: (n, total) => { p.busyNote = (uiText('上传') + ' ') + n + '/' + total; } });
         beforeSend();
       }
-      p.busyNote = '正在保存…';
+      p.busyNote = uiText('正在保存…');
       const result = await edit.save(payload);
       if (generation !== p.generation) return;
       p.saved = true;
       p.busy = false;
       bridge.close();
-      toast(edit.data.status === 'rejected' ? '已重新提交' : result.amendment?.state === 'pending'
-        ? '修改已提交，更新前仍展示原版' : '已保存修改');
+      toast(edit.data.status === 'rejected' ? uiText('已重新提交') : result.amendment?.state === 'pending'
+        ? uiText('修改已提交，更新前仍展示原版') : uiText('已保存修改'));
     } catch (error) {
       if (error.code === 'NSFW_CLOSED') p.consent = false;
-      p.error = error.message || '暂时无法保存，请重试';
+      p.error = error.message || uiText('暂时无法保存，请重试');
     } finally {
       p.busy = false;
       p.busyNote = '';

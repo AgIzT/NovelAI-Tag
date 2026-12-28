@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { COMMUNITY_CODEX_ID } from './community-codex.js';
 
 // 同一轮全站加载可能多次补入静态书，复用这次社区快照上的卡片；新快照重新投影。
@@ -12,7 +13,7 @@ export function replaceCommunityEntries(view, community, { isFavorite = () => tr
     _srcPath: entry.path, _srcAuthor: community.author,
   })).filter(entry => view.view !== 'favorites' || isFavorite(entry));
   if (view.view === 'site-search') searchGroups.set(community, entries);
-  const notice = community.communityStamp === 'unavailable' ? '社区绘集暂不可用，重新搜索可重试' : community.dataNotice || '';
+  const notice = community.communityStamp === 'unavailable' ? uiText('社区绘集暂不可用，重新搜索可重试') : community.dataNotice || '';
   const staticComplete = view._staticSearchComplete ?? view._siteSearchComplete ?? true;
   const staticFailures = view._staticFailedSources ?? view._siteSearchFailedSources ?? 0;
   const staticNotice = view._staticSearchNotice ?? view.dataNotice ?? '';

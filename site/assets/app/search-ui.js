@@ -1,3 +1,5 @@
+import { uiMsg } from './ui-language.js';
+import { openUiSection, t as uiText } from './ui-language.js';
 import { animateUi, cancelUiMotion, createLoader, shakeInvalid } from './ui-motion.js';
 
 const searchUiActions = {
@@ -80,7 +82,7 @@ function normalizeFields(fields) {
       ...definition,
       field: clean(definition?.field || definition?.id),
       label: clean(definition?.label || definition?.field || definition?.id),
-      placeholder: clean(definition?.placeholder || '输入筛选内容'),
+      placeholder: clean(definition?.placeholder || uiText('输入筛选内容')),
       operators: (definition?.operators?.length ? definition.operators : TEXT_OPERATORS).map(normalizeChoice),
       values: Array.isArray(definition?.values) ? definition.values.map(normalizeChoice) : [],
     }))
@@ -106,7 +108,7 @@ function replaceOptions(select, options, preferredValue = '') {
   for (const choice of options) {
     const option = document.createElement('option');
     option.value = choice.value;
-    option.textContent = choice.label;
+    option.textContent = choice.codexId || choice.pathCode ? choice.label : uiText(choice.label);
     option.disabled = Boolean(choice.disabled);
     if (choice.codexId) option.dataset.codexId = choice.codexId;
     if (choice.pathCode) option.dataset.pathCode = choice.pathCode;
@@ -137,7 +139,7 @@ function updateBuilderValueControl() {
   select.hidden = !usesChoices;
   input.required = !usesChoices;
   select.required = usesChoices;
-  input.placeholder = definition.placeholder;
+  input.placeholder = uiText(definition.placeholder);
   if (usesChoices) replaceOptions(select, definition.values, select.value);
   input.removeAttribute('aria-invalid');
   select.removeAttribute('aria-invalid');
@@ -174,6 +176,7 @@ export function openSearchFilterPanel({ focus = true } = {}) {
   const trigger = el('searchFilterBtn');
   if (!panel || !trigger) return;
   if (pendingDirectories) updateBuilderChoices(null, pendingDirectories());
+  openUiSection(panel);
   panel.hidden = false;
   panel.inert = false;
   trigger.setAttribute('aria-expanded', 'true');
@@ -198,16 +201,16 @@ export function closeSearchFilterPanel({ restoreFocus = false } = {}) {
 function filterLabel(filter) {
   if (clean(filter?.label)) return clean(filter.label);
   const definition = fieldDefinitions.find(item => item.field === filter?.field);
-  const field = definition?.label || (filter?.field === 'default' ? '关键词' : clean(filter?.field)) || '条件';
+  const field = definition?.label || (filter?.field === 'default' ? uiText('关键词') : clean(filter?.field)) || uiText('条件');
   const choice = filter?.field === 'directory'
     ? definition?.values?.find(item => item.codexId === filter?.codexId && item.pathCode === filter?.pathCode)
     : definition?.values?.find(item => item.value === clean(filter?.value));
   let fallbackValue = filter?.value;
-  if (filter?.field === 'has' && typeof filter?.value === 'boolean') fallbackValue = filter.value ? '有图片' : '无图片';
-  if (filter?.field === 'fav' && typeof filter?.value === 'boolean') fallbackValue = filter.value ? '已收藏' : '未收藏';
+  if (filter?.field === 'has' && typeof filter?.value === 'boolean') fallbackValue = filter.value ? uiText('有图片') : uiText('无图片');
+  if (filter?.field === 'fav' && typeof filter?.value === 'boolean') fallbackValue = filter.value ? uiText('已收藏') : uiText('未收藏');
   if (filter?.field === 'directory' && !choice) fallbackValue = [filter?.codexId, filter?.pathCode].filter(Boolean).join(' · ');
   const value = clean(filter?.valueLabel || choice?.label || fallbackValue);
-  const operator = filter?.op === 'exclude' ? '排除' : (definition?.operators?.length > 1 ? '包含' : '为');
+  const operator = filter?.op === 'exclude' ? uiText('排除') : (definition?.operators?.length > 1 ? uiText('包含') : uiText('为'));
   return `${field} ${operator}${value ? ` ${value}` : ''}`;
 }
 
@@ -223,7 +226,7 @@ function updateFilterCount(count) {
   if (!value) cancelUiMotion(badge);
   else if (changed) animateUi(badge, [{ opacity: .4, scale: '.8' }, { opacity: 1, scale: '1' }]);
   trigger.classList.toggle('has-filters', value > 0);
-  trigger.setAttribute('aria-label', value ? `筛选，已启用 ${value} 个条件` : '筛选搜索结果');
+  trigger.setAttribute('aria-label', value ? uiMsg('筛选，已启用 {0} 个条件', value) : uiText('筛选搜索结果'));
 }
 
 function chipKey(filter) {
@@ -342,8 +345,8 @@ function renderFilterChips(filters, hasActiveSearch) {
       chip.classList.toggle('is-error', Boolean(filter?.invalid || filter?.issue));
       if (label.textContent !== labels[index]) label.textContent = labels[index];
       remove.dataset.searchFilterIndex = String(index);
-      remove.setAttribute('aria-label', `移除筛选：${labels[index]}`);
-      remove.title = `移除筛选：${labels[index]}`;
+      remove.setAttribute('aria-label', uiMsg('移除筛选：{0}', labels[index]));
+      remove.title = uiMsg('移除筛选：{0}', labels[index]);
       return record;
     });
     const retained = new Set(nextRecords.map(record => record.chip));
@@ -447,7 +450,7 @@ export function renderSearchFilters({
   updateBuilderChoices(fields, directoryOptions);
   const terms = (Array.isArray(queryConditions) ? queryConditions : []).map(condition => ({
     queryValue: condition.value,
-    label: `${condition.quoted ? '完整短语' : '关键词'} ${condition.label}`,
+    label: `${condition.quoted ? uiText('完整短语') : uiText('关键词')} ${condition.label}`,
   }));
   renderedFilters = [
     ...terms,
@@ -492,7 +495,7 @@ export function renderSearchStatus(status = null) {
     button.type = 'button';
     button.dataset.searchStatusIndex = String(index);
     button.dataset.primary = action?.primary ? 'true' : 'false';
-    button.textContent = clean(action?.label || action?.id || '继续');
+    button.textContent = uiText(clean(action?.label || action?.id || uiText('继续')));
     actions.append(button);
   });
   region.hidden = false;
@@ -520,8 +523,8 @@ export function renderRelatedDirectories(items = [], { totalCount } = {}) {
   }
   const total = Math.max(renderedDirectories.length, Number(totalCount) || allItems.length);
   count.textContent = total > renderedDirectories.length
-    ? `共 ${total} 项，显示前 ${renderedDirectories.length} 项`
-    : `共 ${total} 项`;
+    ? uiMsg('共 {0} 项，显示前 {1} 项', total, renderedDirectories.length)
+    : uiMsg('共 {0} 项', total);
   renderedDirectories.forEach((item, index) => {
     const row = document.createElement('li');
     const copy = document.createElement('div');
@@ -529,7 +532,7 @@ export function renderRelatedDirectories(items = [], { totalCount } = {}) {
 
     const name = document.createElement('strong');
     name.className = 'search-related-name';
-    name.textContent = clean(item?.name || item?.title || item?.label || '未命名目录');
+    name.textContent = clean(item?.name || item?.title || item?.label || uiText('未命名目录'));
     copy.append(name);
 
     const breadcrumb = relatedBreadcrumb(item);
@@ -537,7 +540,7 @@ export function renderRelatedDirectories(items = [], { totalCount } = {}) {
     if (breadcrumb || Number.isFinite(entryCount)) {
       const path = document.createElement('span');
       path.className = 'search-related-path';
-      path.textContent = [breadcrumb, Number.isFinite(entryCount) ? `${entryCount} 个词条` : ''].filter(Boolean).join(' · ');
+      path.textContent = [breadcrumb, Number.isFinite(entryCount) ? uiMsg('{0} 个词条', entryCount) : ''].filter(Boolean).join(' · ');
       copy.append(path);
     }
     row.append(copy);
@@ -546,8 +549,8 @@ export function renderRelatedDirectories(items = [], { totalCount } = {}) {
     open.type = 'button';
     open.className = 'search-related-open';
     open.dataset.relatedDirectoryIndex = String(index);
-    open.textContent = '查看目录全部';
-    open.setAttribute('aria-label', `查看目录全部：${name.textContent}`);
+    open.textContent = uiText('查看目录全部');
+    open.setAttribute('aria-label', uiMsg('查看目录全部：{0}', name.textContent));
     row.append(open);
     list.append(row);
   });
@@ -564,7 +567,7 @@ function builderPayload() {
   const value = clean(valueControl?.value);
   if (!field || !operator || !valueControl || !value) {
     valueControl?.setAttribute('aria-invalid', 'true');
-    setFilterFeedback('填写筛选值');
+    setFilterFeedback(uiText('填写筛选值'));
     shakeInvalid(valueControl);
     valueControl?.focus();
     return null;
@@ -591,7 +594,7 @@ async function submitBuilder(event) {
     const accepted = await searchUiActions.addFilter(payload);
     if (accepted !== false && !el('searchFilterValue')?.hidden) el('searchFilterValue').value = '';
   } catch (error) {
-    setFilterFeedback(clean(error?.message) || '添加失败，刷新页面后重试');
+    setFilterFeedback(clean(error?.message) || uiText('添加失败，刷新页面后重试'));
   } finally {
     if (add) add.disabled = false;
   }
@@ -660,7 +663,7 @@ export function setupSearchUi() {
       : searchUiActions.removeQueryTerm(filter.queryValue);
     void Promise.resolve(removeAction).catch(error => {
       pendingFilterFocusIndex = null;
-      setFilterFeedback(clean(error?.message) || '移除失败，刷新页面后重试');
+      setFilterFeedback(clean(error?.message) || uiText('移除失败，刷新页面后重试'));
     }).finally(() => pendingFilterRemovalChips.delete(chip));
   });
 
@@ -692,7 +695,8 @@ export function setupSearchUi() {
     });
   });
   window.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !panelIsOpen()) return;
+    // 组字期间的 Escape 由输入法消费，不能让捕获监听先关掉筛选框。
+    if (event.key !== 'Escape' || builderComposing || event.isComposing || event.keyCode === 229 || !panelIsOpen()) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     closeSearchFilterPanel({ restoreFocus: true });

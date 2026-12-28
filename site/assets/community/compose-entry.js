@@ -1,3 +1,4 @@
+import { t as uiText, loadUiGroup } from '../app/ui-language.js';
 import { isMaskOpen, topInteractionLayer } from '../app/modal.js';
 import { getHistoryNavigationVersion } from '../app/browser-history.js';
 import { toastLoadFailure } from '../app/page-version.js';
@@ -15,7 +16,7 @@ async function dialogs() {
 
 function report(error) {
   console.warn('共创面板加载失败', error?.name || '');
-  void toastLoadFailure(error, '共创面板暂时无法打开，请稍后重试');
+  void toastLoadFailure(error, uiText('共创面板暂时无法打开，请稍后重试'));
 }
 
 async function openComposer(options) {
@@ -26,7 +27,9 @@ async function openComposer(options) {
 }
 
 async function openInspector(options) {
-  const {openInspectorDialog} = await import('./inspector.js');
+  const navigation = getHistoryNavigationVersion();
+  const [{openInspectorDialog}] = await Promise.all([import('./inspector.js'), loadUiGroup('tools')]);
+  if (navigation !== getHistoryNavigationVersion()) return;
   await openInspectorDialog(options.trigger || document.activeElement, {historyMode:options.historyMode});
 }
 
@@ -107,7 +110,7 @@ function handleDrag(event) {
   if (!overlay) {
     overlay = document.createElement('div');
     overlay.className = 'community-drop-message';
-    overlay.textContent = '松开投稿到社区绘集';
+    overlay.textContent = uiText('松开投稿到社区绘集');
     document.body.appendChild(overlay);
   }
   overlay.hidden = false;

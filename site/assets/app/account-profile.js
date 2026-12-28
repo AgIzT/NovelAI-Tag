@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 /* 账号资料（自定义头像与名称）的纯逻辑、本机隔离存储与客户端 Canvas 裁剪导出。
    - 纯校验与合并函数不碰 DOM，测试见 tools/test_account_ui_state.mjs。
    - 客户端裁剪重绘到 256×256 离屏 Canvas，天然剥离 EXIF 与 NovelAI 生成元数据。 */
@@ -19,37 +20,37 @@ export const PROFILE_LIMITS = Object.freeze({
 export const AVATAR_PRESETS = Object.freeze([
   Object.freeze({
     id: 'accent',
-    label: '主题色',
+    get label() { return uiText('主题色'); },
     bg: 'var(--accent)',
     fg: 'var(--on-accent)',
   }),
   Object.freeze({
     id: 'aurora',
-    label: '极光',
+    get label() { return uiText('极光'); },
     bg: 'linear-gradient(135deg,#8eb7ff 0%,#c6cfff 42%,#e7d6ff 72%,#ffe3e8 100%)',
     fg: '#1e253c',
   }),
   Object.freeze({
     id: 'sage',
-    label: '鼠尾草',
+    get label() { return uiText('鼠尾草'); },
     bg: 'linear-gradient(135deg,#d6e8d2 0%,#a8cba0 52%,#6f9e68 100%)',
     fg: '#162915',
   }),
   Object.freeze({
     id: 'soda',
-    label: '苏打雾',
+    get label() { return uiText('苏打雾'); },
     bg: 'linear-gradient(135deg,#dfd3ff 0%,#bce3ff 48%,#c4f0ec 76%,#ffe0d2 100%)',
     fg: '#1d2738',
   }),
   Object.freeze({
     id: 'midnight',
-    label: '夜紫粉',
+    get label() { return uiText('夜紫粉'); },
     bg: 'linear-gradient(155deg,#15182e 0%,#45297a 46%,#9f42b8 78%,#ef7bb8 100%)',
     fg: '#ffffff',
   }),
   Object.freeze({
     id: 'ink',
-    label: '素墨',
+    get label() { return uiText('素墨'); },
     bg: 'linear-gradient(135deg,#2a2b33 0%,#4a4c58 100%)',
     fg: '#f3f3f7',
   }),
@@ -96,16 +97,16 @@ export function normalizeDisplayName(value) {
 export function validateDisplayName(value) {
   const raw = String(value == null ? '' : value);
   if (CONTROL_RE.test(raw.replace(/[\r\n\t]/g, ''))) {
-    return { ok: false, value: '', length: 0, error: '名称不能包含特殊控制字符' };
+    return { ok: false, value: '', length: 0, error: uiText('名称不能包含特殊控制字符') };
   }
   const normalized = normalizeDisplayName(raw);
   const length = [...normalized].length;
   if (length > PROFILE_LIMITS.maxNameLength) {
-    return { ok: false, value: normalized, length, error: `名称最多 ${PROFILE_LIMITS.maxNameLength} 个字` };
+    return { ok: false, value: normalized, length, error: uiMsg('名称最多 {0} 个字', PROFILE_LIMITS.maxNameLength) };
   }
   const comparable = normalized.replace(DEFAULT_IGNORABLE_RE, '').normalize('NFKC');
   if (RESERVED_DEFAULT_NAME_RE.test(comparable)) {
-    return { ok: false, value: normalized, length, error: '「用户 #数字」为系统默认名称，留空即可恢复默认' };
+    return { ok: false, value: normalized, length, error: uiText('「用户 #数字」为系统默认名称，留空即可恢复默认') };
   }
   return { ok: true, value: normalized, length, error: '' };
 }
@@ -118,12 +119,12 @@ export function validateAuthorUrl(value) {
     if (['https:', 'http:'].includes(url.protocol) && url.hostname && !url.username && !url.password) {
       const canonical = url.href;
       if (canonical.length > PROFILE_LIMITS.maxAuthorUrlLength) {
-        return { ok: false, value: '', error: `创作者主页最多 ${PROFILE_LIMITS.maxAuthorUrlLength} 个字符` };
+        return { ok: false, value: '', error: uiMsg('创作者主页最多 {0} 个字符', PROFILE_LIMITS.maxAuthorUrlLength) };
       }
       return { ok: true, value: canonical, error: '' };
     }
   } catch {}
-  return { ok: false, value: '', error: '请填写完整的 http:// 或 https:// 创作者主页' };
+  return { ok: false, value: '', error: uiText('请填写完整的 http:// 或 https:// 创作者主页') };
 }
 
 export function isSafeAvatarSrc(src) {
@@ -258,11 +259,11 @@ export function readLocalProfile(userId, storage) {
 }
 
 export function writeLocalProfile(userId, { displayName = '', avatar = null, authorUrl = '' } = {}, storage) {
-  if (typeof userId !== 'string' || !userId) return { ok: false, error: '未识别账号' };
+  if (typeof userId !== 'string' || !userId) return { ok: false, error: uiText('未识别账号') };
   const nameCheck = validateDisplayName(displayName);
   if (!nameCheck.ok) return { ok: false, error: nameCheck.error };
   const normalizedAvatar = normalizeAvatar(avatar);
-  if (avatar && !normalizedAvatar) return { ok: false, error: '头像格式不支持或体积超出上限' };
+  if (avatar && !normalizedAvatar) return { ok: false, error: uiText('头像格式不支持或体积超出上限') };
   const urlCheck = validateAuthorUrl(authorUrl);
   if (!urlCheck.ok) return { ok: false, error: urlCheck.error };
   const map = readAllLocalProfiles(storage);
@@ -277,7 +278,7 @@ export function writeLocalProfile(userId, { displayName = '', avatar = null, aut
     };
   }
   const saved = writeAllLocalProfiles(map, storage);
-  if (!saved) return { ok: false, error: '头像未保存：浏览器存储空间不足，换一张小图或改用预设色卡' };
+  if (!saved) return { ok: false, error: uiText('头像未保存：浏览器存储空间不足，换一张小图或改用预设色卡') };
   return { ok: true, profile: { displayName: nameCheck.value, avatar: normalizedAvatar, authorUrl: urlCheck.value } };
 }
 
@@ -339,11 +340,11 @@ export function clampCropState(imgWidth, imgHeight, { zoom = 1, offsetX = 0, off
 }
 
 export function loadAvatarImageFile(file) {
-  if (!file) return Promise.reject(new Error('未选择图片'));
+  if (!file) return Promise.reject(new Error(uiText('未选择图片')));
   const typeOk = IMAGE_MIME_RE.test(file.type || '') || IMAGE_EXT_RE.test(file.name || '');
-  if (!typeOk) return Promise.reject(new Error('仅支持 PNG、JPG、WebP 或 GIF 图片'));
+  if (!typeOk) return Promise.reject(new Error(uiText('仅支持 PNG、JPG、WebP 或 GIF 图片')));
   if (file.size > PROFILE_LIMITS.maxAvatarSourceBytes) {
-    return Promise.reject(new Error('原图超过 5 MB，换一张较小的图片'));
+    return Promise.reject(new Error(uiText('原图超过 5 MB，换一张较小的图片')));
   }
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
@@ -353,10 +354,10 @@ export function loadAvatarImageFile(file) {
       finish();
       const width = img.naturalWidth || img.width;
       const height = img.naturalHeight || img.height;
-      if (!width || !height) { reject(new Error('图片无法读取，换一张重试')); return; }
+      if (!width || !height) { reject(new Error(uiText('图片无法读取，换一张重试'))); return; }
       resolve({ img, width, height });
     };
-    img.onerror = () => { finish(); reject(new Error('图片损坏或格式不受支持，换一张重试')); };
+    img.onerror = () => { finish(); reject(new Error(uiText('图片损坏或格式不受支持，换一张重试'))); };
     img.src = url;
   });
 }
@@ -399,7 +400,7 @@ export function exportCroppedAvatar(img, width, height, state) {
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('浏览器不支持头像裁剪');
+  if (!ctx) throw new Error(uiText('浏览器不支持头像裁剪'));
   // 清空画布后再铺中性底色，以防透明 PNG 导出 JPEG 时变黑
   drawCroppedToContext(ctx, size, img, width, height, state, '#181a24');
 
@@ -420,7 +421,7 @@ export function exportCroppedAvatar(img, width, height, state) {
     if (dataUrl.length <= PROFILE_LIMITS.maxAvatarDataUrlBytes) break;
   }
   if (!best || best.length > PROFILE_LIMITS.maxAvatarDataUrlBytes) {
-    throw new Error('裁出的头像仍过大，缩小缩放或换一张较简洁的图片');
+    throw new Error(uiText('裁出的头像仍过大，缩小缩放或换一张较简洁的图片'));
   }
   const base64 = best.slice(best.indexOf(',') + 1);
   const bytes = Math.floor(base64.length * 0.75);

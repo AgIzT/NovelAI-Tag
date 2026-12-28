@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 
 const coreUrl = new URL('../site/assets/app/favorites-backup-core.js', import.meta.url);
 const coreSource = await readFile(coreUrl, 'utf8');
-const core = await import(`data:text/javascript;base64,${Buffer.from(coreSource).toString('base64')}`);
+const core = await import(coreUrl.href);
 const backupUiUrl = new URL('../site/assets/app/favorites-backup.js', import.meta.url);
 const backupUiSource = await readFile(backupUiUrl, 'utf8');
 

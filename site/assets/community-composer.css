@@ -1774,3 +1774,7 @@ html.motion-off :is(.compose-consent, .compose-char-neg-toggle, .compose-char .c
   .return-sources :is(.return-buttons .panel-action,.return-add,.return-close,.return-chip button) { min-height: 38px; }
   .return-sources :is(.return-close,.return-chip button) { min-width: 36px; }
 }
+
+html:lang(ko) .compose-panel .compose-field-head{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}
+html:lang(ko) .compose-panel .compose-field-head :is(small,.compose-signal){word-break:keep-all;overflow-wrap:anywhere}
+html:lang(ko) .compose-panel .sub-preview .sub-remove{box-sizing:border-box;padding:0}

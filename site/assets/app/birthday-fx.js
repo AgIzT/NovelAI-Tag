@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 /* 所长生日的小动效（birthday.js 判定当天才用得上）：
    - 礼花：一点处「噗」地冒一圈气，喷出一簇纸屑，先冲出去再打着转落下、淡出；节点用完即删。
    - 生日帽、彩旗：纯标记 + CSS（styles.css「所长生日」段），这里只给 HTML。
@@ -134,7 +135,7 @@ export function createWishCombo() {
     badge.style.top = `${y}px`;
     badge.dataset.tier = comboTier(n);
     badge.firstChild.textContent = `×${n}`;
-    badge.lastChild.textContent = full ? '已送满' : '连击';
+    badge.lastChild.textContent = full ? uiText('已送满') : uiText('连击');
     if (motion) {
       badge.animate([{ scale: milestone ? 1.6 : 1.22 }, { scale: 1 }], { duration: milestone ? 420 : 200, easing: 'cubic-bezier(.3,1.4,.5,1)' });
       if (milestone) {

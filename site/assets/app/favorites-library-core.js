@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 /* 收藏库纯逻辑。身份只委托 V1 core；这里不读取 DOM 或浏览器存储。 */
 import {
   FAVORITES_BACKUP_FORMAT,
@@ -90,7 +91,7 @@ export function parseGuestRecoveries(raw) {
   const entries = JSON.parse(raw);
   if (!Array.isArray(entries) || entries.some((entry, i) => entry?.index !== i || !entry.libraryId
       || !Number.isSafeInteger(entry.items) || !Number.isSafeInteger(entry.folders) || !iso(entry.at))) {
-    throw new FavoritesLibraryError('CORRUPT', '本机暂存的游客收藏无法读取。');
+    throw new FavoritesLibraryError('CORRUPT', uiText('本机暂存的游客收藏无法读取。'));
   }
   return entries;
 }
@@ -114,18 +115,18 @@ export function canonicalLibraryKey(key, codexes = []) {
 }
 
 export function validateFolderName(value, folders = [], exceptId = '') {
-  if (typeof value !== 'string' || !value.trim()) fail('FOLDER_NAME_EMPTY', '填写收藏夹名称');
+  if (typeof value !== 'string' || !value.trim()) fail('FOLDER_NAME_EMPTY', uiText('填写收藏夹名称'));
   const name = value.trim();
   if (CONTROL_RE.test(name)) {
     CONTROL_RE.lastIndex = 0;
-    fail('FOLDER_NAME_CONTROL', '收藏夹名称含有不可用字符，换个名称。');
+    fail('FOLDER_NAME_CONTROL', uiText('收藏夹名称含有不可用字符，换个名称。'));
   }
   CONTROL_RE.lastIndex = 0;
   if ([...name].length > FAVORITES_LIBRARY_LIMITS.maxFolderName) {
-    fail('FOLDER_NAME_LONG', '收藏夹名称最多 20 个字');
+    fail('FOLDER_NAME_LONG', uiText('收藏夹名称最多 20 个字'));
   }
   if (folders.some(folder => folder.id !== exceptId && folder.name === name)) {
-    fail('FOLDER_NAME_DUPLICATE', '已有同名收藏夹');
+    fail('FOLDER_NAME_DUPLICATE', uiText('已有同名收藏夹'));
   }
   return name;
 }
@@ -186,7 +187,7 @@ export function normalizeLibrary(value, { codexes = [], now = new Date(), strict
   }
   result.items = [...itemMap.values()];
   if (result.items.length > FAVORITES_LIBRARY_LIMITS.maxItems) {
-    fail('TOO_MANY_ITEMS', '收藏总数不能超过 30000 条');
+    fail('TOO_MANY_ITEMS', uiText('收藏总数不能超过 30000 条'));
   }
   const folderIdMap = new Map();
   const names = new Map();
@@ -221,7 +222,7 @@ export function normalizeLibrary(value, { codexes = [], now = new Date(), strict
       createdAt: iso(raw.createdAt) || result.updatedAt,
     });
   }
-  if (result.folders.length > FAVORITES_LIBRARY_LIMITS.maxFolders) fail('TOO_MANY_FOLDERS', '收藏夹最多 100 个');
+  if (result.folders.length > FAVORITES_LIBRARY_LIMITS.maxFolders) fail('TOO_MANY_FOLDERS', uiText('收藏夹最多 100 个'));
   const relations = new Set();
   for (const raw of Array.isArray(source.memberships) ? source.memberships : []) {
     if (!isRecord(raw)) continue;
@@ -237,7 +238,7 @@ export function normalizeLibrary(value, { codexes = [], now = new Date(), strict
 }
 
 function corruptDocument() {
-  fail('CORRUPT', '收藏数据无法读取，先导出备份再恢复。');
+  fail('CORRUPT', uiText('收藏数据无法读取，先导出备份再恢复。'));
 }
 
 /* 本机存储里的 V2 文档。store 载入和跨网址找回共用同一套判定。 */
@@ -297,9 +298,9 @@ function unifiedBackup(backup, codexes) {
 
 export function createFolder(library, name, { id = 'fd_' + newLibraryId(), now = new Date() } = {}) {
   const validated = validateFolderName(name, library.folders);
-  if (library.folders.length >= FAVORITES_LIBRARY_LIMITS.maxFolders) fail('TOO_MANY_FOLDERS', '收藏夹最多 100 个');
+  if (library.folders.length >= FAVORITES_LIBRARY_LIMITS.maxFolders) fail('TOO_MANY_FOLDERS', uiText('收藏夹最多 100 个'));
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id) || id === '_unsorted'
-      || library.folders.some(folder => folder.id === id)) fail('FOLDER_ID', '收藏夹没能创建，重试一次。');
+      || library.folders.some(folder => folder.id === id)) fail('FOLDER_ID', uiText('收藏夹没能创建，重试一次。'));
   const folder = { id, name: validated, coverItemId: '', order: library.folders.length, createdAt: iso(now) };
   library.folders.push(folder);
   return folder;
@@ -321,14 +322,14 @@ export function seedPresetFolders(library, { now = new Date() } = {}) {
 
 export function renameFolder(library, id, name) {
   const folder = library.folders.find(item => item.id === id);
-  if (!folder) fail('FOLDER_MISSING', '这个收藏夹已删除，选择另一个收藏夹。');
+  if (!folder) fail('FOLDER_MISSING', uiText('这个收藏夹已删除，选择另一个收藏夹。'));
   folder.name = validateFolderName(name, library.folders, id);
   return folder;
 }
 
 export function deleteFolder(library, id) {
   const folder = library.folders.find(item => item.id === id);
-  if (!folder) fail('FOLDER_MISSING', '这个收藏夹已删除，选择另一个收藏夹。');
+  if (!folder) fail('FOLDER_MISSING', uiText('这个收藏夹已删除，选择另一个收藏夹。'));
   const memberships = library.memberships.filter(item => item.folderId === id);
   library.folders = library.folders.filter(item => item.id !== id);
   library.folders.forEach((item, index) => { item.order = index; });
@@ -340,7 +341,7 @@ export function addLibraryItem(library, key, { now = new Date(), snap, note = ''
   key = canonicalLibraryKey(key, codexes);
   const existing = library.items.find(item => item.key === key);
   if (existing) return existing;
-  if (library.items.length >= FAVORITES_LIBRARY_LIMITS.maxItems) fail('TOO_MANY_ITEMS', '收藏总数不能超过 30000 条');
+  if (library.items.length >= FAVORITES_LIBRARY_LIMITS.maxItems) fail('TOO_MANY_ITEMS', uiText('收藏总数不能超过 30000 条'));
   const item = { key, addedAt: iso(now), note: typeof note === 'string' ? note : '' };
   const snapshot = normalizeSnapshot(snap);
   if (snapshot) item.snap = snapshot;
@@ -358,11 +359,11 @@ export function removeLibraryItems(library, keys) {
 }
 
 export function setFolderMembership(library, keys, folderId, on, { now = new Date() } = {}) {
-  if (!library.folders.some(folder => folder.id === folderId)) fail('FOLDER_MISSING', '这个收藏夹已删除，选择另一个收藏夹。');
+  if (!library.folders.some(folder => folder.id === folderId)) fail('FOLDER_MISSING', uiText('这个收藏夹已删除，选择另一个收藏夹。'));
   const selected = new Set(keys);
   const available = new Set(libraryKeys(library));
   // 目标项在另一页被取消收藏时拒绝，避免勾选成功却实际未归类。
-  if ([...selected].some(key => !available.has(key))) fail('ITEM_MISSING', '部分收藏已移除，重新选择后再整理。');
+  if ([...selected].some(key => !available.has(key))) fail('ITEM_MISSING', uiText('部分收藏已移除，重新选择后再整理。'));
   let changed = 0;
   if (on) {
     const members = new Set(library.memberships.filter(item => item.folderId === folderId).map(item => item.itemKey));
@@ -432,11 +433,11 @@ export function createLibraryBackup({ library, communityIds = [], codexes = [], 
 }
 
 export function parseLibraryBackup(value, codexes = []) {
-  if (typeof value !== 'string') throw new FavoritesBackupError('INVALID_JSON', '备份内容必须是 JSON 文本');
-  if (bytes(value) > FAVORITES_BACKUP_LIMITS.maxFileBytes) throw new FavoritesBackupError('FILE_TOO_LARGE', '备份文件不能超过 3 MB');
+  if (typeof value !== 'string') throw new FavoritesBackupError('INVALID_JSON', uiText('备份内容必须是 JSON 文本'));
+  if (bytes(value) > FAVORITES_BACKUP_LIMITS.maxFileBytes) throw new FavoritesBackupError('FILE_TOO_LARGE', uiText('备份文件不能超过 3 MB'));
   let raw;
   try { raw = JSON.parse(value.charCodeAt(0) === 0xfeff ? value.slice(1) : value); } catch {
-    throw new FavoritesBackupError('INVALID_JSON', '无法解析收藏备份 JSON');
+    throw new FavoritesBackupError('INVALID_JSON', uiText('无法解析收藏备份 JSON'));
   }
   const isV2 = raw?.version === 2 && raw?.format === FAVORITES_BACKUP_FORMAT;
   const base = unifiedBackup(parseFavoritesBackup(isV2 ? JSON.stringify({ ...raw, version: 1 }) : value, codexes), codexes);
@@ -444,11 +445,11 @@ export function parseLibraryBackup(value, codexes = []) {
     ...base, library: migrateV1Favorites(base.favorites.atlas.map(item => item.codexId + ':' + item.entryId), { codexes }),
   };
   if (!Array.isArray(raw.folders) || !Array.isArray(raw.memberships)) {
-    throw new FavoritesBackupError('INVALID_LIBRARY', '备份缺少收藏夹或归属列表');
+    throw new FavoritesBackupError('INVALID_LIBRARY', uiText('备份缺少收藏夹或归属列表'));
   }
   for (const folder of raw.folders) {
     if (!isRecord(folder) || typeof folder.id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(folder.id)
-        || folder.id === '_unsorted') throw new FavoritesBackupError('INVALID_FOLDER', '备份中的收藏夹标识无效');
+        || folder.id === '_unsorted') throw new FavoritesBackupError('INVALID_FOLDER', uiText('备份中的收藏夹标识无效'));
     validateFolderName(folder.name);
   }
   const sourceItems = raw.favorites.atlas.map(item => ({
@@ -464,11 +465,11 @@ export function parseLibraryBackup(value, codexes = []) {
     }
   }
   const rawFolderIds = new Set(raw.folders.map(folder => folder.id));
-  if (rawFolderIds.size !== raw.folders.length) throw new FavoritesBackupError('INVALID_FOLDER', '备份中的收藏夹标识重复');
+  if (rawFolderIds.size !== raw.folders.length) throw new FavoritesBackupError('INVALID_FOLDER', uiText('备份中的收藏夹标识重复'));
   for (const relation of raw.memberships) {
     if (!isRecord(relation) || !rawFolderIds.has(relation.folderId)
         || !rawKeys.has(canonicalLibraryKey(relation.itemKey, lookup))) {
-      throw new FavoritesBackupError('INVALID_MEMBERSHIP', '备份中的收藏夹归属无效');
+      throw new FavoritesBackupError('INVALID_MEMBERSHIP', uiText('备份中的收藏夹归属无效'));
     }
   }
   const library = normalizeLibrary({
@@ -569,8 +570,8 @@ export function createLibraryRestorePlan({
     for (const { itemKey, folderId: originalId, addedAt } of incoming.memberships) {
       const folderId = folderIds.get(originalId);
       const group = members.get(folderId);
-      if (!group) fail('FOLDER_MISSING', '这个收藏夹已删除，选择另一个收藏夹。');
-      if (!items.has(itemKey)) fail('ITEM_MISSING', '部分收藏已移除，重新选择后再整理。');
+      if (!group) fail('FOLDER_MISSING', uiText('这个收藏夹已删除，选择另一个收藏夹。'));
+      if (!items.has(itemKey)) fail('ITEM_MISSING', uiText('部分收藏已移除，重新选择后再整理。'));
       if (group.has(itemKey)) continue;
       group.add(itemKey);
       nextLibrary.memberships.push({ itemKey, folderId, addedAt });
@@ -583,7 +584,7 @@ export function createLibraryRestorePlan({
   // 文件能读不等于合并后能写。预览和锁内重算均检查完整候选库（含离线保留项），
   // 只淘汰可再生成的快照。两种模式分别判断，合并超限不能自动改为覆盖。
   if (trimLibraryToBudget(nextLibrary).overBudget) {
-    fail('LIBRARY_TOO_LARGE', (mode === 'merge' ? '合并' : '覆盖') + '后超过本机收藏的 2 MB 上限，当前收藏未更改。');
+    fail('LIBRARY_TOO_LARGE', (mode === 'merge' ? uiText('合并') : uiText('覆盖')) + uiText('后超过本机收藏的 2 MB 上限，当前收藏未更改。'));
   }
   const folderNames = new Set(current.folders.map(folder => folder.name));
   const nextNames = new Set(nextLibrary.folders.map(folder => folder.name));

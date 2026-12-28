@@ -1,3 +1,4 @@
+import { t as uiText } from '../../site/assets/app/ui-language.js';
 // 待审稿可编辑提示词。公开稿即时字段直接生效，文字改动只送审差异。
 import { fieldNames } from './model.js';
 
@@ -17,7 +18,7 @@ function splitTags(raw) {
 
 // 和服务器的规整一致：标题留空按分类自动命名，话题标签去重。
 function normalizeDraft(draft) {
-  const autoTitle = draft.category.endsWith('分享') ? draft.category : draft.category + '分享';
+  const autoTitle = draft.category.endsWith('分享') ? draft.category : draft.category + uiText('分享');
   return {
     title: draft.title.trim().replace(/\s+/g, ' ') || autoTitle,
     tags: splitTags(draft.tags),
@@ -61,15 +62,15 @@ function editChanges(editing) {
 
 // 抽屉底栏提示：未改时说明生效范围，改动后实时指出哪些即时生效、哪些进入审核。
 function editNote(editing, changes, amendment) {
-  if (editing.data.scope !== 'amend') return { text: '保留原投稿记录', review: false };
+  if (editing.data.scope !== 'amend') return { text: uiText('保留原投稿记录'), review: false };
   if (!changes.fromStart.length) {
     const instant = INSTANT_FIELDS.filter(key => (key !== 'coverIndex' || editing.data.images.length > 1) && (key !== 'anonymous' || editing.data.canByline));
-    return { text: fieldNames(instant) + '保存后立即生效。' + fieldNames(TEXT_FIELDS) + '更新前仍展示原版。', review: false };
+    return { text: fieldNames(instant) + uiText('保存后立即生效。') + fieldNames(TEXT_FIELDS) + uiText('更新前仍展示原版。'), review: false };
   }
   const parts = [];
-  if (changes.instant.length) parts.push(fieldNames(changes.instant) + '保存后立即生效');
-  if (changes.textEdited && changes.textDiff.length) parts.push(fieldNames(changes.textDiff) + '更新前仍展示原版');
-  else if (changes.textEdited && amendment) parts.push('文字改回原版，保存后' + (amendment.state === 'pending' ? '撤销待更新的修改' : '清除未通过的修改'));
+  if (changes.instant.length) parts.push(fieldNames(changes.instant) + uiText('保存后立即生效'));
+  if (changes.textEdited && changes.textDiff.length) parts.push(fieldNames(changes.textDiff) + uiText('更新前仍展示原版'));
+  else if (changes.textEdited && amendment) parts.push(uiText('文字改回原版，保存后') + (amendment.state === 'pending' ? uiText('撤销待更新的修改') : uiText('清除未通过的修改')));
   return { text: parts.length ? parts.join('；') + '。' : '', review: changes.textEdited && changes.textDiff.length > 0 };
 }
 
@@ -87,8 +88,8 @@ export function editPayload(editing, changes) {
 function editErrors(editing, changes) {
   const { limits, scope } = editing.data;
   return {
-    tags: changes.now.tags.length > limits.tags ? '话题标签最多 ' + limits.tags + ' 个' : '',
-    prompt: scope === 'full' && !changes.now.prompt ? '正向提示词不能为空' : '',
+    tags: changes.now.tags.length > limits.tags ? (uiText('话题标签最多') + ' ') + limits.tags + (' ' + uiText('个')) : '',
+    prompt: scope === 'full' && !changes.now.prompt ? uiText('正向提示词不能为空') : '',
   };
 }
 
@@ -98,7 +99,7 @@ export function assessEdit(editing, amendment) {
   const note = editNote(editing, changes, amendment);
   const valid = changes.fromStart.length > 0 && !Object.values(errors).some(Boolean);
   const amending = editing.data.scope === 'amend' && changes.textEdited;
-  const success = amending && changes.textDiff.length ? '修改已提交，更新前仍展示原版'
-    : amending && amendment?.state === 'pending' ? '已撤销修改' : '已保存修改';
+  const success = amending && changes.textDiff.length ? uiText('修改已提交，更新前仍展示原版')
+    : amending && amendment?.state === 'pending' ? uiText('已撤销修改') : uiText('已保存修改');
   return { changes, errors, note, valid, success };
 }

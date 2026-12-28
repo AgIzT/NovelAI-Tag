@@ -1,3 +1,5 @@
+import { uiMsg } from './ui-language.js';
+import { openUiSection, t as uiText, uiCount } from './ui-language.js';
 import { state } from './state.js';
 import { recordSiteEvent, beginSiteDetailTiming } from './site-analytics.js';
 import { $, clamp, esc, isTouchPrimaryInput, prefersReducedMotion, safeHttpUrl } from './utils.js';
@@ -545,7 +547,7 @@ function syncLightboxReaderPosition() {
   }
   const toggle = $('#lightboxImageToggle');
   const visible = top <= 1;
-  const label = visible ? '收起图片' : '显示图片';
+  const label = uiText(visible ? '收起图片' : '显示图片');
   if (toggle.textContent !== label) toggle.textContent = label;
   if (toggle.getAttribute('aria-expanded') !== String(visible)) {
     toggle.setAttribute('aria-expanded', String(visible));
@@ -587,7 +589,7 @@ export function openLightbox(entry, index = 0, sourceEl = null, options = {}) {
   const parentScrollY = Math.max(0, window.scrollY || 0);
   if (entry?.communityId && state.codex?.communityContentStamp) {
     const installed = state.codex.entries.find(row => row.communityId === entry.communityId);
-    if (!installed || staleCommunityEntry(entry)) { toast('绘集内容已变化，请重新选择', '!'); return; }
+    if (!installed || staleCommunityEntry(entry)) { toast(uiText('绘集内容已变化，请重新选择'), '!'); return; }
     entry = installed;
   }
   if (isR18gBlocked(entry)) { showR18gLockedHint(); return; }  // 深链/最近记录等绕过路径的兜底拦截
@@ -606,6 +608,7 @@ export function openLightbox(entry, index = 0, sourceEl = null, options = {}) {
   if (!images.length) return;
   if ((options.historyMode || 'push') === 'push') viewNavigation.stay();
   clearLightboxEntryTimers();
+  openUiSection($('#lightbox'));
   if (options.recordRecent !== false) recordRecentEntry(entry);
   state.lightbox = {
     entry,
@@ -674,9 +677,9 @@ export function refreshLightboxNavigation(navigation = null) {
   const nav = navigation || lightboxNavigationContext(entry, state.list);
   const emptyImage = lb.images[lb.index]?._editPlaceholder === true;
   // 序号轻缀标题右侧，普通法典目录路径放进顶栏左侧身份行；单图不显示图号，只剩这一条时不显示条数
-  const position = emptyImage ? '暂无图片' : [
-    lb.images.length > 1 ? `第 ${lb.index + 1} / ${lb.images.length} 张` : '',
-    nav.index >= 0 && nav.total > 1 ? (nav.partial ? `第 ${nav.position} 条` : `第 ${nav.position} / ${nav.total} 条`) : '',
+  const position = emptyImage ? uiText('暂无图片') : [
+    lb.images.length > 1 ? uiCount('第 {count} 张', `${lb.index + 1} / ${lb.images.length}`) : '',
+    nav.index >= 0 && nav.total > 1 ? (nav.partial ? uiCount('第 {count} 条', nav.position) : uiCount('第 {count} 条', `${nav.position} / ${nav.total}`)) : '',
   ].filter(Boolean).join(' · ');
   $('#lightboxMeta').textContent = position;
   const pathLine = $('#lightboxPathLine');
@@ -703,7 +706,7 @@ export function refreshLightboxNavigation(navigation = null) {
       return;
     }
     const word = direction < 0 ? '上一' : '下一';
-    const label = target.crossEntry ? `${word}条：${target.entry.title}` : `${word}张`;
+    const label = target.crossEntry ? uiText(word + '条') + '：' + target.entry.title : uiText(word + '张');
     button.setAttribute('aria-label', label);
     button.title = label;
     if (target.crossEntry) button.dataset.navLabel = label;
@@ -1079,16 +1082,16 @@ function animatePromptChange(pre, update) {
 function updateSelectionControls(selection) {
   const count = selection.ids.size;
   // 计数并进复制按钮：两栏窄列里操作栏才排得下一行；单独的计数只留给读屏
-  selection.count.textContent = `已选 ${count} 项`;
+  selection.count.textContent = uiCount('已选 {count} 项', count);
   selection.copy.textContent = selectionCopyLabel(selection);
   selection.copy.disabled = !count;
   selection.add.disabled = !count || selection.channel === 'character-negative';
-  selection.all.textContent = count === selection.pieces.length ? '清空选择' : '全选';
+  selection.all.textContent = uiText(count === selection.pieces.length ? '清空选择' : '全选');
   if (selection === dockSelection) syncSelectionDock();
 }
 
 function selectionCopyLabel(selection) {
-  return selection.ids.size ? `复制 ${selection.ids.size} 项` : '复制所选';
+  return selection.ids.size ? uiCount('复制 {count} 项', selection.ids.size) : uiText('复制所选');
 }
 
 /* 手机底栏的主按钮平时是「复制正向」。有框在选 tag 时改成复制那一框的所选（没选时不可点），
@@ -1122,7 +1125,7 @@ function syncSelectionDock() {
     const copyPositive = $('#copyPositive');
     dock.hidden = Boolean(copyPositive?.hidden);
     dock.disabled = false;
-    dock.textContent = '复制正向';
+    dock.textContent = uiText('复制正向');
     dock.onclick = copyPositive?.onclick || null;
   }
   if (dock.textContent !== previousLabel && dock.getClientRects().length) {
@@ -1228,7 +1231,7 @@ function renderPromptSelection(pre, selection) {
       zh.textContent = `${piece.negative ? '−' : ''}${hit.zh}`;
       token.append(zh);
     }
-    token.title = `${piece.opaque ? '这段语法作为整体选取，以保留原意；' : ''}按住 Shift 点选一段`;
+    token.title = uiMsg('{0}按住 Shift 点选一段', piece.opaque ? uiText('这段语法作为整体选取，以保留原意；') : '');
     const toggle = event => {
       // 连选以最近一次普通点选为起点，只补选这段，保留框里其它已选项。
       if (event.shiftKey && selection.anchor !== null) {
@@ -1302,12 +1305,12 @@ function bindPromptSelection(pre, text, { entry, channel = 'positive', character
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `${className} ui-press`.trim();
-    button.textContent = text;
+    button.textContent = uiText(text);
     return button;
   };
-  const toggle = makeButton('选择 tag', 'prompt-selection-toggle');
+  const toggle = makeButton(uiText('选择 tag'), 'prompt-selection-toggle');
   toggle.setAttribute('aria-pressed', 'false');
-  toggle.title = '先点起点，再按住 Shift 点击终点，连续选择一段 tag';
+  toggle.title = uiText('先点起点，再按住 Shift 点击终点，连续选择一段 tag');
   // 和中文对照、SD 预览排在一起，「复制」留在行尾
   const copyButton = [...head.children]
     .find(el => el.tagName === 'BUTTON' && !el.matches('.tag-zh-toggle,.sd-preview-toggle'));
@@ -1318,20 +1321,20 @@ function bindPromptSelection(pre, text, { entry, channel = 'positive', character
   const count = document.createElement('span');
   count.className = 'prompt-selection-count';
   count.setAttribute('role', 'status');
-  const all = makeButton('全选');
-  const copy = makeButton('复制所选', 'prompt-selection-copy');
-  const add = makeButton('加入当前方案');
+  const all = makeButton(uiText('全选'));
+  const copy = makeButton(uiText('复制所选'), 'prompt-selection-copy');
+  const add = makeButton(uiText('加入当前方案'));
   // 退出放在行尾的 ×：窄栏折行时不会单独剩一个「取消」掉在第二行
   const cancel = makeButton('', 'prompt-selection-close');
-  cancel.setAttribute('aria-label', '退出选择');
-  cancel.title = '退出选择';
+  cancel.setAttribute('aria-label', uiText('退出选择'));
+  cancel.title = uiText('退出选择');
   cancel.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>';
   bar.append(count, all, copy, add, cancel);
   if (channel === 'character-negative') {
     const note = document.createElement('span');
     note.className = 'prompt-selection-note';
-    note.textContent = '角色负面复制后粘贴到对应角色的负面栏；不会加入全局负面。';
-    add.title = '角色负面不能加入方案';
+    note.textContent = uiText('角色负面复制后粘贴到对应角色的负面栏；不会加入全局负面。');
+    add.title = uiText('角色负面不能加入方案');
     bar.append(note);
   }
   // 放在框上方并吸顶：tag 多时框很长，挂在下面就要滚好几屏才找得到「复制所选」
@@ -1386,7 +1389,7 @@ function bindPromptSelection(pre, text, { entry, channel = 'positive', character
   selection.copySelected = anchor => {
     if (!selection.ids.size || !refreshLightboxAccess(entry)) return;
     const fragment = selectedFragment();
-    void copyText(fragment.text, `已复制 ${selection.ids.size} 项：${entry.title}`, anchor, { entry, fragment });
+    void copyText(fragment.text, uiCount('已复制 {count} 项', selection.ids.size) + '：' + entry.title, anchor, { entry, fragment });
   };
   copy.onclick = event => {
     event.stopPropagation();
@@ -1402,7 +1405,7 @@ function bindPromptSelection(pre, text, { entry, channel = 'positive', character
       const { addSourceToPlan } = await import('./tag-relay-compose.js');
       if (!snapshotLocked(snapshot)) await addSourceToPlan(snapshot, { focus: false });
     } catch {
-      toast('未能加入方案，再点一次重试', '!');
+      toast(uiText('未能加入方案，再点一次重试'), '!');
     } finally {
       updateSelectionControls(selection);
       if (restoreFocus && add.isConnected && selection.active && sameLightboxEntry(state.lightbox?.entry, entry)) add.focus({ preventScroll: true });
@@ -1531,7 +1534,7 @@ function syncPromptFold(pre) {
   pre.classList.toggle('prompt-folded', !open);
   const toggle = promptFoldToggle(pre);
   toggle.hidden = false;
-  toggle.textContent = open ? '收起' : '展开全部';
+  toggle.textContent = uiText(open ? '收起' : '展开全部');
   toggle.setAttribute('aria-expanded', String(open));
 }
 
@@ -1588,14 +1591,14 @@ export function renderCharacterPrompts(entry, { prompts: source = entry?.charact
     label.className = 'section-label';
     // 窄栏放不下完整说法：界面写「char1 负面」，按钮只写「复制」。复制和中转站里的标签仍用 labelText
     const negative = channel === 'character-negative';
-    const shownLabel = negative ? labelText.replace(/ Negative$/, ' 负面') : labelText;
+    const shownLabel = negative ? labelText.replace(/ Negative$/, (' ' + uiText('负面'))) : labelText;
     label.textContent = shownLabel;
     const copy = document.createElement('button');
     copy.type = 'button';
     copy.className = 'ui-press';
-    copy.textContent = negative ? '复制' : `复制 ${shownLabel}`;
-    copy.title = `复制 ${shownLabel}`;
-    copy.setAttribute('aria-label', `复制 ${shownLabel}`);
+    copy.textContent = negative ? uiText('复制') : uiMsg('复制 {0}', shownLabel);
+    copy.title = uiMsg('复制 {0}', shownLabel);
+    copy.setAttribute('aria-label', uiMsg('复制 {0}', shownLabel));
     // 逐图角色词进中转站时标题带上图号，否则各图的 char1 分不清
     const fragmentLabel = imageLabel ? `${imageLabel} ${labelText}` : labelText;
     copy.onclick = ev => {
@@ -1616,11 +1619,11 @@ export function renderCharacterPrompts(entry, { prompts: source = entry?.charact
     const prompt = document.createElement('section');
     prompt.className = 'character-prompt';
     const label = String(item.label || 'char').trim() || 'char';
-    addPromptBox(prompt, label, item.prompt, `已复制 ${label}`, 'character-positive', characterIndex);
+    addPromptBox(prompt, label, item.prompt, uiMsg('已复制 {0}', label), 'character-positive', characterIndex);
     if (String(item.negative || '').trim()) {
       const negative = document.createElement('div');
       negative.className = 'character-prompt-negative';
-      addPromptBox(negative, `${label} Negative`, item.negative, `已复制 ${label} 负面`, 'character-negative', characterIndex);
+      addPromptBox(negative, `${label} Negative`, item.negative, uiMsg('已复制 {0} 负面', label), 'character-negative', characterIndex);
       prompt.appendChild(negative);
     }
     container.appendChild(prompt);
@@ -1631,42 +1634,42 @@ export function renderCharacterPrompts(entry, { prompts: source = entry?.charact
 
 export function lightboxOriginalCopy(status, readable, { unverifiedUpload = false } = {}) {
   if (unverifiedUpload) {
-    if (status === 'loading') return { label: '上传图加载中…', tip: '上传图加载中' };
-    if (status === 'ready') return { label: '上传图 ✓', tip: '可查看或保存上传图' };
-    if (status === 'failed') return { label: '上传图加载失败', tip: '可点「查看上传图」在新标签页打开' };
+    if (status === 'loading') return { label: uiText('上传图加载中…'), tip: uiText('上传图加载中') };
+    if (status === 'ready') return { label: uiText('上传图 ✓'), tip: uiText('可查看或保存上传图') };
+    if (status === 'failed') return { label: uiText('上传图加载失败'), tip: uiText('可点「查看上传图」在新标签页打开') };
   }
   // 用户上传文件的生成参数未经逐图验证；物理原图可用不代表承诺可读参数。
   if (document.body.classList.contains('local-edition')) {
-    if (status === 'loading') return { label: '原图加载中…', tip: '原图加载中' };
-    if (status === 'ready') return { label: '原图 ✓', tip: '原图可查看或保存' };
+    if (status === 'loading') return { label: uiText('原图加载中…'), tip: uiText('原图加载中') };
+    if (status === 'ready') return { label: uiText('原图 ✓'), tip: uiText('原图可查看或保存') };
   }
   if (status === 'unavailable') {
-    return { label: '无原图', tip: '本法典不提供原图，仅可查看缩略图' };
+    return { label: uiText('无原图'), tip: uiText('本法典不提供原图，仅可查看缩略图') };
   }
   if (status === 'loading') {
-    return { label: '原图加载中…', tip: readable ? '原图加载中' : '原图加载中，仅供查看或保存' };
+    return { label: uiText('原图加载中…'), tip: readable ? uiText('原图加载中') : uiText('原图加载中，仅供查看或保存') };
   }
   if (status === 'ready') {
-    return { label: '原图 ✓', tip: readable ? '含生成参数' : '原图可查看或保存；此来源不提供可读取的生成参数' };
+    return { label: uiText('原图 ✓'), tip: readable ? uiText('含生成参数') : uiText('原图可查看或保存；此来源不提供可读取的生成参数') };
   }
   if (status === 'deferred') {
-    return { label: '加载原图', tip: readable ? '原图含生成参数，当前为预览图' : '当前是预览图' };
+    return { label: uiText('加载原图'), tip: readable ? uiText('原图含生成参数，当前为预览图') : uiText('当前是预览图') };
   }
   if (status === 'failed') {
-    return { label: '原图加载失败', tip: '原图加载失败；当前缩略图不含生成参数' };
+    return { label: uiText('原图加载失败'), tip: uiText('原图加载失败；当前缩略图不含生成参数') };
   }
-  return { label: '仅缩略图', tip: '仅提供缩略图，无法从图片读取生成参数' };
+  return { label: uiText('仅缩略图'), tip: uiText('仅提供缩略图，无法从图片读取生成参数') };
 }
 
 export function lightboxOriginalAction(available, sourceAllowsOriginal = available, unverifiedUpload = false) {
   if (available) {
-    const label = unverifiedUpload ? '查看上传图' : '查看原图';
-    return { disabled: false, label, title: '在新标签页' + label };
+    const label = unverifiedUpload ? uiText('查看上传图') : uiText('查看原图');
+    return { disabled: false, label, title: uiText('在新标签页') + label };
   }
   return {
     disabled: true,
-    label: '无原图',
-    title: sourceAllowsOriginal ? '当前图片未提供原图' : '本法典不提供原图',
+    label: uiText('无原图'),
+    title: sourceAllowsOriginal ? uiText('当前图片未提供原图') : uiText('本法典不提供原图'),
   };
 }
 
@@ -1674,9 +1677,9 @@ export function lightboxOriginalAction(available, sourceAllowsOriginal = availab
    能读参数的来源在加载中 / 加载失败时拦下这次拖动，返回要显示的说明；其余情况放行。 */
 export function lightboxOriginalDragHint(status, readable) {
   if (!readable) return '';
-  if (status === 'loading') return '原图加载中，加载完再拖';
-  if (status === 'deferred') return '当前是预览图，点「加载原图」后再拖';
-  if (status === 'failed') return '原图加载失败，点「查看原图」在新标签页打开';
+  if (status === 'loading') return uiText('原图加载中，加载完再拖');
+  if (status === 'deferred') return uiText('当前是预览图，点「加载原图」后再拖');
+  if (status === 'failed') return uiText('原图加载失败，点「查看原图」在新标签页打开');
   return '';
 }
 
@@ -1794,7 +1797,7 @@ function applyOriginalPresentation(seq, status, readable, unverifiedUpload, deri
     statusEl.hidden = false;
     statusEl.dataset.state = status;
     statusEl.classList.remove('is-faded');
-    statusEl.textContent = copy.label;
+    statusEl.textContent = uiText(copy.label);
     placeOriginalStatus();
   }
   // 参数未验证的上传图不跟原图同一个图标，用缩略图的（CSS 里非原图状态都落到它）。
@@ -1802,13 +1805,13 @@ function applyOriginalPresentation(seq, status, readable, unverifiedUpload, deri
   if (strip?.dataset) strip.dataset.state = origState;
   if (badge) {
     const badgeText = readable
-      ? (derived === 'inpaint' ? '原图 · 重绘' : derived === 'upscale' ? '原图 · 放大' : '原图')
-      : (unverifiedUpload && status === 'ready' ? '上传图' : '');
-    badge.textContent = badgeText;
+      ? (derived === 'inpaint' ? uiText('原图 · 重绘') : derived === 'upscale' ? uiText('原图 · 放大') : uiText('原图'))
+      : (unverifiedUpload && status === 'ready' ? uiText('上传图') : '');
+    badge.textContent = uiText(badgeText);
     badge.hidden = !badgeText;
   }
-  if (tip) tip.textContent = copy.tip;
-  if (strip) strip.title = readable && status === 'ready' ? '原图含生成参数' : copy.tip;
+  if (tip) tip.textContent = uiText(copy.tip);
+  if (strip) strip.title = uiText(readable && status === 'ready' ? '原图含生成参数' : copy.tip);
   if (status === 'ready' && statusEl) {
     lbOriginalStatusTimer = window.setTimeout(() => {
       lbOriginalStatusTimer = 0;
@@ -1865,7 +1868,7 @@ function setCoverSourceLabel(block, fromCover) {
   const label = block?.querySelector('.section-label');
   if (!label) return;
   label.dataset.baseLabel ??= label.textContent;
-  label.textContent = fromCover ? `${label.dataset.baseLabel}（第 1 张）` : label.dataset.baseLabel;
+  label.textContent = fromCover ? uiMsg('{0}（第 1 张）', label.dataset.baseLabel) : label.dataset.baseLabel;
 }
 
 /* 看大图计时。同一张图重画不重新算；换图或关闭时，没等到的由统计模块记下。 */
@@ -2022,7 +2025,7 @@ export function renderLightbox() {
       const load = document.createElement('button');
       load.type = 'button';
       load.className = 'lightbox-original-load ui-press';
-      load.textContent = `加载原图（${Math.ceil(item.originalBytes / 1024 / 1024)} MB）`;
+      load.textContent = uiMsg('加载原图（{0} MB）', Math.ceil(item.originalBytes / 1024 / 1024));
       load.onclick = event => {
         event.stopPropagation();
         if (seq !== lbSeq) return;
@@ -2043,7 +2046,7 @@ export function renderLightbox() {
   const hideButton = $('#hideLightbox');
   if (hideButton) {
     hideButton.disabled = isContentBlocked(e);
-    setMenuLabel(hideButton, hideButton.disabled ? '已屏蔽' : '不想看');
+    setMenuLabel(hideButton, hideButton.disabled ? uiText('已屏蔽') : uiText('不想看'));
     hideButton.onclick = () => hideCard(e);
   }
   const nav = lightboxNavigationContext(e, state.list);
@@ -2077,7 +2080,7 @@ export function renderLightbox() {
   const { tags: positive, negative, characterPrompts } = prompts;
   const differsFromCard = e.communityId && (positive !== e.tags || negative !== e.negative || characterPrompts !== e.characterPrompts);
   const perImage = lb.images.length > 1 && (prompts.ownTags || prompts.ownNegative || prompts.ownCharacters || differsFromCard);
-  const imageLabel = lb.images.length > 1 ? `第 ${lb.index + 1} 张` : '';
+  const imageLabel = lb.images.length > 1 ? uiMsg('第 {0} 张', lb.index + 1) : '';
   // 只有这张图自己的那一段才带「第 N 张」：中转站标题、复制提示都按段区分
   const labelFor = own => (own ? imageLabel : '');
   const noteFor = own => (own && imageLabel ? `（${imageLabel}）` : '');
@@ -2086,7 +2089,7 @@ export function renderLightbox() {
   stopPromptSelection($('#lightboxNegative'));
   clearTagZhDetails($('#lightboxInfo'));
   if (hasPositive) renderPromptBlock($('#lightboxTags'), positive, { highlighted: true });
-  else forgetPromptBlock($('#lightboxTags'), '暂无站内可复制 tags。');
+  else forgetPromptBlock($('#lightboxTags'), uiText('暂无站内可复制 tags。'));
   renderCharacterPrompts(e, { prompts: characterPrompts, imageLabel: labelFor(prompts.ownCharacters) });
   if (negative) renderPromptBlock($('#lightboxNegative'), negative);
   else forgetPromptBlock($('#lightboxNegative'), '');
@@ -2123,17 +2126,17 @@ export function renderLightbox() {
   renderArtistProfile(e);
 
   $('#copyPositive').hidden = !hasPositive;
-  $('#copyPositive').title = state.sdMode ? '将以 Stable Diffusion 格式复制' : isLocalModel(exampleModel) ? '复制原文' : '复制 NovelAI 原文';
+  $('#copyPositive').title = uiText(state.sdMode ? '将以 Stable Diffusion 格式复制' : isLocalModel(exampleModel) ? '复制原文' : '复制 NovelAI 原文');
   $('#copyPositive').onclick = async ev => {
     ev.stopPropagation();
     if (!refreshLightboxAccess(e)) return;
-    const result = await copyText(positive, `已复制正向${noteFor(prompts.ownTags)}：${e.title}`, ev.currentTarget, {
+    const result = await copyText(positive, `${uiText('已复制正向')}${noteFor(prompts.ownTags)}：${e.title}`, ev.currentTarget, {
       entry: e,
       fragment: { text: positive, channel: 'positive', scope: 'positive', label: labelFor(prompts.ownTags) },
       followUp: negative.trim() ? {
-        label: '再复制负面',
+        label: uiText('再复制负面'),
         text: negative,
-        message: `已复制负面${noteFor(prompts.ownNegative)}：${e.title}`,
+        message: `${uiText('已复制负面')}${noteFor(prompts.ownNegative)}：${e.title}`,
         fragment: { text: negative, channel: 'negative', scope: 'negative', label: labelFor(prompts.ownNegative) },
       } : null,
     });
@@ -2149,11 +2152,11 @@ export function renderLightbox() {
   dockSelection = null;
   syncSelectionDock();
   $('#copyNegative').hidden = !negative;
-  $('#copyNegative').title = state.sdMode ? '将以 Stable Diffusion 格式复制' : isLocalModel(exampleModel) ? '复制原文' : '复制 NovelAI 原文';
+  $('#copyNegative').title = uiText(state.sdMode ? '将以 Stable Diffusion 格式复制' : isLocalModel(exampleModel) ? '复制原文' : '复制 NovelAI 原文');
   $('#copyNegative').onclick = ev => {
     ev.stopPropagation();
     if (!refreshLightboxAccess(e)) return;
-    copyText(negative, `已复制负面${noteFor(prompts.ownNegative)}：${e.title}`, ev.currentTarget, {
+    copyText(negative, `${uiText('已复制负面')}${noteFor(prompts.ownNegative)}：${e.title}`, ev.currentTarget, {
       entry: e,
       fragment: { text: negative, channel: 'negative', scope: 'negative', label: labelFor(prompts.ownNegative) },
       sampleLabel: '已复制负面',
@@ -2172,7 +2175,7 @@ export function renderLightbox() {
   $('#copyAll').onclick = ev => {
     ev.stopPropagation();
     if (!refreshLightboxAccess(e)) return;
-    copyText(combinedPrompt(shownEntry), `已复制${combinedPromptLabel(shownEntry)}${noteFor(perImage)}：${e.title}`,
+    copyText(combinedPrompt(shownEntry), uiMsg('已复制{0}{1}：{2}', combinedPromptLabel(shownEntry), noteFor(perImage), e.title),
       visibleLightboxAnchor(ev.currentTarget), { entry: shownEntry });
   };
   /* 逐图时正向框显示的就是这张图的 raw tag，按钮与「复制正向」重复。 */
@@ -2182,7 +2185,7 @@ export function renderLightbox() {
     if (!refreshLightboxAccess(e)) return;
     /* raw tag 不能回流到最近复制，但仍属于当前词条，必须把权限快照交给
        copyText，以覆盖剪贴板请求期间发生的撤权。 */
-    copyText(item.rawTag, `已复制当前图原始提示词：${e.title}`, visibleLightboxAnchor(ev.currentTarget), { accessEntry: e });
+    copyText(item.rawTag, uiMsg('已复制当前图原始提示词：{0}', e.title), visibleLightboxAnchor(ev.currentTarget), { accessEntry: e });
   };
   const favoriteBtn = $('#favoriteLightbox');
   if (favoriteBtn) {
@@ -2214,8 +2217,8 @@ export function renderLightbox() {
     const action = lightboxOriginalAction(Boolean(hasOriginal && origSrc), sourceAllowsOriginal, unverifiedUpload);
     originalBtn.hidden = emptyImage || Boolean(e.communityId && action.disabled);
     originalBtn.disabled = action.disabled;
-    originalBtn.textContent = action.label;
-    originalBtn.title = action.title;
+    originalBtn.textContent = uiText(action.label);
+    originalBtn.title = uiText(action.title);
     originalBtn.onclick = action.disabled ? null : ev => {
       ev.stopPropagation();
       if (!refreshLightboxAccess(e)) return;
@@ -2240,7 +2243,7 @@ export function renderLightbox() {
           recordSiteEvent('frontend_error', 'share');
         }
       }
-      const result = await copyText(shareUrl, '已复制分享链接', shareBtn, { convert: false, sampleCount: false });
+      const result = await copyText(shareUrl, uiText('已复制分享链接'), shareBtn, { convert: false, sampleCount: false });
       if (result.ok) recordSiteEvent('share_success', 'link');
     };
   }
@@ -2248,7 +2251,7 @@ export function renderLightbox() {
   if (reportBtn) {
     // 无图详情同样需要反馈内容；只有原图等图片操作依赖配图。
     reportBtn.hidden = false;
-    setMenuLabel(reportBtn, emptyImage ? '反馈词条' : '反馈此图');
+    setMenuLabel(reportBtn, emptyImage ? uiText('反馈词条') : uiText('反馈此图'));
     reportBtn.onclick = ev => {
       ev.stopPropagation();
       openReportDialog({
@@ -2288,7 +2291,7 @@ export function renderLightbox() {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'lightbox-thumb ui-press';
-        btn.title = `第 ${i + 1} 张`;
+        btn.title = uiMsg('第 {0} 张', i + 1);
         const ti = document.createElement('img');
         ti.alt = '';
         ti.loading = 'lazy';
@@ -2326,7 +2329,7 @@ function isPageZoomed() {
 
 async function copyLightboxImage(img, current) {
   if (!img || !img.complete || !(img.naturalWidth > 0)) {
-    toast('图片尚未加载完成', '!');
+    toast(uiText('图片尚未加载完成'), '!');
     return;
   }
   try {
@@ -2336,19 +2339,19 @@ async function copyLightboxImage(img, current) {
       canvas.height = img.naturalHeight;
       canvas.getContext('2d')?.drawImage(img, 0, 0);
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-      if (!current()) { toast('图片或查看权限已变化，复制已取消', 'i'); return; }
+      if (!current()) { toast(uiText('图片或查看权限已变化，复制已取消'), 'i'); return; }
       if (blob) {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        toast('已复制图片', '✓');
+        toast(uiText('已复制图片'), '✓');
         return;
       }
     }
   } catch { /* 跨域原图或浏览器不支持图片剪贴板时回退提示 */ }
   const original = $('#viewOriginal');
   const action = original && !original.hidden && !original.disabled ? original.textContent.trim() : '';
-  const hint = isTouchPrimaryInput() ? '' : '可以试试右键复制图片';
-  const open = action ? `${hint ? '，或' : '可以'}点「${action}」打开图片` : '';
-  toast(`图片复制失败。${hint}${open}`, 'i');
+  const hint = isTouchPrimaryInput() ? '' : uiText('可以试试右键复制图片');
+  const open = action ? uiMsg('{0}点「{1}」打开图片', hint ? uiText('，或') : uiText('可以'), action) : '';
+  toast(uiMsg('图片复制失败。{0}{1}', hint, open), 'i');
 }
 
 /* 桌面与手机统一用「⋯」收纳低频动作（复制链接、复制图片、复制全部、复制原始提示词、整理、反馈、不想看）。 */

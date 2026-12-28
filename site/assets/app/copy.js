@@ -1,3 +1,5 @@
+import { uiMsg } from './ui-language.js';
+import { t as uiText } from './ui-language.js';
 import { state } from './state.js';
 import { toast } from './feedback.js';
 import { recordSiteEvent } from './site-analytics.js';
@@ -48,11 +50,11 @@ export function entryPromptText(e, { sdMode = state.sdMode } = {}) {
 
 export function combinedPromptLabel(e) {
   const prompts = e?.characterPrompts || [];
-  const parts = ['正向'];
-  if (prompts.length) parts.push('角色词');
+  const parts = [uiText('正向')];
+  if (prompts.length) parts.push(uiText('角色词'));
   // 角色级负面（所长两本里 character N uc 拆出来的那批）也要在文案里认账
   if (String(e?.negative || '').trim() || prompts.some(item => String(item?.negative || '').trim())) {
-    parts.push('负面');
+    parts.push(uiText('负面'));
   }
   return parts.join('+');
 }
@@ -63,8 +65,8 @@ export async function copyEntry(e, node) {
   const negative = String(e.negative || '').trim();
   const charCount = (e.characterPrompts || []).length;
   // 提示这条含角色词：既解释「为什么比卡片上看到的多」，也引导想精确填槽的人去开灯箱
-  const charNote = charCount ? `（含 ${charCount} 组角色词）` : '';
-  const message = `${negative ? '已复制正向' : '已复制'}${charNote}：${e.title}`;
+  const charNote = charCount ? uiMsg('（含 {0} 组角色词）', charCount) : '';
+  const message = `${uiText(negative ? '已复制正向' : '已复制')}${charNote}：${e.title}`;
   return copyText(entryPromptText(e), message, node, {
     entry: e,
     sampleLabel: '已复制正向',
@@ -72,7 +74,7 @@ export async function copyEntry(e, node) {
     followUp: negative ? {
       label: '再复制负面',
       text: e.negative,
-      message: `已复制负面：${e.title}`,
+      message: `${uiText('已复制负面')}：${e.title}`,
       fragment: { text: e.negative, channel: 'negative', scope: 'negative' },
     } : null,
   });
@@ -204,8 +206,8 @@ export async function copyText(text, message, node, options = {}) {
     }
     toast(
       manualFallbackShown
-        ? '自动复制未成功，已打开手动复制面板'
-        : '自动复制未成功，长按或手动选中文本复制',
+        ? uiText('自动复制未成功，已打开手动复制面板')
+        : uiText('自动复制未成功，长按或手动选中文本复制'),
       '!',
     );
     return { ...result, converted: formatted.converted, manualFallbackShown };
@@ -226,7 +228,7 @@ export async function copyText(text, message, node, options = {}) {
      ③ 排在 playCopySample **之前** —— 芯片要不要抛向中转站，取决于这次到底存没存进去，
         存失败了还演一遍「收走了」就是撒谎。写盘代价是 50 条快照的 stringify，约 1ms，可以忍。 */
   const intake = relaySnapshot ? await recordPreparedCopiedEntry(relaySnapshot) : false;
-  playCopySample(node, formatted.text, options.sampleLabel || sampleLabelFrom(message), {
+  playCopySample(node, formatted.text, uiText(options.sampleLabel || sampleLabelFrom(message)), {
     flyTo: intake ? relayTossTarget() : null,
     count: options.sampleCount !== false,
     inPlace: markedInPlace,
@@ -234,9 +236,9 @@ export async function copyText(text, message, node, options = {}) {
   const followUp = options.followUp;
   const action = followUp?.label && String(followUp.text || '').trim()
     ? {
-      label: followUp.label,
+      label: uiText(followUp.label),
       duration: 5_000,
-      onClick: () => copyText(followUp.text, followUp.message || '已复制负面', node, {
+      onClick: () => copyText(followUp.text, followUp.message || uiText('已复制负面'), node, {
         sampleLabel: '已复制负面',
         accessSnapshot, workId,
         relaySnapshot: followUpSnapshot,
@@ -248,11 +250,11 @@ export async function copyText(text, message, node, options = {}) {
      用户点的是词条复制，中转站里却什么都没多，这件事必须说出来。 */
   const intakeFailed = Boolean(options.entry || options.relaySnapshot || options.expectRelayIntake) && !intake;
   /* 带「再复制负面」的提示只有一行，标题在前会把后半句挤没，所以要交代中转站的那两种情况不带标题 */
-  const suffix = formatted.converted ? '（SD 格式）' : '';
+  const suffix = formatted.converted ? uiText('（SD 格式）') : '';
   const brief = message.split('：')[0];
   toast(
-    intakeFailed ? `${brief}${suffix}；未存入中转站，再复制一次重试`
-      : intake && isFirstIntake() ? `${brief}${suffix}，已存入中转站`
+    intakeFailed ? brief + suffix + uiText('；未存入中转站，再复制一次重试')
+      : intake && isFirstIntake() ? brief + suffix + uiText('，已存入中转站')
         : `${message}${suffix}`,
     intakeFailed ? '!' : '✓',
     action,

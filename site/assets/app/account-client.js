@@ -1,3 +1,5 @@
+import { uiServiceMessage } from './ui-service-message.js';
+import { t as uiText } from './ui-language.js';
 import {
   clearLocalProfile, mergeUserProfile, normalizeAvatar, readLocalProfile, validateAuthorUrl, validateDisplayName, writeLocalProfile,
 } from './account-profile.js';
@@ -99,33 +101,33 @@ async function send(url, { method = 'POST', body, passive = false, renew = false
       credentials: 'same-origin',
     });
   } catch {
-    throw new AccountError('NETWORK', '网络连接失败，检查网络后重试');
+    throw new AccountError('NETWORK', uiText('网络连接失败，检查网络后重试'));
   }
   let data = null;
   try { data = await response.json(); } catch {}
-  if (signal?.aborted) throw new AccountError('CANCELLED', '查询已取消');
+  if (signal?.aborted) throw new AccountError('CANCELLED', uiText('查询已取消'));
   if (response.ok && data?.ok) return data;
   if (response.status === 401) {
-    if (readAccountHint(storage)?.id !== hintId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+    if (readAccountHint(storage)?.id !== hintId) throw new AccountError('ACCOUNT_CHANGED', uiText('登录账号已更换'));
     clearAccountHint(storage);
   }
   const code = typeof data?.code === 'string' ? data.code : (response.status === 404 ? 'UNAVAILABLE' : `HTTP_${response.status}`);
-  const message = typeof data?.error === 'string' && data.error ? data.error
-    : code === 'UNAVAILABLE' ? '账号功能暂不可用' : '账号请求失败，过一会儿重试';
+  const message = typeof data?.error === 'string' && data.error ? uiServiceMessage(data.error)
+    : code === 'UNAVAILABLE' ? uiText('账号功能暂不可用') : uiText('账号请求失败，过一会儿重试');
   throw new AccountError(code, message, { status: response.status, retryAfter: Number(response.headers.get('retry-after')) || 0,
     siteKey: typeof data?.siteKey === 'string' ? data.siteKey : '' });
 }
 
 function user(data) {
-  if (!data?.user || typeof data.user.id !== 'string') throw new AccountError('BAD_RESPONSE', '账号请求失败，过一会儿重试');
+  if (!data?.user || typeof data.user.id !== 'string') throw new AccountError('BAD_RESPONSE', uiText('账号请求失败，过一会儿重试'));
   return data.user;
 }
 
 // 发验证码。返回 { expiresAt, resendAfter }（resendAfter 为秒）。
 export async function requestCode(email, purpose = 'login', options = {}) {
   const normalized = normalizeEmail(email);
-  if (!normalized) throw new AccountError('BAD_EMAIL', '邮箱格式不对');
-  if (!CODE_PURPOSES.includes(purpose)) throw new AccountError('BAD_PURPOSE', '请求内容格式无效');
+  if (!normalized) throw new AccountError('BAD_EMAIL', uiText('邮箱格式不对'));
+  if (!CODE_PURPOSES.includes(purpose)) throw new AccountError('BAD_PURPOSE', uiText('请求内容格式无效'));
   const body = { email: normalized, purpose };
   if (typeof options.turnstileToken === 'string' && options.turnstileToken) body.turnstileToken = options.turnstileToken;
   const data = await send(URLS.code, { ...options, body });
@@ -134,9 +136,9 @@ export async function requestCode(email, purpose = 'login', options = {}) {
 
 function checkedPair(email, code) {
   const normalizedEmail = normalizeEmail(email);
-  if (!normalizedEmail) throw new AccountError('BAD_EMAIL', '邮箱格式不对');
+  if (!normalizedEmail) throw new AccountError('BAD_EMAIL', uiText('邮箱格式不对'));
   const normalizedCode = normalizeCode(code);
-  if (!normalizedCode) throw new AccountError('BAD_CODE', '验证码是 6 位数字');
+  if (!normalizedCode) throw new AccountError('BAD_CODE', uiText('验证码是 6 位数字'));
   return { email: normalizedEmail, code: normalizedCode };
 }
 
@@ -161,11 +163,11 @@ export async function signIn(email, code, options = {}) {
 export async function currentUser(options = {}) {
   const initialId = readAccountHint(options.storage)?.id;
   const read = async renew => {
-    if (renew && readAccountHint(options.storage)?.id !== initialId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+    if (renew && readAccountHint(options.storage)?.id !== initialId) throw new AccountError('ACCOUNT_CHANGED', uiText('登录账号已更换'));
     try {
       const account = mergeUserProfile(user(await send(URLS.me, { ...options, method: 'GET', renew, passive: !renew })), options.storage);
       const latestId = readAccountHint(options.storage)?.id;
-      if (latestId !== initialId && latestId !== account.id) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+      if (latestId !== initialId && latestId !== account.id) throw new AccountError('ACCOUNT_CHANGED', uiText('登录账号已更换'));
       writeHint(options.storage, account);
       return account;
     } catch (error) {
@@ -178,13 +180,13 @@ export async function currentUser(options = {}) {
 
 function assertExpectedAccount(storage, expectedUserId) {
   const hintId = readAccountHint(storage)?.id;
-  if (hintId && hintId !== expectedUserId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+  if (hintId && hintId !== expectedUserId) throw new AccountError('ACCOUNT_CHANGED', uiText('登录账号已更换'));
 }
 
 export async function signOut({ all = false, expectedUserId } = {}, options = {}) {
   const accountId = expectedUserId ?? readAccountHint(options.storage)?.id;
   return withSessionLock(async () => {
-    if (options.stillCurrent && !options.stillCurrent()) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+    if (options.stillCurrent && !options.stillCurrent()) throw new AccountError('ACCOUNT_CHANGED', uiText('登录账号已更换'));
     assertExpectedAccount(options.storage, accountId);
     await send(URLS.logout, { ...options, body: { all: all === true, expectedUserId: accountId } });
     assertExpectedAccount(options.storage, accountId);
@@ -199,7 +201,7 @@ export async function changeEmail(email, code, options = {}) {
   const check = () => {
     const latest = readAccountHint(options.storage)?.id;
     if ((initialId && !latest) || (options.stillCurrent && !options.stillCurrent())) {
-      throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+      throw new AccountError('ACCOUNT_CHANGED', uiText('登录账号已更换'));
     }
     assertExpectedAccount(options.storage, accountId);
   };
@@ -208,7 +210,7 @@ export async function changeEmail(email, code, options = {}) {
     const data = await send(URLS.email, { ...options, body });
     check();
     const account = mergeUserProfile(user(data), options.storage);
-    if (accountId && account.id !== accountId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+    if (accountId && account.id !== accountId) throw new AccountError('ACCOUNT_CHANGED', uiText('登录账号已更换'));
     writeHint(options.storage, account);
     return account;
   }, options.getLocks);
@@ -227,7 +229,7 @@ function cloudProfileBody(data) {
   if (/^\/api\/account\/avatar\?v=[a-f0-9-]{36}$/.test(data.avatar.src)) {
     return { ...data, avatar: { kind: 'keep' } };
   }
-  throw new AccountError('BAD_AVATAR', '请重新选择头像图片后再保存');
+  throw new AccountError('BAD_AVATAR', uiText('请重新选择头像图片后再保存'));
 }
 
 // 云端返回资料版本时走同步，未启用同步的环境仍保留按账号隔离的本机资料。
@@ -235,15 +237,15 @@ export async function updateAccountProfile({ displayName = '', avatar = null, au
   const nameCheck = validateDisplayName(displayName);
   if (!nameCheck.ok) throw new AccountError('BAD_NAME', nameCheck.error);
   const normalizedAvatar = normalizeAvatar(avatar);
-  if (avatar && !normalizedAvatar) throw new AccountError('BAD_AVATAR', '头像格式不支持或体积超出上限');
+  if (avatar && !normalizedAvatar) throw new AccountError('BAD_AVATAR', uiText('头像格式不支持或体积超出上限'));
   const hasAuthorUrl = authorUrl !== undefined;
   const urlCheck = hasAuthorUrl ? validateAuthorUrl(authorUrl) : { ok: true, value: undefined };
   if (!urlCheck.ok) throw new AccountError('BAD_AUTHOR_URL', urlCheck.error);
   const accountId = options.expectedUserId ?? readAccountHint(options.storage)?.id;
-  if (!accountId) throw new AccountError('SIGNED_OUT', '登录已过期，重新登录后重试');
+  if (!accountId) throw new AccountError('SIGNED_OUT', uiText('登录已过期，重新登录后重试'));
 
   return withSessionLock(async () => {
-    if (options.stillCurrent && !options.stillCurrent()) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+    if (options.stillCurrent && !options.stillCurrent()) throw new AccountError('ACCOUNT_CHANGED', uiText('登录账号已更换'));
     assertExpectedAccount(options.storage, accountId);
     const revision = options.revision ?? options.user?.profileRevision;
     const useRemote = options.remote ?? Number.isSafeInteger(revision);
@@ -261,7 +263,7 @@ export async function updateAccountProfile({ displayName = '', avatar = null, au
       });
       assertExpectedAccount(options.storage, accountId);
       const account = mergeUserProfile(user(data), options.storage);
-      if (account.id !== accountId) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换');
+      if (account.id !== accountId) throw new AccountError('ACCOUNT_CHANGED', uiText('登录账号已更换'));
       clearLocalProfile(accountId, options.storage);
       writeHint(options.storage, account);
       return { user: account, savedTo: 'server' };
@@ -335,14 +337,14 @@ async function readSubmissionPages(options) {
     const url = URLS.submissions + (query.toString() ? '?' + query : '');
     const page = await send(url, { ...options, method: 'GET' });
     if (typeof page.userId !== 'string' || !Array.isArray(page.submissions)) {
-      throw new AccountError('BAD_RESPONSE', '投稿列表读取失败，重新打开「我的投稿」重试');
+      throw new AccountError('BAD_RESPONSE', uiText('投稿列表读取失败，重新打开「我的投稿」重试'));
     }
-    if (owner && page.userId !== owner) throw new AccountError('ACCOUNT_CHANGED', '登录账号已更换，重新打开「我的投稿」');
+    if (owner && page.userId !== owner) throw new AccountError('ACCOUNT_CHANGED', uiText('登录账号已更换，重新打开「我的投稿」'));
     owner = page.userId;
     submissions.push(...page.submissions);
     cursor = page.nextCursor;
     if (cursor && (typeof cursor !== 'string' || cursors.has(cursor))) {
-      throw new AccountError('BAD_RESPONSE', '投稿列表读取失败，重新打开「我的投稿」重试');
+      throw new AccountError('BAD_RESPONSE', uiText('投稿列表读取失败，重新打开「我的投稿」重试'));
     }
     cursors.add(cursor);
   } while (cursor);
@@ -352,6 +354,6 @@ async function readSubmissionPages(options) {
 export async function claimAccountSubmissions(items, options = {}) {
   const { expectedUserId } = options;
   const data = await send(URLS.claim, { ...options, body: { items, expectedUserId } });
-  if (!Array.isArray(data.results)) throw new AccountError('BAD_RESPONSE', '认领结果读取失败，重新打开「我的投稿」查看');
+  if (!Array.isArray(data.results)) throw new AccountError('BAD_RESPONSE', uiText('认领结果读取失败，重新打开「我的投稿」查看'));
   return data.results;
 }

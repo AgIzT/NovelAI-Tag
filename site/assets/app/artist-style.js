@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 /* 单画师按画风重排：v5 画师词典的「单画师词典」改成 画风大类 › 小组，一位画师一张卡。
    tools/build_artist_styles.py 生成 artist_styles.json，根与接近名单随同一数据 release 读取。
    接近名单按画师下标和 nearRevision 分片，打开词条详情时才取。
@@ -593,7 +594,7 @@ export function formatCount(value) {
 }
 
 export function formatPost(post) {
-  return post == null ? 'post 未知' : `post ${formatCount(post)}`;
+  return post == null ? uiText('post 未知') : `post ${formatCount(post)}`;
 }
 
 /* 预览相近画师时的紧凑摘要：全部取自本地已载内存，不发额外请求 */
@@ -604,17 +605,17 @@ export function nearArtistSummary(artist, weight, { rankShowable = false } = {})
   ];
   if (weight !== undefined) {
     pills.push(weight
-      ? { text: `常用 ${Number(weight.median.toFixed(2))}（${formatCount(weight.count)} 串）`, tone: 'neutral' }
-      : { text: '未入串', tone: 'muted' });
+      ? { text: uiMsg('常用 {0}（{1} 串）', Number(weight.median.toFixed(2)), formatCount(weight.count)), tone: 'neutral' }
+      : { text: uiText('未入串'), tone: 'muted' });
   }
   if (rankShowable && artist.rank) {
     pills.push(artist.rank === 1
-      ? { text: 'v5 像', tone: 'ok' }
+      ? { text: uiText('v5 像'), tone: 'ok' }
       : artist.rank <= 10
-        ? { text: `v5 接近 · 第 ${formatCount(artist.rank)}`, tone: 'ok' }
-        : { text: 'v5 不确定', tone: 'warn' });
+        ? { text: uiMsg('v5 接近 · 第 {0}', formatCount(artist.rank)), tone: 'ok' }
+        : { text: uiText('v5 不确定'), tone: 'warn' });
   } else {
-    pills.push({ text: 'v5 未评估', tone: 'muted' });
+    pills.push({ text: uiText('v5 未评估'), tone: 'muted' });
   }
   return { pills, text: pills.map(item => item.text).join(' · ') };
 }

@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg, uiReloadChecks } from './ui-language.js';
 /* 方案持久化由 store 单写；每个方案的本地草稿独立保留，冲突不覆盖输入。 */
 import { copyText } from './copy.js';
 import { dismissToast, toast } from './feedback.js';
@@ -41,8 +42,8 @@ export function findSourceInPlan(entry, options = {}) {
   return editor.focusSource(entry, options);
 }
 const drafts = new Map(), requestedZh = new Set();
-const FORMAT_LABELS = { nai: 'NAI', sd: 'SD', plain: '纯文本' };
-const JOIN_LABELS = { comma: '逗号', newline: '逗号换行' };
+const FORMAT_LABELS = { nai: 'NAI', sd: 'SD', get plain() { return uiText('纯文本'); } };
+const JOIN_LABELS = { get comma() { return uiText('逗号'); }, get newline() { return uiText('逗号换行'); } };
 const element = (tag, className, text) => {
   const node = document.createElement(tag); node.className = className;
   if (tag === 'button') node.classList.add('ui-press');
@@ -209,14 +210,14 @@ function renderSaveState() {
   }
   const conflict = issue === 'conflict' || issue === 'missing-plan';
   const message = issue === 'rollback'
-    ? '保存结果未能确认。先手动复制本页输入，再点「重新加载页面」检查方案。'
-    : conflict ? '另一页面已更新方案，本页输入已保留' : '尚未保存，输入仍在本页';
+    ? uiText('保存结果未能确认。先手动复制本页输入，再点「重新加载页面」检查方案。')
+    : conflict ? uiText('另一页面已更新方案，本页输入已保留') : uiText('尚未保存，输入仍在本页');
   const actions = [];
   const action = (label, run) => actions.push({ label, run });
   if (issue === 'rollback') {
-    action('重新加载页面', () => window.location.reload());
+    action(uiText('重新加载页面'), () => window.location.reload());
   } else {
-    if (!conflict) action('重试保存', async () => {
+    if (!conflict) action(uiText('重试保存'), async () => {
       if (getRelayStorageIssue() === 'rollback' || currentDraft() !== draft) { renderSaveState(); return; }
       const previousIssue = draft?.issue;
       await initializeRelay();
@@ -226,11 +227,11 @@ function renderSaveState() {
       if (draft) draft.issue = '';
       await flushCompose(); renderSaveState();
     });
-    action('另存副本', async () => { if (draft && currentDraft() === draft) await saveDraftAsCopy(draft); });
-    if (conflict) action('载入已保存版本', async () => {
+    action(uiText('另存副本'), async () => { if (draft && currentDraft() === draft) await saveDraftAsCopy(draft); });
+    if (conflict) action(uiText('载入已保存版本'), async () => {
       if (!draft || currentDraft() !== draft) return;
       const generation = draft.generation;
-      if (!await requestRelayAction({ title: '放弃本页未保存输入？', message: '载入另一页面保存的版本。', confirmLabel: '载入', danger: true })) return;
+      if (!await requestRelayAction({ title: uiText('放弃本页未保存输入？'), message: uiText('载入另一页面保存的版本。'), confirmLabel: uiText('载入'), danger: true })) return;
       if (getRelayStorageIssue() === 'rollback' || currentDraft() !== draft || draft.generation !== generation) {
         renderSaveState(); return;
       }
@@ -259,13 +260,16 @@ function syncStoredState(_, meta = {}) {
   if (meta.changed !== 'plan') renderHistory();
   if (meta.source !== 'local') renderOutput();
 }
+function planLabel(plan) {
+  return plan.id === 'plan-default' && plan.name === '新方案' ? uiText('新方案') : plan.name;
+}
 function renderManager({ restore = false } = {}) {
   if (!picker) return;
   const plans = relayState().plans;
   // 输入自动保存只改正文和 revision，不重建列表或打断键盘选项。
   if (planOptions.length !== plans.length || plans.some((plan, i) =>
-    plan.id !== planOptions[i].value || plan.name !== planOptions[i].label)) {
-    planOptions = plans.map(plan => ({ value: plan.id, label: plan.name }));
+    plan.id !== planOptions[i].value || planLabel(plan) !== planOptions[i].label)) {
+    planOptions = plans.map(plan => ({ value: plan.id, label: planLabel(plan) }));
     picker.setOptions(planOptions);
     refs.planSelect.replaceChildren(...planOptions.map(({ label, value }) => {
       const option = element('option', '', label); option.value = value; return option;
@@ -286,14 +290,14 @@ export async function addSourceToPlan(entry, options = {}) {
   if (ready) await ready;
   if (!editor || !entry || snapshotLocked(entry) || (options.allowed && !options.allowed())
       || (entry.shelfRevision != null && entry.shelfRevision !== blockingRevision())) {
-    toast('该素材当前无法加入方案', '!'); return null;
+    toast(uiText('该素材当前无法加入方案'), '!'); return null;
   }
-  if (entry.channel === 'character-negative') { toast('角色负面不能加入方案，复制后粘贴到对应角色的负面栏', '!'); return null; }
+  if (entry.channel === 'character-negative') { toast(uiText('角色负面不能加入方案，复制后粘贴到对应角色的负面栏'), '!'); return null; }
   const result = editor.insertSource(entry, options);
   if (result) await flushCompose();
   else if ((options.negativeOnly || options.channel === 'negative' || editor.getSession().channel === 'negative')
     && !String(entry.negative || '').trim()) {
-    toast('该素材没有负面提示词', '!');
+    toast(uiText('该素材没有负面提示词'), '!');
   }
   return result;
 }
@@ -301,7 +305,7 @@ function livePlan() { return planForSession(currentDraft()?.plan || {}, editor.g
 
 const outputCommands = {
   copy: copyOutput,
-  explain: detail => toast(`已合并重复：${detail}`),
+  explain: detail => toast(uiMsg('已合并重复：{0}', detail)),
   dedupe: enabled => editor.setDedupe(enabled),
   format(value) {
     if (!Object.hasOwn(FORMAT_LABELS, value)) return;
@@ -347,8 +351,8 @@ export function renderComposeCounters() {
   const session = editor.getSession(), current = session[session.channel];
   const list = editor.getChannelTokens();
   const disabled = list.filter(t => t.off && !(t.fold && snapshotLocked(current.folds.get(t.fold)))).length;
-  const channelLabel = session.channel === 'positive' ? '正向' : '负面';
-  refs.planStats.textContent = disabled ? `已停用 ${disabled} 项` : '';
+  const channelLabel = session.channel === 'positive' ? uiText('正向') : uiText('负面');
+  refs.planStats.textContent = disabled ? uiMsg('已停用 {0} 项', disabled) : '';
   if (refs.enableAllBtn) refs.enableAllBtn.hidden = !disabled;
   if (refs.clearChannelBtn) refs.clearChannelBtn.hidden = !list.length;
   if (!menuModel || menuModel.disabled !== disabled || menuModel.hasContent !== Boolean(list.length)
@@ -370,7 +374,7 @@ function renderOutput(plan) {
   latest = { positive: positive.text, negative: negative.text };
   outputModel = { positive, negative, dedupe, format: outputFormat, join: joinMode, formats: FORMAT_LABELS, joins: JOIN_LABELS };
   refs.copyPositive.disabled = !positive.text;
-  refs.copyPositiveHint.textContent = positive.text ? `${positive.count} 个正向 tag` : '还没有正向内容';
+  refs.copyPositiveHint.textContent = positive.text ? uiMsg('{0} 个正向 tag', positive.count) : uiText('还没有正向内容');
   presentOutput();
   renderComposeCounters();
   shelfSyncListener();
@@ -407,10 +411,10 @@ async function copyOutput(channel, trigger) {
   const text = channel === 'both' ? [latest.positive, latest.negative && `Negative:\n${latest.negative}`].filter(Boolean).join('\n\n') : latest[channel];
   if (!text) return;
   const plan = safeSnapshot(livePlan(), channels), sources = planFolds(plan);
-  const label = channel === 'both' ? '全部提示词' : channel === 'positive' ? '正向提示词' : '负面提示词';
+  const label = channel === 'both' ? uiText('全部提示词') : channel === 'positive' ? uiText('正向提示词') : uiText('负面提示词');
   const output = { positive: channels.includes('positive') ? latest.positive : '', negative: channels.includes('negative') ? latest.negative : '' };
-  const copied = await copyText(text, `已复制${label}`, trigger, { convert: false, promptCopy: true, sampleLabel: `已复制${label}`, sampleCount: false,
-    accessGuard: () => sources.every(fold => !snapshotLocked(fold)), onAccessBlocked: () => toast('方案中有内容已因权限变化锁定', '!') });
+  const copied = await copyText(text, uiMsg('已复制{0}', label), trigger, { convert: false, promptCopy: true, sampleLabel: uiMsg('已复制{0}', label), sampleCount: false,
+    accessGuard: () => sources.every(fold => !snapshotLocked(fold)), onAccessBlocked: () => toast(uiText('方案中有内容已因权限变化锁定'), '!') });
   if (copied?.ok && sources.every(fold => !snapshotLocked(fold))) {
     await commitRelay(next => recordCopyHistory(next, { plan, output, target: outputFormat, joinMode, channel }), { changed: 'history' });
   }
@@ -423,7 +427,7 @@ function historyText(record) {
 async function copyHistory(id, trigger) {
   const record = relayState().history.find(item => item.id === id);
   if (!record || historyLocked(record)) { refreshComposeAccess(); return; }
-  await copyText(historyText(record), '已复制成品记录', trigger, { convert: false, promptCopy: true, sampleCount: false,
+  await copyText(historyText(record), uiText('已复制成品记录'), trigger, { convert: false, promptCopy: true, sampleCount: false,
     accessGuard: () => !historyLocked(record), onAccessBlocked: () => refreshComposeAccess() });
 }
 async function restoreHistory(id) {
@@ -446,8 +450,8 @@ function renderHistory() {
   // 只向视图暴露允许查看的摘要。操作时按 id 读取最新记录并再次核验。
   const records = history.map(record => {
     if (!historyLocked(record)) return { id: record.id, locked: false, label: record.label, text: historyText(record) };
-    return { id: record.id, locked: true, label: record.snapshotComplete ? '内容已锁定' : '记录缺少完整快照',
-      text: record.snapshotComplete ? '当前权限下不可查看、复制或恢复' : '无法核验原内容，不能查看、复制或恢复' };
+    return { id: record.id, locked: true, label: record.snapshotComplete ? uiText('内容已锁定') : uiText('记录缺少完整快照'),
+      text: record.snapshotComplete ? uiText('当前权限下不可查看、复制或恢复') : uiText('无法核验原内容，不能查看、复制或恢复') };
   });
   panels.history({ records, copy: copyHistory, restore: restoreHistory });
 }
@@ -471,7 +475,7 @@ function setupMobileOutput(scope, q) {
     if (mobileOutputQuery.matches && event.target.closest?.('#relayCopyAll, #relayCopyNegative')) setOpen(false, true);
   });
   scope.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.key !== 'Escape' || !mobileOutputQuery.matches) return;
+    if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || !mobileOutputQuery.matches) return;
     if (!refs.history.hidden) {
       event.preventDefault(); event.stopPropagation();
       refs.history.hidden = true; renderHistory();
@@ -503,19 +507,19 @@ async function runEnableAll() {
   const count = editor.enableAll();
   if (!count) return;
   await flushCompose();
-  toast(`已启用 ${count} 项`, '✓');
+  toast(uiMsg('已启用 {0} 项', count), '✓');
 }
 async function runClearChannel(trigger) {
   const draft = currentDraft();
   if (!editor || !draft) return;
   const { generation } = draft;
   const { channel } = editor.getSession();
-  const channelLabel = channel === 'positive' ? '正向' : '负面';
+  const channelLabel = channel === 'positive' ? uiText('正向') : uiText('负面');
   const accepted = await requestRelayAction({
     kind: 'clear-channel',
-    title: `清空当前${channelLabel}提示词？`,
-    message: '清空后可通过提示条「撤销」或 Ctrl+Z 恢复。',
-    confirmLabel: '确认清空',
+    title: uiMsg('清空当前{0}提示词？', channelLabel),
+    message: uiText('清空后可通过提示条「撤销」或 Ctrl+Z 恢复。'),
+    confirmLabel: uiText('确认清空'),
     danger: true,
     trigger,
   });
@@ -524,14 +528,14 @@ async function runClearChannel(trigger) {
   const cleared = editor.clearChannel();
   if (!cleared) return;
   await flushCompose();
-  toast(`已清空${channelLabel}提示词`, '✓', {
-    label: '撤销',
+  toast(uiMsg('已清空{0}提示词', channelLabel), '✓', {
+    label: uiText('撤销'),
     onClick: () => {
       if (!cleared.undo()) return false;
       void flushCompose();
       return true;
     },
-    failureMessage: '内容已有变化，无法一键恢复',
+    failureMessage: uiText('内容已有变化，无法一键恢复'),
   });
 }
 function setupPlanActions(scope, q) {
@@ -562,7 +566,7 @@ function setupPlanActions(scope, q) {
     };
   };
   run('create', async () => {
-    const name = await requestRelayAction({ title: '新建方案', input: { label: '名称', value: '新方案' }, trigger });
+    const name = await requestRelayAction({ title: uiText('新建方案'), input: { label: uiText('名称'), value: '新方案' }, trigger });
     if (!name) return;
     const result = await commitRelay(next => createPlan(next, name), { changed: 'plan' });
     if (result.ok) openPlan(getActivePlan(relayState()));
@@ -572,7 +576,7 @@ function setupPlanActions(scope, q) {
     if (result.ok) openPlan(getActivePlan(relayState()));
   });
   run('rename', async () => {
-    const id = activeId, name = await requestRelayAction({ title: '重命名方案', input: { label: '名称', value: currentDraft().plan.name }, trigger });
+    const id = activeId, name = await requestRelayAction({ title: uiText('重命名方案'), input: { label: uiText('名称'), value: currentDraft().plan.name }, trigger });
     if (!name) return;
     const draft = drafts.get(id);
     if (!draft || !await saveDraft(draft)) return;
@@ -598,7 +602,7 @@ function setupPlanActions(scope, q) {
     const previousActiveId = stored.activePlanId;
     const name = plan.name;
     const { generation, revision } = draft;
-    if (!await requestRelayAction({ kind: 'remove-plan', title: `删除「${name}」？`, message: '删除后不能撤销。', confirmLabel: '删除', danger: true, trigger })) return;
+    if (!await requestRelayAction({ kind: 'remove-plan', title: uiMsg('删除「{0}」？', name), message: uiText('删除后不能撤销。'), confirmLabel: uiText('删除'), danger: true, trigger })) return;
     const result = await commitRelay(next => deletePlan(next, id), {
       changed: 'plan', planId: id, revision,
       review: next => currentDraft() === draft && draft.generation === generation &&
@@ -629,8 +633,8 @@ export function setupRelayCompose(root, initialization) {
   editor = createRelayEditor({ root: q('#relayPlanLane'), onChange: editorChanged, isLocked: snapshotLocked, translate, onSourceDrop: addSourceToPlan,
     deferInitial: true,
     notify: (message, action) => toast(message, '', action),
-    requestName: placement => requestRelayAction({ title: '折叠为词组', input: { label: '名称', value: '词组' }, confirmLabel: '折叠', toggle: true, ...placement }) });
-  picker = createSelectMenu({ label: '当前方案', onChange: async id => { await switchPlan(id); } });
+    requestName: placement => requestRelayAction({ title: uiText('折叠为词组'), input: { label: uiText('名称'), value: '词组' }, confirmLabel: uiText('折叠'), toggle: true, ...placement }) });
+  picker = createSelectMenu({ label: uiText('当前方案'), onChange: async id => { await switchPlan(id); } });
   picker.element.classList.add('is-pill');
   picker.button.id = 'relayPlanPickerBtn'; picker.list.id = 'relayPlanList';
   picker.button.setAttribute('aria-controls', 'relayPlanList');
@@ -644,7 +648,7 @@ export function setupRelayCompose(root, initialization) {
     const history = relayState().history;
     if (!history.length) return;
     const review = reviewStoredList(relayState(), 'history');
-    if (await requestRelayAction({ title: '清空成品记录？', message: `将清空 ${history.length} 条记录。`, confirmLabel: '清空', danger: true })) {
+    if (await requestRelayAction({ title: uiText('清空成品记录？'), message: uiMsg('将清空 {0} 条记录。', history.length), confirmLabel: uiText('清空'), danger: true })) {
       await commitRelay(next => clearCopyHistory(next), { changed: 'history', review });
     }
   };
@@ -655,6 +659,12 @@ export function setupRelayCompose(root, initialization) {
   planActions = setupPlanActions(scope, q);
   openPlan(getActivePlan(relayState())); subscribeRelay(syncStoredState);
   onTagZhChange(() => { warmComposeTranslations(); editor.render(); });
+  // 和自动保存共用同一个提交。已停靠的栏可以直接刷新，只有写入未完成或失败才需要保护。
+  uiReloadChecks.relay = {
+    flush: flushCompose,
+    pending: () => Boolean(scope.querySelector('.is-composing')) || getRelayStorageIssue() === 'rollback'
+      || [...drafts.values()].some(d => d.dirty || d.saving || d.copying || d.issue),
+  };
   root.addEventListener('focusout', async () => { await flushCompose(); });
   scope.addEventListener('relayclose', async () => { await flushCompose(); });
   document.addEventListener('visibilitychange', async () => { if (document.hidden) await flushCompose(); });

@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { focusFirstIn } from './modal.js';
 import { toastLoadFailure } from './page-version.js';
 import { loadVuePanel } from './vue-panel.js';
@@ -23,20 +24,20 @@ export function createFavoritesPanels(roots) {
     status.className = 'favorites-loading';
     status.setAttribute('role', 'status');
     const label = document.createElement('span');
-    label.textContent = '正在加载…';
+    label.textContent = uiText('正在加载…');
     status.append(label);
     if (close) {
       const cancelButton = document.createElement('button');
       cancelButton.type = 'button';
       cancelButton.className = 'panel-action';
-      cancelButton.textContent = '取消';
+      cancelButton.textContent = uiText('取消');
       cancelButton.onclick = close;
       status.append(cancelButton);
     }
     root.append(status);
     const request = { status };
     pending.set(name, request);
-    loading ??= loadVuePanel(() => import('../community/generated/favorites.js'))
+    loading ??= loadVuePanel(() => import('../community/generated/favorites.js'), 'library')
       .then(module => { views = module.mountFavorites(roots); })
       .finally(() => { loading = null; });
     request.ready = loading.then(() => {
@@ -48,14 +49,14 @@ export function createFavoritesPanels(roots) {
       if (restore || root.matches('[role="dialog"]')) focusFirstIn(root);
     }, error => {
       if (pending.get(name) !== request) return;
-      label.textContent = '加载失败';
+      label.textContent = uiText('加载失败');
       const retry = document.createElement('button');
       retry.type = 'button';
       retry.className = 'panel-action';
-      retry.textContent = '重试';
+      retry.textContent = uiText('重试');
       retry.onclick = () => { cancel(name); show(name, draw, close); focusFirstIn(root); };
       label.after(retry);
-      void toastLoadFailure(error, '收藏管理加载失败，请重试');
+      void toastLoadFailure(error, uiText('收藏管理加载失败，请重试'));
     });
     return request.ready;
   }

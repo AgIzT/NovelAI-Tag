@@ -1,3 +1,4 @@
+import { t as uiText } from '@site/app/ui-language.js';
 import { AccountError, requestCode } from '@site/app/account-client.js';
 
 /* 人机验证：服务端第一次回「需要验证」时带回站点密钥，记在本标签页里，之后发登录码前先拿凭证。
@@ -9,7 +10,7 @@ let turnstileReady = null;
 function loadTurnstile() {
   turnstileReady ||= new Promise((resolve, reject) => {
     if (globalThis.turnstile) { resolve(globalThis.turnstile); return; }
-    const failed = () => { turnstileReady = null; reject(new AccountError('HUMAN_CHECK_LOAD', '人机验证没加载出来，换个网络或节点后重试')); };
+    const failed = () => { turnstileReady = null; reject(new AccountError('HUMAN_CHECK_LOAD', uiText('人机验证没加载出来，换个网络或节点后重试'))); };
     const script = document.createElement('script');
     script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
     script.async = true;
@@ -42,7 +43,7 @@ async function humanToken(box, signal) {
       widget = turnstile.render(box, {
         sitekey: humanSiteKey, action: 'account-code', appearance: 'interaction-only', language: 'zh-cn',
         callback: token => { done(); resolve(token); },
-        'error-callback': () => { done(); reject(new AccountError('HUMAN_CHECK_FAILED', '人机验证没通过，换个网络或节点后重试')); },
+        'error-callback': () => { done(); reject(new AccountError('HUMAN_CHECK_FAILED', uiText('人机验证没通过，换个网络或节点后重试'))); },
         'expired-callback': () => turnstile.reset(widget),
       });
     } catch (error) { done(); reject(error); }

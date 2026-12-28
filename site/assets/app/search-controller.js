@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { state } from './state.js';
 import { $ } from './utils.js';
 import { recordSiteEvent, beginSiteSearchObservation, cancelSiteSearchObservation } from './site-analytics.js';
@@ -106,7 +107,7 @@ export function createSearchController({
     let feed;
     const { query, searchFilterValues } = requestedSearch();
     const filters = JSON.stringify(searchFilterValues);
-    const waitingMessage = '正在加载完整搜索结果…';
+    const waitingMessage = uiText('正在加载完整搜索结果…');
     const sameSearch = () => requestedSearch().query === query && $('#search')?.value === query
       && JSON.stringify(requestedSearch().searchFilterValues) === filters && currentSearchScope() === requestedScope;
     task.canRestart = sameSearch;
@@ -116,8 +117,8 @@ export function createSearchController({
       options.onSearchSettled?.({ failed: true, active: true, valid: true, scope: options.timingScope });
       console.error(error);
       recordSiteEvent('frontend_error', 'search_data');
-      renderSearchStatus({ kind: 'error', message: '搜索加载失败，请重试。',
-        actions: [{ id: 'reload-site-search', label: '重新加载' }] });
+      renderSearchStatus({ kind: 'error', message: uiText('搜索加载失败，请重试。'),
+        actions: [{ id: 'reload-site-search', label: uiText('重新加载') }] });
     };
     try {
       const plan = parseSearchQuery(query, searchFilterValues);
@@ -144,7 +145,7 @@ export function createSearchController({
         $('#main').classList.add('is-restoring-search');
         showSkeleton(task, { delay: 0, minVisible: 0 });
         renderSearchStatus({ kind: 'info', pending: true, message: waitingMessage,
-          actions: [{ id: 'clear-all', label: '清空搜索' }] });
+          actions: [{ id: 'clear-all', label: uiText('清空搜索') }] });
       }
       // 改词可复用同一批下载，但旧深链不再等最后一本，也不应拖住首条历史和引导。
       let snapshot = options.waitForSources

@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { $ } from './utils.js';
 import { state } from './state.js';
 import { viewNavigation } from './view-navigation.js';
@@ -72,7 +73,7 @@ async function fetchCodexForView(meta, { signal, head = null, styles = startBook
   const codex = await fetchCodex(meta, { signal, ready: head ? introSettled : undefined });
   const styleData = await styles;
   // 少了画风资料会退回按来源排，已显示的卡就全换了；当作没读完，稍后重试
-  if (head && styles && !styleData) throw new Error('画风资料没有读到');
+  if (head && styles && !styleData) throw new Error(uiText('画风资料没有读到'));
   if (styleData) await attachArtistStyles(codex, { signal });
   signal?.throwIfAborted();
   if (head) {

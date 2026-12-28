@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { openMask, closeMask, configureMask, trapFocus, bindBackdropDismiss } from './modal.js';
 import { discardHistoryLayer, goBackFrom, isRestoringHistory, topHistoryLayerId } from './browser-history.js';
 import { toast } from './feedback.js';
@@ -116,7 +117,7 @@ export function setupFavoritesBackup(options = {}) {
 
   function prepare() {
     if (!request) {
-      request = loadVuePanel(() => import('../community/generated/backup.js'));
+      request = loadVuePanel(() => import('../community/generated/backup.js'), 'backup');
       // 按下后取消手势不弹错误，真正打开时允许重试。
       request.catch(() => { request = null; });
     }
@@ -141,7 +142,7 @@ export function setupFavoritesBackup(options = {}) {
     panel.toggleAttribute('data-backup-pending', Boolean(state));
     pending.hidden = !state;
     retry.hidden = state !== 'error';
-    message.textContent = state === 'error' ? '备份面板加载失败，请重试。' : '正在加载收藏备份…';
+    message.textContent = state === 'error' ? uiText('备份面板加载失败，请重试。') : uiText('正在加载收藏备份…');
     if (state) panel.setAttribute('aria-busy', String(state === 'loading'));
   }
 
@@ -160,7 +161,7 @@ export function setupFavoritesBackup(options = {}) {
         prepare(), loadFavoritesBackupStyles({ required: true }), snapshot(),
       ]);
       if (!current()) return;
-      if (styled === false) throw new Error('未能加载收藏备份样式');
+      if (styled === false) throw new Error(uiText('未能加载收藏备份样式'));
       let first = initial;
       if (started !== revision) {
         started = revision;

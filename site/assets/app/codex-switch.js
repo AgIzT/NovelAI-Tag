@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 /* 换法典过渡：封面接力 + 显影落地。
 
    新书就绪时才起飞：按下那本书的封面换成一个替身，从书卡飞进横幅封面位；旧内容同时淡成潜影、撒一层颗粒
@@ -49,7 +50,7 @@ export function showBookPending(meta, controller) {
   let stepTimer;
   const timer = setTimeout(() => {
     if (controller.signal.aborted) return;
-    $('#bookPendingText').textContent = '正在打开 ' + (meta.selectorTitle || meta.title || meta.id);
+    $('#bookPendingText').textContent = (uiText('正在打开') + ' ') + (meta.selectorTitle || meta.title || meta.id);
     cancel.onclick = stop;
     bar.hidden = false;
     menu?.classList.add('awaiting-book');
@@ -344,7 +345,8 @@ function playProgress(ctl, codex) {
   const text = row.querySelector('.bp-text');
   const total = Number(codex.entryCount) || 0;
   const target = Number(codex.imagedCount) || 0;
-  const final = `${target} / ${total} 已配图`;
+  const unit = uiText('已配图');
+  const final = `${target} / ${total} ${unit}`;
   row.classList.remove('is-pending');
   text?.classList.remove('is-sampling');
   fill?.animate(
@@ -353,13 +355,13 @@ function playProgress(ctl, codex) {
   );
   if (!text) return;
   if (target <= 0) { text.textContent = final; return; }
-  text.textContent = `0 / ${total} 已配图`;
+  text.textContent = `0 / ${total} ${unit}`;
   const start = performance.now() + PROGRESS_DELAY_MS;
   const tick = now => {
     if (!ctl.alive) return;
     const t = Math.min(1, Math.max(0, (now - start) / PROGRESS_MS));
     const eased = 1 - Math.pow(1 - t, 3);
-    text.textContent = `${Math.round(target * eased)} / ${total} 已配图`;
+    text.textContent = `${Math.round(target * eased)} / ${total} ${unit}`;
     ctl.progressRaf = t < 1 ? requestAnimationFrame(tick) : 0;
   };
   ctl.progressRaf = requestAnimationFrame(tick);

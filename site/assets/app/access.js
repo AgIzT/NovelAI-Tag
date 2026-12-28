@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { state, NSFW_LOCKED_MESSAGE, R18G_LOCKED_MESSAGE } from './state.js';
 import { toast } from './feedback.js';
 
@@ -59,7 +60,7 @@ export function firstUnlockedCodex() {
 }
 
 export function showNsfwLockedHint() {
-  toast(NSFW_LOCKED_MESSAGE, '!');
+  toast(uiText(NSFW_LOCKED_MESSAGE), '!');
 }
 
 /* R18G / 重口：作者已把这类内容单独归入顶级分类「r18g/重口」，按分类名识别 */
@@ -117,5 +118,5 @@ export function isEntryAccessBlocked(e) {
 }
 
 export function showR18gLockedHint() {
-  toast(R18G_LOCKED_MESSAGE, '!');
+  toast(uiText(R18G_LOCKED_MESSAGE), '!');
 }

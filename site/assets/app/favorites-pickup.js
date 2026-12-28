@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 // 收藏取件码：把 NAITAG1. 迁移文本暂存到服务端 10 分钟，换一个 8 位短码。
 // 规则的服务端真相在 functions/_pickup.js；这里只做输入整理与错误翻译。
 export const PICKUP_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -27,11 +28,11 @@ export function formatPickupCode(code) {
 
 // 404 只在取件时代表码失效；生成时说明接口不存在，按不可用处理。
 function statusMessage(status, fallback, action) {
-  if (status === 404 && action === 'redeem') return '取件码无效、已过期或已被取用，在原设备重新生成。';
-  if (status === 404 || status === 503) return UNAVAILABLE_MESSAGE;
-  if (status === 413) return '收藏数据超过取件码上限，改用「导出 JSON」。';
-  if (status === 429) return '操作太频繁，几分钟后再试。';
-  return fallback || '取件码请求失败，稍后再试。';
+  if (status === 404 && action === 'redeem') return uiText('取件码无效、已过期或已被取用，在原设备重新生成。');
+  if (status === 404 || status === 503) return uiText(UNAVAILABLE_MESSAGE);
+  if (status === 413) return uiText('收藏数据超过取件码上限，改用「导出 JSON」。');
+  if (status === 429) return uiText('操作太频繁，几分钟后再试。');
+  return fallback || uiText('取件码请求失败，稍后再试。');
 }
 
 async function postJson(url, body, fetchImpl, action) {
@@ -45,7 +46,7 @@ async function postJson(url, body, fetchImpl, action) {
       credentials: 'same-origin',
     });
   } catch {
-    throw pickupError('PICKUP_NETWORK', '网络连接失败，检查网络后重试。');
+    throw pickupError('PICKUP_NETWORK', uiText('网络连接失败，检查网络后重试。'));
   }
   let data = null;
   try { data = await response.json(); } catch {}
@@ -59,7 +60,7 @@ async function postJson(url, body, fetchImpl, action) {
 export async function createPickup(transferText, { fetch: fetchImpl = globalThis.fetch } = {}) {
   const payload = String(transferText || '');
   if (!payload.startsWith('NAITAG1.')) {
-    throw pickupError('PICKUP_UNSUPPORTED', '当前浏览器不支持压缩收藏数据，改用「导出 JSON」。');
+    throw pickupError('PICKUP_UNSUPPORTED', uiText('当前浏览器不支持压缩收藏数据，改用「导出 JSON」。'));
   }
   if (payload.length > PICKUP_MAX_PAYLOAD_CHARS) {
     throw pickupError('PICKUP_TOO_LARGE', statusMessage(413));
@@ -73,7 +74,7 @@ export async function createPickup(transferText, { fetch: fetchImpl = globalThis
 
 export async function redeemPickup(input, { fetch: fetchImpl = globalThis.fetch } = {}) {
   const code = normalizePickupCode(input);
-  if (!code) throw pickupError('PICKUP_INVALID_CODE', '取件码应为 8 位字母或数字。');
+  if (!code) throw pickupError('PICKUP_INVALID_CODE', uiText('取件码应为 8 位字母或数字。'));
   const data = await postJson(REDEEM_URL, { code }, fetchImpl, 'redeem');
   if (typeof data.payload !== 'string' || !data.payload) throw pickupError('PICKUP_BAD_RESPONSE', statusMessage(0));
   return { code: formatPickupCode(code), payload: data.payload };

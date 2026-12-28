@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { state } from './state.js';
 import { replaceViewBook, replaceBrowseBook } from './view-state.js';
 import { normalizeCodex, findCodexMeta } from './data.js';
@@ -7,9 +8,9 @@ import { isContentBlocked } from './content-blocking.js';
 import { closeLightbox, renderLightbox, refreshLightboxNavigation } from './lightbox.js';
 
 export function unavailableCommunityCodex() {
-  return { ...COMMUNITY_META, entries: [], tree: [], dataStatus: '暂不可用',
+  return { ...COMMUNITY_META, entries: [], tree: [], dataStatus: uiText('暂不可用'),
     communityStamp: 'unavailable', communityContentStamp: 'unavailable',
-    dataNotice: '共创内容暂时无法更新，请稍后重试。' };
+    dataNotice: uiText('共创内容暂时无法更新，请稍后重试。') };
 }
 
 export function reconcileCommunityBook(codex, snapshot = communitySource.peek()) {

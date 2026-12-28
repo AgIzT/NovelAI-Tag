@@ -1053,3 +1053,16 @@ body.dark{--relay-up:#4cc98c;--relay-down:#6ea6f2}
   #tagRelayRail .tag-relay-source-list{flex:none;max-height:none;overflow:visible}
   #tagRelayRail .relay-shelf-toggle{display:none}
 }
+
+html:lang(ko) .relay-editor-surface.is-empty .relay-editor-mirror::after{content:'태그를 입력하거나 아래에서 소재를 선택하세요'}
+
+html:lang(ko) .relay-editor-surface.is-empty .relay-editor-mirror::after{content:'태그 입력 또는 아래에서 소재 선택';word-break:keep-all}
+
+@media (max-width:400px){
+  html:lang(ko) .tag-relay-rail-head h2{font-size:15px;letter-spacing:0}
+  html:lang(ko) .tag-relay-plan-picker{max-width:none;min-width:78px}
+  html:lang(ko) #relayPlanPickerBtn{padding-inline:8px;gap:4px}
+  html:lang(ko) #relayCopyPositive{gap:4px;line-height:1.35}
+  html:lang(ko) #relayCopyPositive>span{white-space:nowrap}
+  html:lang(ko) #relayCopyPositiveHint{font-size:11px}
+}

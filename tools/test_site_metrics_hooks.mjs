@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg, uiCount } from '../site/assets/app/ui-language.js';
 import { resultFixture } from './atlas-module-fixture.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -12,6 +13,7 @@ function between(text, start, end) {
   return text.slice(left, right);
 }
 function bindFunction(text, deps) {
+  deps = { uiText, uiMsg, uiCount, ...deps };
   const names = Object.keys(deps);
   return new Function(...names, `return (${text.replace(/^export /, '')});`)(...Object.values(deps));
 }
@@ -149,6 +151,7 @@ for (const mode of ['ok', 'store-fail', 'draft-fail', 'download-fail']) {
   const trace = [];
   let handler;
   const deps = {
+    uiText, uiMsg, uiCount,
     exportButton: { addEventListener(type, fn) { handler = fn; } }, binding: { busy: false },
     closeMenu() {}, setBusy() {}, getRelayStorageIssue: () => mode === 'store-fail' ? 'corrupt-data' : null,
     toast() {}, flush: async () => mode !== 'draft-fail', exportRelayBackup: () => 'PRIVATE JSON', relayState: () => ({}),

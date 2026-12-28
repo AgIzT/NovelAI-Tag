@@ -66,7 +66,7 @@ export function initMySubmissions({ mount, getEntries, openEntry, openSubmit, op
   document.addEventListener('account:changed', () => { if (visible()) view.accountChanged(); });
   document.addEventListener('community:detail-access', () => { if (visible()) view.syncCatalog(); });
   root.addEventListener('keydown', event => {
-    if (event.isComposing || isGlobalShortcutBlocked(event, root)) return;
+    if (event.isComposing || event.keyCode === 229 || isGlobalShortcutBlocked(event, root)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();

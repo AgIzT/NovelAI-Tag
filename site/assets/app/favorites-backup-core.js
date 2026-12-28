@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 export const FAVORITES_BACKUP_FORMAT = 'novelai-tag-favorites';
 export const FAVORITES_BACKUP_VERSION = 1;
 export const ATLAS_FAVORITES_STORAGE_KEY = 'fadian-favs';
@@ -95,7 +96,7 @@ function atlasStorageKey(item) {
 function asArray(value, label) {
   if (Array.isArray(value)) return [...value];
   if (value && typeof value[Symbol.iterator] === 'function') return [...value];
-  fail('INVALID_INPUT', `${label} 必须是数组或可迭代集合`);
+  fail('INVALID_INPUT', uiMsg('{0} 必须是数组或可迭代集合', label));
 }
 
 function assertTotalItemLimit(atlas, community) {
@@ -103,44 +104,44 @@ function assertTotalItemLimit(atlas, community) {
   if (total > FAVORITES_BACKUP_LIMITS.maxTotalItems) {
     fail(
       'TOO_MANY_ITEMS',
-      `收藏总数不能超过 ${FAVORITES_BACKUP_LIMITS.maxTotalItems} 条`,
+      uiMsg('收藏总数不能超过 {0} 条', FAVORITES_BACKUP_LIMITS.maxTotalItems),
       { total, max: FAVORITES_BACKUP_LIMITS.maxTotalItems },
     );
   }
 }
 
 function validateIdentifier(value, maxLength, label, code) {
-  if (typeof value !== 'string') fail(code, `${label} 必须是字符串`);
-  if (!value.length || !value.trim().length) fail(code, `${label} 不能为空`);
+  if (typeof value !== 'string') fail(code, uiMsg('{0} 必须是字符串', label));
+  if (!value.length || !value.trim().length) fail(code, uiMsg('{0} 不能为空', label));
   if (value.length > maxLength) {
-    fail(code, `${label} 不能超过 ${maxLength} 个字符`, { length: value.length, max: maxLength });
+    fail(code, uiMsg('{0} 不能超过 {1} 个字符', label, maxLength), { length: value.length, max: maxLength });
   }
-  if (CONTROL_CHAR_RE.test(value)) fail(code, `${label} 不能包含控制字符`);
+  if (CONTROL_CHAR_RE.test(value)) fail(code, uiMsg('{0} 不能包含控制字符', label));
   return value;
 }
 
 function validateAtlasItem(value, index = -1) {
-  const label = index >= 0 ? `法典收藏第 ${index + 1} 项` : '法典收藏';
-  if (!isRecord(value)) fail('INVALID_ATLAS_ITEM', `${label} 必须是对象`);
+  const label = index >= 0 ? uiMsg('法典收藏第 {0} 项', index + 1) : uiText('法典收藏');
+  if (!isRecord(value)) fail('INVALID_ATLAS_ITEM', uiMsg('{0} 必须是对象', label));
   return {
     codexId: validateIdentifier(
       value.codexId,
       FAVORITES_BACKUP_LIMITS.maxAtlasFieldLength,
-      `${label}的 codexId`,
+      uiMsg('{0}的 codexId', label),
       'INVALID_ATLAS_ITEM',
     ),
     entryId: validateIdentifier(
       value.entryId,
       value.codexId === COMMUNITY_CODEX_ID
         ? FAVORITES_BACKUP_LIMITS.maxCommunityIdLength : FAVORITES_BACKUP_LIMITS.maxAtlasFieldLength,
-      `${label}的 entryId`,
+      uiMsg('{0}的 entryId', label),
       'INVALID_ATLAS_ITEM',
     ),
   };
 }
 
 function validateCommunityId(value, index = -1) {
-  const label = index >= 0 ? `社区绘集收藏第 ${index + 1} 项` : '社区绘集收藏';
+  const label = index >= 0 ? uiMsg('社区绘集收藏第 {0} 项', index + 1) : uiText('社区绘集收藏');
   return validateIdentifier(
     value,
     FAVORITES_BACKUP_LIMITS.maxCommunityIdLength,
@@ -155,7 +156,7 @@ function legacyCommunityScalar(value) {
 }
 
 export function createCodexLookup(codexes = []) {
-  if (!Array.isArray(codexes)) fail('INVALID_CODEX_INDEX', '法典索引必须是数组');
+  if (!Array.isArray(codexes)) fail('INVALID_CODEX_INDEX', uiText('法典索引必须是数组'));
   const byAnyId = new Map();
   const canonicalIds = new Set();
 
@@ -292,13 +293,13 @@ function normalizeAtlasItems(values, lookup) {
 }
 
 function parseAtlasStorageKey(value, index) {
-  const label = index >= 0 ? `本地法典收藏第 ${index + 1} 项` : '本地法典收藏';
+  const label = index >= 0 ? uiMsg('本地法典收藏第 {0} 项', index + 1) : uiText('本地法典收藏');
   if (typeof value !== 'string') {
-    fail('INVALID_ATLAS_ITEM', `${label}必须是字符串`);
+    fail('INVALID_ATLAS_ITEM', uiMsg('{0}必须是字符串', label));
   }
   const separator = value.indexOf(':');
   if (separator <= 0 || separator === value.length - 1) {
-    fail('INVALID_ATLAS_ITEM', `${label}格式无效`);
+    fail('INVALID_ATLAS_ITEM', uiMsg('{0}格式无效', label));
   }
   return validateAtlasItem({ codexId: value.slice(0, separator), entryId: value.slice(separator + 1) }, index);
 }
@@ -326,11 +327,11 @@ export function readLegacyCommunityFavorites(storage) {
   if (raw === null) return [];
   let values;
   try { values = JSON.parse(raw); } catch {
-    fail('CORRUPT', '旧共创收藏无法读取，先导出原始数据再恢复。');
+    fail('CORRUPT', uiText('旧共创收藏无法读取，先导出原始数据再恢复。'));
   }
-  if (!Array.isArray(values)) fail('CORRUPT', '旧共创收藏无法读取，先导出原始数据再恢复。');
+  if (!Array.isArray(values)) fail('CORRUPT', uiText('旧共创收藏无法读取，先导出原始数据再恢复。'));
   try { return communityFavoriteKeys(values.map(legacyCommunityScalar)); } catch (cause) {
-    throw new FavoritesBackupError('CORRUPT', '旧共创收藏无法读取，先导出原始数据再恢复。', { cause });
+    throw new FavoritesBackupError('CORRUPT', uiText('旧共创收藏无法读取，先导出原始数据再恢复。'), { cause });
   }
 }
 
@@ -360,18 +361,18 @@ function normalizeExportedAt(value, { optional = false, canonical = false } = {}
   if ((value === undefined || value === null) && optional) return null;
   const date = value instanceof Date ? value : new Date(value);
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
-    fail('INVALID_EXPORTED_AT', 'exportedAt 必须是有效日期');
+    fail('INVALID_EXPORTED_AT', uiText('exportedAt 必须是有效日期'));
   }
   return canonical || value instanceof Date ? date.toISOString() : String(value);
 }
 
 function normalizeBackupFavorites(favorites, lookup) {
-  if (!isRecord(favorites)) fail('INVALID_FAVORITES', 'favorites 必须是对象');
+  if (!isRecord(favorites)) fail('INVALID_FAVORITES', uiText('favorites 必须是对象'));
   if (!Object.hasOwn(favorites, 'atlas') || !Array.isArray(favorites.atlas)) {
-    fail('INVALID_ATLAS', 'favorites.atlas 必须存在且为数组');
+    fail('INVALID_ATLAS', uiText('favorites.atlas 必须存在且为数组'));
   }
   if (!Object.hasOwn(favorites, 'community') || !Array.isArray(favorites.community)) {
-    fail('INVALID_COMMUNITY', 'favorites.community 必须存在且为数组');
+    fail('INVALID_COMMUNITY', uiText('favorites.community 必须存在且为数组'));
   }
   assertTotalItemLimit(favorites.atlas, favorites.community);
   return {
@@ -392,7 +393,7 @@ function safeStoredArray(raw) {
 
 function assertStorage(storage) {
   if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function') {
-    fail('STORAGE_UNAVAILABLE', '收藏存储不可用');
+    fail('STORAGE_UNAVAILABLE', uiText('收藏存储不可用'));
   }
 }
 
@@ -404,7 +405,7 @@ export function readStoredFavorites(storage, codexes = []) {
     atlasRaw = storage.getItem(ATLAS_FAVORITES_STORAGE_KEY);
     communityRaw = storage.getItem(COMMUNITY_FAVORITES_STORAGE_KEY);
   } catch (cause) {
-    throw new FavoritesBackupError('STORAGE_READ_FAILED', '读取本地收藏失败', { cause });
+    throw new FavoritesBackupError('STORAGE_READ_FAILED', uiText('读取本地收藏失败'), { cause });
   }
 
   const lookup = createCodexLookup(codexes);
@@ -455,23 +456,23 @@ export function serializeFavoritesBackup(options) {
 }
 
 export function parseFavoritesBackup(text, codexes = []) {
-  if (typeof text !== 'string') fail('INVALID_JSON', '备份内容必须是 JSON 文本');
+  if (typeof text !== 'string') fail('INVALID_JSON', uiText('备份内容必须是 JSON 文本'));
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   let parsed;
   try {
     parsed = JSON.parse(source);
   } catch (cause) {
-    throw new FavoritesBackupError('INVALID_JSON', '无法解析收藏备份 JSON', { cause });
+    throw new FavoritesBackupError('INVALID_JSON', uiText('无法解析收藏备份 JSON'), { cause });
   }
 
-  if (!isRecord(parsed)) fail('INVALID_ROOT', '收藏备份根节点必须是对象');
+  if (!isRecord(parsed)) fail('INVALID_ROOT', uiText('收藏备份根节点必须是对象'));
   if (parsed.format !== FAVORITES_BACKUP_FORMAT) {
-    fail('INVALID_FORMAT', '这不是法典图鉴收藏备份');
+    fail('INVALID_FORMAT', uiText('这不是法典图鉴收藏备份'));
   }
   if (parsed.version !== FAVORITES_BACKUP_VERSION) {
     const message = typeof parsed.version === 'number' && parsed.version > FAVORITES_BACKUP_VERSION
-      ? '备份版本较新，刷新页面更新站点后再导入'
-      : '不支持这个收藏备份版本';
+      ? uiText('备份版本较新，刷新页面更新站点后再导入')
+      : uiText('不支持这个收藏备份版本');
     fail('UNSUPPORTED_VERSION', message, { version: parsed.version });
   }
 
@@ -531,9 +532,9 @@ export function createFavoritesRestorePlan({
   codexes = [],
 } = {}) {
   if (mode !== 'merge' && mode !== 'replace') {
-    fail('INVALID_MODE', '恢复模式必须是 merge 或 replace');
+    fail('INVALID_MODE', uiText('恢复模式必须是 merge 或 replace'));
   }
-  if (!isRecord(backup)) fail('INVALID_INPUT', 'backup 必须是已解析的收藏备份');
+  if (!isRecord(backup)) fail('INVALID_INPUT', uiText('backup 必须是已解析的收藏备份'));
 
   const lookup = createCodexLookup(codexes);
   const currentAtlasValues = asArray(currentAtlasKeys, 'currentAtlasKeys');
@@ -574,7 +575,7 @@ export function createFavoritesRestorePlan({
 
 function restoreRawValue(storage, key, raw) {
   if (raw === null) {
-    if (typeof storage.removeItem !== 'function') fail('STORAGE_UNAVAILABLE', '收藏存储不支持删除');
+    if (typeof storage.removeItem !== 'function') fail('STORAGE_UNAVAILABLE', uiText('收藏存储不支持删除'));
     storage.removeItem(key);
   } else {
     storage.setItem(key, raw);
@@ -583,9 +584,9 @@ function restoreRawValue(storage, key, raw) {
 
 export function commitFavoritesRestore(storage, plan) {
   assertStorage(storage);
-  if (!isRecord(plan) || !isRecord(plan.next)) fail('INVALID_INPUT', '恢复预案无效');
+  if (!isRecord(plan) || !isRecord(plan.next)) fail('INVALID_INPUT', uiText('恢复预案无效'));
   if (!Array.isArray(plan.next.atlas) || !Array.isArray(plan.next.community)) {
-    fail('INVALID_INPUT', '恢复预案缺少 next.atlas 或 next.community');
+    fail('INVALID_INPUT', uiText('恢复预案缺少 next.atlas 或 next.community'));
   }
 
   const atlasKeys = plan.next.atlas.map((item, index) => atlasStorageKey(validateAtlasItem(item, index)));
@@ -600,7 +601,7 @@ export function commitFavoritesRestore(storage, plan) {
     previousAtlas = storage.getItem(ATLAS_FAVORITES_STORAGE_KEY);
     previousCommunity = storage.getItem(COMMUNITY_FAVORITES_STORAGE_KEY);
   } catch (cause) {
-    throw new FavoritesBackupError('STORAGE_READ_FAILED', '保存前读取本地收藏失败', { cause });
+    throw new FavoritesBackupError('STORAGE_READ_FAILED', uiText('保存前读取本地收藏失败'), { cause });
   }
 
   try {
@@ -620,8 +621,8 @@ export function commitFavoritesRestore(storage, plan) {
     }
     const code = rollbackErrors.length ? 'STORAGE_ROLLBACK_FAILED' : 'STORAGE_WRITE_FAILED';
     const message = rollbackErrors.length
-      ? '写入收藏失败，且无法完整恢复原数据'
-      : '写入收藏失败，已恢复原数据';
+      ? uiText('写入收藏失败，且无法完整恢复原数据')
+      : uiText('写入收藏失败，已恢复原数据');
     throw new FavoritesBackupError(code, message, { cause, rollbackErrors });
   }
 

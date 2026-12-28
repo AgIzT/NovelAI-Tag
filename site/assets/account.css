@@ -493,3 +493,7 @@ body.dark .acct-slot-bar.account-settings-summary{
 }
 .motion-off :is(.sync-dot.is-syncing,.ap-sync-led.is-syncing),.motion-off .sync-matrix.is-syncing::before{animation:none}
 .motion-off :is(.ap-sync-btn,.ap-item,.sync-pill,.ap-profile-link,.ap-edit-btn,.more-account-id){transition:none !important}
+
+@media (max-width:390px){
+  html:lang(ko) .acct-slot-copy h3{white-space:normal;overflow-wrap:anywhere}
+}

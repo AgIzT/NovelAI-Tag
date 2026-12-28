@@ -175,8 +175,9 @@ async function relayDemandCaller(env, { visible = false, enabled = true, positiv
     render() { renders.push({ positive: session.positive.text, negative: session.negative.text,
       zh: translate({ name: session[session.channel].text, codexId: 'a' }) }); },
   };
+  const {t:uiText, uiMsg} = await import('../site/assets/app/ui-language.js');
   const context = vm.createContext({
-    structuredClone, console, Promise, setTimeout, clearTimeout,
+    uiText, uiMsg, uiReloadChecks: {}, structuredClone, console, Promise, setTimeout, clearTimeout,
     state: { codex: { id: 'a' } },
     document: { createElement: element, addEventListener() {} },
     window: { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) },

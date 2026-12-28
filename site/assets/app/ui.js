@@ -1,3 +1,5 @@
+import { uiMsg } from './ui-language.js';
+import { openUiSection, t as uiText } from './ui-language.js';
 import { state, ADULT_CONFIRMATION_STORAGE_KEY, DENSITY_PRESETS, DENSITY_STORAGE_KEY, THEME_STORAGE_KEY, DEFAULT_THEME, THEMES, FONT_STORAGE_KEY, FONTS, DARK_MODE_STORAGE_KEY, LEGACY_DARK_STORAGE_KEY, DARK_MODES, NSFW_STORAGE_KEY, R18G_STORAGE_KEY, SEARCH_SCOPE_STORAGE_KEY, CARD_ZOOM_STORAGE_KEY, PAGE_GLOW_STORAGE_KEY } from './state.js';
 import { normalizeDensity, densityConfig, SIDEBAR_DRAWER_MEDIA } from './state.js';
 import { $, updateSearchClear, updateScrollProgress, prefersReducedMotion } from './utils.js';
@@ -115,8 +117,8 @@ export function updateSearchScopeControl() {
   const btn = $('#searchScopeBtn');
   if (!btn) return;
   const scope = currentSearchScope();
-  const name = searchScopeNames[scope];
-  const text = scope === 'codex' ? '本书' : name;
+  const name = uiText(searchScopeNames[scope]);
+  const text = scope === 'codex' ? uiText('本书') : name;
   let label = btn.querySelector('.search-scope-label');
   const changed = Boolean(label && label.textContent !== text);
   if (!label) {
@@ -130,8 +132,8 @@ export function updateSearchScopeControl() {
     { opacity: 1, translate: '0 0' },
   ], { duration: 180 });
   btn.dataset.scope = scope;
-  btn.title = `当前搜索范围：${name}。点击切到${searchScopeNames[nextSearchScope()]}`;
-  btn.setAttribute('aria-label', `搜索范围：${name}`);
+  btn.title = uiText('当前搜索范围：{scope}。点击切到{next}').replace('{scope}', name).replace('{next}', uiText(searchScopeNames[nextSearchScope()]));
+  btn.setAttribute('aria-label', uiText('搜索范围：{scope}').replace('{scope}', name));
 }
 
 export function applyDensity(value, { render = true, announce = false, persist = true } = {}) {
@@ -148,7 +150,7 @@ export function applyDensity(value, { render = true, announce = false, persist =
   restoreMasonryAnchor(anchor);
   updateVirtualCards(true);
   updateScrollProgress();
-  if (announce) toast(`卡片密度：${densityConfig().label}`);
+  if (announce) toast(uiMsg('卡片密度：{0}', uiText(densityConfig().label)));
   return true;
 }
 
@@ -344,7 +346,7 @@ export function bindUI() {
     st = setTimeout(() => {
       if (searchComposing || searchInput.value !== value) return;
       if (!commitSyntax && pendingSyntax(value)) {
-        renderSearchStatus({ kind: 'info', message: '继续输入，或按 Enter 添加筛选条件' });
+        renderSearchStatus({ kind: 'info', message: uiText('继续输入，或按 Enter 添加筛选条件') });
         return;
       }
       if (value.trim()) {
@@ -416,7 +418,7 @@ export function bindUI() {
   const normalizedFilterValue = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();
   const addSearchFilter = async candidate => {
     const parsed = parseSearchFilter(candidate);
-    if (!parsed.filter) throw new Error(parsed.issues[0]?.message || '筛选条件无效');
+    if (!parsed.filter) throw new Error(parsed.issues[0]?.message || uiText('筛选条件无效'));
     const nextFilter = parsed.filter;
     const serialized = serializeSearchFilter(nextFilter);
     let values = [...requestedSearch().searchFilterValues];
@@ -430,7 +432,7 @@ export function bindUI() {
         && item.filter.field === nextFilter.field
         && item.filter.op !== nextFilter.op
         && normalizedFilterValue(item.filter.value) === normalizedFilterValue(nextFilter.value));
-      if (conflict) throw new Error('同一个条件不能同时包含和排除');
+      if (conflict) throw new Error(uiText('同一个条件不能同时包含和排除'));
     }
     values.push(serialized);
     await applySearchConditions({ filterValues: values });
@@ -545,14 +547,18 @@ export function bindUI() {
     document.documentElement.style.colorScheme = d ? 'dark' : 'light';   // 滚动条等原生控件跟随深浅色
     const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
     if (colorSchemeMeta) colorSchemeMeta.content = next === 'auto' ? 'light dark' : (d ? 'dark' : 'light');
-    const label = d ? '切换浅色模式' : '切换深色模式';
+    const label = uiText(d ? '切换浅色模式' : '切换深色模式');
     if (!themeBtn.querySelector('.theme-morph')) themeBtn.innerHTML = themeMorphIcon();
     themeBtn.setAttribute('aria-label', label);
     if (themeMenuBtn) {
       // 只换文字、不重建图标，变形过渡才接得上；还没建过（或节点不全）就整块写一次
       const text = themeMenuBtn.querySelector('.theme-morph') && themeMenuBtn.querySelector('b');
       if (text) text.textContent = label;
-      else themeMenuBtn.innerHTML = `${themeMorphIcon()}<span><b>${label}</b></span>`;
+      else {
+        themeMenuBtn.innerHTML = `${themeMorphIcon()}<span><b></b></span>`;
+        const caption = themeMenuBtn.querySelector('b');
+        if (caption) caption.textContent = label;
+      }
     }
     for (const b of document.querySelectorAll('#darkModeControl [data-dark-mode]'))
       b.setAttribute('aria-pressed', b.dataset.darkMode === darkMode ? 'true' : 'false');
@@ -613,7 +619,7 @@ export function bindUI() {
   });
   for (const b of document.querySelectorAll('#darkModeControl [data-dark-mode]')) {
     b.onclick = () => {
-      if (withInstantThemeLock(() => applyTheme(b.dataset.darkMode))) toast(`深浅色：${DARK_MODES.find(m => m.id === darkMode).name}`);
+      if (withInstantThemeLock(() => applyTheme(b.dataset.darkMode))) toast(uiMsg('深浅色：{0}', uiText(DARK_MODES.find(m => m.id === darkMode).name)));
     };
   }
 
@@ -629,7 +635,7 @@ export function bindUI() {
     return t;
   };
   for (const b of document.querySelectorAll('#themeControl [data-theme]'))
-    b.onclick = () => { const selected = withInstantThemeLock(() => applySkin(b.dataset.theme)); if (selected) toast(`界面风格：${selected.name}`); };
+    b.onclick = () => { const selected = withInstantThemeLock(() => applySkin(b.dataset.theme)); if (selected) toast(uiMsg('界面风格：{0}', uiText(selected.name))); };
   applySkin(readPreference(THEME_STORAGE_KEY, DEFAULT_THEME), { persist: false });
 
   /* 界面字体（换嗓子）：与配色、深浅色同样正交；默认=不加类。
@@ -644,7 +650,7 @@ export function bindUI() {
     return f;
   };
   for (const b of document.querySelectorAll('#fontControl [data-font]'))
-    b.onclick = () => { const selected = applyFont(b.dataset.font); if (selected) toast(`站内字体：${selected.name}`); };
+    b.onclick = () => { const selected = applyFont(b.dataset.font); if (selected) toast(uiMsg('站内字体：{0}', uiText(selected.name))); };
   applyFont(readPreference(FONT_STORAGE_KEY, ''), { persist: false });
 
   /* SD 复制模式：设置里的开关 + 顶栏常驻角标（开着才显示，点角标可关），状态存 localStorage */
@@ -804,7 +810,7 @@ export function bindUI() {
   const aboutSub = $('#aboutMenuSub');
   const version = pageVersion();
   if (aboutSub && version) {
-    aboutSub.textContent = `网页版本 ${version}`;
+    aboutSub.textContent = uiText('网页版本 {version}').replace('{version}', version);
     aboutSub.classList.add('more-version');
   }
   // 账号卡（≤900px 出现在菜单顶部）里的按钮也参与上下键切换。
@@ -819,6 +825,7 @@ export function bindUI() {
   };
   const openMoreDirect = ({ focus = false } = {}) => {
     closeBannerAbout();
+    openUiSection(moreMenu);
     moreMenu.hidden = false;
     moreBtn.classList.add('open');
     moreBtn.setAttribute('aria-expanded', 'true');
@@ -1039,7 +1046,7 @@ export function bindUI() {
     refreshContentAccess({ revoked: !state.allowNsfw });
     // 刚开启：词条详情里的社区返图按新的可见范围重查（收回时 refreshLightboxAccess 已经清过）。
     if (state.allowNsfw) document.dispatchEvent(new CustomEvent('community:detail-access', { detail: { granted: true } }));
-    if (announce) toast(state.allowNsfw ? 'NSFW 法典已解锁' : 'NSFW 法典已锁定');
+    if (announce) toast(state.allowNsfw ? uiText('NSFW 法典已解锁') : uiText('NSFW 法典已锁定'));
     return true;
   };
   // 社区绘集的 NSFW 区、投稿选区等处要求先开 NSFW：确认后接着做原来那一步。
@@ -1086,19 +1093,19 @@ export function bindUI() {
   const r18gMask = $('#r18gConfirm');
   const R18G_STEPS = [
     {
-      title: '⚠ 重口 / R18G 内容警告',
-      text: '即将开启「R18G / 重口」内容。它与普通 R18 不同，包含血腥、暴力、猎奇等极端画面，多数人会感到强烈不适。',
-      next: '我已年满 18 岁，继续',
+      title: uiText('⚠ 重口 / R18G 内容警告'),
+      text: uiText('即将开启「R18G / 重口」内容。它与普通 R18 不同，包含血腥、暴力、猎奇等极端画面，多数人会感到强烈不适。'),
+      next: uiText('我已年满 18 岁，继续'),
     },
     {
-      title: '⚠⚠ 第二次确认：可能引起强烈不适',
-      text: '内容包括杀害、肢解、人棍、刑罚、内脏、排泄物等极端猎奇画面，可能引起恶心或长期的心理不适。能接受 R18 不代表能接受这些。',
-      next: '我已了解，继续',
+      title: uiText('⚠⚠ 第二次确认：可能引起强烈不适'),
+      text: uiText('内容包括杀害、肢解、人棍、刑罚、内脏、排泄物等极端猎奇画面，可能引起恶心或长期的心理不适。能接受 R18 不代表能接受这些。'),
+      next: uiText('我已了解，继续'),
     },
     {
-      title: '⚠⚠⚠ 最后确认',
-      text: '这类内容不以娱乐为目的。开启即表示你自愿观看并自行承担后果，与本站及法典作者无关。',
-      next: '确认开启',
+      title: uiText('⚠⚠⚠ 最后确认'),
+      text: uiText('这类内容不以娱乐为目的。开启即表示你自愿观看并自行承担后果，与本站及法典作者无关。'),
+      next: uiText('确认开启'),
     },
   ];
   let r18gStep = 0;
@@ -1111,7 +1118,7 @@ export function bindUI() {
     if (titleEl) titleEl.textContent = s.title;
     if (textEl) textEl.textContent = s.text;
     if (nextBtn) nextBtn.textContent = s.next;
-    if (backBtn) backBtn.textContent = r18gStep === 0 ? '退出' : '上一步';
+    if (backBtn) backBtn.textContent = r18gStep === 0 ? uiText('退出') : uiText('上一步');
   };
   const openR18gConfirm = () => { r18gStep = 0; renderR18gStep(); openMask(r18gMask, r18gToggle); };
   const cancelR18gConfirm = () => { if (r18gToggle) r18gToggle.checked = false; closeMask(r18gMask); };
@@ -1128,7 +1135,7 @@ export function bindUI() {
     if (!state.allowR18g) clearRestrictedPaths();
     // 本来就关着（如别的标签页开 NSFW 时补读 R18G）不算撤权，不清场。
     if (refresh) refreshContentAccess({ revoked: wasAllowed && !state.allowR18g });
-    if (announce) toast(state.allowR18g ? '已开启 R18G / 重口' : 'R18G / 重口内容已隐藏');
+    if (announce) toast(state.allowR18g ? uiText('已开启 R18G / 重口') : uiText('R18G / 重口内容已隐藏'));
     return true;
   };
   const updateR18gToggleState = () => {
@@ -1141,7 +1148,7 @@ export function bindUI() {
   if (r18gToggle) {
     r18gToggle.checked = state.allowR18g;
     r18gToggle.onchange = e => {
-      if (!state.allowNsfw) { e.target.checked = false; toast('先开启「显示 NSFW 内容」', '!'); return; }
+      if (!state.allowNsfw) { e.target.checked = false; toast(uiText('先开启「显示 NSFW 内容」'), '!'); return; }
       if (e.target.checked) {
         e.target.checked = false;
         openR18gConfirm();
@@ -1262,7 +1269,7 @@ export function bindUI() {
     const resetGroupCopyBtn = () => {
       clearTimeout(groupCopyTimer);
       groupCopyTimer = 0;
-      if (groupCopyBtn) groupCopyBtn.textContent = '复制群号';
+      if (groupCopyBtn) groupCopyBtn.textContent = uiText('复制群号');
     };
     const activeGroup = () => (
       document.body?.classList.contains('local-edition') ? null : normalizeAboutGroup(state.about?.group)
@@ -1291,12 +1298,12 @@ export function bindUI() {
       const result = await writeClipboardText(number);
       if (result.ok) {
         clearTimeout(groupCopyTimer);
-        groupCopyBtn.textContent = '已复制';
+        groupCopyBtn.textContent = uiText('已复制');
         groupCopyTimer = setTimeout(() => {
           groupCopyTimer = 0;
-          groupCopyBtn.textContent = '复制群号';
+          groupCopyBtn.textContent = uiText('复制群号');
         }, 1800);
-        toast(`已复制群号：${number}`);
+        toast(uiMsg('已复制群号：{0}', number));
       } else if (!result.blocked) {
         showClipboardFallback(number, { trigger: groupCopyBtn });
       }

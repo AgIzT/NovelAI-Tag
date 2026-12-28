@@ -1,9 +1,11 @@
 <script setup>
-import { computed, ref, shallowRef } from 'vue';
+import { panelLanguage } from '../panel-language.js';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { toast } from '@site/app/feedback.js';
 import { useAccount } from './context.js';
 import ActionButton from './ActionButton.vue';
 
+const { uiText, uiMsg } = panelLanguage('account');
 const props = defineProps({ preview: Object, account: Object });
 const { account } = props;
 const preview = shallowRef(props.preview);
@@ -11,6 +13,11 @@ const host = useAccount();
 const { model } = host;
 const mode = ref('merge'), working = ref(false), error = ref('');
 const cloud = computed(() => mode.value === 'cloud');
+// 手机底栏可见时，覆盖后果可能在滚动区域外。仅在主动选择覆盖时露出说明，保留单选框焦点。
+const warning = ref(null);
+watch(cloud, selected => {
+  if (selected) warning.value?.scrollIntoView({ block: 'nearest' });
+}, { flush: 'post' });
 const capacity = computed(() => cloud.value ? preview.value.cloudError : preview.value.mergeError);
 const percent = computed(() => {
   const progress = model.value.status.progress;
@@ -33,10 +40,10 @@ async function confirm() {
         if (status.error?.code === 'LONG_NOTE') toast(status.error.message, '!');
         return;
       }
-      throw Error(status.error?.message || '同步没完成，重试一次');
+      throw Error(status.error?.message || uiText('同步没完成，重试一次'));
     }
     host.close();
-    toast(cloud.value ? '已用云端收藏覆盖本机' : '已完成合并并开启云端同步');
+    toast(cloud.value ? uiText('已用云端收藏覆盖本机') : uiText('已完成合并并开启云端同步'));
   } catch (failure) {
     if (host.current() && account.current()) {
       if (failure.code === 'REPLACE_PLAN_CHANGED') preview.value = failure.preview;
@@ -51,45 +58,45 @@ async function confirm() {
 
 <template>
   <header class="acct-modal-head">
-    <div><h2 id="accountMergeTitle">合并本机与云端收藏</h2><p>账号 <b>{{ model.email }}</b> 的云端与当前浏览器都有收藏，选择同步方式。</p></div>
-    <button class="acct-modal-close ui-press" type="button" aria-label="稍后处理" data-dialog-close :disabled="working" @click="host.close">×</button>
+    <div><h2 id="accountMergeTitle">{{ uiText('合并本机与云端收藏') }}</h2><p>{{ uiText('账号') }} <b>{{ model.email }}</b> {{ uiText('的云端与当前浏览器都有收藏，选择同步方式。') }}</p></div>
+    <button class="acct-modal-close ui-press" type="button" :aria-label="uiText('稍后处理')" data-dialog-close :disabled="working" @click="host.close">×</button>
   </header>
   <div class="acct-modal-body">
     <dl class="merge-stats">
-      <div class="merge-stat"><dt>当前浏览器</dt><dd>{{ preview.local }} 条</dd><small>{{ preview.localFolders }} 个收藏夹</small></div>
-      <div class="merge-stat"><dt>云端账号</dt><dd>{{ preview.cloud }} 条</dd><small>{{ preview.cloudFolders }} 个收藏夹</small></div>
-      <div class="merge-stat is-result"><dt>合并后预计</dt><dd>{{ preview.merged }} 条</dd><small>{{ preview.mergedFolders }} 个夹 · 重合 {{ preview.overlap }} 条</small></div>
+      <div class="merge-stat"><dt>{{ uiText('当前浏览器') }}</dt><dd>{{ uiMsg('{0} 条', preview.local) }}</dd><small>{{ uiMsg('{0} 个收藏夹', preview.localFolders) }}</small></div>
+      <div class="merge-stat"><dt>{{ uiText('云端账号') }}</dt><dd>{{ uiMsg('{0} 条', preview.cloud) }}</dd><small>{{ uiMsg('{0} 个收藏夹', preview.cloudFolders) }}</small></div>
+      <div class="merge-stat is-result"><dt>{{ uiText('合并后预计') }}</dt><dd>{{ uiMsg('{0} 条', preview.merged) }}</dd><small>{{ uiMsg('{0} 个夹 · 重合 {1} 条', preview.mergedFolders, preview.overlap) }}</small></div>
     </dl>
-    <div class="radio-cards" role="radiogroup" aria-label="同步方式">
+    <div class="radio-cards" role="radiogroup" :aria-label="uiText('同步方式')">
       <label class="radio-card">
         <input v-model="mode" :disabled="working" type="radio" name="accountMergeMode" value="merge" />
-        <div><b>合并两端收藏</b><small>把本机收藏、备注、收藏夹和归属上传到此账号。同名夹自动合并。共用设备请先核对来源。</small></div>
+        <div><b>{{ uiText('合并两端收藏') }}</b><small>{{ uiText('把本机收藏、备注、收藏夹和归属上传到此账号。同名夹自动合并。共用设备请先核对来源。') }}</small></div>
       </label>
       <label class="radio-card">
         <input v-model="mode" :disabled="working" type="radio" name="accountMergeMode" value="cloud" />
-        <div><b>用云端覆盖本机</b><small>放弃当前浏览器里未同步的 {{ preview.localOnly }} 条收藏。</small></div>
+        <div><b>{{ uiText('用云端覆盖本机') }}</b><small>{{ uiMsg('放弃当前浏览器里未同步的 {0} 条收藏。', preview.localOnly) }}</small></div>
       </label>
     </div>
-    <p v-if="capacity" role="alert" class="inline-error">{{ cloud ? '云端收藏' : '合并后' }}{{ capacity.message }}</p>
-    <p v-else-if="!cloud && preview.longNotes" role="status">合并后有 {{ preview.longNotes }} 条超长备注仅保存在本机，收藏和归类仍会同步。</p>
-    <div class="guard-box" data-replace-warn :hidden="!cloud">
-      <b>确认放弃本机独有的 {{ preview.localOnly }} 条收藏？</b>
-      <span v-if="preview.changedNotes">另有 {{ preview.changedNotes }} 条重合收藏的本机备注将被替换。</span>
-      <span>收藏夹、归类和备注也以云端为准。建议先导出本机 JSON 备份。</span>
+    <p v-if="capacity" role="alert" class="inline-error">{{ cloud ? uiText('云端收藏') : uiText('合并后') }}{{ capacity.message }}</p>
+    <p v-else-if="!cloud && preview.longNotes" role="status">{{ uiMsg('合并后有 {0} 条超长备注仅保存在本机，收藏和归类仍会同步。', preview.longNotes) }}</p>
+    <div ref="warning" id="accountMergeWarning" class="guard-box" data-replace-warn :hidden="!cloud">
+      <b>{{ uiMsg('确认放弃本机独有的 {0} 条收藏？', preview.localOnly) }}</b>
+      <span v-if="preview.changedNotes">{{ uiMsg('另有 {0} 条重合收藏的本机备注将被替换。', preview.changedNotes) }}</span>
+      <span>{{ uiText('收藏夹、归类和备注也以云端为准。建议先导出本机 JSON 备份。') }}</span>
     </div>
     <div data-progress :hidden="!working">
-      <div class="progress-head"><span>正在分批同步收藏…</span><span data-pct>{{ percent }}%</span></div>
-      <div class="progress-track" role="progressbar" aria-label="同步进度" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="percent" data-track>
+      <div class="progress-head"><span>{{ uiText('正在分批同步收藏…') }}</span><span data-pct>{{ percent }}%</span></div>
+      <div class="progress-track" role="progressbar" :aria-label="uiText('同步进度')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="percent" data-track>
         <div class="progress-fill" data-fill :style="{ width: percent + '%' }"></div>
       </div>
     </div>
     <p class="inline-error" role="alert" data-error :hidden="!error">{{ error }}</p>
   </div>
   <footer class="acct-modal-foot">
-    <button class="panel-action is-ghost" type="button" data-export :disabled="working" @click="host.backup">先导出本机 JSON</button>
-    <ActionButton class="panel-action" :class="cloud ? 'is-danger' : 'is-primary'" data-confirm :busy="working"
+    <button class="panel-action is-ghost" type="button" data-export :disabled="working" @click="host.backup">{{ uiText('先导出本机 JSON') }}</button>
+    <ActionButton class="panel-action" :class="cloud ? 'is-danger' : 'is-primary'" data-confirm :busy="working" :aria-describedby="cloud ? 'accountMergeWarning' : undefined"
       :disabled="!!capacity" @click="confirm">
-      {{ cloud ? '确认用云端覆盖' : '合并并开启同步' }}
+      {{ cloud ? uiText('确认用云端覆盖') : uiText('合并并开启同步') }}
     </ActionButton>
   </footer>
 </template>

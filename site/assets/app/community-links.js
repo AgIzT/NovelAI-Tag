@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 /* 绘集卡片、详情和作者页统一读取当前可见的关系。收藏、搜索只带了部分稿件，
    反查时要回到公开快照，并在「社区绘集」这本书里核对个人屏蔽。 */
 import { state } from './state.js';
@@ -27,7 +28,7 @@ export function receivedWorks(creator) {
 }
 
 export function linkLabel(source) {
-  return '↩ 返图自 ' + (source.author || '匿名') + ' · 《' + source.title + '》';
+  return (uiText('↩ 返图自') + ' ') + (source.author || uiText('匿名')) + ' · 《' + source.title + '》';
 }
 
 // 来源和关联入口最多各占一行；与 community-detail.css 里的 .hub-link-row 同步。
@@ -53,8 +54,8 @@ export function paintCommunityLinks(foot, entry) {
     `<button type="button" class="hub-work-link ui-press" data-hub-${action}="${value}" title="${esc(title)}" aria-label="${esc(title)}">${esc(text)}</button>`;
   const row = html => html ? `<div class="hub-link-row">${html}</div>` : '';
   const html = row(sources.length ? button('related', esc(sources[0].communityId), linkLabel(sources[0]))
-    + (sources.length > 1 ? button('sources', id, '+' + (sources.length - 1), '查看全部 ' + sources.length + ' 个参考来源') : '') : '')
-    + row(returns.length ? button('returns', id, '返图 ' + returns.length, '查看 ' + returns.length + ' 篇返图') : '');
+    + (sources.length > 1 ? button('sources', id, '+' + (sources.length - 1), (uiText('查看全部') + ' ') + sources.length + (' ' + uiText('个参考来源'))) : '') : '')
+    + row(returns.length ? button('returns', id, (uiText('返图') + ' ') + returns.length, (uiText('查看') + ' ') + returns.length + (' ' + uiText('篇返图'))) : '');
   if (box._links !== html) {
     box.innerHTML = html;
     box._links = html;

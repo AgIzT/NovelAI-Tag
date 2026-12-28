@@ -1,3 +1,5 @@
+import { uiServiceMessage } from '../app/ui-service-message.js';
+import { t as uiText } from '../app/ui-language.js';
 import { claimAccountSubmissions } from '../app/account-client.js';
 import { submissionAccountState } from '../app/account-slots.js';
 
@@ -62,7 +64,7 @@ export function pendingClaimRecords(accountRows, receipts = ownerRecords()) {
 export async function claimOwnerRecords(records, userId, onBatch) {
   const results = [];
   for (let offset = 0; offset < records.length; offset += 50) {
-    if (submissionAccountState().user?.id !== userId) throw new Error('账号已切换，重新打开「我的投稿」后再加入。');
+    if (submissionAccountState().user?.id !== userId) throw new Error(uiText('账号已切换，重新打开「我的投稿」后再加入。'));
     const items = records.slice(offset, offset + 50).map(({id, ownerToken}) => ({id, ownerToken}));
     const batch = await claimAccountSubmissions(items, { expectedUserId: userId });
     if (lastClaimUser !== userId) { claimOutcomes.clear(); lastClaimUser = userId; }
@@ -75,7 +77,7 @@ export async function claimOwnerRecords(records, userId, onBatch) {
 }
 
 export function claimOutcomeLabel(status) {
-  return {linked:'已加入账号', other_account:'已在另一个账号下', invalid:'凭据失效'}[status] || '未加入账号';
+  return {linked:uiText('已加入账号'), other_account:uiText('已在另一个账号下'), invalid:uiText('凭据失效')}[status] || uiText('未加入账号');
 }
 
 // extra 并进请求体，例如编辑时的 { fields }。
@@ -89,7 +91,7 @@ export async function ownerAction(record, action, extra = {}, { signal } = {}) {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.ok) {
-    const error = new Error(result.error || '暂时无法查询或更新投稿，请稍后重试。');
+    const error = new Error(uiServiceMessage(result.error) || uiText('暂时无法查询或更新投稿，请稍后重试。'));
     error.code = typeof result.code === 'string' ? result.code : '';
     throw error;
   }

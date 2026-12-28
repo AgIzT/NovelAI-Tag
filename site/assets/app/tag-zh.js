@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 import { fetchDataJson } from '../data-source.js';
 import { renderHighlightedText } from './search.js';
 import { writePreference } from './preferences-storage.js';
@@ -219,18 +220,18 @@ export function toggleTagZhDetail(box) {
   name.textContent = key || box.querySelector('.tag-zh-en')?.textContent || '';
   const meaning = document.createElement('span');
   meaning.className = 'tag-zh-detail-zh';
-  meaning.textContent = zh || '暂无译名';
+  meaning.textContent = zh || uiText('暂无译名');
   const parts = [name, meaning];
   if (weight) {
     const note = document.createElement('span');
     note.className = 'tag-zh-detail-weight';
-    note.textContent = `负权重 ${formatWeight(weight)}：让画面远离这个特征`;
+    note.textContent = uiMsg('负权重 {0}：让画面远离这个特征', formatWeight(weight));
     parts.push(note);
   }
   if (source) {
     const label = document.createElement('span');
     label.className = `tag-zh-detail-src is-${source}`;
-    label.textContent = source === 'a' ? `${TAG_ZH_SOURCE_LABELS.a} · 仅供参考` : TAG_ZH_SOURCE_LABELS[source];
+    label.textContent = source === 'a' ? uiMsg('{0} · 仅供参考', TAG_ZH_SOURCE_LABELS.a) : TAG_ZH_SOURCE_LABELS[source];
     parts.push(label);
   }
   if (key && source !== 'a') {
@@ -238,7 +239,7 @@ export function toggleTagZhDetail(box) {
     link.href = danbooruWikiUrl(key);
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    link.textContent = 'Danbooru 维基';
+    link.textContent = uiText('Danbooru 维基');
     parts.push(link);
   }
   detail.replaceChildren(...parts);

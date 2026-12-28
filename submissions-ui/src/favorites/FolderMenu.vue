@@ -1,11 +1,13 @@
 <script setup>
+import { panelLanguage } from '../panel-language.js';
 import { ref } from 'vue';
 
+const { uiText } = panelLanguage('library');
 defineProps({ choose: Function });
 const items = ref([]);
 const commands = [
-  { mode: 'rename', label: '重命名收藏夹' },
-  { mode: 'delete', label: '删除收藏夹' },
+  { mode: 'rename', label: uiText('重命名收藏夹') },
+  { mode: 'delete', label: uiText('删除收藏夹') },
 ];
 
 function navigate(event, index) {

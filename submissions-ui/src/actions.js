@@ -1,11 +1,12 @@
+import { t as uiText } from '@site/app/ui-language.js';
 import { computed, nextTick, watch } from 'vue';
 import { animateUi } from '@site/app/ui-motion.js';
 import { claimOwnerRecords, ownerAction, saveOwnerRecord } from '@site/community/owner-records.js';
 import { assessEdit, draftFrom, editPayload } from './edit.js';
 
 const messages = {
-  appeal: '已请求人工复审', discard: '已放弃修改', withdraw: '已撤回投稿',
-  restore: '已恢复投稿', dismiss: '已移除投稿',
+  get appeal() { return uiText('已请求人工复审'); }, get discard() { return uiText('已放弃修改'); }, get withdraw() { return uiText('已撤回投稿'); },
+  get restore() { return uiText('已恢复投稿'); }, get dismiss() { return uiText('已移除投稿'); },
 };
 const changed = detail => document.dispatchEvent(new CustomEvent('community:owner-changed', { detail }));
 
@@ -46,7 +47,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
       if (!active(token) || request !== p.editor) return;
       if (data.status !== p.current?.status) {
         cancel();
-        notify('投稿状态变了，正在更新投稿信息', 'warn');
+        notify(uiText('投稿状态变了，正在更新投稿信息'), 'warn');
         void refreshStatus();
         return;
       }
@@ -54,7 +55,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
         const current = () => active(token) && p.drawerId === item.row.id && p.current?.status === data.status;
         const canPreview = () => !!p.current && !p.current.hidden && (!data.nsfw || p.catalog.nsfwVisible);
         if (!canPreview() || data.artworks.some(image => !image.url)) {
-          throw new Error('请先确认当前分区允许预览这篇作品');
+          throw new Error(uiText('请先确认当前分区允许预览这篇作品'));
         }
         await openEdit(trigger, {
           data, current, canPreview,
@@ -67,7 +68,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
             return current() && canPreview();
           },
           async save(payload) {
-            if (!current() || !canPreview()) throw new Error('投稿状态、账号或分区变了，这次修改没有保存。');
+            if (!current() || !canPreview()) throw new Error(uiText('投稿状态、账号或分区变了，这次修改没有保存。'));
             const { row } = item;
             invalidateRead();
             p.busy.set(row.id, 'save');
@@ -131,7 +132,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
     const op = saving ? 'edit' : action.replace(/^confirm-/, '');
     if (op === 'discard' && !sameAmendment(p.current)) {
       cancel();
-      notify('修改已更新，请重新确认', 'warn');
+      notify(uiText('修改已更新，请重新确认'), 'warn');
       return;
     }
     const fields = saving ? editPayload(editor, info.changes) : null;
@@ -160,7 +161,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
         }
       }
       const pending = op === 'withdraw' && updated.publicSyncPending;
-      notify(pending ? '撤回已受理，公开列表正在同步' : info?.success || messages[op], op === 'withdraw' ? 'warn' : 'ok');
+      notify(pending ? uiText('撤回已受理，公开列表正在同步') : info?.success || messages[op], op === 'withdraw' ? 'warn' : 'ok');
     } catch (error) {
       if (!active(token)) return;
       if (error.code === 'GONE') drop(id);
@@ -191,7 +192,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
       select(item, trigger);
       if (action === 'discard') {
         if (!item.mine?.amendmentId) {
-          notify('请刷新页面后再放弃修改', 'warn');
+          notify(uiText('请刷新页面后再放弃修改'), 'warn');
           return;
         }
         discard = { id: item.row.id, amendmentId: item.mine.amendmentId, amendmentState: item.mine.amendment.state };
@@ -217,7 +218,7 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
       await claimOwnerRecords(pending, userId, batch => {
         if (active(token)) p.report.push(...batch.map(row => ({ ...row, title: titles.get(row.id) })));
       });
-      if (active(token) && p.report.some(row => row.status === 'linked')) notify('已将本机投稿加入账号', 'ok');
+      if (active(token) && p.report.some(row => row.status === 'linked')) notify(uiText('已将本机投稿加入账号'), 'ok');
     } catch (error) {
       if (active(token)) notify(error.message, 'error');
     } finally {
@@ -234,13 +235,13 @@ export function createActions({ root, p, active, currentSession, focus, notify, 
     if (!p.current?.known || p.busy.has(p.drawerId)) return;
     if (p.editor?.data && status !== p.editor.data.status) {
       p.editor = null;
-      const retry = p.current.canEdit ? '可以点「' + p.current.editLabel + '」重新编辑。' : '';
-      notify('投稿状态变了，这次修改没有保存。' + retry, 'warn');
+      const retry = p.current.canEdit ? uiText('可以点「') + p.current.editLabel + uiText('」重新编辑。') : '';
+      notify(uiText('投稿状态变了，这次修改没有保存。') + retry, 'warn');
       void drawerFocus('edit');
     }
     if (p.confirm && ((previous && previous !== status) || (p.confirm === 'discard' && !sameAmendment(p.current)))) {
       p.confirm = '';
-      notify('投稿状态变了，请重新确认操作', 'warn');
+      notify(uiText('投稿状态变了，请重新确认操作'), 'warn');
       void focus('[data-ms-drawer-close]');
     }
   });

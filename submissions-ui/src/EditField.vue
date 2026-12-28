@@ -1,6 +1,8 @@
 <script setup>
+import { panelLanguage } from './panel-language.js';
 import { computed, inject } from 'vue';
 
+const { uiText } = panelLanguage('mine');
 const props = defineProps({
   field: { type: String, required: true }, label: { type: String, required: true },
   input: String, placeholder: String, rows: Number, errorId: String,
@@ -17,7 +19,7 @@ const count = computed(() => props.field === 'tags' ? assessment.value.changes.n
     <div class="owner-edit-head">
       <label v-if="input" :for="input">{{ label }}</label>
       <b v-else>{{ label }}</b>
-      <i class="owner-edit-mark" :data-mark="field" :hidden="!assessment.changes.fromStart.includes(field)">已修改</i>
+      <i class="owner-edit-mark" :data-mark="field" :hidden="!assessment.changes.fromStart.includes(field)">{{ uiText('已修改') }}</i>
       <span v-if="input" :data-count="field"><span class="owner-edit-count" :class="{ 'is-over': count > limit }">{{ count }}/{{ limit }}</span></span>
     </div>
     <textarea v-if="rows" :id="input" v-model="draft[field]" class="sleek-scroll" :class="{ mono: field !== 'comment' }"

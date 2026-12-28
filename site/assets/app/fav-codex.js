@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 import { state } from './state.js';
 import { fetchCodex, buildTreeFromEntries } from './data.js';
 import { readBookSelection } from './codex-parts.js';
@@ -21,9 +22,9 @@ function favoritesViewMeta() {
     id: FAVORITES_CODEX_ID,
     view: 'favorites',
     type: 'favorites-view',
-    title: '全部收藏',
+    title: uiText('全部收藏'),
     author: '',
-    version: '跨法典收藏',
+    version: uiText('跨法典收藏'),
     nsfw: false,
     aliases: [],
   };
@@ -232,7 +233,7 @@ function favoritesSnapshot(groups, results, lockedCount, missingCount) {
     dataUrl: '',
     sourceDataUrl: '',
     fallbackDataUrl: '',
-    dataStatus: '本地收藏',
+    dataStatus: uiText('本地收藏'),
     dataNotice: '',
     dataError: '',
     source: '',
@@ -277,9 +278,9 @@ export function syncFavoriteSourceStatus(view) {
     }
   }
   const notices = [];
-  if (lockedCount) notices.push(`另有 ${lockedCount} 条收藏在 NSFW 法典中，开启 NSFW 后可见`);
-  if (failedCount) notices.push(`${failedCount} 条收藏所在的法典加载失败，可在收藏页重试`);
-  if (missing) notices.push(`${missing} 条收藏的源词条已不存在`);
+  if (lockedCount) notices.push(uiMsg('另有 {0} 条收藏在 NSFW 法典中，开启 NSFW 后可见', lockedCount));
+  if (failedCount) notices.push(uiMsg('{0} 条收藏所在的法典加载失败，可在收藏页重试', failedCount));
+  if (missing) notices.push(uiMsg('{0} 条收藏的源词条已不存在', missing));
   view._favoritesFailedCount = failedCount;
   view.dataNotice = notices.join('；');
 }

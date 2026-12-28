@@ -1,3 +1,5 @@
+import { uiServiceMessage } from '../app/ui-service-message.js';
+import { t as uiText, uiMsg } from '../app/ui-language.js';
 // 套图一次成稿，逐张投稿逐篇保存回执。图片续传协议由 upload-client 处理。
 import { rememberOwnedRecord } from '../app/local-ownership.js';
 import { COMMUNITY_SUBMISSIONS_KEY } from './dialog-shared.js';
@@ -9,8 +11,8 @@ import { uploadedBody, uploadImages } from './upload-client.js';
 export function dailyReminder(todays) {
   const last = todays.at(-1);
   if (!last || last.limit !== DAILY_SUBMISSIONS.account || !todays.some(today => today.count === DAILY_SUBMISSIONS.remindAt)) return '';
-  return `今天已经投了 ${last.count} 篇，谢谢分享！为了防止刷稿，目前每个账号每天最多投 ${last.limit} 篇，撤回的也算在内。` +
-    (last.remaining ? `今天还可以投 ${last.remaining} 篇。` : '明天 0 点后可以继续投。');
+  return uiMsg('今天已经投了 {0} 篇，谢谢分享！为了防止刷稿，目前每个账号每天最多投 {1} 篇，撤回的也算在内。', last.count, last.limit) +
+    (last.remaining ? uiMsg('今天还可以投 {0} 篇。', last.remaining) : uiText('明天 0 点后可以继续投。'));
 }
 
 function saveReceipt(first, body, result, deferNotice) {
@@ -30,11 +32,11 @@ async function sendOne(p, group, common, expectedUserId, index, total, deferNoti
   const entry = split ? first : p.shared;
   const choice = split ? first.returnChoice : p.returnChoice;
   const requestKey = split ? first.requestKey : p.groupKey;
-  const retryLabel = p.actionLabel || '提交投稿';
+  const retryLabel = p.actionLabel || uiText('提交投稿');
   const frozen = split ? first.frozen : p.frozenGroup;
   const beforeSend = () => {
     if ((common.nsfw || frozen?.get('nsfw') === '1') && (!p.zoneOpen || !p.consent)) {
-      throw new Error('NSFW 区设置已变更，请核对分区后重新确认授权');
+      throw new Error(uiText('NSFW 区设置已变更，请核对分区后重新确认授权'));
     }
   };
   let body = frozen;
@@ -47,13 +49,13 @@ async function sendOne(p, group, common, expectedUserId, index, total, deferNoti
           const left = total - index;
           if (today.remaining >= left) return;
           const canGroup = !p.files.some(image => image.submitted || image.frozen);
-          throw new Error(`今天还可以投 ${today.remaining} 篇，这里有 ${left} 张。移除几张${canGroup ? '，或改成「合为套图」' : '再提交'}`);
+          throw new Error(uiMsg('今天还可以投 {0} 篇，这里有 {1} 张。移除几张{2}', today.remaining, left, canGroup ? uiText('，或改成「合为套图」') : uiText('再提交')));
         },
         onProgress: (done, count) => {
           sending = true;
           p.busyNote = split
-            ? (total > 1 ? `正在提交 ${index + 1} / ${total}` : '')
-            : (count > 1 ? `正在上传 ${done} / ${count}` : '正在上传…');
+            ? (total > 1 ? uiMsg('正在提交 {0} / {1}', index + 1, total) : '')
+            : (count > 1 ? uiMsg('正在上传 {0} / {1}', done, count) : uiText('正在上传…'));
         },
       });
     } catch (error) {
@@ -71,7 +73,7 @@ async function sendOne(p, group, common, expectedUserId, index, total, deferNoti
   try {
     beforeSend();
     const response = await fetch('/api/submit', { method: 'POST', headers: { 'Idempotency-Key': requestKey }, body })
-      .catch(() => { throw new Error(`网络中断了，点「${retryLabel}」重试`); });
+      .catch(() => { throw new Error(uiMsg('网络中断了，点「{0}」重试', retryLabel)); });
     const result = await response.json().catch(() => ({}));
     if (response.ok && result.ok && result.id) {
       for (const item of group) { item.submitted = true; item.frozen = null; item.error = ''; }
@@ -89,10 +91,10 @@ async function sendOne(p, group, common, expectedUserId, index, total, deferNoti
       p.zoneOpen = false;
       p.consent = false;
     }
-    if (result.code === 'UPLOAD_INCOMPLETE') throw new Error(`图片还没传完，点「${retryLabel}」继续上传`);
-    throw new Error(result.error || `提交没成功，点「${retryLabel}」重试`);
+    if (result.code === 'UPLOAD_INCOMPLETE') throw new Error(uiMsg('图片还没传完，点「{0}」继续上传', retryLabel));
+    throw new Error(uiServiceMessage(result.error) || uiMsg('提交没成功，点「{0}」重试', retryLabel));
   } catch (error) {
-    first.error = error.message || '网络中断，请重试';
+    first.error = error.message || uiText('网络中断，请重试');
     throw error;
   }
 }
@@ -133,7 +135,7 @@ export async function sendDraft(p, { account, nsfw, onSubmitted, onReturnFeedbac
     }
     return true;
   } catch (error) {
-    if (current === p.generation) p.error = error.message || '网络错误，点提交可重试';
+    if (current === p.generation) p.error = error.message || uiText('网络错误，点提交可重试');
     return false;
   } finally {
     p.busy = false;

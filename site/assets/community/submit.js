@@ -1,3 +1,4 @@
+import { t as uiText, uiReloadChecks } from '../app/ui-language.js';
 // 原生层负责弹窗历史、焦点与拖粘入口。Vue 在同一挂载点保留尚未提交的草稿。
 import { bindBackdropDismiss, closeMask, configureMask, isGlobalShortcutBlocked, isMaskOpen, openMask, trapFocus } from '../app/modal.js';
 import { toast } from '../app/feedback.js';
@@ -28,6 +29,7 @@ export function initSubmitDialog(options = {}) {
     visible: () => root.classList.contains('show'),
     active: () => isMaskOpen(root) && !isGlobalShortcutBlocked(null, root),
   });
+  uiReloadChecks.submission = () => view.hasPendingSubmission();
   mask = root;
   if (!root.isConnected) document.body.appendChild(root);
   configureMask(root, {
@@ -42,7 +44,7 @@ export function initSubmitDialog(options = {}) {
   });
   bindBackdropDismiss(root, () => closeSubmitDialog());
   root.addEventListener('keydown', event => {
-    if (event.isComposing || isGlobalShortcutBlocked(event, root)) return;
+    if (event.isComposing || event.keyCode === 229 || isGlobalShortcutBlocked(event, root)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       if (view.p.removing) void view.decideRemoval(false);
@@ -68,8 +70,8 @@ export function closeSubmitDialog(options = {}) {
 }
 
 export function openOwnerEditor(trigger, edit) {
-  if (SUBMIT_DISABLED || !view?.openEdit) throw new Error(SUBMIT_DISABLED_MESSAGE || '刷新页面后再编辑');
-  if (view.p.busy || view.p.parsing) throw new Error('请先等当前投稿处理完成');
+  if (SUBMIT_DISABLED || !view?.openEdit) throw new Error(SUBMIT_DISABLED_MESSAGE || uiText('刷新页面后再编辑'));
+  if (view.p.busy || view.p.parsing) throw new Error(uiText('请先等当前投稿处理完成'));
   view.openEdit(edit);
   openMask(mask, trigger);
   historyId = getManagedHistoryEntry()?.id;

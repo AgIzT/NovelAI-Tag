@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg, loadUiGroup } from './ui-language.js';
 /* 账号常驻入口、会话与收藏同步。主站初始化后加载，本地版跳过。
    登录、个人资料和账号中心首次打开时再加载 Vue，沿用主站遮罩与历史管理。 */
 import { esc } from './utils.js';
@@ -124,7 +125,7 @@ function avatarHtml(profile, { size = 'md', showDefaultIcon = true } = {}) {
 // 设置或收藏备份转入账号时直接替换顶层。先触发 history.back() 再开弹窗会让两者一起消失。
 function fromPanel(id, tab) {
   const panel = document.getElementById(id);
-  if (panel?.getAttribute('aria-busy') === 'true') { toast('请等当前操作完成后重试'); return; }
+  if (panel?.getAttribute('aria-busy') === 'true') { toast(uiText('请等当前操作完成后重试')); return; }
   const replace = !dialogs.active && topHistoryLayerId() === id;
   // 账号 → 备份 → 云端历史：下面已有账号层，只需收起备份。
   if (!replace && panel && !panel.hidden) closeMask(panel, { historyMode: dialogs.active ? 'back' : 'none' });
@@ -180,7 +181,7 @@ async function afterLogin({ user }, interactive) {
   if (hint && hint.id !== user.id) {
     hideAccountLibrary();
     clearAccountView();
-    toast('登录账号已变化，请重新打开账号面板', '!');
+    toast(uiText('登录账号已变化，请重新打开账号面板'), '!');
     return;
   }
   ++detectionRevision;
@@ -192,7 +193,7 @@ async function afterLogin({ user }, interactive) {
   ui.expired = false;
   setAvailable(true);
   renderAll();
-  toast(`已登录 ${user.emailMasked}`);
+  toast(uiMsg('已登录 {0}', user.emailMasked));
   if (submissionLogin && interactive) {
     submissionLogin.user = user;
     dialogs.close();
@@ -218,7 +219,7 @@ async function connectSync({ interactive, fromMore = false }) {
     await sync.start({ userId });
     if (!current()) return;
     const status = sync.status();
-    if (status.justSavedGuest) toast('游客收藏单独保存在本机，退出登录后可查看和导出');
+    if (status.justSavedGuest) toast(uiText('游客收藏单独保存在本机，退出登录后可查看和导出'));
     if (!interactive) return;
     if (status.state !== 'unlinked') {
       if (fromMore) closeMoreMenu({ historyMode: 'back', focusButton: true });
@@ -258,7 +259,7 @@ async function requestLogout({ current, account = captureAccountAction() } = {})
   if (!account.current() || dialogs.active !== dialog || (current && !current())) return;
   const warning = sync.status().error;
   const noteWarning = warning?.code === 'LONG_NOTE' ? warning.message : '';
-  if (!pending && !noteWarning) { await performLogout('已退出登录，账号收藏保留在本机', account); return; }
+  if (!pending && !noteWarning) { await performLogout(uiText('已退出登录，账号收藏保留在本机'), account); return; }
   if (current) return { account, pending, noteWarning };
   dialogs.open('logout', { account, pending, noteWarning, standalone: true });
 }
@@ -273,7 +274,7 @@ async function performLogout(message, account, { all = false } = {}) {
   }
   const finished = await finishLocalAccountAction(account);
   if (!finished) return false;
-  if (finished.paused) toast('已退出登录，本机收藏已暂停读写。请释放浏览器空间后刷新。', '!');
+  if (finished.paused) toast(uiText('已退出登录，本机收藏已暂停读写。请释放浏览器空间后刷新。'), '!');
   else toast(message);
   return true;
 }
@@ -329,12 +330,7 @@ function ensureAnchor() {
   anchor = document.createElement('div');
   anchor.className = 'account-anchor-wrap';
   anchor.hidden = true;
-  anchor.innerHTML = `
-    <button class="account-login-pill ui-press" type="button" data-login-pill>${ICONS.user}<span>登录</span></button>
-    <button class="account-icon-btn ui-press" type="button" aria-haspopup="dialog" aria-controls="accountPopover" aria-expanded="false" aria-label="账号与同步" title="账号与同步" data-account-btn hidden>
-      ${ICONS.user}<i class="sync-dot" aria-hidden="true"></i>
-    </button>
-    <div id="accountPopover" class="account-popover" role="dialog" aria-label="账号概览" hidden inert></div>`;
+  anchor.innerHTML = ('\n    <button class="account-login-pill ui-press" type="button" data-login-pill>' + (ICONS.user) + '<span>' + uiText('登录') + '</span></button>\n    <button class="account-icon-btn ui-press" type="button" aria-haspopup="dialog" aria-controls="accountPopover" aria-expanded="false" aria-label="' + uiText('账号与同步') + '" title="' + uiText('账号与同步') + '" data-account-btn hidden>\n      ' + (ICONS.user) + '<i class="sync-dot" aria-hidden="true"></i>\n    </button>\n    <div id="accountPopover" class="account-popover" role="dialog" aria-label="' + uiText('账号概览') + '" hidden inert></div>');
   actions.insertBefore(anchor, moreWrap || null);
   loginPill = anchor.querySelector('[data-login-pill]');
   iconButton = anchor.querySelector('[data-account-btn]');
@@ -360,7 +356,7 @@ function ensureAnchor() {
     if (action === 'sync') {
       if (target.disabled) return;
       target.disabled = true;
-      target.textContent = '同步中…';
+      target.textContent = uiText('同步中…');
       sync.syncNow().then(() => {
         if (!popover || popover.hidden) return;
         const done = currentState() === 'synced';
@@ -419,25 +415,7 @@ function syncAction(state) {
 
 function renderPopover({ flashDone = false } = {}) {
   if (!popover) return;
-  if (!popover.firstElementChild) popover.innerHTML = `
-    <div class="ap-head">
-      <div class="ap-identity">
-        <button class="ap-profile-link ui-press" type="button" data-pop="profile" title="修改头像与名称"></button>
-        <button class="ap-edit-btn ui-press" type="button" data-pop="profile" aria-label="编辑资料" title="编辑资料">${ICONS.edit}</button>
-      </div>
-      <div class="ap-sync-row">
-        <div class="ap-sync-info"></div>
-        <button class="ap-sync-btn ui-press" type="button"></button>
-      </div>
-    </div>
-    <div class="ap-list">
-      <button class="ap-item ui-press" type="button" data-pop="account">${ICONS.user}<span>我的账号</span></button>
-      <button class="ap-item ui-press" type="button" data-pop="history">${ICONS.history}<span>云端历史</span></button>
-      <button class="ap-item ui-press" type="button" data-pop="submissions" data-my-submissions-open>${ICONS.submissions}<span>我的投稿</span><em data-claim-badge${pendingClaims ? '' : ' hidden'}>${pendingClaims} 篇待认领</em></button>
-    </div>
-    <div class="ap-foot">
-      <button class="ap-item is-muted ui-press" type="button" data-pop="logout">${ICONS.logout}<span>退出登录</span></button>
-    </div>`;
+  if (!popover.firstElementChild) popover.innerHTML = ('\n    <div class="ap-head">\n      <div class="ap-identity">\n        <button class="ap-profile-link ui-press" type="button" data-pop="profile" title="' + uiText('修改头像与名称') + '"></button>\n        <button class="ap-edit-btn ui-press" type="button" data-pop="profile" aria-label="' + uiText('编辑资料') + '" title="' + uiText('编辑资料') + '">' + (ICONS.edit) + '</button>\n      </div>\n      <div class="ap-sync-row">\n        <div class="ap-sync-info"></div>\n        <button class="ap-sync-btn ui-press" type="button"></button>\n      </div>\n    </div>\n    <div class="ap-list">\n      <button class="ap-item ui-press" type="button" data-pop="account">' + (ICONS.user) + '<span>' + uiText('我的账号') + '</span></button>\n      <button class="ap-item ui-press" type="button" data-pop="history">' + (ICONS.history) + '<span>' + uiText('云端历史') + '</span></button>\n      <button class="ap-item ui-press" type="button" data-pop="submissions" data-my-submissions-open>' + (ICONS.submissions) + '<span>' + uiText('我的投稿') + '</span><em data-claim-badge' + (pendingClaims ? '' : ' hidden') + '>' + uiMsg('{0} 篇待认领', pendingClaims) + '</em></button>\n    </div>\n    <div class="ap-foot">\n      <button class="ap-item is-muted ui-press" type="button" data-pop="logout">' + (ICONS.logout) + '<span>' + uiText('退出登录') + '</span></button>\n    </div>');
 
   const state = currentState();
   const meta = currentMeta();
@@ -447,7 +425,7 @@ function renderPopover({ flashDone = false } = {}) {
     ${avatarHtml(profile, { size: 'md' })}
     <span class="ap-id-copy">
       <span class="${id.hasCustomName || id.hasDefaultName ? 'ap-name' : 'ap-email'}">${esc(id.primary)}</span>
-      <small class="ap-id-sub">${esc([id.secondary, uidLabel() || '邮箱账号'].filter(Boolean).join(' · '))}</small>
+      <small class="ap-id-sub">${esc([id.secondary, uidLabel() || uiText('邮箱账号')].filter(Boolean).join(' · '))}</small>
     </span>`);
   popover.querySelector('.ap-sync-row').className = 'ap-sync-row is-' + matrixTone(state);
   paint(popover.querySelector('.ap-sync-info'), syncMatrixHtml(state) +
@@ -457,9 +435,9 @@ function renderPopover({ flashDone = false } = {}) {
   button.dataset.pop = syncAction(state);
   button.disabled = state === 'syncing';
   button.classList.toggle('is-done', done);
-  button.textContent = done ? '✓ 已更新' : ({
-    expired: '重新登录', unlinked: '选择', syncing: '同步中…', error: '重试',
-  }[state] || '立即同步');
+  button.textContent = done ? uiText('✓ 已更新') : ({
+    expired: uiText('重新登录'), unlinked: uiText('选择'), syncing: uiText('同步中…'), error: uiText('重试'),
+  }[state] || uiText('立即同步'));
 }
 
 function renderAnchor() {
@@ -475,7 +453,7 @@ function renderAnchor() {
     const avatarMarkup = avatarHtml(profile, { size: 'sm', showDefaultIcon: false });
     const hasVisual = Boolean(avatarMarkup);
     iconButton.classList.toggle('has-avatar', hasVisual);
-    const label = id.effectiveName ? `${id.effectiveName} · 账号与同步` : '账号与同步';
+    const label = id.effectiveName ? uiMsg('{0} · 账号与同步', id.effectiveName) : uiText('账号与同步');
     iconButton.title = label;
     iconButton.setAttribute('aria-label', label);
     const dotClass = 'sync-dot' + ({ syncing: ' is-syncing', pending: ' is-pending', unlinked: ' is-pending', error: ' is-error', expired: ' is-expired' }[state] || '');
@@ -485,7 +463,7 @@ function renderAnchor() {
     closePopover();
     popover.replaceChildren();
     paint(iconButton, ICONS.user + '<i class="sync-dot" aria-hidden="true"></i>');
-    iconButton.title = '账号与同步';
+    iconButton.title = uiText('账号与同步');
     iconButton.setAttribute('aria-label', iconButton.title);
     iconButton.classList.remove('has-avatar');
   } else if (!popover.hidden) renderPopover();
@@ -502,7 +480,7 @@ function ensureMoreGroup() {
   moreGroup = document.createElement('div');
   moreGroup.className = 'more-group more-group-account';
   moreGroup.setAttribute('role', 'group');
-  moreGroup.setAttribute('aria-label', '账号');
+  moreGroup.setAttribute('aria-label', uiText('账号'));
   moreGroup.hidden = true;
   menu.prepend(moreGroup);
   moreGroup.addEventListener('click', event => {
@@ -526,32 +504,12 @@ function renderMoreGroup() {
   if (!ui.available) return;
   if (!ui.user && !ui.expired) {
     if (moreGroup.querySelector('[data-more="login"]')) return;
-    moreGroup.innerHTML = `
-      <div class="more-account-card">
-        <div class="more-account-card-top"><b class="is-plain">账号与云同步</b></div>
-        <small>登录后同步收藏与管理投稿。</small>
-        <div class="more-account-card-actions is-single"><button class="panel-action is-primary is-sm" type="button" data-more="login">登录</button></div>
-      </div>`;
+    moreGroup.innerHTML = ('\n      <div class="more-account-card">\n        <div class="more-account-card-top"><b class="is-plain">' + uiText('账号与云同步') + '</b></div>\n        <small>' + uiText('登录后同步收藏与管理投稿。') + '</small>\n        <div class="more-account-card-actions is-single"><button class="panel-action is-primary is-sm" type="button" data-more="login">' + uiText('登录') + '</button></div>\n      </div>');
     return;
   }
   const state = currentState();
   const meta = currentMeta();
-  if (!moreGroup.querySelector('.more-account-id')) moreGroup.innerHTML = `
-    <div class="more-account-card">
-      <div class="more-account-card-top">
-        <button class="more-account-id ui-press" type="button" data-more="profile" title="修改头像与名称"></button>
-        <span class="ap-tag"></span>
-      </div>
-      <div class="more-account-sync">
-        <span class="more-account-card-state"></span>
-        <button class="more-account-sync-btn ui-press" type="button"></button>
-      </div>
-      <small></small>
-      <div class="more-account-card-actions">
-        <button class="panel-action is-sm" type="button" data-more="account">我的账号</button>
-        <button class="panel-action is-sm" type="button" data-more="submissions" data-my-submissions-open>我的投稿<span data-claim-badge${pendingClaims ? '' : ' hidden'}>${pendingClaims} 篇待认领</span></button>
-      </div>
-    </div>`;
+  if (!moreGroup.querySelector('.more-account-id')) moreGroup.innerHTML = ('\n    <div class="more-account-card">\n      <div class="more-account-card-top">\n        <button class="more-account-id ui-press" type="button" data-more="profile" title="' + uiText('修改头像与名称') + '"></button>\n        <span class="ap-tag"></span>\n      </div>\n      <div class="more-account-sync">\n        <span class="more-account-card-state"></span>\n        <button class="more-account-sync-btn ui-press" type="button"></button>\n      </div>\n      <small></small>\n      <div class="more-account-card-actions">\n        <button class="panel-action is-sm" type="button" data-more="account">' + uiText('我的账号') + '</button>\n        <button class="panel-action is-sm" type="button" data-more="submissions" data-my-submissions-open>' + uiText('我的投稿') + '<span data-claim-badge' + (pendingClaims ? '' : ' hidden') + '>' + uiMsg('{0} 篇待认领', pendingClaims) + '</span></button>\n      </div>\n    </div>');
   const profile = activeProfile();
   const id = displayIdentity(profile, emailMasked());
   paint(moreGroup.querySelector('.more-account-id'), `
@@ -569,7 +527,7 @@ function renderMoreGroup() {
   const button = moreGroup.querySelector('.more-account-sync-btn');
   button.dataset.more = syncAction(state);
   button.classList.toggle('is-primary', button.dataset.more !== 'sync');
-  button.textContent = ({ expired: '重登', unlinked: '合并', error: '重试' })[state] || '同步';
+  button.textContent = ({ expired: uiText('重登'), unlinked: uiText('合并'), error: uiText('重试') })[state] || uiText('同步');
   moreGroup.querySelector('.more-account-card > small').textContent = meta.sub;
 }
 
@@ -597,7 +555,7 @@ function renderSlot(el) {
     if (!show) return;
     const meta = currentMeta();
     el.className = `sync-pill ui-press ${meta.pillClass}`;
-    el.dataset.compactLabel = state === 'guest' ? '未同步' : meta.title;
+    el.dataset.compactLabel = state === 'guest' ? uiText('未同步') : meta.title;
     el.setAttribute('aria-label', meta.pillText);
     el.title = meta.pillText;
     el.innerHTML = `${meta.loader ? '<span class="ui-loader" aria-hidden="true"></span>' : microMatrixHtml(state)}<span>${esc(meta.pillText)}</span>`;
@@ -612,27 +570,16 @@ function renderSlot(el) {
     // 登录后由收藏页顶部的同步按钮显示实际状态。
     el.hidden = Boolean(show && ui.user);
     el.textContent = !show ? el.dataset.accountFallback || ''
-      : ui.user ? '' : '未登录时收藏保存在当前浏览器。登录后可跨设备同步收藏。';
+      : ui.user ? '' : uiText('未登录时收藏保存在当前浏览器。登录后可跨设备同步收藏。');
   } else if (name === 'backup-cloud') {
     el.hidden = !show;
     if (!show) return;
     const meta = currentMeta();
     const tone = matrixTone(ui.user ? state : 'guest');
     const id = displayIdentity(activeProfile(), emailMasked());
-    if (!paint(el, `
-      <section class="acct-slot-bar is-${tone}">
-        <div class="acct-slot-lead">
-          ${syncMatrixHtml(ui.user ? state : 'guest')}
-          <div class="acct-slot-copy">
-            <h3>账号云端同步</h3>
-            <p>${ui.user ? `${esc(id.primary)} · ${esc(meta.title)}（${esc(meta.sub)}）` : '登录后可跨设备同步收藏。'}</p>
-            ${ui.user && status.guestSaved ? '<p>这里只备份当前账号。游客收藏单独保存在本机，退出登录后可查看和导出。</p>' : ''}
-          </div>
-        </div>
-        ${ui.user
-          ? '<button class="panel-action is-sm" type="button" data-backup-history>查看云端历史</button>'
-          : '<button class="panel-action is-primary is-sm" type="button" data-backup-login>登录同步</button>'}
-      </section>`)) return;
+    if (!paint(el, ('\n      <section class="acct-slot-bar is-' + (tone) + '">\n        <div class="acct-slot-lead">\n          ' + (syncMatrixHtml(ui.user ? state : 'guest')) + '\n          <div class="acct-slot-copy">\n            <h3>' + uiText('账号云端同步') + '</h3>\n            <p>' + (ui.user ? `${esc(id.primary)} · ${esc(meta.title)}（${esc(meta.sub)}）` : uiText('登录后可跨设备同步收藏。')) + '</p>\n            ' + (ui.user && status.guestSaved ? ('<p>' + uiText('这里只备份当前账号。游客收藏单独保存在本机，退出登录后可查看和导出。') + '</p>') : '') + '\n          </div>\n        </div>\n        ' + (ui.user
+          ? ('<button class="panel-action is-sm" type="button" data-backup-history>' + uiText('查看云端历史') + '</button>')
+          : ('<button class="panel-action is-primary is-sm" type="button" data-backup-login>' + uiText('登录同步') + '</button>')) + '\n      </section>'))) return;
     el.querySelector('[data-backup-history]')?.addEventListener('click', () => fromPanel('favoritesBackupPanel', 'history'));
     el.querySelector('[data-backup-login]')?.addEventListener('click', () => fromPanel('favoritesBackupPanel'));
   } else if (name === 'settings-summary') {
@@ -651,11 +598,11 @@ function renderSlot(el) {
         <div class="acct-slot-lead">
           ${leadVisual}
           <div class="acct-slot-copy">
-            <h3${signedIn && !id.hasCustomName && !id.hasDefaultName ? ' class="is-mono"' : ''}>${signedIn ? esc(id.primary) : '登录账号'}</h3>
-            <p>${signedIn ? `${uidLabel() ? esc(uidLabel()) + ' · ' : ''}${esc(meta.title)} · ${esc(meta.sub)}` : '跨设备同步收藏与管理共创投稿'}</p>
+            <h3${signedIn && !id.hasCustomName && !id.hasDefaultName ? ' class="is-mono"' : ''}>${signedIn ? esc(id.primary) : uiText('登录账号')}</h3>
+            <p>${signedIn ? `${uidLabel() ? esc(uidLabel()) + ' · ' : ''}${esc(meta.title)} · ${esc(meta.sub)}` : uiText('跨设备同步收藏与管理共创投稿')}</p>
           </div>
         </div>
-        <button class="panel-action is-sm${signedIn ? '' : ' is-primary'}" type="button" data-settings-account>${signedIn ? '管理' : '登录'}</button>
+        <button class="panel-action is-sm${signedIn ? '' : ' is-primary'}" type="button" data-settings-account>${signedIn ? uiText('管理') : uiText('登录')}</button>
       </div>`)) return;
     el.querySelector('[data-settings-account]').addEventListener('click', () => fromPanel('settings', 'overview'));
   } else if (name === 'settings-note') {
@@ -688,7 +635,7 @@ async function refreshClaimCount() {
   pendingClaims = count;
   for (const badge of document.querySelectorAll('[data-claim-badge]')) {
     badge.hidden = !count;
-    badge.textContent = `${count} 篇待认领`;
+    badge.textContent = uiMsg('{0} 篇待认领', count);
   }
 }
 
@@ -714,6 +661,7 @@ function idle() {
 }
 
 async function restoreUser(user) {
+  void loadUiGroup('account');
   if (ui.user && ui.user.id !== user.id) clearAccountView();
   ui.user = user;
   ui.verified = true;
@@ -736,7 +684,12 @@ async function restoreGuest(expired) {
 async function detect({ passive = false } = {}) {
   const revision = ++detectionRevision;
   const hint = readAccountHint();
-  if (hint) { ui.lastEmail = hint.emailMasked || ''; ui.lastUid = hint.uid ?? null; }
+  if (hint) {
+    // 恢复会话时就可能显示云同步错误。无需等账号面板打开，也不阻塞同步。
+    void loadUiGroup('account');
+    ui.lastEmail = hint.emailMasked || '';
+    ui.lastUid = hint.uid ?? null;
+  }
   const initialUser = ui.user;
   let cached = null;
   try { cached = sessionStorage.getItem(AVAILABLE_KEY); } catch {}

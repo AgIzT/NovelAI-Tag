@@ -1,6 +1,7 @@
 /* 执行真实 compose 保存动作；仅替换 DOM/editor/排队提交，控制等待期间的输入。 */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { t as uiText, uiMsg } from '../site/assets/app/ui-language.js';
 import * as v4 from '../site/assets/app/tag-relay-v4.js';
 
 const source = fs.readFileSync(new URL('../site/assets/app/tag-relay-compose.js', import.meta.url), 'utf8')
@@ -34,7 +35,7 @@ function fixture({ issue = 'conflict', globalIssue = null, localRevision = 0, co
     getSession() { return { channel: 'positive', ...session }; },
     getChannelTokens() { return deps.tokens(session.positive.text); },
   };
-  const deps = {
+  const deps = { uiText, uiMsg,
     ...v4, state: { codex: null }, toast() {}, getRelayStorageIssue: () => storageIssue,
     initializeRelay: async () => { initializations += 1; return { ok: storageIssue !== 'rollback' }; },
     window: { location: { reload() { reloads += 1; } }, addEventListener(type, handler) { windowHandlers.set(type, handler); } },

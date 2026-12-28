@@ -1,3 +1,4 @@
+import { uiLocale, t as uiText, uiMsg } from './ui-language.js';
 import { state, RECENT_ENTRY_LIMIT, RECENT_STORAGE_KEY, LAST_BROWSE_STORAGE_KEY } from './state.js';
 import { readPreference } from './preferences-storage.js';
 import { $, safeJsonParse, updateSearchClear, updateScrollProgress } from './utils.js';
@@ -40,9 +41,9 @@ function normalizeHistoryPath(value) {
 
 function snapshotSearchDesc(snapshot) {
   const q = String(snapshot?.q || '').trim();
-  if (q) return `搜索 “${q}”`;
+  if (q) return uiMsg('搜索 “{0}”', q);
   const count = searchFilterValues(snapshot).length;
-  return count ? `筛选 ${count} 项` : '';
+  return count ? uiMsg('筛选 {0} 项', count) : '';
 }
 
 function isHistoryNsfw(item) {
@@ -287,9 +288,9 @@ window.addEventListener?.('pagehide', checkpointBrowseState);
    shortContext 用选择器短标题，给卡片里要和路径挤一行的场合。 */
 export function browsePlace(snapshot) {
   const detailOf = () => (hasActiveSearchRoute(snapshot) ? snapshotSearchDesc(snapshot) : (snapshot.path?.length ? snapshot.path.join(' › ') : ''));
-  if (snapshot.favoritesView) return { context: '全部收藏', shortContext: '全部收藏', detail: detailOf() };
+  if (snapshot.favoritesView) return { context: uiText('全部收藏'), shortContext: uiText('全部收藏'), detail: detailOf() };
   if (snapshot.siteSearchView || (snapshot.searchScope === 'site' && hasActiveSearchRoute(snapshot))) {
-    return { context: '全站搜索', shortContext: '全站搜索', detail: detailOf() };
+    return { context: uiText('全站搜索'), shortContext: uiText('全站搜索'), detail: detailOf() };
   }
   const meta = findCodexMeta(snapshot.codexId) || {};
   const requested = requestedUpdateFilter(snapshot);
@@ -303,10 +304,10 @@ export function browsePlace(snapshot) {
 }
 
 export function browseDesc(snapshot) {
-  if (!snapshot) return '暂无可恢复的位置';
+  if (!snapshot) return uiText('暂无可恢复的位置');
   const locked = isHistoryItemLocked(snapshot);
-  if (locked === 'r18g') return '上次位置包含 R18G / 重口内容，已隐藏';
-  if (locked === 'nsfw') return '上次位置包含限制级内容，已隐藏';
+  if (locked === 'r18g') return uiText('上次位置包含 R18G / 重口内容，已隐藏');
+  if (locked === 'nsfw') return uiText('上次位置包含限制级内容，已隐藏');
   const { context, detail } = browsePlace(snapshot);
   return `${context} · ${detail || formatRecentTime(snapshot.at)}`;
 }
@@ -329,11 +330,11 @@ export function formatRecentTime(ts) {
   const minute = 60 * 1000;
   const hour = 60 * minute;
   const day = 24 * hour;
-  if (diff < minute) return '刚刚';
-  if (diff < hour) return `${Math.floor(diff / minute)} 分钟前`;
-  if (diff < day) return `${Math.floor(diff / hour)} 小时前`;
-  if (diff < 7 * day) return `${Math.floor(diff / day)} 天前`;
-  return new Date(Number(ts)).toLocaleDateString('zh-CN');
+  if (diff < minute) return uiText('刚刚');
+  if (diff < hour) return uiMsg('{0} 分钟前', Math.floor(diff / minute));
+  if (diff < day) return uiMsg('{0} 小时前', Math.floor(diff / hour));
+  if (diff < 7 * day) return uiMsg('{0} 天前', Math.floor(diff / day));
+  return new Date(Number(ts)).toLocaleDateString(uiLocale());
 }
 
 let recentSources;
@@ -394,12 +395,12 @@ export function renderHistoryPanel({ opening = false } = {}) {
   if (!recentEntries.length) {
     const empty = document.createElement('div');
     empty.className = 'recent-empty';
-    if (!checked.length) empty.textContent = '最近还没有打开过词条。点卡片放大图或复制词条后，这里会自动记录。';
-    else if (pending) empty.textContent = '正在检查最近记录…';
-    else if (failed) empty.textContent = '部分记录加载失败，重新打开此面板可重试。';
-    else if (checked.every(item => item.visibility === 'blocked')) empty.textContent = '最近记录已被屏蔽，可在「更多」的「屏蔽管理」里查看清单。';
-    else if (checked.every(item => item.visibility === 'restricted')) empty.textContent = '最近记录中只有当前已隐藏的限制级内容。开启对应内容权限后可查看。';
-    else empty.textContent = '最近的记录已不可用或被隐藏。';
+    if (!checked.length) empty.textContent = uiText('最近还没有打开过词条。点卡片放大图或复制词条后，这里会自动记录。');
+    else if (pending) empty.textContent = uiText('正在检查最近记录…');
+    else if (failed) empty.textContent = uiText('部分记录加载失败，重新打开此面板可重试。');
+    else if (checked.every(item => item.visibility === 'blocked')) empty.textContent = uiText('最近记录已被屏蔽，可在「更多」的「屏蔽管理」里查看清单。');
+    else if (checked.every(item => item.visibility === 'restricted')) empty.textContent = uiText('最近记录中只有当前已隐藏的限制级内容。开启对应内容权限后可查看。');
+    else empty.textContent = uiText('最近的记录已不可用或被隐藏。');
     list.appendChild(empty);
     return;
   }
@@ -444,7 +445,7 @@ export function renderHistoryPanel({ opening = false } = {}) {
   if (pending || failed) {
     const notice = document.createElement('p');
     notice.className = 'recent-empty';
-    notice.textContent = pending ? '正在检查其余记录…' : '部分记录加载失败，重新打开此面板可重试。';
+    notice.textContent = pending ? uiText('正在检查其余记录…') : uiText('部分记录加载失败，重新打开此面板可重试。');
     list.appendChild(notice);
   }
 }
@@ -605,7 +606,7 @@ export async function resumeLastBrowse(options = {}) {
   if (!snapshot.entryId) {
     restoreBrowseScroll(snapshot.scrollY);
   }
-  toast('已恢复上次浏览位置');
+  toast(uiText('已恢复上次浏览位置'));
 }
 
 export async function openRecentEntry(item, options = {}) {

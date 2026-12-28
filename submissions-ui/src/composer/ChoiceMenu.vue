@@ -1,7 +1,9 @@
 <script setup>
+import { panelLanguage } from '../panel-language.js';
 import { computed, inject, nextTick, ref, useId, watch } from 'vue';
 import { bindOutsideDismiss } from '@site/app/modal.js';
 
+const { uiText } = panelLanguage('compose');
 defineOptions({ inheritAttrs: false });
 const props = defineProps({
   label: String, value: String, placeholder: String, groups: Array, disabled: Boolean,
@@ -9,7 +11,7 @@ const props = defineProps({
 const emit = defineEmits(['choose']);
 const { p } = inject('composer');
 const id = useId(), trigger = ref(null), panel = ref(null), open = ref(false);
-const currentLabel = computed(() => props.value === '' ? '不指定' : props.value);
+const currentLabel = computed(() => props.value === '' ? uiText('不指定') : uiText(props.value));
 const options = () => [...panel.value.querySelectorAll('[role=option]')];
 
 function close(restore = false) {
@@ -90,7 +92,7 @@ watch(open, (active, _, cleanup) => {
   <div class="ui-select is-pill compose-choice">
     <button ref="trigger" v-bind="$attrs" type="button" class="ui-select-button" :class="{ 'is-empty': value == null }"
       :disabled="disabled" :value="value" aria-haspopup="listbox" :aria-expanded="open" :aria-controls="open ? id : undefined"
-      :aria-label="label + '：' + (currentLabel || '未选择，请选择')" @click="open ? close() : show()"
+      :aria-label="label + '：' + (currentLabel || uiText('未选择，请选择'))" @click="open ? close() : show()"
       @keydown.down.stop.prevent="show()" @keydown.up.stop.prevent="show(true)">
       <slot />
       <span class="ui-select-label">{{ currentLabel || placeholder }}</span>
@@ -100,17 +102,17 @@ watch(open, (active, _, cleanup) => {
       <div ref="panel" :id="id" class="ui-select-list compose-choice-menu" :class="{ 'has-groups': groups.length > 1 }"
         role="listbox" tabindex="-1" :aria-label="label" @keydown="navigate">
         <div v-if="placeholder" class="compose-choice-heading">
-          <strong>所用模型</strong>
+          <strong>{{ uiText('所用模型') }}</strong>
           <button type="button" class="ui-select-option compose-choice-empty" role="option"
             :aria-selected="value === ''" data-value="" tabindex="-1" @click="choose('')">
-            不指定<span v-if="value === ''" aria-hidden="true">✓</span>
+            {{ uiText('不指定') }}<span v-if="value === ''" aria-hidden="true">✓</span>
           </button>
         </div>
-        <div v-for="group in groups" :key="group.label" role="group" :aria-label="group.label">
-          <b v-if="groups.length > 1">{{ group.label }}</b>
+        <div v-for="group in groups" :key="group.label" role="group" :aria-label="uiText(group.label)">
+          <b v-if="groups.length > 1">{{ uiText(group.label) }}</b>
           <button v-for="item in group.items" :key="item.value" type="button" role="option" tabindex="-1"
             class="ui-select-option" :aria-selected="value === item.value" :data-value="item.value" @click="choose(item.value)">
-            <span class="ui-select-option-label">{{ item.label }}</span>
+            <span class="ui-select-option-label">{{ uiText(item.label) }}</span>
             <span v-if="value === item.value" class="ui-select-option-check" aria-hidden="true">✓</span>
           </button>
         </div>

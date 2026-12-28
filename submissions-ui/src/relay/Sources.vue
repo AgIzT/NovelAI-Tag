@@ -1,11 +1,13 @@
 <script setup>
+import { panelLanguage } from '../panel-language.js';
 import { computed, ref } from 'vue';
 
+const { uiText } = panelLanguage('relay');
 const props = defineProps({
   chips: Array, total: Number, fav: Boolean, count: String, hits: String,
   finding: Boolean, empty: String, status: String, commands: Object,
 });
-const lookupLabel = computed(() => props.finding ? '退出查找' : '查找收藏标题');
+const lookupLabel = computed(() => props.finding ? uiText('退出查找') : uiText('查找收藏标题'));
 const tabs = ref(null);
 function move(event) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -37,19 +39,19 @@ function activate(event, chip, negativeOnly = false) {
 
 <template>
   <div class="tag-relay-zone-head">
-    <span class="tag-relay-band">素材</span>
-    <div ref="tabs" class="tag-relay-source-tabs" role="tablist" aria-label="素材来源"
+    <span class="tag-relay-band">{{ uiText('素材') }}</span>
+    <div ref="tabs" class="tag-relay-source-tabs" role="tablist" :aria-label="uiText('素材来源')"
       aria-orientation="horizontal" :hidden="finding" @keydown="move">
       <span class="tag-relay-source-slider" aria-hidden="true"></span>
       <button class="ui-press" id="relaySourceTabInbox" type="button" role="tab" data-relay-source="inbox"
-        data-source-label="最近复制" :aria-selected="!fav" aria-controls="relaySourcePanel" :tabindex="fav ? -1 : 0"
-        @click="commands.select('inbox')">最近复制<span id="relayInboxCount" class="tag-relay-source-count">{{ count }}</span></button>
+        :data-source-label="uiText('最近复制')" :aria-selected="!fav" aria-controls="relaySourcePanel" :tabindex="fav ? -1 : 0"
+        @click="commands.select('inbox')">{{ uiText('最近复制') }}<span id="relayInboxCount" class="tag-relay-source-count">{{ count }}</span></button>
       <button class="ui-press" id="relaySourceTabFavorites" type="button" role="tab" data-relay-source="favorites"
-        data-source-label="收藏" :aria-selected="fav" aria-controls="relaySourcePanel" :tabindex="fav ? 0 : -1"
-        @click="commands.select('favorites')">收藏</button>
+        :data-source-label="uiText('收藏')" :aria-selected="fav" aria-controls="relaySourcePanel" :tabindex="fav ? 0 : -1"
+        @click="commands.select('favorites')">{{ uiText('收藏') }}</button>
     </div>
-    <div class="relay-favorite-find" id="relayFavoriteFind" role="search" aria-label="收藏素材" :hidden="!finding">
-      <input id="relayFavoriteQuery" type="search" placeholder="查找收藏标题" aria-label="查找收藏标题"
+    <div class="relay-favorite-find" id="relayFavoriteFind" role="search" :aria-label="uiText('收藏素材')" :hidden="!finding">
+      <input id="relayFavoriteQuery" type="search" :placeholder="uiText('查找收藏标题')" :aria-label="uiText('查找收藏标题')"
         aria-controls="relaySourceList" autocomplete="off" maxlength="120" @input="search"
         @compositionstart="composing = true" @compositionend="finishComposition" @blur="composing = false" @keydown.esc="cancelSearch">
       <span id="relayFavoriteHits" role="status" aria-live="polite">{{ hits }}</span>
@@ -58,20 +60,20 @@ function activate(event, chip, negativeOnly = false) {
       :title="lookupLabel" :aria-expanded="finding" aria-controls="relayFavoriteFind" :hidden="!fav"
       @click="commands.find(!finding)">
       <svg class="ai-ico" viewBox="0 0 24 24" aria-hidden="true" :hidden="finding || undefined"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m19.8 19.8-4.1-4.1"/></svg>
-      <span :hidden="!finding">返回</span>
+      <span :hidden="!finding">{{ uiText('返回') }}</span>
     </button>
     <div class="tag-relay-source-menu-wrap" :hidden="fav">
-      <button id="relaySourceMenuBtn" class="ui-press tag-relay-plan-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="素材操作">⋯</button>
+      <button id="relaySourceMenuBtn" class="ui-press tag-relay-plan-more" type="button" aria-haspopup="menu" aria-expanded="false" :aria-label="uiText('素材操作')">⋯</button>
       <div id="relaySourceMenu" class="tag-relay-plan-menu" role="menu" hidden>
         <button class="ui-press" id="tagRelayClear" type="button" role="menuitem" :disabled="fav || !count"
-          @click="commands.clear">清空最近复制</button>
+          @click="commands.clear">{{ uiText('清空最近复制') }}</button>
       </div>
     </div>
     <button id="relayShelfToggle" class="ui-press icon-btn relay-shelf-toggle" type="button" aria-expanded="false" aria-controls="relaySourcePanel"
-      aria-label="展开素材" title="展开素材" hidden @click="commands.toggle"><svg class="relay-disclosure-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg></button>
+      :aria-label="uiText('展开素材')" :title="uiText('展开素材')" hidden @click="commands.toggle"><svg class="relay-disclosure-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg></button>
   </div>
   <p id="relaySourceStatus" class="tag-relay-source-status" role="status" aria-live="polite">{{ status }}</p>
-  <div id="relaySourcePanel" class="tag-relay-source-panel" role="tabpanel" :aria-label="fav ? '收藏' : '最近复制'" @scroll.passive="commands.more">
+  <div id="relaySourcePanel" class="tag-relay-source-panel" role="tabpanel" :aria-label="fav ? uiText('收藏') : uiText('最近复制')" @scroll.passive="commands.more">
     <div id="relaySourceList" class="tag-relay-source-list" :hidden="!chips.length" :data-total="total"
       @scroll.passive="commands.more" @focusin="commands.more">
       <div v-for="chip in chips" :key="chip.key" v-memo="[chip]" class="tag-relay-chip" :data-relay-motion-key="chip.key"
@@ -86,10 +88,10 @@ function activate(event, chip, negativeOnly = false) {
           <span class="tag-relay-chip-name">{{ chip.title }}</span>
         </div>
         <span v-if="chip.inPlan" class="tag-relay-chip-in" aria-hidden="true">✓</span>
-        <button v-if="chip.negative" type="button" class="tag-relay-chip-negative ui-press" title="只把这条的负面提示词加入方案"
-          :aria-label="'只把' + chip.title + '的负面提示词加入方案'" @click="activate($event, chip, true)">负</button>
+        <button v-if="chip.negative" type="button" class="tag-relay-chip-negative ui-press" :title="uiText('只把这条的负面提示词加入方案')"
+          :aria-label="uiText('只把') + chip.title + uiText('的负面提示词加入方案')" @click="activate($event, chip, true)">{{ uiText('负') }}</button>
         <button v-if="!fav" type="button" class="tag-relay-chip-x ui-press"
-          :aria-label="'从最近复制移除' + chip.title" @click="commands.remove(chip.key)">×</button>
+          :aria-label="uiText('从最近复制移除') + chip.title" @click="commands.remove(chip.key)">×</button>
       </div>
     </div>
     <p id="relaySourceEmpty" class="tag-relay-zone-empty" :hidden="!empty">{{ empty }}</p>

@@ -1,3 +1,4 @@
+import * as uiLanguage from '../site/assets/app/ui-language.js';
 import { bookNavigationFixture } from './atlas-module-fixture.mjs';
 import { createSearchState } from '../site/assets/app/search-state.js';
 import { createViewNavigation } from '../site/assets/app/view-navigation.js';
@@ -11,11 +12,11 @@ const moduleUrl = source => `data:text/javascript;base64,${Buffer.from(source).t
 async function loadModule(path, dependencies, extra = '') {
   const names = new Set();
   const source = (await read(path)).replace(/^import\s*\{([\s\S]*?)\}\s*from\s*'[^']+';/gm, (_match, list) => {
-    list.split(',').map(name => name.trim()).filter(Boolean).forEach(name => names.add(name));
+    list.split(',').map(name => name.trim()).filter(Boolean).forEach(name => names.add(name.split(/\s+as\s+/).at(-1)));
     return '';
   });
   assert.doesNotMatch(source, /^import /m, `未覆盖 ${path} 的依赖形式`);
-  globalThis.__atlasAccessRuntime = dependencies;
+  globalThis.__atlasAccessRuntime = { ...uiLanguage, uiText: uiLanguage.t, ...dependencies };
   return import(moduleUrl(`const {${[...names].join(',')}} = globalThis.__atlasAccessRuntime;\n${source}\n${extra}`));
 }
 
@@ -338,7 +339,7 @@ for (const animated of [false, true]) {
 }
 
 // 反馈撤权要清上下文；在途失败不能复活回退文本或继续降级复制。
-const clipboard = await import(moduleUrl(await read('app/clipboard.js')));
+const clipboard = await import('../site/assets/app/clipboard.js');
 const messages = [];
 const ownedFeedback = [];
 let feedbackResponse = null;

@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { state } from './state.js';
 import { $ } from './utils.js';
 import { cancelSiteSearchObservation, beginSiteViewTiming } from './site-analytics.js';
@@ -84,7 +85,7 @@ export function createBookNavigation({
       if (fallback && fallback.id !== meta.id) {
         return loadCodex(fallback.id, { ...options, urlState: null, historyMode: 'replace' });
       }
-      setLoading('在设置中开启「显示 NSFW 内容」后可查看这本法典');
+      setLoading(uiText('在设置中开启「显示 NSFW 内容」后可查看这本法典'));
       return;
     }
     invalidateOrganizeRequest();
@@ -100,7 +101,7 @@ export function createBookNavigation({
     let rendered = false;
     if (timing) options = { ...options, viewTiming: timing };
     const dismiss = interactive ? showBookPending(meta, controller) : () => {};
-    const timeout = setTimeout(() => controller.abort(new DOMException('读取法典超时', 'TimeoutError')), 45000);
+    const timeout = setTimeout(() => controller.abort(new DOMException(uiText('读取法典超时'), 'TimeoutError')), 45000);
     setLoading('');
     if (!wasSwitching && !options.isCurrent) showSkeleton(seq);
     try {
@@ -157,11 +158,11 @@ export function createBookNavigation({
         if (controller.signal.aborted && controller.signal.reason?.name !== 'TimeoutError') return;
         timing?.(controller.signal.aborted || ex?.name === 'TimeoutError' ? 'timeout' : 'failed');
         if (!controller.signal.aborted) console.error(ex);
-        const message = controller.signal.aborted ? '法典加载超时' : '法典加载失败';
+        const message = controller.signal.aborted ? uiText('法典加载超时') : uiText('法典加载失败');
         if (wasSwitching) {
-          if (options.isCurrent) setLoading(message + '，请重试');
-          else toast(message + '，请重新选择', '!');
-        } else setLoading(message + '，刷新页面重试');
+          if (options.isCurrent) setLoading(message + uiText('，请重试'));
+          else toast(message + uiText('，请重新选择'), '!');
+        } else setLoading(message + uiText('，刷新页面重试'));
       }
     } finally {
       if (!rendered) {

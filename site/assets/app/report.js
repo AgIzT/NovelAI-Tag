@@ -9,6 +9,7 @@ import { cancelUiMotion } from './ui-motion.js';
 import { entryImages, imageItemUrl, thumbUrl, hasEntryImage } from './media.js';
 import { entryImageCanUseOriginal } from './original-capability.js';
 import { toastLoadFailure } from './page-version.js';
+import { labelUi, languageNotice, isKorean, t as uiText } from './ui-language.js';
 import { loadVuePanel } from './vue-panel.js';
 import { readOwnedRecords, rememberOwnedRecord } from './local-ownership.js';
 import { writeClipboardText } from './clipboard.js';
@@ -37,6 +38,37 @@ let request;
 let view;
 let progress = { phase: 'idle', items: [] };
 
+let reportWords;
+let wordsPending;
+function translator(words) {
+  return (key, args) => {
+    const label = words?.[key] || key;
+    return args ? label.replace(/\{(\w+)\}/g, (full, slot) => args[slot] ?? full) : label;
+  };
+}
+let tr = translator();
+function applyReportWords() {
+  if (!isKorean()) return;
+  const ready = globalThis.__atlasUi.report;
+  if (ready) {
+    if (ready !== reportWords) {
+      reportWords = ready;
+      tr = translator(ready);
+      labelUi($('#feedbackPanel'), '[data-report-ui]', ready);
+    }
+    return;
+  }
+  if (wordsPending) return;
+  wordsPending = globalThis.__atlasUi.load('report').then(words => {
+    wordsPending = null;
+    if (!isVisible(currentReport) || !refreshReportAccess()) return;
+    if (!words) return languageNotice();
+    applyReportWords();
+    $('#feedbackContextPreview').textContent = contextPreview(currentReport.context);
+    updateReport();
+  });
+}
+
 function prepareReport() {
   if (!request) {
     request = loadVuePanel(() => import('../community/generated/report.js'));
@@ -57,13 +89,14 @@ function isVisible(report) {
 }
 
 function updateReport() {
-  if (view && isVisible(currentReport)) view.update(currentReport.session, progress);
+  if (view && isVisible(currentReport)) view.update(currentReport.session, progress, tr);
 }
 
 // 只有原生遮罩能打开面板和写历史。慢网返回后即使脚本到达，也不能重开或抢焦点。
 async function showReport() {
   const report = currentReport;
   if (!isVisible(report) || !refreshReportAccess()) return;
+  applyReportWords();
   // 重试入口下一行就要被隐藏。先同步把焦点交给常驻按钮，不让迟到的回调抢走输入框焦点。
   if (document.activeElement === $('#feedbackLoadRetry') && !isGlobalShortcutBlocked(null, $('#feedbackPanel'))) {
     $('#feedbackClose').focus({ preventScroll: true });
@@ -77,7 +110,7 @@ async function showReport() {
     } catch (error) {
       if (!isVisible(report)) return;
       showReportState('error');
-      toastLoadFailure(error, '反馈面板加载失败，请重试');
+      toastLoadFailure(error, uiText('反馈面板加载失败，请重试'));
       return;
     }
   }
@@ -113,7 +146,10 @@ export function setupReport() {
     trapFocus(ev, mask);
   });
   document.addEventListener('pointerdown', event => {
-    if (!request && event.target.closest?.(REPORT_TRIGGERS)) prepareReport();
+    if (event.target.closest?.(REPORT_TRIGGERS)) {
+      applyReportWords();
+      if (!request) prepareReport();
+    }
   }, { passive: true });
 }
 
@@ -125,6 +161,7 @@ export function openReportDialog({ source = 'global', entry = null, imageIndex =
   currentReport = report;
   if (!refreshReportAccess()) return;
   cancelFeedbackTabMotion();
+  applyReportWords();
   const context = buildFeedbackContext({ source, entry, imageIndex, imageError });
   report.context = context;
   const form = $('#feedbackForm');
@@ -241,13 +278,13 @@ function contextPreview(context) {
     ? (findCodexMeta(entry.sourceCodexId) || { id: entry.sourceCodexId })
     : context.codex;
   const bits = [
-    `页面：${context.page.url}`,
-    `法典：${codex.title || codex.id || '未加载'}`,
+    `${tr('页面')}：${context.page.url}`,
+    `${tr('法典')}：${codex.title || codex.id || tr('未加载')}`,
   ];
   if (entry) {
-    bits.push(`词条：${entry.title || entry.id}`);
-    if (entry.path?.length) bits.push(`路径：${entry.path.join(' > ')}`);
-    if (entry.originalUrl) bits.push(`原图：${entry.originalUrl}`);
+    bits.push(`${tr('词条')}：${entry.title || entry.id}`);
+    if (entry.path?.length) bits.push(`${tr('路径')}：${entry.path.join(' > ')}`);
+    if (entry.originalUrl) bits.push(`${tr('原图')}：${entry.originalUrl}`);
   }
   return bits.join('\n');
 }
@@ -270,7 +307,7 @@ async function submitFeedback(report, { type, description, contact, honeypot }) 
     }
     if (report !== currentReport || !refreshReportAccess()) return;
     if (!res.ok || !data.ok) throw new Error(data.error || `提交失败（${res.status}）`);
-    if (isVisible(report)) toast('反馈已提交');
+    if (isVisible(report)) toast(uiText('反馈已提交'));
     return { ok: true };
   } catch (error) {
     if (report !== currentReport || !refreshReportAccess()) return;
@@ -287,14 +324,14 @@ async function copyFallbackText(report, text, trigger) {
   const result = await writeClipboardText(text, { canWrite });
   if (!canWrite() || result.blocked) return;
   if (result.ok) {
-    toast('已复制反馈文本');
+    toast(uiText('已复制反馈文本'));
     return;
   }
   const manualFallbackShown = showClipboardFallback(text, { trigger });
   toast(
     manualFallbackShown
-      ? '自动复制未成功，已打开手动复制面板'
-      : '自动复制未成功，长按或手动选中文本复制',
+      ? uiText('自动复制未成功，已打开手动复制面板')
+      : uiText('自动复制未成功，长按或手动选中文本复制'),
     '!',
   );
 }

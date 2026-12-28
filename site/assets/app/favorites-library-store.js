@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 /* 收藏库唯一写入口。视图能力与法典索引由组合根注入，禁止反向 import 视图。 */
 import { toast } from './feedback.js';
 import { createStorageCoordinator, writeStorageTransaction } from './storage-coordinator.js';
@@ -24,9 +25,9 @@ export function isQuotaError(error) {
 /* 撤销走 silent 提交，store 不会自己报错；这里按失败原因给一句能看懂的话。 */
 export function undoFailureMessage(result) {
   if (result?.error?.code === 'UNDO_CONFLICT') return result.error.message;
-  if (result?.reason === 'quota') return '撤销未完成：浏览器存储已满';
-  if (result?.reason === 'lock') return '撤销未完成：另一个标签页正在修改收藏';
-  return '撤销未完成';
+  if (result?.reason === 'quota') return uiText('撤销未完成：浏览器存储已满');
+  if (result?.reason === 'lock') return uiText('撤销未完成：另一个标签页正在修改收藏');
+  return uiText('撤销未完成');
 }
 function freeze(value) {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
@@ -113,27 +114,27 @@ export function createLibraryStore({
   function reportFailure(transaction) {
     const { reason, error } = transaction;
     if (reason === 'quota') {
-      notifySafely('收藏未保存：浏览器存储已满。在「浏览记录」里清空最近浏览，或在中转站清空「成品记录」后重试', '!', {
-        label: '备份与恢复', onClick: () => actions.openBackup(),
+      notifySafely(uiText('收藏未保存：浏览器存储已满。在「浏览记录」里清空最近浏览，或在中转站清空「成品记录」后重试'), '!', {
+        label: uiText('备份与恢复'), onClick: () => actions.openBackup(),
       });
     } else if (reason === 'lock') {
-      notifySafely('收藏未保存：另一个标签页正在修改，重试一次', '!');
+      notifySafely(uiText('收藏未保存：另一个标签页正在修改，重试一次'), '!');
     } else if (reason === 'mutator') {
-      notifySafely('收藏操作未完成，重试一次', '!');
+      notifySafely(uiText('收藏操作未完成，重试一次'), '!');
     } else if (reason === 'corrupt') {
-      notifySafely('收藏数据无法读取，先导出备份再恢复。', '!', {
-        label: '备份与恢复', onClick: () => actions.openBackup(),
+      notifySafely(uiText('收藏数据无法读取，先导出备份再恢复。'), '!', {
+        label: uiText('备份与恢复'), onClick: () => actions.openBackup(),
       });
     } else if (reason === 'stale') {
-      notifySafely('收藏内容已变化，重新打开「收藏备份与恢复」后再操作。', '!');
+      notifySafely(uiText('收藏内容已变化，重新打开「收藏备份与恢复」后再操作。'), '!');
     } else if (reason === 'rollback') {
-      notifySafely('收藏恢复未完成，打开「收藏备份与恢复」检查当前内容。', '!', {
-        label: '备份与恢复', onClick: () => actions.openBackup(),
+      notifySafely(uiText('收藏恢复未完成，打开「收藏备份与恢复」检查当前内容。'), '!', {
+        label: uiText('备份与恢复'), onClick: () => actions.openBackup(),
       });
     } else if (reason === 'validation' && error?.message) {
       notifySafely(error.message, '!');
     } else {
-      notifySafely('收藏未保存：浏览器不允许本站保存数据，在浏览器设置里允许后重试', '!');
+      notifySafely(uiText('收藏未保存：浏览器不允许本站保存数据，在浏览器设置里允许后重试'), '!');
     }
   }
   function publish(meta) {
@@ -218,10 +219,10 @@ export function createLibraryStore({
     try {
       // 与预算核对共用同一份最终字节，副写回调只读，不能在检查后改掉内存文档。
       const writes = typeof companionWrites === 'function' ? companionWrites(freeze(normalized)) : companionWrites || [];
-      if (!Array.isArray(writes)) throw new FavoritesLibraryError('COMPANION_WRITES', '收藏恢复没能完成，重试一次。');
+      if (!Array.isArray(writes)) throw new FavoritesLibraryError('COMPANION_WRITES', uiText('收藏恢复没能完成，重试一次。'));
       for (const write of writes) {
         if (write?.key !== COMMUNITY_FAVORITES_STORAGE_KEY || typeof write.value !== 'string') {
-          throw new FavoritesLibraryError('COMPANION_WRITES', '收藏恢复没能完成，重试一次。');
+          throw new FavoritesLibraryError('COMPANION_WRITES', uiText('收藏恢复没能完成，重试一次。'));
         }
         previous.push([write.key, storage.getItem(write.key)]);
         writeVerified(storage, write.key, write.value);

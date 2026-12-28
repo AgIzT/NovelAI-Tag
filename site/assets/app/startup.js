@@ -1,9 +1,11 @@
+import { t as uiText } from './ui-language.js';
 import { state, ADULT_CONFIRMATION_STORAGE_KEY, NSFW_STORAGE_KEY, R18G_STORAGE_KEY, DENSITY_STORAGE_KEY, SEARCH_SCOPE_STORAGE_KEY, PAGE_GLOW_STORAGE_KEY } from './state.js';
 import { $, esc, updateSearchClear } from './utils.js';
 import { setupSiteAnalytics, beginSiteViewTiming } from './site-analytics.js';
 import { setLoading, showSkeleton, hideSkeleton } from './feedback.js';
 import { viewNavigation } from './view-navigation.js';
 import { isCodexLocked, showNsfwLockedHint } from './access.js';
+import { activateUi } from './ui-language.js';
 import { hurryHead } from './codex-head.js';
 import { loadBootstrapData, loadAboutData, findCodexMeta } from './data.js';
 import { COMMUNITY_CODEX_ID } from './community-codex.js';
@@ -38,7 +40,7 @@ import { restoreStoredHistory } from './history.js';
 // 书目和媒体地址必须来自同一版本。未就绪时不能让点击无声消失，也不能拿空地址拼图。
 async function readInitialData() {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(new DOMException('读取法典目录超时', 'TimeoutError')), 30000);
+  const timeout = setTimeout(() => controller.abort(new DOMException(uiText('读取法典目录超时'), 'TimeoutError')), 30000);
   try {
     return await loadBootstrapData(controller.signal);
   } finally {
@@ -86,7 +88,7 @@ export async function startAtlas({
     state.catalogPending = true;
     const initialData = readInitialData();
     if (requestedCodexFromLocation() === COMMUNITY_CODEX_ID) prepareCommunityHub();
-    setupTagRelay();
+    const finishRelay = setupTagRelay();
     applyDensity(readPreference(DENSITY_STORAGE_KEY), { render: false, persist: false });
     setSearchScope(readPreference(SEARCH_SCOPE_STORAGE_KEY));
     const { codexes, media } = await initialData;
@@ -100,8 +102,16 @@ export async function startAtlas({
       const cardMeta = codexes.find(c => c.id === BIRTHDAY_CODEX_ID);
       setIntroBirthdayCover(cardMeta ? codexCoverUrl(cardMeta) : '', cardMeta ? codexCoverStyle(cardMeta) : '');
     }
+    // 仅在偏好为韩语、脚本比冷词表更早就绪时，和收藏初始化共用最多 120 ms 的缓冲。
+    // 已就绪、明确失败和中文路径都不需要等满时间。目录和首书预热不依赖翻译。
+    const ui = globalThis.__atlasUi;
+    const pending = ui?.requested && !ui.base &&
+      Promise.race([ui.requested, new Promise(done => setTimeout(done, 120))]);
     await ensureLibrary();
+    if (pending) await pending;
     readStartupAccess();
+    activateUi();
+    finishRelay?.();
     syncFavoriteKeys();
     // 停靠栏可能已经恢复，等书目和收藏均就绪后重新核对素材、折叠词组、输出和历史。
     state.catalogPending = false;
@@ -114,7 +124,7 @@ export async function startAtlas({
     sel.onchange = () => loadCodex(sel.value, { userSwitch: true });
     setupCodexPicker();
     const aboutIntro = $('#aboutIntro');
-    if (aboutIntro) aboutIntro.textContent = '正在读取关于资料…';
+    if (aboutIntro) aboutIntro.textContent = uiText('正在读取关于资料…');
     void loadAboutData().then(about => {
       state.about = about;
       setupAbout();
@@ -133,16 +143,17 @@ export async function startAtlas({
     // 本地编辑器的能力探测与是否已有法典无关：空仓库也必须能创建第一本。
     maybeLoadEditMode(loadCodex, applyFilter);
   } catch (ex) {
+    activateUi();
     bootTiming?.(ex?.name === 'TimeoutError' ? 'timeout' : 'failed');
     console.error(ex);
     announceControlsReady();
     markIntroDataReady();
     hideSkeleton(initSkeletonToken);
-    setLoading(ex?.name === 'TimeoutError' ? '读取目录超时 ' : '加载失败 ');
+    setLoading(ex?.name === 'TimeoutError' ? (uiText('读取目录超时') + ' ') : (uiText('加载失败') + ' '));
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.className = 'bar-btn';
-    retry.textContent = '重新加载';
+    retry.textContent = uiText('重新加载');
     retry.onclick = () => location.reload();
     $('#loading')?.append(retry);
   }
@@ -259,9 +270,9 @@ async function openFirstView({
     bootTiming?.('cancel');
     markIntroDataReady();
     hideSkeleton(initSkeletonToken);
-    setLoading('还没有可显示的法典数据');
+    setLoading(uiText('还没有可显示的法典数据'));
     const codexBtnText = $('#codexBtnText');
-    if (codexBtnText) codexBtnText.textContent = '暂无法典';
+    if (codexBtnText) codexBtnText.textContent = uiText('暂无法典');
     initializeAtlasHistory(captureAtlasRoute(''));
   }
 }

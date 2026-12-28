@@ -1,3 +1,4 @@
+import { openUiSection } from './ui-language.js';
 import { prefersReducedMotion } from './utils.js';
 import {
   closeHistoryLayer,
@@ -168,6 +169,7 @@ function openMaskDirect(mask, trigger = document.activeElement) {
   maskTimers.delete(mask);
   configureMask(mask);
   if (trigger instanceof HTMLElement) maskOpeners.set(mask, trigger);
+  openUiSection(mask);
   mask.hidden = false;
   mask.inert = false;
   maskOrder.set(mask, ++openOrder);

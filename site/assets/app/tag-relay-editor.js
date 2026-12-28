@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 import { normalizeRelayEntry, planItemPrompt } from './tag-relay-core.js';
 import { analyzeOutput, foldRanges, outputOf, scrub, tokens, wrapWeighted } from './tag-relay-text.js';
 
@@ -46,7 +47,7 @@ const appendTokenText = (parent, rawText) => {
 
 /* 会话只存文本和旁路表。未引用的折叠记录暂不回收：浏览器撤销仍可能恢复它。 */
 export function createRelayEditor({ root, onChange = () => {}, isLocked = () => false, translate = () => '', onSourceDrop,
-  notify = () => {}, requestName = async () => '词组', deferInitial = false }) {
+  notify = () => {}, requestName = async () => uiText('词组'), deferInitial = false }) {
   const session = { channel: 'positive', dedupe: true,
     positive: { text: '', folds: new Map() }, negative: { text: '', folds: new Map() } };
   const views = new Map();
@@ -57,12 +58,12 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
      列数与选中位置走 JS 写的 --seg-count / --seg-index，与公告、屏蔽清单、反馈三处同源。 */
   const channels = element('div', 'seg-tabs relay-editor-channels');
   channels.setAttribute('role', 'tablist');
-  channels.setAttribute('aria-label', '提示词通道');
+  channels.setAttribute('aria-label', uiText('提示词通道'));
   channels.style.setProperty('--seg-count', '2');
   const buttons = new Map(), channelBadges = new Map();
   const phoneQuery = window.matchMedia('(max-width:600px)');
   const editorBar = element('div', 'relay-editor-bar');
-  const picsToggle = element('button', 'relay-pics-toggle', '例图 0');
+  const picsToggle = element('button', 'relay-pics-toggle', uiText('例图 0'));
   picsToggle.type = 'button';
   picsToggle.setAttribute('aria-controls', 'relayEditorPics');
   picsToggle.setAttribute('aria-expanded', 'false');
@@ -75,7 +76,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   const pics = element('div', 'relay-pics');
   pics.id = 'relayEditorPics';
   pics.setAttribute('role', 'group');
-  pics.setAttribute('aria-label', '词组例图');
+  pics.setAttribute('aria-label', uiText('词组例图'));
   pics.hidden = true;
   picsWrap.append(pics);
   let picsCount = 0, picsExpanded = false, dragPicIndex = -1;
@@ -95,7 +96,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     host.append(node);
     return node;
   };
-  for (const [channel, label] of [['positive', '正向'], ['negative', '负面']]) {
+  for (const [channel, label] of [['positive', uiText('正向')], ['negative', uiText('负面')]]) {
     const channelButton = element('button', '');
     channelButton.type = 'button';
     channelButton.setAttribute('role', 'tab');
@@ -120,7 +121,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     const input = element('textarea', 'relay-editor-input');
     input.spellcheck = false;
     input.autocomplete = 'off';
-    input.setAttribute('aria-label', `${label}提示词编辑区`);
+    input.setAttribute('aria-label', uiMsg('{0}提示词编辑区', label));
     input.setAttribute('autocapitalize', 'off');
     surface.append(mirror, input);
     frame.append(surface);
@@ -158,7 +159,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   /* 收放只改变例图区，不重画正文或改写选区，触屏查看后仍能继续编辑原位置。 */
   function syncPicsVisibility() {
     picsToggle.hidden = !picsCount;
-    picsToggle.textContent = `例图 ${picsCount}`;
+    picsToggle.textContent = uiMsg('例图 {0}', picsCount);
     const hidden = !picsCount || (phoneQuery.matches && !picsExpanded);
     pics.hidden = hidden;
     picsWrap.hidden = hidden;
@@ -288,8 +289,8 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       const isFold = containsFold(t, folds);
       const duplicate = duplicates.get(t.start);
       const foldCount = fold && !locked ? tokens(fold.body).length : 0;
-      const label = locked ? '内容已锁定' : fold ? duplicate?.kind === 'group'
-        ? `合并${duplicate.count}项` : duplicate ? '整组重复' : foldCount > 1 ? `${foldCount} 项` : '' : translate(t);
+      const label = locked ? uiText('内容已锁定') : fold ? duplicate?.kind === 'group'
+        ? uiMsg('合并{0}项', duplicate.count) : duplicate ? uiText('整组重复') : foldCount > 1 ? uiMsg('{0} 项', foldCount) : '' : translate(t);
       if (label) hasNote = true;
       const old = previous[kept];
       if (kept === painted.length && old && old.gap === gap && old.core === t.core && old.label === label
@@ -419,7 +420,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       card.dataset.fold = t.fold;
       card.dataset.tokenIndex = String(tokenIndex);
       card.classList.toggle('is-off', t.off);
-      card.setAttribute('aria-label', `选中 #${t.fold}`);
+      card.setAttribute('aria-label', uiMsg('选中 #{0}', t.fold));
       const box = element('div', 'relay-pic-box');
       const img = element('img', 'relay-pic-img');
       img.src = fold.image; img.alt = ''; img.draggable = false;
@@ -431,8 +432,8 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       }
       const eye = element('button', 'relay-pic-eye');
       eye.type = 'button';
-      eye.title = t.off ? '启用此词组' : '停用此词组';
-      eye.setAttribute('aria-label', `${t.off ? '启用' : '停用'} #${t.fold}`);
+      eye.title = t.off ? uiText('启用此词组') : uiText('停用此词组');
+      eye.setAttribute('aria-label', `${t.off ? uiText('启用') : uiText('停用')} #${t.fold}`);
       eye.append(eyeSvg(t.off));
       eye.addEventListener('mousedown', event => event.preventDefault());
       eye.addEventListener('click', event => {
@@ -594,9 +595,9 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       const header = element('div', 'relay-image-header');
       imageTitle = element('span', 'relay-image-title');
       imageTitle.id = 'relayImageTitle';
-      const close = element('button', 'relay-image-close', '关闭');
+      const close = element('button', 'relay-image-close', uiText('关闭'));
       close.type = 'button';
-      close.setAttribute('aria-label', '关闭例图预览');
+      close.setAttribute('aria-label', uiText('关闭例图预览'));
       close.addEventListener('click', () => closeImageDialog());
       header.append(imageTitle, close);
       imageFull = element('img', 'relay-image-full');
@@ -703,11 +704,11 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     panelActive = false;
     splice(t.start, t.end, replacement, t.start + (t.off ? 2 : 0));
     const version = editVersion;
-    notify(`已展开 #${t.fold}`, { label: '撤销', onClick: () => {
+    notify(uiMsg('已展开 #{0}', t.fold), { label: uiText('撤销'), onClick: () => {
       if (version !== editVersion || channel !== session.channel || isLocked(fold)) return false;
       splice(t.start, t.start + replacement.length, t.core, t.start + t.core.length);
       return true;
-    }, failureMessage: '内容已有变化，可选中文本折叠回词组' });
+    }, failureMessage: uiText('内容已有变化，可选中文本折叠回词组') });
   }
   function selectedFold({ complete = false } = {}) {
     const input = view().input;
@@ -728,17 +729,17 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   async function foldSelection(event) {
     const selected = selectedFold({ complete: true }), channel = session.channel, version = editVersion;
     if (!selected.text.trim() || foldRanges(selected.text).length) {
-      notify('先选中要折叠的普通文本'); return;
+      notify(uiText('先选中要折叠的普通文本')); return;
     }
     let { match } = selected;
     /* 新组的正文会清理零宽守卫，不能把停用项变回启用；折叠回原外壳仍可无损恢复。 */
     if (!match?.core && tokens(selected.text).some(t => t.off)) {
-      notify('先启用选中的 tag，再折叠为词组'); return;
+      notify(uiText('先启用选中的 tag，再折叠为词组')); return;
     }
     if (!match) {
       const proposed = await requestName({ before: panel, trigger: event?.currentTarget || view().input });
       if (!proposed || version !== editVersion || channel !== session.channel) return;
-      const base = scrub(proposed).replaceAll('#', '').trim() || '词组';
+      const base = scrub(proposed).replaceAll('#', '').trim() || uiText('词组');
       let name = base, count = 2;
       while (here().folds.has(name)) name = `${base} ${count++}`;
       here().folds.set(name, { body: scrub(selected.text), title: name, kind: 'block',
@@ -785,10 +786,10 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     panelHost = panel;
     /* 选中态：面板整块换成「已选 N 项 + 折叠」，不再并列 tag 操作。 */
     if (hasSelection && !singleFold) {
-      panel.append(element('span', 'relay-token-name', `已选 ${tokens(selected.text).length || 1} 项`));
+      panel.append(element('span', 'relay-token-name', uiMsg('已选 {0} 项', tokens(selected.text).length || 1)));
       if (foldRanges(selected.text).length) {
-        panel.append(element('span', 'relay-token-meaning', '先展开选中的词组，再合并文本'));
-        button('展开所选词组', () => {
+        panel.append(element('span', 'relay-token-meaning', uiText('先展开选中的词组，再合并文本')));
+        button(uiText('展开所选词组'), () => {
           let body = selected.text;
           for (const token of tokens(body).reverse()) {
             const fold = here().folds.get(token.fold);
@@ -805,7 +806,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
         return;
       }
       const match = selectedFold({ complete: true }).match;
-      const name = match ? `折叠回 #${match.name}` : '折叠为词组';
+      const name = match ? uiMsg('折叠回 #{0}', match.name) : uiText('折叠为词组');
       button(name, foldSelection);
       return;
     }
@@ -816,7 +817,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     if (fold?.image && !locked) {
       const pic = element('button', 'relay-token-pic');
       pic.type = 'button';
-      pic.setAttribute('aria-label', `放大 #${t.fold} 的例图`);
+      pic.setAttribute('aria-label', uiMsg('放大 #{0} 的例图', t.fold));
       const img = element('img', ''); img.src = fold.image; img.alt = ''; img.draggable = false;
       pic.append(img);
       pic.addEventListener('mousedown', event => event.preventDefault());
@@ -834,7 +835,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       panel.classList.add('has-pic');
     }
     const headRow = element('div', 'relay-token-head-row');
-    const name = element('span', 'relay-token-name', locked ? '内容已锁定' : fold ? `#${t.fold}` : t.name);
+    const name = element('span', 'relay-token-name', locked ? uiText('内容已锁定') : fold ? `#${t.fold}` : t.name);
     /* 面板头是被点中那一个的放大版：同形同色。锁定时只留文字。 */
     if (!locked) {
       name.classList.add('is-token');
@@ -846,16 +847,16 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     headRow.append(name);
     const duplicate = duplicates.get(t.start);
     const foldCount = fold && !locked ? tokens(fold.body).length : 0;
-    const note = duplicate?.kind === 'group' ? `组内 ${duplicate.count} 个 tag 会在输出时合并`
-      : duplicate ? `${fold ? '整组' : '此 tag'}重复，输出时与第 ${duplicate.firstOrdinal} 项合并`
-        : fold ? (foldCount > 1 ? `${foldCount} 项` : fold.body) : translate(t);
+    const note = duplicate?.kind === 'group' ? uiMsg('组内 {0} 个 tag 会在输出时合并', duplicate.count)
+      : duplicate ? uiMsg('{0}重复，输出时与第 {1} 项合并', fold ? uiText('整组') : uiText('此 tag'), duplicate.firstOrdinal)
+        : fold ? (foldCount > 1 ? uiMsg('{0} 项', foldCount) : fold.body) : translate(t);
     if (!locked && note) headRow.append(element('span', 'relay-token-meaning', note));
     box.append(headRow);
     if (fold?.image && !locked) {
-      const showImage = button('看例图', () => showImageDialog(showImage, t.fold), box);
+      const showImage = button(uiText('看例图'), () => showImageDialog(showImage, t.fold), box);
       showImage.classList.add('relay-token-view-pic');
       showImage.setAttribute('aria-haspopup', 'dialog');
-      showImage.setAttribute('aria-label', `查看 #${t.fold} 的例图`);
+      showImage.setAttribute('aria-label', uiMsg('查看 #{0} 的例图', t.fold));
     }
     if (!locked) {
       const keepRange = Boolean(fold);
@@ -874,14 +875,14 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
           const idx = all.findIndex(item => item.start === latest.start);
           if (idx > 0) reorderToken(idx, idx - 1);
         }), order);
-        prev.title = '前移一位'; prev.setAttribute('aria-label', '前移一位');
+        prev.title = uiText('前移一位'); prev.setAttribute('aria-label', uiText('前移一位'));
         prev.disabled = tokenIndex <= 0;
         const next = button('→', runWithLatest(latest => {
           const all = getChannelTokens();
           const idx = all.findIndex(item => item.start === latest.start);
           if (idx >= 0 && idx < all.length - 1) reorderToken(idx, idx + 1);
         }), order);
-        next.title = '后移一位'; next.setAttribute('aria-label', '后移一位');
+        next.title = uiText('后移一位'); next.setAttribute('aria-label', uiText('后移一位'));
         next.disabled = tokenIndex < 0 || tokenIndex >= list.length - 1;
       }
       /* 权重放一组：面板变窄时整组换行，− 和 + 不会被拆到两行；倍率本身可点按直输。 */
@@ -889,13 +890,13 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       box.append(weight);
       // 按十分位整数加减，按钮始终落在 0.1 刻度，避免浮点尾数累积。
       const dec = button('−', runWithLatest(latest => rewrite(latest, wrapped(latest, latest.body, (Math.round(latest.mult * 10) - 1) / 10), { keepRange })), weight);
-      dec.classList.add('is-step'); dec.setAttribute('aria-label', '降低权重');
+      dec.classList.add('is-step'); dec.setAttribute('aria-label', uiText('降低权重'));
       if (editingThisWeight) {
         const multInput = element('input', 'relay-mult-input');
         multInput.type = 'number';
         multInput.step = '0.05';
         multInput.value = formatMult(t.mult);
-        multInput.setAttribute('aria-label', '输入倍率');
+        multInput.setAttribute('aria-label', uiText('输入倍率'));
         let done = false;
         const commit = ({ quiet = false, keepSelection = true } = {}) => {
           if (done) return 0;
@@ -907,7 +908,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
           if (Number.isFinite(val) && Math.abs(val - latest.mult) >= .0001) {
             const nextCore = wrapped(latest, latest.body, val);
             if (nextCore === latest.core) {
-              if (!quiet) notify('当前复杂权重语法无法直接改写倍率');
+              if (!quiet) notify(uiText('当前复杂权重语法无法直接改写倍率'));
               if (keepSelection) paintPanel(latest, duplicates);
               return 0;
             }
@@ -939,29 +940,29 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
         mult.classList.add('relay-token-mult');
         mult.classList.toggle('is-up', t.mult > 1.001);
         mult.classList.toggle('is-down', t.mult < .999);
-        mult.title = '点击直接输入倍率';
-        mult.setAttribute('aria-label', `当前倍率 ${formatMult(t.mult)}，点击输入数字`);
+        mult.title = uiText('点击直接输入倍率');
+        mult.setAttribute('aria-label', uiMsg('当前倍率 {0}，点击输入数字', formatMult(t.mult)));
       }
       const inc = button('+', runWithLatest(latest => rewrite(latest, wrapped(latest, latest.body, (Math.round(latest.mult * 10) + 1) / 10), { keepRange })), weight);
-      inc.classList.add('is-step'); inc.setAttribute('aria-label', '提高权重');
+      inc.classList.add('is-step'); inc.setAttribute('aria-label', uiText('提高权重'));
       if (Math.abs(t.mult - 1) >= .001) {
         const reset = button('×1', runWithLatest(latest => rewrite(latest, wrapped(latest, latest.body, 1), { keepRange }), { commitWeight: false }), weight);
-        reset.title = '清除权重'; reset.setAttribute('aria-label', '清除权重');
+        reset.title = uiText('清除权重'); reset.setAttribute('aria-label', uiText('清除权重'));
       }
       const actGroup = element('span', 'relay-token-actions');
       box.append(actGroup);
       panelHost = actGroup;
-      button(t.off ? '启用' : '禁用', runWithLatest(latest => toggleOffToken(latest)));
+      button(t.off ? uiText('启用') : uiText('禁用'), runWithLatest(latest => toggleOffToken(latest)));
       if (fold) {
-        button('展开', runWithLatest(latest => expand(latest)));
+        button(uiText('展开'), runWithLatest(latest => expand(latest)));
         if (fold.codexId && fold.entryId) {
-          const link = element('a', 'relay-token-source', '查看来源');
+          const link = element('a', 'relay-token-source', uiText('查看来源'));
           link.href = `/share/${encodeURIComponent(fold.codexId)}/${encodeURIComponent(fold.entryId)}`;
           link.target = '_blank'; link.rel = 'noopener noreferrer'; actGroup.append(link);
         }
       }
     }
-    const del = button('删除', () => {
+    const del = button(uiText('删除'), () => {
       editingWeightStart = -1;
       commitPendingWeight = null;
       const latest = getChannelTokens().find(item => item.start === t.start) || t;
@@ -1247,7 +1248,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
         let key = name;
         if (isLocked(fold)) {
           let n = aliases.size + 1;
-          do { key = `内容已锁定 ${n++}`; } while (entries.some(([existing]) => existing === key) || folds.has(key));
+          do { key = uiMsg('内容已锁定 {0}', n++); } while (entries.some(([existing]) => existing === key) || folds.has(key));
           aliases.set(key, name);
           text = text.split(`${ZW}#${name}${ZW}`).join(`${ZW}#${key}${ZW}`);
         }

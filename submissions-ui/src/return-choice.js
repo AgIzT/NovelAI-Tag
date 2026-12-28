@@ -1,3 +1,4 @@
+import { t as uiText } from '../../site/assets/app/ui-language.js';
 // 返图只保存投稿者选中的作品 ID。候选、同串和反馈状态都不写入稿件。
 export function newReturnChoice(ids = []) {
   return { ids: [...new Set(ids)], quiet: ids.length > 0, shown: false, suggested: [], outcome: '', matches: new Map() };
@@ -7,7 +8,7 @@ export function newReturnChoice(ids = []) {
 export function linkedSources(ids, candidates) {
   const linked = new Map();
   for (const id of ids) {
-    const row = candidates.find(x => x.id === id || x.linkedIds?.includes(id)) || { id, title: '当前不可见' };
+    const row = candidates.find(x => x.id === id || x.linkedIds?.includes(id)) || { id, title: uiText('当前不可见') };
     linked.set(row.id, row);
   }
   return [...linked.values()];

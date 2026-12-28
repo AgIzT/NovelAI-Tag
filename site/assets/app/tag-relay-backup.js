@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 import { toast } from './feedback.js';
 import { recordSiteEvent } from './site-analytics.js';
 import { requestRelayAction } from './tag-relay-action.js';
@@ -8,8 +9,8 @@ const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
 const bindings = new WeakMap();
 
 function backupError(error) {
-  if (error?.reason === 'future-version') return '这份备份来自更新版本，刷新页面后再恢复';
-  return '备份格式不正确，选择中转站导出的 JSON 文件';
+  if (error?.reason === 'future-version') return uiText('这份备份来自更新版本，刷新页面后再恢复');
+  return uiText('备份格式不正确，选择中转站导出的 JSON 文件');
 }
 
 function dateStamp() {
@@ -55,7 +56,7 @@ export function setupRelayBackup(scope, { beforeAction = async () => true, after
     try {
       return await binding.beforeAction() !== false;
     } catch {
-      toast('当前输入未能保存，重试保存后再操作备份', '!');
+      toast(uiText('当前输入未能保存，重试保存后再操作备份'), '!');
       return false;
     }
   };
@@ -70,10 +71,10 @@ export function setupRelayBackup(scope, { beforeAction = async () => true, after
       const issue = getRelayStorageIssue();
       if (issue) {
         const message = issue === 'future-version'
-          ? '方案数据来自更新版本，刷新页面后再导出'
+          ? uiText('方案数据来自更新版本，刷新页面后再导出')
           : issue === 'corrupt-data'
-            ? '本机方案数据无法读取，暂不能导出；原始数据已保留'
-            : '浏览器存储无法读取，暂不能导出备份';
+            ? uiText('本机方案数据无法读取，暂不能导出；原始数据已保留')
+            : uiText('浏览器存储无法读取，暂不能导出备份');
         toast(message, '!');
         return;
       }
@@ -87,10 +88,10 @@ export function setupRelayBackup(scope, { beforeAction = async () => true, after
       scope.append(link);
       link.click();
       recordSiteEvent('export_success', 'relay_json');
-      toast('已导出中转站方案备份', '✓');
+      toast(uiText('已导出中转站方案备份'), '✓');
     } catch {
       recordSiteEvent('frontend_error', 'export');
-      toast('备份导出失败，重试一次', '!');
+      toast(uiText('备份导出失败，重试一次'), '!');
     } finally {
       link?.remove();
       // 留出浏览器接管下载的时间，避免部分浏览器拿到已撤销的地址。
@@ -112,7 +113,7 @@ export function setupRelayBackup(scope, { beforeAction = async () => true, after
     fileInput.value = '';
     if (!file || binding.busy) return;
     if (file.size > MAX_BACKUP_BYTES) {
-      toast('备份文件过大，选择不超过 20 MB 的 JSON 文件', '!');
+      toast(uiText('备份文件过大，选择不超过 20 MB 的 JSON 文件'), '!');
       return;
     }
     setBusy(true);
@@ -121,7 +122,7 @@ export function setupRelayBackup(scope, { beforeAction = async () => true, after
       try {
         raw = await file.text();
       } catch {
-        toast('备份文件读取失败，重新选择文件', '!');
+        toast(uiText('备份文件读取失败，重新选择文件'), '!');
         return;
       }
       let backup;
@@ -132,18 +133,18 @@ export function setupRelayBackup(scope, { beforeAction = async () => true, after
         return;
       }
       const accepted = await requestRelayAction({
-        title: '恢复中转站备份？',
-        message: `备份含 ${backup.plans.length} 个方案、${backup.inbox.length} 条最近复制、${backup.history.length} 条成品记录。现有方案会保留，恢复的方案另存为副本。`,
-        confirmLabel: '恢复为副本',
+        title: uiText('恢复中转站备份？'),
+        message: uiMsg('备份含 {0} 个方案、{1} 条最近复制、{2} 条成品记录。现有方案会保留，恢复的方案另存为副本。', backup.plans.length, backup.inbox.length, backup.history.length),
+        confirmLabel: uiText('恢复为副本'),
         trigger: menuButton(),
       });
       if (!accepted || !await flush()) return;
       const action = await commitRelay(next => importRelayBackup(next, raw), { changed: 'all' });
       if (!action.ok) return;
       await binding.afterRestore(action.result);
-      toast(`已恢复 ${action.result?.planCount || 0} 个方案副本`, '✓');
+      toast(uiMsg('已恢复 {0} 个方案副本', action.result?.planCount || 0), '✓');
     } catch {
-      toast('备份恢复未完成，重试一次', '!');
+      toast(uiText('备份恢复未完成，重试一次'), '!');
     } finally {
       setBusy(false);
     }

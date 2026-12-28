@@ -1,4 +1,5 @@
 <script setup>
+import { panelLanguage } from '../panel-language.js';
 import { computed, inject, ref, watch } from 'vue';
 import { canRemove } from './draft.js';
 import { titleFor } from '@site/community/compose-core.js';
@@ -7,6 +8,7 @@ import { animateUi } from '@site/app/ui-motion.js';
 import DropButton from './DropButton.vue';
 import Byline from './Byline.vue';
 
+const { uiText, uiMsg } = panelLanguage('compose');
 defineEmits(['pick']);
 const { p, remove, setCover, setMode, batchLimit, replaceImage, moveImage, hasUploads, editNote } = inject('composer');
 const replacement = ref(null);
@@ -17,10 +19,10 @@ function chooseReplacement(event) {
 const preview = ref(null);
 const credit = computed(() => {
   const user = p.account.user;
-  const author = user && !p.anonymous ? effectiveDisplayName(user.displayName, user.uid) : '匿名';
+  const author = user && !p.anonymous ? effectiveDisplayName(user.displayName, user.uid) : uiText('匿名');
   const count = p.files.length;
-  const order = (p.mode === 'set' && p.activeIndex === p.coverIndex ? '封面 · ' : '图 ') + (p.activeIndex + 1);
-  return [p.entry.category, !p.editing || p.editing.canByline ? author : '', p.current.model, count > 1 ? order + ' / ' + count : ''].filter(Boolean).join(' · ');
+  const order = (p.mode === 'set' && p.activeIndex === p.coverIndex ? (uiText('封面 ·') + ' ') : (uiText('图') + ' ')) + (p.activeIndex + 1);
+  return [uiText(p.entry.category), !p.editing || p.editing.canByline ? author : '', p.current.model, count > 1 ? order + ' / ' + count : ''].filter(Boolean).join(' · ');
 });
 watch(() => p.current?.url, (url, previous) => {
   if (previous && url && p.mode === 'set') animateUi(preview.value, [{ opacity: .55 }, { opacity: 1 }]);
@@ -43,26 +45,26 @@ watch(() => [p.activeIndex, p.current?.requestKey], () => {
         <div class="compose-card-media">
           <div class="compose-card-tools">
             <button type="button" class="compose-card-cover ui-press" id="subSetCover"
-              :hidden="p.mode !== 'set' || p.activeIndex === p.coverIndex || p.fixed" @click="setCover">设为封面</button>
+              :hidden="p.mode !== 'set' || p.activeIndex === p.coverIndex || p.fixed" @click="setCover">{{ uiText('设为封面') }}</button>
             <button v-if="p.mode === 'set' && canRemove(p, p.current)" type="button" class="compose-remove-current ui-press"
-              :aria-label="'移除第 ' + (p.activeIndex + 1) + ' 张图'" @click="remove(p.activeIndex, $event.currentTarget)">移除</button>
+              :aria-label="(uiText('移除第') + ' ') + (p.activeIndex + 1) + (' ' + uiText('张图'))" @click="remove(p.activeIndex, $event.currentTarget)">{{ uiText('移除') }}</button>
           </div>
-          <img ref="preview" id="subPreviewImage" :src="p.current.url" alt="当前图片的作品卡预览">
+          <img ref="preview" id="subPreviewImage" :src="p.current.url" :alt="uiText('当前图片的作品卡预览')">
         </div>
         <div class="compose-card-caption">
-          <b id="subPreviewTitle">{{ p.entry.title || titleFor(p.current) }}</b><small id="subPreviewCredit">{{ credit }}</small>
+          <b id="subPreviewTitle">{{ p.entry.title || titleFor(p.current) }}</b><small id="subPreviewCredit" :title="credit">{{ credit }}</small>
         </div>
       </div>
       <div class="compose-thumbs-wrap" id="subDropSlot">
-        <div id="subPreviews" class="sub-previews" aria-label="选择要编辑的图片">
+        <div id="subPreviews" class="sub-previews" :aria-label="uiText('选择要编辑的图片')">
           <div v-for="(image, i) in p.files" :key="image.requestKey" class="sub-preview" :class="{ 'is-current': i === p.activeIndex }">
             <button type="button" class="sub-select ui-press" :data-pick="i" :aria-pressed="i === p.activeIndex"
-              :aria-label="'编辑第 ' + (i + 1) + ' 张'" @click="p.activeIndex = i">
+              :aria-label="uiMsg('编辑第 {0} 张', i + 1)" @click="p.activeIndex = i">
               <img :src="image.url" alt="">
-              <span>{{ image.submitted ? '已提交' : p.mode === 'set' && p.files.length > 1 && i === p.coverIndex ? '封面' : '图 ' + (i + 1) }}</span>
+              <span>{{ image.submitted ? uiText('已提交') : p.mode === 'set' && p.files.length > 1 && i === p.coverIndex ? uiText('封面') : uiMsg('图 {0}', i + 1) }}</span>
             </button>
             <button v-if="canRemove(p, image)" class="sub-remove ui-press"
-              type="button" :aria-label="'移除第 ' + (i + 1) + ' 张'" :data-remove="i" @click="remove(i, $event.currentTarget)">×</button>
+              type="button" :aria-label="uiMsg('移除第 {0} 张', i + 1)" :data-remove="i" @click="remove(i, $event.currentTarget)">×</button>
           </div>
         </div>
         <DropButton @pick="$emit('pick')" />
@@ -71,18 +73,18 @@ watch(() => [p.activeIndex, p.current?.requestKey], () => {
     <div v-if="p.editing" class="compose-edit-controls">
       <input ref="replacement" id="subReplaceFile" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="chooseReplacement">
       <button type="button" class="ui-press" :disabled="p.fixed || !!p.parsing" @click="replacement.click()">
-        <svg class="ai-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9a9 9 0 0 1 15-3l3 3m0-6v6h-6M21 15a9 9 0 0 1-15 3l-3-3m0 6v-6h6"/></svg>换图
+        <svg class="ai-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9a9 9 0 0 1 15-3l3 3m0-6v6h-6M21 15a9 9 0 0 1-15 3l-3-3m0 6v-6h6"/></svg>{{ uiText('换图') }}
       </button>
       <template v-if="p.files.length > 1">
-        <button type="button" class="ui-press" :disabled="p.fixed || !!p.parsing || !p.activeIndex" @click="moveImage(-1)">前移</button>
-        <button type="button" class="ui-press" :disabled="p.fixed || !!p.parsing || p.activeIndex === p.files.length - 1" @click="moveImage(1)">后移</button>
+        <button type="button" class="ui-press" :disabled="p.fixed || !!p.parsing || !p.activeIndex" @click="moveImage(-1)">{{ uiText('前移') }}</button>
+        <button type="button" class="ui-press" :disabled="p.fixed || !!p.parsing || p.activeIndex === p.files.length - 1" @click="moveImage(1)">{{ uiText('后移') }}</button>
       </template>
     </div>
     <p v-if="p.editing && hasUploads" class="compose-edit-note" data-edit-note>{{ editNote }}</p>
     <div class="compose-modes" id="subModes" :hidden="!!p.editing || p.files.length < 2">
-      <b id="subModeCount">{{ p.files.length }} 张作品</b>
-      <div class="compose-segments" role="group" aria-label="多图投稿方式">
-        <button v-for="(label, mode) in { set: '合为套图', batch: '逐张投稿' }" :key="mode" type="button"
+      <b id="subModeCount">{{ p.files.length }} {{ uiText('张作品') }}</b>
+      <div class="compose-segments" role="group" :aria-label="uiText('多图投稿方式')">
+        <button v-for="(label, mode) in { set: uiText('合为套图'), batch: uiText('逐张投稿') }" :key="mode" type="button"
           class="ui-press" :data-mode="mode" :aria-pressed="p.mode === mode" :disabled="p.fixed" @click="setMode(mode)">{{ label }}</button>
       </div>
     </div>

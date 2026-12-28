@@ -1,3 +1,4 @@
+import { t as uiText } from './app/ui-language.js';
 import { state } from './app/state.js';
 import { createSearchController, prepareFilter } from './app/search-controller.js';
 import { applyFilter, refreshBlockedResults } from './app/search-results.js';
@@ -90,7 +91,7 @@ setRouterActions({
   openLightbox,
   updateVirtualCards,
   openWhenWhole: open => {
-    toast('正在加载这条词条…', '');
+    toast(uiText('正在加载这条词条…'), '');
     whenWholeBook(() => { if (!state.lightbox?.entry) open(); });
   },
   applyHistoryRoute: createHistoryRestorer({

@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { $ } from './utils.js';
 import { openMask, closeMask, trapFocus } from './modal.js';
 
@@ -109,15 +110,18 @@ function renderOnboardingStep() {
   if (scene) {
     scene.className = 'onboarding-scene ' + item.cls;
     scene.innerHTML = item.scene;
+    for (const label of scene.querySelectorAll('.ob-searchbox b, .ob-searchscope i, .ob-searchscope b')) {
+      label.textContent = uiText(label.textContent);
+    }
   }
   const mobile = window.innerWidth <= 600;
-  $('#onboardingTitle').textContent = mobile && item.mobileTitle || item.title;
-  $('#onboardingBody').textContent = mobile && item.mobileBody || item.body;
+  $('#onboardingTitle').textContent = uiText(mobile && item.mobileTitle || item.title);
+  $('#onboardingBody').textContent = uiText(mobile && item.mobileBody || item.body);
   $('#onboardingStep').textContent = `${step + 1} / ${STEPS.length}`;
   const back = $('#onboardingBack');
   const next = $('#onboardingNext');
   if (back) back.disabled = step === 0;
-  if (next) next.textContent = step >= STEPS.length - 1 ? '知道了' : '下一步';
+  if (next) next.textContent = uiText(step >= STEPS.length - 1 ? '知道了' : '下一步');
   document.querySelectorAll('.onboarding-dot').forEach((dot, i) => {
     dot.classList.toggle('active', i === step);
   });

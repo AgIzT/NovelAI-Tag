@@ -3,13 +3,16 @@ import { Fragment as e, Teleport as t, computed as n, createBaseVNode as r, crea
 import { animateUi as w, cancelUiMotion as T, shakeInvalid as E } from "../../app/ui-motion.js";
 import { feedbackProgressFlow as D, feedbackProgressMeta as O, isFeedbackProgressClosed as k } from "../../app/feedback-progress.js";
 // ../submissions-ui/src/report/ReportForm.vue
-var A = ["hidden"], j = ["value"], M = { class: "nsfw-actions" }, N = ["disabled", "aria-busy"], P = {
+var A = ["hidden"], j = ["aria-label", "value"], M = { class: "nsfw-actions" }, N = ["disabled", "aria-busy"], P = {
 	key: 0,
 	class: "ui-loader",
 	"aria-hidden": "true"
 }, F = 10, I = {
 	__name: "ReportForm",
-	props: { session: Object },
+	props: {
+		session: Object,
+		tr: Function
+	},
 	emits: ["accepted"],
 	setup(e, { emit: c }) {
 		let l = e, d = c, g = h(!1), _ = h(""), v = h(""), S = h(""), w = h(""), T = h(!1), D = n(() => T.value ? w.value : S.value), { form: O } = l.session, k = null;
@@ -39,20 +42,20 @@ var A = ["hidden"], j = ["value"], M = { class: "nsfw-actions" }, N = ["disabled
 				contact: n.value.trim(),
 				honeypot: r.value
 			};
-			if (!a.type) return R("选择反馈类型。", e);
-			if (a.description.length < F) return R(`描述至少 ${F} 个字。`, t);
-			if (a.description.length > t.maxLength) return R(`反馈内容最多 ${t.maxLength} 个字。`, t);
-			if (a.contact.length > n.maxLength) return R(`联系方式最多 ${n.maxLength} 个字。`, n);
-			g.value = !0, _.value = "正在提交…", v.value = "", S.value = "", w.value = "", T.value = !1;
+			if (!a.type) return R(l.tr("选择反馈类型。"), e);
+			if (a.description.length < F) return R(l.tr("描述至少 {count} 个字。", { count: F }), t);
+			if (a.description.length > t.maxLength) return R(l.tr("反馈内容最多 {count} 个字。", { count: t.maxLength }), t);
+			if (a.contact.length > n.maxLength) return R(l.tr("联系方式最多 {count} 个字。", { count: n.maxLength }), n);
+			g.value = !0, _.value = l.tr("正在提交…"), v.value = "", S.value = "", w.value = "", T.value = !1;
 			try {
 				let e = await l.session.submit(a);
 				if (!e) return;
 				if (!e.ok) {
-					S.value = e.fallback, w.value = e.diagnostic, R("提交失败，下面已生成可复制的反馈文本。");
+					S.value = e.fallback, w.value = e.diagnostic, R(l.tr("提交失败，下面已生成可复制的反馈文本。"));
 					return;
 				}
 				for (let [e, t] of i) e !== k && e.value === t && (e.value = "");
-				_.value = "反馈已提交。维护者确认公开后，会出现在「处理进度」中。", v.value = "success", d("accepted");
+				_.value = l.tr("反馈已提交。维护者确认公开后，会出现在「处理进度」中。"), v.value = "success", d("accepted");
 			} finally {
 				g.value = !1;
 			}
@@ -63,15 +66,15 @@ var A = ["hidden"], j = ["value"], M = { class: "nsfw-actions" }, N = ["disabled
 				class: "feedback-fallback",
 				hidden: !S.value
 			}, [
-				c[4] || (c[4] = r("b", null, "复制前请检查描述中的个人信息", -1)),
+				r("b", null, y(e.tr("复制前请检查描述中的个人信息")), 1),
 				r("label", null, [C(r("input", {
 					id: "feedbackDiagnostic",
 					"onUpdate:modelValue": c[0] || (c[0] = (e) => T.value = e),
 					type: "checkbox"
-				}, null, 512), [[x, T.value]]), c[3] || (c[3] = s(" 附带联系方式和页面详情，仅建议私发给维护者", -1))]),
+				}, null, 512), [[x, T.value]]), s(" " + y(e.tr("附带联系方式和页面详情，仅建议私发给维护者")), 1)]),
 				r("textarea", {
 					id: "feedbackFallbackText",
-					"aria-label": "将要复制的反馈文本",
+					"aria-label": e.tr("将要复制的反馈文本"),
 					rows: "7",
 					value: D.value,
 					readonly: ""
@@ -81,7 +84,7 @@ var A = ["hidden"], j = ["value"], M = { class: "nsfw-actions" }, N = ["disabled
 					class: "nsfw-secondary",
 					type: "button",
 					onClick: c[1] || (c[1] = (t) => e.session.copy(D.value, t.currentTarget))
-				}, y(T.value ? "复制含个人信息的诊断文本" : "复制反馈文本"), 1)
+				}, y(e.tr(T.value ? "复制含个人信息的诊断文本" : "复制反馈文本")), 1)
 			], 8, A),
 			r("div", {
 				id: "feedbackStatus",
@@ -93,23 +96,19 @@ var A = ["hidden"], j = ["value"], M = { class: "nsfw-actions" }, N = ["disabled
 				class: "nsfw-secondary",
 				type: "button",
 				onClick: c[2] || (c[2] = (...t) => e.session.close && e.session.close(...t))
-			}, "取消"), r("button", {
+			}, y(e.tr("取消")), 1), r("button", {
 				id: "feedbackSubmit",
 				class: u(["panel-action is-primary feedback-submit", { "is-waiting": g.value }]),
 				type: "submit",
 				disabled: g.value,
 				"aria-busy": g.value || void 0
-			}, [g.value ? (m(), o("span", P)) : a("v-if", !0), c[5] || (c[5] = s("提交反馈 ", -1))], 10, N)])
+			}, [g.value ? (m(), o("span", P)) : a("v-if", !0), s(y(e.tr("提交反馈")), 1)], 10, N)])
 		], 8, ["to"]));
 	}
 }, L = { class: "feedback-public-card-top" }, R = { class: "feedback-public-type" }, z = { key: 0 }, B = { class: "feedback-public-description" }, V = { class: "feedback-public-card-meta" }, H = { key: 0 }, U = ["datetime"], W = {
 	key: 0,
 	class: "feedback-public-card-body"
-}, G = {
-	key: 0,
-	class: "feedback-flow",
-	"aria-label": "处理进度"
-}, K = { class: "feedback-flow-label" }, q = {
+}, G = ["aria-label"], K = { class: "feedback-flow-label" }, q = {
 	key: 1,
 	class: "feedback-public-progress-copy"
 }, J = {
@@ -118,7 +117,7 @@ var A = ["hidden"], j = ["value"], M = { class: "nsfw-actions" }, N = ["disabled
 }, Y = {
 	key: 3,
 	class: "feedback-public-reply is-empty"
-}, X = new Intl.DateTimeFormat("zh-CN", {
+}, X = new Intl.DateTimeFormat(globalThis.document?.documentElement?.lang === "ko" ? "ko-KR" : "zh-CN", {
 	year: "numeric",
 	month: "2-digit",
 	day: "2-digit"
@@ -134,7 +133,8 @@ var Q = {
 	__name: "ProgressCard",
 	props: {
 		item: Object,
-		owned: Boolean
+		owned: Boolean,
+		tr: Function
 	},
 	setup(t) {
 		let i = t, c = h(!1), l = n(() => O(i.item.progressStatus)), d = n(() => D(i.item.progressStatus)), f = n(() => v(i.item.context)), p = n(() => {
@@ -160,51 +160,57 @@ var Q = {
 			class: u(["feedback-public-card", { "is-owned": t.owned }]),
 			onToggle: i[0] || (i[0] = (e) => c.value = e.currentTarget.open)
 		}, [r("summary", null, [
-			r("span", L, [r("span", R, [s(y(t.item.typeLabel || t.item.type || "反馈"), 1), t.owned ? (m(), o("b", z, "本设备提交")) : a("v-if", !0)]), r("span", { class: u(["feedback-public-status", x(t.item.progressStatus)]) }, y(l.value.label), 3)]),
-			r("span", B, y(t.item.description || "无反馈内容"), 1),
-			r("span", V, [f.value ? (m(), o("span", H, y(f.value), 1)) : a("v-if", !0), r("time", { datetime: p.value.iso }, "更新于 " + y(p.value.label), 9, U)])
+			r("span", L, [r("span", R, [s(y(t.tr(t.item.typeLabel || t.item.type || "反馈")), 1), t.owned ? (m(), o("b", z, y(t.tr("本设备提交")), 1)) : a("v-if", !0)]), r("span", { class: u(["feedback-public-status", x(t.item.progressStatus)]) }, y(t.tr(l.value.label)), 3)]),
+			r("span", B, y(t.item.description || t.tr("无反馈内容")), 1),
+			r("span", V, [f.value ? (m(), o("span", H, y(f.value), 1)) : a("v-if", !0), r("time", { datetime: p.value.iso }, y(t.tr("更新于")) + " " + y(t.tr(p.value.label)), 9, U)])
 		]), c.value ? (m(), o("div", W, [
-			d.value ? (m(), o("ol", G, [(m(!0), o(e, null, _(d.value.steps, (e, t) => (m(), o("li", {
+			d.value ? (m(), o("ol", {
+				key: 0,
+				class: "feedback-flow",
+				"aria-label": t.tr("处理进度")
+			}, [(m(!0), o(e, null, _(d.value.steps, (e, n) => (m(), o("li", {
 				key: e.key,
-				class: u(g(t))
+				class: u(g(n))
 			}, [i[1] || (i[1] = r("span", {
 				class: "feedback-flow-dot",
 				"aria-hidden": "true"
-			}, null, -1)), r("span", K, y(e.label), 1)], 2))), 128))])) : a("v-if", !0),
-			l.value.description ? (m(), o("p", q, y(l.value.description), 1)) : a("v-if", !0),
-			t.item.adminReply ? (m(), o("div", J, [i[2] || (i[2] = r("b", null, "维护者回复", -1)), r("p", null, y(t.item.adminReply), 1)])) : b(k)(t.item.progressStatus) ? (m(), o("div", Y, [...i[3] || (i[3] = [r("b", null, "维护者回复", -1), r("p", null, "已结案，维护者暂未留下公开说明。", -1)])])) : a("v-if", !0),
-			r("small", null, "反馈提交于 " + y(Z(t.item.createdAt).label), 1)
+			}, null, -1)), r("span", K, y(t.tr(e.label)), 1)], 2))), 128))], 8, G)) : a("v-if", !0),
+			l.value.description ? (m(), o("p", q, y(t.tr(l.value.description)), 1)) : a("v-if", !0),
+			t.item.adminReply ? (m(), o("div", J, [r("b", null, y(t.tr("维护者回复")), 1), r("p", null, y(t.item.adminReply), 1)])) : b(k)(t.item.progressStatus) ? (m(), o("div", Y, [r("b", null, y(t.tr("维护者回复")), 1), r("p", null, y(t.tr("已结案，维护者暂未留下公开说明。")), 1)])) : a("v-if", !0),
+			r("small", null, y(t.tr("反馈提交于")) + " " + y(t.tr(Z(t.item.createdAt).label)), 1)
 		])) : a("v-if", !0)], 34));
 	}
-}, $ = ["aria-selected", "tabindex"], ee = [
+}, $ = ["aria-label"], ee = ["aria-selected", "tabindex"], te = [
 	"aria-selected",
 	"tabindex",
 	"title"
-], te = ["hidden"], ne = ["hidden"], re = { class: "feedback-progress-intro" }, ie = ["disabled", "aria-busy"], ae = {
-	class: "feedback-progress-filters",
-	role: "group",
-	"aria-label": "筛选处理进度"
-}, oe = [
+], ne = ["hidden"], re = ["hidden"], ie = { class: "feedback-progress-intro" }, ae = [
+	"aria-label",
+	"title",
+	"disabled",
+	"aria-busy"
+], oe = ["aria-label"], se = [
 	"data-feedback-filter",
 	"aria-pressed",
 	"onClick"
-], se = ["data-filter-count", "hidden"], ce = ["aria-busy"], le = {
+], ce = ["data-filter-count", "hidden"], le = ["aria-busy"], ue = {
 	key: 0,
 	class: "feedback-public-state is-loading"
-}, ue = {
+}, de = {
 	key: 1,
 	class: "feedback-public-state is-error"
-}, de = {
+}, fe = {
 	key: 0,
 	class: "feedback-public-state"
-}, fe = { key: 0 }, pe = {
+}, pe = { key: 0 }, me = {
 	key: 0,
 	class: "feedback-public-owned-summary"
-}, me = {
+}, he = {
 	__name: "ReportPanel",
 	props: {
 		session: Object,
-		progress: Object
+		progress: Object,
+		tr: Function
 	},
 	setup(t) {
 		let c = t, u = h(null), f = h(null), p = h(null), g = h("submit"), b = h(!1), x = h("all"), C = {
@@ -265,7 +271,7 @@ var Q = {
 			r("div", {
 				class: "seg-tabs feedback-tabs",
 				role: "tablist",
-				"aria-label": "反馈功能",
+				"aria-label": t.tr("反馈功能"),
 				style: d({ "--seg-index": +(g.value === "progress") }),
 				onKeydown: A
 			}, [r("button", {
@@ -280,7 +286,7 @@ var Q = {
 				tabindex: g.value === "submit" ? 0 : -1,
 				"data-feedback-tab": "submit",
 				onClick: c[0] || (c[0] = (e) => O("submit"))
-			}, "提交反馈", 8, $), r("button", {
+			}, y(t.tr("提交反馈")), 9, ee), r("button", {
 				id: "feedbackProgressTab",
 				ref_key: "progressTab",
 				ref: f,
@@ -291,17 +297,18 @@ var Q = {
 				"aria-controls": "feedbackProgressView",
 				tabindex: g.value === "progress" ? 0 : -1,
 				"data-feedback-tab": "progress",
-				title: M.value.all ? `已公开 ${M.value.all} 条 · 已结案 ${M.value.closed} 条` : void 0,
+				title: M.value.all ? t.tr("已公开 {all} 条 · 已结案 {closed} 条", M.value) : void 0,
 				onClick: c[1] || (c[1] = (e) => O("progress"))
-			}, [c[4] || (c[4] = s("处理进度 ", -1)), r("span", {
+			}, [s(y(t.tr("处理进度")) + " ", 1), r("span", {
 				id: "feedbackPublicCount",
 				hidden: !M.value.all
-			}, y(M.value.all ? M.value.closed + "/" + M.value.all : ""), 9, te)], 8, ee)], 36),
+			}, y(M.value.all ? M.value.closed + "/" + M.value.all : ""), 9, ne)], 8, te)], 44, $),
 			(m(), i(I, {
 				key: t.session.id,
 				session: t.session,
+				tr: t.tr,
 				onAccepted: D
-			}, null, 8, ["session"])),
+			}, null, 8, ["session", "tr"])),
 			r("section", {
 				id: "feedbackProgressView",
 				ref_key: "progressView",
@@ -311,57 +318,73 @@ var Q = {
 				"aria-labelledby": "feedbackProgressTab",
 				hidden: g.value !== "progress"
 			}, [
-				r("div", re, [c[6] || (c[6] = r("div", null, [r("b", null, "公开处理进度"), r("span", null, "这里只展示由维护者确认公开的反馈、处理进度和回复。")], -1)), r("button", {
+				r("div", ie, [r("div", null, [r("b", null, y(t.tr("公开处理进度")), 1), r("span", null, y(t.tr("这里只展示由维护者确认公开的反馈、处理进度和回复。")), 1)]), r("button", {
 					id: "feedbackProgressRefresh",
 					type: "button",
-					"aria-label": "刷新处理进度",
-					title: "刷新处理进度",
+					"aria-label": t.tr("刷新处理进度"),
+					title: t.tr("刷新处理进度"),
 					disabled: j.value,
 					"aria-busy": j.value || void 0,
 					onClick: c[2] || (c[2] = (...e) => t.session.refresh && t.session.refresh(...e))
-				}, [...c[5] || (c[5] = [r("span", { "aria-hidden": "true" }, "↻", -1)])], 8, ie)]),
-				r("div", ae, [(m(), o(e, null, _(C, (e, t) => r("button", {
-					key: t,
+				}, [...c[4] || (c[4] = [r("span", { "aria-hidden": "true" }, "↻", -1)])], 8, ae)]),
+				r("div", {
+					class: "feedback-progress-filters",
+					role: "group",
+					"aria-label": t.tr("筛选处理进度")
+				}, [(m(), o(e, null, _(C, (e, n) => r("button", {
+					key: n,
 					type: "button",
-					"data-feedback-filter": t,
-					"aria-pressed": x.value === t,
-					onClick: (e) => x.value = t
-				}, [r("span", null, y(e), 1), r("b", {
-					"data-filter-count": t,
+					"data-feedback-filter": n,
+					"aria-pressed": x.value === n,
+					onClick: (e) => x.value = n
+				}, [r("span", null, y(t.tr(e)), 1), r("b", {
+					"data-filter-count": n,
 					hidden: !M.value.all
-				}, y(M.value[t]), 9, se)], 8, oe)), 64))]),
+				}, y(M.value[n]), 9, ce)], 8, se)), 64))], 8, oe),
 				r("div", {
 					id: "feedbackPublicList",
 					class: "feedback-public-list",
 					"aria-live": "polite",
 					"aria-busy": j.value || void 0
-				}, [j.value ? (m(), o("div", le, [...c[7] || (c[7] = [r("span", {
+				}, [j.value ? (m(), o("div", ue, [c[5] || (c[5] = r("span", {
 					class: "ui-loader",
 					"aria-hidden": "true"
-				}, null, -1), r("span", null, "正在加载公开处理进度…", -1)])])) : t.progress.phase === "error" ? (m(), o("div", ue, [
-					c[8] || (c[8] = r("b", null, "处理进度加载失败", -1)),
-					c[9] || (c[9] = r("span", null, "点「重新加载」重试。", -1)),
+				}, null, -1)), r("span", null, y(t.tr("正在加载公开处理进度…")), 1)])) : t.progress.phase === "error" ? (m(), o("div", de, [
+					r("b", null, y(t.tr("处理进度加载失败")), 1),
+					r("span", null, y(t.tr("点「重新加载」重试。")), 1),
 					r("button", {
 						type: "button",
 						"data-feedback-retry": "",
 						onClick: c[3] || (c[3] = (...e) => t.session.refresh && t.session.refresh(...e))
-					}, "重新加载")
-				])) : b.value ? (m(), o(e, { key: 2 }, [N.value.items.length ? (m(), o(e, { key: 1 }, [E.value.size ? (m(), o("div", pe, "本设备提交过 " + y(E.value.size) + " 条，其中 " + y(N.value.publicCount) + " 条已公开；记录仅保存在当前浏览器。", 1)) : a("v-if", !0), (m(!0), o(e, null, _(N.value.items, (e) => (m(), i(Q, {
+					}, y(t.tr("重新加载")), 1)
+				])) : b.value ? (m(), o(e, { key: 2 }, [N.value.items.length ? (m(), o(e, { key: 1 }, [E.value.size ? (m(), o("div", me, y(t.tr("本设备提交过 {n} 条，其中 {m} 条已公开。", {
+					n: E.value.size,
+					m: N.value.publicCount
+				})) + " " + y(t.tr("记录仅保存在当前浏览器。")), 1)) : a("v-if", !0), (m(!0), o(e, null, _(N.value.items, (e) => (m(), i(Q, {
 					key: e.id,
 					item: e,
+					tr: t.tr,
 					owned: E.value.has(String(e.id))
-				}, null, 8, ["item", "owned"]))), 128))], 64)) : (m(), o("div", de, [s(y(M.value.all ? "当前筛选下没有公开反馈。" : "还没有公开反馈。由维护者确认公开后，会显示在这里。") + " ", 1), E.value.size ? (m(), o("small", fe, "本设备提交过 " + y(E.value.size) + " 条，其中 " + y(N.value.publicCount) + " 条已公开。", 1)) : a("v-if", !0)]))], 64)) : a("v-if", !0)], 8, ce)
-			], 8, ne)
+				}, null, 8, [
+					"item",
+					"tr",
+					"owned"
+				]))), 128))], 64)) : (m(), o("div", fe, [s(y(t.tr(M.value.all ? "当前筛选下没有公开反馈。" : "还没有公开反馈。由维护者确认公开后，会显示在这里。")) + " ", 1), E.value.size ? (m(), o("small", pe, y(t.tr("本设备提交过 {n} 条，其中 {m} 条已公开。", {
+					n: E.value.size,
+					m: N.value.publicCount
+				})), 1)) : a("v-if", !0)]))], 64)) : a("v-if", !0)], 8, le)
+			], 8, re)
 		], 64));
 	}
 };
 // ../submissions-ui/src/report/entry.js
-function he(e) {
+function ge(e) {
 	return {
-		update(t, n) {
-			g(c(me, {
+		update(t, n, r = (e) => e) {
+			g(c(he, {
 				session: t,
-				progress: n
+				progress: n,
+				tr: r
 			}), e);
 		},
 		clear() {
@@ -369,4 +392,4 @@ function he(e) {
 		}
 	};
 }
-export { he as mountReport };
+export { ge as mountReport };

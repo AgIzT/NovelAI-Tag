@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 /* 同一个遮罩只占一层历史。账号与同步留在原生入口，首次打开才下载 Vue。 */
 import { bindBackdropDismiss, closeMask, configureMask, openMask, trapFocus } from './modal.js';
 import { animateUi } from './ui-motion.js';
@@ -71,9 +72,9 @@ export function createAccountDialog(actions) {
   function loading(retry) {
     label('accountLoadingTitle');
     panel.innerHTML = '<header class="acct-modal-head"><div><h2 id="accountLoadingTitle" role="status"></h2></div>'
-      + '<button class="acct-modal-close ui-press" type="button" aria-label="关闭" data-dialog-close>×</button></header>'
-      + (retry ? '<div class="acct-modal-body"><button class="panel-action is-sm" type="button" data-account-retry>重新加载</button></div>' : '');
-    panel.querySelector('h2').textContent = retry ? '账号面板暂时无法打开' : '正在打开账号…';
+      + ('<button class="acct-modal-close ui-press" type="button" aria-label="' + uiText('关闭') + '" data-dialog-close>×</button></header>')
+      + (retry ? ('<div class="acct-modal-body"><button class="panel-action is-sm" type="button" data-account-retry>' + uiText('重新加载') + '</button></div>') : '');
+    panel.querySelector('h2').textContent = retry ? uiText('账号面板暂时无法打开') : uiText('正在打开账号…');
     panel.querySelector('[data-dialog-close]').onclick = close;
     if (retry) panel.querySelector('[data-account-retry]').onclick = retry;
   }
@@ -94,7 +95,7 @@ export function createAccountDialog(actions) {
         if (!module) {
           loading();
           const [panelModule] = await Promise.all([
-            loadVuePanel(() => import('../community/generated/account.js')),
+            loadVuePanel(() => import('../community/generated/account.js'), 'account'),
             stylesReady,
           ]);
           if (!current()) return;

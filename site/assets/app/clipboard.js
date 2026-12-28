@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 /* Clipboard capability layer. It reports the real outcome and owns no UI, so
    atlas/community pages can share it while keeping their feedback thin. */
 
@@ -89,7 +90,7 @@ export async function writeClipboardText(value, options = {}) {
     if (!copyStillAllowed(options)) return blockedResult();
     if (copied) return { ok: true, method: 'execCommand', text };
   } else {
-    failures.push(copyError('当前环境没有可用的自动复制接口'));
+    failures.push(copyError(uiText('当前环境没有可用的自动复制接口')));
   }
 
   if (!copyStillAllowed(options)) return blockedResult();
@@ -97,7 +98,7 @@ export async function writeClipboardText(value, options = {}) {
     ok: false,
     method: 'manual',
     text,
-    error: failures.at(-1) || copyError('自动复制失败'),
+    error: failures.at(-1) || copyError(uiText('自动复制失败')),
     failures,
   };
 }

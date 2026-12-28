@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from '@site/app/ui-language.js';
 import { computed, nextTick, reactive, shallowRef, watch } from 'vue';
 import { submissionAccountState } from '@site/app/account-slots.js';
 import { createAccess } from './access.js';
@@ -30,12 +31,12 @@ export function createComposer(root, bridge) {
     remaining: computed(() => p.files.filter(item => !item.submitted).length),
     // 错误提示引用重试时的按钮名，逐张投稿时按剩余篇数更新。
     actionLabel: computed(() => {
-      if (p.editing) return p.editing.status === 'rejected' ? '重新提交' : '保存修改';
-      return p.mode === 'batch' && p.files.length > 1 ? '提交剩余 ' + p.remaining + ' 条' : '提交投稿';
+      if (p.editing) return p.editing.status === 'rejected' ? uiText('重新提交') : uiText('保存修改');
+      return p.mode === 'batch' && p.files.length > 1 ? uiMsg('提交剩余 {0} 条', p.remaining) : uiText('提交投稿');
     }),
     progress: computed(() => p.files.map((item, i) => {
-      const note = item.submitted ? '已提交' : item.error;
-      return note ? '图 ' + (i + 1) + ' · ' + note : '';
+      const note = item.submitted ? uiText('已提交') : item.error;
+      return note ? (uiText('图') + ' ') + (i + 1) + ' · ' + note : '';
     }).filter(Boolean).join('\n')),
   });
   const batchLimit = computed(() => batchLimitText(p, DAILY_SUBMISSIONS));
@@ -56,7 +57,7 @@ export function createComposer(root, bridge) {
     const choices = [p.returnChoice, ...p.files.filter(file => !file.submitted).map(file => file.returnChoice)]
       .filter(choice => choice?.ids.length);
     for (const choice of choices) markReturnChoice(choice, [], []);
-    if (choices.length && p.opened) toast('切换分区后已移除原分区的返图来源');
+    if (choices.length && p.opened) toast(uiText('切换分区后已移除原分区的返图来源'));
   }, { flush: 'sync' });
   watch(() => p.previewLocked, locked => { if (locked) p.consent = false; }, { flush: 'sync' });
 
@@ -139,7 +140,7 @@ export function createComposer(root, bridge) {
     p.files.unshift(next);
     p.activeIndex = 0;
     void focus('[data-pick="0"]');
-    toast('已设为封面');
+    toast(uiText('已设为封面'));
   }
   function setMode(mode) {
     if (p.fixed || p.mode === mode) return;

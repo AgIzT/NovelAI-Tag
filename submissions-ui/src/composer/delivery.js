@@ -1,3 +1,4 @@
+import { t as uiText } from '@site/app/ui-language.js';
 import { computed, nextTick } from 'vue';
 import { shakeInvalid } from '@site/app/ui-motion.js';
 import { toast } from '@site/app/feedback.js';
@@ -11,8 +12,8 @@ import { RETURN_LIMIT, trackReturnFeedback } from '@site/community/return-candid
 
 export function createDelivery(p, root, bridge, reset, focus, revision) {
   const submitLabel = computed(() => {
-    if (p.busy) return p.busyNote || '正在提交…';
-    if (p.parsing) return '正在读取图片…';
+    if (p.busy) return p.busyNote || uiText('正在提交…');
+    if (p.parsing) return uiText('正在读取图片…');
     return p.actionLabel;
   });
 
@@ -27,16 +28,16 @@ export function createDelivery(p, root, bridge, reset, focus, revision) {
   }
   function validate(account) {
     p.invalid = null;
-    if (!p.files.length) return '请先添加图片';
-    if (p.mode === 'set' && p.returnChoice.ids.length > RETURN_LIMIT) return '一篇最多关联 ' + RETURN_LIMIT + ' 篇作品，请先移除部分来源';
+    if (!p.files.length) return uiText('请先添加图片');
+    if (p.mode === 'set' && p.returnChoice.ids.length > RETURN_LIMIT) return (uiText('一篇最多关联') + ' ') + RETURN_LIMIT + (' ' + uiText('篇作品，请先移除部分来源'));
     if (p.zone === 'nsfw') {
-      if (!p.zoneOpen) return 'NSFW 区已关闭，草稿已保留';
+      if (!p.zoneOpen) return uiText('NSFW 区已关闭，草稿已保留');
       if (!account.user) return NSFW_ZONE_LOGIN_REQUIRED;
-      if (!state.allowNsfw) return '先完成成人内容确认，再投到 NSFW 区';
+      if (!state.allowNsfw) return uiText('先完成成人内容确认，再投到 NSFW 区');
     }
     if (!p.consent && (!p.editing || revision.hasUploads.value)) {
       p.invalid = { name:'consent' };
-      return '请确认作品为本人生成或已获授权同意公开展示';
+      return uiText('请确认作品为本人生成或已获授权同意公开展示');
     }
     for (const [index, item] of p.files.entries()) {
       if (item.submitted) continue;
@@ -48,9 +49,9 @@ export function createDelivery(p, root, bridge, reset, focus, revision) {
       if (name === 'negative') p.negativeOpen = true;
       p.invalid = { name, key: item.requestKey };
       if (name === 'model') {
-        return (p.files.length > 1 ? '图 ' + (index + 1) + '：' : '') + '请选择所用模型，或选择「不指定」';
+        return (p.files.length > 1 ? (uiText('图') + ' ') + (index + 1) + '：' : '') + uiText('请选择所用模型，或选择「不指定」');
       }
-      return '请核对图 ' + (index + 1) + ' 的正负提示词，正向必填且每项最多 ' + LIMITS.prompt + ' 字';
+      return (uiText('请核对图') + ' ') + (index + 1) + (' ' + uiText('的正负提示词，正向必填且每项最多') + ' ') + LIMITS.prompt + (' ' + uiText('字'));
     }
     return '';
   }
@@ -59,7 +60,7 @@ export function createDelivery(p, root, bridge, reset, focus, revision) {
     p.reminder = dailyReminder(p.todays);
     p.unlinked = p.files.map(item => item.unlinkedReceipt).filter(Boolean);
     p.successNote = p.unlinked.length && p.files.some(item => item.unsavedReceipt)
-      ? '本浏览器未能保存撤回凭据，本页关闭前仍可管理。' : '';
+      ? uiText('本浏览器未能保存撤回凭据，本页关闭前仍可管理。') : '';
     reset();
     p.success = true;
     void focus('#subSuccess [data-my-submissions-open]');
@@ -95,7 +96,7 @@ export function createDelivery(p, root, bridge, reset, focus, revision) {
     if (sent && !p.success) {
       // 关窗后才收到全部回执时，sendDraft 已移除成功图片。只结清原草稿，不切换重开的窗口。
       if (p.draftId === draftId && !p.files.length) reset();
-      toast('投稿已提交');
+      toast(uiText('投稿已提交'));
     }
   }
 

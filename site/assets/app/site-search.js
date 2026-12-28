@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 import { state } from './state.js';
 import { fetchCodex, buildTreeFromEntries, isCodexReady } from './data.js';
 import { isCodexLocked } from './access.js';
@@ -50,9 +51,9 @@ function siteSearchMeta() {
     id: SITE_SEARCH_CODEX_ID,
     view: 'site-search',
     type: 'site-search-view',
-    title: '全站搜索',
+    title: uiText('全站搜索'),
     author: '',
-    version: '跨法典搜索',
+    version: uiText('跨法典搜索'),
     nsfw: false,
     aliases: [],
   };
@@ -107,7 +108,7 @@ function withCommunity(base, live) {
     return { ...base, _siteSearchComplete: false, _siteSearchFailedSources: base._siteSearchFailedSources + 1,
       _staticSearchComplete: base._siteSearchComplete, _staticFailedSources: base._siteSearchFailedSources,
       _staticSearchNotice: base.dataNotice,
-      dataNotice: [base.dataNotice, '社区绘集暂不可用，重新搜索可重试'].filter(Boolean).join('；') };
+      dataNotice: [base.dataNotice, uiText('社区绘集暂不可用，重新搜索可重试')].filter(Boolean).join('；') };
   }
   if (liveResult?.base === base && liveResult.view.communityStamp === live.communityStamp) return liveResult.view;
   const view = replaceCommunityEntries(base, live);
@@ -142,7 +143,7 @@ async function buildStaticSearch(signal) {
 function startStaticBuild(key) {
   const controller = new AbortController();
   const request = { key, controller, consumers: 0, settled: false, generation: siteSearchGeneration };
-  const timeout = setTimeout(() => controller.abort(new DOMException('全站搜索加载超时', 'TimeoutError')), BUILD_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(new DOMException(uiText('全站搜索加载超时'), 'TimeoutError')), BUILD_TIMEOUT_MS);
   request.promise = buildSiteSearchCodexFresh(controller.signal).then(({ codex, complete }) => {
     if (siteSearchInFlight !== request || !sameBuildKey(key, currentBuildKey())) return null;
     if (complete) siteSearchMemo = { key, codex };
@@ -212,8 +213,8 @@ function assembleStaticSearch(lockedMetas, sources, pending = 0) {
 
   const lockedCount = lockedMetas.reduce((n, meta) => n + Number(meta.entryCount || 0), 0);
   const notices = [];
-  if (lockedCount) notices.push(`另有 ${lockedCount} 条在 NSFW 法典中，开启 NSFW 后可搜索`);
-  if (failedSources) notices.push(`${failedSources} 本法典加载失败${failedCount ? `（约 ${failedCount} 条）` : ''}，重新搜索可重试`);
+  if (lockedCount) notices.push(uiMsg('另有 {0} 条在 NSFW 法典中，开启 NSFW 后可搜索', lockedCount));
+  if (failedSources) notices.push(uiMsg('{0} 本法典加载失败{1}，重新搜索可重试', failedSources, failedCount ? uiMsg('（约 {0} 条）', failedCount) : ''));
   const complete = pending === 0 && failedSources === 0
     && sources.every(({ codex }) => codex?.dataStatus !== '发布回退数据');
 

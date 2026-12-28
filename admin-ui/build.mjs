@@ -64,7 +64,13 @@ async function compile(hash, { entries, products, runtime }) {
   const { default: vue } = await import('@vitejs/plugin-vue');
   const result = await build({
     root, configFile: false, envDir: false, publicDir: false, logLevel: 'warn',
-    plugins: [vue()],
+    plugins: [vue(), {
+      // Node 也会直接执行纯 JS 业务模块。将它们的相对引用归一到已有的站内共享模块。
+      name: 'atlas-panel-language', enforce: 'pre',
+      resolveId(id) {
+        if (submissions && id.endsWith('/site/assets/app/ui-language.js')) return { id: '@site/app/ui-language.js', external: true };
+      },
+    }],
     // 主站面板在相邻目录，使用后台锁文件指定的运行时。
     resolve: submissions ? { alias: { vue: fileURLToPath(import.meta.resolve('vue/dist/vue.runtime.esm-bundler.js')) } } : {},
     define: { 'process.env.NODE_ENV': '"production"' },
@@ -103,7 +109,7 @@ async function compile(hash, { entries, products, runtime }) {
     if (!chunk || chunk.type !== 'chunk' || (entry && !chunk.exports.includes(entry)) || chunk.dynamicImports.length ||
         (shared && !chunk.imports.includes(runtime)) ||
         chunk.imports.some(path => !path.startsWith('../../') && !(shared && path === runtime))) {
-      throw Error(filename + ' 入口或依赖异常，请检查构建结果。');
+      throw Error(filename + ' 入口或依赖异常，请检查构建结果。' + JSON.stringify(chunk?.imports));
     }
     const body = (shared ? '' : '/*! Vue\n' + license + '\n*/\n') + chunk.code.trimEnd() + '\n';
     const content = stamp(hash, filename, body) + '\n' + body;

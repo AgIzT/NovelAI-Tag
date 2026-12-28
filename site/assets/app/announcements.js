@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { $, esc, safeJsonParse } from './utils.js';
 import { openMask, closeMask, trapFocus, bindBackdropDismiss } from './modal.js';
 import { animateUi, cancelUiMotion } from './ui-motion.js';
@@ -215,7 +216,7 @@ function renderAnnouncements() {
   if (!list) return;
   const items = activeAnnouncements();
   if (!items.length) {
-    list.innerHTML = '<div class="announcement-empty">暂无公告</div>';
+    list.innerHTML = ('<div class="announcement-empty">' + uiText('暂无公告') + '</div>');
     return;
   }
   list.innerHTML = items.map(item => `
@@ -228,7 +229,7 @@ function renderAnnouncements() {
         </div>
         ${item.lead ? `<p class="announcement-lead"><strong>${esc(item.lead)}</strong></p>` : ''}
         <p class="announcement-body">${esc(item.body)}</p>
-        ${item.link ? `<a class="announcement-link" href="${esc(item.link)}" target="_blank" rel="noopener">查看详情</a>` : ''}
+        ${item.link ? ('<a class="announcement-link" href="' + (esc(item.link)) + '" target="_blank" rel="noopener">' + uiText('查看详情') + '</a>') : ''}
       </div>
     </article>
   `).join('');
@@ -289,7 +290,7 @@ function formatAnnouncementTime(dateText) {
   if (!Number.isFinite(ts)) return dateText || '';
   const now = new Date();
   const date = new Date(ts);
-  if (now.toDateString() === date.toDateString()) return '今天';
+  if (now.toDateString() === date.toDateString()) return uiText('今天');
   return formatRecentTime(ts);
 }
 

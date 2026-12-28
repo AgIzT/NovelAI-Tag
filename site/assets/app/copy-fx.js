@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 /* 一键复制反馈「采样」。
    理念：复制不是「拷了段字」，是**把这张图的种子取走**。所以三件事同时发生：
 
@@ -129,7 +130,7 @@ export function markCopyButton(node) {
   const face = document.createElement('span');
   face.className = 'copy-done-face';
   face.setAttribute('aria-hidden', 'true');
-  face.innerHTML = '<svg viewBox="0 0 16 16"><path d="M3.2 8.6 6.5 11.7 12.8 4.6"/></svg><span>已复制</span>';
+  face.innerHTML = ('<svg viewBox="0 0 16 16"><path d="M3.2 8.6 6.5 11.7 12.8 4.6"/></svg><span>' + uiText('已复制') + '</span>');
   node.classList.remove('copy-done-leaving');
   node.classList.add('copy-done');
   node.appendChild(face);
@@ -170,7 +171,7 @@ function anchorFor(node) {
  * @param {boolean} [options.count] 是否附 tag 数；复制链接这类非提示词内容传 false
  * @param {boolean} [options.inPlace] 按钮已经原地打勾（markCopyButton）；不抛进中转站时就不再飘芯片
  */
-export function playCopySample(node, text, label = '已复制', options = {}) {
+export function playCopySample(node, text, label = uiText('已复制'), options = {}) {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const now = performance.now();
   const combo = lastAt > 0 && now - lastAt < COMBO_MS; // 首次点击不能因页面刚加载而误判成连点

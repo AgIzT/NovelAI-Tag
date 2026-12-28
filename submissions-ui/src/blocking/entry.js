@@ -1,3 +1,4 @@
+import { t as uiText } from '@site/app/ui-language.js';
 import { h, render } from 'vue';
 import { getBlockingPreferences } from '@site/app/content-blocking.js';
 import { isCodexLocked, isEntryAccessBlocked } from '@site/app/access.js';
@@ -21,13 +22,13 @@ function entryRow(item, lookup, sources, visible) {
   const locked = restricted || (current && isEntryAccessBlocked(current));
   if (!locked && !current) {
     const pending = meta && !book && !failed;
-    return { key: item.key, title: pending ? '正在核对卡片…' : '暂时无法查看的卡片',
-      subtitle: failed ? '读取失败，重新打开可重试' : '仍可从清单中恢复' };
+    return { key: item.key, title: pending ? uiText('正在核对卡片…') : uiText('暂时无法查看的卡片'),
+      subtitle: failed ? uiText('读取失败，重新打开可重试') : uiText('仍可从清单中恢复') };
   }
   return {
     key: item.key,
-    title: locked ? '受限卡片' : current.title,
-    subtitle: locked ? '开启相应内容分级后可查看名称' : meta.title,
+    title: locked ? uiText('受限卡片') : current.title,
+    subtitle: locked ? uiText('开启相应内容分级后可查看名称') : meta.title,
   };
 }
 

@@ -466,3 +466,6 @@ body.dark .acct-preview-topbar-chip{background:rgba(255,255,255,.05)}
 }
 .motion-off .acct-modal-panel .seg-tabs::before{transition:none}
 .motion-off :is(.acct-modal-mask,.acct-modal-panel,.acct-modal-close,.radio-card,.snap-row,.acct-avatar-trigger,.acct-avatar-edit-dot,.acct-avatar-drop,.acct-avatar-current,.acct-zoom-btn,.acct-preset-card,.acct-preset-check){transition:none !important}
+
+html:lang(ko) .acct-date-text{display:inline-block;white-space:nowrap}
+html:lang(ko) .acct-modal-panel :is(.acct-head-copy p,.sec-divider p,.acct-sync-console-text){word-break:keep-all;overflow-wrap:anywhere}

@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { state } from './state.js';
 import { $, prefersReducedMotion, updateSearchClear } from './utils.js';
 import { viewNavigation } from './view-navigation.js';
@@ -41,8 +42,8 @@ export function syncViewIdentity() {
   setOnlyFavControl(state.favoritesView);
   $('#codexTitle').textContent = state.codex.title;
   const text = $('#codexBtnText');
-  if (text) text.textContent = state.favoritesView ? '我的收藏'
-    : codexPickerTitle(findCodexMeta(base.id) || base) || (state.siteSearchView ? '选择法典' : state.codex.title);
+  if (text) text.textContent = state.favoritesView ? uiText('我的收藏')
+    : codexPickerTitle(findCodexMeta(base.id) || base) || (state.siteSearchView ? uiText('选择法典') : state.codex.title);
   updateCodexPickerState();
 }
 
@@ -143,7 +144,7 @@ export function createViewRenderer({ stopFavoritesLoad, reconcileCommunityBook, 
         const opened = openEntryDeepLink(entryId, { imageIndex, entrySource: urlState.entrySource });
         if (!opened && c.id === COMMUNITY_CODEX_ID) {
           const linked = c.entries.find(entry => entry.id === entryId);
-          if (!linked) toast('这条投稿不存在或已下架', '!');
+          if (!linked) toast(uiText('这条投稿不存在或已下架'), '!');
           else if (isEntryAccessBlocked(linked)) communityDeferredDeepLink = { entry: entryId, imageIndex };
         }
       }, 180);

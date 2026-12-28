@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 import { fetchDataJson } from '../data-source.js';
 import { state } from './state.js';
 import { $ } from './utils.js';
@@ -122,7 +123,7 @@ function paintArtistStrip() {
   block.hidden = !tiles.length;
   if (!tiles.length) { grid.replaceChildren(); missingLine.textContent = ''; return; }
 
-  $('#artistStripCount').textContent = `${current.artists.length} 位`;
+  $('#artistStripCount').textContent = uiMsg('{0} 位', current.artists.length);
   const switcher = $('#artistVersion');
   switcher.hidden = !bothVersions;
   const buttons = [...switcher.querySelectorAll('button[data-version]')];
@@ -140,7 +141,7 @@ function paintArtistStrip() {
     more.type = 'button';
     more.className = 'artist-tile artist-tile-more ui-press';
     more.textContent = `+${tiles.length - shown.length}`;
-    more.setAttribute('aria-label', `展开全部 ${tiles.length} 位`);
+    more.setAttribute('aria-label', uiMsg('展开全部 {0} 位', tiles.length));
     more.onclick = ev => {
       ev.stopPropagation();
       expanded = true;
@@ -151,7 +152,7 @@ function paintArtistStrip() {
     const less = document.createElement('button');
     less.type = 'button';
     less.className = 'artist-tile artist-tile-more ui-press';
-    less.textContent = '收起';
+    less.textContent = uiText('收起');
     less.onclick = ev => {
       ev.stopPropagation();
       expanded = false;
@@ -163,7 +164,7 @@ function paintArtistStrip() {
 
   missingLine.hidden = !missing.length;
   missingLine.textContent = missing.length
-    ? `无样张（${missing.length}）：${missing.map(artist => artist.name).join('、')}`
+    ? uiMsg('无样张（{0}）：{1}', missing.length, missing.map(artist => artist.name).join('、'))
     : '';
 }
 
@@ -238,7 +239,7 @@ function syncPressedTiles() {
 
 function configurePeekNav(button, target, direction) {
   if (!button) return;
-  const label = direction < 0 ? '上一位' : '下一位';
+  const label = direction < 0 ? uiText('上一位') : uiText('下一位');
   const name = target?.tag || target?.name || '';
   const text = name ? `${label}：${name}` : label;
   button.title = text;
@@ -277,7 +278,7 @@ export function openSamplePeek(item, list = [item]) {
     nameEl.title = displayName;
   }
   // 位次放最前：窄屏截断时也看得到；写「位」免得和来源里的「共 N 张」混
-  const position = many ? `第 ${peekIndex + 1} / ${peekList.length} 位` : '';
+  const position = many ? uiMsg('第 {0} / {1} 位', peekIndex + 1, peekList.length) : '';
   $('#artistPeekSource').textContent = [position, item.source].filter(Boolean).join(' · ');
   updateSamplePeekMeta(item.metaText || '');
   const prevBtn = $('#artistPeekPrev');
@@ -297,7 +298,7 @@ export function openSamplePeek(item, list = [item]) {
     clearCopyButton(copyBtn);
     copyBtn.hidden = !canCopy;
     copyBtn.classList.toggle('is-primary', canCopy);
-    copyBtn.title = state.sdMode ? '将以 Stable Diffusion 格式复制' : '复制当前预览画师';
+    copyBtn.title = state.sdMode ? uiText('将以 Stable Diffusion 格式复制') : '复制当前预览画师';
     copyBtn.onclick = canCopy ? ev => {
       ev.stopPropagation();
       item.onCopy(copyBtn);
@@ -347,7 +348,7 @@ function peekItemOf(tile) {
     src: sampleUrl(tile.sample),
     name: tag,
     tag,
-    source: tile.sample.count > 1 ? `${title} · 共 ${tile.sample.count} 张` : title,
+    source: tile.sample.count > 1 ? uiMsg('{0} · 共 {1} 张', title, tile.sample.count) : title,
     onCopy: button => {
       const realEntry = book === STYLE_CODEX_ID ? styleBookEntry(tile.sample.entryId) : null;
       const copyEntry = realEntry ? {
@@ -369,7 +370,7 @@ function peekItemOf(tile) {
         _srcCodexTitle: meta?.selectorTitle || title,
         _srcPath: tile.sample.path,
       };
-      return copyText(tag, `已复制画师：${tile.name}`, button, {
+      return copyText(tag, uiMsg('已复制画师：{0}', tile.name), button, {
         entry: copyEntry,
         fragment: { text: tag, channel: 'positive', scope: 'positive' },
       });

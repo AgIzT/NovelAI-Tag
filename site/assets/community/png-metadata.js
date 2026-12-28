@@ -1,3 +1,4 @@
+import { t as uiText } from '../app/ui-language.js';
 // 浏览器端图片参数读取：文本块/EXIF 直接走共享核心，PNG 无文本命中时再走隐写通道
 //（隐写要全图像素，canvas 解码有成本，故放最后且只对 PNG 做）。核心口径见 params-core.js。
 import { extractTextParams, readPngSize, readStealthParams, sniffImageKind } from './params-core.js';
@@ -64,6 +65,6 @@ export async function inspectImageParams(file, { strict = true } = {}) {
 // 投稿沿用原来的宽松识别，返回 { prompt, negative, source, via } 或 null。
 export async function readImageParams(file, { strict = false } = {}) {
   const result = await inspectImageParams(file, { strict });
-  if (strict && result.status === 'incomplete') throw Error('复检未完成，已保留原图标注');
+  if (strict && result.status === 'incomplete') throw Error(uiText('复检未完成，已保留原图标注'));
   return result.params || null;
 }

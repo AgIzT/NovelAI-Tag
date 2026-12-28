@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 import {
   ATLAS_FAVORITES_STORAGE_KEY,
   COMMUNITY_FAVORITES_STORAGE_KEY,
@@ -87,7 +88,7 @@ function encodedSize(value) {
   try {
     text = typeof value === 'string' ? value : JSON.stringify(value);
   } catch (cause) {
-    fail('INVALID_MIGRATION_PAYLOAD', '旧网址收藏数据无法序列化', { cause });
+    fail('INVALID_MIGRATION_PAYLOAD', uiText('旧网址收藏数据无法序列化'), { cause });
   }
   return new TextEncoder().encode(text).byteLength;
 }
@@ -110,7 +111,7 @@ export function resolveFavoritesMigrationBridge({ origin, storage } = {}) {
 
 export function createFavoritesMigrationNonce(cryptoApi = globalThis.crypto) {
   if (!cryptoApi || typeof cryptoApi.getRandomValues !== 'function') {
-    fail('MIGRATION_CRYPTO_UNAVAILABLE', '当前浏览器无法创建安全的迁移会话');
+    fail('MIGRATION_CRYPTO_UNAVAILABLE', uiText('当前浏览器无法创建安全的迁移会话'));
   }
   const bytes = new Uint8Array(16);
   cryptoApi.getRandomValues(bytes);
@@ -196,7 +197,7 @@ export async function createFavoritesMigrationRestore({
     || message.type !== FAVORITES_MIGRATION_MESSAGES.payload
     || message.version !== FAVORITES_MIGRATION_VERSION
     || message.nonce !== nonce) {
-    fail('INVALID_MIGRATION_MESSAGE', '旧网址收藏迁移消息无效');
+    fail('INVALID_MIGRATION_MESSAGE', uiText('旧网址收藏迁移消息无效'));
   }
 
   const payload = {
@@ -206,10 +207,10 @@ export async function createFavoritesMigrationRestore({
   if (!isRecord(payload)
     || !Array.isArray(payload.atlasKeys)
     || !Array.isArray(payload.communityIds)) {
-    fail('INVALID_MIGRATION_PAYLOAD', '旧网址收藏数据结构无效');
+    fail('INVALID_MIGRATION_PAYLOAD', uiText('旧网址收藏数据结构无效'));
   }
   if (encodedSize(payload) > MAX_MIGRATION_BYTES) {
-    fail('MIGRATION_TOO_LARGE', '旧网址收藏数据超过 2 MB，无法自动迁移');
+    fail('MIGRATION_TOO_LARGE', uiText('旧网址收藏数据超过 2 MB，无法自动迁移'));
   }
 
   const backup = createFavoritesBackup({
@@ -236,16 +237,16 @@ export async function createLibraryMigrationRestore({
     || message.type !== FAVORITES_MIGRATION_MESSAGES.payload
     || message.version !== FAVORITES_LIBRARY_MIGRATION_VERSION
     || message.nonce !== nonce) {
-    fail('INVALID_MIGRATION_MESSAGE', '旧网址收藏迁移消息无效');
+    fail('INVALID_MIGRATION_MESSAGE', uiText('旧网址收藏迁移消息无效'));
   }
   const raws = {};
   for (const field of LIBRARY_PAYLOAD_FIELDS) {
     const value = message[field];
     if (value !== null && value !== undefined && typeof value !== 'string') {
-      fail('INVALID_MIGRATION_PAYLOAD', '旧网址收藏数据结构无效');
+      fail('INVALID_MIGRATION_PAYLOAD', uiText('旧网址收藏数据结构无效'));
     }
     if (typeof value === 'string' && encodedSize(value) > MAX_MIGRATION_BYTES) {
-      fail('MIGRATION_TOO_LARGE', '旧网址收藏数据超过 2 MB，无法自动迁移');
+      fail('MIGRATION_TOO_LARGE', uiText('旧网址收藏数据超过 2 MB，无法自动迁移'));
     }
     raws[field] = typeof value === 'string' && value !== '' ? value : null;
   }
@@ -275,15 +276,15 @@ export async function createLibraryMigrationRestore({
     skipped += legacy.skippedCount;
     if (libraryBroken) {
       if (!legacy.atlasKeys.length && !community.communityIds.length) {
-        fail('MIGRATION_SOURCE_CORRUPT', '旧网址的收藏数据无法读取，没有找回任何内容');
+        fail('MIGRATION_SOURCE_CORRUPT', uiText('旧网址的收藏数据无法读取，没有找回任何内容'));
       }
       warnings.push(legacy.atlasKeys.length
-        ? '旧网址的收藏夹和备注无法读取，只找回了收藏'
-        : '旧网址的法典收藏无法读取');
+        ? uiText('旧网址的收藏夹和备注无法读取，只找回了收藏')
+        : uiText('旧网址的法典收藏无法读取'));
     }
     atlasKeys = legacy.atlasKeys;
   } else atlasKeys = libraryKeys(library);
-  if (skipped) warnings.push(`${skipped} 条格式异常的收藏已跳过`);
+  if (skipped) warnings.push(uiMsg('{0} 条格式异常的收藏已跳过', skipped));
 
   // 桥版本不代表数据版本。只有 V1 镜像时走原有旧库预算，不为临时导入日期挤掉收藏。
   const base = createFavoritesBackup({ atlasKeys, communityIds: community.communityIds, codexes });
@@ -353,8 +354,8 @@ export function setupFavoritesOriginMigration(options = {}) {
   };
   // 失败时给出这条桥能走通的下一步：旧 pages.dev 有 JSON 救援页，旧网址本身有取件码。
   const fallbackHint = library
-    ? '或在旧网址的「收藏备份与恢复」生成取件码，到这里取件。'
-    : '或手动打开救援页下载 JSON。';
+    ? uiText('或在旧网址的「收藏备份与恢复」生成取件码，到这里取件。')
+    : uiText('或手动打开救援页下载 JSON。');
 
   const showBanner = shouldShowFavoritesMigrationBanner({
     origin: currentOrigin,
@@ -401,18 +402,18 @@ export function setupFavoritesOriginMigration(options = {}) {
     if (session) return;
     const scope = favoritesBackupScope(storage);
     if (scope === null) {
-      setError('暂时无法核对当前账号，请稍后重试。');
+      setError(uiText('暂时无法核对当前账号，请稍后重试。'));
       return;
     }
     options.onError?.('');
-    setFeedback('正在连接旧网址…');
+    setFeedback(uiText('正在连接旧网址…'));
     setBusy(true);
 
     let nonce;
     try {
       nonce = createFavoritesMigrationNonce(options.crypto || windowApi.crypto);
     } catch (error) {
-      setError(error.message || '无法创建收藏迁移会话。');
+      setError(error.message || uiText('无法创建收藏迁移会话。'));
       setBusy(false);
       return;
     }
@@ -438,11 +439,11 @@ export function setupFavoritesOriginMigration(options = {}) {
             nonce,
           }, oldOrigin);
         } catch {
-          setError('找回窗口已关闭，再点一次「找回旧收藏」。');
+          setError(uiText('找回窗口已关闭，再点一次「找回旧收藏」。'));
           cleanup();
           return;
         }
-        setFeedback('已连上旧网址，正在合并收藏…');
+        setFeedback(uiText('已连上旧网址，正在合并收藏…'));
         return;
       }
 
@@ -462,7 +463,7 @@ export function setupFavoritesOriginMigration(options = {}) {
 
       try {
         const codexes = await options.getCodexes?.() || [];
-        if (!stillCurrent()) fail('ACCOUNT_CHANGED', '账号或收藏库已切换，重新打开找回窗口。');
+        if (!stillCurrent()) fail('ACCOUNT_CHANGED', uiText('账号或收藏库已切换，重新打开找回窗口。'));
         const migrated = await (library ? createLibraryMigrationRestore : createFavoritesMigrationRestore)({
           message: event.data,
           nonce,
@@ -471,7 +472,7 @@ export function setupFavoritesOriginMigration(options = {}) {
           stillCurrent,
           restoreFavorites: options.restoreFavorites,
         });
-        if (!stillCurrent()) fail('ACCOUNT_CHANGED', '账号或收藏库已切换，请核对原账号的收藏。');
+        if (!stillCurrent()) fail('ACCOUNT_CHANGED', uiText('账号或收藏库已切换，请核对原账号的收藏。'));
         const { all: itemStats, folders } = migrated.plan.stats;
         const foldersAdded = folders?.added || 0;
         const incoming = itemStats.incoming;
@@ -496,25 +497,25 @@ export function setupFavoritesOriginMigration(options = {}) {
         hideBanners();
         const notes = migrated.warnings.length ? ` ${migrated.warnings.join('；')}。` : '';
         const summary = marker.status === 'empty'
-          ? '这个浏览器的旧网址里没有收藏。'
-          : `已找回旧收藏：新增 ${marker.added} 条${foldersAdded ? `、收藏夹 ${foldersAdded} 个` : ''}`
-            + `${marker.duplicate ? `，${marker.duplicate} 条已存在` : ''}。`;
+          ? uiText('这个浏览器的旧网址里没有收藏。')
+          : uiMsg('已找回旧收藏：新增 {0} 条{1}', marker.added, foldersAdded ? uiMsg('、收藏夹 {0} 个', foldersAdded) : '')
+            + `${marker.duplicate ? uiMsg('，{0} 条已存在', marker.duplicate) : ''}。`;
         setFeedback(summary + notes);
         options.onDone?.(summary + notes, marker);
         cleanup();
       } catch (error) {
         if (session?.onMessage !== onMessage) return;
         postResult(migrationResultMessage(bridge, nonce, 'error', {
-          message: error?.message || '找回旧收藏失败',
+          message: error?.message || uiText('找回旧收藏失败'),
         }));
-        setError(error?.message || `找回旧收藏失败，${fallbackHint}`);
+        setError(error?.message || uiMsg('找回旧收藏失败，{0}', fallbackHint));
         cleanup();
       }
     };
 
     const timeoutId = windowApi.setTimeout(() => {
       if (session?.onMessage !== onMessage) return;
-      setError(`连接旧网址超时。允许本站弹出窗口后再点一次，${fallbackHint}`);
+      setError(uiMsg('连接旧网址超时。允许本站弹出窗口后再点一次，{0}', fallbackHint));
       cleanup();
     }, options.timeoutMs || MIGRATION_TIMEOUT_MS);
 
@@ -538,12 +539,12 @@ export function setupFavoritesOriginMigration(options = {}) {
       );
     } catch {
       cleanup();
-      setError(`无法打开找回窗口。允许本站弹出窗口后再点一次，${fallbackHint}`);
+      setError(uiMsg('无法打开找回窗口。允许本站弹出窗口后再点一次，{0}', fallbackHint));
       return;
     }
     if (!popup) {
       cleanup();
-      setError(`浏览器拦截了找回窗口。允许本站弹出窗口后再点一次，${fallbackHint}`);
+      setError(uiMsg('浏览器拦截了找回窗口。允许本站弹出窗口后再点一次，{0}', fallbackHint));
       return;
     }
     session.popup = popup;

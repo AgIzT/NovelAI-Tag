@@ -1,4 +1,5 @@
 <script setup>
+import { panelLanguage } from '../panel-language.js';
 import { computed, ref } from 'vue';
 import { updateAccountProfile } from '@site/app/account-client.js';
 import { PROFILE_LIMITS, avatarEquals, defaultDisplayName, validateAuthorUrl, validateDisplayName } from '@site/app/account-profile.js';
@@ -9,6 +10,7 @@ import ProfilePreview from './ProfilePreview.vue';
 import { useAccount } from './context.js';
 import { useAvatar } from './avatar.js';
 
+const { uiText } = panelLanguage('account');
 const { account, back } = defineProps({ account: Object, back: Function });
 const host = useAccount();
 const { model } = host;
@@ -46,11 +48,11 @@ async function save() {
     if (!account.current()) return;
     host.updateUser(result.user);
     document.dispatchEvent(new CustomEvent('community:owner-changed', { detail: { profile: true } }));
-    toast(result.savedTo === 'server' ? '已保存账号资料' : '已保存账号资料（暂存本机）');
+    toast(result.savedTo === 'server' ? uiText('已保存账号资料') : uiText('已保存账号资料（暂存本机）'));
     if (host.current()) leave();
   } catch (failure) {
     if (!host.current() || !account.current(true)) return;
-    editor.error = failure.message || '资料未保存，重试一次';
+    editor.error = failure.message || uiText('资料未保存，重试一次');
     if (failure.code === 'PROFILE_CHANGED') host.refreshProfile();
   } finally { saving.value = false; }
 }
@@ -59,43 +61,43 @@ async function save() {
 <template>
   <header class="acct-modal-head">
     <div>
-      <h2 id="accountProfileTitle">账号资料与署名</h2>
-      <p>显示在账号栏与非匿名共创投稿中，修改后已公开作品自动同步。</p>
+      <h2 id="accountProfileTitle">{{ uiText('账号资料与署名') }}</h2>
+      <p>{{ uiText('显示在账号栏与非匿名共创投稿中，修改后已公开作品自动同步。') }}</p>
     </div>
-    <button class="acct-modal-close ui-press" type="button" aria-label="关闭" data-leave @click="leave">×</button>
+    <button class="acct-modal-close ui-press" type="button" :aria-label="uiText('关闭')" data-leave @click="leave">×</button>
   </header>
   <div class="acct-modal-body">
     <ProfilePreview :profile="preview" :editor="editor" :uid="model.uid" />
     <section class="acct-section">
       <div class="acct-name-head">
-        <label class="acct-field-label" for="accountDisplayNameInput">显示名称</label>
+        <label class="acct-field-label" for="accountDisplayNameInput">{{ uiText('显示名称') }}</label>
         <span class="acct-name-count" data-name-count :class="{ 'is-over': !nameCheck.ok }">{{ [...name.trim()].length }} / {{ PROFILE_LIMITS.maxNameLength }}</span>
       </div>
       <div class="acct-inline">
         <input id="accountDisplayNameInput" ref="nameBox" v-model="name" class="panel-input" type="text" :readonly="saving"
-          :maxlength="PROFILE_LIMITS.maxNameLength" autocomplete="nickname" :placeholder="fallback ? '留空则默认显示 ' + fallback : '填写显示名称'" />
-        <button class="panel-action is-sm" type="button" data-clear-name :hidden="!name" :disabled="saving" @click="name = ''; nameBox.focus()">清空</button>
+          :maxlength="PROFILE_LIMITS.maxNameLength" autocomplete="nickname" :placeholder="fallback ? (uiText('留空则默认显示') + ' ') + fallback : uiText('填写显示名称')" />
+        <button class="panel-action is-sm" type="button" data-clear-name :hidden="!name" :disabled="saving" @click="name = ''; nameBox.focus()">{{ uiText('清空') }}</button>
       </div>
       <p class="inline-error" role="alert" data-name-error :hidden="nameCheck.ok">{{ nameCheck.error }}</p>
     </section>
     <section class="acct-section">
       <div class="acct-name-head">
-        <label class="acct-field-label" for="accountAuthorUrlInput">创作者主页（可选）</label>
-        <span class="acct-name-count">公开展示</span>
+        <label class="acct-field-label" for="accountAuthorUrlInput">{{ uiText('创作者主页（可选）') }}</label>
+        <span class="acct-name-count">{{ uiText('公开展示') }}</span>
       </div>
       <div class="acct-inline">
         <input id="accountAuthorUrlInput" ref="urlBox" v-model="url" class="panel-input" type="url" :readonly="saving"
-          :maxlength="PROFILE_LIMITS.maxAuthorUrlLength" autocomplete="url" placeholder="https://（显示在你的共创作品与主页头）" />
-        <button class="panel-action is-sm" type="button" data-clear-url :hidden="!url" :disabled="saving" @click="url = ''; urlBox.focus()">清空</button>
+          :maxlength="PROFILE_LIMITS.maxAuthorUrlLength" autocomplete="url" :placeholder="uiText('https://（显示在你的共创作品与主页头）')" />
+        <button class="panel-action is-sm" type="button" data-clear-url :hidden="!url" :disabled="saving" @click="url = ''; urlBox.focus()">{{ uiText('清空') }}</button>
       </div>
       <p class="inline-error" role="alert" data-url-error :hidden="urlCheck.ok">{{ urlCheck.error }}</p>
     </section>
     <AvatarPicker :editor="editor" :profile="preview" :disabled="saving" />
   </div>
   <footer class="acct-modal-foot">
-    <button class="panel-action is-sm" type="button" data-leave @click="leave">{{ back ? '返回' : '取消' }}</button>
+    <button class="panel-action is-sm" type="button" data-leave @click="leave">{{ back ? uiText('返回') : uiText('取消') }}</button>
     <ActionButton class="panel-action is-primary is-sm" data-save :disabled="!canSave" :busy="saving" @click="save">
-      {{ saving ? '保存中…' : canImport ? '同步此设备资料' : '保存资料' }}
+      {{ saving ? uiText('保存中…') : canImport ? uiText('同步此设备资料') : uiText('保存资料') }}
     </ActionButton>
   </footer>
 </template>

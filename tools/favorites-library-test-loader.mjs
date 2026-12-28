@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 // 浏览器模块以 data URL 加载；保留真实 core/store，只替换 DOM toast。
 export async function loadFavoritesTestModules() {
   const urls = new Map();
+  urls.set('./ui-language.js', new URL('../site/assets/app/ui-language.js', import.meta.url).href);
   const makeUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
   urls.set('./feedback.js', makeUrl('export function toast() {}'));
   for (const name of ['view-work', 'storage-coordinator', 'favorites-backup-core', 'favorites-library-core', 'favorites-library-store', 'favorites-backup-store', 'favorites-origin-migration']) {

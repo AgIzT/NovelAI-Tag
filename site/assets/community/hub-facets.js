@@ -1,3 +1,4 @@
+import { t as uiText } from '../app/ui-language.js';
 import { communityAuthorKey } from '../app/community-codex.js';
 import { COMMUNITY_CATEGORIES, COMMUNITY_PRESET_TAGS, LOCAL_UNKNOWN, MODEL_GROUPS, isLocalModel } from './constants.js';
 
@@ -10,7 +11,7 @@ function popularAuthors(list) {
     if (current) current.count += 1;
     else {
       const uid = entry.authorUid || null;
-      groups.set(key, { key, name: entry.author, uid, note: uid ? '#' + uid : '(历史)', count: 1 });
+      groups.set(key, { key, name: entry.author, uid, note: uid ? '#' + uid : uiText('(历史)'), count: 1 });
     }
   }
   const top = [...groups.values()]

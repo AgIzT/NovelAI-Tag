@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 export const $ = (s, r = document) => r.querySelector(s);
 
 export function safeJsonParse(raw, fallback) {
@@ -78,10 +79,10 @@ export function relativeDay(value) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const days = Math.round((today.getTime() - ts) / 86400000);
-  if (days <= 0) return '今天';
-  if (days === 1) return '昨天';
-  if (days < 7) return `${days} 天前`;
-  if (days < 30) return `${Math.floor(days / 7)} 周前`;
-  if (days < 365) return `${Math.floor(days / 30)} 个月前`;
-  return `${Math.floor(days / 365)} 年前`;
+  if (days <= 0) return uiText('今天');
+  if (days === 1) return uiText('昨天');
+  if (days < 7) return uiMsg('{0} 天前', days);
+  if (days < 30) return uiMsg('{0} 周前', Math.floor(days / 7));
+  if (days < 365) return uiMsg('{0} 个月前', Math.floor(days / 30));
+  return uiMsg('{0} 年前', Math.floor(days / 365));
 }

@@ -1,3 +1,5 @@
+import { uiMsg } from './ui-language.js';
+import { t as uiText } from './ui-language.js';
 import { state, VIRTUAL_BUFFER_UP, VIRTUAL_BUFFER_DOWN, RESIZE_SETTLE_MS, RELAYOUT_ANIM_MS, DEFAULT_IMAGE_RATIO } from './state.js';
 import { createImageQueue } from './image-queue.js';
 import { inBatches } from './view-work.js';
@@ -119,7 +121,7 @@ function ensureCardDblclickHint() {
   icon.setAttribute('aria-hidden', 'true');
   const text = document.createElement('span');
   text.className = 'card-dblclick-hint-text';
-  text.textContent = '新功能：双击下方卡片可直接放大查看';
+  text.textContent = uiText('新功能：双击下方卡片可直接放大查看');
   const arrow = document.createElement('span');
   arrow.className = 'card-dblclick-hint-arrow';
   arrow.setAttribute('aria-hidden', 'true');
@@ -127,8 +129,8 @@ function ensureCardDblclickHint() {
   const dismiss = document.createElement('button');
   dismiss.type = 'button';
   dismiss.className = 'card-dblclick-hint-dismiss ui-press';
-  dismiss.textContent = '知道了';
-  dismiss.setAttribute('aria-label', '知道了，关闭双击放大提示');
+  dismiss.textContent = uiText('知道了');
+  dismiss.setAttribute('aria-label', uiText('知道了，关闭双击放大提示'));
   dismiss.onclick = ev => {
     ev.stopPropagation();
     cancelPendingCardCopy();
@@ -1217,7 +1219,7 @@ const tinyWorkCount = new Intl.NumberFormat('en', { notation: 'compact', maximum
 function paintWorkStats(row, stats) {
   for (const key of ['views', 'copies']) {
     const count = stats[key];
-    const label = (key === 'views' ? '查看 ' : '提示词复制 ') + count.toLocaleString('zh-CN') + ' 次';
+    const label = (key === 'views' ? (uiText('查看') + ' ') : (uiText('提示词复制') + ' ')) + count.toLocaleString('zh-CN') + (' ' + uiText('次'));
     const item = row.querySelector('[data-work-count="' + key + '"]');
     item.title = label;
     item.setAttribute('aria-label', label);
@@ -1271,7 +1273,7 @@ export function makeCard(placement) {
     const hasRoles = Boolean((Array.isArray(e.characterPrompts) && e.characterPrompts.length)
       || e.images?.some(im => im.characterPrompts?.length));
     const modelLabel = shortCommunityModel(e.model);
-    const categoryLabel = e.path?.at(-1) || '';
+    const categoryLabel = uiText(e.path?.at(-1) || '');
 
     if (hasImg) {
       wrap.append(node.querySelector('.fav-btn'));
@@ -1283,9 +1285,9 @@ export function makeCard(placement) {
       } else if (categoryLabel) {
         specItems.push({ text: categoryLabel });
       }
-      if (hasVerifiedParams) specItems.push({ text: '✦ 参数', kind: 'param' });
-      if (hasRoles) specItems.push({ text: '角色词', kind: 'role' });
-      if (hubImages.length > 1 && e.perImagePrompts) specItems.push({ text: '逐图词', kind: 'perimg' });
+      if (hasVerifiedParams) specItems.push({ text: uiText('✦ 参数'), kind: 'param' });
+      if (hasRoles) specItems.push({ text: uiText('角色词'), kind: 'role' });
+      if (hubImages.length > 1 && e.perImagePrompts) specItems.push({ text: uiText('逐图词'), kind: 'perimg' });
       if (specItems.length) {
         const bar = document.createElement('div');
         bar.className = 'hub-img-bar';
@@ -1316,7 +1318,7 @@ export function makeCard(placement) {
         const strip = document.createElement('div');
         strip.className = 'hub-multi-thumbs';
         strip.setAttribute('role', 'group');
-        strip.setAttribute('aria-label', '套图预览');
+        strip.setAttribute('aria-label', uiText('套图预览'));
         stage.append(strip);
         stage.addEventListener('mouseleave', () => restoreCommunityMultiPreview(node));
       }
@@ -1334,7 +1336,7 @@ export function makeCard(placement) {
     if (e.featured) {
       const badge = document.createElement('span');
       badge.className = 'hub-image-label hub-pick-badge';
-      badge.textContent = '✦ 精选';
+      badge.textContent = uiText('✦ 精选');
       badges.prepend(badge);
     }
 
@@ -1346,7 +1348,7 @@ export function makeCard(placement) {
       const source = document.createElement('button');
       source.type = 'button';
       source.className = 'hub-source-ribbon';
-      source.textContent = '↩ 法典返图';
+      source.textContent = uiText('↩ 法典返图');
       source.disabled = true;
       foot.before(source);
       document.dispatchEvent(new CustomEvent('community:card-source', { detail: { node: source, refEntry: e.refEntry, item: e } }));
@@ -1361,7 +1363,7 @@ export function makeCard(placement) {
       author.className = 'hub-byline';
       author.dataset.hubFilter = 'author';
       author.dataset.value = authorKey;
-      author.title = e.author + (e.authorUid ? ' · 查看该作者其他作品' : ' · 查看同署名历史作品');
+      author.title = e.author + (e.authorUid ? (' ' + uiText('· 查看该作者其他作品')) : (' ' + uiText('· 查看同署名历史作品')));
       const avatar = document.createElement('span');
       avatar.className = 'hub-byline-avatar';
       avatar.setAttribute('aria-hidden', 'true');
@@ -1403,7 +1405,7 @@ export function makeCard(placement) {
       anon.className = 'hub-byline is-anon';
       const name = document.createElement('span');
       name.className = 'hub-byline-name';
-      name.textContent = '匿名投稿';
+      name.textContent = uiText('匿名投稿');
       anon.append(name);
       foot.append(anon);
     }
@@ -1421,7 +1423,7 @@ export function makeCard(placement) {
   const hiddenMatchChip = node.querySelector('.search-match-chip');
   if (hiddenMatchChip && hiddenMatch) {
     hiddenMatchChip.hidden = false;
-    hiddenMatchChip.textContent = `命中：${hiddenMatch.label}`;
+    hiddenMatchChip.textContent = uiMsg('命中：{0}', hiddenMatch.label);
     hiddenMatchChip.title = hiddenMatch.excerpt;
   }
   if (e.isNew) node.querySelector('.badge-new').hidden = false;
@@ -1434,13 +1436,13 @@ export function makeCard(placement) {
   const charPrompts = Array.isArray(e.characterPrompts) ? e.characterPrompts : [];
   const imageCount = entryImages(e).length;
   const charTitle = charPrompts.length
-    ? `含 ${charPrompts.length} 组角色词：${charPrompts.map(item => item.label).join(' / ')}`
+    ? uiMsg('含 {0} 组角色词：{1}', charPrompts.length, charPrompts.map(item => item.label).join(' / '))
     : '';
   const charBadge = node.querySelector('.badge-char');
   if (charBadge) {
     const hasImageRoles = e.communityId && e.images?.some(image => image.characterPrompts?.length);
     charBadge.hidden = !(hasImage && (charPrompts.length || hasImageRoles));
-    if (e.communityId) charBadge.textContent = '角色词';
+    if (e.communityId) charBadge.textContent = uiText('角色词');
     charBadge.title = charTitle;
   }
   const charChip = node.querySelector('.badge-char-chip');
@@ -1454,11 +1456,11 @@ export function makeCard(placement) {
     const count = countBadge.querySelector('.badge-count-n');
     if (count) {
       count.textContent = e.communityId
-        ? `${imageCount} 图`
+        ? uiMsg('{0} 图', imageCount)
         : String(imageCount);
     }
     if (e.communityId && imageCount > 1) {
-      countBadge.title = `${imageCount} 张${e.perImagePrompts ? '套图（每张带独立提示词）' : '套图'}`;
+      countBadge.title = uiMsg('{0} 张{1}', imageCount, e.perImagePrompts ? uiText('套图（每张带独立提示词）') : uiText('套图'));
     }
   }
   const negChip = node.querySelector('.badge-neg-chip');
@@ -1471,7 +1473,7 @@ export function makeCard(placement) {
       ev.stopPropagation();
       cancelPendingCardCopy(node);
       const cur = currentEntry();
-      copyText(cur.negative, `已复制负面：${cur.title}`, node, {
+      copyText(cur.negative, uiMsg('已复制负面：{0}', cur.title), node, {
         entry: cur,
         fragment: { text: cur.negative, channel: 'negative', scope: 'negative' },
         sampleLabel: '已复制负面',
@@ -1485,7 +1487,7 @@ export function makeCard(placement) {
       ev.stopPropagation();
       cancelPendingCardCopy(node);
       const cur = currentEntry();
-      copyText(combinedPrompt(cur), `已复制${combinedPromptLabel(cur)}：${cur.title}`, node, { entry: cur });
+      copyText(combinedPrompt(cur), uiMsg('已复制{0}：{1}', combinedPromptLabel(cur), cur.title), node, { entry: cur });
     };
   }
 
@@ -1493,13 +1495,13 @@ export function makeCard(placement) {
   const faved = isFav(e);
   fav.textContent = faved ? '★' : '☆';
   fav.classList.toggle('on', faved);
-  fav.title = faved ? '取消收藏' : '收藏';
-  fav.setAttribute('aria-label', faved ? '取消收藏' : '收藏');
+  fav.title = faved ? uiText('取消收藏') : uiText('收藏', 'add');
+  fav.setAttribute('aria-label', fav.title);
   fav.onclick = ev => { ev.stopPropagation(); cancelPendingCardCopy(node); masonryActions.toggleFav(currentEntry(), fav); };
 
   const reportBtn = node.querySelector('.report-card-btn');
   const hideBtn = node.querySelector('.hide-card-btn');
-  if (hideBtn && artistOf(e)) hideBtn.setAttribute('aria-label', '不想看，隐藏这位画师');
+  if (hideBtn && artistOf(e)) hideBtn.setAttribute('aria-label', uiText('不想看，隐藏这位画师'));
   if (hideBtn) hideBtn.onclick = ev => {
     ev.stopPropagation();
     cancelPendingCardCopy(node);
@@ -1542,7 +1544,7 @@ export function makeCard(placement) {
   node._openDetailAt = openDetail;
   const detailBtn = node.querySelector('.card-detail-btn');
   if (detailBtn) {
-    detailBtn.setAttribute('aria-label', `查看详情：${title}`);
+    detailBtn.setAttribute('aria-label', uiText('查看详情：') + title);
     detailBtn.onclick = ev => {
       ev.stopPropagation();
       openDetail();
@@ -1609,11 +1611,11 @@ function syncCopyHint(node, e) {
   const hint = node.querySelector('.copy-hint');
   const view = cardOpensImage(e) || !hasEntryImage(e);
   if (hint) {
-    hint.textContent = view ? '点击查看' : '点击复制';
+    hint.textContent = uiText(view ? '点击查看' : '点击复制');
     hint.classList.toggle('is-view', view);
   }
   const zoom = node.querySelector('.zoom-btn');
-  if (zoom) zoom.title = view ? '放大查看' : '放大查看（也可双击卡片）';
+  if (zoom) zoom.title = uiText(view ? '放大查看' : '放大查看（也可双击卡片）');
 }
 
 export function refreshCopyHints() {
@@ -1641,7 +1643,7 @@ function setCommunityMultiPreview(node, targetIndex, total, coverIndex, previewU
   node._hubPreviewIndex = targetIndex;
   if (img.getAttribute('src') !== previewUrl) img.src = previewUrl;
   const count = node.querySelector('.badge-count-n');
-  if (count) count.textContent = `${targetIndex + 1} / ${total} 图`;
+  if (count) count.textContent = uiMsg('{0} / {1} 图', targetIndex + 1, total);
   node.querySelectorAll('.hub-multi-thumb').forEach(btn => {
     btn.classList.toggle('is-active', Number(btn.dataset.imgIndex) === targetIndex);
   });
@@ -1658,7 +1660,7 @@ function restoreCommunityMultiPreview(node) {
   node._hubPreviewing = false;
   node._hubPreviewIndex = undefined;
   const count = node.querySelector('.badge-count-n');
-  if (count && total > 1) count.textContent = `${total} 图`;
+  if (count && total > 1) count.textContent = uiMsg('{0} 图', total);
   node.querySelectorAll('.hub-multi-thumb').forEach(btn => {
     btn.classList.toggle('is-active', Number(btn.dataset.imgIndex) === coverIndex);
   });
@@ -1701,8 +1703,8 @@ function syncCommunityMultiCard(node, placement) {
     btn.type = 'button';
     btn.className = 'hub-multi-thumb' + (!isHero && slot.index === coverIndex ? ' is-active' : '');
     btn.dataset.imgIndex = String(slot.index);
-    btn.title = `查看第 ${slot.index + 1} / ${total} 张`;
-    btn.setAttribute('aria-label', `查看第 ${slot.index + 1} 张（共 ${total} 张）`);
+    btn.title = uiMsg('查看第 {0} / {1} 张', slot.index + 1, total);
+    btn.setAttribute('aria-label', uiMsg('查看第 {0} 张（共 {1} 张）', slot.index + 1, total));
     if (src) {
       const thumbImg = document.createElement('img');
       thumbImg.loading = 'lazy';
@@ -2382,7 +2384,7 @@ export function notifyImageLoadError(e) {
   const key = `image:${state.codex?.id || ''}`;
   if (state.sourceNoticesShown.has(key)) return;
   state.sourceNoticesShown.add(key);
-  toast(`有图片加载失败，可在卡片上点击重试：${e.title}`);
+  toast(uiMsg('有图片加载失败，可在卡片上点击重试：{0}', e.title));
 }
 
 export function cleanupCard(node) {

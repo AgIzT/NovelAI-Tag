@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 /* 单张快捷菜单与未分类逐张整理。只缓存键和本轮新增的归属，图片、标题始终回到可见词条取。 */
 import { thumbUrl, imageItemUrl } from './media.js';
 import { entryPromptText } from './copy.js';
@@ -43,7 +44,7 @@ export async function undoQuickMemberships(added, refresh) {
       return !saved || !matches(row, saved);
     });
     if (doc.memberships.length - keep.length !== added.length) {
-      throw new FavoritesLibraryError('UNDO_CONFLICT', '收藏夹归属已变化，无法撤销这一步');
+      throw new FavoritesLibraryError('UNDO_CONFLICT', uiText('收藏夹归属已变化，无法撤销这一步'));
     }
     doc.memberships = keep;
   }, { changed: 'memberships', silent: true });
@@ -75,7 +76,7 @@ export function createQuickReview({ index, folders, refresh, more, close, draw }
     run.ids = ordered.map(folder => folder.id);
     draw({
       item: entry ? {
-        key, image: previewUrl(entry), title: entry.title || '未命名收藏',
+        key, image: previewUrl(entry), title: entry.title || uiText('未命名收藏'),
         source: entry._srcCodexTitle || '', prompt: () => entryPromptText(entry),
       } : null,
       nextImage: nextEntry ? previewUrl(nextEntry) : '',
@@ -89,7 +90,7 @@ export function createQuickReview({ index, folders, refresh, more, close, draw }
 
   function advance(added = []) {
     const name = added.length === 1 && index().doc.folders.find(folder => folder.id === added[0].folderId)?.name;
-    run.status = !added.length ? '已跳过' : name ? '已加入「' + name + '」' : '已加入 ' + added.length + ' 个夹';
+    run.status = !added.length ? uiText('已跳过') : name ? uiText('已加入「') + name + '」' : (uiText('已加入') + ' ') + added.length + (' ' + uiText('个夹'));
     run.steps.push({ key: run.queue.shift(), added });
     render();
   }
@@ -101,7 +102,7 @@ export function createQuickReview({ index, folders, refresh, more, close, draw }
     render();
     const result = await addQuickMembership(key, id, doc => {
       if (run !== session || !index().visible.has(key) || doc.memberships.some(row => row.itemKey === key)) {
-        throw new FavoritesLibraryError('ITEM_MISSING', '收藏已变化，请重新选择');
+        throw new FavoritesLibraryError('ITEM_MISSING', uiText('收藏已变化，请重新选择'));
       }
     });
     if (result.ok) refresh();
@@ -121,7 +122,7 @@ export function createQuickReview({ index, folders, refresh, more, close, draw }
     if (!restored) { render(); return; }
     session.steps.pop();
     session.queue.unshift(step.key);
-    session.status = '已撤销';
+    session.status = uiText('已撤销');
     render();
   }
   function skip() {

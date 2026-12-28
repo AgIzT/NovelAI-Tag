@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 import { state } from './state.js';
 import { $ } from './utils.js';
 import { toast } from './feedback.js';
@@ -29,7 +30,7 @@ export function refreshBlockingAccess() {
 
 function prepareManager() {
   if (!request) {
-    request = loadVuePanel(() => import('../community/generated/blocking.js'));
+    request = loadVuePanel(() => import('../community/generated/blocking.js'), 'blocking');
     request.catch(() => { request = null; });
   }
   return request;
@@ -40,7 +41,7 @@ function syncReadStatus() {
   if (!warning) return;
   const { error, hasRules } = getBlockingStatus();
   warning.hidden = !error;
-  $('#blockingReadMessage').textContent = error ? error + (hasRules ? '。暂沿用上次读到的规则。' : '') : '';
+  $('#blockingReadMessage').textContent = error ? error + (hasRules ? uiText('。暂沿用上次读到的规则。') : '') : '';
   $('#blockingControls').hidden = Boolean(error);
   $('#blockingViews').hidden = Boolean(error);
 }
@@ -87,7 +88,7 @@ async function showManager(mask) {
     if (!mask.classList.contains('show')) return;
     $('#blockingLoading').hidden = true;
     $('#blockingLoadError').hidden = retry.hidden = false;
-    toastLoadFailure(error, '屏蔽清单加载失败，请重试');
+    toastLoadFailure(error, uiText('屏蔽清单加载失败，请重试'));
   }
 }
 
@@ -100,10 +101,10 @@ function showSaveError(result) {
 export async function hideCard(entry) {
   const result = await hideContentEntry(entry);
   if (showSaveError(result)) return;
-  const done = result.artist ? `已隐藏画师：${result.artist}` : '已隐藏卡片';
-  toast(getBlockingStatus().enabled ? done : '已加入屏蔽清单，屏蔽已暂停', '✓', {
-    label: '撤销', onClick: async () => {
-      if (!showSaveError(await restoreContentEntry(result.key))) toast('已撤销隐藏');
+  const done = result.artist ? uiMsg('已隐藏画师：{0}', result.artist) : uiText('已隐藏卡片');
+  toast(getBlockingStatus().enabled ? done : uiText('已加入屏蔽清单，屏蔽已暂停'), '✓', {
+    label: uiText('撤销'), onClick: async () => {
+      if (!showSaveError(await restoreContentEntry(result.key))) toast(uiText('已撤销隐藏'));
     },
   });
 }
@@ -121,21 +122,21 @@ export function updateBlockingSummary(hiddenCount = resultHiddenCount) {
   if (button) {
     // 常驻入口在「更多」；结果栏只在有屏蔽时显示，收藏页还要当前结果真被屏蔽才显示
     button.hidden = !error && !hiddenCount && (!hasRules || Boolean(state.favoritesView));
-    button.textContent = error ? '屏蔽清单读取失败' : hasRules && !enabled ? '屏蔽已暂停' : (hiddenCount ? `已屏蔽 ${hiddenCount} 项` : '屏蔽管理');
+    button.textContent = error ? uiText('屏蔽清单读取失败') : hasRules && !enabled ? uiText('屏蔽已暂停') : (hiddenCount ? uiMsg('已屏蔽 {0} 项', hiddenCount) : uiText('屏蔽管理'));
     button.classList.toggle('is-on', hasRules && enabled);
   }
   const summary = $('#blockingSettingsSummary');
   if (summary) {
     const prefs = getBlockingPreferences();
     summary.textContent = error || (hasRules
-      ? `${prefs.words.length} 个词 · ${prefs.entries.length} 张卡片${enabled ? '' : ' · 已暂停'}`
-      : '屏蔽词与单独隐藏的卡片');
+      ? uiMsg('{0} 个词 · {1} 张卡片{2}', prefs.words.length, prefs.entries.length, enabled ? '' : (' ' + uiText('· 已暂停')))
+      : uiText('屏蔽词与单独隐藏的卡片'));
   }
   const empty = $('#empty');
   if (empty && !state.list.length && hiddenCount && !state.searchPlan?.hasActiveSearch) {
     empty.hidden = false;
-    empty.innerHTML = '<div class="empty-mark" aria-hidden="true">—</div><h2>当前结果已全部屏蔽</h2>'
-      + `<p>${hiddenCount} 项命中了屏蔽清单。</p><div class="empty-actions"><button type="button">管理屏蔽</button></div>`;
+    empty.innerHTML = ('<div class="empty-mark" aria-hidden="true">—</div><h2>' + uiText('当前结果已全部屏蔽') + '</h2>')
+      + ('<p>' + uiMsg('{0} 项命中了屏蔽清单。', hiddenCount) + '</p><div class="empty-actions"><button type="button">' + uiText('管理屏蔽') + '</button></div>');
     empty.querySelector('button').onclick = event => openBlockingManager(event.currentTarget);
   }
 }
@@ -147,8 +148,8 @@ export function promptBlockedEntry(entry, reveal) {
   if (!mask) return;
   void loadContentBlockingStyles();
   $('#blockingRevealReason').textContent = reason.type === 'word'
-    ? `命中屏蔽词「${reason.word}」。`
-    : reason.type === 'artist' ? '这位画师已在屏蔽清单中。' : '这张卡片已在屏蔽清单中。';
+    ? uiMsg('命中屏蔽词「{0}」。', reason.word)
+    : reason.type === 'artist' ? uiText('这位画师已在屏蔽清单中。') : uiText('这张卡片已在屏蔽清单中。');
   const viewId = state.codex?.id;
   const sourceId = entry._srcCodexId || viewId;
   const stamp = entry.communityId && communitySource.peek()?.communityContentStamp;
@@ -176,7 +177,7 @@ export function promptBlockedEntry(entry, reveal) {
       setButtonBusy(button, true);
       try { await actions.recheckCommunity(); }
       catch {
-        if (current()) toast('未能核对作品状态，请重试', '!');
+        if (current()) toast(uiText('未能核对作品状态，请重试'), '!');
         return;
       } finally {
         if (current()) setButtonBusy(button, false);
@@ -184,7 +185,7 @@ export function promptBlockedEntry(entry, reveal) {
       if (!current()) return;
     }
     const target = revealTarget();
-    if (!target) { closeMask(mask); toast('内容或查看范围已变化，请重新打开', '!'); return; }
+    if (!target) { closeMask(mask); toast(uiText('内容或查看范围已变化，请重新打开'), '!'); return; }
     closeMask(mask, { historyMode: 'none' });
     reveal(target);
   };
@@ -209,7 +210,7 @@ export function setupContentBlocking() {
   if (retryRead) retryRead.onclick = () => {
     const ok = loadContentBlocking({ notify: true }).ok;
     syncReadStatus();
-    if (ok) { focusFirstIn(mask); toast('屏蔽清单已重新读取'); }
+    if (ok) { focusFirstIn(mask); toast(uiText('屏蔽清单已重新读取')); }
     else toast(getBlockingStatus().error, '!');
   };
   $('#blockingRetry').onclick = () => showManager(mask);

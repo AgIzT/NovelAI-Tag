@@ -4819,3 +4819,44 @@ pre.prompt-selecting{border-color:color-mix(in srgb,var(--accent) 40%,var(--line
 :is(button,[role="button"],.more-item,.ui-select-option,.codex-item,.codex-door):active:not(:disabled){
   transition-duration:var(--dur-fast);transition-timing-function:ease;
 }
+
+/* 界面语言不改变卡片标题和提示词字体。搜索范围按钮给韩文四字留位。 */
+/* 320px 下“跟随浏览器”的韩文也占三等分，不挤压其余两项。 */
+#languageOptions .seg-option{padding-inline:3px}
+#languageBox .lang-choices:not([hidden]){display:flex;flex-wrap:wrap;gap:6px}
+#languageBox .lang-choices button{flex:1 0 auto}
+#languageBox .lang-choices [hidden]{display:none}
+#languageStatus{margin:0;line-height:1.6}
+html:lang(ko) :is(.lang-choices,.feedback-field,.feedback-panel,.settings-note,.more-item,.nsfw-points,.r18g-note,.nsfw-footnote,.set-desc,.set-name){word-break:keep-all;overflow-wrap:anywhere}
+html:lang(ko) .search-scope{font-size:12px;white-space:nowrap;padding:0 2px}
+html:lang(ko) .search-scope[data-scope="favorites"]{min-width:54px}
+html:lang(ko) .search-scope[data-scope="favorites"] ~ #search{padding-left:74px}
+@media(max-width:600px){
+  html:lang(ko) .search-scope{left:48px}
+  html:lang(ko) .search-scope[data-scope="favorites"] ~ #search{padding-left:110px}
+}
+
+/* Keep Chinese/Latin cards and prompt glyphs on their original font stack. */
+@font-face{font-family:AtlasHangul;src:local("Malgun Gothic"),local("Apple SD Gothic Neo"),local("Noto Sans CJK KR");unicode-range:U+AC00-D7AF,U+1100-11FF,U+3130-318F}
+html[lang="ko"] body:not(.font-classic):not(.font-terminal){--font-ui:AtlasHangul,"Outfit","PingFang SC","Microsoft YaHei",-apple-system,"Segoe UI",Roboto,sans-serif}
+
+/* 韩语只约束界面控件，保留提示词、署名、目录原本的换行方式。 */
+html:lang(ko) :is(.settings-mask,.favorites-backup-mask,.acct-modal-panel,.community-action-mask,.tag-relay-rail,.toast) :is(h2,h3,p,small,label,button,.set-desc,.set-hint,.settings-note){word-break:keep-all;overflow-wrap:anywhere}
+html:lang(ko) .card-img-wrap:is(.is-loading,.is-handoff)::after{content:'이미지 로딩 중'}
+html:lang(ko) .card-img-wrap.is-error::after{content:'로딩 실패'}
+#uiFallback:not([hidden]){z-index:15000;opacity:1;pointer-events:auto;transform:translateX(-50%);border:0;border-radius:12px}
+@media(max-width:600px){
+  html:lang(ko) .density-option[data-density="comfort"]::after{content:"1열 · 크게"}
+  html:lang(ko) .density-option[data-density="standard"]::after{content:"2열 · 요약"}
+  html:lang(ko) .density-option[data-density="compact"]::after{content:"3열 · 그리드"}
+}
+@media(max-width:351px){
+  html:lang(ko) .density-option[data-density="compact"]::after{content:"2열 · 그리드"}
+}
+
+html:lang(ko) .onboarding-scene :is(.ob-searchbox,.ob-searchscope){word-break:keep-all;white-space:nowrap}
+@media(max-width:360px){
+  html:lang(ko) .nsfw-actions button{padding-inline:9px}
+  html:lang(ko) .nsfw-actions .nsfw-primary{white-space:normal;flex:1 1 auto}
+  html:lang(ko) .nsfw-actions .nsfw-secondary{white-space:nowrap}
+}

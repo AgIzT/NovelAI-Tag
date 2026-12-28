@@ -1,4 +1,7 @@
 <script setup>
+import { panelLanguage } from '../panel-language.js';
+
+const { uiText } = panelLanguage('backup');
 defineProps({ model: Object, actions: Object });
 </script>
 
@@ -10,5 +13,5 @@ defineProps({ model: Object, actions: Object });
   </div>
   <button id="favoritesRestoreBtn" class="panel-action is-primary favorites-backup-primary" type="button"
     :disabled="!model.canRestore" :data-noop="model.noop ? '1' : '0'" :data-mode="model.mode"
-    @click="actions.requestRestore">{{ model.hasPreview ? (model.mode === 'replace' ? '覆盖恢复' : '合并恢复') : '恢复收藏' }}</button>
+    @click="actions.requestRestore">{{ model.hasPreview ? (model.mode === 'replace' ? uiText('覆盖恢复') : uiText('合并恢复')) : uiText('恢复收藏') }}</button>
 </template>

@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 export const BLOCKING_STORAGE_KEY = 'fadian-content-blocking-v1';
 export const BLOCKING_WORD_LIMIT = 100;
 export const BLOCKING_ENTRY_LIMIT = 5000;
@@ -30,7 +31,7 @@ export function normalizeBlockingPreferences(value) {
     }).slice(0, BLOCKING_ENTRY_LIMIT).map(item => ({
       key: item.key,
       codexId: String(item.codexId || '').slice(0, 200),
-      title: String(item.title || '未命名卡片').slice(0, 200),
+      title: String(item.title || uiText('未命名卡片')).slice(0, 200),
       codexTitle: String(item.codexTitle || '').slice(0, 200),
       rating: String(item.rating || ''),
       path: Array.isArray(item.path) ? item.path.map(String) : [],

@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from '../app/ui-language.js';
 // 选图、拖入和粘贴共用一个队列，按用户的选择顺序读参数、压缩并计算上传清单。
 import { readImageParams } from './png-metadata.js';
 import { encodeSubmissionPreview, imageDraft } from './compose-core.js';
@@ -16,11 +17,11 @@ export function createImageQueue(p, prepare = prepareImage) {
       for (const file of batch) {
         if (!active()) break;
         if (replace == null && p.files.length >= SUBMISSION_LIMITS.imageCount) {
-          refuse('图片最多 ' + SUBMISSION_LIMITS.imageCount + ' 张');
+          refuse((uiText('图片最多') + ' ') + SUBMISSION_LIMITS.imageCount + (' ' + uiText('张')));
           break;
         }
         if (!/^image\/(png|jpe?g|webp)$/i.test(file.type || '') && !/\.(png|jpe?g|webp)$/i.test(file.name || '')) {
-          refuse('请选择 PNG、JPEG 或 WebP 图片');
+          refuse(uiText('请选择 PNG、JPEG 或 WebP 图片'));
           continue;
         }
         const oversize = oversizeMessage(file);
@@ -48,7 +49,7 @@ export function createImageQueue(p, prepare = prepareImage) {
           } else p.files.push(item);
           p.error = problems.join('；');
         } catch (error) {
-          if (active()) refuse(error.message || '图片处理失败');
+          if (active()) refuse(error.message || uiText('图片处理失败'));
         }
       }
     });
@@ -72,7 +73,7 @@ async function compressImage(file) {
   try {
     bitmap = await createImageBitmap(file);
   } catch {
-    throw new Error(`无法读取图片：${file.name || ''}，改选 JPEG、PNG 或 WebP 文件`);
+    throw new Error(uiMsg('无法读取图片：{0}，改选 JPEG、PNG 或 WebP 文件', file.name || ''));
   }
 
   const sourceWidth = bitmap.width;
@@ -91,8 +92,8 @@ async function compressImage(file) {
   } finally { bitmap.close?.(); }
 
   const blob = await encodeSubmissionPreview(canvas);
-  if (!blob) throw new Error('图片压缩失败，改选其他图片');
-  if (blob.size > SUBMISSION_LIMITS.previewBytes) throw new Error(`图片压缩后仍超过 ${Math.round(SUBMISSION_LIMITS.previewBytes / 1024 / 1024)} MB，移除这张图或换用尺寸较小的图片`);
+  if (!blob) throw new Error(uiText('图片压缩失败，改选其他图片'));
+  if (blob.size > SUBMISSION_LIMITS.previewBytes) throw new Error(uiMsg('图片压缩后仍超过 {0} MB，移除这张图或换用尺寸较小的图片', Math.round(SUBMISSION_LIMITS.previewBytes / 1024 / 1024)));
   // 本机管理凭据只留小缩略图，不依赖待审图片的临时地址。
   let receiptThumbnail = '';
   if (canvas.toDataURL) {

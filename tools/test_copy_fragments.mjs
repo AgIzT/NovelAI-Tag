@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { formatCopyText } from '../site/assets/app/nai-sd.js';
+import { t as uiText, uiMsg } from '../site/assets/app/ui-language.js';
 import { recordSiteEvent } from '../site/assets/app/site-analytics.js';
 
 // Run the production copy pipeline with in-memory clipboard/storage boundaries.
@@ -23,7 +24,7 @@ const prepareCopiedFragment = (entry, fragment) => ({
   characterPrompts: [],
 });
 const dependencies = {
-  state,
+  state, uiText, uiMsg,
   recordSiteEvent,
   toast: (...args) => messages.push(args),
   recordRecentEntry() {}, saveBrowseStateNow() {},

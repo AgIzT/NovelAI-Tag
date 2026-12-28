@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from '../../../site/assets/app/ui-language.js';
 // 与弹窗生命周期分开。已选图片和文本在收起后保留，切换来源或完成提交时整体释放。
 import { combineReturns, newReturnChoice } from '../return-choice.js';
 
@@ -32,11 +33,11 @@ export function syncIdentity(p, account) {
 export function byline(p, displayName) {
   const { user, available } = p.account;
   const named = user && !p.anonymous;
-  const name = named ? displayName(user.displayName, user.uid) || '已登录账号' : '匿名投稿';
+  const name = named ? displayName(user.displayName, user.uid) || uiText('已登录账号') : uiText('匿名投稿');
   let note;
-  if (!user) note = available ? '游客匿名公开 · 登录后可署名' : '当前以匿名方式公开展示';
-  else if (p.anonymous) note = '对外匿名 · 可在「我的投稿」管理';
-  else note = user.authorUrl ? '账号署名公开并附创作者主页' : '以当前账号署名与头像公开';
+  if (!user) note = available ? uiText('游客匿名公开 · 登录后可署名') : uiText('当前以匿名方式公开展示');
+  else if (p.anonymous) note = uiText('对外匿名 · 可在「我的投稿」管理');
+  else note = user.authorUrl ? uiText('账号署名公开并附创作者主页') : uiText('以当前账号署名与头像公开');
   return { name, note, avatar: named ? user : {}, login: available && !user, signedIn: Boolean(user) };
 }
 
@@ -73,6 +74,6 @@ export function batchLimitText(p, limits) {
   const { user, available } = p.account;
   const perDay = user ? limits.account : limits.guest;
   if (p.mode !== 'batch' || p.remaining <= perDay) return '';
-  const options = [!p.fixed && '合为套图', user ? '移除几张' : available && '登录后逐张投稿'].filter(Boolean);
-  return `${user ? '每个账号' : '未登录'}每天最多投 ${perDay} 篇${options.length ? '，可' + options.join('或') : ''}。`;
+  const options = [!p.fixed && uiText('合为套图'), user ? uiText('移除几张') : available && uiText('登录后逐张投稿')].filter(Boolean);
+  return uiMsg('{0}每天最多投 {1} 篇{2}。', user ? uiText('每个账号') : uiText('未登录'), perDay, options.length ? uiText('，可') + options.join(uiText('或')) : '');
 }

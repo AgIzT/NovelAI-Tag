@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { state, normalizeSearchScope } from './state.js';
 import { parseSearchQuery } from './search.js';
 
@@ -52,7 +53,7 @@ export function createSearchState(model) {
   // 对当前这次解析补充依赖数据的部分。上一轮的错误和高亮不能沿用到新输入。
   function completeSearchPlan(plan, { unavailable, translated }) {
     if (unavailable) {
-      const issue = { code: 'directory_unavailable', message: '所选目录不存在、已改名或当前无权访问' };
+      const issue = { code: 'directory_unavailable', message: uiText('所选目录不存在、已改名或当前无权访问') };
       plan = { ...plan, issues: [...plan.issues, issue], hasErrors: true };
     }
     if (translated?.size) {

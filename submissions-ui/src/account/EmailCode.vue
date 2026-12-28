@@ -1,4 +1,5 @@
 <script setup>
+import { panelLanguage } from '../panel-language.js';
 import { computed, nextTick, onScopeDispose, ref } from 'vue';
 import { changeEmail, deleteAccount, normalizeEmail, requestCode } from '@site/app/account-client.js';
 import { shakeInvalid } from '@site/app/ui-motion.js';
@@ -7,6 +8,7 @@ import ActionButton from './ActionButton.vue';
 import OtpInput from './OtpInput.vue';
 import { useAccount, useCountdown } from './context.js';
 
+const { uiText } = panelLanguage('account');
 const props = defineProps({ account: Object, deleting: Boolean, withdraw: Boolean, blocked: Boolean });
 const emit = defineEmits(['redirect', 'busy']);
 const host = useAccount();
@@ -35,7 +37,7 @@ async function send() {
   if (!enabled.value || !current() || left.value) return;
   const address = normalizeEmail(email.value);
   if (!address) {
-    error.value = props.deleting ? '填写本账号邮箱' : '输入有效的新邮箱地址';
+    error.value = props.deleting ? uiText('填写本账号邮箱') : uiText('输入有效的新邮箱地址');
     shakeInvalid(input.value);
     return;
   }
@@ -68,15 +70,15 @@ async function confirm() {
       const finished = await host.finishAccount(account, { deleting: true });
       if (!finished) return;
       document.dispatchEvent(new CustomEvent('community:owner-changed', { detail: { accountDeleted: true } }));
-      const message = withdraw ? '已注销账号并撤回账号全部投稿' : '已注销账号，已公开投稿已转为匿名';
-      const notice = finished.paused ? '。本机收藏已暂停读写，请释放浏览器空间后刷新。'
-        : finished.guestRecovery ? '。原游客收藏超出合并上限，可在「收藏备份与恢复」单独导出。' : '';
+      const message = withdraw ? uiText('已注销账号并撤回账号全部投稿') : uiText('已注销账号，已公开投稿已转为匿名');
+      const notice = finished.paused ? uiText('。本机收藏已暂停读写，请释放浏览器空间后刷新。')
+        : finished.guestRecovery ? uiText('。原游客收藏超出合并上限，可在「收藏备份与恢复」单独导出。') : '';
       toast(message + notice);
     } else {
       const user = await changeEmail(sentTo.value, digits.value, { expectedUserId: account.id, stillCurrent: account.current });
       if (!account.current()) return;
       host.updateUser({ ...host.read().user, ...user });
-      toast('已将邮箱更换为 ' + user.emailMasked);
+      toast((uiText('已将邮箱更换为') + ' ') + user.emailMasked);
       if (current()) host.account('security');
     }
   } catch (failure) {
@@ -100,26 +102,26 @@ defineExpose({ focus: () => input.value?.focus() });
 </script>
 
 <template>
-  <label v-if="!deleting" class="acct-field-label" for="accountNewEmail">新邮箱地址</label>
+  <label v-if="!deleting" class="acct-field-label" for="accountNewEmail">{{ uiText('新邮箱地址') }}</label>
   <div :class="deleting ? 'acct-wrap' : 'acct-inline'">
     <input :id="deleting ? 'accountDeleteEmail' : 'accountNewEmail'" ref="input" v-model="email" class="panel-input" type="email"
       autocomplete="email" :style="deleting ? { flex: 1, minWidth: '150px' } : undefined" :readonly="!enabled"
-      :placeholder="deleting ? '填写本账号邮箱' : 'new-name@example.com'" @input="edit" />
+      :placeholder="deleting ? uiText('填写本账号邮箱') : 'new-name@example.com'" @input="edit" />
     <ActionButton class="panel-action is-sm" :class="{ 'is-primary': !deleting }" :busy="sending"
-      :disabled="!enabled || !!left" v-bind="{ ['data-send-' + key]: '' }" @click="send">发送验证码</ActionButton>
+      :disabled="!enabled || !!left" v-bind="{ ['data-send-' + key]: '' }" @click="send">{{ uiText('发送验证码') }}</ActionButton>
   </div>
   <div v-bind="{ ['data-' + key + '-code']: '' }" :hidden="!showCode">
     <OtpInput ref="otp" compact :disabled="!enabled" @change="digits = $event" @complete="complete" />
     <div class="acct-row">
-      <span class="inline-hint">验证码已发往{{ deleting ? '邮箱' : '新邮箱' }}，10 分钟内有效。</span>
+      <span class="inline-hint">{{ deleting ? uiText('验证码已发往邮箱，10 分钟内有效。') : uiText('验证码已发往新邮箱，10 分钟内有效。') }}</span>
       <button class="text-link" type="button" :disabled="!!left || !enabled" v-bind="{ ['data-' + key + '-resend']: '' }" @click="send">
-        {{ left ? left + ' 秒后重发' : '重新发送' }}
+        {{ left ? left + (' ' + uiText('秒后重发')) : uiText('重新发送') }}
       </button>
     </div>
     <div class="acct-actions-mid">
       <ActionButton class="panel-action is-sm" :class="deleting ? 'is-danger' : 'is-primary'" :busy="confirming"
         :disabled="!enabled || digits.length < 6" v-bind="{ ['data-confirm-' + key]: '' }" @click="confirm">
-        {{ deleting ? '永久注销账号' : '确认更换' }}
+        {{ deleting ? uiText('永久注销账号') : uiText('确认更换') }}
       </ActionButton>
     </div>
   </div>

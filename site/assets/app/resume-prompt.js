@@ -1,3 +1,4 @@
+import { t as uiText } from './ui-language.js';
 import { state, SIDEBAR_DRAWER_MEDIA } from './state.js';
 import { browsePlace, formatRecentTime, isHistoryItemLocked, recentEntryForBrowse, resumeLastBrowse } from './history.js';
 import { findCodexMeta } from './data.js';
@@ -88,8 +89,8 @@ function resumeCardContent(snapshot) {
     return { thumb: entry.thumb, title: entry.title, detail: [place.shortContext, place.detail].filter(Boolean).join(' · ') };
   }
   if (snapshot.favoritesView) return { mark: '★', title: place.context, detail: place.detail };
-  if (place.context === '全站搜索') return { mark: SEARCH_MARK, title: place.context, detail: place.detail };
-  return { thumb: codexCoverUrl(findCodexMeta(snapshot.codexId)), title: place.context, detail: place.detail || '全部' };
+  if (place.context === uiText('全站搜索')) return { mark: SEARCH_MARK, title: place.context, detail: place.detail };
+  return { thumb: codexCoverUrl(findCodexMeta(snapshot.codexId)), title: place.context, detail: place.detail || uiText('全部') };
 }
 
 function fillThumb(box, content) {
@@ -125,17 +126,8 @@ export function setupResumePrompt({ route = {}, onboardingShown = false } = {}) 
   const content = resumeCardContent(snapshot);
   const card = document.createElement('aside');
   card.className = 'resume-prompt';
-  card.setAttribute('aria-label', '继续上次浏览');
-  card.innerHTML = `
-    <button class="resume-prompt-main" type="button">
-      <span class="resume-prompt-thumb" aria-hidden="true"></span>
-      <span class="resume-prompt-text">
-        <span class="resume-prompt-kicker">继续上次<i></i></span>
-        <b></b>
-        <small></small>
-      </span>
-    </button>
-    <button class="resume-prompt-close" type="button" aria-label="本次关闭">×</button>`;
+  card.setAttribute('aria-label', uiText('继续上次浏览'));
+  card.innerHTML = ('\n    <button class="resume-prompt-main" type="button">\n      <span class="resume-prompt-thumb" aria-hidden="true"></span>\n      <span class="resume-prompt-text">\n        <span class="resume-prompt-kicker">' + uiText('继续上次') + '<i></i></span>\n        <b></b>\n        <small></small>\n      </span>\n    </button>\n    <button class="resume-prompt-close" type="button" aria-label="' + uiText('本次关闭') + '">×</button>');
   fillThumb(card.querySelector('.resume-prompt-thumb'), content);
   card.querySelector('.resume-prompt-kicker i').textContent = formatRecentTime(snapshot.at);
   card.querySelector('b').textContent = content.title;

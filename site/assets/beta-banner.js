@@ -22,6 +22,9 @@
   if (host === CANONICAL_HOST || host === 'naitag.com') return;             // 正式站：永不显示
   if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return;  // 本地开发：别打扰
 
+  var ko = document.documentElement && document.documentElement.lang === 'ko';
+  if (ko) TEXT = '테스트 버전 · 데이터가 유지되지 않습니다 · 정식 사이트로 이동';
+
   function style(css) {
     var tag = document.createElement('style');
     tag.textContent = css;
@@ -45,13 +48,13 @@
     gate.id = 'betaGate';
     var box = document.createElement('div');
     var h = document.createElement('h2');
-    h.textContent = '这个测试版已经结束了';
+    h.textContent = ko ? '테스트가 종료되었습니다' : '这个测试版已经结束了';
     var p = document.createElement('p');
-    p.textContent = '这是功能内测地址，不是法典图鉴的正式地址，这里的数据不会保留。改用正式站。';
+    p.textContent = ko ? '테스트 사이트의 데이터는 유지되지 않습니다. 정식 사이트를 이용해 주세요.' : '这是功能内测地址，不是法典图鉴的正式地址，这里的数据不会保留。改用正式站。';
     var a = document.createElement('a');
     a.href = CANONICAL_URL;
     a.rel = 'noopener';
-    a.textContent = '前往法典图鉴正式站';
+    a.textContent = ko ? '정식 사이트로 이동' : '前往法典图鉴正式站';
     box.appendChild(h);
     box.appendChild(p);
     box.appendChild(a);

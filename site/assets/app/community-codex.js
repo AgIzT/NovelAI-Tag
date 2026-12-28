@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 import { DEFAULT_COMMUNITY_CATEGORY, STRINGS_R2_BASE, communityEntryId, normalizeCommunityCategory } from '../community/constants.js';
 import { normalizePublicAvatar } from './account-profile.js';
 import { relationsFor } from '../community/return-relations.js';
@@ -243,9 +244,9 @@ export function createCommunitySource({
     try {
       const response = await fetcher(apiUrl(cached ? '?view=meta' : '?view=meta&topic=1'),
         { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
-      if (!response.ok) throw new Error(`社区状态检查失败 (${response.status})`);
+      if (!response.ok) throw new Error(uiMsg('社区状态检查失败 ({0})', response.status));
       const raw = await response.json();
-      if (raw?.available !== true) throw new Error('社区状态暂不可用');
+      if (raw?.available !== true) throw new Error(uiText('社区状态暂不可用'));
       const nsfwZone = raw.nsfwZone === true;
       metaNsfwZone = nsfwZone;
       if ('topic' in raw) metaTopic = raw.topic;
@@ -294,9 +295,9 @@ export function createCommunitySource({
         raw = publicRaw;
         notModified = true;
       } else {
-        if (!response.ok) throw new Error(`社区绘集加载失败 (${response.status})`);
+        if (!response.ok) throw new Error(uiMsg('社区绘集加载失败 ({0})', response.status));
         raw = await response.json();
-        if (!Array.isArray(raw?.entries)) throw new Error('社区绘集数据格式无效');
+        if (!Array.isArray(raw?.entries)) throw new Error(uiText('社区绘集数据格式无效'));
         publicRaw = raw;
         publicEtag = response.headers?.get?.('etag') || '';
       }

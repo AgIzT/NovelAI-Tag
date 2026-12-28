@@ -447,8 +447,8 @@ function execDocument(result) {
     readFile(new URL('../site/assets/app/MODULE_MAP.md', import.meta.url), 'utf8'),
   ]);
   assert.match(copySource, /label: '再复制负面'/);
-  assert.match(copySource, /const message = `\$\{negative \? '已复制正向' : '已复制'\}\$\{charNote\}：\$\{e\.title\}`/);
-  assert.match(copySource, /playCopySample\(node, formatted\.text, options\.sampleLabel \|\| sampleLabelFrom\(message\), \{[\s\S]*flyTo:/);
+  assert.match(copySource, /const message = `\$\{uiText\(negative \? '已复制正向' : '已复制'\)\}\$\{charNote\}：\$\{e\.title\}`/);
+  assert.match(copySource, /playCopySample\(node, formatted\.text, uiText\(options\.sampleLabel \|\| sampleLabelFrom\(message\)\), \{[\s\S]*flyTo:/);
   /* 入库必须排在动效之前：芯片抛不抛向中转站取决于这次到底存没存进去 */
   assert.match(copySource, /const relaySnapshot = [^;]*prepareCopiedEntry\(options\.entry\)[^;]*;[\s\S]*await writeClipboardText/);
   assert.match(copySource, /const accessSnapshot = relaySnapshot[\s\S]*options\.accessEntry \? prepareCopiedEntry\(options\.accessEntry\)[\s\S]*options\.accessSnapshot[\s\S]*snapshotLocked\(accessSnapshot\)/);
@@ -459,7 +459,7 @@ function execDocument(result) {
   assert.match(copySource, /onClick: \(\) => copyText\(followUp\.text[\s\S]*accessSnapshot/);
   /* opt-in：不传 entry 的复制不得入库 */
   assert.doesNotMatch(copySource, /recordPreparedCopiedEntry\(\s*\)/);
-  assert.match(lightboxSource, /copyText\(shareUrl, '已复制分享链接', shareBtn, \{ convert: false, sampleCount: false \}\)/);
+  assert.match(lightboxSource, /copyText\(shareUrl, uiText\('已复制分享链接'\), shareBtn, \{ convert: false, sampleCount: false \}\)/);
   assert.match(lightboxSource, /copyText\(negative[\s\S]*sampleLabel: '已复制负面'/);
   assert.match(lightboxSource, /#copyRawTag[\s\S]*copyText\(item\.rawTag[\s\S]*accessEntry: e/);
   assert.match(masonrySource, /copyText\(\w+\.negative[\s\S]*sampleLabel: '已复制负面'/);
@@ -485,13 +485,13 @@ function execDocument(result) {
   ]);
   assert.match(copySource, /return copyText\(entryPromptText\(e\), message, node/);
   // 灯箱的「复制正向」保持只给正面段（那里角色词是分块展示的，语义不含糊）；套图非封面图给该图自己的正向
-  assert.match(lightboxSource, /copyText\(positive, `已复制正向\$\{noteFor\(prompts\.ownTags\)\}：\$\{e\.title\}`/);
-  assert.match(copySource, /（含 \$\{charCount\} 组角色词）/);
+  assert.match(lightboxSource, /copyText\(positive, `\$\{uiText\('已复制正向'\)\}\$\{noteFor\(prompts\.ownTags\)\}：\$\{e\.title\}`/);
+  assert.match(copySource, /uiMsg\('（含 \{0\} 组角色词）', charCount\)/);
   // 卡片和灯箱的「全部」都要在只有角色词、没有负面时出现，文案也不能再写死「正向+负面」
   assert.match(masonrySource, /allBtn\.hidden = !e\.negative && !charPrompts\.length/);
   assert.match(lightboxSource, /\$\('#copyAll'\)\.hidden = !negative && !characterPrompts\.length/);
   for (const source of [masonrySource, lightboxSource]) {
-    assert.match(source, /已复制\$\{combinedPromptLabel\(\w+\)\}/);
+    assert.match(source, /uiMsg\('已复制\{0\}(?:\{1\})?：\{\d\}', combinedPromptLabel\(\w+\)/);
     assert.doesNotMatch(source, /已复制正向\+负面/);
   }
   // 桌面与手机都从「⋯」菜单提供「复制全部」；手机底栏另有主复制和负面续接按钮

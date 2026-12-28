@@ -31,6 +31,7 @@ const routerActions = {
   communityRouteState: () => null,
 };
 
+import { t as uiText } from './ui-language.js';
 const DEFAULT_DOCUMENT_TITLE = '法典图鉴 · NovelAI 提示词';
 const SITE_NAME = '法典图鉴';
 
@@ -204,7 +205,7 @@ export function documentTitleForRoute(route, codex = state.codex) {
   const localTitle = typeof document !== 'undefined' && document.body?.classList.contains('local-edition')
     ? String(document.body.dataset?.localTitle || '').trim()
     : '';
-  if (localTitle) return localTitle;
+  if (localTitle) return localTitle.replace(/^法典图鉴本地版/, uiText('法典图鉴本地版'));
   const entryId = String(route?.entry || '');
   if (entryId && codex && !isCodexLocked(codex)) {
     const active = state.lightbox?.entry;
@@ -212,14 +213,14 @@ export function documentTitleForRoute(route, codex = state.codex) {
       && (!route.entrySource || route.entrySource === active._srcCodexId);
     const entry = displaying ? active : resolveDeepLinkEntry(codex, entryId, route.entrySource);
     // 延迟打开详情和浏览器回放前也会写页签。此时仍需核对来源和词条分级。
-    if (!entry || isEntryAccessBlocked(entry) || (!displaying && isContentBlocked(entry))) return DEFAULT_DOCUMENT_TITLE;
+    if (!entry || isEntryAccessBlocked(entry) || (!displaying && isContentBlocked(entry))) return uiText(DEFAULT_DOCUMENT_TITLE);
     const entryTitle = String(entry.title || '').trim();
     // 收藏/全站搜索使用合成法典；词条上的来源标题才是用户真正打开的那本书。
     // 没有来源标记时再退回当前视图标题，兼容旧数据和普通法典。
     const codexTitle = String(entry?._srcCodexTitle || codex.title || '').trim();
     if (entryTitle && codexTitle) return `${entryTitle} · ${codexTitle} | ${SITE_NAME}`;
   }
-  return DEFAULT_DOCUMENT_TITLE;
+  return uiText(DEFAULT_DOCUMENT_TITLE);
 }
 
 function syncDocumentTitle(route) {

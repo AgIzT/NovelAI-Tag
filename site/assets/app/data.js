@@ -1,3 +1,4 @@
+import { t as uiText, uiMsg } from './ui-language.js';
 import { state } from './state.js';
 import { inBatches, waitForConsumer, yieldToInput } from './view-work.js';
 import { stripTrailingSlash } from './utils.js';
@@ -80,7 +81,7 @@ export function releaseMeta(meta, result) {
     dataStatus: result.source === 'proxy-fallback' ? 'R2 代理回退' : 'R2 数据（Pages 代理）',
     dataRelease: result.release,
     dataNotice: result.source === 'proxy-fallback'
-      ? 'R2 公网直连失败，已通过 Pages Functions 读取同一发布版本'
+      ? proxyNotice
       : '',
     dataError: result.error?.message || String(result.error || ''),
   };
@@ -128,7 +129,7 @@ export async function fetchCodex(meta, { signal, force = false, afterCurrent = f
         assetBaseUrl: '',
         assetPathMode: 'codex',
         dataStatus: '发布回退数据',
-        dataNotice: '外部数据源加载失败，已使用当前 R2 发布中的回退数据',
+        dataNotice: externalNotice,
         dataError: ex.message || String(ex),
         version: meta.fallbackVersion || meta.version || data.version,
       };
@@ -555,15 +556,18 @@ export function codexStatusClass(c) {
   return 'local';
 }
 
+// 只翻译程序生成的两种数据源提示，站务说明与法典内容保持原文。
+const proxyNotice = 'R2 公网直连失败，已通过 Pages Functions 读取同一发布版本';
+const externalNotice = '外部数据源加载失败，已使用当前 R2 发布中的回退数据';
 export function codexStatusTitle(c) {
-  if (c?.dataNotice) return c.dataNotice;
-  if (c?.dataRelease) return `当前读取 R2 发布：${c.dataRelease}`;
-  if (c?.dataUrl) return `当前读取外部源：${c.dataUrl}`;
-  if (c?.sourceDataUrl && c?.fallbackDataUrl) return `外部源：${c.sourceDataUrl}\n发布回退数据：${c.fallbackDataUrl}`;
-  if (c?.fallbackDataUrl) return `发布回退数据：${c.fallbackDataUrl}`;
-  if (getDataSource().mode === 'r2') return '当前读取 R2 数据发布层';
-  if (getDataSource().mode === 'proxy') return '当前通过 Pages Functions 读取 R2 数据发布层';
-  return '当前读取本地数据';
+  if (c?.dataNotice) return c.dataNotice === proxyNotice || c.dataNotice === externalNotice ? uiText(c.dataNotice) : c.dataNotice;
+  if (c?.dataRelease) return uiMsg('当前读取 R2 发布：{0}', c.dataRelease);
+  if (c?.dataUrl) return uiMsg('当前读取外部源：{0}', c.dataUrl);
+  if (c?.sourceDataUrl && c?.fallbackDataUrl) return uiMsg('外部源：{0}\n发布回退数据：{1}', c.sourceDataUrl, c.fallbackDataUrl);
+  if (c?.fallbackDataUrl) return uiMsg('发布回退数据：{0}', c.fallbackDataUrl);
+  if (getDataSource().mode === 'r2') return uiText('当前读取 R2 数据发布层');
+  if (getDataSource().mode === 'proxy') return uiText('当前通过 Pages Functions 读取 R2 数据发布层');
+  return uiText('当前读取本地数据');
 }
 
 export function notifyCodexDataStatus(c) {
@@ -571,5 +575,5 @@ export function notifyCodexDataStatus(c) {
   const key = `data:${c.id}:${c.dataStatus}:${c.dataError || c.dataNotice}`;
   if (state.sourceNoticesShown.has(key)) return;
   state.sourceNoticesShown.add(key);
-  toast(c.dataNotice, '!');
+  toast(codexStatusTitle(c), '!');
 }
