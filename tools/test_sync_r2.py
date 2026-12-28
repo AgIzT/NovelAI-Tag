@@ -90,6 +90,19 @@ class CollectAssetsCoverTests(unittest.TestCase):
         self.assertEqual(stats, {"hit": 0, "miss": 1})
         self.assertEqual((self.data / "demo.json").read_bytes(), before)
 
+    def test_only_opted_in_cover_revision_gets_a_card_even_when_root_already_collected_it(self):
+        cover = self.picture("demo", "cover-winter.png")
+        self.book(cover=cover.name, coverRev="winter")
+        for rev in ("", "autumn", "winter"):
+            with self.subTest(rev=rev):
+                self.write_json("codexes.json", [{"id": "demo", "cover": cover.name,
+                    "coverRev": "winter", "coverCardRev": rev}])
+                jobs = []
+                assets, issues, changed, _ = sync_r2.collect_assets(card_jobs=jobs)
+                self.assertEqual((len(assets), issues, changed), (1, [], []))
+                self.assertEqual([job[:4] for job in jobs],
+                    [("demo", cover.name, cover, sync_r2.sha256_hex(cover))] if rev == "winter" else [])
+
     def test_index_only_cover_uses_borrowed_asset_owner(self):
         cover = self.picture("legacy", "selector.png")
         self.book()

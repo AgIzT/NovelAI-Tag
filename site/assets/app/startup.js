@@ -191,7 +191,7 @@ async function openFirstView({
     hideSkeleton(initSkeletonToken);
     /* ⚠ 必须在首次渲染之前：开场靠 html.intro-run 给**新插入**的横幅/胶囊/卡片换一套入场动画，
        节点建好之后再打标就赶不上了 */
-    beginIntroReveal();
+    beginIntroReveal(initialId);
     const initialUrlState = wantsFavorites ? null
       : (wantsSiteSearch ? { ...route, q: '', searchFilters: [], entry: '', imageIndex: 0 } : route);
     // 刷新后需要原来的完整列表才能恢复深处的位置，首批高度可能还不到一屏。

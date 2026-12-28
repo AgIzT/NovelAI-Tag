@@ -816,7 +816,9 @@ try {
     }
     const lab = v2Fixture({
       ...partFixture,
-      'codexes.json': [{ id: 'adult', nsfw: true }, { id: 'b', aliases: ['alias-b'] }, { id: 'c' }],
+      'codexes.json': [{ id: 'adult', nsfw: true }, { id: 'b', aliases: ['alias-b'] }, { id: 'c', isDefault: true }],
+      'heads/c.json': { id: 'c-head' },
+      'artist_styles.json': { id: 'styles' },
       'media.json': { baseUrl: 'media' },
       'about.json': { intro: 'about' },
       'adult.json': { id: 'adult-data' },
@@ -827,7 +829,7 @@ try {
     const responses = v2Responses(lab);
     globalThis.fetch = async (url, options = {}) => {
       const key = String(url);
-      calls.push({ url: key, cache: options.cache });
+      calls.push({ url: key, cache: options.cache, priority: options.priority });
       const response = responses[key];
       if (typeof response === 'function') return response(options);
       if (!response) throw new Error(`unexpected fetch ${key}`);
@@ -947,6 +949,21 @@ try {
       assert.equal(calls.filter(row => row.url === url && row.cache === 'no-store').length, 1);
     }
     assert.equal(shared.getDataSource().mode, 'r2', '分片降级不应切换其它请求的通道');
+    // 无参数进站即使保留了画师分法，也只预热当前默认册的开头和低优先级整本。
+    globalThis.location.search = '';
+    globalThis.location.href = globalThis.document.baseURI = 'https://novelai.quicktagcloud.com/';
+    globalThis.localStorage = { getItem: key => key === 'fadian-artist-division' ? 'post' : null };
+    const second = calls.length;
+    await import('../site/assets/first-screen-prewarm.js#catalog-default');
+    for (let waited = 0; waited < 2000 && !calls.slice(second).some(item => item.url === objectUrl('c.json')); waited += 10) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    const paths = ['codexes.json', 'media.json', 'about.json', 'heads/c.json', 'c.json'];
+    const warmed = calls.slice(second);
+    assert.deepEqual(warmed.map(item => item.url), paths.map(objectUrl));
+    assert.equal(warmed.at(-1).priority, 'low');
+    await Promise.all(paths.map(path => shared.fetchDataJsonResult(path)));
+    assert.equal(calls.length, second + paths.length, '主站接手预热对象，无重复下载');
     delete globalThis.__atlasBoot;
     delete globalThis.localStorage;
   }

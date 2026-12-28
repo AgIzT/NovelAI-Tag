@@ -24,7 +24,10 @@ const head = () => ({
   updates: { x: 4 },
 });
 
-const codex = codexFromHead(head(), { id: 'demo' });
+const coverMeta = { id: 'demo', cover: 'front.jpg', coverRev: 'winter', coverCardRev: 'winter' };
+const codex = codexFromHead(head(), coverMeta);
+assert.equal(codex.coverCardRev, 'winter', '开头包继承书目的封面小图版本');
+assert.equal(normalizeCodex(head().book, coverMeta).coverCardRev, codex.coverCardRev);
 state.allowNsfw = false;
 assert.deepEqual(headAccessView(codex, false).visible.map(e => e.id), ['a', 'c']);
 assert.equal(headAccessView(codex, false).visibleCount, 6, '条数按整本算');

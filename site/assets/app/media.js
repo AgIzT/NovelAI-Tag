@@ -207,14 +207,17 @@ export function cardUrl(e, cssWidth, codex = state.codex) {
   return cardAssetUrl(e, codex);
 }
 
-/* 横幅最大 84 × 112，借用词条主图的封面优先试它已有的小图档。
-   只认带书名前缀和编号的主图文件名，独立封面、外部图源照旧。调用处在缺图时回退。 */
+/* 横幅最大 84 × 112。编号主图复用词条小图，独立封面仅在书目声明了同版小图时使用。
+   换封面后旧声明自动失效，加载失败由调用处退回完整封面。 */
 export function bannerCardUrl(cover, codex, scale = 1) {
   const id = cover?.assetCodexId || codex?.id;
   const file = cover?.image;
   if (!id || !codex.cover || !cover?.assetRev || codex.dataUrl || codex.assetBaseUrl) return '';
-  if (typeof file !== 'string' || !(file.startsWith(id + '_') || file.startsWith(id + '-'))
-    || !/\d+\.(?:png|jpe?g|webp)$/i.test(file)) return '';
+  if (typeof file !== 'string') return '';
+  const numbered = (file.startsWith(id + '_') || file.startsWith(id + '-')) && /\d+\.(?:png|jpe?g|webp)$/i.test(file);
+  const declared = file === codex.cover && cover.assetRev === codex.coverRev && cover.assetRev === codex.coverCardRev
+    && /^[a-z0-9_-]+\.(?:png|jpe?g|webp)$/i.test(file);
+  if (!numbered && !declared) return '';
   if (112 * (globalThis.devicePixelRatio || 1) * scale > CARD_PORTRAIT_WIDTH) return '';
   return cardAssetUrl(cover, codex);
 }

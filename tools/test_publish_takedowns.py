@@ -103,6 +103,16 @@ class TakedownTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertTrue(result["warnings"])
 
+    def test_independent_cover_card_belongs_to_the_same_media_inventory(self):
+        docs = {"codexes.json": [{"id": "demo", "cover": "front.jpg", "coverCodexId": "other",
+                                  "coverRev": "new", "coverCardRev": "new"}],
+                "demo.json": {"id": "demo", "entries": []}, "media.json": {"cardPrefix": "cards"}}
+        private = guard.load_registry(self.private)
+        self.assertEqual(guard.inspect_documents(set(docs), docs.get, private).media,
+                         {"images/other/front.jpg", "cards/other/front.webp"})
+        docs["codexes.json"][0]["coverRev"] = "changed"
+        self.assertEqual(guard.inspect_documents(set(docs), docs.get, private).media, {"images/other/front.jpg"})
+
     def test_redundant_codex_id_cannot_change_the_book_route(self):
         row = {"id": "kept", "codexId": "other", "image": "group.jpg"}
         for name, field, rows in (("demo.json", "entries", [row]), ("heads/demo.json", "entries", [row]),

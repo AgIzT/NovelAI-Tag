@@ -229,6 +229,15 @@ def inspection_order(names, index):
     return sorted(names, key=group)
 
 
+def uses_cover_card(meta):
+    """独立封面按当前版本显式启用小图，和前端 bannerCardUrl 一致。"""
+    rev = meta.get("coverRev")
+    name = meta.get("cover")
+    return bool(isinstance(rev, str) and rev and meta.get("coverCardRev") == rev
+                and isinstance(name, str) and re.fullmatch(r"[a-z0-9_-]+\.(?:png|jpe?g|webp)", name, re.I | re.ASCII)
+                and not meta.get("dataUrl") and not meta.get("assetBaseUrl") and meta.get("assetPathMode") != "relative")
+
+
 def inspect_documents(names, read, registry):
     """Read one JSON document at a time, including derived heads, covers and share buckets."""
     index = read("codexes.json")
@@ -355,7 +364,8 @@ def inspect_documents(names, read, registry):
             reference(image, physical, primary=primary, book=cid)
             original = member_original(value, overridden) if parent == "images" else value.get("original")
             reference(original, physical, "original", book=cid)
-            reference(value.get("cover"), value.get("coverCodexId") or cid, book=cid)
+            reference(value.get("cover"), value.get("coverCodexId") or cid, book=cid,
+                      primary=uses_cover_card(value))
         for key, item in value.items():
             if key in registry.entries:
                 blocked("命中整条下架 ID")

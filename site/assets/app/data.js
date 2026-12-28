@@ -377,6 +377,7 @@ function codexFields(data, meta) {
     cover: meta.cover ?? data.cover ?? '',
     coverCodexId: meta.coverCodexId ?? data.coverCodexId ?? '',
     coverRev: meta.coverRev ?? data.coverRev ?? '',
+    coverCardRev: meta.coverCardRev ?? data.coverCardRev ?? '',
     coverFraming: meta.coverFraming ?? data.coverFraming ?? null,
   };
   delete codex.noteTemplates;

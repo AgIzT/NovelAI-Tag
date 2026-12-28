@@ -5,7 +5,7 @@ import { t as uiText } from './ui-language.js';
      ① 纸感颗粒层     .intro-noise 轻铺（深色 .08 / 浅色 .10），开卷时柔和退净
      ② 典籍双页与书脊  index.html 静态首帧即盖住页面（左「法典」、右「图鉴」），书脊细线与右下角百分比
                       按平滑渐近曲线推进；数据不来就自然减速等待，绝不卡死也不虚假跳满
-     ③ 今日画师名字行  只在直接进站时显示（featured.js 的 isPlainFeaturedVisit）：右侧副标 artist: 乱跳，
+     ③ 今日画师名字行  确认首书是画师词典「全部」后才显示（featured.js 的 isPlainFeaturedVisit），
                       startup.js 拿到首屏真放在第一格的今日画师后调 setIntroFeatured()，约 0.22s 内逐字定住
      ③' 生日插页卡     只在所长生日（birthday.js）：中缝中央浮出一张典藏竖卡，封面解码后翻面亮相，
                       翻完停够 BIRTHDAY_HOLD_MS 才允许开卷，开卷前先上浮淡出
@@ -73,9 +73,10 @@ export function introSettled() {
 /** 给首次渲染挂上显影规则；真正的数据闸门由 markIntroDataReady() 打开。
  *  ⚠ 必须在首次渲染**之前**调——显影动画是靠 CSS 挂在新插入的横幅/胶囊/卡片上的，
  *  节点建完再打标就赶不上了。此时动画处于 paused，等 intro-reveal 才真正开跑。 */
-export function beginIntroReveal() {
+export function beginIntroReveal(initialId) {
   if (!isIntroArmed() || finished) return;
   document.documentElement.classList.add('intro-run');
+  if (isPlainFeaturedVisit(initialId)) startTodayScramble();
 }
 
 /** 首次视图已插入 DOM：等一小段时间让首排图片完成，避免滤镜在透明 img 上白播。 */
@@ -110,7 +111,6 @@ export function startIntro() {
   document.addEventListener('intro:timeout', onIntroTimeout, { once: true });
   startSpineTrack();
   startBirthdayCard();
-  startTodayScramble();
   runIntro().catch(() => finishIntro({ skipped: true }));
 }
 
@@ -233,7 +233,7 @@ let scrambleTimer = 0;
 function startTodayScramble() {
   const line = $('#introToday');
   const name = $('#introTodayName');
-  if (!line || !name || !isPlainFeaturedVisit()) return;
+  if (!line || !name) return;
   line.hidden = false;
   name.textContent = noiseText(8);
   scrambleTimer = window.setInterval(() => { name.textContent = noiseText(8); }, 55);

@@ -417,12 +417,13 @@ def collect_card_assets(ready, manifest_objects=None, local_meta=None, hash_stat
     return assets
 
 
-def collect_cover_assets(codexes, assets, issues, image_prefix, manifest_objects, hash_stats, missing_keys=None):
+def collect_cover_assets(codexes, assets, issues, image_prefix, manifest_objects, hash_stats, missing_keys=None,
+                         card_jobs=None):
     # Selector covers may exist only in codexes.json or outside entries entirely.
     # They are images, not synthetic entries: no original or entry revision is added.
     seen = {
-        key_for(image_prefix, cid, filename)
-        for kind, cid, filename, _path, _sha in assets
+        key_for(image_prefix, cid, filename): sha
+        for kind, cid, filename, _path, sha in assets
         if kind == "image"
     }
     # Roots precede index records. Match normalizeCodex: selector metadata
@@ -459,16 +460,18 @@ def collect_cover_assets(codexes, assets, issues, image_prefix, manifest_objects
             issues.append(f"invalid cover path: {asset_cid}/{cover}")
             continue
         key = key_for(image_prefix, asset_cid, cover)
-        if key in seen:
-            continue
-        seen.add(key)
-        if not cover_path.is_file():
-            issues.append(f"missing cover: {asset_cid}/{cover}")
-            if missing_keys is not None:
-                missing_keys.add(key)
-            continue
-        sha = sha256_cached(cover_path, key, manifest_objects, hash_stats)
-        assets.append(("image", asset_cid, cover, cover_path, sha))
+        if key not in seen:
+            if not cover_path.is_file():
+                seen[key] = None
+                issues.append(f"missing cover: {asset_cid}/{cover}")
+                if missing_keys is not None:
+                    missing_keys.add(key)
+                continue
+            seen[key] = sha256_cached(cover_path, key, manifest_objects, hash_stats)
+            assets.append(("image", asset_cid, cover, cover_path, seen[key]))
+        # The root may have collected the JPEG before the catalog opts it into the card tier.
+        if card_jobs is not None and seen[key] and publish_takedowns.uses_cover_card(codex):
+            card_jobs.append((asset_cid, cover, cover_path, seen[key], None))
 
 
 def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_meta=None, missing_keys=None,
@@ -476,7 +479,7 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
     """Scan local media. `local_meta`, if given, receives key -> the manifest entry
     (size, mtime, sha256, thumbnail size) seen during this scan, so the sync step
     need not stat or open the files again. `card_jobs`, if given, receives one
-    card_images job per local primary thumbnail of a book stored on our R2."""
+    card_images job per local primary thumbnail and opted-in cover on our R2."""
     assets = []
     issues = []
     changed_files = []
@@ -655,7 +658,7 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
 
     cover_sources.extend(index)
     collect_cover_assets(
-        cover_sources, assets, issues, image_prefix, manifest_objects, hash_stats, missing_keys
+        cover_sources, assets, issues, image_prefix, manifest_objects, hash_stats, missing_keys, card_jobs
     )
     update_index(apply_metadata=apply_metadata, changed_files=changed_files, books=books,
                  deferred_writes=deferred_writes)

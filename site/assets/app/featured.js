@@ -1,11 +1,11 @@
-/* 今日画师：默认进站那本书（v5 画师词典）每天一位画师，放在「全部」视图的第一格并挂小签。
+/* 今日画师：v5 画师词典每天一位画师，放在「全部」视图的第一格并挂小签。
    - 只从花枝鱼来源里选，按词条编号顺序一天一位：FEATURED_START 那天是第一位，走完从头再来。
      按**本地日期**算，同一天所有人同一位；候选为有竖图的常规级，同一画师只算一次。
      与个人的分级开关、屏蔽清单无关——被某人屏蔽了就对他不置顶，不会换成别人。
    - 只挪显示列表，不改 entries：目录树按 entries 顺序现算，挪数据会把那位画师所在的整组顶到目录最前。
    决策见本地私有文档 docs/decisions/今日画师.md。 */
 
-import { BIRTHDAY_PREVIEW_PARAM, isBirthday } from './birthday.js';
+import { BIRTHDAY_PREVIEW_PARAM } from './birthday.js';
 import { artistOf, artistNameOf, specimenSourceKey, styleActive, styleBookEntry } from './artist-style.js';
 
 export const FEATURED_CODEX_ID = 'artist_nai5_personal';
@@ -98,17 +98,13 @@ export function featuredArtistName(entry) {
   return String(entry?.tags || '').split(',')[0].trim().replace(/^artist:/, '');
 }
 
-/** 直接进站、会落在那本书「全部」视图的访问：路径为根、查询参数为空或只有 c=那本书、没有词条深链。
-   开场在数据回来之前就要决定显不显示名字行，只能看地址；数据到了以后再以实际有没有置顶为准。 */
-export function isPlainFeaturedVisit() {
-  if (!/^\/(index\.html)?$/.test(location.pathname)) return false;
-  if (/(^|[#&])entry=/.test(location.hash)) return false;
-  let named = false;
-  for (const [key, value] of new URLSearchParams(location.search)) {
+/** 等启动流程选定首书再显示名字行。空地址的目标由书目和生日规则决定。 */
+export function isPlainFeaturedVisit(initialId, loc = globalThis.location) {
+  if (initialId !== FEATURED_CODEX_ID || !/^\/(index\.html)?$/.test(loc.pathname)) return false;
+  if (/(^|[#&])entry=/.test(loc.hash)) return false;
+  for (const [key, value] of new URLSearchParams(loc.search)) {
     if (key === BIRTHDAY_PREVIEW_PARAM) continue;
-    if (key !== 'c' || value !== FEATURED_CODEX_ID) return false;
-    named = true;
+    if ((key !== 'c' && key !== 'codex') || value !== FEATURED_CODEX_ID) return false;
   }
-  // 所长生日那几天，不带书名的直接进站落在所长的书上（startup.js），不是这本
-  return named || !isBirthday();
+  return true;
 }

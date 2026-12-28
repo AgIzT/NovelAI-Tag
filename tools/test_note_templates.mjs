@@ -15,7 +15,21 @@ globalThis.document = {
 };
 
 const { resolveEntryNote, normalizeCodex } = await import('../site/assets/app/data.js');
-const { featuredOrder, featuredDayIndex } = await import('../site/assets/app/featured.js');
+const { featuredOrder, featuredDayIndex, FEATURED_CODEX_ID, isPlainFeaturedVisit } = await import('../site/assets/app/featured.js');
+
+// 未选书时不能靠空地址猜测。换默认书、旧数据回退、指定画师册都用实际选中的 ID。
+assert.equal(isPlainFeaturedVisit(), false);
+assert.equal(isPlainFeaturedVisit('suozhang'), false);
+assert.equal(isPlainFeaturedVisit(FEATURED_CODEX_ID), true);
+for (const key of ['c', 'codex']) {
+  const loc = { ...location, search: '?' + key + '=' + FEATURED_CODEX_ID };
+  assert.equal(isPlainFeaturedVisit(FEATURED_CODEX_ID, loc), true);
+  assert.equal(isPlainFeaturedVisit('suozhang', loc), false);
+  assert.equal(isPlainFeaturedVisit(FEATURED_CODEX_ID, { ...loc, search: loc.search + '&q=blue' }), false);
+}
+assert.equal(isPlainFeaturedVisit(FEATURED_CODEX_ID, { ...location, hash: '#entry=abc' }), false);
+assert.equal(isPlainFeaturedVisit(FEATURED_CODEX_ID, { ...location, pathname: '/share/book/entry' }), false);
+assert.equal(isPlainFeaturedVisit('suozhang_nai5', { ...location, search: '?birthday=1' }), false);
 
 // 1. resolveEntryNote: plain, exact int, parameterized array, invalid/missing.
 const templates = [
