@@ -133,7 +133,9 @@ export async function prepareArtwork(env, record, body, requestKey) {
     available.splice(pos, 1);
     return false;
   });
-  const allReplaced = !images.some((image, i) => rows[i].index !== null && original.some(old =>
+  // 原图一张没留的整组换图交人工。单图稿一换一没有「局部」可言，照常先由机审看图。
+  const swapOne = original.length === 1 && images.length === 1;
+  const allReplaced = !swapOne && !images.some((image, i) => rows[i].index !== null && original.some(old =>
     (old.key || old.file) === (image.key || image.file) && old.origKey === image.origKey));
   return { artwork, changed, review, allReplaced, additions, sameAsPublished: same(images, original) && record.coverIndex === coverIndex,
     store: () => manifest && storeUploads(env, manifest, record.id),

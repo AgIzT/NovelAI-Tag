@@ -49,7 +49,7 @@ const selected = key => key === 'zone' ? (s.value.zone.enabled ? 'on' : 'off') :
               </span>
               <button class="btn" data-act="rerun" :disabled="!s.relayHeld || busy(key)" @click="rerun">重新机审</button>
             </div>
-            <p v-else-if="key === 'amend'" class="muted" style="margin:12px 0 0;font-size:12.5px">标题、话题和说明走文字审核。局部换图、加图、改词或模型还要经过看图审核，两项都设为自动处理才会自动通过。整组换图始终由人工复核。</p>
+            <p v-else-if="key === 'amend'" class="muted" style="margin:12px 0 0;font-size:12.5px">标题、话题和说明走文字审核。单图作品换图，或局部换图、加图、改词、改模型，还要经过看图审核，两项都设为自动处理才会自动通过。其余整组换图始终由人工复核。</p>
           </template>
           <p v-else class="muted" role="status" style="margin:0">正在读取…</p>
         </div>

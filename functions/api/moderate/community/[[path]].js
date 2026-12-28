@@ -223,7 +223,7 @@ async function applyResult(env, settings, input, run) {
   return { ...base, applied: 'reject' };
 }
 
-// 局部图文修改走与投稿相同的看图协议。整组换图、人工复审、旧协议都不可自动更新公开作品。
+// 局部图文修改和单图稿换图走与投稿相同的看图协议。整组换图、人工复审、旧协议都不可自动更新公开作品。
 function canReviewImages(record, protocol) {
   const a = record?.amendment;
   return a?.state === 'pending' && a.artwork && !a.allReplaced && !a.appeal && !a.moderation

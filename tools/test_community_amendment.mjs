@@ -331,22 +331,28 @@ assert.equal((await publicEntry(work.id)).prompt, 'second prompt v2');
 change = revision(await draft());
 change.artworks[0].index = 1;
 assert.equal((await guest(work, change)).status, 409, '不可重复引用序号');
-const uploadKey = crypto.randomUUID();
-const uploadHeaders = { 'Idempotency-Key': uploadKey, 'X-Upload-Mode': 'edit' };
-const bytes = new Uint8Array([255,216,255,224,0,8,74,70,73,70,0,1,255,217]);
-const blob = new Blob([bytes], { type: 'image/jpeg' });
-const parts = await describeUpload(blob, blob);
-const target = ORIGIN + '/api/submit-upload';
-assert.equal((await startUpload({ env, request: new Request(target, { method: 'POST',
-  headers: { ...uploadHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ images: [parts] }) }) })).status, 200);
-for (const kind of ['preview', 'original']) {
-  const uploaded = await putUpload({ env, request: new Request(target, { method: 'PUT', body: bytes,
-    headers: { ...uploadHeaders, 'content-length': String(bytes.length), 'X-Upload-Part': '0.' + kind } }) });
-  assert.equal(uploaded.status, 200, await uploaded.text());
+async function uploadEdits(...versions) {
+  const key = crypto.randomUUID();
+  const uploadHeaders = { 'Idempotency-Key': key, 'X-Upload-Mode': 'edit' };
+  const files = versions.map(version => new Uint8Array([255,216,255,224,0,8,74,70,73,70,0,version,255,217]));
+  const images = await Promise.all(files.map(bytes => {
+    const blob = new Blob([bytes], { type: 'image/jpeg' });
+    return describeUpload(blob, blob);
+  }));
+  const target = ORIGIN + '/api/submit-upload';
+  assert.equal((await startUpload({ env, request: new Request(target, { method: 'POST',
+    headers: { ...uploadHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ images }) }) })).status, 200);
+  for (const [i, bytes] of files.entries()) for (const kind of ['preview', 'original']) {
+    const uploaded = await putUpload({ env, request: new Request(target, { method: 'PUT', body: bytes,
+      headers: { ...uploadHeaders, 'content-length': String(bytes.length), 'X-Upload-Part': i + '.' + kind } }) });
+    assert.equal(uploaded.status, 200, await uploaded.text());
+  }
+  return { key, rows: images.map(parts => ({ index: null, hash: parts.original.sha256, previewHash: parts.preview.sha256,
+    prompt: 'replaced', negative: '', characterPrompts: [], model: '', params: { verified: true, via: 'text', source: 'PNG' } })) };
 }
+const { key: uploadKey, rows: replacedRows } = await uploadEdits(1);
 change = revision(await draft());
-change.artworks = [{ index: null, hash: parts.original.sha256, previewHash: parts.preview.sha256,
-  prompt: 'replaced', negative: '', characterPrompts: [], model: '', params: { verified: true, via: 'text', source: 'PNG' } }];
+change.artworks = replacedRows;
 change.coverIndex = 0;
 assert.equal((await guest(work, change, uploadKey)).status, 400, '换图需要授权');
 change.consent = true;
@@ -387,6 +393,35 @@ pendingRevision = await findReview();
 assert.equal((await writeImageReview(pendingRevision, reviewedImages)).applied, 'approve');
 assert.equal((await publicEntry(work.id)).prompt, 'second revision');
 assert.equal((await publicEntry(work.id)).firstPublishedAt, originalPublic.firstPublishedAt);
+
+// 单图稿换图：先由机审看图，通过才替换，有疑问留给人工；换成多张新图仍直接交人工。
+async function swapImages(...versions) {
+  const { key, rows } = await uploadEdits(...versions);
+  const next = revision(await draft());
+  Object.assign(next, { artworks: rows, coverIndex: 0, consent: true });
+  return (await guest(work, next, key)).body.amendment;
+}
+const beforeSwap = await publicEntry(work.id);
+assert.equal((await swapImages(2)).stage, 'machine');
+assert.equal((await record(work.id)).amendment.allReplaced, false);
+assert.deepEqual(await publicEntry(work.id), beforeSwap, '机审前仍展示原版');
+pendingRevision = await findReview();
+assert.equal(pendingRevision.images.length, 1);
+const swapHold = { ...pendingRevision, decision: 'hold', reasons: ['请人工核对'] };
+const held = (await (await mod('', { method: 'POST', body: { results: [{ ...swapHold, images: [{ index: 0, outcome: 'hold' }] }] } })).json()).results[0];
+assert.equal(held.applied, '');
+assert.equal((await record(work.id)).amendment.moderation.decision, 'hold');
+assert.deepEqual(await publicEntry(work.id), beforeSwap, '有疑问时不替换');
+assert.equal(await findReview(), undefined, '转人工后不再重复机审');
+assert.equal((await swapImages(3)).stage, 'machine');
+pendingRevision = await findReview();
+assert.equal((await writeImageReview(pendingRevision, reviewedImages)).applied, 'approve');
+const swapped = await publicEntry(work.id);
+assert.notEqual(swapped.images[0].file, beforeSwap.images[0].file);
+assert.equal(swapped.firstPublishedAt, originalPublic.firstPublishedAt);
+assert.equal((await swapImages(4, 5)).stage, 'manual');
+assert.equal((await record(work.id)).amendment.allReplaced, true);
+assert.equal(await findReview(), undefined, '单图换成多张新图不进入自动审核');
 
 globalThis.fetch = fetchBefore;
 restoreClock();
