@@ -22,7 +22,7 @@ async page => {
   const writes = [];
   await tab.route('**/api/**', route => {
     const req = route.request();
-    if (req.method() === 'GET') return route.continue();
+    if (req.method() === 'GET' || new URL(req.url()).pathname==='/api/admin/device') return route.continue();
     const path = new URL(req.url()).pathname.split('/').at(-1);
     const body = req.postDataJSON();
     writes.push({ path, body });

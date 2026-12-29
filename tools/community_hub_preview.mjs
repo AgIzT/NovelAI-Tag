@@ -27,6 +27,7 @@ import * as siteMetrics from '../functions/api/site-metrics.js';
 import * as moderation from '../functions/api/admin/community/[[path]].js';
 import { applyApprovedEdit } from '../functions/_community-amendment.js';
 import * as adminV2 from '../functions/api/admin/v2/[[path]].js';
+import * as adminDevice from '../functions/api/admin/device.js';
 import * as machineReview from '../functions/api/moderate/community/[[path]].js';
 import * as aiRunner from '../functions/api/ai/[[path]].js';
 import * as likes from '../functions/api/community-likes/[id].js';
@@ -297,7 +298,7 @@ const env = makeAccountEnv({
     ? ['0001_community_likes.sql','0002_engagement_tombstones.sql','0003_favorites_pickup.sql','0004_submission_guards.sql',
       '0005_site_metrics.sql','0006_birthday_wishes.sql','0007_birthday_messages.sql','0008_community_submit_rate.sql',
       '0009_submissions_feedback.sql','0010_admin_ops.sql','0011_community_merge.sql','0012_community_work_stats.sql',
-      '0013_community_public_sync.sql','0014_ai_models.sql']
+      '0013_community_public_sync.sql','0014_ai_models.sql','0015_admin_devices.sql']
     : ['0001_community_likes.sql','0002_engagement_tombstones.sql','0004_submission_guards.sql']))),
   ASSETS:{fetch: request=>staticResponse(new URL(request.url).pathname)} });
 if (adminPreview) {
@@ -658,6 +659,8 @@ async function staticResponse(path, method = 'GET') {
 async function dispatch(context) {
   const {request} = context, {pathname} = new URL(request.url);
   const method = request.method;
+  if (adminPreview && pathname==='/api/admin/device' && method==='POST') return adminDevice.onRequestPost(context);
+  if (adminPreview && pathname==='/api/admin/device' && method==='GET') return adminDevice.onRequestGet(context);
   if (adminPreview && pathname.startsWith('/api/ai/') && method==='POST') {
     context.params.path=pathname.split('/').slice(3);
     return aiRunner.onRequestPost(context);

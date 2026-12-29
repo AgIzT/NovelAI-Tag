@@ -499,6 +499,10 @@ dialog.viewer{width:auto;max-width:calc(100vw - 32px);background:var(--card)}
 .gate form{display:flex;flex-direction:column;gap:10px}
 .gate .input,.gate .btn{height:42px}
 .gate .btn{margin-top:6px}
+.gate .remember-device{display:flex;align-items:center;gap:8px;min-height:38px;margin-bottom:-7px;font-weight:550;cursor:pointer}
+.gate .remember-device input{margin:0;width:17px;height:17px;accent-color:var(--accent)}
+.gate #rememberHint{margin:0;font-size:12.5px;line-height:1.55}
+@media(pointer:coarse){.gate .remember-device{min-height:44px}}
 .gate p{margin:0;font-size:13px}
 .gate form .muted{text-align:center;font-size:12px}
 .gate .error{color:var(--danger-text)}

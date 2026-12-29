@@ -71,6 +71,8 @@ beforeEach(() => {
   resetState();
   checks.resetParamsCheck();
   nativeEditor.resetParamsRecheckMemo();
+  // 旧审核入口和新版设备会话各自登录，测试时显式初始化两个客户端。
+  nativeApi.setToken('local-only');
   setToken('local-only');
   toast('');
   writes.length = 0;

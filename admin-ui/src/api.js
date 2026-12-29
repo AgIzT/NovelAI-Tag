@@ -1,4 +1,4 @@
-// 管理口令只存在当前标签页（sessionStorage），关标签页即退出；键名与旧审核页相同，两个后台之间不用重新登录。
+// 管理后台使用本站的 HttpOnly 设备会话。仅在用户主动登录时发送管理口令。
 
 import { checkSubmission, confirmFeedback, matchesMutation, unknownResult } from '@site/admin/save-results.js';
 
@@ -11,11 +11,44 @@ function storage(name, method, ...args) {
 // 旧版本曾把口令写进永久存储，打开新后台时顺手清掉。
 storage('localStorage', 'removeItem', KEY);
 
-export const token = () => storage('sessionStorage', 'getItem', KEY) || '';
+// 兼容旧版当前标签页和离线联调。新登录不把口令放进浏览器存储。
+let inMemory = '';
 let session = 0;
+export const token = () => inMemory;
 export const sessionId = () => session;
-export const setToken = value => { session++; storage('sessionStorage', 'setItem', KEY, value || ''); };
-export const clearToken = () => { session++; storage('sessionStorage', 'removeItem', KEY); };
+export const setToken = value => { session++; inMemory = value || ''; };
+export const clearToken = () => {
+  setToken('');
+  storage('sessionStorage', 'removeItem', KEY);
+  storage('localStorage', 'removeItem', KEY);
+};
+export function takePreviousLogin() {
+  const value = storage('sessionStorage', 'getItem', KEY) || '';
+  clearToken();
+  return value;
+}
+const requestHeaders = () => ({
+  'x-nai-admin':'1',
+  ...(inMemory ? { authorization:'Bearer ' + inMemory } : {}),
+});
+
+export async function manageDevice(action, password, remember = false) {
+  const id = session;
+  const response = await fetch('/api/admin/device', {
+    method:'POST', credentials:'same-origin', redirect:'error', cache:'no-store',
+    headers:{
+      'x-nai-admin':'1', 'content-type':'application/json',
+      ...(action === 'login' ? { authorization:'Bearer ' + password } : {}),
+    },
+    body:JSON.stringify({ action, remember }),
+  });
+  const data = await response.json().catch(() => null);
+  ensureCurrent(id);
+  if (!response.ok || data?.ok !== true) {
+    throw new ApiError(data?.error || '未能确认后台登录状态，请重试', { status:response.status });
+  }
+  return data;
+}
 
 function ensureCurrent(id) {
   if (id !== session) throw new DOMException('会话已结束', 'AbortError');
@@ -38,7 +71,8 @@ export async function adminApi(path, { method = 'GET', body, signal } = {}) {
   try {
     response = await fetch(path, {
       method, signal,
-      headers: { authorization: 'Bearer ' + token(), ...(body !== undefined && { 'content-type': 'application/json' }) },
+      credentials:'same-origin', redirect:'error', cache:'no-store',
+      headers: { ...requestHeaders(), ...(body !== undefined && { 'content-type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (error) {
@@ -184,7 +218,7 @@ export async function deleteFeedback(item) {
 async function assetResponse(key, signal) {
   const id = session;
   const response = await fetch('/api/admin/community/asset?key=' + encodeURIComponent(key), {
-    headers: { authorization: 'Bearer ' + token() }, signal,
+    headers:requestHeaders(), signal, credentials:'same-origin', redirect:'error', cache:'no-store',
   });
   ensureCurrent(id);
   if (response.status === 401) {

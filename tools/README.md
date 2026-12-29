@@ -265,6 +265,7 @@
 - Node · 投稿上传与每日篇数：`test_submission_upload.mjs`（25 张、单张 50 MB 边界、传坏与断点续传、重复提交只算一篇、残留清理不碰已投的稿、流式认参数与整张识别一致、账号 8 / 未登录 2、第 5 篇提醒；p1、ci）。合成图片、内存 R2 和 SQLite，不联网；本机看界面用 `community_hub_preview.mjs --admin --daily-limit`，后一个参数打开每日篇数。
 - Node · 共创机审：`test_community_moderation.mjs`（机审接口 `/api/moderate/community` 的专用口令、三档开关与服务器心跳、只能取待审稿的图、作者改稿或撤回后旧结论返回 409、自动通过时替换默认分类、自动退回的作者回执、维护者后来退回 AI 通过或改判公开的稿时作者看到人工退回、转人工通知与延后推送、已公开稿改说明后不自动退回、服务器自行降档、每日篇数在迁移 `0008` 前后的行为；ci）。用内存 R2 与 `sqlite-d1-test-harness.mjs`（真实 `migrations/` SQL），不联网。服务器端审核程序不在本仓库。
 - Node · 后台模型管理。`test_ai_models.mjs`（p1、ci）使用 `ai-test-env.mjs`、内存 D1 / R2 和模拟渠道，验证登记、按用途预检、版本冲突、角色隔离和操作回执。仅调用本地函数。
+- Node · 管理后台设备登录。`test_admin_device.mjs`（p1、ci）使用内存 D1 验证同源请求、口令轮换、设备隔离、有效期和退出撤销。使用 `community_hub_preview.mjs --ai-demo --feedback --nsfw-zone --port 0` 打开本机后台后，用 Playwright CLI 执行 `admin-ui/device-smoke.pw.js`，检查关闭标签重开后免填、跨标签退出、受保护页面和手机布局。仅用演示账号。
 - Node · 投稿编辑与修改审：`test_community_amendment.mjs` 验作者凭据、逐图提示词、上传清单、封面、退回重审、原稿继续公开、新旧版本冲突、看图与文字审核隔离、人工审和申诉。内存 D1 / R2，不联网。另在本机 `community_hub_preview.mjs --admin --nsfw-zone --dist --port 0` 的共创页用 Playwright CLI 运行 `submissions-ui/revision-smoke.pw.js`，触屏和桌面均会向该临时库试投，截图放在 `output/playwright/owner-revision-1226/`。
 
 `__pycache__/` 是 Python 缓存，忽略。
