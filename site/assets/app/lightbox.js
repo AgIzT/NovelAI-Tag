@@ -3,7 +3,7 @@ import { openUiSection, t as uiText, uiCount } from './ui-language.js';
 import { state } from './state.js';
 import { recordSiteEvent, beginSiteDetailTiming } from './site-analytics.js';
 import { $, clamp, esc, isTouchPrimaryInput, prefersReducedMotion, safeHttpUrl } from './utils.js';
-import { loadedCardUrl, notifyImageLoadError } from './masonry.js';
+import { cardImageAt, loadedCardUrl, notifyImageLoadError } from './masonry.js';
 import { renderHighlightedText, currentHighlightTerms } from './search.js';
 import { copyText, combinedPrompt, combinedPromptLabel } from './copy.js';
 import { clearCopyButton } from './copy-fx.js';
@@ -636,7 +636,7 @@ export function openLightbox(entry, index = 0, sourceEl = null, options = {}) {
     consumeLayer: Boolean(options.consumeLayer),
     parentScrollY,
   });
-  lbSourceImg = sourceEl && sourceEl.tagName === 'IMG' ? sourceEl : null;
+  lbSourceImg = sourceEl && sourceEl.tagName === 'IMG' ? cardImageAt(sourceEl, state.lightbox.index) : null;
   const lb = $('#lightbox');
   clearTimeout(lbCloseTimer);
   clearFlyClones();
@@ -869,7 +869,7 @@ export function closeLightbox(options = {}) {
     return;
   }
   const img = $('#lightboxImg');
-  const src = lbSourceImg;
+  const src = cardImageAt(lbSourceImg, state.lightbox.index);
   const flying = lb.classList.contains('flying');
   lb.classList.remove('is-open');
   const imageAtRest = !lb.classList.contains('native-reader') || $('#lightboxScroll').scrollTop <= 1;
@@ -1038,7 +1038,7 @@ export function preloadLightboxNeighbors(navigation = null) {
     const originalUrl = originalWaitsForClick(item, ownOriginal) ? '' : ownOriginal;
     // 卡片小图已下好又有原图时，翻过去是小图直接接原图（renderLightbox），缩略图用不上，不预热
     const cardFirst = Boolean(originalUrl) && originalUrl !== thumb
-      && item.path === target.entry.image && Boolean(loadedCardUrl(target.entry));
+      && Boolean(loadedCardUrl(target.entry, item.path));
     const original = warmOriginals ? originalUrl : '';
     for (const url of [cardFirst ? '' : thumb, original]) {
       if (!url || seen.has(url)) continue;
@@ -2077,14 +2077,14 @@ export function renderLightbox() {
   const origAbs = resolvedUrl(origSrc);
   /* 卡片用的是小图档时，灯箱先用已加载的小图垫底。有原图就直接等原图，不再中途多下一份缩略图；
      没有原图时缩略图就是最终那张，照常换上。 */
-  const cardSrc = !emptyImage && thumbSrc && item.path === e.image ? loadedCardUrl(e) : '';
+  const cardSrc = !emptyImage && thumbSrc ? loadedCardUrl(e, item.path) : '';
   const cardAbs = resolvedUrl(cardSrc);
   const deferOriginal = hasOriginal && origSrc !== thumbSrc && originalWaitsForClick(item, origSrc);
   const thumbIsFinal = !hasOriginal || origSrc === thumbSrc || deferOriginal;
   // 飞入目标按完整缩略图占位，小图只提供像素，不参与定尺寸。
   stage.classList.toggle('has-card-preview', Boolean(cardSrc));
-  img.style.setProperty('--lb-preview-width', cardSrc ? `${Number(e.imageWidth)}px` : '');
-  img.style.setProperty('--lb-preview-aspect', cardSrc ? String(lightboxImageAspect(e)) : '');
+  img.style.setProperty('--lb-preview-width', cardSrc ? `${Number(item.width || e.imageWidth)}px` : '');
+  img.style.setProperty('--lb-preview-aspect', cardSrc ? String(lightboxImageAspect(e, item)) : '');
   img.style.removeProperty('--lb-original-width');
   const unverifiedUpload = Boolean(e.communityId && hasOriginal && item.params?.verified !== true);
   const readableOriginal = hasOriginal && !unverifiedUpload && !document.body.classList.contains('local-edition');

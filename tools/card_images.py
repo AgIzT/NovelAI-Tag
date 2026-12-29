@@ -5,7 +5,7 @@
   site/images/<codexId>/<name>.<ext>  ->  site/cards/<codexId>/<name>.webp
   R2 key: cards/<codexId>/<name>.webp
 
-只给本站 R2 的词条主图与显式声明同版 coverCardRev 的封面生成小图；副图与外部书照旧。
+只给本站 R2 的词条图（主图和 images[] 里的副图）与显式声明同版 coverCardRev 的封面生成小图；外部书照旧。
 前端按卡片实际像素挑档（site/assets/app/media.js 的 cardUrl），两边的规格常量由
 tools/test_card_images.py 对齐。改规格时同时改 PREFIX（如 cards2），让网址随之变化，
 否则浏览器和 CDN 会继续用旧图。

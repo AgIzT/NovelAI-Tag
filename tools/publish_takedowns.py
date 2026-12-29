@@ -210,6 +210,7 @@ def frozen_snapshot(registry, manifest):
 class Inventory:
     books: dict = field(default_factory=dict)
     media: set = field(default_factory=set)
+    side_cards: set = field(default_factory=set)    # 副图的小图：照样核对下架登记，缺了页面退回缩略图，不拦历史版本回滚
     external: set = field(default_factory=set)
     errors: set = field(default_factory=set)
     entries: int = 0
@@ -256,13 +257,13 @@ def inspect_documents(names, read, registry):
     def blocked(reason):
         result.errors.add(f"{name}: {reason}")
 
-    def remember(key):
+    def remember(key, keys=result.media):
         _safe_key(key)
         if key in registry.keys:
             blocked("命中下架媒体 key")
-        result.media.add(key)
+        keys.add(key)
 
-    def reference(value, owner, kind="image", primary=False, *, book=None):
+    def reference(value, owner, kind="image", primary=False, *, book=None, member=False):
         if not value:
             return
         if isinstance(value, dict):
@@ -300,9 +301,9 @@ def inspect_documents(names, read, registry):
         _safe_key(value)
         _safe_key(owner)
         remember(f"{config[kind]}/{owner}/{value}")
-        if primary and config["card"]:
+        if (primary or member) and config["card"]:
             stem = re.sub(r"\.[^./]+$", "", value)
-            remember(f"{config['card']}/{owner}/{stem}.webp")
+            remember(f"{config['card']}/{owner}/{stem}.webp", result.media if primary else result.side_cards)
 
     def artist_samples(document):
         # 紧凑索引不是字典词条。图片名缺省时两种读端都按「词条 ID.jpg」取图。
@@ -333,7 +334,7 @@ def inspect_documents(names, read, registry):
     def visit(value, owner="", parent="", image_owner="", overridden=""):
         if isinstance(value, str):
             if parent == "images" and book_media:
-                reference(value, image_owner, book=owner)
+                reference(value, image_owner, book=owner, member=True)
             if value in registry.entries:
                 blocked("命中整条下架 ID")
             if value in registry.keys or value in registry.hashes:
@@ -361,7 +362,7 @@ def inspect_documents(names, read, registry):
             image = member_file(value) if parent == "images" else primary_image(value) if primary else value.get("image")
             if name == "updates.json" and isinstance(image, str):
                 image = image.strip()
-            reference(image, physical, primary=primary, book=cid)
+            reference(image, physical, primary=primary, book=cid, member=parent == "images")
             original = member_original(value, overridden) if parent == "images" else value.get("original")
             reference(original, physical, "original", book=cid)
             reference(value.get("cover"), value.get("coverCodexId") or cid, book=cid,
@@ -412,7 +413,7 @@ def check_local_media(inventory, registry, media_root):
     missing = checked = 0
     root = Path(media_root)
     folders = {}
-    for key in inventory.media:
+    for key in inventory.media | inventory.side_cards:
         folder, name = key.rsplit("/", 1)
         folders.setdefault(folder, set()).add(os.path.normcase(name))
     # Directory enumeration already supplies lengths on Windows. Avoid one synchronous

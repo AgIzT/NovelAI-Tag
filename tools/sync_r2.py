@@ -479,7 +479,7 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
     """Scan local media. `local_meta`, if given, receives key -> the manifest entry
     (size, mtime, sha256, thumbnail size) seen during this scan, so the sync step
     need not stat or open the files again. `card_jobs`, if given, receives one
-    card_images job per local primary thumbnail and opted-in cover on our R2."""
+    card_images job per local thumbnail (every image of an entry) and opted-in cover on our R2."""
     assets = []
     issues = []
     changed_files = []
@@ -616,6 +616,8 @@ def collect_assets(apply_metadata=False, cfg=None, manifest_objects=None, local_
                         if set_member_dimensions(item, sec_dims):
                             changed = True
                     remember_local(local_meta, sec_thumb_key, sec_thumb_stat, sec_thumb_sha, sec_dims)
+                    if card_jobs is not None and path_mode != "relative":
+                        card_jobs.append((asset_cid, sec, sec_thumb_path, sec_thumb_sha, sec_dims))
                     rev_hashes.append(sec_thumb_sha)
                 elif local_thumb:
                     issues.append(f"missing secondary thumbnail: {asset_cid}/{sec}")

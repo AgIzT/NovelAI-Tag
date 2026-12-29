@@ -113,6 +113,21 @@ class TakedownTests(unittest.TestCase):
         docs["codexes.json"][0]["coverRev"] = "changed"
         self.assertEqual(guard.inspect_documents(set(docs), docs.get, private).media, {"images/other/front.jpg"})
 
+    def test_member_cards_follow_the_registry_but_stay_out_of_the_rollback_inventory(self):
+        docs = {"codexes.json": [{"id": "demo"}], "media.json": {"cardPrefix": "cards"},
+                "demo.json": {"id": "demo", "entries": [
+                    {"id": "a", "image": "a.jpg", "images": [{"path": "a.jpg"}, {"path": "b.jpg"}, "c.png"]}]}}
+        found = guard.inspect_documents(set(docs), docs.get, guard.load_registry(self.private))
+        self.assertEqual(found.media - {"images/demo/a.jpg", "images/demo/b.jpg", "images/demo/c.png"}, {"cards/demo/a.webp"} | {
+            key for key in found.media if key.startswith("originals/")})
+        self.assertLessEqual({"cards/demo/b.webp", "cards/demo/c.webp"}, found.side_cards)
+        self.assertFalse(found.errors)
+        blocked = registry()
+        blocked["cases"][0]["members"][0]["assets"][0].update(kind="card", r2Key="cards/demo/b.webp")
+        write_json(self.private, blocked)
+        found = guard.inspect_documents(set(docs), docs.get, guard.load_registry(self.private))
+        self.assertTrue(found.errors)
+
     def test_redundant_codex_id_cannot_change_the_book_route(self):
         row = {"id": "kept", "codexId": "other", "image": "group.jpg"}
         for name, field, rows in (("demo.json", "entries", [row]), ("heads/demo.json", "entries", [row]),

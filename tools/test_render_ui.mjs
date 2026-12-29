@@ -1595,7 +1595,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   assert.match(startupSource, /state\.allowNsfw = readPreference\(NSFW_STORAGE_KEY\) === '1';[\s\S]*if \(state\.allowNsfw\) writePreference\(ADULT_CONFIRMATION_STORAGE_KEY, '1'/);
   assert.match(uiSource, /key: ADULT_CONFIRMATION_STORAGE_KEY, value: '1'/);
   assert.match(indexSource, /class="search-match-chip" hidden/);
-  assert.match(masonrySource, /hiddenSearchMatch\(e, currentHighlightTerms\(\)\)/);
+  assert.match(masonrySource, /hiddenSearchMatch\(node\._words \|\| e, currentHighlightTerms\(\)\)/);
   assert.match(indexSource, /class="zoom-btn(?: [^"]+)?"[^>]*type="button"[^>]*aria-label="放大查看"/);
   const lightboxRootLock = stylesSource.match(/html\.lightbox-open\s*\{([^}]+)\}/)?.[1] || '';
   const lightboxBodyLock = stylesSource.match(/body\.lightbox-open\s*\{([^}]+)\}/)?.[1] || '';
@@ -1767,7 +1767,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   // 高度预估、卡片渲染、一键复制必须共用同一个文本源，否则预览和剪贴板对不上、布局也会算错。
   const masonrySource = await readFile(new URL('../site/assets/app/masonry.js', import.meta.url), 'utf8');
   assert.match(masonrySource, /estimateTagLines\(entryPromptText\(e\), contentWidth, cfg\)/);
-  assert.match(masonrySource, /renderHighlightedText\(node\.querySelector\('\.card-tags'\), entryPromptText\(e\), currentPromptHighlightTerms\(\)\)/);
+  assert.match(masonrySource, /renderHighlightedText\(node\.querySelector\('\.card-tags'\), entryPromptText\(node\._words \|\| e\), currentPromptHighlightTerms\(\)\)/);
   const indexSource = await readFile(new URL('../site/index.html', import.meta.url), 'utf8');
   assert.match(indexSource, /<span data-ui class="badge-char" hidden[ >]/);
   assert.match(indexSource, /<span data-ui class="badge-char-chip" hidden[ >]/);
@@ -1803,7 +1803,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
     '放手期间的压制规则必须排在 .depth-live 之前，同权重靠源序让活动卡赢');
   assert.match(masonrySource, /function cardOpensImage\(e\) \{\s*return hasEntryImage\(e\) && \(state\.cardZoom \|\| isPackEntry\(e\)\);/);
   assert.match(masonrySource, /node\.onclick = ev => \{[^}]*?if \(cardClickOpensDetail\(/);
-  assert.match(masonrySource, /node\.ondblclick = ev => \{[\s\S]{0,220}?cardCanDoubleClickOpen\(node, cur, ev\)[\s\S]{0,160}?openDetail\(\);/);
+  assert.match(masonrySource, /node\.ondblclick = ev => \{[\s\S]{0,220}?cardCanDoubleClickOpen\(node, cur, ev\)[\s\S]{0,160}?openDetail\(tileIndexOf\(ev\)\);/);
   assert.match(masonrySource, /export const CARD_DOUBLE_CLICK_MS = 220;/);
   assert.match(masonrySource, /export const CARD_DBLCLICK_HINT_KEY = 'fadian-card-dblclick-hint-v1';/);
   assert.match(stylesSource, /\.card-dblclick-hint\{[\s\S]*?var\(--mat-frost-bg\)/);

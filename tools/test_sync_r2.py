@@ -247,7 +247,7 @@ class CollectAssetsCoverTests(unittest.TestCase):
         local = {}
         jobs = []
         assets, issues, _, _ = sync_r2.collect_assets(local_meta=local, card_jobs=jobs)
-        self.assertEqual((len(assets), len(jobs), issues, path.read_bytes()), (4, 1, [], before))
+        self.assertEqual((len(assets), len(jobs), issues, path.read_bytes()), (4, 2, [], before))
         self.assertEqual(local["images/legacy/b.jpg"].get("width"), 31)
         with patch.object(sync_r2, "image_dimensions", side_effect=AssertionError("unchanged image reopened")):
             _, _, changed, _ = sync_r2.collect_assets(apply_metadata=True, manifest_objects=local)
@@ -1002,7 +1002,7 @@ class CardImageSyncTests(unittest.TestCase):
         return SimpleNamespace(dry_run=False, check_only=False, verbose=False, workers=2, retries=0,
                                retry_base_delay=0, request_timeout=None, request_retries=None)
 
-    def test_card_jobs_cover_primary_images_of_local_books_only(self):
+    def test_card_jobs_cover_every_image_of_local_books_only(self):
         main, second = self.picture("demo", "demo-0001.jpg"), self.picture("demo", "demo-0001-02.jpg")
         self.picture("ext", "ext-0001.jpg")
         self.write_json("codexes.json", [{"id": "demo"}, {"id": "ext", "dataUrl": "https://example.com/data.json"}])
@@ -1014,8 +1014,8 @@ class CardImageSyncTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             sync_r2.collect_assets(card_jobs=jobs)
         self.assertEqual([(cid, image, path, dims) for cid, image, path, _sha, dims in jobs],
-                         [("demo", main.name, main, (12, 18))])
-        self.assertEqual(jobs[0][3], sync_r2.sha256_hex(main))
+                         [("demo", main.name, main, (12, 18)), ("demo", second.name, second, (12, 18))])
+        self.assertEqual([job[3] for job in jobs], [sync_r2.sha256_hex(main), sync_r2.sha256_hex(second)])
 
     def test_card_failures_are_reported_apart_and_do_not_block_the_manifest(self):
         thumb = self.root / "demo-0001.jpg"

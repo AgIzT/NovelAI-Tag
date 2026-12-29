@@ -128,6 +128,12 @@ export function entryImages(e) {
   });
 }
 
+/** 词条第 index 张图：文件和宽高换成那张的，编号、标题、版本照旧，取网址和算比例的函数都能直接用。首图就是词条本身。 */
+export function imageView(e, index = 0) {
+  const item = index ? entryImages(e)[index] : null;
+  return item ? { ...e, image: item.path, original: item.original, imageWidth: item.width, imageHeight: item.height } : e;
+}
+
 /* imageItemUrl('original') 为兼容旧调用会回退到缩略图路径；需要向用户声明
    “真实原图”时必须看这个显式标记，不能把 fallback 误报成 original。 */
 export function imageItemHasOriginal(item, entry = null) {

@@ -1043,6 +1043,40 @@ function viewportAt(rectTop, { totalHeight = 2400, viewportHeight = 800 } = {}) 
   assert.equal(deferred.top, originalTop + 53, '校高按实际列内顺序平移后继卡');
   checkGeometry('退回单列后校高');
 
+  // 整页都是宽卡：各种列数都铺得满，不会只剩中间一条，也不会有一列一路空到底。
+  {
+    const filled = () => {
+      const used = state.placements.reduce((sum, p) => sum + p.span * (p.height + state.layoutGap), 0);
+      return used / (state.colN * parseFloat(masonry.style.height));
+    };
+    const pair = i => ({ id: `t-${i}`, title: '两张', tags: 'tag', image: `t-${i}-0.webp`, imageWidth: 832, imageHeight: 1216,
+      images: [0, 1].map(k => ({ path: `t-${i}-${k}.webp`, width: k ? 1216 : 832, height: k ? 832 : 1216 })) });
+    const mixed = 'lllpllpplllllplllpll';
+    const lists = {
+      横图: i => landscape(i), 并排: pair,
+      横图居多: i => (mixed[i % mixed.length] === 'l' ? landscape(i) : portrait(i)),
+    };
+    for (const width of [600, 800, 1140, 1330, 1700]) {
+      masonry.clientWidth = width;
+      for (const [name, make] of Object.entries(lists)) {
+        state.list = Array.from({ length: 120 }, (_, i) => make(i));
+        computeLayout();
+        checkGeometry(`${name} ${state.colN} 列`);
+        assert.ok(filled() > 0.93, `${name} ${state.colN} 列铺满（实测 ${filled().toFixed(2)}）`);
+        // 开头先排好、其余后台补上时，前面的卡不挪位置
+        const whole = geometry();
+        state.list = state.list.slice(0, 48);
+        computeLayout();
+        assert.deepEqual(geometry().slice(0, 40), whole.slice(0, 40), `${name} ${state.colN} 列：后面接上词条不改动前面`);
+      }
+      state.list = [pair(0)];
+      computeLayout();
+      const { tiles } = state.placements[0];
+      assert.equal(tiles.length, 2);
+      assert.ok(Math.abs(tiles[1].left + tiles[1].width - 100) < 0.01, '两块铺满整张卡');
+    }
+  }
+
   document.querySelector = originalQuery;
   if (saved.innerWidth === undefined) delete window.innerWidth;
   else window.innerWidth = saved.innerWidth;

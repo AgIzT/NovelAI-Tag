@@ -1,18 +1,23 @@
-/* 卡片上的附属入口：角上小图换面、「带服装」整套复制。谁跟着谁由 entry-links.js 算，卡片其余部分在 masonry.js。
-   - 角上永远是「下一面」：一张附属就是来回换，几张时依次翻，最后回到主图；
+/* 卡片角上的小图。两种卡用同一套：
+   - 有附属词条的（谁跟着谁由 entry-links.js 算）：换到另一条，图、标题和提示词一起换，另有「带服装」整套复制；
+   - 自己带好几张图又没并排的（card-images.js）：只换图；每张词不同的图包，提示词跟着图走。
+   共同的规矩：
+   - 角上永远是「下一张」：两张就是来回换，几张时依次翻，最后回到第一张；
    - 换面不改卡片大小：图框按母条，标题和提示词共用原来那块高度，下面的卡不会动；
-   - 角上的图排在这一屏主图之后再下，还没到时只有字。 */
+   - 角上的图排在这一屏主图之后再下，还没到时只有字。
+   卡片其余部分在 masonry.js。 */
 import { t as uiText, uiMsg } from './ui-language.js';
 import { state, densityConfig, DEFAULT_IMAGE_RATIO } from './state.js';
-import { cardUrl, thumbUrl, CARD_SPAN_MIN_ASPECT } from './media.js';
+import { imageView, CARD_SPAN_MIN_ASPECT } from './media.js';
 import {
-  cancelPendingCardCopy, cardImageQueue, imageKey, layoutHeight, paintCardState, paintCardText, setupImage,
+  cancelPendingCardCopy, cardImageQueue, imageKey, layoutHeight, paintCardState, paintCardText, queueSideImage, setupImage,
 } from './masonry.js';
 import { copyEntry } from './copy.js';
 import { currentHighlightTerms, renderHighlightedText } from './search.js';
 import { animateUi, rhythmTiming } from './ui-motion.js';
 import { prefersReducedMotion } from './utils.js';
 import { cardFace, isPart, memberTitle, setCardFace } from './entry-links.js';
+import { setShot, shotCount, shotOf } from './card-images.js';
 import { cardBase, hasWarning, plainName, shortName, withParts } from './link-words.js';
 
 const OFF_RATIO = 1.3;          // 横竖比和母条差这么多，就整张放进原来的图框，空处用同一张图虚化垫底
@@ -43,17 +48,23 @@ function partWord(part) {
 
 /* ---------- 换面 ---------- */
 
-/** 让卡片跟上它该在的那一面，再画角上小图。 */
+/** 让卡片跟上它该在的那一面、那一张，再画角上小图。 */
 export function syncCard(node) {
-  const face = cardFace(node._placement.entry, node._group);
+  const { _placement: placement, _group: group } = node;
+  const face = cardFace(placement.entry, group);
   if (face !== node._entry) {
     turnCard(node, face, false);
+    return;
+  }
+  const shot = group || placement.tiles ? 0 : shotOf(face);
+  if (shot !== (node._shot || 0)) {
+    turnShot(node, shot, false);
     return;
   }
   // 下面两样平时跟着换面和图片画好了，只有这个文件来得比卡片晚时才要补
   if (canName(node) && !node.querySelector('.card-face-name')) holdHeight(node, () => nameFace(node));
   if (!node.querySelector('.card-img-wrap').classList.contains('is-off')) {
-    fitCardFace(node, node._placement.entry, face);
+    fitCardFace(node, placement.entry, imageView(face, shot));
     if (node.querySelector('.card-img').classList.contains('is-loaded')) syncCardBack(node);
   }
   paintCardLinks(node);
@@ -76,6 +87,24 @@ function turnCard(node, face, animate = true) {
     paintCardLinks(node);
   };
   if (animate) playFlip(node, face, show);
+  else show();
+}
+
+/* 换到自己的第几张图。标题不动；每张词不同时，提示词和「命中」跟着换 */
+function turnShot(node, shot, animate = true) {
+  const { _placement: placement, _entry: entry } = node;
+  cancelPendingCardCopy(node);
+  const show = () => {
+    node._shot = shot;
+    if (entry.perImagePrompts) holdHeight(node, () => {
+      paintCardText(node, entry, node._group);
+      paintCardState(node, entry, node._group);
+    });
+    if (node._imageJob) cardImageQueue.cancel(node._imageJob);
+    setupImage(node, placement);
+    paintCardLinks(node);
+  };
+  if (animate) playFlip(node, imageView(entry, shot), show);
   else show();
 }
 
@@ -109,27 +138,14 @@ function nameFace(node) {
 
 /* ---------- 角上小图和「带服装」 ---------- */
 
-/* 手机三列图墙上小图换成文字签。没有附属时把旧的收走 */
-function paintCardLinks(node) {
-  const { _placement: placement, _group: group, _entry: face } = node;
+/* 角上按钮：没有就建，手机三列图墙上小图换成文字签。next 是下一张，点了翻过去 */
+function paintCorner(node, next, { word, at, total, title, label = title, turn }) {
+  const { _placement: placement } = node;
   const wrap = node.querySelector('.card-img-wrap');
-  const actions = node.querySelector('.card-actions');
-  let corner = wrap?.querySelector('.card-pip,.card-chip');
-  let withBtn = actions?.querySelector('.card-with');
-  if (!group) {
-    dropCardLinks(node);
-    corner?.remove();
-    withBtn?.remove();
-    return;
-  }
-  const cfg = densityConfig();
-  const kind = cfg.mobile && state.density === 'compact' && (placement.span || 1) < 2 ? 'card-chip' : 'card-pip';
-  const next = nextFace(group, face);
-  const total = group.members.length;
-  const at = group.members.indexOf(next);
+  const kind = densityConfig().mobile && state.density === 'compact' && (placement.span || 1) < 2 ? 'card-chip' : 'card-pip';
+  let corner = wrap.querySelector('.card-pip,.card-chip');
   if (corner && !corner.classList.contains(kind)) {
-    dropCardLinks(node);
-    corner.remove();
+    dropCorner(node);
     corner = null;
   }
   if (!corner) {
@@ -139,15 +155,67 @@ function paintCardLinks(node) {
     corner.innerHTML = '<span></span><i aria-hidden="true"></i>';
     wrap.append(corner);
   }
-  corner.onclick = event => { event.stopPropagation(); turnCard(node, next); };
-  const label = corner.querySelector('span');
-  label.textContent = next === group.anchor ? uiText('主图') : kind === 'card-chip' ? plainName(next) : shortName(next);
-  corner.querySelector('i').textContent = total > 2 ? `${at + 1}/${total}` : '';
+  corner.onclick = event => { event.stopPropagation(); turn(); };
+  corner.querySelector('span').textContent = word(kind === 'card-chip');
+  corner.querySelector('i').textContent = at ? `${at}/${total}` : '';
   corner.classList.toggle('is-many', total > 2);
+  corner.title = title;
+  corner.setAttribute('aria-label', label);
+  if (kind === 'card-pip') sizePip(node, placement, corner, next, Boolean(node._group) && hasWarning(next));
+  return corner;
+}
+
+function dropCorner(node) {
+  dropCardLinks(node);
+  node.querySelector('.card-pip,.card-chip')?.remove();
+}
+
+/* 一横一竖写「横图 / 竖图」，图自己有短名字（换了角色之类）写名字，其余写第几张 */
+function shotWord(entry, index) {
+  const [here, other] = [index, index ? 0 : 1].map(i => aspectOf(imageView(entry, i)));
+  if (entry.images.length === 2 && !entry.perImagePrompts && Math.max(here, other) >= CARD_SPAN_MIN_ASPECT && Math.min(here, other) < 1) {
+    return here > other ? uiText('横图') : uiText('竖图');
+  }
+  const name = String(entry.images[index].label || '').trim();
+  return name.length <= 4 ? name : '';
+}
+
+function paintShotCorner(node) {
+  const { _placement: placement, _entry: entry } = node;
+  const total = placement.tiles ? 1 : shotCount(entry);
+  if (total < 2) { dropCorner(node); return; }
+  const next = ((node._shot || 0) + 1) % total;
+  const word = shotWord(entry, next);
+  paintCorner(node, imageView(entry, next), {
+    word: () => word,
+    at: total > 2 || !word ? next + 1 : 0, total,
+    title: uiMsg('查看第 {0} / {1} 张', next + 1, total),
+    label: uiMsg('查看第 {0} 张（共 {1} 张）', next + 1, total),
+    turn: () => {
+      setShot(entry, next);
+      turnShot(node, next);
+    },
+  });
+}
+
+function paintCardLinks(node) {
+  const { _group: group, _entry: face } = node;
+  const actions = node.querySelector('.card-actions');
+  let withBtn = actions?.querySelector('.card-with');
+  if (!group) {
+    withBtn?.remove();
+    paintShotCorner(node);
+    return;
+  }
+  const next = nextFace(group, face);
+  const total = group.members.length;
   const name = next === group.anchor ? uiMsg('换回 {0}', next.title) : uiMsg('换到 {0}', next.title);
-  corner.title = total > 2 ? name + uiMsg('（共 {0} 张）', total) : name;
-  corner.setAttribute('aria-label', corner.title);
-  if (kind === 'card-pip') sizePip(node, placement, corner, next, label);
+  paintCorner(node, next, {
+    word: chip => (next === group.anchor ? uiText('主图') : chip ? plainName(next) : shortName(next)),
+    at: total > 2 ? group.members.indexOf(next) + 1 : 0, total,
+    title: total > 2 ? name + uiMsg('（共 {0} 张）', total) : name,
+    turn: () => turnCard(node, next),
+  });
 
   const part = cardPart(group, face);
   if (!part || !actions) { withBtn?.remove(); return; }
@@ -170,7 +238,7 @@ function paintCardLinks(node) {
 }
 
 /* 小图用它自己的横竖比例。大小跟着列宽走，跨两列的卡上略大一点，最高不过主图的一半 */
-function sizePip(node, placement, pip, entry, label) {
+function sizePip(node, placement, pip, entry, silent) {
   const ratio = aspectOf(entry);
   const land = ratio >= CARD_SPAN_MIN_ASPECT;
   const wanted = state.itemWidth * (land ? 0.42 : 0.3) * ((placement.span || 1) > 1 ? 1.2 : 1);
@@ -178,45 +246,20 @@ function sizePip(node, placement, pip, entry, label) {
   pip.style.width = `${Math.round(width)}px`;
   pip.style.height = `${Math.round(width / ratio)}px`;
   // 小图窄，「其他版本1」写成「版本1」
+  const label = pip.querySelector('span');
   if (width < 68 && label.textContent.length > 4) label.textContent = plainName(entry);
-  const silent = hasWarning(entry);
   pip.classList.toggle('is-text', silent);
-  if (silent) {
-    dropCardLinks(node);
-    pip.querySelector('img')?.remove();
-    pip._entry = null;
-    return;
-  }
-  if (pip._entry === entry) return;
+  const key = silent ? '' : imageKey(entry, entry.image);
+  if (pip.dataset.image === key) return;
   dropCardLinks(node);
-  pip._entry = entry;
+  pip.dataset.image = key;
   pip.querySelector('img')?.remove();
+  if (silent) return;
   const img = document.createElement('img');
   img.alt = '';
   img.draggable = false;
   pip.prepend(img);
-  const small = cardUrl(entry, width), full = thumbUrl(entry);
-  const url = small || full;
-  const job = {
-    placement, minor: true,
-    start: () => { img.src = url; },
-    stop: () => img.removeAttribute('src'),
-  };
-  img.onload = () => {
-    if (img.src && !img.dataset.fallback) state.loadedImages.add(imageKey(entry, url));
-    img.classList.add('is-loaded');
-    cardImageQueue.finish(job);
-  };
-  img.onerror = () => {
-    if (small && !img.dataset.fallback) {
-      img.dataset.fallback = '1';
-      img.src = full;
-      return;
-    }
-    cardImageQueue.finish(job);
-  };
-  node._pipJob = job;
-  cardImageQueue.request(job, { immediate: state.loadedImages.has(imageKey(entry, url)) });
+  node._pipJob = queueSideImage(img, entry, width, placement);
 }
 
 /** 撤掉角上小图的下载任务；卡片回收和换图前调用。 */

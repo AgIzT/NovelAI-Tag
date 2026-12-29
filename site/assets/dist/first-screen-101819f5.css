@@ -2041,8 +2041,24 @@ body.dark .card:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 32%,t
   }
   .zoom-btn svg{width:17px;height:17px}
 }
-/* ---------- 附属词条的卡片入口（card-links.js） ----------
-   角上小图的大小由脚本按它自己的横竖比例算；点一下，小图放大铺满图框（.card-ghost），卡片换到那一面。 */
+/* ---------- 两三张并排在一张卡里（masonry.js 的 syncTiles） ----------
+   主图和后几张各占一块，位置由脚本给，中间露一条缝；--tile-rest 是主图右边让出的宽度。
+   悬停时图不放大也不跟着鼠标挪，免得盖到旁边那张；放大镜只在鼠标所在那张上出现。 */
+.card-tile{position:absolute;overflow:hidden;background:var(--tagbg)}
+.card-tile>img{display:block;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity var(--dur-medium) ease}
+.card-tile>img.is-loaded{opacity:1}
+.card-img-wrap.is-tiled{background:var(--panel)}
+.masonry .card .is-tiled>.card-img{position:absolute;object-fit:cover;scale:1}
+.card:hover .is-tiled>.card-img.is-loaded,
+.masonry>.card.depth-live:not(.card-retiring) .is-tiled>.card-img.is-loaded{transform:none}
+.is-tiled>.zoom-btn{margin-right:var(--tile-rest)}
+.is-tiled>.img-retry,.card-img-wrap.is-tiled::after{left:calc(50% - var(--tile-rest) / 2)}
+@media (hover:hover) and (pointer:fine){
+  .card-img-wrap.is-tiled:has(.card-tile:hover)>.zoom-btn:not(:focus-visible),
+  .card-img-wrap.is-tiled:hover .card-tile:not(:hover) .zoom-btn:not(:focus-visible){opacity:0;pointer-events:none}
+}
+/* ---------- 卡片角上的小图（card-links.js）：附属词条，和自己带好几张图的词条 ----------
+   小图的大小由脚本按它自己的横竖比例算；点一下，小图放大铺满图框（.card-ghost），卡片换到那一面。 */
 .card-pip{
   position:absolute;right:9px;bottom:9px;z-index:6;padding:0;line-height:1.3;cursor:pointer;
   border:2px solid rgba(255,255,255,.88);border-radius:9px;background:var(--tagbg);
@@ -2061,7 +2077,7 @@ body.dark .card:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 32%,t
   position:absolute;right:3px;top:3px;padding:1px 5px;border-radius:6px;color:#fff;background:rgba(8,10,20,.66);
   font:700 10px/1.4 var(--font-ui);font-variant-numeric:tabular-nums;
 }
-:is(.card-pip,.card-chip) i:empty{display:none}
+:is(.card-pip,.card-chip) :is(span,i):empty{display:none}
 /* 标题自己写了警告的只写字，点开才看得到图 */
 .card-pip.is-text{background:rgba(28,31,44,.92)}
 .card-pip.is-text span{inset:0;display:grid;place-items:center;padding:4px;border-radius:7px;background:none;white-space:normal}
@@ -2073,6 +2089,7 @@ body.dark .card:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 32%,t
   min-width:44px;min-height:40px;padding:0 5px 5px 0;border:0;background:none;cursor:pointer;line-height:1.3;
 }
 .card-chip i{order:-1;margin-right:-4px;padding:2px 9px 2px 6px;border-radius:7px 0 0 7px;color:#fff;font:700 10px/1.6 var(--font-ui);background:rgba(8,10,20,.6)}
+.card-chip span:empty+i{margin-right:0;padding:2px 7px;border-radius:7px}
 .card-chip span{
   padding:2px 7px;border-radius:7px;color:#fff;font:700 11px/1.45 var(--font-ui);white-space:nowrap;
   background:var(--mat-onimage-bg);-webkit-backdrop-filter:var(--mat-onimage-filter);backdrop-filter:var(--mat-onimage-filter);box-shadow:var(--mat-onimage-shadow);

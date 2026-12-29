@@ -21,7 +21,7 @@ import { setupBookCompletion, whenWholeBook } from './app/book-loading.js';
 import { createViewSources } from './app/view-sources.js';
 import { favoritesFolderCode, setFavoritesViewActions, decorateFavoriteCard, hasFolderBadge, openOrganize, restoreFavoriteObjects, toggleFavoritesFolders } from './app/favorites-view.js';
 import { updateVirtualCards, locateCard, setMasonryActions } from './app/masonry.js';
-import { openLightbox, closeLightbox, switchLightboxEntry, refreshLightboxNavigation } from './app/lightbox.js';
+import { openLightbox, closeLightbox, switchLightboxEntry, refreshLightboxNavigation, lightboxImagePrompts } from './app/lightbox.js';
 import { copyEntry } from './app/copy.js';
 import { openReportDialog } from './app/report.js';
 import { syncUrlState, openEntryDeepLink, setRouterActions } from './app/router.js';
@@ -178,6 +178,7 @@ setMasonryActions({
   decorateFavoriteCard,
   decorateArtistPickCard,
   leanCard: leanArtistCard,
+  imagePrompts: (entry, index) => lightboxImagePrompts(entry, entry.images, index),
   favoriteBadgeHeight: entry => state.favoritesView && hasFolderBadge(entry) ? 24 : 0,
   reportEntry: (entry, opts = {}) => openReportDialog({ entry, ...opts }),
 });
