@@ -1,0 +1,80 @@
+// 仅在 --ai-demo 本机预览运行，使用真实后台和模拟执行服务。
+async page => {
+  const {hostname,origin,pathname}=new URL(page.url());
+  if(hostname!=='127.0.0.1'||pathname!=='/admin')throw Error('只允许本机演示后台');
+  const context=await page.context().browser().newContext({viewport:{width:1366,height:900}});
+  const tab=await context.newPage();
+  const errors=[];
+  tab.on('pageerror',e=>errors.push(e.message));
+  tab.setDefaultTimeout(12000);
+  const button=name=>tab.getByRole('button',{name,exact:true});
+  const dialog=tab.locator('#modelDialog');
+  const check=(ok,reason)=>{if(!ok)throw Error(reason)};
+  const capture=async name=>tab.screenshot({path:'output/playwright/community-ai-20261229/'+name+'.png'});
+  const fit=async label=>check(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1 &&
+    [...document.querySelectorAll('.mm-step,.mm-row,.mm-draft,.mm-dialog,.mm-layout')].every(n=>n.scrollWidth<=n.clientWidth+2)),label+' 溢出');
+  const click=name=>button(name).click();
+  const module=name=>tab.locator('.mm-module').filter({hasText:name}).first().click();
+  try{
+    await tab.goto(origin+'/admin#models');
+    await tab.getByRole('textbox',{name:'管理口令'}).fill('community-demo');
+    await click('进入后台');
+    await tab.getByText('本机演示 · 本页测试',{exact:false}).waitFor();
+    const state=await tab.locator('.model-page').innerText();
+    check(!state.includes('http')&&!state.includes('api_key'),'界面只能展示公开配置字段');
+    await fit('初始');await capture('models');
+    await module('NSFW 看图');
+    check(!await tab.locator('.mm-order').innerText().then(s=>s.includes('Gemini')),'专用链不能选择 Gemini');
+    await click('模型库');
+    await tab.locator('[data-model="review-back"]').getByText('删除').click();
+    await dialog.getByText('暂时没有合适的替代',{exact:false}).first().waitFor();
+    await click('取消');
+    await click('调用顺序');
+    await module('自然语言翻译');
+    await click('添加模型');
+    await dialog.locator('input').nth(0).fill('gemini-ui-check');
+    await dialog.locator('input').nth(1).fill('中文例句试验');
+    await click('保存草稿');
+    await tab.locator('.mm-step').filter({hasText:'中文例句试验'}).getByRole('button',{name:'测试',exact:true}).click();
+    await click('开始测试');
+    await dialog.getByText('本次测试 · 通过',{exact:false}).waitFor();
+    await click('完成');
+    await click('上移 中文例句试验');
+    check((await tab.locator('.mm-step').first().innerText()).includes('中文例句试验'),'顺序调整');
+    await click('渠道');await click('调用顺序');
+    await click('检查并应用');
+    await click('确认应用');
+    await tab.locator('.mm-draft').waitFor({state:'hidden'});
+    await tab.getByText(/翻译 · 已加载 v\d+/).waitFor();
+    check(!await tab.locator('.mm-draft').count(),'接管后仍有草稿');
+    await tab.reload();
+    await module('自然语言翻译');
+    check((await tab.locator('.mm-step').first().innerText()).includes('中文例句试验'),'刷新后读取生效版');
+    await click('模型库');
+    const row=tab.locator('.mm-row').filter({hasText:'中文例句试验'});
+    await row.getByText('编辑').click();
+    await dialog.locator('input').nth(1).fill('校对临时稿');
+    await click('保存草稿');
+    await tab.locator('.mm-row').filter({hasText:'校对临时稿'}).getByText('删除').click();
+    await click('确认移出');
+    await click('检查并应用');await click('确认应用');
+    await tab.locator('.mm-draft').waitFor({state:'hidden'});
+    await click('测试与变更');
+    await tab.locator('.mm-row').filter({hasText:'历史版本'}).first().getByText('恢复到草稿').click();await click('替换草稿');
+    await click('撤销草稿');await dialog.getByRole('button',{name:'撤销草稿',exact:true}).click();
+    await click('用量');
+    await click('调用顺序');
+    await module('常规看图');
+    await tab.setViewportSize({width:360,height:810});
+    await fit('窄屏');await capture('models-mobile');
+    await click('深浅色');
+    await click('模型库');await fit('模型库');
+    await click('添加模型');await fit('添加模型');
+    await click('取消');
+    check(!errors.length,errors.join(' | '));
+    return '模型管理真实界面与模拟渠道联调通过';
+  }catch(e){
+    await capture('models-failure');
+    throw Error(e.message+' '+errors.join(' | ')+' '+(await tab.locator('body').innerText()).slice(-600));
+  }finally{await context.close()}
+}

@@ -94,7 +94,7 @@ export function drop(id) {
 }
 
 export const pendingSaves = () => S.queue.filter(item => item.state === 'saving').length;
-export const unsaved = () => Boolean(S.queue.length || S.picks.size);
+export const unsaved = () => Boolean(S.queue.length || S.picks.size || S.modelDirty);
 
 // 有改动还没存完就关页面，浏览器先问一句。
 window.addEventListener('beforeunload', event => {

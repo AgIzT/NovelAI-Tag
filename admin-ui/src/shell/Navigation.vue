@@ -8,6 +8,7 @@ const groups = [
   ['', [['overview', '总览']]],
   ['作品', [['review', '投稿审核'], ['ai', '机审结果'], ['plaza', '精选管理', 'star']]],
   ['社区', [['feedback', '反馈'], ['accounts', '账号']]],
+  ['智能服务', [['models', '模型管理']]],
 ];
 const counts = computed(() => {
   const o = D.overview;

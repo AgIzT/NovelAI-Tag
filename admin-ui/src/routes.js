@@ -4,6 +4,7 @@ import review from './pages/review.js';
 import feedback from './pages/feedback.js';
 import settings from './pages/settings.js';
 import ai from './pages/ai-results.js';
+import models from './pages/models.js';
 import accounts from './pages/accounts.js';
 import plaza from './pages/plaza.js';
 import Overview from './pages/Overview.vue';
@@ -11,6 +12,7 @@ import Review from './pages/Review.vue';
 import FeedbackInbox from './feedback/FeedbackInbox.vue';
 import Settings from './pages/Settings.vue';
 import AiResults from './pages/AiResults.vue';
+import Models from './pages/Models.vue';
 import Accounts from './pages/Accounts.vue';
 import Plaza from './pages/Plaza.vue';
 
@@ -18,6 +20,7 @@ export const pages = {
   overview: { ...overview, component: Overview },
   review: { ...review, component: Review },
   ai: { ...ai, component: AiResults },
+  models: { ...models, component: Models },
   feedback: { ...feedback, component: FeedbackInbox },
   accounts: { ...accounts, component: Accounts },
   plaza: { ...plaza, component: Plaza },

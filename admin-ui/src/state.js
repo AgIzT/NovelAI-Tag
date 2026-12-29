@@ -28,11 +28,11 @@ const initialState = () => ({
   queue: [],
   plaza: { flag: '', sort: 'published', nsfw: '', category: '', original: '', q: '', offset: 0 },
   picks: new Map(),       // id → { featured, error }，保存前不改已公开的记录
-  aiView: 'reject', aiRange: 'week',
+  aiView: 'reject', aiRange: 'week', modelDirty: false,
 });
 
 const initialData = () => ({
-  overview: null,
+  overview: null, modelManager: null,
   items: new Map(),       // 投稿 id → 最新一份后台条目
   lists: new Map(),       // 列表键 → { ids, total, nextOffset, loading, error }
   ai: new Map(),          // 机审结果「分组|时间」→ { ids, total, counts, nextOffset, loading, error }

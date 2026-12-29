@@ -19,7 +19,8 @@ export const isReturn = s => Boolean(s.refEntry || s.returnSourceIds?.length);
 export function judgedBy(m) {
   const seen = new Set();
   for (const image of Array.isArray(m.images) ? m.images : []) {
-    if (image?.model) seen.add(image.channel ? `${image.model}（${image.channel}）` : image.model);
+    if (image?.model) seen.add([image.model, image.channel, image.configuration && 'v'+image.configuration,
+      image.cached ? '缓存' : image.fallback ? '备用' : ''].filter(Boolean).join(' · '));
   }
   return seen.size ? '判定模型：' + [...seen].join('、') : '';
 }

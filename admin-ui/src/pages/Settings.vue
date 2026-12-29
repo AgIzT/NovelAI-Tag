@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { D, MODERATION_MODES } from '../state.js';
 import { when } from '../ui.js';
+import { bus } from '../bus.js';
 import { MODES, AMEND_MODES, ZONE_MODES, change, busy, rerun, rebuild } from './settings.js';
 
 const s = computed(() => D.settings);
@@ -17,6 +18,15 @@ const selected = key => key === 'zone' ? (s.value.zone.enabled ? 'on' : 'off') :
 <template>
   <div class="two" v-if="s">
     <div class="stack">
+      <section class="card">
+        <div class="card-head"><h2>模型与服务</h2><span class="grow"></span>
+          <button class="btn sm" @click="bus.go('models')">模型管理</button></div>
+        <div class="card-body muted">
+          <div>常规看图 · {{ !s.moderation?.online?'服务离线':beat?.available?'可用':'不可用' }} {{ beat?.model }}</div>
+          <div>NSFW 看图 · {{ !s.moderation?.online?'服务离线':beat?.nsfwAvailable==null?'未单独上报':beat.nsfwAvailable?'可用':'不可用' }} {{ beat?.nsfwModel }}</div>
+          <div>文字修改审 · {{ !s.moderation?.online?'服务离线':beat?.editAvailable==null?'未单独上报':beat.editAvailable?'可用':'不可用' }} {{ beat?.editModel }}</div>
+        </div>
+      </section>
       <section v-for="{key, name, title, options} in cards" :key="key" class="card">
         <div class="card-head">
           <h2>{{ title }}</h2><span class="grow"></span>
@@ -28,7 +38,7 @@ const selected = key => key === 'zone' ? (s.value.zone.enabled ? 'on' : 'off') :
             <template v-else>
               <template v-if="key === 'moderation' && s.moderation.online">
                 <span v-if="beat?.blocked" class="chip amber dot">每日自检没过 · 自动处理暂停</span>
-                <span v-else-if="beat?.available === false" class="chip amber dot">中转站断线 · 每小时探测一次</span>
+                <span v-else-if="beat?.available === false" class="chip amber dot">常规看图不可用</span>
               </template>
               <span class="chip dot" :class="s[key].online ? 'green' : 'red'">{{ s[key].online ? '服务在线' : '服务离线' }}{{ key === 'moderation' && beat?.at ? ' · ' + when(beat.at) : '' }}</span>
             </template>

@@ -28,6 +28,7 @@ import * as moderation from '../functions/api/admin/community/[[path]].js';
 import { applyApprovedEdit } from '../functions/_community-amendment.js';
 import * as adminV2 from '../functions/api/admin/v2/[[path]].js';
 import * as machineReview from '../functions/api/moderate/community/[[path]].js';
+import * as aiRunner from '../functions/api/ai/[[path]].js';
 import * as likes from '../functions/api/community-likes/[id].js';
 import * as feedback from '../functions/api/feedback.js';
 import * as feedbackList from '../functions/api/feedback-public.js';
@@ -74,7 +75,8 @@ const feedbackPreview = picksDemo || process.argv.includes('--feedback');
 // --merge-demo：另种一位作者的三篇多图投稿（5 + 4 + 3 张，最早那篇没关联账号），图和提示词取自本机的「Enter 法典」，
 // 在新后台合成一张 12 张的套图看效果。
 const mergeDemo = process.argv.includes('--merge-demo');
-const adminPreview = feedbackPreview || mergeDemo || process.argv.includes('--admin');
+const aiDemo = process.argv.includes('--ai-demo');
+const adminPreview = aiDemo || feedbackPreview || mergeDemo || process.argv.includes('--admin');
 // --human-check：用 Cloudflare 公开的 Turnstile 测试密钥（永远通过）打开登录前的人机验证，需要能连上 Cloudflare。
 const humanCheck = process.argv.includes('--human-check')
   ? { ACCOUNT_HUMAN_CHECK: 'true', TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET: '1x0000000000000000000000000000000AA' } : {};
@@ -286,6 +288,7 @@ const env = makeAccountEnv({
     return Response.json({ ok: true });
   } },
   STRINGS_BUCKET: new MemoryR2(), STRINGS_PUBLIC_BASE:'/r2', ADMIN_TOKEN:adminToken, COMMUNITY_MODERATOR_TOKEN:moderatorToken, COMMUNITY_LIKES_ENABLED:'true',
+  COMMUNITY_TRANSLATOR_TOKEN:'community-translator-local-preview-onlyxxxx',
   // --daily-limit：照正式站算每天最多投几篇（账号 8、未登录 2），看第 5 篇提醒和投满提示；要和 --admin 一起用。
   ...(process.argv.includes('--daily-limit') ? {} : { COMMUNITY_SUBMIT_RATE_LIMIT:'off' }),
   RATE_LIMIT_SALT:'fixture-only', ENGAGEMENT_COOKIE_SECRET:'community-preview-only-demo-cookie-secret',
@@ -294,11 +297,15 @@ const env = makeAccountEnv({
     ? ['0001_community_likes.sql','0002_engagement_tombstones.sql','0003_favorites_pickup.sql','0004_submission_guards.sql',
       '0005_site_metrics.sql','0006_birthday_wishes.sql','0007_birthday_messages.sql','0008_community_submit_rate.sql',
       '0009_submissions_feedback.sql','0010_admin_ops.sql','0011_community_merge.sql','0012_community_work_stats.sql',
-      '0013_community_public_sync.sql']
+      '0013_community_public_sync.sql','0014_ai_models.sql']
     : ['0001_community_likes.sql','0002_engagement_tombstones.sql','0004_submission_guards.sql']))),
   ASSETS:{fetch: request=>staticResponse(new URL(request.url).pathname)} });
 if (adminPreview) {
   await setStoreMode(env, 'd1');
+  if (aiDemo) {
+    env.LOCAL_AI_DEMO=true;
+    await (await import('./ai-demo.mjs')).startAiDemo(env);
+  }
   await writeModerationSettings(env.STRINGS_BUCKET, 'enforce', { note:'本机预览' });
 }
 const localPhotos = await Promise.all(photos.map(async (name, index) => {
@@ -651,6 +658,10 @@ async function staticResponse(path, method = 'GET') {
 async function dispatch(context) {
   const {request} = context, {pathname} = new URL(request.url);
   const method = request.method;
+  if (adminPreview && pathname.startsWith('/api/ai/') && method==='POST') {
+    context.params.path=pathname.split('/').slice(3);
+    return aiRunner.onRequestPost(context);
+  }
   if (pathname === '/api/community' && method==='GET') return community(context);
   if (pathname === '/api/submit' && method==='POST') return submit(context);
   if (pathname === '/api/submit-upload' && method==='POST') return submitUpload.onRequestPost(context);
@@ -732,9 +743,9 @@ server.listen(port,host,()=>{
   }
   if (adminPreview && !feedbackPreview) console.log('新后台 '+base+'/admin#ai    演示口令 '+adminToken);
   console.log('主站 '+base+'/    共创 '+base+'/?c=community\n审核 '+base+'/review.html    演示口令 '+adminToken+'\n两角色测试原图 '+base+'/demo/return.png\n登录可用 demo@example.com，验证码显示在本窗口。关闭窗口即清空本次账号、收藏与试投数据。');
-  const startUrl = base + (picksDemo ? '/admin#plaza' : feedbackPreview ? '/admin#feedback' : '/?c=community');
+  const startUrl = base + (aiDemo ? '/admin#models' : picksDemo ? '/admin#plaza' : feedbackPreview ? '/admin#feedback' : '/?c=community');
   if (returnsDemo) console.log('\n返图演示 · 拖入测试图触发询问 → ' + base + '/demo/garden.png\n点开《冬日小镇》可看返图，详情底部还有使用相同提示词的作品。');
-  if (feedbackPreview) console.log('\n管理后台（仅本机演示，关闭窗口即清空） ' + startUrl + '\n演示口令：' + adminToken);
+  if (feedbackPreview || aiDemo) console.log('\n管理后台（仅本机演示，关闭窗口即清空） ' + startUrl + '\n演示口令：' + adminToken);
   if (process.argv.includes('--open') && process.platform === 'win32') {
     const browser = spawn('explorer.exe', [startUrl], { detached: true, windowsHide: true, stdio: 'ignore' });
     browser.on('error', () => console.warn('请在浏览器打开上方共创地址。'));

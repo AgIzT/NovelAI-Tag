@@ -347,6 +347,9 @@ export function normAmendment(value) {
       decision: m.decision, code: AMENDMENT_REJECT_CODES.includes(m.code) ? m.code : '',
       reasons: (Array.isArray(m.reasons) ? m.reasons : []).map(reason => cleanLine(reason, 80)).filter(Boolean).slice(0, 4),
       model: cleanLine(m.model, 80), policy: cleanLine(m.policy, 40), mode: cleanLine(m.mode, 20),
+      ...(m.channel && { channel: cleanLine(m.channel, 40) }),
+      ...(Number.isSafeInteger(m.configuration) && m.configuration > 0 && { configuration: m.configuration }),
+      ...(m.cached === true && { cached: true }), ...(m.fallback === true && { fallback: true }),
       checkedAt: Number(m.checkedAt) || 0, applied: ['approve', 'reject'].includes(m.applied) ? m.applied : '',
     };
   }

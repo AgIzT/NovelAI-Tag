@@ -6,6 +6,7 @@
 import { json, err, requireAdmin, requireStorage, cleanLine, toAdminEntry } from '../../../_lib.js';
 import { previewMerge, mergeSubmissions, splitSubmission } from '../../../_community-merge.js';
 import { storeMode } from '../../../_store.js';
+import { adminModels } from '../../../_ai-models.js';
 import { adminFeedbackList } from '../../../_feedback-list.js';
 import { moderationStatus, countRelayFailedHolds, requestModerationRerun, MODERATION_NSFW_PROTOCOL } from '../../../_community-moderation.js';
 import { invalidateCommunityPublicCache, readNsfwZoneSettings, writeNsfwZoneSettings } from '../../../_community-hub.js';
@@ -44,6 +45,7 @@ export async function onRequestGet(context) {
     const route = routeName(context);
     const params = new URL(context.request.url).searchParams;
     if (route === 'return-sources') return json({ ok: true, ...await readAdminReturnSources(env, params.get('id')) });
+    if (route === 'models') return await aiResponse(adminModels(env,route,null,params));
     if (route === 'overview') return json({ ok: true, ...await overview(env), generatedAt: Date.now() });
     if (route === 'submissions') {
       const filters = listFilters(params);
@@ -110,6 +112,7 @@ export async function onRequestPost(context) {
     if (changed) return changed;
     body = body && typeof body === 'object' ? body : {};
     const route = routeName(context);
+    if (route.startsWith('models/')) return await aiResponse(adminModels(env,route,body));
     if (route === 'return-sources') return json({ ok: true, ...await editAdminReturnSources(env, body) });
     if (route.startsWith('submissions/')) {
       const action = route.slice('submissions/'.length);
@@ -219,6 +222,16 @@ async function withOwners(env, data) {
     return { ...data, succeeded: data.succeeded.map(entry => (byId.has(entry.id) ? { ...entry, item: byId.get(entry.id) } : entry)) };
   }
   return data;
+}
+
+// 不把执行器或数据库返回的正文交给浏览器。
+async function aiResponse(result) {
+  try { return json({ ok:true,...await result }); }
+  catch (error) {
+    if (error?.aiError) return err(error.message,error.status);
+    return err(/no such table/i.test(String(error?.message))
+      ? '模型管理尚未完成数据库迁移' : '模型管理暂不可用，请刷新核对结果',503);
+  }
 }
 
 function failure(error) {

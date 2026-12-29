@@ -6,6 +6,7 @@ call node admin-ui\build.mjs
 if errorlevel 1 goto :failed
 set "DEMO=--feedback"
 if /i "%~1"=="--picks-demo" set "DEMO=--picks-demo"
+if /i "%~1"=="--ai-demo" set "DEMO=--ai-demo --feedback --nsfw-zone"
 call node tools\community_hub_preview.mjs %DEMO% --port 0 --open
 if errorlevel 1 goto :failed
 chcp 936 >nul
