@@ -2611,6 +2611,9 @@ export function loadedCardUrl(e, path = e.image) {
   return loadedCardUrls.get(imageKey(e, path)) || '';
 }
 
+/** 总览里加载过的小图也记上，点开时先用它垫着。e 是 imageView 给的那张。 */
+export const noteCardUrl = (e, url) => loadedCardUrls.set(imageKey(e, e.image), url);
+
 export function imageKey(e, url) {
   return `${state.codex.id}:${e.id}:${e.assetRev || ''}:${url}`;
 }

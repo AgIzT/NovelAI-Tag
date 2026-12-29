@@ -3835,6 +3835,61 @@ a.lightbox-credit:hover{text-decoration:underline}
   position:absolute;left:0;right:0;bottom:0;padding:10px 0 3px;color:#fff;text-align:center;white-space:nowrap;
   font:700 10.5px/1.3 var(--font-ui);background:linear-gradient(transparent,rgba(8,10,20,.76));
 }
+/* 「全部 N」：10 张以上的套图，粘在缩略条最左边，翻到后面也点得到 */
+.lightbox-thumbs:has(.lightbox-all){scroll-padding-left:74px}
+.lightbox-all{
+  position:sticky;left:-7px;z-index:1;flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  min-width:58px;height:58px;padding:0 7px;border:0;border-radius:9px;cursor:pointer;white-space:nowrap;
+  background:color-mix(in srgb,var(--accent) 14%,var(--panel));color:var(--accent);
+  font:700 11px/1.2 var(--font-ui);transition:background var(--dur-fast),scale var(--dur-medium) var(--ease-spring);
+}
+.lightbox-all:hover{background:color-mix(in srgb,var(--accent) 22%,var(--panel))}
+.lightbox-all svg{width:18px;height:18px;fill:currentColor}
+/* 总览：电脑盖住图片区，信息栏留着；手机盖住整个详情。每行按比例铺满，行高起步值由 image-overview.js 写入 */
+.lightbox-overview{
+  position:absolute;z-index:4;left:18px;top:18px;bottom:18px;right:var(--lb-right);cursor:default;
+  display:flex;flex-direction:column;overflow:hidden;
+  border:1px solid var(--line);border-radius:18px;background:var(--panel);box-shadow:var(--shadow-hover);
+  transition:right var(--dur-medium) var(--ease-out);animation:artist-peek-in var(--dur-short) var(--ease-out);
+}
+.lightbox-overview[hidden]{display:none}
+body.dark .lightbox-overview{border-color:rgba(255,255,255,.12)}
+.overview-head{flex:none;display:flex;align-items:baseline;gap:9px;padding:13px 18px 10px 58px;min-width:0}
+.overview-title{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:700 15px/1.3 var(--font-ui)}
+.overview-count{flex:none;color:var(--muted);font-size:13px}
+.overview-grid{
+  position:relative;flex:1;min-height:0;display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px;padding:2px 12px 12px;
+  overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y pinch-zoom;
+  scrollbar-width:thin;scrollbar-color:var(--line) transparent;
+}
+/* 最后一行不拉伸：剩下的宽度让给这个空格 */
+.overview-grid::after{content:"";flex:9999 1 0}
+.overview-cell{
+  position:relative;flex:var(--a) 1 calc(var(--a) * var(--overview-row,120px));aspect-ratio:var(--a);min-width:0;padding:0;border:0;
+  border-radius:9px;overflow:hidden;background:var(--tagbg);cursor:zoom-in;
+}
+.overview-cell img{display:block;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity var(--dur-short) ease,scale var(--dur-medium) var(--ease-out)}
+.overview-cell img.is-loaded{opacity:1}
+.overview-cell::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none}
+.overview-cell[aria-current]::after{box-shadow:inset 0 0 0 3px var(--accent)}
+.overview-cell:focus-visible{outline:none}
+.overview-cell:focus-visible::after{box-shadow:inset 0 0 0 3px var(--accent),inset 0 0 0 5px var(--panel)}
+.overview-no{
+  position:absolute;left:5px;bottom:5px;min-width:18px;padding:1px 5px;border-radius:7px;text-align:center;
+  background:var(--mat-onimage-bg);color:#fff;font:700 10.5px/1.5 var(--font-ui);
+}
+@media (hover:hover){.overview-cell:hover img{scale:1.04}}
+.lightbox.overviewing :is(#lightboxImg,.lightbox-orig-frame,.lightbox-original-status,.lightbox-nav,.lightbox-thumbs,.lb-image-toggle){visibility:hidden;pointer-events:none}
+.lightbox.overviewing .lightbox-close{left:18px;z-index:8}
+.lightbox.lb-wide.overviewing:not(.folded) .lightbox-close{left:18px}
+@media (max-width:600px), (max-width:760px) and (orientation:portrait){
+  .lightbox-overview{inset:10px;z-index:7;transition:none}
+  .overview-head{padding:9px 14px 9px 46px}
+  .overview-grid{padding:2px 8px 10px}
+  .lightbox.overviewing .lightbox-close{left:10px}
+}
+@media (prefers-reduced-motion:reduce){.lightbox-overview{animation:none;transition:none}.overview-cell img{transition:none}}
+.motion-off .lightbox-overview{animation:none;transition:none}
 .lb-circle{
   position:absolute;z-index:4;display:grid;place-items:center;cursor:pointer;
   border:1px solid var(--mat-frost-line);color:var(--text);

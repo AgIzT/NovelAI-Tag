@@ -71,6 +71,7 @@
 | `preview_blocking.py` | **🔒 试用已结束**：PR #31 已合并，独立 worktree 与 `fadian-blocking` 配置已清理；原双击入口依赖该配置，后续预览使用主项目 `preview_server.py` 与 `fadian` 配置 | 历史只读预览入口，配置退役后不再使用 |
 | `test_content_blocking.mjs` | CI 检查屏蔽词边界、角色/套图正向、稳定身份兼容、保存/恢复/暂停与存储异常回归 | 只读，使用内存测试存储 |
 | `test_card_shots.mjs` | CI 检查一条词条带几张图时该不该并排、每张占多大、翻到第几张、搜索词落在哪张 | 只读，使用合成词条 |
+| `test_image_overview.mjs` | CI 检查套图总览的行高：张数少时放大到一屏放完，张数多时停在最小行高 | 只读，不需要词条数据 |
 | `test_entry_links.mjs` | CI 检查附属词条的归属、收成一张卡、换面、补权重收尾与角色对位 | 只读，使用合成词条 |
 | `test_blocking_manager_motion.mjs` | CI 检查预编译 Vue 屏蔽清单的按需挂载、节点复用、退场隔离、焦点、快速切页/关闭、跨标签更新与动效兜底回归 | 只读，内存 DOM/动画与存储夹具；真实几何仍须浏览器验证 |
 | `verify_ui.py` | 浏览器 UI 冒烟/视觉回归（报告在 `output/ui-regression/`）；使用隔离 Chrome/Edge profile，自动接受测试页的离开确认，导航与刷新都等待新文档，每项开始激活测试页，中转站操作核对草稿落盘；控制台输出 UTF-8。`--only <用例名片段>` 可只跑单项，`--out-dir` 支持相对路径；四态汇总，译名用例缺 core.json 为 BLOCKED，跳过不算通过。`--dist` 改测合并脚本。两版都使用当前页面的卡片和状态，避免另行导入原始模块得到第二份状态 | 只读，写测试输出 |

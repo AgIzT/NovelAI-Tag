@@ -3,7 +3,7 @@ import { openUiSection, t as uiText, uiCount } from './ui-language.js';
 import { state } from './state.js';
 import { recordSiteEvent, beginSiteDetailTiming } from './site-analytics.js';
 import { $, clamp, esc, isTouchPrimaryInput, prefersReducedMotion, safeHttpUrl } from './utils.js';
-import { cardImageAt, loadedCardUrl, notifyImageLoadError } from './masonry.js';
+import { cardImageAt, loadedCardUrl, noteCardUrl, notifyImageLoadError } from './masonry.js';
 import { renderHighlightedText, currentHighlightTerms } from './search.js';
 import { copyText, combinedPrompt, combinedPromptLabel } from './copy.js';
 import { clearCopyButton } from './copy-fx.js';
@@ -20,7 +20,7 @@ import { viewNavigation } from './view-navigation.js';
 import { atlasUrlForRoute, syncUrlState } from './router.js';
 import { findCodexMeta } from './data.js';
 import { communityImagePrompts, communitySource, isLocalModel } from './community-codex.js';
-import { entryImages, hasEntryImage, imageItemUrl } from './media.js';
+import { cardUrl, entryImages, hasEntryImage, imageItemUrl, imageView } from './media.js';
 import {
   entryImageCanUseOriginal,
   entrySourceAllowsOriginal,
@@ -372,6 +372,30 @@ function rememberLightboxAspect(key, image) {
   lbAspectCache.set(key, image.naturalWidth / image.naturalHeight);
   if (lbAspectCache.size > LB_ASPECT_CACHE_MAX) lbAspectCache.delete(lbAspectCache.keys().next().value);
 }
+
+/* 套图到这个张数，缩略条最前面多一个「全部 N」。总览按需取，条子一画出来就先下好，点的时候不用等。 */
+export const OVERVIEW_MIN = 10;
+let overview = null;
+let overviewLoading = null;
+const loadOverview = () => overviewLoading ||= import('./image-overview.js').then(module => (overview = module), () => (overviewLoading = null));
+
+function overviewButton(count) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'lightbox-all ui-press';
+  button.setAttribute('aria-expanded', 'false');
+  button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>';
+  button.append(uiMsg('全部 {0}', count));
+  button.onclick = ev => {
+    ev.stopPropagation();
+    void loadOverview().then(ready => ready?.openOverview());
+  };
+  void loadOverview();
+  return button;
+}
+
+/* 总览开着时，Esc、关闭键和点背景先收总览 */
+const dismissLightbox = () => { if (!overview?.closeOverview()) closeLightbox(); };
 
 const hasThumbStrip = lb => lb.images.length > 1 || Boolean(lb.group);
 
@@ -823,8 +847,9 @@ export function closeLightbox(options = {}) {
     flushDeferredFavoritesViewRefresh();
     return;
   }
-  resetArtistStrip();
   const historyMode = options.historyMode || 'back';
+  if (historyMode === 'back' && overview?.closeOverview(() => closeLightbox(options))) return;
+  resetArtistStrip();
   if (historyMode === 'back' && goBackFrom('detail')) {
     clearTimeout(lbRecentTimer);
     lbRecentTimer = 0;
@@ -2331,7 +2356,7 @@ export function renderLightbox() {
   const reuseThumbs = (group ? lbThumbState === group : lbThumbEntry === e
     && lbThumbImages === lb.images
     && lbThumbState === lb)
-    && thumbs.childElementCount === strip.length;
+    && thumbs.querySelectorAll('.lightbox-thumb').length === strip.length;
   if (!reuseThumbs) {
     thumbs.innerHTML = '';
     lbThumbEntry = e;
@@ -2350,8 +2375,15 @@ export function renderLightbox() {
         ti.alt = '';
         ti.loading = 'lazy';
         const aspectKey = lightboxAspectKey(entry, image);
-        ti.addEventListener('load', () => rememberLightboxAspect(aspectKey, ti), { once: true });
-        ti.src = aspectKey;
+        // 条子上只有几十像素，用小图档；换图时先拿它垫着，取不到再换缩略图
+        const view = imageView(entry, i);
+        const small = cardUrl(view, 88);
+        ti.addEventListener('load', () => {
+          rememberLightboxAspect(aspectKey, ti);
+          if (small && ti.getAttribute('src') === small) noteCardUrl(view, small);
+        }, { once: true });
+        if (small) ti.addEventListener('error', () => { ti.src = aspectKey; }, { once: true });
+        ti.src = small || aspectKey;
         btn.appendChild(ti);
         if (group) {
           linkUi().nameThumb(btn, group, entry, lightboxImageAspect(entry, image, 0));
@@ -2371,6 +2403,7 @@ export function renderLightbox() {
         };
         thumbs.appendChild(btn);
       });
+      if (!group && strip.length >= OVERVIEW_MIN) thumbs.prepend(overviewButton(strip.length));
     }
     thumbs.querySelectorAll('.lightbox-thumb').forEach((btn, i) => {
       btn.classList.toggle('active', strip[i].entry === e && strip[i].i === lb.index);
@@ -2548,7 +2581,7 @@ export function bindLightboxControls({ mobileQuery = window.matchMedia('(max-wid
     }
     // 「⋯」开着时点遮罩只收菜单（菜单已在文档捕获阶段收起，这里吞掉这次关闭）
     if (moreClosedByThisClick || closeLightboxMore()) return;
-    closeLightbox();
+    dismissLightbox();
   }, { isBackdrop: target => target.id === 'lightbox' || target.id === 'lightboxStage' });
   placeLightboxActions();
   window.matchMedia?.(LB_COMPACT_MEDIA).addEventListener?.('change', placeLightboxActions);
@@ -2649,7 +2682,7 @@ export function bindLightboxControls({ mobileQuery = window.matchMedia('(max-wid
   });
   bindLightboxReader();
   subscribeLibrary(syncLightboxFavoriteActions);
-  $('#lightboxClose').onclick = closeLightbox;
+  $('#lightboxClose').onclick = dismissLightbox;
   const tagZhToggle = $('#tagZhToggle');
   if (tagZhToggle) {
     tagZhToggle.onclick = ev => {
@@ -2697,7 +2730,7 @@ export function bindLightboxControls({ mobileQuery = window.matchMedia('(max-wid
     $('#lightbox').classList.toggle('page-zoomed', isPageZoomed());
   });
   const canStartLightboxSwipe = target =>
-    !isPageZoomed() && !target.closest('.lightbox-info,.lightbox-thumbs,.lb-circle,.lb-fold');
+    !isPageZoomed() && !target.closest('.lightbox-info,.lightbox-thumbs,.lightbox-overview,.lb-circle,.lb-fold');
   const commitLightboxSwipe = (dx, dy, elapsed) => {
     // 同一次触摸可能先发 pointerup、再发 touchend，只结算一次翻页。
     if (Date.now() - lastLightboxSwipeAt < 220) return false;
@@ -2771,7 +2804,7 @@ export function bindLightboxControls({ mobileQuery = window.matchMedia('(max-wid
     if (isLightboxKeydownBlocked(ev)) return;
     if (ev.key === 'Escape') {
       ev.preventDefault();
-      if (!closeLightboxMore({ focus: true }) && !closeArtistPeek()) closeLightbox();
+      if (!closeLightboxMore({ focus: true }) && !closeArtistPeek()) dismissLightbox();
     }
     if (ev.key === 'ArrowLeft') { ev.preventDefault(); if (!stepSamplePeek(-1)) stepLightbox(-1); }
     if (ev.key === 'ArrowRight') { ev.preventDefault(); if (!stepSamplePeek(1)) stepLightbox(1); }
