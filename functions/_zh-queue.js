@@ -95,6 +95,17 @@ export async function scanTranslations(env,input,now) {
   return {more};
 }
 
+// 已按分区和原文摘要复核过的后台候选留在站点。只把缺项编号交给翻译进程，
+// 后续派发和回写也用同一集合核对，避免一次短词重试重付整栏句子的费用。
+function outstanding(job,src) {
+  const {units}=src;
+  if(!job.candidate || job.mode==='auto' || job.published)return {units,kept:[]};
+  const kept=checkTranslations(units,JSON.parse(job.candidate));
+  if(kept.length===units.length)return {units,kept:[]};
+  const done=new Set(kept.map(v=>v.i));
+  return {units:units.filter(u=>!done.has(u.i)),kept};
+}
+
 async function claim(env,input,now) {
   const db=env.COMMUNITY_DB;
   const lease=crypto.randomUUID();
@@ -116,7 +127,7 @@ async function claim(env,input,now) {
   const cfg=await settings(env);
   const allowed=canSend(cfg,src.zone);
   return {job:{id:job.id,lease,source:job.source,slot:src.field.slot,zone:src.zone,text:src.field.text,
-    units:src.units,external:allowed,scopeVersion:cfg.revision}};
+    units:outstanding(job,src).units,external:allowed,scopeVersion:cfg.revision}};
 }
 
 async function leased(env,input,now) {
@@ -140,6 +151,7 @@ async function dispatch(env,input,now) {
   ensure(['tags','sentence'].includes(purpose) && Number.isSafeInteger(reserved) && reserved>0 && reserved<=10000000,
     '费用预留或用途不正确');
   ensure(canSend(cfg,src.zone) && cfg.revision===input.scopeVersion,'当前内容范围禁止外发',409);
+  ensure(outstanding(job,src).units.some(u=>u.type===purpose),'此栏没有需要补译的该类内容');
   const config=await db.prepare("SELECT version,manifest FROM ai_versions WHERE state='live' ORDER BY version DESC LIMIT 1").first();
   const m=config&&JSON.parse(config.manifest);
   ensure(m?.managed.includes('translate') && m.applied.translate===input.version && m.config.order[purpose].includes(modelId),
@@ -218,7 +230,9 @@ async function complete(env,input,now) {
     MAX(CASE WHEN state='refused' THEN 1 ELSE 0 END) AS blocked,
     MAX(CASE WHEN state='ok' THEN 1 ELSE 0 END) AS success
     FROM zh_attempts WHERE job=? AND lease=?`).bind(job.id,job.lease).first();
-  const values=checkTranslations(src.units,input.items);
+  const {kept}=outstanding(job,src);
+  ensure(Array.isArray(input.items),'译文条数不匹配');
+  const values=checkTranslations(src.units,kept.concat(input.items));
   let reason=input.reason;
   ensure(reasons.includes(reason),'译文状态无效');
   if(beats.unconfirmed)reason='unknown';
