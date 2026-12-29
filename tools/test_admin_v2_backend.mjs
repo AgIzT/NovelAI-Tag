@@ -8,10 +8,9 @@ import { storeDb } from './store-test-env.mjs';
 import { freezeClock, restoreClock, makeAccountEnv, signInAs, now } from './account-test-harness.mjs';
 import { importStatements } from '../functions/_store.js';
 import { linkSubmissions } from '../functions/_account-submissions.js';
-import { wishWindow } from '../functions/_birthday_wishes.js';
 import { onRequestGet as v2Get, onRequestPost as v2Post } from '../functions/api/admin/v2/[[path]].js';
 
-const EXTRA = await readMigrations('0001_community_likes.sql', '0006_birthday_wishes.sql', '0007_birthday_messages.sql', '0010_admin_ops.sql');
+const EXTRA = await readMigrations('0001_community_likes.sql', '0010_admin_ops.sql');
 const HASH_A = 'a'.repeat(64);
 const HASH_B = 'b'.repeat(64);
 
@@ -124,11 +123,6 @@ try {
   await env.COMMUNITY_DB.batch(importStatements(env, 'feedback', { id: 'fb000003-aaaa-4bbb-8ccc-000000000003', status: 'resolved', revision: 1,
     record: { id: 'fb000003-aaaa-4bbb-8ccc-000000000003', status: 'resolved', progressStatus: 'completed', type: 'suggestion',
       description: '深色模式搜索框', createdAt: t - 1000 } }));
-  const year = wishWindow(t).year;
-  for (const [n, status] of [[1, 'pending'], [2, 'pending'], [3, 'held'], [4, 'approved']]) {
-    env.COMMUNITY_DB.sqlite.prepare('INSERT INTO birthday_messages (id, year, body, body_key, status, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(`m${n}`, String(year), `生日快乐 ${n}`, `k${n}`, status, t);
-  }
   env.COMMUNITY_DB.sqlite.prepare(`INSERT INTO engagement_stats (scope, kind, item_id, like_count, updated_at) VALUES ('community', 'like', ?, 7, ?)`)
     .run(id('knight'), t);
 
@@ -150,7 +144,6 @@ try {
   assert.equal(overview.submissions.categories['服装穿搭'], 1);
   assert.equal(overview.submissions.categories['场景氛围'], 1);
   assert.deepEqual(overview.feedback, { pending: 2, resolved: 1, ignored: 0, unread: 1 });
-  assert.deepEqual(overview.birthday.counts, { pending: 2, held: 1, approved: 1, rejected: 0, hidden: 0 });
   assert.equal(overview.likes.available, true);
   assert.equal(overview.likes.top[0].title, '银甲骑士');
   assert.equal(overview.accounts.registered, 3);

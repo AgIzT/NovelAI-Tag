@@ -115,7 +115,7 @@ const errors=[...callErrors], notices=[]
 const review = { critical:{}, constants:{} }
 const critical = /注销|删除|移除|清空|不再保留|不可撤销|无法撤销|覆盖|撤回|合并|恢复方式|恢复操作|开始新|隐私|匿名|公开|强制|授权|我同意|确认|退出|同意|同步方式|放弃|NSFW|R18G|18\s*岁|成年|成人|分级|未保存|丢失|验证码|永久|实名认证|更换邮箱/
 const placeholders = text => (text.match(/\{[a-zA-Z0-9]+\}|\$[0-9]+/g)||[]).sort().join(' ')
-const groups = ['base','help','account','compose','mine','relay','hub','tools','backup','library','blocking','events','report']
+const groups = ['base','help','account','compose','mine','relay','hub','tools','backup','library','blocking','report']
 for (const g of groups) {
   const body = fmt(fs.readFileSync(path.join(srcDir,g+'.json'),'utf8')).trim()
   const data = JSON.parse(body)
@@ -162,7 +162,6 @@ function nativeGroup(file) {
   if (/^(account-|favorites-sync)/.test(name)) return 'account'
   if (/^favorites-(backup|origin|transfer|pickup)/.test(name)) return 'backup'
   if (/^favorites-(quick|library-core|panels)/.test(name)) return 'library'
-  if (/^birthday-wall/.test(name)) return 'events'
   if (/^tag-relay/.test(name)) return 'relay'
   if (/^content-blocking/.test(name)) return 'blocking'
   if (/^community-hub/.test(name)) return 'hub'

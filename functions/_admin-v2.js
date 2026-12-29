@@ -9,7 +9,6 @@ import {
 } from './_lib.js';
 import { normalizeEmail, emailHash, accountsReady, uidRange, readMailUsage } from './_account.js';
 import { effectiveDisplayName, validateDisplayName } from '../site/assets/app/account-profile.js';
-import { wishWindow } from './_birthday_wishes.js';
 import { linkSubmissions, attachAdminAuthors } from './_account-submissions.js';
 import { communityLikesAvailable, getCommunityLikesStats, rateIdentifier, verifyIdentifier } from './_engagements.js';
 import { reviewVersion } from './_admin-community.js';
@@ -361,10 +360,9 @@ export async function overview(env, now = Date.now()) {
     const cat = normCategoryName(row.category);
     categories[cat] = (categories[cat] || 0) + num(row.n);
   }
-  const [likes, moderation, birthday, accounts, amendments] = await Promise.all([
+  const [likes, moderation, accounts, amendments] = await Promise.all([
     getCommunityLikesStats(env, likeItems.results.map(row => ({ ...row, category: [normCategoryName(row.category)] })), now),
     moderationStatus(env),
-    birthdayCounts(env, now),
     accountOverview(env, now),
     amendmentCount(env),
   ]);
@@ -373,7 +371,7 @@ export async function overview(env, now = Date.now()) {
       images: num(totals.results[0]?.images), total: num(totals.results[0]?.total), hold: num(holdRow.results[0]?.n), amendments,
       aiRejectedWeek: num(aiRejectRow.results[0]?.n) },
     feedback: feedbackCounts(feedbackRows.results),
-    birthday, likes, moderation, accounts,
+    likes, moderation, accounts,
   };
 }
 
@@ -391,18 +389,6 @@ export async function feedbackTabCounts(env) {
     (${STARTED_PROGRESS.map(() => '?').join(', ')}) THEN 1 ELSE 0 END) AS unread, COUNT(*) AS n FROM feedback WHERE purged_at = 0 GROUP BY status`)
     .bind(...STARTED_PROGRESS).all();
   return feedbackCounts(results);
-}
-
-async function birthdayCounts(env, now) {
-  const counts = { pending: 0, held: 0, approved: 0, rejected: 0, hidden: 0 };
-  try {
-    const { results } = await db(env).prepare('SELECT status, COUNT(*) AS n FROM birthday_messages WHERE year = ? GROUP BY status')
-      .bind(wishWindow(now).year).all();
-    for (const row of results) if (row.status in counts) counts[row.status] = num(row.n);
-    return { enabled: true, counts };
-  } catch {
-    return { enabled: false, counts };
-  }
 }
 
 async function accountOverview(env, now) {

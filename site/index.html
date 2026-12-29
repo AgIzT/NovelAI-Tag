@@ -71,20 +71,19 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   boot.pointer=pointer;window.__atlasBoot=boot;
 }catch(e){}})();</script>
 <!-- 首屏数据预热：独立的小模块，不等主模块图，接着上面的指针把 manifest、启动 JSON 和首屏法典先拉下来。 -->
-<meta name="site-version" content="2026.12.29-5220">
+<meta name="site-version" content="2026.12.29-6e99">
 <meta name="panel-css" content="assets/account-modal.css" data-src="assets/dist/lazy-account-modal-e48cb12c.css">
 <meta name="panel-css" content="assets/artist-style.css" data-src="assets/dist/lazy-artist-style-3fde2030.css">
-<meta name="panel-css" content="assets/birthday.css" data-src="assets/dist/lazy-birthday-e688e853.css">
 <meta name="panel-css" content="assets/community-composer.css" data-src="assets/dist/lazy-community-composer-03bb50d4.css">
 <meta name="panel-css" content="assets/content-blocking.css" data-src="assets/dist/lazy-content-blocking-6584c4c1.css">
 <meta name="panel-css" content="assets/favorites-backup.css" data-src="assets/dist/lazy-favorites-backup-5775f787.css">
 <meta name="panel-css" content="assets/favorites-library.css" data-src="assets/dist/lazy-favorites-library-55daa1e4.css">
 <meta name="panel-css" content="assets/tag-relay.css" data-src="assets/dist/lazy-tag-relay-f86fbd50.css">
-<link rel="modulepreload" href="assets/dist/first-screen-prewarm-c05d6fd1.js">
-<link rel="modulepreload" href="assets/dist/main-d29825c0.js">
+<link rel="modulepreload" href="assets/dist/first-screen-prewarm-6efb9fc9.js">
+<link rel="modulepreload" href="assets/dist/main-bc7ed36e.js">
 <link rel="modulepreload" href="assets/dist/rolldown-runtime-fdcf77fe.js">
-<script type="module" async src="assets/dist/first-screen-prewarm-c05d6fd1.js"></script>
-<script id="uiLocale" data-help="assets/dist/ui-ko-help-5dcee6ba.json" data-account="assets/dist/ui-ko-account-8c5598ac.json" data-compose="assets/dist/ui-ko-compose-bbd670d5.json" data-mine="assets/dist/ui-ko-mine-794dd72b.json" data-relay="assets/dist/ui-ko-relay-97a860a4.json" data-hub="assets/dist/ui-ko-hub-ed9eb00d.json" data-tools="assets/dist/ui-ko-tools-82877c6e.json" data-backup="assets/dist/ui-ko-backup-e9b1ee1c.json" data-library="assets/dist/ui-ko-library-cd5c5f00.json" data-blocking="assets/dist/ui-ko-blocking-e7256a49.json" data-events="assets/dist/ui-ko-events-29f729e9.json" data-base="assets/dist/ui-ko-base-55a4a9a1.json" data-report="assets/dist/ui-ko-report-ada48fbe.json">
+<script type="module" async src="assets/dist/first-screen-prewarm-6efb9fc9.js"></script>
+<script id="uiLocale" data-help="assets/dist/ui-ko-help-5dcee6ba.json" data-account="assets/dist/ui-ko-account-8c5598ac.json" data-compose="assets/dist/ui-ko-compose-bbd670d5.json" data-mine="assets/dist/ui-ko-mine-794dd72b.json" data-relay="assets/dist/ui-ko-relay-97a860a4.json" data-hub="assets/dist/ui-ko-hub-ed9eb00d.json" data-tools="assets/dist/ui-ko-tools-82877c6e.json" data-backup="assets/dist/ui-ko-backup-e9b1ee1c.json" data-library="assets/dist/ui-ko-library-cd5c5f00.json" data-blocking="assets/dist/ui-ko-blocking-e7256a49.json" data-events="assets/ui-locales/ko/events.json" data-base="assets/dist/ui-ko-base-e30296eb.json" data-report="assets/dist/ui-ko-report-ada48fbe.json">
 (()=>{
   const urls=document.currentScript.dataset, pending={};
   const ui=window.__atlasUi={load(group){
@@ -109,17 +108,16 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@400;500;700&family=Outfit:wght@400;500;600;700;800;900&display=swap"></noscript>
-<link rel="stylesheet" href="assets/dist/first-screen-1a0a2ecb.css">
+<link rel="stylesheet" href="assets/dist/first-screen-987c2d8e.css">
 <link rel="stylesheet" href="assets/dist/community-online-1c790b40.css" data-community-online>
-<script>/* 首帧即处于激活态的按需样式（节令生日、直达收藏空间、桌面记忆停靠中转站）在 <head> 同步挂链，零闪烁 */
+<script>/* 首帧即处于激活态的按需样式（直达收藏空间、桌面记忆停靠中转站）在 <head> 同步挂链，零闪烁 */
 (()=>{try{
-  const q=new URLSearchParams(location.search),now=new Date(),m=now.getMonth(),d=now.getDate(),add=(id,href)=>{
+  const q=new URLSearchParams(location.search),add=(id,href)=>{
     if(document.getElementById(id))return;
     const l=document.createElement('link');l.id=id;l.rel='stylesheet';
     l.href=document.querySelector('meta[name="panel-css"][content="'+href+'"]')?.dataset.src||href;
     l.dataset.loaded='loading';l.onload=()=>{l.dataset.loaded='yes'};l.onerror=()=>l.remove();document.head.appendChild(l);
   };
-  if((m===9&&d>=27)||q.get('birthday')==='1')add('birthdayStyles','assets/birthday.css');
   if(q.get('fav')==='1'||q.get('view')==='favorites'||q.get('c')==='favorites'||q.get('codex')==='favorites')add('favoritesLibraryStyles','assets/favorites-library.css');
   if(!matchMedia('(max-width:1240px)').matches&&localStorage.getItem('fadian-tag-relay-rail')==='open')add('tagRelayStyles','assets/tag-relay.css');
 }catch(e){}})();</script>
@@ -1396,7 +1394,7 @@ if('scrollRestoration' in history)history.scrollRestoration='manual';</script>
   document.addEventListener('codex:loaded', release);
 })();
 </script>
-<script type="module" src="assets/dist/main-d29825c0.js"></script>
+<script type="module" src="assets/dist/main-bc7ed36e.js"></script>
 <button id="uiFallback" class="toast" type="button" hidden lang="ko" aria-live="polite"></button>
 </body>
 </html>

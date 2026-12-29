@@ -20,9 +20,6 @@ import { originalSectionsOf } from './original-capability.js';
 import { artistOf, artistPickedView, inSingleSection, styleActive } from './artist-style.js';
 import { renderArtistPickControls, renderArtistDivisionSwitch } from './artist-pick.js';
 import { isFeaturedEntry } from './featured.js';
-import { isBirthdayCodex } from './birthday.js';
-import { buntingSVG, PARTY_HAT_HTML } from './birthday-decor.js';
-import { watchWishVisibility, sendWish, wishTotal, formatWishes } from './birthday-wishes.js';
 import {
   closeHistoryLayer,
   forgetHistoryLayer,
@@ -276,7 +273,7 @@ export function setupCodexPicker() {
   };
   /* 入场跟着面板走：里面的东西按离起点的远近错开出场，--cascade-d 交给 CSS 当 animation-delay。
      距离量到元素盒子最近的那一点；后插进来的样图、最近新增继承最近祖先的值。 */
-  const CASCADE_ANCHORS = '.codex-vol, .vol-head, .vh-text, .vol-recent, .codex-item, .codex-soon-banner, .codex-door-wrap, .metro-badge, .metro-bday';
+  const CASCADE_ANCHORS = '.codex-vol, .vol-head, .vh-text, .vol-recent, .codex-item, .codex-soon-banner, .codex-door-wrap, .metro-badge';
   const CASCADE_MS_PER_PX = 0.16;
   const CASCADE_MAX_DELAY = 200;
   const cascadeFrom = (root, originX, originY, start) => {
@@ -306,7 +303,6 @@ export function setupCodexPicker() {
     menu.style.transformOrigin = `${originX}px 0`;
     cascadeFrom(menu, originX, 0, 24);
     ensureUpdates();
-    celebratePickerOpen();
     btn.classList.add('open');
     btn.setAttribute('aria-expanded', 'true');
     rememberPickerScroll();
@@ -482,38 +478,7 @@ export function setupCodexPicker() {
       .forEach(([name, count]) => totals.set(name, (totals.get(name) || 0) + count)));
     return [...totals].sort((a, b) => b[1] - a[1]).slice(0, 3);
   };
-  /* 所长生日（birthday.js）：所长的书所在那一卷（法典），卷头「最近新增」那一格临时换成戴生日帽的所长头像，其余各卷照常；
-     手机线路图没有这一格，挂在那条线的线路牌下面。打开选择器时头像看得见就在两侧「噗噗」各放一下礼花。
-     点头像或「送上祝福」送一份祝福（birthday-wishes.js），和横幅生日签共用一个总数；连点有连击章（birthday-fx.js）；「生日贺卡」打开祝福墙（birthday-wall.js）。 */
-  const birthdayPicker = () => (state.codexes || []).some(isBirthdayCodex);
-  const birthdayHTML = cls => {
-    watchWishes();
-    return ('<span class="' + (cls) + '"><button type="button" class="bd-avatar" tabindex="-1" aria-label="' + uiText('送上祝福') + '">') +
-      `<img src="assets/birthday/suozhang-avatar.webp" alt="" decoding="async">${PARTY_HAT_HTML}</button>` +
-      ('<span class="bd-text"><b>' + uiText('生日快乐') + '</b><small>' + uiText('法典创作者 · 所长') + '</small>') +
-      ('<span class="bd-actions"><button type="button" class="bd-wish" tabindex="-1">' + uiMsg('送上祝福{0}', wishCountHTML()) + '</button>') +
-      ('<button type="button" class="bd-wall-btn" tabindex="-1">' + uiText('生日贺卡') + '</button></span></span></span>');
-  };
-  let birthdayEnterTimer = 0;
-  const celebratePickerOpen = () => {
-    if (!birthdayPicker()) return;
-    // 生日帽落到头上的那一下只在打开时播（styles.css 的 .bd-enter），之后换卷、刷新不再重播
-    menu.classList.add('bd-enter');
-    window.clearTimeout(birthdayEnterTimer);
-    birthdayEnterTimer = window.setTimeout(() => menu.classList.remove('bd-enter'), 1000);
-    window.setTimeout(() => { if (!menu.hidden) birthdayWall?.celebratePicker(menu); }, 320);
-  };
-  menu.addEventListener('click', ev => {
-    const wallButton = ev.target.closest('.bd-wall-btn');
-    if (wallButton) { void birthdayWall?.openBirthdayWall(wallButton, birthdayBookStats()); return; }
-    const avatar = ev.target.closest('.bd-avatar, .bd-wish')?.closest('.vol-bday, .metro-bday')?.querySelector('.bd-avatar');
-    if (!avatar) return;
-    if (birthdayWall) birthdayWall.wishFromPicker(menu, avatar);
-    else sendWish();
-  });
-
   const recentHTML = t => {
-    if (t.real.some(isBirthdayCodex)) return birthdayHTML('vol-recent vol-bday');
     if (!updateBatches) return `<span class="vol-recent is-pending" data-type="${esc(t.id)}" aria-hidden="true"></span>`;
     // 旧版索引（线上数据还没用新脚本重建时）没有样图、分布和可见条数，整块退回封面
     const recent = updateBatches.some(batch => batch.books.some(book => book.hasPreview)) ? recentForType(t) : null;
@@ -880,7 +845,6 @@ export function setupCodexPicker() {
         `<div class="metro-badge" style="--i:${order}"><span class="mb-pill">${TYPE_ICONS[t.icon]}` +
         `<b>${esc(uiText(t.name))}</b><span class="mb-n">${t.soon ? uiText('占位') : uiMsg('{0} 本', t.real.length)}</span></span>` +
         `<span class="mb-sub">${esc(t.sub)}</span></div>`;
-      if (t.real.some(isBirthdayCodex)) line.insertAdjacentHTML('beforeend', birthdayHTML('metro-bday'));
       if (t.soon) line.appendChild(makeSoonBanner(t));
       const track = document.createElement('div');
       track.className = 'metro-track';
@@ -1920,69 +1884,8 @@ const bannerImagedPct = c => (c.entryCount ? Math.round((c.imagedCount / c.entry
    所以换书接力时可以先用 meta 画好（pending：封面不播二段浮现、进度行留给计步与落地揭开）。
    收藏墙和全站搜索不用横幅，各有自己的页头。 */
 
-/* 所长生日那天（birthday.js）：作者后面挂一枚「生日快乐」，宽横幅右上角挂一串彩旗。
-   进这本书时从生日签往右上方「噗噗」放两下礼花（开场还在播就等它落幕），之后点生日签再放一次。 */
-/* 生日贺卡封面上的「几本法典 · 多少条词条」：所长名下的书（birthday.js 按 author 认） */
-function birthdayBookStats() {
-  const books = (state.codexes || []).filter(isBirthdayCodex);
-  return { books: books.length, entries: books.reduce((sum, c) => sum + (Number(c.entryCount) || 0), 0) };
-}
-
-/* 「送上祝福」的总数挂在横幅生日签和选择器那颗按钮的尾巴上；总数还没读回来或后端没开时不挂 */
-function wishCountHTML() {
-  const total = wishTotal();
-  return total === null ? '' : `<span class="wish-n">${formatWishes(total)}</span>`;
-}
-
-/* 第一次画出生日入口时才读总数、挂监听（模块加载时不碰 document，测试里也能裸导入）。
-   之后每 30 秒的刷新只在横幅生日签或选择器里那颗按钮露在视口里时才读。 */
-// birthdayWall：贺卡和礼花（birthday-wall.js），取到之前点生日签照样计数，只是不放礼花
-let watchingWishes = false, birthdayWall, birthdayReady;
-const wishEntryOnScreen = () => [...document.querySelectorAll('.banner-bday, .bd-wish')].some(el => {
-  const r = el.getBoundingClientRect();
-  return r.width > 0 && r.bottom > 0 && r.top < window.innerHeight;
-});
-function watchWishes() {
-  if (watchingWishes) return;
-  watchingWishes = true;
-  document.addEventListener('birthday:wishes', updateWishCounts);
-  watchWishVisibility(wishEntryOnScreen);
-  // 未启用生日活动时无需请求贺卡或活动文案。墙状态返回后才显示入口。
-  const loading = import('./birthday-wall.js');
-  birthdayReady = loading.then(module => { birthdayWall = module; }, () => {});
-  void loading.then(module => module.loadBirthdayWall())
-    .catch(error => console.warn('[birthday] 贺卡暂不可用', error));
-}
-
-function updateWishCounts(ev) {
-  const total = ev.detail?.total;
-  document.querySelectorAll('.banner-bday, .bd-wish').forEach(button => {
-    const count = button.querySelector('.wish-n');
-    if (total === null || total === undefined) { count?.remove(); return; }
-    if (!count) {
-      button.insertAdjacentHTML('beforeend', wishCountHTML());
-      return;
-    }
-    const text = formatWishes(total);
-    if (count.textContent === text) return;
-    count.textContent = text;
-    if (birthdayWall?.canCelebrate()) count.animate([{ scale: 1.25 }, { scale: 1 }], { duration: 220, easing: 'cubic-bezier(.3,1.4,.5,1)' });
-  });
-}
-
-function scheduleBannerCelebration(banner, id) {
-  const fire = () => window.setTimeout(async () => {
-    await birthdayReady;
-    if (banner.dataset.identity === id) birthdayWall?.celebrateBanner(banner);
-  }, 480);
-  if (document.documentElement.classList.contains('intro-arm')) document.addEventListener('intro:settle', fire, { once: true });
-  else fire();
-}
-
 function fillBanner(banner, c, { pending = false } = {}) {
   const cover = codexBannerCoverEntry(c);
-  const birthday = isBirthdayCodex(c);
-  const previousIdentity = banner.dataset.identity;
   const exampleLabel = codexExampleLabel(c);
   const original = codexOriginalInfo(c);
   const originalPill = document.body.classList.contains('local-edition') ? '' : exampleLabel ?
@@ -1995,25 +1898,16 @@ function fillBanner(banner, c, { pending = false } = {}) {
   banner.classList.add(`cat-${CODEX_TYPES[typeIndex].id}`);
   const head = `<div class="banner-eyebrow"><b>${esc(volumeLabel(typeIndex))}</b><span>${esc(uiText(CODEX_TYPES[typeIndex].name))}</span></div>` +
     `<div class="banner-title">${esc(c.title)}</div>` +
-    (c.author ? `<div class="banner-author" title="${esc(c.author)}">${esc(c.author)}` +
-      `${birthday ? ('<button type="button" class="banner-bday" title="' + uiText('送上祝福') + '">' + uiMsg('生日快乐{0}', wishCountHTML()) + '</button>') +
-        ('<button type="button" class="banner-wall">' + uiText('生日贺卡') + '</button>') : ''}</div>` : '') +
+    (c.author ? `<div class="banner-author" title="${esc(c.author)}">${esc(c.author)}</div>` : '') +
     `<div class="banner-meta">${c.version ? `<span class="banner-version"><small>${esc(uiText('版本'))}</small>${esc(c.version)}</span>` : ''}` +
     `${originalPill}${home ? renderAuthorHomepage(home) : ''}</div>`;
   banner.innerHTML =
     `<div class="banner-cover${pending ? ' no-enter' : ''}">${cover ? `<img alt=""${codexCoverStyle(c)}>` : ''}</div>` +
     `<div class="banner-info">${head}</div>` +
-    (birthday ? buntingSVG() : '') +
     // 进度行直接挂在横幅下（不进 .banner-info）：字栏入场动画带位移，会临时成为绝对定位的参照，沉底的进度线会跟着跳
     `<div class="banner-progress${pending ? ' is-pending' : ''}"><div class="bp-track"><div class="bp-fill" style="width:${bannerImagedPct(c)}%"></div></div>` +
     `<span class="bp-text">${pending ? '' : `${c.imagedCount} / ${c.entryCount} ${esc(uiText('已配图'))}`}</span></div>`;
   banner.dataset.identity = c.id;
-  if (birthday) {
-    watchWishes();
-    banner.querySelector('.banner-bday').onclick = () => { if (birthdayWall) birthdayWall.wishFromBanner(banner); else sendWish(); };
-    banner.querySelector('.banner-wall').onclick = ev => { void birthdayWall?.openBirthdayWall(ev.currentTarget, birthdayBookStats()); };
-    if (previousIdentity !== c.id) scheduleBannerCelebration(banner, c.id);
-  }
   /* 先绑事件再赋 src，避免缓存命中或小图缺失时漏掉渐显和回退。 */
   const coverImg = banner.querySelector('.banner-cover img');
   if (coverImg) {
@@ -2044,7 +1938,7 @@ export function renderBannerIdentity(c, { awaitingCover = false } = {}) {
 
 // 只预排首书的静态部分。首书还没接管页面，不能提前改 state、暴露可点的分类或写历史。
 export function prepareIntroHeader(codex, signal) {
-  if (!document.documentElement.classList.contains('intro-arm') || isBirthdayCodex(codex)) return;
+  if (!document.documentElement.classList.contains('intro-arm')) return;
   const banner = $('#codexBanner');
   const rail = $('#chipRail');
   if (!banner || !rail || [banner, rail].some(el => el.hasChildNodes() || el.inert)) return;

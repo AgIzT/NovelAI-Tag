@@ -29,7 +29,6 @@ for (const key of ['c', 'codex']) {
 }
 assert.equal(isPlainFeaturedVisit(FEATURED_CODEX_ID, { ...location, hash: '#entry=abc' }), false);
 assert.equal(isPlainFeaturedVisit(FEATURED_CODEX_ID, { ...location, pathname: '/share/book/entry' }), false);
-assert.equal(isPlainFeaturedVisit('suozhang_nai5', { ...location, search: '?birthday=1' }), false);
 
 // 1. resolveEntryNote: plain, exact int, parameterized array, invalid/missing.
 const templates = [

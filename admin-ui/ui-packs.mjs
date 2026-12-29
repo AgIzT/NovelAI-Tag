@@ -5,7 +5,7 @@ import { join } from 'node:path';
 const slots = s => (s.match(/\{[a-zA-Z0-9]+\}/g) || []).sort().join(',');
 export function uiPacks(assets) {
   const files = {}, ui = {};
-  for (const group of ['base', 'help', 'account', 'compose', 'mine', 'relay', 'hub', 'tools', 'backup', 'library', 'blocking', 'events', 'report']) {
+  for (const group of ['base', 'help', 'account', 'compose', 'mine', 'relay', 'hub', 'tools', 'backup', 'library', 'blocking', 'report']) {
     const raw = readFileSync(join(assets, 'ui-locales/ko', group + '.json'), 'utf8');
     const dict = JSON.parse(raw);
     if (!Object.keys(dict).length || Array.isArray(dict) || raw.trim().replaceAll('\r\n', '\n') !== JSON.stringify(dict, null, 2))

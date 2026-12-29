@@ -27,7 +27,6 @@ async page => {
     const body = req.postDataJSON();
     writes.push({ path, body });
     const reply = {
-      'birthday-messages': { enabled: true, changed: true, wall: body.on },
       moderation: { moderation: { mode: body.mode }, relayHeld: 0 },
       'amendment-moderation': { amendmentModeration: { mode: body.mode } },
       'nsfw-zone': { nsfwZone: { enabled: body.enabled } },
@@ -39,8 +38,8 @@ async page => {
   try {
     await tab.goto(origin + '/admin#overview');
     await login();
-    check(await tab.locator('.todo').count() === 4, '总览待办');
-    check(await tab.locator('[data-nav]').count() === 8, '导航');
+    check(await tab.locator('.todo').count() === 3, '总览待办');
+    check(await tab.locator('[data-nav]').count() === 7, '导航');
     const dark = () => tab.locator('body').evaluate(b => b.classList.contains('dark'));
     const before = await dark();
     await button('深浅色').click();
@@ -64,19 +63,6 @@ async page => {
     await tab.locator('.todo-grid').waitFor();
     await tab.goForward();
     await tab.locator('#fbReply').waitFor();
-    await nav('overview');
-    await tab.locator('[data-go="birthday"]').click();
-    await tab.locator('.msg').first().waitFor();
-    check(await tab.locator('[data-wtab]').count() === 5, '生日留言分组');
-    await tab.locator('[data-wtab="held"]').click();
-    const original = await tab.locator('[data-count="birthday"]').textContent();
-    await tab.locator('[data-to="approved"]').first().click();
-    await idle();
-    check(Number(await tab.locator('[data-count="birthday"]').textContent()) === Number(original) - 1, '留言角标');
-    const wall = tab.locator('[data-act="wall"]');
-    await wall.click();
-    await idle();
-    check(!await wall.isChecked(), '开关未同步');
     await nav('settings');
     await tab.locator('input[name="mod"][value="shadow"]').check();
     await idle();
@@ -86,9 +72,8 @@ async page => {
     await idle();
     await button('重建公开列表').click();
     await idle();
-    check(writes.length === 6 && writes[0].body.action === 'approve' && writes[1].body.on === false
-      && writes[2].body.mode === 'shadow' && writes[3].body.mode === 'shadow' && writes[4].body.enabled === true
-      && writes[5].path === 'rebuild', '设置或留言请求不符 ' + JSON.stringify(writes));
+    check(writes.length === 4 && writes[0].body.mode === 'shadow' && writes[1].body.mode === 'shadow'
+      && writes[2].body.enabled === true && writes[3].path === 'rebuild', '设置请求不符 ' + JSON.stringify(writes));
     for (const key of ['review', 'ai', 'accounts', 'plaza', 'overview']) {
       await nav(key);
       await tab.locator('#page .card, #page .toolbar, #page .todo').first().waitFor();

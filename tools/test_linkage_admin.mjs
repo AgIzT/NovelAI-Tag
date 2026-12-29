@@ -36,7 +36,7 @@ globalThis.sessionStorage = { getItem: key => storage.get(key), setItem: (key, v
 const ui = name => import('../admin-ui/src/' + name + '.js');
 const { S, D, resetState, putItems, sub } = await ui('state');
 const { retry, resetQueue, pendingSaves } = await ui('queue');
-const { setToken, v2: get, v2Post: post, birthdayApi } = await ui('api');
+const { setToken, v2: get, v2Post: post } = await ui('api');
 const drawer = await ui('pages/drawer');
 const parts = await ui('pages/parts');
 const plaza = await ui('pages/plaza');
@@ -452,15 +452,6 @@ test('B13 反馈跨组写入后丢回执，按 ID 读回确切进度、可见性
   assert.deepEqual([saved.adminReply, saved.publicVisible, saved.progressStatus], ['保留草稿', true, 'completed']);
   assert.equal(D.feedback.get('resolved').items[0].editVersion, saved.editVersion);
 });
-test('B13 生日留言的合法回执不要求 ok，空回执仍应失败', async () => {
-  inject = () => Response.json({ enabled: true, changed: true });
-  assert.equal((await birthdayApi({ action: 'approve', id })).changed, true);
-  inject = () => Response.json({ enabled: true, wall: false });
-  assert.equal((await birthdayApi({ action: 'wall', on: false })).wall, false);
-  inject = () => new Response('');
-  await assert.rejects(birthdayApi({ action: 'wall', on: false }));
-});
-
 test('N02 先保存后继续输入，第二次操作继承已确认版本和新草稿', async () => {
   await seed({ anonymous: true });
   const item = await readReview();

@@ -1,4 +1,3 @@
-import { t as uiText } from './ui-language.js';
 /* 首访开场「典籍开卷」（Folio Split）：等数据时双页合拢 + 书脊推进，开幕时左右对开 + 内容显影。
 
    等数据（html.intro-arm）：
@@ -7,8 +6,6 @@ import { t as uiText } from './ui-language.js';
                       按平滑渐近曲线推进；数据不来就自然减速等待，绝不卡死也不虚假跳满
      ③ 今日画师名字行  确认首书是画师词典「全部」后才显示（featured.js 的 isPlainFeaturedVisit），
                       startup.js 拿到首屏真放在第一格的今日画师后调 setIntroFeatured()，约 0.22s 内逐字定住
-     ③' 生日插页卡     只在所长生日（birthday.js）：中缝中央浮出一张典藏竖卡，封面解码后翻面亮相，
-                      翻完停够 BIRTHDAY_HOLD_MS 才允许开卷，开卷前先上浮淡出
    开卷（intro-reveal）：
      ④ 书脊补满与对开  书脊冲满 100% 轻闪，随后左右两扇页幕沿编辑重曲线（cubic-bezier(.76,0,.24,1)）
                       向两侧推开；刚裂开中缝即刻放行下方真实 UI 的入场与显影
@@ -18,12 +15,8 @@ import { t as uiText } from './ui-language.js';
    纪律：静止帧 = 终态（收尾把 intro-* 全摘掉；intro-done 只压静态页面骨架，首批动态节点另打
    intro-no-replay，不能顺手锁死以后切换法典新建的 chip/banner 内容）；任意输入立即跳终态。 */
 
-import { $, esc } from './utils.js';
+import { $ } from './utils.js';
 import { isPlainFeaturedVisit } from './featured.js';
-import { isBirthday, BIRTHDAY_AUTHOR, BIRTHDAY_LABEL } from './birthday.js';
-import { loadBirthdayStyles } from './lazy-styles.js';
-
-if (isBirthday()) void loadBirthdayStyles();
 
 /* ⚠ 与 index.html 内联脚本共用：改名两处同改。UI 里不暴露，只给截图器 / 回归脚本关动效用
    （tools/verify_ui.py 经 Page.addScriptToEvaluateOnNewDocument 预置成 'off'） */
@@ -38,10 +31,6 @@ const TAIL_MS = 160;             // 等首排图片/分类波落稳；最后一�
 const INTRO_ASSET_WAIT_MS = 420;
 const PROGRESS_DELAY_MS = 70;
 const PROGRESS_MS = 520;
-const BIRTHDAY_FLIP_AT_MS = 220;
-const BIRTHDAY_COVER_WAIT_MS = 900;
-const BIRTHDAY_FLIP_MS = 480;
-const BIRTHDAY_HOLD_MS = 900;
 const EASE = 'cubic-bezier(.22,1,.36,1)';
 const EASE_SPLIT = 'cubic-bezier(.76,0,.24,1)';
 
@@ -110,7 +99,6 @@ export function startIntro() {
   bindSkip();
   document.addEventListener('intro:timeout', onIntroTimeout, { once: true });
   startSpineTrack();
-  startBirthdayCard();
   runIntro().catch(() => finishIntro({ skipped: true }));
 }
 
@@ -132,11 +120,11 @@ async function runIntro() {
   if (noiseIn) noiseIn.id = 'intro-noise-in';
   if (finished) return;
 
-  // ②③ 等「首次视图 + 首排焦点图解码到位」与最短亮相时长（生日当天还要等插页卡翻完停够）
-  await Promise.all([dataReady, wait(MIN_SHOW_MS), bday.shown]);
+  // ②③ 等「首次视图 + 首排焦点图解码到位」与最短亮相时长
+  await Promise.all([dataReady, wait(MIN_SHOW_MS)]);
   if (finished) return;
 
-  // ④ 书脊冲满 100% 并轻停一拍；如有生日插页卡，先上浮让路
+  // ④ 书脊冲满 100% 并轻停一拍
   stopSpineTrack();
   const fromRatio = spineRatio;
   if (spineFill) {
@@ -148,13 +136,6 @@ async function runIntro() {
   }
   spine?.classList.add('is-full');
   if (pct) pct.textContent = '100%';
-  if (bday.card) {
-    const bdayOut = bday.card.animate(
-      [{ opacity: 1, translate: '-50% -50%' }, { opacity: 0, translate: '-50% calc(-50% - 28px)' }],
-      { duration: 200, easing: 'ease-in', fill: 'forwards' },
-    );
-    bdayOut.id = 'intro-bday-out';
-  }
 
   await wait(LOCK_MS);
   if (finished) return;
@@ -264,52 +245,6 @@ export function setIntroFeatured(artist) {
   tick();
 }
 
-/* ---------- 生日插页卡（所长生日当天居中压在书脊之上翻面亮相） ---------- */
-
-const bday = { card: null, coverReadyNow: null, coverReady: Promise.resolve(), shown: Promise.resolve() };
-
-function startBirthdayCard() {
-  const stage = $('#introStage');
-  if (!stage || !isBirthday()) return;
-  stage.classList.add('has-bday');
-  const card = document.createElement('div');
-  card.className = 'intro-bday';
-  card.innerHTML =
-    '<div class="intro-bday-face"><span class="ibd-img"></span>' +
-    ('<span class="ibd-body"><b>' + uiText('所长生日快乐') + '</b><span class="ibd-meta"><span class="ibd-pill">' + (esc(BIRTHDAY_LABEL)) + '</span>') +
-    `<small>${esc(BIRTHDAY_AUTHOR)}</small></span></span></div>` +
-    `<i class="intro-bday-back" data-mark="${esc(BIRTHDAY_LABEL)}"><b>法典<span>图鉴</span></b></i>`;
-  stage.append(card);
-  bday.card = card;
-  bday.coverReady = new Promise(resolve => { bday.coverReadyNow = resolve; });
-  bday.shown = (async () => {
-    await wait(BIRTHDAY_FLIP_AT_MS);
-    await Promise.race([bday.coverReady, wait(BIRTHDAY_COVER_WAIT_MS - BIRTHDAY_FLIP_AT_MS)]);
-    if (finished) return;
-    const flip = card.animate([
-      { transform: 'perspective(1400px) translateY(0) rotateY(180deg) rotate(0deg)' },
-      { transform: 'perspective(1400px) translateY(-22px) rotateY(90deg) rotate(-3deg)', offset: 0.5 },
-      { transform: 'perspective(1400px) translateY(-8px) rotateY(0deg) rotate(-2deg)' },
-    ], { duration: BIRTHDAY_FLIP_MS, easing: EASE, fill: 'forwards' });
-    flip.id = 'intro-bday-flip';
-    await flip.finished.catch(() => {});
-    await wait(BIRTHDAY_HOLD_MS);
-  })();
-}
-
-/** startup.js 拿到 codexes.json 后调：给生日插页卡正面换上图。没有图就让翻面不再等。 */
-export function setIntroBirthdayCover(url, styleAttr = '') {
-  const slot = bday.card?.querySelector('.ibd-img');
-  if (finished || !slot) return;
-  const ready = () => { bday.coverReadyNow?.(); bday.coverReadyNow = null; };
-  if (!url) { ready(); return; }
-  slot.innerHTML = `<img src="${esc(url)}" alt=""${styleAttr}>`;
-  const img = slot.firstElementChild;
-  const loaded = () => Promise.resolve(img.decode?.()).catch(() => {}).then(() => { img.classList.add('is-loaded'); ready(); });
-  if (img.complete && img.naturalWidth) loaded();
-  else { img.onload = loaded; img.onerror = ready; }
-}
-
 /* ---------- 资产预解码闸门（确保焦点图在双页背后解码并建层） ---------- */
 
 async function waitForIntroAssets() {
@@ -380,7 +315,6 @@ export function finishIntro({ skipped = false, searchIntent = false } = {}) {
   document.dispatchEvent(new CustomEvent('intro:settle', { detail: { skipped } }));
   const stage = $('#introStage');
   if (stage) stage.remove();
-  bday.card = null;
   const html = document.documentElement;
   /* 只给**当前首批动态节点**打标；换法典 innerHTML 新建的节点没有此类，常规二段浮现仍可用。
      数据前跳过时节点还不存在，留一个一次性标志，等 markIntroDataReady() 在首次 render 后补标。 */

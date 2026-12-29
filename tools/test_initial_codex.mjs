@@ -8,8 +8,6 @@ const { codexMatches, pickInitialCodex, requestedCodexFromLocation } = await imp
 const codexes = [
   { id: 'adult', nsfw: true },
   { id: 'n5', aliases: ['old-n5'] },
-  { id: 'birthday-book' },
-  { id: 'adult-birthday', nsfw: true },
 ];
 const lockedWhenClosed = codex => Boolean(codex?.nsfw);
 
@@ -19,11 +17,8 @@ assert.equal(codexMatches(null, 'a'), false);
 
 // 点名的书未锁：用它（含别名）
 assert.equal(pickInitialCodex({ codexes, requested: 'old-n5', isLocked: lockedWhenClosed }).id, 'n5');
-// 点名的书被锁：退到生日书，再退到第一本未锁的书
-assert.equal(pickInitialCodex({ codexes, requested: 'adult', birthdayId: 'birthday-book', isLocked: lockedWhenClosed }).id, 'birthday-book');
+// 点名的书被锁：退到第一本未锁的书
 assert.equal(pickInitialCodex({ codexes, requested: 'adult', isLocked: lockedWhenClosed }).id, 'n5');
-// 生日书本身被锁：不选它
-assert.equal(pickInitialCodex({ codexes, birthdayId: 'adult-birthday', isLocked: lockedWhenClosed }).id, 'n5');
 // 分级已开：成人书照常可选
 assert.equal(pickInitialCodex({ codexes, requested: 'adult', isLocked: () => false }).id, 'adult');
 // 不存在的书名、空地址：第一本未锁的书
@@ -32,16 +27,14 @@ assert.equal(pickInitialCodex({ codexes, requested: 'missing', isLocked: lockedW
 assert.equal(pickInitialCodex({ codexes: [{ id: 'x', nsfw: true }], isLocked: lockedWhenClosed }).id, 'x');
 assert.equal(pickInitialCodex({ codexes: [], isLocked: lockedWhenClosed }), null);
 
-// 展示顺序与进站默认书分开，同时保留点名、生日与分级的优先级。
+// 展示顺序与进站默认书分开，同时保留点名与分级的优先级。
 const catalog = [
   { id: 'first' },
   { id: 'locked-default', nsfw: true, isDefault: true },
   { id: 'artist', isDefault: true },
-  { id: 'birthday-book' },
 ];
 assert.equal(pickInitialCodex({ codexes: catalog, isLocked: lockedWhenClosed }).id, 'artist');
-assert.equal(pickInitialCodex({ codexes: catalog, requested: 'first', birthdayId: 'birthday-book' }).id, 'first');
-assert.equal(pickInitialCodex({ codexes: catalog, birthdayId: 'birthday-book' }).id, 'birthday-book');
+assert.equal(pickInitialCodex({ codexes: catalog, requested: 'first' }).id, 'first');
 assert.equal(pickInitialCodex({ codexes: catalog.slice(0, 2), isLocked: lockedWhenClosed }).id, 'first');
 
 // 地址里的书：/share 优先，其次 c，再次 codex；与 router.js readUrlState 同序

@@ -54,7 +54,7 @@ export async function adminApi(path, { method = 'GET', body, signal } = {}) {
     throw new ApiError(data.error || '管理口令无效，重新填写后点「进入后台」', { status: 401, data });
   }
   if (!response.ok || data.ok === false) throw new ApiError(data.error || '服务器返回 ' + response.status, { status: response.status, data });
-  if (path === '/api/admin/birthday-messages' ? typeof data.enabled !== 'boolean' : data.ok !== true) {
+  if (data.ok !== true) {
     if (method === 'POST') throw unknownResult();
     throw new ApiError('没有收到完整数据，请刷新后重试');
   }
@@ -178,15 +178,6 @@ export function saveFeedback(item, draft) {
 export async function deleteFeedback(item) {
   const data = await adminApi('/api/admin/feedback-delete', { method: 'POST', body: { id: item.id, status: item.status } });
   if (data.id !== item.id || data.status !== item.status) throw unknownResult();
-  return data;
-}
-
-// 生日留言接口没有 ok 字段，enabled=false 表示这边没开。
-export async function birthdayApi(body, signal) {
-  const data = await adminApi('/api/admin/birthday-messages', body === undefined ? { signal } : { method: 'POST', body });
-  if (data.enabled === false) throw new ApiError('留言墙接口没有开启', { status: 503, data });
-  if (body && (body.action === 'wall' ? data.wall !== body.on : data.changed !== true)) throw unknownResult();
-  if (!body && (!Array.isArray(data.messages) || !data.counts)) throw new ApiError('没有收到完整的留言数据');
   return data;
 }
 

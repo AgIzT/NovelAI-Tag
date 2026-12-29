@@ -12,13 +12,11 @@ import * as v2 from '../functions/api/admin/v2/[[path]].js';
 import * as feedback from '../functions/api/admin/feedback.js';
 import * as decide from '../functions/api/admin/feedback-decide.js';
 import * as removeFeedback from '../functions/api/admin/feedback-delete.js';
-import * as birthday from '../functions/api/admin/birthday-messages.js';
 
-const EXTRA = await readMigrations('0006_birthday_wishes.sql', '0007_birthday_messages.sql', '0010_admin_ops.sql',
-  '0013_community_public_sync.sql');
+const EXTRA = await readMigrations('0010_admin_ops.sql', '0013_community_public_sync.sql');
 const KEY = 'community/community.json';
 const ID = 'a0000001', NEXT = 'a0000002', FB = 'f0000001';
-const paths = new Map([[old, 'community'], [v2, 'v2'], [feedback, 'feedback'], [decide, 'feedback-decide'], [birthday, 'birthday-messages']]);
+const paths = new Map([[old, 'community'], [v2, 'v2'], [feedback, 'feedback'], [decide, 'feedback-decide']]);
 
 function fixture(t, mode = 'd1') {
   const db = storeDb(mode, EXTRA);
@@ -178,7 +176,7 @@ test('维护时重试已处理的反馈或已封存的墓碑也不能重写旧�
   assert.deepEqual(operations(env), []);
 });
 
-test('仍在用的共用接口能读取受保护图片、入典清单、跨组反馈回执和生日留言', async t => {
+test('仍在用的共用接口能读取受保护图片、入典清单和跨组反馈回执', async t => {
   const env = fixture(t);
   const item = await seed(env, 'approved');
   const key = item.record.images[0].key;
@@ -195,5 +193,4 @@ test('仍在用的共用接口能读取受保护图片、入典清单、跨组�
   const receipt = await call(env, feedback, '?id=' + FB);
   assert.deepEqual([receipt.item.status, receipt.item.editVersion, receipt.publicSynced], ['resolved', saved.item.editVersion, true]);
   assert.equal((await call(env, decide, '', form)).item.editVersion, receipt.item.editVersion);
-  assert.equal((await call(env, birthday, '')).enabled, true);
 });

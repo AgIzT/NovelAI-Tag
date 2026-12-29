@@ -138,7 +138,6 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--rul
 [data-page=plaza] .main,[data-page=review] .main:has(.grid){background:var(--card)}
 [data-page=plaza] #page,[data-page=review] #page,[data-page=feedback] #page,[data-page=ai] #page{padding-top:12px}
 [data-page=overview] #page,[data-page=settings] #page,[data-page=accounts] #page{max-width:1600px}
-[data-page=birthday] #page{max-width:1200px}
 
 /* 全局搜索和回执 */
 .search{position:relative;width:clamp(235px,24vw,340px);margin-right:6px}
@@ -170,7 +169,7 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--rul
 .save-row small{font-size:12px;color:var(--danger-text);overflow-wrap:anywhere}
 
 /* ===== 总览 ===== */
-.todo-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:20px}
+.todo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:20px}
 .todo{display:flex;flex-direction:column;gap:6px;padding:17px 20px;text-align:left;border:1px solid var(--rule);border-radius:var(--r-card);
   background:var(--card);box-shadow:var(--soft-shadow);--ui-press-scale:.985}
 .todo:hover{border-color:color-mix(in srgb,var(--accent) 40%,var(--rule))}
@@ -411,19 +410,6 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--rul
 .progress .sep{width:1px;margin:0 4px;background:var(--line)}
 .progress-desc{margin:6px 0 0;font-size:12px;color:var(--muted)}
 
-/* ===== 生日留言 ===== */
-.msg{display:flex;gap:12px;align-items:center;padding:16px 4px;border-bottom:1px solid var(--line)}
-.msg:last-child{border-bottom:0}
-.msg div{flex:1;min-width:0}
-.msg p{margin:0 0 2px;font-size:15px;overflow-wrap:anywhere}
-.msg small{color:var(--muted);font-size:12px}
-.msg .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-.switch{display:inline-flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
-.switch input{appearance:none;width:38px;height:22px;border-radius:999px;background:var(--line);position:relative;cursor:pointer;transition:background var(--dur-short) var(--ease-out)}
-.switch input::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform var(--dur-short) var(--ease-spring)}
-.switch input:checked{background:var(--accent)}
-.switch input:checked::after{transform:translateX(16px)}
-
 /* ===== 账号 ===== */
 .acc-table{overflow-x:auto}
 .acc-table .tbl{min-width:570px}
@@ -548,6 +534,7 @@ body:has(.pick-bar,.review-actions,.batchbar) .toast{bottom:120px}
 }
 @media (max-width:960px){
   .todo-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .todo:first-child{grid-column:1/-1}
   .todo{padding:13px 16px;display:grid;grid-template-columns:minmax(0,1fr) auto}
   .todo strong{grid-column:2;grid-row:1/3;align-self:center;font-size:26px}
   .inbox{grid-template-columns:minmax(0,1fr)}
@@ -589,13 +576,8 @@ body:has(.pick-bar,.review-actions,.batchbar) .toast{bottom:120px}
   .ov-stats .card-head{flex-wrap:wrap}
   .ov-stats .card-head .muted{font-size:12px}
   .toolbar{gap:8px;margin-bottom:14px}
-  .birthday-head{align-items:baseline}
-  .birthday-head .grow{display:none}
-  .birthday-head .switch{margin-left:auto}
   .shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
-  .birthday-head,.two .card-head{flex-wrap:wrap}
-  .birthday-head .switch{flex:none;min-height:38px}
-  .msg{flex-wrap:wrap}
+  .two .card-head{flex-wrap:wrap}
   .acc-card{flex-wrap:wrap}
   .acc-card div{flex-basis:170px;overflow-wrap:anywhere}
   .acc-table .tbl,.acc-table tbody{display:block;min-width:0}
@@ -614,8 +596,6 @@ body:has(.pick-bar,.review-actions,.batchbar) .toast{bottom:120px}
   .acc-list td:nth-child(4)::before{content:"注册于 "}
   .acc-list td:nth-child(5)::before{content:"投稿 "}
   .entry-pick .row>*{min-width:0}
-  .msg div{flex-basis:210px}
-  .msg .acts{justify-content:flex-start}
   .batchbar{gap:6px;padding:10px}
   /* 手机上审核按钮固定在屏幕底部，看图时也能直接点 */
   .review-actions{position:fixed;left:0;right:0;bottom:0;z-index:15;max-height:80vh;max-height:80dvh;overflow:auto;
@@ -680,7 +660,6 @@ body:has(.pick-bar,.review-actions,.batchbar) .toast{bottom:120px}
   .review-toolbar [data-filter=mod]{flex:1 1 45%}
   .review-toolbar .btn:has(.icon){flex-basis:100%}
   .review-toolbar .btn{font-size:13px}
-  .birthday-head .tabs{gap:6px 12px}
   .ai-row{gap:12px;padding:12px}
   .ai-act{flex-wrap:wrap}
   .ai-head{overflow-wrap:anywhere}

@@ -5,7 +5,6 @@
    - 只挪显示列表，不改 entries：目录树按 entries 顺序现算，挪数据会把那位画师所在的整组顶到目录最前。
    决策见本地私有文档 docs/decisions/今日画师.md。 */
 
-import { BIRTHDAY_PREVIEW_PARAM } from './birthday.js';
 import { artistOf, artistNameOf, specimenSourceKey, styleActive, styleBookEntry } from './artist-style.js';
 
 export const FEATURED_CODEX_ID = 'artist_nai5_personal';
@@ -98,12 +97,11 @@ export function featuredArtistName(entry) {
   return String(entry?.tags || '').split(',')[0].trim().replace(/^artist:/, '');
 }
 
-/** 等启动流程选定首书再显示名字行。空地址的目标由书目和生日规则决定。 */
+/** 等启动流程选定首书再显示名字行。空地址的目标由书目决定。 */
 export function isPlainFeaturedVisit(initialId, loc = globalThis.location) {
   if (initialId !== FEATURED_CODEX_ID || !/^\/(index\.html)?$/.test(loc.pathname)) return false;
   if (/(^|[#&])entry=/.test(loc.hash)) return false;
   for (const [key, value] of new URLSearchParams(loc.search)) {
-    if (key === BIRTHDAY_PREVIEW_PARAM) continue;
     if ((key !== 'c' && key !== 'codex') || value !== FEATURED_CODEX_ID) return false;
   }
   return true;

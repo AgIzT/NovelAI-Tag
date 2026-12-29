@@ -48,14 +48,12 @@ export function headFitsVisit(loc = globalThis.location, historyState = null) {
   return !(Number(historyState?.scrollY) > 0);
 }
 
-/* 点名的书、生日书、书目标记的默认书依次优先；首选都不可用时沿用书目顺序。 */
-export function pickInitialCodex({ codexes, requested = '', birthdayId = '', isLocked = () => false }) {
+/* 点名的书、书目标记的默认书依次优先；首选都不可用时沿用书目顺序。 */
+export function pickInitialCodex({ codexes, requested = '', isLocked = () => false }) {
   const list = Array.isArray(codexes) ? codexes : [];
   const find = id => (id ? list.find(codex => codexMatches(codex, id)) : undefined);
   const requestedMeta = find(requested);
   if (requestedMeta && !isLocked(requestedMeta)) return requestedMeta;
-  const birthdayMeta = find(birthdayId);
-  if (birthdayMeta && !isLocked(birthdayMeta)) return birthdayMeta;
   const defaultMeta = list.find(codex => codex?.isDefault === true && !isLocked(codex));
   return defaultMeta || list.find(codex => !isLocked(codex)) || list[0] || null;
 }

@@ -80,10 +80,6 @@ export function revealWhenStylesReady(node, readyCheck, loadFn, revealed) {
   });
 }
 
-export const isBirthdayStylesReady = () => isStylesheetReady('birthdayStyles', 'assets/birthday.css');
-export const loadBirthdayStyles = () =>
-  loadStylesheet('birthdayStyles', new URL('../birthday.css', import.meta.url).href, 'assets/birthday.css');
-
 export const isTagRelayStylesReady = () => isStylesheetReady('tagRelayStyles', 'assets/tag-relay.css');
 export const loadTagRelayStyles = () =>
   loadStylesheet('tagRelayStyles', new URL('../tag-relay.css', import.meta.url).href, 'assets/tag-relay.css');

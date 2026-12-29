@@ -1,5 +1,5 @@
 // 给本机预览 houtai（wrangler pages dev，见工作区 .claude/launch.json）灌一套合成的后台演示数据：
-// 各状态投稿（代码画的 PNG）、八档进度的反馈、几个账号（含注销中）、已关联与未关联的稿、生日留言、喜欢、机审心跳、征集话题。
+// 各状态投稿（代码画的 PNG）、八档进度的反馈、几个账号（含注销中）、已关联与未关联的稿、喜欢、机审心跳、征集话题。
 // 最后把存储开关拨到 d1，新后台才能用。全部是编出来的数据，不读任何正式数据。
 //
 // 只连本机：getPlatformProxy 的 remoteBindings 写死为 false，数据写进 worktree 的 .wrangler/state（pages dev 的 --persist-to）。
@@ -16,7 +16,6 @@ import { deflateSync, crc32 } from 'node:zlib';
 import { importStatements, setStoreMode } from '../functions/_store.js';
 import { rebuildCommunity } from '../functions/_lib.js';
 import { emailHash, maskEmail } from '../functions/_account.js';
-import { wishWindow } from '../functions/_birthday_wishes.js';
 import { MODERATION_SETTINGS_KEY, MODERATION_HEARTBEAT_KEY } from '../functions/_community-moderation.js';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -242,7 +241,7 @@ async function main() {
     const existing = await db.prepare('SELECT COUNT(*) AS n FROM submissions').first('n');
     if (existing && !reset) fail(`本地库里已有 ${existing} 篇投稿；要清空重灌就加 --reset`);
     if (reset) {
-      await db.batch(['submissions', 'submission_images', 'feedback', 'admin_ops', 'engagement_stats', 'engagement_events', 'engagements', 'birthday_messages']
+      await db.batch(['submissions', 'submission_images', 'feedback', 'admin_ops', 'engagement_stats', 'engagement_events', 'engagements']
         .map(table => db.prepare(`DELETE FROM ${table}`)));
       await users.batch(['submission_owners', 'account_deletions', 'account_numbers', 'sessions', 'users']
         .map(table => users.prepare(`DELETE FROM ${table}`)));
@@ -312,17 +311,6 @@ async function main() {
     });
     await db.batch(events);
 
-    // 生日留言（当年）
-    const year = String(wishWindow(now).year);
-    const wishes = [['所长生日快乐！谢谢整理了这么多法典。', 'pending', H], ['祝所长新的一岁天天出好图～', 'pending', 2 * H],
-      ['生日快乐，顺便问一下 V5 什么时候出新画师', 'held', 5 * H], ['生日快乐！', 'approved', D], ['所长辛苦了，生日快乐', 'approved', D + 2 * H],
-      ['加群领资源', 'rejected', 2 * D]];
-    for (const [body, status, ago] of wishes) {
-      await db.prepare(`INSERT INTO birthday_messages (id, year, body, name, body_key, status, created_at, decided_at, decided_by)
-        VALUES (?, ?, ?, '', ?, ?, ?, ?, ?)`).bind(crypto.randomUUID(), year, body, body.replace(/[\s\p{P}]/gu, '').toLowerCase(), status,
-        now - ago, status === 'pending' ? null : now - ago + 60e3, status === 'pending' ? null : 'agent').run();
-    }
-
     // 机审「只给建议」、两分钟前的心跳；本期征集话题
     await env.STRINGS_BUCKET.put(MODERATION_SETTINGS_KEY, JSON.stringify({ mode: 'shadow', updatedAt: now - 3 * D, by: 'admin', note: '', revision: crypto.randomUUID() }));
     await env.STRINGS_BUCKET.put(MODERATION_HEARTBEAT_KEY, JSON.stringify({ at: now - 2 * 60e3, runner: 'demo-runner', model: 'demo-model', policy: 'v2', protocol: 2, available: true }));
@@ -331,7 +319,7 @@ async function main() {
     await setStoreMode(env, 'd1');
     await rebuildCommunity({ ...env, STRINGS_PUBLIC_BASE: '/r2' });
     console.log(JSON.stringify({ submissions: list.length, images: imageCount, feedback: fbs.length, accounts: people.length,
-      owners: owners.length, wishes: wishes.length, storeMode: 'd1' }));
+      owners: owners.length, storeMode: 'd1' }));
   } finally {
     await proxy.dispose();
   }

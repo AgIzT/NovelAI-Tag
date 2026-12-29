@@ -26,8 +26,6 @@ import { onRequestPost as workStats } from '../functions/api/community-work-stat
 import * as siteMetrics from '../functions/api/site-metrics.js';
 import * as moderation from '../functions/api/admin/community/[[path]].js';
 import { applyApprovedEdit } from '../functions/_community-amendment.js';
-import * as birthdayMessages from '../functions/api/admin/birthday-messages.js';
-import { wishWindow } from '../functions/_birthday_wishes.js';
 import * as adminV2 from '../functions/api/admin/v2/[[path]].js';
 import * as machineReview from '../functions/api/moderate/community/[[path]].js';
 import * as likes from '../functions/api/community-likes/[id].js';
@@ -560,18 +558,6 @@ async function seedPicks(now) {
 }
 
 // 在演示库里写入各状态样本，不占用投稿或反馈的测试限额。
-async function seedBirthday(now) {
-  const { year } = wishWindow(now);
-  const insert = env.COMMUNITY_DB.prepare(`INSERT INTO birthday_messages
-    (id, year, body, name, body_key, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`);
-  const messages = [
-    ['pending', '祝所长生日快乐！'], ['held', '新的一岁也要好好休息。'],
-    ['approved', '谢谢维护图鉴，生日快乐。'], ['rejected', '退回示例留言'], ['hidden', '隐藏示例留言'],
-  ];
-  await env.COMMUNITY_DB.batch(messages.map(([status, body], i) => insert.bind(
-    'c0de0005-0000-4000-8000-' + String(i + 1).padStart(12, '0'), year, body, '演示用户', body, status, now - (i + 1) * 60000)));
-}
-
 async function seedFeedback(now) {
   const samples = [
     ['pending', 'unread', 'suggestion', '能不能给收藏夹加一个按最近使用排序的选项？'],
@@ -617,10 +603,7 @@ if (adminPreview) await seedAiResults(now);
 if (adminPreview) await seedMergeDemo(now);
 if (mergeDemo) await seedMultiImageMergeDemo(now);
 if (picksDemo) await seedPicks(now);
-if (feedbackPreview) {
-  await seedFeedback(now);
-  await seedBirthday(now);
-}
+if (feedbackPreview) await seedFeedback(now);
 await rebuildCommunity(env);
 const previewMeta = {id:'hub-demo-artist',title:'雨夜光影 · dairi',tags:'artist:dairi, rain, cityscape',
   negative:'lowres',rating:'safe',path:['场景'],image:'demo.jpg',original:'return.png',imageWidth:600,imageHeight:850};
@@ -684,10 +667,6 @@ async function dispatch(context) {
     context.params.path = pathname.split('/').slice(4);
     if (method==='GET') return moderation.onRequestGet(context);
     if (method==='POST') return moderation.onRequestPost(context);
-  }
-  if (adminPreview && pathname === '/api/admin/birthday-messages') {
-    if (method === 'GET') return birthdayMessages.onRequestGet(context);
-    if (method === 'POST') return birthdayMessages.onRequestPost(context);
   }
   if (adminPreview && /^\/api\/admin\/v2(?:\/|$)/.test(pathname)) {
     context.params.path = pathname.split('/').slice(4);

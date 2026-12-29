@@ -5,7 +5,6 @@
    拿不准的情况一律不预热，任何失败都静默放弃，应用照旧自己取。 */
 import { prewarmDataFiles } from './data-source.js';
 import { STYLE_BOOK_ID, headDataPath, headFitsVisit, pickInitialCodex, requestedCodexFromLocation, waitForHead } from './app/initial-codex.js';
-import { isBirthday, BIRTHDAY_CODEX_ID } from './app/birthday.js';
 import { NSFW_STORAGE_KEY } from './app/state.js';
 
 // 关于资料可与书目同时下载，但不阻塞入口绑定和首张卡。
@@ -37,7 +36,6 @@ async function prewarmFirstScreen() {
   const meta = pickInitialCodex({
     codexes,
     requested,
-    birthdayId: isBirthday() ? BIRTHDAY_CODEX_ID : '',
     // 与 access.js 的 isCodexLocked 同一判断：成人书在未开分级时视为锁定
     isLocked: codex => Boolean(codex?.nsfw) && !allowNsfw(),
   });

@@ -18,18 +18,17 @@ import { setupFavoritesView } from './favorites-view.js';
 import { FAVORITES_CODEX_ID } from './fav-codex.js';
 import { captureAtlasRoute, configureAtlasHistory, hasActiveSearchRoute, initializeAtlasHistory, readUrlState } from './router.js';
 import { codexPickerTitle } from './view-render.js';
-import { setupCodexPicker, setupAbout, setupTreeSpy, codexCoverUrl, codexCoverStyle } from './codex-ui.js';
+import { setupCodexPicker, setupAbout, setupTreeSpy } from './codex-ui.js';
 import { supportsArtistStyles } from './artist-style.js';
 import { cardEntries } from './entry-links.js';
 import { bindArtistStyleUi } from './artist-style-ui.js';
 import { bindUI, applyDensity, setUiActions } from './ui.js';
 import { readPreference, writePreference } from './preferences-storage.js';
 import { maybeShowOnboarding } from './onboarding.js';
-import { startIntro, beginIntroReveal, markIntroDataReady, introSettled, setIntroFeatured, setIntroBirthdayCover } from './intro.js';
+import { startIntro, beginIntroReveal, markIntroDataReady, introSettled, setIntroFeatured } from './intro.js';
 import { setupPageGlow } from './page-glow.js';
 import { setupCardDepth } from './card-depth.js';
 import { isFeaturedEntry, featuredArtistName } from './featured.js';
-import { isBirthday, BIRTHDAY_CODEX_ID } from './birthday.js';
 import { pickInitialCodex, requestedCodexFromLocation } from './initial-codex.js';
 import { setupResumePrompt } from './resume-prompt.js';
 import { persistedHistoryState } from './browser-history.js';
@@ -101,13 +100,7 @@ export async function startAtlas({
     // 目录和收藏库都可能等很久，事件监听尚未装好。每个异步边界后先核对最新分级和屏蔽。
     readStartupAccess();
     state.codexes = codexes;
-    /* ⚠ 媒体域必须先就位：生日牌下一行就要拼封面地址。晚一步 baseUrl 还是空串，
-       本机照样回退到同源 images/ 能出图，线上 Pages 不托管 images/，那张图就是 404。 */
     state.media = { ...state.media, ...media };
-    if (isBirthday()) {
-      const cardMeta = codexes.find(c => c.id === BIRTHDAY_CODEX_ID);
-      setIntroBirthdayCover(cardMeta ? codexCoverUrl(cardMeta) : '', cardMeta ? codexCoverStyle(cardMeta) : '');
-    }
     // 仅在偏好为韩语、脚本比冷词表更早就绪时，和收藏初始化共用最多 120 ms 的缓冲。
     // 已就绪、明确失败和中文路径都不需要等满时间。目录和首书预热不依赖翻译。
     const ui = globalThis.__atlasUi;
@@ -184,12 +177,10 @@ async function openFirstView({
   // 深链打开虚拟视图时，底书还不是用户要看的列表。
   if (wantsFavorites || wantsSiteSearch) bootTiming?.('cancel');
   const initialMeta = findCodexMeta(route.codex);
-  // 所长生日那几天，没指定书的直接进站落到所长的书（birthday.js）；地址里写了书名的照旧。
   // 规则与首屏数据预热共用（initial-codex.js），两边必须选中同一本，否则预热白下一本书。
   const initialId = pickInitialCodex({
     codexes,
     requested: route.codex,
-    birthdayId: isBirthday() ? BIRTHDAY_CODEX_ID : '',
     isLocked: isCodexLocked,
   })?.id;
   if (initialMeta && isCodexLocked(initialMeta)) showNsfwLockedHint();

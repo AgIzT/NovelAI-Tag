@@ -7,14 +7,13 @@ const emit = defineEmits(['logout']);
 const groups = [
   ['', [['overview', '总览']]],
   ['作品', [['review', '投稿审核'], ['ai', '机审结果'], ['plaza', '精选管理', 'star']]],
-  ['社区', [['feedback', '反馈'], ['birthday', '生日留言'], ['accounts', '账号']]],
+  ['社区', [['feedback', '反馈'], ['accounts', '账号']]],
 ];
 const counts = computed(() => {
   const o = D.overview;
   return {
     review: (o?.submissions.counts.pending || 0) + (o?.submissions.amendments || 0),
     feedback: o?.feedback.unread || 0,
-    birthday: o?.birthday.counts.held || 0,
     plaza: S.picks.size,
   };
 });

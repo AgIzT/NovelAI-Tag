@@ -19,14 +19,12 @@ export const FB_TABS = { pending: '进行中', resolved: '已完成', ignored: '
 // 早期反馈没有进度字段，按所在分组补一个。
 export const progressOf = item => (PROGRESS[item?.progressStatus] ? item.progressStatus
   : { resolved: 'completed', ignored: 'declined' }[item?.status] || 'unread');
-export const WISH = { pending: '待审', held: '待你定', approved: '已通过', rejected: '已退回', hidden: '已隐藏' };
-export const WISH_ACTION = { approved: 'approve', held: 'hold', rejected: 'reject', hidden: 'hide' };
 export const PAGE_SIZE = 60;
 
 const initialState = () => ({
   page: 'overview', reviewTab: 'pending', reviewMode: 'grid', cursor: 0, imgIndex: 0, rejectOpen: false, rejectReason: '',
   filter: { cat: '', nsfw: '', mod: '' }, selected: new Set(), drawerId: null, drawerDraft: null,
-  fbTab: 'pending', fbId: null, fbDraft: null, wishTab: 'pending', accountQ: '', accountUid: '', accountMiss: '',
+  fbTab: 'pending', fbId: null, fbDraft: null, accountQ: '', accountUid: '', accountMiss: '',
   queue: [],
   plaza: { flag: '', sort: 'published', nsfw: '', category: '', q: '', offset: 0 },
   picks: new Map(),       // id → { featured, error }，保存前不改已公开的记录
@@ -44,7 +42,6 @@ const initialData = () => ({
   fbCounts: null,
   accounts: null,         // 账号页的全部账号 { q, items, total, nextOffset, loading, error }
   account: null,          // 账号页正在看的 { account, submissions }
-  birthday: null,
   plaza: null,            // 当前一页作品、分组计数和征集话题
   settings: null,         // { moderation, ops }
 });

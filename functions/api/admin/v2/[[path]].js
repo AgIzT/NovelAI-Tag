@@ -1,7 +1,7 @@
 'use strict';
 
 // 新后台接口（site/admin.html）。只在存储开关为 d1 时可用：r2 / freeze 下回 409，页面提示继续用旧后台。
-// 反馈保存与删除、生日留言、受保护图片、待入典导出仍走旧接口（/api/admin/feedback-*、birthday-messages、community/asset、community/nominations）。
+// 反馈保存与删除、受保护图片、待入典导出仍走旧接口（/api/admin/feedback-*、community/asset、community/nominations）。
 
 import { json, err, requireAdmin, requireStorage, cleanLine, toAdminEntry } from '../../../_lib.js';
 import { previewMerge, mergeSubmissions, splitSubmission } from '../../../_community-merge.js';

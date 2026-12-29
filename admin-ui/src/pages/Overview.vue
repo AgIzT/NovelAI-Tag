@@ -11,19 +11,16 @@ import PickPreview from './PickPreview.vue';
 
 const { overview: o, categories, maxCat, trend, maxLike, recent, readLatest, loading, error } = useOverview();
 const stats = computed(() => o.value.submissions);
-const wishes = computed(() => o.value.birthday.counts);
 const top = computed(() => (o.value.likes.top || []).slice(0, 5));
 const preview = ref('');
 const tasks = computed(() => [
   ['review', '待审投稿', stats.value.counts.pending, '转人工 ' + stats.value.hold + ' · 修改待审 ' + stats.value.amendments],
   ['ai', '近 7 天机审退回', stats.value.aiRejectedWeek || 0, '机审 · ' + (MODERATION_MODES[o.value.moderation.mode] || o.value.moderation.mode)],
   ['feedback', '未读反馈', o.value.feedback.unread, '进行中 ' + o.value.feedback.pending + ' 条'],
-  ['birthday', '留言待你定', wishes.value.held, '待审 ' + wishes.value.pending + ' 条'],
 ]);
 
 function openTask(key) {
   if (key === 'review') return openReviewTab(!stats.value.counts.pending && stats.value.amendments ? 'amend' : 'pending');
-  if (key === 'birthday') S.wishTab = wishes.value.held ? 'held' : 'pending';
   if (key === 'ai') { S.aiView = 'reject'; S.aiRange = 'week'; }
   if (key === 'feedback') S.fbTab = 'pending';
   bus.go(key);
