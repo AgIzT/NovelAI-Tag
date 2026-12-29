@@ -85,6 +85,53 @@ class AssembleTests(unittest.TestCase):
             imp.assemble(config, {}, parts, {'suozhang_r18': {'entries': []}})
 
 
+class ArtistVariantTests(unittest.TestCase):
+    """The same artist group, one copy with stray commas: only a registered, proven copy is dropped."""
+
+    def setUp(self):
+        self.upper = [card('NAI5时期：3', ARTIST, 'artist:a,year 2026,', negative='logo,'), card('甲', ['场景'], 'a,')]
+        self.lower = [card('NAI5时期：3', ARTIST, 'artist:a,,year 2026 ,', negative='logo,'), card('乙', ['场景'], 'b,')]
+        self.config = {'parts': {'N4.5-regular': {'half': None}, 'N5-regular': {'half': None},
+                                 'N5-upper': {'half': 'upper'}, 'N5-lower': {'half': 'lower'},
+                                 'N4.5-v1': {'half': 'upper'}}, 'duplicateBlocks': []}
+
+    def assemble(self, lower=None):
+        parts = {'N4.5-regular': [], 'N5-regular': [], 'N4.5-v1': [], 'N5-upper': self.upper, 'N5-lower': lower or self.lower}
+        with mock.patch.object(merge, 'KNOWN_SOURCE_TITLE_CORRECTIONS', ()):
+            return imp.assemble(self.config, {}, parts, {'suozhang_r18': {'entries': []}})
+
+    def test_registered_copy_is_dropped_and_first_volume_wins(self):
+        with self.assertRaises(ValueError):
+            self.assemble()
+        rows = imp.detect_artist_variants(['N5-upper', 'N5-lower'], {'N5-upper': self.upper, 'N5-lower': self.lower})
+        self.assertEqual([row['part'] for row in rows], ['N5-lower'])
+        self.config['artistVariants'] = rows
+        sources, _ = self.assemble()
+        self.assertEqual([e['tags'] for e in sources['suozhang_nai5_r18']], ['artist:a,year 2026,', 'a,', 'b,'])
+
+    def test_comma_before_the_closing_weight_mark_is_stray(self):
+        one, two = card('甲', ARTIST, '1.2::artist:a::,b,'), card('甲', ARTIST, '1.2::artist:a,::,b,')
+        self.assertTrue(imp.same_artist_prompt(one, two))
+        self.assertFalse(imp.same_artist_prompt(one, card('甲', ARTIST, '1.2::artist:a,b::,')))
+
+    def test_real_difference_is_neither_proposed_nor_accepted(self):
+        for tags, negative in (('artist:a,artist:b,year 2026,', 'logo,'), ('year 2026,artist:a,', 'logo,'),
+                               ('artist:a,,year 2026,', 'text,')):
+            lower = [card('NAI5时期：3', ARTIST, tags, negative=negative)]
+            self.config['artistVariants'] = []
+            self.assertEqual(imp.detect_artist_variants(['N5-upper', 'N5-lower'],
+                                                        {'N5-upper': self.upper, 'N5-lower': lower}), [])
+            self.config['artistVariants'] = [{'part': 'N5-lower', 'sha256': imp.artist_sha(lower[0]),
+                                              'sameAs': imp.artist_sha(self.upper[0])}]
+            with self.assertRaises(ValueError):
+                self.assemble(lower)
+
+    def test_stale_registration_stops(self):
+        self.config['artistVariants'] = [{'part': 'N5-lower', 'sha256': '0' * 64, 'sameAs': imp.artist_sha(self.upper[0])}]
+        with self.assertRaises(ValueError):
+            self.assemble([card('乙', ['场景'], 'b,')])
+
+
 class DuplicateBlockTests(unittest.TestCase):
     def rule(self, items=2):
         return {'drop': {'part': 'v2', 'pathSha256': imp.path_sha(['甲', '多人']), 'depth': 2},

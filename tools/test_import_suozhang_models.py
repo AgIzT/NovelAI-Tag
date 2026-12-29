@@ -82,6 +82,26 @@ class SuozhangModelTests(unittest.TestCase):
             self.assertNotIn('negative',entries[1])
             self.assertEqual(entries[2]['title'],'NAI4.5时期：2')
 
+    def test_negative_label_on_its_own_line_takes_the_next_line(self):
+        doc=document('编纂者常用画师组')
+        for text in ('NAI5时期','1，artist:sample,','year 2026,','负面提示词：','2::3d,watermark::,logo,',
+                     '2，artist:next,','负面提示词：text,','3，artist:last,','NAI4.5时期：','1，artist:old,'):
+            doc.add_paragraph(text)
+        for model in ('N4.5','N5'):
+            entries=convert.parse_standard_docx_items(doc,suozhang_model=model)
+            self.assertEqual([e['tags'] for e in entries],
+                             ['artist:sample,\nyear 2026,','artist:next,','artist:last,','artist:old,'])
+            self.assertEqual([e.get('negative') for e in entries],['2::3d,watermark::,logo,','text,',None,None])
+
+    def test_negative_label_without_body_or_with_extra_line_stops(self):
+        for lines in (('1，artist:a,','负面提示词：','2，artist:b,'),
+                      ('1，artist:a,','负面提示词：','NAI4.5时期：'),
+                      ('1，artist:a,','负面提示词：','logo,','watermark,')):
+            doc=document('编纂者常用画师组')
+            for text in ('NAI5时期',*lines):doc.add_paragraph(text)
+            with self.assertRaises(ValueError):
+                convert.parse_standard_docx_items(doc,suozhang_model='N5')
+
     def test_negative_is_part_of_match_and_replay(self):
         old={'id':'demo-0001','path':['画风'],'title':'示例','tags':'artist:sample,','negative':'logo,','image':'old.jpg'}
         new={**old,'negative':'watermark,'}

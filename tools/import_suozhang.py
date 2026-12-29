@@ -596,6 +596,64 @@ def drop_duplicate_block(raw_drop, raw_keep, entries, rule):
     return [e for e in entries if id(e) not in remove]
 
 
+def artist_sha(entry):
+    """One hash of an artist card, negative included, for ``artistVariants``."""
+    return sha256_text(json.dumps([match.norm_title(entry), list(match.norm_path(entry)), body(entry)], ensure_ascii=False))
+
+
+def same_artist_prompt(one, two):
+    """Same tags in the same order; only blanks and stray commas may differ."""
+    def tokens(value):
+        out = []
+        for part in re.split(r'[,\n]', match.norm_tags_value(value)):
+            if part.strip() == '::' and out:  # 「tag,::」: a stray comma before the closing mark
+                out[-1] += '::'
+            elif part.strip():
+                out.append(part.strip())
+        return out
+
+    return (match.norm_title(one) == match.norm_title(two) and match.norm_path(one) == match.norm_path(two)
+            and not one.get('characterPrompts') and not two.get('characterPrompts')
+            and all(tokens(one.get(field, '')) == tokens(two.get(field, '')) for field in ('tags', 'negative')))
+
+
+def detect_artist_variants(keys, parts):
+    """Artist cards of later volumes that are the first volume's card with stray commas or blanks."""
+    first = [e for e in parts[keys[0]] if special(e) == 'artist']
+    known = {merge.fingerprint(e) for e in first}
+    rows = []
+    for key in keys[1:]:
+        for entry in parts[key]:
+            if special(entry) != 'artist' or merge.fingerprint(entry) in known:
+                continue
+            twins = {artist_sha(e): e for e in first if same_artist_prompt(e, entry)}
+            if len(twins) == 1:
+                rows.append({'part': key, 'sha256': artist_sha(entry), 'sameAs': next(iter(twins)),
+                             'note': f'{keys[0]} 同一组画师，只差空格或连续逗号'})
+    return rows
+
+
+def artist_counts(key, entries, first, rules):
+    """Fingerprints of a volume's artist cards, registered variants counted as the card they repeat."""
+    originals = {artist_sha(e): e for e in first if special(e) == 'artist'}
+    registered = {rule['sha256']: rule['sameAs'] for rule in rules if rule['part'] == key}
+    counts, used = Counter(), set()
+    for entry in entries:
+        if special(entry) != 'artist':
+            continue
+        digest = artist_sha(entry)
+        if digest in registered:
+            twin = originals.get(registered[digest])
+            if twin is None or not same_artist_prompt(twin, entry):
+                raise ValueError(f'{key}: 登记的画师组「{entry["title"]}」和它对应的那组不是同一份，停下复核')
+            used.add(digest)
+            entry = twin
+        counts[merge.fingerprint(entry)] += 1
+    if set(registered) - used:
+        raise ValueError(f'{key}: artistVariants 里有对不上的登记，作者可能改了那组，核实后删掉')
+    return counts
+
+
 def assemble(config, loaded, parts, formal):
     sources, stats = {}, {}
     for book in BOOKS:
@@ -616,7 +674,7 @@ def assemble(config, loaded, parts, formal):
         oc_groups = [oc_signature(parts[first])]
         front = {}
         for key in keys[1:]:
-            artists = Counter(merge.fingerprint(e) for e in parts[key] if special(e) == 'artist')
+            artists = artist_counts(key, parts[key], parts[first], config.get('artistVariants', []))
             if artists - first_artists:
                 raise ValueError(f'{key}: 重复的画师组不是 {first} 的精确子集')
             oc = oc_signature(parts[key])
@@ -1619,7 +1677,7 @@ def survey(source_dir, *, formal_dir=None, previous=None, out=None):
         'pathAliases': {}, 'proseParagraphs': prose, 'titleParagraphs': titles, 'translationParagraphs': translations,
         'joinedTitles': joined,
         'foodEmojiParagraph': emoji,
-        'duplicateBlocks': [], 'styleCollections': [], 'removals': {}, 'newOverrides': {},
+        'duplicateBlocks': [], 'artistVariants': [], 'styleCollections': [], 'removals': {}, 'newOverrides': {},
         'manualMatches': {}, 'acceptedDrift': {}, 'sourceSplits': [], 'specialChapters': chapters,
         'expected': {}, 'decisions': [],
     }
@@ -1672,6 +1730,15 @@ def survey(source_dir, *, formal_dir=None, previous=None, out=None):
             decisions.append(f"{book}: {rule['drop']['part']}「{' / '.join(rule['_dropPath'])}」与 "
                              f"{rule['keep']['part']}「{' / '.join(rule['_keepPath'])}」逐字相同共 {rule['rawItems']} 项；"
                              f"草稿保留旧数据所在位置（旧条目 {rule['_keepFormalEntries']} 对 {rule['_dropFormalEntries']}）——需维护者确认")
+        if book not in REGULAR_BOOKS:
+            variants = detect_artist_variants(keys, first_pass)
+            draft['artistVariants'].extend(variants)
+            if variants:
+                named = '、'.join(f"{row['part']} {entry['title']}" for row in variants
+                                 for entry in first_pass[row['part']] if special(entry) == 'artist'
+                                 and artist_sha(entry) == row['sha256'])
+                decisions.append(f'{book}: {len(variants)} 组画师和 {keys[0]} 逐 tag 相同，只差空格或连续逗号（{named}）；'
+                                 f'草稿按同一份处理，保留 {keys[0]} 的写法——需维护者确认')
     del first_pass
 
     # Pass 2: a real build of the draft. Removals and NEW gaps are read off a

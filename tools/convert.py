@@ -745,6 +745,7 @@ def parse_standard_docx_items(doc, *, suozhang_model=None, kind_overrides=None,
     entries, cur = [], None
     compiler_oc_counts = defaultdict(int)
     artist_title = ""
+    artist_negative_open = False
     seen_toc = False
     kind_overrides = kind_overrides or {}
     text_overrides = text_overrides or {}
@@ -770,6 +771,16 @@ def parse_standard_docx_items(doc, *, suozhang_model=None, kind_overrides=None,
             continue
         for line_index, t in enumerate(lines):
             if suozhang_model and path_now[-1:] == ["编纂者常用画师组"]:
+                if artist_negative_open:
+                    # The label sat on a line of its own (since 2026.12.29), so
+                    # this whole line is the group's negative, even when it
+                    # starts with a weight such as "2::".
+                    if (re.match(r"^NAI\d", t, re.I) or re.match(r"^负面提示词\s*[:：]", t)
+                            or strip_number_prefix(t)[0] is not None):
+                        raise ValueError("Artist negative label has no prompt under it")
+                    cur["negative"] = t
+                    artist_negative_open = False
+                    continue
                 if re.match(r"^NAI\d", t, re.I):
                     artist_title = t
                     cur = None
@@ -779,12 +790,15 @@ def parse_standard_docx_items(doc, *, suozhang_model=None, kind_overrides=None,
                     if cur is None or not cur.get("tags"):
                         raise ValueError("Artist negative prompt has no preceding positive group")
                     cur["negative"] = negative.group(1)
+                    artist_negative_open = not negative.group(1)
                     continue
                 if classify(t) == "tag":
                     number, body = strip_number_prefix(t)
                     # NAI5's unnumbered following lines continue its numbered
                     # group. Older periods retain their historical card labels.
                     nai5 = bool(re.match(r"^NAI5(?:时期|[：:]|$)", artist_title, re.I))
+                    if nai5 and number is None and cur is not None and cur.get("negative"):
+                        raise ValueError("Artist negative prompt runs over several lines")
                     if cur is None or number is not None or not nai5:
                         label = number or "1"
                         cur = {"title": artist_title if label == "1" else f"{artist_title.rstrip('：:')}：{label}",
