@@ -9,10 +9,20 @@
 .page-jump label:focus-within{outline:2px solid var(--accent)}
 .page-jump select{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
 .topic-trigger i{width:6px;height:6px;background:var(--ok);border-radius:50%}
-.gallery-query{position:relative;width:min(304px,30%)}
+.gallery-controls{container:gallery-controls / inline-size}
+.gallery-controls .grow{flex:none;margin-left:auto}
+.gallery-find{display:flex;align-items:center;gap:10px;flex:1;min-width:250px;max-width:416px}
+.gallery-query{position:relative;min-width:0;flex:1}
 .gallery-query .input{padding:0 10px 0 35px;font-size:13px;height:36px;background:var(--surface);border-color:var(--rule)}
 .gallery-query .input:focus{background:var(--card);border-color:var(--accent)}
+.gallery-original{padding-inline:11px;font-size:13px}
+.gallery-original[aria-pressed=true],.gallery-original[aria-pressed=true]:hover:not(:disabled){
+  color:var(--active-ink);background:var(--focus-fill);border-color:var(--accent)}
 .gallery-controls .select{min-width:108px}
+@container gallery-controls (max-width:650px){
+  .gallery-controls .gallery-find{flex-basis:100%;max-width:none}
+  .gallery-controls .select{flex:1}
+}
 .density button{width:32px;padding:0}
 .density .icon{width:16px;height:16px}
 .density .on .icon{color:var(--active-ink)}
@@ -36,6 +46,8 @@
 .art-title{display:block;width:100%;margin:10px 0 0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:1.5;
   text-align:left;font-size:14px;font-weight:600;color:var(--text)}
 .art-title:hover{color:var(--active-ink)}
+.art-title .pick-original,.change-image .pick-original{vertical-align:1px;margin-right:5px;padding:1px 5px;
+  min-height:0;font-size:11px;line-height:1.5;border-radius:5px}
 .art-meta{display:flex;align-items:center;gap:8px;min-width:0;margin-top:4px;font-size:12px;line-height:1.5;color:var(--quiet)}
 .art-meta>span,.change-image b,.change-image small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .art-meta small{display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-size:12px}
@@ -138,7 +150,7 @@ dialog.pick-preview{width:min(1120px,100vw - 56px);height:min(860px,100vh - 60px
   .page-jump{display:none}
   .gallery-controls .select{min-width:0;padding:0 6px}
   .gallery-controls .grow{display:none}
-  .gallery-query{flex:1;min-width:180px}
+  .gallery-find{max-width:none;min-width:218px;gap:8px}
   .gallery-head .tabs{gap:14px}
   .pick-bar{gap:6px}
   .pick-bar .btn{padding-inline:9px}
@@ -164,7 +176,6 @@ dialog.pick-preview{width:min(1120px,100vw - 56px);height:min(860px,100vh - 60px
   .preview-ops .pick-star.full{grid-column:2;grid-row:2;gap:4px;font-size:13px}
   .preview-ops .btn{grid-row:2;padding-inline:5px;gap:2px}
   .preview-ops .icon{height:16px;width:16px}
-  .gallery-query{min-width:150px}
 }
 @media(max-width:600px){
   .gallery-head .tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;flex:1}
@@ -178,7 +189,7 @@ dialog.pick-preview{width:min(1120px,100vw - 56px);height:min(860px,100vh - 60px
   .toolbar.gallery-head{padding-bottom:3px;gap:5px;margin-bottom:12px}
   .gallery-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:8px 5px}
   .gallery-controls .select{width:100%;height:34px;font-size:12px;padding-inline:1px}
-  .gallery-query{grid-column:1/-1;width:100%}
+  .gallery-find{grid-column:1/-1;min-width:0}
   .density button{width:25px}
   .density .icon{width:14px;height:14px}
   .gallery-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 11px}
@@ -186,6 +197,7 @@ dialog.pick-preview{width:min(1120px,100vw - 56px);height:min(860px,100vh - 60px
   .dense .art-meta{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   .dense .art-meta small{display:none}
   .dense .art-zone{font-size:10px}
+  .dense .art-title .pick-original{font-size:10px;margin-right:3px;padding-inline:3px}
   .art-title{font-size:13px;margin-top:7px}
   .art-meta{margin-top:2px}
   .pick-review{width:calc(100vw - 24px)}
@@ -206,7 +218,7 @@ dialog.pick-preview{width:min(1120px,100vw - 56px);height:min(860px,100vh - 60px
   .dense .art-cover .pick-star::before{inset:-6px}
   .density button{min-width:28px}
   .gallery-controls .select{height:38px}
-  .gallery-query .input{height:38px}
+  .gallery-query .input,.gallery-controls .gallery-original{height:38px}
   .preview-ops .btn{height:38px}
   .preview-original{height:38px}
   .preview-ops .pick-star.full{height:42px}

@@ -26,7 +26,7 @@ const initialState = () => ({
   filter: { cat: '', nsfw: '', mod: '' }, selected: new Set(), drawerId: null, drawerDraft: null,
   fbTab: 'pending', fbId: null, fbDraft: null, accountQ: '', accountUid: '', accountMiss: '',
   queue: [],
-  plaza: { flag: '', sort: 'published', nsfw: '', category: '', q: '', offset: 0 },
+  plaza: { flag: '', sort: 'published', nsfw: '', category: '', original: '', q: '', offset: 0 },
   picks: new Map(),       // id → { featured, error }，保存前不改已公开的记录
   aiView: 'reject', aiRange: 'week',
 });

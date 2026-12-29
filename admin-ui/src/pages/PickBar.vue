@@ -7,6 +7,7 @@ import Icon from '../shared/Icon.vue';
 import Modal from '../shared/Modal.vue';
 import Photo from '../shared/Photo.vue';
 import PickPreview from './PickPreview.vue';
+import PickOriginal from './PickOriginal.vue';
 
 const review = ref(false);
 const discard = ref(false);
@@ -52,7 +53,7 @@ function save() {
           <button v-if="item" class="change-image" @click="showPreview(id)">
             <Photo :image="cover(item)" />
             <span class="art-change"><Icon :name="group.featured ? 'plus' : 'minus'" />{{ group.label }}</span>
-            <b :title="item.title">{{ item.title }}</b>
+            <b :title="item.title"><PickOriginal :item="item" />{{ item.title }}</b>
           </button>
           <div class="change-line">
             <small v-if="item">{{ byline(item) }}</small>

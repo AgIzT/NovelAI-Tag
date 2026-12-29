@@ -8,6 +8,7 @@ import { open as edit } from './drawer.js';
 import Icon from '../shared/Icon.vue';
 import Photo from '../shared/Photo.vue';
 import PickButton from './PickButton.vue';
+import PickOriginal from './PickOriginal.vue';
 import PickPreview from './PickPreview.vue';
 import TopicDialog from './TopicDialog.vue';
 
@@ -43,7 +44,7 @@ function schedule() {
   timer = setTimeout(search, 280);
 }
 function reset() {
-  term.value = filter.flag = filter.nsfw = filter.category = '';
+  term.value = filter.flag = filter.nsfw = filter.category = filter.original = '';
   search();
 }
 async function turn(step, fromPreview = false) {
@@ -97,11 +98,17 @@ onBeforeUnmount(() => clearTimeout(timer));
       </button>
     </div>
     <div class="toolbar gallery-controls">
-      <label class="gallery-query">
-        <Icon name="search" />
-        <input type="search" class="input" maxlength="80" v-model="term" placeholder="搜索作品、标签或提示词" aria-label="搜索公开作品"
-               @input="!$event.isComposing && schedule()" @keydown.enter="!$event.isComposing && search()">
-      </label>
+      <div class="gallery-find">
+        <label class="gallery-query">
+          <Icon name="search" />
+          <input type="search" class="input" maxlength="80" v-model="term" placeholder="搜索作品、标签或提示词" aria-label="搜索公开作品"
+                 @input="!$event.isComposing && schedule()" @keydown.enter="!$event.isComposing && search()">
+        </label>
+        <button class="btn ui-press gallery-original" type="button" :aria-pressed="!!filter.original"
+                title="套图须每张都含已验证的生成参数" @click="filter.original = filter.original ? '' : '1'; search()">
+          <Icon :name="filter.original ? 'check' : 'image'" />仅看原图
+        </button>
+      </div>
       <select class="select" v-model="filter.category" aria-label="作品分类" @change="search">
         <option value="">全部分类</option><option v-for="cat in CATS" :key="cat">{{ cat }}</option>
       </select>
@@ -128,7 +135,7 @@ onBeforeUnmount(() => clearTimeout(timer));
     </div>
     <div v-else-if="p.loaded && !items.length" class="card empty">
       <Icon name="image" /><p>{{ filter.flag === 'featured' && !p.groups.featured ? '还没有符合条件的精选作品。' : '没有符合条件的作品。' }}</p>
-      <button v-if="filter.flag || filter.q || filter.category || filter.nsfw" class="btn ui-press" @click="reset">查看全部作品</button>
+      <button v-if="filter.flag || filter.q || filter.category || filter.nsfw || filter.original" class="btn ui-press" @click="reset">查看全部作品</button>
     </div>
     <div v-else-if="p.loaded" class="gallery-grid" ref="grid" :class="{dense: compact}" :aria-busy="p.loading">
       <article v-for="s in items" :key="s.id" class="artwork" :class="{changed: S.picks.has(s.id), removing: S.picks.get(s.id)?.featured === false}">
@@ -141,7 +148,9 @@ onBeforeUnmount(() => clearTimeout(timer));
           </button>
           <PickButton :item="s" />
         </div>
-        <button class="art-title" :data-open="s.id" :title="s.title + ' · 编辑投稿'" @click="edit(s.id)">{{ s.title || '未命名作品' }}</button>
+        <button class="art-title" :data-open="s.id" :title="s.title + ' · 编辑投稿'" @click="edit(s.id)">
+          <PickOriginal :item="s" />{{ s.title || '未命名作品' }}
+        </button>
         <div class="art-meta">
           <span :title="byline(s) + ' · ' + catOf(s) + ' · ' + when(s.publishedAt || s.createdAt)">{{ byline(s) }} · {{ catOf(s) }}</span>
           <small v-if="p.likes[s.id] != null" :title="p.likes[s.id] + ' 人喜欢'"><Icon name="heart" />{{ p.likes[s.id] }}</small>

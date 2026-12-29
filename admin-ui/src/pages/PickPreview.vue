@@ -2,9 +2,10 @@
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { S, sub, catOf } from '../state.js';
 import { byline, day } from '../ui.js';
-import { openOriginal } from '../media.js';
+import { imageFileLabel, openOriginal } from '../media.js';
 import { promptsFor } from './parts.js';
 import { stage } from './picks.js';
+import PickOriginal from './PickOriginal.vue';
 import { open as edit } from './drawer.js';
 import Photo from '../shared/Photo.vue';
 import PickButton from './PickButton.vue';
@@ -75,7 +76,7 @@ function keydown(event) {
         <div class="preview-image">
           <Photo :image="image" :key="item.id + ':' + index" eager />
           <button v-if="image?.file" class="preview-original ui-press" @click="openOriginal(image, item.title)">
-            <Icon name="external" />原图
+            <Icon name="external" />{{ imageFileLabel(image) }}
           </button>
         </div>
         <div v-if="item.images.length > 1" class="thumbs" ref="strip">
@@ -93,6 +94,7 @@ function keydown(event) {
           <div class="meta">{{ byline(item) }} · {{ day(item.publishedAt || item.createdAt) }}</div>
           <div class="chips">
             <span v-if="item.nsfw" class="chip red">NSFW</span>
+            <PickOriginal :item="item" />
             <span class="chip">{{ catOf(item) }}</span>
             <span v-if="image?.model || item.model" class="chip">{{ image?.model || item.model }}</span>
             <span v-if="item.images.length > 1" class="chip">第 {{ index + 1 }} / {{ item.images.length }} 张</span>

@@ -204,6 +204,45 @@ try {
   assert.deepEqual((await gallery('sort=likes&offset=1')).likes, { [id('library')]: 0 });
   assert.equal((await gallery('sort=published', { ...env, COMMUNITY_LIKES_ENABLED: 'false' })).likes, undefined);
   assert.equal((await gallery('sort=unknown')).groups, undefined);
+
+  // 精选按整篇筛原图，标签计数与分页只统计符合条件的公开作品。
+  {
+    const target = { ...env, COMMUNITY_DB: storeDb('d1', EXTRA) };
+    const original = (extra = {}) => ({ key: 'sample.webp', origKey: 'source.png',
+      params: { source: 'NovelAI', via: 'text', verified: true, ...extra } });
+    const upload = { key: 'sample.webp', origKey: 'source.png', model: 'NAI v5', modelBy: 'author' };
+    const rows = [
+      ['原图单张', [original()], { featured: true }],
+      ['原图套图', [original({ via: 'stealth', derived: 'upscale' }), original({ via: 'exif', derived: 'inpaint' })], { nominate: true }],
+      ['另一分区', [original({ source: 'ComfyUI' })], { nsfw: true }],
+      ['混合套图', [original(), upload], { featured: true }],
+      ['封面为上传图', [upload, original()]],
+      ['待复检', [original({ via: 'stealth', verified: false })]],
+      ['已改动', [original({ tampered: true })]],
+      ['手填模型', [upload]],
+      ['无效标注', [original({ via: 'unknown' })]],
+      ['空套图', []],
+      ['已撤回', [original()], { withdrawnAt: t }],
+    ];
+    for (const [i, [title, images, fields]] of rows.entries()) {
+      const key = id('original-' + i);
+      const record = { id: key, title, images, status: 'approved', category: ['画风'], publishedAt: t + i, ...fields };
+      await target.COMMUNITY_DB.batch(importStatements(target, 'community', { id: key, status: 'approved', record, revision: 1 }));
+    }
+    const first = await gallery('sort=published&original=1&limit=1', target);
+    assert.deepEqual(first.groups, { all: 3, featured: 1, unfeatured: 2, nominate: 1 });
+    assert.equal(first.nextOffset, 1);
+    assert.equal(first.items[0].title, '另一分区');
+    const second = await gallery('sort=published&original=1&limit=1&offset=1', target);
+    assert.equal(second.items[0].title, '原图套图');
+    const scoped = await gallery('sort=likes&original=1&flag=unfeatured&nsfw=sfw&category=画风&q=原图', target);
+    assert.deepEqual(scoped.groups, { all: 2, featured: 1, unfeatured: 1, nominate: 1 });
+    assert.deepEqual(scoped.items.map(s => s.title), ['原图套图']);
+    assert.equal(scoped.nextOffset, null);
+    assert.equal((await gallery('sort=oldest&original=1&flag=featured', target)).items[0].title, '原图单张');
+    assert.equal((await gallery('sort=published&original=0', target)).total, rows.length - 1);
+    assert.equal((await gallery('original=1', target)).total, rows.length, '原图开关不改变普通审核列表');
+  }
   assert.equal((await ok('GET', 'submissions', { query: 'status=pending&sort=likes' })).groups, undefined);
   assert.equal((await call('GET', 'submissions', { query: 'status=nope' })).status, 400);
   assert.equal((await ok('GET', 'submission', { query: `id=${id('dup')}` })).item.duplicateImages[0].ids[0], id('knight'));

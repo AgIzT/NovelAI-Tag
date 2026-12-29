@@ -31,7 +31,8 @@ async page => {
   const sample = index => ({
     id:'pick-' + index, status:'approved', title:'测试图 ' + index, category:['画风'],
     featured:index === 1, nominate:index === 3, createdAt:Date.now() - index,
-    images:[1,2].map(n => ({ file:'/assets/favicon.svg?n=' + n, width:120, height:160, rawTag:'第' + n + '张' })),
+    images:[1,2].map(n => ({ file:'/assets/favicon.svg?n=' + n, width:120, height:160, rawTag:'第' + n + '张',
+      params:{ source:'NovelAI', via:'stealth', verified:n <= 2 - index % 3 } })),
     perImagePrompts:true,
   });
   const items = Array.from({ length: 116 }, (_, i) => sample(i));
@@ -45,7 +46,8 @@ async page => {
     if (req.method() === 'GET') {
       if (!url.pathname.endsWith('/v2/submissions')) return route.continue();
       const q = url.searchParams, offset = Number(q.get('offset')), limit = Number(q.get('limit'));
-      const all = items.filter(s => s.title.includes(q.get('q') || ''));
+      const all = items.filter(s => s.title.includes(q.get('q') || '') &&
+        (q.get('original') !== '1' || s.images.every(im => im.params.verified)));
       const featured = all.filter(s => s.featured).length;
       const flag = q.get('flag');
       const rows = all.filter(s => !flag || (flag === 'unfeatured' ? !s.featured : s[flag]));
@@ -74,6 +76,10 @@ async page => {
     await tab.route('**/api/**', mock);
     await start();
     check(await grid.locator('.artwork').count() === 36 && await active('pick-1'), '公开作品或首屏星标');
+    const onlyOriginal = button('仅看原图');
+    const badge = id => grid.locator('[data-open="' + id + '"] .pick-original');
+    check(await onlyOriginal.getAttribute('aria-pressed') === 'false' && await badge('pick-0').innerText() === '原图' &&
+      await badge('pick-1').innerText() === '原图 1/2' && !await badge('pick-2').count(), '原图、混合套图和待复检标记');
     const first = await star('pick-0').elementHandle();
     await first.click();
     check(await active('pick-0') && await first.evaluate(node => node.isConnected), '点星重建卡片');
@@ -84,7 +90,11 @@ async page => {
     await press('ArrowRight');
     await dialog.getByText('第2张', { exact:true }).waitFor();
     await press('j'); await preview('pick-1');
+    check(await dialog.locator('.pick-original').innerText() === '原图 1/2', '大图未显示整篇的原图张数');
+    await press('ArrowRight');
+    await dialog.getByRole('button', { name:'上传图', exact:true }).waitFor();
     await press('k'); await preview('pick-0');
+    await dialog.getByRole('button', { name:'原图', exact:true }).waitFor();
     await press('f'); await press('f'); await press('Escape');
     await el('[data-preview="pick-35"]').click();
     await press('j'); await preview('pick-36');
@@ -92,6 +102,17 @@ async page => {
     await press('j'); await preview('pick-36');
     await press('f'); await press('Escape');
     check(await active('pick-36'), '跨页预览点星');
+    await onlyOriginal.click();
+    await star('pick-0').waitFor();
+    check(await active('pick-0') && await active('pick-36') && !await star('pick-1').count() &&
+      await el('[data-gallery="all"] b').innerText() === '39', '仅看原图未回首页、计数错误或丢失草稿');
+    await el('[data-gallery-next]').click();
+    await star('pick-114').waitFor();
+    check(await grid.locator('.artwork').count() === 3, '原图筛选跨页丢失');
+    await el('[data-gallery="featured"]').click();
+    await button('查看全部作品').click();
+    await star('pick-1').waitFor();
+    check(await onlyOriginal.getAttribute('aria-pressed') === 'false', '查看全部作品没有清除原图条件');
     await el('[data-gallery="featured"]').click();
     await star('pick-1').waitFor();
     check(!await active('pick-1'), '换分组丢失移出意向');
@@ -106,7 +127,7 @@ async page => {
     await nav('feedback'); await nav('plaza');
     await grid.waitFor();
     await el('[data-picks-review]').click();
-    check(await el('.change').count() === 4, '跨分组或跨页丢草稿');
+    check(await el('.change').count() === 4 && await el('.change .pick-original').count() === 4, '跨分组或跨页丢草稿或原图标记');
     await el('[data-undo="pick-115"]').click();
     await el('.change-image').first().click();
     await preview('pick-0');

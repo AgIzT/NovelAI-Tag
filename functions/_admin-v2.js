@@ -5,7 +5,7 @@
 
 import {
   COMMUNITY_STATUSES, COMMUNITY_CATEGORIES, normalizeCommunityRecord, toAdminEntry, toEntry, communityDuplicateHints, validId,
-  resolveCommunityCategory, normCategoryName, categoryQueryValues,
+  resolveCommunityCategory, normCategoryName, categoryQueryValues, PARAMS_VIAS,
 } from './_lib.js';
 import { normalizeEmail, emailHash, accountsReady, uidRange, readMailUsage } from './_account.js';
 import { effectiveDisplayName, validateDisplayName } from '../site/assets/app/account-profile.js';
@@ -133,6 +133,7 @@ export function listFilters(params) {
     nsfw: ['sfw', 'nsfw'].includes(nsfw) ? nsfw : '',
     moderation: MODERATION_FILTERS.has(moderation) ? moderation : '',
     flag: ['featured', 'unfeatured', 'nominate'].includes(flag) ? flag : '',
+    original: params.get('original') === '1',
     sort: status === 'approved' && ['published', 'oldest', 'likes'].includes(sort) ? sort : '',
     q: String(params.get('q') || '').trim().slice(0, 80),
     offset: Math.min(100000, num(params.get('offset'))),
@@ -162,6 +163,18 @@ export async function listSubmissions(env, filters) {
   // 精选页按公开时间翻页。点星会更新 updated_at，不能让刚选过的稿因此跑到第一页。
   const gallery = !!filters.sort;
   if (gallery) where.push('withdrawn_at = 0');
+  // 精选给整篇加星，套图须逐张有已验证参数。先筛再统计页签、分页，只查已公开版本的 images。
+  if (gallery && filters.original) {
+    where.push(`image_count > 0 AND image_count = (
+      SELECT COUNT(*) FROM json_each(submissions.record, '$.images') AS im
+      WHERE im.type = 'object' AND json_type(im.value, '$.params.verified') = 'true'
+        AND json_type(im.value, '$.params.tampered') IS NOT 'true'
+        AND json_extract(im.value, '$.params.via') IN (${PARAMS_VIAS.map(() => '?').join(', ')})
+        AND trim(json_extract(im.value, '$.params.source')) <> ''
+        AND (json_extract(im.value, '$.key') <> '' OR json_extract(im.value, '$.file') <> '')
+    )`);
+    binds.push(...PARAMS_VIAS);
+  }
   const search = searchClause(filters.q);
   const scope = where.join(' AND ') + search.sql;
   if (filters.flag === 'unfeatured') where.push('featured = 0');

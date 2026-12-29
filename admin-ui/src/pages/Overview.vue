@@ -7,6 +7,7 @@ import { openReviewTab } from './review.js';
 import Icon from '../shared/Icon.vue';
 import Photo from '../shared/Photo.vue';
 import PickButton from './PickButton.vue';
+import PickOriginal from './PickOriginal.vue';
 import PickPreview from './PickPreview.vue';
 
 const { overview: o, categories, maxCat, trend, maxLike, recent, readLatest, loading, error } = useOverview();
@@ -26,7 +27,7 @@ function openTask(key) {
   bus.go(key);
 }
 function browse() {
-  Object.assign(S.plaza, { q: '', category: '', nsfw: '', sort: 'published', flag: '', offset: 0 });
+  Object.assign(S.plaza, { q: '', category: '', nsfw: '', original: '', sort: 'published', flag: '', offset: 0 });
   bus.go('plaza');
 }
 </script>
@@ -55,7 +56,7 @@ function browse() {
             <PickButton :item="s" />
             <span v-if="S.picks.has(s.id)" class="art-change">{{ S.picks.get(s.id).featured ? '待加入' : '待移出' }}</span>
           </div>
-          <button class="art-title" :title="s.title" @click="preview = s.id">{{ s.title }}</button>
+          <button class="art-title" :title="s.title" @click="preview = s.id"><PickOriginal :item="s" />{{ s.title }}</button>
         </article>
       </div>
       <PickPreview v-if="preview" :ids="recent.map(s => s.id)" :start="preview" @close="preview = ''" />

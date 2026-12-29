@@ -6,6 +6,7 @@ import { openSub, batchDo } from './review.js';
 import { MERGE_LIMIT } from './merge-dialog.js';
 import Photo from '../shared/Photo.vue';
 import PickButton from './PickButton.vue';
+import PickOriginal from './PickOriginal.vue';
 import { stageSelected } from './picks.js';
 
 defineProps({ items: Array });
@@ -43,6 +44,7 @@ function move(event) {
         <span v-if="S.reviewTab === 'pending' && s.appeal" class="chip accent">作者请求复审</span>
         <span v-if="S.picks.has(s.id)" class="chip amber">{{ S.picks.get(s.id).featured ? '待加入精选' : '待移出精选' }}</span>
         <span v-else-if="s.featured" class="chip accent">精选</span>
+        <PickOriginal v-if="S.reviewTab === 'approved' || S.reviewTab === 'pending'" :item="s" />
         <span v-if="s.merge" class="chip accent">套图 · {{ s.merge.sources.length + 1 }} 篇合并</span>
         <span v-else-if="s.mergedInto" class="chip">已合并</span>
         <span v-if="s.nsfw" class="chip red">NSFW</span>

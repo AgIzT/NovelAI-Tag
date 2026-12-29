@@ -2,7 +2,7 @@
 import { computed, watch } from 'vue';
 import { S, REASONS, catOf } from '../state.js';
 import { byline, when, copyText, toast } from '../ui.js';
-import { openOriginal } from '../media.js';
+import { imageFileLabel, openOriginal } from '../media.js';
 import { recheckParams } from '../params-check.js';
 import { move, decide, cancelReject } from './review.js';
 import { open } from './drawer.js';
@@ -13,6 +13,7 @@ import ReturnNote from '../shared/ReturnNote.vue';
 import DuplicateNote from '../shared/DuplicateNote.vue';
 import OwnerRow from '../shared/OwnerRow.vue';
 import Parameters from '../shared/Parameters.vue';
+import PickOriginal from './PickOriginal.vue';
 
 const props = defineProps({ item: Object, length: Number, total: Number });
 const image = computed(() => props.item.images[S.imgIndex]);
@@ -42,7 +43,7 @@ async function copy() {
         <span class="counter">第 {{ S.cursor + 1 }} / {{ total }} 篇</span><span class="grow"></span>
         <button class="btn sm ghost" data-act="prev" :disabled="!S.cursor" @click="move(-1)">上一篇 <kbd>K</kbd></button>
         <button class="btn sm ghost" data-act="next" :disabled="S.cursor >= length - 1" @click="move(1)">下一篇 <kbd>J</kbd></button>
-        <button class="btn sm ghost" data-act="original" @click="openOriginal(image, item.title)">原图</button>
+        <button class="btn sm ghost" data-act="original" @click="openOriginal(image, item.title)">{{ imageFileLabel(image) }}</button>
       </div>
       <div class="stage-img"><Photo :image="image" eager /></div>
       <div v-if="item.images.length > 1" class="thumbs">
@@ -56,6 +57,7 @@ async function copy() {
         <div class="meta"><span>{{ byline(item) }}</span><span>{{ when(item.createdAt) }}</span><span>{{ catOf(item) }}</span><span>{{ item.images.length }} 张</span></div>
         <div class="chips">
           <span class="chip" :class="{red:item.nsfw}">{{ item.nsfw ? 'NSFW' : '全年龄' }}</span>
+          <PickOriginal :item="item" />
           <span v-for="model in localModels(item)" :key="model" class="chip">{{ model }}</span>
           <span v-for="tag in item.tags" :key="tag" class="chip accent"># {{ tag }}</span>
         </div>

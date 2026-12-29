@@ -3,10 +3,11 @@ import { computed, ref, watch, nextTick } from 'vue';
 import { S, STATUS, CATS, sub, cover } from '../state.js';
 import { byline, day, when } from '../ui.js';
 import { bus } from '../bus.js';
-import { openOriginal } from '../media.js';
+import { imageFileLabel, openOriginal } from '../media.js';
 import { drawerAct, saveEdits, close, actsFor, canSplit, split, splitting } from './drawer.js';
 import { promptsFor } from './parts.js';
 import EntryPicker from './EntryPicker.vue';
+import PickOriginal from './PickOriginal.vue';
 import Photo from '../shared/Photo.vue';
 import Icon from '../shared/Icon.vue';
 import OwnerRow from '../shared/OwnerRow.vue';
@@ -51,14 +52,14 @@ watch(() => !!s.value?.featured, (value, before) => {
       </div>
       <div class="drawer-body" :key="s.id">
         <div class="drawer-summary">
-          <button type="button" class="drawer-photo" data-act="drawer-original" aria-label="查看原图" :disabled="!image?.file"
+          <button type="button" class="drawer-photo" data-act="drawer-original" :aria-label="'查看' + imageFileLabel(image)" :disabled="!image?.file"
                   @click="openOriginal(image, s.title)">
             <Photo :image="image" eager />
-            <span v-if="image?.file"><Icon name="external" />原图</span>
+            <span v-if="image?.file"><Icon name="external" />{{ imageFileLabel(image) }}</span>
           </button>
           <div>
             <b>{{ byline(s) }}</b>
-            <div class="meta">{{ day(s.createdAt) }} · {{ s.images.length }} 张</div>
+            <div class="meta">{{ day(s.createdAt) }} · {{ s.images.length }} 张<PickOriginal :item="s" /></div>
             <div class="drawer-flags">
               <label class="check" v-for="(label, field) in flags" :key="field">
                 <input type="checkbox" :data-draft="field" v-model="draft[field]" :disabled="field === 'featured' && S.picks.has(s.id)">{{ label }}

@@ -6,6 +6,10 @@ import { fetchAsset } from './api.js';
 
 const urls = new Map();
 
+// 与绘集的原图标记一致。后台也能打开普通上传图，文件地址和手填模型都不能用来判定。
+export const hasOriginalParams = image => image?.params?.verified === true && !image.params.tampered;
+export const imageFileLabel = image => hasOriginalParams(image) ? '原图' : '上传图';
+
 export function protectedKey(url) {
   const match = /^\/r2\/(community\/protected-img\/[\da-f-]{8,40}\/[^/?#]+)$/i.exec(url || '');
   if (!match) return '';
