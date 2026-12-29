@@ -4745,6 +4745,26 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
 })()
 """)
         wait_for(cdp, "document.querySelector('#sidebar')?.classList.contains('closed') && history.state?.id === " + js_string(initial["id"]), "active category avoids duplicate history")
+
+        # The top bar stays usable over the drawer. Switching to the gallery
+        # must put the new page below the drawer, not behind its close action.
+        cdp.command("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1})
+        try:
+            mobile_tap('#menuBtn')
+            mobile_tap('#communityHubEntry')
+            wait_for(cdp, "history.state?.route?.codex === 'community' && history.state.layers.at(-1)?.id === 'mobile-sidebar'", "gallery under open sidebar")
+            gallery = cdp.eval("({id:history.state.parentId,url:location.href})")
+            mobile_tap('#menuBtn')
+            wait_for(cdp, "document.querySelector('#sidebar').classList.contains('closed') && !history.state.layers.length", "tap closes only the sidebar")
+            if cdp.eval("({id:history.state.id,url:location.href})") != gallery:
+                raise CheckFailed("Closing the sidebar navigated away from the gallery")
+            cdp.eval("history.back()")
+            wait_for(cdp, "history.state?.id === " + js_string(initial["id"]) +
+                     " && document.querySelector('#tree .tree-row.active') && !document.body.classList.contains('community-view')",
+                     "one Back returns to the previous book without its sidebar")
+        finally:
+            cdp.command("Emulation.setTouchEmulationEnabled", {"enabled": False})
+
         cdp.eval(f"scrollTo(0,{int(initial_scroll)})")
         settle(cdp, 220)
         initial_scroll = cdp.eval("Math.round(scrollY)") or 0

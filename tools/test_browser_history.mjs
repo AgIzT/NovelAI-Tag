@@ -378,6 +378,106 @@ for (const closeFirst of [false, true]) {
   assert.equal(getManagedHistoryEntry().scrollY, 180);
 }
 
+// A persistent drawer can stay open across a listing change. Closing it must
+// not undo that change, even when a picker above it supplied the new route.
+for (const withPicker of [false, true]) {
+  const calls = [];
+  const env = configure('atlas', async route => { calls.push(route); env.route = route; });
+  const initial = initializeBrowserHistory();
+  const opened = new Set(['drawer']);
+  for (const id of ['drawer', 'picker']) {
+    registerHistoryLayer(id, {
+      followRoute: id === 'drawer',
+      isOpen: () => opened.has(id),
+      open: () => opened.add(id),
+      close: () => opened.delete(id),
+    });
+  }
+  env.window.scrollY = 420;
+  openHistoryLayer('drawer');
+  if (withPicker) {
+    opened.add('picker');
+    openHistoryLayer('picker');
+  }
+  const landing = { view: 'new', q: '' };
+  env.route = landing;
+  env.window.scrollY = 0;
+  commitHistoryRoute({ mode: 'push', transition: withPicker ? 'route' : 'filter', consumeLayer: withPicker });
+  const drawer = getManagedHistoryEntry();
+  assert.deepEqual(drawer.layers, [{ id: 'drawer' }]);
+  assert.deepEqual([...opened], ['drawer']);
+  env.window.scrollY = 190;
+  assert.equal(closeHistoryLayer('drawer'), true);
+  await tick();
+  const list = getManagedHistoryEntry();
+  assert.deepEqual(list.route, landing, 'closing the drawer kept the new listing');
+  assert.equal(list.id, drawer.parentId);
+  assert.equal(list.scrollY, 190);
+  assert.deepEqual(list.layers, []);
+  assert.equal(opened.size, 0);
+  assert.deepEqual(calls, [], 'closing the drawer should not replay a page');
+  env.window.history.back(); await tick(); await tick();
+  assert.equal(getManagedHistoryEntry().id, initial.id);
+  assert.equal(env.window.scrollY, 420);
+  assert.equal(opened.size, 0, 'Back should not revive the old drawer');
+  env.window.history.forward(); await tick(); await tick();
+  assert.equal(getManagedHistoryEntry().id, list.id);
+  assert.equal(opened.size, 0);
+  env.window.history.forward(); await tick();
+  assert.equal(opened.has('drawer'), true);
+  env.window.history.back(); await tick();
+  assert.deepEqual(getManagedHistoryEntry().route, landing);
+  assert.equal(opened.size, 0);
+}
+
+// A detail opens above the drawer. It must still own the first Back.
+{
+  const env = configure();
+  initializeBrowserHistory();
+  let drawer = true;
+  registerHistoryLayer('drawer-under-detail', {
+    followRoute: true, isOpen: () => drawer, close() { drawer = false; },
+  });
+  openHistoryLayer('drawer-under-detail');
+  const before = getManagedHistoryEntry();
+  env.route = { ...env.route, entry: 'detail' };
+  commitHistoryRoute({ mode: 'push', transition: 'detail' });
+  assert.equal(goBackFrom('detail'), true);
+  await tick();
+  assert.equal(getManagedHistoryEntry().id, before.id);
+  assert.equal(drawer, true);
+  closeHistoryLayer('drawer-under-detail');
+  assert.equal(drawer, false);
+}
+
+// Typing into search above a drawer creates two independently closable layers
+// above the results. The previous listing stays one Back away after both close.
+{
+  const env = configure('atlas', async route => { env.route = route; });
+  const initial = initializeBrowserHistory();
+  const shown = new Set();
+  for (const id of ['sidebar', 'search-above-sidebar']) {
+    registerHistoryLayer(id, {
+      followRoute: id === 'sidebar', isOpen: () => shown.has(id),
+      open: () => shown.add(id), close: () => shown.delete(id),
+    });
+    shown.add(id);
+    openHistoryLayer(id);
+  }
+  env.route = { view: 'all', q: 'sky' };
+  beginLayeredSearch('search-above-sidebar', 'sidebar-search');
+  env.route = { ...env.route, q: 'sky blue' };
+  commitHistoryRoute({ mode: 'replace', transition: 'search', sessionId: 'sidebar-search' });
+  env.window.history.back(); await tick();
+  assert.deepEqual([...shown], ['sidebar']);
+  closeHistoryLayer('sidebar'); await tick();
+  assert.equal(shown.size, 0);
+  assert.equal(getManagedHistoryEntry().route.q, 'sky blue');
+  env.window.history.back(); await tick(); await tick();
+  assert.equal(getManagedHistoryEntry().id, initial.id);
+  assert.equal(shown.size, 0);
+}
+
 // A layered search keeps one stable session: back closes the search layer while
 // retaining the latest query, then a second back restores the pre-search route.
 {
