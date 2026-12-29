@@ -957,7 +957,7 @@ PROFILES = {
     "ci": ("record_store_edges", "cache_buster", "motion_tokens", "mobile_css", "data_source", "book_parts_probe", "initial_codex", "module_preload", "image_queue",
            "card_tier", "card_images", "performance_budget", "performance_comparison", "site_performance", "site_analytics", "site_metrics_hooks", "site_bundle", "site_bundle_rules",
            "artist_styles", "codex_head", "artist_style", "artist_style_counts", "artist_style_loading", "related_directory_route", "codex_view_restore",
-           "search_data", "search_directories", "browse_state", "view_results", "settings_storage", "favorites_route", "masonry_viewport", "runner",
+           "search_data", "search_directories", "browse_state", "view_results", "settings_storage", "favorites_route", "masonry_viewport", "entry_links", "card_shots", "runner",
            "category_order", "community_frontend", "atlas_access", "atlas_access_runtime",
            "favorites_view", "favorites_runtime", "entry_aliases", "browser_history", "history_storage",
            "stable_entry_ids", "params_inflate_budget", "feedback_pagination", "feedback_pagination_ui", "history_resume", "tag_relay_rail",
