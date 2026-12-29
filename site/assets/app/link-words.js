@@ -1,9 +1,12 @@
 /* 附属词条的短名和拼词：把服装、动作接回母条的正向和角色词。只算文字，不碰界面。 */
-import { isPart, linkedParent, memberTitle, turnOf } from './entry-links.js';
+import { isPart, memberTitle, turnOf } from './entry-links.js';
 import { relayKeyFor } from './tag-relay-snapshot.js';
 
-/* 源稿角色编号写重了，按位置对：附属第几个角色 → 母条第几个角色 */
-const CHARACTER_MAP = { 'suozhang_nai5-0232': [0, 1] };
+/* 附属的 char 几对母条的 char 几。源稿偶尔把母条编号写重（两个 char1），这时改按第几个角色数。 */
+const roleLabels = characters => {
+  const labels = characters.map(item => item.label);
+  return new Set(labels).size === labels.length ? labels : labels.map((_, i) => `char${i + 1}`);
+};
 
 const titleOf = entry => String(entry?.title || '').trim();
 
@@ -66,17 +69,15 @@ export function mergeParts(base, parts) {
     tags: String(base.tags || ''), tagsFrom: [],
     characterPrompts: (base.characterPrompts || []).map(item => ({ ...item, added: [] })),
   };
-  const labels = out.characterPrompts.map(item => item.label);
-  const count = labels.length;
+  const labels = roleLabels(out.characterPrompts);
   for (const part of parts) {
     if (String(part.tags || '').trim()) {
       out.tags = joinPrompt(out.tags, part.tags);
       out.tagsFrom.push(part);
     }
-    const map = linkedParent(part) === base ? CHARACTER_MAP[part.id] : null;
     (part.characterPrompts || []).forEach((item, i) => {
-      const at = map ? map[i] ?? -1 : labels.indexOf(item.label);
-      if (at >= 0 && at < count) {
+      const at = labels.indexOf(item.label);
+      if (at >= 0) {
         const target = out.characterPrompts[at];
         target.prompt = joinPrompt(target.prompt, item.prompt);
         target.added.push({ part, text: String(item.prompt || '').trim(), index: i });

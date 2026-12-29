@@ -141,14 +141,20 @@ assert.equal(joinPrompt('1girl, text: HELLO', 'black dress,'), '1girl,\nblack dr
   assert.equal(withParts(a, []), a);
 }
 
-// 源稿角色编号写重的那条按位置对
+// 源稿把母条的角色编号写重了：附属的 char 几就对母条第几个角色，写出来的编号照原稿
 {
   const char = (label, prompt) => ({ label, prompt, negative: '' });
-  const [a, part] = open([
-    entry('旅馆左右两方吃醋无奈', { characterPrompts: [char('char1', 'left'), char('char1', 'right'), char('char3', 'boy')] }),
-    entry('原版服装', { id: 'suozhang_nai5-0232', tags: '', characterPrompts: [char('char1', 'purple'), char('char2', 'pink')] }),
-  ], 'suozhang_nai5');
-  assert.deepEqual(mergeParts(a, [part]).characterPrompts.map(item => item.prompt), ['left,\npurple', 'right,\npink', 'boy']);
+  const merged = (base, part) => {
+    const [a, b] = open([entry('甲', { characterPrompts: base }), entry('原版服装', { tags: '', characterPrompts: part })]);
+    return mergeParts(a, [b]).characterPrompts;
+  };
+  const three = [char('char1', 'left'), char('char1', 'right'), char('char3', 'boy')];
+  assert.deepEqual(merged(three, [char('char1', 'purple'), char('char2', 'pink')]).map(item => item.prompt),
+    ['left,\npurple', 'right,\npink', 'boy']);
+  assert.deepEqual(merged(three, [char('char3', 'suit'), char('char4', 'maid')]).map(item => item.prompt),
+    ['left', 'right', 'boy,\nsuit', 'maid'], '超出母条人数的仍整格新增');
+  assert.deepEqual(merged(three.slice(0, 2), [char('char2', 'pink')]).map(item => [item.label, item.prompt]),
+    [['char1', 'left'], ['char1', 'right,\npink']]);
 }
 
 console.log('entry links tests passed');
