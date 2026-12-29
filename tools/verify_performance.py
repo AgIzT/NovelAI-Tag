@@ -24,8 +24,10 @@ import time
 from urllib.parse import unquote, urlsplit
 
 if __package__:
+    from .performance_budget import BudgetExceeded, check_budget
     from .verify_ui import CDP, ROOT, browser_server, find_chrome, find_free_port, navigate, page_ws_url, wait_for
 else:
+    from performance_budget import BudgetExceeded, check_budget
     from verify_ui import CDP, ROOT, browser_server, find_chrome, find_free_port, navigate, page_ws_url, wait_for
 
 SITE = ROOT / 'site'
@@ -273,14 +275,19 @@ LABELS = {
 
 def readable_result(report, reference=None):
     state = report['status']
+    budget = report.get('budget')
+    if budget and budget['status'] == 'FAIL':
+        return '# 手机性能回归 · 首屏预算超限，未执行回放\n\n' + budget['message'] + '\n'
     verdict = {'BASELINE': '本机基线已建立', 'MEASURED': '试跑完成，未比较',
                'PASS': '未发现超过阈值的回退', 'FAIL': '发现性能回退', 'BLOCKED': '本次无法比较'}[state]
     lines = ['# 手机性能回归 · ' + verdict, '', '网页版本 ' + report.get('siteVersion','未知') +
-             '　' + report['capturedAtUtc'][:19].replace('T',' ') + ' UTC',
-             '', '使用本机数据、临时浏览器与模拟接口。下表为各轮中位数，单位为毫秒。实际手机和线上网络会有差异。']
+             '　' + report['capturedAtUtc'][:19].replace('T',' ') + ' UTC']
+    if budget:
+        lines += ['', budget['message']]
     if state == 'BLOCKED':
         lines.extend(['', '请检查测试条件与 JSON 报告。没有可靠的比较结果。'])
         return '\n'.join(lines) + '\n'
+    lines += ['', '使用本机数据、临时浏览器与模拟接口。下表为各轮中位数，单位为毫秒。实际手机和线上网络会有差异。']
     if reference:
         lines += ['', '对照版本 ' + reference['siteVersion'] + '。比对照慢至少 25%，且达到对应毫秒差值时标记回退。']
     for case, item in report['cases'].items():
@@ -334,6 +341,7 @@ def main():
             report['reference'] = ref.name
         subprocess.run(['node','admin-ui/build-site.mjs','--check'], cwd=ROOT, check=True)
         report['siteVersion'] = json.loads((SITE/'assets/dist.json').read_text('utf8'))['version']
+        check_budget(ROOT, report, report['siteVersion'])
         require((SITE/'data/codexes.json').is_file(), '本机法典数据不可用，未执行测量。')
         measure(args, report)
         for k,v in report['cases'].items():
@@ -354,6 +362,9 @@ def main():
             report['status'] = 'FAIL' if rc else 'PASS'
             for diff in report['regressions']:
                 print('性能回退', diff['case'], diff['metric'], diff['beforeMs'], '→', diff['nowMs'], 'ms')
+    except BudgetExceeded as exc:
+        report.update(status='FAIL', reason=str(exc))
+        rc = 1
     except Exception as exc:
         report['reason'] = str(exc)[:400]
         report['status'] = 'BLOCKED'

@@ -1,10 +1,116 @@
-"""Validate benchmark comparisons with synthetic numbers only, no browser or site data."""
+"""Synthetic comparison and first-load budget fixtures, no browser or private site data."""
+import base64
+import contextlib
 from copy import deepcopy
 import errno
+import io
+import json
+from pathlib import Path
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 from tools.verify_performance import compare, environment, local_server, readable_result, summarize, SCENARIOS, DELTA
-from tools import verify_weak_network as weak
+from tools import run_project_checks as runner, verify_performance as perf, verify_weak_network as weak
+
+
+class BudgetTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.site = self.root / 'site'
+        self.dist = self.site / 'assets/dist'
+        self.dist.mkdir(parents=True)
+        (self.site / 'index.html').write_text(
+            '<link rel="stylesheet" href="assets/dist/base.css"><script src="assets/dist/main.js"></script>', 'utf8')
+        (self.dist / 'base.css').write_text('body{}', 'utf8')
+        (self.site / 'assets/dist.json').write_text(
+            '{"version":"test","first":["main.js"],"main":"main.js"}', 'utf8')
+        (self.root / 'tools').mkdir()
+        self.script = self.root / 'tools/test_performance_budget.mjs'
+        shutil.copyfile(Path(__file__).with_name(self.script.name), self.script)
+        (self.root / 'admin-ui').mkdir()
+        (self.root / 'admin-ui/build-site.mjs').write_text('// current fixture', 'utf8')
+
+    def fixture(self, size, padding=0):
+        # Use real per-file gzip. Compressible padding independently exercises the raw byte cap.
+        body = base64.b64encode(random.Random(42).randbytes(size))
+        (self.dist / 'main.js').write_bytes(b'/*' + body + b' ' * padding + b'*/\r\n')
+
+    def test_real_budget_exit_status_and_project_report(self):
+        check = next(c for c in runner.selected_checks('quick') if c.id == 'performance_budget')
+        for size, padding, level, rc in [(270000, 0, 'PASS', 0), (316000, 0, 'WARN', 0),
+                                         (340000, 0, 'FAIL', 1), (316000, 600000, 'FAIL', 1)]:
+            with self.subTest(level=level, padding=padding):
+                self.fixture(size, padding)
+                p = subprocess.run(['node', str(self.script)], cwd=self.root, encoding='utf8',
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
+                self.assertEqual(p.returncode, rc, p.stdout)
+                result = runner.classify(check, dict(executed=True, timed_out=False, output=p.stdout,
+                                                     returncode=p.returncode))
+                self.assertEqual(result['status'], 'FAIL' if rc else 'PASS')
+                budget = result['budget']
+                self.assertEqual(budget['status'], level)
+                self.assertEqual(budget['warnAt']['jsGzip'], 305 * 1024)
+                self.assertEqual(budget['limits']['jsGzip'], 320 * 1024)
+                self.assertEqual(budget['actual']['scripts'], 1)
+                self.assertIn(budget['message'], result['reason'])
+                if padding:
+                    self.assertIn('jsBytes', result['reason'])
+                if level == 'WARN':
+                    self.assertIn('WARN', p.stdout)
+                    self.assertIn('提醒', result['reason'])
+                    self.assertIn('PASS initial page performance budget', p.stdout)
+                if rc:
+                    self.assertNotIn('PASS initial page performance budget', p.stdout)
+
+    def test_warning_cannot_hide_missing_or_inconsistent_evidence(self):
+        self.fixture(316000)
+        check = next(c for c in runner.selected_checks('quick') if c.id == 'performance_budget')
+        output = subprocess.check_output(['node', str(self.script)], cwd=self.root, encoding='utf8', timeout=20)
+        marker = 'PASS initial page performance budget'
+        for value, rc in [(marker, 0), (output.replace(marker, ''), 0), (output, 1),
+                          (output + output, 0), (output.replace('"jsGzip"', '"missing"'), 0)]:
+            verdict = runner.classify(check, dict(executed=True, timed_out=False, output=value, returncode=rc))
+            self.assertEqual(verdict['status'], 'FAIL')
+        with self.assertRaisesRegex(ValueError, 'version changed'):
+            perf.check_budget(self.root, {}, 'different')
+
+    def test_warning_continues_but_hard_failure_never_creates_baseline_or_starts_replay(self):
+        (self.site / 'data').mkdir()
+        (self.site / 'data/codexes.json').write_text('[{"id":"fixture","isDefault":true}]', 'utf8')
+        with patch.object(perf, 'ROOT', self.root), patch.object(perf, 'SITE', self.site), \
+                patch.object(weak, 'ROOT', self.root), patch.object(weak, 'SITE', self.site), \
+                patch.object(perf, 'measure') as measure, patch.object(weak, 'local_sites') as sites, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.fixture(316000)
+            with patch.object(sys, 'argv', ['test', '--measure-only']):
+                self.assertEqual(perf.main(), 0)
+            measure.assert_called_once()
+            reports = self.root / 'output/performance-lab'
+            first, = reports.glob('*.json')
+            result = json.loads(first.read_text('utf8'))
+            self.assertEqual(result['status'], 'MEASURED')
+            self.assertEqual(result['budget']['status'], 'WARN')
+            self.assertIn('提醒', first.with_suffix('.md').read_text('utf8'))
+            self.fixture(340000)
+            with patch.object(sys, 'argv', ['test', '--create-baseline']):
+                self.assertEqual(perf.main(), 1)
+            self.assertFalse((reports / 'baseline.json').exists())
+            measure.assert_called_once()
+            with patch.object(sys, 'argv', ['test', '--case', 'cold']), \
+                    patch.object(weak, 'application', return_value=({'version': 'test'}, {})):
+                self.assertEqual(weak.main(), 1)
+            sites.assert_not_called()
+            weak_result, = (self.root / 'output/weak-network').glob('*/report.json')
+            for path in [weak_result, next(p for p in reports.glob('*.json') if p != first)]:
+                report = json.loads(path.read_text('utf8'))
+                self.assertEqual((report['status'], report['budget']['status']), ('FAIL', 'FAIL'))
+                self.assertIn('硬上限', path.with_suffix('.md').read_text('utf8'))
 
 
 def example():

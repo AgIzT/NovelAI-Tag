@@ -48,6 +48,9 @@ if errorlevel 1 exit /b 1
 echo == Bundling site scripts ==
 call node admin-ui\build-site.mjs
 if errorlevel 1 exit /b 1
+echo == Checking first-load budget ==
+call node tools\test_performance_budget.mjs
+if errorlevel 1 exit /b 1
 
 call %PY% "tools\publish_program.py"
 exit /b %ERRORLEVEL%

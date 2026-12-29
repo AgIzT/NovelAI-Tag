@@ -31,6 +31,7 @@ class PublishBatchTests(unittest.TestCase):
         (self.bin / "git.cmd").write_text('@echo off\necho git %*>>"%CALL_LOG%"\nexit /b 0\n', encoding="ascii")
         (self.bin / "node.cmd").write_text(
             '@echo off\necho node %*>>"%CALL_LOG%"\n'
+            'if "%~1"=="tools\\test_performance_budget.mjs" if defined BUDGET_EXIT exit /b %BUDGET_EXIT%\n'
             'if "%~1"=="admin-ui\\build-site.mjs" if defined SITE_BUILD_EXIT exit /b %SITE_BUILD_EXIT%\n'
             'if "%~2"=="--submissions" if defined SUBMISSIONS_BUILD_EXIT exit /b %SUBMISSIONS_BUILD_EXIT%\n'
             'if defined ADMIN_BUILD_EXIT exit /b %ADMIN_BUILD_EXIT%\n'
@@ -61,7 +62,9 @@ class PublishBatchTests(unittest.TestCase):
         self.assertLess(calls.index("--check-index"), calls.index("node admin-ui\\build.mjs"))
         # 合并主站脚本要用到刚生成的投稿面板，排在它后面。
         self.assertLess(calls.index(r"node admin-ui\build.mjs --submissions"), calls.index(r"node admin-ui\build-site.mjs"))
-        self.assertLess(calls.index(r"node admin-ui\build-site.mjs"), calls.rindex("publish_program.py"))
+        budget = calls.index(r"node tools\test_performance_budget.mjs")
+        self.assertLess(calls.index(r"node admin-ui\build-site.mjs"), budget)
+        self.assertLess(budget, calls.rindex("publish_program.py"))
         self.assertNotIn("git ", calls)
         self.assertNotIn("publish_data_r2", calls)
         self.assertNotIn("sync_r2", calls)
@@ -116,7 +119,17 @@ class PublishBatchTests(unittest.TestCase):
         code, calls = self.run_batch("发布.bat")
         self.assertEqual(code, 1)
         self.assertIn(r"node admin-ui\build-site.mjs", calls)
+        self.assertNotIn("test_performance_budget.mjs", calls)
         self.assertNotIn("git", calls)
+        self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
+
+    def test_failed_budget_stops_before_publish_confirmation(self):
+        self.env["BUDGET_EXIT"] = "1"
+        code, calls = self.run_batch("发布.bat")
+        self.assertEqual(code, 1)
+        self.assertEqual(calls.splitlines()[-1], r"node tools\test_performance_budget.mjs")
+        self.assertEqual(calls.count("publish_program.py"), 1)  # --check-index only
+        self.assertNotIn("git ", calls)
         self.assertIn(b"936", (self.root / "codepage.txt").read_bytes())
 
     def test_community_preview_checks_only_submissions_then_opens(self):

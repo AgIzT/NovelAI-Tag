@@ -404,10 +404,12 @@ CHECKS = (
     Check("performance_comparison", "python", ("-B", "-m", "unittest", "tools.test_verify_performance"),
           ("tools/test_verify_performance.py", "tools/verify_performance.py", "tools/verify_ui.py", "tools/build_tag_zh.py",
            "tools/performance_probe.js", "tools/verify_weak_network.py", "tools/weak_network_probe.js",
-           "tools/weak_network_server.mjs", "tools/r2_data_protocol.py"),
-          parser="unittest", read="In-memory comparison fixtures only; no Chrome or local data"),
+           "tools/weak_network_server.mjs", "tools/r2_data_protocol.py", "tools/run_project_checks.py",
+           "tools/performance_budget.py", "tools/test_performance_budget.mjs"),
+          parser="unittest", read="Synthetic timing and Node budget fixtures only; no Chrome or private data",
+          write="Temporary synthetic site assets and reports; runner reports"),
     Check("performance_budget", "node", ("tools/test_performance_budget.mjs",),
-          ("tools/test_performance_budget.mjs", "site/index.html", "site/assets/dist.json"),
+          ("tools/test_performance_budget.mjs", "tools/performance_budget.py", "site/index.html", "site/assets/dist.json"),
           r"^PASS initial page performance budget$",
           read="Local homepage and its bundled scripts and styles; normalized bytes and per-file gzip"),
     Check("site_performance", "node", ("tools/test_site_performance.mjs",),
@@ -1140,6 +1142,19 @@ def classify(check, process):
     if process["timed_out"]:
         result["reason"] = "timeout; required check did not complete"
         return result
+    if check.id == "performance_budget":
+        if __package__:
+            from .performance_budget import parse_budget
+        else:
+            from performance_budget import parse_budget
+        try:
+            result["budget"] = parse_budget(output, process["returncode"])
+        except ValueError as error:
+            result["reason"] = str(error)
+            return result
+        if result["budget"]["status"] == "FAIL":
+            result["reason"] = result["budget"]["message"]
+            return result
     if process["returncode"] != 0:
         if (process["returncode"] == 2 and check.blocked_marker
                 and len(re.findall(check.blocked_marker, output, re.MULTILINE)) == 1
@@ -1191,7 +1206,7 @@ def classify(check, process):
         if not check.marker or len(re.findall(check.marker, output, re.MULTILINE)) != 1:
             result["reason"] = "missing/ambiguous expected script completion marker"
             return result
-    result.update(status="PASS", reason="expected completion evidence observed")
+    result.update(status="PASS", reason=result.get("budget", {}).get("message", "expected completion evidence observed"))
     return result
 
 
@@ -1362,6 +1377,12 @@ def main(argv=None):
     }
     (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (output / "report.md").write_text(markdown_report(report), encoding="utf-8")
+    for result in results:
+        if result["status"] == "PASS" and result.get("budget", {}).get("status") == "WARN":
+            message = result["reason"]
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                message = "::warning title=First-load JS::" + message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(message, flush=True)
     print(report["summary"]["status"] + ": " + str(output / "report.md"), flush=True)
     return report["summary"]["exit_code"]
 

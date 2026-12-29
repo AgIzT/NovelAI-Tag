@@ -370,8 +370,12 @@ def compare(before, after):
 
 
 def readable(report):
-    lines = ['# 弱网首开与全站搜索', '', report['status'] + '　' + report['at'],
-             '', '隔离 Chrome，390 × 844，CPU 四倍降速，180 毫秒延迟。双域 HTTP/2 和本地 v2 清单。'
+    lines = ['# 弱网首开与全站搜索', '', report['status'] + '　' + report['at']]
+    if report.get('budget'):
+        lines += ['', report['budget']['message']]
+        if report['budget']['status'] == 'FAIL':
+            return '\n'.join(lines) + '\n\n首屏预算超限，未执行回放。\n'
+    lines += ['', '隔离 Chrome，390 × 844，CPU 四倍降速，180 毫秒延迟。双域 HTTP/2 和本地 v2 清单。'
              '接口为模拟响应，时长为各轮中位数，单位毫秒。单轮只作功能复测。', '',
              'cold 是实际默认首页，cached 只预热主脚本，artist 指定画师册。early 在首张图出现后全站查询，'
              'search 在首书就绪后限速查询，recovery 验断线恢复，book_retry 验补书，retype 验快速改词。', '',
@@ -417,19 +421,20 @@ def main():
     print(folder, flush=True)
     report = {'at': start.isoformat(), 'status': 'BLOCKED', 'options': vars(args), 'cases': {}, 'failures': []}
     try:
+        packages = {'after': application(None)}
+        perf.check_budget(ROOT, report, packages['after'][0]['version'])
         snapshot = data_snapshot()
         report['source'] = snapshot['release']
         report['dataFiles'] = len(snapshot['files'])
         books = json.loads((SITE / 'data/codexes.json').read_bytes())
         default = next(b['id'] for b in books if b.get('isDefault') and not b.get('nsfw'))
         report['default'] = default
-        packages = {'after': application(None)}
         if args.before:
             packages['before'] = application(args.before)
         report['builds'] = {k: v[0] for k, v in packages.items()}
         report['tools'] = {p.name: cas.sha256(p.read_bytes()) for p in
                            (Path(__file__), perf.PROBE, HERE / 'weak_network_probe.js', HERE / 'weak_network_server.mjs',
-                            HERE / 'verify_performance.py')}
+                            HERE / 'verify_performance.py', HERE / 'performance_budget.py', HERE / 'test_performance_budget.mjs')}
         with local_sites(snapshot) as lab:
             for case in dict.fromkeys(args.case):
                 for speed in ([0] if case in FUNCTIONAL else dict.fromkeys(args.mbps)):
@@ -457,6 +462,9 @@ def main():
         check(data_snapshot() == snapshot and application(None)[0] == report['builds']['after'], 'inputs changed during benchmark')
         report['status'] = 'FAIL' if report['failures'] else (
             'PASS' if args.before and args.runs >= 3 and any(v['before'] for v in report['cases'].values()) else 'MEASURED')
+    except perf.BudgetExceeded as exc:
+        report['status'] = 'FAIL'
+        report['failures'].append(str(exc))
     except Exception as exc:
         report['error'] = f'{type(exc).__name__}: {str(exc)[:320]}'
         print(report['error'], file=sys.stderr)

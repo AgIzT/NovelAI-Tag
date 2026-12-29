@@ -37,7 +37,7 @@ if exist "output\performance-lab\baseline.json" (
   call %PERF_PY% -B -X utf8 tools\verify_performance.py --create-baseline
 )
 set "PERF_RC=%ERRORLEVEL%"
-if "%PERF_RC%"=="1" echo 发现回退，请在相同环境复测，查看上方列出的指标。
+if "%PERF_RC%"=="1" echo 首屏预算超出硬上限或发现性能回退，请查看上方指标与报告。
 if "%PERF_RC%"=="2" echo 本次检查未完成。若本地打包过期，请运行 node admin-ui/build-site.mjs。
 goto finish
 :weak
@@ -47,7 +47,7 @@ goto weak_result
 call %PERF_PY% -B -X utf8 tools\verify_weak_network.py --runs 3 --before origin/main
 :weak_result
 set "PERF_RC=%ERRORLEVEL%"
-if "%PERF_RC%"=="1" echo 存在检索不完整或性能回退，查看专项报告。
+if "%PERF_RC%"=="1" echo 首屏预算超出硬上限、检索不完整或性能回退，请查看专项报告。
 if "%PERF_RC%"=="2" echo 本次专项未完成，请检查上方提示、Node、Python cryptography 和主站构建。
 :finish
 if not "%~1"=="--no-pause" pause
