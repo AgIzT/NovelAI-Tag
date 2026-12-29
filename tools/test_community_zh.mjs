@@ -110,7 +110,7 @@ assert.equal(new Set(jobs.map(j=>j.id)).size,5);
 const job=jobs.find(j=>j.text===text);
 assert.equal(job.external,true);
 const attempt=(j,v=650)=>({id:j.id,source:j.source,lease:j.lease,scopeVersion:j.scopeVersion,
-  purpose:'sentence',attemptId:op(),rates:[1.5,7.5],reserved:v,modelId:'translate-base',model:'gemini-demo',version:candidate.version});
+  purpose:j.units.some(u=>u.type==='sentence')?'sentence':'tags',attemptId:op(),rates:[1.5,7.5],reserved:v,modelId:'translate-base',model:'gemini-demo',version:candidate.version});
 const a=attempt(job);
 assert.equal((await call('dispatch',{...a,rates:null})).status,400);
 const auth=await checked(call('dispatch',a));
@@ -174,7 +174,8 @@ await save(missing,'approved',{...fixture,firstPublishedAt:Date.now()+5000});
 await checked(scan());
 const partial=await claim();
 assert.ok(partial && !partial.external);
-await checked(submit(partial,{reason:'dictionary',items:[{i:0,zh:'夜晚',via:'d'}]}));
+await checked(submit(partial,{reason:'dictionary',items:[{i:0,zh:'夜晚',via:'d'},
+  {i:2,zh:'列车驶离时，她撑起一把红伞。',via:'a'},{i:3,zh:'水洼里的倒影泛起涟漪。',via:'a'}]}));
 assert.equal((await site('estimate',batchInput)).estimate.size,0);
 await configure({external:true});
 const supplement=(await checked(site('estimate',batchInput))).estimate;
@@ -184,7 +185,24 @@ await checked(scan());
 const again=await claim();
 assert.equal(again.id,partial.id);
 assert.ok(again.external);
-await checked(submit(again));
+assert.deepEqual(again.units.map(u=>[u.i,u.key]),[[1,'rain']],'只发送还没有候选的短词');
+assert.equal((await call('dispatch',{...attempt(again,50),purpose:'sentence'})).status,400,'已翻译的句子不可再次计费');
+assert.equal((await submit(again,{items:[{i:0,zh:'改写',via:'a'}]})).status,400);
+assert.equal((await submit(again,{items:null})).status,400);
+await checked(submit(again,{items:[],reason:'format'}));
+await checked(scan());
+const failedOnce=await image(missing);
+assert.equal(failedOnce.fields[0].state,'partial');
+assert.equal(failedOnce.fields[0].parts.filter(p=>p.zh).length,3,'本轮失败仍保留上轮译文');
+await checked(site('retry',{...patchFor(failedOnce,failedOnce.fields[0],missing),scopeVersion:(await site()).settings.version}));
+const justOne=await claim();
+assert.deepEqual(justOne.units,again.units);
+await checked(submit(justOne));
+const supplemented=(await image(missing)).fields[0];
+assert.equal(supplemented.state,'preview');
+assert.deepEqual(supplemented.parts.map(p=>[p.i,p.zh,p.via]),[
+  [0,'夜晚','d'],[1,'中文1','a'],[2,'列车驶离时，她撑起一把红伞。','a'],[3,'水洼里的倒影泛起涟漪。','a']]);
+assert.equal((await show(missing)).fields.length,0);
 await checked(scan());
 assert.equal((await site('estimate',batchInput)).estimate.size,0);
 // 暂停或终止时不再派发，已发出的账单仍可结算，晚到结果不得发布。
