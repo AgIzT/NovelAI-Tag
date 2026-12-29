@@ -62,7 +62,7 @@ const characters = computed(() => selected.value?.characterPrompts?.length ?? en
   <ReviewNote :item="item" />
   <div v-if="item.workStats" class="msb-work-activity">
     <WorkStats :stats="item.workStats" />
-    <p>{{ uiText('从统计启用起累计，含本人操作。打开详情计一次查看，套图翻页不重复计。复制只计成功次数。') }}{{ item.status === 'merged' ? uiText('合并后的数据计入套图。') : '' }}</p>
+    <p v-if="item.status === 'merged'">{{ uiText('合并后的数据计入套图。') }}</p>
   </div>
   <div v-if="tags.length || comment" class="msb-info-block">
     <h5>{{ uiText('话题标签与创作说明') }}</h5>

@@ -203,23 +203,11 @@ var he = ["aria-label"], ge = [
 	get "pending:held"() {
 		return V("AI 机审没有直接通过，已转给维护者人工审核。");
 	},
-	get "pending:manual"() {
-		return V("维护者人工审核后公开或退回。");
-	},
 	get "approved:ai"() {
 		return V("AI 机审通过");
 	},
-	get "approved:manual"() {
-		return V("人工审核通过");
-	},
 	get "approved:appeal"() {
 		return V("人工复审通过");
-	},
-	get "hidden:"() {
-		return V("维护者已下架，广场不再显示。");
-	},
-	get "withdrawn:"() {
-		return V("已撤回，广场不再显示。");
 	}
 }, Ve = {
 	get artwork() {
@@ -446,7 +434,7 @@ var tt = ["aria-label"], nt = { class: "msb-returns-head" }, rt = ["aria-expande
 			type: "button",
 			disabled: !!D(i).opening,
 			onClick: (n) => b(t, e.id)
-		}, "《" + E(e.title) + "》", 9, ct))), 128))])], 2))), 128)), a("small", null, E(D(n)("已读状态保存在这台设备上。仅提示投稿者主动关联的公开作品。")), 1)], 512), [[k, u.value]])], 8, tt)) : s("v-if", !0);
+		}, "《" + E(e.title) + "》", 9, ct))), 128))])], 2))), 128))], 512), [[k, u.value]])], 8, tt)) : s("v-if", !0);
 	}
 }, ut = {
 	__name: "WorkStats",
@@ -606,10 +594,10 @@ var tt = ["aria-label"], nt = { class: "msb-returns-head" }, rt = ["aria-expande
 }, Pt = {
 	key: 1,
 	class: "owner-appeal-state"
-}, Ft = { key: 0 }, It = { key: 2 }, Lt = {
+}, Ft = { key: 0 }, It = {
 	key: 5,
 	class: "msb-callout"
-}, Rt = {
+}, Lt = {
 	__name: "ReviewNote",
 	props: { item: {
 		type: Object,
@@ -621,9 +609,8 @@ var tt = ["aria-label"], nt = { class: "msb-returns-head" }, rt = ["aria-expande
 			return e?.stage === "appeal" || !e?.stage && i.item.status === "pending" ? e?.appealedAt : null;
 		});
 		return (r, i) => t.item.status === "rejected" && m.value.aiRejected ? (_(), c("div", wt, [
-			a("b", null, E(D(n)("AI 机审未通过退回，未经人工审核")), 1),
+			a("b", null, E(D(n)("AI机审未通过")), 1),
 			m.value.reason ? (_(), c("p", Tt, E(D(n)("理由：")) + E(m.value.reason), 1)) : s("v-if", !0),
-			a("small", null, E(D(n)("如果认为 AI 误判，可请求人工复审。")), 1),
 			a("div", Et, [u(q, {
 				item: t.item,
 				action: "appeal",
@@ -652,31 +639,27 @@ var tt = ["aria-label"], nt = { class: "msb-returns-head" }, rt = ["aria-expande
 		])) : t.item.status === "approved" && h.value || t.item.status === "pending" && b.value ? (_(), c("div", {
 			key: 4,
 			class: p(["msb-callout", t.item.status === "approved" ? "owner-revision" : "is-ok"])
-		}, [
-			t.item.status === "approved" ? (_(), c(e, { key: 0 }, [
-				a("b", null, E(D(n)("修改待审核")) + E(D(He)[h.value.stage] ? " · " + D(He)[h.value.stage] : ""), 1),
-				a("p", null, E(D(n)("待审内容：")) + E(D(G)(h.value.fields)), 1),
-				a("small", null, E(D(n)("更新前仍展示原版。")), 1)
-			], 64)) : s("v-if", !0),
-			b.value ? (_(), c("div", Pt, [a("span", { class: p(["owner-appeal-done", { "is-fresh": D(o).appeals.has(t.item.row.id) }]) }, [i[1] || (i[1] = a("svg", {
-				viewBox: "0 0 16 16",
-				"aria-hidden": "true"
-			}, [a("path", { d: "M3.2 8.6 6.5 11.7 12.8 4.6" })], -1)), l(E(D(n)("已请求人工复审")), 1)], 2), D(K)(b.value) ? (_(), c("small", Ft, E(D(K)(b.value)), 1)) : s("v-if", !0)])) : s("v-if", !0),
-			t.item.status === "pending" ? (_(), c("small", It, E(D(n)("维护者人工复审后公开或退回。")), 1)) : s("v-if", !0)
-		], 2)) : y.value ? (_(), c("div", Lt, [a("p", null, E(y.value), 1)])) : s("v-if", !0);
+		}, [t.item.status === "approved" ? (_(), c(e, { key: 0 }, [
+			a("b", null, E(D(n)("修改待审核")) + E(D(He)[h.value.stage] ? " · " + D(He)[h.value.stage] : ""), 1),
+			a("p", null, E(D(n)("待审内容：")) + E(D(G)(h.value.fields)), 1),
+			a("small", null, E(D(n)("更新前仍展示原版。")), 1)
+		], 64)) : s("v-if", !0), b.value ? (_(), c("div", Pt, [a("span", { class: p(["owner-appeal-done", { "is-fresh": D(o).appeals.has(t.item.row.id) }]) }, [i[1] || (i[1] = a("svg", {
+			viewBox: "0 0 16 16",
+			"aria-hidden": "true"
+		}, [a("path", { d: "M3.2 8.6 6.5 11.7 12.8 4.6" })], -1)), l(E(D(n)("已请求人工复审")), 1)], 2), D(K)(b.value) ? (_(), c("small", Ft, E(D(K)(b.value)), 1)) : s("v-if", !0)])) : s("v-if", !0)], 2)) : y.value ? (_(), c("div", It, [a("p", null, E(y.value), 1)])) : s("v-if", !0);
 	}
-}, zt = { class: "msb-hero" }, Bt = { class: "msb-hero-thumb" }, Vt = ["src"], Ht = { class: "msb-hero-copy" }, Ut = { class: "msb-hero-title" }, Wt = { class: "msb-meta-pills" }, Gt = {
+}, Rt = { class: "msb-hero" }, zt = { class: "msb-hero-thumb" }, Bt = ["src"], Vt = { class: "msb-hero-copy" }, Ht = { class: "msb-hero-title" }, Ut = { class: "msb-meta-pills" }, Wt = {
 	key: 0,
 	class: "msb-meta-chip"
-}, Kt = ["data-my-submission-id", "aria-busy"], qt = ["aria-label"], Jt = [
+}, Gt = ["data-my-submission-id", "aria-busy"], Kt = ["aria-label"], qt = [
 	"data-ms-preview-idx",
 	"aria-pressed",
 	"aria-label",
 	"onClick"
-], Yt = ["src"], Xt = {
+], Jt = ["src"], Yt = {
 	key: 0,
 	class: "msb-work-activity"
-}, Zt = {
+}, Xt = { key: 0 }, Zt = {
 	key: 1,
 	class: "msb-info-block"
 }, Qt = {
@@ -711,21 +694,21 @@ var tt = ["aria-label"], nt = { class: "msb-returns-head" }, rt = ["aria-expande
 			].filter(Boolean);
 		}), x = r(() => m.value?.communityTags || f.value?.fields?.tags || []), C = r(() => m.value?.note ?? f.value?.fields?.comment ?? i.item.mine?.comment ?? ""), w = r(() => m.value?.images?.[g.value] || f.value?.artworks?.[g.value]), T = r(() => w.value?.rawTag ?? w.value?.prompt ?? m.value?.tags ?? f.value?.prompt), O = r(() => w.value?.negative ?? m.value?.negative ?? f.value?.negative), k = r(() => w.value?.characterPrompts?.length ?? m.value?.characterPrompts?.length ?? f.value?.characters);
 		return (r, i) => (_(), c(e, null, [
-			a("div", zt, [a("div", Bt, [y.value ? (_(), c("img", {
+			a("div", Rt, [a("div", zt, [y.value ? (_(), c("img", {
 				key: 0,
 				src: y.value,
 				alt: ""
-			}, null, 8, Vt)) : (_(), c("div", {
+			}, null, 8, Bt)) : (_(), c("div", {
 				key: 1,
 				class: p(["placeholder", { "is-nsfw-veil": t.item.hidden }])
-			}, E(t.item.hidden ? "NSFW" : "◇"), 3))]), a("div", Ht, [
-				a("div", Ut, [a("h4", null, E(t.item.title), 1), a("em", { class: p(["msb-badge", "state-" + (t.item.status || "unknown")]) }, E(t.item.label), 3)]),
-				a("div", Wt, [
+			}, E(t.item.hidden ? "NSFW" : "◇"), 3))]), a("div", Vt, [
+				a("div", Ht, [a("h4", null, E(t.item.title), 1), a("em", { class: p(["msb-badge", "state-" + (t.item.status || "unknown")]) }, E(t.item.label), 3)]),
+				a("div", Ut, [
 					(_(!0), c(e, null, S(b.value, (e, t) => (_(), c("span", {
 						key: t,
 						class: p(["msb-meta-chip", { "is-nsfw": e.includes("NSFW") }])
 					}, E(e), 3))), 128)),
-					t.item.imageCount > 1 ? (_(), c("span", Gt, E(t.item.imageCount) + " " + E(D(n)("张图")), 1)) : s("v-if", !0),
+					t.item.imageCount > 1 ? (_(), c("span", Wt, E(t.item.imageCount) + " " + E(D(n)("张图")), 1)) : s("v-if", !0),
 					t.item.readable ? (_(), c("button", {
 						key: 1,
 						type: "button",
@@ -733,7 +716,7 @@ var tt = ["aria-label"], nt = { class: "msb-returns-head" }, rt = ["aria-expande
 						"data-my-submission-id": t.item.row.id,
 						"aria-busy": D(o).opening === t.item.row.id,
 						onClick: i[0] || (i[0] = (e) => D(l)(t.item.row.id))
-					}, E(D(n)("词条详情 ↗")), 9, Kt)) : s("v-if", !0)
+					}, E(D(n)("词条详情 ↗")), 9, Gt)) : s("v-if", !0)
 				]),
 				h.value.length > 1 ? (_(), c("div", {
 					key: 0,
@@ -752,10 +735,10 @@ var tt = ["aria-label"], nt = { class: "msb-returns-head" }, rt = ["aria-expande
 					src: e,
 					alt: "",
 					loading: "lazy"
-				}, null, 8, Yt)], 8, Jt))), 128))], 8, qt)) : s("v-if", !0)
+				}, null, 8, Jt)], 8, qt))), 128))], 8, Kt)) : s("v-if", !0)
 			])]),
-			u(Rt, { item: t.item }, null, 8, ["item"]),
-			t.item.workStats ? (_(), c("div", Xt, [u(ut, { stats: t.item.workStats }, null, 8, ["stats"]), a("p", null, E(D(n)("从统计启用起累计，含本人操作。打开详情计一次查看，套图翻页不重复计。复制只计成功次数。")) + E(t.item.status === "merged" ? D(n)("合并后的数据计入套图。") : ""), 1)])) : s("v-if", !0),
+			u(Lt, { item: t.item }, null, 8, ["item"]),
+			t.item.workStats ? (_(), c("div", Yt, [u(ut, { stats: t.item.workStats }, null, 8, ["stats"]), t.item.status === "merged" ? (_(), c("p", Xt, E(D(n)("合并后的数据计入套图。")), 1)) : s("v-if", !0)])) : s("v-if", !0),
 			x.value.length || C.value ? (_(), c("div", Zt, [
 				a("h5", null, E(D(n)("话题标签与创作说明")), 1),
 				x.value.length ? (_(), c("div", Qt, [(_(!0), c(e, null, S(x.value, (e, t) => (_(), c("span", {
@@ -1340,7 +1323,7 @@ var tt = ["aria-label"], nt = { class: "msb-returns-head" }, rt = ["aria-expande
 						class: "ui-press msb-btn",
 						"data-ms-clear-filters": "",
 						onClick: r[3] || (r[3] = (...e) => D(g) && D(g)(...e))
-					}, E(D(i)("查看全部")), 1)) : (_(), c(e, { key: 1 }, [a("p", null, E(D(i)("提交投稿后，作品和审核进度会显示在这里。")), 1), D(m).openSubmit ? (_(), c("button", {
+					}, E(D(i)("查看全部")), 1)) : (_(), c(e, { key: 1 }, [a("p", null, E(D(i)("提交投稿后，作品管理会显示在这里。")), 1), D(m).openSubmit ? (_(), c("button", {
 						key: 0,
 						type: "button",
 						class: "ui-press msb-btn is-primary",

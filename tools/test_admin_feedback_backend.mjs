@@ -49,7 +49,10 @@ for (const [progressStatus, bucketStatus] of Object.entries(EXPECTED_PROGRESS_BU
     BACKEND_FEEDBACK_PROGRESS[progressStatus].description,
   );
 }
-assert.equal(BACKEND_FEEDBACK_PROGRESS.unread.description, '维护者尚未查看这条反馈。');
+for (const key of ['unread', 'in_progress', 'completed']) {
+  assert.equal(BACKEND_FEEDBACK_PROGRESS[key].description, '', '进度条和状态已说明当前进度');
+}
+assert.equal(BACKEND_FEEDBACK_PROGRESS.accepted.description, '已经查看并纳入处理队列。');
 assert.equal(BACKEND_FEEDBACK_PROGRESS.declined.description, '', '暂不采纳可能没有公开回复，不应指引用户查找原因');
 const legacyOptOutDetail = renderFeedbackDetail({
   id: 'legacy-opt-out',

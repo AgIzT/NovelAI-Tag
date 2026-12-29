@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { mergeRecords, makeItem, statusCounts, filterItems, legacyLinks } from '../submissions-ui/src/model.js';
+import { mergeRecords, makeItem, statusCounts, filterItems, legacyLinks, STAGE_NOTES } from '../submissions-ui/src/model.js';
 import { assessEdit, draftFrom, editPayload } from '../submissions-ui/src/edit.js';
 import { listAccountSubmissions } from '../site/assets/app/account-client.js';
 import { sendDraft } from '../site/assets/community/compose-send.js';
@@ -114,6 +114,7 @@ ${actionsSource}`));
   assert.equal(entries[0].likeCount, 7);
   assert.equal(entries[0].liked, true);
   assert.equal(button.count.textContent, '7');
+  assert.equal(notices.length, 0, '首次点赞成功只更新爱心和计数');
   assert.equal(button.attributes.get('aria-disabled'), 'false');
 
   click();
@@ -168,6 +169,14 @@ ${actionsSource}`));
     zoneOpen: true, canPreview: () => false, nsfwVisible: false, likesEnabled: true };
   const items = rows.filter(row => row.accountOwned).map(row => makeItem(row, new Map(), catalog, true));
   assert.deepEqual(statusCounts(items, true), { all: 3, approved: 1, pending: 1, attention: 1, rejected: 1, archived: 1 });
+  for (const [status, stage, label] of [
+    ['withdrawn', '', '已撤回'], ['hidden', '', '已下架'], ['approved', 'manual', '已公开'],
+    ['pending', 'manual', '等待人工审核'], ['pending', 'appeal', '人工复审中'],
+  ]) {
+    const row = { id: 'check', status, stage, accountOwned: true };
+    assert.equal(makeItem(row, new Map(), catalog, true).label, label);
+    assert.equal(STAGE_NOTES[status + ':' + stage], undefined, '保留状态角标，不再重复显示说明');
+  }
   assert.equal(items[0].thumb, '', '被分级隐藏的作品不能加载缩略图');
   assert.equal(items[0].publicEntry, null);
   assert.equal(items[2].canManage, false, '合并来源禁止管理操作');

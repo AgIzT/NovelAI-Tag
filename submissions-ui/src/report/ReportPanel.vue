@@ -92,10 +92,7 @@ const list = computed(() => {
   <section id="feedbackProgressView" ref="progressView" class="feedback-tab-panel feedback-progress-view" role="tabpanel"
     aria-labelledby="feedbackProgressTab" :hidden="tab !== 'progress'">
     <div class="feedback-progress-intro">
-      <div>
-        <b>{{ tr('公开处理进度') }}</b>
-        <span>{{ tr('这里只展示由维护者确认公开的反馈、处理进度和回复。') }}</span>
-      </div>
+      <b>{{ tr('公开处理进度') }}</b>
       <button id="feedbackProgressRefresh" type="button" :aria-label="tr('刷新处理进度')" :title="tr('刷新处理进度')"
         :disabled="loading" :aria-busy="loading || undefined" @click="session.refresh"><span aria-hidden="true">↻</span></button>
     </div>
@@ -110,7 +107,7 @@ const list = computed(() => {
         <span class="ui-loader" aria-hidden="true"></span><span>{{ tr('正在加载公开处理进度…') }}</span>
       </div>
       <div v-else-if="progress.phase === 'error'" class="feedback-public-state is-error">
-        <b>{{ tr('处理进度加载失败') }}</b><span>{{ tr('点「重新加载」重试。') }}</span>
+        <b>{{ tr('处理进度加载失败') }}</b>
         <button type="button" data-feedback-retry @click="session.refresh">{{ tr('重新加载') }}</button>
       </div>
       <template v-else-if="visited">
@@ -119,7 +116,7 @@ const list = computed(() => {
           <small v-if="owned.size">{{ tr('本设备提交过 {n} 条，其中 {m} 条已公开。', { n: owned.size, m: list.publicCount }) }}</small>
         </div>
         <template v-else>
-          <div v-if="owned.size" class="feedback-public-owned-summary">{{ tr('本设备提交过 {n} 条，其中 {m} 条已公开。', { n: owned.size, m: list.publicCount }) }} {{ tr('记录仅保存在当前浏览器。') }}</div>
+          <div v-if="owned.size" class="feedback-public-owned-summary">{{ tr('本设备提交过 {n} 条，其中 {m} 条已公开。', { n: owned.size, m: list.publicCount }) }}</div>
           <ProgressCard v-for="item in list.items" :key="item.id" :item="item" :tr="tr" :owned="owned.has(String(item.id))" />
         </template>
       </template>

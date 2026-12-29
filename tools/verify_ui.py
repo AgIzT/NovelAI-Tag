@@ -1369,7 +1369,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
           : '希望处理进度在手机上也能清晰查看。',
         progressStatus,
         progressStatusLabel,
-        progressDescription: '维护者尚未查看这条反馈。',
+        progressDescription: progressStatus === 'accepted' ? '已经查看并纳入处理队列。' : '',
         adminReply: index ? '' : '已收到，正在安排检查。',
         createdAt: now - ((index + 1) * 60000),
         progressStatusUpdatedAt: now,
@@ -1413,7 +1413,8 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
     selected: document.querySelector('[data-feedback-tab][aria-selected="true"]')?.dataset.feedbackTab || '',
     privacyOptionPresent: Boolean(document.querySelector('#feedbackPrivate, .feedback-privacy-optout')),
     contactPlaceholder: document.querySelector('#feedbackContact')?.getAttribute('placeholder') || '',
-    progressIntro: document.querySelector('.feedback-progress-intro span')?.textContent.trim() || '',
+    progressTitle: document.querySelector('.feedback-progress-intro b')?.textContent.trim() || '',
+    extraIntro: Boolean(document.querySelector('.feedback-progress-intro span:not(button span)')),
     panelOverflow: panel ? panel.scrollWidth - panel.clientWidth : 999,
     pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
   };
@@ -1428,7 +1429,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             or desktop["selected"] != "submit"
             or desktop["privacyOptionPresent"]
             or desktop["contactPlaceholder"] != "QQ / 邮箱等"
-            or desktop["progressIntro"] != "这里只展示由维护者确认公开的反馈、处理进度和回复。"
+            or desktop["progressTitle"] != "公开处理进度" or desktop["extraIntro"]
         ):
             raise CheckFailed(f"Feedback submit defaults mismatch: {desktop}")
         if desktop["panelOverflow"] > 1 or desktop["pageOverflow"] > 1:
@@ -1477,6 +1478,23 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
             raise CheckFailed(f"Desktop feedback cards are not a three-column square grid: {desktop_grid}")
         cdp.eval("document.querySelector('.feedback-public-card summary')?.click()")
         settle(cdp, 300)
+        unread = cdp.eval(r"""
+(() => {
+  const card = document.querySelector('.feedback-public-card[open]');
+  return {
+    text: card?.innerText || '',
+    flow: Boolean(card?.querySelector('.feedback-flow')),
+    extraCopy: Boolean(card?.querySelector('.feedback-public-progress-copy')),
+  };
+})()
+""")
+        if (not unread["flow"] or unread["extraCopy"]
+                or not all(text in unread["text"] for text in ["待查看", "已收到，正在安排检查。"])):
+            raise CheckFailed(f"Unread feedback should show its status, flow and reply: {unread}")
+        # 已受理仍有补充说明，继续核对说明样式和展开布局。
+        cdp.eval("document.querySelector('.feedback-public-card[open] summary').click()")
+        cdp.eval("document.querySelectorAll('.feedback-public-card summary')[1].click()")
+        settle(cdp, 300)
         desktop_progress = cdp.eval(r"""
 (() => {
   const view = document.querySelector('#feedbackProgressView');
@@ -1496,7 +1514,7 @@ def run_suite(base_url: str, out_dir: Path, cdp: CDP, only: str = "", data_dir: 
 })()
 """)
         if (
-            not all(text in desktop_progress["text"] for text in ["待查看", "维护者尚未查看这条反馈。", "已收到，正在安排检查。"])
+            not all(text in desktop_progress["text"] for text in ["已受理", "已经查看并纳入处理队列。"])
             or abs(desktop_progress["openCardWidth"] - desktop_progress["listWidth"]) > 1
             or not desktop_progress["progressEmphasis"]
             or desktop_progress["progressEmphasis"]["fontSize"] < 13

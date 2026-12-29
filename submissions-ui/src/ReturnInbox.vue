@@ -48,7 +48,6 @@ function open(row, id) {
             :disabled="Boolean(p.opening)" @click="open(row, source.id)">《{{ source.title }}》</button>
         </div>
       </article>
-      <small>{{ uiText('已读状态保存在这台设备上。仅提示投稿者主动关联的公开作品。') }}</small>
     </div>
   </section>
 </template>

@@ -62,7 +62,7 @@ onScopeDispose(() => { active = false; clearTimeout(timer); });
             <h3>{{ model.meta.title }}</h3>
             <span class="acct-sync-badge">{{ syncBadgeText(state) }}</span>
           </div>
-          <p>{{ state === 'synced' ? uiText('各设备收藏与收藏夹保持一致') : model.meta.sub }}</p>
+          <p v-if="state !== 'synced' && model.meta.sub">{{ model.meta.sub }}</p>
         </div>
       </div>
       <button v-if="state === 'expired'" class="panel-action is-primary is-sm" type="button" data-relogin @click="host.login()">{{ uiText('重新登录') }}</button>

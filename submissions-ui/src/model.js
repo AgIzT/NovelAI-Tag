@@ -8,12 +8,8 @@ const STAGE_LABELS = {
 export const STAGE_NOTES = {
   get 'pending:machine'() { return uiText('AI 机审后自动公开、退回，或转人工审核。'); },
   get 'pending:held'() { return uiText('AI 机审没有直接通过，已转给维护者人工审核。'); },
-  get 'pending:manual'() { return uiText('维护者人工审核后公开或退回。'); },
   get 'approved:ai'() { return uiText('AI 机审通过'); },
-  get 'approved:manual'() { return uiText('人工审核通过'); },
   get 'approved:appeal'() { return uiText('人工复审通过'); },
-  get 'hidden:'() { return uiText('维护者已下架，广场不再显示。'); },
-  get 'withdrawn:'() { return uiText('已撤回，广场不再显示。'); },
 };
 
 const FIELD_NAMES = {

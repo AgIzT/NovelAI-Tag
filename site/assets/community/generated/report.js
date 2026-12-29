@@ -318,7 +318,7 @@ var Q = {
 				"aria-labelledby": "feedbackProgressTab",
 				hidden: g.value !== "progress"
 			}, [
-				r("div", ie, [r("div", null, [r("b", null, y(t.tr("公开处理进度")), 1), r("span", null, y(t.tr("这里只展示由维护者确认公开的反馈、处理进度和回复。")), 1)]), r("button", {
+				r("div", ie, [r("b", null, y(t.tr("公开处理进度")), 1), r("button", {
 					id: "feedbackProgressRefresh",
 					type: "button",
 					"aria-label": t.tr("刷新处理进度"),
@@ -349,18 +349,14 @@ var Q = {
 				}, [j.value ? (m(), o("div", ue, [c[5] || (c[5] = r("span", {
 					class: "ui-loader",
 					"aria-hidden": "true"
-				}, null, -1)), r("span", null, y(t.tr("正在加载公开处理进度…")), 1)])) : t.progress.phase === "error" ? (m(), o("div", de, [
-					r("b", null, y(t.tr("处理进度加载失败")), 1),
-					r("span", null, y(t.tr("点「重新加载」重试。")), 1),
-					r("button", {
-						type: "button",
-						"data-feedback-retry": "",
-						onClick: c[3] || (c[3] = (...e) => t.session.refresh && t.session.refresh(...e))
-					}, y(t.tr("重新加载")), 1)
-				])) : b.value ? (m(), o(e, { key: 2 }, [N.value.items.length ? (m(), o(e, { key: 1 }, [E.value.size ? (m(), o("div", me, y(t.tr("本设备提交过 {n} 条，其中 {m} 条已公开。", {
+				}, null, -1)), r("span", null, y(t.tr("正在加载公开处理进度…")), 1)])) : t.progress.phase === "error" ? (m(), o("div", de, [r("b", null, y(t.tr("处理进度加载失败")), 1), r("button", {
+					type: "button",
+					"data-feedback-retry": "",
+					onClick: c[3] || (c[3] = (...e) => t.session.refresh && t.session.refresh(...e))
+				}, y(t.tr("重新加载")), 1)])) : b.value ? (m(), o(e, { key: 2 }, [N.value.items.length ? (m(), o(e, { key: 1 }, [E.value.size ? (m(), o("div", me, y(t.tr("本设备提交过 {n} 条，其中 {m} 条已公开。", {
 					n: E.value.size,
 					m: N.value.publicCount
-				})) + " " + y(t.tr("记录仅保存在当前浏览器。")), 1)) : a("v-if", !0), (m(!0), o(e, null, _(N.value.items, (e) => (m(), i(Q, {
+				})), 1)) : a("v-if", !0), (m(!0), o(e, null, _(N.value.items, (e) => (m(), i(Q, {
 					key: e.id,
 					item: e,
 					tr: t.tr,

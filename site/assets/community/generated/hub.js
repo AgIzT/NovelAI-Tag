@@ -361,24 +361,27 @@ var v = ["data-value", "aria-pressed"], y = {
 			}, g(t.item.verified ? _(r)("拆解与原图") : _(r)("查看详情")), 9, Te)])])
 		])], 64)) : i("v-if", !0)], 8, me));
 	}
-}, De = ["hidden", "role"], Oe = { class: "hub-state-kicker" }, ke = { class: "hub-state-title" }, Ae = { class: "hub-state-desc" }, je = { class: "hub-state-hint" }, Me = { class: "hub-state-actions" }, Ne = {
+}, De = ["hidden", "role"], Oe = { class: "hub-state-kicker" }, ke = { class: "hub-state-title" }, Ae = { class: "hub-state-desc" }, je = { class: "hub-state-actions" }, Me = {
 	type: "button",
 	class: "hub-primary hub-state-btn ui-press",
 	"data-hub-retry": ""
-}, Pe = {
+}, Ne = {
 	key: 0,
 	type: "button",
 	class: "hub-chip hub-state-btn ui-press",
 	"data-hub-return-atlas": ""
-}, Fe = { class: "hub-notice-copy" }, Ie = { class: "hub-notice-text" }, Le = {
+}, Pe = { class: "hub-notice-copy" }, Fe = { class: "hub-notice-text" }, Ie = {
 	type: "button",
 	class: "hub-chip hub-notice-retry ui-press",
 	"data-hub-retry": ""
-}, Re = { class: "hub-state-title" }, ze = { class: "hub-state-desc" }, Be = { class: "hub-state-actions" }, Ve = {
+}, Le = { class: "hub-state-title" }, Re = {
+	key: 0,
+	class: "hub-state-desc"
+}, ze = { class: "hub-state-actions" }, Be = {
 	type: "button",
 	class: "hub-primary hub-state-btn ui-press",
 	"data-open-submit": ""
-}, He = {
+}, Ve = {
 	__name: "HubNotice",
 	props: { notice: Object },
 	setup(t) {
@@ -392,34 +395,33 @@ var v = ["data-value", "aria-pressed"], y = {
 			n("span", Oe, [l[0] || (l[0] = n("i", { "aria-hidden": "true" }, null, -1)), s(g(_(r)("社区绘集 · 暂不可用")), 1)]),
 			n("h2", ke, g(_(r)("共创内容暂时无法加载")), 1),
 			n("p", Ae, g(t.notice.reason || _(r)("共创内容暂时无法更新，请稍后重试。")), 1),
-			n("p", je, g(_(r)("可能是网络波动或共创服务短暂繁忙，其它常规法典仍可照常浏览。")), 1),
-			n("div", Me, [n("button", Ne, [l[1] || (l[1] = n("svg", {
+			n("div", je, [n("button", Me, [l[1] || (l[1] = n("svg", {
 				class: "ai-ico hub-retry-ico",
 				viewBox: "0 0 24 24",
 				"aria-hidden": "true"
-			}, [n("path", { d: "M20 12a8 8 0 1 1-2.35-5.65" }), n("path", { d: "M20 4.5v4.8h-4.8" })], -1)), n("span", null, g(_(r)("重新加载")), 1)]), t.notice.canReturn ? (f(), a("button", Pe, g(_(r)("返回法典库")), 1)) : i("v-if", !0)])
-		], 64)) : t.notice?.kind === "partial" ? (f(), a(e, { key: 1 }, [n("div", Fe, [l[3] || (l[3] = o("<span class=\"hub-notice-ico\" aria-hidden=\"true\"><svg class=\"ai-ico hub-warn-ico\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path class=\"ic-tint\" d=\"M10.3 4.4 2.7 17.5a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 4.4a2 2 0 0 0-3.4 0Z\"></path><path d=\"M10.3 4.4 2.7 17.5a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 4.4a2 2 0 0 0-3.4 0Z\"></path><path d=\"M12 9.2v4.6\"></path><circle class=\"ic-solid\" cx=\"12\" cy=\"17.1\" r=\"1.15\"></circle></svg></span>", 1)), n("div", Ie, [n("strong", null, g(_(r)("部分共创内容暂未加载")), 1), n("span", null, g(t.notice.reason), 1)])]), n("button", Le, [l[4] || (l[4] = n("svg", {
+			}, [n("path", { d: "M20 12a8 8 0 1 1-2.35-5.65" }), n("path", { d: "M20 4.5v4.8h-4.8" })], -1)), n("span", null, g(_(r)("重新加载")), 1)]), t.notice.canReturn ? (f(), a("button", Ne, g(_(r)("返回法典库")), 1)) : i("v-if", !0)])
+		], 64)) : t.notice?.kind === "partial" ? (f(), a(e, { key: 1 }, [n("div", Pe, [l[3] || (l[3] = o("<span class=\"hub-notice-ico\" aria-hidden=\"true\"><svg class=\"ai-ico hub-warn-ico\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path class=\"ic-tint\" d=\"M10.3 4.4 2.7 17.5a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 4.4a2 2 0 0 0-3.4 0Z\"></path><path d=\"M10.3 4.4 2.7 17.5a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 4.4a2 2 0 0 0-3.4 0Z\"></path><path d=\"M12 9.2v4.6\"></path><circle class=\"ic-solid\" cx=\"12\" cy=\"17.1\" r=\"1.15\"></circle></svg></span>", 1)), n("div", Fe, [n("strong", null, g(_(r)("部分共创内容暂未加载")), 1), n("span", null, g(t.notice.reason), 1)])]), n("button", Ie, [l[4] || (l[4] = n("svg", {
 			class: "ai-ico hub-retry-ico",
 			viewBox: "0 0 24 24",
 			"aria-hidden": "true"
 		}, [n("path", { d: "M20 12a8 8 0 1 1-2.35-5.65" }), n("path", { d: "M20 4.5v4.8h-4.8" })], -1)), n("span", null, g(_(r)("重试")), 1)])], 64)) : t.notice?.kind === "empty" ? (f(), a(e, { key: 2 }, [
 			l[5] || (l[5] = o("<div class=\"hub-state-emblem is-accent\" aria-hidden=\"true\"><svg class=\"ai-ico hub-state-ico\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect class=\"ic-tint\" x=\"3.5\" y=\"4.5\" width=\"17\" height=\"15\" rx=\"3\"></rect><rect x=\"3.5\" y=\"4.5\" width=\"17\" height=\"15\" rx=\"3\"></rect><circle cx=\"9\" cy=\"10\" r=\"1.6\"></circle><path d=\"m5 17.5 4.6-4.5a1.5 1.5 0 0 1 2.1 0l2.8 2.8\"></path><path d=\"m13.5 14.8 1.5-1.5a1.5 1.5 0 0 1 2.1 0l2.4 2.4\"></path></svg></div>", 1)),
-			n("h2", Re, g(t.notice.adult ? _(r)("NSFW 区还没有公开作品") : _(r)("广场还没有公开作品")), 1),
-			n("p", ze, g(t.notice.adult ? _(r)("NSFW 区只收登录账号的投稿。") : _(r)("还没有可展示的共创作品，欢迎分享你的第一组提示词与例图。")), 1),
-			n("div", Be, [n("button", Ve, g(_(r)("＋ 投第一组作品")), 1)])
+			n("h2", Le, g(t.notice.adult ? _(r)("NSFW 区还没有公开作品") : _(r)("广场还没有公开作品")), 1),
+			t.notice.adult ? (f(), a("p", Re, g(_(r)("NSFW 区只收登录账号的投稿。")), 1)) : i("v-if", !0),
+			n("div", ze, [n("button", Be, g(_(r)("＋ 投第一组作品")), 1)])
 		], 64)) : i("v-if", !0)], 10, De));
 	}
-}, Ue = { class: "hub-mobile-controls" }, We = { id: "communityMobileSort" }, Ge = {
+}, He = { class: "hub-mobile-controls" }, Ue = { id: "communityMobileSort" }, We = {
 	id: "communityMobileSubbar",
 	class: "hub-mobile-subbar"
-}, Ke = { class: "hub-mobile-meta" }, qe = {
+}, Ge = { class: "hub-mobile-meta" }, Ke = {
 	id: "communityMobileCount",
 	class: "hub-mobile-count"
-}, Je = ["aria-expanded"], $ = { "data-hub-drawer-label": "" }, Ye = ["hidden"], Xe = ["hidden"], Ze = { class: "hub-topic-copy" }, Qe = { class: "hub-topic-pill" }, $e = { class: "hub-topic-tools" }, et = ["data-value", "aria-pressed"], tt = {
+}, qe = ["aria-expanded"], Je = { "data-hub-drawer-label": "" }, $ = ["hidden"], Ye = ["hidden"], Xe = { class: "hub-topic-copy" }, Ze = { class: "hub-topic-pill" }, Qe = { class: "hub-topic-tools" }, $e = ["data-value", "aria-pressed"], et = {
 	type: "button",
 	class: "hub-primary ui-press",
 	"data-hub-join": ""
-}, nt = ["hidden"], rt = {
+}, tt = ["hidden"], nt = {
 	__name: "HubLead",
 	props: { model: Object },
 	setup(o) {
@@ -435,7 +437,7 @@ var v = ["data-value", "aria-pressed"], y = {
 			return n.length ? n.length === 1 ? n[0] : n[0] + " +" + (n.length - 1) : "";
 		});
 		return (t, d) => (f(), a(e, null, [
-			n("div", Ue, [n("div", We, [o.model.zones ? (f(), a(e, { key: 0 }, [c(C, {
+			n("div", He, [n("div", Ue, [o.model.zones ? (f(), a(e, { key: 0 }, [c(C, {
 				zones: o.model.zones,
 				mobile: ""
 			}, null, 8, ["zones"]), d[0] || (d[0] = n("i", {
@@ -445,9 +447,9 @@ var v = ["data-value", "aria-pressed"], y = {
 				choices: o.model.sorts,
 				selected: o.model.filters.sort
 			}, null, 8, ["choices", "selected"])])]),
-			n("div", Ge, [
-				n("div", Ke, [
-					n("span", qe, [
+			n("div", We, [
+				n("div", Ge, [
+					n("span", Ke, [
 						s(g(_(l)("共")) + " ", 1),
 						n("b", null, g(o.model.count), 1),
 						s(" " + g(o.model.zone === "nsfw" ? _(l)("组 NSFW") : _(l)("组")), 1)
@@ -468,13 +470,13 @@ var v = ["data-value", "aria-pressed"], y = {
 						stroke: "currentColor",
 						"stroke-width": "1.8",
 						"stroke-linecap": "round"
-					})], -1)), n("span", $, g(m.value || _(l)("分类 · 筛选")), 1)], 10, Je),
+					})], -1)), n("span", Je, g(m.value || _(l)("分类 · 筛选")), 1)], 10, qe),
 					n("button", {
 						type: "button",
 						class: "hub-chip ui-press hub-mobile-clear",
 						"data-hub-reset": "",
 						hidden: !o.model.labels.length && !o.model.filters.author
-					}, g(_(l)("清除")), 9, Ye)
+					}, g(_(l)("清除")), 9, $)
 				]),
 				i(" 仅作停靠点。和桌面结果栏使用同一个原生投稿入口。 "),
 				d[2] || (d[2] = n("span", {
@@ -494,17 +496,17 @@ var v = ["data-value", "aria-pressed"], y = {
 			n("section", {
 				class: "hub-topic",
 				hidden: !o.model.campaign
-			}, [o.model.campaign ? (f(), a(e, { key: 0 }, [n("div", Ze, [
-				n("strong", Qe, g(_(l)("#本期征集")) + g(o.model.topic === o.model.campaign.title ? "" : " · #" + o.model.topic), 1),
+			}, [o.model.campaign ? (f(), a(e, { key: 0 }, [n("div", Xe, [
+				n("strong", Ze, g(_(l)("#本期征集")) + g(o.model.topic === o.model.campaign.title ? "" : " · #" + o.model.topic), 1),
 				n("b", null, g(o.model.campaign.title), 1),
 				n("small", null, g(_(l)("已有")) + " " + g(o.model.campaign.count) + " " + g(_(l)("组作品参与")), 1)
-			]), n("div", $e, [n("button", {
+			]), n("div", Qe, [n("button", {
 				type: "button",
 				class: "hub-chip ui-press",
 				"data-hub-filter": "topic",
 				"data-value": o.model.topic,
 				"aria-pressed": o.model.filters.topic === o.model.topic
-			}, g(_(l)("只看本期作品")), 9, et), n("button", tt, g(_(l)("＋ 参与本期投稿")), 1)])], 64)) : i("v-if", !0)], 8, Xe),
+			}, g(_(l)("只看本期作品")), 9, $e), n("button", et, g(_(l)("＋ 参与本期投稿")), 1)])], 64)) : i("v-if", !0)], 8, Ye),
 			c(Ee, {
 				item: o.model.spotlight,
 				adult: o.model.zone === "nsfw"
@@ -515,20 +517,20 @@ var v = ["data-value", "aria-pressed"], y = {
 			}, [o.model.showFilters ? (f(), r(q, {
 				key: 0,
 				labels: o.model.labels
-			}, null, 8, ["labels"])) : i("v-if", !0)], 8, nt),
-			c(He, { notice: o.model.notice }, null, 8, ["notice"])
+			}, null, 8, ["labels"])) : i("v-if", !0)], 8, tt),
+			c(Ve, { notice: o.model.notice }, null, 8, ["notice"])
 		], 64));
 	}
 };
 // ../submissions-ui/src/hub/entry.js
-function it(e, t) {
+function rt(e, t) {
 	return t.replaceChildren(), {
 		update(n) {
-			m(l(G, { model: n }), e), m(l(rt, { model: n }), t);
+			m(l(G, { model: n }), e), m(l(nt, { model: n }), t);
 		},
 		unmount() {
 			m(null, e), m(null, t);
 		}
 	};
 }
-export { ee as buildHubFacets, it as mountHub };
+export { ee as buildHubFacets, rt as mountHub };

@@ -108,7 +108,7 @@ onBeforeUnmount(() => { clearTimeout(timer); close(); });
         <button type="button" class="panel-action is-sm ui-press" data-return-no @click="apply([], true)">{{ uiText('没有参考') }}</button>
       </div>
     </div>
-    <small v-if="exact && !disabled" class="return-exact">{{ uiText('已找到同串作品。提示词相同会平级展示，不会自动标注来源。') }}</small>
+    <small v-if="exact && !disabled" class="return-exact">{{ uiText('已找到同串作品。') }}</small>
     <div class="return-selection">
       <span v-for="(item, i) in linked" :key="item.id" class="return-chip">
         <span>{{ uiText('返图自《') }}{{ item.title }}》</span>

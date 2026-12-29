@@ -12,7 +12,7 @@ export const FEEDBACK_PUBLIC_LIMIT = 200;
 export const FEEDBACK_PROGRESS = Object.freeze({
   unread: Object.freeze({
     label: '待查看',
-    description: '维护者尚未查看这条反馈。',
+    description: '',
     status: 'pending',
   }),
   accepted: Object.freeze({
@@ -27,7 +27,7 @@ export const FEEDBACK_PROGRESS = Object.freeze({
   }),
   in_progress: Object.freeze({
     label: '处理中',
-    description: '已经开始修复、调整或实施。',
+    description: '',
     status: 'pending',
   }),
   verifying: Object.freeze({
@@ -42,7 +42,7 @@ export const FEEDBACK_PROGRESS = Object.freeze({
   }),
   completed: Object.freeze({
     label: '已完成',
-    description: '处理结果已经完成并确认。',
+    description: '',
     status: 'resolved',
   }),
   declined: Object.freeze({

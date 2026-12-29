@@ -277,9 +277,6 @@ body.community-zone-nsfw .hub-nav-head small.hub-zone-name { color:var(--new) }
 .hub-state-desc {
   margin:8px 0 0;max-width:30em;color:var(--text);opacity:.86;font:550 13.5px/1.65 var(--font-ui);overflow-wrap:anywhere;text-wrap:balance;
 }
-.hub-state-hint {
-  margin:5px 0 0;max-width:32em;color:var(--muted);font:500 12.5px/1.65 var(--font-ui);overflow-wrap:anywhere;text-wrap:balance;
-}
 .hub-state-actions {
   display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:22px;width:100%;
 }

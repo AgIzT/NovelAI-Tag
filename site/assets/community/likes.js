@@ -3,10 +3,8 @@ import { toast } from '../app/feedback.js';
 import { setRollingNumber } from '../app/ui-motion.js';
 import { atlasIcon, pulseIcon } from '../app/icons.js';
 
-const LIKE_INFO_STORAGE_KEY = 'community-like-info-seen-v1';
 const pendingEntries = new Set();
 const cardLikeCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 0 });
-let likeInfoShownThisSession = false;
 
 function entryKey(entry) {
   return String(entry?.communityId || entry?.id || '');
@@ -81,26 +79,6 @@ export function createLikeButton(entry, className = '', options = {}) {
   return button;
 }
 
-function showFirstLikeInfo() {
-  if (likeInfoShownThisSession) return;
-
-  let alreadyShown = false;
-  try {
-    alreadyShown = localStorage.getItem(LIKE_INFO_STORAGE_KEY) === '1';
-  } catch {
-    // 无法使用 localStorage 时仍只在本次页面会话提示一次。
-  }
-  if (alreadyShown) return;
-
-  likeInfoShownThisSession = true;
-  try {
-    localStorage.setItem(LIKE_INFO_STORAGE_KEY, '1');
-  } catch {
-    // 提示标记不是点赞状态，存储失败不影响互动。
-  }
-  toast(uiText('喜欢会计入作品的喜欢数。'), '');
-}
-
 export async function toggleCommunityLike(entry, options = {}) {
   const key = entryKey(entry);
   if (!likesEnabled(entry, options) || !key || pendingEntries.has(key)) return;
@@ -131,7 +109,6 @@ export async function toggleCommunityLike(entry, options = {}) {
     entry.liked = Boolean(result.liked);
     entry.likeCount = normalizeLikeCount(result.likeCount);
     confirmed = true;
-    if (nextLiked && entry.liked) showFirstLikeInfo();
   } catch (error) {
     entry.liked = previous.liked;
     entry.likeCount = previous.likeCount;

@@ -2488,13 +2488,11 @@ body.dark .feedback-status.success{color:#73d89a}
 .feedback-panel .nsfw-actions{margin-top:4px;padding-top:10px}
 .feedback-progress-view{display:grid;gap:10px}
 .feedback-progress-intro{
-  display:flex;align-items:flex-start;justify-content:space-between;gap:12px;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
   border:1px solid color-mix(in srgb,var(--accent) 28%,var(--line));border-radius:14px;
   background:var(--accent-soft);padding:11px 12px;
 }
-.feedback-progress-intro>div{display:grid;gap:3px}
 .feedback-progress-intro b{font-size:13px}
-.feedback-progress-intro span{color:var(--muted);font-size:11px;line-height:1.55}
 .feedback-progress-intro button{
   flex:none;width:32px;height:32px;border:1px solid var(--line);border-radius:10px;
   display:grid;place-items:center;background:var(--card);color:var(--accent);font-size:19px;line-height:1;

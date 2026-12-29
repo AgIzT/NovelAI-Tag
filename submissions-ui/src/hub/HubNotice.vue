@@ -20,7 +20,6 @@ defineProps({ notice: Object });
       <span class="hub-state-kicker"><i aria-hidden="true"></i>{{ uiText('社区绘集 · 暂不可用') }}</span>
       <h2 class="hub-state-title">{{ uiText('共创内容暂时无法加载') }}</h2>
       <p class="hub-state-desc">{{ notice.reason || uiText('共创内容暂时无法更新，请稍后重试。') }}</p>
-      <p class="hub-state-hint">{{ uiText('可能是网络波动或共创服务短暂繁忙，其它常规法典仍可照常浏览。') }}</p>
       <div class="hub-state-actions">
         <button type="button" class="hub-primary hub-state-btn ui-press" data-hub-retry>
           <svg class="ai-ico hub-retry-ico" viewBox="0 0 24 24" aria-hidden="true">
@@ -61,7 +60,7 @@ defineProps({ notice: Object });
         </svg>
       </div>
       <h2 class="hub-state-title">{{ notice.adult ? uiText('NSFW 区还没有公开作品') : uiText('广场还没有公开作品') }}</h2>
-      <p class="hub-state-desc">{{ notice.adult ? uiText('NSFW 区只收登录账号的投稿。') : uiText('还没有可展示的共创作品，欢迎分享你的第一组提示词与例图。') }}</p>
+      <p v-if="notice.adult" class="hub-state-desc">{{ uiText('NSFW 区只收登录账号的投稿。') }}</p>
       <div class="hub-state-actions">
         <button type="button" class="hub-primary hub-state-btn ui-press" data-open-submit>{{ uiText('＋ 投第一组作品') }}</button>
       </div>

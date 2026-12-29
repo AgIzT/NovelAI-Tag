@@ -20,8 +20,8 @@ const appealed = computed(() => {
 
 <template>
   <div v-if="item.status === 'rejected' && mine.aiRejected" class="msb-callout owner-ai-review">
-    <b>{{ uiText('AI 机审未通过退回，未经人工审核') }}</b>
-    <p v-if="mine.reason">{{ uiText('理由：') }}{{ mine.reason }}</p><small>{{ uiText('如果认为 AI 误判，可请求人工复审。') }}</small>
+    <b>{{ uiText('AI机审未通过') }}</b>
+    <p v-if="mine.reason">{{ uiText('理由：') }}{{ mine.reason }}</p>
     <div class="msb-callout-actions"><Action :item="item" action="appeal" class="is-primary is-sm">{{ uiText('请求人工复审') }}</Action></div>
   </div>
   <div v-else-if="item.status === 'rejected' && mine.reason" class="msb-callout is-danger"><p>{{ uiText('理由：') }}{{ mine.reason }}</p></div>
@@ -48,7 +48,6 @@ const appealed = computed(() => {
       </span>
       <small v-if="formatDate(appealed)">{{ formatDate(appealed) }}</small>
     </div>
-    <small v-if="item.status === 'pending'">{{ uiText('维护者人工复审后公开或退回。') }}</small>
   </div>
   <div v-else-if="note" class="msb-callout"><p>{{ note }}</p></div>
 </template>

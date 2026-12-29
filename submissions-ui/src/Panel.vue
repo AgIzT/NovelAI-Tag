@@ -66,7 +66,7 @@ const waiting = computed(() => user.value && !p.cloud && !p.cloudError);
               <h3>{{ p.hasFilter ? uiText('当前筛选下没有投稿') : uiText('暂无投稿记录') }}</h3>
               <button v-if="p.hasFilter" type="button" class="ui-press msb-btn" data-ms-clear-filters @click="clearFilters">{{ uiText('查看全部') }}</button>
               <template v-else>
-                <p>{{ uiText('提交投稿后，作品和审核进度会显示在这里。') }}</p>
+                <p>{{ uiText('提交投稿后，作品管理会显示在这里。') }}</p>
                 <button v-if="bridge.openSubmit" type="button" class="ui-press msb-btn is-primary" data-ms-new-submit
                   @click="bridge.openSubmit($event.currentTarget)">{{ uiText('＋ 投稿') }}</button>
               </template>

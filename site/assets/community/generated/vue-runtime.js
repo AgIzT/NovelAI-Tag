@@ -3489,7 +3489,7 @@ var Ds = { class: "return-sources" }, Os = ["aria-label"], ks = ["aria-label"], 
 				"data-return-no": "",
 				onClick: r[0] || (r[0] = (e) => C([], !0))
 			}, j(z(n)("没有参考")), 1)])], 8, Os)) : Ta("v-if", !0),
-			p.value && !e.disabled ? (Y(), X("small", Is, j(z(n)("已找到同串作品。提示词相同会平级展示，不会自动标注来源。")), 1)) : Ta("v-if", !0),
+			p.value && !e.disabled ? (Y(), X("small", Is, j(z(n)("已找到同串作品。")), 1)) : Ta("v-if", !0),
 			Z("div", Ls, [
 				(Y(!0), X(K, null, Kr(f.value, (t, r) => (Y(), X("span", {
 					key: t.id,
