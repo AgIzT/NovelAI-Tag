@@ -5,7 +5,7 @@
   prepare   按 tools/suozhang_versions/<版本>.json 生成冻结候选与计划（只写 output/）
   apply     校验冻结计划、备份后写四本法典 JSON 与书目
   verify    只读复验已应用的计划
-  selfcheck 用 9.25 的存档输入重放，确认改过代码后结果不变
+  selfcheck 用 11.30 的存档输入重放，确认改过代码后结果不变
   compare   两份配置在同一份底数据上重建、逐条比对（演练对标准答案；平时对改动前的配置）
 
 不写图片、不联网、不发布。完整流程见本地私有文档 docs/经验/所长法典更新手册.md。
@@ -1916,7 +1916,7 @@ def render_survey(report, draft):
 
 # ---------------------------------------------------------------- selfcheck
 
-SELFCHECK_VERSION = '2026.9.25'
+SELFCHECK_VERSION = '2026.11.30'
 
 
 def selfcheck(skip_survey=False):
@@ -1924,7 +1924,10 @@ def selfcheck(skip_survey=False):
     archive = ROOT / config['outDir']
     fixture = archive / 'before'
     scratch = ROOT / 'output' / 'suozhang-selfcheck'
-    for needed in (fixture, archive / 'candidates', NEW_DATA / config['source']['dir']):
+    needs = [fixture, archive / 'candidates', NEW_DATA / config['source']['dir']]
+    if not skip_survey:
+        needs.append(archive / 'draft-config.json')
+    for needed in needs:
         if not needed.exists():
             print(f'SKIP：缺少存档 {needed}')
             return 0
@@ -1932,10 +1935,15 @@ def selfcheck(skip_survey=False):
     if not skip_survey:
         _, draft = survey(NEW_DATA / config['source']['dir'], formal_dir=fixture,
                           previous=load_config(config_path(config['baseVersion'])), out=scratch / 'survey')
-        for key in ('parts', 'proseParagraphs', 'foodEmojiParagraph', 'styleCollections', 'removals',
-                    'newOverrides', 'expected', 'pathAliases'):
-            if draft[key] != config[key]:
+        for key in ('parts', 'proseParagraphs', 'titleParagraphs', 'translationParagraphs', 'joinedTitles',
+                    'foodEmojiParagraph', 'styleCollections', 'artistVariants', 'newOverrides', 'manualMatches',
+                    'sourceSplits', 'specialChapters', 'expected', 'pathAliases'):
+            if draft[key] != config.get(key, type(draft[key])()):
                 failures.append(f'survey 草稿的 {key} 与 {SELFCHECK_VERSION} 配置不同')
+        # The config holds the maintainer's approval of the deletions; what the
+        # tool itself proposes is only in the draft archived with that run.
+        if draft['removals'] != base.read_json(archive / 'draft-config.json')['removals']:
+            failures.append('survey 草稿的 removals 与存档草稿不同')
         if [{k: v for k, v in r.items() if k != 'note'} for r in draft['duplicateBlocks']] != \
                 [{k: v for k, v in r.items() if k != 'note'} for r in config['duplicateBlocks']]:
             failures.append('survey 草稿的 duplicateBlocks 与配置不同')
@@ -2051,7 +2059,7 @@ def main():
     p.add_argument('--reference', type=Path, required=True, help='对照配置：标准答案，或改动前的配置')
     p.add_argument('--formal-dir', type=Path, help='导入前的正式数据目录，只读；默认 site/data')
     p.add_argument('--out-dir', type=Path, required=True)
-    p = sub.add_parser('selfcheck', help='用 9.25 存档重放，确认工具结果不变')
+    p = sub.add_parser('selfcheck', help='用 11.30 存档重放，确认工具结果不变')
     p.add_argument('--skip-survey', action='store_true')
     args = parser.parse_args()
     if args.command == 'survey':
