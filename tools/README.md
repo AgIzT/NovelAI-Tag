@@ -194,7 +194,8 @@
 - 收藏备份与恢复沿用这个离线预览。Playwright CLI 起始页用回环地址的 `/favicon.ico`，本地发行包用 `/favicon.ico?edition=1`。执行 `playwright-cli run-code --filename=submissions-ui/backup-smoke.pw.js`，仅在 127.0.0.1 用独立桌面和触屏上下文测试按需加载、真实 JSON 下载、模拟剪贴板、V1 合并、V2 覆盖、返回和本地版社区项保留。源码与 `--dist` 都可测，禁止指向编辑服务或生产。 在线版的测试用未登录响应模拟 `/api/account/me`，从备份进入登录后返回，验证只退出一层。
 - `community_hub_preview.mjs --merge-demo --port 0` 在 `--admin` 的样本外，另种一位作者的三篇多图投稿（5 + 4 + 3 张，最早那篇没关联账号），在新后台合成 12 张套图看效果。图和提示词读本机 `enter_codex` 的数据、缩图与原图，缺文件时启动报错。
 - `node tools/test_community_merge_backend.mjs` 用内存 R2 和 SQLite 验证合并与拆回、旧链接、喜欢去重、来源锁和冲突回滚，不联网、不写生产。
-- `community_hub_preview.mjs --feedback --port 0` 在下文共创预览的内存 D1 与 R2 里补入反馈、修改审、受保护的待复检图和待入典样本。双击 `单项工具/后台反馈预览.bat` 或选菜单 22 会先检查构建，再打开反馈页。七页共用演示口令，退出进程后清空。
+- `community_hub_preview.mjs --feedback --port 0` 在下文共创预览的内存 D1 与 R2 里补入反馈、修改审、受保护的待复检图和待入典样本。双击 `单项工具/后台反馈预览.bat` 或选菜单 22 会先检查构建，再打开反馈页。各页共用演示口令，退出进程后清空。
+- `community_hub_preview.mjs --ai-demo --feedback --nsfw-zone --port 0` 使用回环内存库和 `ai-demo.mjs` 模拟服务，入口 `/admin#models`，也可给后台反馈预览传 `--ai-demo`。不读取真实密钥或调用供应商。用 Playwright CLI 执行 `admin-ui/models-smoke.pw.js` 检查增删改、测试、顺序、版本恢复与手机布局。
 - `community_hub_preview.mjs --picks-demo --port 0` 也包含反馈预览的样本，另从本机常规图包只读选取缩图和提示词，在内存库构造演示投稿、套图、精选和喜欢，缺少相应素材时跳过。给同一个后台预览 bat 传 `--picks-demo` 可直达精选管理。演示署名与计数均为模拟。
 - `playwright-cli run-code --filename=admin-ui/picks-smoke.pw.js` 只在下述全新的 `--feedback` 预览运行。拦截大列表和失败请求，检查跨页预览、切筛选保留、超过百篇的批量保存和重试，再对本机内存库两篇固定演示稿交换精选，核对公开列表和刷新结果后复原。
 - 后台浏览器回归单独运行。启动一个全新的 `--feedback` 预览，用 Playwright CLI 打开终端所列的本机后台地址，再从仓库根执行 `playwright-cli run-code --filename=admin-ui/feedback-smoke.pw.js`。按同样方式运行 `shell-smoke.pw.js`、`submission-smoke.pw.js`、`review-smoke.pw.js` 和 `pagination-smoke.pw.js`，分别核对登录导航与页面切换、跨页编辑与改判、连续审核与撤回、分页与批量上限。这五组拦截 API 写请求。最后的 `merge-smoke.pw.js` 在本机内存库实际合并并拆回同一账号的三篇合成稿，检查封面、参数、旧链接、喜欢去重和来源锁。每个脚本都使用独立的浏览器上下文，只接受 `127.0.0.1` 的 `/admin`。
@@ -263,6 +264,8 @@
 - Node · 投稿 / 反馈防护：`test_submission_guards.mjs`（D1 原子限额与待审名额、D1 不可用时退回、公开反馈快照与推送回写的条件写）；R2 用 `memory-r2-test-harness.mjs`（etag、Headers/对象形式的 `onlyIf` 条件写及首次创建 `*`、可选模拟延迟与读后插入钩子），反馈/共创后台测试共用。共享夹具用递增 ETag，聚合交错测试另用内容哈希 ETag 覆盖同内容版本重复；两者均不是生产存储。
 - Node · 投稿上传与每日篇数：`test_submission_upload.mjs`（25 张、单张 50 MB 边界、传坏与断点续传、重复提交只算一篇、残留清理不碰已投的稿、流式认参数与整张识别一致、账号 8 / 未登录 2、第 5 篇提醒；p1、ci）。合成图片、内存 R2 和 SQLite，不联网；本机看界面用 `community_hub_preview.mjs --admin --daily-limit`，后一个参数打开每日篇数。
 - Node · 共创机审：`test_community_moderation.mjs`（机审接口 `/api/moderate/community` 的专用口令、三档开关与服务器心跳、只能取待审稿的图、作者改稿或撤回后旧结论返回 409、自动通过时替换默认分类、自动退回的作者回执、维护者后来退回 AI 通过或改判公开的稿时作者看到人工退回、转人工通知与延后推送、已公开稿改说明后不自动退回、服务器自行降档、每日篇数在迁移 `0008` 前后的行为；ci）。用内存 R2 与 `sqlite-d1-test-harness.mjs`（真实 `migrations/` SQL），不联网。服务器端审核程序不在本仓库。
+- Node · 后台模型管理。`test_ai_models.mjs`（p1、ci）使用 `ai-test-env.mjs`、内存 D1 / R2 和模拟渠道，验证登记、按用途预检、版本冲突、角色隔离和操作回执。仅调用本地函数。
+- Node · 管理后台设备登录。`test_admin_device.mjs`（p1、ci）使用内存 D1 验证同源请求、口令轮换、设备隔离、有效期和退出撤销。使用 `community_hub_preview.mjs --ai-demo --feedback --nsfw-zone --port 0` 打开本机后台后，用 Playwright CLI 执行 `admin-ui/device-smoke.pw.js`，检查关闭标签重开后免填、跨标签退出、受保护页面和手机布局。仅用演示账号。
 - Node · 投稿编辑与修改审：`test_community_amendment.mjs` 验作者凭据、逐图提示词、上传清单、封面、退回重审、原稿继续公开、新旧版本冲突、看图与文字审核隔离、人工审和申诉。内存 D1 / R2，不联网。另在本机 `community_hub_preview.mjs --admin --nsfw-zone --dist --port 0` 的共创页用 Playwright CLI 运行 `submissions-ui/revision-smoke.pw.js`，触屏和桌面均会向该临时库试投，截图放在 `output/playwright/owner-revision-1226/`。
 
 `__pycache__/` 是 Python 缓存，忽略。

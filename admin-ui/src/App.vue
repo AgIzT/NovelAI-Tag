@@ -3,7 +3,7 @@ import { computed, ref, onMounted, onBeforeUnmount } from 'vue';
 import { bus } from './bus.js';
 import { S, D, resetState } from './state.js';
 import { notice, toast } from './ui.js';
-import { clearToken, handleUnauthorized, sessionId, setToken, token, v2 } from './api.js';
+import { adminApi, clearToken, handleUnauthorized, sessionId, manageDevice, takePreviousLogin, v2 } from './api.js';
 import { unsaved, resetQueue } from './queue.js';
 import { clearMedia, original } from './media.js';
 import { resetParamsCheck } from './params-check.js';
@@ -61,30 +61,56 @@ function showLogin(error = '') {
   toast('');
 }
 
-async function enter(password) {
-  if (password !== undefined) setToken(password);
-  if (!token()) return showLogin();
+
+let deviceChanges = null;
+
+async function enter(password, remember = false) {
+  const previous = takePreviousLogin();
+  const supplied = password ?? previous;
+
   phase.value = 'loading';
   message.value = '';
   const session = sessionId();
   try {
-    const data = await v2('overview');
+    if (supplied) {
+      await manageDevice('login', supplied, remember);
+      if (session !== sessionId()) return;
+    }
+    const data = supplied ? await v2('overview') : await adminApi('/api/admin/device');
     if (session !== sessionId()) return;
+    if (data.signedIn === false) return showLogin();
     D.overview = data;
     S.page = route();
     phase.value = 'ready';
     if (S.page !== 'overview') page.value.load?.();
   } catch (error) {
     if (session !== sessionId()) return;
+    if (error.status === 401) return showLogin(error.message);
     phase.value = error.status === 409 ? 'unavailable' : 'error';
     message.value = error.message;
   }
 }
 
-function logout() {
-  if (unsaved() && !confirm('还有未保存的改动' + (S.picks.size ? '，包括 ' + S.picks.size + ' 篇精选草稿' : '') + '。退出会丢失这些改动，仍然退出？')) return;
+function endLocalSession() {
   clearToken();
   showLogin();
+}
+
+async function logout() {
+  if (phase.value === 'ready' && unsaved() && !confirm('还有未保存的改动' + (S.picks.size ? '，包括 ' + S.picks.size + ' 篇精选草稿' : '') + '。退出会丢失这些改动，仍然退出？')) return;
+  endLocalSession();
+  phase.value = 'leaving';
+  const session = sessionId();
+  try {
+    await manageDevice('logout');
+    if (session !== sessionId()) return;
+    deviceChanges?.postMessage('signed-out');
+    showLogin();
+  } catch {
+    if (session !== sessionId()) return;
+    phase.value = 'logout-error';
+    message.value = '退出尚未确认，本机登录可能仍有效。请连网后重试。';
+  }
 }
 
 function go(name, options) {
@@ -135,9 +161,24 @@ function outside(event) {
   if (!event.target.closest('.savebox')) saves.value?.close();
 }
 
+function restored(event) {
+  if (event.persisted && phase.value === 'ready') location.reload();
+}
+
 Object.assign(bus, { go, openAccount, openSub, openFeedback, refreshOverview });
 onMounted(() => {
-  handleUnauthorized(error => showLogin(error || '管理口令无效，重新填写后点「进入后台」'));
+  handleUnauthorized(error => {
+    if (phase.value === 'loading') {
+      showLogin('浏览器未能保留登录，请检查本站 Cookie 设置。');
+    } else showLogin(error || '后台登录已失效，请重新登录');
+  });
+  try {
+    deviceChanges = new BroadcastChannel('nai-admin-device');
+    deviceChanges.onmessage = event => {
+      if (event.data === 'signed-out' && phase.value !== 'login') endLocalSession();
+    };
+  } catch { /* 不支持跨标签通知时，服务端仍逐次核验登录状态。 */ }
+  window.addEventListener('pageshow', restored);
   document.addEventListener('click', outside);
   document.addEventListener('keydown', keydown);
   window.addEventListener('popstate', onHash);
@@ -145,6 +186,8 @@ onMounted(() => {
   enter();
 });
 onBeforeUnmount(() => {
+  deviceChanges?.close();
+  window.removeEventListener('pageshow', restored);
   document.removeEventListener('click', outside);
   document.removeEventListener('keydown', keydown);
   window.removeEventListener('popstate', onHash);
@@ -154,7 +197,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Login v-if="phase !== 'ready'" :phase="phase" :message="message" @enter="enter" />
+  <Login v-if="phase !== 'ready'" :phase="phase" :message="message" @enter="enter" @retry-logout="logout" />
   <template v-else>
     <div class="shell" id="shell" :data-page="S.page" :inert="!!S.drawerId">
       <Navigation ref="nav" @logout="logout" />

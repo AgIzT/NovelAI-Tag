@@ -1,0 +1,240 @@
+import { D, S } from '../state.js';
+import { v2, v2Post, sessionId } from '../api.js';
+import { toast } from '../ui.js';
+
+export const modules = {
+  review:['常规看图','image','常规投稿和需要看图的局部修改。只有渠道故障才切换备用。'],
+  adult:['NSFW 看图','shield','只在专用渠道之间切换。无可用渠道时等候重试或交给人工。'],
+  edit:['文字修改审','review','只审核标题、话题标签与创作说明。图文修改仍需看图。'],
+  tags:['TAG 补译','tag','先查现有词库，符合外发条件的未知短词才交给 Gemini。'],
+  sentence:['自然语言翻译','translate','对照同一段上下文，按句返回中文。只处理允许外发的公开文字。'],
+};
+export const purposes = { text:'文字连通', ...Object.fromEntries(Object.entries(modules).map(([k,v])=>[k,v[0]])) };
+export const roles = {review:'审核',translate:'翻译'};
+export const serviceFor = k => ['tags','sentence'].includes(k) ? 'translate' : 'review';
+export const failure = {ok:'通过',limit:'额度受限',network:'网络异常',timeout:'请求超时',refused:'内容拦截',server:'上游故障',
+  format:'结果不合格',config:'参数或型号错误',auth:'凭据、账单或权限异常',stale:'渠道已变化',unsupported:'不支持',unavailable:'不可用'};
+export const states = {pending:'等待确认',live:'已通过预检',cancelled:'已撤销',rejected:'服务拒绝',expired:'未接单或超时',
+  claimed:'服务已接单',queued:'等待服务领取',unknown:'结果未确认'};
+export const effortNames = {default:'跟随默认',low:'低',medium:'中',high:'高',xhigh:'最高'};
+export const copy = value => JSON.parse(JSON.stringify(value));
+const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
+const initial = () => ({data:null, draft:null, base:null, busy:false, loading:false, error:'', stale:false, task:'review',
+  tab:'order', dialog:null, watching:'', uncertain:null});
+let controller, timer;
+
+function reset(s) {
+  s.base = { version:s.data.version, catalog:copy(s.data.catalog), config:copy(s.data.config) };
+  s.draft = copy(s.data.config);
+  s.stale = S.modelDirty = false;
+}
+
+export function dirty() {
+  const s=D.modelManager;
+  S.modelDirty = !same(s.draft,s.base.config);
+}
+
+export function changes(s) {
+  const before = s.base.config, after = s.draft;
+  const out=[];
+  for (const m of after.models) {
+    const old=before.models.find(o=>o.id===m.id);
+    if (!old || !same(m,old)) out.push((old?'修改':'新增')+'「'+m.label+'」 · '+m.code+' · '+effortNames[m.effort]+(m.enabled?'':' · 已停用'));
+  }
+  for(const m of before.models) if(!after.models.some(o=>o.id===m.id))out.push('退役「'+m.label+'」');
+  for(const key of Object.keys(modules)) {
+    const order=after.order[key];
+    if(!same(before.order[key],order))out.push(modules[key][0]+'　'+(order.map(id=>model(id)?.label).join(' → ')||'空'));
+  }
+  return out;
+}
+
+function schedule(s) {
+  clearTimeout(timer);
+  if (s!==D.modelManager || S.page!=='models') return;
+  const fast=s.data?.pending || s.watching || s.data?.probes.some(p=>['claimed','queued'].includes(p.state));
+  timer=setTimeout(() => {
+    if(document.hidden || s.busy) schedule(s);
+    else refresh();
+  },fast?2200:18000);
+}
+
+export async function refresh() {
+  const s=D.modelManager;
+  if(!s || s.busy || S.page!=='models')return;
+  clearTimeout(timer);
+  controller?.abort();
+  controller=new AbortController();
+  const {signal}=controller;
+  s.loading=true;
+  try {
+    const data=await v2('models',{opId:s.watching},{signal});
+    if(signal.aborted || s!==D.modelManager)return;
+    if(!data.config || !Array.isArray(data.nodes) || !Array.isArray(data.probes)) throw Error('未收到完整模型配置');
+    s.data=data;
+    s.error='';
+    const op=data.operation;
+    if (op && op.state!=='pending') {
+      if(op.state==='live') {
+        if(op.version===data.version && s.base?.version!==op.version)reset(s);
+        const done=op.required.every(r=>data.nodes.some(n=>n.role===r && n.online && n.applied===op.version && !n.blocked));
+        if(done||op.version<data.version){
+          toast(done?'配置 v'+op.version+' 已在执行服务生效':'已有更新的配置');
+          s.watching='';
+        }
+      } else {
+        toast(op.note || states[op.state]);
+        s.watching='';
+      }
+    }
+    if(!s.base || (!S.modelDirty && !s.dialog))reset(s);
+    else s.stale=s.base.version!==data.version || !same(s.base.catalog,data.catalog);
+    if(s.uncertain && (data.history.some(v=>v.opId===s.uncertain.id)||data.probes.some(p=>p.id===s.uncertain.id)))s.uncertain=null;
+  } catch(error) {
+    if(!signal.aborted)s.error=error.message;
+  } finally {
+    if(!signal.aborted && s===D.modelManager){s.loading=false;schedule(s);}
+  }
+}
+
+function load(options={}) {
+  D.modelManager ??= initial();
+  const s=D.modelManager;
+  if(modules[options.task]){s.tab='order';s.task=options.task;}
+  refresh();
+}
+function unmount() {
+  clearTimeout(timer);
+  controller?.abort();
+  D.modelManager.dialog=null;
+  D.modelManager.loading=false;
+}
+export const model=id=>D.modelManager.draft.models.find(m=>m.id===id);
+export const channel=id=>D.modelManager.data.channels.find(c=>c.id===id);
+export const usage=id=>Object.keys(modules).filter(k=>D.modelManager.draft.order[k].includes(id));
+export const eligible=(m,k)=>m.enabled && channel(m.channel)?.scopes.includes(k) && !(k==='adult'&&/gemini/i.test(m.code));
+export const ready=(m,k)=>{
+  const c=channel(m.channel);
+  return c && D.modelManager.data.imported?.[k]?.includes(c.id) && m.code===c.seed.code && m.effort===c.seed.effort;
+};
+export function evidence(m,k) {
+  const c=channel(m.channel);
+  return D.modelManager.data.probes.find(p=>p.spec.channel===m.channel && p.spec.code===m.code &&
+    p.spec.effort===m.effort && p.spec.revision===c?.revision && p.spec.policy===c?.policy && (!k || p.purpose===k));
+}
+export const testLabel=p=>p.state==='done' ? failure[p.code] : states[p.state];
+export function move(id,step) {
+  const s=D.modelManager, order=s.draft.order[s.task], i=order.indexOf(id);
+  if(step===0) { if(i>=0)order.splice(i,1);else if(eligible(model(id),s.task))order.push(id); }
+  else if(i>=0 && i+step>=0 && i+step<order.length) {
+    order.splice(i,1);
+    order.splice(i+step,0,id);
+  }
+  dirty();
+}
+export function open(kind, props={}) {
+  const s=D.modelManager;
+  s.dialog={kind,error:'',...props};
+}
+export function edit(m=null, key='', provider='') {
+  const s=D.modelManager;
+  const c=channel(m?.channel || provider) || s.data.channels.find(v=>!key || v.scopes.includes(key));
+  if(!c && !m)return toast('此用途尚未登记渠道');
+  const form=m?copy(m):{id:crypto.randomUUID(),label:'',channel:c.id,...c.seed,enabled:true};
+  open('edit',{existing:!!m,form,key,join:!!key});
+}
+export function test(m, key='text') {
+  open('test',{form:copy(m),purpose:key,opId:crypto.randomUUID(),sent:false});
+}
+
+async function post(s, path, body) {
+  const d=s.dialog;
+  const session=sessionId();
+  s.busy=true;
+  controller?.abort();
+  s.loading=false;
+  clearTimeout(timer);
+  try {
+    const data=await v2Post('models/'+path,body);
+    if(session!==sessionId() || s!==D.modelManager)return;
+    if(path==='apply' && data.operation?.opId!==body.opId ||
+       path==='probe' && data.probe?.id!==body.opId ||
+       path==='cancel' && data.cancelled!==true ||
+       path==='calibrate' && data.id!==body.id)throw Object.assign(new Error('结果尚未确认'),{uncertain:true});
+    s.uncertain=null;
+    if(path==='apply')s.watching=body.opId;
+    if(path==='probe'){
+      d.sent=true;
+      toast('已排队，等待服务领取');
+    } else {
+      if(d===s.dialog)s.dialog=null;
+      toast(path==='apply'?'已提交版本，等待服务器确认':path==='cancel'?'已撤销待确认版本':'已记录人工校准');
+    }
+  } catch(error) {
+    if(s!==D.modelManager)return;
+    if(error.uncertain||error.status>=500){
+      if(path==='probe'||path==='apply') s.uncertain={id:body.opId,path,body:copy(body)};
+      if(path==='apply')s.watching=body.opId;
+      s.dialog=null;
+      toast('回执未确认，请核对记录');
+    } else if(d)d.error=error.message;
+    else toast(error.message);
+  } finally {
+    if(s===D.modelManager){s.busy=false;await refresh();}
+  }
+}
+
+export function confirm() {
+  const s=D.modelManager, d=s.dialog;
+  if(s.busy || !d)return;
+  d.error='';
+  const m=d.form;
+  if(d.kind==='edit') {
+    m.label=m.label.trim();
+    m.code=m.code.trim();
+    if(!/^[\p{L}\p{N} _.+·()（）-]{1,40}$/u.test(m.label) || !/^[A-Za-z0-9][a-zA-Z0-9_.:/@+-]{0,79}$/.test(m.code)
+       || /(?:^|[^a-z0-9])(?:sk-|aiza|bearer\s|api[_-]?key)|:\/\/|\.\./i.test(m.code+' '+m.label))
+      return d.error='请填写简短显示名称和有效的上游模型 ID，不要填写密钥和地址。';
+    if(s.draft.models.some(x=>x.id!==m.id && (x.label===m.label || (x.channel===m.channel && x.code===m.code && x.effort===m.effort))))
+      return d.error='模型名称或渠道、型号和参数组合重复。';
+    if(!channel(m.channel) || usage(m.id).some(k=>!eligible(m,k)) || (d.join && !eligible(m,d.key)))
+      return d.error='此渠道不支持关联的用途，请先调整顺序。';
+    if(channel(m.channel).role==='translate' && !/gemini/i.test(m.code))return d.error='翻译渠道仅支持 Gemini。';
+    if(d.existing)Object.assign(model(m.id),m);
+    else s.draft.models.push(copy(m));
+    if(d.join)s.draft.order[d.key].push(m.id);
+  } else if(d.kind==='retire') {
+    for(const key of usage(m.id)) {
+      const ids=s.draft.order[key].filter(id=>id!==m.id);
+      if(!ids.length && !d.replace[key]) return d.error='请先指定替代模型，或在调用顺序中明确移出。';
+    }
+    for(const key of usage(m.id)){
+      const ids=s.draft.order[key].filter(id=>id!==m.id);
+      s.draft.order[key]=ids.length?ids:[d.replace[key]];
+    }
+    if(d.drop)s.draft.models=s.draft.models.filter(x=>x.id!==m.id);
+    else model(m.id).enabled=false;
+  } else if(d.kind==='enable')model(m.id).enabled=true;
+  else if(d.kind==='discard')reset(s);
+  else if(d.kind==='restore') {
+    // 旧版本只覆盖当时已登记的进程，后接入的翻译或审核服务保留现状。
+    const restored=copy(d.version.config);
+    for(const role of Object.keys(roles)) {
+      const owns=m=>m.channel.startsWith(role+'-');
+      if(restored.models.some(owns) || d.version.roles?.includes(role))continue;
+      restored.models.push(...copy(s.base.config.models.filter(owns)));
+      for(const key of Object.keys(modules))if(serviceFor(key)===role)restored.order[key]=copy(s.base.config.order[key]);
+    }
+    s.draft=restored;
+  } else if(d.kind==='test'){
+    const c=channel(m.channel);
+    if(!c)return d.error='渠道已变化，请重新核对草稿。';
+    return post(s,'probe',{opId:d.opId,confirm:true,purpose:d.purpose,model:m,catalog:s.data.catalog[c.role]});
+  }
+  else if(d.kind==='calibrate')return post(s,'calibrate',{id:d.item.id,confirm:true});
+  else if(d.kind==='apply')return post(s,'apply',{opId:d.opId,config:s.draft,expectedVersion:s.base.version,catalog:s.base.catalog,takeover:d.takeover||[]});
+  else if(d.kind==='cancel')return post(s,'cancel',{opId:d.id});
+  else if(d.kind==='retry')return post(s,s.uncertain.path,s.uncertain.body);
+  dirty();s.dialog=null;
+}
+export default { title:'模型管理',load,unmount };

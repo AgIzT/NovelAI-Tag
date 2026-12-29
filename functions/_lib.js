@@ -1,5 +1,6 @@
 'use strict';
 
+import { readAdminDevice } from './_admin-device.js';
 import { communitySnapshot, duplicateHints, invalidateCommunityPublicCache } from './_community-hub.js';
 import { filterReturnSources, returnSources } from './_community-return-links.js';
 import { cleanLine, cleanText, communityHttpUrl, normalizeImageFile, validId, PROTECTED_COMMUNITY_MEDIA_PREFIX } from './_community-fields.js';
@@ -211,6 +212,14 @@ export async function requireAdmin(context) {
   const token = String(context.env.ADMIN_TOKEN || '').trim();
   if (!token) return err('后台未配置管理口令：在 Cloudflare Pages 环境变量中设置 ADMIN_TOKEN', 503);
   const auth = context.request.headers.get('authorization') || '';
+  // 显式口令永远单独校验，设备登录仅用于本站管理界面的同源请求。
+  if (!context.request.headers.has('authorization')) {
+    try {
+      if (await readAdminDevice(context)) return null;
+    } catch {
+      return err('暂时无法验证后台登录，请稍后重试', 503);
+    }
+  }
   const m = auth.match(/^Bearer\s+(.+)$/i);
   if (!m) return err('管理口令无效，重新填写后点「进入后台」', 401);
   const [providedDigest, expectedDigest] = await Promise.all([
@@ -347,6 +356,9 @@ export function normAmendment(value) {
       decision: m.decision, code: AMENDMENT_REJECT_CODES.includes(m.code) ? m.code : '',
       reasons: (Array.isArray(m.reasons) ? m.reasons : []).map(reason => cleanLine(reason, 80)).filter(Boolean).slice(0, 4),
       model: cleanLine(m.model, 80), policy: cleanLine(m.policy, 40), mode: cleanLine(m.mode, 20),
+      ...(m.channel && { channel: cleanLine(m.channel, 40) }),
+      ...(Number.isSafeInteger(m.configuration) && m.configuration > 0 && { configuration: m.configuration }),
+      ...(m.cached === true && { cached: true }), ...(m.fallback === true && { fallback: true }),
       checkedAt: Number(m.checkedAt) || 0, applied: ['approve', 'reject'].includes(m.applied) ? m.applied : '',
     };
   }

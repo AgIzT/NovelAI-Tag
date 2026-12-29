@@ -22,7 +22,7 @@ async page => {
   const writes = [];
   await tab.route('**/api/**', route => {
     const req = route.request();
-    if (req.method() === 'GET') return route.continue();
+    if (req.method() === 'GET' || new URL(req.url()).pathname==='/api/admin/device') return route.continue();
     const path = new URL(req.url()).pathname.split('/').at(-1);
     const body = req.postDataJSON();
     writes.push({ path, body });
@@ -39,7 +39,7 @@ async page => {
     await tab.goto(origin + '/admin#overview');
     await login();
     check(await tab.locator('.todo').count() === 3, '总览待办');
-    check(await tab.locator('[data-nav]').count() === 7, '导航');
+    check(await tab.locator('[data-nav]').count() === 8, '导航');
     const dark = () => tab.locator('body').evaluate(b => b.classList.contains('dark'));
     const before = await dark();
     await button('深浅色').click();
@@ -68,13 +68,14 @@ async page => {
     await idle();
     await tab.locator('input[name="amend"][value="shadow"]').check();
     await idle();
-    await tab.locator('input[name="zone"][value="on"]').check();
+    const openZone=!(await tab.locator('input[name="zone"][value="on"]').isChecked());
+    await tab.locator('input[name="zone"][value="'+(openZone?'on':'off')+'"]').check();
     await idle();
     await button('重建公开列表').click();
     await idle();
     check(writes.length === 4 && writes[0].body.mode === 'shadow' && writes[1].body.mode === 'shadow'
-      && writes[2].body.enabled === true && writes[3].path === 'rebuild', '设置请求不符 ' + JSON.stringify(writes));
-    for (const key of ['review', 'ai', 'accounts', 'plaza', 'overview']) {
+      && writes[2].path === 'nsfw-zone' && writes[2].body.enabled === openZone && writes[3].path === 'rebuild', '设置请求不符 ' + JSON.stringify(writes));
+    for (const key of ['review', 'ai', 'accounts', 'plaza', 'models', 'overview']) {
       await nav(key);
       await tab.locator('#page .card, #page .toolbar, #page .todo').first().waitFor();
       check(await tab.locator('[data-nav="' + key + '"]').getAttribute('aria-current') === 'page', '未切换到 ' + key);

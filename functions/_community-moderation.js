@@ -96,7 +96,10 @@ export async function readModerationHeartbeat(bucket) {
     const value = await object.json();
     const at = Number(value?.at) || 0;
     return at ? { at, runner: cleanLine(value.runner, 60), model: cleanLine(value.model, 80), policy: cleanLine(value.policy, 40),
-      protocol: Number(value.protocol) || 1, available: value.available !== false, blocked: value.blocked === true } : null;
+      protocol: Number(value.protocol) || 1, available: value.available !== false, blocked: value.blocked === true,
+      ...(typeof value.nsfwAvailable === 'boolean' && { nsfwAvailable: value.nsfwAvailable, nsfwModel: cleanLine(value.nsfwModel, 80) }),
+      ...(typeof value.editAvailable === 'boolean' && { editAvailable: value.editAvailable, editModel: cleanLine(value.editModel, 80) }),
+    } : null;
   } catch {
     return null;
   }
@@ -117,6 +120,10 @@ export async function touchModerationHeartbeat(bucket, request, now = Date.now()
   const value = { at: now, runner: header('x-moderation-runner'), model: header('x-moderation-model'), policy: header('x-moderation-policy'),
     protocol: moderationReviewProtocol(request), available: header('x-moderation-available') !== '0',
     // 自动处理下每日自检没过、服务器停审：后台显示原因，投稿提醒照常推（服务器同时报不可用）。
+    ...(header('x-moderation-nsfw-available') && { nsfwAvailable: header('x-moderation-nsfw-available') === '1',
+      nsfwModel: header('x-moderation-nsfw-model') }),
+    ...(header('x-moderation-edit-available') && { editAvailable: header('x-moderation-edit-available') === '1',
+      editModel: header('x-moderation-edit-model') }),
     blocked: header('x-moderation-blocked') === '1' };
   try { return Boolean(await bucket.put(MODERATION_HEARTBEAT_KEY, JSON.stringify(value), JSON_META)); }
   catch { console.warn(JSON.stringify({ event: 'moderation_heartbeat_unwritable' })); }
@@ -135,7 +142,8 @@ export async function moderationDefersNotice(env, now = Date.now(), record = nul
   const settings = await readModerationSettings(bucket);
   if (settings.mode !== 'enforce') return false;
   const heartbeat = await readModerationHeartbeat(bucket);
-  return heartbeatFresh(heartbeat, now) && heartbeat.protocol >= moderationProtocolFor(record) && heartbeat.available;
+  if (!heartbeatFresh(heartbeat, now) || heartbeat.protocol < moderationProtocolFor(record) || heartbeat.blocked) return false;
+  return record?.nsfw ? (heartbeat.nsfwAvailable ?? heartbeat.available) : heartbeat.available;
 }
 
 function reviewText(record) {
@@ -202,20 +210,21 @@ export async function currentModerationMode(env) {
 
 // 待审里还没审过、或审过之后内容变了的稿件，先投先审。
 // NSFW 稿只交给协议 3 的服务器；旧服务器审过的 NSFW 稿，换成新服务器后重审一次。
-export async function moderationCandidates(env, limit, protocol) {
+export async function moderationCandidates(env, limit, protocol, zone = '') {
   const records = await listCommunityRecords(env, 'pending');
   records.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
   const candidates = [];
   for (const record of records) {
     // 作者请求过人工复审的稿只交给维护者，改了说明也不再机审。
-    if (record.withdrawnAt || record.appeal) continue;
+    if (record.withdrawnAt || record.appeal || (zone && !!record.nsfw !== (zone === 'nsfw'))) continue;
     if (record.nsfw && protocol < MODERATION_NSFW_PROTOCOL) continue;
     const digest = await moderationDigest(record);
     if (record.moderation?.digest === digest
       && (Number(record.moderation.protocol) || 1) >= Math.min(protocol, moderationProtocolFor(record))
       && !record.moderation.rerunAt) continue;
     const found = await findCommunityRecord(env, record.id, ['pending']);
-    if (found && !found.record.withdrawnAt && !(found.record.nsfw && protocol < MODERATION_NSFW_PROTOCOL)) candidates.push(found);
+    if (found && !found.record.withdrawnAt && !(found.record.nsfw && protocol < MODERATION_NSFW_PROTOCOL)
+        && (!zone || !!found.record.nsfw === (zone === 'nsfw'))) candidates.push(found);
     if (candidates.length >= limit) break;
   }
   const hints = protocol >= MODERATION_REVIEW_PROTOCOL
@@ -275,6 +284,9 @@ function normImageVerdict(image) {
     // 哪条渠道、哪个模型判的：主备模型判定口径不同，对账要分开看。
     model: cleanLine(v.model, 80),
     channel: cleanLine(v.channel, 40),
+    ...(v.cached === true && { cached: true }),
+    ...(v.fallback === true && { fallback: true }),
+    ...(Number.isSafeInteger(v.configuration) && v.configuration > 0 && { configuration: v.configuration }),
   };
 }
 

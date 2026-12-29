@@ -42,6 +42,16 @@ export async function onRequestGet(context) {
   catch (error) { return err(error.message, error.status || 503); }
   const route = routeName(context);
   if (route === 'asset') return pendingAsset(context);
+  // 旧服务不带版本，保持协议 3 的既有流程。已登记的新版进程在换版空窗不能按旧顺序领新稿。
+  // 已领任务的取图和写回仍走原来的稿件版本校验。
+  const applied=context.request.headers.get('x-moderation-configuration');
+  if(applied!==null) {
+    try {
+      const latest=await context.env.COMMUNITY_DB.prepare(`SELECT json_extract(manifest,'$.applied.review') AS v
+        FROM ai_versions WHERE state='live' ORDER BY version DESC LIMIT 1`).first();
+      if(applied!==String(latest?.v||0))return err('模型配置正在切换，请按新版重新领取',409);
+    } catch {return err('暂时不能核对审核配置',503);}
+  }
   if (route === 'amendments') return amendmentQueue(context);
   if (route) return err('未知审核接口', 404);
 
@@ -54,13 +64,15 @@ export async function onRequestGet(context) {
   // 关着时不给稿件，服务器也就不会花钱调模型。
   // 回报服务器自己用的协议号（2 或 3）；更旧的服务器照旧拿到 2，知道该更新了。
   const served = Math.max(protocol, MODERATION_REVIEW_PROTOCOL);
-  if (settings.mode === 'off') return json({ ok: true, protocol: served, mode: 'off', pendingTotal: 0, items: [] });
-
   const url = new URL(context.request.url);
+  const zone = url.searchParams.get('zone') || '';
+  if (zone && !['safe', 'nsfw'].includes(zone)) return err('分区无效');
+  if (settings.mode === 'off') return json({ ok: true, protocol: served, mode: 'off', pendingTotal: 0, items: [], ...(zone && { zone }) });
   const limit = Math.max(1, Math.min(MAX_ITEMS, Math.floor(Number(url.searchParams.get('limit')) || MAX_ITEMS)));
-  const { pendingTotal, items } = await moderationCandidates(env, limit, protocol);
-  const revisions = await imageRevisions(env, limit - items.length, protocol);
-  return json({ ok: true, protocol: served, mode: settings.mode, pendingTotal: pendingTotal + revisions.length, items: items.concat(revisions) });
+  const { pendingTotal, items } = await moderationCandidates(env, limit, protocol, zone);
+  const revisions = await imageRevisions(env, limit - items.length, protocol, zone);
+  return json({ ok: true, protocol: served, mode: settings.mode, pendingTotal: pendingTotal + revisions.length,
+    ...(zone && { zone }), items: items.concat(revisions) });
 }
 
 export async function onRequestPost(context) {
@@ -230,14 +242,15 @@ function canReviewImages(record, protocol) {
     && !record.withdrawnAt && protocol >= moderationProtocolFor(record);
 }
 
-async function imageRevisions(env, limit, protocol) {
+async function imageRevisions(env, limit, protocol, zone) {
   if (limit <= 0 || protocol < MODERATION_REVIEW_PROTOCOL || (await readAmendmentSettings(env.STRINGS_BUCKET)).mode === 'off') return [];
-  const rows = (await listAmendmentRecords(env)).filter(row => canReviewImages(row, protocol))
+  const matches = row => canReviewImages(row, protocol) && (!zone || !!row.nsfw === (zone === 'nsfw'));
+  const rows = (await listAmendmentRecords(env)).filter(matches)
     .sort((a, b) => a.amendment.at - b.amendment.at).slice(0, limit);
   const items = [];
   for (const row of rows) {
     const found = await findCommunityRecord(env, row.id, ['approved']);
-    if (!canReviewImages(found?.record, protocol)) continue;
+    if (!matches(found?.record)) continue;
     const record = mergeAmendment(found.record);
     delete record.moderation;
     items.push(moderationItem({ ...found, record }, await moderationDigest(record)));

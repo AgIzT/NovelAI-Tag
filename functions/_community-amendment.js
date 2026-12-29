@@ -233,6 +233,9 @@ export function normAmendmentResult(input) {
     decision, code: decision === 'reject' ? code : '',
     reasons: (Array.isArray(input.reasons) ? input.reasons : []).map(reason => cleanLine(reason, 80)).filter(Boolean).slice(0, 4),
     model: cleanLine(input.model, 80), policy: cleanLine(input.policy, 40),
+    ...(input.channel && { channel: cleanLine(input.channel, 40) }),
+    ...(Number.isSafeInteger(input.configuration) && input.configuration > 0 && { configuration: input.configuration }),
+    ...(input.cached === true && { cached: true }), ...(input.fallback === true && { fallback: true }),
   };
 }
 

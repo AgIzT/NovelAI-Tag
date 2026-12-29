@@ -58,7 +58,11 @@ function reject(item) {
       <div v-else class="note" :class="verdict(s.amendment.moderation)[1]">
         <b>{{ verdict(s.amendment.moderation)[0] }}{{ code(s.amendment.moderation) }}</b>
         <template v-if="s.amendment.moderation.reasons?.length">：{{ s.amendment.moderation.reasons.join('；') }}</template>
-        <template v-if="s.amendment.moderation.model"><br>判定模型：{{ s.amendment.moderation.model }}</template>
+        <template v-if="s.amendment.moderation.model"><br>判定模型　{{ s.amendment.moderation.model }}
+          {{ s.amendment.moderation.channel || '' }}
+          <span v-if="s.amendment.moderation.configuration"> · v{{ s.amendment.moderation.configuration }}</span>
+          <span v-if="s.amendment.moderation.cached"> · 缓存</span><span v-else-if="s.amendment.moderation.fallback"> · 备用</span>
+        </template>
       </div>
       <div v-if="rejecting === s.amendment.id" class="reject-box amend-reject" @keydown.esc.stop="edit()">
         <label class="field" for="amendRejectCustom" style="margin-bottom:6px">给作者的退回理由</label>

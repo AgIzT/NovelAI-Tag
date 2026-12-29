@@ -1,0 +1,69 @@
+/* 模型管理、绘集翻译共用现有后台控件。 */
+[data-page=models] #page,[data-page=translations] #page{padding-top:12px;max-width:1460px}
+.model-page,.mm-dialog{overflow-wrap:anywhere}
+.model-page h2,.model-page h3,.model-page p{margin:0}
+.model-page h2{font-size:17px}.model-page h3{font-size:15px}
+.model-page small,.mm-dialog small,.model-page .mm-note{color:var(--quiet);font-size:12.5px;display:block;margin-top:4px}
+.mm-note code,.model-page code{font:12.5px/1.6 var(--font-mono)}
+.mm-bar,.mm-actions,.mm-step,.mm-row{min-width:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.mm-bar{justify-content:space-between}
+.mm-actions{gap:6px}
+.mm-bar>.select{width:auto;max-width:100%}
+.mm-bar .tabs{flex:1;min-width:min(100%,340px)}
+.mm-draft{padding:12px 16px;border:1px solid color-mix(in srgb,var(--accent) 24%,transparent);
+  background:var(--focus-fill);border-radius:12px}
+.mm-layout{display:grid;grid-template-columns:clamp(215px,26%,304px) minmax(0,1fr);gap:18px;align-items:start}
+.mm-modules{display:grid;gap:4px;padding:10px;grid-template-columns:minmax(0,1fr)}
+.mm-group{padding:9px 10px 4px;font-size:12px;color:var(--quiet)}
+.mm-group:not(:first-child){margin-top:8px;border-top:1px solid var(--rule);padding-top:15px}
+.mm-module{border-radius:10px;text-align:left;display:flex;align-items:center;gap:10px;padding:13px 11px}
+.mm-module:hover,.mm-module[aria-pressed=true]{background:var(--focus-fill);color:var(--active-ink)}
+.mm-module>span{flex:1;min-width:0}
+.mm-module small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+.mm-module .icon:last-child{width:15px}
+.mm-pad,.mm-row{padding:18px 20px}
+.mm-pad>.note{margin-top:14px}
+.mm-order{list-style:none;display:grid;gap:10px;margin:16px 0;padding:0}
+.mm-step{min-height:80px;border-radius:12px;border:1px solid var(--rule);padding:12px}
+.mm-number{width:34px;height:34px;display:grid;place-items:center;background:var(--tagbg);color:var(--quiet);font-size:16px;border-radius:10px}
+.mm-step:first-child .mm-number{background:var(--focus-fill);color:var(--active-ink)}
+.mm-identity{flex:1 1 200px;min-width:0}
+.mm-identity+.mm-actions{margin-left:auto}
+.mm-step .mm-actions{gap:4px}
+.mm-add{margin:12px 0}.mm-add .select{flex:1;min-width:min(100%,174px)}
+.mm-trace{margin-top:12px}.mm-trace .chip{white-space:normal}
+.mm-row+.mm-row{border-top:1px solid var(--rule)}
+.mm-dialog .dlg-body{gap:14px}.mm-dialog .dlg-foot{flex-wrap:wrap}
+.mm-dialog .field{min-width:0}.mm-dialog small{font-weight:400}
+@media(max-width:980px){
+ .mm-layout{grid-template-columns:202px minmax(0,1fr);gap:12px}
+ .mm-module{padding:11px 8px;gap:6px}
+ .mm-module .icon:last-child{display:none}
+ .mm-pad,.mm-row{padding:15px}
+ .mm-identity{flex-basis:165px}
+}
+@media(max-width:760px){
+ .mm-layout{grid-template-columns:minmax(0,1fr)}
+ .mm-modules{grid-template-columns:repeat(2,minmax(0,1fr));padding:7px}
+ .mm-group{display:none}
+ .mm-module{font-size:13px}
+ .mm-module small{font-size:11.5px}
+ .mm-row .mm-identity{flex-basis:100%}
+ .mm-row .mm-actions{margin-left:0}
+ .mm-step{padding:11px;gap:8px}
+ .mm-step .mm-identity{flex-basis:140px}
+ .mm-step .mm-actions .tool{width:40px}
+ .model-page .tabs{gap:14px}
+}
+@media(max-width:420px){
+ .mm-module .icon{display:none}
+ .mm-pad,.mm-row{padding:12px}
+ .mm-module{min-width:0}
+ .model-page .tabs{gap:10px;font-size:13px}
+ .mm-row .mm-actions{gap:4px}
+}
+@media(pointer:coarse){
+ .model-page .btn,.model-page .tool,.mm-dialog .btn,.model-page .select,.mm-dialog .select{min-height:44px}
+ .mm-step .mm-actions .tool{width:44px}
+ .mm-dialog input.input,.mm-dialog textarea,.model-page select,.mm-dialog select{font-size:16px}
+}
