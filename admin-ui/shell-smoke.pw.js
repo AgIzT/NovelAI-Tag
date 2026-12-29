@@ -39,7 +39,7 @@ async page => {
     await tab.goto(origin + '/admin#overview');
     await login();
     check(await tab.locator('.todo').count() === 3, '总览待办');
-    check(await tab.locator('[data-nav]').count() === 8, '导航');
+    check(await tab.locator('[data-nav]').count() === 9, '导航');
     const dark = () => tab.locator('body').evaluate(b => b.classList.contains('dark'));
     const before = await dark();
     await button('深浅色').click();
@@ -75,7 +75,7 @@ async page => {
     await idle();
     check(writes.length === 4 && writes[0].body.mode === 'shadow' && writes[1].body.mode === 'shadow'
       && writes[2].path === 'nsfw-zone' && writes[2].body.enabled === openZone && writes[3].path === 'rebuild', '设置请求不符 ' + JSON.stringify(writes));
-    for (const key of ['review', 'ai', 'accounts', 'plaza', 'models', 'overview']) {
+    for (const key of ['review', 'ai', 'accounts', 'plaza', 'models', 'translations', 'overview']) {
       await nav(key);
       await tab.locator('#page .card, #page .toolbar, #page .todo').first().waitFor();
       check(await tab.locator('[data-nav="' + key + '"]').getAttribute('aria-current') === 'page', '未切换到 ' + key);

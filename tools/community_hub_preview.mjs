@@ -30,6 +30,7 @@ import * as adminV2 from '../functions/api/admin/v2/[[path]].js';
 import * as adminDevice from '../functions/api/admin/device.js';
 import * as machineReview from '../functions/api/moderate/community/[[path]].js';
 import * as aiRunner from '../functions/api/ai/[[path]].js';
+import { onRequestGet as communityZh } from '../functions/api/community-zh.js';
 import * as likes from '../functions/api/community-likes/[id].js';
 import * as feedback from '../functions/api/feedback.js';
 import * as feedbackList from '../functions/api/feedback-public.js';
@@ -298,7 +299,7 @@ const env = makeAccountEnv({
     ? ['0001_community_likes.sql','0002_engagement_tombstones.sql','0003_favorites_pickup.sql','0004_submission_guards.sql',
       '0005_site_metrics.sql','0006_birthday_wishes.sql','0007_birthday_messages.sql','0008_community_submit_rate.sql',
       '0009_submissions_feedback.sql','0010_admin_ops.sql','0011_community_merge.sql','0012_community_work_stats.sql',
-      '0013_community_public_sync.sql','0014_ai_models.sql','0015_admin_devices.sql']
+      '0013_community_public_sync.sql','0014_ai_models.sql','0015_admin_devices.sql','0016_community_zh.sql']
     : ['0001_community_likes.sql','0002_engagement_tombstones.sql','0004_submission_guards.sql']))),
   ASSETS:{fetch: request=>staticResponse(new URL(request.url).pathname)} });
 if (adminPreview) {
@@ -602,6 +603,17 @@ for (const [i,title] of fixedTitles.entries()) {
     Object.assign(record, applyApprovedEdit(record, fields, { now:now - (i + 1) * 60000 }).record);
   }
   if (feedbackPreview && i === 2) record.nominate = true;
+  if (aiDemo && i === 0) {
+    record.title='雨夜站台 · 双图校对';
+    record.prompt='night, rain, train station, 1.2::backlighting::, As the last train pulls away, a woman opens a red umbrella. Its reflection ripples in a puddle.';
+    record.characterPrompts=[{label:'char1',prompt:'green coat',negative:'hat'}];
+    record.perImagePrompts=true;
+    const second='community/img/'+id+'/2.'+localPhotos[1].ext;
+    await env.STRINGS_BUCKET.put(second,localPhotos[1].bytes,{httpMetadata:{contentType:localPhotos[1].type}});
+    record.images.push({key:second,width:localPhotos[1].width,height:localPhotos[1].height,
+      rawTag:'night, train interior, She steps into the carriage. The station lights slide past the window.',
+      negative:'',characterPrompts:[]});
+  }
   await writeRecord(env,'community',id,null,{status:'approved',record});
 }
 const returnExamples = await seedArtistReturnExamples(env, now);
@@ -666,6 +678,7 @@ async function dispatch(context) {
     return aiRunner.onRequestPost(context);
   }
   if (pathname === '/api/community' && method==='GET') return community(context);
+  if (pathname === '/api/community-zh' && method==='GET') return communityZh(context);
   if (pathname === '/api/submit' && method==='POST') return submit(context);
   if (pathname === '/api/submit-upload' && method==='POST') return submitUpload.onRequestPost(context);
   if (pathname === '/api/submit-upload' && method==='PUT') return submitUpload.onRequestPut(context);

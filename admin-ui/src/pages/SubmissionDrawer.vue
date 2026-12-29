@@ -6,6 +6,7 @@ import { bus } from '../bus.js';
 import { imageFileLabel, openOriginal } from '../media.js';
 import { drawerAct, saveEdits, close, actsFor, canSplit, split, splitting } from './drawer.js';
 import { promptsFor } from './parts.js';
+import { openDrawerTranslation } from './drawer.js';
 import EntryPicker from './EntryPicker.vue';
 import PickOriginal from './PickOriginal.vue';
 import Photo from '../shared/Photo.vue';
@@ -75,6 +76,9 @@ watch(() => !!s.value?.featured, (value, before) => {
                     :class="{on:index === draft.coverIndex}" :aria-pressed="index === draft.coverIndex" :aria-label="'选第 ' + (index+1) + ' 张做封面'"
                     @click="draft.coverIndex = index"><Photo :image="one" /></button>
           </div>
+        </div>
+        <div v-if="s.status==='approved' && !s.withdrawnAt" class="block">
+          <button class="btn sm" type="button" @click="openDrawerTranslation(s)"><Icon name="translate" />查看与校对本图译文</button>
         </div>
         <div v-if="s.merge" class="block">
           <div class="note plain"><b>由 {{ s.merge.sources.length + 1 }} 篇合并</b>：{{ when(s.merge.at) }}，并进了<template v-for="one in s.merge.sources" :key="one.id">「{{ one.title || one.id }}」</template></div>

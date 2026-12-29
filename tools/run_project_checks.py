@@ -120,8 +120,9 @@ ATLAS_RESULT_INPUTS = (
 COMMUNITY_AI_INPUTS = (
     "tools/ai-test-env.mjs", "tools/store-test-env.mjs", "tools/sqlite-d1-test-harness.mjs",
     "functions/_ai-config.js", "functions/_ai-models.js", "functions/_ai-runner.js",
-    "functions/api/admin/v2/[[path]].js", "functions/api/ai/[[path]].js",
-    "migrations/0014_ai_models.sql", "functions/_community-public-sync.js",
+    "functions/_zh-prompts.js", "functions/_zh-source.js", "functions/_zh-admin.js", "functions/_zh-queue.js",
+    "functions/api/admin/v2/[[path]].js", "functions/api/ai/[[path]].js", "functions/api/community-zh.js",
+    "migrations/0014_ai_models.sql", "migrations/0016_community_zh.sql", "functions/_community-public-sync.js",
     "site/assets/app/tag-zh-core.js", "site/assets/app/nai-default-tags.js",
 ) + MODERATION_INPUTS
 
@@ -899,6 +900,10 @@ CHECKS = (
           ("tools/test_ai_models.mjs",) + COMMUNITY_AI_INPUTS,
           r"^Model directory, role separation, upload guards, approval, probes, activation and rollback: PASS$", sqlite=True,
           read="Synthetic model registries and runner messages against in-memory D1 and R2"),
+    Check("community_zh", "node", ("tools/test_community_zh.mjs",),
+          ("tools/test_community_zh.mjs",) + COMMUNITY_AI_INPUTS,
+          r"^Community translation eligibility, version gates, billing, corrections, leases and multi-image reads: PASS$", sqlite=True,
+          read="Synthetic public works, translations and billing in memory. No provider connections."),
     Check("community_work_stats", "node", ("tools/test_community_work_stats.mjs",),
           ("tools/test_community_work_stats.mjs", "tools/store-test-env.mjs", "migrations/0009_submissions_feedback.sql",
            "functions/_work-stats.js", "functions/api/community-work-stats.js",
@@ -967,7 +972,7 @@ PROFILES = {
            "admin_community", "admin_feedback", "community_low_risk", "community_submit", "community_likes",
            "submission_guards", "submission_upload", "community_rebuild", "community_submit_recovery", "community_moderation", "feedback_list_budget",
            "d1_store", "community_moderation_d1", "community_hub_backend_d1", "admin_community_d1", "community_submit_d1", "account_submissions_d1", "admin_v2_backend", "community_merge_backend",
-           "admin_device", "ai_models", "community_amendment", "community_nsfw_zone", "feedback_list_client", "cache_buster", "runner"),
+           "admin_device", "ai_models", "community_zh", "community_amendment", "community_nsfw_zone", "feedback_list_client", "cache_buster", "runner"),
     "r2_platform_safety": ("r2_platform_cli_safety", "r2_platform_worker", "runner", "cache_buster"),
     "r2_integration": ("r2_publisher", "r2_pool", "r2_protocol", "r2_compat", "r2_verifier_safety", "publish_safety", "publish_entrypoints",
                        "data_source", "data_proxy", "share_backend", "frontend_loading_recovery",
@@ -995,7 +1000,7 @@ PROFILES = {
            "accounts_backend", "account_profile_backend", "account_submissions", "favorites_sync_backend", "favorites_sync_client", "account_ui_state",
            "favorites_backup_ui", "favorites_replace_confirmation", "favorites_capacity", "favorites_link_capacity",
            "d1_store", "community_moderation_d1", "community_hub_backend_d1", "admin_community_d1", "community_submit_d1", "account_submissions_d1",
-           "admin_device", "ai_models", "admin_v2_backend", "admin_ui_bundle", "submissions_ui_bundle", "panel_registry", "community_merge_backend", "community_work_stats", "community_amendment", "community_nsfw_zone"),
+           "admin_device", "ai_models", "community_zh", "admin_v2_backend", "admin_ui_bundle", "submissions_ui_bundle", "panel_registry", "community_merge_backend", "community_work_stats", "community_amendment", "community_nsfw_zone"),
     "windows": ("publish_entrypoints", "audit_entrypoints"),
     "baseline": ("search_benchmark", "search_legacy_comparison"),
 }

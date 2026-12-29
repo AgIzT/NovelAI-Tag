@@ -821,6 +821,7 @@ function clearLightboxContent() {
 }
 
 export function closeLightbox(options = {}) {
+  cancelCommunityZh();
   const lb = $('#lightbox');
   stopLightboxReaderScroll();
   if (lb.hidden) {
@@ -1084,6 +1085,37 @@ export function isLightboxKeydownBlocked(ev) {
    不从 DOM 反推（DOM 里已经混进了中文小字）。 */
 const promptBlocks = new WeakMap();
 const promptSelections = new WeakMap();
+let communityZhAbort = null;
+let communityZhDraw = null;
+
+function cancelCommunityZh() {
+  communityZhAbort?.abort();
+  communityZhAbort = communityZhDraw = null;
+}
+
+function syncCommunityZh(entry, seq) {
+  if (!entry?.communityId || entry.catalogSource === 'production-public' || document.body.classList.contains('local-edition')) return;
+  const index = state.lightbox.index;
+  const controller = communityZhAbort = new AbortController();
+  const blocks = new Map();
+  for (const pre of $('#lightboxInfo').querySelectorAll('pre')) {
+    const item = promptSelections.get(pre);
+    if (!item || item.entry?.communityId !== entry.communityId) continue;
+    const suffix = Number.isInteger(item.characterIndex) ? '-' + item.characterIndex : '';
+    blocks.set(item.channel + suffix, { pre, text: item.text });
+  }
+  const current = () => !controller.signal.aborted && seq === lbSeq && isTagZhEnabled() &&
+    state.lightbox?.entry?.communityId === entry.communityId && state.lightbox.index === index &&
+    !$('#lightbox').hidden && !isLightboxEntryAccessBlocked(state.lightbox.entry);
+  const ready = draw => {
+    if (!draw && !communityZhDraw) return;
+    communityZhDraw = draw;
+    rerenderPromptBlocks();
+  };
+  void import('./community-zh.js').then(mod => mod.readCommunityZh({
+    id: entry.communityId, index, signal: controller.signal, blocks, current, ready,
+  })).catch(() => { /* 译文暂不可用，保留原文与已加载的静态注解。 */ });
+}
 
 /* 只给用户主动切换加高度过渡；排版、换词条和异步译名仍直接落到终态。
    起点取正在显示的高度，连点时接住上一轮；动画结束由 ui-motion 交还普通样式。 */
@@ -1467,7 +1499,8 @@ export function renderPromptBlock(pre, text, { highlighted = false, codexId } = 
   if (selection?.active) { renderPromptSelection(pre, selection); return; }
   const terms = highlighted ? currentHighlightTerms() : [];
   const shards = isTagZhEnabled() ? peekTagZh(sourceCodexId) : null;
-  const translated = Array.isArray(shards) && renderTagZhPrompt(pre, source, { shards, terms });
+  const translated = (isTagZhEnabled() && communityZhDraw?.(pre, source, shards, terms)) ||
+    (Array.isArray(shards) && renderTagZhPrompt(pre, source, { shards, terms }));
   pre.classList.toggle('tag-zh-on', translated);
   if (!translated) {
     if (highlighted) renderHighlightedText(pre, source, terms);
@@ -1606,15 +1639,16 @@ function syncTagZhForEntry(entry, seq, shown = entry) {
   const toggle = $('#tagZhToggle');
   const hasPrompt = entryHasPromptText(entry);
   if (toggle) {
-    toggle.hidden = !hasPrompt || isTagZhUnavailable();
+    toggle.hidden = !hasPrompt || (!entry?.communityId && isTagZhUnavailable());
     toggle.setAttribute('aria-pressed', isTagZhEnabled() ? 'true' : 'false');
   }
   if (!hasPrompt || !isTagZhEnabled()) return;
+  syncCommunityZh(entry, seq);
   const codexId = lightboxEntrySourceId(entry);
   if (isTagZhComplete(codexId)) return;
   loadTagZh(codexId).then(() => {
     if (seq !== lbSeq || !sameLightboxEntry(state.lightbox?.entry, shown)) return;
-    if (toggle) toggle.hidden = isTagZhUnavailable();
+    if (toggle) toggle.hidden = !entry?.communityId && isTagZhUnavailable();
     rerenderPromptBlocks();
   });
 }
@@ -1927,6 +1961,7 @@ function timeOriginal(src) {
 
 /* 正向、角色词、负面和它们的复制按钮。带上或摘下服装时只重画这一段，图片和阅读位置不动。 */
 export function renderLightboxWords(seq = lbSeq) {
+  cancelCommunityZh();
   const lb = state.lightbox;
   const shown = lb.entry;
   const { link } = lb;
@@ -2691,6 +2726,7 @@ export function bindLightboxControls({ mobileQuery = window.matchMedia('(max-wid
     };
   }
   onTagZhChange(on => {
+    cancelCommunityZh();
     tagZhToggle?.setAttribute('aria-pressed', on ? 'true' : 'false');
     const entry = state.lightbox?.entry;
     if (!entry || $('#lightbox').hidden) return;

@@ -7,6 +7,7 @@ import { json, err, requireAdmin, requireStorage, cleanLine, toAdminEntry } from
 import { previewMerge, mergeSubmissions, splitSubmission } from '../../../_community-merge.js';
 import { storeMode } from '../../../_store.js';
 import { adminModels } from '../../../_ai-models.js';
+import { adminTranslations } from '../../../_zh-admin.js';
 import { adminFeedbackList } from '../../../_feedback-list.js';
 import { moderationStatus, countRelayFailedHolds, requestModerationRerun, MODERATION_NSFW_PROTOCOL } from '../../../_community-moderation.js';
 import { invalidateCommunityPublicCache, readNsfwZoneSettings, writeNsfwZoneSettings } from '../../../_community-hub.js';
@@ -46,6 +47,7 @@ export async function onRequestGet(context) {
     const params = new URL(context.request.url).searchParams;
     if (route === 'return-sources') return json({ ok: true, ...await readAdminReturnSources(env, params.get('id')) });
     if (route === 'models') return await aiResponse(adminModels(env,route,null,params));
+    if (route === 'translations' || route === 'translations/image') return await aiResponse(adminTranslations(env,route,null,params));
     if (route === 'overview') return json({ ok: true, ...await overview(env), generatedAt: Date.now() });
     if (route === 'submissions') {
       const filters = listFilters(params);
@@ -113,6 +115,7 @@ export async function onRequestPost(context) {
     body = body && typeof body === 'object' ? body : {};
     const route = routeName(context);
     if (route.startsWith('models/')) return await aiResponse(adminModels(env,route,body));
+    if (route.startsWith('translations/')) return await aiResponse(adminTranslations(env,route,body));
     if (route === 'return-sources') return json({ ok: true, ...await editAdminReturnSources(env, body) });
     if (route.startsWith('submissions/')) {
       const action = route.slice('submissions/'.length);
@@ -230,7 +233,7 @@ async function aiResponse(result) {
   catch (error) {
     if (error?.aiError) return err(error.message,error.status);
     return err(/no such table/i.test(String(error?.message))
-      ? '模型管理尚未完成数据库迁移' : '模型管理暂不可用，请刷新核对结果',503);
+      ? '模型与翻译功能尚未完成数据库迁移' : '模型管理暂不可用，请刷新核对结果',503);
   }
 }
 

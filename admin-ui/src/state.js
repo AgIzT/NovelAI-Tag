@@ -32,7 +32,7 @@ const initialState = () => ({
 });
 
 const initialData = () => ({
-  overview: null, modelManager: null,
+  overview: null, modelManager: null, zh: null,
   items: new Map(),       // 投稿 id → 最新一份后台条目
   lists: new Map(),       // 列表键 → { ids, total, nextOffset, loading, error }
   ai: new Map(),          // 机审结果「分组|时间」→ { ids, total, counts, nextOffset, loading, error }
