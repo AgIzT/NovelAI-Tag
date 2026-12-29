@@ -13,6 +13,8 @@ import FeedbackInbox from './feedback/FeedbackInbox.vue';
 import Settings from './pages/Settings.vue';
 import AiResults from './pages/AiResults.vue';
 import Models from './pages/Models.vue';
+import Translations from './pages/Translations.vue';
+import translations from './pages/translations.js';
 import Accounts from './pages/Accounts.vue';
 import Plaza from './pages/Plaza.vue';
 
@@ -21,6 +23,7 @@ export const pages = {
   review: { ...review, component: Review },
   ai: { ...ai, component: AiResults },
   models: { ...models, component: Models },
+  translations: { ...translations, component: Translations },
   feedback: { ...feedback, component: FeedbackInbox },
   accounts: { ...accounts, component: Accounts },
   plaza: { ...plaza, component: Plaza },

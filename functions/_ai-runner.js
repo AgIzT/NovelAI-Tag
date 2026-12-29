@@ -25,7 +25,7 @@ function counters(role,rows) {
     return { task:r.task, id:identifier(r.id), calls:number(r.calls), failed:number(r.failed),
       model:actualCode(r.model), usedFallback:r.usedFallback===true,
       input:number(r.input), output:number(r.output), elapsed:number(r.elapsed),
-      last:number(r.last), code:tests.includes(r.code)?r.code:'', fallback:number(r.fallback) };
+      last:number(r.last,8640000000000000), code:tests.includes(r.code)?r.code:'', fallback:number(r.fallback) };
   });
 }
 

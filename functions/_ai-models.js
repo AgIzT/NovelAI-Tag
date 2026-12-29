@@ -98,6 +98,11 @@ async function validateRoutes(env, config, state, changed) {
   const [mod, zone, edits] = await Promise.all([readModerationSettings(env.STRINGS_BUCKET),
     readNsfwZoneSettings(env.STRINGS_BUCKET),readAmendmentSettings(env.STRINGS_BUCKET)]);
   const wanted = {review:mod.mode!=='off',adult:mod.mode!=='off'&&zone.enabled,edit:edits.mode!=='off'};
+  if(changed.includes('translate') && ROLE_TASKS.translate.some(k=>!config.order[k].length && state.config.order[k].length)) {
+    const zh=await env.COMMUNITY_DB.prepare(`SELECT external,mode,
+      EXISTS(SELECT 1 FROM zh_batches WHERE state IN ('active','paused')) AS batches FROM zh_settings WHERE singleton=1`).first();
+    wanted.tags=wanted.sentence=zh.external && (zh.mode!=='off'||zh.batches);
+  }
   const checks = [];
   for (const role of changed) {
     for (const key of ROLE_TASKS[role]) {

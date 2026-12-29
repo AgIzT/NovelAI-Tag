@@ -6,6 +6,7 @@ import { pendingSaves } from '../queue.js';
 import { VIEWS, RANGES, EMPTY, current, load, verdict, stateOf, quick, act } from './ai-results.js';
 import * as drawer from './drawer.js';
 import { isReturn } from './parts.js';
+import { bus } from '../bus.js';
 import Photo from '../shared/Photo.vue';
 
 const list = computed(current);
@@ -51,6 +52,7 @@ const rows = computed(() => (list.value?.ids || []).map(sub).filter(Boolean)
           </div>
         </div>
         <div class="ai-act">
+          <button v-if="s.status==='approved' && !s.withdrawnAt" class="btn sm" @click.stop="bus.go('translations',{id:s.id,image:s.coverIndex||0})">译文</button>
           <button v-for="[key, label] in actions" :key="key" class="btn sm" :class="{danger: key === 'reject'}" :data-ai-act="key" :data-id="s.id"
                   @click.stop="act(key, s.id)">{{ label }}</button>
         </div>

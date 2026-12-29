@@ -4,6 +4,7 @@ import { storeMode } from '../../_store.js';
 import { ensure } from '../../_ai-config.js';
 import { prepareModelVersion } from '../../_ai-models.js';
 import { syncModels, finishProbe } from '../../_ai-runner.js';
+import { translationRequest } from '../../_zh-queue.js';
 
 export async function onRequestPost(context) {
   const { request, env }=context;
@@ -22,6 +23,7 @@ export async function onRequestPost(context) {
     ensure(await storeMode(env,{fresh:true})==='d1','存储暂不可写',409);
     const now=Date.now();
     const handle={sync:syncModels,prepare:prepareModelVersion,'probe-result':finishProbe};
+    if(role==='translate' && !Object.hasOwn(handle,action))return json({ok:true,...await translationRequest(env,action,input,now)});
     if(!Object.hasOwn(handle,action))return err('未知执行接口',404);
     return json({ok:true,...await handle[action](env,role,input,now)});
   } catch(error) {

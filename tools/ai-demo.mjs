@@ -37,12 +37,33 @@ export async function startAiDemo(env) {
       await post(role,'probe-result',{id,lease,actual:spec.code,elapsed:175,code:spec.code.includes('unavailable')?'network':'ok'});
     }
   }
+  const dictionary='demo';
+  const words={night:'夜晚',rain:'下雨','train station':'火车站',backlighting:'逆光','train interior':'列车内景',
+    'green coat':'绿色外套',hat:'帽子',lowres:'低分辨率',cityscape:'城市风景'};
+  const sentences=['末班车缓缓驶离时，一名女子撑开了红伞。','她脚边的水洼里，红伞的倒影随水波晃动。',
+    '她走进车厢。','站台的灯光从窗外掠过。'];
+  async function translations(){
+    const data=await post('translate','scan',{dictionary});
+    for(let i=0;i<8;i++){
+      const {job}=await post('translate','claim',{});
+      if(!job)break;
+      const items=job.units.map(u=>{
+        const str=Array.from(job.text).slice(u.start,u.end).join('');
+        const n=['As the last','Its reflection','She steps','The station'].findIndex(a=>str.startsWith(a));
+        const zh=words[u.key] || sentences[n] || '演示译文';
+        return {i:u.i,zh,via:words[u.key]?'d':'a'};
+      });
+      await post('translate','result',{id:job.id,source:job.source,lease:job.lease,
+        scopeVersion:job.scopeVersion,dictionary,opId:crypto.randomUUID(),items,reason:''});
+    }
+    return data;
+  }
   async function both(){for(const role of ['review','translate'])await tick(role);}
   await both();
   let busy=false;
   setInterval(async()=>{
     if(busy)return;
     busy=true;
-    try{await both();}catch(e){console.warn(e.message);}finally{busy=false;}
+    try{await both();await translations();}catch(e){console.warn(e.message);}finally{busy=false;}
   },600).unref();
 }

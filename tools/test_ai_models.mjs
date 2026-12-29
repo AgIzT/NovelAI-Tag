@@ -12,7 +12,11 @@ assert.equal((await sync('review',{directory:[{...directory()[0],api_key:'never 
 assert.equal((await sync('translate',{directory:directory()})).status,400);
 assert.equal((await sync('review')).status,200);
 assert.equal((await sync('translate')).status,200);
+const when=Date.now();
+await sync('review',{usage:{day:new Date(when).toISOString().slice(0,10),
+  rows:[{id:'review-back',task:'review',calls:1,last:when,code:'ok',model:'gpt-demo',usedFallback:true}]}});
 const s=await snap();
+assert.equal(s.usage[0].counters[0].last,when,'最后调用时间使用毫秒时间戳，不能按调用次数截断');
 assert.equal(s.version,0);
 assert.deepEqual(s.config.order,{review:['review-base','review-back'],adult:['review-back'],edit:['review-back'],
   tags:['translate-base'],sentence:['translate-base']});
