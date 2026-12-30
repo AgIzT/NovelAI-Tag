@@ -14,6 +14,7 @@ const cleanSettings=c=>({version:c.revision,mode:c.mode,show:!!c.show_zh,externa
   nsfwExternal:!!c.nsfw_external,dailyCap:c.daily_cap,since:c.since_ms,dictionary:c.dictionary,lastScan:c.scanned_at});
 const batchColumns=`b.id,b.revision,b.state,b.mode,b.cap,b.size,b.position,b.skipped,b.zone,b.created_at,b.started_at,
   (SELECT COALESCE(SUM(charge),0) FROM zh_attempts WHERE batch=b.id) AS spend,
+  (SELECT COUNT(*) FROM zh_attempts WHERE batch=b.id AND price_in=0) AS unpriced,
   (SELECT COUNT(*) FROM zh_jobs WHERE batch=b.id AND state IN ('waiting','running')) AS pending`;
 
 async function overview(env,params,now) {
@@ -37,7 +38,10 @@ async function overview(env,params,now) {
        ORDER BY j.updated_at DESC,j.id LIMIT 31 OFFSET ?`).bind(...args,offset),
     db.prepare(`SELECT ${batchColumns} FROM zh_batches b ORDER BY b.created_at DESC LIMIT 10`),
     db.prepare(`SELECT COALESCE(SUM(charge),0) AS spend,COUNT(*) AS requests,
-       COUNT(CASE WHEN state IN ('reserved','unknown') OR input IS NULL THEN 1 END) AS unsettled FROM zh_attempts WHERE created_at>=?`).bind(firstDay(now)),
+       COALESCE(SUM(input),0) AS input,COALESCE(SUM(output),0) AS output,
+       COUNT(CASE WHEN price_in=0 THEN 1 END) AS unpriced,
+       COUNT(CASE WHEN price_in>0 AND (state IN ('reserved','unknown') OR input IS NULL) THEN 1 END) AS unsettled
+       FROM zh_attempts WHERE created_at>=?`).bind(firstDay(now)),
   ]);
   const status=node.results[0];
   return {demo:env.LOCAL_AI_DEMO===true,settings:cleanSettings(cfg.results[0]),

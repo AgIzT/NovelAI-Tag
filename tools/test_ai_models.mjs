@@ -123,7 +123,9 @@ async function checkSharedChannels(){
   copy.order.sentence.unshift(member.id);
   const commit=()=>x.admin('models/apply',{config:copy,opId:crypto.randomUUID(),expectedVersion:state.version,catalog:state.catalog});
   const probe=(purpose,catalog)=>x.admin('models/probe',{opId:crypto.randomUUID(),model:member,confirm:true,purpose,catalog});
-  assert.equal((await commit()).status,409,'审核通过不能替代翻译用途的测试');
+  const initial=await commit();
+  assert.equal(initial.status,200,'选择翻译模型不强制付费测试');
+  assert.equal((await x.admin('models/cancel',{opId:initial.operation.opId})).status,200);
   assert.equal((await probe('sentence',state.catalog.review)).status,409);
   assert.ok((await probe('sentence',state.catalog.translate)).ok);
   assert.equal((await x.sync('review',{canProbe:true})).probe,null);
@@ -136,7 +138,8 @@ async function checkSharedChannels(){
   const inactive=await commit();
   assert.equal(inactive.status,200,'未计价也能保存排序');
   const filtered=(await x.sync('translate',{directory:noPrice})).candidate;
-  assert.deepEqual(filtered.config.order.sentence,[base.id],'作品跳过未计价型号');
+  assert.deepEqual(filtered.config.order.sentence,[member.id,base.id],'未计价的中转仍按顺序翻译');
+  assert.equal(filtered.config.models.find(m=>m.id===member.id).tokenOnly,true);
   assert.equal((await x.admin('models/cancel',{opId:inactive.operation.opId})).status,200);
   const price={channel:mirror.id,revision:mirror.revision,code:member.code,rates:[1.3,5.8]};
   for(const bad of [{rates:[1]},{rates:[0,2]},{rates:[1,1001]},{code:'other'},{revision:'old'},{channel:src.id}]){
@@ -150,14 +153,13 @@ async function checkSharedChannels(){
   const testOnly=(await x.sync('translate',{directory:noPrice,canProbe:true})).probe;
   assert.equal(testOnly.spec.channel,mirror.id);
   assert.ok((await x.runner('translate','probe-result',{id:testOnly.id,lease:testOnly.lease,code:'network',elapsed:15})).ok);
-  copy.order.tags.push(member.id);
-  assert.equal((await commit()).status,409,'TAG 与句译测试凭据不可串用');
-  copy.order.tags.pop();
+  copy.order.tags=[...copy.order.sentence];
   const op=await commit();
   assert.deepEqual(op.operation.required,['translate']);
   const ticket=(await x.sync('translate',{directory:noPrice})).candidate;
   assert.equal(ticket.config.models.find(m=>m.id===member.id).channel,mirror.id);
   assert.deepEqual(ticket.config.models.find(m=>m.id===member.id).rates,price.rates);
+  assert.deepEqual(ticket.config.order.tags,ticket.config.order.sentence);
   assert.equal(ticket.config.order.sentence[0],member.id);
   assert.equal(ticket.config.models.some(m=>m.channel.startsWith('review-')),false);
   assert.ok((await x.runner('translate','prepare',{version:ticket.version,opId:ticket.opId,catalog:ticket.catalog,accept:true})).live);

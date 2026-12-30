@@ -151,9 +151,10 @@ async function dispatch(env,input,now) {
   const {job,src,cfg}=await leased(env,input,now);
   const id=identifier(input.attemptId), modelId=identifier(input.modelId);
   const purpose=input.purpose, reserved=input.reserved;
-  ensure(Array.isArray(input.rates) && input.rates.length===2 && input.rates.every(v=>Number.isFinite(v) && v>0 && v<=1000),
-    '需登记该型号的输入与输出价格');
-  ensure(['tags','sentence'].includes(purpose) && Number.isSafeInteger(reserved) && reserved>0 && reserved<=10000000,
+  const tokenOnly=input.rates===null && reserved===0;
+  ensure(tokenOnly || (Array.isArray(input.rates) && input.rates.length===2 && input.rates.every(v=>Number.isFinite(v) && v>0 && v<=1000)),
+    '无效的单价');
+  ensure(['tags','sentence'].includes(purpose) && Number.isSafeInteger(reserved) && (tokenOnly||reserved>0) && reserved<=10000000,
     '费用预留或用途不正确');
   ensure(canSend(cfg,src.zone) && cfg.revision===input.scopeVersion,'当前内容范围禁止外发',409);
   ensure(outstanding(job,src).units.some(u=>u.type===purpose),'此栏没有需要补译的该类内容');
@@ -162,8 +163,9 @@ async function dispatch(env,input,now) {
   ensure(m?.managed.includes('translate') && m.applied.translate===input.version && m.config.order[purpose].includes(modelId),
     '翻译模型配置已更改',409);
   const route=m.routes?.translate;
+  const spec=route?.models.find(v=>v.id===modelId);
+  ensure(tokenOnly===(spec?.tokenOnly===true),'计费方式与当前翻译配置不一致',409);
   if(route){
-    const spec=route.models.find(v=>v.id===modelId);
     ensure(spec && route.order[purpose].includes(modelId),'该型号未参与作品翻译',409);
     ensure(!spec.rates || spec.rates.every((rate,i)=>rate===input.rates[i]),'单价与当前翻译配置不一致',409);
   }
@@ -178,11 +180,12 @@ async function dispatch(env,input,now) {
       AND (SELECT MAX(version) FROM ai_versions WHERE state='live')=?
       AND (SELECT revision FROM zh_settings WHERE singleton=1)=?
       AND NOT EXISTS(SELECT 1 FROM zh_attempts a WHERE a.job=zh_jobs.id AND a.lease=zh_jobs.lease AND a.state IN ('reserved','unknown','refused'))
-      AND (SELECT COALESCE(SUM(charge),0) FROM zh_attempts WHERE created_at>=?)+?<=?
+      AND (?=1 OR ((SELECT COALESCE(SUM(charge),0) FROM zh_attempts WHERE created_at>=?)+?<=?
       AND (batch='' OR (SELECT COALESCE(SUM(charge),0) FROM zh_attempts a WHERE a.batch=zh_jobs.batch)+?
-        <=(SELECT cap FROM zh_batches WHERE id=zh_jobs.batch)) RETURNING id`)
-      .bind(id,now,modelId,purpose,input.version,model.code,...input.rates,reserved,reserved,job.id,job.lease,now,
-        ...currentArgs(src),config.version,cfg.revision,dayStart(now),reserved,cfg.daily_cap,reserved),
+        <=(SELECT cap FROM zh_batches WHERE id=zh_jobs.batch)))) RETURNING id`)
+      // 旧表价格与金额字段不可为空。双零专指未计价，展示层还原为 null。
+      .bind(id,now,modelId,purpose,input.version,model.code,...(input.rates??[0,0]),reserved,reserved,job.id,job.lease,now,
+        ...currentArgs(src),config.version,cfg.revision,Number(tokenOnly),dayStart(now),reserved,cfg.daily_cap,reserved),
     db.prepare(`UPDATE zh_jobs SET expires=? WHERE id=? AND lease=?
       AND EXISTS(SELECT 1 FROM zh_attempts WHERE id=? AND job=? AND lease=? AND state='reserved')`)
       .bind(now+LEASE_MS,job.id,job.lease,id,job.id,job.lease),
@@ -191,6 +194,7 @@ async function dispatch(env,input,now) {
   // 回执不明时，不再为同一编号发第二个调用许可。
   const prior=await db.prepare('SELECT state FROM zh_attempts WHERE id=?').bind(id).first();
   if(prior)return {granted:false,reason:'duplicate'};
+  ensure(!tokenOnly,'任务已变化，请重新核对',409);
   const batch=job.batch && await db.prepare('SELECT state,cap FROM zh_batches WHERE id=?').bind(job.batch).first();
   const spent=await db.prepare('SELECT COALESCE(SUM(charge),0) AS total FROM zh_attempts WHERE created_at>=?').bind(dayStart(now)).first();
   if(spent.total+reserved>cfg.daily_cap)return {granted:false,reason:'daily'};
@@ -215,7 +219,7 @@ async function settle(env,input,now) {
   const snapshot=await db.prepare('SELECT price_in,price_out FROM zh_attempts WHERE id=? AND job=? AND lease=?')
     .bind(id,identifier(input.id),identifier(input.lease)).first();
   ensure(snapshot,'未找到预留记录',409);
-  const charge=input.input!==null && input.output!==null && (input.input+input.output)>0 ?
+  const charge=snapshot.price_in>0 && input.input!==null && input.output!==null && (input.input+input.output)>0 ?
     Math.ceil(input.input*snapshot.price_in+input.output*snapshot.price_out):null;
   const elapsed=Number.isSafeInteger(input.elapsed) && input.elapsed>=0 ? Math.min(input.elapsed,180000) : null;
   let actual='';

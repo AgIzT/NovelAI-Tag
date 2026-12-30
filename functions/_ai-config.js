@@ -176,14 +176,11 @@ export function serviceConfig(cfg,role,channels=null) {
       const peer=channelFor(channels.find(c=>c.id===m.channel),'sentence');
       ensure(peer,'该中转尚未开放给翻译或凭据已更新',409);
       const rates=cfg.prices?.find(p=>priceMatches(p,m,channels))?.rates;
-      // 后台保存完整排序。未计价的型号不进入作品调用顺序，也不会发给旧版执行器。
-      if(!rates && peer.priced && !peer.priced.includes(m.code)){
-        for(const k of ROLE_TASKS.translate)part.order[k]=part.order[k].filter(id=>id!==m.id);
-        continue;
-      }
-      const spec={...m,channel:peer.id,...(rates?{rates}:{})};
+      // 由生效版本决定计费方式，执行器不能临时把已计价请求切成仅记用量。
+      const tokenOnly=!rates && peer.priced && !peer.priced.includes(m.code);
+      const spec={...m,channel:peer.id,...(rates?{rates}:tokenOnly?{tokenOnly:true}:{})};
       if(shared)part.models.push(spec);
-      else if(rates)part.models[part.models.findIndex(x=>x.id===m.id)]=spec;
+      else if(rates || tokenOnly)part.models[part.models.findIndex(x=>x.id===m.id)]=spec;
     }
   }
   return part;

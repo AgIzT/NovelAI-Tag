@@ -3,13 +3,12 @@ import { v2, v2Post, sessionId } from '../api.js';
 import { toast } from '../ui.js';
 
 export const modules = {
-  review:['常规看图','image','常规投稿和需要看图的局部修改。只有渠道故障才切换备用。'],
-  adult:['NSFW 看图','shield','只在专用渠道之间切换。无可用渠道时等候重试或交给人工。'],
-  edit:['文字修改审','review','只审核标题、话题标签与创作说明。图文修改仍需看图。'],
-  tags:['TAG 补译','tag','先查现有词库，符合外发条件的未知短词才交给所选模型。'],
-  sentence:['自然语言翻译','translate','对照同一段上下文，按句返回中文。只处理允许外发的公开文字。'],
+  review:['投稿审核','image'],
+  sentence:['绘集翻译','translate'],
+  adult:['NSFW 审核','shield'],
+  edit:['修改审核','review'],
 };
-export const purposes = { text:'文字连通', ...Object.fromEntries(Object.entries(modules).map(([k,v])=>[k,v[0]])) };
+export const purposes = { text:'连通性',tags:'绘集翻译', ...Object.fromEntries(Object.entries(modules).map(([k,v])=>[k,v[0]])) };
 export const roles = {review:'审核',translate:'翻译'};
 export const serviceFor = k => ['tags','sentence'].includes(k) ? 'translate' : 'review';
 export const failure = {ok:'通过',limit:'额度受限',network:'网络异常',timeout:'请求超时',refused:'内容拦截',server:'上游故障',
@@ -19,7 +18,7 @@ export const states = {pending:'等待确认',live:'已通过预检',cancelled:'
 export const effortNames = {default:'跟随默认',low:'低',medium:'中',high:'高',xhigh:'最高'};
 export const copy = value => JSON.parse(JSON.stringify(value));
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
-const initial = () => ({data:null, draft:null, base:null, busy:false, loading:false, error:'', stale:false, task:'review',
+const initial = () => ({data:null, draft:null, base:null, busy:false, loading:false, error:'', stale:false, panel:'library',
   tests:{}, dialog:null, watching:'', uncertain:null});
 let controller, timer;
 
@@ -31,6 +30,7 @@ function reset(s) {
 
 export function dirty() {
   const s=D.modelManager;
+  if(!same(s.draft.order.sentence,s.base.config.order.sentence))s.draft.order.tags=[...s.draft.order.sentence];
   if(s.draft.prices){
     s.draft.prices=s.draft.prices.filter(p=>s.draft.models.some(m=>matches(p,m)));
     if(!s.draft.prices.length)delete s.draft.prices;
@@ -52,7 +52,7 @@ export function changes(s) {
     const key=JSON.stringify([m.channel,m.code]);
     if(!p || seen.has(key) || same(old?.rates,p.custom))continue;
     seen.add(key);
-    out.push('「'+p.name+' · '+m.code+'」翻译单价　'+(p.rates?'每百万 token 输入 $'+p.rates[0]+'，输出 $'+p.rates[1]:'清除，翻译时跳过'));
+    out.push('「'+p.name+' · '+m.code+'」翻译单价　'+(p.rates?'每百万 token 输入 $'+p.rates[0]+'，输出 $'+p.rates[1]:'仅统计 token'));
   }
   for(const key of Object.keys(modules)) {
     const order=after.order[key];
@@ -117,7 +117,8 @@ export async function refresh() {
 function load(options={}) {
   D.modelManager ??= initial();
   const s=D.modelManager;
-  if(modules[options.task])s.task=options.task;
+  s.panel=options.task?'order':'library';
+  s.focus=options.task==='tags'?'sentence':options.task;
   refresh();
 }
 function unmount() {
@@ -130,7 +131,7 @@ export const model=id=>D.modelManager.draft.models.find(m=>m.id===id);
 export const channel=id=>D.modelManager.data.channels.find(c=>c.id===id);
 export const usage=id=>Object.keys(modules).filter(k=>D.modelManager.draft.order[k].includes(id));
 export const provider=(c,k)=>serviceFor(k)==='translate'&&c?.role==='review'?c.translation:c;
-export const canUse=(c,k)=>!!provider(c,k)?.scopes.includes(k);
+export const canUse=(c,k)=>!!provider(c,k)?.scopes.includes(k) && (k!=='sentence'||provider(c,k).scopes.includes('tags'));
 export const eligible=(m,k)=>m.enabled && canUse(channel(m.channel),k) && !(k==='adult'&&/gemini/i.test(m.code));
 const translation=m=>provider(channel(m.channel),'sentence');
 const matches=(p,m)=>{
@@ -145,7 +146,6 @@ export function priceInfo(m){
   return {name:c.name,base,custom,rates:custom||base,editable:!!c.quotes,
     missing:!!c.priced && !custom && !c.priced.includes(m.code)};
 }
-export const rateMissing=(m,k)=>serviceFor(k)==='translate' && priceInfo(m)?.missing;
 function savePrice(s,d,m){
   if(!d.amounts || !priceInfo(m)?.editable)return;
   const c=translation(m), rates=d.amounts.map(Number);
@@ -164,7 +164,7 @@ export function blockedReason(m,k){
   if(!m.enabled)return '已停用';
   if(serviceFor(k)==='translate' && c.role==='review' && !c.translation)return '未开放翻译';
   if(!eligible(m,k))return '不支持这项用途';
-  return rateMissing(m,k)?'未设单价，翻译时跳过':'';
+  return '';
 }
 export const ready=(m,k)=>{
   const c=provider(channel(m.channel),k);
@@ -178,13 +178,14 @@ export function evidence(m,k) {
 }
 export const inProgress=p=>['queued','claimed'].includes(p?.state);
 export const testLabel=p=>p.state==='done' ? (failure[p.code]||'测试失败') : states[p.state];
-export function move(id,step) {
-  const s=D.modelManager, order=s.draft.order[s.task], i=order.indexOf(id);
-  if(step===0) { if(i>=0)order.splice(i,1);else if(eligible(model(id),s.task))order.push(id); }
+export function move(key,id,step) {
+  const s=D.modelManager, order=s.draft.order[key], i=order.indexOf(id);
+  if(step===0) { if(i>=0)order.splice(i,1);else if(order.length<12 && eligible(model(id),key))order.push(id); }
   else if(i>=0 && i+step>=0 && i+step<order.length) {
     order.splice(i,1);
     order.splice(i+step,0,id);
   }
+  if(key==='sentence')s.draft.order.tags=[...order];
   dirty();
 }
 export function open(kind, props={}) {
@@ -260,11 +261,17 @@ async function post(s, path, body) {
   }
 }
 
+export function save(takeover=[],opId=crypto.randomUUID()){
+  const s=D.modelManager;
+  if(s.busy||s.stale||s.data.pending||s.uncertain)return;
+  return post(s,'apply',{opId,config:{prices:[],...s.draft},expectedVersion:s.base.version,catalog:s.base.catalog,takeover});
+}
 export function confirm() {
   const s=D.modelManager, d=s.dialog;
   if(s.busy || !d)return;
   d.error='';
   const m=d.form;
+  const direct=!S.modelDirty && ['price','edit','retire','enable'].includes(d.kind);
   if(d.kind==='price'){
     d.error=savePrice(s,d,m);
     if(d.error)return;
@@ -305,13 +312,16 @@ export function confirm() {
       const owns=m=>m.channel.startsWith(role+'-');
       if(restored.models.some(owns) || d.version.roles?.includes(role))continue;
       restored.models.push(...copy(s.base.config.models.filter(owns)));
-      for(const key of Object.keys(modules))if(serviceFor(key)===role)restored.order[key]=copy(s.base.config.order[key]);
+      for(const key of Object.keys(s.base.config.order))if(serviceFor(key)===role)restored.order[key]=copy(s.base.config.order[key]);
     }
+    restored.order.tags=[...restored.order.sentence];
+    restored.prices=copy(s.base.config.prices||[]);
     s.draft=restored;
   } else if(d.kind==='calibrate')return post(s,'calibrate',{id:d.item.id,confirm:true});
-  else if(d.kind==='apply')return post(s,'apply',{opId:d.opId,config:{prices:[],...s.draft},expectedVersion:s.base.version,catalog:s.base.catalog,takeover:d.takeover||[]});
+  else if(d.kind==='apply')return save(d.takeover,d.opId);
   else if(d.kind==='cancel')return post(s,'cancel',{opId:d.id});
   else if(d.kind==='retry')return post(s,s.uncertain.path,s.uncertain.body);
   dirty();s.dialog=null;
+  if(direct && S.modelDirty)return save();
 }
 export default { title:'模型管理',load,unmount };
