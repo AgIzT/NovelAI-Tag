@@ -5,11 +5,16 @@ import { directory } from './ai-test-env.mjs';
 export async function startAiDemo(env) {
   const versions = { review:0, translate:0 };
   const channels = { review:directory(), translate:directory('translate') };
-  Object.assign(channels.review[0], {name:'常规看图',pool:'常规项目',models:['gemini-demo-fast']});
-  Object.assign(channels.review[1], {name:'专用审核',pool:'审核项目',models:['gpt-demo-2']});
-  channels.review.splice(1,0,{...channels.review[0],id:'review-extra',name:'看图备用',pool:'备用项目',
+  Object.assign(channels.review[0], {name:'主中转',pool:'常规项目',models:['gemini-demo-fast']});
+  Object.assign(channels.review[1], {name:'中转 B',pool:'审核项目',models:['gpt-demo-2']});
+  channels.review.splice(1,0,{...channels.review[0],id:'review-extra',name:'中转 A',pool:'备用项目',
     seed:{code:'gemini-demo-fast',effort:'default'}});
-  Object.assign(channels.translate[0], {name:'Gemini 中文翻译',pool:'翻译项目',models:['gemini-demo-2']});
+  Object.assign(channels.translate[0], {name:'Google 官方翻译',pool:'翻译项目',models:['gemini-demo-2']});
+  for(const c of channels.review){
+    const {id,name,pool,revision,seed,models,family}=c;
+    channels.translate.push({id:'translate-'+id,linked:id,name,pool,revision,seed,models,family,
+      scopes:['tags','sentence'],policy:'demo-t',defaults:[],compatible:true,priced:id==='review-extra'?[]:[seed.code,...models]});
+  }
   const post=async (role,action,data)=>{
     const token=role==='review'?env.COMMUNITY_MODERATOR_TOKEN:env.COMMUNITY_TRANSLATOR_TOKEN;
     const request=new Request('http://127.0.0.1/api/ai/'+role+'/'+action,{method:'POST',
@@ -22,12 +27,13 @@ export async function startAiDemo(env) {
   const actual={};
   async function tick(role) {
     const tasks={};
-    for(const c of channels[role])for(const k of c.defaults){
+    for(const c of channels[role])for(const k of c.scopes){
       const cfg=actual[role];
-      const model=cfg?cfg.models.find(m=>m.id===cfg.order[k][0])?.code:c.seed.code;
+      const model=cfg?cfg.models.find(m=>m.id===cfg.order[k][0])?.code:channels[role].find(x=>x.defaults.includes(k))?.seed.code;
       tasks[k]??={available:!!model,model};
     }
     const data=await post(role,'sync',{protocol:1,canProbe:true,directory:channels[role],applied:versions[role],
+      usage:{day:new Date().toISOString().slice(0,10),rows:[{id:channels[role][0].id,task:'test',calls:1,code:'ok',last:Date.now()}]},
       runtime:{tasks,applied:versions[role],dictionary:role==='translate'?'demo':''}});
     if(data.candidate)await post(role,'prepare',{version:data.candidate.version,opId:data.candidate.opId,
       catalog:data.catalog,accept:true});

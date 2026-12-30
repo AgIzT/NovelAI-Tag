@@ -4,7 +4,7 @@ import { withdrawalState } from './_community-withdrawal.js';
 import { publicCommunityEntry, safeForActivity, readNsfwZoneSettings } from './_community-hub.js';
 import { ensure } from './_ai-config.js';
 import { aiDigest, WRITABLE } from './_ai-models.js';
-import { imageFields, sourceKey, segmentPrompt, workFields } from './_zh-prompts.js';
+import { LEGACY_SEGMENT, SEGMENT_VERSION, sourceKey, segmentPrompt, workFields } from './_zh-prompts.js';
 
 export const settings = env => env.COMMUNITY_DB.prepare('SELECT * FROM zh_settings WHERE singleton=1').first();
 export const CURRENT = `${WRITABLE}
@@ -37,13 +37,28 @@ export async function publicWork(env,id,scope=null) {
     published:record.firstPublishedAt || row.published_at || row.created_at};
 }
 
+// 旧版译文只对原来的分段有效。相同原文有旧任务时保留原任务、人工锁及候选，
+// 真正新增或改写的栏位才用新版。不同版本绝不共用索引或按编号拼接。
+export async function resolvedFields(env,src,index=null){
+  const fields=await workFields(src.entry,src.zone,index);
+  if(!fields.length)return fields;
+  const old=await Promise.all(fields.map(f=>sourceKey(src.zone,f,LEGACY_SEGMENT)));
+  const {results}=await env.COMMUNITY_DB.prepare(
+    'SELECT source FROM zh_jobs WHERE work=? AND source IN (SELECT value FROM json_each(?))')
+    .bind(src.id,JSON.stringify(old)).all();
+  const existing=new Set(results.map(row=>row.source));
+  return fields.map((f,i)=>existing.has(old[i])
+    ? {...f,source:old[i],legacySource:old[i],segment:LEGACY_SEGMENT}
+    : {...f,legacySource:old[i],segment:SEGMENT_VERSION});
+}
+
 // 图序和角色槽发生变化后，按当前公开内容重新核对。任务上不存原文。
 export async function sourceForJob(env,job) {
   const src=await publicWork(env,job.work);
   if(!src)return null;
-  const f=imageFields(src.entry,job.image).find(field=>field.slot===job.slot);
-  if(!f || (await sourceKey(src.zone,f))!==job.source)return null;
-  return {...src,field:f,units:segmentPrompt(f.text)};
+  const f=(await resolvedFields(env,src,job.image)).find(field=>field.slot===job.slot);
+  if(!f || f.source!==job.source)return null;
+  return {...src,field:f,units:segmentPrompt(f.text,f.segment)};
 }
 
 export async function readImage(env,id,index,admin=false) {
@@ -55,7 +70,7 @@ export async function readImage(env,id,index,admin=false) {
        (published IS NOT NULL OR (mode='auto' AND state IN ('waiting','running'))) LIMIT 1`).bind(id).first())return null;
   const src=await publicWork(env,id);
   if(!src || !src.entry.images[index])return null;
-  const fields=await workFields(src.entry,src.zone,index);
+  const fields=await resolvedFields(env,src,index);
   if(!fields.length)return {image:index,fields:[],pending:false,zone:src.zone,
     ...(admin&&{title:src.entry.title,images:src.entry.images.length,revision:src.revision})};
   const db=env.COMMUNITY_DB;
@@ -71,7 +86,7 @@ export async function readImage(env,id,index,admin=false) {
   let pending=false;
   for(const field of fields) {
     const row=map.get(field.source);
-    const units=segmentPrompt(field.text);
+    const units=segmentPrompt(field.text,field.segment);
     if(!units.length)continue;
     const raw=admin ? row?.candidate ?? row?.published : row?.published;
     if(row && ['running','waiting'].includes(row.state) && row.mode==='auto')pending=true;
@@ -83,7 +98,7 @@ export async function readImage(env,id,index,admin=false) {
       return [{...u,...hit}];
     });
     if(!parts.length)continue;
-    data.push({slot:field.slot,source:field.source,parts,...(admin && {
+    data.push({slot:field.slot,source:field.source,segment:field.segment,parts,...(admin && {
       text:field.text,id:row?.id || '',version:row?.revision || 0,state:row?.state || 'missing',
       reason:row?.reason || '',locked:!!row?.locked,preview:!!row?.candidate,updatedAt:row?.updated_at || 0,
       attempts:attempts.filter(a=>a.job===row?.id).slice(0,6),
@@ -99,12 +114,14 @@ export async function readImage(env,id,index,admin=false) {
 // 索引只追踪公开版的有效文字。匿名、标题和封面变动均可复用，更新原图位置不改译文和人工锁。
 export async function indexWork(env,src,config,dictionary,now,batch=null) {
   const db=env.COMMUNITY_DB;
-  const fields=await workFields(src.entry,src.zone);
+  const fields=await resolvedFields(env,src);
   const shape=await aiDigest(fields.map(f=>f.source).sort());
   const seen=await db.prepare('SELECT * FROM zh_seen WHERE id=?').bind(src.id).first();
+  // 旧稿仅因分段版本升级而摘要变化时，更新索引但不把它当作新修改。
+  const edited=seen && seen.shape!==shape && seen.shape!==await aiDigest(fields.map(f=>f.legacySource).sort());
   const enroll=!!batch || !!seen?.enrolled || (!seen && src.published>=config.since_ms && config.since_ms>0) ||
-    !!(seen && seen.shape!==shape && config.since_ms>0);
-  const current=fields.filter(f=>segmentPrompt(f.text).length).map(f=>({
+    !!(edited && config.since_ms>0);
+  const current=fields.filter(f=>segmentPrompt(f.text,f.segment).length).map(f=>({
     id:crypto.randomUUID(),source:f.source,image:f.image,slot:f.slot,
   }));
   const plan=enroll?current:[];

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { aiEnv, tokens } from './ai-test-env.mjs';
+import { aiDigest } from '../functions/_ai-models.js';
+import { indexWork, publicWork } from '../functions/_zh-source.js';
 import { normalizeCommunityRecord, rebuildCommunity } from '../functions/_lib.js';
 import { writeRecord, readRecord } from '../functions/_store.js';
 import { readPublicSync } from '../functions/_community-public-sync.js';
 import { writeNsfwZoneSettings } from '../functions/_community-hub.js';
-import { segmentPrompt, checkTranslations } from '../functions/_zh-prompts.js';
+import { segmentPrompt, checkTranslations, sourceKey, SEGMENT_VERSION } from '../functions/_zh-prompts.js';
 import { onRequestGet } from '../functions/api/community-zh.js';
 
 const text='night, 1.2::rain::, As the last train pulls away, a woman opens a red umbrella. Its reflection ripples in a puddle.';
@@ -21,6 +23,38 @@ assert.deepEqual(slices('The sign says 「GO, NOW」. A woman stands by it.')[0]
 assert.deepEqual(slices('She watches the light (pale, almost silver) fade.')[0],['sentence','She watches the light (pale, almost silver) fade.']);
 assert.equal(slices('She walks into the station\nand opens her umbrella.').length,1);
 assert.equal(slices('She walks into the station\n\nand opens her umbrella.').length,2);
+// 逗号既可能是词条分隔符，也可能是从句、修饰语或并列项的一部分。
+const clauses=[
+  'The baker turns around, looking at us with a small, careful smile.',
+  'Beyond the wide studio windows, trees sway in the wind.',
+  'In an illustration drawn in pen, the bridge, railing, and river remain grey while a boat alone is red.',
+  'The room is in focus, lit by a cool, diffuse light.',
+  'Only the edge of the desk, the lamp, and a nearby book catch the light.',
+  'Silver reflections fall solely on the leaves, wet stones, and scattered petals.',
+  'Every curve leads to the window, leaving the whole area around the vase, bowl, and tall glass clear.',
+  'Delicate folds, small beads, and translucent layers fade into blue.',
+  'A quiet, personal smile.',
+  'Slightly to the left, written in ink, is the word "WIND, RAIN".',
+  'The rays touch her face, neck, fingertips and shoulders, making the outlines glow',
+  'the lamp is her only light: its glow lights her face, nose, lips, chin and eyes, leaving the room dark',
+];
+for(const line of clauses)assert.deepEqual(slices(line),[['sentence',line]],line);
+assert.deepEqual(slices('rain, blue_eyes, '+clauses[2]+' night, soft light').map(x=>x[0]),['tags','tags','sentence','tags','tags']);
+assert.deepEqual(slices('fog, 2::water::, blurry, night, street, shiny, stone, pond, grass, bare tree').map(x=>x[0]),Array(10).fill('tags'));
+assert.deepEqual(slices('They look above, artist:noone, flowers, The light fades.').map(x=>x[1]),['They look above','flowers','The light fades.']);
+assert.deepEqual(slices('The hills glow, 1.5::soft rim light::, low angle, lineart').map(x=>x[0]),['sentence','tags','tags','tags']);
+assert.deepEqual(slices('A cat is outside, blue eyes, hair ribbon, 1girl, petals, short hair.').slice(0,3).map(x=>x[1]),['A cat is outside','blue eyes','hair ribbon']);
+assert.deepEqual(slices('The camera follows him, close-up, night, She is already gone.').map(x=>x[0]),['sentence','tags','tags','sentence']);
+assert.deepEqual(slices('The road is empty, clouds, fog, mist, red hair').map(x=>x[0]),['sentence','tags','tags','tags','tags']);
+assert.deepEqual(slices('She smiles, blue eyes, yellow hair, ribbon.').map(x=>x[0]),['sentence','tags','tags','tags']);
+assert.deepEqual(slices('an unusual, deserted cove, very dark exposure.').map(x=>x[1]),['an unusual, deserted cove','very dark exposure.']);
+assert.deepEqual(slices('The cup rests on a shelf, not touching the wall, the window reflects a tree').map(x=>x[1]),['The cup rests on a shelf, not touching the wall','the window reflects a tree']);
+assert.deepEqual(slices('A bird watches the waves (quiet, silver), then turns away.').map(x=>x[0]),['sentence']);
+assert.equal(slices('The road is empty.\nShe looks away.').length,2);
+assert.equal(slices('The girl in front of the shop wears a striped scarf.\n\nA dog sleeps, eyes closed.').length,2);
+assert.equal(SEGMENT_VERSION,'zh-2');
+assert.ok(segmentPrompt(clauses[0],'zh-1').length>1);
+assert.notEqual(await sourceKey('safe',{slot:'positive',text}),await sourceKey('safe',{slot:'positive',text},'zh-1'));
 const long='At the station '+('where there are long shadows and cold light '.repeat(160))+'a train arrives.';
 assert.deepEqual(slices(long),[['sentence',long]]);
 assert.equal(checkTranslations(segmentPrompt(long),[{i:0,zh:'站台'.repeat(500),via:'a'}])[0].zh.length,1000);
@@ -77,6 +111,9 @@ await checked(site('resume',{id:batch,opId:op(),revision:2,cap:750000,confirm:tr
 assert.equal((await site()).batches[0].cap,750000);
 const oldJob=await claim();
 assert.equal(oldJob.external,false);
+assert.equal(oldJob.segment,SEGMENT_VERSION);
+assert.match(oldJob.reuseScope,/^[\da-f]{64}$/);
+assert.ok(!JSON.stringify(oldJob).includes(legacy),'不把作品编号直接给翻译进程');
 assert.ok(!JSON.stringify(oldJob).includes('private'));
 await checked(submit(oldJob));
 assert.equal((await show(legacy)).fields.length,0);
@@ -109,6 +146,8 @@ assert.equal(jobs.length,5);
 assert.equal(new Set(jobs.map(j=>j.id)).size,5);
 const job=jobs.find(j=>j.text===text);
 assert.equal(job.external,true);
+assert.equal(new Set(jobs.map(j=>j.reuseScope)).size,1);
+assert.notEqual(job.reuseScope,oldJob.reuseScope);
 const attempt=(j,v=650)=>({id:j.id,source:j.source,lease:j.lease,scopeVersion:j.scopeVersion,
   purpose:j.units.some(u=>u.type==='sentence')?'sentence':'tags',attemptId:op(),rates:[1.5,7.5],reserved:v,modelId:'translate-base',model:'gemini-demo',version:candidate.version});
 const a=attempt(job);
@@ -150,6 +189,7 @@ await checked(scan());
 assert.equal((await show()).fields.some(f=>f.slot==='positive'),false);
 const changed=await claim();
 assert.equal(changed.text,'The rain stopped.');
+assert.notEqual(changed.reuseScope,job.reuseScope);
 const more=attempt(changed);
 await checked(call('dispatch',more));
 db.rows('UPDATE zh_jobs SET expires=1 WHERE id=?',changed.id);
@@ -274,8 +314,45 @@ const direct=await claim();
 assert.equal(direct.text,'Another change.');
 await checked(submit(direct));
 assert.equal((await image(picked)).fields[0].preview,true);
+const explicitAgain=await image(picked);
+await checked(site('retry',{...patchFor(explicitAgain,explicitAgain.fields[0],picked),scopeVersion:versionNow}));
+const forceAgain=await claim();
+assert.equal(forceAgain.reuseScope,null,'明确重译完整栏位时不能直接复用上一轮句译');
+await checked(submit(forceAgain));
 assert.equal((await show(picked)).fields.some(f=>f.slot==='positive'),false);
 assert.equal((await checked(scan())).idle,true);
+// 旧锁、旧候选和旧回执不能用新版分段错位读取，只有换原文才自动改用新版。
+const priorWork=op(), source1=await sourceKey('safe',{slot:'positive',text:clauses[0]},'zh-1');
+await save(priorWork,'approved',{...fixture,prompt:clauses[0]});
+const oldParts=segmentPrompt(clauses[0],'zh-1').map(u=>({i:u.i,zh:'旧译文'+u.i,via:'a'}));
+db.rows("INSERT INTO zh_jobs(id,work,source,image,slot,mode,state,updated_at,candidate) VALUES(?,?,?,0,'positive','preview','preview',?,?)",
+  op(),priorWork,source1,Date.now(),JSON.stringify(oldParts));
+const oldField=await image(priorWork);
+assert.equal(oldField.fields[0].segment,'zh-1');
+assert.deepEqual(oldField.fields[0].parts.map(t=>t.zh),oldParts.map(t=>t.zh));
+const priorRef=patchFor(oldField,oldField.fields[0],priorWork);
+assert.equal((await site('correct',{...priorRef,source:await sourceKey('safe',{slot:'positive',text:clauses[0]}),items:oldParts})).status,409);
+await checked(site('correct',{...priorRef,items:[{i:0,zh:'人工首项'},...oldParts.slice(1)]}));
+const oldPublished=(await show(priorWork)).fields[0];
+assert.equal(oldPublished.segment,'zh-1');
+assert.equal(oldPublished.parts.at(-1).zh,oldParts.at(-1).zh);
+assert.equal((await image(priorWork)).fields[0].locked,true);
+await save(priorWork,'approved',{prompt:clauses[1]});
+assert.equal((await show(priorWork)).fields.length,0);
+assert.equal((await image(priorWork)).fields[0].segment,SEGMENT_VERSION);
+// 仅分段算法升级，未授权的历史旧稿不能被误判为新编辑。
+const held=op();
+await save(held,'approved',{...fixture,prompt:clauses[0]});
+const historical=await publicWork(env,held);
+const oldShape=await aiDigest([await sourceKey('safe',{slot:'positive',text:clauses[0]},'zh-1')]);
+db.rows("INSERT INTO zh_seen(id,revision,shape,dictionary,seen_at,enrolled) VALUES(?,?,?,?,1,0)",held,historical.revision,oldShape,'before');
+const savedConfig=(await env.COMMUNITY_DB.prepare('SELECT * FROM zh_settings').first());
+const future={...savedConfig,since_ms:Date.now()+5000,mode:'preview'};
+await indexWork(env,historical,future,'new',Date.now());
+assert.equal(db.rows('SELECT COUNT(*) n FROM zh_jobs WHERE work=?',held)[0].n,0,'分段升级不能自动补历史');
+await save(held,'approved',{prompt:clauses[1]});
+await indexWork(env,await publicWork(env,held),future,'new',Date.now());
+assert.equal(db.rows('SELECT COUNT(*) n FROM zh_jobs WHERE work=?',held)[0].n,1,'实际修改仍可入队');
 await configure({show:false});
 assert.equal((await show(legacy)).fields.length,0);
 db.rows("UPDATE store_settings SET value='freeze'");

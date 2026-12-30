@@ -42,13 +42,15 @@ export function directoryFor(role, rows) {
   ensure(Array.isArray(rows) && rows.length <= 24, '渠道清单格式不正确');
   const used = new Set();
   return rows.map(row => {
-    keys(row, ['id','name','revision','pool','scopes','seed','defaults','models','priced','family','policy']);
+    keys(row, ['id','name','revision','pool','scopes','seed','defaults','models','priced','family','policy','linked','compatible']);
     const id = identifier(row.id);
     ensure(id.startsWith(role + '-') && !used.has(id), '渠道归属不符或重复');
     used.add(id);
     const scopes = subset(row.scopes, ROLE_TASKS[role]);
     const family = row.family;
-    ensure(['gemini','gpt','other'].includes(family) && (role !== 'translate' || family === 'gemini'), '模型类型与服务不符');
+    const compatible=role==='translate' && row.compatible===true;
+    ensure(['gemini','gpt','other'].includes(family) && (role !== 'translate' || compatible || family==='gemini'), '模型类型与服务不符');
+    ensure(row.compatible===undefined||compatible,'只有翻译服务可以声明兼容接口');
     ensure(!scopes.includes('adult') || family !== 'gemini', '专用看图渠道不允许使用 Gemini');
     keys(row.seed, ['code','effort']);
     const seed = setting(row.seed.code, row.seed.effort);
@@ -56,22 +58,43 @@ export function directoryFor(role, rows) {
     ensure(Array.isArray(row.models) && row.models.length <= 80, '型号列表太长');
     const models = [...new Set([seed.code, ...row.models.map(modelCode)])];
     const priced = row.priced===undefined ? null : subset(row.priced,models);
-    return { id, name:label(row.name), revision:identifier(row.revision), policy:identifier(row.policy),
+    const extra=compatible?{compatible:true}:{};
+    if(row.linked!==undefined){
+      const linked=identifier(row.linked);
+      ensure(compatible && linked.startsWith('review-') && !used.has(linked) && !defaults.length && priced!==null,
+        '复用渠道的来源或计价无效');
+      used.add(linked);
+      extra.linked=linked;
+    }
+    return { ...extra,id, name:label(row.name), revision:identifier(row.revision), policy:identifier(row.policy),
       pool:label(row.pool), scopes, seed, defaults, models, priced, family, role };
   });
 }
 
+// 只有翻译服务明确登记且版本相同的中转才能复用。管理员看到一个渠道、一个模型 ID。
+export function sharedChannels(rows) {
+  const linked=new Map(rows.filter(c=>c.linked).map(c=>[c.linked,c]));
+  return rows.filter(c=>!c.linked).map(c=>{
+    const peer=linked.get(c.id);
+    return c.role==='review' && peer && peer.revision===c.revision && c.scopes.includes('review')
+      ? {...c,translation:peer} : c;
+  });
+}
+export function channelFor(channel,purpose) {
+  return ROLE_TASKS.translate.includes(purpose) && channel?.role==='review' ? channel.translation : channel;
+}
 export function modelFor(input, channels) {
   keys(input, ['id','label','channel','code','effort','enabled']);
   const channel = channels.find(c => c.id === input.channel);
   ensure(channel, '渠道已变更，请刷新后核对', 409);
   ensure(typeof input.enabled === 'boolean', '请指定启用状态');
   const spec = setting(input.code, input.effort);
-  ensure(channel.role !== 'translate' || /gemini/i.test(spec.code), '翻译只支持 Gemini 型号');
+  ensure(channel.role !== 'translate' || channel.compatible || /^gemini-/i.test(spec.code), 'Google 官方渠道只支持 Gemini 型号');
   return { id:identifier(input.id), label:label(input.label), channel:channel.id, ...spec, enabled:input.enabled };
 }
 export function supports(channel, model, purpose) {
-  return !!channel && model.enabled && (purpose === 'text' || (channel.scopes.includes(purpose)
+  const c=channelFor(channel,purpose);
+  return !!c && model.enabled && (purpose === 'text' || (c.scopes.includes(purpose)
     && !(purpose === 'adult' && /gemini/i.test(model.code))));
 }
 export const fingerprint = (m, c) => JSON.stringify([c.id, c.revision, c.policy, m.code, m.effort]);
@@ -109,6 +132,21 @@ export function roleConfig(cfg, role) {
   return { models:cfg.models.filter(m => m.channel.startsWith(role + '-')),
     order:Object.fromEntries(ROLE_TASKS[role].map(k => [k, cfg.order[k]])) };
 }
+// 共享模型归审核目录管理，只投递给实际选用了它的翻译任务。对翻译进程使用它自己的渠道 ID。
+export function serviceConfig(cfg,role,channels=null) {
+  const part=roleConfig(cfg,role);
+  if(role==='translate'){
+    const used=new Set(Object.values(part.order).flat());
+    for(const m of cfg.models){
+      if(!used.has(m.id) || m.channel.startsWith('translate-'))continue;
+      if(!channels){part.models.push(m);continue;}
+      const peer=channels.find(c=>c.id===m.channel)?.translation;
+      ensure(peer,'该中转尚未开放给翻译或凭据已更新',409);
+      part.models.push({...m,channel:peer.id});
+    }
+  }
+  return part;
+}
 export function effectiveConfig(active, channels) {
   const out = emptyConfig();
   const defaults = defaultsFor(channels);
@@ -116,6 +154,11 @@ export function effectiveConfig(active, channels) {
     const part = roleConfig(active?.managed.includes(role) ? active.config : defaults, role);
     out.models.push(...part.models);
     Object.assign(out.order, part.order);
+  }
+  // 一个共享模型原先来自未接管的审核目录。若渠道被移除，保留旧行供管理员明确移出。
+  const used=new Set(Object.values(out.order).flat());
+  for(const m of active?.config.models || []){
+    if(used.has(m.id)&&!out.models.some(x=>x.id===m.id))out.models.push(m);
   }
   return out;
 }

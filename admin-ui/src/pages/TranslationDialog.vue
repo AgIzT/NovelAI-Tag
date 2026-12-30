@@ -26,7 +26,7 @@ const close=()=>{if(!s.value.busy)s.value.dialog=null;};
           <small>试译只在后台可见。关闭新稿翻译后，历史批次仍需单独暂停。</small>
         </label>
         <label class="check"><input type="checkbox" v-model="d.form.show"/>访客可以看到已发布的绘集译文</label>
-        <label class="check"><input type="checkbox" v-model="d.form.external"/>允许把常规区的公开提示词交给 Gemini</label>
+        <label class="check"><input type="checkbox" v-model="d.form.external"/>允许把常规区的公开提示词交给选定的翻译服务商</label>
         <template v-if="d.form.external">
           <label class="check"><input type="checkbox" v-model="d.form.nsfwExternal"/>另允许 NSFW 区的公开文字外发</label>
           <label class="field">每日预算上限（美元，UTC）
@@ -59,7 +59,7 @@ const close=()=>{if(!s.value.busy)s.value.dialog=null;};
           </label>
           <label class="field">本批预算上限（美元）<input class="input" v-model.number="d.amount" type="number" min="0.01" max="100" step="0.01"/></label>
           <div class="note plain" v-if="s.data.settings.external && (d.zone==='safe'||s.data.settings.nsfwExternal)">
-            会使用已配置的 Gemini。每日上限 {{ usd(s.data.settings.dailyCap) }}，用量与思考、命中词库的比例有关。建议先试译少量作品。
+            会使用所选的翻译模型。每日上限 {{ usd(s.data.settings.dailyCap) }}，用量与思考、命中词库的比例有关。建议先试译少量作品。
           </div>
           <div v-else class="note plain">当前分区只匹配词库，不外发。</div>
           <label v-if="d.mode==='auto'" class="check"><input type="checkbox" v-model="d.releaseConfirmed"/>确认将校验成功的译文展示给访客</label>
@@ -76,7 +76,7 @@ const close=()=>{if(!s.value.busy)s.value.dialog=null;};
       <p v-else-if="d.kind==='release'">确认将这张图「{{ slotName(d.ref.slot) }}」的试译显示给访客？原文或译文已变更时会停止发布。</p>
       <template v-else-if="d.kind==='retry'">
         <p>只处理当前栏。{{ s.data.settings.mode==='auto'?'新译文会自动展示。':'完成后仅在后台试译，复核后再发布。' }}已有公开译文保留至新版本就绪。</p>
-        <div class="note plain">{{ s.data.settings.external && (s.item.zone==='safe'||s.data.settings.nsfwExternal)?'会请求 Gemini 并计入每日预算。':'当前分区只使用词库，不向外部模型发送。' }}</div>
+        <div class="note plain">{{ s.data.settings.external && (s.item.zone==='safe'||s.data.settings.nsfwExternal)?'会请求所选翻译模型 并计入每日预算。':'当前分区只使用词库，不向外部模型发送。' }}</div>
         <label v-if="d.field.state==='unknown'" class="check"><input v-model="d.reconciled" type="checkbox"/>已向供应商核对上次请求，确认可以再次计费</label>
       </template>
       <p v-else-if="d.kind==='pause'">暂停新任务，已发出的请求仍计费并允许回传结果。</p>

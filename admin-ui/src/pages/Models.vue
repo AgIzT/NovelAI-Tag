@@ -1,200 +1,185 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed } from 'vue';
 import { D, S } from '../state.js';
 import { when } from '../ui.js';
 import Icon from '../shared/Icon.vue';
 import ModelDialog from './ModelDialog.vue';
+import ModelTest from './ModelTest.vue';
 import {
-  modules, purposes, roles, serviceFor, states, failure, effortNames, model, channel, usage, ready,
-  eligible, evidence, testLabel, edit, move, test, open, refresh,
+  modules, purposes, roles, eligible, serviceFor, states, failure, effortNames, model, channel, usage, ready,
+  evidence, testLabel, edit, move, open, refresh, canUse, blockedReason, rateMissing,
 } from './models.js';
 
-const s = computed(() => D.modelManager);
-const data = computed(() => s.value?.data);
-const draft = computed(() => s.value.draft);
-const tabs = {order:'调用顺序',library:'模型库',channels:'渠道',history:'测试与变更',usage:'用量'};
-const current = computed(() => s.value.task);
-const order = computed(() => draft.value.order[current.value]);
-const choices = computed(() => draft.value?.models.filter(m => eligible(m,current.value) && !order.value.includes(m.id)) || []);
-const addition = ref('');
-watch(choices, items => {
-  if (!items.some(m => m.id === addition.value)) addition.value = items[0]?.id || '';
-});
-const locked = computed(() => s.value.busy || !!data.value.pending || s.value.stale || !!s.value.uncertain);
-const service = role => data.value.nodes.find(n => n.role === role);
-const waiting = role => data.value.applied[role] && data.value.applied[role] !== service(role)?.applied;
-const last = computed(() => data.value.history[0]);
-const history = computed(() => [
-  ...data.value.history.map(v=>({v,at:v.createdAt})),
-  ...data.value.probes.map(p=>({p,at:p.created_at})),
+const s=computed(()=>D.modelManager);
+const data=computed(()=>s.value?.data);
+const draft=computed(()=>s.value.draft);
+const current=computed(()=>s.value.task);
+const all=computed(()=>current.value==='all');
+const order=computed(()=>draft.value.order[current.value]||[]);
+const others=computed(()=>draft.value.models.filter(m=>!order.value.includes(m.id)));
+const available=computed(()=>others.value.filter(m=>eligible(m,current.value)));
+const excluded=computed(()=>others.value.filter(m=>!eligible(m,current.value)));
+const missingPrices=computed(()=>draft.value.models.filter(m=>['tags','sentence'].some(k=>
+  draft.value.order[k].includes(m.id) && rateMissing(m,k))));
+const rows=computed(()=>all.value?draft.value.models:available.value);
+const locked=computed(()=>s.value.busy || !!data.value.pending || s.value.stale || !!s.value.uncertain);
+const service=role=>data.value.nodes.find(n=>n.role===role);
+const waiting=role=>data.value.applied[role] && data.value.applied[role]!==service(role)?.applied;
+const last=computed(()=>data.value.history[0]);
+const history=computed(()=>[
+  ...data.value.history.map(v=>({v,at:v.createdAt})),...data.value.probes.map(p=>({p,at:p.created_at})),
 ].sort((a,b)=>b.at-a.at));
-const scenarios = {limit:'首选项目限流',offline:'首选渠道离线',blocked:'明确拒答',all:'全部离线',ok:'首选正常'};
-const scenario = ref('limit');
-const simulation = computed(() => {
-  const path=[];
-  const primary=channel(model(order.value[0])?.channel);
-  for (const id of order.value) {
-    const m=model(id), c=channel(m.channel);
-    if (!c) continue;
-    if (scenario.value==='blocked') {
-      path.push([m.label+' · 拒答','amber'],[serviceFor(current.value)==='review'?'交给人工':'保留原文','']);
-      return path;
-    }
-    if (scenario.value==='all' || scenario.value==='offline' && c.id===primary?.id || scenario.value==='limit' && c.pool===primary?.pool) {
-      path.push([m.label+' · '+(scenario.value==='limit'?(path.length?'同组跳过':'限流'):'离线'),'amber']);
-    } else {path.push([m.label+' · 完成','green']);return path;}
-  }
-  return [...path,[serviceFor(current.value)==='translate'?'保留原文，等待重试':'等待恢复或人工处理','']];
+const date=t=>new Date(t).toLocaleString('zh-CN',{hour12:false});
+const versionStatus=v=>v.state!=='live'?states[v.state]:v.version!==data.value.version?'历史版本':
+  v.required.some(waiting)?'正在更新':v.required.some(r=>!service(r)?.online || service(r)?.blocked)?'待核对':'已生效';
+const lines=computed(()=>data.value.usage.flatMap(u=>u.counters.map(c=>({...c,role:u.role,day:u.day}))));
+const setup=computed(()=>Object.keys(roles).filter(k=>service(k)?.online && (!data.value.managed.includes(k)||service(k).blocked)));
+const openApply=role=>open('apply',{opId:crypto.randomUUID(),takeover:role?[role]:[]});
+const providerName=m=>channel(m.channel)?.name||'原渠道已移除';
+const subtitle=m=>[providerName(m)!==m.label?providerName(m):'',m.code!==m.label?m.code:'',m.effort!=='default'?'思考强度 '+effortNames[m.effort]:''].filter(Boolean).join(' · ');
+const taskHint=computed(()=>{
+  if(all.value)return '在这里编辑型号、测试或停用模型。';
+  return order.value.length>1?'首选不可用时，按顺序尝试备用模型。':
+    order.value.length?'当前只使用这一个模型。':'从下方选择一个模型作为首选。';
 });
-const operation = () => crypto.randomUUID();
-const openApply = role => open('apply',{opId:operation(),takeover:role?[role]:[]});
-const date = t=>new Date(t).toLocaleString('zh-CN',{hour12:false});
-const versionStatus = v=>v.state!=='live'?states[v.state]:v.version!==data.value.version?'历史版本':
-  v.required.some(waiting)?'等待加载':v.required.some(r=>!service(r)?.online || service(r)?.blocked)?'待核对':'已生效';
-const lines = computed(() => data.value.usage.flatMap(u=>u.counters.map(c=>({...c,role:u.role,day:u.day}))));
-const latest = computed(()=>lines.value.filter(l=>l.task===current.value).sort((a,b)=>b.last-a.last)[0]);
+function needsCheck(m){
+  if(ready(m,current.value))return '';
+  const p=evidence(m,current.value);
+  if(!p)return '需测试';
+  if(p.state==='done' && p.code==='ok' && p.role==='review' && !p.calibrated_at)return '确认校准';
+  return '';
+}
 </script>
 
 <template>
-  <div class="model-page stack" v-if="s">
-    <div class="mm-bar">
-      <div class="tabs" aria-label="模型管理">
-        <button v-for="(name,key) of tabs" :key="key" class="tab" :class="{on:s.tab===key}" :aria-pressed="s.tab===key" @click="s.tab=key">{{ name }}</button>
-      </div>
-      <div class="mm-actions">
-        <span class="muted" v-if="data">配置 v{{ data.version }}</span>
-        <button class="btn sm" :disabled="s.loading || s.busy" @click="refresh">{{ s.loading?'读取中…':'刷新' }}</button>
-      </div>
-    </div>
-    <div v-if="s.error" class="note amber" role="alert">{{ s.error }}</div>
+  <div class="model-page mm-home stack" v-if="s">
+    <div v-if="s.error" class="note amber mm-bar" role="alert">{{ s.error }}<button class="btn sm" @click="refresh">重试</button></div>
     <template v-if="data && draft">
-      <div v-if="data.demo" class="note plain">本机演示 · 本页测试由模拟渠道应答，不产生费用。</div>
-      <div class="mm-actions">
-        <template v-for="(name,key) in roles" :key="key">
-          <span class="chip dot" :class="!service(key)?.online?'red':waiting(key)||service(key)?.blocked?'amber':'green'">
-            {{ name }} · {{ !service(key)?.online?'服务离线':service(key).blocked?'已暂停':waiting(key)?'等待加载':!data.managed.includes(key)?'未接管':'已加载 v'+service(key).applied }}
-          </span>
-          <button v-if="service(key)?.online && (!data.managed.includes(key) || service(key).blocked)" class="btn sm ghost"
-                  :disabled="locked || S.modelDirty" @click="openApply(key)">{{ data.managed.includes(key)?'重新核对':'接管' }}{{ name }}配置</button>
-        </template>
+      <div class="mm-bar mm-top">
+        <div class="mm-actions">
+          <template v-for="(name,key) in roles" :key="key">
+            <span class="mm-service" :class="{bad:!service(key)?.online||service(key)?.blocked,waiting:waiting(key)}">
+              {{ name }}{{ !service(key)?.online?'离线':service(key).blocked?'暂停':waiting(key)?'更新中':'在线' }}
+            </span>
+          </template>
+          <span v-if="data.demo" class="chip amber">本机演示 · 不计费</span>
+        </div>
+        <div class="mm-actions">
+          <button class="btn ghost" :disabled="s.loading || s.busy" @click="refresh">刷新</button>
+          <button class="btn primary" :disabled="locked || !data.channels.some(c=>all||canUse(c,current))" @click="edit(null,all?'':current)"><Icon name="plus"/>添加模型</button>
+        </div>
       </div>
       <div v-if="s.uncertain" class="note amber mm-bar" role="alert">
-        <span>请求结果未确认。先刷新核对，重试沿用原编号。</span>
+        <span>暂时无法确认是否保存成功。可安全重试，不会重复提交。</span>
         <button class="btn sm" @click="open('retry')">核对并重试</button>
       </div>
       <div v-if="data.pending" class="note plain mm-bar" role="status">
-        <div>v{{ data.pending.version }} 等待 {{ data.pending.required.filter(r=>!data.pending.ready.includes(r)).map(r=>roles[r]).join('、') }}服务确认，旧配置继续使用。</div>
-        <button class="btn sm" :disabled="s.busy" @click="open('cancel',{id:data.pending.opId})">撤销待确认版本</button>
+        <div>正在保存，完成前继续使用原设置。</div>
+        <button class="btn sm" :disabled="s.busy" @click="open('cancel',{id:data.pending.opId})">取消更改</button>
       </div>
       <div v-else-if="last && ['expired','rejected'].includes(last.state)" class="note amber">v{{ last.version }} {{ last.note || states[last.state] }}，原配置未变。</div>
       <div v-if="S.modelDirty || s.stale" class="mm-draft mm-bar" role="status">
-        <strong>{{ s.stale?'另一份配置或渠道已更新，请核对草稿':'有未应用的模型草稿' }}</strong>
+        <strong>{{ s.stale?'设置已在其他地方改动，请重新读取':'有未保存的更改' }}</strong>
+        <span v-if="missingPrices.length" class="mm-hint">请先在本机「管理模型渠道」的「管理翻译渠道」里为{{ missingPrices.map(m=>m.label).join('、') }}登记单价，或从翻译顺序移出。</span>
         <div class="mm-actions">
-          <button class="btn sm ghost" :disabled="s.busy" @click="open('discard')">{{ s.stale?'放弃草稿并刷新':'撤销草稿' }}</button>
-          <button class="btn primary" :disabled="locked" @click="openApply()">检查并应用</button>
+          <button class="btn sm ghost" :disabled="s.busy" @click="open('discard')">{{ s.stale?'放弃草稿并刷新':'撤销更改' }}</button>
+          <button class="btn primary" :disabled="locked || !!missingPrices.length" @click="openApply()">保存更改</button>
         </div>
       </div>
-      <div v-if="!data.channels.length" class="note plain">服务还没有登记渠道。请先用本机渠道工具完成登记，部署对应服务，等它回报后刷新。模型密钥只保存在服务器。</div>
-      <div v-if="s.tab==='order'" class="mm-layout">
-        <div class="card mm-modules" aria-label="模块顺序">
+      <div class="mm-layout">
+        <nav class="card mm-modules" aria-label="模型用途">
           <template v-for="(info,key) in modules" :key="key">
             <div v-if="key==='review'||key==='tags'" class="mm-group">{{ key==='review'?'投稿审核':'绘集翻译' }}</div>
             <button class="mm-module" :aria-pressed="current===key" @click="s.task=key">
-              <Icon :name="info[1]" />
-              <span><b>{{ info[0] }}</b><small>{{ model(draft.order[key][0])?.label || '未设置' }} · {{ draft.order[key].length }} 个</small></span>
-              <Icon name="next" />
+              <Icon :name="info[1]"/><span>{{ info[0] }}</span><b>{{ draft.order[key].length }}</b>
             </button>
           </template>
-        </div>
-        <div class="stack">
-          <section class="card mm-pad">
-            <div class="mm-bar">
-              <div class="mm-actions"><h2>{{ modules[current][0] }}</h2>
-                <span v-if="service(serviceFor(current))?.online" class="chip dot" :class="service(serviceFor(current)).tasks[current]?.available?'green':'amber'">
-                  {{ service(serviceFor(current)).tasks[current]?.available?'可用':'不可用' }}
-                </span>
+          <button class="mm-module mm-every" :aria-pressed="all" @click="s.task='all'">
+            <Icon name="models"/><span>全部模型</span><b>{{ draft.models.length }}</b>
+          </button>
+        </nav>
+        <div class="stack mm-main">
+          <section class="card mm-catalog">
+            <header class="mm-pad">
+              <div class="mm-bar">
+                <h2>{{ all?'全部模型':modules[current][0] }}</h2>
+                <small v-if="!all && !order.length && !available.length">暂无可用模型</small>
               </div>
-              <button class="btn" :disabled="locked || !data.channels.some(c=>c.scopes.includes(current))" @click="edit(null,current)"><Icon name="plus" />添加模型</button>
-            </div>
-            <p class="mm-note">{{ modules[current][2] }}</p>
-            <div class="mm-note" v-if="service(serviceFor(current))?.tasks[current]?.model">服务上报可用首位　<code>{{ service(serviceFor(current)).tasks[current].model }}</code></div>
-            <div class="mm-note" v-if="latest">最近一次调用　<code>{{ latest.model || model(latest.id)?.code || latest.id }}</code>
-              · {{ latest.usedFallback?'备用 · ':'' }}{{ failure[latest.code] || '未报告' }} · {{ when(latest.last) }}
-            </div>
-            <ol class="mm-order" v-if="order.length">
-              <li v-for="(id,i) in order" :key="id" class="mm-step">
-                <b class="mm-number">{{ i+1 }}</b>
-                <div class="mm-identity">
-                  <div class="mm-actions"><strong>{{ model(id).label }}</strong><span class="chip" :class="{accent:!i}">{{ !i?'首选':'备用 '+i }}</span>
-                    <span v-if="!channel(model(id).channel)" class="chip red">渠道已移除</span>
-                    <span v-else-if="!ready(model(id),current) && evidence(model(id),current)?.code!=='ok'" class="chip amber">待测试</span>
-                    <span v-else-if="!ready(model(id),current) && serviceFor(current)==='review' && !evidence(model(id),current)?.calibrated_at" class="chip amber">待校准</span>
+              <p class="mm-note">{{ taskHint }}</p>
+              <p v-if="!data.demo" class="mm-note">测试只发一次固定样例，可能产生费用。</p>
+            </header>
+            <template v-if="!all">
+              <ol class="mm-order" v-if="order.length">
+                <li v-for="(id,i) in order" :key="id" class="mm-step" :data-model="id">
+                  <span class="mm-rank" :class="{primary:!i}">{{ i?'备用 '+i:'首选' }}</span>
+                  <div class="mm-identity">
+                    <div class="mm-actions"><strong>{{ model(id).label }}</strong>
+                      <span v-if="blockedReason(model(id),current)" class="chip amber">{{ blockedReason(model(id),current) }}</span>
+                      <button v-else-if="needsCheck(model(id))==='确认校准'" class="btn sm" :disabled="locked" @click="open('calibrate',{item:evidence(model(id),current)})">确认校准</button>
+                      <span v-else-if="needsCheck(model(id))" class="mm-hint">需测试</span>
+                    </div>
+                    <small>{{ subtitle(model(id)) }}</small>
                   </div>
-                  <small>{{ channel(model(id).channel)?.name }}　<code>{{ model(id).code }}</code></small>
+                  <div class="mm-actions mm-controls">
+                    <ModelTest :item="model(id)" :task="current" :locked="locked" :key="current+id"/>
+                    <div class="mm-actions mm-tools">
+                      <button class="tool" :aria-label="'上移 '+model(id).label" title="上移" :disabled="locked||!i" @click="move(id,-1)"><Icon name="up"/></button>
+                      <button class="tool" :aria-label="'下移 '+model(id).label" title="下移" :disabled="locked||i===order.length-1" @click="move(id,1)"><Icon name="down"/></button>
+                      <button class="btn sm ghost" :disabled="locked" @click="edit(model(id))">编辑</button>
+                      <button class="btn sm ghost" :aria-label="'移出 '+model(id).label" title="只从这个用途移出" :disabled="locked" @click="move(id,0)">移出</button>
+                    </div>
+                  </div>
+                </li>
+              </ol>
+              <div v-else class="mm-empty">尚未设置首选模型</div>
+              <div v-if="rows.length" class="mm-divider">可加入的模型</div>
+            </template>
+            <div class="mm-row mm-choice" v-for="m in rows" :key="m.id" :data-model="m.id">
+              <div class="mm-identity">
+                <strong>{{ m.label }}</strong> <span v-if="!m.enabled" class="chip">已停用</span>
+                <span v-if="!all && rateMissing(m,current)" class="mm-hint">可测试，保存顺序前需填单价</span>
+                <small>{{ subtitle(m) }}</small>
+                <small v-if="all">{{ usage(m.id).map(k=>modules[k][0]).join(' · ') || '暂未使用' }}</small>
+              </div>
+              <div class="mm-actions mm-controls">
+                <ModelTest :item="m" :task="all?'':current" :locked="locked" />
+                <div v-if="all" class="mm-actions">
+                  <button class="btn sm" :disabled="locked" @click="edit(m)">编辑</button>
+                  <button class="btn sm ghost" :disabled="locked" @click="open(m.enabled?'retire':'enable',{form:m,drop:false,replace:{}})">{{ m.enabled?'停用':'启用' }}</button>
+                  <button class="btn sm ghost mm-danger" :disabled="locked" @click="open('retire',{form:m,drop:true,replace:{}})">删除</button>
                 </div>
-                <div class="mm-actions">
-                  <button class="btn sm ghost" :disabled="locked || !channel(model(id).channel)" @click="test(model(id),current)"><Icon name="ping"/>测试</button>
-                  <button class="tool" :aria-label="'上移 '+model(id).label" :disabled="locked||!i" @click="move(id,-1)"><Icon name="up"/></button>
-                  <button class="tool" :aria-label="'下移 '+model(id).label" :disabled="locked||i===order.length-1" @click="move(id,1)"><Icon name="down"/></button>
-                  <button class="tool" :aria-label="'移出 '+model(id).label" :disabled="locked" @click="move(id,0)"><Icon name="minus"/></button>
+                <button v-else class="btn sm mm-join" :disabled="locked || order.length>=12" @click="move(m.id,0)"><Icon name="plus"/>{{ order.length?'加入备用':'设为首选' }}</button>
+              </div>
+            </div>
+            <div v-if="!draft.models.length" class="mm-empty">请先添加模型。</div>
+            <details v-if="!all && excluded.length && (serviceFor(current)==='translate'||excluded.some(m=>!m.enabled || canUse(channel(m.channel),current)))" class="mm-details" :key="current" :open="!available.length && serviceFor(current)==='translate'">
+              <summary>暂不可用（{{ excluded.length }}）</summary>
+              <div v-for="m in excluded" :key="m.id" class="mm-row">
+                <span class="mm-identity"><strong>{{ m.label }}</strong><small>{{ subtitle(m) }}</small></span>
+                <span class="mm-hint">{{ blockedReason(m,current) }}</span>
+              </div>
+              <p v-if="serviceFor(current)==='translate'" class="mm-help">复用已有中转，请在本机「管理模型渠道」选择「复用已有审核中转」。</p>
+            </details>
+            <details class="mm-details" v-if="all || !data.channels.length">
+              <summary>管理渠道</summary>
+              <p class="mm-help">新增渠道或更换密钥，请使用本机「管理模型渠道」。已有渠道可以直接添加型号。</p>
+              <div class="mm-row" v-for="c in data.channels" :key="c.id">
+                <div class="mm-identity"><strong>{{ c.name }}</strong><small>{{ Object.keys(modules).filter(k=>canUse(c,k)).map(k=>modules[k][0]).join('、') }} · 额度组 {{ c.pool }}</small></div>
+                <button class="btn sm" :disabled="locked" @click="edit(null,'',c.id)">添加型号</button>
+              </div>
+            </details>
+          </section>
+          <section class="card mm-log">
+            <details class="mm-details" v-if="setup.length" :open="setup.some(k=>service(k).blocked)">
+              <summary>服务设置</summary>
+              <div v-for="key in setup" :key="key" class="mm-row">
+                <div class="mm-identity"><strong>{{ roles[key] }}服务</strong>
+                  <small>{{ service(key).blocked?'渠道有变化，请核对后再使用。':'当前沿用服务器的原有顺序。' }}</small>
                 </div>
-              </li>
-            </ol>
-            <div v-else class="note plain">该模块没有可调用的模型。</div>
-            <div v-if="choices.length" class="mm-actions mm-add">
-              <select class="select" v-model="addition" aria-label="选择已有模型">
-                <option v-for="m in choices" :key="m.id" :value="m.id">{{ m.label }} · {{ channel(m.channel).name }}</option>
-              </select>
-              <button class="btn" :disabled="locked || !addition || order.length>=12" @click="move(addition,0)"><Icon name="plus"/>加入顺序</button>
-            </div>
-            <small>共享项目限流时跳过同组候选。内容拦截不会换模型重问。</small>
-          </section>
-          <section class="card mm-pad">
-            <div class="mm-bar">
-              <div><h3>故障演练</h3><small>使用当前草稿模拟，不会调用模型。</small></div>
-              <select class="select" v-model="scenario" aria-label="模拟故障"><option v-for="(name,key) of scenarios" :key="key" :value="key">{{ name }}</option></select>
-            </div>
-            <div class="mm-trace mm-actions" aria-live="polite">
-              <template v-for="([name,cls],i) in simulation" :key="i"><Icon v-if="i" name="arrow"/><span class="chip" :class="cls">{{ name }}</span></template>
-            </div>
-          </section>
-        </div>
-      </div>
-      <template v-else-if="s.tab==='library'">
-        <div class="mm-bar"><span class="muted">同一渠道可添加多个型号。改动上游参数后需要重新测试。</span>
-          <button class="btn primary" :disabled="locked || !data.channels.length" @click="edit()"><Icon name="plus"/>添加模型</button>
-        </div>
-        <section class="card">
-          <div v-for="m in draft.models" :key="m.id" class="mm-row" :data-model="m.id">
-            <div class="mm-identity">
-              <strong>{{ m.label }}</strong>　<span v-if="!m.enabled" class="chip">已停用</span>
-              <span v-else-if="evidence(m)" class="chip" :class="evidence(m).code==='ok'?'green':'amber'">{{ purposes[evidence(m).purpose] }} · {{ testLabel(evidence(m)) }}</span>
-              <small>{{ channel(m.channel)?.name || '原渠道不存在' }}　<code>{{ m.code }}</code>　思考强度 · {{ effortNames[m.effort] }}</small>
-              <small>{{ usage(m.id).map(k=>modules[k][0]).join(' · ') || '暂无使用' }}</small>
-            </div>
-            <div class="mm-actions">
-              <button class="btn sm" :disabled="locked || !m.enabled || !channel(m.channel)" @click="test(m)"><Icon name="ping"/>测试</button>
-              <button class="btn sm" :disabled="locked" @click="edit(m)">编辑</button>
-              <button class="btn sm ghost" :disabled="locked" @click="open(m.enabled?'retire':'enable',{form:m,drop:false,replace:{}})">{{ m.enabled?'停用':'启用' }}</button>
-              <button class="btn sm danger" :disabled="locked" @click="open('retire',{form:m,drop:true,replace:{}})">删除</button>
-            </div>
-          </div>
-          <div v-if="!draft.models.length" class="empty">还没有模型。</div>
-        </section>
-      </template>
-      <template v-else-if="s.tab==='channels'">
-        <section class="card" v-if="data.channels.length">
-          <div class="mm-row" v-for="c in data.channels" :key="c.id">
-            <div class="mm-identity"><strong>{{ c.name }}</strong>　<span class="chip accent">{{ roles[c.role] }}</span>
-              <small>{{ c.scopes.map(k=>modules[k][0]).join('、') }}</small><small>额度组 {{ c.pool }} · 凭据版本 {{ c.revision }}</small></div>
-            <span class="muted">{{ draft.models.filter(m=>m.channel===c.id).length }} 个模型</span>
-            <button class="btn sm" :disabled="locked" @click="edit(null,'',c.id)"><Icon name="plus"/>添加模型</button>
-          </div>
-        </section>
-        <div class="note plain">新增渠道或轮换密钥时，使用本机「管理模型渠道」工具。新增型号和更改调用顺序可在这里完成。</div>
-      </template>
-      <template v-else-if="s.tab==='history'">
-        <section class="card">
+                <button class="btn sm" :disabled="locked || S.modelDirty" @click="openApply(key)">{{ data.managed.includes(key)?'重新核对':'使用后台设置' }}</button>
+              </div>
+            </details>
+            <details class="mm-details"><summary>操作记录与版本恢复</summary>
           <div v-if="!history.length" class="empty">暂无测试和配置记录</div>
           <div class="mm-row" v-for="{at,v,p} in history" :key="v?.opId || p.id">
             <template v-if="v">
@@ -211,11 +196,9 @@ const latest = computed(()=>lines.value.filter(l=>l.task===current.value).sort((
               <button v-else-if="p.role==='review' && p.purpose!=='text' && p.code==='ok'" class="btn sm" :disabled="locked" @click="open('calibrate',{item:p})">确认已校准</button>
             </template>
           </div>
-        </section>
-      </template>
-      <template v-else>
-        <div class="note plain">最近七天的执行服务回报，按 UTC 日计。调用次数含重试，未返回的 token 不计。供应商账单以实际结算为准。</div>
-        <section class="card">
+            </details>
+            <details class="mm-details"><summary>近七天用量</summary>
+              <div class="mm-help">按 UTC 日期统计，含测试和重试。费用以服务商账单为准。</div>
           <div class="empty" v-if="!lines.length">暂无用量回报</div>
           <div class="mm-row" v-for="u in lines" :key="u.day+u.role+u.task+u.id+u.model">
             <div class="mm-identity"><strong>{{ model(u.id)?.label || u.model || u.id }} · {{ purposes[u.task] || '连通测试' }}</strong>　<code v-if="u.model && model(u.id)">{{ u.model }}</code>
@@ -224,9 +207,12 @@ const latest = computed(()=>lines.value.filter(l=>l.task===current.value).sort((
             </div>
             <span class="chip">{{ failure[u.code] || '未报告' }} · {{ when(u.last) }}</span>
           </div>
-        </section>
-      </template>
-      <ModelDialog v-if="s.dialog" />
+            </details>
+          </section>
+        </div>
+      </div>
+      <ModelDialog v-if="s.dialog"/>
     </template>
+    <div v-else-if="!s.error" class="empty">正在读取模型…</div>
   </div>
 </template>

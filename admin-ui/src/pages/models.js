@@ -6,7 +6,7 @@ export const modules = {
   review:['常规看图','image','常规投稿和需要看图的局部修改。只有渠道故障才切换备用。'],
   adult:['NSFW 看图','shield','只在专用渠道之间切换。无可用渠道时等候重试或交给人工。'],
   edit:['文字修改审','review','只审核标题、话题标签与创作说明。图文修改仍需看图。'],
-  tags:['TAG 补译','tag','先查现有词库，符合外发条件的未知短词才交给 Gemini。'],
+  tags:['TAG 补译','tag','先查现有词库，符合外发条件的未知短词才交给所选模型。'],
   sentence:['自然语言翻译','translate','对照同一段上下文，按句返回中文。只处理允许外发的公开文字。'],
 };
 export const purposes = { text:'文字连通', ...Object.fromEntries(Object.entries(modules).map(([k,v])=>[k,v[0]])) };
@@ -14,13 +14,13 @@ export const roles = {review:'审核',translate:'翻译'};
 export const serviceFor = k => ['tags','sentence'].includes(k) ? 'translate' : 'review';
 export const failure = {ok:'通过',limit:'额度受限',network:'网络异常',timeout:'请求超时',refused:'内容拦截',server:'上游故障',
   format:'结果不合格',config:'参数或型号错误',auth:'凭据、账单或权限异常',stale:'渠道已变化',unsupported:'不支持',unavailable:'不可用'};
-export const states = {pending:'等待确认',live:'已通过预检',cancelled:'已撤销',rejected:'服务拒绝',expired:'未接单或超时',
-  claimed:'服务已接单',queued:'等待服务领取',unknown:'结果未确认'};
+export const states = {pending:'等待确认',live:'已通过预检',cancelled:'已撤销',rejected:'未能应用',expired:'等待超时',
+  claimed:'测试中…',queued:'测试中…',unknown:'结果未确认'};
 export const effortNames = {default:'跟随默认',low:'低',medium:'中',high:'高',xhigh:'最高'};
 export const copy = value => JSON.parse(JSON.stringify(value));
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 const initial = () => ({data:null, draft:null, base:null, busy:false, loading:false, error:'', stale:false, task:'review',
-  tab:'order', dialog:null, watching:'', uncertain:null});
+  tests:{}, dialog:null, watching:'', uncertain:null});
 let controller, timer;
 
 function reset(s) {
@@ -52,11 +52,12 @@ export function changes(s) {
 function schedule(s) {
   clearTimeout(timer);
   if (s!==D.modelManager || S.page!=='models') return;
-  const fast=s.data?.pending || s.watching || s.data?.probes.some(p=>['claimed','queued'].includes(p.state));
+  const probing=Object.values(s.tests).some(t=>!t.error)||s.data?.probes.some(p=>inProgress(p));
+  const fast=s.data?.pending || s.watching;
   timer=setTimeout(() => {
     if(document.hidden || s.busy) schedule(s);
     else refresh();
-  },fast?2200:18000);
+  },probing?950:fast?1800:18000);
 }
 
 export async function refresh() {
@@ -72,6 +73,10 @@ export async function refresh() {
     if(signal.aborted || s!==D.modelManager)return;
     if(!data.config || !Array.isArray(data.nodes) || !Array.isArray(data.probes)) throw Error('未收到完整模型配置');
     s.data=data;
+    for(const [k,t] of Object.entries(s.tests)){
+      if(data.probes.some(p=>p.id===t.body.opId))delete s.tests[k];
+      else if(!t.error&&Date.now()-t.start>15000)t.error='结果未确认，请重试';
+    }
     s.error='';
     const op=data.operation;
     if (op && op.state!=='pending') {
@@ -79,7 +84,7 @@ export async function refresh() {
         if(op.version===data.version && s.base?.version!==op.version)reset(s);
         const done=op.required.every(r=>data.nodes.some(n=>n.role===r && n.online && n.applied===op.version && !n.blocked));
         if(done||op.version<data.version){
-          toast(done?'配置 v'+op.version+' 已在执行服务生效':'已有更新的配置');
+          toast(done?'模型设置已生效':'已加载最新设置');
           s.watching='';
         }
       } else {
@@ -100,7 +105,7 @@ export async function refresh() {
 function load(options={}) {
   D.modelManager ??= initial();
   const s=D.modelManager;
-  if(modules[options.task]){s.tab='order';s.task=options.task;}
+  if(modules[options.task])s.task=options.task;
   refresh();
 }
 function unmount() {
@@ -112,17 +117,33 @@ function unmount() {
 export const model=id=>D.modelManager.draft.models.find(m=>m.id===id);
 export const channel=id=>D.modelManager.data.channels.find(c=>c.id===id);
 export const usage=id=>Object.keys(modules).filter(k=>D.modelManager.draft.order[k].includes(id));
-export const eligible=(m,k)=>m.enabled && channel(m.channel)?.scopes.includes(k) && !(k==='adult'&&/gemini/i.test(m.code));
-export const ready=(m,k)=>{
+export const provider=(c,k)=>serviceFor(k)==='translate'&&c?.role==='review'?c.translation:c;
+export const canUse=(c,k)=>!!provider(c,k)?.scopes.includes(k);
+export const eligible=(m,k)=>m.enabled && canUse(channel(m.channel),k) && !(k==='adult'&&/gemini/i.test(m.code));
+export const rateMissing=(m,k)=>{
+  const c=provider(channel(m.channel),k);
+  return c?.priced && !c.priced.includes(m.code);
+};
+export function blockedReason(m,k){
   const c=channel(m.channel);
+  if(!c)return '原渠道已移除';
+  if(!m.enabled)return '已停用';
+  if(serviceFor(k)==='translate' && c.role==='review' && !c.translation)return '未开放翻译';
+  if(!eligible(m,k))return '不支持这项用途';
+  return rateMissing(m,k)?'缺少翻译价格':'';
+}
+export const ready=(m,k)=>{
+  const c=provider(channel(m.channel),k);
   return c && D.modelManager.data.imported?.[k]?.includes(c.id) && m.code===c.seed.code && m.effort===c.seed.effort;
 };
 export function evidence(m,k) {
-  const c=channel(m.channel);
-  return D.modelManager.data.probes.find(p=>p.spec.channel===m.channel && p.spec.code===m.code &&
-    p.spec.effort===m.effort && p.spec.revision===c?.revision && p.spec.policy===c?.policy && (!k || p.purpose===k));
+  const c=provider(channel(m.channel),k);
+  if(!c)return;
+  return D.modelManager.data.probes.find(p=>p.spec.channel===c.id && p.spec.code===m.code &&
+    p.spec.effort===m.effort && p.spec.revision===c.revision && p.spec.policy===c.policy && p.purpose===k);
 }
-export const testLabel=p=>p.state==='done' ? failure[p.code] : states[p.state];
+export const inProgress=p=>['queued','claimed'].includes(p?.state);
+export const testLabel=p=>p.state==='done' ? (failure[p.code]||'测试失败') : states[p.state];
 export function move(id,step) {
   const s=D.modelManager, order=s.draft.order[s.task], i=order.indexOf(id);
   if(step===0) { if(i>=0)order.splice(i,1);else if(eligible(model(id),s.task))order.push(id); }
@@ -138,13 +159,38 @@ export function open(kind, props={}) {
 }
 export function edit(m=null, key='', provider='') {
   const s=D.modelManager;
-  const c=channel(m?.channel || provider) || s.data.channels.find(v=>!key || v.scopes.includes(key));
+  const c=channel(m?.channel || provider) || s.data.channels.find(v=>!key || canUse(v,key));
   if(!c && !m)return toast('此用途尚未登记渠道');
   const form=m?copy(m):{id:crypto.randomUUID(),label:'',channel:c.id,...c.seed,enabled:true};
   open('edit',{existing:!!m,form,key,join:!!key});
 }
-export function test(m, key='text') {
-  open('test',{form:copy(m),purpose:key,opId:crypto.randomUUID(),sent:false});
+const testKey=(m,k,c)=>JSON.stringify([c.id,c.revision,c.policy,m.code,m.effort,k]);
+export function testState(m,k){
+  const c=provider(channel(m.channel),k);
+  if(!c)return null;
+  return D.modelManager.tests[testKey(m,k,c)] || null;
+}
+
+// 每次点击只测当前用途，回执不明时始终复用同一个操作号。
+export async function test(m,k) {
+  const s=D.modelManager,c=provider(channel(m.channel),k);
+  if(!c||!m.enabled||s.stale||s.busy||inProgress(evidence(m,k)))return;
+  const key=testKey(m,k,c),previous=s.tests[key];
+  if(previous&&!previous.error)return;
+  const body=previous?.uncertain?previous.body:{opId:crypto.randomUUID(),confirm:true,
+    purpose:k,model:copy(m),catalog:s.data.catalog[c.role]};
+  const session=sessionId();
+  s.tests[key]={body,start:Date.now(),uncertain:true};
+  try{
+    const reply=await v2Post('models/probe',body);
+    if(reply.probe?.id!==body.opId)throw Object.assign(new Error(),{uncertain:true});
+  }catch(error){
+    if(s!==D.modelManager || session!==sessionId() || s.tests[key]?.body.opId!==body.opId)return;
+    const uncertain=!!error.uncertain || error.status>=500;
+    s.tests[key]={body,uncertain,error:uncertain?'结果未确认，请重试':error.message};
+  }finally{
+    if(s===D.modelManager&&session===sessionId()&&S.page==='models')await refresh();
+  }
 }
 
 async function post(s, path, body) {
@@ -158,23 +204,19 @@ async function post(s, path, body) {
     const data=await v2Post('models/'+path,body);
     if(session!==sessionId() || s!==D.modelManager)return;
     if(path==='apply' && data.operation?.opId!==body.opId ||
-       path==='probe' && data.probe?.id!==body.opId ||
        path==='cancel' && data.cancelled!==true ||
        path==='calibrate' && data.id!==body.id)throw Object.assign(new Error('结果尚未确认'),{uncertain:true});
     s.uncertain=null;
     if(path==='apply')s.watching=body.opId;
-    if(path==='probe'){
-      d.sent=true;
-      toast('已排队，等待服务领取');
-    } else {
-      if(d===s.dialog)s.dialog=null;
-      toast(path==='apply'?'已提交版本，等待服务器确认':path==='cancel'?'已撤销待确认版本':'已记录人工校准');
-    }
+    if(d===s.dialog)s.dialog=null;
+    toast(path==='apply'?'正在保存模型设置…':path==='cancel'?'已取消更改':'已记录人工校准');
   } catch(error) {
     if(s!==D.modelManager)return;
     if(error.uncertain||error.status>=500){
-      if(path==='probe'||path==='apply') s.uncertain={id:body.opId,path,body:copy(body)};
-      if(path==='apply')s.watching=body.opId;
+      if(path==='apply'){
+        s.uncertain={id:body.opId,path,body:copy(body)};
+        s.watching=body.opId;
+      }
       s.dialog=null;
       toast('回执未确认，请核对记录');
     } else if(d)d.error=error.message;
@@ -199,7 +241,8 @@ export function confirm() {
       return d.error='模型名称或渠道、型号和参数组合重复。';
     if(!channel(m.channel) || usage(m.id).some(k=>!eligible(m,k)) || (d.join && !eligible(m,d.key)))
       return d.error='此渠道不支持关联的用途，请先调整顺序。';
-    if(channel(m.channel).role==='translate' && !/gemini/i.test(m.code))return d.error='翻译渠道仅支持 Gemini。';
+    if(d.join&&s.draft.order[d.key].length>=12)return d.error='该用途最多可选 12 个模型。';
+    if(channel(m.channel).role==='translate' && !channel(m.channel).compatible && !/^gemini-/i.test(m.code))return d.error='Google 官方渠道只支持 Gemini。';
     if(d.existing)Object.assign(model(m.id),m);
     else s.draft.models.push(copy(m));
     if(d.join)s.draft.order[d.key].push(m.id);
@@ -226,12 +269,7 @@ export function confirm() {
       for(const key of Object.keys(modules))if(serviceFor(key)===role)restored.order[key]=copy(s.base.config.order[key]);
     }
     s.draft=restored;
-  } else if(d.kind==='test'){
-    const c=channel(m.channel);
-    if(!c)return d.error='渠道已变化，请重新核对草稿。';
-    return post(s,'probe',{opId:d.opId,confirm:true,purpose:d.purpose,model:m,catalog:s.data.catalog[c.role]});
-  }
-  else if(d.kind==='calibrate')return post(s,'calibrate',{id:d.item.id,confirm:true});
+  } else if(d.kind==='calibrate')return post(s,'calibrate',{id:d.item.id,confirm:true});
   else if(d.kind==='apply')return post(s,'apply',{opId:d.opId,config:s.draft,expectedVersion:s.base.version,catalog:s.base.catalog,takeover:d.takeover||[]});
   else if(d.kind==='cancel')return post(s,'cancel',{opId:d.id});
   else if(d.kind==='retry')return post(s,s.uncertain.path,s.uncertain.body);

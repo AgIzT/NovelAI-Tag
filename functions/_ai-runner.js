@@ -1,5 +1,5 @@
 import { ROLE_TASKS, ensure, identifier, modelCode, directoryFor, roleConfig } from './_ai-config.js';
-import { directoryKey, routeKey, WRITABLE, PREPARE_MS, expireWork } from './_ai-models.js';
+import { directoryKey, routeKey, WRITABLE, PREPARE_MS, expireWork, validSharedRoutes } from './_ai-models.js';
 
 const tests = ['ok','auth','limit','timeout','network','server','config','refused','format','stale','unavailable','unsupported'];
 const number = (v,max=1e12) => Number.isSafeInteger(v) && v>=0 ? Math.min(max,v) : 0;
@@ -56,7 +56,7 @@ function scoped(v,role,candidate=false) {
   const m=JSON.parse(v.manifest);
   if(!m.managed.includes(role))return null;
   const version=candidate?v.version:m.applied[role];
-  return { version, opId:v.op_id, catalog:m.catalog[role], config:roleConfig(m.config,role) };
+  return { version, opId:v.op_id, catalog:m.catalog[role], config:m.routes?.[role] || roleConfig(m.config,role) };
 }
 
 // 只有定期登记或业务状态变化时写心跳，普通轮询按索引读。测试一经领取不重复下发。
@@ -83,6 +83,9 @@ export async function syncModels(env,role,input,now) {
     const bound=JSON.parse(current.results[0].manifest).bindings?.[role];
     if(bound && bound===await routeKey(JSON.parse(n.directory),active.config))active.catalog=catalog;
   }
+  if(role==='translate' && active && !await validSharedRoutes(db,JSON.parse(current.results[0].manifest))){
+    active.catalog='revoked';
+  }
   const result={protocol:1,catalog,applied:active?.version || 0,
     active:active && (active.version!==input.applied || active.catalog!==catalog) ? active:null,
     candidate:scoped(candidate.results[0],role,true), warm:n.warm_until>now, probe:null };
@@ -90,7 +93,18 @@ export async function syncModels(env,role,input,now) {
     const row=await db.prepare(`UPDATE ai_probes SET state='claimed',lease=?,claimed_at=?
       WHERE id=? AND role=? AND state='queued' AND created_at>? AND ${WRITABLE} RETURNING *`)
       .bind(crypto.randomUUID(),now,queued.results[0].id,role,now-120000).first();
-    if(row)result.probe={id:row.id,lease:row.lease,spec:JSON.parse(row.spec),purpose:row.purpose};
+    if(row){
+      const spec=JSON.parse(row.spec);
+      const peer=role==='translate'&&JSON.parse(n.directory).find(c=>c.id===spec.channel);
+      if(peer?.linked){
+        const owner=await db.prepare("SELECT directory FROM ai_nodes WHERE role='review'").first();
+        if(!owner||!JSON.parse(owner.directory).some(c=>c.id===peer.linked&&c.revision===peer.revision&&c.scopes.includes('review'))){
+          await finishProbe(env,role,{id:row.id,lease:row.lease,code:'stale'},now);
+          return result;
+        }
+      }
+      result.probe={id:row.id,lease:row.lease,spec,purpose:row.purpose};
+    }
   }
   return result;
 }
