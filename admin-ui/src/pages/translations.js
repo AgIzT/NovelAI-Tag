@@ -9,7 +9,7 @@ export const batchStates = {active:'进行中',paused:'已暂停',done:'已完�
 export const reasons = { dictionary:'仅匹配词库',filtered:'本地过滤',refused:'内容拦截',unknown:'用量待核实',
   daily:'已到当日上限',budget:'批次额度不足',network:'网络异常',limit:'渠道限流',server:'服务中断',timeout:'超时',
   config:'型号或参数不兼容',auth:'凭据或账单异常',format:'译文不合格',skipped:'有片段未翻译',stale:'范围或版本变化',
-  no_model:'未接管或无可用型号',no_price:'未配置价格',expired:'上次处理未确认',cancelled:'已终止',too_long:'超过单栏限制',duplicate:'付款状态未确认' };
+  no_model:'没有可用模型，请检查模型与单价',no_price:'请在「模型与单价」设置翻译单价',expired:'上次处理未确认',cancelled:'已终止',too_long:'超过单栏限制',duplicate:'付款状态未确认' };
 export function slotName(slot) {
   const parts=slot.split('-');
   return (parts[0]==='character'?'角色 '+(Number(parts[2])+1)+' · ':'')+(parts.includes('negative')?'负面':'正向');

@@ -9,11 +9,13 @@ export async function startAiDemo(env) {
   Object.assign(channels.review[1], {name:'中转 B',pool:'审核项目',models:['gpt-demo-2']});
   channels.review.splice(1,0,{...channels.review[0],id:'review-extra',name:'中转 A',pool:'备用项目',
     seed:{code:'gemini-demo-fast',effort:'default'}});
-  Object.assign(channels.translate[0], {name:'Google 官方翻译',pool:'翻译项目',models:['gemini-demo-2']});
+  Object.assign(channels.translate[0], {name:'Google 官方翻译',pool:'翻译项目',models:['gemini-demo-2'],
+    priced:['gemini-demo'],quotes:[['gemini-demo',1.5,7.5]]});
   for(const c of channels.review){
     const {id,name,pool,revision,seed,models,family}=c;
+    const priced=id==='review-extra'?[]:[...new Set([seed.code,...models])];
     channels.translate.push({id:'translate-'+id,linked:id,name,pool,revision,seed,models,family,
-      scopes:['tags','sentence'],policy:'demo-t',defaults:[],compatible:true,priced:id==='review-extra'?[]:[seed.code,...models]});
+      scopes:['tags','sentence'],policy:'demo-t',defaults:[],compatible:true,priced,quotes:priced.map(code=>[code,1,5])});
   }
   const post=async (role,action,data)=>{
     const token=role==='review'?env.COMMUNITY_MODERATOR_TOKEN:env.COMMUNITY_TRANSLATOR_TOKEN;

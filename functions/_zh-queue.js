@@ -161,6 +161,12 @@ async function dispatch(env,input,now) {
   const m=config&&JSON.parse(config.manifest);
   ensure(m?.managed.includes('translate') && m.applied.translate===input.version && m.config.order[purpose].includes(modelId),
     '翻译模型配置已更改',409);
+  const route=m.routes?.translate;
+  if(route){
+    const spec=route.models.find(v=>v.id===modelId);
+    ensure(spec && route.order[purpose].includes(modelId),'该型号未参与作品翻译',409);
+    ensure(!spec.rates || spec.rates.every((rate,i)=>rate===input.rates[i]),'单价与当前翻译配置不一致',409);
+  }
   ensure(await validSharedRoutes(db,m),'共用渠道已变化，请重新核对翻译顺序',409);
   const model=m.config.models.find(v=>v.id===modelId);
   ensure(model?.enabled && model.code===modelCode(input.model),'指定型号不可用',409);

@@ -23,7 +23,7 @@ export async function aiDigest(value) {
   return [...new Uint8Array(bytes)].map(v => v.toString(16).padStart(2,'0')).join('');
 }
 
-export const directoryKey = rows => aiDigest(rows.map(({ models, priced, ...channel }) => channel));
+export const directoryKey = rows => aiDigest(rows.map(({ models, priced, quotes, ...channel }) => channel));
 // 增加无关渠道不应中断已接管的用途。只把实际使用渠道的凭据版本、范围和策略绑定到生效配置。
 export function routeKey(channels,config) {
   const ids=new Set(Object.values(config.order).flat());
@@ -94,12 +94,13 @@ async function dashboard(env, now, opId) {
     usage:usage.results.map(v => ({ ...v, counters:parse(v.counters) })) };
 }
 
-async function validateRoutes(env, config, state, changed) {
+async function validateRoutes(env, config, state, changed, routes) {
   const { channels } = state;
   const [mod, zone, edits] = await Promise.all([readModerationSettings(env.STRINGS_BUCKET),
     readNsfwZoneSettings(env.STRINGS_BUCKET),readAmendmentSettings(env.STRINGS_BUCKET)]);
   const wanted = {review:mod.mode!=='off',adult:mod.mode!=='off'&&zone.enabled,edit:edits.mode!=='off'};
-  if(changed.includes('translate') && ROLE_TASKS.translate.some(k=>!config.order[k].length && state.config.order[k].length)) {
+  const prior=state.active?.routes?.translate?.order || state.config.order;
+  if(changed.includes('translate') && ROLE_TASKS.translate.some(k=>!routes.translate.order[k].length && prior[k].length)) {
     const zh=await env.COMMUNITY_DB.prepare(`SELECT external,mode,
       EXISTS(SELECT 1 FROM zh_batches WHERE state IN ('active','paused')) AS batches FROM zh_settings WHERE singleton=1`).first();
     wanted.tags=wanted.sentence=zh.external && (zh.mode!=='off'||zh.batches);
@@ -107,15 +108,15 @@ async function validateRoutes(env, config, state, changed) {
   const checks = [];
   for (const role of changed) {
     for (const key of ROLE_TASKS[role]) {
-      const list = config.order[key];
+      const list = routes[role].order[key];
       // 允许保留从未有过专用渠道的旧环境，但不能悄悄拆掉启用中的最后一个。
-      ensure(list.length || !wanted[key] || !state.config.order[key].length, '正在使用的模块缺少替代模型');
+      ensure(list.length || !wanted[key] || !(role==='translate'?prior:state.config.order)[key].length,
+        role==='translate'?'正在翻译作品，请保留至少一个已设置单价的模型':'正在使用的模块缺少替代模型');
       for (const id of list) {
         const model = config.models.find(m => m.id === id);
         const c = channelFor(channels.find(c => c.id === model.channel),key);
-        ensure(!c.priced || c.priced.includes(model.code),model.label+' 未登记价格，请通过「管理模型渠道」补充单价',409);
         if (inherited(model,c,key) && state.trusted[key].includes(fingerprint(model,c))) continue;
-        checks.push({role,query:env.COMMUNITY_DB.prepare(`SELECT code,calibrated_at FROM ai_probes
+        checks.push({role,label:model.label,key,query:env.COMMUNITY_DB.prepare(`SELECT code,calibrated_at FROM ai_probes
           WHERE fingerprint=? AND purpose=? AND state='done' ORDER BY finished_at DESC,created_at DESC LIMIT 1`)
           .bind(fingerprint(model,c),key)});
       }
@@ -124,7 +125,8 @@ async function validateRoutes(env, config, state, changed) {
   if (checks.length) {
     const evidence = await env.COMMUNITY_DB.batch(checks.map(c=>c.query));
     for (const [i,{results:[row]}] of evidence.entries()) {
-      ensure(row?.code === 'ok', '请先测试所选模型的对应能力，测试通过后才能应用',409);
+      const check=checks[i],purpose={tags:'TAG 补译',sentence:'自然语言翻译',review:'常规看图',adult:'NSFW 看图',edit:'文字修改审'}[check.key];
+      ensure(row?.code === 'ok', '请在「'+purpose+'」中测试「'+check.label+'」，通过后即可保存',409);
       ensure(checks[i].role!=='review'||row.calibrated_at,'审核模型还没有确认该用途的校准结果',409);
     }
   }
@@ -134,6 +136,7 @@ async function stage(env, input, now) {
   const db = env.COMMUNITY_DB;
   const opId = identifier(input.opId);
   const state = await modelState(db);
+  ensure(!state.config.prices?.length || input.config?.prices!==undefined,'此窗口未加载单价，请刷新后再保存',409);
   const config = parseConfig(input.config,state.channels);
   const requestHash = await aiDigest([input.expectedVersion,input.catalog,config,input.takeover || []]);
   const previous = await db.prepare('SELECT * FROM ai_versions WHERE op_id=?').bind(opId).first();
@@ -145,6 +148,7 @@ async function stage(env, input, now) {
   const takeover=input.takeover || [];
   ensure(Array.isArray(takeover)&&takeover.every(r=>ROLES.includes(r)), '接管范围无效');
   const changed = ROLES.filter(role => takeover.includes(role) ||
+    (role==='translate' && encode(state.config.prices||[])!==encode(config.prices||[])) ||
     encode(serviceConfig(state.config,role))!==encode(serviceConfig(config,role)));
   ensure(changed.length, '没有配置变化');
   for (const role of changed) {
@@ -152,7 +156,6 @@ async function stage(env, input, now) {
     ensure(node && now-node.seenAt<ONLINE_MS,'执行服务离线，草稿仍可保留',409);
     ensure(input.catalog?.[role]===state.catalog[role], '渠道目录发生变化，请刷新后核对',409);
   }
-  await validateRoutes(env,config,state,changed);
   const managed = ROLES.filter(r => changed.includes(r) || state.active?.managed.includes(r));
   const applied = {...state.active?.applied};
   // 只保存受影响角色的目录校验值。未参与发布的进程继续使用自己的上一个已确认版本。
@@ -165,6 +168,7 @@ async function stage(env, input, now) {
     bindings[r]=await routeKey(state.registered,routes[r]);
     applied[r]=0;
   }
+  await validateRoutes(env,config,state,changed,routes);
   const manifest = encode({config,managed,routes,trusted:state.trusted,catalog,bindings,applied,requestHash,...(!state.version&&{original:state.config})});
   const item = await db.prepare(`INSERT OR IGNORE INTO ai_versions
     (op_id,parent,manifest,catalog,state,need_review,need_translate,created_at)
@@ -218,7 +222,8 @@ export async function validSharedRoutes(db,manifest){
   const visible=sharedChannels(rows);
   return links.every(m=>{
     const peer=visible.find(c=>c.id===m.channel)?.translation;
-    return peer && part.models.some(t=>t.id===m.id && t.channel===peer.id) && peer.priced?.includes(m.code);
+    const spec=peer && part.models.find(t=>t.id===m.id && t.channel===peer.id);
+    return spec && (spec.rates || peer.priced?.includes(m.code));
   }) && await routeKey(rows,part)===manifest.bindings.translate;
 }
 

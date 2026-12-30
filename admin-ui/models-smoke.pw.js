@@ -10,7 +10,7 @@ async page => {
   const button=name=>tab.getByRole('button',{name,exact:true});
   const dialog=tab.locator('#modelDialog');
   const check=(ok,reason)=>{if(!ok)throw Error(reason)};
-  const capture=async name=>tab.screenshot({path:'output/playwright/models-20261230/'+name+'.png'});
+  const capture=async name=>tab.screenshot({path:'output/playwright/model-pricing/'+name+'.png'});
   const fit=async label=>check(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1 &&
     [...document.querySelectorAll('.mm-step,.mm-row,.mm-draft,.mm-dialog,.mm-layout')].every(n=>n.scrollWidth<=n.clientWidth+2)),label+' 溢出');
   const click=name=>button(name).click();
@@ -49,9 +49,30 @@ async page => {
     await choice('review-base').locator('select').selectOption('text');
     await checkProbe(choice('review-base'),'text');
     await module('自然语言翻译');
+    await capture('pricing-list');
     await checkProbe(choice('review-extra'),'sentence');
     await choice('review-extra').getByText('加入备用').click();
-    check(await button('保存更改').isDisabled(),'缺报价只能试排，不能生效');
+    await click('上移 中转 A');
+    await tab.getByText(/作品翻译先用「Google 官方翻译」/).waitFor();
+    await apply();
+    await tab.reload();
+    await module('自然语言翻译');
+    await ordered('review-extra').getByText('设置单价').click();
+    await fit('单价');await capture('model-prices');
+    await dialog.getByLabel('输入单价（美元）').fill('1.25');
+    await click('保存到草稿');
+    await dialog.getByRole('alert').waitFor();
+    await dialog.getByLabel('输出单价（美元）').fill('4.5');
+    await click('保存到草稿');
+    await apply();
+    await tab.reload();
+    await module('TAG 补译');
+    await choice('review-extra').getByText('输入 $1.25',{exact:false}).waitFor();
+    await module('自然语言翻译');
+    await ordered('review-extra').getByText('修改单价').click();
+    await click('清除单价');await click('保存到草稿');
+    await apply();
+    await ordered('review-extra').getByText('设置单价').waitFor();
     await ordered('review-extra').getByText('移出').click();
     await checkProbe(choice('review-back'),'sentence');
     await choice('review-back').getByText('加入备用').click();
@@ -100,9 +121,11 @@ async page => {
     await click('添加模型');await fit('添加模型');
     await click('取消');
     await tab.goto(origin+'/admin#translations');
-    await tab.getByRole('button',{name:'选择模型'}).last().click();
+    await tab.getByRole('button',{name:'模型与单价'}).last().click();
     await tab.locator('.mm-catalog h2').filter({hasText:'自然语言翻译'}).waitFor();
     await fit('翻译页跳转');
+    await choice('review-extra').getByText('设置单价').click();
+    await fit('手机单价');await capture('model-prices-mobile');
     check(!errors.length,errors.join(' | '));
     return '一键测试（图片、文本、TAG、句译）、行内失败、复用渠道、排序保存、增删改、恢复、移动端和翻译入口通过';
   }catch(e){

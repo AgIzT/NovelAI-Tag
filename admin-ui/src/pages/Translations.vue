@@ -69,7 +69,7 @@ function supplement(scope){
               <div class="mm-identity"><b>{{ modules[k][0] }}</b>
                 <small>{{ data.runtime?.tasks?.[k]?.model || '尚无可用模型' }}</small>
               </div>
-              <button class="btn sm ghost" @click="bus.go('models',{task:k})">选择模型<Icon name="next"/></button>
+              <button class="btn sm ghost" @click="bus.go('models',{task:k})">模型与单价<Icon name="next"/></button>
             </div>
           </section>
           <section class="card" v-if="data.batches.length">
