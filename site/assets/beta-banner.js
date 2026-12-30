@@ -131,3 +131,6 @@
   ].join('\n'));
   mount(mountGate);
 })();
+
+/* 三周年贺页入口（临时活动）：页面加载完再取，下架时随那个提交一起退回，见 assets/anniversary/entry.js */
+if (window.addEventListener) window.addEventListener('load', function () { document.head.appendChild(document.createElement('script')).src = 'assets/anniversary/entry.js'; });
