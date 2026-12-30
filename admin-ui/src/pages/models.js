@@ -30,7 +30,7 @@ function reset(s) {
 
 export function dirty() {
   const s=D.modelManager;
-  if(!same(s.draft.order.sentence,s.base.config.order.sentence))s.draft.order.tags=[...s.draft.order.sentence];
+  s.draft.order.tags=[...s.draft.order.sentence];
   if(s.draft.prices){
     s.draft.prices=s.draft.prices.filter(p=>s.draft.models.some(m=>matches(p,m)));
     if(!s.draft.prices.length)delete s.draft.prices;
@@ -56,7 +56,7 @@ export function changes(s) {
   }
   for(const key of Object.keys(modules)) {
     const order=after.order[key];
-    if(!same(before.order[key],order))out.push(modules[key][0]+'　'+(order.map(id=>model(id)?.label).join(' → ')||'空'));
+    if(!same(before.order[key],order) || (key==='sentence' && !same(before.order.tags,order)))out.push(modules[key][0]+'　'+(order.map(id=>model(id)?.label).join(' → ')||'空'));
   }
   return out;
 }
@@ -185,7 +185,6 @@ export function move(key,id,step) {
     order.splice(i,1);
     order.splice(i+step,0,id);
   }
-  if(key==='sentence')s.draft.order.tags=[...order];
   dirty();
 }
 export function open(kind, props={}) {

@@ -40,6 +40,13 @@ import zlib
 from collections import Counter, defaultdict
 from pathlib import Path
 
+if __package__:
+    from .tag_translation_rules import (MAX_KEY_LENGTH, SEPARATOR, SPACES, ai_eligible, artist_name,
+                                        bare_tag, split_pieces, tag_key, ABBREVIATIONS, supplement_abbreviations)
+else:
+    from tag_translation_rules import (MAX_KEY_LENGTH, SEPARATOR, SPACES, ai_eligible, artist_name,
+                                       bare_tag, split_pieces, tag_key, ABBREVIATIONS, supplement_abbreviations)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "site" / "data"
@@ -73,84 +80,6 @@ ARTIST_CATEGORY = "1"
 
 # 进 core 的门槛：在两本及以上的书里出现，或全站出现条数达到这个数。
 CORE_MIN_ENTRIES = 3
-# 超长的「tag」多半是整段粘进来的碎片，不查也不交给 AI。
-MAX_KEY_LENGTH = 300
-
-# ---- 分词与查表键（与 tag-zh-core.js 逐条一致）----
-
-SEPARATOR = re.compile(r"(\r\n|\r|\n|,|，)")
-WEIGHT_PREFIX = re.compile(r"^-?\d+(?:\.\d+)?::")
-SD_WEIGHT_SUFFIX = re.compile(r":\s*-?\d+(?:\.\d+)?$")
-# 需要翻译的文字：英文字母、韩文、日文假名。纯中文片段不用翻，查表键给空串。
-NEEDS_ZH = re.compile(r"[a-z가-힣ᄀ-ᇿ㄰-㆏぀-ヿ]", re.IGNORECASE)
-SPACES = re.compile(r"\s+")
-
-
-def bare_tag(piece: str) -> str:
-    """剥掉权重与括号语法后的 tag：小写、下划线当空格、压空白；画师前缀原样保留。"""
-    # 括号前不管几个反斜杠都算一次转义（\\( 多是 JSON 转义套了两层）
-    text = re.sub(r"\\+\)", "\x02", re.sub(r"\\+\(", "\x01", str(piece or "")))
-    for _ in range(12):
-        before = text
-        text = text.strip()
-        text = WEIGHT_PREFIX.sub("", text)
-        if text.endswith("::"):
-            text = text[:-2]
-        text = text.strip('{}[]"')
-        while text.startswith("(") and text.count("(") > text.count(")"):
-            text = text[1:]
-        while text.endswith(")") and text.count(")") > text.count("("):
-            text = text[:-1]
-        if text.startswith("(") and text.endswith(")"):
-            text = text[1:-1]
-        # 转义括号本来是字面括号（hatsune miku \(cosplay\)）；但把整段连权重一起包住的
-        # \(hands up:1.1\) 是被误转义的 SD 权重，拆掉一层，下面照常去权重。
-        if (text.startswith("\x01") and text.endswith("\x02")
-                and SD_WEIGHT_SUFFIX.search(text.lstrip("\x01").rstrip("\x02").strip())):
-            text = text[1:-1]
-        text = SD_WEIGHT_SUFFIX.sub("", text)
-        if text == before:
-            break
-    text = text.replace("\x01", "(").replace("\x02", ")")
-    return SPACES.sub(" ", text.replace("_", " ")).strip().lower()
-
-
-def tag_key(piece: str) -> str:
-    """一段 tag 原文 → 查表键；不值得查的（空、纯中文、画师前缀、超长）返回空串。"""
-    key = bare_tag(piece)
-    if not key or not NEEDS_ZH.search(key) or key.startswith("artist:") or len(key) > MAX_KEY_LENGTH:
-        return ""
-    return key
-
-
-MARKUP = re.compile(r"^</?[a-z][^>]*>$")
-
-
-def ai_eligible(key: str) -> bool:
-    """值得交给 AI 的缺译键：排除 <style> 这类标记、漏了逗号粘成一串的碎片和残留权重语法。"""
-    if "::" in key or MARKUP.match(key) or len(key) > 200:
-        return False
-    return " " in key or len(key) <= 40
-
-
-def split_pieces(text: str) -> list[str]:
-    """按逗号 / 全角逗号 / 换行切段，返回每段原文（不含分隔符）。"""
-    return [part for part in SEPARATOR.split(str(text or "")) if part and not SEPARATOR.fullmatch(part)]
-
-
-def artist_name(piece: str) -> str:
-    """artist:xxx 形式的画师名（归一后），不是则空串。"""
-    text = str(piece or "").strip()
-    for _ in range(6):
-        before = text
-        text = WEIGHT_PREFIX.sub("", text.strip()).strip("{}[]() ")
-        if text.endswith("::"):
-            text = text[:-2]
-        if text == before:
-            break
-    lower = SPACES.sub(" ", text.replace("_", " ")).strip().lower()
-    return lower[len("artist:"):].strip() if lower.startswith("artist:") else ""
-
 
 # ---- 读取来源 ----
 
@@ -242,7 +171,8 @@ def load_dictionary() -> tuple[dict[str, str], set[str]]:
                     continue
                 aliases.setdefault(alias_key, translation)
     for alias_key, translation in aliases.items():
-        if alias_key not in main and alias_key not in artists:
+        # 2k 等分辨率不能被角色别名占用，正名和人工校对仍照常保留。
+        if alias_key not in main and alias_key not in artists and alias_key not in ABBREVIATIONS:
             main[alias_key] = translation
     return main, artists
 
@@ -291,6 +221,69 @@ def prompt_fields(entry: dict) -> list[str]:
                 fields.append(item.get("rawTag"))
             fields += [item.get("negative"), *_character_fields(item.get("characterPrompts"))]
     return [value for value in fields if isinstance(value, str) and value.strip()]
+
+
+def filter_patterns(path: Path) -> tuple:
+    if not path.exists():
+        raise SystemExit(f"缺少本地词表 {path}；脚本不带内置词表，补齐后再跑。")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    groups = []
+    for name in ("a", "b"):
+        terms = [str(t).strip() for t in (data.get(name) or []) if str(t).strip()]
+        if not terms:
+            raise SystemExit(f"{path} 的 {name} 组是空的")
+        # 英文按整词匹配；韩文、日文的词后面常直接粘着助词，只能按包含匹配
+        words = [t for t in terms if t.isascii()]
+        others = [t for t in terms if not t.isascii()]
+        parts = []
+        if words:
+            parts.append(r"\b(?:" + "|".join(words) + r")\b")
+        if others:
+            parts.append("(?:" + "|".join(others) + ")")
+        groups.append(re.compile("|".join(parts), re.IGNORECASE))
+    return tuple(groups)
+
+
+def exclusion_keys(path: Path) -> set[str]:
+    if not path.exists():
+        return set()
+    rows = read_csv_rows(path)
+    if rows and rows[0] and rows[0][0].strip().lower() in ("tag", "\ufefftag"):
+        rows = rows[1:]
+    return {key for row in rows if row and (key := tag_key(row[0]))}
+
+
+def pending_words(entry_count, skip_artist, tables, known_empty, known_blocked, filtered, skip_empty=True):
+    """构建报告和付费补译完全共用候选选择，报告不会读取渠道或模型配置。"""
+    manual, dictionary, ai = tables["m"], tables["d"], tables["a"]
+    pending, held, skipped_empty, skipped_blocked = [], 0, 0, 0
+    for key, count in entry_count.items():
+        if key in skip_artist or not ai_eligible(key):
+            continue
+        if resolve(key, manual, dictionary, ai)[0]:
+            continue
+        if filtered(key):
+            held += 1
+        elif key in known_blocked:
+            skipped_blocked += 1
+        elif skip_empty and key in known_empty:
+            skipped_empty += 1
+        else:
+            pending.append((key, count))
+    pending.sort(key=lambda item: (-item[1], item[0]))
+    stats = {"总 tag": len(entry_count), "已有译名": sum(1 for k in entry_count
+                                                    if resolve(k, manual, dictionary, ai)[0]),
+             "AI 表现有": len(ai), "已知无译名": len(known_empty),
+             "本轮跳过无译名": skipped_empty, "过滤跳过": held,
+             "已知拦截": len(known_blocked), "本轮跳过拦截": skipped_blocked}
+    return pending, held, stats
+
+
+def load_lexicon():
+    dictionary, artists = load_dictionary()
+    tables = {"m": load_table(MANUAL_PATH), "d": dictionary, "a": load_table(AI_PATH)}
+    supplement_abbreviations(tables)
+    return tables, artists
 
 
 def collect_usage(index: list[dict]):
@@ -391,9 +384,8 @@ def main(argv=None) -> int:
 
     index = read_json(INDEX_PATH)
     ensure_dictionary(allow_download=not args.no_download)
-    dictionary, dictionary_artists = load_dictionary()
-    manual = load_table(MANUAL_PATH)
-    ai = load_table(AI_PATH)
+    tables, dictionary_artists = load_lexicon()
+    manual, dictionary, ai = tables["m"], tables["d"], tables["a"]
     entry_count, codex_sets, example, per_codex, artist_names = collect_usage(index)
     skip_artist = artist_names | dictionary_artists
 
@@ -431,14 +423,18 @@ def write_report(index, entry_count, codex_sets, example, per_codex, skip_artist
     total = sum(entry_count[key] for key in keys)
     by_source = Counter()
     occ_by_source = Counter()
-    missing = []
+    src = AI_PATH.parent
+    rules = src / "过滤词.json"
+    patterns = filter_patterns(rules) if rules.exists() else ()
+    pending, _, stats = pending_words(
+        entry_count, skip_artist, {"m": manual, "d": dictionary, "a": ai},
+        exclusion_keys(src / "无译名.csv"), exclusion_keys(src / "拦截记录.csv"),
+        lambda k: bool(patterns) and all(p.search(k) for p in patterns))
+    missing = [key for key, count in pending]
     for key in keys:
         source, _ = resolve(key, manual, dictionary, ai)
         by_source[source or "none"] += 1
         occ_by_source[source or "none"] += entry_count[key]
-        if not source and ai_eligible(key):
-            missing.append(key)
-    missing.sort(key=lambda key: (-entry_count[key], key))
 
     titles = {str(meta.get("id")): str(meta.get("title") or meta.get("id")) for meta in index}
     lines = [
@@ -469,7 +465,10 @@ def write_report(index, entry_count, codex_sets, example, per_codex, skip_artist
         occ = sum(book[key] for key in book_keys)
         hit = sum(book[key] for key in book_keys if resolve(key, manual, dictionary, ai)[0])
         lines.append(f"| {titles.get(cid, cid)} | {len(book_keys)} | {hit / occ:.1%} |")
-    lines += ["", f"## 待翻译（共 {len(missing)} 个，完整清单见 待翻译.csv）", ""]
+    lines += ["", f"## 待翻译（共 {len(missing)} 个，完整清单见 待翻译.csv）", "",
+              f"已排除无译名 {stats['本轮跳过无译名']} 项、明确拦截 {stats['本轮跳过拦截']} 项、本地过滤 {stats['过滤跳过']} 项。", ""]
+    if not patterns:
+        lines.append("当前缺少本地过滤表，清单为初筛结果。补译前需要补齐过滤表。")
     for key in missing[:40]:
         lines.append(f"- {entry_count[key]} 条 · {key}")
     (REPORT_DIR / "构建报告.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

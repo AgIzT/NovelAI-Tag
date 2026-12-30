@@ -36,6 +36,7 @@ export function snapshotEntry(entry) {
   }
   return {
     ...entry,
+    ...(entry?.communityId && { origin: { image: entry.coverIndex || 0 } }),
     codexId: context.codexId,
     entryId: entry?.id,
     book: context.codexTitle,
@@ -59,10 +60,15 @@ export function snapshotFragment(entry, fragment = {}) {
   const raw = String(fragment.text ?? '');
   const scope = String(fragment.scope || 'selection');
   const sourceKey = stableEntryKey(source);
-  const fragmentKey = stableFragmentKey({ ...source, sourceKey }, { ...fragment, channel, scope, text: raw });
+  const origin = entry?.communityId ? {
+    image: fragment.imageIndex ?? source.origin.image,
+    ...(fragment.starts && { starts: fragment.starts }),
+  } : null;
+  const fragmentKey = stableFragmentKey({ ...source, sourceKey }, { ...fragment, channel, scope, text: raw, origin });
   return {
     ...source,
     sourceKey, fragmentKey, relayKey: fragmentKey, channel, scope,
+    ...(origin && { origin }),
     title: fragment.label ? `${source.title || '词条'} · ${fragment.label}` : source.title,
     characterIndex: Number.isInteger(fragment.characterIndex) ? fragment.characterIndex : null,
     prompt: channel.endsWith('negative') ? '' : raw,

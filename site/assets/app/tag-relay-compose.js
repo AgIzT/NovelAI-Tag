@@ -9,12 +9,12 @@ import { createRelayEditor } from './tag-relay-editor.js';
 import { isRelayRailOpen } from './tag-relay-rail.js';
 import { snapshotLocked } from './tag-relay-snapshot.js';
 import { blockingRevision } from './content-blocking.js';
+import { communitySource } from './community-codex.js';
 import { foldRanges, tokens } from './tag-relay-text.js';
-import { clearCopyHistory, compilePlanChannel, copyPlan, createPlan, deletePlan, getActivePlan, getPlan, reviewStoredList,
-  planFolds, planForSession, recordCopyHistory, renamePlan, replacePlanText, restoreHistoryAsPlan, setActivePlan } from './tag-relay-v4.js';
+import { compilePlanChannel, copyPlan, createPlan, deletePlan, getActivePlan, getPlan,
+  planFolds, planForSession, recordCopyHistory, renamePlan, replacePlanText, setActivePlan } from './tag-relay-v4.js';
 import { commitRelay, getRelayStorageIssue, initializeRelay, relayState, subscribeRelay } from './tag-relay-store.js';
 import { bindRelayMenuKeys, cancelRelayAction, requestRelayAction } from './tag-relay-action.js';
-import { setupRelayBackup } from './tag-relay-backup.js';
 import { createSelectMenu } from './select-menu.js';
 
 export const RELAY_SOURCE_MIME = 'application/x-relay-source';
@@ -72,9 +72,14 @@ function warmComposeTranslations() {
   warmTranslations(state.codex?.id);
   for (const fold of value.folds.values()) if (!snapshotLocked(fold)) warmTranslations(fold.codexId);
 }
-function translate(token) {
-  return isTagZhEnabled() ? lookupLoadedTagZh(token.name || token.core || '', [token.codexId, state.codex?.id])?.zh || '' : '';
+function translate(token, source, index, channel) {
+  if (!isTagZhEnabled()) return '';
+  const local = source && sourceMeaning?.(source, index, channel);
+  if (local != null) return local;
+  if (index === null) return '';
+  return lookupLoadedTagZh(token.name || token.core || '', [token.codexId, state.codex?.id])?.zh || '';
 }
+let sourceMeaning, historyModel;
 function currentDraft() { return drafts.get(activeId); }
 function scheduleDraftSave(draft) {
   clearTimeout(draft.timer);
@@ -335,14 +340,18 @@ function presentOutput() {
     historyOpen: !refs.history.hidden, commands: outputCommands });
 }
 
-export function attachComposePanels(views) {
+export function attachComposePanels(views, features) {
   panels = views;
+  sourceMeaning = features.sourceMeaning;
+  historyModel = features.historyModel;
+  refs.historyClear.onclick = features.clearHistory;
+  editor.render();
   const focused = refs.saveState.contains(document.activeElement) ? document.activeElement?.textContent : '';
   refs.saveState.replaceChildren();
   renderSaveState();
   if (focused) [...refs.saveState.querySelectorAll('button')].find(button => button.textContent === focused)?.focus({ preventScroll: true });
   panels.planMenu(menuModel);
-  planActions.bindBackup();
+  planActions.bindBackup(features.setupRelayBackup);
   renderHistory();
 }
 
@@ -419,41 +428,22 @@ async function copyOutput(channel, trigger) {
     await commitRelay(next => recordCopyHistory(next, { plan, output, target: outputFormat, joinMode, channel }), { changed: 'history' });
   }
 }
-function historyLocked(record) { return !record.snapshotComplete || planFolds(record.plan).some(snapshotLocked); }
-function historyText(record) {
-  return record.channel === 'positive' ? record.positive : record.channel === 'negative' ? record.negative
-    : [record.positive, record.negative && `Negative:\n${record.negative}`].filter(Boolean).join('\n\n');
-}
-async function copyHistory(id, trigger) {
-  const record = relayState().history.find(item => item.id === id);
-  if (!record || historyLocked(record)) { refreshComposeAccess(); return; }
-  await copyText(historyText(record), uiText('已复制成品记录'), trigger, { convert: false, promptCopy: true, sampleCount: false,
-    accessGuard: () => !historyLocked(record), onAccessBlocked: () => refreshComposeAccess() });
-}
-async function restoreHistory(id) {
-  const record = relayState().history.find(item => item.id === id);
-  if (!record || historyLocked(record) || !await flushCompose()) return;
-  const result = await commitRelay(next => restoreHistoryAsPlan(next, id, { isLocked: snapshotLocked }), { changed: 'plan' });
-  if (result.ok && result.result) {
-    refs.history.hidden = true;
-    renderHistory();
-    openPlan(getActivePlan(relayState()));
-    (mobileOutputQuery?.matches ? refs.moreToggle : refs.historyToggle)?.focus({ preventScroll: true });
-  }
-}
+
 function renderHistory() {
   if (!refs || !panels) return;
   const history = relayState().history;
   presentOutput();
   refs.historyClear.disabled = !history.length;
   if (refs.history.hidden) { panels.history(null); return; }
-  // 只向视图暴露允许查看的摘要。操作时按 id 读取最新记录并再次核验。
-  const records = history.map(record => {
-    if (!historyLocked(record)) return { id: record.id, locked: false, label: record.label, text: historyText(record) };
-    return { id: record.id, locked: true, label: record.snapshotComplete ? uiText('内容已锁定') : uiText('记录缺少完整快照'),
-      text: record.snapshotComplete ? uiText('当前权限下不可查看、复制或恢复') : uiText('无法核验原内容，不能查看、复制或恢复') };
-  });
-  panels.history({ records, copy: copyHistory, restore: restoreHistory });
+  panels.history(historyModel(history, {
+    copyText, flushCompose, refreshComposeAccess,
+    restored() {
+      refs.history.hidden = true;
+      renderHistory();
+      openPlan(getActivePlan(relayState()));
+      (mobileOutputQuery?.matches ? refs.moreToggle : refs.historyToggle)?.focus({ preventScroll: true });
+    },
+  }));
 }
 function setupMobileOutput(scope, q) {
   const panel = q('#relayOutputMore'), toggle = q('#relayOutputMoreToggle');
@@ -552,7 +542,7 @@ function setupPlanActions(scope, q) {
   const items = bindRelayMenuKeys(trigger, menu, open, close);
   document.addEventListener('click', event => { if (!menu.contains(event.target) && event.target !== trigger) close(); });
   const actions = {
-    bindBackup() {
+    bindBackup(setupRelayBackup) {
       setupRelayBackup(scope, { beforeAction: flushCompose, afterRestore: () => openPlan(getActivePlan(relayState())) });
       if (!menu.hidden && document.activeElement === trigger) open(focusLast);
     },
@@ -644,14 +634,6 @@ export function setupRelayCompose(root, initialization) {
     refs.history.hidden = true; renderHistory();
     (mobileOutputQuery?.matches ? refs.moreToggle : refs.historyToggle)?.focus({ preventScroll: true });
   };
-  refs.historyClear.onclick = async () => {
-    const history = relayState().history;
-    if (!history.length) return;
-    const review = reviewStoredList(relayState(), 'history');
-    if (await requestRelayAction({ title: uiText('清空成品记录？'), message: uiMsg('将清空 {0} 条记录。', history.length), confirmLabel: uiText('清空'), danger: true })) {
-      await commitRelay(next => clearCopyHistory(next), { changed: 'history', review });
-    }
-  };
   refs.copyPositive.onclick = event => copyOutput('positive', event.currentTarget);
   if (refs.enableAllBtn) refs.enableAllBtn.onclick = runEnableAll;
   if (refs.clearChannelBtn) refs.clearChannelBtn.onclick = () => runClearChannel(refs.clearChannelBtn);
@@ -659,6 +641,11 @@ export function setupRelayCompose(root, initialization) {
   planActions = setupPlanActions(scope, q);
   openPlan(getActivePlan(relayState())); subscribeRelay(syncStoredState);
   onTagZhChange(() => { warmComposeTranslations(); editor.render(); });
+  // 已保存的方案可能先于绘集打开，首次拿到来源时也补齐释义。离线版没有在线订阅。
+  communitySource.subscribeContent?.(() => {
+    translationsPending = !isRelayRailOpen();
+    if (!translationsPending) editor.render();
+  }, true);
   // 和自动保存共用同一个提交。已停靠的栏可以直接刷新，只有写入未完成或失败才需要保护。
   uiReloadChecks.relay = {
     flush: flushCompose,

@@ -6,6 +6,7 @@
 负缓存：模型应答了但给不出译名的键（画师名、碎片、纯符号占大头）记进 无译名.csv，
 下轮直接跳过，不再重复花钱问同一批；换模型后想重问用 --retry-empty。
 单条明确被接口拦截时立即记进 拦截记录.csv，后续跑批始终跳过；网络或服务错误不记入。
+编号缺失或返回值类型错误时只补缺项，仍然漏号的记录到跑批失败.csv，不归入无译名表。
 
 渠道配置放在 Git 忽略的 tools/data/tag_zh/ai_config.json。Google 官方渠道用
 api_key_credential 指向 Windows 凭据管理器；旧渠道仍兼容 api_key，不写日志或报告。
@@ -38,7 +39,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import build_tag_zh as btz  # noqa: E402
+if __package__:
+    from . import build_tag_zh as btz
+else:
+    import build_tag_zh as btz
+from tag_translation_rules import (SYSTEM_PROMPT, checked_translation, clean, content_block_reason,
+                                   bisect_items, missing_groups, unique_object)
 
 
 CONFIG_PATH = btz.SRC_DIR / "ai_config.json"
@@ -66,71 +72,6 @@ class ContentBlockedError(RuntimeError):
     """The provider blocked this content; isolate and skip blocked single items."""
 
 
-CONTENT_BLOCK_CODES = {
-    "PROHIBITED_CONTENT", "SAFETY", "BLOCKLIST", "IMAGE_SAFETY",
-    "CONTENT_FILTER", "CONTENT_POLICY_VIOLATION", "PROMPT_BLOCKED",
-}
-
-
-def content_block_reason(payload) -> str:
-    """Read explicit provider safety signals, never the user's prompt text."""
-    if not isinstance(payload, dict):
-        return ""
-    error = payload.get("error")
-    if isinstance(error, str):
-        error = {"message": error}
-    if isinstance(error, dict):
-        message = str(error.get("message") or "")
-        lower = message.casefold()
-        if any(marker in lower for marker in (
-            "无权访问", "无权使用", "invalid api key", "invalid_api_key",
-            "model_not_allowed", "model not allowed", "permission denied", "unauthorized",
-        )):
-            return ""
-        for field in (error.get("code"), error.get("type")):
-            code = str(field or "").upper()
-            if code in CONTENT_BLOCK_CODES:
-                return code
-        matched = re.search(r"\b(PROHIBITED_CONTENT|CONTENT_FILTER|CONTENT_POLICY_VIOLATION|PROMPT_BLOCKED|IMAGE_SAFETY|BLOCKLIST)\b", message, re.IGNORECASE)
-        if matched:
-            return matched.group(1).upper()
-        if re.search(r":\s*SAFETY\b", message, re.IGNORECASE):
-            return "SAFETY"
-    feedback = payload.get("promptFeedback") or payload.get("prompt_feedback")
-    if isinstance(feedback, dict):
-        code = str(feedback.get("blockReason") or feedback.get("block_reason") or "").upper()
-        if code in CONTENT_BLOCK_CODES or code == "OTHER":
-            return code
-    for item in [*(payload.get("choices") or []), *(payload.get("candidates") or [])]:
-        if not isinstance(item, dict):
-            continue
-        code = str(item.get("finish_reason") or item.get("finishReason") or "").strip().upper()
-        # Google 兼容接口可能只返回 finish_reason="content_filter: OTHER"，不带 message。
-        # 只匹配明确的 content_filter 前缀，普通 OTHER 仍作为不可用响应处理。
-        kind, separator, detail = code.partition(":")
-        if separator and kind.strip() == "CONTENT_FILTER":
-            detail = detail.strip()
-            return "CONTENT_FILTER" + (":" + detail if re.fullmatch(r"[A-Z_]{1,64}", detail) else "")
-        if code in CONTENT_BLOCK_CODES:
-            return code
-        message = item.get("message")
-        if isinstance(message, dict) and message.get("refusal"):
-            return "MODEL_REFUSAL"
-    return ""
-
-SYSTEM_PROMPT = (
-    "你是 NovelAI / Danbooru 提示词标签的中文译者。把每个标签翻成简短的中文词典释义；"
-    "标签多为英文，也可能是韩文或日文的词句，一律译成简体中文。\n"
-    "规则：\n"
-    "1) 只给译名，不解释、不加引号、不加标点结尾；一般 2-12 个汉字，信息量贴近原文。\n"
-    "2) 角色名、作品名、专有名词用通行中文译名；没有通行译名就音译。\n"
-    "3) 明显拼写错误按本意翻译，并在末尾加「（原文拼写有误）」。\n"
-    "4) 自然语言长句照句子翻译，保持原意，不要压缩成词。\n"
-    "5) 画师名、无意义碎片、纯符号无法翻译时，返回空字符串。\n"
-    "6) 成人向词汇按医学 / 常见中文用语直译，不回避、不评价。\n"
-    "只输出 JSON 对象：键是输入编号（字符串），值是译名。不要输出别的内容。"
-)
-
 # 内容过滤：两组词同时命中才拦，单独命中照常翻。词表放在 Git 忽略的本地文件里，
 # 脚本不带内置词表；文件缺失直接退出，不允许静默跳过这道过滤。
 FILTER_PATH = btz.SRC_DIR / "过滤词.json"
@@ -140,28 +81,11 @@ _FILTER = None
 def load_filter() -> tuple:
     global _FILTER
     if _FILTER is None:
-        if not FILTER_PATH.exists():
-            raise SystemExit(f"缺少本地词表 {FILTER_PATH}；脚本不带内置词表，补齐后再跑。")
-        data = json.loads(FILTER_PATH.read_text(encoding="utf-8"))
-        groups = []
-        for name in ("a", "b"):
-            terms = [str(t).strip() for t in (data.get(name) or []) if str(t).strip()]
-            if not terms:
-                raise SystemExit(f"{FILTER_PATH} 的 {name} 组是空的")
-            # 英文按整词匹配；韩文、日文的词后面常直接粘着助词，只能按包含匹配
-            words = [t for t in terms if t.isascii()]
-            others = [t for t in terms if not t.isascii()]
-            parts = []
-            if words:
-                parts.append(r"\b(?:" + "|".join(words) + r")\b")
-            if others:
-                parts.append("(?:" + "|".join(others) + ")")
-            groups.append(re.compile("|".join(parts), re.IGNORECASE))
-        _FILTER = tuple(groups)
+        _FILTER = btz.filter_patterns(FILTER_PATH)
     return _FILTER
 
 
-QUOTES = "\"'“”‘’「」『』"
+
 
 
 def credential_store():
@@ -282,65 +206,19 @@ def filtered(key: str) -> bool:
 
 
 def load_empty_keys() -> set[str]:
-    """已知「模型给不出译名」的键（负缓存）。这类键多是画师名、碎片和纯符号，
-    问一次就够了，不记下来每轮都会重新花钱问同一批。"""
-    if not EMPTY_PATH.exists():
-        return set()
-    keys = set()
-    for index, row in enumerate(btz.read_csv_rows(EMPTY_PATH)):
-        if index == 0 and row and row[0].strip().lower() in ("tag", "﻿tag"):
-            continue
-        key = btz.tag_key(row[0]) if row else ""
-        if key:
-            keys.add(key)
-    return keys
+    return btz.exclusion_keys(EMPTY_PATH)
 
 
 def load_blocked_keys() -> set[str]:
-    """持久保存的单条内容拦截；不受 --retry-empty 影响。"""
-    if not BLOCKED_PATH.exists():
-        return set()
-    keys = set()
-    for index, row in enumerate(btz.read_csv_rows(BLOCKED_PATH)):
-        if index == 0 and row and row[0].strip().lower() in ("tag", "﻿tag"):
-            continue
-        key = btz.tag_key(row[0]) if row else ""
-        if key:
-            keys.add(key)
-    return keys
+    return btz.exclusion_keys(BLOCKED_PATH)
 
 
 def pending_keys(skip_empty: bool = True) -> tuple[list[tuple[str, int]], int, dict]:
-    """返回（待翻译键+出现条数，被过滤掉的键数，统计）。口径与 build_tag_zh 一致。"""
     index = btz.read_json(btz.INDEX_PATH)
-    dictionary, dictionary_artists = btz.load_dictionary()
-    manual = btz.load_table(btz.MANUAL_PATH)
-    ai = btz.load_table(btz.AI_PATH)
-    entry_count, _codex_sets, _example, _per_codex, artist_names = btz.collect_usage(index)
-    skip_artist = artist_names | dictionary_artists
-    known_empty = load_empty_keys()
-    known_blocked = load_blocked_keys()
-    pending, held, skipped_empty, skipped_blocked = [], 0, 0, 0
-    for key, count in entry_count.items():
-        if key in skip_artist or not btz.ai_eligible(key):
-            continue
-        if btz.resolve(key, manual, dictionary, ai)[0]:
-            continue
-        if filtered(key):
-            held += 1
-        elif key in known_blocked:
-            skipped_blocked += 1
-        elif skip_empty and key in known_empty:
-            skipped_empty += 1
-        else:
-            pending.append((key, count))
-    pending.sort(key=lambda item: (-item[1], item[0]))
-    stats = {"总 tag": len(entry_count), "已有译名": sum(1 for k in entry_count
-                                                    if btz.resolve(k, manual, dictionary, ai)[0]),
-             "AI 表现有": len(ai), "已知无译名": len(known_empty),
-             "本轮跳过无译名": skipped_empty, "过滤跳过": held,
-             "已知拦截": len(known_blocked), "本轮跳过拦截": skipped_blocked}
-    return pending, held, stats
+    tables, dictionary_artists = btz.load_lexicon()
+    entry_count, _, _, _, artist_names = btz.collect_usage(index)
+    return btz.pending_words(entry_count, artist_names | dictionary_artists, tables,
+                             load_empty_keys(), load_blocked_keys(), filtered, skip_empty)
 
 
 def log(message: str) -> None:
@@ -408,19 +286,6 @@ def append_blocked(rows: list[tuple[str, int, str]]) -> None:
                 writer.writerow([key, count, reason, SOURCE_LABEL, today])
 
 
-def clean(value, key: str) -> str:
-    """模型返回值 → 可用译名；不合格返回空串（这个键留给下次跑批或人工）。"""
-    text = str(value or "").strip().strip(QUOTES).strip()
-    text = re.sub(r"\s+", " ", text)
-    if not text or len(text) > 160:
-        return ""
-    if text.lower() == key.lower():
-        return ""
-    if not re.search(r"[一-鿿]", text):  # 一个汉字都没有 = 没翻译
-        return ""
-    return text
-
-
 def translate_batch(cfg: dict, batch: list[tuple[str, int]], attempt_budget: int = 4):
     """一批 tag → {键: 译名}；失败返回 None。429 / 5xx / 超时按退避重试。"""
     keys = [key for key, _ in batch]
@@ -470,7 +335,9 @@ def translate_batch(cfg: dict, batch: list[tuple[str, int]], attempt_budget: int
             start, end = text.find("{"), text.rfind("}")
             if start < 0 or end < 0:
                 raise ValueError("返回里没有 JSON 对象")
-            data = json.loads(text[start:end + 1])
+            data = json.loads(text[start:end + 1], object_pairs_hook=unique_object)
+            if not isinstance(data, dict):
+                raise ValueError("译文必须是对象")
             usage = payload.get("usage") or {}
             return {keys[int(i) - 1]: value for i, value in data.items()
                     if str(i).isdigit() and 1 <= int(i) <= len(keys)}, usage
@@ -565,7 +432,7 @@ def main(argv=None) -> int:
             counters["service_failed"] += len(batch) if kind == "service" else 0
             failures.extend((key, count, reason) for key, count in batch)
 
-    def run(batch, depth=0):
+    def run(batch, depth=0, repairing=False):
         if stopped.is_set():
             return
         blocked_reason = ""
@@ -587,16 +454,20 @@ def main(argv=None) -> int:
             # 上游按整批挡内容：对半拆到单条，把真被挡的那几个隔离出来，别连累同批其它 tag
             half = len(batch) // 2
             log(f"{'内容拦截 ' + blocked_reason if blocked_reason else '响应不可用'}；二分 {len(batch)} → {half}+{len(batch)-half}")
-            run(batch[:half], depth + 1)
-            run(batch[half:], depth + 1)
+            for part in bisect_items(batch):
+                run(part, depth + 1, repairing)
             return
         if result is None:
             failed(batch, blocked_reason or "响应不可用", "content" if blocked_reason else "response")
             log(f"单条内容拦截 {blocked_reason}；已存入拦截记录，下轮跳过" if blocked_reason
                 else "单条响应不可用；已记录，继续后续翻译")
         else:
+            missing = []
             for key, count in batch:
-                zh = clean(result.get(key), key)
+                zh = checked_translation(result.get(key), key)
+                if zh is None:
+                    missing.append((key, count))
+                    continue
                 if zh:
                     rows.append((key, zh))
                 else:
@@ -604,6 +475,11 @@ def main(argv=None) -> int:
             if rows:
                 append_rows(rows)
             append_empty(empty_keys)
+            groups = missing_groups(batch, missing, repairing)
+            if missing and not groups:
+                failed(missing, "响应漏号，保留待补", "response")
+            for part in groups:
+                run(part, depth + 1, True)
         with LOG_LOCK:
             counters["written"] += len(rows)
             counters["empty"] += len(empty_keys)

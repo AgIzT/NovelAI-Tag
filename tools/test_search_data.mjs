@@ -132,6 +132,21 @@ for (const value of [
   const direct = { title: '长发', tags: 'cat ears' };
   const another = { tags: 'cat ears', characterPrompts: [{ prompt: 'long hairs' }] };
   assert.equal(matchSearchPlan(translated, plan), true);
+  const gallery = { title:'G',communityId:'g',tags:'tall window',images:[{}, {rawTag:'blue eyes'}],
+    zh:[[[1],'positive',[[0,9,0,'m','青瓷色眼睛']]],[[0],'negative',[[0,4,0,'d','负向专用词']]]] };
+  const own=parseSearchQuery('青瓷色眼睛');
+  assert.equal(matchSearchPlan(gallery,own),true);
+  assert.equal(matchSearchPlan(gallery,parseSearchQuery('青瓷色眼睛、tall window')),true);
+  assert.equal(matchSearchPlan(gallery,parseSearchQuery('负向专用词')),false);
+  assert.equal(matchSearchPlan({...gallery,zh:null},own),false);
+  assert.equal(matchSearchPlan({...gallery,communityId:''},own),false);
+  assert.equal(searchRelevanceTier(gallery,own),6);
+  const all=[gallery,translated];
+  const ranked=await prepareSearchMatches(all,own,{view:'site-search'});
+  assert.deepEqual(ranked(all,own).list,[gallery]);
+  gallery.zh=[];
+  assert.equal(matchSearchPlan(gallery,own),false,'全站隐藏或改稿后不可复用旧校对');
+  assert.equal(ranked(all,own),null,'查询期间的译文变化需重算');
   assert.equal(matchSearchPlan(another, plan), true);
   assert.deepEqual(rankSearchResults([translated, direct, another], plan), [direct, translated, another]);
   const visible = [translated, direct, { title: 'long hairpin, cat ears' }, another];

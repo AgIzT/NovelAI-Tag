@@ -2,6 +2,7 @@ import { state } from './state.js';
 import { viewNavigation } from './view-navigation.js';
 import { virtualView } from './view-state.js';
 import { pendingSearchFor } from './pending-search.js';
+import { SEARCH_HAN } from './search.js';
 import { findCodexMeta, fetchCodex, normalizeCodex, buildTreeFromEntries } from './data.js';
 import { hasEntryImage } from './media.js';
 import { COMMUNITY_CODEX_ID, COMMUNITY_META, communitySource } from './community-codex.js';
@@ -135,10 +136,18 @@ export function createViewSources({ applyFilter, syncCommunityActions }, {
         const freshById = new Map(fresh.entries.map(entry => [entry.communityId, entry]));
         const updatedEntries = [];
         const updatedStats = new Map();
+        const active = state.lightbox.entry;
+        let translationsChanged = false;
+        const zhChanged=!!active?.communityId && active.zhRevision!==freshById.get(active.communityId)?.zhRevision;
         for (const entry of state.codex.entries) {
           if (!entry?.communityId) continue;
           const latest = freshById.get(entry.communityId);
           if (!latest) continue;
+          if (entry.zhRevision !== latest.zhRevision) {
+            entry.zh = latest.zh;
+            entry.zhRevision = latest.zhRevision;
+            translationsChanged = true;
+          }
           if (latest.workStats && (entry.workStats?.views !== latest.workStats.views
             || entry.workStats?.copies !== latest.workStats.copies)) {
             entry.workStats = latest.workStats;
@@ -150,9 +159,9 @@ export function createViewSources({ applyFilter, syncCommunityActions }, {
             updatedEntries.push(entry);
           }
         }
-        const active = state.lightbox.entry;
         if (active?.communityId) {
           const latest = freshById.get(active.communityId);
+          if(zhChanged){active.zh=latest?.zh;active.zhRevision=latest?.zhRevision;}
           if (latest?.workStats) active.workStats = latest.workStats;
           if (latest && (active.likeCount !== latest.likeCount || active.liked !== latest.liked)) {
             active.likeCount = latest.likeCount;
@@ -161,7 +170,10 @@ export function createViewSources({ applyFilter, syncCommunityActions }, {
           }
         }
         state.codex.communityStamp = fresh.communityStamp;
-        document.dispatchEvent(new CustomEvent('community:updated', { detail: { likesOnly: true, updatedEntries, updatedStats } }));
+        if (translationsChanged && state.searchPlan?.positiveTerms?.some(t => SEARCH_HAN.test(t))) {
+          applyFilter({ transition: 'none', preserveAnchor: true });
+        }
+        document.dispatchEvent(new CustomEvent('community:updated', { detail: { likesOnly: true, updatedEntries, updatedStats, zhChanged } }));
         return fresh.entries;
       }
       syncCodexPickerCounts(fresh);

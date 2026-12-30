@@ -135,6 +135,9 @@ export const communitySource = Object.freeze({
 export function createCommunityLikeButton() { return null; }
 export async function ensureDialogs() { throw new Error('本地版不提供投稿'); }
 """,
+    "community-zh.js": """export function communityField() { return null; }
+export function communityPromptText() { return ''; }
+""",
     "community-refresh.js": """export function replaceCommunityEntries(view) { return view; }
 """,
     "community-hub.js": """export function initCommunityHub() {}

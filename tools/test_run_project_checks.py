@@ -416,6 +416,9 @@ class RunnerTests(unittest.TestCase):
             ("r2_cas_local", "tools/r2_cas_experiment/__main__.py"),
             ("r2_platform_cli_safety", "workers/r2-data-compat/worker.js"),
             ("local_data", "tools/fixtures/tag_zh_keys.json"),
+            ("local_data", "tools/tag_translation_rules.py"),
+            ("prompt_fragments", "functions/_zh-prompts.js"),
+            ("relay_text", "site/assets/app/tag-relay-panels.js"),
             ("local_edition", "site/favicon.ico"),
         ]:
             with self.subTest(name=name):

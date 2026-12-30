@@ -18,6 +18,7 @@ import {
 } from '../_engagements.js';
 import { attachPublicAuthors, attachPublicAuthorsWithStatus } from '../_account-submissions.js';
 import { readWorkStats } from '../_work-stats.js';
+import { zhStamp, zhForEntries, changedZh } from '../_zh-display.js';
 import { filterReturnSources } from '../_community-return-sources.js';
 import { communityEntryId } from '../../site/assets/community/constants.js';
 import { mergePreviewEntries, readFeaturedProductionCatalog, readProductionCatalog, usesProductionCatalog } from '../_community-preview.js';
@@ -82,9 +83,20 @@ async function withLikes(env, request, data, nsfwZone = false) {
   };
 }
 
-function metaStampFor(revision, nsfwZone, topicRevision, previewEtag) {
+function metaStampFor(revision, nsfwZone, topicRevision, previewEtag,zh='') {
   const rev = String(revision || '');
-  return rev ? JSON.stringify([rev, Boolean(nsfwZone), String(topicRevision || ''), String(previewEtag || '')]) : '';
+  return rev ? JSON.stringify([rev, Boolean(nsfwZone), String(topicRevision || ''), String(previewEtag || ''),...(zh?[zh]:[])]) : '';
+}
+
+function previousMeta(request) {
+  const raw = request.headers.get('x-community-since');
+  if (!raw || raw.length > 2048) return null;
+  try {
+    const stamp = decodeURIComponent(raw);
+    const values = JSON.parse(stamp);
+    if (Array.isArray(values) && (values.length===4 || values.length===5)) return { stamp, zh:values[4] || '' };
+  } catch { /* 无有效版本时仍返回普通元数据 */ }
+  return null;
 }
 
 function publicCacheEtag(metaStamp, builtAt) {
@@ -242,12 +254,13 @@ export async function onRequestGet(context = {}) {
     const cache = defaultWorkerCache();
     const metaKey = cache ? communityMetaCacheKey(env) : '';
     try {
-      const sync = await publicationForRead(context);
+      const [sync,zh] = await Promise.all([publicationForRead(context),zhStamp(env)]);
       // 主站命中同一 metaStamp 会沿用本页快照。待办期间必须让它重新拉取并核对可见性。
       if (sync?.pending) return json({ available: true, metaStamp: '', revision: '', nsfwZone: await nsfwZoneEnabled(env) });
       const published = String(sync?.publishedVersion ?? '');
-      const cachedMeta = cache ? await cache.match(metaKey).catch(() => null) : null;
-      if (cachedMeta && (cachedMeta.headers.get('x-community-published') || '') === published
+      const prior = previousMeta(request);
+      const cachedMeta = cache && (!prior || prior.zh === zh) ? await cache.match(metaKey).catch(() => null) : null;
+      if (cachedMeta && (cachedMeta.headers.get('x-community-zh')||'')===zh && (cachedMeta.headers.get('x-community-published') || '') === published
           && (!sync || cachedMeta.headers.get('x-community-revision') === sync.head?.etag)) return rawJsonResponse(cachedMeta.body);
       if (cachedMeta) void cachedMeta.body?.cancel?.().catch?.(() => {});
       const [head, nsfwZone, topicHead, previewHead] = await Promise.all([
@@ -257,7 +270,7 @@ export async function onRequestGet(context = {}) {
         bucket.head(COMMUNITY_PREVIEW_MANIFEST).catch(() => null),
       ]);
       const revision = String(head?.etag || '');
-      const metaStamp = metaStampFor(revision, nsfwZone, topicHead?.etag || '', previewHead?.etag || '');
+      const metaStamp = metaStampFor(revision, nsfwZone, topicHead?.etag || '', previewHead?.etag || '',zh);
       const metaBody = JSON.stringify({ available: true, metaStamp, revision, nsfwZone });
       if (cache) {
         const metaPut = cache.put(metaKey, new Response(metaBody, {
@@ -265,11 +278,20 @@ export async function onRequestGet(context = {}) {
           headers: {
             'content-type': 'application/json; charset=utf-8',
             'cache-control': `public, max-age=${COMMUNITY_META_CACHE_TTL_S}`,
+            'x-community-zh':zh,
             ...(published && { 'x-community-published': published, 'x-community-revision': revision }),
           },
         })).catch(() => {});
         if (typeof context.waitUntil === 'function') context.waitUntil(metaPut);
         else await metaPut;
+      }
+      // 增量决不能写进共享 meta 缓存。跨稿件版本、分区或话题变化时仍走完整读取。
+      if (sync && prior && prior.zh !== zh &&
+          prior.stamp === metaStampFor(revision, nsfwZone, topicHead?.etag || '', previewHead?.etag || '', prior.zh)) {
+        const status = await withdrawalState(env);
+        if (status.pending) return json({ available:true, metaStamp:'', revision:'', nsfwZone });
+        const changes = await changedZh(env,{sync,hidden:status.hidden,nsfw:nsfwZone},prior.zh,zh);
+        if (changes) return json({ available:true, metaStamp, revision, nsfwZone, changes });
       }
       return rawJsonResponse(metaBody);
     } catch {
@@ -298,12 +320,14 @@ export async function onRequestGet(context = {}) {
   const nsfwZone = await nsfwZoneEnabled(env);
   const cache = bucket ? defaultWorkerCache() : null;
   const cacheKey = cache ? communityPublicCacheKey(env, nsfwZone) : '';
-  const [cachedRes, actor, visibility] = await Promise.all([
+  const [cachedRes, actor, visibility, zh] = await Promise.all([
     cache ? cache.match(cacheKey).catch(() => null) : null,
     publicOnly ? null : readActorLikedIds(env, request),
     publicVisibility(context).catch(() => null),
+    zhStamp(env),
   ]);
   const cacheCurrent = cachedRes && visibility && !visibility.pending &&
+    (cachedRes.headers.get('x-community-zh')||'')===zh &&
     (cachedRes.headers.get('x-community-withdrawals') || '') === visibility.etag &&
     (cachedRes.headers.get('x-community-published') || '') === visibility.published &&
     (!visibility.head || cachedRes.headers.get('x-community-revision') === visibility.head.etag);
@@ -336,22 +360,23 @@ export async function onRequestGet(context = {}) {
   const { obj, data } = snapshot;
   if (visibility.pending && Array.isArray(data?.entries)) data.entries = data.entries.filter(visibility.keep);
   const normalized = normalizeCommunityData(data, nsfwZone);
-  const [counts, authored, stats] = await Promise.all([
+  const [counts, authored, stats,translations] = await Promise.all([
     readCommunityLikeCounts(env, normalized.entries),
     attachPublicAuthorsWithStatus(env, normalized.entries),
     readWorkStats(env, normalized.entries),
+    zhForEntries(env,normalized.entries,zh).catch(()=>null),
   ]);
   // 再按当前分区、可见作者过滤，覆盖认领、资料变更和旧聚合。
   filterReturnSources(authored.entries, normalized.entryAliases);
   const builtAt = Date.now();
-  const metaStamp = visibility.pending ? '' : metaStampFor(obj?.etag || '', nsfwZone, topic?.revision || '', preview.etag);
+  const metaStamp = visibility.pending || !translations ? '' : metaStampFor(obj?.etag || '', nsfwZone, topic?.revision || '', preview.etag,zh);
   const publicPayload = {
     ...normalized,
     // nsfwZone：前端据此显示「常规 / NSFW」分区切换和投稿选区。
     features: { ...(normalized.features || {}), likes: counts.available, nsfwZone },
     entries: preferCommunityPreviews(authored.entries, preview.urls).map(entry => {
       const id = communityEntryId(entry?.id);
-      return { ...entry, likeCount: counts.counts.get(id) || 0, liked: false, workStats: stats?.get(id) };
+      return { ...entry,...translations?.get(id),likeCount: counts.counts.get(id) || 0, liked: false, workStats: stats?.get(id) };
     }),
     topic,
     revision: String(obj?.etag || data?.generatedAt || ''),
@@ -359,7 +384,7 @@ export async function onRequestGet(context = {}) {
     cachedAt: builtAt,
   };
   const publicBody = JSON.stringify(publicPayload);
-  const cacheable = Boolean(cache && obj && !visibility.pending && authored.complete && stats && (!communityLikesAvailable(env) || counts.available));
+  const cacheable = Boolean(cache && obj && !visibility.pending && translations && authored.complete && stats && (!communityLikesAvailable(env) || counts.available));
   const etag = cacheable ? publicCacheEtag(metaStamp, builtAt) : '';
   // 只缓存完整公共体，作者、点赞或作品统计查询失败时不缓存降级结果。
   if (cacheable) {
@@ -368,6 +393,7 @@ export async function onRequestGet(context = {}) {
       headers: {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': `public, max-age=${COMMUNITY_PUBLIC_CACHE_TTL_S}`,
+        'x-community-zh':zh,
         ...(visibility.etag && { 'x-community-withdrawals': visibility.etag }),
         ...(visibility.published && { 'x-community-published': visibility.published, 'x-community-revision': obj.etag }),
         etag,

@@ -144,6 +144,25 @@ class BuildTest(unittest.TestCase):
         self.assertIn("only here", missing)
         self.assertNotIn("ciloranko", missing)
 
+    def test_report_excludes_empty_filtered_and_blocked(self):
+        (self.src / "无译名.csv").write_text("tag,模型\nonly here,fixture\n", encoding="utf8")
+        (self.src / "拦截记录.csv").write_text("tag,模型\nknown block,fixture\n", encoding="utf8")
+        (self.src / "过滤词.json").write_text('{"a":["alpha"],"b":["beta"]}', encoding="utf8")
+        (self.data / "book.json").write_text(json.dumps({"entries":[{"tags":"only here, known block, alpha beta, still missing"}]}),encoding="utf8")
+        btz.main(["--no-download"])
+        pending = [row[0] for row in btz.read_csv_rows(btz.REPORT_DIR / "待翻译.csv")[1:]]
+        self.assertIn("still missing",pending)
+        for key in ("only here","known block","alpha beta"):
+            self.assertNotIn(key,pending)
+
+    def test_resolution_alias_keeps_real_name_and_manual(self):
+        with btz.DICT_PATH.open("a",encoding="utf8") as f:
+            f.write("named_character,4,2,2k,原有角色名\n")
+        tables,_=btz.load_lexicon()
+        self.assertEqual(tables["d"]["named character"],"原有角色名")
+        self.assertEqual(tables["d"]["2k"],"2K 分辨率")
+        self.assertEqual(btz.resolve("2k",{"2k":"人工校对"},tables["d"],{}),("m","人工校对"))
+
     def test_dry_run_does_not_touch_site_data(self):
         self.assertEqual(btz.main(["--dry-run", "--no-download"]), 0)
         self.assertFalse((self.data / "tag_zh").exists())

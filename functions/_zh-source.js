@@ -4,7 +4,7 @@ import { withdrawalState } from './_community-withdrawal.js';
 import { publicCommunityEntry, safeForActivity, readNsfwZoneSettings } from './_community-hub.js';
 import { ensure } from './_ai-config.js';
 import { aiDigest, WRITABLE } from './_ai-models.js';
-import { LEGACY_SEGMENT, SEGMENT_VERSION, sourceKey, segmentPrompt, workFields } from './_zh-prompts.js';
+import { LEGACY_SEGMENT, PREVIOUS_SEGMENT, SEGMENT_VERSION, sourceKey, segmentPrompt, workFields, heldPositions } from './_zh-prompts.js';
 
 export const settings = env => env.COMMUNITY_DB.prepare('SELECT * FROM zh_settings WHERE singleton=1').first();
 export const CURRENT = `${WRITABLE}
@@ -29,6 +29,10 @@ export async function publicWork(env,id,scope=null) {
     WHERE id=? AND status='approved' AND withdrawn_at=0 AND purged_at=0 AND ${WRITABLE}
     AND NOT EXISTS(SELECT 1 FROM community_public_changes WHERE id=?)`).bind(id,id).first();
   if(!row)return null;
+  return publicSource(env,id,row,ctx);
+}
+export function publicSource(env,id,row,ctx) {
+  if(ctx.hidden.has(id)||ctx.sync.hidden.has(id))return null;
   const record=normalizeCommunityRecord(JSON.parse(row.record),'approved');
   if(record.id!==id || record.withdrawnAt)return null;
   const entry=toEntry(env,record);
@@ -39,22 +43,27 @@ export async function publicWork(env,id,scope=null) {
 
 // 旧版译文只对原来的分段有效。相同原文有旧任务时保留原任务、人工锁及候选，
 // 真正新增或改写的栏位才用新版。不同版本绝不共用索引或按编号拼接。
-export async function resolvedFields(env,src,index=null){
+export async function resolvedFields(env,src,index=null,known=null){
   const fields=await workFields(src.entry,src.zone,index);
   if(!fields.length)return fields;
-  const old=await Promise.all(fields.map(f=>sourceKey(src.zone,f,LEGACY_SEGMENT)));
-  const {results}=await env.COMMUNITY_DB.prepare(
+  const prior=await Promise.all(fields.map(f=>Promise.all([
+    sourceKey(src.zone,f,LEGACY_SEGMENT),sourceKey(src.zone,f,PREVIOUS_SEGMENT),
+  ])));
+  const {results}=known?{results:known}:await env.COMMUNITY_DB.prepare(
     'SELECT source FROM zh_jobs WHERE work=? AND source IN (SELECT value FROM json_each(?))')
-    .bind(src.id,JSON.stringify(old)).all();
+    .bind(src.id,JSON.stringify(prior.flat())).all();
   const existing=new Set(results.map(row=>row.source));
-  return fields.map((f,i)=>existing.has(old[i])
-    ? {...f,source:old[i],legacySource:old[i],segment:LEGACY_SEGMENT}
-    : {...f,legacySource:old[i],segment:SEGMENT_VERSION});
+  return fields.map((f,i)=>{
+    const [legacySource,second]=prior[i];
+    const previousSource=existing.has(legacySource)?legacySource:second;
+    const segment=existing.has(legacySource)?LEGACY_SEGMENT:existing.has(second)?PREVIOUS_SEGMENT:SEGMENT_VERSION;
+    return {...f,legacySource,previousSource,segment,source:segment===SEGMENT_VERSION?f.source:previousSource};
+  });
 }
 
 // 图序和角色槽发生变化后，按当前公开内容重新核对。任务上不存原文。
-export async function sourceForJob(env,job) {
-  const src=await publicWork(env,job.work);
+export async function sourceForJob(env,job,ctx=null) {
+  const src=await publicWork(env,job.work,ctx);
   if(!src)return null;
   const f=(await resolvedFields(env,src,job.image)).find(field=>field.slot===job.slot);
   if(!f || f.source!==job.source)return null;
@@ -74,8 +83,8 @@ export async function readImage(env,id,index,admin=false) {
   if(!fields.length)return {image:index,fields:[],pending:false,zone:src.zone,
     ...(admin&&{title:src.entry.title,images:src.entry.images.length,revision:src.revision})};
   const db=env.COMMUNITY_DB;
-  const {results}=await db.prepare(`SELECT source,id,state,reason,revision,locked,updated_at,mode,batch,published,
-    ${admin?'candidate':'NULL AS candidate'} FROM zh_jobs WHERE work=? AND source IN (SELECT value FROM json_each(?))`)
+  const {results}=await db.prepare(`SELECT source,id,state,reason,revision,locked,pinned,omitted,updated_at,mode,batch,published,
+    ${admin?'candidate,dictionary,recheck':'NULL AS candidate'} FROM zh_jobs WHERE work=? AND source IN (SELECT value FROM json_each(?))`)
     .bind(id,JSON.stringify(fields.map(f=>f.source))).all();
   const map=new Map(results.map(r=>[r.source,r]));
   const attempts=admin && results.length ? (await db.prepare(`SELECT job,purpose,model_code,reported_model,
@@ -93,15 +102,18 @@ export async function readImage(env,id,index,admin=false) {
     if(row && ['running','waiting'].includes(row.state) && row.mode==='auto')pending=true;
     if(!admin && !raw)continue;
     const values=new Map((raw?JSON.parse(raw):[]).map(v=>[v.i,v]));
+    const pinned=new Set(JSON.parse(row?.pinned||'[]'));
+    const held=heldPositions(row);
     const parts=units.flatMap(u=>{
       const hit=values.get(u.i);
       if(!admin && !hit)return [];
-      return [{...u,...hit}];
+      return [{...u,...hit,...(admin && held.has(u.i) && {kept:pinned.has(u.i)?'manual':'excluded'})}];
     });
     if(!parts.length)continue;
     data.push({slot:field.slot,source:field.source,segment:field.segment,parts,...(admin && {
       text:field.text,id:row?.id || '',version:row?.revision || 0,state:row?.state || 'missing',
-      reason:row?.reason || '',locked:!!row?.locked,preview:!!row?.candidate,updatedAt:row?.updated_at || 0,
+      reason:row?.reason || '',locked:!!row?.locked,pinned:pinned.size,retryable:units.some(u=>!held.has(u.i)),preview:!!row?.candidate,updatedAt:row?.updated_at || 0,
+      dictionary:row?.dictionary || '',rechecking:!!row?.recheck,
       attempts:attempts.filter(a=>a.job===row?.id).slice(0,6),
     })});
   }
@@ -119,7 +131,9 @@ export async function indexWork(env,src,config,dictionary,now,batch=null) {
   const shape=await aiDigest(fields.map(f=>f.source).sort());
   const seen=await db.prepare('SELECT * FROM zh_seen WHERE id=?').bind(src.id).first();
   // 旧稿仅因分段版本升级而摘要变化时，更新索引但不把它当作新修改。
-  const edited=seen && seen.shape!==shape && seen.shape!==await aiDigest(fields.map(f=>f.legacySource).sort());
+  const edited=seen && seen.shape!==shape &&
+    seen.shape!==await aiDigest(fields.map(f=>f.previousSource).sort()) &&
+    seen.shape!==await aiDigest(fields.map(f=>f.legacySource).sort());
   const enroll=!!batch || !!seen?.enrolled || (!seen && src.published>=config.since_ms && config.since_ms>0) ||
     !!(edited && config.since_ms>0);
   const current=fields.filter(f=>segmentPrompt(f.text,f.segment).length).map(f=>({
@@ -156,6 +170,11 @@ export async function indexWork(env,src,config,dictionary,now,batch=null) {
       ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,shape=excluded.shape,
         dictionary=excluded.dictionary,seen_at=excluded.seen_at,enrolled=MAX(zh_seen.enrolled,excluded.enrolled)
       RETURNING id`).bind(src.id,src.revision,shape,dictionary,now,Number(enroll),...args),
+    // 只标记可查本地词库的已结束任务。试译、在途、人工整栏锁及待核账保持不动。
+    db.prepare(`UPDATE zh_jobs SET recheck=? WHERE work=? AND dictionary<>? AND locked=0
+      AND state IN ('partial','ready','failed','blocked') AND candidate IS NULL
+      AND NOT EXISTS (SELECT 1 FROM zh_batches b WHERE b.id=zh_jobs.batch AND b.state IN ('active','paused'))
+      AND ${guard}`).bind(dictionary,src.id,dictionary,...args),
   ];
   const result=await db.batch(jobs);
   return result[2].results.length===1;

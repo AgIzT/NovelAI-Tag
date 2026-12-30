@@ -5,6 +5,7 @@ import { createBrowseState } from '../site/assets/app/browse-state.js';
 // 加载实际来源与虚拟视图模块，替换 DOM/网络边界以精确控制在途时序。
 import assert from 'node:assert/strict';
 import { state } from '../site/assets/app/state.js';
+import { SEARCH_HAN } from '../site/assets/app/search.js';
 import { isEntryAccessBlocked } from '../site/assets/app/access.js';
 import { normalizeCodex, buildTreeFromEntries } from '../site/assets/app/data.js';
 import { hasEntryImage } from '../site/assets/app/media.js';
@@ -33,7 +34,7 @@ async function runtime({ view = oldBook(), next = oldBook(), favorites = [], ini
     codex: view, codexes: [COMMUNITY_META], browseCodex: view.id === COMMUNITY_CODEX_ID ? view : oldBook(),
     favoritesView: view.view === 'favorites', siteSearchView: view.view === 'site-search',
     favs: new Set(favorites), allowNsfw: false, allowR18g: false,
-    activePath: [], searchReturnPath: [], seenAnimated: new Set(), searchFilterValues: [],
+    activePath: [], searchReturnPath: [], seenAnimated: new Set(), searchFilterValues: [], searchPlan: null,
     lightbox: { entry: null, images: [], index: 0 },
   });
   const events = [], viewTimings = [];
@@ -43,7 +44,7 @@ async function runtime({ view = oldBook(), next = oldBook(), favorites = [], ini
   const dependencies = {
     document: { dispatchEvent(event) { events.push(['event', event.type, event.detail]); } },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
-    state, ...createBrowseState(state), enterView, replaceViewBook, replaceBrowseBook, syncViewIdentity() {}, updateSearchScopeControl() {}, isCodexLocked: () => false, COMMUNITY_META, COMMUNITY_CODEX_ID, isEntryAccessBlocked, buildTreeFromEntries, normalizeCodex,
+    state, SEARCH_HAN, ...createBrowseState(state), enterView, replaceViewBook, replaceBrowseBook, syncViewIdentity() {}, updateSearchScopeControl() {}, isCodexLocked: () => false, COMMUNITY_META, COMMUNITY_CODEX_ID, isEntryAccessBlocked, buildTreeFromEntries, normalizeCodex,
     communitySource: { peek: () => currentSnapshot },
     hasEntryImage, replaceCommunityEntries, syncFavoriteSourceStatus, FAVORITES_CODEX_ID, isContentBlocked: () => false,
     findCodexMeta: () => COMMUNITY_META,
@@ -190,6 +191,17 @@ for (const fresh of [book([]), null]) {
   assert.deepEqual(test.events.find(([name]) => name === 'filter')[1], { transition: 'none', preserveAnchor: true }, '后台内容更新必须带 preserveAnchor 保位');
   assert.ok(!test.events.some(([name]) => name === 'invalidate-search'), '实时社区变更保留静态法典的搜索缓存');
   assert.deepEqual(test.previews(), { stamp: '', entries: [] });
+}
+
+// 已公开译名变化只触发正在使用中文检索的视图重新匹配。
+for (const term of ['青瓷色眼睛','safe prompt','']) {
+  const view = oldBook();
+  const next = book([post({ zhRevision:2, zh:[[[0],'positive',[[0,11,0,'m','青瓷色眼睛']]]] })]);
+  const test = await runtime({view,next});
+  state.searchPlan = { positiveTerms:term?[term]:[] };
+  await test.refresh();
+  assert.equal(view.entries[0].zhRevision,2);
+  assert.equal(test.events.filter(([name])=>name==='filter').length,Number(term==='青瓷色眼睛'));
 }
 
 // 同一聚合版本下仅 D1 喜欢变化：就地同步喜欢数与状态、刷新社区 stamp，不重建瀑布流或重画灯箱。

@@ -139,6 +139,7 @@ async function checkSharedChannels(){
   assert.equal(inactive.status,200,'未计价也能保存排序');
   const filtered=(await x.sync('translate',{directory:noPrice})).candidate;
   assert.deepEqual(filtered.config.order.sentence,[member.id,base.id],'未计价的中转仍按顺序翻译');
+  assert.deepEqual(filtered.config.order.tags,filtered.config.order.sentence,'旧客户端只调整了可见顺序也要统一两种任务');
   assert.equal(filtered.config.models.find(m=>m.id===member.id).tokenOnly,true);
   assert.equal((await x.admin('models/cancel',{opId:inactive.operation.opId})).status,200);
   const price={channel:mirror.id,revision:mirror.revision,code:member.code,rates:[1.3,5.8]};

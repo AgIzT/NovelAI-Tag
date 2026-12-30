@@ -1099,11 +1099,10 @@ export function applyCardImageLoadPolicy(node, placement, {
 
 export function refreshCardPrompts() {
   const anchor = captureMasonryAnchor();
-  const highlightTerms = currentPromptHighlightTerms();
   for (const node of state.nodes.values()) {
     const entry = node._words || node._entry;
     if (!entry?.characterPrompts?.length) continue;
-    renderHighlightedText(node.querySelector('.card-tags'), entryPromptText(entry), highlightTerms);
+    renderHighlightedText(node.querySelector('.card-tags'), entryPromptText(entry), currentPromptHighlightTerms(entry, entry.coverIndex));
   }
   relayoutVisible();
   restoreMasonryAnchor(anchor);
@@ -1290,7 +1289,7 @@ function shotWords(e, shot) {
 export function paintCardText(node, e, group) {
   renderHighlightedText(node.querySelector('.card-title'), faceTitle(e, group), currentHighlightTerms());
   node._words = shotWords(e, node._shot);
-  renderHighlightedText(node.querySelector('.card-tags'), entryPromptText(node._words || e), currentPromptHighlightTerms());
+  renderHighlightedText(node.querySelector('.card-tags'), entryPromptText(node._words || e), currentPromptHighlightTerms(e, e.coverIndex));
   // 单画师各层（原型）的底行写 post 与辨识度；其它视图里单画师卡的路径改成和侧栏一致的画风路径
   node.querySelector('.card-path').textContent = styleCardLine(e) || stylePathText(e) || e.path.join(' › ');
 }

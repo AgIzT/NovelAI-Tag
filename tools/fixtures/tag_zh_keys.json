@@ -3,6 +3,9 @@
   "cases": [
     ["1girl", "1girl"],
     ["Long_Hair", "long hair"],
+    ["\ufeff1.2::blue_sky::\ufeff", "blue sky"],
+    ["blue\ufeffsky", "blue sky"],
+    ["\ufeffartist:someone", ""],
     ["  looking   at_viewer ", "looking at viewer"],
     ["{{collared shirt", "collared shirt"],
     ["shirt under sweater}}", "shirt under sweater"],

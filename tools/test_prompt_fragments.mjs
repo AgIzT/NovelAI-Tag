@@ -91,4 +91,57 @@ assert.deepEqual(splitDraft('{{red hair, blue eyes}}, (forest, sunlight:1.2),'),
 });
 assert.deepEqual(splitDraft('forest, {backpack, gloves'), { committed: ['forest'], tail: ' {backpack, gloves' });
 assert.deepEqual(splitDraft('forest, [backpack}, gloves,'), { committed: ['forest'], tail: ' [backpack}, gloves,' });
+// 真正的服务端分段 → 公共列表码点 → 主站阅读与选词，不能再按同名词合并位置。
+import { segmentPrompt } from '../functions/_zh-prompts.js';
+import { communityField } from '../site/assets/app/community-zh.js';
+import { splitPromptPieces, lookupTagZh } from '../site/assets/app/tag-zh-core.js';
+function aligned(text,translations) {
+  const rows = segmentPrompt(text).map(({start,end,type},i)=>[start,end,Number(type==='sentence'),'m',translations[i]]);
+  const field = communityField({zh:[[[0],'positive',rows]]},0,'positive',text);
+  assert.ok(field);
+  const read = splitPromptPieces(text,field);
+  assert.equal(read.map(p=>p.lead+p.text+p.sep).join(''),text);
+  const select = tokenizePrompt(text,field);
+  for(const parts of [read,select]) assert.deepEqual(parts.filter(p=>p.hit).map(p=>p.hit.zh),translations,text);
+  assert.equal(serializeSelection(text,select.map(p=>p.id),select),text);
+  return {read,select};
+}
+aligned('🌦，delta, delta, rain. snow.', ['三角洲','希腊字母','雨','雪']);
+aligned('carlotta_(wuthering_waves), (blue eyes:1.2)', ['珂莱塔','蓝瞳']);
+{
+  const text='night, As the train leaves, the light fades. The sun rises. blue eyes';
+  const {select}=aligned(text,['夜','列车离开时，灯光变暗。','太阳升起。','蓝瞳']);
+  assert.equal(serializeSelection(text,['p1','p2'],select),'As the train leaves, the light fades. The sun rises.');
+  assert.equal(serializeSelection(text,['p0','p2'],select),'night, The sun rises.');
+}
+{
+  const text='-1.2::rain, The rain falls, sky::, blue eyes';
+  const {read,select}=aligned(text,['雨','雨落下','天空','蓝瞳']);
+  assert.deepEqual(read.filter(p=>p.hit).map(p=>p.weight),[-1.2,-1.2,-1.2,null]);
+  assert.deepEqual(select.map(p=>p.negative),[true,true,true,false]);
+  assert.equal(serializeSelection(text,['p1'],select),'-1.2::The rain falls::');
+}
+{
+  const raw='rain, {sky, fog';
+  const field=communityField({zh:[[[0],'positive',[[0,4,0,'d','雨'],[6,10,0,'d','天空'],[12,15,0,'d','雾']]]]},0,'positive',raw);
+  const grouped=tokenizePrompt(raw,field);
+  assert.equal(grouped.length,2,'损坏尾段不能拆开复制');
+  assert.equal(serializeSelection(raw,['p1'],grouped),'{sky, fog');
+  assert.deepEqual(grouped[1].group.map(p=>p.hit.zh),['天空','雾']);
+}
+{
+  // 断句在括号内结束时，范围可以含外层倍率，不可把末尾符号当成另一个译词。
+  const text='-1.5::light (blue sky, rain!)::, snow';
+  const rows=segmentPrompt(text).map(({start,end,type},i)=>[start,end,Number(type==='sentence'),'a','词'+i]);
+  const field=communityField({zh:[[[0],'positive',rows]]},0,'positive',text);
+  const select=tokenizePrompt(text,field);
+  assert.equal(select.length,2);
+  assert.deepEqual(select[0].group.map(r=>r.hit.zh),['词0','词1']);
+  assert.ok(select[0].group.every(r=>r.weight===-1.5));
+  assert.equal(serializeSelection(text,['p0'],select),'-1.5::light (blue sky, rain!)::');
+}
+const corrected={source:'m',zh:'本处释义'},coreGlossary=[{m:new Map([['name','专名']])}];
+assert.equal(lookupTagZh(coreGlossary,'name',{source:'a',zh:'旧机翻'}).zh,'专名');
+assert.equal(lookupTagZh(coreGlossary,'name',corrected),corrected);
+assert.equal(communityField({zh:[[[0],'positive',[[0,5,0,'a','错误']]]]},0,'positive','a'),null);
 console.log('prompt fragments: selection weights, opaque syntax and draft boundaries passed');

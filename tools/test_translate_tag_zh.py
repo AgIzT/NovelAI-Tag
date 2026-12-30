@@ -392,6 +392,31 @@ class TranslationMainTests(unittest.TestCase):
             self.assertEqual(translate.load_blocked_keys(),{'blocked-key'})
             self.assertFalse((root/'report.md').exists())
 
+    def test_invalid_model_strings_do_not_mean_empty(self):
+        for value in [None, 12, "another name", "超"*161]:
+            self.assertIsNone(translate.checked_translation(value, "a tag"))
+        for value in ["", "  ", "A TAG"]:
+            self.assertEqual(translate.checked_translation(value, "a tag"), "")
+
+    def test_missing_id_only_retries_that_id_never_negative_caches(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            root=Path(directory)
+            for name in ('LOG_PATH','REPORT_PATH','FAILED_PATH','EMPTY_PATH','BLOCKED_PATH'):
+                stack.enter_context(mock.patch.object(translate,name,root/(name+'.csv')))
+            stack.enter_context(mock.patch.object(translate.btz,'REPORT_DIR',root))
+            stack.enter_context(mock.patch.object(translate.btz,'AI_PATH',root/'ai.csv'))
+            stack.enter_context(mock.patch.object(translate,'load_config',return_value={**self.cfg,'batch_size':10,'concurrency':1}))
+            stack.enter_context(mock.patch.object(translate,'pending_keys',return_value=(
+                [('cat',1),('dog',1),('fragment',1)],0,{'本轮跳过无译名':0,'已知无译名':0})))
+            req=stack.enter_context(mock.patch.object(translate,'translate_batch',side_effect=[({'cat':'猫','fragment':''},{}),({}, {})]))
+            stack.enter_context(mock.patch('sys.stdout',new_callable=io.StringIO))
+            self.assertEqual(translate.main([]),0)
+            self.assertEqual(req.call_args.args[1],[('dog',1)])
+            self.assertEqual(translate.load_empty_keys(),{'fragment'})
+            self.assertEqual(translate.load_blocked_keys(),set())
+            self.assertEqual(translate.btz.load_table(root/'ai.csv'),{'cat':'猫'})
+            self.assertIn('dog',translate.FAILED_PATH.read_text(encoding='utf-8-sig'))
+
     def test_successful_run_streams_progress_and_records_actual_model(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             root=Path(directory)
