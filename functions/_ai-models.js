@@ -71,7 +71,7 @@ async function dashboard(env, now, opId) {
   await expireWork(db,now);
   // 只在管理页活跃时加快后续拉取，不让管理页面每秒写入心跳。
   await db.prepare(`UPDATE ai_nodes SET warm_until=? WHERE warm_until<? AND ${WRITABLE}`).bind(now+60000,now+30000).run();
-  const [state, versions, probes, usage, op, first] = await Promise.all([
+  const [state, versions, probes, usage, op, first, costs] = await Promise.all([
     modelState(db),
     db.prepare('SELECT * FROM ai_versions ORDER BY version DESC LIMIT 16').all(),
     db.prepare(selectProbes+' ORDER BY created_at DESC LIMIT 100').all(),
@@ -79,6 +79,12 @@ async function dashboard(env, now, opId) {
       .bind(new Date(now-6*86400000).toISOString().slice(0,10)).all(),
     opId && db.prepare('SELECT * FROM ai_versions WHERE op_id=?').bind(identifier(opId)).first(),
     db.prepare("SELECT manifest,created_at FROM ai_versions WHERE state='live' ORDER BY version LIMIT 1").first(),
+    db.prepare(`SELECT model_id AS id,model_code AS model,COUNT(*) AS calls,
+      COALESCE(SUM(input),0) AS input,COALESCE(SUM(output),0) AS output,
+      COUNT(CASE WHEN state NOT IN ('ok','reserved') THEN 1 END) AS failed,
+      SUM(CASE WHEN price_in=0 AND price_out=0 THEN 1 ELSE 0 END) AS unpriced,
+      SUM(CASE WHEN price_in>0 THEN charge END) AS spend FROM zh_attempts WHERE created_at>=?
+      GROUP BY model_id,model_code`).bind(now-now%86400000-6*86400000).all(),
   ]);
   const { version, active, channels, config, nodes, waiting, catalog } = state;
   const history=versions.results.map(publicVersion);
@@ -89,7 +95,7 @@ async function dashboard(env, now, opId) {
   return { demo:env.LOCAL_AI_DEMO===true, version, channels, config, catalog, managed:active?.managed || [], applied:active?.applied || {},
     imported:Object.fromEntries(TASKS.map(k=>[k,channels.filter(c=>state.trusted[k].includes(fingerprint(c.seed,c))).map(c=>c.id)])),
     nodes:nodes.map(n => ({...n,online:now-n.seenAt < ONLINE_MS})), pending:publicVersion(waiting),
-    history, operation:publicVersion(op),
+    history, operation:publicVersion(op),costs:costs.results,
     probes:probes.results.map(p => ({ ...p, spec:parse(p.spec) })),
     usage:usage.results.map(v => ({ ...v, counters:parse(v.counters) })) };
 }
@@ -111,7 +117,9 @@ async function validateRoutes(env, config, state, changed, routes) {
       const list = routes[role].order[key];
       // 允许保留从未有过专用渠道的旧环境，但不能悄悄拆掉启用中的最后一个。
       ensure(list.length || !wanted[key] || !(role==='translate'?prior:state.config.order)[key].length,
-        role==='translate'?'正在翻译作品，请保留至少一个已设置单价的模型':'正在使用的模块缺少替代模型');
+        role==='translate'?'正在翻译作品，请至少保留一个翻译模型':'正在使用的模块缺少替代模型');
+      // 机审需要校准。翻译按配置选择可用渠道，不要求先付费跑两份样例。
+      if(role==='translate')continue;
       for (const id of list) {
         const model = config.models.find(m => m.id === id);
         const c = channelFor(channels.find(c => c.id === model.channel),key);
@@ -223,7 +231,7 @@ export async function validSharedRoutes(db,manifest){
   return links.every(m=>{
     const peer=visible.find(c=>c.id===m.channel)?.translation;
     const spec=peer && part.models.find(t=>t.id===m.id && t.channel===peer.id);
-    return spec && (spec.rates || peer.priced?.includes(m.code));
+    return spec && (spec.tokenOnly===true || spec.rates || peer.priced?.includes(m.code));
   }) && await routeKey(rows,part)===manifest.bindings.translate;
 }
 

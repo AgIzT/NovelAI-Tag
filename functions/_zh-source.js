@@ -78,8 +78,9 @@ export async function readImage(env,id,index,admin=false) {
     ${admin?'candidate':'NULL AS candidate'} FROM zh_jobs WHERE work=? AND source IN (SELECT value FROM json_each(?))`)
     .bind(id,JSON.stringify(fields.map(f=>f.source))).all();
   const map=new Map(results.map(r=>[r.source,r]));
-  const attempts=admin && results.length ? (await db.prepare(`SELECT job,purpose,model_code,reported_model,price_in,price_out,
-    version,state,input,output,charge,elapsed,created_at FROM zh_attempts
+  const attempts=admin && results.length ? (await db.prepare(`SELECT job,purpose,model_code,reported_model,
+    NULLIF(price_in,0) AS price_in,NULLIF(price_out,0) AS price_out,version,state,input,output,
+    CASE WHEN price_in>0 THEN charge END AS charge,elapsed,created_at FROM zh_attempts
     WHERE job IN (SELECT value FROM json_each(?)) ORDER BY created_at DESC LIMIT 100`)
     .bind(JSON.stringify(results.map(r=>r.id))).all()).results:[];
   const data=[];

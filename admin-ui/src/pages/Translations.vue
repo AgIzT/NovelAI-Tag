@@ -3,7 +3,6 @@ import { computed } from 'vue';
 import { D } from '../state.js';
 import { bus } from '../bus.js';
 import { when } from '../ui.js';
-import { modules } from './models.js';
 import { modes, statuses, reasons, batchStates, slotName, usd, rawText, open, openField, inspect, refresh, select } from './translations.js';
 import TranslationDialog from './TranslationDialog.vue';
 import Icon from '../shared/Icon.vue';
@@ -18,7 +17,9 @@ const reviewCount=computed(()=>['preview','partial','failed','unknown','blocked'
 const summaries=computed(()=>[
   ['待处理栏位',(data.value.counts.waiting||0)+(data.value.counts.running||0),'处理中 '+(data.value.counts.running||0)+' 栏'],
   ['待复核与异常',reviewCount.value,'待复核 '+(data.value.counts.preview||0)+' 栏'],
-  ['今日预留及已结算',usd(data.value.usage.spend),'UTC 日预算 '+usd(policy.value.dailyCap)+' · '+data.value.usage.requests+' 次'],
+  ['今日用量',((data.value.usage.input||0)+(data.value.usage.output||0)).toLocaleString()+' token',
+    data.value.usage.requests+' 次 · '+(data.value.usage.unpriced && data.value.usage.requests===data.value.usage.unpriced?'仅统计 token':
+    '已计价 '+usd(data.value.usage.spend)+' / '+usd(policy.value.dailyCap)+(data.value.usage.unpriced?' · 另有 '+data.value.usage.unpriced+' 次未计价':''))],
 ]);
 const tone = state => state==='ready'?'green':['blocked','unknown','failed','partial'].includes(state)?'amber':'';
 const access=computed(()=>policy.value.external?(policy.value.nsfwExternal?'允许两区外发':'仅常规区允许外发'):'仅查词库');
@@ -65,11 +66,11 @@ function supplement(scope){
               </div>
               <button class="btn sm" :disabled="s.busy" @click="editSettings"><Icon name="settings" />翻译设置</button>
             </div>
-            <div v-for="k of ['tags','sentence']" :key="k" class="mm-row">
-              <div class="mm-identity"><b>{{ modules[k][0] }}</b>
-                <small>{{ data.runtime?.tasks?.[k]?.model || '尚无可用模型' }}</small>
+            <div class="mm-row">
+              <div class="mm-identity"><b>翻译模型</b>
+                <small>{{ data.runtime?.tasks?.sentence?.model || data.runtime?.tasks?.tags?.model || '尚无可用模型' }}</small>
               </div>
-              <button class="btn sm ghost" @click="bus.go('models',{task:k})">模型与单价<Icon name="next"/></button>
+              <button class="btn sm ghost" @click="bus.go('models',{task:'sentence'})">调整顺序<Icon name="next"/></button>
             </div>
           </section>
           <section class="card" v-if="data.batches.length">
@@ -78,7 +79,7 @@ function supplement(scope){
               <div class="mm-identity">
                 <b>{{ b.zone==='safe'?'常规区':'NSFW 区' }} · {{ modes[b.mode] }} · {{ batchStates[b.state] }}</b>
                 <small>核对 {{ b.position }} / {{ b.size }} 篇 · 跳过 {{ b.skipped }} 篇 · 待处理 {{ b.pending }} 栏</small>
-                <small>{{ usd(b.spend) }} / {{ usd(b.cap) }} · {{ when(b.created_at) }}</small>
+                <small>已计价 {{ usd(b.spend) }} / {{ usd(b.cap) }}{{ b.unpriced?' · '+b.unpriced+' 次仅统计 token':'' }} · {{ when(b.created_at) }}</small>
               </div>
               <div class="mm-actions">
                 <button v-if="b.state==='active'" class="btn sm" @click="open('pause',{batch:b})">暂停</button>
@@ -147,10 +148,10 @@ function supplement(scope){
                 <summary>最近模型调用 · {{ field.attempts.length }} 次</summary>
                 <div class="mm-row" v-for="(t,i) of field.attempts" :key="i">
                   <div class="mm-identity">
-                    <b>{{ modules[t.purpose][0] }} · {{ t.model_code }} · v{{ t.version }}</b>
+                    <b>{{ t.model_code }} · v{{ t.version }}</b>
                     <small>供应商返回 {{ t.reported_model||'未知' }} · {{ t.state==='ok'?'成功':t.state==='reserved'?'已预留':reasons[t.state] || '待核对' }} · {{ when(t.created_at) }}</small>
-                    <small>{{ t.input===null?'未返回用量，保留预留':'输入 '+t.input+' · 输出 '+t.output+' token' }} · {{ usd(t.charge) }}{{ t.elapsed!=null?' · '+t.elapsed+' ms':'' }}</small>
-                    <small>每百万 token 单价　输入 ${{ t.price_in }} · 输出 ${{ t.price_out }}</small>
+                    <small>{{ t.input===null?'未返回用量':'输入 '+t.input+' · 输出 '+t.output+' token' }} · {{ t.charge==null?'仅统计 token':usd(t.charge) }}{{ t.elapsed!=null?' · '+t.elapsed+' ms':'' }}</small>
+                    <small v-if="t.price_in!=null">每百万 token 单价　输入 ${{ t.price_in }} · 输出 ${{ t.price_out }}</small>
                   </div>
                 </div>
               </details>
