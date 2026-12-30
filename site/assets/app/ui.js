@@ -761,6 +761,7 @@ export function bindUI() {
     if (heldFocus) menuBtn.focus({ preventScroll: true });
   };
   registerHistoryLayer('mobile-sidebar', {
+    followRoute: true,
     isOpen: isMobileSidebarOpen,
     open: () => setSidebarOpenDirect(true),
     close: () => setSidebarOpenDirect(false),

@@ -380,6 +380,29 @@ export function closeHistoryLayer(id) {
   return false;
 }
 
+// 先把当前记录交给新列表，再为仍打开的抽屉、搜索框各建一条可单独返回的记录。
+// 若换书菜单或搜索框在抽屉之上，旧抽屉还在父记录里，留到真正返回时跳过。
+function replaceWithLayeredRoute(ids, route, transition, sessionId, consumedMenu = false) {
+  let first = ids.length - 1;
+  while (first > 0 && layerRegistry.get(ids[first - 1])?.followRoute) first--;
+  const inherited = ids.slice(first, consumedMenu ? ids.length : -1);
+  const parent = replaceManagedHistoryEntry(currentEntry, {
+    transition, sessionId, route, scrollY: currentScrollY(),
+    layers: ids.slice(0, first).map(id => ({ id })),
+    retiredLayerIds: [...retiredLayerIds(currentEntry), ...inherited],
+  });
+  writeState('replace', parent);
+  for (const id of ids.slice(first)) {
+    const handler = layerRegistry.get(id);
+    if (handler?.followRoute && handler.isOpen?.() === false) continue;
+    writeState('push', createManagedHistoryEntry({
+      page: config.page, parentId: currentEntry.id, transition: 'layer',
+      sessionId, route, scrollY: parent.scrollY, layers: [...currentEntry.layers, { id }],
+    }));
+  }
+  return true;
+}
+
 export function commitHistoryRoute({
   mode = 'replace',
   transition,
@@ -392,14 +415,19 @@ export function commitHistoryRoute({
   navigationVersion += 1;
   const route = routeOverride === undefined ? captureRoute() : cloneValue(routeOverride);
   const ids = layerIds(currentEntry);
-  if (consumeLayer && ids.length) {
-    const removed = ids[ids.length - 1];
-    directCloseLayer(removed);
+  const removed = consumeLayer && ids.pop();
+  if (removed) directCloseLayer(removed);
+  // 详情在抽屉上方，关灯箱时仍要先退回抽屉。
+  const followRoute = layerRegistry.get(ids.at(-1))?.followRoute && transition !== 'detail' && !hasDetailRoute(route);
+  if (followRoute && (mode === 'push' || removed)) {
+    return replaceWithLayeredRoute(ids, route, transition || 'route', sessionId ?? null, Boolean(removed));
+  }
+  if (removed) {
     const entry = replaceManagedHistoryEntry(currentEntry, {
       transition: transition || 'route',
       sessionId: sessionId === undefined ? null : sessionId,
       route,
-      layers: ids.slice(0, -1).map(id => ({ id })),
+      layers: ids.map(id => ({ id })),
       scrollY: currentScrollY(),
     });
     writeState('replace', entry);
@@ -421,7 +449,8 @@ export function commitHistoryRoute({
     return true;
   }
   const entry = replaceManagedHistoryEntry(currentEntry, {
-    transition: transition || currentEntry.transition,
+    // 改筛选只更新当前抽屉的内容，保留它作为浮层的身份。
+    transition: followRoute && currentEntry.transition === 'layer' ? 'layer' : transition || currentEntry.transition,
     sessionId: sessionId === undefined ? currentEntry.sessionId : sessionId,
     route,
     layers: ids.map(id => ({ id })),
@@ -439,25 +468,7 @@ export function beginLayeredSearch(layerId, sessionId, routeOverride) {
     return commitHistoryRoute({ mode: 'push', transition: 'search', sessionId });
   }
   const route = routeOverride === undefined ? captureRoute() : cloneValue(routeOverride);
-  const resultEntry = replaceManagedHistoryEntry(currentEntry, {
-    transition: 'search',
-    sessionId,
-    route,
-    layers: ids.slice(0, -1).map(id => ({ id })),
-    scrollY: currentScrollY(),
-  });
-  writeState('replace', resultEntry);
-  const layerEntry = createManagedHistoryEntry({
-    page: config.page,
-    parentId: resultEntry.id,
-    transition: 'layer',
-    sessionId,
-    route,
-    layers: ids.map(id => ({ id })),
-    scrollY: currentScrollY(),
-  });
-  writeState('push', layerEntry);
-  return true;
+  return replaceWithLayeredRoute(ids, route, 'search', sessionId);
 }
 
 export function canGoBackFrom(transition) {
@@ -661,6 +672,7 @@ async function handlePopState(event) {
   );
   const sameSearchSession = Boolean(
     closingDirectLayer &&
+    target.transition === 'search' &&
     departing?.sessionId &&
     target.sessionId &&
     departing.sessionId === target.sessionId,
