@@ -686,7 +686,7 @@ try {
     let output, historyView;
     compose.attachComposePanels({
       output: model => { output = model; }, history: model => { historyView = model; }, planMenu() {}, save() {},
-    });
+    }, await import('../site/assets/app/tag-relay-panels.js'));
 
     await view.ready;
     const lane = ref('#relayPlanLane');

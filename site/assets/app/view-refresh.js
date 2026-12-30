@@ -48,10 +48,12 @@ export function refreshInstalledDetail(previous, updated) {
     active.likeCount = replacement.likeCount;
     active.liked = replacement.liked;
     active.workStats = replacement.workStats;
+    const zhChanged=active.zhRevision!==replacement.zhRevision;
+    if(zhChanged){active.zh=replacement.zh;active.zhRevision=replacement.zhRevision;}
     const updatedStats = new Map();
     if (active.workStats) updatedStats.set(active.communityId, active.workStats);
     document.dispatchEvent(new CustomEvent('community:updated', {
-      detail: { likesOnly: true, updatedEntries: [active], updatedStats },
+      detail: { likesOnly: true, updatedEntries: [active], updatedStats, zhChanged },
     }));
     return updateNavigation;
   }

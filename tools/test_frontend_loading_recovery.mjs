@@ -343,6 +343,7 @@ async function relayDemandCaller(env, { visible = false, enabled = true, positiv
     window: { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) },
     isTagZhEnabled: () => enabled, isRelayRailOpen: () => visible, isTagZhComplete: tag.isTagZhComplete,
     loadTagZh: tag.loadTagZh, lookupLoadedTagZh: tag.lookupLoadedTagZh,
+    communitySource: { peek: () => null }, // 离线接口没有在线列表订阅
     onTagZhChange(listener) { listeners.push(listener); },
     createRelayEditor(options) { translate = options.translate; change = options.onChange; return editor; },
     createSelectMenu: () => ({ element: element(), button: element(), list: element() }),

@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { D } from '../state.js';
 import { bus } from '../bus.js';
 import { when } from '../ui.js';
-import { modes, statuses, reasons, batchStates, slotName, usd, rawText, open, openField, inspect, refresh, select } from './translations.js';
+import { modes, statuses, reasons, batchStates, slotName, usd, rawText, open, openField, inspect, refresh, select, supplement, retryLabel } from './translations.js';
 import TranslationDialog from './TranslationDialog.vue';
 import Icon from '../shared/Icon.vue';
 
@@ -13,24 +13,19 @@ const policy=computed(()=>data.value.settings);
 const item=computed(()=>s.value.item);
 const field=computed(()=>item.value?.fields.find(f=>f.slot===s.value.slot));
 const active=computed(()=>data.value.batches.find(b=>['active','paused'].includes(b.state)));
-const reviewCount=computed(()=>['preview','partial','failed','unknown','blocked'].reduce((n,k)=>n+(data.value.counts[k]||0),0));
+const reviewCount=computed(()=>['preview','partial','failed','unknown','blocked'].reduce((n,k)=>n+(data.value.counts[k]||0),0)-(data.value.cancelled||0));
 const summaries=computed(()=>[
-  ['待处理栏位',(data.value.counts.waiting||0)+(data.value.counts.running||0),'处理中 '+(data.value.counts.running||0)+' 栏'],
+  ['待处理栏位',(data.value.counts.waiting||0)+(data.value.counts.running||0),'处理中 '+(data.value.counts.running||0)+' 栏'+(data.value.runtime?.online && data.value.runtime.concurrency?' · 并发上限 '+data.value.runtime.concurrency:'')],
   ['待复核与异常',reviewCount.value,'待复核 '+(data.value.counts.preview||0)+' 栏'],
   ['今日用量',((data.value.usage.input||0)+(data.value.usage.output||0)).toLocaleString()+' token',
     data.value.usage.requests+' 次 · '+(data.value.usage.unpriced && data.value.usage.requests===data.value.usage.unpriced?'仅统计 token':
     '已计价 '+usd(data.value.usage.spend)+' / '+usd(policy.value.dailyCap)+(data.value.usage.unpriced?' · 另有 '+data.value.usage.unpriced+' 次未计价':''))],
 ]);
 const tone = state => state==='ready'?'green':['blocked','unknown','failed','partial'].includes(state)?'amber':'';
-const access=computed(()=>policy.value.external?(policy.value.nsfwExternal?'允许两区外发':'仅常规区允许外发'):'仅查词库');
+const access=computed(()=>policy.value.external?(policy.value.nsfwExternal?'全部区域':'仅常规区'):'只查词库');
 function editSettings(){
-  open('settings',{form:{...policy.value},amount:policy.value.dailyCap/1e6,permitted:false});
-}
-function plan(){open('estimate',{zone:'safe',limit:20,mode:'preview',amount:0.5});}
-function supplement(scope){
-  const z=s.value;
-  open('estimate',{target:{scope,work:z.work,image:z.index,entryVersion:z.item.revision},
-    title:z.item.title,zone:z.item.zone,mode:'preview',amount:0.5});
+  open('settings',{form:{...policy.value},amount:policy.value.dailyCap/1e6 || 0.5,
+    range:!policy.value.external?'local':policy.value.nsfwExternal?'all':'safe'});
 }
 </script>
 
@@ -45,7 +40,7 @@ function supplement(scope){
       </div>
       <div class="mm-actions">
         <button class="btn" :disabled="s.loading || s.busy" @click="refresh">刷新</button>
-        <button class="btn primary" :disabled="!data || !!active || s.busy" @click="plan"><Icon name="plus" />历史补译</button>
+        <button class="btn primary" :disabled="!data || !!active || s.busy" @click="supplement()">一键补缺</button>
       </div>
     </div>
     <div v-if="s.error" class="note amber" role="alert">{{ s.error }}</div>
@@ -60,9 +55,9 @@ function supplement(scope){
           <section class="card">
             <div class="mm-row">
               <div class="mm-identity">
-                <h3>新稿翻译 · {{ modes[policy.mode] }}</h3>
-                <small>{{ access }} · {{ policy.show?'显示已发布译文':'访客展示已关闭' }}</small>
-                <small>最近核对 {{ when(policy.lastScan) }} · {{ data.usage.unsettled }} 次待核账</small>
+                <h3>{{ policy.show ? modes[policy.mode] : (policy.mode==='auto'?'自动翻译':modes[policy.mode])+' · 译文已隐藏' }}</h3>
+                <small>{{ access }}{{ policy.external?' · 已定价模型每日上限 '+usd(policy.dailyCap):'' }}</small>
+                <small v-if="data.usage.unsettled">{{ data.usage.unsettled }} 次待核账</small>
               </div>
               <button class="btn sm" :disabled="s.busy" @click="editSettings"><Icon name="settings" />翻译设置</button>
             </div>
@@ -77,8 +72,8 @@ function supplement(scope){
             <div class="card-head"><h2>历史批次</h2></div>
             <div class="mm-row" v-for="b of data.batches.slice(0,3)" :key="b.id">
               <div class="mm-identity">
-                <b>{{ b.zone==='safe'?'常规区':'NSFW 区' }} · {{ modes[b.mode] }} · {{ batchStates[b.state] }}</b>
-                <small>核对 {{ b.position }} / {{ b.size }} 篇 · 跳过 {{ b.skipped }} 篇 · 待处理 {{ b.pending }} 栏</small>
+                <b>{{ b.zone==='all'?'全部缺项':b.zone==='safe'?'常规区':'NSFW 区' }} · {{ modes[b.mode] }} · {{ batchStates[b.state] }}</b>
+                <small>已扫描 {{ b.position }} / {{ b.size }} 篇 · 跳过 {{ b.skipped }} 篇 · {{ b.state==='closed' && b.cancelled ? b.cancelled+' 栏已停止，可补缺' : '待处理 '+b.pending+' 栏' }}</small>
                 <small>已计价 {{ usd(b.spend) }} / {{ usd(b.cap) }}{{ b.unpriced?' · '+b.unpriced+' 次仅统计 token':'' }} · {{ when(b.created_at) }}</small>
               </div>
               <div class="mm-actions">
@@ -135,15 +130,20 @@ function supplement(scope){
             <div v-else class="empty">这张图没有待翻译的提示词。</div>
             <template v-if="field">
               <div class="mm-actions zt-controls"><span class="chip" :class="tone(field.state)">{{ field.locked?'人工锁定':statuses[field.state] }}</span>
+                <small v-if="field.pinned && !field.locked">保留 {{field.pinned}} 处人工修改</small>
                 <small>{{ field.preview?'仅后台试译':'' }}{{ field.preview && field.reason?' · ':'' }}{{ reasons[field.reason] }}</small>
               </div>
               <div class="zt-words">
                 <div v-for="p in field.parts" :key="p.i" :class="p.type==='tags'?'zt-word':'zt-sentence'">
                   <code>{{ rawText(field,p) }}</code>
-                  <span lang="zh-CN"><em v-if="p.type==='sentence' && p.zh">{{ p.via==='m'?'校对':'机翻' }}</em>{{ p.zh || '—' }}</span>
+                  <span lang="zh-CN"><em v-if="p.zh && (p.type==='sentence'||p.kept==='manual')">{{ p.via==='m'?'校对':p.via==='d'?'词库':'机翻' }}</em>{{ p.zh || (p.kept==='manual'?'保留原文':p.kept==='excluded'?'已跳过':'待补') }}</span>
                 </div>
               </div>
-              <details class="zt-raw"><summary>查看整栏原文</summary><pre>{{ field.text }}</pre></details>
+              <details class="zt-raw">
+                <summary>查看整栏原文</summary>
+                <pre>{{ field.text }}</pre>
+                <small v-if="field.dictionary" :title="field.dictionary">本栏词库 {{ field.dictionary.slice(0,12) }}{{ field.rechecking?' · 新版词库待复核':'' }}</small>
+              </details>
               <details v-if="field.attempts?.length" class="zt-raw">
                 <summary>最近模型调用 · {{ field.attempts.length }} 次</summary>
                 <div class="mm-row" v-for="(t,i) of field.attempts" :key="i">
@@ -157,9 +157,9 @@ function supplement(scope){
               </details>
               <div class="mm-actions">
                 <button v-if="field.preview && !field.locked && !['unknown','blocked','waiting','running'].includes(field.state)" class="btn primary" @click="openField('release',field)">发布本栏</button>
-                <button class="btn" @click="openField('correct',field)">校对译文</button>
-                <button v-if="!field.locked && !['blocked','running','waiting'].includes(field.state)" class="btn" @click="openField('retry',field)">
-                  {{ field.state==='missing'?'安排翻译':'重译本栏' }}
+                <button class="btn" :disabled="['unknown','running','waiting'].includes(field.state)" @click="openField('correct',field)">校对译文</button>
+                <button v-if="field.retryable!==false && !field.locked && !['blocked','running','waiting'].includes(field.state)" class="btn" @click="openField('retry',field)">
+                  {{ retryLabel(field) }}
                 </button>
               </div>
               <small>复制与选词保留作者原文。机器翻译不会覆盖人工校对。</small>

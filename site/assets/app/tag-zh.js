@@ -140,16 +140,29 @@ function formatWeight(weight) {
   return String(weight).replace('-', '−');
 }
 
+// 阅读与选词使用同一组英文、注音、机翻标记和权重说明。
+export function writeTagLabel(node, label, hit, negative, terms) {
+  const en = document.createElement('span');
+  en.className = 'tag-zh-en';
+  renderHighlightedText(en, label, terms);
+  node.append(en);
+  if (!hit) return;
+  const zh = document.createElement('span');
+  zh.className = hit.source === 'a' ? 'tag-zh-zh is-ai' : 'tag-zh-zh';
+  zh.textContent = (negative ? '−' : '') + hit.zh;
+  node.append(zh);
+}
+
 /* 把一段提示词渲染成「英文 + 下方中文」的对照排版。整段一个译名都没有（比如纯画师串）
    时返回 false、不动元素，调用方照原文显示。
    - 有译名的 tag 装进盒子，逗号跟着进同一个盒子，免得折行时逗号落到下一行行首；
    - 没译名的（画师名、长尾）是普通行内片段，和原文一样能在词中间折行，不留空行；
    - 原文逗号后没空格时补一点视觉间距（不插字符，拖选复制仍是原文），有空格就不再叠加；
    - 换行符留在盒子外面，保住原文分行；负权重的 tag 译名前加「−」，免得把 −3::chibi 读成要 Q 版。 */
-export function renderTagZhPrompt(element, text, { shards, terms = [] } = {}) {
-  if (!element || !Array.isArray(shards)) return false;
-  const pieces = splitPromptPieces(text);
-  const hits = pieces.map(piece => lookupTagZh(shards, piece.key));
+export function renderTagZhPrompt(element, text, { shards, terms = [], field = null } = {}) {
+  if (!element || (!Array.isArray(shards) && !field)) return false;
+  const pieces = splitPromptPieces(text, field);
+  const hits = pieces.map(piece => lookupTagZh(shards, piece.key, piece.hit));
   if (!hits.some(Boolean)) return false;
   const fragment = document.createDocumentFragment();
   pieces.forEach((piece, index) => {
@@ -165,21 +178,10 @@ export function renderTagZhPrompt(element, text, { shards, terms = [] } = {}) {
     if (hit) {
       node = document.createElement('span');
       node.className = 'tag-zh-tok';
-      node.dataset.tagZhKey = piece.key;
+      if (piece.key && (!piece.sentence || hit !== piece.hit)) node.dataset.tagZhKey = piece.key;
       node.dataset.tagZhSource = hit.source;
-      const en = document.createElement('span');
-      en.className = 'tag-zh-en';
-      renderHighlightedText(en, label, terms);
-      const zh = document.createElement('span');
-      zh.className = 'tag-zh-zh';
-      if (hit.source === 'a') zh.classList.add('is-ai');
-      if (piece.weight !== null && piece.weight < 0) {
-        node.dataset.tagZhWeight = String(piece.weight);
-        zh.textContent = `−${hit.zh}`;
-      } else {
-        zh.textContent = hit.zh;
-      }
-      node.append(en, zh);
+      if (piece.weight < 0) node.dataset.tagZhWeight = String(piece.weight);
+      writeTagLabel(node, label, hit, piece.weight < 0, terms);
     } else {
       node = document.createElement('span');
       node.className = 'tag-zh-plain';

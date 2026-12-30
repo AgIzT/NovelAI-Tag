@@ -1,10 +1,11 @@
 // 把已公开的单图原文变成可校对范围，坐标以 Unicode 码点计。不能依赖模型返回原文或偏移。
 import { stripNaiDefaultTags } from '../site/assets/app/nai-default-tags.js';
-import { tagZhKey, bareTag } from '../site/assets/app/tag-zh-core.js';
+import { tagZhKey, bareTag, NEEDS_ZH } from '../site/assets/app/tag-zh-core.js';
 import { aiDigest } from './_ai-models.js';
 import { ensure } from './_ai-config.js';
 
-export const SEGMENT_VERSION = 'zh-2';
+export const SEGMENT_VERSION = 'zh-3';
+export const PREVIOUS_SEGMENT = 'zh-2';
 export const LEGACY_SEGMENT = 'zh-1';
 export function imageFields(entry, index) {
   const image=entry.images?.[index];
@@ -123,14 +124,17 @@ const BRIDGE=/^(?:and|or|with|while|which|where|but|as|so|then|giving|leaving|ke
 const CONJUNCTION=/\b(?:and|or)\b/i;
 const ARTICLE=/^(?:a|an)\s+\S+$/i;
 
-function describe(part) {
+function describe(part, current) {
   const text=part.value;
-  const fixed=!NEEDS.test(text)||ARTIST.test(text)||MARKUP.test(bareTag(text))||GRAMMAR.test(text);
+  // 作品限定名中的 waves、smile 等是名称成分，不能据此把它和相邻词并成一句话。
+  const bare=bareTag(text);
+  const qualified=current && !INTRO.test(bare) && /^[^(),\s]+(?:\s+[^(),\s]+){0,3}\s+\([^(),]+\)$/u.test(bare);
+  const fixed=qualified||!NEEDS.test(text)||ARTIST.test(text)||MARKUP.test(bare)||GRAMMAR.test(text);
   const words=text.match(/[a-z]+(?:[-'][a-z]+)*/ig)?.length||0;
   const capital=/^(?:[A-Z][a-z]|A\s)/.test(text);
   const opener=!fixed && (capital && (words>=3 || INTRO.test(text)) ||
     words>=4 && (INTRO.test(text)||VERB.test(text)) || ASIAN.test(text)&&prose(text));
-  return {...part,fixed,words,capital,opener,prose:!fixed && (prose(text) || (words>=4 && NEW_SUBJECT.test(text)))};
+  return {...part,qualified,fixed,words,capital,opener,prose:!fixed && (prose(text) || (words>=4 && NEW_SUBJECT.test(text)))};
 }
 
 // 不跨段落、模板指令或独立新句。保留真实换行位置，英文换行续写可以连读。
@@ -160,11 +164,13 @@ function listEnd(parts,i,last){
 
 export function segmentPrompt(source,version=SEGMENT_VERSION) {
   if(version===LEGACY_SEGMENT)return legacySegments(source);
-  ensure(version===SEGMENT_VERSION,'不支持的分段版本');
-  const chars=Array.from(source),parts=ranges(chars).map(describe),out=[];
+  const current=version===SEGMENT_VERSION;
+  ensure(current || version===PREVIOUS_SEGMENT,'不支持的分段版本');
+  const needs=current?NEEDS_ZH:NEEDS;
+  const chars=Array.from(source),parts=ranges(chars).map(p=>describe(p,current)),out=[];
   function emit(i,j,asText) {
     const u=parts[i],start=u.start,end=parts[j].end;
-    if(!NEEDS.test(u.value)||ARTIST.test(u.value)||MARKUP.test(bareTag(u.value)))return;
+    if(!needs.test(u.value)||ARTIST.test(u.value)||MARKUP.test(bareTag(u.value)))return;
     if(asText)out.push({type:'sentence',start,end});
     else{
       const key=tagZhKey(u.value);
@@ -204,7 +210,7 @@ export function segmentPrompt(source,version=SEGMENT_VERSION) {
         emit(i,noun,true);i=noun;continue;
       }
       // 原始权重照常显示，不把语法或画师串合并到相邻自然语言中。
-      const sentence=u.prose || (u.fixed && !ARTIST.test(u.value) && prose(u.value));
+      const sentence=u.prose || (u.fixed && !u.qualified && !ARTIST.test(u.value) && prose(u.value));
       if(!sentence){emit(i,i,false);continue;}
       let end=i;
       while(end<limit){
@@ -224,8 +230,12 @@ export function segmentPrompt(source,version=SEGMENT_VERSION) {
   return out.map((u,i)=>({...u,i}));
 }
 
+export function heldPositions(job) {
+  return new Set([...JSON.parse(job?.pinned||'[]'),...JSON.parse(job?.omitted||'[]')]);
+}
+
 // 结果只携带编号、来源与译文。范围重新由同版本代码计算，拒收额外字段、错号和空文。
-export function checkTranslations(units, input, manual=false) {
+export function checkTranslations(units, input, manual=false, previous=null) {
   ensure(Array.isArray(input)&&input.length<=units.length,'译文条数不匹配');
   const seen=new Set();
   const out=input.map(item=>{
@@ -235,8 +245,10 @@ export function checkTranslations(units, input, manual=false) {
     ensure(Object.keys(item).every(k=>['i','zh','via'].includes(k)),'译文含额外字段');
     const u=units[index];
     const zh=typeof item.zh==='string'?item.zh.trim():'';
+    // 主站社区词库保留部分专名与字面符号。模型结果和手工新填项仍要求中文。
+    const literal=zh.length<=160 && (manual ? previous?.get(index)?.via==='d' && previous.get(index).zh===zh : item.via==='d');
     ensure(zh && zh.length<=Math.min(12000,Math.max(160,(u.end-u.start)*3)) &&
-      !/[\x00-\x1f\x7f]/.test(zh) && /[\p{Script=Han}]/u.test(zh),'请检查中文译文和长度');
+      !/[\x00-\x1f\x7f]/.test(zh) && (literal || /[\p{Script=Han}]/u.test(zh)),'请检查中文译文和长度');
     ensure(manual || ['m','a','d'].includes(item.via),'译名来源不正确');
     return {i:index,zh,via:manual?'m':item.via};
   });

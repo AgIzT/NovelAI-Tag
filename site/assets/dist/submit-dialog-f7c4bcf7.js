@@ -1,4 +1,4 @@
-import{n as e,r as t}from"./compose-display-5e648f31.js";import{r as n}from"./dialog-shared-17832ca0.js";import{or as r,rr as i}from"./main-aa7a97d4.js";import{n as a}from"./submission-limits-45ad639e.js";function o(){let o=n();if(document.getElementById(`submitMask`))return o;let s=document.createElement(`template`);return s.innerHTML=`
+import{n as e,r as t}from"./compose-display-a65a3840.js";import{r as n}from"./dialog-shared-610d787c.js";import{Dr as r,wr as i}from"./main-d4dff160.js";import{n as a}from"./submission-limits-45ad639e.js";function o(){let o=n();if(document.getElementById(`submitMask`))return o;let s=document.createElement(`template`);return s.innerHTML=`
     <div id="submitMask" class="community-mask community-action-mask" role="dialog" aria-modal="true" aria-labelledby="submitTitle" hidden>
       <form id="submitForm" class="dialog-panel submit-panel compose-panel" novalidate>
         <header class="compose-head">

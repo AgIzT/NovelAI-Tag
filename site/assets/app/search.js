@@ -4,6 +4,9 @@ import { entryImages, hasEntryImage } from './media.js';
 import { favKeys, isFav } from './favorites.js';
 import { encodePathCode } from './path-code.js';
 import { inBatches } from './view-work.js';
+import { communityPromptText } from './community-zh.js';
+
+export const SEARCH_HAN = /[\u3005\u3007\u3400-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]/u;
 
 export const SEARCH_TEXT_CONDITION_LIMIT = 10;
 
@@ -748,6 +751,35 @@ function matchesFilter(entry, filter, context) {
   return filter.op === 'exclude' ? !includes : includes;
 }
 
+// 静态反查表对所有法典生效；作品专属中文只在当前可见记录内查询，不能污染其它稿件。
+// 以不可变的公开译文数组做弱键，改稿、撤下、切换展示无需维护第二个全站索引。
+const publishedTerms = new WeakMap();
+function localTranslation(entry, term) {
+  const rows = entry?.zh;
+  if (!entry?.communityId || !Array.isArray(rows) || !SEARCH_HAN.test(term)) return;
+  let terms = publishedTerms.get(rows);
+  if (!terms) {
+    terms = new Map();
+    for (const row of rows) {
+      const slot = row?.[1];
+      if (slot !== 'positive' && !/^character-positive-\d+$/.test(slot)) continue;
+      if (!Array.isArray(row[0]) || !Array.isArray(row[2])) continue;
+      for (const item of row[2]) {
+        if (!Array.isArray(item) || !item[4]) continue;
+        const key = normalizeSearchTerm(item[4]);
+        if (!terms.has(key)) terms.set(key, []);
+        terms.get(key).push({ images: row[0], slot, start: item[0], end: item[1] });
+      }
+    }
+    publishedTerms.set(rows, terms);
+  }
+  return terms.get(term);
+}
+
+function translationMatch(entry, term, prompt, originals) {
+  return !!localTranslation(entry, term) || !!originals?.some(original => searchTextIncludes(prompt, original));
+}
+
 export function matchSearchPlan(entry, plan, context) {
   if (!plan) return true;
   if (plan.hasErrors || plan.issues?.length) return false;
@@ -757,14 +789,8 @@ export function matchSearchPlan(entry, plan, context) {
   if (positiveTerms.length) {
     const fields = defaultFields(entry);
     const translated = plan.translatedTerms;
-    if (!translated) {
-      if (!positiveTerms.every(term => defaultIncludes(fields, term))) return false;
-    } else if (!positiveTerms.every(term => {
-      if (defaultIncludes(fields, term)) return true;
-      const originals = translated.get(term);
-      if (!originals?.length) return false;
-      return originals.some(original => searchTextIncludes(fields.prompt, original));
-    })) return false;
+    if (!positiveTerms.every(term => defaultIncludes(fields, term) ||
+        translationMatch(entry, term, fields.prompt, translated?.get(term)))) return false;
   }
   if (Array.isArray(plan.filters)) return !plan.filters.length || plan.filters.every(filter => matchesFilter(entry, filter, context));
   // 兼容尚未接入 filters 的旧调用者手工构造的 plan。
@@ -791,7 +817,7 @@ export function searchRelevanceTier(entry, plan) {
   const promptHits = terms.some(term => searchTextIncludes(prompt, term));
   if (titleHits && promptHits && terms.every(term => searchTextIncludes(title, term) || searchTextIncludes(prompt, term))) return 3;
   if (terms.every(term => searchTextIncludes(prompt, term))) return 4;
-  if (plan.translatedTerms?.size && !terms.every(term => defaultIncludes(defaultFields(entry), term))) return 6;
+  if ((plan.translatedTerms?.size || entry.zh?.length) && !terms.every(term => defaultIncludes(defaultFields(entry), term))) return 6;
   return 5;
 }
 
@@ -812,7 +838,7 @@ function singleTermTier(entry, term, originals) {
   if (at >= 0) return at === 0 ? 1 : 2;
   if (searchTextIncludes(prompt, term)) return 4;
   if (community && searchTextIncludes(community, term)) return 5;
-  if (originals?.some(original => searchTextIncludes(prompt, original))) return 6;
+  if (translationMatch(entry, term, prompt, originals)) return 6;
   return -1;
 }
 
@@ -824,6 +850,10 @@ export async function prepareSearchMatches(entries, plan, codex, signal) {
   const context = { codex, favorites };
   const signature = value => JSON.stringify([value.positiveTerms, value.filterValues, [...(value.translatedTerms || [])]]);
   const expected = signature(plan);
+  const watched = plan.positiveTerms.some(t => SEARCH_HAN.test(t)) ? new Map() : null;
+  const trackTranslation = entry => {
+    if (watched && entry.communityId) watched.set(entry, entry.zh);
+  };
   const ranked = codex.view === 'site-search' && plan.positiveTerms.length > 0;
   const buckets = Array.from({ length: ranked ? 7 : 1 }, () => []);
   const term = ranked && plan.positiveTerms.length === 1 && plan.text === plan.positiveTerms[0]
@@ -831,18 +861,21 @@ export async function prepareSearchMatches(entries, plan, codex, signal) {
   if (term && !term.includes('\n')) {
     const originals = plan.translatedTerms?.get(term);
     await inBatches(entries, entry => {
+      trackTranslation(entry);
       const tier = singleTermTier(entry, term, originals);
       if (tier < 0 || plan.filters.some(filter => !matchesFilter(entry, filter, context))) return;
       buckets[tier].push(entry);
     }, signal);
   } else {
     await inBatches(entries, entry => {
+      trackTranslation(entry);
       if (matchSearchPlan(entry, plan, context)) buckets[ranked ? searchRelevanceTier(entry, plan) : 0].push(entry);
     }, signal);
   }
   const result = { list: ranked ? [].concat(...buckets) : buckets[0], ranked };
   return (visible, next) => {
     if (visible !== entries || next.hasErrors || signature(next) !== expected) return null;
+    if (watched) for (const [entry, rows] of watched) if (entry.zh !== rows) return null;
     if (favorites && (favorites.size !== state.favs.size || [...favorites].some(key => !state.favs.has(key)))) return null;
     return result;
   };
@@ -895,8 +928,19 @@ export function currentHighlightTerms() {
   return state.searchPlan?.highlightTerms || [];
 }
 
-export function currentPromptHighlightTerms() {
-  return state.searchPlan?.promptHighlightTerms || currentHighlightTerms();
+export function currentPromptHighlightTerms(entry, image) {
+  const terms = state.searchPlan?.promptHighlightTerms || currentHighlightTerms();
+  if (!entry?.zh || !terms.length) return terms;
+  const extra = new Set(terms);
+  for (const term of state.searchPlan?.positiveTerms || []) {
+    for (const hit of localTranslation(entry, term) || []) {
+      if (image != null && !hit.images.includes(image)) continue;
+      const source = communityPromptText(entry, image ?? hit.images[0], hit.slot);
+      const raw = Array.from(source).slice(hit.start, hit.end).join('');
+      if (raw) extra.add(raw);
+    }
+  }
+  return [...extra];
 }
 
 export function hiddenSearchMatch(entry, terms = currentHighlightTerms()) {

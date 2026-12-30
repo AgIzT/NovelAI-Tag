@@ -1,9 +1,8 @@
 import { fetchDataJsonResult, getDataSource } from '../data-source.js';
-import { normalizeSearchMatchText } from './search.js';
+import { normalizeSearchMatchText, SEARCH_HAN } from './search.js';
 import { recordSiteEvent } from './site-analytics.js';
 
 const ROOT = 'tag_zh/search-v1';
-const HAN = /[\u3005\u3007\u3400-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]/u;
 const BUCKETS = 64;
 const DOWNLOAD_MS = 8000;
 const QUEUE_MS = 12000;
@@ -113,7 +112,7 @@ function loadBucket(bucket, source) {
 
 export function prepareSearchZh(plan, { retry = false, inputAt = 0 } = {}) {
   if (plan.hasErrors) return null;
-  const chinese = plan.positiveTerms.filter(term => HAN.test(term));
+  const chinese = plan.positiveTerms.filter(term => SEARCH_HAN.test(term));
   if (!chinese.length) return null;
   const source = getDataSource();
   if (source.release !== cachedRelease) {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { aiEnv, tokens, directory } from './ai-test-env.mjs';
 import { aiDigest } from '../functions/_ai-models.js';
+import { createCommunitySource } from '../site/assets/app/community-codex.js';
 import { indexWork, publicWork } from '../functions/_zh-source.js';
 import { normalizeCommunityRecord, rebuildCommunity } from '../functions/_lib.js';
 import { writeRecord, readRecord } from '../functions/_store.js';
@@ -8,6 +9,8 @@ import { readPublicSync } from '../functions/_community-public-sync.js';
 import { writeNsfwZoneSettings } from '../functions/_community-hub.js';
 import { segmentPrompt, checkTranslations, sourceKey, SEGMENT_VERSION } from '../functions/_zh-prompts.js';
 import { onRequestGet } from '../functions/api/community-zh.js';
+import { onRequestGet as publicList } from '../functions/api/community.js';
+import { nextGap } from '../functions/_zh-gaps.js';
 
 const text='night, 1.2::rain::, As the last train pulls away, a woman opens a red umbrella. Its reflection ripples in a puddle.';
 const split=segmentPrompt(text);
@@ -52,7 +55,12 @@ assert.deepEqual(slices('The cup rests on a shelf, not touching the wall, the wi
 assert.deepEqual(slices('A bird watches the waves (quiet, silver), then turns away.').map(x=>x[0]),['sentence']);
 assert.equal(slices('The road is empty.\nShe looks away.').length,2);
 assert.equal(slices('The girl in front of the shop wears a striped scarf.\n\nA dog sleeps, eyes closed.').length,2);
-assert.equal(SEGMENT_VERSION,'zh-2');
+assert.equal(SEGMENT_VERSION,'zh-3');
+const qualified='carlotta (wuthering waves)';
+assert.equal(segmentPrompt(qualified,'zh-2')[0].type,'sentence','不重排已存旧稿');
+assert.deepEqual(slices(qualified+', chisa_(wuthering_waves), sky').map(p=>p[0]),['tags','tags','tags']);
+assert.equal(segmentPrompt('ㄱ, ㅏ').length,2);
+assert.equal(segmentPrompt('ㄱ, ㅏ','zh-2').length,0);
 assert.ok(segmentPrompt(clauses[0],'zh-1').length>1);
 assert.notEqual(await sourceKey('safe',{slot:'positive',text}),await sourceKey('safe',{slot:'positive',text},'zh-1'));
 const long='At the station '+('where there are long shadows and cold light '.repeat(160))+'a train arrives.';
@@ -193,9 +201,17 @@ assert.deepEqual([unpriced.price_in,unpriced.price_out,unpriced.charge],[null,nu
 assert.equal(item.fields[0].attempts[0].reported_model,'gemini-demo-returned');
 assert.equal(item.fields[0].attempts[0].charge,54);
 assert.equal(item.fields[0].attempts[0].elapsed,212);
+const catalog=async(view='public')=>(await publicList({env,request:new Request('https://example.test/api/community?view='+view)})).json();
+const publicBefore=await catalog(),publishedRow=publicBefore.entries.find(e=>e.id===id);
+assert.ok(publishedRow.zh.some(([images,slot,parts])=>images.includes(0)&&slot==='positive'&&parts.some(p=>p[4]==='中文0')));
+assert.equal(publicBefore.metaStamp,(await catalog('meta')).metaStamp);
+assert.ok(!/private|attemptId|lease/.test(JSON.stringify(publishedRow.zh)));
 const fix={...patchFor(item,item.fields[0]),items:[{i:0,zh:'人工校对'},{i:1,zh:'中文1'}]};
 await checked(site('correct',fix));
 assert.equal((await show()).fields[0].parts[0].zh,'人工校对');
+const afterCorrection=await catalog();
+assert.notEqual(afterCorrection.metaStamp,publicBefore.metaStamp);
+assert.ok(JSON.stringify(afterCorrection.entries.find(e=>e.id===id).zh).includes('人工校对'));
 assert.deepEqual((await show()).fields[0].parts.map(p=>p.via),['m','a']);
 assert.equal((await site('correct',{...fix,opId:op()})).status,409);
 const locked=await image();
@@ -207,6 +223,7 @@ assert.equal((await show()).fields[0].parts[0].zh,'人工校对');
 await save(id,'approved',{prompt:'The rain stopped.'});
 await checked(scan());
 assert.equal((await show()).fields.some(f=>f.slot==='positive'),false);
+assert.ok(!JSON.stringify((await catalog()).entries.find(e=>e.id===id)).includes('人工校对'));
 const changed=await claim();
 assert.equal(changed.text,'The rain stopped.');
 assert.notEqual(changed.reuseScope,job.reuseScope);
@@ -227,6 +244,31 @@ assert.equal(restricted.external,false);
 await save(id,'hidden',{withdrawnAt:Date.now()},false);
 assert.equal((await submit(restricted)).status,409);
 assert.equal((await show()).fields.length,0);
+// 合法子组可分别结算。相同拒答批次、已隔离的同一单项和跨渠道重投均不允许。
+const isolated=op();
+await configure({mode:'auto',external:true,dailyCap:500000});
+await save(isolated,'approved',{...fixture,prompt:'olive, cherry, lychee',firstPublishedAt:Date.now()+1000});
+await checked(scan());
+const group=await claim();
+assert.equal(group.units.length,3);
+const fragment=(units)=>({...attempt(group,20),units});
+async function subcall(units,code){
+  const body=fragment(units);
+  assert.ok((await checked(call('dispatch',body))).granted);
+  await checked(call('settle',{...body,code,input:1,output:1,charge:9,elapsed:5}));
+}
+await subcall([0,1,2],'refused');
+assert.equal((await call('dispatch',fragment([0,1,2]))).status,409);
+assert.equal((await call('dispatch',{...fragment([0]),modelId:'tokens',model:'gemini-unpriced',reserved:0,rates:null})).status,409);
+await subcall([0],'ok');
+await subcall([1,2],'refused');
+await subcall([1],'refused');
+assert.equal((await call('dispatch',fragment([1]))).status,409);
+await subcall([2],'ok');
+await checked(submit(group,{reason:'refused',omitted:[1],items:[{i:0,via:'a',zh:'橄榄'},{i:2,via:'a',zh:'荔枝'}]}));
+assert.deepEqual((await show(isolated)).fields[0].parts.map(p=>p.i),[0,2]);
+const doneGroup=await image(isolated);
+assert.equal((await site('estimate',{scope:'work',work:isolated,entryVersion:doneGroup.revision,image:0})).estimate.size,0);
 // 词库试译后可另开明确授权的补译批次。已锁定及已发布的其它来源不重新排队。
 await configure({mode:'preview',external:false});
 const missing=crypto.randomUUID();
@@ -356,7 +398,8 @@ await checked(site('correct',{...priorRef,items:[{i:0,zh:'人工首项'},...oldP
 const oldPublished=(await show(priorWork)).fields[0];
 assert.equal(oldPublished.segment,'zh-1');
 assert.equal(oldPublished.parts.at(-1).zh,oldParts.at(-1).zh);
-assert.equal((await image(priorWork)).fields[0].locked,true);
+assert.equal((await image(priorWork)).fields[0].pinned,1,'保留人工处理的编号，其他短词仍可单独更新');
+assert.equal((await image(priorWork)).fields[0].parts[0].kept,'manual');
 await save(priorWork,'approved',{prompt:clauses[1]});
 assert.equal((await show(priorWork)).fields.length,0);
 assert.equal((await image(priorWork)).fields[0].segment,SEGMENT_VERSION);
@@ -375,6 +418,246 @@ await indexWork(env,await publicWork(env,held),future,'new',Date.now());
 assert.equal(db.rows('SELECT COUNT(*) n FROM zh_jobs WHERE work=?',held)[0].n,1,'实际修改仍可入队');
 await configure({show:false});
 assert.equal((await show(legacy)).fields.length,0);
+assert.ok((await catalog()).entries.every(e=>!e.zh));
 db.rows("UPDATE store_settings SET value='freeze'");
 assert.equal((await call('claim')).status,409);
-console.log('Community translation eligibility, version gates, billing, corrections, leases and multi-image reads: PASS');
+// 1000 不是截断点。冻结清单之后改稿不会扩大发送范围，再扫仅保留尚缺编号。
+{
+  const x=await aiEnv();
+  const gap=(action,body)=>checked(x.admin('translations/'+action,body));
+  const ids=[];
+  for(let i=0;i<1005;i++){
+    const work='aaaaaaaa-1111-4111-8111-'+String(i).padStart(12,'0');
+    ids.push(work);
+    const record=normalizeCommunityRecord({...fixture,id:work,prompt:'pear, plum'},'approved');
+    await writeRecord(x.env,'community',work,null,{status:'approved',record});
+  }
+  await rebuildCommunity(x.env);
+  const scope={opId:op(),scope:'all',cap:500000,mode:'auto',confirm:true};
+  let e,seen=0;
+  for(let page=0;page<50;page++){
+    e=(await gap('estimate',{...scope,page})).estimate;
+    seen+=e.items.length;
+    if(!e.more)break;
+  }
+  assert.deepEqual([e.more,e.checked,e.size,e.units,seen],[false,1005,1005,2010,2010]);
+  assert.equal(x.db.rows('SELECT count(*) n FROM zh_jobs')[0].n,0);
+  assert.equal((await x.admin('translations/start',{...scope,digest:'invalid'})).status,409);
+  const start={...scope,digest:e.digest};
+  await gap('start',start);await gap('start',start);
+  assert.equal((await nextGap(x.db,{id:scope.opId,position:1004}))[0],ids[1004]);
+  const run=(path,body)=>checked(x.runner('translate',path,body));
+  await run('scan',{dictionary:'demo'});
+  const first=(await run('claim',{})).job;
+  await run('result',{...first,opId:op(),dictionary:'demo',reason:'format',items:[{i:0,zh:'梨',via:'d'}]});
+  await gap('pause',{opId:op(),id:scope.opId,revision:1});
+  await gap('finish',{opId:op(),id:scope.opId,revision:2});
+  const second={...scope,opId:op()};
+  const page=(await gap('estimate',second)).estimate;
+  assert.equal(page.items[0],'plum');
+  assert.equal(page.items.length,47);
+  let tail=page;
+  for(let i=1;tail.more;i++)tail=(await gap('estimate',{...second,page:i})).estimate;
+  await gap('start',{...second,digest:tail.digest});
+  await run('scan',{dictionary:'demo'});
+  const again=(await run('claim',{})).job;
+  assert.deepEqual(again.units.map(u=>u.i),[1]);
+  await run('result',{...again,opId:op(),dictionary:'demo',reason:'',items:[{i:1,zh:'梅',via:'d'}]});
+  assert.deepEqual(JSON.parse(x.db.rows('SELECT published FROM zh_jobs WHERE id=?',again.id)[0].published).map(t=>t.zh),['梨','梅']);
+}
+// 分区临时关闭时改标题。重新开放只要求显示原来的公开译文，不能排队重翻。
+{
+  const x = await aiEnv();
+  const run = (path, input={}) => checked(x.runner('translate',path,input));
+  const site = (path, input) => checked(x.admin('translations'+path,input));
+  const settings = (await site('')).settings;
+  await site('/settings',{...settings,mode:'auto',show:true,opId:op(),expectedVersion:settings.version,confirm:true});
+  const id = op();
+  async function publishTitle(title) {
+    const old = await readRecord(x.env,'community',id);
+    const record = normalizeCommunityRecord({...fixture,id,title,nsfw:true,prompt:'night',firstPublishedAt:Date.now()+2000},'approved');
+    await writeRecord(x.env,'community',id,old,{status:'approved',record});
+    await rebuildCommunity(x.env);
+  }
+  const visible = async () => (await (await publicList({env:x.env,request:new Request('https://example.test/api/community?view=public')})).json()).entries.find(e=>e.id===id)?.zh;
+  await writeNsfwZoneSettings(x.env.STRINGS_BUCKET,true);
+  await publishTitle('first');
+  const scan = () => run('scan',{dictionary:'demo'});
+  await scan();
+  const j = (await run('claim')).job;
+  await run('result',{...j,opId:op(),dictionary:'demo',reason:'',items:[{i:0,zh:'夜晚',via:'d'}]});
+  const original = await visible();
+  assert.ok(original);
+  await writeNsfwZoneSettings(x.env.STRINGS_BUCKET,false);
+  await publishTitle('edited');
+  await scan();
+  assert.equal(await visible(),undefined);
+  await writeNsfwZoneSettings(x.env.STRINGS_BUCKET,true);
+  await scan();await scan();
+  assert.deepEqual(await visible(),original,'分区重新启用应从已发布记录恢复');
+  assert.equal((await run('claim')).job,null);
+}
+// 发布部分试译不能把缺项标成已完成，换词表也不应提前放出候选。
+{
+  const x=await aiEnv(), id=op(), env=x.env;
+  const site=(path='',data)=>checked(x.admin('translations'+path,data));
+  const run=(path,data={})=>checked(x.runner('translate',path,data));
+  const {settings}=await site();
+  await site('/settings',{...settings,expectedVersion:settings.version,mode:'preview',confirm:true,opId:op()});
+  const record=normalizeCommunityRecord({...fixture,id,prompt:'plum, peach',firstPublishedAt:Date.now()+5000},'approved');
+  await writeRecord(env,'community',id,null,{status:'approved',record});
+  await rebuildCommunity(env);
+  const image=async()=> (await site('/image?id='+id+'&image=0')).item;
+  await run('scan',{dictionary:'first',lookup:true});
+  const job=(await run('claim')).job;
+  await run('result',{...job,opId:op(),dictionary:'first',reason:'format',items:[{i:0,via:'d',zh:'梅'}]});
+  assert.equal((await run('scan',{dictionary:'next',lookup:true})).lookup,undefined);
+  const draft=await image();
+  assert.equal(draft.fields[0].preview,true);
+  await site('/release',patchFor(draft,draft.fields[0],id));
+  const published=(await image()).fields[0];
+  assert.equal(published.preview,false);
+  assert.equal(published.state,'partial');
+  const estimate=(await site('/estimate',{scope:'all',opId:op()})).estimate;
+  assert.deepEqual(estimate.items,['peach']);
+  assert.equal((await run('claim')).job,null);
+}
+// 并发领取不能重复派发。终止后保留未发栏位供下次显式补缺，词库切换不唤醒旧任务。
+{
+  const x=await aiEnv(),env=x.env;
+  const api=(p='',body)=>checked(x.admin('translations'+p,body));
+  const svc=(p,body={})=>checked(x.runner('translate',p,body));
+  await checked(x.sync('translate',{runtime:{concurrency:24}}));
+  const info=await api();
+  assert.equal(info.runtime.concurrency,24);
+  await api('/settings',{...info.settings,mode:'auto',expectedVersion:info.settings.version,confirm:true,opId:op()});
+  for(let i=0;i<31;i++){
+    const work='bbbbbbbb-0111-4111-8111-'+String(i).padStart(12,'0');
+    const record=normalizeCommunityRecord({...fixture,id:work,prompt:'pear, plum',firstPublishedAt:Date.now()-300000},'approved');
+    await writeRecord(env,'community',work,null,{status:'approved',record});
+  }
+  await rebuildCommunity(env);
+  const scope={opId:op(),scope:'all',mode:'auto',cap:500000,confirm:true};
+  let e;
+  for(let page=0;!e||e.more;page++)e=(await api('/estimate',{...scope,page})).estimate;
+  assert.equal(e.size,31);
+  await api('/start',{...scope,digest:e.digest});
+  const scan=(dictionary='old')=>svc('scan',{capacity:24,dictionary,lookup:true});
+  assert.equal((await x.runner('translate','scan',{capacity:25,dictionary:'old'})).status,400);
+  let scanned;
+  for(let i=0;i<8;i++)scanned=await scan();
+  assert.equal(scanned.available,24);
+  const running=(await Promise.all(Array.from({length:24},()=>svc('claim')))).map(t=>t.job);
+  assert.equal(new Set(running.map(j=>j.id)).size,24);
+  assert.equal(new Set(running.map(j=>j.lease)).size,24);
+  assert.equal((await scan()).available,7);
+  await api('/pause',{id:scope.opId,opId:op(),revision:1});
+  assert.equal((await scan()).available,0);
+  assert.equal((await svc('claim')).job,null);
+  for(const j of running)await svc('result',{...j,items:[{i:0,via:'d',zh:'梨'},{i:1,via:'d',zh:'梅'}],opId:op(),dictionary:'old',reason:''});
+  await api('/finish',{id:scope.opId,opId:op(),revision:2});
+  const stopped=await api();
+  assert.equal(stopped.batches[0].cancelled,7);
+  assert.equal(stopped.cancelled,7);
+  // 旧一次刷新已被另一个写回者清空，慢到的旧标记不能再匹配新一次。
+  const pending=idsForRefresh();
+  function idsForRefresh(){
+    const row=x.db.rows("SELECT work FROM zh_jobs WHERE published IS NOT NULL LIMIT 1")[0];
+    x.db.rows("INSERT OR IGNORE INTO zh_refresh(work) VALUES (?)",row.work);
+    return x.db.rows("SELECT * FROM zh_refresh WHERE work=?",row.work)[0];
+  }
+  x.db.rows("DELETE FROM zh_refresh WHERE work=?",pending.work);
+  const newer=idsForRefresh();
+  assert.equal(newer.work,pending.work);
+  assert.notEqual(newer.generation,pending.generation);
+  x.db.rows("DELETE FROM zh_refresh WHERE work=? AND generation=?",pending.work,pending.generation);
+  assert.equal(x.db.rows("SELECT generation FROM zh_refresh WHERE work=?",pending.work)[0].generation,newer.generation);
+  const looked=new Set();
+  for(let i=0;i<33;i++){
+    const {available,lookup}=await scan('new');
+    assert.equal(available,0,'升级时不自动补译');
+    if(lookup){
+      assert.ok(running.some(j=>j.id===lookup.id));
+      looked.add(lookup.id);
+      await svc('lookup',{...lookup,items:[]});
+    }
+  }
+  assert.equal(looked.size,24);
+  assert.equal((await svc('claim')).job,null);
+  assert.equal(x.db.rows("SELECT COUNT(*) AS n FROM zh_jobs WHERE reason='cancelled' AND published IS NULL AND recheck=''")[0].n,7);
+  const next={...scope,opId:op()};
+  let gaps;
+  for(let page=0;!gaps||gaps.more;page++)gaps=(await api('/estimate',{...next,page})).estimate;
+  assert.equal(gaps.size,7);
+  assert.equal(gaps.units,14);
+  assert.equal(x.db.rows('SELECT COUNT(*) AS n FROM zh_attempts')[0].n,0);
+}
+// 只锁定人工修改和主动清空的位置。未曾填过的词仍可补缺。
+{
+  const x=await aiEnv(), id=op(), env=x.env;
+  const site=(path='',data)=>checked(x.admin('translations'+path,data));
+  const run=(path,data={})=>checked(x.runner('translate',path,data));
+  const scan=(dictionary='first')=>run('scan',{dictionary,lookup:true});
+  const state=await site();
+  const settings=(await site('/settings',{...state.settings,expectedVersion:state.settings.version,mode:'auto',confirm:true,opId:op()})).settings;
+  const record=normalizeCommunityRecord({...fixture,id,prompt:'pear, plum, lime, peach, apple',firstPublishedAt:Date.now()+5000},'approved');
+  await writeRecord(env,'community',id,null,{status:'approved',record});await rebuildCommunity(env);
+  const image=async()=> (await site('/image?id='+id+'&image=0')).item;
+  const ref=async()=>{const a=await image();return {...patchFor(a,a.fields[0],id),scopeVersion:settings.version}};
+  const view=async()=> (await image()).fields[0];
+  await scan();
+  const job=(await run('claim')).job;
+  await run('result',{...job,opId:op(),dictionary:'first',reason:'format',omitted:[3],
+    items:[{i:0,via:'a',zh:'旧名'},{i:1,via:'d',zh:'梅'},{i:4,via:'a',zh:'苹果'}]});
+  const calls=[];
+  const source=createCommunitySource({storage:null,fetcher:async(url,options)=>{
+    const view=new URL(url).searchParams.get('view');
+    calls.push(view);
+    if(view==='my-likes')return Response.json({available:true,hasActor:false,ids:[]});
+    return publicList({env,request:new Request(url,options)});
+  }});
+  const initial=await source.load();
+  calls.length=0;
+  await site('/correct',{...await ref(),items:[{i:0,zh:'人工梨'},{i:4,zh:'苹果'}]});
+  const updated=await source.load({checkMeta:true});
+  assert.deepEqual(calls,['meta'],'同一份原文只读变化的译文');
+  assert.equal(initial.entries[0].zh[0][2][0][4],'旧名');
+  assert.equal(updated.entries[0].zh[0][2][0][4],'人工梨');
+  assert.equal(updated.entries[0].zh[0][2][1][4],'','主动清空保留一个不显示的位置');
+  assert.equal(updated.communityContentStamp,initial.communityContentStamp);
+  assert.notEqual(updated.communityStamp,initial.communityStamp);
+  const plan={scope:'all',opId:op(),mode:'auto',confirm:true,cap:500000};
+  const estimate=(await site('/estimate',plan)).estimate;
+  assert.deepEqual(estimate.items,['lime'],'锁定已改词、留空词和明确排除项，剩下的照常补');
+  await site('/start',{...plan,digest:estimate.digest});await scan();
+  const supplement=(await run('claim')).job;
+  assert.deepEqual(supplement.units.map(u=>u.i),[2]);
+  await run('result',{...supplement,opId:op(),dictionary:'first',reason:'',items:[{i:2,via:'a',zh:'青柠'}]});
+  await scan();
+  assert.deepEqual((await view()).parts.map(p=>p.zh),['人工梨',undefined,'青柠',undefined,'苹果']);
+  const refresh=(await scan('next')).lookup;
+  assert.ok(refresh);
+  assert.deepEqual(refresh.units.map(u=>u.i),[2,3,4]);
+  const change={...refresh,items:[{i:2,via:'m',zh:'青柠檬'},{i:3,via:'d',zh:'桃'}]};
+  assert.equal((await x.runner('translate','lookup',{...change,items:[{i:0,via:'m',zh:'不可覆盖'}]})).status,400);
+  await run('lookup',change);
+  assert.equal((await run('claim')).job,null,'换词库不派发模型任务');
+  assert.deepEqual((await view()).parts.map(p=>p.zh),['人工梨',undefined,'青柠檬','桃','苹果']);
+  assert.equal((await scan('next')).lookup,undefined);
+  assert.equal((await view()).dictionary,'next');
+  assert.equal((await view()).rechecking,false);
+  const corrected=(await view()).parts.filter(v=>v.zh).map(({i,zh})=>({i,zh:i===0?'梨子':zh}));
+  await site('/correct',{...await ref(),items:corrected});
+  assert.equal((await view()).parts[3].kept,'excluded','校对其它词时不能撤销由词库补回的单项拒答记录');
+  await site('/retry',await ref());
+  const explicit=(await run('claim')).job;
+  assert.deepEqual(explicit.units.map(u=>u.i),[2,4],'即使查到新释义，已排除的编号也不提交给模型');
+  assert.equal(explicit.reuseScope,null);
+  await run('result',{...explicit,opId:op(),dictionary:'next',reason:'format',items:[{i:4,via:'a',zh:'红苹果'}]});
+  assert.deepEqual((await view()).parts.map(p=>p.zh),['梨子',undefined,'青柠檬','桃','红苹果']);
+  await site('/settings',{...settings,show:false,opId:op(),confirm:true,expectedVersion:settings.version});
+  const disabled=await source.load({checkMeta:true});
+  assert.equal(disabled.entries[0].zh,undefined);
+  assert.deepEqual(calls,['meta','meta'],'只关展示无需重取全部稿件');
+}
+console.log('Community translation: billing, recovery, auto display, frozen 1005-work scan, missing-only retry: PASS');

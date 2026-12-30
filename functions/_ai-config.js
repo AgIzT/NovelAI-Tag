@@ -135,7 +135,8 @@ export function parseConfig(value, channels) {
   const order = {};
   for (const purpose of TASKS) {
     const allowed = models.filter(m => supports(channels.find(c => c.id === m.channel), m, purpose)).map(m => m.id);
-    order[purpose] = subset(value.order[purpose], allowed, 12);
+    // 管理员只维护绘集翻译一行。兼容执行器的两个用途编号，校验和下发同一份可见顺序。
+    order[purpose] = subset(value.order[purpose === 'tags' ? 'sentence' : purpose], allowed, 12);
   }
   const prices=value.prices===undefined?[]:value.prices;
   ensure(Array.isArray(prices) && prices.length<=models.length,'翻译单价清单无效');

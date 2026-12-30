@@ -13,7 +13,7 @@ export function directory(role='review') {
     pool:'B',family:'gpt',seed:{code:'gpt-demo',effort:'high'},scopes:['review','adult','edit'],defaults:['review','adult','edit']}]:[])];
 }
 export async function aiEnv(...extra) {
-  const env={ COMMUNITY_DB:storeDb('d1',await readMigrations('0010_admin_ops.sql','0013_community_public_sync.sql','0014_ai_models.sql',...new Set(['0016_community_zh.sql',...extra]))),
+  const env={ COMMUNITY_DB:storeDb('d1',await readMigrations('0010_admin_ops.sql','0013_community_public_sync.sql','0014_ai_models.sql',...new Set(['0016_community_zh.sql','0017_zh_gaps.sql',...extra]))),
     ADMIN_TOKEN:tokens.admin, COMMUNITY_MODERATOR_TOKEN:tokens.review,COMMUNITY_TRANSLATOR_TOKEN:tokens.translate,
     STRINGS_BUCKET:new MemoryR2(), STRINGS_PUBLIC_BASE:'https://cdn.example.test' };
   async function call(path,input,token,api=admin) {
