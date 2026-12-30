@@ -131,25 +131,42 @@ async function checkSharedChannels(){
   assert.equal(got.spec.channel,mirror.id);
   assert.equal(got.spec.id,member.id);
   assert.ok((await x.runner('translate','probe-result',{id:got.id,lease:got.lease,actual:member.code,code:'ok',elapsed:155})).ok);
-  const noPrice=[base,{...mirror,priced:[]}];
+  const noPrice=[base,{...mirror,priced:[],quotes:[]}];
   assert.equal((await x.sync('translate',{directory:noPrice})).status,200);
-  assert.equal((await commit()).status,409,'固定样例通过后仍须登记翻译单价');
+  const inactive=await commit();
+  assert.equal(inactive.status,200,'未计价也能保存排序');
+  const filtered=(await x.sync('translate',{directory:noPrice})).candidate;
+  assert.deepEqual(filtered.config.order.sentence,[base.id],'作品跳过未计价型号');
+  assert.equal((await x.admin('models/cancel',{opId:inactive.operation.opId})).status,200);
+  const price={channel:mirror.id,revision:mirror.revision,code:member.code,rates:[1.3,5.8]};
+  for(const bad of [{rates:[1]},{rates:[0,2]},{rates:[1,1001]},{code:'other'},{revision:'old'},{channel:src.id}]){
+    copy.prices=[{...price,...bad}];
+    assert.ok([400,409].includes((await commit()).status));
+  }
+  copy.prices=[price,price];
+  assert.equal((await commit()).status,400);
+  copy.prices=[price];
   assert.ok((await probe('tags',state.catalog.translate)).ok);
   const testOnly=(await x.sync('translate',{directory:noPrice,canProbe:true})).probe;
   assert.equal(testOnly.spec.channel,mirror.id);
   assert.ok((await x.runner('translate','probe-result',{id:testOnly.id,lease:testOnly.lease,code:'network',elapsed:15})).ok);
-  await x.sync('translate',{directory:both});
   copy.order.tags.push(member.id);
   assert.equal((await commit()).status,409,'TAG 与句译测试凭据不可串用');
   copy.order.tags.pop();
   const op=await commit();
   assert.deepEqual(op.operation.required,['translate']);
-  const ticket=(await x.sync('translate',{directory:both})).candidate;
+  const ticket=(await x.sync('translate',{directory:noPrice})).candidate;
   assert.equal(ticket.config.models.find(m=>m.id===member.id).channel,mirror.id);
+  assert.deepEqual(ticket.config.models.find(m=>m.id===member.id).rates,price.rates);
+  assert.equal(ticket.config.order.sentence[0],member.id);
   assert.equal(ticket.config.models.some(m=>m.channel.startsWith('review-')),false);
   assert.ok((await x.runner('translate','prepare',{version:ticket.version,opId:ticket.opId,catalog:ticket.catalog,accept:true})).live);
   const applied=await get();
   assert.deepEqual(applied.config,copy);
+  const change=await x.admin('models/apply',{config:{...copy,prices:[{...price,rates:[2,3]}]},
+    opId:crypto.randomUUID(),expectedVersion:applied.version,catalog:applied.catalog});
+  assert.deepEqual(change.operation.required,['translate'],'仅改翻译单价无需重新加载审核');
+  assert.equal((await x.admin('models/cancel',{opId:change.operation.opId})).status,200);
   assert.equal((await x.sync('review')).candidate,null);
   const changed=directory();
   changed[1].revision='new';
@@ -157,6 +174,7 @@ async function checkSharedChannels(){
   const stale=await x.sync('translate',{directory:both,applied:ticket.version});
   assert.notEqual(stale.active.catalog,stale.catalog,'审核渠道换密钥即撤销旧翻译绑定');
   assert.equal((await get()).channels.find(c=>c.id===src.id).translation,undefined);
+  assert.equal((await get()).config.prices,undefined,'旧报价不能带到新凭据');
 }
 
 async function checkedDrift(){

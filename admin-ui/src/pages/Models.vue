@@ -5,6 +5,7 @@ import { when } from '../ui.js';
 import Icon from '../shared/Icon.vue';
 import ModelDialog from './ModelDialog.vue';
 import ModelTest from './ModelTest.vue';
+import ModelPrice from './ModelPrice.vue';
 import {
   modules, purposes, roles, eligible, serviceFor, states, failure, effortNames, model, channel, usage, ready,
   evidence, testLabel, edit, move, open, refresh, canUse, blockedReason, rateMissing,
@@ -19,8 +20,7 @@ const order=computed(()=>draft.value.order[current.value]||[]);
 const others=computed(()=>draft.value.models.filter(m=>!order.value.includes(m.id)));
 const available=computed(()=>others.value.filter(m=>eligible(m,current.value)));
 const excluded=computed(()=>others.value.filter(m=>!eligible(m,current.value)));
-const missingPrices=computed(()=>draft.value.models.filter(m=>['tags','sentence'].some(k=>
-  draft.value.order[k].includes(m.id) && rateMissing(m,k))));
+const translating=computed(()=>serviceFor(current.value)==='translate');
 const rows=computed(()=>all.value?draft.value.models:available.value);
 const locked=computed(()=>s.value.busy || !!data.value.pending || s.value.stale || !!s.value.uncertain);
 const service=role=>data.value.nodes.find(n=>n.role===role);
@@ -39,6 +39,11 @@ const providerName=m=>channel(m.channel)?.name||'原渠道已移除';
 const subtitle=m=>[providerName(m)!==m.label?providerName(m):'',m.code!==m.label?m.code:'',m.effort!=='default'?'思考强度 '+effortNames[m.effort]:''].filter(Boolean).join(' · ');
 const taskHint=computed(()=>{
   if(all.value)return '在这里编辑型号、测试或停用模型。';
+  if(translating.value && order.value.some(id=>rateMissing(model(id),current.value))){
+    const next=order.value.find(id=>!blockedReason(model(id),current.value));
+    return next?'未设单价的模型会跳过，作品翻译先用「'+model(next).label+'」。':
+      '可以保存这个顺序。设好至少一个模型的单价后，才能用模型翻译作品。';
+  }
   return order.value.length>1?'首选不可用时，按顺序尝试备用模型。':
     order.value.length?'当前只使用这一个模型。':'从下方选择一个模型作为首选。';
 });
@@ -80,10 +85,9 @@ function needsCheck(m){
       <div v-else-if="last && ['expired','rejected'].includes(last.state)" class="note amber">v{{ last.version }} {{ last.note || states[last.state] }}，原配置未变。</div>
       <div v-if="S.modelDirty || s.stale" class="mm-draft mm-bar" role="status">
         <strong>{{ s.stale?'设置已在其他地方改动，请重新读取':'有未保存的更改' }}</strong>
-        <span v-if="missingPrices.length" class="mm-hint">请先在本机「管理模型渠道」的「管理翻译渠道」里为{{ missingPrices.map(m=>m.label).join('、') }}登记单价，或从翻译顺序移出。</span>
         <div class="mm-actions">
           <button class="btn sm ghost" :disabled="s.busy" @click="open('discard')">{{ s.stale?'放弃草稿并刷新':'撤销更改' }}</button>
-          <button class="btn primary" :disabled="locked || !!missingPrices.length" @click="openApply()">保存更改</button>
+          <button class="btn primary" :disabled="locked" @click="openApply()">保存更改</button>
         </div>
       </div>
       <div class="mm-layout">
@@ -106,6 +110,7 @@ function needsCheck(m){
                 <small v-if="!all && !order.length && !available.length">暂无可用模型</small>
               </div>
               <p class="mm-note">{{ taskHint }}</p>
+              <p v-if="translating" class="mm-note">单价用于控制作品翻译预算。测试和保存顺序都可以先不填。</p>
               <p v-if="!data.demo" class="mm-note">测试只发一次固定样例，可能产生费用。</p>
             </header>
             <template v-if="!all">
@@ -119,6 +124,7 @@ function needsCheck(m){
                       <span v-else-if="needsCheck(model(id))" class="mm-hint">需测试</span>
                     </div>
                     <small>{{ subtitle(model(id)) }}</small>
+                    <ModelPrice v-if="translating" :item="model(id)" :locked="locked"/>
                   </div>
                   <div class="mm-actions mm-controls">
                     <ModelTest :item="model(id)" :task="current" :locked="locked" :key="current+id"/>
@@ -137,8 +143,8 @@ function needsCheck(m){
             <div class="mm-row mm-choice" v-for="m in rows" :key="m.id" :data-model="m.id">
               <div class="mm-identity">
                 <strong>{{ m.label }}</strong> <span v-if="!m.enabled" class="chip">已停用</span>
-                <span v-if="!all && rateMissing(m,current)" class="mm-hint">可测试，保存顺序前需填单价</span>
                 <small>{{ subtitle(m) }}</small>
+                <ModelPrice v-if="all || translating" :item="m" :locked="locked"/>
                 <small v-if="all">{{ usage(m.id).map(k=>modules[k][0]).join(' · ') || '暂未使用' }}</small>
               </div>
               <div class="mm-actions mm-controls">

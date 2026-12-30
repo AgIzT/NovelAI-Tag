@@ -37,12 +37,17 @@ function setting(code, effort) {
   ensure(EFFORTS.includes(effort), '思考强度不受支持');
   return { code: modelCode(code), effort };
 }
+function validRates(rates) {
+  ensure(Array.isArray(rates) && rates.length===2 && rates.every(n=>Number.isFinite(n) && n>0 && n<=1000),
+    '输入和输出单价都要大于 0，且不超过 1000 美元');
+  return [...rates];
+}
 
 export function directoryFor(role, rows) {
   ensure(Array.isArray(rows) && rows.length <= 24, '渠道清单格式不正确');
   const used = new Set();
   return rows.map(row => {
-    keys(row, ['id','name','revision','pool','scopes','seed','defaults','models','priced','family','policy','linked','compatible']);
+    keys(row, ['id','name','revision','pool','scopes','seed','defaults','models','priced','quotes','family','policy','linked','compatible']);
     const id = identifier(row.id);
     ensure(id.startsWith(role + '-') && !used.has(id), '渠道归属不符或重复');
     used.add(id);
@@ -59,6 +64,14 @@ export function directoryFor(role, rows) {
     const models = [...new Set([seed.code, ...row.models.map(modelCode)])];
     const priced = row.priced===undefined ? null : subset(row.priced,models);
     const extra=compatible?{compatible:true}:{};
+    // 新版翻译服务上报默认价。旧服务只上报已计价的型号，仍可沿用原配置。
+    if(row.quotes!==undefined){
+      ensure(role==='translate' && priced && Array.isArray(row.quotes) && row.quotes.length===priced.length,'渠道报价不完整');
+      extra.quotes=row.quotes.map((q,i)=>{
+        ensure(Array.isArray(q) && q[0]===priced[i],'渠道报价型号不匹配');
+        return [q[0],...validRates(q.slice(1))];
+      });
+    }
     if(row.linked!==undefined){
       const linked=identifier(row.linked);
       ensure(compatible && linked.startsWith('review-') && !used.has(linked) && !defaults.length && priced!==null,
@@ -112,7 +125,7 @@ export function defaultsFor(channels) {
 }
 
 export function parseConfig(value, channels) {
-  keys(value, ['models','order']);
+  keys(value, ['models','order','prices']);
   ensure(Array.isArray(value.models) && value.models.length <= 64, '最多配置 64 个模型');
   const models = value.models.map(m => modelFor(m, channels));
   for (const key of [m => m.id, m => m.label, m => JSON.stringify([m.channel,m.code,m.effort])]) {
@@ -124,7 +137,26 @@ export function parseConfig(value, channels) {
     const allowed = models.filter(m => supports(channels.find(c => c.id === m.channel), m, purpose)).map(m => m.id);
     order[purpose] = subset(value.order[purpose], allowed, 12);
   }
-  return { models, order };
+  const prices=value.prices===undefined?[]:value.prices;
+  ensure(Array.isArray(prices) && prices.length<=models.length,'翻译单价清单无效');
+  const seen=new Set();
+  const normalized=prices.map(p=>{
+    keys(p,['channel','revision','code','rates']);
+    const m=models.find(m=>priceMatches(p,m,channels));
+    ensure(m,'型号或渠道已变化，请重新核对单价',409);
+    const c=channelFor(channels.find(c=>c.id===m.channel),'sentence');
+    ensure(c.quotes,'翻译服务更新后才能保存单价',409);
+    const key=JSON.stringify([c.id,m.code]);
+    ensure(!seen.has(key),'同一渠道的同一型号只能设置一份翻译单价');
+    seen.add(key);
+    return {channel:c.id,revision:c.revision,code:m.code,rates:validRates(p.rates)};
+  });
+  return { models, order, ...(normalized.length?{prices:normalized}:{}) };
+}
+
+function priceMatches(p,m,channels) {
+  const c=channelFor(channels.find(c=>c.id===m.channel),'sentence');
+  return c?.role==='translate' && c.id===p.channel && c.revision===p.revision && p.code===m.code;
 }
 
 // 未接管的服务继续使用它自己上报的顺序。另一个服务迟到或初次上线也能独立导入。
@@ -138,11 +170,20 @@ export function serviceConfig(cfg,role,channels=null) {
   if(role==='translate'){
     const used=new Set(Object.values(part.order).flat());
     for(const m of cfg.models){
-      if(!used.has(m.id) || m.channel.startsWith('translate-'))continue;
-      if(!channels){part.models.push(m);continue;}
-      const peer=channels.find(c=>c.id===m.channel)?.translation;
+      if(!used.has(m.id))continue;
+      const shared=m.channel.startsWith('review-');
+      if(!channels){if(shared)part.models.push(m);continue;}
+      const peer=channelFor(channels.find(c=>c.id===m.channel),'sentence');
       ensure(peer,'该中转尚未开放给翻译或凭据已更新',409);
-      part.models.push({...m,channel:peer.id});
+      const rates=cfg.prices?.find(p=>priceMatches(p,m,channels))?.rates;
+      // 后台保存完整排序。未计价的型号不进入作品调用顺序，也不会发给旧版执行器。
+      if(!rates && peer.priced && !peer.priced.includes(m.code)){
+        for(const k of ROLE_TASKS.translate)part.order[k]=part.order[k].filter(id=>id!==m.id);
+        continue;
+      }
+      const spec={...m,channel:peer.id,...(rates?{rates}:{})};
+      if(shared)part.models.push(spec);
+      else if(rates)part.models[part.models.findIndex(x=>x.id===m.id)]=spec;
     }
   }
   return part;
@@ -160,5 +201,7 @@ export function effectiveConfig(active, channels) {
   for(const m of active?.config.models || []){
     if(used.has(m.id)&&!out.models.some(x=>x.id===m.id))out.models.push(m);
   }
+  const prices=active?.config.prices?.filter(p=>out.models.some(m=>priceMatches(p,m,channels)));
+  if(prices?.length)out.prices=prices;
   return out;
 }

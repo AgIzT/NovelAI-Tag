@@ -31,6 +31,10 @@ function reset(s) {
 
 export function dirty() {
   const s=D.modelManager;
+  if(s.draft.prices){
+    s.draft.prices=s.draft.prices.filter(p=>s.draft.models.some(m=>matches(p,m)));
+    if(!s.draft.prices.length)delete s.draft.prices;
+  }
   S.modelDirty = !same(s.draft,s.base.config);
 }
 
@@ -42,6 +46,14 @@ export function changes(s) {
     if (!old || !same(m,old)) out.push((old?'修改':'新增')+'「'+m.label+'」 · '+m.code+' · '+effortNames[m.effort]+(m.enabled?'':' · 已停用'));
   }
   for(const m of before.models) if(!after.models.some(o=>o.id===m.id))out.push('退役「'+m.label+'」');
+  const seen=new Set();
+  for(const m of after.models){
+    const p=priceInfo(m),old=before.prices?.find(v=>matches(v,m));
+    const key=JSON.stringify([m.channel,m.code]);
+    if(!p || seen.has(key) || same(old?.rates,p.custom))continue;
+    seen.add(key);
+    out.push('「'+p.name+' · '+m.code+'」翻译单价　'+(p.rates?'每百万 token 输入 $'+p.rates[0]+'，输出 $'+p.rates[1]:'清除，翻译时跳过'));
+  }
   for(const key of Object.keys(modules)) {
     const order=after.order[key];
     if(!same(before.order[key],order))out.push(modules[key][0]+'　'+(order.map(id=>model(id)?.label).join(' → ')||'空'));
@@ -120,17 +132,39 @@ export const usage=id=>Object.keys(modules).filter(k=>D.modelManager.draft.order
 export const provider=(c,k)=>serviceFor(k)==='translate'&&c?.role==='review'?c.translation:c;
 export const canUse=(c,k)=>!!provider(c,k)?.scopes.includes(k);
 export const eligible=(m,k)=>m.enabled && canUse(channel(m.channel),k) && !(k==='adult'&&/gemini/i.test(m.code));
-export const rateMissing=(m,k)=>{
-  const c=provider(channel(m.channel),k);
-  return c?.priced && !c.priced.includes(m.code);
+const translation=m=>provider(channel(m.channel),'sentence');
+const matches=(p,m)=>{
+  const c=translation(m);
+  return c && c.id===p.channel && c.revision===p.revision && p.code===m.code;
 };
+export function priceInfo(m){
+  const c=translation(m);
+  if(!c || !c.scopes.some(k=>serviceFor(k)==='translate'))return;
+  const custom=D.modelManager.draft.prices?.find(p=>matches(p,m))?.rates;
+  const base=c.quotes?.find(q=>q[0]===m.code)?.slice(1);
+  return {name:c.name,base,custom,rates:custom||base,editable:!!c.quotes,
+    missing:!!c.priced && !custom && !c.priced.includes(m.code)};
+}
+export const rateMissing=(m,k)=>serviceFor(k)==='translate' && priceInfo(m)?.missing;
+function savePrice(s,d,m){
+  if(!d.amounts || !priceInfo(m)?.editable)return;
+  const c=translation(m), rates=d.amounts.map(Number);
+  const empty=d.amounts.every(v=>String(v).trim()==='');
+  if(!empty && !rates.every(v=>Number.isFinite(v) && v>0 && v<=1000))
+    return '请同时填写输入、输出单价（大于 0 且不超过 1000），或同时留空。';
+  const p=priceInfo(m);
+  if(!empty && same(rates,p.rates))return;
+  const prices=(s.draft.prices||[]).filter(v=>!matches(v,m));
+  if(!empty && !same(rates,p.base))prices.push({channel:c.id,revision:c.revision,code:m.code,rates});
+  s.draft.prices=prices;
+}
 export function blockedReason(m,k){
   const c=channel(m.channel);
   if(!c)return '原渠道已移除';
   if(!m.enabled)return '已停用';
   if(serviceFor(k)==='translate' && c.role==='review' && !c.translation)return '未开放翻译';
   if(!eligible(m,k))return '不支持这项用途';
-  return rateMissing(m,k)?'缺少翻译价格':'';
+  return rateMissing(m,k)?'未设单价，翻译时跳过':'';
 }
 export const ready=(m,k)=>{
   const c=provider(channel(m.channel),k);
@@ -231,7 +265,10 @@ export function confirm() {
   if(s.busy || !d)return;
   d.error='';
   const m=d.form;
-  if(d.kind==='edit') {
+  if(d.kind==='price'){
+    d.error=savePrice(s,d,m);
+    if(d.error)return;
+  } else if(d.kind==='edit') {
     m.label=m.label.trim();
     m.code=m.code.trim();
     if(!/^[\p{L}\p{N} _.+·()（）-]{1,40}$/u.test(m.label) || !/^[A-Za-z0-9][a-zA-Z0-9_.:/@+-]{0,79}$/.test(m.code)
@@ -243,6 +280,8 @@ export function confirm() {
       return d.error='此渠道不支持关联的用途，请先调整顺序。';
     if(d.join&&s.draft.order[d.key].length>=12)return d.error='该用途最多可选 12 个模型。';
     if(channel(m.channel).role==='translate' && !channel(m.channel).compatible && !/^gemini-/i.test(m.code))return d.error='Google 官方渠道只支持 Gemini。';
+    d.error=savePrice(s,d,m);
+    if(d.error)return;
     if(d.existing)Object.assign(model(m.id),m);
     else s.draft.models.push(copy(m));
     if(d.join)s.draft.order[d.key].push(m.id);
@@ -270,7 +309,7 @@ export function confirm() {
     }
     s.draft=restored;
   } else if(d.kind==='calibrate')return post(s,'calibrate',{id:d.item.id,confirm:true});
-  else if(d.kind==='apply')return post(s,'apply',{opId:d.opId,config:s.draft,expectedVersion:s.base.version,catalog:s.base.catalog,takeover:d.takeover||[]});
+  else if(d.kind==='apply')return post(s,'apply',{opId:d.opId,config:{prices:[],...s.draft},expectedVersion:s.base.version,catalog:s.base.catalog,takeover:d.takeover||[]});
   else if(d.kind==='cancel')return post(s,'cancel',{opId:d.id});
   else if(d.kind==='retry')return post(s,s.uncertain.path,s.uncertain.body);
   dirty();s.dialog=null;
