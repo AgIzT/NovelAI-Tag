@@ -522,6 +522,76 @@ assert.equal((await call('claim')).status,409);
   assert.deepEqual(estimate.items,['peach']);
   assert.equal((await run('claim')).job,null);
 }
+// 并发领取不能重复派发。终止后保留未发栏位供下次显式补缺，词库切换不唤醒旧任务。
+{
+  const x=await aiEnv(),env=x.env;
+  const api=(p='',body)=>checked(x.admin('translations'+p,body));
+  const svc=(p,body={})=>checked(x.runner('translate',p,body));
+  await checked(x.sync('translate',{runtime:{concurrency:24}}));
+  const info=await api();
+  assert.equal(info.runtime.concurrency,24);
+  await api('/settings',{...info.settings,mode:'auto',expectedVersion:info.settings.version,confirm:true,opId:op()});
+  for(let i=0;i<31;i++){
+    const work='bbbbbbbb-0111-4111-8111-'+String(i).padStart(12,'0');
+    const record=normalizeCommunityRecord({...fixture,id:work,prompt:'pear, plum',firstPublishedAt:Date.now()-300000},'approved');
+    await writeRecord(env,'community',work,null,{status:'approved',record});
+  }
+  await rebuildCommunity(env);
+  const scope={opId:op(),scope:'all',mode:'auto',cap:500000,confirm:true};
+  let e;
+  for(let page=0;!e||e.more;page++)e=(await api('/estimate',{...scope,page})).estimate;
+  assert.equal(e.size,31);
+  await api('/start',{...scope,digest:e.digest});
+  const scan=(dictionary='old')=>svc('scan',{capacity:24,dictionary,lookup:true});
+  assert.equal((await x.runner('translate','scan',{capacity:25,dictionary:'old'})).status,400);
+  let scanned;
+  for(let i=0;i<8;i++)scanned=await scan();
+  assert.equal(scanned.available,24);
+  const running=(await Promise.all(Array.from({length:24},()=>svc('claim')))).map(t=>t.job);
+  assert.equal(new Set(running.map(j=>j.id)).size,24);
+  assert.equal(new Set(running.map(j=>j.lease)).size,24);
+  assert.equal((await scan()).available,7);
+  await api('/pause',{id:scope.opId,opId:op(),revision:1});
+  assert.equal((await scan()).available,0);
+  assert.equal((await svc('claim')).job,null);
+  for(const j of running)await svc('result',{...j,items:[{i:0,via:'d',zh:'梨'},{i:1,via:'d',zh:'梅'}],opId:op(),dictionary:'old',reason:''});
+  await api('/finish',{id:scope.opId,opId:op(),revision:2});
+  const stopped=await api();
+  assert.equal(stopped.batches[0].cancelled,7);
+  assert.equal(stopped.cancelled,7);
+  // 旧一次刷新已被另一个写回者清空，慢到的旧标记不能再匹配新一次。
+  const pending=idsForRefresh();
+  function idsForRefresh(){
+    const row=x.db.rows("SELECT work FROM zh_jobs WHERE published IS NOT NULL LIMIT 1")[0];
+    x.db.rows("INSERT OR IGNORE INTO zh_refresh(work) VALUES (?)",row.work);
+    return x.db.rows("SELECT * FROM zh_refresh WHERE work=?",row.work)[0];
+  }
+  x.db.rows("DELETE FROM zh_refresh WHERE work=?",pending.work);
+  const newer=idsForRefresh();
+  assert.equal(newer.work,pending.work);
+  assert.notEqual(newer.generation,pending.generation);
+  x.db.rows("DELETE FROM zh_refresh WHERE work=? AND generation=?",pending.work,pending.generation);
+  assert.equal(x.db.rows("SELECT generation FROM zh_refresh WHERE work=?",pending.work)[0].generation,newer.generation);
+  const looked=new Set();
+  for(let i=0;i<33;i++){
+    const {available,lookup}=await scan('new');
+    assert.equal(available,0,'升级时不自动补译');
+    if(lookup){
+      assert.ok(running.some(j=>j.id===lookup.id));
+      looked.add(lookup.id);
+      await svc('lookup',{...lookup,items:[]});
+    }
+  }
+  assert.equal(looked.size,24);
+  assert.equal((await svc('claim')).job,null);
+  assert.equal(x.db.rows("SELECT COUNT(*) AS n FROM zh_jobs WHERE reason='cancelled' AND published IS NULL AND recheck=''")[0].n,7);
+  const next={...scope,opId:op()};
+  let gaps;
+  for(let page=0;!gaps||gaps.more;page++)gaps=(await api('/estimate',{...next,page})).estimate;
+  assert.equal(gaps.size,7);
+  assert.equal(gaps.units,14);
+  assert.equal(x.db.rows('SELECT COUNT(*) AS n FROM zh_attempts')[0].n,0);
+}
 // 只锁定人工修改和主动清空的位置。未曾填过的词仍可补缺。
 {
   const x=await aiEnv(), id=op(), env=x.env;

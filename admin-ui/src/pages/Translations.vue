@@ -13,9 +13,9 @@ const policy=computed(()=>data.value.settings);
 const item=computed(()=>s.value.item);
 const field=computed(()=>item.value?.fields.find(f=>f.slot===s.value.slot));
 const active=computed(()=>data.value.batches.find(b=>['active','paused'].includes(b.state)));
-const reviewCount=computed(()=>['preview','partial','failed','unknown','blocked'].reduce((n,k)=>n+(data.value.counts[k]||0),0));
+const reviewCount=computed(()=>['preview','partial','failed','unknown','blocked'].reduce((n,k)=>n+(data.value.counts[k]||0),0)-(data.value.cancelled||0));
 const summaries=computed(()=>[
-  ['待处理栏位',(data.value.counts.waiting||0)+(data.value.counts.running||0),'处理中 '+(data.value.counts.running||0)+' 栏'],
+  ['待处理栏位',(data.value.counts.waiting||0)+(data.value.counts.running||0),'处理中 '+(data.value.counts.running||0)+' 栏'+(data.value.runtime?.online && data.value.runtime.concurrency?' · 并发上限 '+data.value.runtime.concurrency:'')],
   ['待复核与异常',reviewCount.value,'待复核 '+(data.value.counts.preview||0)+' 栏'],
   ['今日用量',((data.value.usage.input||0)+(data.value.usage.output||0)).toLocaleString()+' token',
     data.value.usage.requests+' 次 · '+(data.value.usage.unpriced && data.value.usage.requests===data.value.usage.unpriced?'仅统计 token':
@@ -73,7 +73,7 @@ function editSettings(){
             <div class="mm-row" v-for="b of data.batches.slice(0,3)" :key="b.id">
               <div class="mm-identity">
                 <b>{{ b.zone==='all'?'全部缺项':b.zone==='safe'?'常规区':'NSFW 区' }} · {{ modes[b.mode] }} · {{ batchStates[b.state] }}</b>
-                <small>核对 {{ b.position }} / {{ b.size }} 篇 · 跳过 {{ b.skipped }} 篇 · 待处理 {{ b.pending }} 栏</small>
+                <small>已扫描 {{ b.position }} / {{ b.size }} 篇 · 跳过 {{ b.skipped }} 篇 · {{ b.state==='closed' && b.cancelled ? b.cancelled+' 栏已停止，可补缺' : '待处理 '+b.pending+' 栏' }}</small>
                 <small>已计价 {{ usd(b.spend) }} / {{ usd(b.cap) }}{{ b.unpriced?' · '+b.unpriced+' 次仅统计 token':'' }} · {{ when(b.created_at) }}</small>
               </div>
               <div class="mm-actions">

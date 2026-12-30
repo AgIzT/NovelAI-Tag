@@ -15,6 +15,7 @@ function runtime(role,value) {
     tasks[key]={available:item.available===true, model:actualCode(item.model), reason:tests.includes(item.reason)?item.reason:''};
   }
   return { applied:number(value?.applied), tasks, blocked:value?.blocked===true, protocol:1,
+    ...(role==='translate' && {concurrency:number(value?.concurrency,24)||1}),
     dictionary:role==='translate' && value?.dictionary ? identifier(value.dictionary) : '' };
 }
 

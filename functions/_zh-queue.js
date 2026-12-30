@@ -12,6 +12,19 @@ const activeBatch="EXISTS(SELECT 1 FROM zh_batches b WHERE b.id=zh_jobs.batch AN
 const canWork=`((batch='' AND (mode='manual' OR (SELECT mode FROM zh_settings WHERE singleton=1)<>'off')) OR ${activeBatch})`;
 const notHidden="EXISTS(SELECT 1 FROM submissions s WHERE s.id=zh_jobs.work AND s.status='approved' AND s.withdrawn_at=0 AND s.purged_at=0)";
 const uncertain=`EXISTS(SELECT 1 FROM zh_attempts a WHERE a.job=zh_jobs.id AND a.lease=zh_jobs.lease AND a.state IN ('reserved','ok','unknown','refused'))`;
+// 可领取计数只提示执行器开多少个并发槽。真正领取仍由单条 UPDATE 判断并生成独立租约。
+const waitingJobs=`SELECT j.id FROM zh_jobs j JOIN submissions s ON j.work=s.id
+      WHERE j.state='waiting' AND j.locked=0 AND j.available_at<=? AND s.status='approved' AND s.purged_at=0 AND s.withdrawn_at=0
+      AND NOT EXISTS(SELECT 1 FROM community_public_changes WHERE id=s.id)
+      AND ((j.batch='' AND (j.mode='manual' OR (SELECT mode FROM zh_settings WHERE singleton=1)<>'off')) OR
+          EXISTS(SELECT 1 FROM zh_batches b WHERE b.id=j.batch AND b.state='active'))
+      ORDER BY j.batch<>'',j.available_at,j.updated_at,j.id`;
+async function capacityHint(db,now,capacity) {
+  if(!capacity)return {};
+  const {results}=await db.prepare(`${waitingJobs} LIMIT ?`).bind(now,capacity).all();
+  return {available:results.length};
+}
+
 const dayStart=now=>now-now%86400000;
 const canSend=(cfg,zone)=>!!cfg.external && (zone==='safe'||!!cfg.nsfw_external);
 
@@ -60,7 +73,7 @@ async function historyStep(env,batch,ctx,cfg,dictionary,now) {
 async function nextLookup(env,ctx,dictionary){
   const db=env.COMMUNITY_DB;
   const job=await db.prepare(`SELECT j.* FROM zh_jobs j JOIN submissions s ON s.id=j.work
-    WHERE j.recheck<>'' AND j.recheck=? AND j.locked=0 AND j.candidate IS NULL
+    WHERE j.recheck<>'' AND j.recheck=? AND j.locked=0 AND j.candidate IS NULL AND j.reason<>'cancelled'
     AND j.state IN ('partial','ready','failed','blocked') AND (j.published IS NOT NULL OR (j.mode='auto' AND (SELECT mode FROM zh_settings WHERE singleton=1)='auto'))
     AND s.status='approved' AND s.withdrawn_at=0 AND s.purged_at=0 AND (s.nsfw=0 OR ?)
     AND NOT EXISTS(SELECT 1 FROM community_public_changes c WHERE c.id=s.id)
@@ -87,7 +100,7 @@ async function applyLookup(env,input,now){
   const db=env.COMMUNITY_DB;
   const dictionary=identifier(input.dictionary);
   const job=await db.prepare(`SELECT * FROM zh_jobs WHERE id=? AND source=? AND revision=? AND recheck=?
-    AND locked=0 AND candidate IS NULL AND state IN ('partial','ready','failed','blocked')`)
+    AND locked=0 AND candidate IS NULL AND reason<>'cancelled' AND state IN ('partial','ready','failed','blocked')`)
     .bind(identifier(input.id),input.source,input.revision,dictionary).first();
   if(!job)return {applied:false};
   const src=await sourceForJob(env,job);
@@ -117,6 +130,8 @@ async function applyLookup(env,input,now){
 export async function scanTranslations(env,input,now) {
   const db=env.COMMUNITY_DB;
   const dictionary=identifier(input.dictionary);
+  const capacity=input.capacity ?? 0;
+  ensure(Number.isInteger(capacity) && capacity>=0 && capacity<=24,'并发数无效');
   await recover(db,now);
   const cfg=await settings(env);
   const active=await db.prepare("SELECT * FROM zh_batches WHERE state='active' LIMIT 1").first();
@@ -124,7 +139,7 @@ export async function scanTranslations(env,input,now) {
     const projecting=await projectZh(env).catch(()=>false);
     const manual=await db.prepare(`SELECT 1 FROM zh_jobs WHERE state='waiting' AND mode='manual' AND batch=''
       AND available_at<=? LIMIT 1`).bind(now).first();
-    return {more:projecting,idle:!manual&&!projecting};
+    return {more:projecting,idle:!manual&&!projecting,...(manual?await capacityHint(db,now,capacity):{available:0})};
   }
   const batch=active && active.position<active.size?active:null;
   const ctx=await publicContext(env);
@@ -152,8 +167,8 @@ export async function scanTranslations(env,input,now) {
     if(!more){
       // 修复旧版丢失的刷新标记。只重建已发布稿的展示结果，不把它们当作新的翻译任务。
       if(cfg.last_zone!==Number(ctx.nsfw) || !cfg.scanned || now-cfg.scanned_at>=3600000){
-        await db.prepare(`INSERT OR IGNORE INTO zh_refresh(work,generation)
-          SELECT DISTINCT j.work,1 FROM zh_jobs j JOIN submissions s ON s.id=j.work
+        await db.prepare(`INSERT OR IGNORE INTO zh_refresh(work)
+          SELECT DISTINCT j.work FROM zh_jobs j JOIN submissions s ON s.id=j.work
           LEFT JOIN zh_display d ON d.work=j.work
           WHERE j.published IS NOT NULL AND j.state<>'gone' AND (d.work IS NULL OR d.revision<>s.revision)
           AND s.status='approved' AND s.withdrawn_at=0 AND s.purged_at=0 AND (s.nsfw=0 OR ?) AND ${WRITABLE}`)
@@ -165,10 +180,17 @@ export async function scanTranslations(env,input,now) {
     await db.prepare(`UPDATE zh_jobs SET state='gone',revision=revision+1,lease='',updated_at=?
       WHERE state<>'gone' AND NOT ${notHidden} AND ${WRITABLE}`).bind(now).run();
   }
-  if(batch && (batch.zone!=='nsfw'||ctx.nsfw))more=await historyStep(env,batch,ctx,cfg,dictionary,now)||more;
+  // 同一轮只有一个扫描器推进历史游标。用空槽数约束预取，旧程序仍一次一篇。
+  if(batch && (batch.zone!=='nsfw'||ctx.nsfw)){
+    const end=Math.min(batch.size,batch.position+Math.min(capacity||1,4));
+    for(let position=batch.position;position<end;position++){
+      if(!await historyStep(env,{...batch,position},ctx,cfg,dictionary,now))break;
+      more=true;
+    }
+  }
   const projecting=await projectZh(env,'',ctx).catch(()=>false);
   const lookup=input.lookup===true && !active ? await nextLookup(env,ctx,dictionary) : undefined;
-  return {more:more||projecting||!!lookup,lookup};
+  return {more:more||projecting||!!lookup,lookup,...await capacityHint(db,now,capacity)};
 }
 
 // 已按分区和原文摘要复核过的后台候选留在站点。只把缺项编号交给翻译进程，
@@ -186,12 +208,7 @@ async function claim(env,input,now) {
   const db=env.COMMUNITY_DB;
   const lease=crypto.randomUUID();
   const job=await db.prepare(`UPDATE zh_jobs SET state='running',lease=?,expires=?,attempt=attempt+1,revision=revision+1,
-    updated_at=? WHERE id=(SELECT j.id FROM zh_jobs j JOIN submissions s ON j.work=s.id
-      WHERE j.state='waiting' AND j.locked=0 AND j.available_at<=? AND s.status='approved' AND s.purged_at=0 AND s.withdrawn_at=0
-      AND NOT EXISTS(SELECT 1 FROM community_public_changes WHERE id=s.id)
-      AND ((j.batch='' AND (j.mode='manual' OR (SELECT mode FROM zh_settings WHERE singleton=1)<>'off')) OR
-          EXISTS(SELECT 1 FROM zh_batches b WHERE b.id=j.batch AND b.state='active'))
-      ORDER BY j.batch<>'',j.available_at,j.updated_at,j.id LIMIT 1) AND state='waiting' AND ${WRITABLE} RETURNING *`)
+    updated_at=? WHERE id=(${waitingJobs} LIMIT 1) AND state='waiting' AND ${WRITABLE} RETURNING *`)
     .bind(lease,now+LEASE_MS,now,now).first();
   if(!job)return {job:null};
   const src=await sourceForJob(env,job);

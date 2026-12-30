@@ -139,7 +139,8 @@ export async function indexWork(env,src,config,dictionary,now,batch=null) {
   const current=fields.filter(f=>segmentPrompt(f.text,f.segment).length).map(f=>({
     id:crypto.randomUUID(),source:f.source,image:f.image,slot:f.slot,
   }));
-  const plan=enroll?current:[];
+  // 相同作品版本只因换词库再扫描时，仅复核已有记录。旧缺项和被终止的任务都等显式补缺。
+  const plan=enroll && (batch || seen?.revision!==src.revision)?current:[];
   // 只有明确确认的历史批次可再次安排词库未覆盖的栏位或上次终止的任务。
   const retry=`(excluded.batch<>'' AND zh_jobs.locked=0 AND zh_jobs.state IN ('partial','failed','ready')
     AND (zh_jobs.reason='cancelled' OR (${config.external && (src.zone==='safe'||config.nsfw_external)?1:0}=1 AND zh_jobs.reason='dictionary')))`;
@@ -155,7 +156,7 @@ export async function indexWork(env,src,config,dictionary,now,batch=null) {
       SELECT json_extract(value,'$.id'),?,json_extract(value,'$.source'),json_extract(value,'$.image'),
         json_extract(value,'$.slot'),?,?,'waiting',?,? FROM json_each(?) WHERE ${guard}
       ON CONFLICT(work,source) DO UPDATE SET image=excluded.image,slot=excluded.slot,
-      state=CASE WHEN ${retry} THEN 'waiting' WHEN zh_jobs.state='gone' THEN CASE WHEN zh_jobs.published IS NOT NULL THEN 'ready'
+      state=CASE WHEN ${retry} THEN 'waiting' WHEN zh_jobs.state='gone' THEN CASE WHEN zh_jobs.reason='cancelled' THEN 'failed' WHEN zh_jobs.published IS NOT NULL THEN 'ready'
         WHEN zh_jobs.candidate IS NOT NULL THEN 'preview' ELSE 'waiting' END ELSE zh_jobs.state END,
       batch=CASE WHEN zh_jobs.state='gone' OR ${retry} THEN excluded.batch ELSE zh_jobs.batch END,
       mode=CASE WHEN zh_jobs.state='gone' OR ${retry} THEN excluded.mode ELSE zh_jobs.mode END,
@@ -172,7 +173,7 @@ export async function indexWork(env,src,config,dictionary,now,batch=null) {
       RETURNING id`).bind(src.id,src.revision,shape,dictionary,now,Number(enroll),...args),
     // 只标记可查本地词库的已结束任务。试译、在途、人工整栏锁及待核账保持不动。
     db.prepare(`UPDATE zh_jobs SET recheck=? WHERE work=? AND dictionary<>? AND locked=0
-      AND state IN ('partial','ready','failed','blocked') AND candidate IS NULL
+      AND state IN ('partial','ready','failed','blocked') AND candidate IS NULL AND reason<>'cancelled'
       AND NOT EXISTS (SELECT 1 FROM zh_batches b WHERE b.id=zh_jobs.batch AND b.state IN ('active','paused'))
       AND ${guard}`).bind(dictionary,src.id,dictionary,...args),
   ];

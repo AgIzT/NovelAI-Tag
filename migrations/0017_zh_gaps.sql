@@ -20,18 +20,19 @@ CREATE TABLE IF NOT EXISTS zh_display (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, work TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL,
   body TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS zh_refresh (work TEXT PRIMARY KEY, generation INTEGER NOT NULL) WITHOUT ROWID;
-INSERT OR IGNORE INTO zh_refresh(work,generation) SELECT DISTINCT work,1 FROM zh_jobs WHERE published IS NOT NULL;
+-- 同一作品有多个并行栏位。刷新标记删除后重新创建也必须是新一代，防止较慢回执覆盖新结果。
+CREATE TABLE IF NOT EXISTS zh_refresh (work TEXT PRIMARY KEY, generation TEXT NOT NULL DEFAULT (hex(randomblob(16)))) WITHOUT ROWID;
+INSERT OR IGNORE INTO zh_refresh(work) SELECT DISTINCT work FROM zh_jobs WHERE published IS NOT NULL;
 CREATE TRIGGER IF NOT EXISTS zh_render_insert AFTER INSERT ON zh_jobs WHEN NEW.published IS NOT NULL
 BEGIN
-  INSERT INTO zh_refresh VALUES(NEW.work,1) ON CONFLICT(work) DO UPDATE SET generation=generation+1;
+  INSERT INTO zh_refresh(work) VALUES(NEW.work) ON CONFLICT(work) DO UPDATE SET generation=excluded.generation;
 END;
 CREATE TRIGGER IF NOT EXISTS zh_render_change AFTER UPDATE OF published ON zh_jobs WHEN NEW.published IS NOT OLD.published
 BEGIN
-  INSERT INTO zh_refresh VALUES(NEW.work,1) ON CONFLICT(work) DO UPDATE SET generation=generation+1;
+  INSERT INTO zh_refresh(work) VALUES(NEW.work) ON CONFLICT(work) DO UPDATE SET generation=excluded.generation;
 END;
 CREATE TRIGGER IF NOT EXISTS zh_render_edited AFTER UPDATE OF revision ON submissions
 WHEN NEW.revision<>OLD.revision AND EXISTS(SELECT 1 FROM zh_display WHERE work=NEW.id)
 BEGIN
-  INSERT INTO zh_refresh VALUES(NEW.id,1) ON CONFLICT(work) DO UPDATE SET generation=generation+1;
+  INSERT INTO zh_refresh(work) VALUES(NEW.id) ON CONFLICT(work) DO UPDATE SET generation=excluded.generation;
 END;

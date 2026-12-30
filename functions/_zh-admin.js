@@ -17,6 +17,7 @@ const cleanSettings=c=>({version:c.revision,mode:c.mode,show:!!c.show_zh,externa
 const batchColumns=`b.id,b.revision,b.state,b.mode,b.cap,b.size,b.position,b.skipped,b.zone,b.created_at,b.started_at,
   (SELECT COALESCE(SUM(charge),0) FROM zh_attempts WHERE batch=b.id) AS spend,
   (SELECT COUNT(*) FROM zh_attempts WHERE batch=b.id AND price_in=0) AS unpriced,
+  (SELECT COUNT(*) FROM zh_jobs WHERE batch=b.id AND state='failed' AND reason='cancelled') AS cancelled,
   (SELECT COUNT(*) FROM zh_jobs WHERE batch=b.id AND state IN ('waiting','running')) AS pending`;
 
 async function overview(env,params,now) {
@@ -33,7 +34,7 @@ async function overview(env,params,now) {
   const [cfg,node,counts,list,batches,spend]=await db.batch([
     db.prepare('SELECT * FROM zh_settings WHERE singleton=1'),
     db.prepare("SELECT runtime,seen_at FROM ai_nodes WHERE role='translate'"),
-    db.prepare(`SELECT j.state,COUNT(*) AS n FROM zh_jobs j JOIN submissions s ON j.work=s.id
+    db.prepare(`SELECT j.state,COUNT(*) AS n,SUM(j.reason='cancelled' AND j.state='failed') AS cancelled FROM zh_jobs j JOIN submissions s ON j.work=s.id
       WHERE j.state<>'gone' AND s.status='approved' AND s.purged_at=0 AND s.withdrawn_at=0 GROUP BY j.state`),
     db.prepare(`SELECT j.id,j.work,j.image,j.slot,j.state,j.reason,j.updated_at,j.locked,j.candidate IS NOT NULL AS preview,
        s.title FROM zh_jobs j JOIN submissions s ON j.work=s.id WHERE ${conditions.join(' AND ')}
@@ -48,7 +49,8 @@ async function overview(env,params,now) {
   const status=node.results[0];
   return {demo:env.LOCAL_AI_DEMO===true,settings:cleanSettings(cfg.results[0]),
     runtime:status?{...JSON.parse(status.runtime),online:now-status.seen_at<120000}:null,
-    counts:Object.fromEntries(counts.results.map(v=>[v.state,v.n])),jobs:list.results.slice(0,30),offset,
+    counts:Object.fromEntries(counts.results.map(v=>[v.state,v.n])),cancelled:counts.results.find(v=>v.state==='failed')?.cancelled||0,
+    jobs:list.results.slice(0,30),offset,
     more:list.results.length>30,batches:batches.results,usage:spend.results[0]};
 }
 
@@ -157,7 +159,7 @@ async function batchAction(env,action,input,now) {
   if(next==='closed')actions.push(db.prepare(`UPDATE zh_jobs SET
       state=CASE WHEN EXISTS(SELECT 1 FROM zh_attempts a WHERE a.job=zh_jobs.id AND a.lease=zh_jobs.lease
         AND a.state IN ('reserved','unknown','ok')) THEN 'unknown' ELSE 'failed' END,
-      reason='cancelled',updated_at=?,lease='',revision=revision+1
+      reason='cancelled',updated_at=?,lease='',recheck='',revision=revision+1
       WHERE batch=? AND state IN ('waiting','running') AND ${WRITABLE} AND
       EXISTS(SELECT 1 FROM zh_batches WHERE id=? AND state='closed' AND last_op=?)`).bind(now,target,target,id));
   const [updated]=await db.batch(actions);
