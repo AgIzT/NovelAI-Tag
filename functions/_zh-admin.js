@@ -2,8 +2,8 @@ import { logOp } from './_admin-ops.js';
 import { ensure, identifier } from './_ai-config.js';
 import { aiDigest, WRITABLE } from './_ai-models.js';
 import { validId } from './_lib.js';
-import { publicContext, publicWork, settings, readImage, CURRENT, currentArgs } from './_zh-source.js';
-import { imageFields, workFields, sourceKey, segmentPrompt, checkTranslations } from './_zh-prompts.js';
+import { publicContext, publicWork, settings, readImage, resolvedFields, CURRENT, currentArgs } from './_zh-source.js';
+import { segmentPrompt, checkTranslations } from './_zh-prompts.js';
 
 const MODES=['off','preview','auto'];
 const STATES=['waiting','running','ready','preview','partial','failed','blocked','unknown'];
@@ -71,13 +71,13 @@ async function selectedFields(env,input,cfg) {
   ensure(src && src.revision===input.entryVersion,'作品已变化，请刷新后核对',409);
   ensure(Number.isInteger(image)&&image>=0&&src.entry.images[image],'目标图片已变化',409);
   const external=!!cfg.external && (src.zone==='safe'||!!cfg.nsfw_external);
-  const fields=await workFields(src.entry,src.zone,scope==='image'?image:null);
+  const fields=await resolvedFields(env,src,scope==='image'?image:null);
   const {results}=await env.COMMUNITY_DB.prepare('SELECT source,state,revision,locked,reason FROM zh_jobs WHERE work=?').bind(work).all();
   const jobs=new Map(results.map(r=>[r.source,r]));
   const targets=[];
   let chars=0;
   for (const f of fields) {
-    if(!segmentPrompt(f.text).length)continue;
+    if(!segmentPrompt(f.text,f.segment).length)continue;
     const prior=jobs.get(f.source);
     if(prior && (prior.locked || !['failed','partial'].includes(prior.state) && !(external && prior.reason==='dictionary' && prior.state==='ready')))continue;
     if(prior?.reason==='dictionary' && !external)continue;
@@ -164,8 +164,8 @@ async function updateField(env,action,input,now) {
   ensure(validId(input.work) && Number.isInteger(input.image) && input.image>=0 && input.image<25,'请核对作品和图片序号');
   const src=await publicWork(env,input.work);
   ensure(src,'作品尚未公开或已变更',409);
-  const field=imageFields(src.entry,input.image).find(f=>f.slot===input.slot);
-  ensure(field && await sourceKey(src.zone,field)===input.source,'该栏原文已经变化，请刷新',409);
+  const field=(await resolvedFields(env,src,input.image)).find(f=>f.slot===input.slot);
+  ensure(field && field.source===input.source,'该栏原文已经变化，请刷新',409);
   const prior=await db.prepare('SELECT * FROM zh_jobs WHERE work=? AND source=?').bind(src.id,input.source).first();
   if(prior?.last_op===op)return {opId:op};
   ensure(input.entryVersion===src.revision && input.version===(prior?.revision || 0),'版本已经变化，请重新核对译文',409);
@@ -174,7 +174,7 @@ async function updateField(env,action,input,now) {
   if(action==='correct') {
     // 只把管理员实际改过的片段标记为人工，未改动的译文保留来源。
     const existing=new Map(JSON.parse(prior?.candidate ?? prior?.published ?? '[]').map(p=>[p.i,p]));
-    const values=checkTranslations(segmentPrompt(field.text),input.items,true);
+    const values=checkTranslations(segmentPrompt(field.text,field.segment),input.items,true);
     for(const v of values)if(existing.get(v.i)?.zh===v.zh)v.via=existing.get(v.i).via;
     ensure(values.length,'请至少填写一条中文');
     ensure(input.confirm===true,'请确认以人工译文发布');

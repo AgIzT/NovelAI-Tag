@@ -4,7 +4,8 @@ import { tagZhKey, bareTag } from '../site/assets/app/tag-zh-core.js';
 import { aiDigest } from './_ai-models.js';
 import { ensure } from './_ai-config.js';
 
-export const SEGMENT_VERSION = 'zh-1';
+export const SEGMENT_VERSION = 'zh-2';
+export const LEGACY_SEGMENT = 'zh-1';
 export function imageFields(entry, index) {
   const image=entry.images?.[index];
   if (!image) return [];
@@ -20,7 +21,7 @@ export function imageFields(entry, index) {
   }
   return out;
 }
-export const sourceKey=(zone,field)=>aiDigest([SEGMENT_VERSION,zone,field.slot,field.text]);
+export const sourceKey=(zone,field,version=SEGMENT_VERSION)=>aiDigest([version,zone,field.slot,field.text]);
 export async function workFields(entry,zone,index=null) {
   const all=index==null?entry.images.flatMap((_,i)=>imageFields(entry,i)):imageFields(entry,index);
   const unique=new Map();
@@ -85,7 +86,7 @@ function ranges(chars) {
   return parts;
 }
 
-export function segmentPrompt(source) {
+function legacySegments(source) {
   const chars=Array.from(source), parts=ranges(chars);
   const units=[];
   for(let i=0;i<parts.length;i++){
@@ -112,6 +113,115 @@ export function segmentPrompt(source) {
     }
   }
   return units.map((u,i)=>({...u,i}));
+}
+
+// 先识别句子和明显的标签边界，再决定逗号是否切开。旧候选仍按原版编号解释。
+const INTRO=/^(?:a|an|the|he|she|they|her|his|their|its|it|there|this|these|that|those|every|each|no|only|in|on|at|behind|outside|beyond|across|above|below|beneath|inside|from|between|among|through|near|under|over|along|while|when|as|slightly)\s/i;
+const NEW_SUBJECT=/^(?:The|She|He|They|It|This|There|A|An|Her|His|Their|Every|Each)\s/;
+const GRAMMAR=/^(?:-?\d+(?:\.\d+)?::|[-+]?[\d.]+\s*$|\d+(?:girls?|boys?|others?)\b|BREAK\b)|::|[{}[\]<>_]|(?:https?:\/\/|@)/i;
+const BRIDGE=/^(?:and|or|with|while|which|where|but|as|so|then|giving|leaving|keeping|making|showing|revealing|facing|catching|not\s+[a-z]+ing|wearing|holding)\b/i;
+const CONJUNCTION=/\b(?:and|or)\b/i;
+const ARTICLE=/^(?:a|an)\s+\S+$/i;
+
+function describe(part) {
+  const text=part.value;
+  const fixed=!NEEDS.test(text)||ARTIST.test(text)||MARKUP.test(bareTag(text))||GRAMMAR.test(text);
+  const words=text.match(/[a-z]+(?:[-'][a-z]+)*/ig)?.length||0;
+  const capital=/^(?:[A-Z][a-z]|A\s)/.test(text);
+  const opener=!fixed && (capital && (words>=3 || INTRO.test(text)) ||
+    words>=4 && (INTRO.test(text)||VERB.test(text)) || ASIAN.test(text)&&prose(text));
+  return {...part,fixed,words,capital,opener,prose:!fixed && (prose(text) || (words>=4 && NEW_SUBJECT.test(text)))};
+}
+
+// 不跨段落、模板指令或独立新句。保留真实换行位置，英文换行续写可以连读。
+function runEnd(chars,parts,first) {
+  let end=first;
+  while(end+1<parts.length){
+    const a=parts[end],b=parts[end+1];
+    if(a.fixed || b.fixed || a.sep==='end')break;
+    const gap=chars.slice(a.end,b.start).join('');
+    if((a.sep==='line' || /[\r\n]/.test(gap)) && (!/^[a-z]/.test(b.value) || /\n\s*\n/.test(gap)))break;
+    if(b.opener && NEW_SUBJECT.test(b.value))break;
+    end++;
+  }
+  return end;
+}
+
+// 枚举的中间项即使只有一个词，仍属于原来的谓语。只向前查看有限个分句。
+function listEnd(parts,i,last){
+  for(let j=i+1;j<=Math.min(last,i+7);j++){
+    const x=parts[j];
+    if(x.words>0&&CONJUNCTION.test(x.value) &&
+       (j===last && x.sep==='end' || j<last && /^(?:giving|leaving|keeping|making|creating|showing|casting|forming|reflecting|which|that|all)\b/i.test(parts[j+1].value)))return j;
+    if(x.words>6 || x.sep!=='comma')break;
+  }
+  return i;
+}
+
+export function segmentPrompt(source,version=SEGMENT_VERSION) {
+  if(version===LEGACY_SEGMENT)return legacySegments(source);
+  ensure(version===SEGMENT_VERSION,'不支持的分段版本');
+  const chars=Array.from(source),parts=ranges(chars).map(describe),out=[];
+  function emit(i,j,asText) {
+    const u=parts[i],start=u.start,end=parts[j].end;
+    if(!NEEDS.test(u.value)||ARTIST.test(u.value)||MARKUP.test(bareTag(u.value)))return;
+    if(asText)out.push({type:'sentence',start,end});
+    else{
+      const key=tagZhKey(u.value);
+      if(key)out.push({type:'tags',start,end,key});
+    }
+  }
+  for(let first=0;first<parts.length;){
+    const last=runEnd(chars,parts,first);
+    const tail=parts[last];
+    let whole=-1;
+    // 不把长串逗号式提示合成一条数百字的译文。尾部的并列项仍由下方局部规则保护。
+    const compact=last-first<=7 && tail.end-parts[first].start<=680;
+    for(let j=first;compact&&j<last;j++){
+      const x=parts[j];
+      if(x.fixed)continue;
+      if(x.capital && x.words>=2 && /^(?:and|or)\s/i.test(tail.value) && tail.words>=4 && tail.sep==='end'){
+        whole=j;break;
+      }
+      if(!x.opener)continue;
+      const rest=parts.slice(j+1,last+1);
+      if(!ARTICLE.test(x.value) && rest.length>=2 &&
+        rest.every(p=>p.words<=3 && !p.opener && !BRIDGE.test(p.value) && !CONJUNCTION.test(p.value)))continue;
+      // 有句末标点或首段明确为长句时，保留插语、并列名词和短修饰词。
+      if(tail.sep==='end' && (x.capital || x.words>=4&&VERB.test(x.value)) ||
+        x.capital && x.words>=9 && INTRO.test(x.value) && rest.some(p=>BRIDGE.test(p.value))){
+        whole=j;
+        break;
+      }
+    }
+    for(let i=first;i<=last;i++){
+      const u=parts[i];
+      if(i===whole){emit(i,last,true);break;}
+      const limit=whole<0?last:whole-1;
+      if(ARTICLE.test(u.value) && limit-i>0 && limit-i<=3 && parts[limit].sep==='end'){
+        let noun=i+1;
+        while(noun<limit && parts[noun].words===1)noun++;
+        emit(i,noun,true);i=noun;continue;
+      }
+      // 原始权重照常显示，不把语法或画师串合并到相邻自然语言中。
+      const sentence=u.prose || (u.fixed && !ARTIST.test(u.value) && prose(u.value));
+      if(!sentence){emit(i,i,false);continue;}
+      let end=i;
+      while(end<limit){
+        const next=parts[end+1];
+        if(ARTICLE.test(next.value) && limit-end<=4 && parts[limit].sep==='end')break;
+        const through=listEnd(parts,end,limit);
+        if(through>end){end=through;continue;}
+        if(/^not\s+[a-z]+ing\b/i.test(parts[end].value) && INTRO.test(next.value))break;
+        if(!next.prose && !CONTINUATION.test(next.value) && !BRIDGE.test(next.value))break;
+        end++;
+      }
+      emit(i,end,true);
+      i=end;
+    }
+    first=last+1;
+  }
+  return out.map((u,i)=>({...u,i}));
 }
 
 // 结果只携带编号、来源与译文。范围重新由同版本代码计算，拒收额外字段、错号和空文。

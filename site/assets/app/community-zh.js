@@ -3,8 +3,9 @@ import { renderHighlightedText } from './search.js';
 import { renderTagZhPrompt } from './tag-zh.js';
 
 // 只取当前图片，原文不进 URL。站点给的是 Unicode 码点范围，切换 SD 预览时不复用原文坐标。
-export async function fieldKey(zone,slot,text) {
-  const value=new TextEncoder().encode(JSON.stringify(['zh-1',zone,slot,text]));
+export async function fieldKey(zone,slot,text,version='zh-2') {
+  if(version!=='zh-1'&&version!=='zh-2')return null;
+  const value=new TextEncoder().encode(JSON.stringify([version,zone,slot,text]));
   const bytes=await crypto.subtle.digest('SHA-256',value);
   return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('');
 }
@@ -101,7 +102,7 @@ export async function readCommunityZh({id,index,signal,blocks,current,ready}) {
     if(data?.ok && data.image===index && Array.isArray(data.fields)) {
       await Promise.all(data.fields.map(async item=>{
         const block=blocks.get(item.slot);
-        if(!block || await fieldKey(data.zone,item.slot,block.text)!==item.source)return;
+        if(!block || !item.source || await fieldKey(data.zone,item.slot,block.text,item.segment??'zh-1')!==item.source)return;
         const field=parseField(block.text,item.parts);
         if(field){fields.set(block.pre,field);loaded=true;}
       }));

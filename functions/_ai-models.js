@@ -1,7 +1,7 @@
 // 管理后台和两个执行服务共用的版本状态。审核与翻译只需各自确认受影响的部分。
 import {
   ROLE_TASKS, ROLES, TASKS, ensure, identifier, modelFor, supports, fingerprint,
-  inherited, parseConfig, effectiveConfig, roleConfig,
+  inherited, parseConfig, effectiveConfig, serviceConfig, sharedChannels, channelFor,
 } from './_ai-config.js';
 import { logOp } from './_admin-ops.js';
 import { readModerationSettings } from './_community-moderation.js';
@@ -48,14 +48,15 @@ export async function modelState(db) {
   ]);
   const live = current.results[0];
   const active = live ? parse(live.manifest) : null;
-  const channels = nodes.results.flatMap(n => parse(n.directory));
+  const registered = nodes.results.flatMap(n => parse(n.directory));
+  const channels = sharedChannels(registered);
   const catalog = Object.fromEntries(nodes.results.map(n => [n.role,n.catalog]));
   // 只承认首次接管时的默认组合。凭据轮换、规则变更或新增渠道必须重测对应能力。
   const trusted=Object.fromEntries(TASKS.map(key=>[key,channels
     .filter(c=>c.defaults.includes(key) && (!active?.managed.includes(c.role) ||
       active.trusted?.[key]?.includes(fingerprint(c.seed,c))))
     .map(c=>fingerprint(c.seed,c))]));
-  return { version:live?.version || 0, active, trusted, catalog, channels, config:effectiveConfig(active, channels),
+  return { version:live?.version || 0, active, trusted, catalog, channels, registered, config:effectiveConfig(active, channels),
     nodes:nodes.results.map(n => ({ role:n.role, seenAt:n.seen_at, ...parse(n.runtime) })), waiting:waiting.results[0] };
 }
 function publicVersion(v) {
@@ -111,7 +112,7 @@ async function validateRoutes(env, config, state, changed) {
       ensure(list.length || !wanted[key] || !state.config.order[key].length, '正在使用的模块缺少替代模型');
       for (const id of list) {
         const model = config.models.find(m => m.id === id);
-        const c = channels.find(c => c.id === model.channel);
+        const c = channelFor(channels.find(c => c.id === model.channel),key);
         ensure(!c.priced || c.priced.includes(model.code),model.label+' 未登记价格，请通过「管理模型渠道」补充单价',409);
         if (inherited(model,c,key) && state.trusted[key].includes(fingerprint(model,c))) continue;
         checks.push({role,query:env.COMMUNITY_DB.prepare(`SELECT code,calibrated_at FROM ai_probes
@@ -144,7 +145,7 @@ async function stage(env, input, now) {
   const takeover=input.takeover || [];
   ensure(Array.isArray(takeover)&&takeover.every(r=>ROLES.includes(r)), '接管范围无效');
   const changed = ROLES.filter(role => takeover.includes(role) ||
-    encode(roleConfig(state.config,role))!==encode(roleConfig(config,role)));
+    encode(serviceConfig(state.config,role))!==encode(serviceConfig(config,role)));
   ensure(changed.length, '没有配置变化');
   for (const role of changed) {
     const node = state.nodes.find(n=>n.role===role);
@@ -157,12 +158,14 @@ async function stage(env, input, now) {
   // 只保存受影响角色的目录校验值。未参与发布的进程继续使用自己的上一个已确认版本。
   const catalog = {...state.active?.catalog};
   const bindings = {...state.active?.bindings};
+  const routes={...state.active?.routes};
   for (const r of changed) {
     catalog[r]=state.catalog[r];
-    bindings[r]=await routeKey(state.channels,roleConfig(config,r));
+    routes[r]=serviceConfig(config,r,state.channels);
+    bindings[r]=await routeKey(state.registered,routes[r]);
     applied[r]=0;
   }
-  const manifest = encode({config,managed,trusted:state.trusted,catalog,bindings,applied,requestHash,...(!state.version&&{original:state.config})});
+  const manifest = encode({config,managed,routes,trusted:state.trusted,catalog,bindings,applied,requestHash,...(!state.version&&{original:state.config})});
   const item = await db.prepare(`INSERT OR IGNORE INTO ai_versions
     (op_id,parent,manifest,catalog,state,need_review,need_translate,created_at)
     SELECT ?,?,?,?,'pending',?,?,? WHERE ${LIVE}=? AND ${WRITABLE} RETURNING *`)
@@ -182,7 +185,7 @@ export async function prepareModelVersion(env,role,input,now) {
   ensure(item && item.version===input.version && item.op_id===input.opId && item['need_'+role],
     '候选版本已过期或不属于此服务',409);
   const manifest=parse(item.manifest);
-  const same=manifest.catalog[role]===input.catalog;
+  const same=manifest.catalog[role]===input.catalog && (!item.need_translate || await validSharedRoutes(db,manifest));
   const ok=input.accept===true && same;
   const note=!same?'渠道目录已变化':role==='review'?'审核服务拒绝配置':'翻译服务拒绝配置';
   // role 已由固定路由白名单核对。只有最新待确认版本可被提升。
@@ -203,17 +206,34 @@ export async function prepareModelVersion(env,role,input,now) {
   return { version:item.version, accepted:ok, live:!!promoted.results.length };
 }
 
+// 翻译通道与原审核通道必须同时有效，换密钥后老绑定立即失效。
+export async function validSharedRoutes(db,manifest){
+  const part=manifest.routes?.translate;
+  if(!part)return true;
+  const ids=new Set(Object.values(part.order).flat());
+  const links=manifest.config.models.filter(m=>ids.has(m.id)&&m.channel.startsWith('review-'));
+  if(!links.length)return true;
+  const {results}=await db.prepare("SELECT directory FROM ai_nodes WHERE role IN ('review','translate')").all();
+  const rows=results.flatMap(n=>parse(n.directory));
+  const visible=sharedChannels(rows);
+  return links.every(m=>{
+    const peer=visible.find(c=>c.id===m.channel)?.translation;
+    return peer && part.models.some(t=>t.id===m.id && t.channel===peer.id) && peer.priced?.includes(m.code);
+  }) && await routeKey(rows,part)===manifest.bindings.translate;
+}
+
 async function requestProbe(env,input,now) {
   const db=env.COMMUNITY_DB;
   const state=await modelState(db);
   const id=identifier(input.opId);
   const model=modelFor(input.model,state.channels);
-  const channel=state.channels.find(c=>c.id===model.channel);
-  const role=channel.role;
+  const origin=state.channels.find(c=>c.id===model.channel);
   const purpose=input.purpose;
-  ensure(input.confirm===true && supports(channel,model,purpose),'请确认固定样例和对应能力');
+  ensure(input.confirm===true && supports(origin,model,purpose),'当前渠道未开放这项用途');
+  const channel=channelFor(origin,purpose);
+  const role=channel.role;
   ensure(input.catalog===state.catalog[role],'渠道发生变化，请刷新后重试',409);
-  const spec=encode({...model,revision:channel.revision,policy:channel.policy});
+  const spec=encode({...model,channel:channel.id,revision:channel.revision,policy:channel.policy});
   const key=fingerprint(model,channel);
   const inserted=await db.prepare(`INSERT OR IGNORE INTO ai_probes(id,role,spec,fingerprint,purpose,state,created_at)
     SELECT ?,?,?,?,?,'queued',? WHERE ${WRITABLE}
@@ -224,6 +244,7 @@ async function requestProbe(env,input,now) {
   const saved=await db.prepare('SELECT * FROM ai_probes WHERE id=?').bind(id).first();
   ensure(saved,'服务离线、已有同项测试或测试过于频繁，请稍后核对',409);
   ensure(saved.spec===spec && saved.purpose===purpose,'测试操作号已用于其它请求',409);
+  if(inserted)await db.prepare('UPDATE ai_nodes SET warm_until=? WHERE role=? AND '+WRITABLE).bind(now+90000,role).run();
   if(inserted) await audit(env,'ai-probe','安排模型测试 · '+model.label+' · '+purpose,id);
   return {id,state:saved.state};
 }

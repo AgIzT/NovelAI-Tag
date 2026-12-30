@@ -1,5 +1,5 @@
 import { ensure, identifier, modelCode } from './_ai-config.js';
-import { WRITABLE } from './_ai-models.js';
+import { WRITABLE, aiDigest, validSharedRoutes } from './_ai-models.js';
 import { publicContext, publicWork, indexWork, sourceForJob, settings, CURRENT, currentArgs } from './_zh-source.js';
 import { checkTranslations } from './_zh-prompts.js';
 
@@ -126,8 +126,13 @@ async function claim(env,input,now) {
   }
   const cfg=await settings(env);
   const allowed=canSend(cfg,src.zone);
+  const {units,kept}=outstanding(job,src);
+  // 用户明确要求整栏重译时，不再交回之前的句译缓存。补缺仍保留同稿复用。
+  const replace=!!(job.candidate||job.published)&&!kept.length;
+  const reuseScope=replace?null:await aiDigest(['zh-reuse',src.zone,src.id,src.revision]);
   return {job:{id:job.id,lease,source:job.source,slot:src.field.slot,zone:src.zone,text:src.field.text,
-    units:outstanding(job,src).units,external:allowed,scopeVersion:cfg.revision}};
+    segment:src.field.segment,reuseScope,
+    units,external:allowed,scopeVersion:cfg.revision}};
 }
 
 async function leased(env,input,now) {
@@ -156,6 +161,7 @@ async function dispatch(env,input,now) {
   const m=config&&JSON.parse(config.manifest);
   ensure(m?.managed.includes('translate') && m.applied.translate===input.version && m.config.order[purpose].includes(modelId),
     '翻译模型配置已更改',409);
+  ensure(await validSharedRoutes(db,m),'共用渠道已变化，请重新核对翻译顺序',409);
   const model=m.config.models.find(v=>v.id===modelId);
   ensure(model?.enabled && model.code===modelCode(input.model),'指定型号不可用',409);
   const [inserted]=await db.batch([
