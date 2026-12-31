@@ -24,6 +24,7 @@ function copyFixture(result) {
   const trace = [];
   const deps = {
     state: { sdMode: false, allowR18g: true },
+    cardSource: () => null, recordCard() {},
     prepareCopiedFragment: () => ({}), prepareCopiedEntry: () => ({}),
     snapshotLocked: () => false, accessProbe: () => ({}), probeLocked: () => false,
     showR18gLockedHint() {}, showNsfwLockedHint() {},

@@ -1,0 +1,13 @@
+{
+  // 单卡统计库专用。不能用这份配置部署 Pages。
+  "name": "novelai-tag-cards-local",
+  "compatibility_date": "2026-06-07",
+  "d1_databases": [
+    {
+      "binding": "CARD_DB",
+      "database_name": "novelai-tag-cards",
+      "database_id": "c059a61f-a46f-4415-816d-e3887c5d1ac8",
+      "migrations_dir": "migrations-cards"
+    }
+  ]
+}

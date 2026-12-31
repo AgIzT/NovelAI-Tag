@@ -13,6 +13,7 @@ const state = { codex: { id: 'outdoors' }, sdMode: false };
 const stored = [];
 const written = [];
 const messages = [];
+const cardCopies = [];
 let clipboardResult = { ok: true };
 let pendingWrite = null;
 const snapshotEntry = entry => ({ ...structuredClone(entry), codexId: entry._srcCodexId || state.codex.id });
@@ -25,6 +26,8 @@ const prepareCopiedFragment = (entry, fragment) => ({
 });
 const dependencies = {
   state, uiText, uiMsg,
+  cardSource: item => item && [item._srcCodexId || state.codex.id, item.id],
+  recordCard: ref => { if (ref) cardCopies.push(ref); },
   recordSiteEvent,
   toast: (...args) => messages.push(args),
   recordRecentEntry() {}, saveBrowseStateNow() {},
@@ -89,9 +92,11 @@ assert.match(written.at(-1), /char1 Negative:\nwet clothing/);
 assert.deepEqual(stored.at(-1).characterPrompts, entry.characterPrompts);
 
 const beforeFailure = stored.length;
+const beforeFailureCards = cardCopies.length;
 clipboardResult = { ok: false };
 const failed = await copyText(selection.text, 'copied', null, { entry, fragment: selection, manualFallback: false });
 assert.equal(failed.ok, false);
+assert.equal(cardCopies.length, beforeFailureCards);
 assert.equal(stored.length, beforeFailure);
 clipboardResult = { ok: true };
 
@@ -116,11 +121,14 @@ assert.equal(stored.at(-1).codexId, 'outdoors');
 const followUp = messages.at(-1)[2];
 assert.equal(followUp.label, '再复制负面');
 await followUp.onClick();
+assert.deepEqual(cardCopies.slice(-2), [['outdoors', entry.id], ['outdoors', entry.id]]);
 assert.equal(stored.at(-1).codexId, 'outdoors');
 assert.equal(stored.at(-1).negative, 'blur');
 assert.equal(stored.at(-1).prompt, '');
 
 const beforePlainCopy = stored.length;
+const beforePlainCards = cardCopies.length;
 await copyText('https://example.com/', 'link', null, { convert: false });
 assert.equal(stored.length, beforePlainCopy);
+assert.equal(cardCopies.length, beforePlainCards);
 console.log('copy fragments: precise intake, failure, channels, original storage and frozen source passed');

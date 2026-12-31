@@ -101,7 +101,8 @@ export function createSiteAnalytics({ enabled = false, host = globalThis, sample
           if (length > 256) { await reader.cancel(); throw new Error('Metrics response too large'); }
           chunks.push(new TextDecoder().decode(value));
         }
-        return { ok: true, data: JSON.parse(chunks.join('')), version: response.headers.get('x-atlas-diagnostics') };
+        return { ok: true, data: JSON.parse(chunks.join('')), version: response.headers.get('x-atlas-diagnostics'),
+          cards: response.headers.get('x-atlas-cards') };
       } finally { reader.releaseLock(); }
     } finally {
       host.clearTimeout(timeout);
@@ -271,6 +272,7 @@ export function createSiteAnalytics({ enabled = false, host = globalThis, sample
       listen(host.document, 'visibilitychange', () => {
         if (host.document.visibilityState === 'hidden') void flush();
       });
+      return response.cards;
     } catch { stop(); }
   }
 
@@ -282,7 +284,9 @@ export function createSiteAnalytics({ enabled = false, host = globalThis, sample
 }
 
 const siteAnalytics = createSiteAnalytics({ enabled: SITE_ANALYTICS_ENABLED });
-export function setupSiteAnalytics(isCompact) { void siteAnalytics.start(isCompact); }
+export function setupSiteAnalytics(isCompact, bindCards) {
+  void siteAnalytics.start(isCompact).then(bindCards).catch(() => {});
+}
 export function canReportWorkStats(pending) { return siteAnalytics.canReport(pending); }
 export function recordSiteEvent(name, detail) { siteAnalytics.record(name, detail); }
 export function beginSiteSearchObservation(at, clear, scope) { return siteAnalytics.beginSearch(at, clear, scope); }

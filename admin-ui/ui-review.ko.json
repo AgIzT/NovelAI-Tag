@@ -102,6 +102,7 @@
     "help / 显示 NSFW 内容": "0584008c3b321e7022c1",
     "help / 显示 R18G / 重口内容": "17ea102101618853df4d",
     "help / 此操作会删除当前浏览器的全部最近浏览记录。": "311c5327a4f0e95de6e5",
+    "help / 参与匿名热度统计": "acabd206cf40f96ee0e2",
     "help / 清空最近浏览？": "d31e84dd21ede6cfa1de",
     "help / 需先开启 NSFW": "5dda84be62e049c7753b",
     "account / 6 位数字验证码": "896d50b0d330232ce24d",
@@ -472,6 +473,9 @@
     ],
     "site/assets/app/community-integration.js": [
       "34999ea366a384655c30"
+    ],
+    "site/assets/app/community-tag-zh.js": [
+      "d134da2c6b9604088a80"
     ],
     "site/assets/app/content-blocking.js": [
       "fc91534e899d389b4bc9"

@@ -12,5 +12,9 @@
     "binding": "METRICS_DB",
     "database_name": "novelai-tag-community",
     "database_id": "7388e38b-b28d-47f4-85d2-21ce3a3b9131"
+  }, {
+    "binding": "CARD_DB",
+    "database_name": "novelai-tag-cards",
+    "database_id": "c059a61f-a46f-4415-816d-e3887c5d1ac8"
   }]
 }

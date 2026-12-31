@@ -2,6 +2,7 @@ import { t as uiText } from './ui-language.js';
 import { state, ADULT_CONFIRMATION_STORAGE_KEY, NSFW_STORAGE_KEY, R18G_STORAGE_KEY, DENSITY_STORAGE_KEY, SEARCH_SCOPE_STORAGE_KEY, PAGE_GLOW_STORAGE_KEY } from './state.js';
 import { $, esc, updateSearchClear } from './utils.js';
 import { setupSiteAnalytics, beginSiteViewTiming } from './site-analytics.js';
+import { bindCardActivity } from './card-activity.js';
 import { setLoading, showSkeleton, hideSkeleton } from './feedback.js';
 import { viewNavigation } from './view-navigation.js';
 import { isCodexLocked, showNsfwLockedHint } from './access.js';
@@ -71,7 +72,7 @@ export async function startAtlas({
     controlsReady = true;
     document.dispatchEvent(new Event('atlas:controls-ready'));
   }
-  setupSiteAnalytics(() => state.density === 'compact' && state.colN === 3 && window.innerWidth <= 768);
+  setupSiteAnalytics(() => state.density === 'compact' && state.colN === 3 && window.innerWidth <= 768, bindCardActivity);
   const bootTiming = beginSiteViewTiming('boot');
   const initSkeletonToken = 'init';
   try {

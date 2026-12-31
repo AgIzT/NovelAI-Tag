@@ -1,5 +1,6 @@
 import { json } from '../_lib.js';
 import { isSameOriginWrite } from '../_engagements.js';
+import { cardMode } from '../_card_metrics.js';
 import { defaultWorkerCache } from '../_community-hub.js';
 import { parseSiteMetrics } from '../../site/assets/site-metrics-contract.js';
 import {
@@ -21,8 +22,9 @@ export async function onRequestGet(context = {}) {
   }
   const cache = defaultWorkerCache();
   // 旧的能力缓存只代表基础表可用。性能开关每次从当前绑定读取，关停不等缓存过期。
+  const cards = cardMode(env, request);
   const enabledResponse = () => json(sitePerformanceEnabled(env) ? { enabled: true, performance: 1 } : { enabled: true },
-    200, { 'x-atlas-diagnostics': SITE_METRIC_BUILD });
+    200, { 'x-atlas-diagnostics': SITE_METRIC_BUILD, ...(cards && { 'x-atlas-cards': cards }) });
   const cached = cache ? await cache.match(SITE_METRICS_ENABLED_CACHE_KEY).catch(() => null) : null;
   if (cached) {
     return enabledResponse();

@@ -207,7 +207,8 @@
 - 首屏预算。`test_performance_budget.mjs` 只读首页和本地资源，按文件统计规范化字节、gzip 和请求数。首屏 JS gzip 达 305 KiB 提醒，超过 320 KiB 失败，其余硬上限独立生效。菜单 5 在构建后直接运行。`performance_budget.py` 为 quick、ci 和菜单 23 共用的结果校验模块，读取同一脚本的输出，提醒与剩余字节写入检查报告。详见[首屏预算](../docs/经验/性能深审.md#01-首屏预算与监控可用性)。
 - 性能监控与防回退。`test_site_performance.mjs` 在 ci 用假时钟、内存 SQLite 验证匿名区间、取消、限额、读写开关和报表隔离。`test_verify_performance.py` 在 ci 用合成数据和临时站点验证实际 gzip、提醒、拦截与多轮中位数门槛。CI 不读本地法典，不启动测速浏览器。
 - SQL · 匿名统计清理：`site_metrics_maintenance.sql` 只删除过期统计日聚合和全站限频桶，不碰互动/投稿/反馈表；执行即改指定 D1，本地/远端必须显式区分，远端需要另行授权。流程见私密运维文档 `docs/运维/匿名产品统计上线与回滚.md`。
-- Worker · `site-metrics-maintenance/worker.js` 与同目录 `wrangler.jsonc`：统计过期清理的独立 Cron Worker；部署会创建或更新具名 Worker/计划，运行会删除目标 D1 的过期统计行，绝不删除社区表；无公开 HTTP 维护接口，不随菜单程序发布自动部署。须核对目标配置并取得生产授权。
+- Node · 单卡统计 `test_card_metrics.mjs` 使用合成发布、内存 SQLite 和模拟浏览器，核对公开卡片过滤、隐私开关、按日累加、只读分页和清理。独立库迁移在 `migrations-cards/`，使用 `wrangler.cards.jsonc` 显式区分本地和远程，不能用这份配置部署 Pages。
+- Worker · `site-metrics-maintenance/worker.js` 与同目录 `wrangler.jsonc`：统计过期清理的独立 Cron Worker；沿用原时刻，分别清理互动库的匿名产品统计和单卡库的过期日汇总及分钟桶，不删除社区业务数据；无公开 HTTP 维护接口，不随菜单程序发布自动部署。须核对目标配置并取得生产授权。
 
 - Python · 导入与数据：`test_apply_pack_names.py`、`test_backfill_pack_image_prompts.py`、`test_import_docx_codex.py`、`test_import_nai5_artist_dictionary.py`、`test_import_nai5_single_artist_webp.py`、`test_import_nai5_community_pack.py`、`test_import_mengshen_korean_pack.py`、`test_import_wof_artist_strings.py`、`test_pack_import_core.py`、`test_clean_nai_default_tags.py`、`test_preserved_display_policy.py`、`test_pack_character_prompts.py`、`test_suozhang_char_prompts.py`。
 - Node · 默认尾段：`test_nai_default_tags.mjs`；Python/JS 共用 `fixtures/nai_default_tags.json`，覆盖重复尾段、混序、NAI reset、前文原样保留与 main 实际加载；`test_nai_default_tags_community.mjs` 验证在线共创适配器的主正向与逐图正向归一，以及真实 fetchCodex 接线。两个用例均在 ci 档。

@@ -14,6 +14,7 @@ import { emitFavoritesChanged } from './favorites-backup.js';
 import { addLibraryItem, libraryKeys, removeLibraryItems } from './favorites-library-core.js';
 import { commitLibrary, librarySnapshot, undoFailureMessage } from './favorites-library-store.js';
 import { playFavoriteBurst, playFavoriteRelease } from './fav-fx.js';
+import { cardSource, recordCard } from './card-activity.js';
 
 const favoriteActions = {
   applyFilter: () => {}, refreshFavoritesView: () => {}, openOrganize: () => {},
@@ -136,6 +137,7 @@ export function flushDeferredFavoritesViewRefresh(options = { transition: 'filte
 }
 
 export async function toggleFav(e, btn, options = {}) {
+  const cardRef = cardSource(e);
   // 等待写锁时可以换书或翻图。写入、按钮和撤销始终按点下时的来源，不能用新书反查旧词条。
   const book = ownerCodex(e);
   const sourceTitle = e._srcCodexTitle || book.title || '';
@@ -200,6 +202,7 @@ export async function toggleFav(e, btn, options = {}) {
   const ref = live && { ...live, _srcCodexId: book.id };
   const visible = source && !isCodexLocked(source) && ref && !isEntryAccessBlocked(ref) && !isContentBlocked(ref);
   const label = uiText(on ? '已收藏' : '已取消收藏');
+  if (on && outcome.result?.on && visible) recordCard(cardRef, true);
   toast(visible && live.title ? label + '：' + live.title : label, '✓', visible || !on ? action : undefined);
   return outcome;
 }

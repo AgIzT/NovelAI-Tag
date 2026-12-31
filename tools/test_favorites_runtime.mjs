@@ -34,9 +34,12 @@ const store = stores.createLibraryStore({ getStorage: () => storage, getCodexes:
   } }), notify: (...args) => messages.push(args) });
 await store.ensureLibrary();
 const animations = [];
+const stars = [];
 const toast = (...args) => messages.push(args);
 const access = await atlasModule('access', { state, toast, NSFW_LOCKED_MESSAGE: '', R18G_LOCKED_MESSAGE: '' });
 const favorites = await atlasModule('favorites', {
+  cardSource: item => [item._srcCodexId || state.codex?.id, item.id],
+  recordCard: (ref, star) => { assert.equal(star, true); stars.push(ref); },
   ...access, state, toast, ...library, ...store, undoFailureMessage: stores.undoFailureMessage,
   emitFavoritesChanged: (scopes, reason) => emittedChanges.push({ scopes, reason }),
   findCodexMeta: id => state.codexes.find(c => c.id === id || c.aliases?.includes(id)),
@@ -109,6 +112,7 @@ assert.equal(lookupArguments.at(-1).source, reloadedCodexes);
   await favorites.toggleFav(entry, lightboxButton, { deferViewRefresh: true });
   assert.deepEqual(emittedChanges.pop(), { scopes: ['atlas'], reason: 'toggle' });
   assert.equal(favorites.isFav(entry), false);
+  assert.equal(stars.length, 0, '回显和取消不计新增');
   assert.equal(refreshes, 0);
   assert.equal(lightboxButton.getAttribute('aria-pressed'), 'false');
   assert.equal(cardButton.getAttribute('aria-pressed'), 'false');
@@ -121,6 +125,7 @@ assert.equal(lookupArguments.at(-1).source, reloadedCodexes);
 
   await favorites.toggleFav(entry, lightboxButton, { deferViewRefresh: true });
   assert.equal(favorites.isFav(entry), true, '刷新前仍应能把当前词条重新收藏');
+  assert.deepEqual(stars, [['alpha', 'alpha-1']]);
   assert.equal(lightboxButton.getAttribute('aria-pressed'), 'true');
   assert.equal(cardButton.textContent, '★');
   assert.deepEqual(animations.map(a => a.kind), ['release', 'burst'], '亲手点亮只播一次迸发');
@@ -135,6 +140,7 @@ assert.equal(lookupArguments.at(-1).source, reloadedCodexes);
   state.lightbox = { entry: other };
   favorites.setFavoriteButtonState(lightboxButton, false);
   assert.equal(await undo(), true);
+  assert.equal(stars.length, 1, '撤销取消不计新增');
   assert.equal(favorites.isFav(entry), true);
   assert.equal(favorites.isFav(other), false);
   assert.equal(cardButton.getAttribute('aria-pressed'), 'true');
@@ -211,6 +217,7 @@ assert.equal(lookupArguments.at(-1).source, reloadedCodexes);
 rejectWrite = true;
 const before = [...state.favs];
 const eventCount = emittedChanges.length;
+const starCount = stars.length;
 messages.length = 0;
 let buttonTouched = false;
 const animationCount = animations.length;
@@ -219,6 +226,7 @@ const outcome = await favorites.toggleFav({ id: 'alpha-2', title: '第二条' },
 });
 assert.equal(outcome.ok, false);
 assert.equal(outcome.reason, 'quota');
+assert.equal(stars.length, starCount);
 assert.deepEqual([...state.favs], before);
 assert.equal(emittedChanges.length, eventCount);
 assert.equal(buttonTouched, false);

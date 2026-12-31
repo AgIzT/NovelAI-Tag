@@ -8,6 +8,7 @@
       "vars": {
         "ATLAS_DATA_HOSTS": "*",
         "SITE_METRICS_ENABLED": "false",
+        "CARD_METRICS_ENABLED": "false",
         "ATLAS_DATA_PREFIX": "data",
         "COMMUNITY_PREVIEW_CATALOG": "production-public"
       },
@@ -22,6 +23,8 @@
       "vars": {
         "STRINGS_PUBLIC_BASE": "https://novelai-strings.quicktagcloud.com",
         "SITE_METRICS_ENABLED": "true",
+        "CARD_METRICS_ENABLED": "false",
+        "CARD_STARS_ENABLED": "false",
         "SITE_PERFORMANCE_ENABLED": "true",
         "SITE_METRICS_READ_TOKEN_EXPIRES_AT": "2027-04-12T00:00:00Z",
         "COMMUNITY_LIKES_ENABLED": "true",
@@ -65,6 +68,12 @@
           "binding": "USER_DB",
           "database_name": "novelai-tag-users",
           "database_id": "4ea45026-b0cf-40b0-be6c-3c4277e4095c"
+        },
+        {
+          "binding": "CARD_DB",
+          "database_name": "novelai-tag-cards",
+          "database_id": "c059a61f-a46f-4415-816d-e3887c5d1ac8",
+          "migrations_dir": "migrations-cards"
         }
       ],
       "services": [

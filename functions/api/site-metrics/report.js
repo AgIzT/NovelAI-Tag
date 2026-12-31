@@ -1,5 +1,6 @@
 import { json } from '../../_lib.js';
 import { requireSiteMetricsRead } from '../../_site_metrics_read.js';
+import { readCardDay } from '../../_card_metrics.js';
 import { readSiteMetricsReport, readPerformanceReport, readDiagnostics } from '../../_site_metrics.js';
 
 export async function onRequest(context) {
@@ -9,6 +10,10 @@ export async function onRequest(context) {
   const denied = await requireSiteMetricsRead(context, now);
   if (denied) return denied;
   const view = context.request.headers.get('x-atlas-report');
+  if (view === 'card-daily-v1') {
+    const page = await readCardDay(context.env, context.request.headers, now);
+    return json({ ...page, capturedAtUtc: new Date(now).toISOString() }, page.error ? 400 : page.available ? 200 : 503);
+  }
   if (view === 'diagnostics-v1') {
     const page = await readDiagnostics(context.env, now, context.request.headers.get('x-atlas-day'));
     return json({ ...page, capturedAtUtc: new Date(now).toISOString() }, page.error ? 400 : 200);

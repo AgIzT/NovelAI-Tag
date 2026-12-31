@@ -3,6 +3,7 @@ import { t as uiText } from './ui-language.js';
 import { state } from './state.js';
 import { toast } from './feedback.js';
 import { recordSiteEvent } from './site-analytics.js';
+import { cardSource, recordCard } from './card-activity.js';
 import { recordRecentEntry, saveBrowseStateNow } from './history.js';
 import { writeClipboardText } from './clipboard.js';
 import { showClipboardFallback } from './clipboard-fallback.js';
@@ -136,6 +137,7 @@ function isFirstIntake() {
 
 export async function copyText(text, message, node, options = {}) {
   const workId = options.entry?.communityId || options.accessEntry?.communityId || options.workId;
+  const cardRef = options.cardRef || cardSource(options.entry || options.accessEntry);
   /* 词条归属必须在任何 await 之前冻住；否则剪贴板授权等待期间切换法典，
      snapshotEntry 会读到新的 state.codex，把刚复制的旧词条挂到错误书下。 */
   const relaySnapshot = options.relaySnapshot || (options.entry
@@ -220,6 +222,7 @@ export async function copyText(text, message, node, options = {}) {
   recordSiteEvent('copy_success', options.promptCopy === true || options.entry || options.accessEntry || options.relaySnapshot
     || options.fragment || options.expectRelayIntake ? 'prompt' : 'text');
   if (workId) document.dispatchEvent(new CustomEvent('community:prompt-copied', { detail: workId }));
+  else recordCard(cardRef);
   if (node) {
     replayCopiedClass(node);
   }
@@ -244,7 +247,7 @@ export async function copyText(text, message, node, options = {}) {
       duration: 5_000,
       onClick: () => copyText(followUp.text, followUp.message || uiText('已复制负面'), node, {
         sampleLabel: '已复制负面',
-        accessSnapshot, workId,
+        accessSnapshot, workId, cardRef,
         relaySnapshot: followUpSnapshot,
         expectRelayIntake: Boolean(followUp.fragment && options.entry),
       }),

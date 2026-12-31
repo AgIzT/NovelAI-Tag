@@ -19,12 +19,12 @@ const SHARE_BUCKET_HASH = 'sha256-mod';
 const SHARE_BUCKET_ID_RE = /^[0-9a-f]{2}$/;
 const utf8Encoder = new TextEncoder();
 
-async function shareBucketId(entryId, bucketCount) {
+export async function shareBucketId(entryId, bucketCount) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', utf8Encoder.encode(String(entryId || ''))));
   return (((digest[0] << 8) | digest[1]) % bucketCount).toString(16).padStart(2, '0');
 }
 
-function validBucketMeta(codexShare) {
+export function validBucketMeta(codexShare) {
   const count = codexShare?.buckets;
   return Number.isInteger(count) && count >= 1 && count <= 256
     && codexShare.bucketHash === SHARE_BUCKET_HASH
