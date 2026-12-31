@@ -169,7 +169,7 @@ const dialogs = createAccountDialog({
     const account = captureAccountAction();
     const card = account && await readBoundCard({ expectedUserId: account.id });
     if (!card || !account.current()) return null;
-    const cards = boundCards(card, boundName());
+    const cards = boundCards(card, boundName(), ui.user?.uid);
     return { ...card, cards, thumbs: () => boundThumbs(cards),
       open: (trigger, onShow) => showBoundCard(cards, { trigger, onShow, ready: account.current }) };
   },

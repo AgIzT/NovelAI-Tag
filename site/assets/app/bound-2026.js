@@ -31,10 +31,10 @@ export function entryWanted(user, storage) {
 }
 
 // 接口给的位置 → 要展示的卡，注册那张在前。
-export function boundCards({ page, works }, name) {
+export function boundCards({ page, works }, name, uid = null) {
   return [
-    ...(page ? [{ kind: 'reader', no: page, starred: works.length > 0, name }] : []),
-    ...(works.length ? [{ kind: 'author', no: works[0], works, name }] : []),
+    ...(page ? [{ kind: 'reader', no: page, starred: works.length > 0, name, uid }] : []),
+    ...(works.length ? [{ kind: 'author', no: works[0], works, name, uid }] : []),
   ];
 }
 
@@ -57,7 +57,7 @@ export function createBoundEntry(entry, {
       // 网慢时画好卡已经过了很久，用户多半在看别的了，不再打断。
       const started = performance.now(), from = window.scrollY;
       const ready = () => performance.now() - started < wait && current() && idle(from);
-      await show(boundCards(card, name()), { ready, onShow: () => markShown(user.id) });
+      await show(boundCards(card, name(), user.uid), { ready, onShow: () => markShown(user.id) });
     } catch (error) {
       console.warn('[bound] 合订本没能展开，下次入站再试', error);
     }

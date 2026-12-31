@@ -41,7 +41,7 @@ function bindPages({ seed, groups, total, stars, gap }, skip) {
   }
   return list;
 }
-/* 卡：读者 { kind: 'reader', no 页码, starred 投过稿, name }；作者 { kind: 'author', no 第一篇的编号, works 全部编号, name } */
+/* 卡：读者 { kind: 'reader', no 页码, starred 投过稿, name, uid }；作者 { kind: 'author', no 第一篇的编号, works 全部编号, name, uid } */
 export const isAuthor = o => o.kind === 'author';
 
 const cell = no => Math.floor((no - 1) / ROSTER.step), bound = {};
@@ -87,7 +87,7 @@ function board(scale, fill = '#000') {
   g.scale(scale, scale);
   return [c, g];
 }
-const RED = '#f00', GREEN = '#0f0', BLUE = '#00f';
+const RED = '#f00', GREEN = '#0f0', BLUE = '#00f', DIM = 'rgb(168,0,0)';
 
 // 数字用六道平行线刻出来，和书页是同一种线
 function lineNumeral(scale) {
@@ -129,18 +129,28 @@ function logo(g, x, y, size) {
 function text(g, str, x, y, size, weight = 500, align = 'left', spacing = 0) {
   g.font = `${weight} ${size}px ${LABEL_FONT}`; g.textAlign = align; g.letterSpacing = spacing + 'px'; g.fillText(str, x, y);
 }
-// 昵称先缩字号，缩到 34 还放不下就折成两行
-function nameText(g, str, x, y, max) {
+// 昵称后面跟小一号的 #UID，都不越过中间的书脊。昵称缩到 36 还放不下，号码换到下一行；昵称本身一行也放不下时折成两行
+function nameText(g, str, tag, x, y, max) {
   g.letterSpacing = '0px'; g.textAlign = 'left';
   const wide = (t, size) => { g.font = `600 ${size}px ${LABEL_FONT}`; return g.measureText(t).width; };
-  let size = 48;
-  while (size > 34 && wide(str, size) > max) size--;
-  if (wide(str, size) <= max) return g.fillText(str, x, y);
-  const ch = [...str]; let a = ch.length;
-  while (a > 1 && wide(ch.slice(0, a).join(''), 34) > max) a--;
-  let rest = ch.slice(a);
-  if (wide(rest.join(''), 34) > max) { while (rest.length && wide(rest.join('') + '…', 34) > max) rest.pop(); rest.push('…'); }
-  g.fillText(ch.slice(0, a).join(''), x, y - 42); g.fillText(rest.join('').trim(), x, y);
+  g.font = `500 30px ${LABEL_FONT}`;
+  const tail = tag ? g.measureText(tag).width + 14 : 0;
+  const fit = (from, to, room) => { let size = from; while (size > to && wide(str, size) > room) size--; return wide(str, size) <= room && size; };
+  const put = (t, size, dy = 0) => { const w = wide(t, size); g.fillText(t, x, y + dy); return w + 14; };
+  const inline = fit(48, tag ? 36 : 34, max - tail), above = !inline && tag && fit(44, 34, max);
+  let end = 0;
+  if (inline) end = put(str, inline);
+  else if (above) put(str, above, -42);
+  else {
+    const ch = [...str]; let a = ch.length;
+    while (a > 1 && wide(ch.slice(0, a).join(''), 34) > max) a--;
+    let rest = ch.slice(a);
+    if (wide(rest.join(''), 34) + tail > max) { while (rest.length && wide(rest.join('') + '…', 34) + tail > max) rest.pop(); rest.push('…'); }
+    put(ch.slice(0, a).join(''), 34, -42);
+    end = put(rest.join('').trim(), 34);
+  }
+  g.fillStyle = DIM;
+  text(g, tag, x + end, y, 30, 500);
 }
 
 // 一整句放不下时只截短昵称，不顶到卡边
@@ -263,10 +273,13 @@ export function drawFront(o, scale) {
   logo(t, 58, 58, 52);
   text(t, '法典图鉴', 122, 98, 31, 600, 'left', 1);
   text(t, '合订本', W - 64, 98, 31, 500, 'right', 1);
-  nameText(t, o.name, 64, 1292, 400);
+  // 没设昵称时默认名是「用户 #UID」，号码只写一次
+  const tag = o.uid ? `#${o.uid}` : '', name = tag && o.name.endsWith(' ' + tag) ? o.name.slice(0, -tag.length - 1) : o.name;
+  nameText(t, name, tag, 64, 1292, 408);
+  t.fillStyle = RED;
   const unit = author ? '篇' : '页';
   text(t, `第 ${o.no} ${unit}`, W - 64, 1292, 48, 600, 'right');
-  t.fillStyle = 'rgb(168,0,0)';
+  t.fillStyle = DIM;
   text(t, author ? `作者 · 投稿 ${o.works.length} 篇` : `读者 · ${+me.date.slice(0, 2)} 月 ${+me.date.slice(3)} 日加入`, 64, 1338, 27, 500);
   text(t, `共 ${lastPage(o)} ${unit}`, W - 64, 1338, 27, 500, 'right');
   return { mask, ink, flow };
@@ -324,7 +337,7 @@ export function drawBack(o, scale) {
   g.fillStyle = GREEN; star(g, x + 12, y + 38, 15);
   text(t, `${BOOKS[o.kind].stars.length} ${author ? '篇精选' : '位作者'}`, x + 44, y + 48, 29, 500);
   g.fillStyle = GREEN; g.fillRect(64, y + 88, W - 128, 2);
-  t.fillStyle = 'rgb(168,0,0)';
+  t.fillStyle = DIM;
   text(t, '2026 年 12 月 31 日 24:00 装订', 64, y + 136, 25, 500);
   text(t, 'naitag.com · novelai.quicktagcloud.com', 64, y + 172, 25, 500);
   return { mask, ink, flow };
@@ -578,7 +591,7 @@ export function createFace(canvas) {
 
 // 字体先到再画。2.5 秒还没到就先用系统字体，不挡展开；late 在字体后来到齐时完成，由调用方重画。
 export function loadCardFonts(name) {
-  const words = '法典图鉴合订本第页共位读者作投稿篇精选年月日加入装订2026 V.-·:…0123456789' + MODELS.join('') + name;
+  const words = '法典图鉴合订本第页共位读者作投稿篇精选年月日加入装订2026 V.-·:#…0123456789' + MODELS.join('') + name;
   const wanted = [500, 600, 700].flatMap(weight => ['Outfit', 'Noto Sans SC'].map(family => document.fonts.load(`${weight} 40px "${family}"`, words)));
   const all = Promise.allSettled(wanted);
   return Promise.race([all.then(() => ({})), new Promise(done => setTimeout(done, 2500, { late: all }))]);

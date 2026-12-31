@@ -110,8 +110,8 @@ for (const [w, h, pair] of [[1440, 900, true], [905, 1215, true], [768, 1024, tr
   assert.equal(two.pair, pair, `${w}×${h} 两张${pair ? '并排' : '一次一张'}`);
   assert.ok(two.width >= 200 && (pair ? two.width * 2 + 32 <= w : two.width === one.width), `${w}×${h} → ${two.width}`);
 }
-const cards = boundCards({ page: 3, works: [6, 7] }, '小满');
-assert.deepEqual(cards, [{ kind: 'reader', no: 3, starred: true, name: '小满' }, { kind: 'author', no: 6, works: [6, 7], name: '小满' }]);
+const cards = boundCards({ page: 3, works: [6, 7] }, '小满', 10102);
+assert.deepEqual(cards, [{ kind: 'reader', no: 3, starred: true, name: '小满', uid: 10102 }, { kind: 'author', no: 6, works: [6, 7], name: '小满', uid: 10102 }]);
 assert.deepEqual(boundCards({ page: null, works: [6] }, '小满').map(card => card.kind), ['author']);
 assert.equal(boundCards({ page: 3, works: [] }, '晚风')[0].starred, false);
 console.log('bound 2026 entry: PASS');
