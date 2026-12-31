@@ -172,29 +172,15 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   }
 
   const snapshot = input => ({ text: input.value, start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection });
-  // 展开后只有仍能对上原文的片段保留来源。手写、替换、换方案不会沿用同名素材的译文。
-  function changed(start, end, inserted = []) {
+  function changed() {
     editVersion += 1;
-    const v = view(), origins = new Map();
-    if (v.origins?.size && Number.isInteger(start)) {
-      const delta = v.input.value.length - here().text.length;
-      for (const [at, ref] of v.origins) {
-        if (at + ref.core.length <= start) origins.set(at,ref);
-        else if (at >= end) origins.set(at+delta,ref);
-      }
-    }
-    for (const {at,fold,body} of inserted) {
-      if (fold.codexId !== 'community') continue;
-      tokens(body).forEach((word,index) => origins.set(at+word.start,{fold,index,core:word.core}));
-    }
-    v.origins = origins;
-    here().text = v.input.value;
+    here().text = view().input.value;
     paint();
     onChange();
   }
 
   /* 唯一的程序写入口。正常路径完全使用原生撤销，仅命令失败后启用降级记录。 */
-  function splice(start, end, text, caret, caretEnd, inserted) {
+  function splice(start, end, text, caret, caretEnd) {
     const v = view(), input = v.input, before = snapshot(input);
     const next = before.text.slice(0, start) + text + before.text.slice(end);
     input.focus({ preventScroll: true });
@@ -217,7 +203,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
         v.fallback.redo.length = 0;
       }
     } finally { v.writing = false; }
-    changed(start, end, inserted);
+    changed();
   }
 
   function fallbackHistory(redo) {
@@ -284,13 +270,6 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     }
   }
 
-  function meaning(t, fold) {
-    if (fold) return fold.codexId === 'community' ? translate(t, fold, null, session.channel) : '';
-    const ref = view().origins?.get(t.start);
-    if (ref && t.core === ref.core && !isLocked(ref.fold)) return translate(t, ref.fold, ref.index, session.channel);
-    return translate(t);
-  }
-
   function paint() {
     const v = view();
     if (v.surface.classList.contains('is-composing')) return;
@@ -311,7 +290,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
       const duplicate = duplicates.get(t.start);
       const foldCount = fold && !locked ? tokens(fold.body).length : 0;
       const label = locked ? uiText('内容已锁定') : fold ? duplicate?.kind === 'group'
-        ? uiMsg('合并{0}项', duplicate.count) : duplicate ? uiText('整组重复') : foldCount > 1 ? uiMsg('{0} 项', foldCount) : meaning(t, fold) : meaning(t);
+        ? uiMsg('合并{0}项', duplicate.count) : duplicate ? uiText('整组重复') : foldCount > 1 ? uiMsg('{0} 项', foldCount) : '' : translate(t);
       if (label) hasNote = true;
       const old = previous[kept];
       if (kept === painted.length && old && old.gap === gap && old.core === t.core && old.label === label
@@ -723,7 +702,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     editingWeightStart = -1;
     commitPendingWeight = null;
     panelActive = false;
-    splice(t.start, t.end, replacement, t.start + (t.off ? 2 : 0), undefined, [{at:t.start,fold,body:replacement}]);
+    splice(t.start, t.end, replacement, t.start + (t.off ? 2 : 0));
     const version = editVersion;
     notify(uiMsg('已展开 #{0}', t.fold), { label: uiText('撤销'), onClick: () => {
       if (version !== editVersion || channel !== session.channel || isLocked(fold)) return false;
@@ -812,18 +791,15 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
         panel.append(element('span', 'relay-token-meaning', uiText('先展开选中的词组，再合并文本')));
         button(uiText('展开所选词组'), () => {
           let body = selected.text;
-          const inserted = [];
           for (const token of tokens(body).reverse()) {
             const fold = here().folds.get(token.fold);
             if (!fold || isLocked(fold)) continue;
             const enabled = token.off ? token.core.slice(2, -2) : token.core;
             const expanded = outputOf(enabled, here().folds, { dedupe: false, isLocked });
             const value = token.off ? `${OFF_OPEN}${expanded}${OFF_CLOSE}` : expanded;
-            for (const item of inserted) item.at += value.length - (token.end - token.start);
-            inserted.push({ at:selected.start + token.start, fold, body:value });
             body = body.slice(0, token.start) + value + body.slice(token.end);
           }
-          splice(selected.start, selected.end, body, undefined, undefined, inserted);
+          splice(selected.start, selected.end, body);
           view().input.setSelectionRange(selected.start, selected.start + body.length);
           panelActive = true; paintPanel(currentToken());
         }).disabled = foldRanges(selected.text).some(range => isLocked(here().folds.get(range.name)));
@@ -873,8 +849,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
     const foldCount = fold && !locked ? tokens(fold.body).length : 0;
     const note = duplicate?.kind === 'group' ? uiMsg('组内 {0} 个 tag 会在输出时合并', duplicate.count)
       : duplicate ? uiMsg('{0}重复，输出时与第 {1} 项合并', fold ? uiText('整组') : uiText('此 tag'), duplicate.firstOrdinal)
-        : fold ? (foldCount > 1 ? uiMsg('{0} 项', foldCount)
-          : [fold.body, !locked && meaning(t,fold)].filter(Boolean).join(' · ')) : meaning(t);
+        : fold ? (foldCount > 1 ? uiMsg('{0} 项', foldCount) : fold.body) : translate(t);
     if (!locked && note) headRow.append(element('span', 'relay-token-meaning', note));
     box.append(headRow);
     if (fold?.image && !locked) {
@@ -1280,7 +1255,7 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
         folds.set(key, structuredClone(fold));
       }
       session[channel] = { text, folds }; v.aliases = aliases;
-      v.input.value = text; v.fallback = null; v.before = null; v.selecting = false; v.origins = null;
+      v.input.value = text; v.fallback = null; v.before = null; v.selecting = false;
       v.surface.classList.remove('is-composing');
       v.painted = null;
       v.mirror.replaceChildren();
@@ -1372,5 +1347,5 @@ export function createRelayEditor({ root, onChange = () => {}, isLocked = () => 
   return { insertSource, splice, switchChannel, getSession: () => session, getSnapshot: snapshotSession, loadPlan, foldSelection,
     enableAll, clearChannel, focusSource, getChannelSourceKeys, getChannelTokens, reorderToken,
     setDedupe(enabled) { session.dedupe = Boolean(enabled); paint(); onChange(); },
-    render() { panelSignature = ''; paint(); }, refreshAccess, focus() { view().input.focus(); } };
+    render: paint, refreshAccess, focus() { view().input.focus(); } };
 }

@@ -84,12 +84,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if request_path.startswith(("/api/account/", "/api/sync/")):
                 return self.server.accounts.serve(self)
             if request_path == "/api/community-zh":
-                params = urllib.parse.parse_qs(query)
-                item = params.get("id", [""])[0]
-                image = params.get("image", ["0"])[0]
-                if not re.fullmatch(r"[0-9a-fA-F-]{8,40}", item) or not re.fullmatch(r"[0-9]{1,2}", image) or int(image) >= 25:
-                    return self.send_error(400)
-                return self._read_public(f"/api/community-zh?id={item}&image={image}")
+                return self._read_public("/api/community-zh")
             if request_path == "/api/community":
                 return self._serve_community(query)
             # 绝对地址的图由浏览器直接加载。相对地址仍经正式站校验是否公开。

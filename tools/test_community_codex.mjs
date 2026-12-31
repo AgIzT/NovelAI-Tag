@@ -154,13 +154,7 @@ const source = createCommunitySource({ now: () => now, storage: null, fetcher: a
   if (fail) throw new Error('offline');
   return { ok: true, json: async () => current };
 } });
-let initialContent = 0, onlyChanges = 0;
-const unwatchEntries = source.subscribeContent(() => initialContent++, true);
-const unwatchChanges = source.subscribeContent(() => onlyChanges++);
 const [first, concurrent] = await Promise.all([source.load(), source.load()]);
-assert.equal(initialContent, 1, '已打开的中转站在首次获得公开来源时更新释义');
-assert.equal(onlyChanges, 0, '首份列表不会触发绘集自己重新加载');
-unwatchEntries(); unwatchChanges();
 assert.equal(first, concurrent); assert.equal(count, 1); assert.equal(myLikesCalls, 1);
 await source.load(); assert.equal(count, 1);
 let notifications = 0;

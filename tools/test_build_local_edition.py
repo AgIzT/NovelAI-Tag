@@ -206,9 +206,6 @@ function load(url) {
 const main = load(new URL('../app.js', process.argv[1]));
 await main.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
 assert.equal(main.status, 'linked');
-const relayFeatures = load(new URL('tag-relay-panels.js', process.argv[1]));
-await relayFeatures.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
-for (const fn of ['historyModel', 'clearHistory', 'sourceMeaning', 'setupRelayBackup']) assert.ok(fn in relayFeatures.namespace);
 for (const [file, mount] of Object.entries(mounts)) {
   const panel = load(new URL('../community/generated/' + file, process.argv[1]));
   await panel.link((specifier, parent) => load(new URL(specifier, parent.identifier)));
@@ -233,8 +230,8 @@ const demo = { id: 'demo' };
 assert.deepEqual(codex.withCommunityCodex([demo, { id: 'community' }]), [demo]);
 assert.deepEqual(codex.withCommunityCodex(null), []);
 assert.equal(codex.communitySource.peek(), null);
-assert.equal(local.get('community-zh.js').communityField(), null);
-assert.equal(local.get('community-zh.js').communityPromptText(), '');
+assert.equal(local.get('community-tag-zh.js').isCommunityZhFresh(), true);
+assert.equal(await local.get('community-tag-zh.js').loadCommunityZh(), null);
 await assert.rejects(codex.communitySource.load());
 actions.initCommunityActions();
 assert.equal(actions.createCommunityLikeButton({ communityId: 'example' }), null);

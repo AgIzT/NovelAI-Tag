@@ -80,7 +80,7 @@ function useSeed(){Object.assign(m.value,channel(m.value.channel).seed);}
           <label class="field">输出单价（美元）<input class="input" inputmode="decimal" autocomplete="off" placeholder="选填" v-model.trim="d.amounts[1]"/></label>
         </div>
         <small v-if="price.base">留空恢复渠道默认价，输入 ${{ price.base[0] }}，输出 ${{ price.base[1] }}。</small>
-        <small v-else>留空也能翻译，只统计 token，不计入美元预算。服务商仍可能收费。</small>
+        <small v-else>按次计费的渠道留空，到「绘集翻译」填每次请求的价格。</small>
         <button v-if="price.custom" type="button" class="btn sm ghost" @click="d.amounts=['','']">{{ price.base?'恢复渠道默认价':'清除单价' }}</button>
       </component>
       <div v-if="d.kind==='edit' && d.existing" class="mm-actions">

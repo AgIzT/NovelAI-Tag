@@ -39,7 +39,7 @@ const totals=computed(()=>{
   const rows=new Map();
   function get(row){
     const key=row.id+'|'+row.model;
-    if(!rows.has(key))rows.set(key,{key,id:row.id,code:row.model,calls:0,input:0,output:0,failed:0,spend:null,unpriced:0});
+    if(!rows.has(key))rows.set(key,{key,id:row.id,code:row.model,calls:0,input:0,output:0,failed:0,spend:null});
     return rows.get(key);
   }
   for(const day of data.value.usage)for(const u of day.counters){
@@ -52,7 +52,6 @@ const totals=computed(()=>{
     const row=get(bill);
     for(const k of ['calls','input','output','failed'])row[k]+=bill[k]||0;
     row.spend=bill.spend;
-    row.unpriced=bill.unpriced;
   }
   return [...rows.values()].sort((a,b)=>b.calls-a.calls);
 });
@@ -150,10 +149,10 @@ const metrics=computed(()=>['calls','input','output'].map(k=>totals.value.reduce
               <small>{{ r.code }} · {{ fmt(r.calls) }} 次{{ r.failed?' · 失败 '+r.failed+' 次':'' }}</small>
             </div>
             <div class="mm-identity">输入 {{ fmt(r.input) }} · 输出 {{ fmt(r.output) }} token
-              <small v-if="r.spend!=null || r.unpriced">{{ [r.spend!=null?'翻译费用 $'+r.spend/1e6:'',r.unpriced?r.unpriced+' 次仅统计 token':''].filter(Boolean).join(' · ') }}</small>
+              <small v-if="r.spend">翻译费用 ${{ r.spend/1e6 }}</small>
             </div>
           </div>
-          <div class="mm-help">按 UTC 日期统计，含测试和重试。翻译费用只含已定价的作品调用和预留。</div>
+          <div class="mm-help">按 UTC 日期统计，含测试和重试。翻译没有回执的请求按已花费计算。</div>
         </section>
         <details class="card mm-details"><summary>版本记录</summary>
           <div class="mm-row" v-for="v in data.history" :key="v.opId">

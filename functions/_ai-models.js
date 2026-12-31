@@ -81,9 +81,8 @@ async function dashboard(env, now, opId) {
     db.prepare("SELECT manifest,created_at FROM ai_versions WHERE state='live' ORDER BY version LIMIT 1").first(),
     db.prepare(`SELECT model_id AS id,model_code AS model,COUNT(*) AS calls,
       COALESCE(SUM(input),0) AS input,COALESCE(SUM(output),0) AS output,
-      COUNT(CASE WHEN state NOT IN ('ok','reserved') THEN 1 END) AS failed,
-      SUM(CASE WHEN price_in=0 AND price_out=0 THEN 1 ELSE 0 END) AS unpriced,
-      SUM(CASE WHEN price_in>0 THEN charge END) AS spend FROM zh_attempts WHERE created_at>=?
+      COUNT(CASE WHEN state NOT IN ('ok','sent') THEN 1 END) AS failed,
+      COALESCE(SUM(charge),0) AS spend FROM zh_runs WHERE created_at>=?
       GROUP BY model_id,model_code`).bind(now-now%86400000-6*86400000).all(),
   ]);
   const { version, active, channels, config, nodes, waiting, catalog } = state;
@@ -107,9 +106,8 @@ async function validateRoutes(env, config, state, changed, routes) {
   const wanted = {review:mod.mode!=='off',adult:mod.mode!=='off'&&zone.enabled,edit:edits.mode!=='off'};
   const prior=state.active?.routes?.translate?.order || state.config.order;
   if(changed.includes('translate') && ROLE_TASKS.translate.some(k=>!routes.translate.order[k].length && prior[k].length)) {
-    const zh=await env.COMMUNITY_DB.prepare(`SELECT external,mode,
-      EXISTS(SELECT 1 FROM zh_batches WHERE state IN ('active','paused')) AS batches FROM zh_settings WHERE singleton=1`).first();
-    wanted.tags=wanted.sentence=zh.external && (zh.mode!=='off'||zh.batches);
+    const zh=await env.COMMUNITY_DB.prepare('SELECT enabled FROM zh_word_settings WHERE singleton=1').first();
+    wanted.tags=wanted.sentence=!!zh?.enabled;
   }
   const checks = [];
   for (const role of changed) {

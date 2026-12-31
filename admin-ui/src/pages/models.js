@@ -52,7 +52,7 @@ export function changes(s) {
     const key=JSON.stringify([m.channel,m.code]);
     if(!p || seen.has(key) || same(old?.rates,p.custom))continue;
     seen.add(key);
-    out.push('「'+p.name+' · '+m.code+'」翻译单价　'+(p.rates?'每百万 token 输入 $'+p.rates[0]+'，输出 $'+p.rates[1]:'仅统计 token'));
+    out.push('「'+p.name+' · '+m.code+'」翻译单价　'+(p.rates?'每百万 token 输入 $'+p.rates[0]+'，输出 $'+p.rates[1]:'按次计费'));
   }
   for(const key of Object.keys(modules)) {
     const order=after.order[key];

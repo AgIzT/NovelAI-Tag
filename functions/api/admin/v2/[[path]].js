@@ -7,7 +7,7 @@ import { json, err, requireAdmin, requireStorage, cleanLine, toAdminEntry } from
 import { previewMerge, mergeSubmissions, splitSubmission } from '../../../_community-merge.js';
 import { storeMode } from '../../../_store.js';
 import { adminModels } from '../../../_ai-models.js';
-import { adminTranslations } from '../../../_zh-admin.js';
+import { adminTranslations } from '../../../_zh-words.js';
 import { adminFeedbackList } from '../../../_feedback-list.js';
 import { moderationStatus, countRelayFailedHolds, requestModerationRerun, MODERATION_NSFW_PROTOCOL } from '../../../_community-moderation.js';
 import { invalidateCommunityPublicCache, readNsfwZoneSettings, writeNsfwZoneSettings } from '../../../_community-hub.js';
@@ -47,7 +47,7 @@ export async function onRequestGet(context) {
     const params = new URL(context.request.url).searchParams;
     if (route === 'return-sources') return json({ ok: true, ...await readAdminReturnSources(env, params.get('id')) });
     if (route === 'models') return await aiResponse(adminModels(env,route,null,params));
-    if (route === 'translations' || route === 'translations/image') return await aiResponse(adminTranslations(env,route,null,params));
+    if (route === 'translations' || route === 'translations/words') return await aiResponse(adminTranslations(env,route,null,params));
     if (route === 'overview') return json({ ok: true, ...await overview(env), generatedAt: Date.now() });
     if (route === 'submissions') {
       const filters = listFilters(params);

@@ -56,13 +56,6 @@ function edits(s) {
 export const canSplit = s => !!s.merge && ['approved', 'hidden'].includes(s.status) && !s.withdrawnAt;
 export const actsFor = s => (s.mergeLocked ? [] : ACTS[s.status] || []);
 
-export function openDrawerTranslation(s) {
-  const pending=edits(s);
-  if(!pending)return;
-  if(Object.keys(pending).length) {toast('请先保存投稿修改，或关闭后重新打开再校对');return;}
-  bus.go('translations',{id:s.id,image:S.drawerDraft.coverIndex || 0});
-}
-
 export const splitting = ref(false);
 
 export async function split(s) {

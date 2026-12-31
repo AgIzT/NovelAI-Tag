@@ -45,26 +45,36 @@ export async function startAiDemo(env) {
       await post(role,'probe-result',{id,lease,actual:spec.code,elapsed:175,code:spec.code.includes('unavailable')?'network':'ok'});
     }
   }
-  const dictionary='demo';
-  const words={night:'夜晚',rain:'下雨','train station':'火车站',backlighting:'逆光','train interior':'列车内景',
-    'green coat':'绿色外套',hat:'帽子',lowres:'低分辨率',cityscape:'城市风景'};
-  const sentences=['末班车缓缓驶离时，一名女子撑开了红伞。','她脚边的水洼里，红伞的倒影随水波晃动。',
-    '她走进车厢。','站台的灯光从窗外掠过。'];
+  // 真实服务按主站规则切词查库，这里只用几个固定的词演示同一组接口。
+  const table={m:{},d:{night:'夜晚',rain:'下雨','train station':'火车站',backlighting:'逆光'},a:{}};
+  const missing=['train interior','green coat','as the last train pulls away','a woman opens a red umbrella. its reflection ripples in a puddle.',
+    'she steps into the carriage. the station lights slide past the window.'];
+  const answers=['列车内景','绿色外套','末班车缓缓驶离时','一名女子撑开红伞，倒影在水洼里泛起涟漪。','她走进车厢，站台的灯光从窗外掠过。'];
+  let previous='';
   async function translations(){
-    const data=await post('translate','scan',{dictionary});
-    for(let i=0;i<8;i++){
-      const {job}=await post('translate','claim',{});
-      if(!job)break;
-      const items=job.units.map(u=>{
-        const str=Array.from(job.text).slice(u.start,u.end).join('');
-        const n=['As the last','Its reflection','She steps','The station'].findIndex(a=>str.startsWith(a));
-        const zh=words[u.key] || sentences[n] || '演示译文';
-        return {i:u.i,zh,via:words[u.key]?'d':'a'};
-      });
-      await post('translate','result',{id:job.id,source:job.source,lease:job.lease,
-        scopeVersion:job.scopeVersion,dictionary,opId:crypto.randomUUID(),items,reason:''});
+    // 演示里的待审稿都是刚生成的，时间调旧一些，否则翻译会一直给审核让路
+    await env.COMMUNITY_DB.prepare(`UPDATE submissions SET created_at=created_at-900000,updated_at=updated_at-900000
+      WHERE status='pending' AND MAX(created_at,updated_at)>?`).bind(Date.now()-600000).run();
+    const {enabled,words}=await post('translate','words',{after:0,key:''});
+    const cfg=actual.translate, base=channels.translate[0];
+    const first=cfg?cfg.models.find(m=>m.id===cfg.order.tags[0]):{id:base.id,code:base.seed.code,rates:base.quotes[0].slice(1)};
+    const pending=missing.filter(key=>!words.some(w=>w.key===key && (w.zh||w.manual)));
+    if(enabled && first && pending.length){
+      const id=crypto.randomUUID();
+      const {granted}=await post('translate','begin',{id,modelId:first.id,model:first.code,items:pending.length,chars:900,rates:first.rates||null});
+      if(granted)await post('translate','finish',{id,state:'ok',input:760,output:2400,
+        words:pending.map(key=>[key,answers[missing.indexOf(key)],'a'])});
     }
-    return data;
+    const shard={schema:1,m:{...table.m},d:{...table.d},a:{}};
+    for(const w of words){
+      if(w.manual){shard.m[w.key]=w.manual;delete shard.d[w.key];}
+      else if(w.via==='a' && !shard.d[w.key])shard.a[w.key]=w.zh;
+    }
+    const total=Object.keys(table.d).length+missing.length;
+    const stats={works:1,translated:total-pending.length,pending:pending.length,skipped:0,coverage:Math.round((1-pending.length/total)*1000)};
+    const next=JSON.stringify([shard,stats]);
+    if(next!==previous)await post('translate','publish',{shard,stats});
+    previous=next;
   }
   async function both(){for(const role of ['review','translate'])await tick(role);}
   await both();

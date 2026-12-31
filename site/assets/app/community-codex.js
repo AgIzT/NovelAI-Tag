@@ -83,7 +83,6 @@ function communityAliases(value, ids) {
 }
 
 export function adaptCommunityCodex(raw, { baseURI } = {}) {
-  const translations=new Map();
   const features = { likes: raw?.features?.likes === true, nsfwZone: raw?.features?.nsfwZone === true };
   const ids = new Set();
   const entries = (Array.isArray(raw?.entries) ? raw.entries : []).flatMap(source => {
@@ -127,7 +126,6 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
     const stats = source.workStats;
     const workStats = stats && [stats.views, stats.copies].every(n => Number.isSafeInteger(n) && n >= 0)
       ? { views: stats.views, copies: stats.copies } : null;
-    if(Array.isArray(source.zh)&&source.catalogSource!=='production-public')translations.set(id,source);
     return [{
       id, communityId: id, title: String(source.title || DEFAULT_COMMUNITY_CATEGORY),
       workStats,
@@ -150,8 +148,7 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
     }];
   });
   const entryAliases = communityAliases(raw?.entryAliases, ids);
-  // 两份变更签名都不序列化译文正文。译文版本变化不需要重排瀑布流。
-  const book = {
+  return {
     ...COMMUNITY_META, entries, entryCount: entries.length,
     ...(entryAliases && { entryAliases }),
     imagedCount: entries.filter(entry => entry.images.length).length,
@@ -161,7 +158,7 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
     communityStamp: JSON.stringify([entries, features.likes, raw?.topic || null, raw?.dataNotice || '']),
     communityContentStamp: JSON.stringify([
       // 有无统计行影响卡高，单纯数字变化可就地更新。
-      entries.map(({ likeCount, liked, workStats, zhRevision, ...rest }) => ({ ...rest, hasStats: Boolean(workStats) })),
+      entries.map(({ likeCount, liked, workStats, ...rest }) => ({ ...rest, hasStats: Boolean(workStats) })),
       features.likes,
       raw?.topic || null,
       raw?.dataNotice || '',
@@ -169,20 +166,6 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
     ]),
     communityFeatures: features, topic: raw?.topic || null,
   };
-  if(translations.size)for(const entry of entries){
-    const source=translations.get(entry.id);
-    if(source){entry.zh=source.zh;entry.zhRevision=source.zhRevision;}
-  }
-  return withZhStamp(book);
-}
-
-// 不把整份中文序列化进签名。增量更新时复用当前书目和未变化的条目。
-function withZhStamp(book) {
-  book.communityBaseStamp ??= book.communityStamp;
-  const revisions=book.entries.map(e=>e.zhRevision||0).join(',');
-  book.communityZhStamp=revisions;
-  book.communityStamp=book.communityBaseStamp+'\n'+revisions;
-  return book;
 }
 
 function defaultSessionStorage() {
@@ -241,7 +224,7 @@ export function createCommunitySource({
   let lastLikesDegraded = false;
   let clockOffset = 0;
   const pendingLikes = new Map();
-  const contentListeners = new Map();
+  const contentListeners = new Set();
   let likesDuringLoad = null;
 
   function resolveStorage() {
@@ -259,10 +242,8 @@ export function createCommunitySource({
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8_000);
     try {
-      const since=cached?.communityMetaStamp;
-      const headers=since ? {'x-community-since':encodeURIComponent(since)} : {};
       const response = await fetcher(apiUrl(cached ? '?view=meta' : '?view=meta&topic=1'),
-        { cache: 'no-store', credentials: 'same-origin', headers, signal: controller.signal });
+        { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
       if (!response.ok) throw new Error(uiMsg('社区状态检查失败 ({0})', response.status));
       const raw = await response.json();
       if (raw?.available !== true) throw new Error(uiText('社区状态暂不可用'));
@@ -273,31 +254,11 @@ export function createCommunitySource({
       return {
         metaStamp: String(raw.metaStamp || ''),
         revision: String(raw.revision || ''),
-        changes:raw.changes, since, nsfwZone,
+        nsfwZone,
       };
     } finally {
       clearTimeout(timeout);
     }
-  }
-
-  function applyZhChanges(meta) {
-    if (!meta.changes || pending || !meta.metaStamp || !cached || meta.since !== cached.communityMetaStamp ||
-        meta.revision !== cached.communityRevision || meta.nsfwZone !== cached.communityFeatures.nsfwZone) return;
-    const {clear,rows} = meta.changes;
-    if (!clear && !Array.isArray(rows)) return;
-    const updates = new Map((rows || []).map(([id,seq,zh])=>[id,{zh,seq}]));
-    const before=cached;
-    const entries=before.entries.map(entry=>{
-      const item=updates.get(entry.id);
-      if (!item && !(clear && entry.zh)) return entry;
-      const {zh,zhRevision,...rest}=entry;
-      return item?.zh?.length ? {...rest,zh:item.zh,zhRevision:item.seq} : rest;
-    });
-    cached=withZhStamp({...before,entries,communityMetaStamp:meta.metaStamp});
-    publicRaw=null;
-    publicEtag='';
-    notifyContent(before);
-    return cached;
   }
 
   function loadMeta(force = false) {
@@ -434,18 +395,14 @@ export function createCommunitySource({
     pending ??= fetchSnapshot(force).finally(() => {
       likesDuringLoad = null;
       pending = null;
-      notifyContent(previous);
+      // 中转站、历史和返图也会更新共享来源。它们先读到下架或改级时，主列表不能继续用旧版。
+      if (previous && previous.communityContentStamp !== cached?.communityContentStamp) {
+        for (const listener of contentListeners) {
+          try { listener(); } catch (error) { console.warn('[community] 公开列表变更通知失败', error); }
+        }
+      }
     });
     return pending;
-  }
-
-  function notifyContent(previous) {
-    if (previous?.communityContentStamp === cached?.communityContentStamp &&
-        previous?.communityZhStamp === cached?.communityZhStamp) return;
-    for (const [listener, initial] of contentListeners) {
-      if (!previous && !initial) continue;
-      try { listener(); } catch (error) { console.warn('[community] 公开列表变更通知失败', error); }
-    }
   }
 
   function withAbort(shared, signal) {
@@ -459,8 +416,8 @@ export function createCommunitySource({
   }
 
   return {
-    subscribeContent(listener, initial = false) {
-      contentListeners.set(listener, initial);
+    subscribeContent(listener) {
+      contentListeners.add(listener);
       return () => contentListeners.delete(listener);
     },
     // 列表允许沿用旧页直到替换。要展示另一处的历史引用时，只接受仍在有效期内的结果。
@@ -505,8 +462,9 @@ export function createCommunitySource({
         const verified = (async () => {
           try {
             const meta = await loadMeta(true);
-            if (meta.metaStamp && cached && meta.metaStamp === cached.communityMetaStamp) return cached;
-            if (!signal?.aborted && applyZhChanges(meta)) return cached;
+            if (meta.metaStamp && cached && meta.metaStamp === cached.communityMetaStamp) {
+              return cached;
+            }
           } catch { /* 状态探测失败时回退全量读取，由其按 fail-closed 清理旧快照。 */ }
           return loadSnapshot(true);
         })();

@@ -1,9 +1,13 @@
 import { fetchDataJsonResult, getDataSource } from '../data-source.js';
-import { normalizeSearchMatchText, SEARCH_HAN } from './search.js';
+import { normalizeSearchMatchText } from './search.js';
 import { recordSiteEvent } from './site-analytics.js';
+import { state } from './state.js';
+import { loadCommunityZh } from './community-tag-zh.js';
 
 const ROOT = 'tag_zh/search-v1';
+const HAN = /[\u3005\u3007\u3400-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]/u;
 const BUCKETS = 64;
+const COMMUNITY = 'community';
 const DOWNLOAD_MS = 8000;
 const QUEUE_MS = 12000;
 const RETRY_MS = 10000;
@@ -58,6 +62,24 @@ async function readBucket(bucket, source, signal) {
   return data.terms;
 }
 
+// 绘集分片只有几百 KB，整份反查即可，不另建一套搜索分片。规则同 build_tag_zh.py 的 search_translation_key。
+async function readCommunity() {
+  const shard = await loadCommunityZh();
+  if (!shard) return null;
+  const terms = Object.create(null);
+  for (const via of ['m', 'd', 'a']) {
+    for (const [tag, zh] of Object.entries(shard[via] || {})) {
+      const key = normalizeSearchMatchText(zh).replace(/\s+/g, ' ');
+      if (HAN.test(key)) (terms[key] ??= []).push(tag);
+    }
+  }
+  return terms;
+}
+
+function includesCommunity() {
+  return state.codex?.id === COMMUNITY || Boolean(state.codex?.view);
+}
+
 function drainQueue() {
   while (activeRequests < MAX_REQUESTS && queue.length) {
     const request = queue.shift();
@@ -97,7 +119,8 @@ function loadBucket(bucket, source) {
         clearTimeout(deadline);
         deadline = setTimeout(() => expire('timeout'), DOWNLOAD_MS);
         try {
-          const terms = await readBucket(bucket, source, controller.signal);
+          const terms = bucket === COMMUNITY ? await readCommunity()
+            : await readBucket(bucket, source, controller.signal);
           if (!controller.signal.aborted) finish(terms === null ? 'unavailable' : 'ready', terms);
         } catch {
           if (!controller.signal.aborted) finish('failed');
@@ -112,7 +135,7 @@ function loadBucket(bucket, source) {
 
 export function prepareSearchZh(plan, { retry = false, inputAt = 0 } = {}) {
   if (plan.hasErrors) return null;
-  const chinese = plan.positiveTerms.filter(term => SEARCH_HAN.test(term));
+  const chinese = plan.positiveTerms.filter(term => HAN.test(term));
   if (!chinese.length) return null;
   const source = getDataSource();
   if (source.release !== cachedRelease) {
@@ -122,19 +145,23 @@ export function prepareSearchZh(plan, { retry = false, inputAt = 0 } = {}) {
   const translated = new Map();
   const pending = new Set();
   let failed = false;
+  const community = includesCommunity() ? [COMMUNITY] : [];
   for (const term of chinese) {
-    const bucket = searchZhBucket(term);
-    let record = buckets.get(bucket);
-    // 只让下一次用户搜索或显式重试重开失败片。分批补书和译名回调不能形成自重试循环。
-    if (!record || (record.status === 'failed' && (retry || inputAt >= record.retryAt))) {
-      record = loadBucket(bucket, source);
+    const originals = new Set();
+    for (const bucket of [searchZhBucket(term), ...community]) {
+      let record = buckets.get(bucket);
+      // 只让下一次用户搜索或显式重试重开失败片。分批补书和译名回调不能形成自重试循环。
+      if (!record || (record.status === 'failed' && (retry || inputAt >= record.retryAt))) {
+        record = loadBucket(bucket, source);
+      }
+      if (record.status === 'loading') pending.add(record.pending);
+      if (record.status === 'failed') failed = true;
+      if (record.terms && Object.hasOwn(record.terms, term)) {
+        for (const tag of record.terms[term]) originals.add(normalizeSearchMatchText(tag));
+      }
     }
-    if (record.status === 'loading') pending.add(record.pending);
-    if (record.status === 'failed') failed = true;
-    if (record.terms && Object.hasOwn(record.terms, term)) {
-      const originals = record.terms[term].map(normalizeSearchMatchText).filter(Boolean);
-      if (originals.length) translated.set(term, [...new Set(originals)]);
-    }
+    originals.delete('');
+    if (originals.size) translated.set(term, [...originals]);
   }
   return { translated, failed, pending: pending.size ? Promise.all(pending) : null };
 }

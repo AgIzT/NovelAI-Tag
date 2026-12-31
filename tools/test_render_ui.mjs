@@ -1767,7 +1767,7 @@ const { loadAnnouncements } = await import('../site/assets/app/announcements.js'
   // 高度预估、卡片渲染、一键复制必须共用同一个文本源，否则预览和剪贴板对不上、布局也会算错。
   const masonrySource = await readFile(new URL('../site/assets/app/masonry.js', import.meta.url), 'utf8');
   assert.match(masonrySource, /estimateTagLines\(entryPromptText\(e\), contentWidth, cfg\)/);
-  assert.match(masonrySource, /renderHighlightedText\(node\.querySelector\('\.card-tags'\), entryPromptText\(node\._words \|\| e\), currentPromptHighlightTerms\(e, e\.coverIndex\)\)/);
+  assert.match(masonrySource, /renderHighlightedText\(node\.querySelector\('\.card-tags'\), entryPromptText\(node\._words \|\| e\), currentPromptHighlightTerms\(\)\)/);
   const indexSource = await readFile(new URL('../site/index.html', import.meta.url), 'utf8');
   assert.match(indexSource, /<span data-ui class="badge-char" hidden[ >]/);
   assert.match(indexSource, /<span data-ui class="badge-char-chip" hidden[ >]/);

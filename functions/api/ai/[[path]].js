@@ -4,7 +4,7 @@ import { storeMode } from '../../_store.js';
 import { ensure } from '../../_ai-config.js';
 import { prepareModelVersion } from '../../_ai-models.js';
 import { syncModels, finishProbe } from '../../_ai-runner.js';
-import { translationRequest } from '../../_zh-queue.js';
+import { zhService, SHARD_LIMIT } from '../../_zh-words.js';
 
 export async function onRequestPost(context) {
   const { request, env }=context;
@@ -14,16 +14,17 @@ export async function onRequestPost(context) {
   const denied=await requireScopedToken(context, role==='review'?'COMMUNITY_MODERATOR_TOKEN':'COMMUNITY_TRANSLATOR_TOKEN');
   if(denied)return denied;
   try {
-    ensure(Number(request.headers.get('content-length')||0)<=262144,'数据过大',413);
+    const limit=role==='translate' && action==='publish'?SHARD_LIMIT:262144;
+    ensure(Number(request.headers.get('content-length')||0)<=limit,'数据过大',413);
     const raw=await request.text();
-    ensure(raw.length<=262144,'数据过大',413);
+    ensure(raw.length<=limit,'数据过大',413);
     let input;
     try {input=JSON.parse(raw);} catch {return err('请求格式错误');}
     ensure(input && typeof input==='object' && !Array.isArray(input),'请求格式错误');
     ensure(await storeMode(env,{fresh:true})==='d1','存储暂不可写',409);
     const now=Date.now();
     const handle={sync:syncModels,prepare:prepareModelVersion,'probe-result':finishProbe};
-    if(role==='translate' && !Object.hasOwn(handle,action))return json({ok:true,...await translationRequest(env,action,input,now)});
+    if(role==='translate' && !Object.hasOwn(handle,action))return json({ok:true,...await zhService(env,action,input,now)});
     if(!Object.hasOwn(handle,action))return err('未知执行接口',404);
     return json({ok:true,...await handle[action](env,role,input,now)});
   } catch(error) {

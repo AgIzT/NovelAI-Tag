@@ -52,7 +52,6 @@ const rows = computed(() => (list.value?.ids || []).map(sub).filter(Boolean)
           </div>
         </div>
         <div class="ai-act">
-          <button v-if="s.status==='approved' && !s.withdrawnAt" class="btn sm" @click.stop="bus.go('translations',{id:s.id,image:s.coverIndex||0})">译文</button>
           <button v-for="[key, label] in actions" :key="key" class="btn sm" :class="{danger: key === 'reject'}" :data-ai-act="key" :data-id="s.id"
                   @click.stop="act(key, s.id)">{{ label }}</button>
         </div>

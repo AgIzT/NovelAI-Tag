@@ -1,14 +1,13 @@
-import { json, validId } from '../_lib.js';
-import { readImage } from '../_zh-source.js';
+import { readZhShard } from '../_zh-words.js';
 
-// 公开接口只读取当前作品当前图的译文，不接受任意提示词，不创建任务。
-export async function onRequestGet({env,request}) {
-  const q = new URL(request.url).searchParams;
-  const id = q.get('id') || '', index=q.get('image') || '0';
-  const empty = () => json({ok:true,fields:[],pending:false});
-  if (!validId(id) || !/^\d{1,2}$/.test(index) || Number(index)>=25) return empty();
-  try {
-    const data=await readImage(env,id,Number(index));
-    return data ? json({ok:true,...data},200,{'cache-control':'private, no-store'}) : empty();
-  } catch {return empty();}
+// 绘集的译名分片，格式同各书的 tag_zh/<id>.json。没有分片或已关闭展示时返回空表，前端照常显示原文。
+const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=300' };
+
+export async function onRequestGet({ request, env }) {
+  const shard = env.STRINGS_BUCKET && await readZhShard(env);
+  if (!shard) return new Response('{"schema":1,"m":{},"d":{},"a":{}}', { headers });
+  const etag = `"${shard.etag}"`;
+  const known = (request.headers.get('if-none-match') || '').split(',').map(tag => tag.trim().replace(/^W\//, ''));
+  return known.includes(etag) ? new Response(null, { status: 304, headers: { ...headers, etag } })
+    : new Response(shard.body, { headers: { ...headers, etag } });
 }

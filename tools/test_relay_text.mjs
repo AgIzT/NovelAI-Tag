@@ -124,21 +124,4 @@ assert.equal(analyzeOutput('cat, cat', folds, { dedupe: false }).duplicateDetail
 assert.equal(analyzeOutput('cat, cat', folds, { dedupe: false }).duplicates.size, 0);
 assert.equal(folds.size, 3);
 assert.equal(folds.get('画风, {1.2::}').body, 'cat, dog');
-import { sourceMeanings } from '../site/assets/app/tag-relay-panels.js';
-import { normalizeFold } from '../site/assets/app/tag-relay-v4.js';
-const sourceEntry = {communityId:'post01',images:[{}, {rawTag:'delta, delta, rain. snow.'}],
-  zh:[[[1],'positive',[[0,5,0,'m','三角洲'],[7,12,0,'m','希腊字母'],[14,19,0,'a','雨'],[20,25,0,'a','雪']]]] };
-const selectedSource = normalizeFold({codexId:'community',entryId:'post01',origin:{image:1,starts:[7]},
-  body:'delta',channel:'positive',scope:'selection',zh:sourceEntry.zh});
-assert.equal(Object.hasOwn(selectedSource,'zh'),false);
-assert.deepEqual(sourceMeanings(selectedSource,'positive',sourceEntry),['希腊字母']);
-assert.deepEqual(sourceMeanings(selectedSource,'positive',{...sourceEntry,zh:[]}),[]);
-assert.deepEqual(sourceMeanings(selectedSource,'positive',{...sourceEntry,communityId:'other'}),[]);
-assert.deepEqual(sourceMeanings({...selectedSource,body:'changed'},'positive',sourceEntry),[]);
-const fullSource={...selectedSource,scope:'positive',body:'delta, delta, rain. snow.',origin:{image:1}};
-assert.deepEqual(sourceMeanings(fullSource,'positive',sourceEntry),['三角洲','希腊字母','雨 · 雪']);
-const sharedTail={communityId:'post01',images:[{rawTag:'rain, {sky, fog'}],
-  zh:[[[0],'positive',[[0,4,0,'d','雨'],[6,10,0,'d','天空'],[12,15,0,'d','雾']]]]};
-assert.deepEqual(sourceMeanings({...selectedSource,body:'{sky, fog',origin:{image:0,starts:[6]}},
-  'positive',sharedTail),['天空 · 雾']);
 console.log('relay text: passed');

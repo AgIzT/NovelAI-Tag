@@ -61,10 +61,9 @@ for (const result of [{ ok: true }, { ok: false }, { ok: false, blocked: true }]
 // Replay both real relay callers through the real copy action, preserving their
 // source-free options and access guards rather than inferring kind from text.
 const composeSource = await source('app/tag-relay-compose.js');
-const panelSource = await source('app/tag-relay-panels.js');
-const outputBody = between(composeSource, 'async function copyOutput(', '\nfunction renderHistory(');
-const historyBody = between(panelSource, 'async function copyHistory(', '\n  async function restoreHistory(');
-const historyTextBody = between(panelSource, 'function historyText(', '\nexport function historyModel(');
+const outputBody = between(composeSource, 'async function copyOutput(', '\nfunction historyLocked(');
+const historyBody = between(composeSource, 'async function copyHistory(', '\nasync function restoreHistory(');
+const historyTextBody = between(composeSource, 'function historyText(', '\nasync function copyHistory(');
 for (const result of [{ ok: true }, { ok: false }, { ok: false, blocked: true }]) {
   for (const channel of ['positive', 'negative', 'both', 'history']) {
     const { trace, copy } = copyFixture(result);

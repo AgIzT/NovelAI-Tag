@@ -4,14 +4,13 @@ import { state } from './state.js';
 import { recordSiteEvent, beginSiteDetailTiming } from './site-analytics.js';
 import { $, clamp, esc, isTouchPrimaryInput, prefersReducedMotion, safeHttpUrl } from './utils.js';
 import { cardImageAt, loadedCardUrl, noteCardUrl, notifyImageLoadError } from './masonry.js';
-import { renderHighlightedText, currentPromptHighlightTerms } from './search.js';
+import { renderHighlightedText, currentHighlightTerms } from './search.js';
 import { copyText, combinedPrompt, combinedPromptLabel } from './copy.js';
 import { clearCopyButton } from './copy-fx.js';
 import { toast, dismissToast } from './feedback.js';
 import { relayKeyFor, snapshotFragment, snapshotLocked } from './tag-relay-snapshot.js';
 import { tokenizePrompt, serializeSelection } from './prompt-fragments.js';
 import { lookupTagZh } from './tag-zh-core.js';
-import { communityField } from './community-zh.js';
 import { naiToSd } from './nai-sd.js';
 import { decoratePromptWeights } from './prompt-weights.js';
 import { animateUi, cancelUiMotion } from './ui-motion.js';
@@ -49,7 +48,7 @@ import {
   loadTagZh,
   onTagZhChange,
   peekTagZh,
-  renderTagZhPrompt, writeTagLabel,
+  renderTagZhPrompt,
   setTagZhEnabled,
   toggleTagZhDetail,
 } from './tag-zh.js';
@@ -1248,25 +1247,34 @@ function syncLightboxFavoriteActions() {
    进出选择模式版面基本不跳。tag 用 span 而不是 button：button 不能行内折行。 */
 function renderPromptSelection(pre, selection) {
   const shards = isTagZhEnabled() ? peekTagZh(selection.codexId) : null;
-  let translated = false;
+  const hits = selection.pieces.map(piece => lookupTagZh(shards, piece.key));
   const fragment = document.createDocumentFragment();
+  const last = selection.pieces.length - 1;
+  let cursor = 0;
   for (const [index, piece] of selection.pieces.entries()) {
-    if (index) fragment.append(piece.before.replace(/[,，]/g, '') || (piece.before ? ' ' : ''));
-    const hit = isTagZhEnabled() && lookupTagZh(shards, piece.key, piece.hit);
+    // tag 之间照原文：有换行就换行（框是 pre-wrap），否则一个空格
+    const at = selection.text.indexOf(piece.label, cursor);
+    const between = at >= 0 ? selection.text.slice(cursor, at) : '';
+    if (at >= 0) cursor = at + piece.label.length;
+    if (index) fragment.append('\n'.repeat((between.match(/\n/g) || []).length) || ' ');
+    const hit = hits[index];
     const token = document.createElement('span');
     token.className = `prompt-selection-token${hit ? ' has-zh' : ''}`;
     token.dataset.fragmentId = piece.id;
     token.tabIndex = 0;
     token.setAttribute('role', 'button');
     token.setAttribute('aria-pressed', String(selection.ids.has(piece.id)));
-    const after = selection.pieces[index + 1]?.before || '';
-    const label = piece.raw + (after.match(/[,，]/)?.[0] || '');
-    const grouped = isTagZhEnabled() && piece.group?.length && renderTagZhPrompt(token, label, {
-      shards, field: { text:label, ranges:piece.group },
-    });
-    if (!grouped) writeTagLabel(token, label, hit, piece.negative);
-    translated ||= !!(hit || grouped);
-    decoratePromptWeights(token, label);
+    const en = document.createElement('span');
+    en.className = 'tag-zh-en';
+    en.textContent = index < last ? `${piece.raw},` : piece.raw;
+    decoratePromptWeights(en, en.textContent);
+    token.append(en);
+    if (hit) {
+      const zh = document.createElement('span');
+      zh.className = `tag-zh-zh${hit.source === 'a' ? ' is-ai' : ''}`;
+      zh.textContent = `${piece.negative ? '−' : ''}${hit.zh}`;
+      token.append(zh);
+    }
     token.title = uiMsg('{0}按住 Shift 点选一段', piece.opaque ? uiText('这段语法作为整体选取，以保留原意；') : '');
     const toggle = event => {
       // 连选以最近一次普通点选为起点，只补选这段，保留框里其它已选项。
@@ -1306,7 +1314,7 @@ function renderPromptSelection(pre, selection) {
   pre.replaceChildren(fragment);
   pre.classList.add('prompt-selecting');
   // 与阅读时同一套行高：有中文小字才是对照排版
-  pre.classList.toggle('tag-zh-on', translated);
+  pre.classList.toggle('tag-zh-on', hits.some(Boolean));
   updateSelectionControls(selection);
   syncPromptFold(pre);
 }
@@ -1314,7 +1322,6 @@ function renderPromptSelection(pre, selection) {
 function stopPromptSelection(pre) {
   const selection = promptSelections.get(pre);
   if (!selection) return;
-  selection.pieces = [];
   selection.active = false;
   selection.ids.clear();
   selection.anchor = null;
@@ -1377,7 +1384,7 @@ export function bindPromptSelection(pre, text, { entry, channel = 'positive', ch
   // 放在框上方并吸顶：tag 多时框很长，挂在下面就要滚好几屏才找得到「复制所选」
   pre.before(bar);
   const selection = {
-    active: false, ids: new Set(), anchor: null, pieces: [], text: String(text),
+    active: false, ids: new Set(), anchor: null, pieces: tokenizePrompt(text), text: String(text),
     entry, channel, characterIndex, label, codexId: lightboxEntrySourceId(entry),
     toggle, bar, count, all, copy, add,
   };
@@ -1394,7 +1401,6 @@ export function bindPromptSelection(pre, text, { entry, channel = 'positive', ch
     if (selection.active) { finish(); return; }
     if (!refreshLightboxAccess(entry)) return;
     animatePromptChange(pre, () => {
-      selection.pieces = tokenizePrompt(text, isTagZhEnabled() ? promptBlocks.get(pre)?.field : null);
       selection.active = true;
       bar.hidden = false;
       bar.inert = false;
@@ -1420,10 +1426,8 @@ export function bindPromptSelection(pre, text, { entry, channel = 'positive', ch
   };
   cancel.onclick = event => { event.stopPropagation(); finish(); };
   const selectedFragment = () => ({
-    text: serializeSelection(text, selection.ids,selection.pieces), channel, characterIndex,
+    text: serializeSelection(text, selection.ids), channel, characterIndex,
     scope: 'selection', label,
-    ...(entry.communityId && { imageIndex: state.lightbox.index,
-      starts: selection.pieces.filter(p => selection.ids.has(p.id)).map(p => p.start) }),
   });
   // 反馈落在被点的按钮上：操作栏的复制，或手机底栏（syncSelectionDock）
   selection.copySelected = anchor => {
@@ -1453,18 +1457,17 @@ export function bindPromptSelection(pre, text, { entry, channel = 'positive', ch
   };
 }
 
-export function renderPromptBlock(pre, text, { highlighted = false, codexId,field=promptBlocks.get(pre)?.field } = {}) {
+export function renderPromptBlock(pre, text, { highlighted = false, codexId } = {}) {
   if (!pre) return;
   cancelUiMotion(pre);
   const source = String(text || '');
   const sourceCodexId = codexId ?? lightboxEntrySourceId(state.lightbox?.entry);
-  promptBlocks.set(pre, { text: source, highlighted, codexId: sourceCodexId,field });
+  promptBlocks.set(pre, { text: source, highlighted, codexId: sourceCodexId });
   const selection = promptSelections.get(pre);
   if (selection?.active) { renderPromptSelection(pre, selection); return; }
-  const terms = highlighted ? currentPromptHighlightTerms(state.lightbox?.entry, state.lightbox?.index) : [];
+  const terms = highlighted ? currentHighlightTerms() : [];
   const shards = isTagZhEnabled() ? peekTagZh(sourceCodexId) : null;
-  const translated = isTagZhEnabled() && renderTagZhPrompt(pre, source, { shards, terms,
-    field:field?.text===source && !pre.classList.contains('sd-previewing')?field:null });
+  const translated = Array.isArray(shards) && renderTagZhPrompt(pre, source, { shards, terms });
   pre.classList.toggle('tag-zh-on', translated);
   if (!translated) {
     if (highlighted) renderHighlightedText(pre, source, terms);
@@ -1603,7 +1606,7 @@ function syncTagZhForEntry(entry, seq, shown = entry) {
   const toggle = $('#tagZhToggle');
   const hasPrompt = entryHasPromptText(entry);
   if (toggle) {
-    toggle.hidden = !hasPrompt || (!entry?.communityId && isTagZhUnavailable());
+    toggle.hidden = !hasPrompt || isTagZhUnavailable();
     toggle.setAttribute('aria-pressed', isTagZhEnabled() ? 'true' : 'false');
   }
   if (!hasPrompt || !isTagZhEnabled()) return;
@@ -1611,7 +1614,7 @@ function syncTagZhForEntry(entry, seq, shown = entry) {
   if (isTagZhComplete(codexId)) return;
   loadTagZh(codexId).then(() => {
     if (seq !== lbSeq || !sameLightboxEntry(state.lightbox?.entry, shown)) return;
-    if (toggle) toggle.hidden = !entry?.communityId && isTagZhUnavailable();
+    if (toggle) toggle.hidden = isTagZhUnavailable();
     rerenderPromptBlocks();
   });
 }
@@ -1649,13 +1652,12 @@ export function renderCharacterPrompts(entry, { prompts: source = entry?.charact
       ev.stopPropagation();
       if (!refreshLightboxAccess(entry)) return;
       copyText(prompt, `${message}${imageLabel ? `（${imageLabel}）` : ''}：${entry.title}`, copy, {
-        entry, fragment: { text: prompt, channel, scope: channel, characterIndex, imageIndex: state.lightbox.index, label: fragmentLabel },
+        entry, fragment: { text: prompt, channel, scope: channel, characterIndex, label: fragmentLabel },
       });
     };
     head.append(label, copy);
     const content = document.createElement('pre');
-    renderPromptBlock(content, own, { highlighted: true, codexId: lightboxEntrySourceId(entry),
-      field:communityField(entry,state.lightbox?.index,channel+'-'+characterIndex,own) });
+    renderPromptBlock(content, own, { highlighted: true, codexId: lightboxEntrySourceId(entry) });
     parent.append(head, content);
     bindPromptSelection(content, own, { entry, channel, characterIndex, label: fragmentLabel });
   };
@@ -1951,10 +1953,10 @@ export function renderLightboxWords(seq = lbSeq) {
   stopPromptSelection($('#lightboxTags'));
   stopPromptSelection($('#lightboxNegative'));
   clearTagZhDetails($('#lightboxInfo'));
-  if (hasPositive) renderPromptBlock($('#lightboxTags'), own, { highlighted: true,field:communityField(e,lb.index,'positive',own) });
+  if (hasPositive) renderPromptBlock($('#lightboxTags'), own, { highlighted: true });
   else forgetPromptBlock($('#lightboxTags'), uiText('暂无站内可复制 tags。'));
   renderCharacterPrompts(e, { prompts: characterPrompts, imageLabel: labelFor(prompts.ownCharacters) });
-  if (negative) renderPromptBlock($('#lightboxNegative'), negative,{field:communityField(e,lb.index,'negative',negative)});
+  if (negative) renderPromptBlock($('#lightboxNegative'), negative);
   else forgetPromptBlock($('#lightboxNegative'), '');
   $('#lightboxNote').textContent = e.note || '';
   $('#negativeBlock').hidden = !negative;
@@ -1996,12 +1998,12 @@ export function renderLightboxWords(seq = lbSeq) {
     if (!refreshLightboxAccess(shown)) return;
     const result = await copyText(positive, `${uiText('已复制正向')}${noteFor(prompts.ownTags)}：${e.title}`, ev.currentTarget, {
       entry: e,
-      fragment: { text: positive, channel: 'positive', scope: 'positive', imageIndex: lb.index, label: labelFor(prompts.ownTags) },
+      fragment: { text: positive, channel: 'positive', scope: 'positive', label: labelFor(prompts.ownTags) },
       followUp: negative.trim() ? {
         label: uiText('再复制负面'),
         text: negative,
         message: `${uiText('已复制负面')}${noteFor(prompts.ownNegative)}：${e.title}`,
-        fragment: { text: negative, channel: 'negative', scope: 'negative', imageIndex: lb.index, label: labelFor(prompts.ownNegative) },
+        fragment: { text: negative, channel: 'negative', scope: 'negative', label: labelFor(prompts.ownNegative) },
       } : null,
     });
     if (result.ok && negative.trim() && seq === lbSeq && !$('#lightbox').hidden) {
@@ -2024,7 +2026,7 @@ export function renderLightboxWords(seq = lbSeq) {
     if (!refreshLightboxAccess(shown)) return;
     copyText(negative, `${uiText('已复制负面')}${noteFor(prompts.ownNegative)}：${e.title}`, ev.currentTarget, {
       entry: e,
-      fragment: { text: negative, channel: 'negative', scope: 'negative', imageIndex: lb.index, label: labelFor(prompts.ownNegative) },
+      fragment: { text: negative, channel: 'negative', scope: 'negative', label: labelFor(prompts.ownNegative) },
       sampleLabel: '已复制负面',
     });
   };
@@ -2682,23 +2684,6 @@ export function bindLightboxControls({ mobileQuery = window.matchMedia('(max-wid
   subscribeLibrary(syncLightboxFavoriteActions);
   $('#lightboxClose').onclick = dismissLightbox;
   const tagZhToggle = $('#tagZhToggle');
-  document.addEventListener('community:updated', ev=>{
-    if(!ev.detail?.zhChanged || !state.lightbox.entry?.communityId || $('#lightbox').hidden)return;
-    const index=state.lightbox.index;
-    for(const pre of $('#lightboxInfo').querySelectorAll('pre')){
-      const sel=promptSelections.get(pre),block=promptBlocks.get(pre);
-      if(!sel||!block)continue;
-      const slot=sel.channel+(Number.isInteger(sel.characterIndex)?'-'+sel.characterIndex:'');
-      block.field=communityField(state.lightbox.entry,index,slot,sel.text);
-      if (sel.active) {
-        const pieces = tokenizePrompt(sel.text, isTagZhEnabled() ? block.field : null);
-        // 正在选词时不把已选编号挪到新句子上，也不保留已撤下的译文。
-        if (!sel.ids.size || (sel.pieces.length === pieces.length && pieces.every((p,i)=>p.raw===sel.pieces[i].raw))) sel.pieces=pieces;
-        else for (const p of sel.pieces) p.hit=p.group=null;
-      }
-    }
-    if(isTagZhEnabled())rerenderPromptBlocks();
-  });
   if (tagZhToggle) {
     tagZhToggle.onclick = ev => {
       ev.stopPropagation();
@@ -2709,12 +2694,6 @@ export function bindLightboxControls({ mobileQuery = window.matchMedia('(max-wid
     tagZhToggle?.setAttribute('aria-pressed', on ? 'true' : 'false');
     const entry = state.lightbox?.entry;
     if (!entry || $('#lightbox').hidden) return;
-    for (const pre of $('#lightboxInfo').querySelectorAll('pre')) {
-      const selection = promptSelections.get(pre);
-      if (!selection?.active || selection.ids.size) continue;
-      selection.pieces = tokenizePrompt(selection.text, on ? promptBlocks.get(pre)?.field : null);
-      selection.anchor = null;
-    }
     rerenderPromptBlocks();
     if (on) syncTagZhForEntry(entry, lbSeq);
   });

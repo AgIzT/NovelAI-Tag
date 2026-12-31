@@ -182,7 +182,6 @@ export function stableFragmentKey(entry, fragment = {}, context = {}) {
   const signature = JSON.stringify([
     fragment.channel || 'positive', fragment.scope || 'selection',
     fragment.characterIndex ?? null, rawText(fragment.text),
-    ...(fragment.origin ? [fragment.origin] : []),
   ]);
   return `${sourceKey}:fragment:${hashText(signature)}`;
 }
@@ -190,15 +189,6 @@ export function stableFragmentKey(entry, fragment = {}, context = {}) {
 // 查找收藏标题也按素材快照的原始目录和标记判定，不能靠命中数猜到锁定标题。
 export function relayEntryAccess(source, path = source.path) {
   return normalizeAccess(source.access, source, path);
-}
-
-// 来源仅保存图序和所选的原文位置。译文只从当前公开快照读取，不能随草稿留存。
-function relayOrigin(value) {
-  if (!Number.isInteger(value?.image) || value.image < 0 || value.image >= 25) return null;
-  const starts = value.starts;
-  if (starts && (!Array.isArray(starts) || starts.length > 20000 ||
-      !starts.every((p,i) => Number.isSafeInteger(p) && p >= 0 && (!i || p > starts[i-1])))) return null;
-  return { image: value.image, ...(starts && { starts: [...starts] }) };
 }
 
 export function normalizeRelayEntry(entry, context = {}) {
@@ -217,7 +207,6 @@ export function normalizeRelayEntry(entry, context = {}) {
     fragmentKey: text(source.fragmentKey),
     relayKey: text(source.fragmentKey || source.relayKey),
     scope: text(source.scope, 'entry'),
-    ...(codexId === 'community' && source.origin && { origin: relayOrigin(source.origin) }),
     channel: ['positive', 'negative', 'character-positive', 'character-negative'].includes(source.channel)
       ? source.channel : '',
     characterIndex: Number.isInteger(source.characterIndex) ? source.characterIndex : null,

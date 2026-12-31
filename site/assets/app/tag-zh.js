@@ -2,6 +2,7 @@ import { t as uiText, uiMsg } from './ui-language.js';
 import { fetchDataJson } from '../data-source.js';
 import { renderHighlightedText } from './search.js';
 import { writePreference } from './preferences-storage.js';
+import { isCommunityZhFresh, loadCommunityZh } from './community-tag-zh.js';
 import {
   TAG_ZH_SOURCE_LABELS,
   danbooruWikiUrl,
@@ -17,6 +18,7 @@ import {
 
 export const TAG_ZH_STORAGE_KEY = 'fadian-tag-zh';
 const CORE_PATH = 'tag_zh/core.json';
+const COMMUNITY_ID = 'community'; // 绘集按一本书处理，只有分片的来处不同
 const RETRY_DELAY_MS = 1000;
 
 const listeners = new Set();
@@ -66,10 +68,10 @@ function loadCore() {
   return coreLoad;
 }
 
-async function loadShardPath(path, remember) {
+async function loadShardPath(path, remember, read = fetchDataJson) {
   if (Date.now() < (retryAfter.get(path) || 0)) return null;
   try {
-    const shard = normalizeTagZhShard(await fetchDataJson(path));
+    const shard = normalizeTagZhShard(await read(path));
     remember(shard); // 合法空表、非法形态均为当前不可变 release 的确定结果。
     retryAfter.delete(path);
     return shard;
@@ -85,12 +87,20 @@ async function loadShardPath(path, remember) {
   }
 }
 
+function hasShard(codexId) {
+  return codexId === COMMUNITY_ID || coreShard.shards.includes(codexId);
+}
+
+function shardReady(codexId) {
+  return shardCache.has(codexId) && (codexId !== COMMUNITY_ID || isCommunityZhFresh());
+}
+
 function loadShard(codexId) {
-  if (shardCache.has(codexId)) return Promise.resolve(shardCache.get(codexId));
+  if (shardReady(codexId)) return Promise.resolve(shardCache.get(codexId));
   if (!shardLoads.has(codexId)) {
     shardLoads.set(codexId, loadShardPath(`tag_zh/${codexId}.json`, shard => {
       shardCache.set(codexId, shard);
-    }).finally(() => { shardLoads.delete(codexId); }));
+    }, codexId === COMMUNITY_ID ? () => loadCommunityZh() : undefined).finally(() => { shardLoads.delete(codexId); }));
   }
   return shardLoads.get(codexId);
 }
@@ -125,32 +135,19 @@ export function isTagZhComplete(codexId) {
   if (coreShard === undefined) return false;
   if (coreShard === null) return true;
   const id = String(codexId || '');
-  return !id || !coreShard.shards.includes(id) || shardCache.has(id);
+  return !id || !hasShard(id) || shardReady(id);
 }
 
 export async function loadTagZh(codexId) {
   const core = await loadCore();
   if (!core) return null;
   const id = String(codexId || '');
-  if (id && core.shards.includes(id)) await loadShard(id);
+  if (id && hasShard(id)) await loadShard(id);
   return peekTagZh(id);
 }
 
 function formatWeight(weight) {
   return String(weight).replace('-', '−');
-}
-
-// 阅读与选词使用同一组英文、注音、机翻标记和权重说明。
-export function writeTagLabel(node, label, hit, negative, terms) {
-  const en = document.createElement('span');
-  en.className = 'tag-zh-en';
-  renderHighlightedText(en, label, terms);
-  node.append(en);
-  if (!hit) return;
-  const zh = document.createElement('span');
-  zh.className = hit.source === 'a' ? 'tag-zh-zh is-ai' : 'tag-zh-zh';
-  zh.textContent = (negative ? '−' : '') + hit.zh;
-  node.append(zh);
 }
 
 /* 把一段提示词渲染成「英文 + 下方中文」的对照排版。整段一个译名都没有（比如纯画师串）
@@ -159,10 +156,10 @@ export function writeTagLabel(node, label, hit, negative, terms) {
    - 没译名的（画师名、长尾）是普通行内片段，和原文一样能在词中间折行，不留空行；
    - 原文逗号后没空格时补一点视觉间距（不插字符，拖选复制仍是原文），有空格就不再叠加；
    - 换行符留在盒子外面，保住原文分行；负权重的 tag 译名前加「−」，免得把 −3::chibi 读成要 Q 版。 */
-export function renderTagZhPrompt(element, text, { shards, terms = [], field = null } = {}) {
-  if (!element || (!Array.isArray(shards) && !field)) return false;
-  const pieces = splitPromptPieces(text, field);
-  const hits = pieces.map(piece => lookupTagZh(shards, piece.key, piece.hit));
+export function renderTagZhPrompt(element, text, { shards, terms = [] } = {}) {
+  if (!element || !Array.isArray(shards)) return false;
+  const pieces = splitPromptPieces(text);
+  const hits = pieces.map(piece => lookupTagZh(shards, piece.key));
   if (!hits.some(Boolean)) return false;
   const fragment = document.createDocumentFragment();
   pieces.forEach((piece, index) => {
@@ -178,10 +175,21 @@ export function renderTagZhPrompt(element, text, { shards, terms = [], field = n
     if (hit) {
       node = document.createElement('span');
       node.className = 'tag-zh-tok';
-      if (piece.key && (!piece.sentence || hit !== piece.hit)) node.dataset.tagZhKey = piece.key;
+      node.dataset.tagZhKey = piece.key;
       node.dataset.tagZhSource = hit.source;
-      if (piece.weight < 0) node.dataset.tagZhWeight = String(piece.weight);
-      writeTagLabel(node, label, hit, piece.weight < 0, terms);
+      const en = document.createElement('span');
+      en.className = 'tag-zh-en';
+      renderHighlightedText(en, label, terms);
+      const zh = document.createElement('span');
+      zh.className = 'tag-zh-zh';
+      if (hit.source === 'a') zh.classList.add('is-ai');
+      if (piece.weight !== null && piece.weight < 0) {
+        node.dataset.tagZhWeight = String(piece.weight);
+        zh.textContent = `−${hit.zh}`;
+      } else {
+        zh.textContent = hit.zh;
+      }
+      node.append(en, zh);
     } else {
       node = document.createElement('span');
       node.className = 'tag-zh-plain';

@@ -688,11 +688,7 @@ function prepareShelf() {
 let panels, panelRequest, moduleRequest;
 function requestPanels() {
   if (moduleRequest) return moduleRequest;
-  // 备份按钮只在面板挂载后可用。与面板并行准备，避免首屏和详情选词承担备份代码。
-  moduleRequest = Promise.all([
-    loadVuePanel(() => import('../community/generated/relay.js'), 'relay'),
-    import('./tag-relay-panels.js'),
-  ]);
+  moduleRequest = loadVuePanel(() => import('../community/generated/relay.js'), 'relay');
   moduleRequest.catch(() => { moduleRequest = null; });
   return moduleRequest;
 }
@@ -704,11 +700,11 @@ function loadPanels(pressed) {
     for (const hint of scope.querySelectorAll('.tag-relay-output-pending')) hint.textContent = uiText('正在重新加载…');
   }
   retry.hidden = true;
-  panelRequest = requestPanels().then(([{ mountRelay }, features]) => {
+  panelRequest = requestPanels().then(({ mountRelay }) => {
     // 请求在抬手前完成时，可先布置隐藏的输出和菜单。取消手势或收栏后放弃挂载。
     if (!isRelayRailOpen() && !pressed?.()) return;
     const views = mountRelay(scope);
-    attachComposePanels(views, features);
+    attachComposePanels(views);
     panels = views;
     if (isRelayRailOpen()) prepareShelf();
   }).catch(error => {

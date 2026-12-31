@@ -9,9 +9,9 @@ const SEPARATOR = /(\r\n|\r|\n|,|，)/;
 const WEIGHT_PREFIX = /^-?\d+(?:\.\d+)?::/;
 const SD_WEIGHT_SUFFIX = /:\s*-?\d+(?:\.\d+)?$/;
 // 需要翻译的文字：英文字母、韩文、日文假名。纯中文片段不用翻，查表键给空串。
-export const NEEDS_ZH = /[a-z가-힣ᄀ-ᇿ㄰-㆏぀-ヿ]/i;
+const NEEDS_ZH = /[a-z가-힣ᄀ-ᇿ㄰-㆏぀-ヿ]/i;
 const MAX_KEY_LENGTH = 300;
-export const LOOKUP_ORDER = ['m', 'd', 'a'];
+const LOOKUP_ORDER = ['m', 'd', 'a'];
 
 function trimChars(text, chars) {
   let start = 0;
@@ -71,12 +71,14 @@ export function splitPromptSegments(value) {
   return String(value ?? '').split(SEPARATOR);
 }
 
-export function splitPromptPieces(value, field = null) {
-  const source = String(value ?? '');
+export function splitPromptPieces(value) {
+  const parts = splitPromptSegments(value);
   const pieces = [];
   let openWeight = null;
-  function emit(body, sep, range) {
-    if (!body && !sep) return;
+  for (let i = 0; i < parts.length; i += 2) {
+    const body = parts[i] || '';
+    const sep = parts[i + 1] || '';
+    if (!body && !sep) continue;
     const lead = body.match(/^\s*/)[0];
     const text = body.slice(lead.length);
     const marks = text.match(LEADING_MARKS)[0];
@@ -86,25 +88,8 @@ export function splitPromptPieces(value, field = null) {
       openWeight = weight;
     }
     if (text.slice(marks.length).includes('::')) openWeight = null;
-    const piece = { lead, text, sep, key: tagZhKey(text), weight };
-    if (range) Object.assign(piece, range);
-    pieces.push(piece);
+    pieces.push({ lead, text, sep, key: tagZhKey(text), weight });
   }
-  function plain(chunk) {
-    if (!chunk) return;
-    const parts = splitPromptSegments(chunk);
-    for (let i = 0; i < parts.length; i += 2) emit(parts[i], parts[i+1] || '');
-  }
-  // 已有位置的词和句不再按分隔符二次切分。前后未覆盖的区间仍走普通查词，权重贯穿整栏。
-  let cursor = 0;
-  if (field?.text === source) for (const range of field.ranges) {
-    const { start, end } = range;
-    plain(source.slice(cursor, start));
-    const sep = [',', '，'].includes(source[end]) ? source[end] : '';
-    emit(source.slice(start, end), sep, range);
-    cursor = end + sep.length;
-  }
-  plain(source.slice(cursor));
   return pieces;
 }
 
@@ -126,12 +111,9 @@ export function normalizeTagZhShard(value) {
 }
 
 /* 译名优先级：人工 > 词库 > AI；同级先查 core 再查书分片（两者的键本来就不重叠）。 */
-export function lookupTagZh(shards, key, local = null) {
-  if (local?.hidden) return null;
-  if (!key || !Array.isArray(shards)) return local;
+export function lookupTagZh(shards, key) {
+  if (!key || !Array.isArray(shards)) return null;
   for (const group of LOOKUP_ORDER) {
-    // 同来源时当前稿件这一处优先，主站人工名也能纠正历史句译。
-    if (local?.source === group) return local;
     for (const shard of shards) {
       const zh = shard?.[group]?.get(key);
       if (zh) return { zh, source: group };
