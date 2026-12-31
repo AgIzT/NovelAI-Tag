@@ -163,6 +163,24 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(tables["d"]["2k"],"2K 分辨率")
         self.assertEqual(btz.resolve("2k",{"2k":"人工校对"},tables["d"],{}),("m","人工校对"))
 
+    def test_manual_name_survives_a_stray_artist_prefix(self):
+        """一条 artist:cel shading 不能让全站的 cel shading 失去译名；没有人工译名的画师名照旧不标。"""
+        entries = [
+            {"id": "book-1", "tags": "artist:cel shading, artist:hood, 1girl"},
+            {"id": "book-2", "tags": "cel_shading, hood, ciloranko"},
+        ]
+        (self.data / "book.json").write_text(json.dumps({"entries": entries}), encoding="utf-8")
+        (self.data / "other.json").write_text(json.dumps({"entries": [{"id": "o-1", "tags": "cel shading"}]}), encoding="utf-8")
+        with btz.MANUAL_PATH.open("a", encoding="utf-8") as fh:
+            fh.write("cel shading,赛璐珞上色,测试\n")
+        self.assertEqual(btz.main(["--no-download"]), 0)
+        core = json.loads((btz.OUT_DIR / "core.json").read_text(encoding="utf-8"))
+        self.assertEqual(core["m"], {"cel shading": "赛璐珞上色"})
+        shards = "".join(path.read_text(encoding="utf-8") for path in btz.OUT_DIR.rglob("*.json"))
+        self.assertIn('"赛璐珞上色":["cel shading"]', shards)
+        self.assertNotIn("兜帽", shards)
+        self.assertNotIn("ciloranko", shards)
+
     def test_dry_run_does_not_touch_site_data(self):
         self.assertEqual(btz.main(["--dry-run", "--no-download"]), 0)
         self.assertFalse((self.data / "tag_zh").exists())

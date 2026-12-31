@@ -387,7 +387,8 @@ def main(argv=None) -> int:
     tables, dictionary_artists = load_lexicon()
     manual, dictionary, ai = tables["m"], tables["d"], tables["a"]
     entry_count, codex_sets, example, per_codex, artist_names = collect_usage(index)
-    skip_artist = artist_names | dictionary_artists
+    # 人工表登记过的词不算画师名：偶有词条写成 artist:4k，不能让全站的 4k 都失去译名。
+    skip_artist = (artist_names | dictionary_artists).difference(manual)
 
     all_keys = [key for key in entry_count if key not in skip_artist]
     core_keys = {key for key in all_keys if len(codex_sets[key]) >= 2 or entry_count[key] >= CORE_MIN_ENTRIES}
