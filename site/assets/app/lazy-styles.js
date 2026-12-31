@@ -88,6 +88,10 @@ export const isAccountModalStylesReady = () => isStylesheetReady('accountModalSt
 export const loadAccountModalStyles = () =>
   loadStylesheet('accountModalStyles', new URL('../account-modal.css', import.meta.url).href, 'assets/account-modal.css');
 
+// 卡片必须有完整样式才能叠出正反面，等到真正加载成功。
+export const loadBoundStyles = () =>
+  loadStylesheet('boundStyles', new URL('../bound-2026.css', import.meta.url).href, 'assets/bound-2026.css', true);
+
 export const isFavoritesLibraryStylesReady = () => isStylesheetReady('favoritesLibraryStyles', 'assets/favorites-library.css');
 export const loadFavoritesLibraryStyles = () =>
   loadStylesheet('favoritesLibraryStyles', new URL('../favorites-library.css', import.meta.url).href, 'assets/favorites-library.css');

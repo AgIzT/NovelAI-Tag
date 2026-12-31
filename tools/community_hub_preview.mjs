@@ -16,7 +16,7 @@ import { writeNsfwZoneSettings } from '../functions/_community-hub.js';
 import { writeModerationSettings, MODERATION_REJECT_REASONS } from '../functions/_community-moderation.js';
 import { appealFields } from '../functions/_community-owner.js';
 import { linkSubmissions } from '../functions/_account-submissions.js';
-import { emailHash, maskEmail } from '../functions/_account.js';
+import { createSession, emailHash, maskEmail, sessionCookie } from '../functions/_account.js';
 import { setStoreMode, writeRecord } from '../functions/_store.js';
 import { onRequestGet as community } from '../functions/api/community.js';
 import { onRequestPost as submit } from '../functions/api/submit.js';
@@ -45,6 +45,7 @@ import * as accountAvatar from '../functions/api/account/avatar.js';
 import * as accountLogout from '../functions/api/account/logout.js';
 import * as accountEmail from '../functions/api/account/email.js';
 import * as accountDelete from '../functions/api/account/delete.js';
+import * as accountBound from '../functions/api/account/bound-2026.js';
 import * as accountSubmissions from '../functions/api/account/submissions.js';
 import * as claimSubmissions from '../functions/api/account/submissions/claim.js';
 import * as communityAvatar from '../functions/api/community-avatar/[uid].js';
@@ -78,6 +79,8 @@ const feedbackPreview = picksDemo || process.argv.includes('--feedback');
 // 在新后台合成一张 12 张的套图看效果。
 const mergeDemo = process.argv.includes('--merge-demo');
 const aiDemo = process.argv.includes('--ai-demo');
+// --bound-demo：2026 合订本的三种账号（读者、作者、2027 年才注册），登录后看入站展开和账号概览。
+const boundDemo = process.argv.includes('--bound-demo');
 const adminPreview = aiDemo || feedbackPreview || mergeDemo || process.argv.includes('--admin');
 // --human-check：用 Cloudflare 公开的 Turnstile 测试密钥（永远通过）打开登录前的人机验证，需要能连上 Cloudflare。
 const humanCheck = process.argv.includes('--human-check')
@@ -89,7 +92,7 @@ const csp = [
   "img-src 'self' data: blob:", "connect-src 'self'", "frame-src " + (humanCheck.ACCOUNT_HUMAN_CHECK ? 'https://challenges.cloudflare.com' : "'none'"),
   "form-action 'self'", "object-src 'none'", "base-uri 'self'",
 ].join('; ');
-const types = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css', '.svg':'image/svg+xml',
+const types = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css', '.json':'application/json; charset=utf-8', '.svg':'image/svg+xml',
   '.ico':'image/x-icon', '.woff2':'font/woff2', '.png':'image/png', '.webp':'image/webp', '.jpg':'image/jpeg', '.webmanifest':'application/manifest+json' };
 const atlasImageTypes = new Map([
   ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.png', 'image/png'], ['.webp', 'image/webp'],
@@ -255,6 +258,7 @@ const routes = new Map([
   ['/api/account/code', accountCode], ['/api/account/login', accountLogin], ['/api/account/me', accountMe],
   ['/api/account/profile', accountProfile], ['/api/account/avatar', accountAvatar],
   ['/api/account/logout', accountLogout], ['/api/account/email', accountEmail], ['/api/account/delete', accountDelete],
+  ['/api/account/bound-2026', accountBound],
   ['/api/account/submissions', accountSubmissions], ['/api/account/submissions/claim', claimSubmissions],
   ['/api/sync/pull', syncPull], ['/api/sync/push', syncPush], ['/api/sync/snapshots', snapshots],
   ['/api/feedback', feedback], ['/api/feedback-public',feedbackList], ['/api/admin/feedback', adminFeedback],
@@ -521,6 +525,42 @@ async function seedMultiImageMergeDemo(now) {
   console.log('多图稿合并演示 3 篇（UID 10089，作者登录邮箱 merge@example.com，在「已公开」里）');
 }
 
+const boundRoles = { reader:'bound-demo-10101', author:'bound-demo-10102', author1:'bound-demo-10104', late:'bound-demo-10103', guest:'' };
+async function seedBoundDemo() {
+  const accounts = [
+    { email:'reader@example.com', uid:10101, name:'晚风', createdAt:Date.UTC(2026, 11, 20, 4), page:1388 },
+    { email:'author@example.com', uid:10102, name:'小满', createdAt:Date.UTC(2026, 11, 9, 4), page:612, works:[233, 241, 300, 388, 470, 555, 640] },
+    { email:'author1@example.com', uid:10104, name:'听雨', createdAt:Date.UTC(2026, 11, 23, 4), page:1610, works:[412] },
+    { email:'late@example.com', uid:10103, name:'新来的', createdAt:Date.UTC(2027, 0, 1, 4) },
+  ];
+  for (const { email, uid, name, createdAt, page, works = [] } of accounts) {
+    const id = 'bound-demo-' + uid;
+    await env.USER_DB.batch([
+      env.USER_DB.prepare('INSERT INTO users (id, email_hash, email_masked, created_at) VALUES (?, ?, ?, ?)')
+        .bind(id, await emailHash(env, email), maskEmail(email), createdAt),
+      env.USER_DB.prepare('INSERT INTO account_numbers (uid, user_id, created_at) VALUES (?, ?, ?)').bind(uid, id, createdAt),
+      env.USER_DB.prepare('INSERT INTO account_profiles (user_id, display_name, revision) VALUES (?, ?, 1)').bind(id, name),
+      ...(page ? [env.USER_DB.prepare('INSERT INTO bound_2026_pages (user_id, page) VALUES (?, ?)').bind(id, page)] : []),
+      ...works.map(no => env.USER_DB.prepare('INSERT INTO bound_2026_works (submission_id, no) VALUES (?, ?)').bind('bound-demo-work-' + no, no)),
+    ]);
+    if (works.length) await linkSubmissions(env, works.map(no => 'bound-demo-work-' + no), id, 'submit');
+  }
+  console.log('合订本演示账号：' + accounts.map(account => account.email).join('、'));
+}
+// /demo/bound/<身份>：免验证码换成这个演示账号，清掉「展开过」的记录再进首页，方便反复看入站效果。
+async function enterAsBoundDemo(role) {
+  const id = boundRoles[role];
+  if (id === undefined) return new Response('missing', { status:404 });
+  const cookie = id ? sessionCookie(await createSession(env, id)) : sessionCookie('').replace(/Max-Age=\d+/i, 'Max-Age=0');
+  const enter = `<!doctype html><meta charset="utf-8"><title>演示</title><script type="module">
+    for (const key of ['fadian-bound-2026-shown','fadian-account-hint']) localStorage.removeItem(key);
+    localStorage.setItem('fadian-onboarding-v1-done','1');
+    ${id ? "await (await import('/assets/app/account-client.js')).currentUser();" : ''}
+    location.replace('/');
+  </script>`;
+  return new Response(enter, { headers:{ 'content-type':'text/html; charset=utf-8', 'set-cookie':cookie } });
+}
+
 // 挑精选的独立演示。图片只用明确列出的本机常规缩图，缺少图包时仍可看内置样本。
 async function seedPicks(now) {
   const book = 'nai5_community_pack';
@@ -623,6 +663,7 @@ if (adminPreview) await seedAiResults(now);
 if (adminPreview) await seedMergeDemo(now);
 if (mergeDemo) await seedMultiImageMergeDemo(now);
 if (picksDemo) await seedPicks(now);
+if (boundDemo) await seedBoundDemo();
 if (feedbackPreview) await seedFeedback(now);
 await rebuildCommunity(env);
 const previewMeta = {id:'hub-demo-artist',title:'雨夜光影 · dairi',tags:'artist:dairi, rain, cityscape',
@@ -671,6 +712,7 @@ async function staticResponse(path, method = 'GET') {
 async function dispatch(context) {
   const {request} = context, {pathname} = new URL(request.url);
   const method = request.method;
+  if (boundDemo && method === 'GET' && pathname.startsWith('/demo/bound/')) return enterAsBoundDemo(pathname.slice(12));
   if (adminPreview && pathname==='/api/admin/device' && method==='POST') return adminDevice.onRequestPost(context);
   if (adminPreview && pathname==='/api/admin/device' && method==='GET') return adminDevice.onRequestGet(context);
   if (adminPreview && pathname.startsWith('/api/ai/') && method==='POST') {
@@ -759,6 +801,7 @@ server.listen(port,host,()=>{
   }
   if (adminPreview && !feedbackPreview) console.log('新后台 '+base+'/admin#ai    演示口令 '+adminToken);
   console.log('主站 '+base+'/    共创 '+base+'/?c=community\n审核 '+base+'/review.html    演示口令 '+adminToken+'\n两角色测试原图 '+base+'/demo/return.png\n登录可用 demo@example.com，验证码显示在本窗口。关闭窗口即清空本次账号、收藏与试投数据。');
+  if (boundDemo) console.log('合订本入站效果 '+Object.keys(boundRoles).map(role => base+'/demo/bound/'+role).join('  '));
   const startUrl = base + (aiDemo ? '/admin#models' : picksDemo ? '/admin#plaza' : feedbackPreview ? '/admin#feedback' : '/?c=community');
   if (returnsDemo) console.log('\n返图演示 · 拖入测试图触发询问 → ' + base + '/demo/garden.png\n点开《冬日小镇》可看返图，详情底部还有使用相同提示词的作品。');
   if (feedbackPreview || aiDemo) console.log('\n管理后台（仅本机演示，关闭窗口即清空） ' + startUrl + '\n演示口令：' + adminToken);

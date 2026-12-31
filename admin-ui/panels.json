@@ -9,6 +9,7 @@
     { "entry": "backup/entry.js",    "file": "backup.js",         "mount": "mountBackup",      "offline": true },
     { "entry": "hub/entry.js",       "file": "hub.js",            "mount": "mountHub",         "offline": false },
     { "entry": "report/entry.js",    "file": "report.js",         "mount": "mountReport",      "offline": false },
-    { "entry": "blocking/entry.js",  "file": "blocking.js",       "mount": "mountBlocking",    "offline": true }
+    { "entry": "blocking/entry.js",  "file": "blocking.js",       "mount": "mountBlocking",    "offline": true },
+    { "entry": "bound/entry.js",     "file": "bound.js",          "mount": "mountBound",       "offline": false }
   ]
 }

@@ -5,6 +5,7 @@ import { librarySnapshot, subscribeLibrary } from '@site/app/favorites-library-s
 import { lastSyncedLabel } from '@site/app/account-ui-state.js';
 import { useAccount } from './context.js';
 import ActionButton from './ActionButton.vue';
+import BoundRow from './BoundRow.vue';
 
 const { uiText } = panelLanguage('account');
 const host = useAccount();
@@ -83,6 +84,7 @@ onScopeDispose(() => { active = false; clearTimeout(timer); });
       <div class="guard-actions"><button class="panel-action is-sm" type="button" data-backup @click="host.backup">{{ uiText('导出 JSON') }}</button></div>
     </div>
   </section>
+  <BoundRow />
   <section class="acct-section">
     <div class="acct-section-head"><div><h3>{{ uiText('同步范围') }}</h3></div></div>
     <div class="scope-grid">

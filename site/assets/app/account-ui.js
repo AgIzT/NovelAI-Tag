@@ -9,7 +9,7 @@ import { topHistoryLayerId } from './browser-history.js';
 import { createAccountDialog } from './account-ui-dialog.js';
 import { closeMoreMenu } from './ui.js';
 import {
-  ACCOUNT_HINT_KEY, currentUser, listAccountSubmissions, readAccountHint, signOut,
+  ACCOUNT_HINT_KEY, currentUser, listAccountSubmissions, readAccountHint, readBoundCard, signOut,
 } from './account-client.js';
 import {
   ACCOUNT_PROFILE_KEY, AVATAR_PRESETS, avatarInitial, displayIdentity, findAvatarPreset, mergeUserProfile,
@@ -20,6 +20,7 @@ import { hideAccountLibrary } from './favorites-library-store.js';
 import { refreshAccountSlots, setAccountSlotRenderer, submissionAccountState, updateSubmissionAccount } from './account-slots.js';
 import { pendingClaimRecords } from '../community/owner-records.js';
 import { syncStatusMeta, viewState } from './account-ui-state.js';
+import { boundCards, boundThumbs, closeBoundCard, createBoundEntry, showBoundCard } from './bound-2026.js';
 
 function matrixTone(state) {
   if (state === 'unlinked' || state === 'partial') return 'pending';
@@ -65,10 +66,13 @@ let connectRevision = 0;
 let accountSessionRevision = 0;
 let detectionRevision = 0;
 let profileRefresh = null;
+let boundEntry = createBoundEntry();
 
 function currentState() { return viewState({ user: ui.user, expired: ui.expired, status }); }
 function currentMeta() { return syncStatusMeta(currentState(), status, { online: globalThis.navigator?.onLine !== false }); }
 function emailMasked() { return ui.user?.emailMasked || ui.lastEmail || readAccountHint()?.emailMasked || ''; }
+// 卡面印账号名称，没起名的用默认名，不印邮箱。
+function boundName() { return displayIdentity(activeProfile()).effectiveName; }
 function captureAccountAction() {
   const id = ui.user?.id;
   const hint = readAccountHint()?.id;
@@ -160,6 +164,15 @@ const dialogs = createAccountDialog({
   refreshProfile: refreshCloudProfile,
   connect: () => connectSync({ interactive: true }),
   requestLogout, logout: performLogout, finishAccount: finishLocalAccountAction,
+  // 2026 合订本：没有卡时返回 null，概览里就不出现这一栏。
+  async bound() {
+    const account = captureAccountAction();
+    const card = account && await readBoundCard({ expectedUserId: account.id });
+    if (!card || !account.current()) return null;
+    const cards = boundCards(card, boundName());
+    return { ...card, cards, thumbs: () => boundThumbs(cards),
+      open: (trigger, onShow) => showBoundCard(cards, { trigger, onShow, ready: account.current }) };
+  },
 });
 
 export function openLogin({ email = '', historyMode } = {}) {
@@ -304,6 +317,7 @@ function clearAccountView(expired = false) {
   ui.expired = expired;
   if (!expired) { ui.lastEmail = ''; ui.lastUid = null; }
   closePopover();
+  closeBoundCard();
   dialogs.close();
   renderAll();
 }
@@ -669,11 +683,14 @@ async function restoreUser(user) {
   ui.lastEmail = user.emailMasked || '';
   ui.lastUid = user.uid ?? null;
   setAvailable(true);
+  const account = captureAccountAction();
+  if (account) void boundEntry.offer({ user, name: boundName, current: account.current });
   await connectSync({ interactive: false });
 }
 
 async function restoreGuest(expired) {
   if (readAccountHint()) return;
+  boundEntry.skip();
   if (ui.user) clearAccountView(expired);
   else ui.expired = expired;
   try { await sync.enterGuest(); }
@@ -706,6 +723,7 @@ async function detect({ passive = false } = {}) {
     else await restoreGuest(Boolean(hint));
   } catch (failure) {
     if (revision !== detectionRevision || ui.user !== initialUser) return;
+    boundEntry.skip();
     if (failure.code === 'ACCOUNT_CHANGED') return;
     if (failure.code === 'UNAVAILABLE') { setAvailable(false); return; }
     if (hint && readAccountHint()?.id === hint.id) {
@@ -767,10 +785,11 @@ function onStorage(event) {
   } else if (hint?.profileRevision > ui.user?.profileRevision) void refreshCloudProfile();
 }
 
-export async function setupAccountUi({ getCodexes } = {}) {
+export async function setupAccountUi({ getCodexes, entry } = {}) {
   if (ui.started || document.body.classList.contains('local-edition')) return;
   ui.started = true;
   if (typeof getCodexes === 'function') ui.getCodexes = getCodexes;
+  boundEntry = createBoundEntry(entry);
   ensureAnchor();
   ensureMoreGroup();
   setAccountSlotRenderer(renderSlot);

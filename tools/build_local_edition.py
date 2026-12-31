@@ -101,6 +101,7 @@ LOCAL_ASSET_IGNORE = shutil.ignore_patterns(
     "community*",
     "account-ui*.js",
     "account-client.js",
+    "bound-*",  # 2026 合订本跟着账号走
     "favorites-sync.js",
     "dist", "dist.json",  # 线上用的合并脚本，本地版读原始模块
 )

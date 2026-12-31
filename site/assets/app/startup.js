@@ -31,7 +31,7 @@ import { setupPageGlow } from './page-glow.js';
 import { setupCardDepth } from './card-depth.js';
 import { isFeaturedEntry, featuredArtistName } from './featured.js';
 import { pickInitialCodex, requestedCodexFromLocation } from './initial-codex.js';
-import { setupResumePrompt } from './resume-prompt.js';
+import { isDefaultResumeRoute, setupResumePrompt } from './resume-prompt.js';
 import { persistedHistoryState } from './browser-history.js';
 import { setupTagRelay, refreshRelayAccess } from './tag-relay.js';
 import { loadContentBlocking } from './content-blocking.js';
@@ -47,6 +47,16 @@ async function readInitialData() {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/* 入站时账号模块可能要展开合订本。这边说能不能展开，那边收场后再提示「继续上次」。
+   没登录过的浏览器没有东西要等，立刻放行。 */
+function createEntryGate() {
+  let allow, release;
+  const allowed = new Promise(resolve => { allow = resolve; });
+  const released = new Promise(resolve => { release = resolve; });
+  if (document.body.classList.contains('local-edition') || !readPreference('fadian-account-hint')) release();
+  return { allowed, allow, released, release };
 }
 
 function readStartupAccess() {
@@ -138,8 +148,10 @@ export async function startAtlas({
     setupContentBlocking();
     setupFavoritesView();
     bindFavoritesBackup();
-    loadAccountUi();
-    await openFirstView({ codexes, takeEarlySearch, loadCodex, openFavoritesView, applyInteractiveSearch, bootTiming, initSkeletonToken });
+    const entry = createEntryGate();
+    loadAccountUi(entry);
+    await openFirstView({ entry, codexes, takeEarlySearch, loadCodex, openFavoritesView, applyInteractiveSearch, bootTiming, initSkeletonToken });
+    entry.allow(false);   // 前面已经放行时不起作用
     // 本地编辑器的能力探测与是否已有法典无关：空仓库也必须能创建第一本。
     maybeLoadEditMode(loadCodex, applyFilter);
   } catch (ex) {
@@ -161,15 +173,15 @@ export async function startAtlas({
 
 /* 账号与收藏云同步的界面：不进首屏，初始化后动态加载；本地版没有后端，不加载。
    账号功能没开（接口 503）时它自己隐藏全部入口。 */
-function loadAccountUi() {
+function loadAccountUi(entry) {
   if (document.body.classList.contains('local-edition')) return;
   import('./account-ui.js')
-    .then(module => module.setupAccountUi({ getCodexes: () => state.codexes }))
-    .catch(error => console.warn('[account] 账号界面没能加载', error));
+    .then(module => module.setupAccountUi({ getCodexes: () => state.codexes, entry }))
+    .catch(error => { entry.release(); console.warn('[account] 账号界面没能加载', error); });
 }
 
 async function openFirstView({
-  codexes, takeEarlySearch, loadCodex, openFavoritesView, applyInteractiveSearch, bootTiming, initSkeletonToken,
+  entry, codexes, takeEarlySearch, loadCodex, openFavoritesView, applyInteractiveSearch, bootTiming, initSkeletonToken,
 }) {
   const saved = persistedHistoryState();
   const route = readUrlState({ restore: saved?.route });
@@ -262,7 +274,8 @@ async function openFirstView({
     if (!intro?.searchIntent && !hasActiveSearchState() && !input?.value && document.activeElement !== input
         && !document.body.matches('.search-mode, .search-filters-open')) {
       const onboardingShown = maybeShowOnboarding();
-      setupResumePrompt({ route, onboardingShown });
+      entry.allow(!onboardingShown && isDefaultResumeRoute(route));
+      void entry.released.then(() => setupResumePrompt({ route, onboardingShown }));
     }
   } else {
     bootTiming?.('cancel');

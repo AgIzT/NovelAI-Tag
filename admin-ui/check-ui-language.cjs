@@ -150,7 +150,7 @@ function vueGroup(f){
   if(/\/(ReturnSources\.vue|return-choice\.js)$/.test(f))return 'base'
   const dir=f.split('/')
   if(dir.length===3)return 'mine'
-  return ({composer:'compose',favorites:'library'})[dir[2]]||dir[2]
+  return ({composer:'compose',favorites:'library',bound:'account'})[dir[2]]||dir[2]
 }
 function nativeGroup(file) {
   const name=path.basename(file)
@@ -159,7 +159,7 @@ function nativeGroup(file) {
     if (/^(inspector|params-core|png-metadata)/.test(name)) return 'tools'
     return 'compose'
   }
-  if (/^(account-|favorites-sync)/.test(name)) return 'account'
+  if (/^(account-|bound-|favorites-sync)/.test(name)) return 'account'
   if (/^favorites-(backup|origin|transfer|pickup)/.test(name)) return 'backup'
   if (/^favorites-(quick|library-core|panels)/.test(name)) return 'library'
   if (/^tag-relay/.test(name)) return 'relay'

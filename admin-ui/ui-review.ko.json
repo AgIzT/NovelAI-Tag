@@ -405,6 +405,38 @@
       "d38af46aba68031bddfc",
       "eb24abb135d17fd641ba"
     ],
+    "site/assets/app/bound-2026-roster.js": [
+      "017cf8701fdb32995799",
+      "3a19c1ae12a8456d8640",
+      "47912ebb84d6ca8d6e4c",
+      "57844391cf2d7da2a115",
+      "d67175f905508dd762ae",
+      "dde4ab8af90b93720f92",
+      "f7dcaad1c0810e9ec054"
+    ],
+    "site/assets/app/bound-2026.js": [
+      "925ab46f7c7d12526c83",
+      "c8c67bc758bc601af919"
+    ],
+    "site/assets/app/bound-card.js": [
+      "349fc0e32e9cc6f37d1b",
+      "3a53e6e4aa6f6192107d",
+      "3c24c6e62fe66d7ac240",
+      "3db53689fe5443644c46",
+      "4e7b9204a9a691aa434c",
+      "5fabdfab04d980dc13f4",
+      "61e496a4df894a5b75ae",
+      "674635e8367e3ace25c2",
+      "81ef31de783b0f04f496",
+      "957519e15eb95eda99d8",
+      "a1d6e74ffdcb575a9456",
+      "d1311184004cb9c8e74b",
+      "d24d3c99460c7e3aca18",
+      "d3391ebf356e61a90453",
+      "d376e3c2aebc33d16859",
+      "ec0caee0e6f657cd0fed",
+      "febfc15e0eed8f642336"
+    ],
     "site/assets/app/browser-history.js": [
       "58e3afef71e706aa66c7"
     ],
@@ -857,6 +889,16 @@
     ],
     "submissions-ui/src/edit.js": [
       "7e564575eb7d5eb28b69"
+    ],
+    "submissions-ui/src/account/BoundRow.vue": [
+      "8dafe1de35c5e79f60fe"
+    ],
+    "submissions-ui/src/bound/BoundCard.vue": [
+      "4e7b9204a9a691aa434c",
+      "681900df16269440f763",
+      "8182eff7b102c9f6fea1",
+      "855bdaa4be2d608d6ca2",
+      "d24d3c99460c7e3aca18"
     ],
     "submissions-ui/src/composer/BatchRow.vue": [
       "775490905f4b2e1373ce"

@@ -66,6 +66,8 @@
 | `preview_server.py` | 菜单 8 本地预览 `site/`，普通法典与原图读本机，社区绘集按需匿名读取正式站公开列表、状态、动态、返图和相对路径图片。默认读源码，`--dist` 用合并脚本，`--offline` 关闭绘集和账号联网。分享深链只返回页面外壳，验 OG 卡片请用 wrangler pages dev | 只监听本机。登录后会改动正式账号数据，试投和点赞用菜单 20 |
 | `preview_accounts.py` | 菜单 8 的正式账号登录、资料、我的投稿列表、收藏与云端历史。本地无法完成人机验证时可在正式站验证并发码，回本机输入。换绑和注销在正式站进行 | 只允许本预览页面调用指定接口。登录后将同步真实收藏与资料，正式会话只放在进程内存中，关闭预览要重新登录 |
 | `test_preview_server.py` | 本地预览的绘集与账号路由、会话隔离、同步冲突、条件请求和离线开关 | 内存请求与模拟响应，不联网 |
+| `freeze_bound_2026.py` | 2026 合订本的注册页码与投稿编号。默认只读打印人数和篇数，`--roster` 生成页面用的公开汇总 | `--apply` 把编号写进正式账号库，北京时间 2026-12-31 24:00 前、已写过、截止前的稿没审完时都会拒绝（最后一种可加 `--ignore-pending`），中断后重跑会接着写，每次都要当次授权 |
+| `test_freeze_bound_2026.py`、`test_bound_2026_backend.mjs`、`test_bound_2026_entry.mjs` | 合订本名单、接口与入站时机。看界面用 `node tools/community_hub_preview.mjs --bound-demo --site-fonts --port 0`，终端会打印读者、作者（7 篇和 1 篇）、2027 新账号和游客的直达链接，每次点都从头展开 | 内存 SQLite，不联网 |
 | `test_ui_language.mjs` | 本地读取源码词表和生成件，断言中文零请求、错包拒收、重试、受保护面板、变量和原文隔离。与 `node admin-ui/check-ui-language.cjs` 的源码检查配套 | 只读 |
 | `site_shell.py` / `site-shell.mjs` | 还原源码首页的脚本、样式和语言表路径，去掉线上专用的按需样式映射，供预览、编辑服务、本地版、归档和浏览器检查共用；两份规则由 `test_site_bundle.mjs` 核对一致 | 只读 |
 | `history_launcher.py`、`history_snapshot.py`、`history_publish.py` | 总控台「更多工具 → 历史版本」或双击 `单项工具/历史版本.bat`。选择 Pages 部署、Git 提交和可选的固定 R2 release，查阅已冻结的旧站及本地发布包 | 预览和打包使用 `output/history-launcher/`，只在按下分享按钮时通过 Wrangler 发布到独立 Direct Upload Pages 项目 |

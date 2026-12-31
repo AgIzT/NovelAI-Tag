@@ -8,18 +8,19 @@ import { AVATAR_PRESETS as K, PROFILE_LIMITS as q, avatarEquals as J, avatarInit
 import { ATLAS_ICONS as Y } from "../../app/icons.js";
 import { librarySnapshot as de, subscribeLibrary as fe } from "../../app/favorites-library-store.js";
 import { lastSyncedLabel as pe, sizeLabel as me, snapshotLabel as he } from "../../app/account-ui-state.js";
-import { createLibraryBackup as ge, parseLibraryBackup as _e, previewLibraryRestore as ve } from "../../app/favorites-library-core.js";
-import { favoritesBackupScope as ye, restoreLibraryFavorites as be } from "../../app/favorites-backup-store.js";
-import { emitFavoritesChanged as xe } from "../../app/favorites-backup.js";
+import { toastLoadFailure as ge } from "../../app/page-version.js";
+import { createLibraryBackup as _e, parseLibraryBackup as ve, previewLibraryRestore as ye } from "../../app/favorites-library-core.js";
+import { favoritesBackupScope as be, restoreLibraryFavorites as xe } from "../../app/favorites-backup-store.js";
+import { emitFavoritesChanged as Se } from "../../app/favorites-backup.js";
 // ../submissions-ui/src/account/login-code.js
-var Se = "fadian-human-check-key", X = (() => {
+var Ce = "fadian-human-check-key", X = (() => {
 	try {
-		return sessionStorage.getItem(Se) || "";
+		return sessionStorage.getItem(Ce) || "";
 	} catch {
 		return "";
 	}
 })(), Z = null;
-function Ce() {
+function we() {
 	return Z || (Z = new Promise((e, t) => {
 		if (globalThis.turnstile) {
 			e(globalThis.turnstile);
@@ -31,11 +32,11 @@ function Ce() {
 		r.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit", r.async = !0, r.onload = () => globalThis.turnstile ? e(globalThis.turnstile) : n(), r.onerror = n, document.head.append(r);
 	})), Z;
 }
-function we() {
-	X && Ce().catch(() => {});
+function Te() {
+	X && we().catch(() => {});
 }
-async function Te(e, t) {
-	let n = await Ce();
+async function Ee(e, t) {
+	let n = await we();
 	return t.throwIfAborted(), new Promise((r, i) => {
 		e.replaceChildren(), e.hidden = !1;
 		let a;
@@ -69,10 +70,10 @@ async function Te(e, t) {
 		}
 	});
 }
-async function Ee(e, t, n) {
+async function De(e, t, n) {
 	async function r() {
 		n.throwIfAborted();
-		let r = X ? { turnstileToken: await Te(t, n) } : {};
+		let r = X ? { turnstileToken: await Ee(t, n) } : {};
 		return n.throwIfAborted(), B(e, "login", r);
 	}
 	try {
@@ -81,7 +82,7 @@ async function Ee(e, t, n) {
 		if (n.aborted || !["HUMAN_CHECK_REQUIRED", "HUMAN_CHECK_FAILED"].includes(e.code) || !e.siteKey) throw e;
 		X = e.siteKey;
 		try {
-			sessionStorage.setItem(Se, X);
+			sessionStorage.setItem(Ce, X);
 		} catch {}
 		return r();
 	}
@@ -90,10 +91,10 @@ async function Ee(e, t, n) {
 function Q() {
 	return u("account");
 }
-function De() {
+function Oe() {
 	return ["localhost", "127.0.0.1"].includes(location.hostname) && !!document.querySelector("meta[name=\"atlas-preview-accounts\"][content=\"production\"]");
 }
-function Oe() {
+function ke() {
 	let e = b(0), t;
 	function n() {
 		clearInterval(t), e.value = 0;
@@ -112,11 +113,11 @@ function Oe() {
 	};
 }
 // ../submissions-ui/src/account/ActionButton.vue
-var ke = ["disabled", "aria-busy"], Ae = {
+var Ae = ["disabled", "aria-busy"], je = {
 	key: 0,
 	class: "ui-loader",
 	"aria-hidden": "true"
-}, je = { "data-label": "" }, $ = {
+}, Me = { "data-label": "" }, $ = {
 	__name: "ActionButton",
 	props: {
 		busy: Boolean,
@@ -128,9 +129,9 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			disabled: e.busy || e.disabled,
 			"aria-busy": e.busy || void 0,
 			class: p({ "is-waiting": e.busy })
-		}, [e.busy ? (v(), s("span", Ae)) : o("v-if", !0), i("span", je, [S(t.$slots, "default")])], 10, ke));
+		}, [e.busy ? (v(), s("span", je)) : o("v-if", !0), i("span", Me, [S(t.$slots, "default")])], 10, Ae));
 	}
-}, Me = { class: "acct-modal-head" }, Ne = ["id"], Pe = { key: 0 }, Fe = ["aria-label"], Ie = {
+}, Ne = { class: "acct-modal-head" }, Pe = ["id"], Fe = { key: 0 }, Ie = ["aria-label"], Le = {
 	__name: "DialogHead",
 	props: {
 		id: String,
@@ -138,15 +139,15 @@ var ke = ["disabled", "aria-busy"], Ae = {
 	},
 	setup(e) {
 		let { uiText: t } = y("account"), { close: n } = Q();
-		return (r, a) => (v(), s("header", Me, [i("div", null, [i("h2", { id: e.id }, E(e.title), 9, Ne), r.$slots.default ? (v(), s("p", Pe, [S(r.$slots, "default")])) : o("v-if", !0)]), i("button", {
+		return (r, a) => (v(), s("header", Ne, [i("div", null, [i("h2", { id: e.id }, E(e.title), 9, Pe), r.$slots.default ? (v(), s("p", Fe, [S(r.$slots, "default")])) : o("v-if", !0)]), i("button", {
 			type: "button",
 			class: "acct-modal-close ui-press",
 			"aria-label": D(t)("关闭"),
 			"data-dialog-close": "",
 			onClick: a[0] || (a[0] = (...e) => D(n) && D(n)(...e))
-		}, "×", 8, Fe)]));
+		}, "×", 8, Ie)]));
 	}
-}, Le = ["aria-label"], Re = [
+}, Re = ["aria-label"], ze = [
 	"aria-label",
 	"autocomplete",
 	"disabled",
@@ -154,7 +155,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 	"onInput",
 	"onPaste",
 	"onKeydown"
-], ze = {
+], Be = {
 	__name: "OtpInput",
 	props: {
 		disabled: Boolean,
@@ -227,26 +228,26 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			onInput: (e) => g(e, n),
 			onPaste: F((e) => _(e, n), ["prevent"]),
 			onKeydown: (e) => S(e, n)
-		}, null, 42, Re))), 128))], 10, Le));
+		}, null, 42, ze))), 128))], 10, Re));
 	}
-}, Be = { class: "acct-modal-body" }, Ve = {
+}, Ve = { class: "acct-modal-body" }, He = {
 	class: "acct-field-label",
 	for: "accountEmailInput"
-}, He = ["readonly"], Ue = ["hidden"], We = { class: "inline-hint" }, Ge = { class: "acct-actions-top" }, Ke = {
+}, Ue = ["readonly"], We = ["hidden"], Ge = { class: "inline-hint" }, Ke = { class: "acct-actions-top" }, qe = {
 	key: 0,
 	class: "acct-preview-code"
-}, qe = {
+}, Je = {
 	class: "acct-preview-link",
 	href: "https://novelai.quicktagcloud.com/",
 	target: "_blank",
 	rel: "noopener"
-}, Je = ["disabled"], Ye = ["disabled"], Xe = { class: "acct-modal-body" }, Ze = ["hidden"], Qe = { class: "acct-row" }, $e = { class: "inline-hint" }, et = ["disabled"], tt = { class: "acct-actions-mid" }, nt = {
+}, Ye = ["disabled"], Xe = ["disabled"], Ze = { class: "acct-modal-body" }, Qe = ["hidden"], $e = { class: "acct-row" }, et = { class: "inline-hint" }, tt = ["disabled"], nt = { class: "acct-actions-mid" }, rt = {
 	__name: "Login",
 	props: { email: String },
 	setup(t) {
-		let { uiText: n } = y("account"), r = t, a = Q(), u = De(), d = b(r.email || ""), m = b(null), h = b(null), _ = b(null), x = b(!1), S = b(!1), C = b(!1), w = b(""), T = b(""), { left: O, start: k } = Oe();
+		let { uiText: n } = y("account"), r = t, a = Q(), u = Oe(), d = b(r.email || ""), m = b(null), h = b(null), _ = b(null), x = b(!1), S = b(!1), C = b(!1), w = b(""), T = b(""), { left: O, start: k } = ke();
 		g(() => {
-			we(), requestAnimationFrame(() => {
+			Te(), requestAnimationFrame(() => {
 				a.current() && (m.value?.focus(), m.value?.select());
 			});
 		});
@@ -264,7 +265,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			S.value = !0;
 			let r;
 			try {
-				let e = await Ee(t, h.value, a.signal);
+				let e = await De(t, h.value, a.signal);
 				if (!a.current()) return;
 				r = e.resendAfter, x.value && (H(n("已发送新验证码")), _.value.clear());
 			} catch (e) {
@@ -294,7 +295,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				}
 			}
 		}
-		return (t, r) => x.value ? (v(), s(e, { key: 1 }, [l(Ie, {
+		return (t, r) => x.value ? (v(), s(e, { key: 1 }, [l(Le, {
 			id: "accountCodeTitle",
 			title: D(n)("请输入验证码")
 		}, {
@@ -308,11 +309,11 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					"data-change": "",
 					disabled: C.value,
 					onClick: j
-				}, E(D(n)("换个邮箱")), 9, Ye)
+				}, E(D(n)("换个邮箱")), 9, Xe)
 			]),
 			_: 1
-		}, 8, ["title"]), i("div", Xe, [
-			l(ze, {
+		}, 8, ["title"]), i("div", Ze, [
+			l(Be, {
 				ref_key: "otp",
 				ref: _,
 				disabled: C.value || S.value,
@@ -324,14 +325,14 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				role: "alert",
 				"data-error": "",
 				hidden: !w.value
-			}, E(w.value), 9, Ze),
-			i("div", Qe, [i("span", $e, E(D(n)("验证码在邮件标题里，10 分钟内有效。")), 1), i("button", {
+			}, E(w.value), 9, Qe),
+			i("div", $e, [i("span", et, E(D(n)("验证码在邮件标题里，10 分钟内有效。")), 1), i("button", {
 				class: "text-link",
 				type: "button",
 				"data-resend": "",
 				disabled: !!D(O) || S.value || C.value,
 				onClick: r[5] || (r[5] = (e) => P())
-			}, E(D(O) ? D(O) + (" " + D(n)("秒后重发")) : D(n)("重新发送")), 9, et)]),
+			}, E(D(O) ? D(O) + (" " + D(n)("秒后重发")) : D(n)("重新发送")), 9, tt)]),
 			i("div", {
 				ref_key: "human",
 				ref: h,
@@ -339,7 +340,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				"data-human": "",
 				hidden: ""
 			}, null, 512),
-			i("div", tt, [l($, {
+			i("div", nt, [l($, {
 				class: "panel-action is-primary acct-full",
 				"data-verify": "",
 				disabled: T.value.length < 6 || S.value,
@@ -349,18 +350,18 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				default: M(() => [c(E(C.value ? D(n)("验证中…") : D(n)("验证并登录")), 1)]),
 				_: 1
 			}, 8, ["disabled", "busy"])])
-		])], 64)) : (v(), s(e, { key: 0 }, [l(Ie, {
+		])], 64)) : (v(), s(e, { key: 0 }, [l(Le, {
 			id: "accountLoginTitle",
 			title: D(n)("登录账号")
 		}, {
 			default: M(() => [c(E(D(u) ? D(n)("本地预览会同步正式账号的收藏和资料。") : D(n)("跨设备同步收藏与管理共创投稿。")), 1)]),
 			_: 1
-		}, 8, ["title"]), i("div", Be, [i("form", {
+		}, 8, ["title"]), i("div", Ve, [i("form", {
 			"data-login-form": "",
 			novalidate: "",
 			onSubmit: r[3] || (r[3] = F((e) => P(), ["prevent"]))
 		}, [
-			i("label", Ve, E(D(n)("邮箱地址")), 1),
+			i("label", He, E(D(n)("邮箱地址")), 1),
 			N(i("input", {
 				id: "accountEmailInput",
 				ref_key: "input",
@@ -372,14 +373,14 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				inputmode: "email",
 				placeholder: "name@example.com",
 				readonly: S.value
-			}, null, 8, He), [[A, d.value]]),
+			}, null, 8, Ue), [[A, d.value]]),
 			i("p", {
 				class: "inline-error",
 				role: "alert",
 				"data-error": "",
 				hidden: !w.value
-			}, E(w.value), 9, Ue),
-			i("p", We, [c(E(D(n)("首次登录会自动注册")) + E(D(u) ? " · " : "。"), 1), i("button", {
+			}, E(w.value), 9, We),
+			i("p", Ge, [c(E(D(n)("首次登录会自动注册")) + E(D(u) ? " · " : "。"), 1), i("button", {
 				class: p(["text-link", { "acct-preview-link": D(u) }]),
 				type: "button",
 				"data-privacy": "",
@@ -392,7 +393,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				"data-human": "",
 				hidden: ""
 			}, null, 512),
-			i("div", Ge, [l($, {
+			i("div", Ke, [l($, {
 				class: "panel-action is-primary acct-full",
 				type: "submit",
 				"data-send": "",
@@ -401,33 +402,33 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				default: M(() => [c(E(S.value ? D(n)("正在发送验证码…") : D(n)("发送 6 位验证码")), 1)]),
 				_: 1
 			}, 8, ["busy"])]),
-			D(u) ? (v(), s("div", Ke, [i("span", null, [
+			D(u) ? (v(), s("div", qe, [i("span", null, [
 				c(E(D(n)("本地验证失败？可在")) + " ", 1),
-				i("a", qe, [c(E(D(n)("正式站")) + " ", 1), r[7] || (r[7] = i("span", { "aria-hidden": "true" }, "↗", -1))]),
+				i("a", Je, [c(E(D(n)("正式站")) + " ", 1), r[7] || (r[7] = i("span", { "aria-hidden": "true" }, "↗", -1))]),
 				c(" " + E(D(n)("用同一邮箱发码")), 1)
 			]), i("button", {
 				class: "panel-action is-sm",
 				type: "button",
 				disabled: S.value,
 				onClick: r[2] || (r[2] = (e) => P(!0))
-			}, [c(E(D(n)("输入已收到的验证码")) + " ", 1), r[8] || (r[8] = i("span", { "aria-hidden": "true" }, "→", -1))], 8, Je)])) : o("v-if", !0)
+			}, [c(E(D(n)("输入已收到的验证码")) + " ", 1), r[8] || (r[8] = i("span", { "aria-hidden": "true" }, "→", -1))], 8, Ye)])) : o("v-if", !0)
 		], 32)])], 64));
 	}
-}, rt = { class: "acct-modal-head" }, it = { id: "accountPrivacyTitle" }, at = ["aria-label"], ot = { class: "acct-modal-body" }, st = { class: "acct-section" }, ct = { class: "acct-section-head" }, lt = { class: "privacy-list" }, ut = { class: "acct-section" }, dt = { class: "acct-section-head" }, ft = { class: "privacy-list" }, pt = { class: "acct-section" }, mt = { class: "acct-section-head" }, ht = { class: "privacy-list" }, gt = { class: "acct-modal-foot" }, _t = {
+}, it = { class: "acct-modal-head" }, at = { id: "accountPrivacyTitle" }, ot = ["aria-label"], st = { class: "acct-modal-body" }, ct = { class: "acct-section" }, lt = { class: "acct-section-head" }, ut = { class: "privacy-list" }, dt = { class: "acct-section" }, ft = { class: "acct-section-head" }, pt = { class: "privacy-list" }, mt = { class: "acct-section" }, ht = { class: "acct-section-head" }, gt = { class: "privacy-list" }, _t = { class: "acct-modal-foot" }, vt = {
 	__name: "Privacy",
 	props: { back: Function },
 	setup(t) {
 		let { uiText: n } = y("account"), r = t, a = Q(), o = r.back || a.close;
 		return a.setEscape(o), (t, r) => (v(), s(e, null, [
-			i("header", rt, [i("div", null, [i("h2", it, E(D(n)("账号与隐私说明")), 1), i("p", null, E(D(n)("关于邮箱验证与云端数据的存储范围。")), 1)]), i("button", {
+			i("header", it, [i("div", null, [i("h2", at, E(D(n)("账号与隐私说明")), 1), i("p", null, E(D(n)("关于邮箱验证与云端数据的存储范围。")), 1)]), i("button", {
 				class: "acct-modal-close ui-press",
 				type: "button",
 				"aria-label": D(n)("关闭"),
 				"data-leave": "",
 				onClick: r[0] || (r[0] = (...e) => D(o) && D(o)(...e))
-			}, "×", 8, at)]),
-			i("div", ot, [
-				i("section", st, [i("div", ct, [i("h3", null, E(D(n)("云端存储内容")), 1)]), i("ul", lt, [
+			}, "×", 8, ot)]),
+			i("div", st, [
+				i("section", ct, [i("div", lt, [i("h3", null, E(D(n)("云端存储内容")), 1)]), i("ul", ut, [
 					i("li", null, [
 						c(E(D(n)("邮箱的加密摘要与打码显示（如")) + " ", 1),
 						r[2] || (r[2] = i("code", null, "ab***@qq.com", -1)),
@@ -437,14 +438,14 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					i("li", null, E(D(n)("收藏条目键、收藏夹、归属关系、备注，以及近 7 天压缩快照。")), 1),
 					i("li", null, E(D(n)("社区绘集提交或手动认领的投稿关联关系，以及登录会话摘要。")), 1)
 				])]),
-				i("section", ut, [i("div", dt, [i("h3", null, E(D(n)("不存储内容")), 1)]), i("ul", ft, [i("li", null, E(D(n)("明文邮箱、密码。")), 1), i("li", null, E(D(n)("浏览记录、搜索记录、屏蔽词、Tag 中转站与设置。")), 1)])]),
-				i("section", pt, [i("div", mt, [i("h3", null, E(D(n)("边界说明")), 1)]), i("ul", ht, [
+				i("section", dt, [i("div", ft, [i("h3", null, E(D(n)("不存储内容")), 1)]), i("ul", pt, [i("li", null, E(D(n)("明文邮箱、密码。")), 1), i("li", null, E(D(n)("浏览记录、搜索记录、屏蔽词、Tag 中转站与设置。")), 1)])]),
+				i("section", mt, [i("div", ht, [i("h3", null, E(D(n)("边界说明")), 1)]), i("ul", gt, [
 					i("li", null, E(D(n)("发信服务日志会短暂记录收件地址。")), 1),
 					i("li", null, E(D(n)("云端收藏未做端到端加密；如需完全离线保管，请勿登录同步并改用本地 JSON 导出。")), 1),
 					i("li", null, E(D(n)("由于不存明文邮箱，原邮箱丢失时站方无法核实身份，不提供人工找回。")), 1)
 				])])
 			]),
-			i("footer", gt, [i("button", {
+			i("footer", _t, [i("button", {
 				class: "panel-action is-primary is-sm",
 				type: "button",
 				"data-leave": "",
@@ -452,24 +453,89 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			}, E(D(n)("知道了")), 1)])
 		], 64));
 	}
-}, vt = { class: "acct-sync-console-main" }, yt = { class: "acct-sync-console-lead" }, bt = { class: "acct-sync-console-text" }, xt = { class: "acct-sync-console-title" }, St = { class: "acct-sync-badge" }, Ct = { key: 0 }, wt = { class: "acct-telemetry" }, Tt = { class: "acct-telemetry-cell" }, Et = { class: "acct-telemetry-cell" }, Dt = { class: "acct-telemetry-cell" }, Ot = { key: 0 }, kt = { key: 1 }, At = {
+}, yt = {
+	key: 0,
+	class: "acct-section"
+}, bt = ["aria-busy"], xt = { class: "acct-bound-copy" }, St = {
+	key: 0,
+	class: "ui-loader",
+	"aria-hidden": "true"
+}, Ct = {
+	key: 1,
+	viewBox: "0 0 24 24",
+	"aria-hidden": "true"
+}, wt = {
+	__name: "BoundRow",
+	setup(t) {
+		let { uiText: n, uiMsg: r } = y("account"), a = Q(), c = T(null), l = [], u = b(!1), d = !0;
+		_(() => {
+			d = !1;
+		}), g(async () => {
+			try {
+				let e = await a.bound();
+				if (!d || !e) return;
+				c.value = e;
+				let [t] = await Promise.all([e.thumbs(), f()]);
+				d && t.forEach((e, t) => l[t]?.replaceChildren(e));
+			} catch (e) {
+				console.warn("[bound] 合订本小卡没能显示", e);
+			}
+		});
+		function p({ page: e, works: t }) {
+			return t.length ? e ? r("第 {0} 页 · 投稿 {1} 篇", e, t.length) : r("投稿 {0} 篇", t.length) : r("第 {0} 页", e);
+		}
+		async function m(e) {
+			if (!u.value) {
+				u.value = !0;
+				try {
+					await c.value.open(e.currentTarget, () => {
+						u.value = !1;
+					});
+				} catch (e) {
+					ge(e, n("合订本暂时打不开，请稍后重试"));
+				} finally {
+					u.value = !1;
+				}
+			}
+		}
+		return (t, r) => c.value ? (v(), s("section", yt, [i("button", {
+			class: "acct-bound ui-press",
+			type: "button",
+			"data-bound-open": "",
+			"aria-busy": u.value || void 0,
+			onClick: m
+		}, [
+			(v(!0), s(e, null, x(c.value.cards, (e, t) => (v(), s("span", {
+				key: e.kind,
+				ref_for: !0,
+				ref: (e) => {
+					l[t] = e;
+				},
+				class: "acct-bound-art",
+				"aria-hidden": "true"
+			}))), 128)),
+			i("span", xt, [i("b", null, E(D(n)("2026 合订本")), 1), i("small", null, E(p(c.value)), 1)]),
+			u.value ? (v(), s("span", St)) : (v(), s("svg", Ct, [...r[0] || (r[0] = [i("path", { d: "m9 6 6 6-6 6" }, null, -1)])]))
+		], 8, bt)])) : o("v-if", !0);
+	}
+}, Tt = { class: "acct-sync-console-main" }, Et = { class: "acct-sync-console-lead" }, Dt = { class: "acct-sync-console-text" }, Ot = { class: "acct-sync-console-title" }, kt = { class: "acct-sync-badge" }, At = { key: 0 }, jt = { class: "acct-telemetry" }, Mt = { class: "acct-telemetry-cell" }, Nt = { class: "acct-telemetry-cell" }, Pt = { class: "acct-telemetry-cell" }, Ft = { key: 0 }, It = { key: 1 }, Lt = {
 	key: 0,
 	class: "guard-box"
-}, jt = { class: "guard-actions" }, Mt = { class: "acct-section" }, Nt = { class: "acct-section-head" }, Pt = { class: "scope-grid" }, Ft = { class: "scope-box is-on" }, It = { class: "scope-box is-off" }, Lt = { class: "acct-section" }, Rt = { class: "acct-section-head" }, zt = { class: "acct-section-actions" }, Bt = {
+}, Rt = { class: "guard-actions" }, zt = { class: "acct-section" }, Bt = { class: "acct-section-head" }, Vt = { class: "scope-grid" }, Ht = { class: "scope-box is-on" }, Ut = { class: "scope-box is-off" }, Wt = { class: "acct-section" }, Gt = { class: "acct-section-head" }, Kt = { class: "acct-section-actions" }, qt = {
 	__name: "Overview",
 	setup(t) {
-		let { uiText: r } = y("account"), l = Q(), { model: u } = l, d = n(() => u.value.state), f = n(() => d.value === "pending" && u.value.status.pending > 0), m = n(() => d.value === "unlinked" ? r("待选择") : d.value === "expired" ? r("需重登") : u.value.status.lastSyncedAt ? pe(u.value.status.lastSyncedAt) : r("尚未完成")), h = (e) => ({
+		let { uiText: r } = y("account"), u = Q(), { model: d } = u, f = n(() => d.value.state), m = n(() => f.value === "pending" && d.value.status.pending > 0), h = n(() => f.value === "unlinked" ? r("待选择") : f.value === "expired" ? r("需重登") : d.value.status.lastSyncedAt ? pe(d.value.status.lastSyncedAt) : r("尚未完成")), g = (e) => ({
 			items: e.items.length,
 			folders: e.folders.length
-		}), g = T(h(de()));
+		}), x = T(g(de()));
 		_(fe((e) => {
-			g.value = h(e);
+			x.value = g(e);
 		}));
-		let x = b(!1), S = b(!1), C;
-		function w(e) {
+		let S = b(!1), C = b(!1), w;
+		function O(e) {
 			switch (e) {
 				case "synced": return r("云端一致");
-				case "syncing": return u.value.status.retryAt ? r("等待续传") : r("传输中");
+				case "syncing": return d.value.status.retryAt ? r("等待续传") : r("传输中");
 				case "pending": return r("待上传");
 				case "partial": return r("部分同步");
 				case "unlinked": return r("待合并");
@@ -478,93 +544,94 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				default: return r("仅本机");
 			}
 		}
-		async function O() {
-			if (!x.value) {
-				clearTimeout(C), S.value = !1, x.value = !0;
+		async function k() {
+			if (!S.value) {
+				clearTimeout(w), C.value = !1, S.value = !0;
 				try {
-					await l.sync.syncNow(), k && l.current() && l.sync.status().state !== "error" && (l.refresh(), S.value = d.value === "synced", S.value && (C = setTimeout(() => {
-						S.value = !1;
+					await u.sync.syncNow(), A && u.current() && u.sync.status().state !== "error" && (u.refresh(), C.value = f.value === "synced", C.value && (w = setTimeout(() => {
+						C.value = !1;
 					}, 1200)));
 				} finally {
-					x.value = !1;
+					S.value = !1;
 				}
 			}
 		}
-		let k = !0;
+		let A = !0;
 		return _(() => {
-			k = !1, clearTimeout(C);
+			A = !1, clearTimeout(w);
 		}), (t, n) => (v(), s(e, null, [
-			i("section", { class: p(["acct-sync-console", "is-" + D(u).tone]) }, [
-				i("div", vt, [i("div", yt, [i("span", {
-					class: p(["sync-matrix-box", "is-" + D(u).tone]),
+			i("section", { class: p(["acct-sync-console", "is-" + D(d).tone]) }, [
+				i("div", Tt, [i("div", Et, [i("span", {
+					class: p(["sync-matrix-box", "is-" + D(d).tone]),
 					"aria-hidden": "true"
-				}, [i("i", { class: p(["sync-matrix", "is-" + D(u).tone]) }, null, 2)], 2), i("div", bt, [i("div", xt, [i("h3", null, E(D(u).meta.title), 1), i("span", St, E(w(d.value)), 1)]), d.value !== "synced" && D(u).meta.sub ? (v(), s("p", Ct, E(D(u).meta.sub), 1)) : o("v-if", !0)])]), d.value === "expired" ? (v(), s("button", {
+				}, [i("i", { class: p(["sync-matrix", "is-" + D(d).tone]) }, null, 2)], 2), i("div", Dt, [i("div", Ot, [i("h3", null, E(D(d).meta.title), 1), i("span", kt, E(O(f.value)), 1)]), f.value !== "synced" && D(d).meta.sub ? (v(), s("p", At, E(D(d).meta.sub), 1)) : o("v-if", !0)])]), f.value === "expired" ? (v(), s("button", {
 					key: 0,
 					class: "panel-action is-primary is-sm",
 					type: "button",
 					"data-relogin": "",
-					onClick: n[0] || (n[0] = (e) => D(l).login())
-				}, E(D(r)("重新登录")), 1)) : d.value === "unlinked" ? (v(), s("button", {
+					onClick: n[0] || (n[0] = (e) => D(u).login())
+				}, E(D(r)("重新登录")), 1)) : f.value === "unlinked" ? (v(), s("button", {
 					key: 1,
 					class: "panel-action is-primary is-sm",
 					type: "button",
 					"data-merge": "",
-					onClick: n[1] || (n[1] = (...e) => D(l).connect && D(l).connect(...e))
+					onClick: n[1] || (n[1] = (...e) => D(u).connect && D(u).connect(...e))
 				}, E(D(r)("选择同步方式")), 1)) : (v(), a($, {
 					key: 2,
 					class: "panel-action is-primary is-sm",
 					"data-sync": "",
-					busy: x.value,
-					disabled: d.value === "syncing",
-					onClick: O
+					busy: S.value,
+					disabled: f.value === "syncing",
+					onClick: k
 				}, {
-					default: M(() => [c(E(x.value || d.value === "syncing" ? D(r)("同步中…") : S.value && d.value === "synced" ? D(r)("✓ 已更新") : d.value === "error" ? D(r)("重试同步") : D(r)("立即同步")), 1)]),
+					default: M(() => [c(E(S.value || f.value === "syncing" ? D(r)("同步中…") : C.value && f.value === "synced" ? D(r)("✓ 已更新") : f.value === "error" ? D(r)("重试同步") : D(r)("立即同步")), 1)]),
 					_: 1
 				}, 8, ["busy", "disabled"]))]),
-				i("dl", wt, [
-					i("div", Tt, [i("dt", null, E(D(r)("收藏条目")), 1), i("dd", null, [c(E(g.value.items), 1), i("small", null, E(D(r)("条")), 1)])]),
-					i("div", Et, [i("dt", null, E(D(r)("收藏夹")), 1), i("dd", null, [c(E(g.value.folders), 1), i("small", null, E(D(r)("个")), 1)])]),
-					i("div", Dt, [i("dt", null, E(f.value ? D(r)("待上传改动") : d.value === "unlinked" ? D(r)("同步状态") : D(r)("上次同步")), 1), f.value ? (v(), s("dd", Ot, [c(E(D(u).status.pending), 1), i("small", null, E(D(r)("项")), 1)])) : (v(), s("dd", kt, E(m.value), 1))])
+				i("dl", jt, [
+					i("div", Mt, [i("dt", null, E(D(r)("收藏条目")), 1), i("dd", null, [c(E(x.value.items), 1), i("small", null, E(D(r)("条")), 1)])]),
+					i("div", Nt, [i("dt", null, E(D(r)("收藏夹")), 1), i("dd", null, [c(E(x.value.folders), 1), i("small", null, E(D(r)("个")), 1)])]),
+					i("div", Pt, [i("dt", null, E(m.value ? D(r)("待上传改动") : f.value === "unlinked" ? D(r)("同步状态") : D(r)("上次同步")), 1), m.value ? (v(), s("dd", Ft, [c(E(D(d).status.pending), 1), i("small", null, E(D(r)("项")), 1)])) : (v(), s("dd", It, E(h.value), 1))])
 				]),
-				d.value === "error" ? (v(), s("div", At, [
+				f.value === "error" ? (v(), s("div", Lt, [
 					i("b", null, E(D(r)("同步中断说明")), 1),
 					i("span", null, E(D(r)("还没上传的收藏改动仍在当前浏览器里。可以重试同步，或先导出 JSON 备份。")), 1),
-					i("div", jt, [i("button", {
+					i("div", Rt, [i("button", {
 						class: "panel-action is-sm",
 						type: "button",
 						"data-backup": "",
-						onClick: n[2] || (n[2] = (...e) => D(l).backup && D(l).backup(...e))
+						onClick: n[2] || (n[2] = (...e) => D(u).backup && D(u).backup(...e))
 					}, E(D(r)("导出 JSON")), 1)])
 				])) : o("v-if", !0)
 			], 2),
-			i("section", Mt, [i("div", Nt, [i("div", null, [i("h3", null, E(D(r)("同步范围")), 1)])]), i("div", Pt, [i("div", Ft, [i("strong", null, E(D(r)("账号云同步")), 1), c(E(D(r)("法典与共创收藏、账号下共创投稿。")), 1)]), i("div", It, [i("strong", null, E(D(r)("仅本机")), 1), c(E(D(r)("设置、屏蔽词与浏览记录。")), 1)])])]),
-			i("section", Lt, [i("div", Rt, [i("div", null, [i("h3", null, E(D(r)("离线备份与隐私")), 1)]), i("div", zt, [i("button", {
+			l(wt),
+			i("section", zt, [i("div", Bt, [i("div", null, [i("h3", null, E(D(r)("同步范围")), 1)])]), i("div", Vt, [i("div", Ht, [i("strong", null, E(D(r)("账号云同步")), 1), c(E(D(r)("法典与共创收藏、账号下共创投稿。")), 1)]), i("div", Ut, [i("strong", null, E(D(r)("仅本机")), 1), c(E(D(r)("设置、屏蔽词与浏览记录。")), 1)])])]),
+			i("section", Wt, [i("div", Gt, [i("div", null, [i("h3", null, E(D(r)("离线备份与隐私")), 1)]), i("div", Kt, [i("button", {
 				class: "panel-action is-sm",
 				type: "button",
 				"data-backup": "",
-				onClick: n[3] || (n[3] = (...e) => D(l).backup && D(l).backup(...e))
+				onClick: n[3] || (n[3] = (...e) => D(u).backup && D(u).backup(...e))
 			}, E(D(r)("JSON 备份")), 1), i("button", {
 				class: "panel-action is-sm",
 				type: "button",
 				"data-privacy": "",
-				onClick: n[4] || (n[4] = (e) => D(l).privacy(() => D(l).account("overview")))
+				onClick: n[4] || (n[4] = (e) => D(u).privacy(() => D(u).account("overview")))
 			}, E(D(r)("隐私说明")), 1)])])])
 		], 64));
 	}
-}, Vt = { class: "acct-section" }, Ht = { class: "acct-section-head" }, Ut = {
+}, Jt = { class: "acct-section" }, Yt = { class: "acct-section-head" }, Xt = {
 	class: "snap-list",
 	"data-list": ""
-}, Wt = {
+}, Zt = {
 	key: 0,
 	class: "snap-empty"
-}, Gt = {
+}, Qt = {
 	key: 1,
 	class: "inline-error",
 	role: "alert"
-}, Kt = {
+}, $t = {
 	key: 2,
 	class: "snap-empty"
-}, qt = { class: "snap-meta" }, Jt = ["data-restore", "onClick"], Yt = {
+}, en = { class: "snap-meta" }, tn = ["data-restore", "onClick"], nn = {
 	__name: "History",
 	setup(t) {
 		let { uiText: n, uiMsg: r } = y("account"), a = Q(), l = a.capture(), u = T([]), d = b(!1), f = b(""), p = !0;
@@ -587,33 +654,33 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				}
 			}
 		}
-		return g(m), (t, p) => (v(), s("section", Vt, [i("div", Ht, [i("div", null, [i("h3", null, E(D(n)("近 7 天云端快照")), 1)])]), i("div", Ut, [d.value ? (v(), s("p", Wt, [p[0] || (p[0] = i("span", {
+		return g(m), (t, p) => (v(), s("section", Jt, [i("div", Yt, [i("div", null, [i("h3", null, E(D(n)("近 7 天云端快照")), 1)])]), i("div", Xt, [d.value ? (v(), s("p", Zt, [p[0] || (p[0] = i("span", {
 			class: "ui-loader",
 			"aria-hidden": "true"
-		}, null, -1)), c(E(D(n)("正在读取云端历史…")), 1)])) : f.value ? (v(), s("p", Gt, [c(E(f.value) + " ", 1), i("button", {
+		}, null, -1)), c(E(D(n)("正在读取云端历史…")), 1)])) : f.value ? (v(), s("p", Qt, [c(E(f.value) + " ", 1), i("button", {
 			class: "text-link",
 			type: "button",
 			"data-retry": "",
 			onClick: m
-		}, E(D(n)("重试")), 1)])) : u.value.length ? o("v-if", !0) : (v(), s("p", Kt, E(D(n)("还没有云端历史。")), 1)), (v(!0), s(e, null, x(u.value, (e, t) => (v(), s("div", {
+		}, E(D(n)("重试")), 1)])) : u.value.length ? o("v-if", !0) : (v(), s("p", $t, E(D(n)("还没有云端历史。")), 1)), (v(!0), s(e, null, x(u.value, (e, t) => (v(), s("div", {
 			key: e.day,
 			class: "snap-row"
-		}, [i("div", qt, [i("b", null, [c(E(e.day) + " ", 1), i("span", null, "· " + E(D(he)(e)), 1)]), i("small", null, E(D(r)("{0} 条收藏 · {1} 个收藏夹", e.items, e.folders)) + E(e.bytes ? " · " + D(me)(e.bytes) : ""), 1)]), i("button", {
+		}, [i("div", en, [i("b", null, [c(E(e.day) + " ", 1), i("span", null, "· " + E(D(he)(e)), 1)]), i("small", null, E(D(r)("{0} 条收藏 · {1} 个收藏夹", e.items, e.folders)) + E(e.bytes ? " · " + D(me)(e.bytes) : ""), 1)]), i("button", {
 			class: "panel-action is-sm",
 			type: "button",
 			"data-restore": t,
 			onClick: (t) => D(a).snapshot(e, D(l))
-		}, E(D(n)("预览恢复")), 9, Jt)]))), 128))])]));
+		}, E(D(n)("预览恢复")), 9, tn)]))), 128))])]));
 	}
-}, Xt = {
+}, rn = {
 	key: 0,
 	class: "acct-field-label",
 	for: "accountNewEmail"
-}, Zt = [
+}, an = [
 	"id",
 	"readonly",
 	"placeholder"
-], Qt = ["hidden"], $t = { class: "acct-row" }, en = { class: "inline-hint" }, tn = ["disabled"], nn = { class: "acct-actions-mid" }, rn = ["hidden"], an = {
+], on = ["hidden"], sn = { class: "acct-row" }, cn = { class: "inline-hint" }, ln = ["disabled"], un = { class: "acct-actions-mid" }, dn = ["hidden"], fn = {
 	__name: "EmailCode",
 	props: {
 		account: Object,
@@ -623,7 +690,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 	},
 	emits: ["redirect", "busy"],
 	setup(t, { expose: r, emit: a }) {
-		let { uiText: u } = y("account"), m = t, g = a, x = Q(), S = b(""), C = b(""), w = b(""), T = b(""), O = b(null), k = b(null), j = b(!1), P = b(!1), { left: F, start: I, stop: V } = Oe(), ee = m.deleting ? "delete" : "change-email", U = m.deleting ? "delete" : "email", G = n(() => !!C.value && C.value === z(S.value)), K = n(() => !j.value && !P.value && !m.blocked), q = !0, J = () => q && x.current() && m.account?.current();
+		let { uiText: u } = y("account"), m = t, g = a, x = Q(), S = b(""), C = b(""), w = b(""), T = b(""), O = b(null), k = b(null), j = b(!1), P = b(!1), { left: F, start: I, stop: V } = ke(), ee = m.deleting ? "delete" : "change-email", U = m.deleting ? "delete" : "email", G = n(() => !!C.value && C.value === z(S.value)), K = n(() => !j.value && !P.value && !m.blocked), q = !0, J = () => q && x.current() && m.account?.current();
 		_(() => {
 			q = !1;
 		});
@@ -693,7 +760,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			m.deleting || re();
 		}
 		return r({ focus: () => O.value?.focus() }), (n, r) => (v(), s(e, null, [
-			t.deleting ? o("v-if", !0) : (v(), s("label", Xt, E(D(u)("新邮箱地址")), 1)),
+			t.deleting ? o("v-if", !0) : (v(), s("label", rn, E(D(u)("新邮箱地址")), 1)),
 			i("div", { class: p(t.deleting ? "acct-wrap" : "acct-inline") }, [N(i("input", {
 				id: t.deleting ? "accountDeleteEmail" : "accountNewEmail",
 				ref_key: "input",
@@ -709,7 +776,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				readonly: !K.value,
 				placeholder: t.deleting ? D(u)("填写本账号邮箱") : "new-name@example.com",
 				onInput: te
-			}, null, 44, Zt), [[A, S.value]]), l($, d({
+			}, null, 44, an), [[A, S.value]]), l($, d({
 				class: ["panel-action is-sm", { "is-primary": !t.deleting }],
 				busy: j.value,
 				disabled: !K.value || !!D(F)
@@ -722,7 +789,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				"disabled"
 			])], 2),
 			i("div", d({ ["data-" + D(U) + "-code"]: "" }, { hidden: !G.value }), [
-				l(ze, {
+				l(Be, {
 					ref_key: "otp",
 					ref: k,
 					compact: "",
@@ -730,12 +797,12 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					onChange: r[1] || (r[1] = (e) => w.value = e),
 					onComplete: ie
 				}, null, 8, ["disabled"]),
-				i("div", $t, [i("span", en, E(t.deleting ? D(u)("验证码已发往邮箱，10 分钟内有效。") : D(u)("验证码已发往新邮箱，10 分钟内有效。")), 1), i("button", d({
+				i("div", sn, [i("span", cn, E(t.deleting ? D(u)("验证码已发往邮箱，10 分钟内有效。") : D(u)("验证码已发往新邮箱，10 分钟内有效。")), 1), i("button", d({
 					class: "text-link",
 					type: "button",
 					disabled: !!D(F) || !K.value
-				}, { ["data-" + D(U) + "-resend"]: "" }, { onClick: ne }), E(D(F) ? D(F) + (" " + D(u)("秒后重发")) : D(u)("重新发送")), 17, tn)]),
-				i("div", nn, [l($, d({
+				}, { ["data-" + D(U) + "-resend"]: "" }, { onClick: ne }), E(D(F) ? D(F) + (" " + D(u)("秒后重发")) : D(u)("重新发送")), 17, ln)]),
+				i("div", un, [l($, d({
 					class: ["panel-action is-sm", t.deleting ? "is-danger" : "is-primary"],
 					busy: P.value,
 					disabled: !K.value || w.value.length < 6
@@ -747,14 +814,14 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					"busy",
 					"disabled"
 				])])
-			], 16, Qt),
+			], 16, on),
 			i("p", d({
 				class: "inline-error",
 				role: "alert"
-			}, { ["data-" + D(U) + "-error"]: "" }, { hidden: !T.value }), E(T.value), 17, rn)
+			}, { ["data-" + D(U) + "-error"]: "" }, { hidden: !T.value }), E(T.value), 17, dn)
 		], 64));
 	}
-}, on = ["data-guard"], sn = { class: "guard-box" }, cn = { key: 0 }, ln = { key: 1 }, un = { class: "guard-actions" }, dn = ["hidden"], fn = {
+}, pn = ["data-guard"], mn = { class: "guard-box" }, hn = { key: 0 }, gn = { key: 1 }, _n = { class: "guard-actions" }, vn = ["hidden"], yn = {
 	__name: "LogoutGuard",
 	props: {
 		account: Object,
@@ -789,7 +856,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				}
 			}
 		}
-		return (u, m) => (v(), s(e, null, [t.standalone ? (v(), a(Ie, {
+		return (u, m) => (v(), s(e, null, [t.standalone ? (v(), a(Le, {
 			key: 0,
 			id: "accountLogoutTitle",
 			title: D(n)("退出前确认")
@@ -797,11 +864,11 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			class: p({ "acct-modal-body": t.standalone }),
 			style: h(t.standalone ? { paddingTop: "6px" } : void 0),
 			"data-guard": t.standalone ? "" : void 0
-		}, [i("div", sn, [
+		}, [i("div", mn, [
 			i("b", null, E(t.pending ? D(r)("还有 {0} 项收藏改动未同步到云端", t.pending) : D(n)("超长备注仅保留在本机")), 1),
-			t.pending ? (v(), s("span", cn, E(D(r)("直接退出时，这 {0} 项仍留在本机，重新登录此账号后继续同步。", t.pending)), 1)) : o("v-if", !0),
-			t.noteWarning ? (v(), s("span", ln, E(t.noteWarning) + E(D(n)("。在此浏览器重新登录此账号后可查看。")), 1)) : o("v-if", !0),
-			i("div", un, [t.pending ? (v(), a($, {
+			t.pending ? (v(), s("span", hn, E(D(r)("直接退出时，这 {0} 项仍留在本机，重新登录此账号后继续同步。", t.pending)), 1)) : o("v-if", !0),
+			t.noteWarning ? (v(), s("span", gn, E(t.noteWarning) + E(D(n)("。在此浏览器重新登录此账号后可查看。")), 1)) : o("v-if", !0),
+			i("div", _n, [t.pending ? (v(), a($, {
 				key: 0,
 				class: "panel-action is-primary is-sm",
 				"data-sync-out": "",
@@ -826,25 +893,25 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				role: "alert",
 				"data-guard-error": "",
 				hidden: !d.value
-			}, E(d.value), 9, dn)
-		])], 14, on)], 64));
+			}, E(d.value), 9, vn)
+		])], 14, pn)], 64));
 	}
-}, pn = {
+}, bn = {
 	key: 0,
 	class: "acct-section"
-}, mn = { class: "acct-section-head" }, hn = ["aria-expanded"], gn = ["hidden"], _n = { class: "acct-section" }, vn = { class: "acct-section-head" }, yn = { class: "acct-wrap" }, bn = ["disabled"], xn = ["disabled"], Sn = { "data-guard-slot": "" }, Cn = {
+}, xn = { class: "acct-section-head" }, Sn = ["aria-expanded"], Cn = ["hidden"], wn = { class: "acct-section" }, Tn = { class: "acct-section-head" }, En = { class: "acct-wrap" }, Dn = ["disabled"], On = ["disabled"], kn = { "data-guard-slot": "" }, An = {
 	key: 0,
 	class: "guard-box"
-}, wn = { class: "guard-actions" }, Tn = ["disabled"], En = {
+}, jn = { class: "guard-actions" }, Mn = ["disabled"], Nn = {
 	key: 1,
 	class: "acct-section"
-}, Dn = {
+}, Pn = {
 	key: 2,
 	class: "acct-section"
-}, On = { class: "sec-card is-danger" }, kn = { class: "sec-head" }, An = ["hidden"], jn = ["hidden"], Mn = { class: "acct-withdraw" }, Nn = ["disabled"], Pn = { class: "inline-hint" }, Fn = "https://novelai.quicktagcloud.com/", In = {
+}, Fn = { class: "sec-card is-danger" }, In = { class: "sec-head" }, Ln = ["hidden"], Rn = ["hidden"], zn = { class: "acct-withdraw" }, Bn = ["disabled"], Vn = { class: "inline-hint" }, Hn = "https://novelai.quicktagcloud.com/", Un = {
 	__name: "Security",
 	setup(t) {
-		let { uiText: r } = y("account"), u = Q(), p = De(), { model: h } = u, g = u.capture(), x = b(!1), S = b(null), C = b(!1), w = b(null), k = n(() => C.value || h.value.user?.deleteAccountUrl === Fn), A = b(!1), j = b(!1), P = b(!1), F = T(null), I = !0;
+		let { uiText: r } = y("account"), u = Q(), p = Oe(), { model: h } = u, g = u.capture(), x = b(!1), S = b(null), C = b(!1), w = b(null), k = n(() => C.value || h.value.user?.deleteAccountUrl === Hn), A = b(!1), j = b(!1), P = b(!1), F = T(null), I = !0;
 		_(() => {
 			I = !1;
 		});
@@ -868,34 +935,34 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			}
 		}
 		return (t, n) => (v(), s(e, null, [
-			D(p) ? o("v-if", !0) : (v(), s("section", pn, [i("div", mn, [i("div", null, [i("h3", null, E(D(r)("更换绑定邮箱")), 1), i("p", null, E(D(r)("当前为")) + " " + E(D(h).email) + "。", 1)]), i("button", {
+			D(p) ? o("v-if", !0) : (v(), s("section", bn, [i("div", xn, [i("div", null, [i("h3", null, E(D(r)("更换绑定邮箱")), 1), i("p", null, E(D(r)("当前为")) + " " + E(D(h).email) + "。", 1)]), i("button", {
 				class: "panel-action is-sm",
 				type: "button",
 				"data-toggle-email": "",
 				"aria-expanded": x.value,
 				"aria-controls": "accountEmailChange",
 				onClick: L
-			}, E(D(r)("更换邮箱")), 9, hn)]), i("div", {
+			}, E(D(r)("更换邮箱")), 9, Sn)]), i("div", {
 				class: "sec-divider",
 				id: "accountEmailChange",
 				"data-email-box": "",
 				hidden: !x.value
-			}, [l(an, {
+			}, [l(fn, {
 				ref_key: "emailForm",
 				ref: S,
 				account: D(g),
 				blocked: j.value,
 				onBusy: n[0] || (n[0] = (e) => j.value = e)
-			}, null, 8, ["account", "blocked"])], 8, gn)])),
-			i("section", _n, [
-				i("div", vn, [i("div", null, [i("h3", null, E(D(r)("退出登录")), 1), i("p", null, E(D(r)("退出后显示游客收藏。已关联的账号收藏保留在本机，重新登录此账号后可查看。「退出所有设备」会立即使全部已登录终端下线。")), 1)])]),
-				i("div", yn, [i("button", {
+			}, null, 8, ["account", "blocked"])], 8, Cn)])),
+			i("section", wn, [
+				i("div", Tn, [i("div", null, [i("h3", null, E(D(r)("退出登录")), 1), i("p", null, E(D(r)("退出后显示游客收藏。已关联的账号收藏保留在本机，重新登录此账号后可查看。「退出所有设备」会立即使全部已登录终端下线。")), 1)])]),
+				i("div", En, [i("button", {
 					class: "panel-action is-sm",
 					type: "button",
 					"data-logout": "",
 					disabled: j.value,
 					onClick: n[1] || (n[1] = (e) => z(!1))
-				}, E(D(r)("退出本设备")), 9, bn), i("button", {
+				}, E(D(r)("退出本设备")), 9, Dn), i("button", {
 					class: "panel-action is-sm",
 					type: "button",
 					"data-logout-all": "",
@@ -903,11 +970,11 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					onClick: n[2] || (n[2] = (e) => {
 						P.value = !0, F.value = null;
 					})
-				}, E(D(r)("退出所有设备")), 9, xn)]),
-				i("div", Sn, [P.value ? (v(), s("div", Cn, [
+				}, E(D(r)("退出所有设备")), 9, On)]),
+				i("div", kn, [P.value ? (v(), s("div", An, [
 					i("b", null, E(D(r)("确认退出全部设备？")), 1),
 					i("span", null, E(D(r)("其它手机和电脑上的登录态会立即失效，需重新登录。")), 1),
-					i("div", wn, [l($, {
+					i("div", jn, [l($, {
 						class: "panel-action is-danger is-sm",
 						"data-confirm-all": "",
 						busy: j.value,
@@ -921,16 +988,16 @@ var ke = ["disabled", "aria-busy"], Ae = {
 						"data-cancel": "",
 						disabled: j.value,
 						onClick: n[4] || (n[4] = (e) => P.value = !1)
-					}, E(D(r)("取消")), 9, Tn)])
-				])) : F.value ? (v(), a(fn, m(d({ key: 1 }, F.value)), null, 16)) : o("v-if", !0)])
+					}, E(D(r)("取消")), 9, Mn)])
+				])) : F.value ? (v(), a(yn, m(d({ key: 1 }, F.value)), null, 16)) : o("v-if", !0)])
 			]),
-			D(p) ? (v(), s("section", En, [i("a", {
+			D(p) ? (v(), s("section", Nn, [i("a", {
 				class: "text-link",
-				href: Fn,
+				href: Hn,
 				target: "_blank",
 				rel: "noopener"
-			}, E(D(r)("前往正式站更换邮箱或注销账号 ↗")), 1)])) : (v(), s("section", Dn, [i("div", On, [
-				i("div", kn, [i("div", null, [i("h3", null, E(D(r)("注销账号")), 1), i("p", null, E(D(r)("永久删除云端账号、云端收藏与历史，操作不可撤销。本机收藏会留在浏览器，退出登录后仍可查看。若合并超限，原游客收藏可在备份面板单独导出。")), 1)])]),
+			}, E(D(r)("前往正式站更换邮箱或注销账号 ↗")), 1)])) : (v(), s("section", Pn, [i("div", Fn, [
+				i("div", In, [i("div", null, [i("h3", null, E(D(r)("注销账号")), 1), i("p", null, E(D(r)("永久删除云端账号、云端收藏与历史，操作不可撤销。本机收藏会留在浏览器，退出登录后仍可查看。若合并超限，原游客收藏可在备份面板单独导出。")), 1)])]),
 				i("div", {
 					class: "acct-wrap",
 					"data-delete-on-main": "",
@@ -939,20 +1006,20 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					ref_key: "mainLink",
 					ref: w,
 					class: "panel-action is-sm",
-					href: Fn
-				}, E(D(r)("前往正式站登录并注销")), 513)], 8, An),
+					href: Hn
+				}, E(D(r)("前往正式站登录并注销")), 513)], 8, Ln),
 				i("div", {
 					"data-delete-controls": "",
 					hidden: k.value
 				}, [
-					i("label", Mn, [N(i("input", {
+					i("label", zn, [N(i("input", {
 						"onUpdate:modelValue": n[5] || (n[5] = (e) => A.value = e),
 						type: "checkbox",
 						"data-withdraw-submissions": "",
 						disabled: j.value
-					}, null, 8, Nn), [[O, A.value]]), i("span", null, E(D(r)("同时撤回该账号下的全部投稿")), 1)]),
-					i("p", Pn, E(D(r)("不勾选时，已公开投稿将转为匿名继续留在社区绘集。")), 1),
-					k.value ? o("v-if", !0) : (v(), a(an, {
+					}, null, 8, Bn), [[O, A.value]]), i("span", null, E(D(r)("同时撤回该账号下的全部投稿")), 1)]),
+					i("p", Vn, E(D(r)("不勾选时，已公开投稿将转为匿名继续留在社区绘集。")), 1),
+					k.value ? o("v-if", !0) : (v(), a(fn, {
 						key: 0,
 						account: D(g),
 						deleting: "",
@@ -965,24 +1032,24 @@ var ke = ["disabled", "aria-busy"], Ae = {
 						"withdraw",
 						"blocked"
 					]))
-				], 8, jn)
+				], 8, Rn)
 			])]))
 		], 64));
 	}
-}, Ln = { class: "acct-modal-head is-profile" }, Rn = { class: "acct-head-identity" }, zn = ["title", "aria-label"], Bn = ["innerHTML"], Vn = ["innerHTML"], Hn = { class: "acct-head-copy" }, Un = { class: "acct-head-title-row" }, Wn = {
+}, Wn = { class: "acct-modal-head is-profile" }, Gn = { class: "acct-head-identity" }, Kn = ["title", "aria-label"], qn = ["innerHTML"], Jn = ["innerHTML"], Yn = { class: "acct-head-copy" }, Xn = { class: "acct-head-title-row" }, Zn = {
 	key: 0,
 	class: "ap-tag"
-}, Gn = { key: 0 }, Kn = { key: 0 }, qn = {
+}, Qn = { key: 0 }, $n = { key: 0 }, er = {
 	key: 1,
 	class: "acct-date-text"
-}, Jn = { class: "acct-head-controls" }, Yn = ["aria-label"], Xn = { class: "acct-modal-body" }, Zn = ["aria-label"], Qn = [
+}, tr = { class: "acct-head-controls" }, nr = ["aria-label"], rr = { class: "acct-modal-body" }, ir = ["aria-label"], ar = [
 	"id",
 	"aria-selected",
 	"tabindex",
 	"data-tab",
 	"onClick",
 	"onKeydown"
-], $n = ["aria-labelledby"], er = {
+], or = ["aria-labelledby"], sr = {
 	__name: "Account",
 	props: { tab: String },
 	setup(r) {
@@ -990,17 +1057,17 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			{
 				key: "overview",
 				label: u("概览与同步"),
-				view: Bt
+				view: qt
 			},
 			{
 				key: "history",
 				label: u("云端历史"),
-				view: Yt
+				view: nn
 			},
 			{
 				key: "security",
 				label: u("安全与注销"),
-				view: In
+				view: Un
 			}
 		], S = b(Math.max(0, _.findIndex((e) => e.key === d.tab))), w = n(() => _[S.value]), T = n(() => ie(g.value.profile, g.value.email)), O = n(() => {
 			let e = g.value.user?.createdAt, t = e ? new Date(e) : null, n = t && u("注册于") + " " + [
@@ -1032,7 +1099,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				"ArrowRight"
 			].includes(e.key) && (e.preventDefault(), N(e.key === "Home" ? 0 : e.key === "End" ? _.length - 1 : (t + (e.key === "ArrowRight" ? 1 : -1) + _.length) % _.length));
 		}
-		return (n, r) => (v(), s(e, null, [i("header", Ln, [i("div", Rn, [i("button", {
+		return (n, r) => (v(), s(e, null, [i("header", Wn, [i("div", Gn, [i("button", {
 			class: "acct-avatar-trigger ui-press",
 			type: "button",
 			"data-edit-profile": "",
@@ -1046,15 +1113,15 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			default: M(() => [i("span", {
 				style: { display: "contents" },
 				innerHTML: D(Y).user
-			}, null, 8, Bn)]),
+			}, null, 8, qn)]),
 			_: 1
 		}, 8, ["user"]), i("span", {
 			class: "acct-avatar-edit-dot",
 			innerHTML: D(Y).edit
-		}, null, 8, Vn)], 8, zn), i("div", Hn, [i("div", Un, [i("h2", {
+		}, null, 8, Jn)], 8, Kn), i("div", Yn, [i("div", Xn, [i("h2", {
 			id: "accountModalTitle",
 			class: p({ "is-mono": !T.value.hasCustomName && !T.value.hasDefaultName })
-		}, E(T.value.primary || D(u)("我的账号")), 3), D(g).uid ? (v(), s("span", Wn, E(D(g).uid), 1)) : o("v-if", !0)]), O.value.length ? (v(), s("p", Gn, [(v(!0), s(e, null, x(O.value, (t, n) => (v(), s(e, { key: n }, [c(E(n ? " · " : ""), 1), n === 0 && t.includes("@") ? (v(), s("b", Kn, E(t), 1)) : (v(), s("span", qn, E(t), 1))], 64))), 128))])) : o("v-if", !0)])]), i("div", Jn, [i("button", {
+		}, E(T.value.primary || D(u)("我的账号")), 3), D(g).uid ? (v(), s("span", Zn, E(D(g).uid), 1)) : o("v-if", !0)]), O.value.length ? (v(), s("p", Qn, [(v(!0), s(e, null, x(O.value, (t, n) => (v(), s(e, { key: n }, [c(E(n ? " · " : ""), 1), n === 0 && t.includes("@") ? (v(), s("b", $n, E(t), 1)) : (v(), s("span", er, E(t), 1))], 64))), 128))])) : o("v-if", !0)])]), i("div", tr, [i("button", {
 			class: "panel-action is-sm",
 			type: "button",
 			"data-edit-profile": "",
@@ -1065,7 +1132,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			"aria-label": D(u)("关闭"),
 			"data-dialog-close": "",
 			onClick: r[0] || (r[0] = (...e) => D(m).close && D(m).close(...e))
-		}, "×", 8, Yn)])]), i("div", Xn, [i("div", {
+		}, "×", 8, nr)])]), i("div", rr, [i("div", {
 			ref_key: "bar",
 			ref: A,
 			class: "seg-tabs",
@@ -1086,7 +1153,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			"data-tab": e.key,
 			onClick: (e) => N(t),
 			onKeydown: (e) => P(e, t)
-		}, E(e.label), 41, Qn)), 64))], 12, Zn), i("div", {
+		}, E(e.label), 41, ar)), 64))], 12, ir), i("div", {
 			id: "accountTabContent",
 			role: "tabpanel",
 			"data-tab-body": "",
@@ -1095,16 +1162,16 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			key: w.value.key,
 			ref_key: "body",
 			ref: k
-		}, [(v(), a(C(w.value.view)))]))], 8, $n)])], 64));
+		}, [(v(), a(C(w.value.view)))]))], 8, or)])], 64));
 	}
-}, tr = { class: "acct-modal-head" }, nr = { id: "accountMergeTitle" }, rr = ["aria-label", "disabled"], ir = { class: "acct-modal-body" }, ar = { class: "merge-stats" }, or = { class: "merge-stat" }, sr = { class: "merge-stat" }, cr = { class: "merge-stat is-result" }, lr = ["aria-label"], ur = { class: "radio-card" }, dr = ["disabled"], fr = { class: "radio-card" }, pr = ["disabled"], mr = {
+}, cr = { class: "acct-modal-head" }, lr = { id: "accountMergeTitle" }, ur = ["aria-label", "disabled"], dr = { class: "acct-modal-body" }, fr = { class: "merge-stats" }, pr = { class: "merge-stat" }, mr = { class: "merge-stat" }, hr = { class: "merge-stat is-result" }, gr = ["aria-label"], _r = { class: "radio-card" }, vr = ["disabled"], yr = { class: "radio-card" }, br = ["disabled"], xr = {
 	key: 0,
 	role: "alert",
 	class: "inline-error"
-}, hr = {
+}, Sr = {
 	key: 1,
 	role: "status"
-}, gr = ["hidden"], _r = { key: 0 }, vr = ["hidden"], yr = { class: "progress-head" }, br = { "data-pct": "" }, xr = ["aria-label", "aria-valuenow"], Sr = ["hidden"], Cr = { class: "acct-modal-foot" }, wr = ["disabled"], Tr = {
+}, Cr = ["hidden"], wr = { key: 0 }, Tr = ["hidden"], Er = { class: "progress-head" }, Dr = { "data-pct": "" }, Or = ["aria-label", "aria-valuenow"], kr = ["hidden"], Ar = { class: "acct-modal-foot" }, jr = ["disabled"], Mr = {
 	__name: "Merge",
 	props: {
 		preview: Object,
@@ -1145,7 +1212,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			}
 		}
 		return (t, n) => (v(), s(e, null, [
-			i("header", tr, [i("div", null, [i("h2", nr, E(D(r)("合并本机与云端收藏")), 1), i("p", null, [
+			i("header", cr, [i("div", null, [i("h2", lr, E(D(r)("合并本机与云端收藏")), 1), i("p", null, [
 				c(E(D(r)("账号")) + " ", 1),
 				i("b", null, E(D(g).email), 1),
 				c(" " + E(D(r)("的云端与当前浏览器都有收藏，选择同步方式。")), 1)
@@ -1156,20 +1223,20 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				"data-dialog-close": "",
 				disabled: x.value,
 				onClick: n[0] || (n[0] = (...e) => D(m).close && D(m).close(...e))
-			}, "×", 8, rr)]),
-			i("div", ir, [
-				i("dl", ar, [
-					i("div", or, [
+			}, "×", 8, ur)]),
+			i("div", dr, [
+				i("dl", fr, [
+					i("div", pr, [
 						i("dt", null, E(D(r)("当前浏览器")), 1),
 						i("dd", null, E(D(a)("{0} 条", f.value.local)), 1),
 						i("small", null, E(D(a)("{0} 个收藏夹", f.value.localFolders)), 1)
 					]),
-					i("div", sr, [
+					i("div", mr, [
 						i("dt", null, E(D(r)("云端账号")), 1),
 						i("dd", null, E(D(a)("{0} 条", f.value.cloud)), 1),
 						i("small", null, E(D(a)("{0} 个收藏夹", f.value.cloudFolders)), 1)
 					]),
-					i("div", cr, [
+					i("div", hr, [
 						i("dt", null, E(D(r)("合并后预计")), 1),
 						i("dd", null, E(D(a)("{0} 条", f.value.merged)), 1),
 						i("small", null, E(D(a)("{0} 个夹 · 重合 {1} 条", f.value.mergedFolders, f.value.overlap)), 1)
@@ -1179,20 +1246,20 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					class: "radio-cards",
 					role: "radiogroup",
 					"aria-label": D(r)("同步方式")
-				}, [i("label", ur, [N(i("input", {
+				}, [i("label", _r, [N(i("input", {
 					"onUpdate:modelValue": n[1] || (n[1] = (e) => _.value = e),
 					disabled: x.value,
 					type: "radio",
 					name: "accountMergeMode",
 					value: "merge"
-				}, null, 8, dr), [[k, _.value]]), i("div", null, [i("b", null, E(D(r)("合并两端收藏")), 1), i("small", null, E(D(r)("把本机收藏、备注、收藏夹和归属上传到此账号。同名夹自动合并。共用设备请先核对来源。")), 1)])]), i("label", fr, [N(i("input", {
+				}, null, 8, vr), [[k, _.value]]), i("div", null, [i("b", null, E(D(r)("合并两端收藏")), 1), i("small", null, E(D(r)("把本机收藏、备注、收藏夹和归属上传到此账号。同名夹自动合并。共用设备请先核对来源。")), 1)])]), i("label", yr, [N(i("input", {
 					"onUpdate:modelValue": n[2] || (n[2] = (e) => _.value = e),
 					disabled: x.value,
 					type: "radio",
 					name: "accountMergeMode",
 					value: "cloud"
-				}, null, 8, pr), [[k, _.value]]), i("div", null, [i("b", null, E(D(r)("用云端覆盖本机")), 1), i("small", null, E(D(a)("放弃当前浏览器里未同步的 {0} 条收藏。", f.value.localOnly)), 1)])])], 8, lr),
-				O.value ? (v(), s("p", mr, E(C.value ? D(r)("云端收藏") : D(r)("合并后")) + E(O.value.message), 1)) : !C.value && f.value.longNotes ? (v(), s("p", hr, E(D(a)("合并后有 {0} 条超长备注仅保存在本机，收藏和归类仍会同步。", f.value.longNotes)), 1)) : o("v-if", !0),
+				}, null, 8, br), [[k, _.value]]), i("div", null, [i("b", null, E(D(r)("用云端覆盖本机")), 1), i("small", null, E(D(a)("放弃当前浏览器里未同步的 {0} 条收藏。", f.value.localOnly)), 1)])])], 8, gr),
+				O.value ? (v(), s("p", xr, E(C.value ? D(r)("云端收藏") : D(r)("合并后")) + E(O.value.message), 1)) : !C.value && f.value.longNotes ? (v(), s("p", Sr, E(D(a)("合并后有 {0} 条超长备注仅保存在本机，收藏和归类仍会同步。", f.value.longNotes)), 1)) : o("v-if", !0),
 				i("div", {
 					ref_key: "warning",
 					ref: w,
@@ -1202,13 +1269,13 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					hidden: !C.value
 				}, [
 					i("b", null, E(D(a)("确认放弃本机独有的 {0} 条收藏？", f.value.localOnly)), 1),
-					f.value.changedNotes ? (v(), s("span", _r, E(D(a)("另有 {0} 条重合收藏的本机备注将被替换。", f.value.changedNotes)), 1)) : o("v-if", !0),
+					f.value.changedNotes ? (v(), s("span", wr, E(D(a)("另有 {0} 条重合收藏的本机备注将被替换。", f.value.changedNotes)), 1)) : o("v-if", !0),
 					i("span", null, E(D(r)("收藏夹、归类和备注也以云端为准。建议先导出本机 JSON 备份。")), 1)
-				], 8, gr),
+				], 8, Cr),
 				i("div", {
 					"data-progress": "",
 					hidden: !x.value
-				}, [i("div", yr, [i("span", null, E(D(r)("正在分批同步收藏…")), 1), i("span", br, E(A.value) + "%", 1)]), i("div", {
+				}, [i("div", Er, [i("span", null, E(D(r)("正在分批同步收藏…")), 1), i("span", Dr, E(A.value) + "%", 1)]), i("div", {
 					class: "progress-track",
 					role: "progressbar",
 					"aria-label": D(r)("同步进度"),
@@ -1220,21 +1287,21 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					class: "progress-fill",
 					"data-fill": "",
 					style: h({ width: A.value + "%" })
-				}, null, 4)], 8, xr)], 8, vr),
+				}, null, 4)], 8, Or)], 8, Tr),
 				i("p", {
 					class: "inline-error",
 					role: "alert",
 					"data-error": "",
 					hidden: !S.value
-				}, E(S.value), 9, Sr)
+				}, E(S.value), 9, kr)
 			]),
-			i("footer", Cr, [i("button", {
+			i("footer", Ar, [i("button", {
 				class: "panel-action is-ghost",
 				type: "button",
 				"data-export": "",
 				disabled: x.value,
 				onClick: n[3] || (n[3] = (...e) => D(m).backup && D(m).backup(...e))
-			}, E(D(r)("先导出本机 JSON")), 9, wr), l($, {
+			}, E(D(r)("先导出本机 JSON")), 9, jr), l($, {
 				class: p(["panel-action", C.value ? "is-danger" : "is-primary"]),
 				"data-confirm": "",
 				busy: x.value,
@@ -1252,26 +1319,26 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			])])
 		], 64));
 	}
-}, Er = { class: "acct-modal-head" }, Dr = { id: "accountSnapshotTitle" }, Or = { key: 0 }, kr = ["aria-label", "disabled"], Ar = { class: "acct-modal-body" }, jr = { "data-snap-preview": "" }, Mr = {
+}, Nr = { class: "acct-modal-head" }, Pr = { id: "accountSnapshotTitle" }, Fr = { key: 0 }, Ir = ["aria-label", "disabled"], Lr = { class: "acct-modal-body" }, Rr = { "data-snap-preview": "" }, zr = {
 	key: 0,
 	class: "snap-empty"
-}, Nr = {
+}, Br = {
 	key: 1,
 	class: "merge-stats snap-compare"
-}, Pr = { class: "merge-stat" }, Fr = { class: "merge-stat" }, Ir = { class: "merge-stat is-result" }, Lr = ["aria-label"], Rr = { class: "radio-card" }, zr = ["disabled"], Br = { class: "radio-card" }, Vr = ["disabled"], Hr = ["hidden"], Ur = {
+}, Vr = { class: "merge-stat" }, Hr = { class: "merge-stat" }, Ur = { class: "merge-stat is-result" }, Wr = ["aria-label"], Gr = { class: "radio-card" }, Kr = ["disabled"], qr = { class: "radio-card" }, Jr = ["disabled"], Yr = ["hidden"], Xr = {
 	key: 0,
 	"data-snap-warn-title": ""
-}, Wr = {
+}, Zr = {
 	key: 1,
 	"data-snap-warn-title": ""
-}, Gr = { class: "guard-actions" }, Kr = ["disabled"], qr = ["hidden"], Jr = { class: "acct-modal-foot" }, Yr = ["disabled"], Xr = {
+}, Qr = { class: "guard-actions" }, $r = ["disabled"], ei = ["hidden"], ti = { class: "acct-modal-foot" }, ni = ["disabled"], ri = {
 	__name: "Snapshot",
 	props: {
 		snapshot: Object,
 		account: Object
 	},
 	setup(t) {
-		let { uiText: r, uiMsg: a } = y("account"), u = Q(), d = u.codexes(), f = ye(), m = u.sync.isLinked(t.account.id), h = () => u.current() && t.account.current() && f !== null && f === ye(), _ = () => {
+		let { uiText: r, uiMsg: a } = y("account"), u = Q(), d = u.codexes(), f = be(), m = u.sync.isLinked(t.account.id), h = () => u.current() && t.account.current() && f !== null && f === be(), _ = () => {
 			O.value || u.account("history");
 		}, S = b("merge"), C = n(() => S.value === "replace"), w = b(!1), O = b(!1), A = b(""), P = T(null), F, I = n(() => P.value?.plans[S.value]), L = n(() => I.value?.stats.all), R = b(null), z = n(() => C.value && I.value?.changes.destructive);
 		j(z, (e) => {
@@ -1298,7 +1365,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 		});
 		u.setEscape(_);
 		function U(e) {
-			P.value = ve({
+			P.value = ye({
 				backup: F,
 				currentLibrary: e,
 				codexes: d
@@ -1310,7 +1377,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				try {
 					let e = await u.sync.readSnapshot(t.snapshot.day);
 					if (!h()) return;
-					F = _e(JSON.stringify(ge({
+					F = ve(JSON.stringify(_e({
 						library: e,
 						codexes: d
 					})), d), U(de());
@@ -1326,13 +1393,13 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			if (h() && !O.value && I.value) {
 				O.value = !0, u.lock(!0), A.value = "";
 				try {
-					if (await be({
+					if (await xe({
 						backup: F,
 						mode: S.value,
 						codexes: d,
 						stillCurrent: h,
 						expectedReplaceReview: I.value.replaceReview
-					}), xe(["atlas", "community"]), !h()) return;
+					}), Se(["atlas", "community"]), !h()) return;
 					u.close(), H(r("已从") + " " + t.snapshot.day + " " + r("快照恢复")), u.sync.syncNow();
 				} catch (e) {
 					if (!h()) return;
@@ -1343,10 +1410,10 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			}
 		}
 		return (n, d) => (v(), s(e, null, [
-			i("header", Er, [i("div", null, [
-				i("h2", Dr, E(D(a)("恢复 {0} 快照", t.snapshot.day)), 1),
+			i("header", Nr, [i("div", null, [
+				i("h2", Pr, E(D(a)("恢复 {0} 快照", t.snapshot.day)), 1),
 				i("p", null, E(D(a)("{0} 条收藏 · {1} 个收藏夹", t.snapshot.items, t.snapshot.folders)) + " · " + E(D(m) ? D(r)("恢复结果会同步到此账号的其他设备。") : D(r)("当前浏览器尚未关联同步，恢复到游客收藏后，退出登录仍可查看。")), 1),
-				D(m) && D(u).model.value.status.guestSaved ? (v(), s("p", Or, E(D(r)("游客收藏单独保存在本机，退出登录后可查看和导出。")), 1)) : o("v-if", !0)
+				D(m) && D(u).model.value.status.guestSaved ? (v(), s("p", Fr, E(D(r)("游客收藏单独保存在本机，退出登录后可查看和导出。")), 1)) : o("v-if", !0)
 			]), i("button", {
 				class: "acct-modal-close ui-press",
 				type: "button",
@@ -1354,23 +1421,23 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				"data-back": "",
 				disabled: O.value,
 				onClick: _
-			}, "×", 8, kr)]),
-			i("div", Ar, [
-				i("div", jr, [w.value ? (v(), s("p", Mr, [d[4] || (d[4] = i("span", {
+			}, "×", 8, Ir)]),
+			i("div", Lr, [
+				i("div", Rr, [w.value ? (v(), s("p", zr, [d[4] || (d[4] = i("span", {
 					class: "ui-loader",
 					"aria-hidden": "true"
-				}, null, -1)), c(E(D(r)("正在对比当前收藏…")), 1)])) : L.value ? (v(), s("dl", Nr, [
-					i("div", Pr, [
+				}, null, -1)), c(E(D(r)("正在对比当前收藏…")), 1)])) : L.value ? (v(), s("dl", Br, [
+					i("div", Vr, [
 						i("dt", null, E(D(r)("当前")), 1),
 						i("dd", null, E(D(a)("{0} 条", L.value.current)), 1),
 						i("small", null, E(D(a)("{0} 个收藏夹", I.value.stats.folders.current)), 1)
 					]),
-					i("div", Fr, [
+					i("div", Hr, [
 						i("dt", null, E(t.snapshot.day) + " " + E(D(r)("快照")), 1),
 						i("dd", null, E(D(a)("{0} 条", L.value.incoming)), 1),
 						i("small", null, E(D(a)("{0} 个收藏夹", I.value.stats.folders.incoming)), 1)
 					]),
-					i("div", Ir, [
+					i("div", Ur, [
 						i("dt", null, E(C.value ? D(r)("覆盖后") : D(r)("合并后")), 1),
 						i("dd", null, E(D(a)("{0} 条", L.value.total)), 1),
 						i("small", null, E(ee.value), 1)
@@ -1385,19 +1452,19 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					role: "radiogroup",
 					"aria-label": D(r)("恢复方式"),
 					onChange: d[2] || (d[2] = (e) => P.value && (A.value = ""))
-				}, [i("label", Rr, [N(i("input", {
+				}, [i("label", Gr, [N(i("input", {
 					"onUpdate:modelValue": d[0] || (d[0] = (e) => S.value = e),
 					type: "radio",
 					name: "accountSnapMode",
 					value: "merge",
 					disabled: O.value
-				}, null, 8, zr), [[k, S.value]]), i("div", null, [i("b", null, E(D(r)("合并到当前收藏")), 1), i("small", null, E(D(r)("保留现有收藏，补回条目、夹和归属，合并不同的备注。")), 1)])]), i("label", Br, [N(i("input", {
+				}, null, 8, Kr), [[k, S.value]]), i("div", null, [i("b", null, E(D(r)("合并到当前收藏")), 1), i("small", null, E(D(r)("保留现有收藏，补回条目、夹和归属，合并不同的备注。")), 1)])]), i("label", qr, [N(i("input", {
 					"onUpdate:modelValue": d[1] || (d[1] = (e) => S.value = e),
 					type: "radio",
 					name: "accountSnapMode",
 					value: "replace",
 					disabled: O.value
-				}, null, 8, Vr), [[k, S.value]]), i("div", null, [i("b", null, E(D(r)("恢复为当天状态（覆盖）")), 1), i("small", null, E(D(m) ? D(a)("以 {0} 的快照替换当前账号收藏，并同步到云端。", t.snapshot.day) : D(a)("以 {0} 的快照替换当前浏览器的游客收藏。", t.snapshot.day)), 1)])])], 40, Lr),
+				}, null, 8, Jr), [[k, S.value]]), i("div", null, [i("b", null, E(D(r)("恢复为当天状态（覆盖）")), 1), i("small", null, E(D(m) ? D(a)("以 {0} 的快照替换当前账号收藏，并同步到云端。", t.snapshot.day) : D(a)("以 {0} 的快照替换当前浏览器的游客收藏。", t.snapshot.day)), 1)])])], 40, Wr),
 				i("div", {
 					ref_key: "warning",
 					ref: R,
@@ -1406,16 +1473,16 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					"data-snap-warn": "",
 					hidden: !z.value
 				}, [
-					L.value?.removed ? (v(), s("b", Ur, E(D(a)("覆盖后，当前多出的 {0} 条收藏会被删去", L.value.removed)), 1)) : (v(), s("b", Wr, E(D(r)("覆盖会替换现有收藏信息")), 1)),
+					L.value?.removed ? (v(), s("b", Xr, E(D(a)("覆盖后，当前多出的 {0} 条收藏会被删去", L.value.removed)), 1)) : (v(), s("b", Zr, E(D(r)("覆盖会替换现有收藏信息")), 1)),
 					i("span", null, E(D(r)("备注、收藏夹和归属将以快照为准。可以先导出 JSON 留底。")), 1),
-					i("div", Gr, [i("button", {
+					i("div", Qr, [i("button", {
 						class: "panel-action is-sm",
 						type: "button",
 						"data-snap-export": "",
 						disabled: O.value,
 						onClick: d[3] || (d[3] = (...e) => D(u).backup && D(u).backup(...e))
-					}, E(D(r)("导出 JSON")), 9, Kr)])
-				], 8, Hr),
+					}, E(D(r)("导出 JSON")), 9, $r)])
+				], 8, Yr),
 				i("p", {
 					class: "inline-error",
 					role: "alert",
@@ -1427,15 +1494,15 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					type: "button",
 					"data-retry": "",
 					onClick: W
-				}, E(D(r)("重试")), 1)) : o("v-if", !0)], 8, qr)
+				}, E(D(r)("重试")), 1)) : o("v-if", !0)], 8, ei)
 			]),
-			i("footer", Jr, [i("button", {
+			i("footer", ti, [i("button", {
 				class: "panel-action is-sm",
 				type: "button",
 				"data-back": "",
 				disabled: O.value,
 				onClick: _
-			}, E(D(r)("返回")), 9, Yr), l($, {
+			}, E(D(r)("返回")), 9, ni), l($, {
 				class: p(["panel-action is-sm", C.value ? "is-danger" : "is-primary"]),
 				"data-confirm": "",
 				disabled: !I.value || w.value,
@@ -1453,7 +1520,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			])])
 		], 64));
 	}
-}, Zr = {
+}, ii = {
 	__name: "AvatarCanvas",
 	props: {
 		image: Object,
@@ -1477,22 +1544,22 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			ref: n
 		}, null, 512));
 	}
-}, Qr = { class: "acct-section" }, $r = { class: "acct-section-head" }, ei = ["disabled"], ti = ["aria-label"], ni = ["aria-selected"], ri = ["aria-selected"], ii = ["hidden"], ai = ["aria-label"], oi = [
+}, ai = { class: "acct-section" }, oi = { class: "acct-section-head" }, si = ["disabled"], ci = ["aria-label"], li = ["aria-selected"], ui = ["aria-selected"], di = ["hidden"], fi = ["aria-label"], pi = [
 	"data-preset",
 	"aria-checked",
 	"disabled",
 	"onClick"
-], si = { class: "acct-preset-label" }, ci = ["hidden", "aria-busy"], li = ["disabled"], ui = [
+], mi = { class: "acct-preset-label" }, hi = ["hidden", "aria-busy"], gi = ["disabled"], _i = [
 	"aria-label",
 	"hidden",
 	"onKeydown"
-], di = ["innerHTML"], fi = { class: "acct-avatar-drop-copy" }, pi = ["hidden"], mi = { "data-current-img": "" }, hi = { class: "acct-avatar-current-copy" }, gi = ["disabled"], _i = ["hidden"], vi = { class: "acct-crop-stage-wrap" }, yi = { class: "acct-crop-controls" }, bi = { class: "acct-crop-zoom-head" }, xi = { "data-zoom-label": "" }, Si = { class: "acct-crop-zoom-row" }, Ci = ["aria-label", "disabled"], wi = [
+], vi = ["innerHTML"], yi = { class: "acct-avatar-drop-copy" }, bi = ["hidden"], xi = { "data-current-img": "" }, Si = { class: "acct-avatar-current-copy" }, Ci = ["disabled"], wi = ["hidden"], Ti = { class: "acct-crop-stage-wrap" }, Ei = { class: "acct-crop-controls" }, Di = { class: "acct-crop-zoom-head" }, Oi = { "data-zoom-label": "" }, ki = { class: "acct-crop-zoom-row" }, Ai = ["aria-label", "disabled"], ji = [
 	"min",
 	"max",
 	"value",
 	"aria-label",
 	"disabled"
-], Ti = ["aria-label", "disabled"], Ei = { class: "acct-crop-actions" }, Di = ["disabled"], Oi = ["disabled"], ki = { class: "inline-hint" }, Ai = ["hidden"], ji = {
+], Mi = ["aria-label", "disabled"], Ni = { class: "acct-crop-actions" }, Pi = ["disabled"], Fi = ["disabled"], Ii = { class: "inline-hint" }, Li = ["hidden"], Ri = {
 	__name: "AvatarPicker",
 	props: {
 		profile: Object,
@@ -1532,14 +1599,14 @@ var ke = ["disabled", "aria-busy"], Ae = {
 		function N(e) {
 			u.disabled || u.editor.adjust({ zoom: u.editor.crop.zoom + e });
 		}
-		return (n, u) => (v(), s("section", Qr, [
-			i("div", $r, [i("div", null, [i("h3", null, E(D(c)("自定义头像")), 1)]), i("button", {
+		return (n, u) => (v(), s("section", ai, [
+			i("div", oi, [i("div", null, [i("h3", null, E(D(c)("自定义头像")), 1)]), i("button", {
 				class: "panel-action is-sm",
 				type: "button",
 				"data-avatar-reset": "",
 				disabled: r.disabled || !(r.editor.reading || r.editor.image || r.editor.avatar),
 				onClick: u[0] || (u[0] = (e) => r.editor.choose(null))
-			}, E(D(c)("恢复默认")), 9, ei)]),
+			}, E(D(c)("恢复默认")), 9, si)]),
 			i("div", {
 				class: "seg-tabs acct-avatar-tabs",
 				role: "tablist",
@@ -1551,13 +1618,13 @@ var ke = ["disabled", "aria-busy"], Ae = {
 				"data-av-tab": "preset",
 				"aria-selected": !d.value,
 				onClick: u[1] || (u[1] = (e) => d.value = !1)
-			}, E(D(c)("预设色卡")), 9, ni), i("button", {
+			}, E(D(c)("预设色卡")), 9, li), i("button", {
 				type: "button",
 				role: "tab",
 				"data-av-tab": "upload",
 				"aria-selected": d.value,
 				onClick: u[2] || (u[2] = (e) => d.value = !0)
-			}, E(D(c)("上传图片")), 9, ri)], 12, ti),
+			}, E(D(c)("上传图片")), 9, ui)], 12, ci),
 			i("div", {
 				"data-av-pane": "preset",
 				hidden: d.value
@@ -1588,12 +1655,12 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					"data-preset-initial": "",
 					"aria-hidden": "true"
 				}, E(w.value), 5),
-				i("span", si, E(e.label), 1),
+				i("span", mi, E(e.label), 1),
 				u[12] || (u[12] = i("span", {
 					class: "acct-preset-check",
 					"aria-hidden": "true"
 				}, "✓", -1))
-			], 8, oi))), 128))], 8, ai)], 8, ii),
+			], 8, pi))), 128))], 8, fi)], 8, di),
 			i("div", {
 				"data-av-pane": "upload",
 				hidden: !d.value,
@@ -1611,7 +1678,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					"data-av-file": "",
 					disabled: r.disabled,
 					onChange: u[3] || (u[3] = (e) => k(e.target.files[0]))
-				}, null, 40, li),
+				}, null, 40, gi),
 				i("div", {
 					ref_key: "drop",
 					ref: m,
@@ -1627,31 +1694,31 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					class: "acct-avatar-drop-ico",
 					"aria-hidden": "true",
 					innerHTML: D(Y).upload
-				}, null, 8, di), i("div", fi, [i("b", null, E(D(c)("选择或拖入图片")), 1), i("small", null, E(D(c)("支持 PNG、JPG、WebP 和 GIF，最大 5 MB。GIF 会保存为静态头像。自动裁为 256×256 并清除原图元数据。")), 1)])], 42, ui),
+				}, null, 8, vi), i("div", yi, [i("b", null, E(D(c)("选择或拖入图片")), 1), i("small", null, E(D(c)("支持 PNG、JPG、WebP 和 GIF，最大 5 MB。GIF 会保存为静态头像。自动裁为 256×256 并清除原图元数据。")), 1)])], 42, _i),
 				i("div", {
 					class: p(["acct-avatar-current", { "is-drag": S.value }]),
 					"data-av-current": "",
 					hidden: !C.value
 				}, [
-					i("span", mi, [C.value ? (v(), a(t, {
+					i("span", xi, [C.value ? (v(), a(t, {
 						key: 0,
 						user: r.profile,
 						size: "lg"
 					}, null, 8, ["user"])) : o("v-if", !0)]),
-					i("div", hi, [i("b", null, E(D(c)("当前自定义头像")), 1), i("small", null, E(D(c)("点击右侧更换图片，或直接把新图拖到这里。")), 1)]),
+					i("div", Si, [i("b", null, E(D(c)("当前自定义头像")), 1), i("small", null, E(D(c)("点击右侧更换图片，或直接把新图拖到这里。")), 1)]),
 					i("button", {
 						class: "panel-action is-sm",
 						type: "button",
 						"data-av-pick": "",
 						disabled: r.disabled,
 						onClick: O
-					}, E(D(c)("更换图片")), 9, gi)
-				], 10, pi),
+					}, E(D(c)("更换图片")), 9, Ci)
+				], 10, bi),
 				i("div", {
 					class: "acct-crop-box",
 					"data-av-crop": "",
 					hidden: !r.editor.image
-				}, [i("div", vi, [i("div", {
+				}, [i("div", Ti, [i("div", {
 					ref_key: "stage",
 					ref: g,
 					class: p(["acct-crop-stage", {
@@ -1659,7 +1726,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 						"is-drag": S.value
 					}]),
 					"data-crop-stage": ""
-				}, [l(Zr, {
+				}, [l(ii, {
 					class: "acct-crop-canvas",
 					"data-crop-canvas": "",
 					"aria-label": D(c)("拖拽调整头像构图"),
@@ -1683,9 +1750,9 @@ var ke = ["disabled", "aria-busy"], Ae = {
 					i("i"),
 					i("i"),
 					i("i")
-				], -1))], 2), i("div", yi, [
-					i("div", bi, [i("span", null, E(D(c)("缩放")), 1), i("b", xi, E(Math.round(r.editor.crop.zoom * 100)) + "%", 1)]),
-					i("div", Si, [
+				], -1))], 2), i("div", Ei, [
+					i("div", Di, [i("span", null, E(D(c)("缩放")), 1), i("b", Oi, E(Math.round(r.editor.crop.zoom * 100)) + "%", 1)]),
+					i("div", ki, [
 						i("button", {
 							class: "acct-zoom-btn ui-press",
 							type: "button",
@@ -1693,7 +1760,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 							"aria-label": D(c)("缩小"),
 							disabled: r.disabled,
 							onClick: u[5] || (u[5] = (e) => N(-.15))
-						}, "−", 8, Ci),
+						}, "−", 8, Ai),
 						i("input", {
 							class: "acct-zoom-range",
 							type: "range",
@@ -1705,7 +1772,7 @@ var ke = ["disabled", "aria-busy"], Ae = {
 							"data-zoom-range": "",
 							disabled: r.disabled,
 							onInput: u[6] || (u[6] = (e) => r.editor.adjust({ zoom: Number(e.target.value) }))
-						}, null, 40, wi),
+						}, null, 40, ji),
 						i("button", {
 							class: "acct-zoom-btn ui-press",
 							type: "button",
@@ -1713,43 +1780,43 @@ var ke = ["disabled", "aria-busy"], Ae = {
 							"aria-label": D(c)("放大"),
 							disabled: r.disabled,
 							onClick: u[7] || (u[7] = (e) => N(.15))
-						}, "+", 8, Ti)
+						}, "+", 8, Mi)
 					]),
-					i("div", Ei, [i("button", {
+					i("div", Ni, [i("button", {
 						class: "panel-action is-sm",
 						type: "button",
 						"data-crop-reset": "",
 						disabled: r.disabled,
 						onClick: u[8] || (u[8] = (e) => r.editor.adjust())
-					}, E(D(c)("复位构图")), 9, Di), i("button", {
+					}, E(D(c)("复位构图")), 9, Pi), i("button", {
 						class: "panel-action is-sm",
 						type: "button",
 						"data-av-pick": "",
 						disabled: r.disabled,
 						onClick: O
-					}, E(D(c)("换一张")), 9, Oi)]),
-					i("p", ki, E(D(c)("拖拽画面调整位置，滚轮或滑块缩放。导出时自动去除原图元数据。")), 1)
-				])])], 8, _i)
-			], 40, ci),
+					}, E(D(c)("换一张")), 9, Fi)]),
+					i("p", Ii, E(D(c)("拖拽画面调整位置，滚轮或滑块缩放。导出时自动去除原图元数据。")), 1)
+				])])], 8, wi)
+			], 40, hi),
 			i("p", {
 				class: "inline-error",
 				role: "alert",
 				"data-av-error": "",
 				hidden: !r.editor.error
-			}, E(r.editor.error), 9, Ai)
+			}, E(r.editor.error), 9, Li)
 		]));
 	}
-}, Mi = ["aria-label"], Ni = { class: "acct-preview-kicker" }, Pi = ["data-preview-avatar"], Fi = ["innerHTML"], Ii = {
+}, zi = ["aria-label"], Bi = { class: "acct-preview-kicker" }, Vi = ["data-preview-avatar"], Hi = ["innerHTML"], Ui = {
 	key: 0,
 	class: "sync-dot",
 	"aria-hidden": "true"
-}, Li = {
+}, Wi = {
 	key: 1,
 	class: "acct-preview-card-copy"
-}, Ri = { "data-preview-name": "" }, zi = { "data-preview-sub": "" }, Bi = {
+}, Gi = { "data-preview-name": "" }, Ki = { "data-preview-sub": "" }, qi = {
 	key: 2,
 	"data-preview-byline-name": ""
-}, Vi = {
+}, Ji = {
 	__name: "ProfilePreview",
 	props: {
 		profile: Object,
@@ -1780,14 +1847,14 @@ var ke = ["disabled", "aria-busy"], Ae = {
 		}, [(v(), s(e, null, x(d, ({ label: e, size: n, wrap: c }) => i("div", {
 			key: n,
 			class: p(["acct-preview-cell", { "is-topbar": n === "sm" }])
-		}, [i("span", Ni, E(e), 1), i("div", { class: p(["acct-preview-sample", { "acct-preview-card": n === "md" }]) }, [i("span", {
+		}, [i("span", Bi, E(e), 1), i("div", { class: p(["acct-preview-sample", { "acct-preview-card": n === "md" }]) }, [i("span", {
 			class: p(c),
 			style: h(c ? void 0 : { display: "contents" })
 		}, [i("span", { "data-preview-avatar": n }, [r.editor.image ? (v(), s("span", {
 			key: 0,
 			class: p(["acct-avatar is-image", "is-" + n]),
 			"aria-hidden": "true"
-		}, [l(Zr, {
+		}, [l(ii, {
 			class: "acct-preview-canvas",
 			image: r.editor.image,
 			crop: r.editor.crop
@@ -1799,24 +1866,24 @@ var ke = ["disabled", "aria-busy"], Ae = {
 			default: M(() => [i("span", {
 				style: { display: "contents" },
 				innerHTML: D(Y).user
-			}, null, 8, Fi)]),
+			}, null, 8, Hi)]),
 			_: 1
-		}, 8, ["size", "user"]))], 8, Pi), n === "sm" ? (v(), s("i", Ii)) : n === "md" ? (v(), s("span", Li, [i("b", Ri, E(u.value.primary || D(o)("未命名")), 1), i("small", zi, E([r.uid, u.value.secondary].filter(Boolean).join(" · ") || D(o)("邮箱账号")), 1)])) : (v(), s("b", Bi, E(D(oe)(r.profile.displayName, r.profile.uid) || D(o)("匿名投稿")), 1))], 6)], 2)], 2)), 64))], 8, Mi));
+		}, 8, ["size", "user"]))], 8, Vi), n === "sm" ? (v(), s("i", Ui)) : n === "md" ? (v(), s("span", Wi, [i("b", Gi, E(u.value.primary || D(o)("未命名")), 1), i("small", Ki, E([r.uid, u.value.secondary].filter(Boolean).join(" · ") || D(o)("邮箱账号")), 1)])) : (v(), s("b", qi, E(D(oe)(r.profile.displayName, r.profile.uid) || D(o)("匿名投稿")), 1))], 6)], 2)], 2)), 64))], 8, zi));
 	}
-}, Hi = () => ({
+}, Yi = () => ({
 	zoom: 1,
 	offsetX: 0,
 	offsetY: 0
 });
-function Ui(e, t) {
+function Xi(e, t) {
 	let n = 0, r = w({
 		avatar: e,
 		image: null,
-		crop: Hi(),
+		crop: Yi(),
 		reading: !1,
 		error: "",
 		choose(e) {
-			n++, r.reading = !1, r.error = "", r.image = null, r.avatar = e, r.crop = Hi();
+			n++, r.reading = !1, r.error = "", r.image = null, r.avatar = e, r.crop = Yi();
 		},
 		async load(e) {
 			if (!e) return;
@@ -1825,7 +1892,7 @@ function Ui(e, t) {
 			try {
 				let a = await ce(e);
 				if (!t() || i !== n) return;
-				r.image = a, r.crop = Hi();
+				r.image = a, r.crop = Yi();
 			} catch (e) {
 				t() && i === n && (r.error = e.message || G("图片读取失败"));
 			} finally {
@@ -1838,7 +1905,7 @@ function Ui(e, t) {
 			r.crop = ne(t, n, e ? {
 				...r.crop,
 				...e
-			} : Hi());
+			} : Yi());
 		},
 		output() {
 			if (!r.image) return r.avatar;
@@ -1852,26 +1919,26 @@ function Ui(e, t) {
 	return r;
 }
 // ../submissions-ui/src/account/Profile.vue
-var Wi = { class: "acct-modal-head" }, Gi = { id: "accountProfileTitle" }, Ki = ["aria-label"], qi = { class: "acct-modal-body" }, Ji = { class: "acct-section" }, Yi = { class: "acct-name-head" }, Xi = {
+var Zi = { class: "acct-modal-head" }, Qi = { id: "accountProfileTitle" }, $i = ["aria-label"], ea = { class: "acct-modal-body" }, ta = { class: "acct-section" }, na = { class: "acct-name-head" }, ra = {
 	class: "acct-field-label",
 	for: "accountDisplayNameInput"
-}, Zi = { class: "acct-inline" }, Qi = [
+}, ia = { class: "acct-inline" }, aa = [
 	"readonly",
 	"maxlength",
 	"placeholder"
-], $i = ["hidden", "disabled"], ea = ["hidden"], ta = { class: "acct-section" }, na = { class: "acct-name-head" }, ra = {
+], oa = ["hidden", "disabled"], sa = ["hidden"], ca = { class: "acct-section" }, la = { class: "acct-name-head" }, ua = {
 	class: "acct-field-label",
 	for: "accountAuthorUrlInput"
-}, ia = { class: "acct-name-count" }, aa = { class: "acct-inline" }, oa = [
+}, da = { class: "acct-name-count" }, fa = { class: "acct-inline" }, pa = [
 	"readonly",
 	"maxlength",
 	"placeholder"
-], sa = ["hidden", "disabled"], ca = ["hidden"], la = { class: "acct-modal-foot" }, ua = {
-	login: nt,
-	privacy: _t,
-	account: er,
-	merge: Tr,
-	snapshot: Xr,
+], ma = ["hidden", "disabled"], ha = ["hidden"], ga = { class: "acct-modal-foot" }, _a = {
+	login: rt,
+	privacy: vt,
+	account: sr,
+	merge: Mr,
+	snapshot: ri,
 	profile: {
 		__name: "Profile",
 		props: {
@@ -1879,7 +1946,7 @@ var Wi = { class: "acct-modal-head" }, Gi = { id: "accountProfileTitle" }, Ki = 
 			back: Function
 		},
 		setup(t) {
-			let { uiText: r } = y("account"), a = Q(), { model: o } = a, u = o.value.profile, d = b(u.displayName || ""), f = b(u.authorUrl || ""), m = re(u.uid), h = u.profileRevision === 0 && u.profileSource === "local", g = Ui(u.avatar || null, () => a.current() && t.account.current()), _ = b(!1), x = b(null), S = b(null), C = n(() => ue(d.value)), w = n(() => le(f.value)), T = n(() => ({
+			let { uiText: r } = y("account"), a = Q(), { model: o } = a, u = o.value.profile, d = b(u.displayName || ""), f = b(u.authorUrl || ""), m = re(u.uid), h = u.profileRevision === 0 && u.profileSource === "local", g = Xi(u.avatar || null, () => a.current() && t.account.current()), _ = b(!1), x = b(null), S = b(null), C = n(() => ue(d.value)), w = n(() => le(f.value)), T = n(() => ({
 				...u,
 				displayName: C.value.ok ? C.value.value : u.displayName,
 				avatar: g.avatar
@@ -1910,15 +1977,15 @@ var Wi = { class: "acct-modal-head" }, Gi = { id: "accountProfileTitle" }, Ki = 
 				}
 			}
 			return (n, a) => (v(), s(e, null, [
-				i("header", Wi, [i("div", null, [i("h2", Gi, E(D(r)("账号资料与署名")), 1), i("p", null, E(D(r)("显示在账号栏与非匿名共创投稿中，修改后已公开作品自动同步。")), 1)]), i("button", {
+				i("header", Zi, [i("div", null, [i("h2", Qi, E(D(r)("账号资料与署名")), 1), i("p", null, E(D(r)("显示在账号栏与非匿名共创投稿中，修改后已公开作品自动同步。")), 1)]), i("button", {
 					class: "acct-modal-close ui-press",
 					type: "button",
 					"aria-label": D(r)("关闭"),
 					"data-leave": "",
 					onClick: a[0] || (a[0] = (...e) => D(k) && D(k)(...e))
-				}, "×", 8, Ki)]),
-				i("div", qi, [
-					l(Vi, {
+				}, "×", 8, $i)]),
+				i("div", ea, [
+					l(Ji, {
 						profile: T.value,
 						editor: D(g),
 						uid: D(o).uid
@@ -1927,12 +1994,12 @@ var Wi = { class: "acct-modal-head" }, Gi = { id: "accountProfileTitle" }, Ki = 
 						"editor",
 						"uid"
 					]),
-					i("section", Ji, [
-						i("div", Yi, [i("label", Xi, E(D(r)("显示名称")), 1), i("span", {
+					i("section", ta, [
+						i("div", na, [i("label", ra, E(D(r)("显示名称")), 1), i("span", {
 							class: p(["acct-name-count", { "is-over": !C.value.ok }]),
 							"data-name-count": ""
 						}, E([...d.value.trim()].length) + " / " + E(D(q).maxNameLength), 3)]),
-						i("div", Zi, [N(i("input", {
+						i("div", ia, [N(i("input", {
 							id: "accountDisplayNameInput",
 							ref_key: "nameBox",
 							ref: x,
@@ -1943,7 +2010,7 @@ var Wi = { class: "acct-modal-head" }, Gi = { id: "accountProfileTitle" }, Ki = 
 							maxlength: D(q).maxNameLength,
 							autocomplete: "nickname",
 							placeholder: D(m) ? D(r)("留空则默认显示") + " " + D(m) : D(r)("填写显示名称")
-						}, null, 8, Qi), [[A, d.value]]), i("button", {
+						}, null, 8, aa), [[A, d.value]]), i("button", {
 							class: "panel-action is-sm",
 							type: "button",
 							"data-clear-name": "",
@@ -1952,17 +2019,17 @@ var Wi = { class: "acct-modal-head" }, Gi = { id: "accountProfileTitle" }, Ki = 
 							onClick: a[2] || (a[2] = (e) => {
 								d.value = "", x.value.focus();
 							})
-						}, E(D(r)("清空")), 9, $i)]),
+						}, E(D(r)("清空")), 9, oa)]),
 						i("p", {
 							class: "inline-error",
 							role: "alert",
 							"data-name-error": "",
 							hidden: C.value.ok
-						}, E(C.value.error), 9, ea)
+						}, E(C.value.error), 9, sa)
 					]),
-					i("section", ta, [
-						i("div", na, [i("label", ra, E(D(r)("创作者主页（可选）")), 1), i("span", ia, E(D(r)("公开展示")), 1)]),
-						i("div", aa, [N(i("input", {
+					i("section", ca, [
+						i("div", la, [i("label", ua, E(D(r)("创作者主页（可选）")), 1), i("span", da, E(D(r)("公开展示")), 1)]),
+						i("div", fa, [N(i("input", {
 							id: "accountAuthorUrlInput",
 							ref_key: "urlBox",
 							ref: S,
@@ -1973,7 +2040,7 @@ var Wi = { class: "acct-modal-head" }, Gi = { id: "accountProfileTitle" }, Ki = 
 							maxlength: D(q).maxAuthorUrlLength,
 							autocomplete: "url",
 							placeholder: D(r)("https://（显示在你的共创作品与主页头）")
-						}, null, 8, oa), [[A, f.value]]), i("button", {
+						}, null, 8, pa), [[A, f.value]]), i("button", {
 							class: "panel-action is-sm",
 							type: "button",
 							"data-clear-url": "",
@@ -1982,15 +2049,15 @@ var Wi = { class: "acct-modal-head" }, Gi = { id: "accountProfileTitle" }, Ki = 
 							onClick: a[4] || (a[4] = (e) => {
 								f.value = "", S.value.focus();
 							})
-						}, E(D(r)("清空")), 9, sa)]),
+						}, E(D(r)("清空")), 9, ma)]),
 						i("p", {
 							class: "inline-error",
 							role: "alert",
 							"data-url-error": "",
 							hidden: w.value.ok
-						}, E(w.value.error), 9, ca)
+						}, E(w.value.error), 9, ha)
 					]),
-					l(ji, {
+					l(Ri, {
 						editor: D(g),
 						profile: T.value,
 						disabled: _.value
@@ -2000,7 +2067,7 @@ var Wi = { class: "acct-modal-head" }, Gi = { id: "accountProfileTitle" }, Ki = 
 						"disabled"
 					])
 				]),
-				i("footer", la, [i("button", {
+				i("footer", ga, [i("button", {
 					class: "panel-action is-sm",
 					type: "button",
 					"data-leave": "",
@@ -2018,10 +2085,10 @@ var Wi = { class: "acct-modal-head" }, Gi = { id: "accountProfileTitle" }, Ki = 
 			], 64));
 		}
 	},
-	logout: fn
+	logout: yn
 };
-function da(e, t, n, i) {
-	let a = T(i.read()), o = r(ua[t], n);
+function va(e, t, n, i) {
+	let a = T(i.read()), o = r(_a[t], n);
 	return o.provide("account", {
 		...i,
 		model: a
@@ -2034,4 +2101,4 @@ function da(e, t, n, i) {
 		}
 	};
 }
-export { da as mountAccount };
+export { va as mountAccount };

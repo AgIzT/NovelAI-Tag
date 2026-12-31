@@ -1,0 +1,33 @@
+/* 2026 合订本（按需由 bound-2026.js 加载）。卡面是画布，这里只管遮罩、立体层次和按钮。 */
+.bound-mask{
+  position:fixed;inset:0;z-index:141;
+  display:grid;place-items:center;overflow:hidden;
+  opacity:0;pointer-events:none;
+  transition:opacity var(--dur-medium) ease,display var(--dur-medium) allow-discrete;
+  background:rgba(13,10,30,.8);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+}
+.bound-mask.show{opacity:1;pointer-events:auto}
+.bound-panel{width:100%;height:100%;display:grid;place-items:center;outline:none}
+.bound-host{
+  display:flex;flex-direction:column;align-items:center;gap:26px;
+  scale:.94;transition:scale var(--dur-long) var(--ease-out);
+}
+.bound-mask.show .bound-host{scale:1}
+.bound-cards{display:flex;justify-content:center;gap:32px}
+.bound-stage{position:relative;width:var(--bound-w);aspect-ratio:5/7;perspective:1500px;touch-action:pan-y}
+.bound-shadow{position:absolute;inset:6% 4% -3%;border-radius:40px;background:#0c0922;filter:blur(34px);opacity:.42}
+.bound-card{
+  position:relative;display:block;width:100%;height:100%;padding:0;border:0;background:none;cursor:pointer;
+  border-radius:calc(var(--bound-w) * .046);transform-style:preserve-3d;-webkit-tap-highlight-color:transparent;
+}
+.bound-card>*{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;-webkit-backface-visibility:hidden;backface-visibility:hidden}
+/* 五层薄片叠出卡片厚度 */
+.bound-card>i{-webkit-backface-visibility:visible;backface-visibility:visible;background:linear-gradient(135deg,#fff,#d9cfe6 40%,#fff 60%,#cfc6df)}
+.is-author .bound-card>i{background:linear-gradient(135deg,#ffe7b4,#a9752b 40%,#fff0cf 58%,#8d5c1f)}
+.bound-card:focus-visible{outline:3px solid var(--accent);outline-offset:8px}
+.bound-actions{position:relative;display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
+.bound-actions .panel-action{white-space:nowrap}
+.bound-actions .panel-action:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.bound-mask,.bound-host{transition:none}}
+.motion-off :is(.bound-mask,.bound-host){transition:none}

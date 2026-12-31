@@ -20,6 +20,7 @@ const URLS = Object.freeze({
   profile: '/api/account/profile',
   submissions: '/api/account/submissions',
   claim: '/api/account/submissions/claim',
+  bound: '/api/account/bound-2026',
 });
 const EMAIL_RE = /^[^\s@<>()",;:]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
 const CODE_RE = /^\d{6}$/;
@@ -280,6 +281,18 @@ export async function updateAccountProfile({ displayName = '', avatar = null, au
     writeHint(options.storage, account);
     return { user: account, savedTo: 'local' };
   }, options.getLocks);
+}
+
+// 本人在 2026 合订本里的位置：{ page 注册页码或 null, works 各篇投稿的编号 }，两样都没有时为 null。
+export async function readBoundCard(options = {}) {
+  const accountId = options.expectedUserId ?? readAccountHint(options.storage)?.id;
+  assertExpectedAccount(options.storage, accountId);
+  const data = await send(URLS.bound, { ...options, method: 'GET', passive: true });
+  if (data.userId !== accountId) throw new AccountError('ACCOUNT_CHANGED', uiText('登录账号已更换'));
+  const valid = no => Number.isSafeInteger(no) && no > 0;
+  const page = valid(data.card?.page) ? data.card.page : null;
+  const works = Array.isArray(data.card?.works) ? data.card.works.filter(valid) : [];
+  return page || works.length ? { page, works } : null;
 }
 
 export async function deleteAccount(email, code, options = {}) {
