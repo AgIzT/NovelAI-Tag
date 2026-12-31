@@ -1,15 +1,17 @@
 import { t as uiText } from './ui-language.js';
-/* 2026 合订本：入站时自动展开一次，之后从账号面板再看。
+/* 2026 合订本：入站或登录后自动展开一次，之后从账号面板再看。
    注册那张按注册时间算（北京时间 2026-12-31 24:00 前），投过稿的再有一张作者卡，编号都以账号库为准。卡面与 Vue 都是要展开时才下载。 */
-import { bindBackdropDismiss, closeMask, configureMask, openMask, topInteractionLayer, trapFocus } from './modal.js';
+import { closeMask, configureMask, openMask, topInteractionLayer, trapFocus } from './modal.js';
 import { toastLoadFailure } from './page-version.js';
 import { loadVuePanel } from './vue-panel.js';
 import { loadBoundStyles } from './lazy-styles.js';
 import { readBoundCard } from './account-client.js';
 
 export const BOUND_DEADLINE = Date.UTC(2026, 11, 31, 16);
-export const BOUND_SHOWN_KEY = 'fadian-bound-2026-shown';
+// 换掉这个名字，所有人就会再展开一次。2027-01-01 换过：上线头一晚很多人没弹出来。
+export const BOUND_SHOWN_KEY = 'fadian-bound-2026-shown-2';
 const ENTRY_WAIT_MS = 8000;
+const WINDOWS_WAIT_MS = 60_000;
 const SHOWN_MAX = 20;
 
 export function readShown(storage = globalThis.localStorage) {
@@ -36,40 +38,60 @@ export function boundCards({ page, works }, name) {
   ];
 }
 
-/* 入站展开：账号恢复和首屏就绪两边都到齐才弹。entry.allowed 由 startup.js 给出（深链、搜索、新手引导时为 false）。
-   不管弹没弹，最后都调用 entry.release()，让「继续上次」接着出现。 */
-export function createBoundEntry(entry, { show = showBoundCard, read = readBoundCard, wait = ENTRY_WAIT_MS, idle = pageIdle } = {}) {
+/* 入站展开：账号恢复和首屏就绪两边都到齐才弹。entry.allowed 由 startup.js 给出（词条链接、搜索、新手引导时为 false）。
+   不管弹没弹，最后都调用 entry.release()，让「继续上次」接着出现。
+   进站后才登录的走 signedIn：等登录和收藏合并的窗口都关了再弹。 */
+export function createBoundEntry(entry, {
+  show = showBoundCard, read = readBoundCard, wait = ENTRY_WAIT_MS, idle = pageIdle, settled = windowsClosed,
+} = {}) {
   let used = false;
   const release = () => entry?.release?.();
   const skip = () => { if (!used) release(); };
   // 账号查询迟迟没有结果时也要放行，之后才回来的结果留到下次入站。
   if (entry) setTimeout(() => { if (!used) { used = true; release(); } }, wait);
+  async function present({ user, name, current }, allowed) {
+    const late = new Promise(done => setTimeout(done, wait, 'late'));
+    try {
+      const [card, open] = await Promise.all([Promise.race([read({ expectedUserId: user.id }), late]), allowed]);
+      if (!card || card === 'late' || !open || !current()) return;
+      // 网慢时画好卡已经过了很久，用户多半在看别的了，不再打断。
+      const started = performance.now(), from = window.scrollY;
+      const ready = () => performance.now() - started < wait && current() && idle(from);
+      await show(boundCards(card, name()), { ready, onShow: () => markShown(user.id) });
+    } catch (error) {
+      console.warn('[bound] 合订本没能展开，下次入站再试', error);
+    }
+  }
   return {
     skip,
-    async offer({ user, name, current }) {
+    async offer(account) {
       if (used) return;
-      if (!entry || !entryWanted(user)) { skip(); return; }
+      if (!entry || !entryWanted(account.user)) { skip(); return; }
       used = true;
-      const late = new Promise(done => setTimeout(done, wait, 'late'));
-      try {
-        const [card, allowed] = await Promise.all([Promise.race([read({ expectedUserId: user.id }), late]), entry.allowed]);
-        if (!card || card === 'late' || !allowed || !current()) return;
-        // 网慢时画好卡已经过了很久，用户多半在看别的了，不再打断。
-        const started = performance.now();
-        const ready = () => performance.now() - started < wait && current() && idle();
-        await show(boundCards(card, name()), { ready, onShow: () => markShown(user.id) });
-      } catch (error) {
-        console.warn('[bound] 合订本没能展开，下次入站再试', error);
-      } finally { release(); }
+      await present(account, entry.allowed);
+      release();
+    },
+    async signedIn(account) {
+      if (entry && entryWanted(account.user)) await present(account, settled());
     },
   };
 }
 
-// 等卡画好时用户可能已经在用了：搜索、开了别的窗口或往下翻了，就留到下次。
-function pageIdle() {
+// 等卡画好时用户可能已经在用了：搜索、开了别的窗口或又翻了一屏，就留到下次。刷新后停在深处不算在翻。
+function pageIdle(from) {
   const input = document.getElementById('search');
   return !document.hidden && !topInteractionLayer() && document.activeElement !== input && !input?.value
-    && !document.body.matches('.search-mode, .search-filters-open') && window.scrollY < window.innerHeight;
+    && !document.body.matches('.search-mode, .search-filters-open') && Math.abs(window.scrollY - from) < window.innerHeight;
+}
+
+// 窗口一直开着（比如登录是为了投稿）就算了，下次入站再弹。
+async function windowsClosed() {
+  const until = performance.now() + WINDOWS_WAIT_MS;
+  while (topInteractionLayer()) {
+    if (performance.now() > until) return false;
+    await new Promise(done => setTimeout(done, 300));
+  }
+  return true;
 }
 
 let mask, panel, view, active, closed;
@@ -91,7 +113,7 @@ function init() {
       closed?.();
     },
   });
-  bindBackdropDismiss(mask, () => closeMask(mask), { isBackdrop: target => target === mask || target === panel });
+  // 只自动展开一次，怕误触：点空白不关，要点「关闭」。Esc 和浏览器返回照常能关。
   mask.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return trapFocus(event, mask);
     event.preventDefault();

@@ -553,7 +553,7 @@ async function enterAsBoundDemo(role) {
   if (id === undefined) return new Response('missing', { status:404 });
   const cookie = id ? sessionCookie(await createSession(env, id)) : sessionCookie('').replace(/Max-Age=\d+/i, 'Max-Age=0');
   const enter = `<!doctype html><meta charset="utf-8"><title>演示</title><script type="module">
-    for (const key of ['fadian-bound-2026-shown','fadian-account-hint']) localStorage.removeItem(key);
+    for (const key of ['fadian-bound-2026-shown-2','fadian-account-hint']) localStorage.removeItem(key);
     localStorage.setItem('fadian-onboarding-v1-done','1');
     ${id ? "await (await import('/assets/app/account-client.js')).currentUser();" : ''}
     location.replace('/');

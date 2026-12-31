@@ -31,7 +31,7 @@ import { setupPageGlow } from './page-glow.js';
 import { setupCardDepth } from './card-depth.js';
 import { isFeaturedEntry, featuredArtistName } from './featured.js';
 import { pickInitialCodex, requestedCodexFromLocation } from './initial-codex.js';
-import { isDefaultResumeRoute, setupResumePrompt } from './resume-prompt.js';
+import { isBrowseRoute, setupResumePrompt } from './resume-prompt.js';
 import { persistedHistoryState } from './browser-history.js';
 import { setupTagRelay, refreshRelayAccess } from './tag-relay.js';
 import { loadContentBlocking } from './content-blocking.js';
@@ -274,7 +274,7 @@ async function openFirstView({
     if (!intro?.searchIntent && !hasActiveSearchState() && !input?.value && document.activeElement !== input
         && !document.body.matches('.search-mode, .search-filters-open')) {
       const onboardingShown = maybeShowOnboarding();
-      entry.allow(!onboardingShown && isDefaultResumeRoute(route));
+      entry.allow(!onboardingShown && isBrowseRoute(route));
       void entry.released.then(() => setupResumePrompt({ route, onboardingShown }));
     }
   } else {

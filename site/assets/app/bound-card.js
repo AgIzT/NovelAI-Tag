@@ -144,9 +144,9 @@ function nameText(g, str, x, y, max) {
 }
 
 // 一整句放不下时只截短昵称，不顶到卡边
-function fitName(g, name, line) {
+function fitName(g, name, line, max) {
   g.font = `500 29px ${LABEL_FONT}`; g.letterSpacing = '0px';
-  const letters = [...name], fits = str => g.measureText(str).width <= W - 128;
+  const letters = [...name], fits = str => g.measureText(str).width <= max;
   if (fits(line(name))) return line(name);
   while (letters.length > 1 && !fits(line(letters.join('') + '…'))) letters.pop();
   return line(letters.join('') + '…');
@@ -313,9 +313,16 @@ export function drawBack(o, scale) {
   text(t, '法典图鉴', 122, 98, 31, 600, 'left', 1);
   text(t, '2026 合订本', W - 64, 98, 31, 500, 'right', 1);
   const y = 1172;
-  text(t, isAuthor(o) ? '每篇公开的投稿是一页，按月排，带星的是精选。' : '每位 2026 年注册的用户是一页，带星的投过稿。', 64, y, 29, 500);
-  text(t, fitName(t, o.name, name => !isAuthor(o) ? `金色是第 ${o.no} 页，${name}。`
-    : rest.length ? `金色是${name}的 ${o.works.length} 篇，最早是第 ${o.no} 篇。` : `金色是第 ${o.no} 篇，${name}。`), 64, y + 46, 29, 500);
+  // 图例：前面画图上的记号，后面写它是什么、有多少
+  const author = isAuthor(o), place = !author ? `第 ${o.no} 页` : rest.length ? `${o.works.length} 篇` : `第 ${o.no} 篇`;
+  g.fillStyle = BLUE; g.fillRect(74.4, y - 38, 3.2, 48); star(g, 76, y - 14, 18);
+  text(t, fitName(t, o.name, name => `${name} · ${place}`, W - 172), 108, y - 4, 29, 500);
+  g.fillStyle = RED; [22, 28, 20].forEach((h, i) => g.fillRect(66 + i * 9, y + 38 - h / 2, 2.4, h));
+  const all = author ? `${lastPage(o)} 篇投稿` : `${lastPage(o)} 位读者`;
+  text(t, all, 108, y + 48, 29, 500);
+  const x = 108 + t.measureText(all).width + 48;
+  g.fillStyle = GREEN; star(g, x + 12, y + 38, 15);
+  text(t, `${BOOKS[o.kind].stars.length} ${author ? '篇精选' : '位作者'}`, x + 44, y + 48, 29, 500);
   g.fillStyle = GREEN; g.fillRect(64, y + 88, W - 128, 2);
   t.fillStyle = 'rgb(168,0,0)';
   text(t, '2026 年 12 月 31 日 24:00 装订', 64, y + 136, 25, 500);
@@ -571,7 +578,7 @@ export function createFace(canvas) {
 
 // 字体先到再画。2.5 秒还没到就先用系统字体，不挡展开；late 在字体后来到齐时完成，由调用方重画。
 export function loadCardFonts(name) {
-  const words = '法典图鉴合订本第页共读者作投稿篇月日加入每位年注册的用户是一，带星过。金色装订按月排公开精选的早最2026 V.-·:…0123456789' + MODELS.join('') + name;
+  const words = '法典图鉴合订本第页共位读者作投稿篇精选年月日加入装订2026 V.-·:…0123456789' + MODELS.join('') + name;
   const wanted = [500, 600, 700].flatMap(weight => ['Outfit', 'Noto Sans SC'].map(family => document.fonts.load(`${weight} 40px "${family}"`, words)));
   const all = Promise.allSettled(wanted);
   return Promise.race([all.then(() => ({})), new Promise(done => setTimeout(done, 2500, { late: all }))]);

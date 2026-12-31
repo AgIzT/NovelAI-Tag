@@ -5,7 +5,7 @@ const store = new Map();
 globalThis.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)) };
 globalThis.window ??= { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) };
 globalThis.document ??= { querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, documentElement: { classList: { contains: () => false } } };
-const { BOUND_DEADLINE, boundCards, cardLayout, createBoundEntry, entryWanted, markShown, readShown } = await import('../site/assets/app/bound-2026.js');
+const { BOUND_DEADLINE, BOUND_SHOWN_KEY, boundCards, cardLayout, createBoundEntry, entryWanted, markShown, readShown } = await import('../site/assets/app/bound-2026.js');
 
 assert.equal(BOUND_DEADLINE, Date.parse('2027-01-01T00:00:00+08:00'));
 const user = { id: 'u1', createdAt: BOUND_DEADLINE - 1 };
@@ -60,13 +60,45 @@ assert.equal(slow.log, 'read,release', '接口太慢留到下次');
 assert.deepEqual(stuck, { log: 'release', extra: [], shown: [] }, '账号查询没有结果也要放行，迟到的结果不再弹');
 assert.deepEqual(drawn.shown, [], '画得太久不再打断');
 
+// 进站后才登录：等登录、收藏合并的窗口关了再弹。已经弹过的、窗口一直开着的都不弹。
+async function login({ settled = true, seen = false, late = false } = {}) {
+  store.clear();
+  if (seen) markShown('u1');
+  const log = [];
+  const flow = createBoundEntry({ allowed: Promise.resolve(false), release: () => log.push('release') }, {
+    wait: WAIT, idle: () => true,
+    settled: async () => { log.push('wait'); await new Promise(done => setTimeout(done, WAIT * 2)); log.push('closed'); return settled; },
+    read: async () => ({ page: 5, works: [] }),
+    show: async (shown, { ready, onShow }) => { if (ready()) { onShow(); log.push('show ' + shown[0].no); } },
+  });
+  flow.skip();
+  if (late) await new Promise(done => setTimeout(done, WAIT * 2));
+  const account = { user, name: () => '晚风', current: () => true };
+  await flow.signedIn(account);
+  await flow.signedIn(account);
+  return log.filter(item => item !== 'release').join(',');
+}
+assert.equal(await login(), 'wait,closed,show 5', '登录后弹一次，窗口开多久都不算超时');
+assert.equal(await login({ late: true }), 'wait,closed,show 5', '进站很久以后才登录也弹');
+assert.equal(await login({ settled: false }), 'wait,closed,wait,closed', '窗口一直没关就留到下次');
+assert.equal(await login({ seen: true }), '', '这台设备弹过的不再弹');
+
+const { isBrowseRoute } = await import('../site/assets/app/resume-prompt.js');
+for (const route of [{}, { codex: 'suozhang' }, { codex: 'community' }, { codex: 'suozhang', path: ['a'], searchFilters: [] }, { favorites: true }]) {
+  assert.equal(isBrowseRoute(route), true, '刷新和书签都算正常进站');
+}
+for (const route of [{ codex: 'suozhang', entry: 'x' }, { q: 'cat' }, { searchFilters: ['tag:x'] }]) assert.equal(isBrowseRoute(route), false);
+
 store.clear();
 assert.equal(entryWanted(user), true);
 markShown('u1');
 assert.equal(entryWanted(user), false, '同一账号同一设备只展开一次');
 assert.equal(entryWanted({ ...user, id: 'u3' }), true, '换一个账号各算各的');
 assert.equal(entryWanted({ id: 'x' }), false);
-store.set('fadian-bound-2026-shown', '{broken');
+store.clear();
+store.set('fadian-bound-2026-shown', '["u1"]');
+assert.equal(entryWanted(user), true, '上线头一晚看过的也再展开一次');
+store.set(BOUND_SHOWN_KEY, '{broken');
 assert.deepEqual(readShown(), []);
 for (let i = 0; i < 30; i++) markShown('n' + i);
 assert.equal(readShown().length, 20);

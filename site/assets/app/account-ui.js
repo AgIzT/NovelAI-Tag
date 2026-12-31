@@ -212,7 +212,9 @@ async function afterLogin({ user }, interactive) {
     dialogs.close();
     interactive = false;
   }
+  const account = captureAccountAction();
   await connectSync({ interactive });
+  if (account) void boundEntry.signedIn({ user, name: boundName, current: account.current });
 }
 
 /* 只有本账号已关联过的库可自动同步。游客、旧库、空云端和只有夹子的库均须先选择。 */

@@ -54,6 +54,11 @@ export function isDefaultResumeRoute(route = {}) {
   );
 }
 
+/* 是不是进来随便看看。首页打开后地址里就会带上书名，刷新和书签都算；词条链接和搜索链接是冲着别的来的。 */
+export function isBrowseRoute(route = {}) {
+  return !(route.entry || route.q || route.searchFilters?.length);
+}
+
 /* 上次就停在这次打开的默认页首屏（同一本书、没进目录、没搜索、没开词条），继续也还是原地 */
 export function isLandingSnapshot(snapshot, landing = {}) {
   if (!landing.codexId) return false;
