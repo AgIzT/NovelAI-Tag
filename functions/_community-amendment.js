@@ -7,7 +7,7 @@
 // 文字机审只看修改后的这三段文字。逐图修改随 amendment.artwork 保存，不能靠文字审核直接放行。
 
 import {
-  cleanLine, cleanText, normTags, defaultSubmissionTitle, applyCommunityEdits, normAmendment, findCommunityRecord,
+  cleanLine, cleanText, normTags, defaultSubmissionTitle, applyCommunityEdits, clearStyleReview, normAmendment, findCommunityRecord,
   writeCommunityRecord, rebuildCommunityAfterWrite, validId, LIMITS, resolveCommunityCategory, AMENDMENT_FIELDS, AMENDMENT_REJECT_CODES,
 } from './_lib.js';
 import { listAmendmentRecords } from './_store.js';
@@ -149,6 +149,7 @@ export function applyApprovedEdit(record, fields, { now = Date.now(), id = crypt
     artwork = change.review ? change.artwork : null;
     if (!artwork && !change.sameAsPublished) {
       Object.assign(rec, change.artwork);
+      clearStyleReview(rec, true);
       instant = true;
     }
   }
@@ -176,6 +177,7 @@ export function applyApprovedEdit(record, fields, { now = Date.now(), id = crypt
 // 审核通过：把修改写进公开字段。
 export function mergeAmendment(record, now = Date.now()) {
   const rec = { ...record, ...record.amendment.fields, ...record.amendment.artwork, amendedAt: now, updatedAt: now };
+  if (record.amendment.artwork) clearStyleReview(rec, true);
   delete rec.amendment;
   return rec;
 }

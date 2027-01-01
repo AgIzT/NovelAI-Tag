@@ -113,6 +113,7 @@ try {
 
   /* ---- 种子：A 最早，B 两张（第 2 张有自己的正向）且是精选，C 有说明和标签 ---- */
   const A = await seed('画风A', 'approved', { createdAt: t - 3000, firstPublishedAt: t - 2900,
+    returnOnly: true, matchedStyle: true, refEntry: { codexId: 'artist_nai5_personal', entryId: 'demo_sample' },
     characterPrompts: [{ label: 'char1', prompt: 'char A' }] });
   const B = await seed('画风B', 'approved', { createdAt: t - 2000, firstPublishedAt: t - 3500, comment: 'B 的说明',
     tags: ['tagB'], featured: true, featuredAt: t - 100, model: 'Anima',
@@ -216,6 +217,7 @@ try {
     assert.equal(target.perImagePrompts, true);
     assert.equal(target.prompt, 'prompt 画风A', '顶层仍是首图那组');
     assert.equal(target.featured, true);
+    assert.equal(target.returnOnly, undefined, '混合套图保留绘集展示');
     assert.equal(target.featuredAt, t - 100);
     assert.equal(target.firstPublishedAt, t - 3500, '首次公开取最早');
     assert.deepEqual(target.images.map(image => image.rawTag), ['prompt 画风A', 'prompt 画风B', 'per image B2', 'prompt 画风C']);
@@ -318,6 +320,8 @@ try {
     assert.equal(target.images.length, 1);
     assert.equal(target.coverIndex, 0);
     assert.equal(target.featured, false);
+    assert.equal(target.returnOnly, true, '拆回还原展示范围');
+    assert.equal(target.matchedStyle, true);
     assert.equal(target.featuredAt, undefined);
     assert.equal(target.firstPublishedAt, t - 2900);
     assert.equal(target.merge, undefined);

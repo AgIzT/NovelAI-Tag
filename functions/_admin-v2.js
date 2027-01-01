@@ -132,7 +132,8 @@ export function listFilters(params) {
     category: resolveCommunityCategory(category),
     nsfw: ['sfw', 'nsfw'].includes(nsfw) ? nsfw : '',
     moderation: MODERATION_FILTERS.has(moderation) ? moderation : '',
-    flag: ['featured', 'unfeatured', 'nominate'].includes(flag) ? flag : '',
+    flag: ['featured', 'unfeatured', 'nominate'].includes(flag) ||
+      (status === 'approved' && !sort && ['returnOnly', 'gallery'].includes(flag)) ? flag : '',
     original: params.get('original') === '1',
     sort: status === 'approved' && ['published', 'oldest', 'likes'].includes(sort) ? sort : '',
     q: String(params.get('q') || '').trim().slice(0, 80),
@@ -180,6 +181,8 @@ export async function listSubmissions(env, filters) {
   if (filters.flag === 'unfeatured') where.push('featured = 0');
   if (filters.flag === 'featured') where.push('featured = 1');
   if (filters.flag === 'nominate') where.push('nominate = 1');
+  if (filters.flag === 'returnOnly') where.push("json_type(record, '$.returnOnly') = 'true'");
+  if (filters.flag === 'gallery') where.push("json_type(record, '$.returnOnly') IS NOT 'true'");
   const condition = where.join(' AND ') + search.sql;
   const likes = gallery && communityLikesAvailable(env);
   const likeField = likes ? `, COALESCE((SELECT like_count FROM engagement_stats
@@ -307,6 +310,23 @@ export async function readSubmission(env, id, checkPublic = false) {
   const result = { item, duplicates: await duplicateTitles(env, items) };
   if (checkPublic) result.publicSynced = (await syncedIds(env, [row])).includes(id);
   return result;
+}
+
+// 多画风提醒只读取已公开的绘集稿。复用审阅版本和账号署名，不读取待审队列。
+export async function readStyleReviewItems(env, ids) {
+  const wanted = [...new Set(ids)];
+  if (!wanted.length || wanted.length > PAGE_SIZE || !wanted.every(validId)) {
+    throw Object.assign(new Error('返图编号无效'), { status: 400 });
+  }
+  const { results } = await db(env).prepare(
+    "SELECT id, status, record, revision FROM submissions WHERE purged_at = 0 AND withdrawn_at = 0"
+    + " AND status = 'approved' AND anonymized_at = 0 AND json_type(record,'$.returnOnly') IS NOT 'true'"
+    + " AND json_type(record,'$.styleOriginal') IS NOT 'object' AND json_type(record,'$.moderation.styleReview.series') = 'text'"
+    + " AND json_type(record,'$.merge') IS NOT 'object' AND json_extract(record,'$.mergedInto') IS NULL"
+    + " AND id IN (" + wanted.map(() => '?').join(',') + ')'
+  ).bind(...wanted).all();
+  const items = results.map(rowRecord).filter(Boolean).map(rec => toItem(env, rec));
+  return { items: await decorate(env, items) };
 }
 
 // 设置页同时核对 R2 标记，避免把被旧程序覆盖或缺失的快照显示成「已同步」。

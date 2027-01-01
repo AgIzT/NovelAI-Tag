@@ -7,7 +7,7 @@ import { toast } from '../ui.js';
 
 export const picked = item => S.picks.get(item.id)?.featured ?? !!item.featured;
 const busy = computed(() => new Set(S.queue.flatMap(job => job.ids)));
-export const canPick = item => item?.status === 'approved' && !item.withdrawnAt && !item.mergeLocked && !busy.value.has(item.id);
+export const canPick = item => item?.status === 'approved' && !item.returnOnly && !item.withdrawnAt && !item.mergeLocked && !busy.value.has(item.id);
 export const changes = computed(() => Array.from(S.picks, ([id, draft]) => ({ ...draft, id, item: sub(id) })));
 
 export function stage(item, featured = !picked(item)) {

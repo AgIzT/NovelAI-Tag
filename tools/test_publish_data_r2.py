@@ -270,6 +270,24 @@ class PublishDataR2Tests(unittest.TestCase):
             self.assertIn("artist_styles.json", paths)
             self.assertIn(shard.relative_to(root).as_posix(), paths)
 
+    def test_style_returns_index_matches_its_own_dictionary(self):
+        from tools.style_return_index import BOOKS, style_shards
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_data(root)
+            cid = BOOKS[1]
+            book = {"id": cid, "entries": [{"id": "example", "path": ["画风组词典"], "tags": "artist:alice, artist:bob"}]}
+            write_json(root / "codexes.json", [{"id": "demo"}, {"id": cid}])
+            write_json(root / (cid + ".json"), book)
+            for path, data in style_shards({cid + ".json": book}).items():
+                write_json(root / path, data)
+            plan = build_release_plan(root)
+            self.assertEqual(sum(f.relative_path.startswith("style_returns/") for f in plan.files), 16)
+            book["entries"][0]["tags"] = "artist:carol"
+            write_json(root / (cid + ".json"), book)
+            with self.assertRaisesRegex(ValueError, "style_returns"):
+                build_release_plan(root)
+
     def test_artist_style_source_mismatch_stops_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

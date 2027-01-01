@@ -23,7 +23,7 @@ import { copyEntry } from './copy.js';
 import { initWorkStats } from '../community/work-stats.js';
 import { lightboxImagePrompts, closeLightbox } from './lightbox.js';
 import {
-  LOCAL_UNKNOWN, isLocalModel, modelChoiceLabel, resolveCommunityCategory,
+  LOCAL_UNKNOWN, STYLE_RETURN_BOOKS, isLocalModel, modelChoiceLabel, resolveCommunityCategory,
 } from '../community/constants.js';
 
 const $ = id => document.getElementById(id);
@@ -343,6 +343,7 @@ export function communitySelection(collection = state.codex?.entries || []) {
   const received = selected.author && selected.received
     ? receivedWorks(collection.filter(e => zoneOf(e) === section && communityAuthorKey(e) === selected.author)) : null;
   const scope = entries => entries.filter(entry => zoneOf(entry) === section &&
+    (!entry.returnOnly || selected.author) &&
     (!selected.category || entry.path.includes(selected.category)) &&
     (!selected.tag || entry.communityTags?.includes(selected.tag)) &&
     (received ? received.has(entry.communityId) : !selected.author || communityAuthorKey(entry) === selected.author) &&
@@ -449,10 +450,11 @@ function hubCatalog(topic) {
   if (catalog && catalog.entries === entries && catalog.zone === zone && catalog.revision === revision
       && catalog.allowNsfw === allowNsfw && catalog.allowR18g === allowR18g && catalog.tag === topic?.tag) return catalog;
   const all = entries.filter(visibleEntry);
-  const list = all.filter(entry => zoneOf(entry) === zone);
-  const safe = zone === 'sfw' ? list.length : all.length - list.length;
+  const gallery = all.filter(entry => !entry.returnOnly);
+  const list = gallery.filter(entry => zoneOf(entry) === zone);
+  const safe = zone === 'sfw' ? list.length : gallery.length - list.length;
   catalog = {
-    entries, zone, revision, allowNsfw, allowR18g, tag: topic?.tag, all, list, safe,
+    entries, zone, revision, allowNsfw, allowR18g, tag: topic?.tag, all, list, safe, adult: gallery.length - safe,
     participating: topic?.tag ? list.filter(entry => entry.communityTags?.includes(topic.tag)).length : 0,
     facets: hubModule.buildHubFacets(list, { models, names, modelFilterLabel, topic: topic?.tag }),
   };
@@ -509,7 +511,7 @@ function hubNotice() {
   const reason = state.codex.dataNotice;
   if (isUnavailableCommunity(state.codex)) return { kind: 'unavailable', reason, canReturn: Boolean(returnBook().meta) };
   if (reason) return { kind: 'partial', reason };
-  if (!state.codex.entries.some(entry => zoneOf(entry) === zone)) return { kind: 'empty', adult: zone === 'nsfw' };
+  if (!state.codex.entries.some(entry => (filters.author || !entry.returnOnly) && zoneOf(entry) === zone)) return { kind: 'empty', adult: zone === 'nsfw' };
   return null;
 }
 
@@ -547,7 +549,7 @@ function renderHub(entries = state.list) {
   if (!nav || !lead) return;
   if (!hubModule) return renderPendingHub(lead, entries);
   const topic = zone === 'sfw' ? state.codex.topic : null;
-  const { all, list, safe, facets, participating } = hubCatalog(topic);
+  const { all, list, safe, adult, facets, participating } = hubCatalog(topic);
   const likes = state.codex.communityFeatures?.likes === true;
   const notice = hubNotice();
   document.body.classList.toggle('community-unavailable', notice?.kind === 'unavailable');
@@ -558,7 +560,7 @@ function renderHub(entries = state.list) {
   const campaign = !creator && topic?.tag && topic.title ? { title: topic.title, count: participating } : null;
   const zones = zoneEnabled() ? {
     current: zone, lock: state.allowNsfw ? '' : uiText(NSFW_LOCKED_MESSAGE),
-    safe, adult: all.length - safe,
+    safe, adult,
   } : null;
   if (!hubView) {
     lead.removeAttribute('aria-busy');
@@ -925,7 +927,8 @@ function allowedSource(source, meta, ref) {
 function styleSourceRibbon({ node, item, refEntry }) {
   const meta = sourceBook(refEntry);
   const label = uiText('↩ 法典返图');
-  node.textContent = meta ? uiText('↩ 返图自《') + (meta.selectorTitle || meta.title) + '》' : label;
+  const prefix = item.matchedStyle ? uiText('↩ 同款画风《') : uiText('↩ 返图自《');
+  node.textContent = meta ? prefix + (meta.selectorTitle || meta.title) + '》' : label;
   node.disabled = !meta;
   node.removeAttribute('title');
   node.onclick = null;
@@ -945,7 +948,7 @@ function styleSourceRibbon({ node, item, refEntry }) {
   if (cached) void cached.then(source => {
     if (!available()) return;
     const original = allowedSource(source, meta, refEntry);
-    node.textContent = original ? uiText('↩ 返图自《') + original.title + '》' : label;
+    node.textContent = original ? prefix + original.title + '》' : label;
     node.disabled = !original;
   }).catch(() => {});
 }
@@ -992,12 +995,13 @@ function paintCommunityCredit(entry, index) {
 }
 
 function isArtistReturnEntry({ entry, codexId }) {
-  return codexId === STYLE_CODEX_ID && !entry.communityId && (entry._srcPath || entry.path)?.[0] === SINGLE_ROOT;
+  return STYLE_RETURN_BOOKS.includes(codexId) && !entry.communityId &&
+    [SINGLE_ROOT, '画风组词典'].includes((entry._srcPath || entry.path)?.[0]);
 }
 
 // 缺少画风资料的单画师也可返图。只用原书单画师目录里的明确 artist 标签合并同名来源。
 function ungroupedSpecimens(entry, book) {
-  if (book?.id !== STYLE_CODEX_ID) return [entry];
+  if (!STYLE_RETURN_BOOKS.includes(book?.id)) return [entry];
   const tags = promptArtists(entry.tags);
   if (tags.length !== 1) return [entry];
   if (!singleArtistsByBook.has(book)) {
@@ -1015,11 +1019,11 @@ function ungroupedSpecimens(entry, book) {
   return singleArtistsByBook.get(book).get(tags[0].name) || [entry];
 }
 
-function returnSourceIds(entry, book) {
-  const original = styleBookEntry(entry.id) || entry;
-  const known = specimensOf(artistOf(original));
+function returnSourceIds(entry, book, codexId) {
+  const original = (codexId === STYLE_CODEX_ID && styleBookEntry(entry.id)) || entry;
+  const known = codexId === STYLE_CODEX_ID ? specimensOf(artistOf(original)) : [];
   const specimens = known.length ? known : ungroupedSpecimens(original, book);
-  return [...new Set(specimens.filter(row => visibleEntry({ ...row, _srcCodexId: STYLE_CODEX_ID })).map(row => row.id))].sort();
+  return [...new Set(specimens.filter(row => visibleEntry({ ...row, _srcCodexId: codexId })).map(row => row.id))].sort();
 }
 
 function placeReturnSection() {
@@ -1140,8 +1144,10 @@ async function updateReturns(context, force = false) {
     if (lightboxContext) clearReturns();
     return;
   }
-  let book = styleBookCodex() || (state.codex?.id === codexId ? state.codex : state.browseCodex);
-  const needsFullBook = artistEntry && (book?.id !== codexId || Boolean(book._head && !artistOf(entry)));
+  let book = (codexId === STYLE_CODEX_ID && styleBookCodex()) || (state.codex?.id === codexId ? state.codex : state.browseCodex);
+  const single = (entry._srcPath || entry.path)?.[0] === SINGLE_ROOT;
+  const grouped = artistEntry && single;
+  const needsFullBook = grouped && (book?.id !== codexId || Boolean(book._head && (codexId !== STYLE_CODEX_ID || !artistOf(entry))));
   if (needsFullBook && lightboxContext?.entry !== entry) clearReturns();
   if (lightboxContext?.entry?.communityId !== entry.communityId) expandedLinks.clear();
   lightboxContext = context;
@@ -1154,8 +1160,11 @@ async function updateReturns(context, force = false) {
     try { book = await fetchCodex(findCodexMeta(codexId)); } catch { book = null; }
     if (lightboxContext !== context || state.lightbox.entry !== entry || !visibleEntry(entry)) return;
   }
-  const ids = artistEntry ? returnSourceIds(entry, book) : [];
-  if (artistEntry) placeReturnSection();
+  const ids = grouped ? returnSourceIds(entry, book, codexId) : artistEntry ? [entry.id] : [];
+  if (artistEntry) {
+    placeReturnSection();
+    $('communityReturnAction').textContent = single ? uiText('用这位画师返图') : uiText('用这条画风串返图');
+  }
   returnSection.hidden = !ids.length;
   const key = JSON.stringify([codexId, entry.communityId || ids, state.allowNsfw, state.allowR18g]);
   const sameGroup = key === loadedReturnKey;
@@ -1183,7 +1192,7 @@ async function updateReturns(context, force = false) {
       const link = document.createElement('a');
       link.href = '/?c=' + encodeURIComponent(meta.id) + '&entry=' + encodeURIComponent(original.id);
       link.className = 'hub-detail-source';
-      link.textContent = uiText('↩ 灵感来自《') + original.title + '》';
+      link.textContent = (entry.matchedStyle ? uiText('↩ 同款画风《') : uiText('↩ 灵感来自《')) + original.title + '》';
       link.onclick = event => {
         if (!current() || !allowedSource(sourceBookData, meta, entry.refEntry)) { event.preventDefault(); return; }
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;

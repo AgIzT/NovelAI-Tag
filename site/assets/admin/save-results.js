@@ -41,7 +41,7 @@ function matchesEdits(item, edits) {
   return Object.entries(edits || {}).every(([key, value]) => {
     if (key === 'editFirstImagePrompts') return true;
     if (key === 'title') return !line(value, 60) || item.title === line(value, 60);
-    if (['nsfw', 'featured', 'nominate'].includes(key)) return !!item[key] === !!value;
+    if (['nsfw', 'featured', 'nominate', 'returnOnly'].includes(key)) return !!item[key] === !!value;
     if (['prompt', 'negative', 'comment', 'adminNote'].includes(key)) {
       const next = text(value).slice(0, ['prompt', 'negative'].includes(key) ? 8000 : 500);
       if (edits.editFirstImagePrompts && ['prompt', 'negative'].includes(key)) {

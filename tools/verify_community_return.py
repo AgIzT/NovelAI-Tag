@@ -31,7 +31,7 @@ def return_queries(cdp, start):
     return queries
 
 
-def verify_atlas(cdp, base, out):
+def verify_atlas(cdp, base, out, *, dist=False):
     def read(path):
         with urlopen(base + path, timeout=20) as response:
             return json.load(response)
@@ -76,8 +76,10 @@ def verify_atlas(cdp, base, out):
     start = len(cdp.events)
     navigate(cdp, base + entry_route(combo))
     wait_for(cdp, "document.querySelector('#lightbox.is-open #lightboxTitle')?.textContent", 'V5 combination', timeout=40)
-    assert not cdp.eval("Boolean(document.querySelector('#communityReturnAction')?.offsetWidth || document.querySelector('#communityRemixBar')?.offsetWidth)")
-    assert not return_queries(cdp, start)
+    wait_for(cdp, "document.querySelector('#communityReturnAction')?.offsetWidth && document.querySelector('#communityReturnAction').textContent.includes('画风串')",
+             'V5 combination return action')
+    assert not cdp.eval("document.querySelector('#communityRemixBar')?.offsetWidth")
+    assert return_queries(cdp, start) == [[combo]]
     start = len(cdp.events)
     open_artist(current)
     wait_for(cdp, f"document.querySelectorAll('#communityReturns [data-hub-open]').length==={len(published)}", 'aggregated return tiles')
@@ -127,11 +129,20 @@ def verify_atlas(cdp, base, out):
       const result=await api.hideContentEntry({id:""" + json.dumps(blocked) + """, _srcCodexId:'community'});
       return result.key;
     })()""")
+    def publish_storage():
+        # 合并版与测试导入的源码模块各有自己的内存状态，用真实的跨标签通知同步。
+        if dist:
+            cdp.eval("""(async()=>{
+              const {BLOCKING_STORAGE_KEY:key}=await import('/assets/app/content-blocking-core.js');
+              window.dispatchEvent(new StorageEvent('storage',{key,storageArea:localStorage,newValue:localStorage.getItem(key)}));
+            })()""")
+    publish_storage()
     assert key and blocked not in visible_tiles()
     cdp.eval("window.releaseReturn()")
     wait_for(cdp, f"document.querySelectorAll('#communityReturns [data-hub-open]').length==={len(published) - 1}", 'filtered returns')
     assert blocked not in visible_tiles()
     cdp.eval("(async()=>{const m=await import('/assets/app/content-blocking.js');await m.restoreContentEntry(" + json.dumps(key) + ")})()")
+    publish_storage()
     wait_for(cdp, f"document.querySelectorAll('#communityReturns [data-hub-open]').length==={len(published)}", 'restored return tile')
     open_artist(empty)
     wait_for(cdp, "performance.getEntriesByType('resource').some(r=>r.name.includes('view=returns'))", 'empty result completed')
@@ -322,12 +333,98 @@ def verify_works(cdp, base, out):
     print('PASS community works: match, opt-out, manual link, publish, bidirectional links, inbox, edit, independent peers')
 
 
+def verify_style_display(cdp, base, out):
+    """已公开返图从词条和作者页打开，收藏、分享与调回绘集仍用原 ID。"""
+    def visit(path):
+        navigate(cdp, base + path)
+
+    def wait(expr, label):
+        wait_for(cdp, expr, label, timeout=25)
+
+    def click(selector):
+        node = 'document.querySelector(' + json.dumps(selector) + ')'
+        wait(f'{node}?.offsetWidth && !{node}.disabled', selector)
+        cdp.eval(node + '.click()')
+
+    def card(key):
+        return f"[...document.querySelectorAll('#masonry .card')].some(node=>node._entry?.id==='{key}')"
+
+    def has(title):
+        return 'document.querySelector("#lightbox.is-open #lightboxTitle")?.textContent.includes(' + json.dumps(title) + ')'
+
+    def display(flag):
+        return cdp.eval("""(async returnOnly=>{
+          const id='""" + simple + """';
+          const headers={Authorization:'Bearer community-demo','Content-Type':'application/json'};
+          const list=await (await fetch('/api/admin/community?status=approved',{headers})).json();
+          const expectedReviewVersion=list.items.find(entry=>entry.id===id)?.reviewVersion;
+          if(!expectedReviewVersion)throw Error('missing review version');
+          const res=await fetch('/api/admin/community/update',{method:'POST',headers,
+            body:JSON.stringify({id,status:'approved',expectedReviewVersion,edits:{returnOnly}})});
+          if(!res.ok) throw Error(await res.text());
+          return (await res.json()).item.id;
+        })(""" + json.dumps(flag) + ')')
+
+    trial, simple, creative = ['c0de0008-0000-4000-8000-' + str(i).zfill(12) for i in range(1, 4)]
+    visit('/?c=community')
+    wait(card(creative), 'creative work in gallery')
+    wait(card(simple), 'added pose in gallery without a separate review')
+    assert not cdp.eval(card(trial))
+    # 简单动作正常展示。演示手动调整展示范围，原配方不能调回绘集。
+    assert cdp.eval("""(async ([simple,trial])=>{
+      const headers={Authorization:'Bearer community-demo','Content-Type':'application/json'};
+      const read=async id=>(await (await fetch('/api/admin/v2/submission?id='+id,{headers})).json()).item;
+      const change=async (action,item,edits)=>fetch('/api/admin/v2/submissions/'+action,{headers,method:'POST',
+        body:JSON.stringify({id:item.id,status:item.status,expectedReviewVersion:item.reviewVersion,edits})});
+      const a=await read(simple),b=await read(trial);
+      if(a.status!=='approved'||a.returnOnly||!b.returnOnly||!b.styleOriginal) return false;
+      if((await change('update',b,{returnOnly:false})).status!==400)return false;
+      return (await change('update',a,{returnOnly:true,refEntry:a.moderation.styleReview.refEntry})).ok;
+    })(""" + json.dumps([simple,trial]) + ")")
+    visit('/?c=artist_nai45_personal&entry=demo45_sample')
+    wait(f"""document.querySelector('#communityReturns [data-hub-open="{creative}"]')?.offsetWidth""", 'V4.5 author return')
+    visit('/?c=artist_nai45_personal&entry=artist_nai45_personal_group')
+    wait("document.querySelector('#communityReturnAction')?.offsetWidth && document.querySelector('#communityReturnAction').textContent.includes('画风串')", 'V4.5 group')
+    click('#communityReturnAction')
+    wait("document.querySelector('#submitMask.show #submitForm')?.offsetWidth", 'composer open')
+    assert not cdp.eval("document.querySelector('#submitMask.show').innerText.includes('同一构图换画风')")
+    visit('/?c=artist_nai5_personal&entry=artist_nai5_personal_group')
+    click(f'#communityReturns [data-hub-open="{simple}"]')
+    wait(has('简单动作'), 'simple return opened through style entry')
+    wait("document.querySelector('#communityDetailSource a')?.innerText.includes('同款画风')", 'neutral automatic matching credit')
+    click('#favoriteLightbox')
+    wait("document.querySelector('#favoriteLightbox').getAttribute('aria-pressed')==='true'", 'added favorite')
+    click('#communityCreditLine [data-hub-filter=author]')
+    wait(card(simple) + '&&' + card(trial) + '&&' + card(creative), 'three works on creator page')
+    screenshot(cdp, out, 'style-creator')
+    visit('/?c=community&view=favorites')
+    wait(card(simple), 'favorite on shelf')
+    assert display(False) == simple
+    visit('/?c=community')
+    wait(card(simple), 'restored gallery card')
+    assert display(True) == simple
+    cdp.command('Emulation.setDeviceMetricsOverride', {'width': 375, 'height': 812, 'deviceScaleFactor': 1, 'mobile': True})
+    visit('/?c=community&entry=' + simple)
+    wait(has('简单动作'), 'mobile share after demotion')
+    wait("document.querySelector('#favoriteLightbox').getAttribute('aria-pressed')==='true'", 'favorite survived promotion and demotion')
+    click('#communityDetailSource a')
+    wait(has('雨夜画风'), 'mobile back to style')
+    click('#communityReturnAction')
+    wait("document.querySelector('#submitMask.show #submitForm')?.offsetWidth", 'mobile composer open')
+    assert not cdp.eval("document.querySelector('#submitMask.show').innerText.includes('同一构图换画风')")
+    assert cdp.eval("document.querySelector('#submitForm').scrollWidth<=innerWidth")
+    screenshot(cdp, out, 'style-mobile')
+    check_no_errors(cdp)
+    print('PASS style feed, both dictionaries, author, favorites, promotion, demotion, mobile share and composer')
+
+
 def main():
     global OUT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out-dir', type=Path, default=OUT)
     parser.add_argument('--atlas', action='store_true', help='check the real locally mounted V5 codex')
     parser.add_argument('--works', action='store_true', help='community work-to-work returns')
+    parser.add_argument('--style', action='store_true', help='style returns and gallery visibility')
     parser.add_argument('--dist', action='store_true', help='use bundled assets')
     args = parser.parse_args()
     OUT = args.out_dir.resolve()
@@ -336,6 +433,7 @@ def main():
     base = f'http://127.0.0.1:{port}'
     server = subprocess.Popen(['node', str(ROOT / 'tools' / 'community_hub_preview.mjs'), '--port', str(port),
                                *(['--returns-demo'] if args.works else []),
+                               *(['--style-demo'] if args.style else []),
                                *(['--atlas'] if args.atlas else ['--admin']), *(['--dist'] if args.dist else [])],
                               cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     chrome = cdp = None
@@ -363,11 +461,14 @@ def main():
         cdp.command('Page.addScriptToEvaluateOnNewDocument', {'source': """
             localStorage.setItem('fadian-motion','off');localStorage.setItem('fadian-onboarding-v1-done','1');
             localStorage.setItem('fadian-dark-mode','light');"""})
+        if args.style:
+            verify_style_display(cdp, base, OUT)
+            return
         if args.works:
             verify_works(cdp, base, OUT)
             return
         if args.atlas:
-            verify_atlas(cdp, base, OUT)
+            verify_atlas(cdp, base, OUT, dist=args.dist)
             return
         def click(selector):
             q = json.dumps(selector)

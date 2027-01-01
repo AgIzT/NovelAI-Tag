@@ -12,7 +12,7 @@ import { searchableText, parseSearchQuery, matchSearchPlan } from '../site/asset
 import { atlasUrlForRoute, readUrlState, openEntryDeepLink, setRouterActions, resolveDeepLinkEntry } from '../site/assets/app/router.js';
 
 globalThis.document = { baseURI: 'https://example.com/', addEventListener() {}, querySelector: () => null,
-  querySelectorAll: () => [], body: { classList: { contains: () => false } } };
+  querySelectorAll: () => [], body: { classList: { contains: () => false, toggle() {} } } };
 globalThis.location = new URL('https://example.com/');
 globalThis.window = { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) };
 const { lightboxImagePrompts } = await import('../site/assets/app/lightbox.js');
@@ -31,6 +31,24 @@ const codex = normalizeCodex(adaptCommunityCodex(raw), COMMUNITY_META);
 assert.equal(codex.type, 'pack');
 assert.equal(codex.entries.length, 4);
 const entry = codex.entries[0];
+{
+  const { applyCommunityRouteState, filterCommunityEntries } = await import('../site/assets/app/community-hub.js');
+  const book = adaptCommunityCodex({ entries: [post, { ...post, id: 'trial', returnOnly: true, matchedStyle: true,
+    refEntry: { codexId: 'artist_nai5_personal', entryId: 'example' } }] });
+  const trial = book.entries[1];
+  assert.equal(trial.matchedStyle, true);
+  assert.equal(resolveDeepLinkEntry(book, 'trial'), trial);
+  for (const hubSort of ['latest', 'random', 'likes', 'featured']) {
+    applyCommunityRouteState({ hubSort });
+    assert.equal(filterCommunityEntries(book.entries, 'community').includes(trial), false);
+  }
+  applyCommunityRouteState({ hubAuthor: communityAuthorKey(trial) });
+  assert.equal(filterCommunityEntries(book.entries, 'community').includes(trial), true);
+  applyCommunityRouteState({});
+  const view = name => replaceCommunityEntries({ view: name, entries: [] }, book);
+  assert.deepEqual(view('site-search').entries.map(row => row.id), [post.id]);
+  assert.deepEqual(view('favorites').entries.map(row => row.id), [post.id, trial.id]);
+}
 assert.equal(entry.id, post.id);
 assert.equal(entry.tags, post.prompt);
 assert.equal(entry.note, post.comment);

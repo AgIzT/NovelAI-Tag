@@ -56,7 +56,8 @@ const EDIT_NAMES = {
   title: '标题', submitter: '投稿人', authorUrl: '主页链接', category: '分类', tags: '标签', comment: '作品说明',
   prompt: '正向提示词', negative: '负面提示词', coverIndex: '封面', models: '模型', adminNote: '管理备注', refEntry: '法典词条',
 };
-const EDIT_FLAGS = { nsfw: ['标为 NSFW', '取消 NSFW'], featured: ['设为精选', '取消精选'], nominate: ['设为待入典', '移出待入典'] };
+const EDIT_FLAGS = { nsfw: ['标为 NSFW', '取消 NSFW'], featured: ['设为精选', '取消精选'], nominate: ['设为待入典', '移出待入典'],
+  returnOnly: ['仅作返图', '在绘集展示'] };
 
 function editSummary(edits) {
   if (!edits || typeof edits !== 'object') return '';

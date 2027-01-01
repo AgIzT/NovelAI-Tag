@@ -114,7 +114,8 @@ export function makeItem(row, statuses, catalog, loggedIn) {
     known: Boolean(labels[status]), canManage: status !== 'withdrawn' && status !== 'merged',
     canEdit: status === 'pending' || status === 'approved' || status === 'rejected',
     editLabel: status === 'rejected' ? uiText('修改投稿') : uiText('编辑投稿'),
-    label: stateLabel(status, mine) || mine?.error || uiText('查询中…'),
+    label: status === 'approved' && (mine?.returnOnly ?? entry?.returnOnly) ? uiText('已公开 · 仅作返图') :
+      stateLabel(status, mine) || mine?.error || uiText('查询中…'),
     note: cardNote(row, mine, status, loggedIn),
   };
 }

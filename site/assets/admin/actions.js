@@ -457,6 +457,7 @@ async function loadCurrent({ feedbackCursor = '' } = {}) {
 
 function quickReview(action) {
   if (state.busy || state.loading || state.view !== 'content' || selectedItem()?.status !== 'pending') return;
+  if (action === 'feature' && selectedItem().styleOriginal) return toast('原样使用站内配方，不能设为精选');
   if (action === 'nsfw') { $('#editNsfw').click(); return; }
   if (action === 'feature') { $('#editFeatured').checked = true; runCommunityAction('approve', null, $('#detail [data-quick-review="feature"]')); return; }
   if (action === 'reject') { const box = $('#reviewRejectBox'); box.open = true; $('#reviewRejectReason').focus(); return; }
@@ -1018,7 +1019,7 @@ function setBusy(busy) {
     control.disabled = busy;
   });
   document.querySelectorAll('#statusFilter, #categoryFilter, #nsfwFilter, #moderationFilter, #batchCategory, #feedbackProgressSelect, #feedbackReply, #editFeatured, [data-select-id]').forEach(control => {
-    control.disabled = busy;
+    control.disabled = busy || control.hasAttribute('data-style-locked');
   });
   const publicVisible = $('#feedbackPublicVisible');
   if (publicVisible) {

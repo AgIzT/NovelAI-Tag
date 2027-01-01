@@ -9,7 +9,7 @@ import { storeDb } from './store-test-env.mjs';
 import { readMigrations } from './sqlite-d1-test-harness.mjs';
 import { readRecord, writeRecord } from '../functions/_store.js';
 import { rebuildCommunity } from '../functions/_lib.js';
-import { attachPublicAuthors } from '../functions/_account-submissions.js';
+import { attachPublicAuthors, linkSubmissions } from '../functions/_account-submissions.js';
 import { artworkDraft } from '../functions/_community-artwork.js';
 import { communityImagePrompts } from '../site/assets/app/community-codex.js';
 import * as v2 from '../functions/api/admin/v2/[[path]].js';
@@ -39,6 +39,7 @@ const { retry, resetQueue, pendingSaves } = await ui('queue');
 const { setToken, v2: get, v2Post: post } = await ui('api');
 const drawer = await ui('pages/drawer');
 const parts = await ui('pages/parts');
+const styles = await ui('pages/style-reviews');
 const plaza = await ui('pages/plaza');
 const inbox = await ui('pages/feedback');
 const { notice, toast } = await ui('ui');
@@ -164,6 +165,145 @@ function approveDraft() {
   Object.assign(S.drawerDraft, { title: '修改后的标题', nsfw: true });
   drawer.drawerAct('approve');
 }
+
+const styleProposal = (entryId, series = 'a'.repeat(32)) => ({
+  refEntry: { codexId: 'artist_nai5_personal', entryId }, matched: true, series,
+});
+const styleVerdict = (entryId, series) => ({ decision: 'approve', applied: 'approve', mode: 'enforce',
+  styleReview: styleProposal(entryId, series), images: [0,1].map(index => ({ index, outcome: 'approve', flags: [] })) });
+
+test('纯配方从常规审核快捷键通过后只在对应词条展示', async () => {
+  const review = await ui('pages/review');
+  const moderation = { decision:'hold', styleReview:{ refEntry:styleProposal('a').refEntry, matched:true, level:'same' } };
+  await seed({ moderation, title: '自己的标题' });
+  Object.assign(S, { page: 'review', reviewTab: 'pending', reviewMode: 'focus', cursor: 0 });
+  await review.loadList();
+  const item = review.currentFocus();
+  assert.equal(parts.originalStyle(item), true);
+  const press = k => review.default.key({ key: k, preventDefault() {} }, k);
+  parts.chooseDisplay(item, false);
+  press('f');
+  await settle();
+  assert.equal(writes.length, 0);
+  assert.equal(item.status, 'pending');
+  press('a');
+  await settle();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].body.edits.returnOnly, true);
+  const [entry] = await published();
+  assert.equal(entry.refEntry.entryId, 'a');
+  assert.equal(entry.returnOnly, true);
+  assert.equal(!!entry.featured, false);
+  assert.equal('styleOriginal' in entry, false);
+});
+
+async function stylePair() {
+  const user = await signInAs(env,'styles@example.com');
+  const at = Date.now();
+  const common = { accountByline:true, status:'approved', publishedAt:at, firstPublishedAt:at };
+  await seed({ ...common, createdAt:at - 90*86400000, moderation:styleVerdict('a') });
+  await seed({ ...common, createdAt:at, moderation:styleVerdict('b') },oldId);
+  await linkSubmissions(env,[id,oldId],user.userId,'submit');
+  S.reviewTab = 'styles';
+  const { signal } = new AbortController();
+  await styles.loadStyleCount(signal);
+  assert.equal(styles.styleAlertCount(),1);
+  await styles.loadStyleReviews(signal);
+  return signal;
+}
+
+test('跨月投稿正常公开，查看不写稿，手工调整失败只回滚本篇，重试不会覆盖同组另一篇', async () => {
+  const signal=await stylePair();
+  const group=D.styles.shown[0];
+  assert.deepEqual(styles.styleGroupRows(group).map(row=>row.id),[id,oldId]);
+  assert.ok([id,oldId].every(key=>sub(key).status==='approved' && !sub(key).returnOnly));
+  assert.deepEqual(writes,[]);
+  const previous=sub(oldId).reviewVersion, first=sub(id).firstPublishedAt;
+  inject=path=>path.endsWith('/update')?unavailable():undefined;
+  parts.chooseDisplay(sub(id),true);
+  assert.equal(sub(id).returnOnly,true);
+  await settle();
+  assert.equal(S.queue[0]?.state,'failed');
+  assert.equal(styles.styleAlertCount(),1);
+  assert.equal(sub(id).status,'approved');
+  assert.ok(!sub(id).returnOnly&&!sub(id).refEntry);
+  inject=()=>{};
+  retry(S.queue[0].id);
+  await settle();
+  assert.ok(!S.queue.length&&sub(id).returnOnly&&sub(id).matchedStyle);
+  assert.equal(styles.styleAlertCount(),0);
+  assert.equal(styles.styleGroupRows(group).length,2,'本地仍可立即撤回选择');
+  parts.chooseDisplay(sub(id),false);
+  await settle();
+  assert.equal(sub(id).firstPublishedAt,first);
+  assert.equal(styles.styleAlertCount(),1);
+  parts.chooseDisplay(sub(id),true);
+  await settle();
+  assert.equal(sub(oldId).reviewVersion,previous);
+  assert.ok(writes.every(w=>w.body.id===id),'不向同组另一篇发请求');
+  await styles.loadStyleReviews(signal);
+  assert.deepEqual(D.styles.groups,[]);
+});
+
+test('提醒重读不使用旧正文，不跨分区，不混用已经变化的账号和构图', async () => {
+  const signal=await stylePair();
+  const group=D.styles.shown[0];
+  const b=sub(oldId);
+  for (const change of [{anonymous:true},{anonymizedAt:1},{authorUid:999999},{nsfw:true},{withdrawnAt:1},
+    {status:'pending'},{status:'rejected'},{styleOriginal:styleProposal('b').refEntry},{moderation:styleVerdict('a')},
+    {moderation:styleVerdict('b','b'.repeat(32))}]) {
+    const before=Object.fromEntries(Object.keys(change).map(key=>[key,b[key]]));
+    Object.assign(b,change);
+    assert.deepEqual(styles.styleGroupRows(group),[]);
+    Object.assign(b,before);
+  }
+  S.filter.nsfw='nsfw';
+  await styles.loadStyleReviews(signal);
+  assert.equal(D.styles.shown.length,0);
+  S.filter.nsfw='';
+  inject=path=>path.includes('style-reviews?ids=')?Response.json({ok:true,items:[]}):undefined;
+  await styles.loadStyleReviews(signal);
+  assert.equal(styles.styleGroupRows(D.styles.shown[0]).length,0);
+  assert.ok(sub(id));
+  assert.equal(writes.length,0);
+});
+
+test('公开稿被其他人修改后，提醒卡的旧选择不能覆盖新稿', async () => {
+  await stylePair();
+  const item=sub(id);
+  await changeRecord(r=>({...r,prompt:'new prompt',moderation:null}));
+  parts.chooseDisplay(item,true);
+  await settle();
+  assert.equal(sub(id).status,'approved');
+  assert.equal(sub(id).prompt,'new prompt');
+  assert.equal(parts.styleTarget(sub(id)),null);
+  assert.equal(S.queue[0]?.stale,true);
+  const entries=await published();
+  assert.equal(entries.length,2);
+  assert.ok(entries.every(s=>!s.returnOnly));
+  assert.equal(entries.find(s=>s.id===id).prompt,'new prompt');
+});
+
+test('多画风提醒按组翻页，单篇和已在词条的返图不进入提醒', async () => {
+  const { signal }=new AbortController();
+  const user=await signInAs(env,'page@example.com');
+  const keys=Array.from({length:21},(_,i)=>'ac100001-aaaa-4bbb-8ccc-'+String(i).padStart(12,'0'));
+  for(const [i,key] of keys.entries()){
+    const series=Math.floor(i/2).toString(16).padStart(32,'0');
+    await seed({accountByline:true,createdAt:Date.now()-500000+i*1000,status:'approved',publishedAt:Date.now(),
+      moderation:styleVerdict('page-'+i,series)},key);
+  }
+  await linkSubmissions(env,keys,user.userId,'submit');
+  await styles.loadStyleReviews(signal);
+  assert.equal(D.styles.groups.length,10);
+  assert.ok(D.styles.shown.length<D.styles.groups.length);
+  assert.deepEqual(D.styles.shown[0].ids,keys.slice(18,20));
+  await styles.loadStyleReviews(signal,{more:true});
+  assert.deepEqual(new Set(D.styles.shown.flatMap(group=>group.ids)),new Set(keys.slice(0,20)));
+  assert.ok(D.styles.shown.every(group=>styles.styleGroupRows(group).length===2));
+  assert.equal(writes.length,0);
+});
+
 test('N02 编辑和通过同一笔提交，失败后不发布，重试读回真实公开分区', async () => {
   await seed();
   await readReview();

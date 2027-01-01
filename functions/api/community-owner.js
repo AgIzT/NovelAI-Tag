@@ -1,5 +1,5 @@
 import { json, err, validId, requireStorage, LIMITS, MAX_RECORD_BYTES, findCommunityRecord, moveCommunityRecord, writeCommunityRecord,
-  normalizeCommunityRecord, hasPublicHistory, rebuildCommunityAfterWrite, recoverLegacyPublicHistory, imageUrl, normalizeImageFile } from '../_lib.js';
+  normalizeCommunityRecord, clearStyleReview, hasPublicHistory, rebuildCommunityAfterWrite, recoverLegacyPublicHistory, imageUrl, normalizeImageFile } from '../_lib.js';
 import { notifyCommunitySubmission, queueCommunityNotification } from '../_community-notify.js';
 import { aiRejected, appealFields, digestHex, matchesOwnerToken, ownerReceipt, ownerRejectionReason, restorable, withdrawSubmission } from '../_community-owner.js';
 import { currentModerationMode, ownerReviewStage } from '../_community-moderation.js';
@@ -192,6 +192,7 @@ async function revise(context, found, body, fields, now, requestDigest, receipt)
     applyPendingEdit(change.changed ? { ...record, ...change.artwork } : record, fields, now);
   if (result.error) return err(result.error, result.status || 400);
   const next = result.record;
+  if (!published && change.changed) clearStyleReview(next, true);
   const equivalent = key => JSON.stringify(record[key]) === JSON.stringify(next[key]);
   if (result.unchanged || (!published && !change.changed && Object.keys(fields).every(equivalent))) {
     return err(resubmit ? '请根据退回意见修改后再提交' : '还没有修改内容');

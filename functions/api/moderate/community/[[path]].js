@@ -26,6 +26,7 @@ import { APPEAL_REASON } from '../../../_community-owner.js';
 import { amendmentCandidates, applyAmendmentResult, finishAmendmentRun, readAmendmentSettings, mergeAmendment } from '../../../_community-amendment.js';
 import { moderationItem, moderationProtocolFor } from '../../../_community-moderation.js';
 import { listAmendmentRecords, requireWritable } from '../../../_store.js';
+import { attachStyleContext, readStyleReview } from '../../../_community-style-review.js';
 
 const TOKEN_ENV = 'COMMUNITY_MODERATOR_TOKEN';
 const MAX_ITEMS = 10;
@@ -70,6 +71,7 @@ export async function onRequestGet(context) {
   if (settings.mode === 'off') return json({ ok: true, protocol: served, mode: 'off', pendingTotal: 0, items: [], ...(zone && { zone }) });
   const limit = Math.max(1, Math.min(MAX_ITEMS, Math.floor(Number(url.searchParams.get('limit')) || MAX_ITEMS)));
   const { pendingTotal, items } = await moderationCandidates(env, limit, protocol, zone);
+  if (context.request.headers.get('x-moderation-style') === '1') await attachStyleContext(env, items);
   const revisions = await imageRevisions(env, limit - items.length, protocol, zone);
   return json({ ok: true, protocol: served, mode: settings.mode, pendingTotal: pendingTotal + revisions.length,
     ...(zone && { zone }), items: items.concat(revisions) });
@@ -156,6 +158,8 @@ async function applyResult(env, settings, input, run) {
   const moderation = normalizeModeration(input, { digest, mode });
   moderation.sourceRevision = revision;
   moderation.protocol = run.protocol;
+  const style = await readStyleReview(env, run, found.record, input);
+  if (style) moderation.styleReview = style;
   // NSFW 区：NSFW 稿不按尺度退回。常规区的稿判成 NSFW、NSFW 区又开着时，记下「建议改投 NSFW 区」。
   if (moderation.decision === 'reject' && moderation.rejectCode === 'scale') {
     if (found.record.nsfw) holdForReview(moderation, 'NSFW 区的稿不按尺度退回，等待人工处理');

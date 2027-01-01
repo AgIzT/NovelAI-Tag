@@ -9,8 +9,10 @@ from urllib.parse import quote
 
 try:
     from .codex_note_pack import resolve_entry_note
+    from .style_return_index import BOOKS as STYLE_BOOKS, style_shards
 except ImportError:
     from codex_note_pack import resolve_entry_note
+    from style_return_index import BOOKS as STYLE_BOOKS, style_shards
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -539,6 +541,13 @@ def main() -> int:
     write_json(SHARE_INDEX, index)
     for rel_path, data in shard_files.items():
         write_json(SHARE_DIR / rel_path, data, compact=True)
+
+    # 与本次数据一起生成。站点只需查一小片，无须给每次投稿读取两本完整词典。
+    books = {name + ".json": read_json(DATA_DIR / (name + ".json")) for name in STYLE_BOOKS
+             if name in index["codexes"]}
+    if books or (DATA_DIR / "style_returns").exists():
+        for rel_path, data in style_shards(books).items():
+            write_json(DATA_DIR / rel_path, data, compact=True)
 
     print(f"OK: wrote {SHARE_INDEX.relative_to(ROOT).as_posix()}")
     print(f"OK: wrote {len(shard_files)} share files for {len(per_codex)} codexes")

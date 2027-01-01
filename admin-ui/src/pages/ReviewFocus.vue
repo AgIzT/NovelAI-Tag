@@ -6,7 +6,7 @@ import { imageFileLabel, openOriginal } from '../media.js';
 import { recheckParams } from '../params-check.js';
 import { move, decide, cancelReject } from './review.js';
 import { open } from './drawer.js';
-import { localModels, promptsFor, suggestsNsfwZone } from './parts.js';
+import { localModels, promptsFor, suggestsNsfwZone, styleTarget, originalStyle } from './parts.js';
 import Photo from '../shared/Photo.vue';
 import ModerationNote from '../shared/ModerationNote.vue';
 import ReturnNote from '../shared/ReturnNote.vue';
@@ -61,8 +61,10 @@ async function copy() {
           <span v-for="model in localModels(item)" :key="model" class="chip">{{ model }}</span>
           <span v-for="tag in item.tags" :key="tag" class="chip accent"># {{ tag }}</span>
         </div>
-        <ReturnNote :item="item" />
         <div class="block"><ModerationNote :item="item" /></div>
+        <ReturnNote :item="item">
+          <button v-if="styleTarget(item) && !item.featured && !originalStyle(item)" class="btn sm ui-press" data-act="return" @click="decide('return')">通过，仅作返图</button>
+        </ReturnNote>
         <DuplicateNote :item="item" />
         <div v-if="item.comment" class="block"><h3>作品说明</h3><div>{{ item.comment }}</div></div>
         <div class="block">
@@ -91,9 +93,9 @@ async function copy() {
           <button class="btn danger" data-act="reject" @click="S.rejectOpen ? cancelReject() : decide('reject')">退回 <kbd>R</kbd></button>
           <button class="btn" data-act="nsfw" @click="decide('nsfw')">{{ item.nsfw ? '取消 NSFW' : '标为 NSFW' }} <kbd>N</kbd></button>
           <span class="grow"></span>
-          <button class="btn" data-act="feature" @click="decide('feature')">通过并精选 <kbd>F</kbd></button>
+          <button v-if="!originalStyle(item)" class="btn" data-act="feature" @click="decide('feature')">通过并精选 <kbd>F</kbd></button>
           <button v-if="suggestsNsfwZone(item) && item.owner" class="btn" data-act="zone-approve" @click="decide('zone-approve')">改投「NSFW 区」并通过</button>
-          <button class="btn primary" data-act="approve" @click="decide('approve')">通过 <kbd>A</kbd></button>
+          <button class="btn primary" data-act="approve" @click="decide('approve')">{{ originalStyle(item) || item.returnOnly ? '通过，仅作返图' : styleTarget(item) ? '通过，在绘集展示' : '通过' }} <kbd>A</kbd></button>
         </div>
       </div>
     </section>

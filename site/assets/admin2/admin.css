@@ -249,6 +249,67 @@ kbd{display:inline-block;min-width:18px;padding:0 5px;border:1px solid var(--rul
 .note.plain{background:var(--tagbg)}
 .note.accent{background:var(--focus-fill);color:var(--active-ink)}
 .note.accent a{color:inherit;text-decoration:underline}
+.return-note-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+
+/* 多画风提醒：仅并排展示已公开稿件，套图可独立翻张。 */
+.tab b.style-badge{color:var(--warn-text);background:var(--warn-soft)}
+.style-tools h2{font-size:16px;margin:0}
+.style-count{font-size:13px;color:var(--active-ink)}
+.style-heading,.style-status,.style-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.style-heading{padding-bottom:13px}
+.style-heading h2,.style-info h3{margin:0;overflow-wrap:anywhere;line-height:1.45;font-size:16px}
+.style-heading .muted{font-size:13px}
+.style-review>.note,.style-pair{margin-bottom:16px}
+.style-pair{padding:16px 18px}
+.style-pair,.style-piece{scroll-margin-top:calc(var(--head-h) + 12px)}
+.style-set{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
+.style-set.duo{grid-template-columns:repeat(2,minmax(0,1fr))}
+.style-piece{display:flex;min-width:0;flex-direction:column;gap:8px}
+.style-status{justify-content:space-between;font-size:12px}
+.style-image{display:block;position:relative;width:100%;height:clamp(215px,35vh,360px);height:clamp(215px,35dvh,360px);cursor:zoom-in}
+.style-image>.ph{height:100%;aspect-ratio:auto!important}
+.style-image>.ph img{object-fit:contain}
+.style-image>.ph::after{display:none}
+.style-image>span:not(.ph){position:absolute;right:8px;bottom:8px;border-radius:5px;background:rgb(12 17 27 / .68);color:white;padding:2px 7px;font-size:12px}
+.style-piece .thumbs{gap:5px;padding:1px;margin:0}
+.style-piece .thumbs button{width:44px;border-radius:8px}
+.style-piece .thumbs .ph{border-radius:6px;aspect-ratio:1!important}
+.style-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;overflow-wrap:anywhere;font-size:13px}
+.style-info h3{font-size:15px}
+.style-info a{align-self:flex-start;text-underline-offset:3px}
+.style-info summary{width:fit-content;cursor:pointer;color:var(--quiet);padding-block:3px}
+.style-info .prompt{margin:6px 0 0;max-height:195px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.style-actions{padding-top:10px;border-top:1px solid var(--rule);gap:6px}
+.style-actions .btn{padding-inline:10px;font-size:13px}
+.style-actions .btn.ghost{margin-left:auto}
+@media(max-width:760px){
+  .style-pair{padding:12px}
+  .style-heading{gap:6px}
+  .style-set{gap:12px}
+  .style-heading .muted{font-size:12px}
+  .style-actions .btn{padding-inline:7px}
+}
+@media(max-width:600px){
+  .style-tools{gap:8px}
+  .style-tools .select,.style-tools .btn{padding-inline:7px}
+  .style-tools .select{min-width:0}
+  .style-tools h2{font-size:15px}
+  .style-pair{padding:10px}
+  .style-heading h2{font-size:15px}
+  .style-pair .style-set{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 10px}
+  .style-pair .style-image{height:clamp(136px,49vw,240px)}
+  .style-pair .style-actions .btn{width:100%;padding-inline:3px}
+  .style-pair .style-actions .btn.ghost{background:var(--tagbg)}
+  .style-pair .style-info h3{font-size:14px}
+  .style-status{gap:4px}
+  .style-pair .style-status{flex-direction:column;align-items:flex-start;gap:3px}
+  .style-pair .style-status .chip{padding-inline:5px}
+  .style-pair .style-status .muted{font-size:11px}
+}
+@media(pointer:coarse){
+  .style-info summary,.style-info a{display:flex;align-items:center;min-height:36px}
+  .style-piece .thumbs{padding-block:2px}
+}
 .note b{font-weight:700}
 .note ul{margin:4px 0 0;padding-left:18px}
 .params{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
@@ -655,8 +716,10 @@ body:has(.pick-bar,.review-actions,.batchbar) .toast{bottom:120px}
   .ov-recent .btn{padding-inline:7px}
   .tab{height:34px}
   .tabs{column-gap:12px}
-  .review-toolbar .tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
-  .review-toolbar .tab{justify-content:center}
+  .review-toolbar .tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+  .review-toolbar .tab{justify-content:center;gap:3px;font-size:13px}
+  .review-toolbar .tab b{min-width:16px;padding-inline:2px;font-size:11px}
+  .style-pair .style-heading .muted{flex-basis:100%}
   .review-toolbar .tab.on{border-radius:7px;background:var(--focus-fill)}
   .review-toolbar .tab.on::after{display:none}
   .review-toolbar .seg{margin-left:auto}

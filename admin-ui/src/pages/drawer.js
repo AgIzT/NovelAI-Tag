@@ -6,7 +6,7 @@ import { v2Post } from '../api.js';
 import { markWrite, pendingSaves } from '../queue.js';
 import { recheckParams } from '../params-check.js';
 import { bus } from '../bus.js';
-import { runItemAction, runEdit, actionName, promptsFor } from './parts.js';
+import { runItemAction, runEdit, actionName, promptsFor, styleTarget, originalStyle } from './parts.js';
 
 const ACTS = {
   pending: [['approve', '通过', 'primary'], ['reject', '退回', 'danger'], ['delete', '删除', 'danger']],
@@ -16,12 +16,13 @@ const ACTS = {
   deleted: [['restore', '恢复', 'primary'], ['purge', '永久删除', 'danger']],
 };
 
-const FIELDS = ['title', 'submitter', 'authorUrl', 'category', 'tags', 'comment', 'prompt', 'negative', 'coverIndex', 'models', 'nsfw', 'featured', 'nominate', 'refEntry', 'adminNote'];
+const FIELDS = ['title', 'submitter', 'authorUrl', 'category', 'tags', 'comment', 'prompt', 'negative', 'coverIndex', 'models', 'nsfw', 'featured', 'nominate', 'refEntry', 'returnOnly', 'adminNote'];
 
 function draftOf(s) {
   const first = promptsFor(s, 0);
   return {
     reviewVersion: s.reviewVersion,
+    returnOnly: s.returnOnly === true || originalStyle(s),
     title: s.title || '', submitter: s.submitter || '', authorUrl: s.authorUrl || '', category: catOf(s), tags: (s.tags || []).join(', '),
     comment: s.comment || '', prompt: first.prompt || '', negative: first.negative || '', coverIndex: s.coverIndex || 0, models: s.images.map(image => image.model || ''),
     nsfw: !!s.nsfw, featured: !!s.featured, nominate: !!s.nominate, refEntry: s.refEntry || null, adminNote: s.adminNote || '',
@@ -47,6 +48,12 @@ function edits(s) {
   }
   if ('tags' in out) out.tags = draft.tags.split(/[,，]/).map(tag => tag.trim()).filter(Boolean);
   if ('refEntry' in out && !out.refEntry) out.refEntry = null;
+  if (draft.returnOnly) {
+    const target = styleTarget(s, draft.refEntry);
+    if (!target) { toast('请先关联画师词典，或改为在绘集展示'); return null; }
+    if (draft.featured || S.picks.get(s.id)?.featured) { toast('请先取消精选'); return null; }
+    if (!draft.refEntry && !originalStyle(s)) out.refEntry = target;
+  }
   if (out.title !== undefined && !out.title.trim()) delete out.title;
   if ('prompt' in out || 'negative' in out) out.editFirstImagePrompts = true;
   return out;

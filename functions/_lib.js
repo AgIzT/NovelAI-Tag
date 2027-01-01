@@ -1,13 +1,14 @@
 'use strict';
 
 import { readAdminDevice } from './_admin-device.js';
+import { checkOriginalStyle } from './_style-original.js';
 import { communitySnapshot, duplicateHints, invalidateCommunityPublicCache } from './_community-hub.js';
 import { filterReturnSources, returnSources } from './_community-return-links.js';
 import { cleanLine, cleanText, communityHttpUrl, normalizeImageFile, validId, PROTECTED_COMMUNITY_MEDIA_PREFIX } from './_community-fields.js';
 export { cleanLine, cleanText, communityHttpUrl, normalizeImageFile, validId, PROTECTED_COMMUNITY_MEDIA_PREFIX,
   PROTECTED_COMMUNITY_MEDIA_URL_PREFIX, COMMUNITY_ASSET_KEY_RE } from './_community-fields.js';
 import {
-  CATEGORY_ALIASES, CHECKPOINT_MAX, COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, communityEntryId, isKnownModel, isLocalModel, resolveCommunityCategory,
+  CATEGORY_ALIASES, CHECKPOINT_MAX, COMMUNITY_CATEGORIES, DEFAULT_COMMUNITY_CATEGORY, STYLE_RETURN_BOOKS, communityEntryId, isKnownModel, isLocalModel, resolveCommunityCategory,
 } from '../site/assets/community/constants.js';
 import { readRecord, writeRecord, listRecords, storeMode, requireWritable, requireTombstoneStore, frozenError, approvedDuplicateCandidates, readCommunityPublication } from './_store.js';
 import { COMMUNITY_PUBLIC_KEY, confirmPublicSync } from './_community-public-sync.js';
@@ -285,6 +286,26 @@ export function defaultSubmissionTitle({ title, category, prompt } = {}) {
   return promptHead || DEFAULT_COMMUNITY_CATEGORY;
 }
 
+// 原样复用是展示限制，不是免审凭据。即使机审因签名等原因转人工，批准后也只归到词条。
+function enforceOriginalStyle(rec) {
+  const review = rec.moderation?.styleReview;
+  const source = communityRef(rec.styleOriginal || (review?.level === 'same' && review.refEntry));
+  if (!STYLE_RETURN_BOOKS.includes(source?.codexId)) {
+    delete rec.styleOriginal;
+    return;
+  }
+  // 分区信息只跟随内部比对结果，公开的词条引用仍使用 communityRef 的白名单。
+  rec.styleOriginal = rec.styleOriginal?.restricted ? { ...source, restricted: true } : source;
+  if (rec.status !== 'approved') return;
+  if (rec.refEntry?.codexId !== source.codexId || rec.refEntry?.entryId !== source.entryId) {
+    rec.refEntry = source;
+    rec.matchedStyle = true;
+  }
+  rec.returnOnly = true;
+  delete rec.featured;
+  delete rec.featuredAt;
+}
+
 export function normalizeCommunityRecord(record, status = DEFAULT_COMMUNITY_STATUS, now = Date.now()) {
   const rec = record && typeof record === 'object' ? { ...record } : {};
   rec.id = communityEntryId(rec.id);
@@ -298,6 +319,10 @@ export function normalizeCommunityRecord(record, status = DEFAULT_COMMUNITY_STAT
   rec.submitter = hideAuthor ? '' : cleanLine(rec.submitter, LIMITS.submitter);
   rec.authorUrl = hideAuthor ? '' : communityHttpUrl(rec.authorUrl);
   rec.refEntry = communityRef(rec.refEntry);
+  enforceOriginalStyle(rec);
+  // 返图仍是公开作品。只有明确挂在词条下的稿件才可以从绘集列表移出。
+  if (!STYLE_RETURN_BOOKS.includes(rec.refEntry?.codexId) || rec.returnOnly !== true || rec.featured === true) delete rec.returnOnly;
+  if (!rec.refEntry || rec.matchedStyle !== true) delete rec.matchedStyle;
   rec.model = cleanLine(rec.model, 80);
   if (Array.isArray(rec.characterPrompts)) rec.characterPrompts = characterSlots(rec.characterPrompts);
   rec.tags = normTags(rec.tags);
@@ -365,6 +390,18 @@ export function normAmendment(value) {
   return out;
 }
 
+// 换图、改词或更换来源后，旧的画风比对已不适用。保留原有审核记录和人工决定的展示范围。
+export function clearStyleReview(rec, artworkChanged = false) {
+  if (artworkChanged) {
+    delete rec.styleOriginal;
+    delete rec.styleChecked;
+    rec.styleRecheck = true;
+  }
+  if (!rec.moderation?.styleReview) return;
+  rec.moderation = { ...rec.moderation };
+  delete rec.moderation.styleReview;
+}
+
 export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
   const rec = normalizeCommunityRecord(record, record && record.status, now);
   const e = edits && typeof edits === 'object' ? edits : {};
@@ -375,6 +412,7 @@ export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
   const editFirst = e.editFirstImagePrompts === true;
   if (has('prompt')) {
     const next = cleanText(e.prompt, LIMITS.prompt);
+    if (next !== rec.prompt || (editFirst && first?.rawTag != null && first.rawTag !== next)) clearStyleReview(rec, true);
     if (first && (editFirst || next !== rec.prompt) && (rec.perImagePrompts || 'rawTag' in first)) first.rawTag = next;
     rec.prompt = next;
   }
@@ -384,6 +422,13 @@ export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
     rec.negative = next;
   }
   if (has('comment')) rec.comment = cleanText(e.comment, LIMITS.comment);
+  if (rec.styleOriginal) {
+    const source = has('refEntry') ? communityRef(e.refEntry) : rec.styleOriginal;
+    if (e.returnOnly === false || e.featured === true || source?.codexId !== rec.styleOriginal.codexId
+        || source?.entryId !== rec.styleOriginal.entryId) {
+      return { error: '这篇仅使用站内原配方，通过后只能作为对应词条的返图。' };
+    }
+  }
   const lockAuthor = rec.anonymous || rec.accountByline === true || Boolean(rec.anonymizedAt);
   if (!lockAuthor && has('submitter')) rec.submitter = cleanLine(e.submitter, LIMITS.submitter);
   if (!lockAuthor && has('authorUrl')) {
@@ -399,9 +444,18 @@ export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
   if (has('category')) rec.category = normCategory(e.category);
   if (has('nsfw')) {
     const nsfw = !!e.nsfw;
+    if (!nsfw && rec.styleOriginal?.restricted) return { error: '这篇只用了受限画风词条的原配方，不能把词条返图移到常规区。' };
     // 维护者把常规区的稿改投到 NSFW 区：作者在「我的投稿」里看到「已改投到 NSFW 区」。改回常规就去掉。
     if (nsfw && !rec.nsfw) rec.zoneMovedAt = now;
     if (!nsfw) delete rec.zoneMovedAt;
+    if (nsfw !== rec.nsfw) {
+      clearStyleReview(rec);
+      // 分区影响可选词条。原稿已经核实过的限制仍保留，未命中的稿在新区再核对。
+      if (!rec.styleOriginal && rec.styleChecked) {
+        delete rec.styleChecked;
+        rec.styleRecheck = true;
+      }
+    }
     rec.nsfw = nsfw;
   }
   if (has('coverIndex')) rec.coverIndex = clampIndex(e.coverIndex, rec.images.length);
@@ -412,6 +466,7 @@ export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
       const model = cleanLine(value, 80);
       if (model === (rec.images[index].model || '')) continue;
       if (model && !isKnownModel(model)) return { error: '没有这个模型：' + model };
+      clearStyleReview(rec);
       setImageModel(rec, index, { model });
     }
   }
@@ -420,8 +475,23 @@ export function applyCommunityEdits(record, edits = {}, now = Date.now()) {
   if (has('refEntry')) {
     const ref = e.refEntry == null || e.refEntry === '' ? null : communityRef(e.refEntry);
     if (e.refEntry && !ref) return { error: '法典词条无效' };
+    if (ref?.codexId !== rec.refEntry?.codexId || ref?.entryId !== rec.refEntry?.entryId) delete rec.matchedStyle;
+    const proposal = rec.moderation?.styleReview;
+    const suggested = rec.styleOriginal || (proposal?.matched && proposal.refEntry);
+    if (!rec.refEntry && ref && suggested?.codexId === ref.codexId && suggested.entryId === ref.entryId) rec.matchedStyle = true;
+    // 已手工解除或更换来源，不能从多画风提醒里重新挂回旧词条。
+    if (proposal && (!ref || ref.codexId !== proposal.refEntry?.codexId || ref.entryId !== proposal.refEntry?.entryId)) {
+      clearStyleReview(rec);
+    }
     rec.refEntry = ref;
   }
+  if (has('returnOnly')) {
+    if (typeof e.returnOnly !== 'boolean') return { error: '请选择返图的展示范围' };
+    if (e.returnOnly) rec.returnOnly = true;
+    else delete rec.returnOnly;
+  }
+  if (rec.returnOnly && !STYLE_RETURN_BOOKS.includes(rec.refEntry?.codexId)) return { error: '仅作返图需要关联画师词典，请先选择词条或改为在绘集展示' };
+  if (rec.returnOnly && rec.featured) return { error: '仅作返图和精选不能同时选择，请先调整展示范围' };
   if (!rec.prompt) return { error: 'Prompt 不能为空' };
   rec.title = defaultSubmissionTitle({ title: titleInput, category: rec.category, prompt: rec.prompt });
   rec.updatedAt = now;
@@ -519,6 +589,13 @@ export async function communityDuplicateHints(env, records, pending = records, i
 export async function writeCommunityRecord(env, status, record, found) {
   if (!found) throw new Error('Missing expected community record version');
   const rec = normalizeCommunityRecord(record, status);
+  if (!rec.merge && (rec.styleRecheck || (found.status !== 'approved' && !hasPublicHistory(found.record)))
+    && (status === 'pending' || status === 'approved')) {
+    await checkOriginalStyle(env, rec, { publishing: status === 'approved' });
+    if (rec.styleOriginal && rec.featured) throw Object.assign(new Error('原样使用的画风只收作返图，不能设为精选'), { status: 400 });
+    enforceOriginalStyle(rec);
+    if (status === 'approved' || rec.styleChecked || rec.styleOriginal) delete rec.styleRecheck;
+  }
   await writeRecord(env, 'community', rec.id, found, { status: rec.status, record: rec });
   return rec;
 }
@@ -562,7 +639,13 @@ export async function moveCommunityRecord(env, found, nextStatus, updates = {}) 
   const now = updates.now || Date.now();
   const status = normCommunityStatus(nextStatus);
   const fromStatus = found.status;
-  const rec = normalizeCommunityRecord({ ...found.record, ...(updates.fields || {}) }, status, now);
+  const merged = { ...found.record, ...(updates.fields || {}) };
+  // 改正向词并同时批准、换图后再投稿时，局部字段合并不能把已清除的旧比对结果补回来。
+  if (updates.fields?.styleRecheck) {
+    if (!updates.fields.styleOriginal) delete merged.styleOriginal;
+    delete merged.styleChecked;
+  }
+  const rec = normalizeCommunityRecord(merged, status, now);
   if (fromStatus === 'approved' && status !== 'approved') rec.wasPublished = true;
   rec.status = status;
   rec.updatedAt = now;
@@ -582,13 +665,13 @@ export async function moveCommunityRecord(env, found, nextStatus, updates = {}) 
   } else if (status === 'rejected') {
     rec.rejectedAt = now;
   }
-  await writeCommunityRecord(env, status, rec, found);
+  const saved = await writeCommunityRecord(env, status, rec, found);
   // 旧调用方默认仍立即刷新公开聚合；统一管理 API 的批量操作可显式延迟，
   // 待整批记录写完后只重建一次。
   if ((fromStatus === 'approved' || status === 'approved') && updates.rebuild !== false) {
     await rebuildCommunity(env);
   }
-  return rec;
+  return saved;
 }
 
 /* ---- 投稿记录 -> 前端 entry（图片转绝对 URL，供实时共创法典适配器读取） ---- */
@@ -611,6 +694,8 @@ export function toEntry(env, rec) {
     ...(anonymous ? { anonymous: true } : {}),
     ...(accountByline ? { accountByline: true } : {}),
     ...(rec.refEntry ? { refEntry: { codexId: rec.refEntry.codexId, entryId: rec.refEntry.entryId } } : {}),
+    ...(rec.refEntry && rec.returnOnly === true && !rec.featured && { returnOnly: true }),
+    ...(rec.refEntry && rec.matchedStyle === true && { matchedStyle: true }),
     ...(returnSourceIds.length && { returnSourceIds, returnUpdatedAt: Number(rec.returnUpdatedAt) || 0 }),
     ...(rec.featured === true ? { featured: true, featuredAt: Number(rec.featuredAt || rec.firstPublishedAt || rec.publishedAt || rec.createdAt || 0) } : {}),
     ...(rec.characterPrompts ? { characterPrompts: characterSlots(rec.characterPrompts) } : {}),

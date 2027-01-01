@@ -55,6 +55,7 @@ export function ownerReceipt({ record, status }, stage = '', amendmentMode = 'of
   const category = Array.isArray(record.category) ? (record.category[0] || '') : String(record.category || '');
   const imageCount = Array.isArray(record.images) ? record.images.length : 0;
   return { id: record.id, title: record.title, comment: record.comment, status: state, stage,
+    ...(state === 'approved' && record.returnOnly === true && { returnOnly: true }),
     returnSourceIds: returnSources(record),
     ...(into ? { mergedInto: { id: String(into.id), title: String(into.title || ''), count: Number(into.count) || 0 } } : {}),
     category, imageCount, anonymous: Boolean(record.anonymous || record.anonymizedAt),

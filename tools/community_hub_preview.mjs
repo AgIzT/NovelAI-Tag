@@ -69,6 +69,7 @@ const siteFonts = process.argv.includes('--site-fonts');
 // 默认读原始模块，改完刷新就生效。--dist 按线上写法用合并后的脚本。
 const useDist = process.argv.includes('--dist');
 const returnsDemo = process.argv.includes('--returns-demo');
+const styleDemo = process.argv.includes('--style-demo');
 // --nsfw-zone：打开社区绘集的 NSFW 区，并把几篇演示作品和返图标成 NSFW（图仍是常规演示图），用来看分区切换和返图折叠。
 const nsfwZone = process.argv.includes('--nsfw-zone');
 // --admin：投稿和反馈改存 D1（和正式站一样），挂上新后台 /admin，机审拨到「自动处理」，
@@ -81,7 +82,7 @@ const mergeDemo = process.argv.includes('--merge-demo');
 const aiDemo = process.argv.includes('--ai-demo');
 // --bound-demo：2026 合订本的三种账号（读者、作者、2027 年才注册），登录后看入站展开和账号概览。
 const boundDemo = process.argv.includes('--bound-demo');
-const adminPreview = aiDemo || feedbackPreview || mergeDemo || process.argv.includes('--admin');
+const adminPreview = styleDemo || aiDemo || feedbackPreview || mergeDemo || process.argv.includes('--admin');
 // --human-check：用 Cloudflare 公开的 Turnstile 测试密钥（永远通过）打开登录前的人机验证，需要能连上 Cloudflare。
 const humanCheck = process.argv.includes('--human-check')
   ? { ACCOUNT_HUMAN_CHECK: 'true', TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET: '1x0000000000000000000000000000000AA' } : {};
@@ -115,7 +116,10 @@ async function localAtlas() {
   const workspace = resolve(site, '..');
   // 工作树一般只拷了 site/data、没有图片缓存：优先用数据和图片都在的那份，都没有图片时再用只有数据的。
   let dataOnly = null;
-  for (const candidate of new Set([workspace, resolve(workspace, '..', 'NovelAI-Tag')])) {
+  const nested = resolve(workspace, '../../..');
+  const roots = [workspace, resolve(workspace, '..', 'NovelAI-Tag')];
+  if (nested.endsWith(sep + 'NovelAI-Tag') && workspace.startsWith(resolve(nested, 'output') + sep)) roots.push(nested);
+  for (const candidate of new Set(roots)) {
     const root = await realpath(candidate).catch(() => null);
     if (!root) continue;
     const mounts = {};
@@ -165,6 +169,8 @@ async function atlasResponse(pathname, method) {
 }
 
 const demoArtistBookId = 'artist_nai5_personal';
+const demo45 = 'artist_nai45_personal';
+const demoRelease = 'r-' + '1'.repeat(20);
 async function seedReference() {
   if (!atlas) return { codexId:demoArtistBookId, entryId:demoArtistBookId + '_demo_a' };
   const artistIndex = await atlasFile(atlas.data, ['artist_index.json']);
@@ -194,6 +200,12 @@ async function seedArtistReturnExamples(env, now) {
   const byId = new Map(book.entries.map(entry => [entry.id, entry]));
   const safeArtist = e => e?.path?.[0] === '单画师词典' && e.rating === 'safe' && !e.nsfw;
   const candidates = book.entries.filter(e => safeArtist(e) && byId.has(e.id));
+  // 词典每次重排后首页未必还有多图样本。固定保留一组可切换来源和图号的真实例图。
+  for (const artist of styles?.artists || []) {
+    const group = [artist.e, ...(artist.x || [])].map(s => byId.get(demoArtistBookId + '_' + s)).filter(safeArtist);
+    const multi = group.find(row => row.images?.length > 1);
+    if (multi && group.length > 1 && !group.includes(candidates[0])) { candidates.splice(1, 0, multi); break; }
+  }
   const counts = [1, 3, 6, 2, 0];
   const examples = [];
   const seen = new Set();
@@ -665,7 +677,6 @@ if (mergeDemo) await seedMultiImageMergeDemo(now);
 if (picksDemo) await seedPicks(now);
 if (boundDemo) await seedBoundDemo();
 if (feedbackPreview) await seedFeedback(now);
-await rebuildCommunity(env);
 const previewMeta = {id:'hub-demo-artist',title:'雨夜光影 · dairi',tags:'artist:dairi, rain, cityscape',
   negative:'lowres',rating:'safe',path:['场景'],image:'demo.jpg',original:'return.png',imageWidth:600,imageHeight:850};
 // 独立预览也提供同一画师的两条例图来源，用真实画师资料布局展示共享返图。
@@ -685,7 +696,122 @@ const data = {
     versions:{n5:{book:'hub_demo',paths:[['场景']],samples:{dairi:['hub-demo-artist','demo.jpg','',0]}}}},
   'tag_zh/core.json':{schema:1,m:{rain:'雨',cityscape:'城市风景',street:'街道',fog:'雾',lowres:'低清'},d:{},a:{},shards:[]},
 };
+// 同一署名的简单返图、整图创作和待人工稿放在一起，便于核对作者页和展示范围。
+const styleExamples = [];
+async function styleAuthor(number, name, ids) {
+  const user = 'style-demo-' + number;
+  const email = user + '@example.com';
+  await env.USER_DB.batch([
+    env.USER_DB.prepare('INSERT INTO users (id, email_hash, email_masked, created_at) VALUES (?, ?, ?, ?)')
+      .bind(user, await emailHash(env, email), maskEmail(email), now - 86400000),
+    env.USER_DB.prepare('INSERT INTO account_numbers (uid, user_id, created_at) VALUES (?, ?, ?)').bind(number, user, now - 86400000),
+    env.USER_DB.prepare('INSERT INTO account_profiles (user_id, display_name, revision) VALUES (?, ?, 1)').bind(user, name),
+  ]);
+  await linkSubmissions(env, ids, user, 'submit');
+}
+
+// 可选的本地常规区对照样本，只接受内嵌的展示图和示例字段。另建演示署名、ID 与媒体键。
+async function seedStylePair(file) {
+  const pair = JSON.parse(await readFile(file, 'utf8'));
+  if (!Array.isArray(pair) || pair.length !== 2) throw Error('多画风提醒需要两篇本地样本');
+  pair.sort((a,b) => a.createdAt - b.createdAt);
+  const ids = [];
+  for (const [i, sample] of pair.entries()) {
+    const id = 'c0de0018-0000-4000-8000-' + String(i + 1).padStart(12, '0');
+    const { source, series } = sample;
+    if (sample.nsfw || !Array.isArray(sample.images) || !sample.images.length || sample.images.length > 25
+      || !/^[0-9a-f]{32}$/.test(series) || ![demoArtistBookId, demo45].includes(source.codexId)) throw Error('多画风样本无效');
+    const images = [];
+    for (const [index, pic] of sample.images.entries()) {
+      const bytes = Buffer.from(pic.data, 'base64');
+      if (bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WEBP') throw Error('演示图需为 WebP');
+      const key = 'community/img/' + id + '/' + (index + 1) + '.webp';
+      await env.STRINGS_BUCKET.put(key, bytes, { httpMetadata: { contentType: 'image/webp' } });
+      images.push({ key, width: pic.width, height: pic.height });
+    }
+    const at = now - 3600000 + sample.createdAt - pair.at(-1).createdAt;
+    const moderation = { decision: 'approve', applied: 'approve', mode: 'enforce', checkedAt: at,
+      styleReview: { refEntry: source, series, matched: true }, reasons: [],
+      images: images.map((_, index) => ({index, outcome:'approve'})) };
+    const record = { id, title: sample.title, accountByline: true, prompt: sample.prompt, characterPrompts: sample.characterPrompts,
+      images, category: ['画风'], createdAt: at, updatedAt: at, reviewedAt: at, firstPublishedAt: at, publishedAt: at,
+      moderation, comment: '本机复核样本，使用演示账号。' };
+    await writeRecord(env, 'community', id, null, { status: 'approved', record });
+    ids.push(id);
+  }
+  await styleAuthor(10086, '对照演示', ids);
+}
+if (styleDemo) {
+  const pairArg = process.argv.indexOf('--style-pair');
+  if (pairArg >= 0) await seedStylePair(process.argv[pairArg + 1]);
+  const linked = [];
+  env.ATLAS_DATA_BUCKET = new MemoryR2();
+  await env.ATLAS_DATA_BUCKET.put('data/current.json', JSON.stringify({ release: demoRelease }));
+  // 可选的本地发布索引只装入内存，试投和直接批准也能走真实的原配方核对。目录不作静态挂载。
+  const indexArg = process.argv.indexOf('--style-index');
+  if (indexArg >= 0) {
+    const root = await realpath(process.argv[indexArg + 1]);
+    for (const key of '0123456789abcdef') {
+      const file = await atlasFile(root, [key + '.json']);
+      if (!file) throw Error('本机画风索引缺少 ' + key + '.json');
+      await env.ATLAS_DATA_BUCKET.put('data/releases/' + demoRelease + '/style_returns/' + key + '.json', await readFile(file.file));
+    }
+    console.log('已载入本机画风索引，可以试投原配方。');
+  }
+  if (!atlas) {
+    const meta = { ...demoArtistBook, id: demo45, title: 'V4.5 画师词典（演示）' };
+    data['codexes.json'].push(meta);
+    data[demo45 + '.json'] = { ...meta, entries: [{ ...demoSpecimens[0], id: 'demo45_sample', tags: 'artist:spring', title: 'spring' }] };
+    for (const id of [demoArtistBookId, demo45]) {
+      data[id + '.json'].entries.push({ ...demoSpecimens[1], id: id + '_group', path: ['画风组词典'], title: '雨夜画风',
+        tags: '1.2::artist:dairi::, 0.7::artist:spring::' });
+    }
+  }
+  for (const book of [demoArtistBookId, demo45]) {
+    const raw = await (await staticResponse('/data/' + book + '.json')).json();
+    const rows = raw.entries || [];
+    for (const kind of ['单画师词典', '画风组词典']) {
+      const entry = rows.find(row => row.path?.[0] === kind && row.tags && row.image &&
+        (!row.rating || row.rating === 'safe') && !row.nsfw && !row.level && !row.path.some(p => /nsfw|r18|重口/i.test(p)));
+      if (!entry) continue;
+      const refEntry = { codexId: book, entryId: entry.id, title: entry.title };
+      const name = (book === demo45 ? 'V4.5 ' : 'V5 ') + (kind === '单画师词典' ? '单画师' : '画风串');
+      styleExamples.push({ name, refEntry });
+      const image = await staticResponse('/images/' + (entry.assetCodexId || book) + '/' + entry.image);
+      const bytes = image.ok ? new Uint8Array(await image.arrayBuffer()) : png;
+      const i = styleExamples.length;
+      const original = i === 1 || i === 4;
+      const held = i === 4;
+      const source = i !== 2;
+      const status = held ? 'pending' : 'approved';
+      const id = 'c0de0008-0000-4000-8000-' + String(i).padStart(12, '0');
+      const key = 'community/img/' + id + '/1' + extname(entry.image);
+      await env.STRINGS_BUCKET.put(key, bytes, { httpMetadata: { contentType: image.headers.get('content-type') || 'image/png' } });
+      const at = now - i * 60000;
+      const level = ['沿用原串', '简单动作', '场景创作', '待人工确认'][i - 1];
+      const moderation = { decision: held ? 'hold' : 'approve', mode: 'enforce', checkedAt: at,
+        ...(!original && {styleReview: { refEntry, matched: !source, series: String(i).repeat(32) }}),
+        reasons: [held ? '没有可核验的参数' : '本机演示'],
+        images: [{ index: 0, outcome: i === 4 ? 'hold' : 'approve', flags: i === 4 ? ['artist_only'] : [] }],
+        ...(held ? {} : { applied: 'approve' }) };
+      const record = { id, title: name + ' · ' + level, accountByline: true, model: book === demo45 ? 'NAI v4.5' : 'NAI v5',
+        prompt: entry.tags + ['', ', smiling', ', night, rain, neon lights, cityscape, reflection in a puddle', ''][i - 1],
+        comment: '本机模拟展示范围，配图取自法典。', category: ['画风'], ...(source && {refEntry}), moderation, createdAt: at, updatedAt: at,
+        images: [{ key, width: entry.imageWidth, height: entry.imageHeight }],
+        ...(original && { styleOriginal: refEntry }), ...(!held && { firstPublishedAt: at, publishedAt: at, returnOnly: original }) };
+      await writeRecord(env, 'community', id, null, { status, record });
+      linked.push(id);
+    }
+  }
+  await styleAuthor(10085, '返图演示', linked);
+}
+await rebuildCommunity(env);
 async function staticResponse(path, method = 'GET') {
+  if (styleDemo && path.startsWith('/data/releases/' + demoRelease + '/')) {
+    const res = await staticResponse('/data/' + path.split('/').at(-1), method);
+    res.headers.set('x-atlas-data-release', demoRelease);
+    return res;
+  }
   if (atlas) {
     const local = await atlasResponse(path, method);
     if (local) return local;
@@ -694,6 +820,7 @@ async function staticResponse(path, method = 'GET') {
   if (path === '/demo/return.png' || path === '/originals/hub_demo/return.png' || path === '/originals/'+demoArtistBookId+'/return.png') return new Response(png,{headers:{'content-type':'image/png'}});
   if (path === '/images/hub_demo/demo.jpg' || path === '/images/'+demoArtistBookId+'/demo-a.jpg') return new Response(localPhotos[0].bytes,{headers:{'content-type':localPhotos[0].type}});
   if (path === '/images/'+demoArtistBookId+'/demo-b.jpg') return new Response(localPhotos[1].bytes,{headers:{'content-type':localPhotos[1].type}});
+  if (styleDemo && path.startsWith('/images/' + demo45 + '/')) return new Response(png, { headers:{'content-type':'image/png'} });
   if (path.startsWith('/data/')) return Response.json(data[path.slice(6)] ?? {});
   if (path === '/') path='/index.html';
   if (path === '/strings') path='/strings.html';
@@ -802,7 +929,9 @@ server.listen(port,host,()=>{
   if (adminPreview && !feedbackPreview) console.log('新后台 '+base+'/admin#ai    演示口令 '+adminToken);
   console.log('主站 '+base+'/    共创 '+base+'/?c=community\n审核 '+base+'/review.html    演示口令 '+adminToken+'\n两角色测试原图 '+base+'/demo/return.png\n登录可用 demo@example.com，验证码显示在本窗口。关闭窗口即清空本次账号、收藏与试投数据。');
   if (boundDemo) console.log('合订本入站效果 '+Object.keys(boundRoles).map(role => base+'/demo/bound/'+role).join('  '));
-  const startUrl = base + (aiDemo ? '/admin#models' : picksDemo ? '/admin#plaza' : feedbackPreview ? '/admin#feedback' : '/?c=community');
+  for (const { name, refEntry } of styleExamples) console.log(name, base + '/?' + new URLSearchParams({ c:refEntry.codexId, entry: refEntry.entryId }));
+  const startUrl = base + (styleDemo ? '/admin#review' : aiDemo ? '/admin#models' : picksDemo ? '/admin#plaza' : feedbackPreview ? '/admin#feedback' : '/?c=community');
+  if (styleDemo) console.log('多画风提醒演示 ' + startUrl + '  口令 ' + adminToken + '。打开「投稿审核 → 多画风」。');
   if (returnsDemo) console.log('\n返图演示 · 拖入测试图触发询问 → ' + base + '/demo/garden.png\n点开《冬日小镇》可看返图，详情底部还有使用相同提示词的作品。');
   if (feedbackPreview || aiDemo) console.log('\n管理后台（仅本机演示，关闭窗口即清空） ' + startUrl + '\n演示口令：' + adminToken);
   if (process.argv.includes('--open') && process.platform === 'win32') {

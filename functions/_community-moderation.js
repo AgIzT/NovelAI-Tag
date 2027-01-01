@@ -249,6 +249,9 @@ export function moderationItem(found, digest, duplicateImages = []) {
     negative: record.negative || '',
     characterPrompts: record.characterPrompts || [],
     perImagePrompts: record.perImagePrompts === true,
+    ...(record.refEntry && { refEntry: { codexId: record.refEntry.codexId, entryId: record.refEntry.entryId } }),
+    ...(record.returnSourceIds?.length && { hasWorkSource: true }),
+    ...(record.model && { model: record.model }),
     createdAt: Number(record.createdAt || 0),
     ...(record.nsfw && { nsfw: true }),
     images: (record.images || []).map((image, index) => ({

@@ -242,6 +242,7 @@
     "compose / 请确认新图片的授权": "3748e83ce26c98cb259c",
     "compose / 账号署名公开并附创作者主页": "e84f06be5f7ca0b03b24",
     "compose / ，或确认作品适合常规区后手动切换。": "fa38084e773732d8e8cc",
+    "mine / 已公开 · 仅作返图": "07a7ba2f330be2a32003",
     "mine / AI 机审后自动公开、退回，或转人工审核。": "6aa5c25443622cc72235",
     "mine / 从列表移除后无法恢复。": "fd976938466b88930c4f",
     "mine / 修改已更新或处理，请刷新后重新确认": "e8a50021de1ff8752330",
@@ -499,6 +500,7 @@
     "site/assets/app/community-hub.js": [
       "159d44c0cbac6f71ccbf",
       "687fc2703263da339200",
+      "87d3ea570cd25b4c771f",
       "ad0e91b0a9feaeefbcb3",
       "d273e35d131c19998709",
       "da8648ab042452b79e55"

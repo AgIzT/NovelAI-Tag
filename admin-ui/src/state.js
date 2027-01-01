@@ -23,7 +23,7 @@ export const PAGE_SIZE = 60;
 
 const initialState = () => ({
   page: 'overview', reviewTab: 'pending', reviewMode: 'grid', cursor: 0, imgIndex: 0, rejectOpen: false, rejectReason: '',
-  filter: { cat: '', nsfw: '', mod: '' }, selected: new Set(), drawerId: null, drawerDraft: null,
+  filter: { cat: '', nsfw: '', mod: '', display: '' }, selected: new Set(), drawerId: null, drawerDraft: null,
   fbTab: 'pending', fbId: null, fbDraft: null, accountQ: '', accountUid: '', accountMiss: '',
   queue: [],
   plaza: { flag: '', sort: 'published', nsfw: '', category: '', original: '', q: '', offset: 0 },
@@ -34,6 +34,7 @@ const initialState = () => ({
 const initialData = () => ({
   overview: null, modelManager: null, zh: null,
   items: new Map(),       // 投稿 id → 最新一份后台条目
+  styles: { groups: [], shown: [], total: 0, loading: false, loaded: false, error: '' },
   lists: new Map(),       // 列表键 → { ids, total, nextOffset, loading, error }
   ai: new Map(),          // 机审结果「分组|时间」→ { ids, total, counts, nextOffset, loading, error }
   amendments: { items: [], loaded: false, loading: false, error: '', saving: 0, revision: 0 },
@@ -69,7 +70,7 @@ export function putItems(items) {
 }
 
 export function listKey(tab = S.reviewTab, filter = S.filter) {
-  return [tab, filter.cat, filter.nsfw, tab === 'pending' ? filter.mod : ''].join('|');
+  return [tab, filter.cat, filter.nsfw, tab === 'pending' ? filter.mod : tab === 'approved' ? filter.display : ''].join('|');
 }
 
 // 某个列表当前该显示的条目：已取来的 id 里，状态仍是这个分组的（点完通过就从待审里消失）。
@@ -82,6 +83,7 @@ export function listItems(tab = S.reviewTab) {
 export function matchesFilter(item, tab, filter = S.filter) {
   if (filter.cat && catOf(item) !== filter.cat) return false;
   if (filter.nsfw && (filter.nsfw === 'nsfw') !== !!item.nsfw) return false;
+  if (tab === 'approved' && filter.display && (filter.display === 'returnOnly') !== !!item.returnOnly) return false;
   if (tab === 'pending' && filter.mod) {
     const decision = item.moderation?.decision || '';
     if (filter.mod === 'none' ? decision : decision !== filter.mod) return false;

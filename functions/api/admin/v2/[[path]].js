@@ -9,13 +9,14 @@ import { storeMode } from '../../../_store.js';
 import { adminModels } from '../../../_ai-models.js';
 import { adminTranslations } from '../../../_zh-words.js';
 import { adminFeedbackList } from '../../../_feedback-list.js';
+import { styleReviewIndex } from '../../../_admin-style-reviews.js';
 import { moderationStatus, countRelayFailedHolds, requestModerationRerun, MODERATION_NSFW_PROTOCOL } from '../../../_community-moderation.js';
 import { invalidateCommunityPublicCache, readNsfwZoneSettings, writeNsfwZoneSettings } from '../../../_community-hub.js';
 import { COMMUNITY_MUTATIONS, runCommunityMutation, setModerationMode, rebuildPublicList, reviewVersion } from '../../../_admin-community.js';
 import { readAdminReturnSources, editAdminReturnSources } from '../../../_admin-return-sources.js';
 import { logOp as writeOp, listOps } from '../../../_admin-ops.js';
 import {
-  overview, listFilters, listSubmissions, readSubmission, readReviewResults, search, accountDetail, listAccounts, linkCandidates, linkToAccount, unlinkFromAccount,
+  overview, listFilters, listSubmissions, readSubmission, readReviewResults, readStyleReviewItems, search, accountDetail, listAccounts, linkCandidates, linkToAccount, unlinkFromAccount,
   decorate, feedbackTabCounts, topicSummary, listAmendments, aiResultFilters, listAiResults, uidStatus, changeUid, publicSyncSummary,
 } from '../../../_admin-v2.js';
 import { decideAmendment, readAmendmentSettings, writeAmendmentSettings } from '../../../_community-amendment.js';
@@ -49,6 +50,10 @@ export async function onRequestGet(context) {
     if (route === 'models') return await aiResponse(adminModels(env,route,null,params));
     if (route === 'translations' || route === 'translations/words') return await aiResponse(adminTranslations(env,route,null,params));
     if (route === 'overview') return json({ ok: true, ...await overview(env), generatedAt: Date.now() });
+    if (route === 'style-reviews') {
+      const data = params.has('ids') ? await readStyleReviewItems(env, params.get('ids').split(',')) : await styleReviewIndex(env);
+      return json({ ok: true, ...data });
+    }
     if (route === 'submissions') {
       const filters = listFilters(params);
       if (filters.error) return err(filters.error);

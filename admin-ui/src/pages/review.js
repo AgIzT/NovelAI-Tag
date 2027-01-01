@@ -6,7 +6,8 @@ import { pendingSaves, protectRead, writeRevision } from '../queue.js';
 import { bus } from '../bus.js';
 import * as drawer from './drawer.js';
 import * as mergeDialog from './merge-dialog.js';
-import { runItemAction, runEdit, runBatch, actionName, readyToReview } from './parts.js';
+import { runItemAction, runEdit, runBatch, actionName, readyToReview, styleTarget, chooseDisplay, originalStyle } from './parts.js';
+import { loadStyleReviews } from './style-reviews.js';
 import { loadAmendments } from './amendments.js';
 
 const BATCH_LIMIT = 100;
@@ -29,10 +30,12 @@ export function cancelOpen() {
 
 export async function loadList({ more = false, focusId } = {}) {
   const tab = S.reviewTab;
-  if (more && (currentList()?.nextOffset == null || currentList()?.loading || pendingSaves())) return;
+  if (more && (pendingSaves() || (tab === 'styles' ? D.styles.loading :
+    currentList()?.nextOffset == null || currentList()?.loading))) return;
   cancelList();
   request = new AbortController();
   const { signal } = request;
+  if (tab === 'styles') return loadStyleReviews(signal, { more });
   if (tab === 'amend') return loadAmendments(signal);
   const filter = S.filter;
   if (!currentList()) D.lists.set(listKey(), { ids: [], total: 0, nextOffset: null, loaded: false });
@@ -47,7 +50,7 @@ export async function loadList({ more = false, focusId } = {}) {
   const offset = retained.length;
   try {
     const data = await v2('submissions', { status: tab, category: filter.cat, nsfw: filter.nsfw,
-      moderation: tab === 'pending' ? filter.mod : '', limit: PAGE_SIZE, offset }, { signal });
+      moderation: tab === 'pending' ? filter.mod : '', flag: tab === 'approved' ? filter.display : '', limit: PAGE_SIZE, offset }, { signal });
     if (signal.aborted) return;
     putItems(data.items.filter(item => !changed(item.id)));
     Object.assign(D.duplicates, data.duplicates || {});
@@ -73,7 +76,7 @@ function resetPosition() {
 
 // 从总览按计数进入分组，清除上一次审核的筛选、选择和未提交的退回理由。
 export function openReviewTab(tab) {
-  S.filter = { cat: '', nsfw: '', mod: '' };
+  S.filter = { cat: '', nsfw: '', mod: '', display: '' };
   S.reviewTab = tab;
   S.reviewMode = 'grid';
   resetPosition();
@@ -128,7 +131,7 @@ export async function openSub(id) {
     return;
   }
   S.reviewTab = item.status;
-  S.filter = { cat: '', nsfw: '', mod: '' };
+  S.filter = { cat: '', nsfw: '', mod: '', display: '' };
   resetPosition();
   if (item.status === 'pending') {
     drawer.close();
@@ -160,7 +163,10 @@ export function decide(action) {
   if (action === 'reject' && !S.rejectOpen) { S.rejectOpen = true; S.rejectReason = ''; return; }
   const reason = action === 'reject' ? S.rejectReason.trim() : '';
   if (action === 'reject' && !reason) return toast('选择或填写退回原因');
-  const label = runItemAction(s, action, { reason });
+  if (action === 'return' && !styleTarget(s)) return;
+  const label = action === 'return' || (action === 'approve' && styleTarget(s) && !s.returnOnly)
+    ? chooseDisplay(s, action === 'return' || originalStyle(s))
+    : runItemAction(s, action, { reason });
   if (!label) return;
   cancelReject();
   S.imgIndex = 0;
@@ -193,6 +199,7 @@ export function batchDo(action, category = '') {
 
 const keys = { a: 'approve', f: 'feature', n: 'nsfw', r: 'reject' };
 function key(event, k) {
+  if (S.reviewTab === 'styles') return;
   if (event.ctrlKey || event.metaKey) {
     if (k === 'a' && !isFocus() && S.reviewTab !== 'amend') {
       event.preventDefault();

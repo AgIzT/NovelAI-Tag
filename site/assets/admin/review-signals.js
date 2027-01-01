@@ -4,6 +4,7 @@ import { moderationSignals } from './moderation.js';
 export function reviewSignals(item) {
   const images = Array.isArray(item.images) ? item.images : [];
   const badges = moderationSignals(item);
+  if (item.styleOriginal) badges.push({text:'站内原配方 · 仅作返图', tone:''});
   const verified = images.filter(image => image.params?.verified).length;
   if (verified) badges.push({text:'已验证原图参数 ' + verified + '/' + images.length, tone:'green'});
   if (images.some(image => image.params && !image.params.verified && !image.params.tampered)) badges.push({text:'原图参数待复检',tone:''});

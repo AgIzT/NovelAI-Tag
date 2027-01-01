@@ -30,8 +30,11 @@ const env = {
 
 async function mutate(action, fields = {}) {
   const expectedReviewVersion = ['approve', 'publish'].includes(action) ? reviewVersion(await findCommunityRecord(env, id)) : undefined;
+  // 后台审批可核对纯画师词典。实时列表与分享仍用上方禁止读取静态数据的绑定。
+  const styles = new MemoryR2();
+  await styles.put('data/current.json', JSON.stringify({ release: 'r-' + '1'.repeat(20) }));
   const response = await adminPost({
-    env,
+    env: { ...env, ATLAS_DATA_BUCKET: styles },
     params: { path: [action] },
     request: new Request(`${origin}/api/admin/community/${action}`, {
       method: 'POST',

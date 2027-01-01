@@ -6,7 +6,9 @@ import { SqliteD1, readMigrations, readMigrationsFrom } from './sqlite-d1-test-h
 import { MemoryR2 } from './memory-r2-test-harness.mjs';
 import { storeDb } from './store-test-env.mjs';
 import { freezeClock, restoreClock, makeAccountEnv, signInAs, now } from './account-test-harness.mjs';
-import { importStatements } from '../functions/_store.js';
+import { importStatements, readRecord } from '../functions/_store.js';
+import { writeModerationSettings, moderationDigest } from '../functions/_community-moderation.js';
+import { onRequestPost as receiveModeration } from '../functions/api/moderate/community/[[path]].js';
 import { linkSubmissions } from '../functions/_account-submissions.js';
 import { onRequestGet as v2Get, onRequestPost as v2Post } from '../functions/api/admin/v2/[[path]].js';
 
@@ -577,6 +579,95 @@ try {
     await change([id('pick0'), id('pick1')], false);
     assert.deepEqual((await gallery('sort=published&flag=unfeatured', target)).items.map(s => s.id), [id('pick1'), id('pick0')]);
     assert.match((await ok('GET', 'ops', { target })).items[0].summary, /取消精选 2 篇投稿/);
+  }
+  // 机审即使遇到同作者、不同时期、同一份新增词，也直接按原判公开。提醒页只读。
+  {
+    const token = 'test-judge-'.padEnd(43, 'x'), release = 'r-' + 'f'.repeat(20);
+    const target = { ...env, COMMUNITY_DB: storeDb('d1', EXTRA), STRINGS_BUCKET: new MemoryR2(),
+      ATLAS_DATA_BUCKET: new MemoryR2(), COMMUNITY_MODERATOR_TOKEN: token };
+    await target.ATLAS_DATA_BUCKET.put('data/current.json', JSON.stringify({ release }));
+    await writeModerationSettings(target.STRINGS_BUCKET,'enforce');
+    const user = (await signInAs(target, 'compare@example.com')).userId;
+    const other = (await signInAs(target, 'contrast@example.com')).userId;
+    const ref = entryId => ({ codexId: 'artist_nai5_personal', entryId });
+    const series = 'a'.repeat(32);
+    const add = async (key, minutes, source, status = 'approved', changes = {}, account = user) => {
+      const value = id('style-' + key);
+      const createdAt = now() - minutes * 60000;
+      const record = { id: value, title: key, status, createdAt, updatedAt: now(), accountByline: !!account,
+        prompt: 'artist:' + source + ', standing', category: ['画风'], images: [{ key: 'community/img/' + value + '/0.webp' }],
+        ...(status === 'approved' && { publishedAt: createdAt, firstPublishedAt: createdAt,
+          moderation: { decision: 'approve', applied: 'approve', styleReview: { refEntry: ref(source), matched: true, series } } }),
+        ...changes };
+      await target.COMMUNITY_DB.batch(importStatements(target, 'community', { id: value, status, revision: 1, record }));
+      if (account) await linkSubmissions(target, [value], account, 'submit');
+      return value;
+    };
+    const route = 'style-reviews';
+    const list = async () => (await ok('GET', route, { target })).groups;
+    const approve = async (value,source) => {
+      const found=await readRecord(target,'community',value);
+      const result = {id:value,revision:found.revision,digest:await moderationDigest(found.record),decision:'approve',
+        images:[{index:0,outcome:'approve',styleUse:'simple'}],styleSeries:series,styleRef:ref(source),styleRelease:release};
+      const request=new Request('https://admin.example.test/api/moderate/community',{ method:'POST',
+        headers:{authorization:'Bearer '+token,'content-type':'application/json','x-moderation-protocol':'3'},
+        body:JSON.stringify({results:[result]}) });
+      const response=await (await receiveModeration({env:target,request,params:{path:[]}})).json();
+      assert.equal(response.results[0].applied,'approve',JSON.stringify(response));
+      const saved=await readRecord(target,'community',value);
+      assert.equal(saved.status,'approved');
+      assert.ok(!saved.record.returnOnly && !saved.record.refEntry && !saved.record.moderation.styleReview.awaitingDisplay);
+      assert.equal(saved.record.moderation.styleReview.series,series);
+    };
+    const first = await add('one', 90*1440, '192', 'pending');
+    const second = await add('two', 2, '182', 'pending');
+    const elsewhere = [
+      await add('other author', 2, '100', 'approved', {}, other),
+      await add('other zone', 2, '101', 'approved', { nsfw:true }),
+      await add('anon', 2, '102', 'approved', { anonymous:true }),
+      await add('anonymized', 2, '103', 'approved', { anonymizedAt:now() }),
+      await add('unclaimed', 2, '104', 'approved', { submitter:'test' }, null),
+      await add('return only', 2, '105', 'approved', { returnOnly:true,refEntry:ref('105') }),
+      await add('pure', 2, '106', 'approved', { styleOriginal:ref('106') }),
+      await add('withdrawn', 2, '107', 'approved', { withdrawnAt:now() }),
+      await add('same moment', 2, '108', 'approved', { moderation:{styleReview:{refEntry:ref('108'),series:'b'.repeat(32),matched:true}} }),
+      await add('old without series', 2, '109', 'approved', { moderation:null,refEntry:ref('109') }),
+      await add('work source', 2, '110', 'approved', { returnSourceIds:[first] }),
+      await add('another origin', 2, '111', 'approved', { refEntry:ref('not-the-same') }),
+      await add('hidden', 2, '112', 'hidden'), await add('rejected', 2, '113', 'rejected'),
+    ];
+    assert.equal((await call('GET',route,{target,token:''})).status,401);
+    assert.equal((await call('GET',route,{target,query:'ids=bad'})).status,400);
+    assert.deepEqual(await list(),[]);
+    await approve(first,'192');
+    assert.deepEqual(await list(),[],'待审、已转返图和其它身份不能触发提醒');
+    await approve(second,'182');
+    const groups=await list();
+    assert.deepEqual(groups.map(group=>group.ids),[[first,second]]);
+    assert.equal(groups[0].styles,2);
+    assert.equal(JSON.stringify(groups).includes(user),false);
+    assert.equal(JSON.stringify(groups).includes(series),false);
+    assert.ok(elsewhere.every(id=>!groups[0].ids.includes(id)));
+    const detail=await ok('GET',route,{target,query:'ids='+[first,second,elsewhere[5],elsewhere[6],elsewhere[7]].join(',')});
+    assert.equal(detail.items.length,2);
+    assert.ok(detail.items.every(row=>row.status==='approved' && row.authorUid===detail.items[0].authorUid));
+    const live = detail.items.find(s=>s.id===first);
+    const edits={refEntry:ref('192'),returnOnly:true};
+    const change=()=>call('POST','submissions/update',{target,body:{id:first,status:'approved',expectedReviewVersion:live.reviewVersion,edits}});
+    const picked=await change();
+    assert.equal(picked.status,200);
+    assert.equal(picked.body.item.matchedStyle,true);
+    assert.equal((await change()).status,409);
+    assert.deepEqual(await list(),[],'只剩一种画风，移除提醒');
+    const saved=await readRecord(target,'community',second);
+    assert.equal(saved.revision,2,'同组另一篇只收到机审通过，没有额外写入');
+    assert.equal(saved.record.returnOnly,undefined);
+    const third=await add('same style',1,'182');
+    assert.deepEqual(await list(),[],'同一画风不提醒');
+    const fourth=await add('more',0,'284');
+    assert.deepEqual((await list())[0].ids,[second,third,fourth]);
+    await target.USER_DB.prepare("UPDATE submission_owners SET catalog = 'preview' WHERE submission_id = ?").bind(fourth).run();
+    assert.deepEqual(await list(),[],'预览与正式库归属不能混用');
   }
   console.log('admin v2 backend: PASS');
 } finally {

@@ -1,18 +1,25 @@
 <script setup>
-import { computed, watch } from 'vue';
+import { computed, watch, onMounted, onUnmounted } from 'vue';
 import { S, D, CATS, STATUS, listItems } from '../state.js';
 import { pendingSaves } from '../queue.js';
 import { currentList, isFocus, cancelReject, loadList, switchTab, switchMode } from './review.js';
 import Amendments from './Amendments.vue';
+import ReviewStyles from './ReviewStyles.vue';
+import { loadStyleCount, styleAlertCount } from './style-reviews.js';
 import ReviewGrid from './ReviewGrid.vue';
 import ReviewFocus from './ReviewFocus.vue';
 import Icon from '../shared/Icon.vue';
 import { bus } from '../bus.js';
 
 const tabs = Object.entries(STATUS);
-tabs.splice(1, 0, ['amend', '修改']);
-const counts = computed(() => ({ ...D.overview?.submissions.counts, amend: D.overview?.submissions.amendments || '' }));
+tabs.splice(1, 0, ['styles', '多画风'], ['amend', '修改']);
+const counts = computed(() => ({ ...D.overview?.submissions.counts, amend: D.overview?.submissions.amendments || '',
+  styles: styleAlertCount() || '' }));
+const indicator = new AbortController();
+onMounted(() => { if (S.reviewTab !== 'styles') loadStyleCount(indicator.signal); });
+onUnmounted(() => indicator.abort());
 const amending = computed(() => S.reviewTab === 'amend');
+const comparing = computed(() => S.reviewTab === 'styles');
 const focus = computed(isFocus);
 const list = computed(() => amending.value ? D.amendments : currentList());
 const items = computed(() => amending.value ? D.amendments.items : listItems());
@@ -47,11 +54,15 @@ watch(() => focus.value && items.value.length > 0 && S.cursor >= items.value.len
   <div class="toolbar review-toolbar">
     <div class="tabs" role="group" aria-label="审核分组">
       <button v-for="[key, label] in tabs" :key="key" class="tab" :data-rtab="key" :class="{on: key === S.reviewTab}"
-              :aria-pressed="key === S.reviewTab" @click="switchTab(key)">{{ label }}<b>{{ counts[key] }}</b></button>
+              :aria-pressed="key === S.reviewTab" @click="switchTab(key)">{{ label }}<b v-if="key !== 'styles' || counts.styles"
+                :class="{'style-badge': key === 'styles'}">{{ counts[key] }}</b></button>
     </div>
-    <template v-if="!amending">
+    <template v-if="!amending && !comparing">
       <span class="grow"></span>
       <button v-if="S.reviewTab === 'approved'" class="btn ui-press" @click="bus.go('plaza')"><Icon name="star" />精选管理</button>
+      <select v-if="S.reviewTab === 'approved'" class="select" data-filter="display" aria-label="展示范围" v-model="S.filter.display" @change="switchTab(S.reviewTab)">
+        <option value="">全部展示范围</option><option value="gallery">在绘集展示</option><option value="returnOnly">仅作返图</option>
+      </select>
       <select class="select" data-filter="cat" aria-label="分类" v-model="S.filter.cat" @change="switchTab(S.reviewTab)">
         <option value="">全部分类</option><option v-for="cat in CATS" :key="cat">{{ cat }}</option>
       </select>
@@ -71,7 +82,8 @@ watch(() => focus.value && items.value.length > 0 && S.cursor >= items.value.len
     </template>
   </div>
   <div id="reviewBody">
-    <div v-if="list?.error && !list.moreError" class="card empty" role="alert">
+    <ReviewStyles v-if="comparing" />
+    <div v-else-if="list?.error && !list.moreError" class="card empty" role="alert">
       投稿没有读出来：{{ list.error }}
       <div class="more"><button class="btn" data-act="list-reload" @click="loadList()">重新读取</button></div>
     </div>

@@ -123,7 +123,7 @@ export async function nsfwZoneEnabled(env, now = Date.now()) {
 }
 
 export function compactActivity(entries, now = Date.now()) {
-  return entries.filter(entry => entry && (!entry.status || entry.status === 'approved') && safeForActivity(entry)
+  return entries.filter(entry => entry && !entry.returnOnly && (!entry.status || entry.status === 'approved') && safeForActivity(entry)
       && entry.firstPublishedAt > now - 7 * 86400000 && entry.firstPublishedAt <= now)
     .map(entry => [entry.firstPublishedAt]);
 }

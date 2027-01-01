@@ -2,6 +2,7 @@
 
 """分享索引的分级断言：门控词条默认不出卡；开关打开时只借出词条名，别的字段一个都不许漏。"""
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -11,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build_share_index as bsi  # noqa: E402
+from style_return_index import BOOKS, style_shards  # noqa: E402
 
 
 MEDIA = {"baseUrl": "https://assets.example.com", "imagePrefix": "images"}
@@ -32,6 +34,33 @@ def entry(entry_id, title, **extra):
         "assetRev": "abc",
         **extra,
     }
+
+
+class StyleReturnIndex(unittest.TestCase):
+    def test_exact_variants_ratings_and_minimal_fields(self):
+        def row(key, tags, path="单画师词典", **kw):
+            return entry(key, "不输出的词条名", path=[path], tags=tags, **kw)
+
+        rows = [
+            row("one", "<artist>Artist: A_B</artist>, masterpiece, very aesthetic, no text",
+                images=[{"rawTag": "artist:a b"}, {"rawTag": "artist:variant"}]),
+            row("two", "1.2::artist:c::, artist:b", "画风组词典", rating="r18"),
+            row("blocked", "artist:hidden", rating="r18g"),
+            row("invalid", "artist:invalid", rating="unknown"),
+            row("outside", "artist:outside", "另一类"),
+            row("empty", ""),
+        ]
+        data = style_shards({cid + ".json": {"id": cid, "entries": rows} for cid in BOOKS})
+        self.assertEqual(len(data), 16)
+        values = {key: refs for path, shard in data.items() for key, refs in shard.items()
+                  if path == f"style_returns/{key[0]}.json"}
+        digest = lambda tokens: hashlib.sha256(json.dumps(tokens, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(values, {
+            digest(["artist:a b"]): [[0, "one", 0], [1, "one", 0]],
+            digest(["artist:variant"]): [[0, "one", 0], [1, "one", 0]],
+            digest(["1.2::artist:c::", "artist:b"]): [[0, "two", 1], [1, "two", 1]],
+        })
+        self.assertEqual(sum(map(len, data.values())), len(values))
 
 
 class ShareIndexGrading(unittest.TestCase):

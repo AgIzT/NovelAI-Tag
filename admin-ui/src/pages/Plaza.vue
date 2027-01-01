@@ -149,6 +149,7 @@ onBeforeUnmount(() => clearTimeout(timer));
           <PickButton :item="s" />
         </div>
         <button class="art-title" :data-open="s.id" :title="s.title + ' · 编辑投稿'" @click="edit(s.id)">
+          <span v-if="s.returnOnly" class="chip">仅作返图</span>
           <PickOriginal :item="s" />{{ s.title || '未命名作品' }}
         </button>
         <div class="art-meta">

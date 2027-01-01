@@ -340,7 +340,7 @@ function Ze(e, t, n, r) {
 		canManage: a !== "withdrawn" && a !== "merged",
 		canEdit: a === "pending" || a === "approved" || a === "rejected",
 		editLabel: V(a === "rejected" ? "修改投稿" : "编辑投稿"),
-		label: We(a, i) || i?.error || V("查询中…"),
+		label: a === "approved" && (i?.returnOnly ?? o?.returnOnly) ? V("已公开 · 仅作返图") : We(a, i) || i?.error || V("查询中…"),
 		note: Ye(e, i, a, r)
 	};
 }

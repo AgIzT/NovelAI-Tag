@@ -14,6 +14,7 @@ import { ACCOUNT_COOKIE, accountDeleting, accountDeletionMode, accountsReady, co
   serverError, sessionHeaders } from '../_account.js';
 import { notifyCommunitySubmission } from '../_community-notify.js';
 import { canonicalKey } from '../_record-store.js';
+import { checkOriginalStyle } from '../_style-original.js';
 import { countPending, readRecord, requireWritable, writeRecord } from '../_store.js';
 import { sniffImageKind, readPngSize, extractTextParams } from '../_params_core.js';
 import { applyParams, invalidRoles } from '../_submission_image_fields.js';
@@ -347,6 +348,8 @@ export async function onRequestPost(context) {
     } catch { return err('暂时无法确认参考作品，请稍后重试', 503); }
     setReturnSources(record, returnSourceIds, record.createdAt);
   }
+  try { await checkOriginalStyle(env, record); }
+  catch (error) { return err(error.message, error.status || 503); }
   if (new TextEncoder().encode(JSON.stringify(record)).length > MAX_RECORD_BYTES) return err(TOO_LONG, 413);
 
   // 每日篇数放在所有校验之后：填错被退回的那次不算数，只有真要落库的投稿才计次。

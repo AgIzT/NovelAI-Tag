@@ -1,5 +1,6 @@
 export const COMMUNITY_CATEGORIES = Object.freeze(['整图分享', '画风', '构图动作', '场景氛围', '服装穿搭']);
 export const DEFAULT_COMMUNITY_CATEGORY = '整图分享';
+export const STYLE_RETURN_BOOKS = Object.freeze(['artist_nai5_personal', 'artist_nai45_personal']);
 export const COMMUNITY_PRESET_TAGS = Object.freeze(['同人二创', '纯画师串', '海报分格', '玩梗趣图', '美食静物', 'OC人设']);
 // 历史投稿既有数字也有字符串 ID；公开列表、收藏与互动都按同一文本键读取。
 export function communityEntryId(value) {

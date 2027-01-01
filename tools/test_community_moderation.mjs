@@ -8,8 +8,14 @@ import { ownerRejectionReason } from '../functions/_community-owner.js';
 import { onRequestGet as adminGet, onRequestPost as adminPost } from '../functions/api/admin/community/[[path]].js';
 import { onRequestGet as modGet, onRequestPost as modPost } from '../functions/api/moderate/community/[[path]].js';
 import { notifyCommunitySubmission } from '../functions/_community-notify.js';
-import { findCommunityRecord, moveCommunityRecord, writeCommunityRecord, LIMITS, normImageParams, publicImageParams, toEntry } from '../functions/_lib.js';
+import { findCommunityRecord, moveCommunityRecord, writeCommunityRecord, LIMITS, normImageParams, publicImageParams, toEntry, applyCommunityEdits } from '../functions/_lib.js';
+import { mergeAmendment } from '../functions/_community-amendment.js';
 import { reviewVersion } from '../functions/_admin-community.js';
+import { ownerReceipt } from '../functions/_community-owner.js';
+import { compactActivity, returnEntries } from '../functions/_community-hub.js';
+import { readStyleReview } from '../functions/_community-style-review.js';
+import { styleTokens, styleDigest, checkOriginalStyle } from '../functions/_style-original.js';
+import { listFilters, listSubmissions } from '../functions/_admin-v2.js';
 import {
   MODERATION_HEARTBEAT_KEY, MODERATION_REJECT_REASONS, MODERATION_SETTINGS_KEY,
   relayFailedHold, countRelayFailedHolds, requestModerationRerun, moderationDigest, normalizeModeration,
@@ -693,5 +699,219 @@ assert.equal((await post({}, '198.51.100.7')).status, 201, '本机联调预览�
 const kept = await env.COMMUNITY_DB.prepare("SELECT COUNT(*) AS n FROM submission_rate_buckets WHERE scope = 'feedback'").first('n');
 assert.equal(kept, 1, '换表时保留反馈限频的旧计数');
 
+// 分流不影响安全判断。模拟已签名纯画师、普通入口加动作、原创、只给建议、人工调回及旧版服务。
+{
+  const release = 'r-' + 'a'.repeat(20);
+  const ref = { codexId: 'artist_nai5_personal', entryId: 'demo_sample' };
+  const bucket = new MemoryR2();
+  await bucket.put('data/current.json', JSON.stringify({ release }));
+  const series = 'a'.repeat(32);
+  const record = { images: [{}, {}], refEntry: ref, prompt:'artist:demo, smiling' };
+  const proposal = { styleRef: ref, styleRelease: release, styleSeries: series, images: [{ index: 0 }, { index: 1 }] };
+  const inspect = (patch, fields) => readStyleReview({ ATLAS_DATA_BUCKET: bucket }, {}, { ...record, ...fields }, { ...proposal, ...patch });
+  assert.equal((await inspect()).series, series);
+  assert.equal((await inspect()).level, undefined);
+  assert.equal(await inspect({ images: [proposal.images[0], proposal.images[0]] }), undefined);
+  assert.equal(await inspect({ images: [proposal.images[0]] }), undefined);
+  assert.equal(await inspect({ styleRef: { ...ref, entryId: 'wrong' } }), undefined);
+  assert.equal(await inspect({ styleRelease: 'older' }), undefined);
+  assert.equal(await inspect({}, { wasPublished: true }), undefined);
+  assert.equal(await inspect({}, { refEntry: null, returnSourceIds: ['work'] }), undefined);
+  assert.equal(await inspect({ styleSeries: 'not-a-series' }), undefined);
+  assert.equal(await inspect({ styleExact: true }), undefined, '精确复用和额外内容不能同时成立');
+  assert.equal(await inspect({ styleExact: true, styleSeries: null }, {styleChecked:release}), undefined);
+  assert.equal(await inspect({ styleExact: true, styleSeries: null }, {characterPrompts:[{prompt:'jumping'}]}), undefined);
+  assert.equal(await inspect({styleSeries:undefined, images:[{index:0,styleUse:'same'},{index:1,styleUse:'same'}]}),
+    undefined, '旧的逐图评价不能决定展示范围');
+  const original = { ...record, prompt: 'artist:demo', returnOnly: true, status: 'approved',
+    moderation: { decision: 'hold', styleReview: await inspect({}) } };
+  const edit = fields => applyCommunityEdits(original, fields).record;
+  assert.equal(edit({ prompt: 'new picture' }).moderation.styleReview, undefined);
+  assert.equal(edit({ refEntry: null, returnOnly: false }).moderation.styleReview, undefined);
+  assert.equal(edit({ title: '只是改标题' }).moderation.styleReview.series, series);
+  const changed = mergeAmendment({ ...original, amendment: { fields: {}, artwork: { images: [{}] } } });
+  assert.equal(changed.moderation.styleReview, undefined);
+  assert.equal(changed.moderation.decision, 'hold');
+  assert.equal(changed.returnOnly, true);
+  assert.ok(original.moderation.styleReview, '移除旧建议不改动原对象');
+  for (const level of ['same', 'inferred', 'pose', 'named', 'poseShadow', 'poseReject', 'poseHold',
+    'scene', 'unknown', 'hold', 'shadow', 'legacy']) {
+    env = makeEnv({ ATLAS_DATA_BUCKET: bucket });
+    const exact = ['same','inferred','hold','shadow'].includes(level);
+    const shadow = ['shadow','poseShadow'].includes(level);
+    await setMode(shadow ? 'shadow' : 'enforce');
+    const inferred = level === 'inferred' || level === 'pose';
+    const prompt = 'artist:demo' + (exact ? '' : level === 'scene' ? ', city, lights, reflections' : ', sitting');
+    const posted = await newPost({ prompt, title:'画风测试', returnOnly: 'true', ...(inferred ? {} : { refEntry: JSON.stringify(ref) }) });
+    const [item] = (await (await mod('', { headers: { 'x-moderation-style': '1' } })).json()).items;
+    assert.equal(item.styleRelease, release);
+    assert.equal(item.refEntry?.entryId, inferred ? undefined : ref.entryId);
+    const decision = level === 'poseReject' ? 'reject' : ['hold', 'poseHold'].includes(level) ? 'hold' : 'approve';
+    const result = verdict(item, decision, level === 'legacy' ? {} : { styleRef: ref, styleRelease: release,
+      ...(exact ? { styleExact: true } : level === 'unknown' ? {} : { styleSeries: series }),
+      ...(decision === 'reject' && { rejectCode: 'mismatch' }),
+      images: [{ index: 0, outcome: decision, signature: level === 'hold' ? 'none' : 'ok',
+        ...(level === 'pose' && {styleUse:'simple'}) }] });
+    const reply = (await write([result])).results[0];
+    assert.equal(reply.ok, true);
+    const found = await findCommunityRecord(env, posted.id);
+    if (!exact) {
+      assert.equal(found.status, shadow || decision === 'hold' ? 'pending' : decision === 'reject' ? 'rejected' : 'approved');
+      assert.equal(reply.applied, shadow || decision === 'hold' ? '' : decision);
+      assert.equal(reply.decision, decision);
+      assert.equal(found.record.returnOnly, undefined);
+      assert.equal(found.record.matchedStyle, undefined);
+      assert.equal(!!found.record.refEntry, !inferred);
+      const m = found.record.moderation;
+      assert.deepEqual(m.reasons, result.reasons);
+      assert.equal(m.styleReview?.series, ['legacy','unknown'].includes(level) ? undefined : series);
+      assert.equal(m.styleReview?.level, undefined);
+      assert.equal(m.styleReview?.awaitingDisplay, undefined);
+      if (found.status === 'approved') {
+        const entry = toEntry(env,found.record);
+        assert.equal(compactActivity([entry]).length, 1);
+        assert.equal('styleSeries' in entry || 'moderation' in entry, false);
+      }
+      continue;
+    }
+    if (level === 'shadow' || level === 'hold') {
+      assert.equal(found.status, 'pending');
+      assert.equal(found.record.returnOnly, undefined);
+      assert.equal(found.record.moderation.styleReview.level, 'same');
+      const approve = edits => admin('approve', { id: posted.id, expectedReviewVersion: reviewVersion(found), edits });
+      assert.equal((await approve({ returnOnly: false })).status, 400);
+      assert.equal((await approve({ featured: true })).status, 400);
+      assert.equal((await approve({})).status, 200);
+      const only = await findCommunityRecord(env, posted.id);
+      assert.equal(only.record.returnOnly, true, '人工批准也只能挂在词条下');
+      assert.equal(only.record.refEntry.entryId, ref.entryId);
+      assert.equal(await stageOf(posted), 'manual');
+      continue;
+    }
+    const only = ['same', 'inferred'].includes(level);
+    assert.equal(found.status, 'approved');
+    assert.equal(!!found.record.returnOnly, only, level);
+    const publicItem = toEntry(env, found.record);
+    assert.equal(!!publicItem.matchedStyle, inferred);
+    assert.equal(!!publicItem.returnOnly, only);
+    assert.equal('moderation' in publicItem, false);
+    assert.equal(!!ownerReceipt(found).returnOnly, only);
+    assert.equal(returnEntries([publicItem], ref.codexId, ref.entryId)[0].id, posted.id);
+    assert.equal(compactActivity([publicItem]).length, only ? 0 : 1);
+    if (!only) continue;
+    const update = edits => admin('update', { id: posted.id, status: 'approved', expectedReviewVersion: reviewVersion(found), edits });
+    assert.equal((await update({ refEntry: null })).status, 400);
+    assert.equal((await update({ featured: true })).status, 400);
+    if (env.COMMUNITY_DB) {
+      for (const [flag, n] of [['returnOnly', 1], ['gallery', 0]]) {
+        const filters = listFilters(new URLSearchParams({ status: 'approved', flag }));
+        assert.equal((await listSubmissions(env, filters)).total, n);
+      }
+    }
+    assert.equal((await update({ returnOnly: false })).status, 400);
+    assert.equal((await update({ refEntry: null, returnOnly: false })).status, 400);
+    assert.equal((await update({ returnOnly: true })).status, 200);
+    const restored = await findCommunityRecord(env, posted.id);
+    assert.equal(restored.record.returnOnly, true);
+    assert.equal(restored.record.refEntry.entryId, ref.entryId);
+    assert.equal(restored.record.firstPublishedAt, found.record.firstPublishedAt);
+  }
+}
+
+// 不依赖标题、指定来源或机审开关。批量通过、重新上架和旧后台的直接操作也必须执行同一条规则。
+{
+  const release = 'r-' + 'b'.repeat(20);
+  const bucket = new MemoryR2();
+  await bucket.put('data/current.json', JSON.stringify({ release }));
+  const formulas = ['artist:single_test', '1.2::artist:first::, 0.7::artist:second::'];
+  const lookup = Object.fromEntries(Array.from('0123456789abcdef', key => [key, {}]));
+  const gated = 'artist:limited_example';
+  const gatedHash = await styleDigest(styleTokens(gated));
+  lookup[gatedHash[0]][gatedHash] = [[1, 'limited', 1]];
+  for (const [i, prompt] of formulas.entries()) {
+    const key = await styleDigest(styleTokens(prompt));
+    lookup[key[0]][key] = [[i, 'entry-' + i, 0]];
+  }
+  for (const [key, rows] of Object.entries(lookup)) {
+    await bucket.put('data/releases/' + release + '/style_returns/' + key + '.json', JSON.stringify(rows));
+  }
+  env = makeEnv({ ATLAS_DATA_BUCKET: bucket });
+  const inRegular = { prompt: gated, images: [{key:'test'}], nsfw: false };
+  await checkOriginalStyle(env, inRegular);
+  assert.ok(!inRegular.styleOriginal && inRegular.styleChecked);
+  const moved = applyCommunityEdits(inRegular, {nsfw:true}).record;
+  await checkOriginalStyle(env, moved);
+  assert.equal(moved.styleOriginal.restricted, true, '调区后按新区重新核对');
+  assert.ok(applyCommunityEdits(moved, {nsfw:false}).error, '受限来源不能随稿件转到常规区');
+  const gatedPublic = toEntry(env, applyCommunityEdits({ ...moved, status: 'approved' }).record);
+  assert.equal(gatedPublic.refEntry.entryId, 'limited');
+  assert.equal('restricted' in gatedPublic.refEntry, false);
+  const drafts = [];
+  for (const [i, prompt] of formulas.entries()) {
+    const posted = await newPost({ title: '我的全新作品', prompt: prompt + ', very aesthetic, masterpiece, no text' });
+    const item = await findCommunityRecord(env, posted.id);
+    assert.equal(item.record.styleOriginal.entryId, 'entry-' + i);
+    assert.equal(item.status, 'pending');
+    assert.ok(!item.record.returnOnly, '分流不替代内容审核');
+    drafts.push(item);
+  }
+  const ids = drafts.map(s => s.record.id);
+  const expectedReviewVersions = Object.fromEntries(drafts.map(row => [row.record.id, reviewVersion(row)]));
+  const batch = await (await admin('batch', { action:'approve', ids, expectedReviewVersions })).json();
+  assert.equal(batch.succeeded.length, 2);
+  for (const id of ids) {
+    const published = await findCommunityRecord(env, id);
+    const entry = toEntry(env, published.record);
+    assert.equal(entry.returnOnly, true);
+    assert.equal(entry.matchedStyle, true);
+    assert.equal('styleChecked' in entry || 'styleOriginal' in entry, false);
+    assert.equal((await admin('unpublish', { id, expectedReviewVersion: reviewVersion(published) })).status, 200);
+    const hidden = await findCommunityRecord(env, id);
+    const publish = edits => admin('publish', { id, expectedReviewVersion: reviewVersion(hidden), edits });
+    assert.equal((await publish({ returnOnly: false })).status, 400);
+    assert.equal((await publish({})).status, 200);
+    assert.equal((await findCommunityRecord(env, id)).record.returnOnly, true);
+  }
+  for (const edits of [
+    { prompt: formulas[0], characterPrompts: JSON.stringify([{prompt:'standing, leaning forward'}]) },
+    { prompt: formulas[1].replace('0.7', '0.8') },
+    { prompt: formulas[0] + ', sunset, close-up' },
+  ]) {
+    env = makeEnv({ ATLAS_DATA_BUCKET: bucket });
+    const posted = await newPost({ title: '画风测试 返图', ...edits });
+    const item = await findCommunityRecord(env, posted.id);
+    assert.equal(item.record.styleOriginal, undefined);
+    assert.equal((await admin('approve', { id: posted.id, expectedReviewVersion: reviewVersion(item) })).status, 200);
+    assert.equal((await findCommunityRecord(env, posted.id)).record.returnOnly, undefined);
+  }
+  const designed = formulas[0] + ', standing in the rain';
+  for (const [before, after, only] of [[formulas[0], designed, false], [designed, formulas[0], true],
+    [formulas[1], formulas[0], true]]) {
+    env = makeEnv({ ATLAS_DATA_BUCKET: bucket });
+    const { id } = await newPost({ prompt: before });
+    const found = await findCommunityRecord(env, id);
+    assert.equal((await admin('approve', { id, expectedReviewVersion: reviewVersion(found), edits: { prompt: after } })).status, 200);
+    const { record } = await findCommunityRecord(env, id);
+    assert.equal(!!record.returnOnly, only, '改词并批准要按最终正向词判定');
+    assert.equal(record.styleOriginal?.entryId, only ? 'entry-0' : undefined);
+    assert.equal(record.refEntry?.entryId, only ? 'entry-0' : undefined);
+  }
+  const mixed = { images: formulas.map(rawTag => ({ rawTag })) };
+  await assert.rejects(checkOriginalStyle(env, mixed), { status: 400, splitStyles: true });
+  mixed.images.push({ rawTag: designed });
+  await checkOriginalStyle(env, mixed);
+  assert.equal(mixed.styleOriginal, undefined, '有一张增加构图就不把整套锁为原配方');
+
+  env = makeEnv({ ATLAS_DATA_BUCKET: bucket, ATLAS_DATA_POINTER: 'broken.json' });
+  const { id } = await newPost({ prompt: formulas[0] });
+  const found = await findCommunityRecord(env, id);
+  const approve = () => admin('approve', { id, expectedReviewVersion: reviewVersion(found) });
+  assert.equal(found.status, 'pending', '词典暂不可用时仍可投稿');
+  assert.equal((await approve()).status, 503, '读取故障不等于本次没有命中');
+  assert.equal((await findCommunityRecord(env, id)).status, 'pending');
+  delete env.ATLAS_DATA_POINTER;
+  assert.equal((await approve()).status, 200);
+  assert.equal((await findCommunityRecord(env, id)).record.returnOnly, true);
+}
 globalThis.fetch = fetchBefore;
 console.log('community moderation endpoint, modes, notices, downgrade and submit rate limit: PASS');

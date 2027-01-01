@@ -117,7 +117,7 @@ function withCommunity(base, live) {
   if (liveResult?.base === base && liveResult.view.communityStamp === live.communityStamp) return liveResult.view;
   const view = replaceCommunityEntries(base, live);
   view.entryCount = view.entries.length;
-  view.imagedCount = base.imagedCount + live.imagedCount;
+  view.imagedCount = base.imagedCount + live.imagedCount - live.entries.filter(entry => entry.returnOnly && entry.image).length;
   view.tree = base.tree.some(node => node.name === live.title)
     ? buildTreeFromEntries(view.entries)
     : [...base.tree, ...buildTreeFromEntries(view.entries.slice(base.entries.length))];

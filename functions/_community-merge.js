@@ -121,6 +121,9 @@ export function mergeProblems(members, owners) {
   if (new Set(members.map(({ record }) => record.nsfw)).size > 1) problems.push('常规区和 NSFW 区的稿不能合在一起');
   if (new Set(members.map(({ record }) => ratingOf(record))).size > 1) problems.push('分级不同的稿不能合在一起');
   if (new Set(members.map(({ record }) => refKey(record.refEntry)).filter(Boolean)).size > 1) problems.push('这几篇挂在不同的法典词条下');
+  if (members.some(({ record }) => record.styleOriginal) && members.some(({ record }) => !record.styleOriginal)) {
+    problems.push('原样使用站内画风的返图只能与同词条的原样返图合并');
+  }
   if (mergedReturnSources(members).length > MAX_RETURN_SOURCES) problems.push(`合并后返图来源超过 ${MAX_RETURN_SOURCES} 篇，请减少合并篇数`);
   const total = members.reduce((sum, { record }) => sum + record.images.length, 0);
   if (total > MERGE_IMAGE_LIMIT) problems.push(`合并后有 ${total} 张图，超过 ${MERGE_IMAGE_LIMIT} 张上限`);
@@ -327,6 +330,8 @@ export async function mergeSubmissions(env, body = {}) {
     ...(featuredMember ? { featured: true, featuredAt: target.record.featured === true ? target.record.featuredAt : featuredMember.record.featuredAt } : {}),
     nominate: members.some(member => member.record.nominate === true),
     refEntry: ref,
+    returnOnly: members.every(member => member.record.returnOnly === true),
+    matchedStyle: members.filter(member => member.record.refEntry).every(member => member.record.matchedStyle === true),
     returnSourceIds, returnUpdatedAt: Math.max(...members.map(member => Number(member.record.returnUpdatedAt) || 0)),
     merge: {
       at: now, opId, ...(ownerLinked && { ownerLinked: true }),
@@ -338,6 +343,7 @@ export async function mergeSubmissions(env, body = {}) {
         coverIndex: Number(own.coverIndex) || 0, images: own.images || [], perImagePrompts: own.perImagePrompts === true,
         featured: own.featured === true, featuredAt: Number(own.featuredAt) || 0, nominate: own.nominate === true,
         refEntry: own.refEntry || null, firstPublishedAt: Number(own.firstPublishedAt) || 0,
+        returnOnly: own.returnOnly === true, matchedStyle: own.matchedStyle === true,
         returnSourceIds: returnSources(own), returnUpdatedAt: Number(own.returnUpdatedAt) || 0,
       },
     },
@@ -416,6 +422,7 @@ export async function splitSubmission(env, body = {}) {
     title: backup.title, category: backup.category, comment: backup.comment, tags: backup.tags,
     coverIndex: backup.coverIndex, images: backup.images, perImagePrompts: backup.perImagePrompts === true,
     featured: backup.featured === true, nominate: backup.nominate === true, refEntry: backup.refEntry || null,
+    returnOnly: backup.returnOnly === true, matchedStyle: backup.matchedStyle === true,
     firstPublishedAt: Number(backup.firstPublishedAt) || 0, updatedAt: now,
     returnSourceIds: returnSources(backup), returnUpdatedAt: Number(backup.returnUpdatedAt) || 0,
     ...(backup.featured === true ? { featuredAt: Number(backup.featuredAt) || 0 } : {}),

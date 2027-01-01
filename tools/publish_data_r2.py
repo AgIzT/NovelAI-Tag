@@ -296,6 +296,16 @@ def collect_release_files(data_dir=DATA_DIR):
         validate_book(item, parsed[filename])
 
     styles = parsed.get("artist_styles.json")
+    # 历史版本没有此目录。出现时须全部属于同一批词典，防止旧词条仍被误判为纯返图。
+    if any(name.startswith("style_returns/") for name in relative):
+        try:
+            from .style_return_index import BOOKS, style_shards
+        except ImportError:
+            from style_return_index import BOOKS, style_shards
+        expected = style_shards({cid + ".json": parsed[cid + ".json"] for cid in BOOKS if cid in seen})
+        actual = {k: v for k, v in parsed.items() if k.startswith("style_returns/")}
+        if not same_json_value(expected, actual):
+            raise ValueError("style_returns 与本次画师词典不一致，请重新生成索引")
     if "artist_styles.json" in parsed:
         book_id = "artist_nai5_personal"
         book = parsed.get(book_id + ".json")

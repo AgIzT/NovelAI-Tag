@@ -11,7 +11,7 @@ export function replaceCommunityEntries(view, community, { isFavorite = () => tr
     ...entry, path: [community.title, ...entry.path],
     _srcCodexId: COMMUNITY_CODEX_ID, _srcCodexTitle: community.title, _srcType: 'pack',
     _srcPath: entry.path, _srcAuthor: community.author,
-  })).filter(entry => view.view !== 'favorites' || isFavorite(entry));
+  })).filter(entry => view.view === 'favorites' ? isFavorite(entry) : !entry.returnOnly);
   if (view.view === 'site-search') searchGroups.set(community, entries);
   const notice = community.communityStamp === 'unavailable' ? uiText('社区绘集暂不可用，重新搜索可重试') : community.dataNotice || '';
   const staticComplete = view._staticSearchComplete ?? view._siteSearchComplete ?? true;

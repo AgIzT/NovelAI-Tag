@@ -73,7 +73,7 @@ export function renderCommunityDetail(item) {
       ${field('说明', 'editComment', 'textarea', item.comment || '')}
       ${field('管理备注', 'editAdminNote', 'textarea', item.adminNote || '')}
       <label class="check-line"><input type="checkbox" id="editNsfw"${item.nsfw ? ' checked' : ''}>标记为 NSFW</label>
-      <label class="check-line"><input type="checkbox" id="editFeatured"${item.featured ? ' checked' : ''}>社区精选</label>
+      <label class="check-line"><input type="checkbox" id="editFeatured"${item.featured ? ' checked' : ''}${item.styleOriginal ? ' disabled data-style-locked' : ''}>社区精选</label>
       <label class="check-line"><input type="checkbox" id="editNominate"${item.nominate ? ' checked' : ''}>待入典</label>
     </form>
     ${status === 'pending' ? `<details id="reviewRejectBox" class="review-reject"><summary>给投稿人的退回原因</summary>
@@ -85,7 +85,7 @@ export function renderCommunityDetail(item) {
         <span class="editor-state-dot" aria-hidden="true"></span>
         <span data-editor-state-text>有未保存的修改</span>
       </div>
-      <div class="detail-action-buttons">${communityActions(status)}</div>
+      <div class="detail-action-buttons">${communityActions(status, item.styleOriginal)}</div>
     </div>
   `;
 }
@@ -218,10 +218,11 @@ function categorySelect(category) {
   return `<select id="editCategory">${COMMUNITY_CATEGORIES.map(cat => `<option value="${escAttr(cat)}"${cat === current ? ' selected' : ''}>${escHtml(cat)}</option>`).join('')}</select>`;
 }
 
-function communityActions(status) {
+function communityActions(status, original = false) {
   const save = '<button class="soft-btn" type="button" data-action="update">保存修改</button>';
   if (status === 'pending') {
-    return `<button class="primary-btn action-primary" type="button" data-action="approve">通过并下一条<span class="kb-hint" aria-hidden="true"> · A</span></button><button class="soft-btn" type="button" data-quick-review="nsfw">切换 NSFW<span class="kb-hint" aria-hidden="true"> · N</span></button><button class="soft-btn" type="button" data-quick-review="feature">精选并通过<span class="kb-hint" aria-hidden="true"> · F</span></button><button class="danger-btn" type="button" data-quick-review="reject">退回<span class="kb-hint" aria-hidden="true"> · R</span></button>${save}<button class="danger-btn danger-quiet" type="button" data-action="delete">删除</button>`;
+    const feature = original ? '' : '<button class="soft-btn" type="button" data-quick-review="feature">精选并通过<span class="kb-hint" aria-hidden="true"> · F</span></button>';
+    return `<button class="primary-btn action-primary" type="button" data-action="approve">${original ? '通过，仅作返图' : '通过并下一条'}<span class="kb-hint" aria-hidden="true"> · A</span></button><button class="soft-btn" type="button" data-quick-review="nsfw">切换 NSFW<span class="kb-hint" aria-hidden="true"> · N</span></button>${feature}<button class="danger-btn" type="button" data-quick-review="reject">退回<span class="kb-hint" aria-hidden="true"> · R</span></button>${save}<button class="danger-btn danger-quiet" type="button" data-action="delete">删除</button>`;
   }
   if (status === 'approved') {
     return `${save}<button class="soft-btn" type="button" data-action="unpublish">下架</button><button class="danger-btn" type="button" data-action="delete">删除</button>`;

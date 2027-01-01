@@ -1,7 +1,7 @@
 <script setup>
 import { S, MOD, CATS, cover } from '../state.js';
 import { byline, when } from '../ui.js';
-import { isReturn, localModels, suggestsNsfwZone } from './parts.js';
+import { isReturn, localModels, suggestsNsfwZone, originalStyle } from './parts.js';
 import { openSub, batchDo } from './review.js';
 import { MERGE_LIMIT } from './merge-dialog.js';
 import Photo from '../shared/Photo.vue';
@@ -39,7 +39,9 @@ function move(event) {
       <b>{{ s.title }}</b><small>{{ byline(s) }} · {{ when(s.createdAt) }}</small>
       <div class="chips">
         <span v-if="S.reviewTab === 'pending' && MOD[s.moderation?.decision]" class="chip" :class="MOD[s.moderation.decision][1]">{{ MOD[s.moderation.decision][0] }}</span>
-        <span v-if="isReturn(s)" class="chip accent">返图</span>
+        <span v-if="s.returnOnly" class="chip accent">仅作返图</span>
+        <span v-else-if="originalStyle(s)" class="chip accent">原配方 · 仅作返图</span>
+        <span v-else-if="isReturn(s)" class="chip accent">返图</span>
         <span v-if="suggestsNsfwZone(s)" class="chip amber">建议改投 NSFW 区</span>
         <span v-if="S.reviewTab === 'pending' && s.appeal" class="chip accent">作者请求复审</span>
         <span v-if="S.picks.has(s.id)" class="chip amber">{{ S.picks.get(s.id).featured ? '待加入精选' : '待移出精选' }}</span>

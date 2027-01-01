@@ -3,7 +3,7 @@ import { S, D, sub, putItems, bumpCount } from '../state.js';
 import { toast } from '../ui.js';
 import { submissionAction } from '../api.js';
 import { save, laterJobsFor } from '../queue.js';
-import { isLocalModel } from '@site/community/constants.js';
+import { isLocalModel, STYLE_RETURN_BOOKS } from '@site/community/constants.js';
 import { communityImagePrompts } from '@site/app/community-codex.js';
 
 export function suggestsNsfwZone(s) {
@@ -15,6 +15,26 @@ export const localModels = s => [...new Set((s.images || []).map(image => image.
 
 // 作者从法典词条或绘集作品点「返图」投来的稿：只写画师名很正常，审核时要和普通投稿分开看。
 export const isReturn = s => Boolean(s.refEntry || s.returnSourceIds?.length);
+export const originalStyle = s => !!s.styleOriginal || s.moderation?.styleReview?.level === 'same';
+export function styleTarget(item, ref = item.refEntry) {
+  const proposal = item.moderation?.styleReview;
+  if (item.styleOriginal) return item.styleOriginal;
+  const target = ref || (!item.refEntry && !item.returnSourceIds?.length && !item.merge
+    && (originalStyle(item) || (item.status === 'approved' && proposal?.matched)) && proposal?.refEntry);
+  return STYLE_RETURN_BOOKS.includes(target?.codexId) ? target : null;
+}
+
+// 只提交点选的这一篇。两种展示范围共用原有审阅版本、保存队列、回执校验和失败回滚。
+export function chooseDisplay(item, only) {
+  const target = styleTarget(item);
+  if (!target || item.withdrawnAt || item.merge || item.mergeLocked) return;
+  if (!only && originalStyle(item)) return toast('原样使用站内配方，只能作为词条返图');
+  if (only && (item.featured || S.picks.get(item.id)?.featured)) return toast('请先取消精选');
+  const edits = { returnOnly: only, ...(only && !item.refEntry && { refEntry: target }) };
+  const label = (only ? '仅作返图' : '在绘集展示') + '「' + item.title + '」';
+  if (item.status === 'pending') return runItemAction(item, 'approve', { edits, label });
+  if (item.status === 'approved' && !!item.returnOnly !== only && runEdit(item, label, edits)) return label;
+}
 
 export function judgedBy(m) {
   const seen = new Set();
@@ -59,17 +79,21 @@ export function actionName(action, item) {
 }
 
 const snapshot = item => ({ status: item.status, featured: item.featured, publicReason: item.publicReason, adminNote: item.adminNote,
-  category: item.category, nsfw: item.nsfw });
+  category: item.category, nsfw: item.nsfw, returnOnly: item.returnOnly, refEntry: item.refEntry });
 
 function restore(item, prev) {
   setStatus(item, prev.status);
-  Object.assign(item, { featured: prev.featured, publicReason: prev.publicReason, adminNote: prev.adminNote, category: prev.category, nsfw: prev.nsfw });
+  Object.assign(item, prev);
   if (!D.items.has(item.id)) D.items.set(item.id, item);
 }
 
-function applyAction(item, action, { reason = '', category = '' } = {}) {
+function applyAction(item, action, { reason = '', category = '', edits = {} } = {}) {
   if (action === 'move') { item.category = [category]; return; }
   setStatus(item, TARGET[action]);
+  if (action === 'approve') {
+    if ('returnOnly' in edits) item.returnOnly = edits.returnOnly;
+    if ('refEntry' in edits) item.refEntry = edits.refEntry;
+  }
   if (action === 'feature') item.featured = true;
   if (action === 'zone-approve') item.nsfw = true;
   if (action === 'reject') item.publicReason = reason;
@@ -122,8 +146,9 @@ export function readyToReview(items) {
 // 单篇动作：立刻改本地，保存排队。返回提示用的动作名。
 export function runItemAction(item, action, options = {}) {
   if (!readyToReview([item])) return;
+  if (action === 'feature' && originalStyle(item)) return toast('原样使用站内配方，不能设为精选');
   const prev = snapshot(item);
-  const label = `${actionName(action, item)}「${item.title}」`;
+  const label = options.label || `${actionName(action, item)}「${item.title}」`;
   const [serverAction, body] = requestBody(item, action, item.status, options);
   body.expectedReviewVersion = item.reviewVersion;
   if (options.edits && Object.keys(options.edits).length) body.edits = JSON.parse(JSON.stringify(options.edits));

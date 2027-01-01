@@ -5,7 +5,7 @@ import { byline, day, when } from '../ui.js';
 import { bus } from '../bus.js';
 import { imageFileLabel, openOriginal } from '../media.js';
 import { drawerAct, saveEdits, close, actsFor, canSplit, split, splitting } from './drawer.js';
-import { promptsFor } from './parts.js';
+import { promptsFor, styleTarget, originalStyle } from './parts.js';
 import EntryPicker from './EntryPicker.vue';
 import PickOriginal from './PickOriginal.vue';
 import Photo from '../shared/Photo.vue';
@@ -62,7 +62,7 @@ watch(() => !!s.value?.featured, (value, before) => {
             <div class="meta">{{ day(s.createdAt) }} · {{ s.images.length }} 张<PickOriginal :item="s" /></div>
             <div class="drawer-flags">
               <label class="check" v-for="(label, field) in flags" :key="field">
-                <input type="checkbox" :data-draft="field" v-model="draft[field]" :disabled="field === 'featured' && S.picks.has(s.id)">{{ label }}
+                <input type="checkbox" :data-draft="field" v-model="draft[field]" :disabled="field === 'featured' && (draft.returnOnly || S.picks.has(s.id))">{{ label }}
               </label>
             </div>
             <small v-if="S.picks.has(s.id)" class="draft-note">待{{ S.picks.get(s.id).featured ? '加入' : '移出' }}精选，请在精选改动中保存。</small>
@@ -91,8 +91,18 @@ watch(() => !!s.value?.featured, (value, before) => {
         <div v-if="s.publicReason" class="block"><div class="note" :class="s.status === 'rejected' ? 'red' : 'plain'">
           <b>{{ s.status === 'rejected' ? '退回原因' : '之前的退回原因' }}</b>：{{ s.publicReason }}</div></div>
         <div v-if="s.adminNote" class="block"><div class="note plain"><b>管理备注</b>：{{ s.adminNote }}</div></div>
+        <ReturnNote v-if="s.status === 'pending' || s.refEntry || styleTarget(s)" :item="s" />
+        <div v-if="!originalStyle(s) && (styleTarget(s, draft.refEntry) || draft.returnOnly)" class="block">
+          <label class="field">展示范围
+            <select class="select" data-draft="returnOnly" v-model="draft.returnOnly">
+              <option :value="false">在绘集展示</option>
+              <option :value="true" :disabled="draft.featured || S.picks.get(s.id)?.featured">仅作返图</option>
+            </select>
+          </label>
+          <small v-if="draft.returnOnly" class="muted">保留词条返图、作者主页和分享链接，不进入绘集列表。</small>
+          <small v-else-if="draft.featured || S.picks.get(s.id)?.featured" class="muted">取消精选后可改为仅作返图。</small>
+        </div>
         <template v-if="s.status === 'pending'">
-          <ReturnNote :item="s" />
           <div class="block"><ModerationNote :item="s" /></div><DuplicateNote :item="s" />
         </template>
         <div class="block"><h3>所属账号</h3><OwnerRow :item="s" /></div>
@@ -109,7 +119,7 @@ watch(() => !!s.value?.featured, (value, before) => {
             <label class="field full">作品说明<textarea class="textarea" data-draft="comment" v-model="draft.comment"></textarea></label>
             <label class="field full">正向提示词{{ suffix }}<textarea class="textarea mono" data-draft="prompt" v-model="draft.prompt"></textarea></label>
             <label class="field full">负面提示词{{ suffix }}<textarea class="textarea mono" data-draft="negative" v-model="draft.negative"></textarea></label>
-            <EntryPicker v-model="draft.refEntry" />
+            <EntryPicker v-if="!originalStyle(s)" v-model="draft.refEntry" />
             <label class="field full">管理备注<textarea class="textarea" data-draft="adminNote" v-model="draft.adminNote"></textarea></label>
           </div>
         </div>
@@ -130,7 +140,7 @@ watch(() => !!s.value?.featured, (value, before) => {
       </div>
       <div class="drawer-foot">
         <button v-for="[key,label,tone] in actsFor(s)" :key="key" class="btn" :class="tone" :data-dact="key"
-                :disabled="splitting" @click="drawerAct(key)">{{ label }}</button>
+                :disabled="splitting" @click="drawerAct(key)">{{ key === 'approve' && draft.returnOnly ? '通过，仅作返图' : label }}</button>
         <button v-if="canSplit(s)" class="btn" data-act="drawer-split" :disabled="splitting" @click="split(s)">拆回</button>
         <span class="grow"></span>
         <button class="btn primary" data-act="drawer-save" :disabled="splitting" @click="saveEdits(s)">保存修改</button>

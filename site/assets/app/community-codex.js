@@ -135,6 +135,8 @@ export function adaptCommunityCodex(raw, { baseURI } = {}) {
       characterPrompts: Array.isArray(source.characterPrompts) ? source.characterPrompts : [],
       perImagePrompts: source.perImagePrompts === true, model: String(source.model || cover?.model || ''),
       featured: source.featured === true, featuredAt: Number(source.featuredAt) || 0, refEntry: source.refEntry || null,
+      ...(source.returnOnly === true && { returnOnly: true }),
+      ...(source.matchedStyle === true && { matchedStyle: true }),
       returnSourceIds: Array.isArray(source.returnSourceIds) ? [...new Set(source.returnSourceIds.map(communityEntryId).filter(key => key && key !== id))] : [],
       returnUpdatedAt: Number(source.returnUpdatedAt) || 0,
       ...(source.catalogSource === 'production-public' && { catalogSource: source.catalogSource }),

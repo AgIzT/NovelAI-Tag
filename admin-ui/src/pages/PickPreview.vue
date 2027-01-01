@@ -93,6 +93,7 @@ function keydown(event) {
           <h2>{{ item.title || '未命名作品' }}</h2>
           <div class="meta">{{ byline(item) }} · {{ day(item.publishedAt || item.createdAt) }}</div>
           <div class="chips">
+            <span v-if="item.returnOnly" class="chip accent">仅作返图</span>
             <span v-if="item.nsfw" class="chip red">NSFW</span>
             <PickOriginal :item="item" />
             <span class="chip">{{ catOf(item) }}</span>

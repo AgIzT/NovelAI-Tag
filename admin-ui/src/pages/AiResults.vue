@@ -47,7 +47,8 @@ const rows = computed(() => (list.value?.ids || []).map(sub).filter(Boolean)
           </div>
           <div class="chips">
             <span class="chip" :class="status[1]">{{ status[0] }}</span>
-            <span v-if="isReturn(s)" class="chip accent">返图</span>
+            <span v-if="s.returnOnly" class="chip accent">仅作返图</span>
+            <span v-else-if="isReturn(s)" class="chip accent">返图</span>
             <span v-if="s.nsfw" class="chip red">NSFW</span><span v-if="!s.owner" class="chip">未关联账号</span>
           </div>
         </div>

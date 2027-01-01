@@ -364,7 +364,7 @@ function contentRow(item) {
         <div class="row-meta"><span>${escHtml(item.authorUid ? `${item.submitter} (#${item.authorUid})` : (item.submitter || '匿名'))}</span><span>${escHtml(category)}</span><span>${(item.images || []).length} 张图</span></div>
         ${moderationReasonLine(item)}
         <p class="queue-prompt">${escHtml(item.prompt || item.comment || '无提示词')}</p>
-        <div class="queue-actions"><button type="button" data-queue-action="approve">通过</button><button type="button" data-queue-action="feature">精选并通过</button>
+        <div class="queue-actions"><button type="button" data-queue-action="approve">${item.styleOriginal ? '通过，仅作返图' : '通过'}</button>${item.styleOriginal ? '' : '<button type="button" data-queue-action="feature">精选并通过</button>'}
           <button type="button" data-queue-action="nsfw">${item.nsfw ? '改为常规级' : '标为 NSFW'}</button><button type="button" data-queue-action="reject" aria-expanded="false">退回</button>
           <button type="button" data-pick-id="${id}">详情</button></div>
         <div class="queue-reject" hidden><label>给投稿人的退回原因<select><option value="">请选择</option><option>请补全提示词后重投</option><option>请补充作品来源或授权说明</option><option>图片与所填提示词不符</option><option>重复投稿</option></select></label>
